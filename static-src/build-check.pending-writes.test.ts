@@ -15,6 +15,7 @@ import {
   restoreComposerState,
 } from "./composer-state.js";
 import { initKnowledgeTuningControls } from "./knowledge-tuning.js";
+import { flushWrites } from "./pending-writes.js";
 import { __testResetTracking, adoptSettings } from "./persist.js";
 import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
@@ -265,5 +266,89 @@ describe("the banner's Reload on a visible page", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+  });
+});
+
+describe("a write made while the reload waits", () => {
+  it("waits for a draft queued behind the same chat's draft still in flight", async () => {
+    const box = field("textarea", "prompt-input");
+    initComposerState();
+    restoreComposerState("c1");
+    await userEvent.type(box, "first");
+    flushWrites();
+    await userEvent.type(box, " second");
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await nextTask();
+    expect(sent.map((r) => JSON.parse(r.body) as unknown)).toMatchObject([
+      { type: "set_draft", payload: { text: "first" } },
+    ]);
+
+    sent[0]?.answer();
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+    await nextTask();
+    await nextTask();
+    expect(JSON.parse(sent[1]?.body ?? "{}")).toMatchObject({
+      type: "set_draft",
+      payload: { text: "first second" },
+    });
+    expect(reloads).toBe(0);
+
+    sent[1]?.answer();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+  });
+
+  it("sends text typed into the composer during the wait, then reloads once it is answered", async () => {
+    const box = field("textarea", "prompt-input");
+    initComposerState();
+    restoreComposerState("c1");
+    void saveRow.dispatch(undefined);
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await nextTask();
+    await userEvent.type(box, "typed while waiting");
+    sent[0]?.answer();
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+    expect(JSON.parse(sent[1]?.body ?? "{}")).toMatchObject({
+      type: "set_draft",
+      chat_id: "c1",
+      payload: { text: "typed while waiting" },
+    });
+    await nextTask();
+    await nextTask();
+    expect(reloads).toBe(0);
+
+    sent[1]?.answer();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+  });
+
+  it("drops the reload when input the person did not accept losing appears, and asks at the next Reload", async () => {
+    void saveRow.dispatch(undefined);
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await nextTask();
+    holdUnsaved("unsaved edits to b.txt", () => true);
+    sent[0]?.answer();
+    for (let i = 0; i < 4; i++) {
+      await nextTask();
+    }
+    expect(reloads).toBe(0);
+
+    await userEvent.click(reloadButton());
+    await vi.waitFor(() => {
+      expect(dialog()?.textContent).toContain("unsaved edits to b.txt");
+    });
+    expect(reloads).toBe(0);
   });
 });

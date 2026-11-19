@@ -6,7 +6,7 @@
 import { effect, untracked } from "@cplieger/reactive";
 import { GLOBAL_BANNER, clearBannerCodes, ensureBound, showBanner } from "./banner-stack.js";
 import { confirm } from "./confirm.js";
-import { reloadPage } from "./page-reload.js";
+import { reloadAsAsked, reloadPage } from "./page-reload.js";
 import { reopenReads, stopReads } from "./read-gate.js";
 import { bootMode } from "./reload-guard.js";
 import { recheckUnsaved, unsavedOwners } from "./unsaved.js";
@@ -81,8 +81,8 @@ function reloadIfHidden(): void {
   reloadPage(mayReloadItself);
 }
 
-// Asked again once every write is answered: the page can be shown, held or back on its own build
-// by then.
+// Asked again when reloadPage decides: the page can be shown, held or back on its own build by
+// then.
 function mayReloadItself(): boolean {
   // A reduced boot is the reload-loop guard's verdict (reload-guard.ts): another automatic reload
   // would feed the loop it is bounding.
@@ -120,7 +120,7 @@ async function reloadAsked(): Promise<void> {
     }
   }
   // The server can be back on this page's build by the time the person answers.
-  reloadPage(() => skewed);
+  reloadAsAsked(() => skewed, owners);
 }
 
 function listed(items: readonly string[]): string {

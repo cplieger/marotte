@@ -136,6 +136,7 @@ const m = vi.hoisted(() => {
     reloadCount: vi.fn(() => 1),
     clearReloadGuard: vi.fn(),
     noteBootAlive: vi.fn(),
+    reloadAsAsked: vi.fn(),
     blur: vi.fn(),
     // Typed, because the cases below read the registered listener back OFF the mock
     // and call it: an inferred zero-arg signature makes `mock.calls` an empty tuple.
@@ -240,6 +241,7 @@ vi.mock("./dom.js", async (importOriginal) => ({
   $: { promptInput: { blur: m.blur }, shellPanel: m.shellPanel },
 }));
 vi.mock("./shell.js", () => ({ restoreShell: m.restoreShell }));
+vi.mock("./page-reload.js", () => ({ reloadAsAsked: m.reloadAsAsked }));
 vi.mock("./reload-guard.js", () => ({
   bootMode: m.bootMode,
   reloadCount: m.reloadCount,
@@ -454,6 +456,18 @@ describe("the identity verdict gates one row", () => {
     );
     // And the empty state still gets its fallback chat.
     expect(m.createSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads from the toast only as the person asked, input held now aside", async () => {
+    m.loadList.mockResolvedValue(false);
+    m.getSessions.mockReturnValue([]);
+
+    const { startBoot } = await freshBoot();
+    await startBoot({ applyRoute: m.applyRoute });
+    const action = m.toastError.mock.calls[0]?.[1] as { onClick: () => void } | undefined;
+    action?.onClick();
+
+    expect(m.reloadAsAsked).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1054,6 +1068,18 @@ describe("a boot inside a reload loop", () => {
       false,
       expect.objectContaining({ label: "Start in full mode" }),
     );
+  });
+
+  it("clears the guard and reloads as the person asked from Start in full mode", async () => {
+    m.bootMode.mockReturnValue("reduced");
+
+    const { startBoot } = await freshBoot();
+    await startBoot({ applyRoute: m.applyRoute });
+    const action = m.showBanner.mock.calls[0]?.[5] as { onClick: () => void } | undefined;
+    action?.onClick();
+
+    expect(m.clearReloadGuard).toHaveBeenCalledTimes(1);
+    expect(m.reloadAsAsked).toHaveBeenCalledTimes(1);
   });
 
   it("skips the fetch-only fan-outs and keeps the three that report state", async () => {
