@@ -887,6 +887,7 @@ const arbModel = fc.letrec<{
     {
       workspace: fc.string(),
       live_runs_version: fc.string(),
+      build: fc.string(),
       floor: fc.double({ noNaN: true, noDefaultInfinity: true }),
       head: fc.double({ noNaN: true, noDefaultInfinity: true }),
       busy_chats: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
@@ -894,7 +895,7 @@ const arbModel = fc.letrec<{
       busy_stated: fc.boolean(),
       live_runs_stated: fc.boolean(),
     },
-    { requiredKeys: ["live_runs_version", "busy_stated", "live_runs_stated"] },
+    { requiredKeys: ["live_runs_version", "build", "busy_stated", "live_runs_stated"] },
   ),
   ContextBreakdown: fc.record(
     {

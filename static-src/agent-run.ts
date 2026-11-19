@@ -7,6 +7,7 @@ import { notice } from "./toast.js";
 import { anchoredPopover, type AnchoredPopover } from "./anchored-popover.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_PLAY } from "./icons.js";
+import { holdFields, recheckUnsaved } from "./unsaved.js";
 
 const AGENT_NAME = /^[A-Za-z0-9._-]+$/;
 
@@ -69,6 +70,7 @@ function promptForm(name: string, close: () => void): HTMLElement {
   field.addEventListener("input", () => {
     field.setCustomValidity("");
   });
+  holdFields(`a prompt for ${name}`, [field]);
   form.addEventListener("submit", (e: Event) => {
     e.preventDefault();
     const prompt = field.value.trim();
@@ -78,6 +80,7 @@ function promptForm(name: string, close: () => void): HTMLElement {
       return;
     }
     field.value = "";
+    recheckUnsaved();
     close();
     void launchRun.dispatch(
       { source: `agent://${name}`, inputs: { prompt } },

@@ -156,6 +156,7 @@ func (rt *Runtime) streamInitialState(sw *sse.Writer, h *sse.Hello, legacy bool)
 		BusyStated:      busyStated,
 		LiveRunsStated:  liveRunsStated,
 		LiveRunsVersion: liveRunsStamp.Version,
+		Build:           rt.build,
 	}
 	if legacy {
 		// The v2 bundle reads floor 0 as "not resumed, refetch".

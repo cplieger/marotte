@@ -1,5 +1,6 @@
 // The inline name field the file browser's rows and the editor's file name share.
 import { el } from "@cplieger/reactive";
+import { holdFields } from "./unsaved.js";
 
 interface InlineRenameSpec {
   /** The element the field takes the place of. */
@@ -25,6 +26,7 @@ export function startInlineRename(spec: InlineRenameSpec): HTMLInputElement {
   field.setAttribute("aria-label", `New name for ${spec.original}`);
   field.spellcheck = false;
   spec.target.replaceWith(field);
+  holdFields(`a new name for ${spec.original}`, [field]);
   field.focus();
   const dot = spec.original.lastIndexOf(".");
   if (dot > 0) {

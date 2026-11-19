@@ -38,6 +38,7 @@ import { fetchCatalog } from "./session-catalog.js";
 import { chatHoldingTurn, get } from "./store.js";
 import { loadList, loadMessages, requestTurnRange } from "./store-load.js";
 import { adoptSubscriptionTag, persistedTag, tagWrittenElsewhere } from "./sse-tag.js";
+import { readsStopped } from "./read-gate.js";
 import { observeStamp, setObserveSink, versionMap } from "./subject-versions.js";
 import { listTabs } from "./tabs-sync.js";
 import type { ConnectionStatus, ServerEvent, SubjectStamp } from "./types.js";
@@ -503,6 +504,9 @@ function helloIfMoved(ctx: RevalidateContext, moved: boolean): void {
 async function revalidate(ctx: RevalidateContext): Promise<void> {
   // The digest then presents every stamp a frame that has arrived carries.
   flushFrames();
+  if (readsStopped()) {
+    return;
+  }
   // Before the wake, so the run tab's wake refresh finds this read out (`readRunUnlessOut`).
   rereadHeldRuns();
   if (isWake(ctx.cause)) {
@@ -541,6 +545,9 @@ async function revalidate(ctx: RevalidateContext): Promise<void> {
  *  so the wake refresh runs only in a visible tab. */
 async function tabRevalidate(ctx: TabRevalidateContext): Promise<void> {
   flushFrames();
+  if (readsStopped()) {
+    return;
+  }
   rereadHeldRuns();
   const versions = versionMap();
   const dropped = ctx.epoch === null ? 0 : versions.bind(ctx.epoch);

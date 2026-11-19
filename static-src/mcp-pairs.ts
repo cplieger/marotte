@@ -4,6 +4,7 @@ import { el } from "@cplieger/reactive";
 import { type KeyPair, SECRET_MASK } from "./mcp-state.js";
 import { ICON_CLOSE } from "./icons.js";
 import { iconEl } from "./icon-el.js";
+import { recheckUnsaved } from "./unsaved.js";
 
 type PairKind = "env" | "header";
 
@@ -92,6 +93,7 @@ export function appendKeyPair(host: HTMLDivElement, kv: EditablePair, kind: Pair
   del.replaceChildren(iconEl(ICON_CLOSE));
   del.addEventListener("click", () => {
     row.remove();
+    recheckUnsaved();
   });
 
   row.append(nameIn, valIn, del);

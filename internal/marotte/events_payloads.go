@@ -25,6 +25,11 @@ type ConnectedPayload struct {
 	// LiveRunsVersion is the `runs` version LiveRuns was read at, from the same lease-store
 	// read, stated even when the list is withheld.
 	LiveRunsVersion string `json:"live_runs_version"`
+	// Build is the stamp of the bundle this process embeds (internal/buildstamp), "" when it
+	// embeds none. A page whose own compiled stamp differs is from another build: it stops
+	// reading routes and reloads (static-src/build-check.ts). No omitempty, so wiregen emits a
+	// REQUIRED field and "" stays a statement that there is no bundle to match.
+	Build string `json:"build"`
 	// Floor and Head are the replay ring's bounds, present ONLY on a legacy connect
 	// (a client that sent no SSE-Wire header): the v2 bundle reads them as numbers
 	// to detect a gap, and a v3 client gets the same facts from the library's hello.

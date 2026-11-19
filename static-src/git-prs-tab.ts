@@ -93,6 +93,7 @@ import { iconEl } from "./icon-el.js";
 import { spinnerEl } from "./spinner.js";
 
 import type { GitPR as PR, GitRepoGroup as RepoGroup } from "./git-types.js";
+import { holdUnsaved, recheckUnsaved } from "./unsaved.js";
 
 let filterText = "";
 /** Each section's disclosure, so every paint re-decides its open state: reconcile keeps the section element. */
@@ -2135,6 +2136,7 @@ function openNewPRDialog(g: RepoGroup, sourceBranch = ""): void {
     if (bodyInput.value === "" || bodyInput.value === prefilled) {
       bodyInput.value = body;
       prefilled = body;
+      recheckUnsaved();
     }
   };
   for (const input of [baseInput, headInput]) {
@@ -2147,8 +2149,22 @@ function openNewPRDialog(g: RepoGroup, sourceBranch = ""): void {
     );
   }
 
+  let landed = false;
+  const release = holdUnsaved(
+    "a new pull request",
+    () =>
+      !landed &&
+      (baseInput.value !== "main" ||
+        headInput.value !== sourceBranch ||
+        titleInput.value !== "" ||
+        (bodyInput.value !== "" && bodyInput.value !== prefilled)),
+  );
+  open.signal.addEventListener("abort", release);
+
   /** It names and links the PR, and offers nothing that could open it again. */
   const opened = (pr: PR): void => {
+    landed = true;
+    recheckUnsaved();
     setStatus(`Opened pull request #${String(pr.number)}.`, "ok");
     const url = pr.url ?? "";
     if (status !== null && isHttpURL(url)) {

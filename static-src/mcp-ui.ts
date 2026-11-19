@@ -53,6 +53,7 @@ import {
   signInServer,
 } from "./actions/mcp.js";
 import { bindLoadingState, isPending, registerCleanup } from "./actions/index.js";
+import { holdFields } from "./unsaved.js";
 
 let sectionBody: HTMLDivElement | null = null;
 let foreignBody: HTMLDivElement | null = null;
@@ -1065,6 +1066,7 @@ export function renderOAuthRelay(serverName: string): HTMLDetailsElement {
     autocomplete: "off",
     spellcheck: "false",
   }) as HTMLInputElement;
+  holdFields(`a sign-in address for ${serverName}`, [input]);
 
   const note = el("p", { className: "mcp-relay-note" }) as HTMLParagraphElement;
   const setNote = (text: string, kind: "err" | "ok" | "") => {

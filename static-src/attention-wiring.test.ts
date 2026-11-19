@@ -1304,7 +1304,7 @@ describe("initAttention", () => {
       [
         "the hello",
         () => {
-          dispatch({ type: "connected", chat_id: "", payload: {} } as ServerEvent);
+          dispatch({ type: "connected", chat_id: "", payload: { build: "" } } as ServerEvent);
         },
       ],
       [

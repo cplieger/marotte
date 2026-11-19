@@ -301,8 +301,11 @@ export default defineConfig({
   ],
   // cmd/bundle injects the SSE worker's content-hashed URL into the page bundle; a test
   // build ships no worker, and the empty string is the adapter's "run the per-tab
-  // stream" reading (static-src/globals.d.ts).
-  define: { __SSE_WORKER_URL__: JSON.stringify("") },
+  // stream" reading (static-src/globals.d.ts). The build stamp is any 16 hex no server sends.
+  define: {
+    __SSE_WORKER_URL__: JSON.stringify(""),
+    __BUILD_STAMP__: JSON.stringify("7e57000000000000"),
+  },
   // Vite discovers a dependency on the first test file that imports it and then
   // reloads the browser mid-run, which fails whichever file is loading at that
   // moment. Pre-bundling the terminal's entry points up front avoids the reload.

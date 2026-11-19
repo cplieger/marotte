@@ -45,6 +45,7 @@ import type { ConfigStanding } from "./wire/types.gen.js";
 import { planToExec } from "./run-exec-source.js";
 import { buildExecTree, type ExecTreeView } from "./exec-view/tree.js";
 import { workNodes } from "./exec-view/model.js";
+import { holdFields } from "./unsaved.js";
 
 /** Last fetched recipe list, kept so a repaint needs no refetch. */
 let recipes: Recipe[] = [];
@@ -991,6 +992,7 @@ function inputForm(r: Recipe): HTMLElement {
     paint();
     launch(current, inputs, picks.value());
   });
+  holdFields(`inputs for ${r.name}`, [...fields.values()]);
   const detail = entryDetail(form);
   formPicks.set(detail, picks);
   formPlans.set(detail, buildPlanPreview(launchBtn));

@@ -4,6 +4,7 @@ import { buildAddForm, wireAddForm } from "./add-form.js";
 import type { ConnectionTarget } from "./forge-auth-connection.js";
 import { kindTitle } from "./forge-types.js";
 import { el } from "@cplieger/reactive";
+import { holdFields } from "./unsaved.js";
 
 type PATHelp = { kind: "link"; url: string; label: string } | { kind: "text"; text: string };
 
@@ -138,6 +139,7 @@ function tokenForm(
     errorId: `forge-token-error-${String(tokenForms)}`,
   });
   form.dataset["forgeToken"] = "";
+  holdFields("a personal access token", [tokenInput]);
   const status = el("div", { className: "forge-card-status", "aria-live": "polite" });
 
   const row = wireAddForm(form, {

@@ -8,6 +8,10 @@ marotte runs one `kiro-cli acp` program, the agent engine, and each open chat is
 
 The server keeps the only copy of each chat, under `/config/chats/`. Every action goes to the server first, is saved, and is then sent back to every connected page over a live stream (Server-Sent Events). A page shows a message only after the server has saved it. That is why a chat open on a phone and a desktop shows the same thing, and why a reconnecting page catches up instead of guessing.
 
+After you update marotte, a page still open from before the update no longer matches the server, so it stops loading data from it. A page in a background tab reloads itself, so it is current when you come back to it. A page on screen shows a banner, "marotte was updated. Reload to keep working.", with a **Reload** button, and reloads by itself the next time you switch away from it.
+
+Typed text that only the page holds, such as unsaved edits to a file, a commit message or a form you have not sent, stops the page from reloading by itself. The banner then says "marotte was updated. Save your changes, then reload.", you can still save, and **Reload** asks before it discards your text. A message you are writing in a chat never holds the page, because marotte saves it as you type.
+
 ## The agent engine
 
 One engine serves every chat, every workflow run and the short sessions marotte opens for its own reads, such as the permissions page. A new or reopened chat opens a session on the running engine instead of starting a program. Closing a tab answers at once: marotte stops the closed chats' replies and releases their sessions in the background, and a chat reopened meanwhile waits for that to finish. When the engine needs the Kiro account, it asks marotte, which answers from its own sign-in (see [Features](features.md#kiro-account)).

@@ -2,6 +2,7 @@
 // the inputs its event sets, listed read-only.
 
 import { el } from "@cplieger/reactive";
+import { holdFields } from "./unsaved.js";
 
 export interface RuleInputs {
   readonly el: HTMLElement;
@@ -69,6 +70,7 @@ export function buildRuleInputs(opts: RuleInputsOptions): RuleInputs {
       ),
     );
   }
+  holdFields("a rule's inputs", [...fields.values()]);
   return {
     el: block,
     value: () => {

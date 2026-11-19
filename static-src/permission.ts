@@ -22,6 +22,7 @@ import { ensureToolCallSig, peekToolCallSig } from "./store-signals.js";
 import { payloadOf } from "./turns.js";
 import { ICON_DIFF } from "./icons.js";
 import { iconEl } from "./icon-el.js";
+import { holdFields } from "./unsaved.js";
 
 /** One answer to a permission ask. `fileDecisions` rides only a turn approval; `rejectionReason`
  *  only a deny of an ask that accepts a note; `alwaysResource` and `alwaysReach` only an always
@@ -388,6 +389,7 @@ function buildRejectionNote(kind: RejectionNote): HTMLTextAreaElement {
     placeholder: copy.placeholder,
   }) as HTMLTextAreaElement;
   note.setAttribute("aria-label", copy.ariaLabel);
+  holdFields("a note to the agent", [note]);
   return note;
 }
 

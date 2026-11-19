@@ -9,9 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/cplieger/go/sse/v2/ssetest"
+	"github.com/cplieger/marotte/internal/buildstamp"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/subject"
@@ -452,6 +454,46 @@ func TestConnect_V3ConnectedCarriesNoFloorOrHead(t *testing.T) {
 			t.Errorf("v3 connected frame still carries floor/head on the wire: %s", f.Data)
 		}
 	}
+}
+
+// A page compares its compiled stamp with `connected.build`, so the frame carries the stamp
+// cmd/bundle wrote beside the bundle this process embeds.
+func TestConnect_CarriesTheEmbeddedBundlesBuild(t *testing.T) {
+	file, err := buildstamp.Encode("0123456789abcdef")
+	if err != nil {
+		t.Fatalf("Setup: encode: %v", err)
+	}
+	stamp, err := buildstamp.Read(fstest.MapFS{buildstamp.Name: {Data: file}})
+	if err != nil {
+		t.Fatalf("Setup: read: %v", err)
+	}
+	for name, legacy := range map[string]bool{"v3": false, "legacy": true} {
+		t.Run(name, func(t *testing.T) {
+			rt := newBudgetRuntime(t, WithBuild(stamp))
+			if got := connectedOf(t, connectFrames(t, rt, legacy)).Build; got != "0123456789abcdef" {
+				t.Errorf("connected.build = %q, want the bundle's stamp %q", got, "0123456789abcdef")
+			}
+		})
+	}
+}
+
+// A process with no bundle states an empty build, on the wire, so a page reads "no claim"
+// rather than a missing field.
+func TestConnect_StatesAnEmptyBuildWithNoBundle(t *testing.T) {
+	rt := newBudgetRuntime(t)
+	frames, err := ssetest.ReadFrames(strings.NewReader(coldConnectAs(t, rt, false).Body.String()), 0)
+	if err != nil {
+		t.Fatalf("parse frames: %v", err)
+	}
+	for _, f := range frames {
+		if f.Event == "" && strings.Contains(f.Data, `"type":"connected"`) {
+			if !strings.Contains(f.Data, `"build":""`) {
+				t.Errorf("connected frame = %s, want \"build\":\"\"", f.Data)
+			}
+			return
+		}
+	}
+	t.Fatal("the cold connect wrote no connected frame")
 }
 
 // TestHandleSSE_CountsConnectsByWireGeneration pins the counter the legacy overlap is retired on.

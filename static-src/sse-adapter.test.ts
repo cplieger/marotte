@@ -585,7 +585,7 @@ describe("frames", () => {
     const conn = await connect();
     conn?.frame({
       type: "connected",
-      payload: { busy_stated: false, live_runs_stated: false, live_runs_version: "0" },
+      payload: { busy_stated: false, live_runs_stated: false, live_runs_version: "0", build: "" },
     });
     // `options` is required by the wire's own decoder, which runs here.
     conn?.frame({

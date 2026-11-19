@@ -134,6 +134,7 @@ import { BUS_TAB_CHANGED, emitBus } from "./bus.js";
 import { setPageTitle, clearPageTitle } from "./page-title.js";
 import type { ClosingChat } from "./close-busy.js";
 import type { CloseImpact, RecentClose } from "./wire/types.gen.js";
+import { holdFields } from "./unsaved.js";
 
 // --- Types ---
 
@@ -3410,6 +3411,7 @@ function beginTabRename(node: HTMLElement, id: string): void {
   });
   nameEl.hidden = true;
   nameEl.after(input);
+  holdFields("a new chat name", [input]);
   input.focus();
   input.select();
 }

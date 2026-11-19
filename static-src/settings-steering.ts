@@ -13,6 +13,7 @@ import {
   subscribeByName,
   type DebouncedDispatch,
 } from "./actions/index.js";
+import { holdUnsaved, recheckUnsaved } from "./unsaved.js";
 
 /** There is no terminal state: the tab's loader runs on every activation, and re-seeding on one is
  *  the only invalidation this box has — `_kiro/steering/documents_changed` reaches no handler and no
@@ -83,6 +84,7 @@ export function loadSteeringDoc(): void {
     }
     textarea.value = data.content;
     seeded = data.content;
+    recheckUnsaved();
     textarea.readOnly = false;
   });
 }
@@ -100,6 +102,7 @@ export function initSteeringEditor(): void {
   // per-dispatch .then().
   const save = debouncedDispatch(saveSteering, { wait: 600 });
   debouncedSave = save;
+  const release = holdUnsaved("unsaved global instructions", () => textarea.value !== seeded);
 
   const unsub = subscribeByName("settings.save_steering", (inst) => {
     if (inst.status === "success") {
@@ -108,6 +111,7 @@ export function initSteeringEditor(): void {
       // dispatch and its answer would otherwise be recorded as agreed, and the save it is still
       // owed would then take a 409 for a conflict with nobody.
       seeded = sentContent(inst.args) ?? seeded;
+      recheckUnsaved();
       // The write invalidated the validator and its own 200 carries the replacement, so the next
       // save in a debounced run needs no read.
       etag = freshETag(inst.result) ?? etag;
@@ -146,6 +150,7 @@ export function initSteeringEditor(): void {
     // Stop touching the indicator (mirrors the original cleanup, which flushed without updating
     // it), then flush any pending edit so an unsaved change still persists on teardown.
     unsub();
+    release();
     if (save.isPending()) {
       void save.flush({ content: textarea.value, etag });
     }

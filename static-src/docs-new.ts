@@ -5,6 +5,7 @@ import { hookCallSeat } from "./hook-fold.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_PLUS_UI } from "./icons.js";
 import type { DocsTab } from "./route-path.js";
+import { holdFields } from "./unsaved.js";
 
 type NewDocTab = "steering" | "skills" | "prompts" | "agents" | "specs" | "hooks";
 
@@ -60,9 +61,12 @@ export function mountNewDocButton(
     haspopup: "dialog",
     returnFocus: btn,
     onClose: () => {
+      releaseForm?.();
+      releaseForm = undefined;
       panel.remove();
     },
   });
+  let releaseForm: (() => void) | undefined;
 
   const close = (): void => {
     ctl.hide();
@@ -82,6 +86,9 @@ export function mountNewDocButton(
     panel.replaceChildren(el("h2", { className: "docs-new-title" }, NEW_LABEL[tab]), built.form);
     ctl.setOptions({ initialFocus: built.focus });
     ctl.show();
+    releaseForm = holdFields(`the ${NEW_LABEL[tab].toLowerCase()} form`, [
+      ...built.form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea"),
+    ]);
   });
 
   return (next: DocsTab): void => {

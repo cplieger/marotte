@@ -53,6 +53,18 @@ function policyEntryKey(e: PolicyEntry): string {
 import { ICON_CLOSE } from "./icons.js";
 import { iconEl } from "./icon-el.js";
 import { el } from "@cplieger/reactive";
+import { holdUnsaved } from "./unsaved.js";
+
+/** The add rows' fields start empty and are cleared when their entry lands, so any text is unsent.
+ *  `init` runs on every panel load, so each owner is held once. */
+const typedHolds = new Set<string>();
+function holdTyped(owner: string, ids: readonly string[]): void {
+  if (typedHolds.has(owner)) {
+    return;
+  }
+  typedHolds.add(owner);
+  holdUnsaved(owner, () => ids.some((id) => (maybeEl<HTMLInputElement>(id)?.value ?? "") !== ""));
+}
 
 // Agent ignore files: the floor, and the entry rule KAS enforces.
 
@@ -160,6 +172,7 @@ class PermissionsUIController {
     if (input === null || form === null) {
       return;
     }
+    holdTyped("a file to hide from the agent", ["agent-ignore-input"]);
     // A rejected value says which rule refused it on the row's error line; an empty one only disables Add.
     const row = wireAddForm(form, {
       refuse: () => {
@@ -329,6 +342,7 @@ class NativePolicyController {
       onSubmit: () => this.addRule(),
     });
     this.addRow = ruleRow;
+    holdTyped("a permission rule being added", ["native-rule-match", "native-rule-exclude"]);
     maybeEl<HTMLButtonElement>("security-profile-customize")?.addEventListener("click", () => {
       void this.customize();
     });
