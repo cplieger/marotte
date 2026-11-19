@@ -9,9 +9,9 @@ import { join, relative } from "node:path";
 
 const ROOT = import.meta.dirname;
 
-/** Fields whose text reaches the server as it changes, so a reload drops nothing: build-check.ts
+/** Fields whose text reaches the server as it changes, so a reload drops nothing: page-reload.ts
  *  blurs a focused field, which commits it, and sends every queued write before it reloads. */
-const COMMITTED = "build-check.ts commits a focused field before it reloads";
+const COMMITTED = "page-reload.ts commits a focused field before any reload";
 const SAVES_AS_IT_CHANGES: Readonly<Record<string, string>> = {
   "#prompt-input":
     "composer-state.ts saves the draft 600 ms after the last keystroke, sent at once before a reload",

@@ -75,20 +75,36 @@ export function holdFields(owner: string, fields: readonly TextField[]): () => v
 
 /**
  * Hold the page while `root` is on the page and `isUnsaved()` is true, for a form with no close
- * path of its own. The hold ends once `root` is collected.
+ * path of its own. Put `root` on the page in the task that calls this, or before it. The hold ends
+ * once `root` has left the page.
  */
 export function holdOnPage(owner: string, root: Element, isUnsaved: () => boolean): void {
-  const ref = new WeakRef(root);
+  // Ended by presence, not collection: the caller's predicate can keep `root` reachable.
+  let shown = false;
+  let left = false;
+  const onPage = (): boolean => {
+    if (root.isConnected) {
+      shown = true;
+    } else if (shown) {
+      left = true;
+    }
+    return !left && root.isConnected;
+  };
   register({
     owner,
-    isUnsaved: () => ref.deref()?.isConnected === true && isUnsaved(),
-    alive: () => ref.deref() !== undefined,
+    isUnsaved: () => onPage() && isUnsaved(),
+    alive: () => onPage() || !shown,
   });
+  queueMicrotask(onPage);
 }
 
 /** Ask every predicate again, for a field changed by code or removed from the page, which fires
- *  no input event. */
+ *  no input event. Drops the holds that have ended. */
 export function recheckUnsaved(): void {
+  const held = holds.peek();
+  if (!held.every((h) => h.alive())) {
+    holds.value = held.filter((h) => h.alive());
+  }
   typed.value++;
 }
 

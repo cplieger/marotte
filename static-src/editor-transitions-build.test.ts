@@ -48,7 +48,8 @@ import {
   recordOf,
   typeInto,
 } from "./__test-helpers__/editor-transitions-driver.js";
-import { _resetForTest, _setReloadForTest } from "./build-check.js";
+import { _resetForTest } from "./build-check.js";
+import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
 import { connectTo } from "./__test-helpers__/build-skew.js";
 import { closeEditorFile } from "./editor-openers.js";
 
@@ -109,6 +110,7 @@ beforeEach(() => {
 
 afterEach(() => {
   _resetForTest();
+  resetPageReload();
   confirms.length = 0;
 });
 

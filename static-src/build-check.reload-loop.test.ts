@@ -4,7 +4,8 @@
 
 import { it, expect, vi, beforeAll, afterEach } from "vitest";
 import { bootMode } from "./reload-guard.js";
-import { _resetForTest, _setReloadForTest } from "./build-check.js";
+import { _resetForTest } from "./build-check.js";
+import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
 import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
 
 beforeAll(() => {
@@ -14,6 +15,7 @@ beforeAll(() => {
 
 afterEach(() => {
   _resetForTest();
+  resetPageReload();
   sessionStorage.clear();
   document.getElementById("banner-stack")?.remove();
   vi.restoreAllMocks();

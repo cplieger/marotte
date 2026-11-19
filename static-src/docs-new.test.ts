@@ -4,7 +4,8 @@ import { setupWorker } from "msw/browser";
 
 import { mountNewDocButton } from "./docs-new.js";
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
-import { _resetForTest, _setReloadForTest } from "./build-check.js";
+import { _resetForTest } from "./build-check.js";
+import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
 import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
 
 const CREATE = "/api/workspace/kiro-docs/new";
@@ -500,6 +501,7 @@ describe("an open form on a page of another build", () => {
 
   afterEach(() => {
     _resetForTest();
+    resetPageReload();
     vi.restoreAllMocks();
   });
 

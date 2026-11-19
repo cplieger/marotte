@@ -1,7 +1,7 @@
 // Writes this page holds queued (a debounce) or has sent with no answer yet. A reload cuts a
-// request off mid-flight, and the unload hooks' sends do not outlive the page, so build-check.ts
-// sends the queued ones and waits for every answer before it reloads on its own. A leaf, so the
-// senders can register without importing build-check.ts's graph.
+// request off mid-flight, and the unload hooks' sends do not outlive the page, so page-reload.ts
+// sends the queued ones and waits for every answer before any reload. A leaf, so the senders can
+// register without importing page-reload.ts's actions graph.
 
 import { signal } from "@cplieger/reactive";
 

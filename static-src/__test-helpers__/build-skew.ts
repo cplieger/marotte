@@ -8,7 +8,7 @@ export function connectTo(build: string): void {
   route({ type: "connected", chat_id: "", payload: { build } });
 }
 
-/** Resolves after build-check.ts has decided a reload it scheduled before this call. */
+/** Resolves after page-reload.ts has decided a reload asked before this call with no write open. */
 export function nextTask(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }

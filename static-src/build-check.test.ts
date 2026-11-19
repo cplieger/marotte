@@ -7,7 +7,8 @@ import { apiAction } from "./actions/index.js";
 import { apiGet, apiPost } from "./api-client.js";
 import { dispatch, onSSE } from "./bus.js";
 import { ensureForges } from "./forge-store.js";
-import { _resetForTest, _setReloadForTest } from "./build-check.js";
+import { _resetForTest } from "./build-check.js";
+import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
 import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
 import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
 
@@ -80,6 +81,7 @@ beforeEach(() => {
 
 afterEach(() => {
   _resetForTest();
+  resetPageReload();
   resetUnsaved();
   dialog()?.close();
   vi.restoreAllMocks();
@@ -111,7 +113,9 @@ describe("a server of another build", () => {
     expect(reloads).toBe(0);
 
     reloadButton()?.click();
-    expect(reloads).toBe(1);
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
   });
 
   it("reloads a visible page at its next hide", async () => {
@@ -289,6 +293,26 @@ describe("unsaved input", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+  });
+
+  it("reloads nothing when the server is back on this build before the discard is confirmed", async () => {
+    holdUnsaved("unsaved edits to a.txt", () => true);
+    connectTo(OTHER_BUILD);
+
+    reloadButton()?.click();
+    await vi.waitFor(() => {
+      expect(dialog()).not.toBeNull();
+    });
+    connectTo(__BUILD_STAMP__);
+    dialog()?.querySelector<HTMLButtonElement>(".uip-ask-ok")?.click();
+    await vi.waitFor(() => {
+      expect(dialog()).toBeNull();
+    });
+    await nextTask();
+    await nextTask();
+
+    expect(reloads).toBe(0);
+    expect(bannerText()).toBe("");
   });
 
   it("reloads a hidden page at once when the input is saved", async () => {

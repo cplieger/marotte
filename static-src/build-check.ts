@@ -1,13 +1,12 @@
 // A page compiled into one build talking to a server of another (`connected.build`). It stops
 // reading routes, its stores keep what they hold and its writes still send; it reloads itself
-// while hidden once every write has its answer, unless unsaved.ts reports input only the page
-// holds, and offers Reload while visible. A server back on the page's build ends all of it.
+// while hidden unless unsaved.ts reports input only the page holds, and offers Reload while
+// visible, each through page-reload.ts. A server back on the page's build ends all of it.
 
 import { effect, untracked } from "@cplieger/reactive";
 import { GLOBAL_BANNER, clearBannerCodes, ensureBound, showBanner } from "./banner-stack.js";
-import { pendingCount } from "./actions/index.js";
 import { confirm } from "./confirm.js";
-import { flushWrites, writesUnanswered } from "./pending-writes.js";
+import { reloadPage } from "./page-reload.js";
 import { reopenReads, stopReads } from "./read-gate.js";
 import { bootMode } from "./reload-guard.js";
 import { recheckUnsaved, unsavedOwners } from "./unsaved.js";
@@ -17,16 +16,8 @@ const BANNER_CODE = "build-skew";
 const UPDATED = "marotte was updated. Reload to keep working.";
 const SAVE_FIRST = "marotte was updated. Save your changes, then reload.";
 
-const defaultReload = (): void => {
-  location.reload();
-};
-
-let reload = defaultReload;
 let skewed = false;
-let reloading = false;
-let deciding: ReturnType<typeof setTimeout> | null = null;
 let unwatch: (() => void) | null = null;
-let unwatchWrites: (() => void) | null = null;
 let removals: MutationObserver | null = null;
 
 /** The frame route with every `connected` frame's build compared first, so no `connected`
@@ -50,8 +41,7 @@ function noteServerBuild(build: string): void {
     return;
   }
   if (build === __BUILD_STAMP__) {
-    // A reload already begun is not taken back.
-    if (skewed && !reloading) {
+    if (skewed) {
       endSkew();
     }
     return;
@@ -79,11 +69,6 @@ function noteServerBuild(build: string): void {
       reloadIfHidden();
     });
   });
-  unwatchWrites = effect(() => {
-    if (!writesOpen()) {
-      untracked(reloadIfHidden);
-    }
-  });
 }
 
 // A field changed by code fires no event, so the owners are asked again before deciding.
@@ -93,51 +78,25 @@ function onVisibility(): void {
 }
 
 function reloadIfHidden(): void {
-  if (reloading || deciding !== null || !mayReloadItself()) {
-    return;
-  }
-  // A reload drops a focused field's uncommitted text and every queued write: the blur commits the
-  // field (its change event saves it), flushWrites sends the rest.
-  if (document.activeElement instanceof HTMLElement) {
-    document.activeElement.blur();
-  }
-  flushWrites();
-  recheckUnsaved();
-  // Decided a task later: a dispatch queued behind its action's scope counts as pending only from a
-  // later microtask.
-  deciding = setTimeout(() => {
-    deciding = null;
-    if (!reloading && mayReloadItself() && !writesOpen()) {
-      reloading = true;
-      reload();
-    }
-  }, 0);
+  reloadPage(mayReloadItself);
 }
 
+// Asked again once every write is answered: the page can be shown, held or back on its own build
+// by then.
 function mayReloadItself(): boolean {
   // A reduced boot is the reload-loop guard's verdict (reload-guard.ts): another automatic reload
   // would feed the loop it is bounding.
   return (
+    skewed &&
     document.visibilityState === "hidden" &&
     unsavedOwners().length === 0 &&
     bootMode() !== "reduced"
   );
 }
 
-/** An action still running, or a write sent outside one with no answer yet. Reactive. */
-function writesOpen(): boolean {
-  return pendingCount() > 0 || writesUnanswered() > 0;
-}
-
 function endSkew(): void {
   unwatch?.();
   unwatch = null;
-  unwatchWrites?.();
-  unwatchWrites = null;
-  if (deciding !== null) {
-    clearTimeout(deciding);
-    deciding = null;
-  }
   removals?.disconnect();
   removals = null;
   document.removeEventListener("visibilitychange", onVisibility);
@@ -160,8 +119,8 @@ async function reloadAsked(): Promise<void> {
       return;
     }
   }
-  reloading = true;
-  reload();
+  // The server can be back on this page's build by the time the person answers.
+  reloadPage(() => skewed);
 }
 
 function listed(items: readonly string[]): string {
@@ -170,14 +129,7 @@ function listed(items: readonly string[]): string {
     : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1] ?? ""}`;
 }
 
-// deadset:ignore DS1102 -- test seam: stands in for location.reload
-export function _setReloadForTest(fn: () => void): void {
-  reload = fn;
-}
-
 // deadset:ignore DS1102 -- test seam: resets the skew state, its watchers and the banner
 export function _resetForTest(): void {
   endSkew();
-  reload = defaultReload;
-  reloading = false;
 }

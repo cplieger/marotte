@@ -95,11 +95,8 @@ export function initSteeringEditor(): void {
   // Locked here rather than in the markup so the module that owns the save owns the lock too:
   // `loadSteeringDoc` is the only thing that opens the box.
   textarea.readOnly = true;
-  // debouncedDispatch coalesces rapid keystrokes into a single trailing dispatch after the quiet
-  // window (replaces the manual clearTimeout + setTimeout(600) + saveGen pattern). saveGen is no
-  // longer needed: the action has scope:"settings", so dispatches serialize (ordered resolution),
-  // and the indicator is driven by the action's own lifecycle events below rather than a
-  // per-dispatch .then().
+  // The action's `settings` scope serializes its dispatches, so saves resolve in the order sent and
+  // the indicator can follow the action's lifecycle events below.
   const save = debouncedDispatch(saveSteering, { wait: 600 });
   debouncedSave = save;
   const release = holdUnsaved("unsaved global instructions", () => textarea.value !== seeded);

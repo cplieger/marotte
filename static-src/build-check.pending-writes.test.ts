@@ -1,18 +1,24 @@
-// A page of another build reloads itself while hidden only once every write it holds has reached
-// the server and been answered: a reload cuts a request off mid-flight and drops a queued one.
+// A page of another build reloads, by itself while hidden or from the banner's Reload, only once
+// every write it holds has reached the server and been answered: a reload cuts a request off
+// mid-flight and drops a queued one.
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { userEvent } from "vitest/browser";
 import { initActions } from "./actions/boot.js";
 import { apiAction } from "./actions/index.js";
 import { apiPost } from "./api-client.js";
-import { _resetForTest, _setReloadForTest } from "./build-check.js";
-import { initComposerState, restoreComposerState } from "./composer-state.js";
+import { _resetForTest } from "./build-check.js";
+import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
+import {
+  _resetComposerStateForTest,
+  initComposerState,
+  restoreComposerState,
+} from "./composer-state.js";
 import { initKnowledgeTuningControls } from "./knowledge-tuning.js";
 import { __testResetTracking, adoptSettings } from "./persist.js";
 import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
-import { _resetForTest as resetUnsaved } from "./unsaved.js";
+import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 const OTHER_BUILD = "ffffffffffffffff";
 
@@ -36,6 +42,20 @@ let fields: HTMLElement[] = [];
 function hide(): void {
   visibility = "hidden";
   document.dispatchEvent(new Event("visibilitychange"));
+}
+
+function reloadButton(): HTMLElement {
+  const button = [...document.querySelectorAll<HTMLElement>("#banner-stack .banner *")].find(
+    (n) => n.textContent === "Reload" && (n.tagName === "BUTTON" || n.tagName === "A"),
+  );
+  if (button === undefined) {
+    throw new Error("no Reload button on the page");
+  }
+  return button;
+}
+
+function dialog(): HTMLDialogElement | null {
+  return document.querySelector<HTMLDialogElement>("dialog.uip-ask[open]");
 }
 
 function made<K extends keyof HTMLElementTagNameMap>(tag: K, id: string): HTMLElementTagNameMap[K] {
@@ -91,7 +111,12 @@ afterEach(() => {
     node.remove();
   }
   fields = [];
+  dialog()?.close();
+  // A queued write left by a case would send into the next one.
+  _resetComposerStateForTest();
+  __testResetTracking();
   _resetForTest();
+  resetPageReload();
   resetUnsaved();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -164,6 +189,76 @@ describe("a write the page still holds queued when it hides", () => {
     expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({
       knowledge_include_patterns: ["docs/**"],
     });
+    expect(reloads).toBe(0);
+
+    sent[0]?.answer();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+  });
+});
+
+describe("the banner's Reload on a visible page", () => {
+  it("sends the composer's unsaved draft, then reloads once it is answered", async () => {
+    const box = field("textarea", "prompt-input");
+    initComposerState();
+    restoreComposerState("c1");
+    await userEvent.type(box, "half a thought");
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await nextTask();
+    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual(["POST /api/command"]);
+    expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({
+      type: "set_draft",
+      chat_id: "c1",
+      payload: { text: "half a thought" },
+    });
+    expect(reloads).toBe(0);
+
+    sent[0]?.answer();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+  });
+
+  it("saves a settings box the person was typing in, then reloads once it is saved", async () => {
+    __testResetTracking();
+    const box = field("input", "knowledge-include-patterns");
+    initKnowledgeTuningControls();
+    adoptSettings(settingsPayload());
+    await userEvent.type(box, "docs/**");
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await nextTask();
+    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual(["PATCH /api/settings"]);
+    expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({
+      knowledge_include_patterns: ["docs/**"],
+    });
+    expect(reloads).toBe(0);
+
+    sent[0]?.answer();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+  });
+
+  it("reloads after a confirmed discard only once a write in flight is answered", async () => {
+    holdUnsaved("unsaved edits to a.txt", () => true);
+    void saveRow.dispatch(undefined);
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await vi.waitFor(() => {
+      expect(dialog()).not.toBeNull();
+    });
+    dialog()?.querySelector<HTMLButtonElement>(".uip-ask-ok")?.click();
+    await vi.waitFor(() => {
+      expect(dialog()).toBeNull();
+    });
+    await nextTask();
+    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual(["POST /api/rows"]);
     expect(reloads).toBe(0);
 
     sent[0]?.answer();

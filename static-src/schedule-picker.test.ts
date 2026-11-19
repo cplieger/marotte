@@ -211,6 +211,22 @@ describe("an edited schedule not yet saved", () => {
     recheckUnsaved();
     expect(unsavedOwners()).toEqual([]);
   });
+
+  // The picker's closures keep its root reachable, so only leaving the page can end the hold.
+  it("leaves no hold once removed, though the removed form is still reachable", async () => {
+    const form = mount({ freq: "daily", hour: 2, minute: 0 });
+    document.body.append(form.body);
+    await Promise.resolve();
+    form.body.querySelector<HTMLInputElement>(".sched-enabled input")?.click();
+    expect(unsavedOwners()).toEqual(["an unsaved schedule"]);
+
+    form.body.remove();
+    recheckUnsaved();
+    document.body.append(form.body);
+    recheckUnsaved();
+    expect(unsavedOwners()).toEqual([]);
+    form.body.remove();
+  });
 });
 
 // The floor exists because "every minute" is what a user types when they mean "often", and the

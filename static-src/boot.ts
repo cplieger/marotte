@@ -8,6 +8,7 @@ import { subscribeByName } from "./actions/index.js";
 import { logout } from "./actions/settings.js";
 import { GLOBAL_BANNER, showBanner } from "./banner-stack.js";
 import { $, maybeEl } from "./dom.js";
+import { reloadPage } from "./page-reload.js";
 import { bootMode, clearReloadGuard, noteBootAlive, reloadCount } from "./reload-guard.js";
 import { abortReadsForRevert, loadList, requestTurnRange } from "./store-load.js";
 import {
@@ -323,7 +324,7 @@ function resumeSnapshot(snap: BootSnapshot | null): boolean {
 }
 
 function reload(): void {
-  location.reload();
+  reloadPage(() => true);
 }
 
 /** Not dismissible; its link is the only control that clears the count. No duration claim: the count

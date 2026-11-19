@@ -2,7 +2,8 @@
 // repaint that replaces the box, until the message is cleared or committed.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderCommitArea, type CommitDeps } from "./git-changes-commit.js";
-import { _resetForTest, _setReloadForTest } from "./build-check.js";
+import { _resetForTest } from "./build-check.js";
+import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
 import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
 import { _resetForTest as resetUnsaved } from "./unsaved.js";
 import type { GitRepoStatus } from "./git-types.js";
@@ -73,6 +74,7 @@ beforeEach(() => {
 
 afterEach(() => {
   _resetForTest();
+  resetPageReload();
   resetUnsaved();
   host.remove();
   vi.restoreAllMocks();
