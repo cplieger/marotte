@@ -2,7 +2,8 @@
 // repaint that replaces the box, until the message is cleared or committed.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderCommitArea, type CommitDeps } from "./git-changes-commit.js";
-import { noteServerBuild, _resetForTest, _setReloadForTest } from "./build-check.js";
+import { _resetForTest, _setReloadForTest } from "./build-check.js";
+import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
 import { _resetForTest as resetUnsaved } from "./unsaved.js";
 import type { GitRepoStatus } from "./git-types.js";
 
@@ -78,40 +79,46 @@ afterEach(() => {
 });
 
 describe("a commit message on a page of another build", () => {
-  it("holds the hidden reload and shows the save line when visible", () => {
+  it("holds the hidden reload and shows the save line when visible", async () => {
     type(paint(), "fix: the thing");
     setVisibility("hidden");
-    noteServerBuild("ffffffffffffffff");
+    connectTo("ffffffffffffffff");
+    await nextTask();
     expect(reloads).toBe(0);
 
     setVisibility("visible");
     expect(stack.querySelector(".banner-msg")?.textContent).toBe(SAVE_FIRST);
   });
 
-  it("keeps holding across a repaint that carries the message into a new box", () => {
+  it("keeps holding across a repaint that carries the message into a new box", async () => {
     const box = paint();
     type(box, "fix: the thing");
     commitMessages.set(repo.repo, box.value);
     paint();
     setVisibility("hidden");
-    noteServerBuild("ffffffffffffffff");
+    connectTo("ffffffffffffffff");
+    await nextTask();
     expect(reloads).toBe(0);
   });
 
-  it("reloads a hidden page at once when the message is cleared", () => {
+  it("reloads a hidden page at once when the message is cleared", async () => {
     const box = paint();
     type(box, "fix: the thing");
     setVisibility("hidden");
-    noteServerBuild("ffffffffffffffff");
+    connectTo("ffffffffffffffff");
 
     type(box, "");
-    expect(reloads).toBe(1);
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
   });
 
-  it("holds nothing for an empty box", () => {
+  it("holds nothing for an empty box", async () => {
     paint();
     setVisibility("hidden");
-    noteServerBuild("ffffffffffffffff");
-    expect(reloads).toBe(1);
+    connectTo("ffffffffffffffff");
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
   });
 });

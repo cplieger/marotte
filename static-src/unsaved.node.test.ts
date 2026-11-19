@@ -9,12 +9,23 @@ import { join, relative } from "node:path";
 
 const ROOT = import.meta.dirname;
 
-/** Fields whose text reaches the server as it changes, so a reload drops nothing. */
+/** Fields whose text reaches the server as it changes, so a reload drops nothing: build-check.ts
+ *  blurs a focused field, which commits it, and sends every queued write before it reloads. */
+const COMMITTED = "build-check.ts commits a focused field before it reloads";
 const SAVES_AS_IT_CHANGES: Readonly<Record<string, string>> = {
   "#prompt-input":
-    "composer-state.ts saves the draft 600 ms after the last keystroke and on pagehide",
-  "#knowledge-include-patterns": "knowledge-tuning.ts saves the setting on each change",
-  "#knowledge-exclude-patterns": "knowledge-tuning.ts saves the setting on each change",
+    "composer-state.ts saves the draft 600 ms after the last keystroke, sent at once before a reload",
+  "#knowledge-include-patterns": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
+  "#knowledge-exclude-patterns": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
+  "#knowledge-chunk-size": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
+  "#knowledge-chunk-overlap": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
+  "#knowledge-max-files": `settings.ts saves it on change; ${COMMITTED}`,
+  "#chat-retention-days": `settings.ts saves it on change; ${COMMITTED}`,
+  "#trigger-max-live-runs": `settings.ts saves it on change; ${COMMITTED}`,
+  "#trigger-max-launches-per-hour": `settings.ts saves it on change; ${COMMITTED}`,
+  "#chat-message-delivery-limit": `settings.ts saves it on change; ${COMMITTED}`,
+  "#shell-command-timeout": `settings.ts saves it on change; ${COMMITTED}`,
+  "#engine-heap-mib": `settings.ts saves it on change; ${COMMITTED}`,
 };
 
 /** Fields the person reads or copies and never types into. */
@@ -30,6 +41,7 @@ const VIEW_QUERIES: Readonly<Record<string, string>> = {
   "#tool-search": "the tool list's filter",
   "#mcp-search-input": "the MCP server list's filter",
   "#native-explain-resource": "the resource whose rule verdict is shown, asked again on each run",
+  "#editor-goto-input": "the editor's go-to line",
 };
 
 /** index.html's held fields, by the module that holds them. */
@@ -57,7 +69,7 @@ const HELD_BY: Readonly<Record<string, string>> = {
 };
 
 /** The input types a person types text into. A type the source computes counts as text. */
-const TEXT_TYPES = new Set(["", "text", "search", "url", "email", "password", "tel"]);
+const TEXT_TYPES = new Set(["", "text", "search", "url", "email", "password", "tel", "number"]);
 
 function productionModules(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -184,7 +196,8 @@ describe("every text field holds the build reload or says why it need not", () =
       "checkbox",
     ]);
     expect(
-      buildsTextField('el("input", { type: "checkbox" }); el("input", { type: "number" })'),
+      buildsTextField('el("input", { type: "checkbox" }); el("input", { type: "time" })'),
     ).toBe(false);
+    expect(buildsTextField('el("input", { type: "number", min: "1" })')).toBe(true);
   });
 });

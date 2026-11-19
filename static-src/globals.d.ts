@@ -7,7 +7,7 @@
 declare const __SSE_WORKER_URL__: string;
 
 /**
- * The build stamp: 16 hex over every script the app build emits, the value the server sends as
- * `connected.build` (build-check.ts).
+ * The stamp of the bundle this page was built from, computed by cmd/bundle's `scriptsStamp`. A server
+ * embedding the same bundle sends it back as `connected.build`.
  */
 declare const __BUILD_STAMP__: string;

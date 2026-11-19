@@ -4,7 +4,8 @@
 
 import { it, expect, vi, beforeAll, afterEach } from "vitest";
 import { bootMode } from "./reload-guard.js";
-import { noteServerBuild, _resetForTest, _setReloadForTest } from "./build-check.js";
+import { _resetForTest, _setReloadForTest } from "./build-check.js";
+import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
 
 beforeAll(() => {
   // reload-guard.ts's record of two boots a moment ago: this document is the third.
@@ -18,7 +19,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("a reduced boot of another build shows the banner and never reloads itself", () => {
+it("a reduced boot of another build shows the banner and never reloads itself", async () => {
   expect(bootMode()).toBe("reduced");
   let reloads = 0;
   _setReloadForTest(() => {
@@ -30,11 +31,12 @@ it("a reduced boot of another build shows the banner and never reloads itself", 
   let visibility: DocumentVisibilityState = "hidden";
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
 
-  noteServerBuild("ffffffffffffffff");
+  connectTo("ffffffffffffffff");
   visibility = "visible";
   document.dispatchEvent(new Event("visibilitychange"));
   visibility = "hidden";
   document.dispatchEvent(new Event("visibilitychange"));
+  await nextTask();
 
   expect(reloads).toBe(0);
   expect(stack.querySelector(".banner-msg")?.textContent).toBe(

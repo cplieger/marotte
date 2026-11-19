@@ -48,7 +48,8 @@ import {
   recordOf,
   typeInto,
 } from "./__test-helpers__/editor-transitions-driver.js";
-import { noteServerBuild, _resetForTest, _setReloadForTest } from "./build-check.js";
+import { _resetForTest, _setReloadForTest } from "./build-check.js";
+import { connectTo } from "./__test-helpers__/build-skew.js";
 import { closeEditorFile } from "./editor-openers.js";
 
 installTransitionHarness();
@@ -115,7 +116,8 @@ describe("an edited buffer on a page of another build", () => {
   it("holds the hidden reload, shows the save line when visible, and still sends a save", async () => {
     await edited();
     setVisibility("hidden");
-    noteServerBuild(OTHER_BUILD);
+    connectTo(OTHER_BUILD);
+    await vi.advanceTimersByTimeAsync(0);
     expect(reloads).toBe(0);
 
     setVisibility("visible");
@@ -127,7 +129,7 @@ describe("an edited buffer on a page of another build", () => {
 
   it("asks before Reload drops the buffer, and Cancel keeps the buffer and the page", async () => {
     await edited();
-    noteServerBuild(OTHER_BUILD);
+    connectTo(OTHER_BUILD);
 
     clickReload();
     expect(confirms).toHaveLength(1);
@@ -144,7 +146,7 @@ describe("an edited buffer on a page of another build", () => {
     await edited();
     byId<HTMLButtonElement>("editor-save-btn").click();
     setVisibility("hidden");
-    noteServerBuild(OTHER_BUILD);
+    connectTo(OTHER_BUILD);
     expect(reloads).toBe(0);
 
     saves[0]?.handlers.onSuccess({
@@ -161,7 +163,7 @@ describe("an edited buffer on a page of another build", () => {
     byId("editor-cancel-btn").click();
     expect(confirms).toHaveLength(1);
     setVisibility("hidden");
-    noteServerBuild(OTHER_BUILD);
+    connectTo(OTHER_BUILD);
     expect(reloads).toBe(0);
 
     confirms[0]?.(true);
@@ -173,10 +175,12 @@ describe("an edited buffer on a page of another build", () => {
   it("reloads at once when the edited file's tab closes while the page is hidden", async () => {
     await edited();
     setVisibility("hidden");
-    noteServerBuild(OTHER_BUILD);
+    connectTo(OTHER_BUILD);
     expect(reloads).toBe(0);
 
     closeEditorFile(A);
-    expect(reloads).toBe(1);
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
   });
 });

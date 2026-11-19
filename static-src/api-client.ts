@@ -10,7 +10,8 @@ import {
 } from "@cplieger/reactive/fetch";
 
 import { flushFrames } from "./frame-dispatch.js";
-import { readsStopped } from "./read-gate.js";
+import { sentWrite } from "./pending-writes.js";
+import { readSignal, readsStopped } from "./read-gate.js";
 
 export type { Decoder } from "./wire/validators.gen.js";
 import type { Decoder } from "./wire/validators.gen.js";
@@ -28,8 +29,8 @@ async function answered<T>(p: Promise<T>): Promise<T> {
   return r;
 }
 
-/** What a read answers once the page is from another build (build-check.ts): a caller's abort,
- *  which every caller already leaves silent, so the stores keep what they hold. */
+/** Every GET's answer once reads stop (read-gate.ts), unsent: `cancelled`, which logApiError
+ *  leaves silent. A GET in flight then is aborted to the same answer. */
 const STOPPED: ApiErr = {
   ok: false,
   status: 0,
@@ -38,7 +39,9 @@ const STOPPED: ApiErr = {
 };
 
 function getRaw<T>(path: string, opts: RequestOptions<T>): Promise<FetchResult<T>> {
-  return readsStopped() ? Promise.resolve(STOPPED) : fx.apiGetRaw<T>(path, opts);
+  return readsStopped()
+    ? Promise.resolve(STOPPED)
+    : fx.apiGetRaw<T>(path, { ...opts, signal: readSignal(opts.signal) });
 }
 
 /** Build fetch RequestOptions, attaching `signal` only when defined —
@@ -85,7 +88,11 @@ export async function apiPost<T>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T | null> {
-  return collapse(await answered(fx.apiPostRaw<T>(path, body, reqOpts({}, signal))), "POST", path);
+  return collapse(
+    await answered(sentWrite(fx.apiPostRaw<T>(path, body, reqOpts({}, signal)))),
+    "POST",
+    path,
+  );
 }
 
 /** A failure a caller has to distinguish rather than collapse. `error` is the
@@ -193,7 +200,7 @@ export async function apiPostTyped<T>(
   signal?: AbortSignal,
 ): Promise<T | null> {
   return collapse(
-    await answered(fx.apiPostRaw<T>(path, body, reqOpts({ decoder }, signal))),
+    await answered(sentWrite(fx.apiPostRaw<T>(path, body, reqOpts({ decoder }, signal)))),
     "POST",
     path,
   );
@@ -206,7 +213,9 @@ export async function apiPostTypedOrError<T>(
   decoder: Decoder<T>,
   signal?: AbortSignal,
 ): Promise<ApiResult<T>> {
-  return toApiResult(await answered(fx.apiPostRaw<T>(path, body, reqOpts({ decoder }, signal))));
+  return toApiResult(
+    await answered(sentWrite(fx.apiPostRaw<T>(path, body, reqOpts({ decoder }, signal)))),
+  );
 }
 
 /** GET variant for a caller to whom a non-2xx body is itself meaningful —
@@ -227,7 +236,9 @@ export async function apiBlobOrError(
   if (method === "GET" && readsStopped()) {
     return answered(Promise.resolve(STOPPED));
   }
-  return answered(fx.requestRaw(method, path, { as: "blob", body, signal, timeoutMs }));
+  const sent = method === "GET" ? readSignal(signal) : signal;
+  const request = fx.requestRaw(method, path, { as: "blob", body, signal: sent, timeoutMs });
+  return answered(method === "GET" ? request : sentWrite(request));
 }
 
 /** One AbortController slot: `start()` aborts the previous in-flight request

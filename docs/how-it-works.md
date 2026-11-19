@@ -10,7 +10,9 @@ The server keeps the only copy of each chat, under `/config/chats/`. Every actio
 
 After you update marotte, a page still open from before the update no longer matches the server, so it stops loading data from it. A page in a background tab reloads itself, so it is current when you come back to it. A page on screen shows a banner, "marotte was updated. Reload to keep working.", with a **Reload** button, and reloads by itself the next time you switch away from it.
 
-Typed text that only the page holds, such as unsaved edits to a file, a commit message or a form you have not sent, stops the page from reloading by itself. The banner then says "marotte was updated. Save your changes, then reload.", you can still save, and **Reload** asks before it discards your text. A message you are writing in a chat never holds the page, because marotte saves it as you type.
+Before it reloads by itself, the page saves the setting you were typing in and sends what it still had waiting to save, and it reloads only once the server has answered every change. If the server goes back to the page's own version, for example after a rollback, the page loads data again and the banner goes away.
+
+Typed text that only the page holds, such as unsaved edits to a file, a commit message or a form you have not sent, stops the page from reloading by itself. The banner then says "marotte was updated. Save your changes, then reload.", you can still save, and **Reload** asks before it discards your text. A message you are writing in a chat never holds the page, because marotte saves it as you type and sends the last of it before the reload.
 
 ## The agent engine
 

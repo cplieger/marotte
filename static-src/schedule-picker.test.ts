@@ -26,6 +26,7 @@ import {
   restoreBrowserLanguages,
   setBrowserLanguages,
 } from "./__test-helpers__/browser-languages.js";
+import { recheckUnsaved, unsavedOwners, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 // Clock expectations below are 24-hour, so every case reads under fr-FR; locale-times.test.ts pins en-US.
 beforeEach(() => {
@@ -179,6 +180,38 @@ function mount(
     remove: (): HTMLButtonElement | null => body.querySelector<HTMLButtonElement>(".btn-danger"),
   };
 }
+
+// The form commits nothing until Save, so a rule edited and not saved holds the build reload.
+describe("an edited schedule not yet saved", () => {
+  afterEach(resetUnsaved);
+
+  it("holds the page while its rule differs from the one it opened with", () => {
+    const form = mount({ freq: "minutely", interval: 15, hour: 0, minute: 0 });
+    document.body.append(form.body);
+    const step = form.body.querySelectorAll<HTMLInputElement>(".sched-num")[1] as HTMLInputElement;
+    expect(unsavedOwners()).toEqual([]);
+
+    step.value = "20";
+    step.dispatchEvent(new Event("change"));
+    expect(unsavedOwners()).toEqual(["an unsaved schedule"]);
+
+    step.value = "15";
+    step.dispatchEvent(new Event("change"));
+    expect(unsavedOwners()).toEqual([]);
+    form.body.remove();
+  });
+
+  it("lets go once the form leaves the page", () => {
+    const form = mount({ freq: "daily", hour: 2, minute: 0 });
+    document.body.append(form.body);
+    form.body.querySelector<HTMLInputElement>(".sched-enabled input")?.click();
+    expect(unsavedOwners()).toEqual(["an unsaved schedule"]);
+
+    form.body.remove();
+    recheckUnsaved();
+    expect(unsavedOwners()).toEqual([]);
+  });
+});
 
 // The floor exists because "every minute" is what a user types when they mean "often", and the
 // server refuses it. The form has to refuse it too, or the only feedback is a failed save with no

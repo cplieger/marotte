@@ -14,8 +14,8 @@ interface Hold {
 }
 
 const holds = signal<readonly Hold[]>([]);
-// Bumped on every input event, so a predicate that reads a field's DOM value is asked again as
-// the person types.
+// Bumped on every input and change event, so a predicate that reads a field's DOM value is asked
+// again as the person types.
 const typed = signal(0);
 let listening = false;
 
@@ -30,13 +30,10 @@ const owners = computed<readonly string[]>(
 function register(hold: Hold): () => void {
   if (!listening) {
     listening = true;
-    document.addEventListener(
-      "input",
-      () => {
-        typed.value++;
-      },
-      { capture: true },
-    );
+    // A field that commits on change (a number box, a select) moves its owner's state then.
+    for (const type of ["input", "change"]) {
+      document.addEventListener(type, recheckUnsaved, { capture: true });
+    }
   }
   // A repaint can drop a form without running its close path; its hold goes with the next one.
   holds.value = [...holds.peek().filter((h) => h.alive()), hold];
@@ -50,8 +47,8 @@ function register(hold: Hold): () => void {
 /**
  * Hold the page while `isUnsaved()` is true. `owner` is what the discard dialog names ("unsaved
  * edits to a.txt"). The predicate is asked again when a signal it reads changes, on every input
- * event, and on `recheckUnsaved()`. Returns the release, for the surface's close; a second call
- * is a no-op.
+ * and change event, and on `recheckUnsaved()`. Returns the release, for the surface's close; a
+ * second call is a no-op.
  */
 export function holdUnsaved(owner: string, isUnsaved: () => boolean): () => void {
   return register({ owner, isUnsaved, alive: () => true });
@@ -73,6 +70,19 @@ export function holdFields(owner: string, fields: readonly TextField[]): () => v
         return f !== undefined && f.isConnected && f.value !== opened;
       }),
     alive: () => refs.some(([ref]) => ref.deref() !== undefined),
+  });
+}
+
+/**
+ * Hold the page while `root` is on the page and `isUnsaved()` is true, for a form with no close
+ * path of its own. The hold ends once `root` is collected.
+ */
+export function holdOnPage(owner: string, root: Element, isUnsaved: () => boolean): void {
+  const ref = new WeakRef(root);
+  register({
+    owner,
+    isUnsaved: () => ref.deref()?.isConnected === true && isUnsaved(),
+    alive: () => ref.deref() !== undefined,
   });
 }
 

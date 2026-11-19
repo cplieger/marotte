@@ -719,7 +719,7 @@ export function buildEventForm(opts: EventFormOptions): HTMLElement {
   });
 
   paintKind();
-  holdFields("a run-when rule", [repo, label, authors, workflow, branch]);
+  holdFields("a run-when rule", [repo, label, authors, workflow, branch, interval, cap]);
   return el(
     "div",
     { className: "sched-picker rw-form" },

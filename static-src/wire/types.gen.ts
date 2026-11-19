@@ -860,9 +860,8 @@ export interface ConnectedPayload {
   live_runs_version: string;
   /**
    * Build is the stamp of the bundle this process embeds (internal/buildstamp), "" when it
-   * embeds none. A page whose own compiled stamp differs is from another build: it stops
-   * reading routes and reloads (static-src/build-check.ts). No omitempty, so wiregen emits a
-   * REQUIRED field and "" stays a statement that there is no bundle to match.
+   * embeds none. No omitempty, so wiregen emits a REQUIRED field and "" stays a statement
+   * that there is no bundle to match.
    */
   build: string;
   /**

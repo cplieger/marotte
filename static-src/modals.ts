@@ -285,11 +285,11 @@ export function showLoginModal(): void {
   });
 }
 
-/** Offer only the sign-in doors the administrator permits and pre-fill the start
- *  URL. An unreadable answer offers both, as kiro-cli does for a missing file. */
 /** What the administrator's options wrote into the sign-in fields; anything else there was typed. */
 const loginPrefill = { provider: "", region: "" };
 
+/** Offer only the sign-in doors the administrator permits and pre-fill the start
+ *  URL. An unreadable answer offers both, as kiro-cli does for a missing file. */
 export function applyLoginOptions(opts: LoginOptions): void {
   byId<HTMLButtonElement>("modal-login-free").classList.toggle("hidden", !opts.builder_id);
   byId<HTMLButtonElement>("modal-login-sso").classList.toggle("hidden", !opts.idc);

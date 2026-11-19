@@ -9,6 +9,7 @@ import {
   type ApiActionDefinition,
 } from "@cplieger/reactive/actions";
 import { flushFrames } from "../frame-dispatch.js";
+import { readSignal } from "../read-gate.js";
 import { captureSubjectNames } from "./subject.js";
 
 /** An action decides from every frame the page has received: its first step (`optimistic`, run
@@ -41,11 +42,14 @@ export function defineAction<TArgs, TResult, TOp = unknown>(
   );
 }
 
+/** A GET's dispatch carries read-gate.ts's signal: once reads stop it settles cancelled, unsent or
+ *  aborted, which fires no notification and neither `onSuccess` nor `onError`. `request` runs at
+ *  dispatch too, to read the method, so it must build the spec and nothing else. */
 export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
   def: ApiActionDefinition<TArgs, TResult, TOp>,
 ): Action<TArgs, TResult> {
   const { request } = def;
-  return libApiAction(
+  const action = libApiAction(
     captureSubjectNames<TArgs, typeof def>(
       afterFrames({
         ...def,
@@ -56,6 +60,16 @@ export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
       }),
     ),
   );
+  return {
+    name: action.name,
+    cancel: () => {
+      action.cancel();
+    },
+    dispatch: (args, opts) =>
+      request(args).method === "GET"
+        ? action.dispatch(args, { ...opts, signal: readSignal(opts?.signal) })
+        : action.dispatch(args, opts),
+  };
 }
 
 export function transportAction<TArgs, TOp = unknown>(
@@ -83,6 +97,7 @@ export {
   subscribeToActions,
   subscribeByName,
   isPending,
+  pendingCount,
   bindLoadingState,
   registerCleanup,
   debouncedDispatch,

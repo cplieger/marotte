@@ -8,6 +8,7 @@ import { restoreComposerDraft, writeComposerSilently } from "./composer-value.js
 import { get } from "./store.js";
 import { setDraft } from "./actions/chat.js";
 import { debouncedDispatch, registerCleanup, type DebouncedDispatch } from "./actions/index.js";
+import { onFlushWrites } from "./pending-writes.js";
 import {
   stashAttachments,
   restoreAttachments,
@@ -60,7 +61,9 @@ export function initComposerState(): void {
   el.addEventListener("input", onInput);
   el.addEventListener("blur", onBlur);
   window.addEventListener("pagehide", onPageHide);
+  const unflush = onFlushWrites(onPageHide);
   registerCleanup(() => {
+    unflush();
     el.removeEventListener("input", onInput);
     el.removeEventListener("blur", onBlur);
     window.removeEventListener("pagehide", onPageHide);

@@ -4,7 +4,8 @@ import { setupWorker } from "msw/browser";
 
 import { mountNewDocButton } from "./docs-new.js";
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
-import { noteServerBuild, _resetForTest, _setReloadForTest } from "./build-check.js";
+import { _resetForTest, _setReloadForTest } from "./build-check.js";
+import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
 
 const CREATE = "/api/workspace/kiro-docs/new";
 
@@ -507,24 +508,29 @@ describe("an open form on a page of another build", () => {
     document.dispatchEvent(new Event("visibilitychange"));
   }
 
-  it("holds the hidden reload while it holds typed text, and reloads once it closes", () => {
+  it("holds the hidden reload while it holds typed text, and reloads once it closes", async () => {
     const form = openForm("prompts");
     setValue(labelled(form, "Name"), "review");
     hide();
-    noteServerBuild("ffffffffffffffff");
+    connectTo("ffffffffffffffff");
+    await nextTask();
     expect(reloads).toBe(0);
     expect(stack.querySelector(".banner-msg")?.textContent).toBe(
       "marotte was updated. Save your changes, then reload.",
     );
 
     button()?.click();
-    expect(reloads).toBe(1);
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
   });
 
-  it("holds nothing while it is open but empty", () => {
+  it("holds nothing while it is open but empty", async () => {
     openForm("prompts");
     hide();
-    noteServerBuild("ffffffffffffffff");
-    expect(reloads).toBe(1);
+    connectTo("ffffffffffffffff");
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
   });
 });

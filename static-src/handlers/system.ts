@@ -21,7 +21,6 @@ import { adoptLinkGuard } from "../link-guard.js";
 import { adoptInterruptDefault } from "../interrupt-default.js";
 import { adoptChatMessaging } from "../chat-messaging.js";
 import { setWorkspaceRoot } from "../workspace.js";
-import { noteServerBuild } from "../build-check.js";
 import {
   getSessions,
   setAgentStatus,
@@ -51,8 +50,6 @@ import type { ConnectedPayload, RunAsksPayload } from "../wire/types.gen.js";
 // The handshake alone states the workspace root (for relative agent paths); recorded here because
 // transport.ts's hook skips a page's first connection.
 onSSE("connected", (_chatID, p) => {
-  // First, so a server of another build gets none of the reads the rest of this handler starts.
-  noteServerBuild(p.build);
   if (typeof p.workspace === "string" && p.workspace !== "") {
     setWorkspaceRoot(p.workspace);
   }
