@@ -216,10 +216,11 @@ async function paint(): Promise<void> {
 
 const chatID = (ref: string): string => tabIdFor("chat", ref);
 
-/** Every section shown with a row its fold hides: Pinned holds p and q, Open holds a and the
- *  active b, History two closed chats, Runs two live runs, and every section starts unfolded. */
+/** Every section shown with a row its fold hides: Pinned holds p and q, Bots x and y, Open a and
+ *  the active b, History two closed chats, Runs two live runs, and every section starts unfolded. */
 async function everySectionShown(): Promise<void> {
-  for (const ref of ["p", "q", "a", "b"]) {
+  tabServer.markBots("x", "y");
+  for (const ref of ["p", "q", "x", "y", "a", "b"]) {
     await openTab({ kind: "chat", ref });
     tabsModule.flushActivationForTest();
   }
@@ -318,9 +319,15 @@ async function selectElsewhere(s: Section): Promise<void> {
 }
 
 describe("every sidebar section's fold", () => {
-  it("covers the Open, Pinned, History and Runs sections", () => {
+  it("covers the Open, Pinned, Bots, History and Runs sections", () => {
     expect(sections().map((s) => s.name)).toEqual(
-      expect.arrayContaining(["open-section", "pinned-section", "history-section", "runs-section"]),
+      expect.arrayContaining([
+        "open-section",
+        "pinned-section",
+        "bot-section",
+        "history-section",
+        "runs-section",
+      ]),
     );
   });
 

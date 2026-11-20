@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { signal } from "@cplieger/reactive";
 import type { PageFind } from "./find-registry.js";
 import type * as ModHistory from "./history.js";
-import { ICON_TAB_RUN, outcomeIcon } from "./icons.js";
+import { ICON_MODEL_UI, ICON_TAB_RUN, outcomeIcon } from "./icons.js";
+import { botSetup } from "./__test-helpers__/bot-setup.js";
+import type { BotSetup } from "./wire/types.gen.js";
 import { iconEl } from "./icon-el.js";
 import { absoluteTime } from "./relative-time.js";
 import { forgetRun, noteRunChat } from "./run-store.js";
@@ -79,6 +81,11 @@ vi.mock("./actions/chat.js", () => ({
   loadSessions: { dispatch, cancel: cancelSessions },
   deleteChat: { dispatch: deleteChatDispatch },
 }));
+// `GET /api/bots/{id}`'s read, null when it failed.
+const loadBotDispatch = vi.fn((_id: string): Promise<BotSetup | null> =>
+  Promise.resolve(botSetup(2, 12_800)),
+);
+vi.mock("./actions/bots.js", () => ({ loadBotSetup: { dispatch: loadBotDispatch } }));
 // Unmocked, these build through actions/index.js, which this suite reduces to one symbol.
 vi.mock("./actions/runs.js", () => ({
   deleteRun: { dispatch: deleteRunDispatch },
@@ -709,6 +716,123 @@ describe("history: a Bot with no stored session", () => {
     hasTab.mockImplementation((_kind: string, ref?: string) => ref === "c-bot-a");
     await render({ sessions: [botA, botB], runs: [] });
     expect(keysIn(chatsPane())).toEqual(["b:c-bot-b"]);
+  });
+});
+
+describe("history: a Bot's row", () => {
+  beforeEach(() => {
+    resetAll();
+    confirmMock.mockResolvedValue(true);
+    deleteChatDispatch.mockImplementation(() => deleteHandle(deleted));
+    deleteStopsWork.mockImplementation(() => ({ text: "", impact: { chats: [] } }));
+    descendantChatsOf.mockImplementation(() => []);
+    loadBotDispatch.mockImplementation(() => Promise.resolve(botSetup(2, 12_800)));
+  });
+
+  const botSession = {
+    session_id: "sess_bot",
+    chat_id: "c-bot",
+    title: "Release watcher",
+    status: "idle",
+    updated_at: 2800,
+    bot: true,
+    model: "model-a-5",
+    current_mode_id: "bot",
+    turn_count: 128,
+    credits: 3,
+  };
+  const botRecord = {
+    session_id: "",
+    chat_id: "c-bot-r",
+    title: "Weekly report",
+    updated_at: 2400,
+    bot: true,
+  };
+  const sub = (key: string): string | undefined =>
+    rowOf(key).querySelector(".entry-sub")?.textContent ?? undefined;
+  const glyphOf = (key: string): Element | null | undefined =>
+    rowOf(key).querySelector(".entry-lead")?.firstElementChild;
+  const tagOf = (key: string): HTMLElement | null =>
+    rowOf(key).querySelector<HTMLElement>(".bot-tag");
+
+  it("puts Bot first among a session row's facts, with no mode label", async () => {
+    await render({ sessions: [botSession], runs: [] });
+    expect(sub("s:sess_bot")).toBe("Bot · model-a-5 · 128 turns · 3.00 cr");
+  });
+
+  it("states Bot alone on a record row, which carries no other fact", async () => {
+    await render({ sessions: [botRecord], runs: [] });
+    expect(sub("b:c-bot-r")).toBe("Bot");
+  });
+
+  it("puts Bot before the agent's own description", async () => {
+    await render({ sessions: [{ ...botSession, description: "watching releases" }], runs: [] });
+    expect(sub("s:sess_bot")).toBe("Bot · watching releases");
+  });
+
+  it("leads a session row and a record row with the Bot glyph, and tags the name", async () => {
+    await render({ sessions: [botSession, botRecord, ownedRow], runs: [] });
+    for (const key of ["s:sess_bot", "b:c-bot-r"]) {
+      const glyph = glyphOf(key);
+      expect(glyph?.tagName.toLowerCase(), key).toBe("svg");
+      expect(glyph?.innerHTML, `${key}: the model pill's bot icon`).toBe(
+        iconEl(ICON_MODEL_UI).innerHTML,
+      );
+      const tag = tagOf(key);
+      expect(tag?.textContent, key).toBe("Bot");
+      expect(tag?.getAttribute("aria-hidden"), key).toBe("true");
+      expect(tag?.previousElementSibling, `${key}: after the title`).toBe(
+        rowOf(key).querySelector(".entry-title"),
+      );
+    }
+    expect(openName(rowOf("s:sess_bot")), "the name stays the row's title").toBe(
+      "Open Release watcher",
+    );
+    expect(rowOf("s:sess_owned").querySelector(".entry-lead"), "a chat has no lead").toBeNull();
+    expect(tagOf("s:sess_owned"), "nor a tag").toBeNull();
+  });
+
+  it("asks before deleting, naming the Bot's rules and its memory file, then deletes it", async () => {
+    await render({ sessions: [botRecord], runs: [{ ...runRow, parent_chat_id: "c-bot-r" }] });
+    rowOf("b:c-bot-r").querySelector<HTMLElement>("[data-history-delete]")!.click();
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+    });
+    expect(loadBotDispatch).toHaveBeenCalledWith("c-bot-r");
+    expect(confirmMock).toHaveBeenCalledWith({
+      title: "Delete this Bot?",
+      body: '"Weekly report" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and its memory file, 12.5 KB. It also deletes the workflow run it started.',
+      confirmLabel: "Delete",
+      variant: "destructive",
+    });
+    expect(deleteChatDispatch.mock.calls[0]?.[0]).toEqual({ id: "c-bot-r", impact: { chats: [] } });
+  });
+
+  it("still asks when the Bot cannot be read, naming what goes without numbers, then deletes it", async () => {
+    loadBotDispatch.mockImplementation(() => Promise.resolve(null));
+    await render({ sessions: [botSession], runs: [] });
+    rowOf("s:sess_bot").querySelector<HTMLElement>("[data-history-delete]")!.click();
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+    });
+    expect(loadBotDispatch).toHaveBeenCalledTimes(1);
+    expect(confirmMock).toHaveBeenCalledWith({
+      title: "Delete this Bot?",
+      body: '"Release watcher" and its stored history are removed for good. Deleting also removes this Bot\'s rules and its memory file.',
+      confirmLabel: "Delete",
+      variant: "destructive",
+    });
+    expect(deleteChatDispatch.mock.calls[0]?.[0]).toEqual({ id: "c-bot", impact: { chats: [] } });
+  });
+
+  it("asks a chat's question for a chat, reading no Bot", async () => {
+    await render({ sessions: [ownedRow], runs: [] });
+    rowOf("s:sess_owned").querySelector<HTMLElement>("[data-history-delete]")!.click();
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+    });
+    expect(confirmMock.mock.calls[0]?.[0].title).toBe("Delete this conversation?");
+    expect(loadBotDispatch).not.toHaveBeenCalled();
   });
 });
 

@@ -3,6 +3,7 @@ package marotte
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/cplieger/marotte/internal/rule"
@@ -134,7 +135,7 @@ var ErrBotDraft = errors.New("this Bot has not been created yet; create it to se
 // BotSetup is GET /api/bots/{id}: what the Bot's setup shows, read from its record. Field order is fieldalignment's.
 type BotSetup struct {
 	Bot *Bot `json:"bot"`
-	// Memory describes the memory file; nil while memory is off.
+	// Memory describes the memory file whenever it exists, whatever Bot.Memory says; nil before it is written.
 	Memory *BotMemoryStat `json:"memory,omitempty"`
 	Name   string         `json:"name"`
 	// Model and Effort are Chat.NextModel and Chat.NextEffort, the pick a bot_save sending them back leaves as it is.
@@ -218,7 +219,7 @@ type RuleTestWait struct {
 	Until  int64          `json:"until,omitempty"`
 }
 
-// BotMemoryStat is the memory file's size and last write, both 0 before the file exists.
+// BotMemoryStat is the memory file's size and last write.
 type BotMemoryStat struct {
 	Bytes int64 `json:"bytes"`
 	// UpdatedAt is the file's modification time in unix ms.
@@ -257,6 +258,8 @@ const botAttentionRuleFailed BotAttention = "rule_failed"
 // Bot's armed triggers.
 type BotSummary struct {
 	State BotState `json:"state"`
+	// Goal is GoalLine of the Bot's goal; absent when that is empty.
+	Goal string `json:"goal,omitempty"`
 	// NextRule names the rule of NextAt, NextTimedRule of NextTimedAt, IdleRule of IdleMinutes.
 	NextRule      string       `json:"next_rule,omitempty"`
 	NextTimedRule string       `json:"next_timed_rule,omitempty"`
@@ -274,12 +277,24 @@ type BotSummary struct {
 	RulesVersion int `json:"rules_version"`
 }
 
+// goalLineRunes is how much of the goal's first line GoalLine keeps.
+const goalLineRunes = 120
+
+// GoalLine is goal's first line, cut to goalLineRunes on a rune boundary.
+func GoalLine(goal string) string {
+	line, _, _ := strings.Cut(goal, "\n")
+	if runes := []rune(line); len(runes) > goalLineRunes {
+		return string(runes[:goalLineRunes])
+	}
+	return line
+}
+
 // summary is the header's view of b, lastTurnEndedAt being Chat.LastTurnEndedAt; nil for a nil b, a regular chat.
 func (b *Bot) summary(lastTurnEndedAt int64) *BotSummary {
 	if b == nil {
 		return nil
 	}
-	s := &BotSummary{State: b.state(), RulesVersion: b.RulesVersion}
+	s := &BotSummary{State: b.state(), Goal: GoalLine(b.Goal), RulesVersion: b.RulesVersion}
 	for i := range b.Rules {
 		r := &b.Rules[i]
 		if r.Status.LastFailure != nil {

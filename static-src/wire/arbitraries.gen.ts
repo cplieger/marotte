@@ -649,6 +649,7 @@ const arbModel = fc.letrec<{
   BotSummary: fc.record(
     {
       state: arbBotState,
+      goal: fc.string(),
       next_rule: fc.string(),
       next_timed_rule: fc.string(),
       idle_rule: fc.string(),

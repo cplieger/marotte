@@ -449,6 +449,10 @@ export const decodeBotSummary: Decoder<BotSummary> = (v) => {
     rules_version: reqNum(o, "rules_version", "$.bot_summary"),
   };
   {
+    const $v = own(o, "goal");
+    if ($v !== undefined && $v !== null) out.goal = reqStr(o, "goal", "$.bot_summary");
+  }
+  {
     const $v = own(o, "next_rule");
     if ($v !== undefined && $v !== null) out.next_rule = reqStr(o, "next_rule", "$.bot_summary");
   }

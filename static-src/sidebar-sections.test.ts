@@ -43,6 +43,7 @@ vi.mock("./composer-state.js", async (importOriginal) => ({
   initComposerState: vi.fn(),
   _resetComposerStateForTest: vi.fn(),
 }));
+vi.mock("./legacy-ui/announce.js", { spy: true });
 vi.mock("./context-menu.js", async (importOriginal) => ({
   ...(await importOriginal<typeof ContextMenu>()),
   showContextMenu: vi.fn(),
@@ -79,12 +80,24 @@ import {
 import * as tabsModule from "./tabs.js";
 import * as deviceView from "./device-view.js";
 import { showContextMenu } from "./context-menu.js";
+import { announce } from "./legacy-ui/announce.js";
 import { dragOwnsStrip, MOUSE_DRAG, REORDER_STILL_MS } from "./tabs-drag.js";
 import type { ContextMenuItem } from "./context-menu.js";
 import { LS_UI_STATE_KEY } from "./ls-keys.js";
 import { registerTabOpeners, _resetTabOpenersForTest } from "./tab-materialize.js";
 import { ingestTabsChanged, listTabs, _resetTabsSyncForTest } from "./tabs-sync.js";
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
+import { get, watchSession } from "./store.js";
+import { signal } from "@cplieger/reactive";
+import type { Session } from "./types.js";
+import type { BotSummary } from "./wire/types.gen.js";
+import { setClock } from "./locale-time.js";
+import { iconEl } from "./icon-el.js";
+import { ICON_MODEL_UI } from "./icons.js";
+import {
+  restoreBrowserLanguages,
+  setBrowserLanguages,
+} from "./__test-helpers__/browser-languages.js";
 import {
   bindTabsSync,
   fakeSubject,
@@ -321,6 +334,71 @@ describe("a section's header", () => {
     expect(b.getAttribute("aria-expanded")).toBe("true");
   });
 });
+
+const frame = (): Promise<void> =>
+  new Promise((r) => {
+    requestAnimationFrame(() => {
+      r();
+    });
+  });
+const pointerAt = (type: string, target: EventTarget, x: number, y: number): void => {
+  target.dispatchEvent(
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      isPrimary: true,
+      pointerId: 7,
+      pointerType: "mouse",
+      clientX: x,
+      clientY: y,
+      buttons: type === "pointerup" ? 0 : 1,
+    }),
+  );
+};
+/** Synthetic pointers have no capture to take, so the lists record it instead. */
+function stubPointerCapture(list: HTMLElement): void {
+  const captured = new Set<number>();
+  list.setPointerCapture = (id: number): void => {
+    captured.add(id);
+  };
+  list.releasePointerCapture = (id: number): void => {
+    captured.delete(id);
+  };
+  list.hasPointerCapture = (id: number): boolean => captured.has(id);
+}
+function unstubPointerCapture(list: HTMLElement): void {
+  for (const m of ["setPointerCapture", "releasePointerCapture", "hasPointerCapture"]) {
+    Reflect.deleteProperty(list, m);
+  }
+}
+const midY = (e: HTMLElement): number => {
+  const r = e.getBoundingClientRect();
+  return r.top + r.height / 2;
+};
+/** Lift `ref` past the slop, carry it to `toY`, and let the ghost's animation start and report. */
+const lift = async (ref: string, toY: number): Promise<HTMLElement> => {
+  const r = row(ref);
+  const x = r.getBoundingClientRect().left + 10;
+  pointerAt("pointerdown", r, x, midY(r));
+  pointerAt("pointermove", r, x, midY(r) + MOUSE_DRAG.slopPx + 2);
+  expect(dragOwnsStrip(), "a real drag is live").toBe(true);
+  pointerAt("pointermove", r, x, toY);
+  await frame();
+  await Promise.allSettled(
+    (document.querySelector(".tab-drag-ghost")?.getAnimations() ?? []).map((a) => a.ready),
+  );
+  await frame();
+  await frame();
+  return r;
+};
+/** Take the slot at `y`: a position report at an unchanged position, after the still window. */
+const slotAt = async (r: HTMLElement, y: number): Promise<void> => {
+  await new Promise((res) => {
+    setTimeout(res, REORDER_STILL_MS + 20);
+  });
+  pointerAt("pointermove", r, r.getBoundingClientRect().left + 10, y);
+  await frame();
+};
 
 /** Under reduced motion `slideBox` applies at once, so a fold's end state is readable at the press. */
 function stubReducedMotion(): void {
@@ -874,17 +952,6 @@ describe("a departing row", () => {
 });
 
 describe("a header's box and motion", () => {
-  /** Synthetic pointers have no capture to take, so the lists record it instead. */
-  function stubPointerCapture(list: HTMLElement): void {
-    const captured = new Set<number>();
-    list.setPointerCapture = (id: number): void => {
-      captured.add(id);
-    };
-    list.releasePointerCapture = (id: number): void => {
-      captured.delete(id);
-    };
-    list.hasPointerCapture = (id: number): boolean => captured.has(id);
-  }
   const mouse = (type: string, target: HTMLElement, dy = 0): void => {
     const r = target.getBoundingClientRect();
     target.dispatchEvent(
@@ -925,9 +992,7 @@ describe("a header's box and motion", () => {
     // Ends a drag a failed case left live, and outlasts its 80 ms click suppression.
     window.dispatchEvent(new Event("blur"));
     for (const id of ["tab-list", "pinned-list"]) {
-      for (const m of ["setPointerCapture", "releasePointerCapture", "hasPointerCapture"]) {
-        Reflect.deleteProperty(el(id), m);
-      }
+      unstubPointerCapture(el(id));
     }
     delete document.documentElement.dataset["pointer"];
   });
@@ -1042,12 +1107,6 @@ describe("a header's box and motion", () => {
   describe("a row's entry", () => {
     const refOf = (e: HTMLElement): string =>
       tabServer.subjects().find((s) => s.id === e.dataset["tabId"])?.ref ?? "";
-    const frame = (): Promise<void> =>
-      new Promise((r) => {
-        requestAnimationFrame(() => {
-          r();
-        });
-      });
     /** Every running animation and transition on the rows, finished or cancelled (a drag's settle
      *  timer cancels its own slide under load), then a frame: a `finished` promise resolves before
      *  its frame dispatches the animation events (Web Animations 1, "update animations"). */
@@ -1061,49 +1120,6 @@ describe("a header's box and motion", () => {
       );
       await frame();
     };
-    const pointerAt = (type: string, target: EventTarget, x: number, y: number): void => {
-      target.dispatchEvent(
-        new PointerEvent(type, {
-          bubbles: true,
-          cancelable: true,
-          isPrimary: true,
-          pointerId: 7,
-          pointerType: "mouse",
-          clientX: x,
-          clientY: y,
-          buttons: type === "pointerup" ? 0 : 1,
-        }),
-      );
-    };
-    const midY = (e: HTMLElement): number => {
-      const r = e.getBoundingClientRect();
-      return r.top + r.height / 2;
-    };
-    /** Lift `ref` past the slop, carry it to `toY`, and let the ghost's animation start and report. */
-    const lift = async (ref: string, toY: number): Promise<HTMLElement> => {
-      const r = row(ref);
-      const x = r.getBoundingClientRect().left + 10;
-      pointerAt("pointerdown", r, x, midY(r));
-      pointerAt("pointermove", r, x, midY(r) + MOUSE_DRAG.slopPx + 2);
-      expect(dragOwnsStrip(), "a real drag is live").toBe(true);
-      pointerAt("pointermove", r, x, toY);
-      await frame();
-      await Promise.allSettled(
-        (document.querySelector(".tab-drag-ghost")?.getAnimations() ?? []).map((a) => a.ready),
-      );
-      await frame();
-      await frame();
-      return r;
-    };
-    /** Take the slot at `y`: a position report at an unchanged position, after the still window. */
-    const slotAt = async (r: HTMLElement, y: number): Promise<void> => {
-      await new Promise((res) => {
-        setTimeout(res, REORDER_STILL_MS + 20);
-      });
-      pointerAt("pointermove", r, r.getBoundingClientRect().left + 10, y);
-      await frame();
-    };
-
     it.each<{ path: string; lifts: number; run: () => Promise<void> }>([
       {
         path: "a fold and an unfold",
@@ -1390,6 +1406,379 @@ describe("a header's box and motion", () => {
       expect(
         Number.parseFloat(getComputedStyle(chevron("pinned")).transitionDuration),
       ).toBeLessThan(0.001);
+    });
+  });
+});
+
+describe("the Bots section", () => {
+  beforeEach(() => {
+    stubReducedMotion();
+  });
+
+  /** Open each chat in turn as a Bot, the last one active. */
+  async function openBots(...refs: string[]): Promise<void> {
+    tabServer.markBots(...refs);
+    await openChats(...refs);
+  }
+
+  const refsIn = (listID: string): string[] => {
+    const byID = new Map(tabServer.subjects().map((s) => [s.id, s.ref]));
+    return [
+      ...el(listID).querySelectorAll<HTMLElement>(":scope > [data-tab-id]:not(.exiting)"),
+    ].map((r) => byID.get(r.dataset["tabId"] ?? "") ?? "");
+  };
+
+  it("sits between Pinned and History, its list a named vertical tablist", () => {
+    const kids = [...el("tab-sections").children].map((c) => c.id);
+    expect(kids.indexOf("bot-section")).toBe(kids.indexOf("pinned-section") + 1);
+    expect(kids.indexOf("history-section")).toBe(kids.indexOf("bot-section") + 1);
+    const list = el("bot-list");
+    expect(list.parentElement?.id).toBe("bot-section");
+    expect(list.getAttribute("role")).toBe("tablist");
+    expect(list.getAttribute("aria-label")).toBe("Bots");
+    expect(list.getAttribute("aria-orientation")).toBe("vertical");
+    expect(section("bot").getAttribute("aria-labelledby")).toBe("bot-section-name");
+    expect(toggle("bot").getAttribute("aria-controls")).toBe("bot-list");
+  });
+
+  it("is hidden, header and all, with no Bot, and shows with the first", async () => {
+    expect(section("bot").hidden, "the shipped markup").toBe(true);
+    await openChats("a");
+    expect(section("bot").hidden, "a regular chat is no Bot").toBe(true);
+    await openBots("x");
+    expect(section("bot").hidden).toBe(false);
+    expect(header("bot").hidden).toBe(false);
+    expect(refsIn("bot-list")).toEqual(["x"]);
+    expect(refsIn("tab-list")).toEqual(["a"]);
+    await closeTab(chatID("x"));
+    await paint();
+    expect(section("bot").hidden, "the last Bot closed").toBe(true);
+  });
+
+  it("is named Bots and described by its count of Bots", async () => {
+    await openBots("x");
+    expect(accessibleName(toggle("bot"))).toBe("Bots");
+    expect(description(toggle("bot"))).toBe("1 Bot");
+    await openBots("y");
+    expect(description(toggle("bot"))).toBe("2 Bots");
+    expect(toggle("bot").querySelector(".side-section-count")?.textContent).toBe("2");
+  });
+
+  it("tabs from Pinned's stop to the Bots header, then to the Bots stop", async () => {
+    await openChats("a", "p");
+    await setTabPinned(chatID("p"), true);
+    await openBots("x");
+    row("p").focus();
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement).toBe(toggle("bot"));
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement).toBe(row("x"));
+  });
+
+  it("moves focus to Pinned's stop on Delete of the only Bot", async () => {
+    await openChats("p");
+    await setTabPinned(chatID("p"), true);
+    await openBots("x");
+    row("x").focus();
+    await press("{Delete}");
+    expect(section("bot").hidden).toBe(true);
+    expect(document.activeElement).toBe(row("p"));
+  });
+
+  it("stores its fold under bots and shows a hidden waiting Bot on its folded header", async () => {
+    await openBots("x", "y");
+    await openChats("a");
+    toggle("bot").click();
+    await paint();
+    expect(storedFolds()).toEqual({ bots: true });
+    expect(hiddenRefs("bot-list")).toEqual(["x", "y"]);
+    setTabStatus(chatID("x"), "input");
+    await paint();
+    expect(toggle("bot").querySelector<HTMLElement>(".side-section-dot")?.dataset["status"]).toBe(
+      "input",
+    );
+    expect(description(toggle("bot"))).toBe("2 Bots, one needs a decision");
+  });
+
+  it("leads with the Bot glyph until a turn gives its dot a state, the name kept in place", async () => {
+    await openChats("a");
+    await openBots("x");
+    await paint();
+    const icon = row("x").querySelector<HTMLElement>(":scope > .tab-icon");
+    const dot = row("x").querySelector<HTMLElement>(":scope > .tab-status-dot");
+    const sr = row("x").querySelector<HTMLElement>(".tab-status-sr");
+    // From the row's own edge: a row entering the strip is still sliding in.
+    const nameLeft = (ref: string): number =>
+      (row(ref).querySelector(".tab-name")?.getBoundingClientRect().left ?? NaN) -
+      row(ref).getBoundingClientRect().left;
+    expect(icon, "the glyph").not.toBeNull();
+    expect(icon?.getAttribute("aria-hidden")).toBe("true");
+    expect(icon?.firstElementChild?.isEqualNode(iconEl(ICON_MODEL_UI)), "the model icon").toBe(
+      true,
+    );
+    expect(row("x").firstElementChild, "the dot leads, the glyph after it").toBe(dot);
+    expect(icon?.getClientRects().length, "the glyph on the first paint").toBe(1);
+    expect(dot?.getClientRects().length, "the dot on the first paint").toBe(0);
+    expect(sr?.textContent, "no idle word on the first paint").toBe("");
+    const shown = (status: "idle" | "working" | "done" | "failed" | "input" | "waiting"): void => {
+      setTabStatus(chatID("x"), status);
+      expect(icon?.getClientRects().length, `the glyph at ${status}`).toBe(
+        status === "idle" ? 1 : 0,
+      );
+      expect(dot?.getClientRects().length, `the dot at ${status}`).toBe(status === "idle" ? 0 : 1);
+      expect(nameLeft("x"), `the name at ${status}`).toBeCloseTo(nameLeft("a"), 1);
+    };
+    // A Bot that never ran reads idle from the chat's dot rule: the glyph, and no idle word.
+    shown("idle");
+    expect(sr?.textContent).toBe("");
+    for (const status of ["working", "input", "waiting", "done", "failed"] as const) {
+      shown(status);
+    }
+    shown("idle");
+  });
+
+  describe("a Bot row's meta", () => {
+    const headers = signal(new Map<string, BotSummary>());
+    const live = signal(new Set<string>());
+    const asSession = (
+      id: string,
+      bot: BotSummary | undefined,
+      on: boolean,
+    ): Session | undefined =>
+      bot === undefined
+        ? undefined
+        : ({ id, bot, turns: new Map(), turn_open: on } as unknown as Session);
+
+    const summary = (over: Partial<BotSummary> = {}): BotSummary => ({
+      state: "active",
+      idle_minutes: 0,
+      rules: 1,
+      rules_version: 1,
+      ...over,
+    });
+    const setHeader = (ref: string, bot: BotSummary): void => {
+      headers.value = new Map([...headers.value, [ref, bot]]);
+    };
+    const meta = (ref: string): HTMLElement | null => row(ref).querySelector(".tab-meta");
+    const metaText = (ref: string): string => meta(ref)?.textContent ?? "";
+
+    beforeEach(() => {
+      setBrowserLanguages(["en-GB"]);
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+      // Monday 16 November 2026, 14:00:30.
+      vi.setSystemTime(new Date(2026, 10, 16, 14, 0, 30));
+      vi.mocked(watchSession).mockImplementation((id: string) =>
+        asSession(id, headers.value.get(id), live.value.has(id)),
+      );
+      vi.mocked(get).mockImplementation((id: string) =>
+        asSession(id, headers.peek().get(id), live.peek().has(id)),
+      );
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.mocked(watchSession).mockReset();
+      vi.mocked(watchSession).mockReturnValue(undefined);
+      vi.mocked(get).mockReset();
+      vi.mocked(get).mockReturnValue(undefined);
+      headers.value = new Map();
+      live.value = new Set();
+      restoreBrowserLanguages();
+    });
+
+    it("trails the name with the next time and repaints it on the minute tick only", async () => {
+      setHeader("x", summary({ next_at: new Date(2026, 10, 16, 14, 4, 45).getTime() }));
+      await openBots("x");
+      const name = row("x").querySelector(".tab-name");
+      const close = row("x").querySelector(".tab-close");
+      const m = meta("x");
+      expect(m).not.toBeNull();
+      expect(name?.compareDocumentPosition(m as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(m?.compareDocumentPosition(close as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(metaText("x")).toBe("in 5 min");
+      // 14:00:46 is 3 min 59 s before it: no repaint until the minute.
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(metaText("x")).toBe("in 5 min");
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(metaText("x")).toBe("in 4 min");
+    });
+
+    it("turns Due on the tick once next_at has come", async () => {
+      setHeader("x", summary({ next_at: new Date(2026, 10, 16, 14, 1).getTime() }));
+      await openBots("x");
+      expect(metaText("x")).toBe("in 1 min");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(metaText("x")).toBe("Due");
+    });
+
+    it("repaints from the header as it changes, Rule failed in amber", async () => {
+      setHeader("x", summary({ state: "draft" }));
+      await openBots("x");
+      expect(metaText("x")).toBe("Draft");
+      setHeader("x", summary({ state: "paused" }));
+      await paint();
+      expect(metaText("x")).toBe("Paused");
+      expect(meta("x")?.classList.contains("is-warn")).toBe(false);
+      setHeader("x", summary({ attention: "rule_failed" }));
+      await paint();
+      expect(metaText("x")).toBe("Rule failed");
+      expect(meta("x")?.classList.contains("is-warn")).toBe(true);
+      setHeader("x", summary({ next_at: new Date(2026, 10, 16, 16, 30).getTime() }));
+      await paint();
+      expect(metaText("x")).toBe("16:30");
+      expect(meta("x")?.classList.contains("is-warn")).toBe(false);
+    });
+
+    const setLive = (ref: string, on: boolean): void => {
+      const next = new Set(live.value);
+      if (on) {
+        next.add(ref);
+      } else {
+        next.delete(ref);
+      }
+      live.value = next;
+    };
+    const idleOnly = (): BotSummary =>
+      summary({ next_at: new Date(2026, 10, 16, 13, 50).getTime(), idle_minutes: 30 });
+
+    it("hides an idle-only Bot's time while its turn is live, and shows Due once it ends", async () => {
+      setHeader("x", idleOnly());
+      await openBots("x");
+      expect(metaText("x")).toBe("Due");
+      setLive("x", true);
+      setTabStatus(chatID("x"), "working");
+      expect(metaText("x")).toBe("");
+      setLive("x", false);
+      setTabStatus(chatID("x"), "done");
+      expect(metaText("x")).toBe("Due");
+    });
+
+    it("reads Due under an input dot with no live turn, as a run's ask after the turn ends", async () => {
+      setHeader("x", idleOnly());
+      await openBots("x");
+      setTabStatus(chatID("x"), "input");
+      expect(metaText("x")).toBe("Due");
+      expect(row("x").dataset["tooltip"]).not.toContain("end of this turn");
+    });
+
+    it("reads no time under an input dot while its own turn is live", async () => {
+      setHeader("x", idleOnly());
+      setLive("x", true);
+      await openBots("x");
+      setTabStatus(chatID("x"), "input");
+      expect(metaText("x")).toBe("");
+      expect(row("x").dataset["tooltip"]).toContain("end of this turn");
+    });
+
+    it("repaints when the turn ends while the dot stays input", async () => {
+      setHeader("x", idleOnly());
+      setLive("x", true);
+      await openBots("x");
+      setTabStatus(chatID("x"), "input");
+      expect(metaText("x")).toBe("");
+      setLive("x", false);
+      await paint();
+      expect(metaText("x")).toBe("Due");
+    });
+
+    it("redraws its clock when the Clock choice changes", async () => {
+      setHeader("x", summary({ next_at: new Date(2026, 10, 16, 16, 30).getTime() }));
+      await openBots("x");
+      expect(metaText("x")).toBe("16:30");
+      setClock("h12");
+      try {
+        // en-GB pads the 12-hour hour: "04:30 pm".
+        expect(metaText("x")).toMatch(/^0?4:30\spm$/iu);
+      } finally {
+        setClock("auto");
+      }
+    });
+
+    it("shows no meta with no time, and none on a regular chat", async () => {
+      setHeader("x", summary({ rules: 2 }));
+      await openBots("x");
+      await openChats("a");
+      expect(metaText("x")).toBe("");
+      expect(meta("x")?.hidden, "an empty meta takes no room").toBe(true);
+      expect(meta("a")).toBeNull();
+    });
+
+    it("shows no meta before the Bot's header is held", async () => {
+      await openBots("x");
+      expect(metaText("x")).toBe("");
+      setHeader("x", summary({ next_at: new Date(2026, 10, 16, 14, 3, 30).getTime() }));
+      await paint();
+      expect(metaText("x")).toBe("in 3 min");
+    });
+
+    it("gives the name, the goal, the next rule and the rules on in its tooltip", async () => {
+      setHeader(
+        "x",
+        summary({
+          goal: "Sort the inbox every morning.",
+          next_at: new Date(2026, 10, 22, 14, 0).getTime(),
+          next_rule: "Weekly fallback",
+          rules: 3,
+        }),
+      );
+      await openBots("x");
+      const name = row("x").querySelector(".tab-name")?.textContent ?? "";
+      expect(row("x").dataset["tooltip"]).toBe(
+        `${name} · Sort the inbox every morning. · Next: Weekly fallback, Sun 14:00 · 3 rules on`,
+      );
+      expect(metaText("x")).toBe("Sun 14:00");
+    });
+  });
+
+  describe("a dragged Bot row", () => {
+    beforeEach(() => {
+      vi.unstubAllGlobals();
+      vi.mocked(announce).mockClear();
+      stubPointerCapture(el("bot-list"));
+    });
+
+    afterEach(() => {
+      unstubPointerCapture(el("bot-list"));
+    });
+
+    /** Open a and b, pin p, and open the Bots x and y, every section unfolded. */
+    async function arrange(): Promise<void> {
+      await openChats("a", "b", "p");
+      await setTabPinned(chatID("p"), true);
+      await openBots("x", "y");
+      await paint();
+    }
+
+    it.each([
+      { over: "an Open row", y: (): number => midY(row("a")) },
+      { over: "the Pinned header", y: (): number => midY(header("pinned")) },
+    ])("sends nothing and announces Move cancelled on a release over $over", async ({ y }) => {
+      await arrange();
+      const r = await lift("y", y());
+      await slotAt(r, y());
+      expect(refsIn("bot-list"), "the preview moved the row").toEqual(["y", "x"]);
+      pointerAt("pointerup", r, r.getBoundingClientRect().left + 10, y());
+      await paint();
+      expect(tabServer.sentOfType("reorder_tabs")).toHaveLength(0);
+      expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Move cancelled");
+      expect(refsIn("bot-list")).toEqual(["x", "y"]);
+    });
+
+    it("lands last among the Bots on a release below the sections, every other section kept", async () => {
+      await arrange();
+      const tailY = el("tab-sections").getBoundingClientRect().bottom - 4;
+      expect(tailY, "the column has an empty tail").toBeGreaterThan(
+        section("bot").getBoundingClientRect().bottom,
+      );
+      const r = await lift("x", tailY);
+      pointerAt("pointerup", r, r.getBoundingClientRect().left + 10, tailY);
+      await paint();
+      expect(tabServer.sentOfType("reorder_tabs")[0]?.payload["order"]).toEqual(
+        ["a", "b", "p", "y", "x"].map(chatID),
+      );
+      expect(refsIn("bot-list")).toEqual(["y", "x"]);
+      expect(refsIn("tab-list")).toEqual(["a", "b"]);
+      expect(refsIn("pinned-list")).toEqual(["p"]);
     });
   });
 });

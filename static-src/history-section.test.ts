@@ -9,7 +9,8 @@ import { settingsPayload } from "./__test-helpers__/settings.js";
 import { makeSession } from "./__test-helpers__/model.js";
 import type { Signal } from "@cplieger/reactive";
 import type { Session } from "./types.js";
-import type { ChatHeader, RecentClose } from "./wire/types.gen.js";
+import type { BotSetup, ChatHeader, RecentClose } from "./wire/types.gen.js";
+import { botSetup } from "./__test-helpers__/bot-setup.js";
 import type * as Router from "./router.js";
 import type * as History from "./history.js";
 import type * as Store from "./store.js";
@@ -111,7 +112,7 @@ vi.mock("./api-client.js", async (importOriginal) => {
 import { adoptRetention } from "./retention.js";
 import { formatClock, formatShortDate, formatWeekdayStamp, setClock } from "./locale-time.js";
 import { iconEl } from "./icon-el.js";
-import { ICON_TAB_CHAT, ICON_TRASH } from "./icons.js";
+import { ICON_MODEL_UI, ICON_TAB_CHAT, ICON_TRASH } from "./icons.js";
 import { TOUCH_SLOP_PX } from "./context-hold.js";
 import { LS_UI_STATE_KEY } from "./ls-keys.js";
 import {
@@ -206,6 +207,10 @@ afterEach(async () => {
   if (document.querySelector(".tab-context-menu") !== null) {
     document.querySelector<HTMLElement>(".tab-context-item")?.focus();
     await userEvent.keyboard("{Escape}");
+  }
+  // A confirm a failed case left open would take the next case's keys.
+  if (ask() !== null) {
+    await answer("Cancel");
   }
   // A hold a case left pressed: its lift listener goes with the pointer.
   window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 7, pointerType: "touch" }));
@@ -1326,11 +1331,31 @@ describe("the touch hold on a closed row", () => {
 });
 
 /** What `/api/sessions` answers, at the network seam: the runs each chat launched, which its
- *  delete deletes too; null answers 503. */
-function stubSessions(runs: { chat: string; id: string }[] | null): void {
+ *  delete deletes too; null answers 503. `bots` is what `GET /api/bots/{id}` answers per Bot,
+ *  503 for any other. */
+/** The Bot ids `GET /api/bots/{id}` was asked for since the last `stubSessions`. */
+const botReads: string[] = [];
+
+function stubSessions(
+  runs: { chat: string; id: string }[] | null,
+  bots: Readonly<Record<string, BotSetup>> = {},
+): void {
+  botReads.length = 0;
   configureApi({
     fetchFn: (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const bot = /\/api\/bots\/([^/?]+)$/.exec(new URL(url, location.href).pathname);
+      if (bot !== null) {
+        const id = decodeURIComponent(bot[1] ?? "");
+        botReads.push(id);
+        return Promise.resolve(
+          Object.hasOwn(bots, id)
+            ? new Response(JSON.stringify(bots[id]), {
+                headers: { "content-type": "application/json" },
+              })
+            : new Response("{}", { status: 404 }),
+        );
+      }
       if (!url.includes("/api/sessions") || runs === null) {
         return Promise.resolve(new Response("{}", { status: 503 }));
       }
@@ -1570,6 +1595,214 @@ describe("deleting a closed chat from the History section", () => {
     await settle();
     expect(menus()).toHaveLength(0);
     expect(opens()).toHaveLength(0);
+  });
+});
+
+// A closed Bot is listed like any closed chat; its row says it is a Bot by its glyph, and in words.
+describe("a closed Bot's row", () => {
+  const botEntry = (ref: string, name: string, minutesAgo = 0): RecentClose => ({
+    ...entry(ref, name, minutesAgo),
+    bot: true,
+  });
+  const words = (): string => description(toggle());
+  const count = (): string | null | undefined =>
+    toggle().querySelector(".side-section-count")?.textContent;
+
+  it("leads with the Bot glyph from its entry alone, then its name and the time, with no tag", async () => {
+    await listed(botEntry("c-bot", "Inbox", 5), entry("c-a", "Alpha", 10));
+    unfold();
+    expect(h.headers.peek().has("c-bot"), "no header is held for it").toBe(false);
+    const bot = rowFor("Inbox");
+    const lead = bot.firstElementChild;
+    expect(lead?.tagName.toLowerCase()).toBe("svg");
+    expect(lead?.innerHTML, "the model pill's bot icon").toBe(iconEl(ICON_MODEL_UI).innerHTML);
+    expect(lead?.getAttribute("aria-hidden")).toBe("true");
+    expect(bot.querySelectorAll(".tab-status-dot"), "no ring beside the glyph").toHaveLength(0);
+    expect(
+      bot.querySelector(".bot-tag"),
+      "the glyph says Bot, so the name keeps the room",
+    ).toBeNull();
+    expect(bot.querySelector("bdi")?.nextElementSibling, "the time after the name").toBe(
+      bot.querySelector("time"),
+    );
+    expect(bot.querySelector("time")?.textContent).toBe(formatClock(T0 - 5 * 60_000));
+
+    const chat = rowFor("Alpha");
+    expect(chat.querySelector(".bot-tag"), "a chat row has no tag").toBeNull();
+    expect(chat.firstElementChild?.matches('.tab-status-dot[data-status="closed"]')).toBe(true);
+  });
+
+  it("is named Reopen <name> and described as a Bot closed at its time", async () => {
+    await listed(botEntry("c-bot", "Inbox", 5));
+    unfold();
+    const row = browser.getByRole("button", { name: "Reopen Inbox", exact: true }).element();
+    expect(row).toBe(rowFor("Inbox"));
+    const said = `Bot, closed at ${formatClock(T0 - 5 * 60_000)}`;
+    expect(description(row as HTMLElement)).toBe(said);
+    expect((row as HTMLElement).dataset["tooltip"]).toBe(`Reopen Inbox\n${said}`);
+  });
+
+  it("describes a Bot closed on an earlier day by its date", async () => {
+    const yesterday = new Date(2026, 10, 9, 22, 55).getTime();
+    await listed({ ref: "c-bot", name: "Inbox", closed_at: yesterday, bot: true });
+    unfold();
+    const row = rowFor("Inbox");
+    const said = `Bot, closed ${formatWeekdayStamp(yesterday)}`;
+    expect(description(row)).toBe(said);
+    expect(row.dataset["tooltip"]).toBe(`Reopen Inbox\n${said}`);
+  });
+
+  it("reopens the Bot into the Bots section", async () => {
+    tabServer.markBots("c-bot");
+    await closedElsewhere({ "c-bot": "Inbox" });
+    unfold();
+    const row = rowFor("Inbox");
+    expect(row.firstElementChild?.innerHTML, "the close listed it as a Bot").toBe(
+      iconEl(ICON_MODEL_UI).innerHTML,
+    );
+    row.click();
+    await settle();
+    await settleTabs();
+    expect(opens().map((o) => o.payload["ref"])).toEqual(["c-bot"]);
+    const tab = tabRow("c-bot");
+    expect(tab, "the reopened tab is drawn").not.toBeNull();
+    expect(el("bot-list").contains(tab), "in the Bots section").toBe(true);
+    expect(el("tab-list").contains(tab), "not in Open").toBe(false);
+    expect(getActiveTabId()).toBe(tabIdFor("chat", "c-bot"));
+  });
+
+  it("gives a closed Bot's name the room a closed chat's name gets on the 260px sidebar", async () => {
+    await listed(
+      botEntry("c-bot", "Keep every Go module current", 5),
+      entry("c-a", "Keep every npm package current", 5),
+    );
+    unfold();
+    expect(el("sidebar").getBoundingClientRect().width, "the desktop sidebar").toBeCloseTo(260, 0);
+    const width = (name: string): number =>
+      rowFor(name).querySelector("bdi")!.getBoundingClientRect().width;
+    const bot = width("Keep every Go module current");
+    expect(bot, "the name is cut, so its width is the room it gets").toBeLessThan(
+      rowFor("Keep every Go module current").querySelector("bdi")!.scrollWidth,
+    );
+    expect(bot).toBeGreaterThanOrEqual(width("Keep every npm package current") - 0.5);
+  });
+
+  it("counts chats and Bots apart in its header's words, the count all drawn rows", async () => {
+    await listed(
+      entry("c-a", "A"),
+      entry("c-b", "B"),
+      botEntry("c-x", "X"),
+      entry("c-c", "C"),
+      entry("c-d", "D"),
+    );
+    expect(count()).toBe("5");
+    expect(words()).toBe("4 chats and 1 Bot");
+    await listed(entry("c-a", "A"), botEntry("c-x", "X"), botEntry("c-y", "Y"));
+    expect(count()).toBe("3");
+    expect(words()).toBe("1 chat and 2 Bots");
+    await listed(botEntry("c-x", "X"));
+    expect(words()).toBe("1 Bot");
+    await listed(botEntry("c-x", "X"), botEntry("c-y", "Y"));
+    expect(words()).toBe("2 Bots");
+    await listed(entry("c-a", "A"), entry("c-b", "B"));
+    expect(words(), "chats alone keep their words").toBe("2 chats");
+  });
+
+  it("stays hidden at Days kept 0 with a closed Bot held, Bots included", async () => {
+    adoptRetention(settingsPayload({ chat_retention_days: 0 }));
+    await listed(entry("c-a", "Alpha"), botEntry("c-bot", "Inbox"));
+    expect(tabsModule.recentClosed(), "both entries are held").toHaveLength(2);
+    expect(section().hidden).toBe(true);
+    expect(rows()).toEqual([]);
+  });
+});
+
+describe("deleting a closed Bot from the History section", () => {
+  /** A Bot open then closed by another device, so the server's delete takes its entry out. */
+  async function closedBot(ref: string, name: string): Promise<void> {
+    tabServer.markBots(ref);
+    tabServer.trackRecent({ [ref]: name, "c-a": "Alpha" });
+    await tabServer.seed({ kind: "chat", ref }, { kind: "chat", ref: "c-a" });
+    tabServer.closeRemotely(tabServer.idFor("chat", "c-a"));
+    tabServer.closeRemotely(tabServer.idFor("chat", ref));
+    await settle();
+    unfold();
+  }
+  const body = (): string | null | undefined => ask()?.querySelector(".uip-ask-msg")?.textContent;
+
+  it("asks naming its rules and its memory file, then deletes it for good", async () => {
+    stubSessions([{ chat: "c-bot", id: "w-1" }], { "c-bot": botSetup(3, 12_800) });
+    await closedBot("c-bot", "Inbox");
+    deleteFor("Inbox").click();
+    const d = await askShown();
+    expect(d.querySelector(".uip-ask-title")?.textContent).toBe("Delete this Bot?");
+    expect(body()).toBe(
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 3 rules and its memory file, 12.5 KB. It also deletes the workflow run it started.',
+    );
+    expect(opens(), "the press reopens nothing").toHaveLength(0);
+    await answer("Delete");
+    expect(deletes().map((c) => c.payload)).toEqual([{ impact: { chats: [] } }]);
+    expect(rowNames()).toEqual(["Alpha"]);
+  });
+
+  it.each([
+    [
+      1,
+      null,
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule.',
+    ],
+    [
+      0,
+      2048,
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s memory file, 2.0 KB.',
+    ],
+    [
+      2,
+      0,
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules.',
+    ],
+    [0, null, '"Inbox" and its stored history are removed for good.'],
+  ])("with %i rules and memory %s, asks %j", async (rules, memory, want) => {
+    stubSessions([], { "c-bot": botSetup(rules, memory) });
+    await listed({ ...entry("c-bot", "Inbox"), bot: true });
+    unfold();
+    deleteFor("Inbox").click();
+    await askShown();
+    expect(body()).toBe(want);
+    await answer("Cancel");
+    expect(deletes()).toHaveLength(0);
+    expect(rowNames()).toEqual(["Inbox"]);
+  });
+
+  it("names a memory file left from before memory was turned off", async () => {
+    stubSessions([], { "c-bot": botSetup(1, 4096, false) });
+    await listed({ ...entry("c-bot", "Inbox"), bot: true });
+    unfold();
+    deleteFor("Inbox").click();
+    await askShown();
+    expect(body()).toBe(
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and its memory file, 4.0 KB.',
+    );
+    await answer("Cancel");
+    expect(deletes()).toHaveLength(0);
+  });
+
+  it("still asks when the Bot cannot be read, naming what goes without numbers, then deletes it", async () => {
+    stubSessions([]);
+    await closedBot("c-bot", "Inbox");
+    deleteFor("Inbox").click();
+    await askShown();
+    expect(botReads).toEqual(["c-bot"]);
+    expect(
+      vi.mocked(toastError).mock.calls.map((c) => c[0].startsWith("Could not read this Bot")),
+      "the failed read says so once",
+    ).toEqual([true]);
+    expect(body()).toBe(
+      '"Inbox" and its stored history are removed for good. Deleting also removes this Bot\'s rules and its memory file.',
+    );
+    await answer("Delete");
+    expect(deletes().map((c) => c.payload)).toEqual([{ impact: { chats: [] } }]);
+    expect(rowNames()).toEqual(["Alpha"]);
   });
 });
 

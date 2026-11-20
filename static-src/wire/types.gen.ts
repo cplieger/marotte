@@ -427,7 +427,7 @@ export interface BotEngine {
   ceiling_until?: number;
 }
 
-/** BotMemoryStat is the memory file's size and last write, both 0 before the file exists. */
+/** BotMemoryStat is the memory file's size and last write. */
 export interface BotMemoryStat {
   bytes: number;
   /** UpdatedAt is the file's modification time in unix ms. */
@@ -455,7 +455,7 @@ export interface BotSaveAnswer {
 /** BotSetup is GET /api/bots/{id}: what the Bot's setup shows, read from its record. Field order is fieldalignment's. */
 export interface BotSetup {
   bot: Bot | null;
-  /** Memory describes the memory file; nil while memory is off. */
+  /** Memory describes the memory file whenever it exists, whatever Bot.Memory says; nil before it is written. */
   memory?: BotMemoryStat;
   name: string;
   /** Model and Effort are Chat.NextModel and Chat.NextEffort, the pick a bot_save sending them back leaves as it is. */
@@ -473,6 +473,8 @@ export interface BotSetup {
  */
 export interface BotSummary {
   state: BotState;
+  /** Goal is GoalLine of the Bot's goal; absent when that is empty. */
+  goal?: string;
   /** NextRule names the rule of NextAt, NextTimedRule of NextTimedAt, IdleRule of IdleMinutes. */
   next_rule?: string;
   next_timed_rule?: string;

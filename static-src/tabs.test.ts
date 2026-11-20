@@ -72,11 +72,12 @@ vi.mock("./dom.js", async (importOriginal) => ({
           }
           return tl;
         }
-        if (prop === "pinnedList") {
-          let pl = document.getElementById("pinned-list");
+        if (prop === "pinnedList" || prop === "botList") {
+          const id = prop === "pinnedList" ? "pinned-list" : "bot-list";
+          let pl = document.getElementById(id);
           if (pl === null) {
             pl = document.createElement("div");
-            pl.id = "pinned-list";
+            pl.id = id;
             document.body.appendChild(pl);
           }
           return pl;
@@ -370,11 +371,11 @@ function paint(): Promise<void> {
   });
 }
 
-/** Every section's rows in DOM order, which is the strip's order: Open, then Pinned. */
+/** Every section's rows in DOM order, which is the strip's order: Open, Pinned, then Bots. */
 function rows(): HTMLElement[] {
   return [
     ...document.querySelectorAll<HTMLElement>(
-      "#tab-list [data-tab-id], #pinned-list [data-tab-id]",
+      "#tab-list [data-tab-id], #pinned-list [data-tab-id], #bot-list [data-tab-id]",
     ),
   ];
 }
@@ -407,7 +408,8 @@ beforeEach(() => {
   // Provide minimal DOM for renderDOM subscriber (tab-list element).
   document.body.innerHTML =
     '<div id="tab-sections"><section id="open-section"><div id="tab-list"></div></section>' +
-    '<section id="pinned-section" hidden><div id="pinned-list"></div></section></div>';
+    '<section id="pinned-section" hidden><div id="pinned-list"></div></section>' +
+    '<section id="bot-section" hidden><div id="bot-list"></div></section></div>';
 });
 
 afterEach(() => {
@@ -1698,6 +1700,43 @@ describe("a person's close goes through the close gate", () => {
     expect(hasTab("chat", "a")).toBe(false);
   });
 
+  it.each<{ gesture: string; act: (id: string) => void }>([
+    { gesture: "the ×", act: (id) => tapClose(id) },
+    {
+      gesture: "Delete",
+      act: (id) =>
+        rowEl(id).dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })),
+    },
+    {
+      gesture: "Backspace",
+      act: (id) =>
+        rowEl(id).dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true })),
+    },
+    {
+      gesture: "a middle-click",
+      act: (id) =>
+        rowEl(id).dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true })),
+    },
+  ])("closes a Bot row on $gesture through the gate, and the row leaves Bots", async ({ act }) => {
+    expect.assertions(5);
+    tabServer.markBots("x");
+    await openChats("a", "x");
+    await paint();
+    const id = chatID("x");
+    expect(rowEl(id).parentElement?.id).toBe("bot-list");
+    const gate = vi.fn<Gate>(() => ({ verdict: Promise.resolve(true) }));
+    registerCloseGate(gate);
+
+    act(id);
+    await until(() => tabServer.sentOfType("close_tab").length === 1, "the close dispatched");
+    await settleTabs();
+
+    expect(gate).toHaveBeenCalledTimes(1);
+    expect(gate.mock.calls[0]?.[1]).toBe("x");
+    expect(hasTab("chat", "x")).toBe(false);
+    expect(await botRefs()).toEqual([]);
+  });
+
   it("never asks for a tab with no chat under it", async () => {
     expect.assertions(2);
     await openEditorView("/a.ts");
@@ -2629,6 +2668,17 @@ async function sectionRefs(): Promise<{ open: string[]; pinned: string[] }> {
   return { open: refsIn("tab-list"), pinned: refsIn("pinned-list") };
 }
 
+/** The Bots section's rendered rows as refs, departing rows excluded. */
+async function botRefs(): Promise<string[]> {
+  await paint();
+  const byID = new Map(tabServer.subjects().map((s) => [s.id, s.ref]));
+  return [
+    ...(document.getElementById("bot-list")?.querySelectorAll<HTMLElement>("[data-tab-id]") ?? []),
+  ]
+    .filter((e) => !e.classList.contains("exiting"))
+    .map((e) => byID.get(e.dataset["tabId"] ?? "") ?? "");
+}
+
 function rowEl(id: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-tab-id="${id}"]`);
 }
@@ -2841,6 +2891,70 @@ describe("tab sections", () => {
     });
     await settleTabs();
     expect(await sectionRefs()).toEqual({ open: ["b"], pinned: ["a"] });
+  });
+});
+
+describe("the Bots section", () => {
+  it("seats a Bot group in Bots and ranks it after Open and Pinned", async () => {
+    expect.assertions(3);
+    tabServer.markBots("x");
+    await openChats("x", "a", "p");
+    await setTabPinned(chatID("p"), true);
+    expect(await sectionRefs()).toEqual({ open: ["a"], pinned: ["p"] });
+    expect(await botRefs()).toEqual(["x"]);
+    expect(
+      tabsModule.openTabSubjects().map((s) => s.ref),
+      "the projection's order",
+    ).toEqual(["a", "p", "x"]);
+  });
+
+  it("carries a Bot's sub-tabs into Bots behind it", async () => {
+    expect.assertions(2);
+    tabServer.markBots("x");
+    await openChat("x");
+    await openTab({ kind: "chat", ref: "kid", parent: chatID("x") });
+    await openChat("a");
+    expect(await botRefs()).toEqual(["x", "kid"]);
+    expect(await sectionRefs()).toEqual({ open: ["a"], pinned: [] });
+  });
+
+  it("answers a drop inside Bots with Bots' heads and keeps every other section's groups", async () => {
+    expect.assertions(4);
+    tabServer.markBots("x", "y");
+    await openChats("a", "x", "y", "p");
+    await setTabPinned(chatID("p"), true);
+    expect(commitDrop?.([chatID("y"), chatID("x")])).toEqual([chatID("y"), chatID("x")]);
+    await settleTabs();
+    expect(tabServer.sentOfType("reorder_tabs")[0]?.payload["order"]).toEqual([
+      chatID("a"),
+      chatID("p"),
+      chatID("y"),
+      chatID("x"),
+    ]);
+    expect(await sectionRefs()).toEqual({ open: ["a"], pinned: ["p"] });
+    expect(await botRefs()).toEqual(["y", "x"]);
+  });
+
+  it("re-seats Bots on an order another device sent", async () => {
+    expect.assertions(1);
+    tabServer.markBots("x", "y");
+    await openChats("a", "x", "y");
+    tabServer.emitRaw({
+      order: [chatID("y"), chatID("a"), chatID("x")],
+      version: tabServer.version() + 1,
+    });
+    await settleTabs();
+    expect(await botRefs()).toEqual(["y", "x"]);
+  });
+
+  it("drops a Bot row a remote close names in removed_ids", async () => {
+    expect.assertions(2);
+    tabServer.markBots("x", "y");
+    await openChats("a", "x", "y");
+    tabServer.closeRemotely(chatID("x"));
+    await settleTabs();
+    expect(await botRefs()).toEqual(["y"]);
+    expect(await sectionRefs()).toEqual({ open: ["a"], pinned: [] });
   });
 });
 
@@ -3891,6 +4005,46 @@ describe("Move up / Move down in the chat menu", () => {
       chatID("p"),
     ]);
     await expectAnnounced("Moved Sea to position 1");
+  });
+
+  it("offers a Bot row a chat row's menu without Pin and with no Bot entry", async () => {
+    expect.assertions(1);
+    tabServer.markBots("x");
+    await openChats("a", "x");
+    expect((await menuFor("x")).map((i) => i.label)).toEqual([
+      "Move up",
+      "Move down",
+      "Rename\u2026",
+      "Export as Markdown",
+      "Export as JSON",
+      "Download Kiro session",
+    ]);
+  });
+
+  it("keeps a Bot inside Bots at either edge", async () => {
+    expect.assertions(4);
+    tabServer.markBots("x", "y");
+    await openChats("a", "x", "y", "p");
+    await setTabPinned(chatID("p"), true);
+    expect(item(await menuFor("x"), "Move up").disabled, "first in Bots, under Pinned").toBe(true);
+    expect(item(await menuFor("y"), "Move down").disabled, "last in Bots").toBe(true);
+    expect(item(await menuFor("p"), "Move down").disabled, "last in Pinned, above Bots").toBe(true);
+    expect(item(await menuFor("a"), "Move down").disabled, "last in Open").toBe(true);
+  });
+
+  it("moves a Bot inside Bots and counts its position there", async () => {
+    expect.assertions(2);
+    tabServer.markBots("x", "y");
+    await openChats("a", "x", "y");
+    renameTab(chatID("y"), "Why");
+    item(await menuFor("y"), "Move up").action();
+    await settleTabs();
+    expect(tabServer.sentOfType("reorder_tabs")[0]?.payload["order"]).toEqual([
+      chatID("a"),
+      chatID("y"),
+      chatID("x"),
+    ]);
+    await expectAnnounced("Moved Why to position 1");
   });
 
   it("disables both on a sub-tab, whose position is its parent's", async () => {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,7 +40,7 @@ func armed(id, name string, armedAt int64, triggers ...rule.Trigger) rule.Rule {
 }
 
 func activeBot(rules ...rule.Rule) *Bot {
-	return &Bot{Goal: "g", StartedAt: at(-time.Hour), Rules: rules}
+	return &Bot{StartedAt: at(-time.Hour), Rules: rules}
 }
 
 func botHeader(t *testing.T, c *Chat) BotSummary {
@@ -195,6 +196,7 @@ func TestChatHeader_TheBotsRuleFactsOnTheWire(t *testing.T) {
 		armed("r2", "Daily", at(0), atDaily("t2", "16:00")),
 	)}
 	c.Bot.RulesVersion = 3
+	c.Bot.Goal = "Answer animap's weekly questions.\nThen stop."
 	c.Bot.Rules[0].Status.LastFailure = &rule.Mark{At: at(time.Minute), Trigger: "t1", EventID: "e1"}
 	raw, err := json.Marshal(c.Header().Bot)
 	if err != nil {
@@ -208,7 +210,7 @@ func TestChatHeader_TheBotsRuleFactsOnTheWire(t *testing.T) {
 		"state": "active", "next_at": float64(at(130 * time.Minute)), "next_rule": "Check in",
 		"next_timed_at": float64(at(4 * time.Hour)), "next_timed_rule": "Daily",
 		"idle_minutes": float64(120), "idle_rule": "Check in", "rules": float64(2),
-		"attention": "rule_failed", "rules_version": float64(3),
+		"attention": "rule_failed", "rules_version": float64(3), "goal": "Answer animap's weekly questions.",
 	}
 	if !reflect.DeepEqual(keyed, want) {
 		t.Errorf("summary JSON = %s, want %v", raw, want)
@@ -224,6 +226,27 @@ func TestChatHeader_TheBotsRuleFactsOnTheWire(t *testing.T) {
 	}
 	if want := map[string]any{"state": "draft", "idle_minutes": float64(0), "rules": float64(0), "rules_version": float64(0)}; !reflect.DeepEqual(keyed, want) {
 		t.Errorf("a draft with no rules = %s, want %v", raw, want)
+	}
+}
+
+// The sidebar row's tooltip leads with the goal's first line, so the header carries it, cut like the role's
+// description; a goal with no text before its first line break carries none.
+func TestChatHeader_CarriesTheGoalsFirstLine(t *testing.T) {
+	long := strings.Repeat("é", 130)
+	cases := []struct{ name, goal, want string }{
+		{"one line", "Answer animap's weekly questions.", "Answer animap's weekly questions."},
+		{"the first of several lines", "Triage the inbox.\nLabel what is spam.", "Triage the inbox."},
+		{"a first line past 120 characters, cut on a rune boundary", long + "\nmore", strings.Repeat("é", 120)},
+		{"no goal", "", ""},
+		{"an empty first line", "\nTriage the inbox.", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Chat{ID: "c1", Bot: &Bot{Goal: tc.goal}}
+			if got := botHeader(t, c).Goal; got != tc.want {
+				t.Errorf("Header().Bot.Goal = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -89,7 +89,7 @@ import { ActionError, retryNetwork, type ActionErrorLike } from "./actions/index
 import { CLOSE_IMPACT_CHANGED, serverImpactOf } from "./actions/close-impact.js";
 import { newOpID } from "./transport.js";
 import { join as joinKey } from "@cplieger/keyenc";
-import { ICON_CLOSE, ICON_PIN_FILLED, ICON_TAB_SUBTAB } from "./icons.js";
+import { ICON_CLOSE, ICON_MODEL_UI, ICON_PIN_FILLED, ICON_TAB_SUBTAB } from "./icons.js";
 import { iconEl } from "./icon-el.js";
 import { activeView, setActiveView } from "./device-view.js";
 import { isSliding } from "./disclosure-row.js";
@@ -126,14 +126,26 @@ import { type Press, focusAs } from "./legacy-ui/scripted-focus.js";
 import type { ContextMenuItem } from "./context-menu.js";
 import { downloadChatExport } from "./chat-export.js";
 import { MAX_CHAT_NAME_UNITS, downloadKiroSession, renameChat } from "./actions/chat.js";
-import { get, getActiveId, getPaintedId, isEmptyChat, removeChat, setActive } from "./store.js";
+import {
+  get,
+  getActiveId,
+  getPaintedId,
+  isEmptyChat,
+  removeChat,
+  setActive,
+  turnLive,
+  watchSession,
+} from "./store.js";
+import { botRowMeta, botRowTooltip } from "./bot-row-meta.js";
+import { holdMinuteTick } from "./minute-tick.js";
+import { watchClock } from "./locale-time.js";
 import { relativeTime } from "./relative-time.js";
 import { adoptUnownedComposer, retargetComposer } from "./composer-state.js";
 import { info, error as toastError } from "./toast.js";
 import { BUS_TAB_CHANGED, emitBus } from "./bus.js";
 import { setPageTitle, clearPageTitle } from "./page-title.js";
 import type { ClosingChat } from "./close-busy.js";
-import type { CloseImpact, RecentClose } from "./wire/types.gen.js";
+import type { BotSummary, CloseImpact, RecentClose } from "./wire/types.gen.js";
 import { holdFields } from "./unsaved.js";
 
 // --- Types ---
@@ -508,12 +520,15 @@ function tabGroups(): TabRow[][] {
 }
 
 /** The sidebar section a group lives in, from its head's subject. A sub-tab is in its group's. */
-type SectionKey = "open" | "pinned";
+type SectionKey = "open" | "pinned" | "bots";
 
 /** Sections in the order they are drawn; a group's rank is its index here. */
-const SECTION_ORDER: readonly SectionKey[] = ["open", "pinned"];
+const SECTION_ORDER: readonly SectionKey[] = ["open", "pinned", "bots"];
 
 function sectionOf(head: TabRow): SectionKey {
+  if (head.subject.bot === true) {
+    return "bots";
+  }
   return head.subject.pinned ? "pinned" : "open";
 }
 
@@ -2238,6 +2253,78 @@ function paintTooltip(node: HTMLElement, name: string): void {
   }
 }
 
+const CLS_META = "tab-meta";
+
+function isBotRow(row: TabRow): boolean {
+  return row.subject.kind === "chat" && row.subject.bot === true;
+}
+
+/** The state a row's dot paints. `idle` is a chat's floor, not a state a Bot shows: its glyph
+ *  holds the slot until a turn gives the dot one. The row keeps `idle` for the folded header. */
+function shownStatus(row: TabRow, status: TabDotStatus | ""): TabDotStatus | "" {
+  return status === "idle" && isBotRow(row) ? "" : status;
+}
+
+/** Paint a row's tooltip, and a Bot row's meta beside it: both read its header, whether its turn
+ *  is live and the clock, so every writer of one paints the other. */
+function paintRowLabel(node: HTMLElement, row: TabRow): void {
+  if (!isBotRow(row)) {
+    paintTooltip(node, row.name);
+    return;
+  }
+  const s = get(row.subject.ref);
+  paintBotRow(node, row, s?.bot, s !== undefined && turnLive(s));
+}
+
+function paintBotRow(
+  node: HTMLElement,
+  row: TabRow,
+  bot: BotSummary | undefined,
+  working: boolean,
+): void {
+  const now = Date.now();
+  const view = bot === undefined ? { text: "", warn: false } : botRowMeta(bot, working, now);
+  const meta = node.querySelector<HTMLElement>(`.${CLS_META}`);
+  if (meta !== null) {
+    setText(meta, view.text);
+    meta.hidden = view.text === "";
+    meta.classList.toggle("is-warn", view.warn);
+  }
+  paintTooltip(node, bot === undefined ? row.name : botRowTooltip(row.name, bot, working, now));
+}
+
+/** Repaint every drawn Bot row from the store's headers, as the minute tick asks. */
+function paintBotRows(): void {
+  for (const row of state.tabs) {
+    const node = isBotRow(row) ? elementOf(row.subject.id) : null;
+    if (node !== null) {
+      paintRowLabel(node, row);
+    }
+  }
+}
+
+let releaseBotTick: (() => void) | null = null;
+
+/** Hold the minute tick while a Bot row is open, and repaint the Bot rows when a Bot's session
+ *  (its header or its turn) or the Clock choice moves. */
+function watchBotRows(s: State): void {
+  watchClock();
+  let open = false;
+  for (const row of s.tabs) {
+    if (isBotRow(row)) {
+      open = true;
+      watchSession(row.subject.ref);
+    }
+  }
+  paintBotRows();
+  if (open && releaseBotTick === null) {
+    releaseBotTick = holdMinuteTick(paintBotRows);
+  } else if (!open && releaseBotTick !== null) {
+    releaseBotTick();
+    releaseBotTick = null;
+  }
+}
+
 /** Paint one tab's dot: the CSS attribute, the tooltip and the screen-reader word. The word is a
  *  SEPARATE element after `.tab-name`: the accessible name follows DOM order, so inside the leading
  *  dot it would announce before the title. An empty status removes the attribute, so
@@ -2282,7 +2369,7 @@ export function setTabStatus(id: string, status: TabDotStatus | "", since?: numb
   }
   // From the ROW rather than the argument, so a since-less repaint of an unchanged
   // state keeps the age the row still holds instead of blanking the tooltip.
-  paintDot(node, row.subject.kind, status, row.dotSince);
+  paintDot(node, row.subject.kind, shownStatus(row, status), row.dotSince);
   // A folded header speaks for its hidden rows' dots, and a dot change queues no render.
   paintFolds();
 }
@@ -2695,6 +2782,8 @@ function registerModuleSubscribers(): void {
     }
   });
 
+  tabsEffect(watchBotRows);
+
   // DOM rendering, guarded on "no tab has ever opened" rather than "the store is empty": closing the
   // LAST tab restores both initial values, and an empty-store guard skipped the render that removes
   // the closed row.
@@ -2904,6 +2993,7 @@ function sectionLists(): readonly (SidebarSection & { readonly key: SectionKey }
     // Open's list holds the boot skeleton, so only its header hides.
     { ...tab, key: "open", list: $.tabList, emptyHides: "header" },
     { ...tab, key: "pinned", list: $.pinnedList, emptyHides: "section" },
+    { ...tab, key: "bots", list: $.botList, noun: "Bot", emptyHides: "section" },
   ];
 }
 
@@ -3066,7 +3156,7 @@ function seatRow(
     }
     // Beside the label it restates, so a rename cannot move one and leave the
     // other: renameTab writes the row and emit()s rather than touching the DOM.
-    paintTooltip(node, row.name);
+    paintRowLabel(node, row);
     let expectedNext: ChildNode | null = prev !== null ? prev.nextSibling : list.firstChild;
     while (
       expectedNext !== null &&
@@ -3240,6 +3330,24 @@ function createTabEl(row: TabRow): HTMLElement {
     // no state to show, so both start blank and 12-tabs.css reserves the slot so the name does not
     // move when `run-dots.ts` / `subagent-dots.ts` paint.
     paintDot(node, kind, row.dotStatus ?? (kind === "chat" ? "idle" : ""), row.dotSince);
+  } else if (isBotRow(row)) {
+    // The Bot glyph shares the leading slot with the dot as another kind's glyph does.
+    const icon = el(
+      "span",
+      { className: "tab-icon", "aria-hidden": "true" },
+      iconEl(ICON_MODEL_UI),
+    );
+    node.append(
+      statusDot,
+      icon,
+      runDot,
+      name,
+      el("span", { className: CLS_META }),
+      statusSR,
+      runSR,
+      close,
+    );
+    paintDot(node, kind, shownStatus(row, row.dotStatus ?? ""), row.dotSince);
   } else if (kind === "chat") {
     // A chat tab LEADS with its activity dot: the strip says what is happening in chats you are not
     // looking at.
@@ -3263,7 +3371,7 @@ function createTabEl(row: TabRow): HTMLElement {
   // attachTabInteraction wires click/keyboard AND drag, so the flag rides along.
   attachTabInteraction(node, id, row.subject.parent === "");
 
-  paintTooltip(node, row.name);
+  paintRowLabel(node, row);
 
   if (kind === "chat") {
     node.addEventListener("dblclick", (e) => {
@@ -3297,7 +3405,8 @@ function openTabMenu(node: HTMLElement, id: string, x: number, y: number): void 
     return;
   }
   const items: ContextMenuItem[] = [];
-  if (current.subject.parent === "") {
+  // A Bot has its own section, so it has no Pin.
+  if (current.subject.parent === "" && current.subject.bot !== true) {
     const pinned = current.subject.pinned;
     items.push({
       label: pinned ? "Unpin" : "Pin",

@@ -351,6 +351,7 @@ vi.mock("./dom.js", async (importOriginal) => {
           const ids: Record<string, string> = {
             tabList: "tab-list",
             pinnedList: "pinned-list",
+            botList: "bot-list",
             tabSections: "tab-sections",
           };
           if (Object.hasOwn(ids, prop)) {

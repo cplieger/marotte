@@ -8,10 +8,11 @@ import { $, setText } from "./dom.js";
 import { iconEl } from "./icon-el.js";
 import { type Press, lastPress } from "./legacy-ui/scripted-focus.js";
 import { bindContextPress } from "./context-hold.js";
-import { ICON_TRASH } from "./icons.js";
+import { ICON_MODEL_UI, ICON_TRASH } from "./icons.js";
 import { deleteClosedChat } from "./chat-delete.js";
 import { formatClock, formatShortDate, formatWeekdayStamp, watchClock } from "./locale-time.js";
 import { isRetentionEnabled, onRetentionChange } from "./retention.js";
+import type { SidebarSection } from "./section-header.js";
 import { sideSection } from "./side-section.js";
 import { watchSession } from "./store.js";
 import {
@@ -41,16 +42,20 @@ interface Row {
   drawn: string;
 }
 
-/** The entries the section draws: none while retention is off, since a chat closed then is deleted.
- *  A closed Bot survives that close, so the Bots change narrows this to its entries. */
+/** The entries the section draws: none while retention is off, closed Bots included; the History
+ *  page still lists a closed Bot then. */
 function drawnEntries(all: readonly RecentClose[], retentionOn: boolean): readonly RecentClose[] {
   return retentionOn ? all : [];
 }
 
-/** A row's leading mark: an open chat row's dot as an empty ring. A closed Bot's row takes the
- *  open Bot row's mark the same way once entries carry `bot`. */
-function rowMark(_entry: RecentClose): Element {
-  return statusDotEl("closed");
+/** A row's leading mark: the Bot glyph for a closed Bot, else an open chat row's dot as an empty ring. */
+function rowMark(entry: RecentClose): Element {
+  if (entry.bot !== true) {
+    return statusDotEl("closed");
+  }
+  const glyph = iconEl(ICON_MODEL_UI);
+  glyph.setAttribute("aria-hidden", "true");
+  return glyph;
 }
 
 /** Local midnight starting the day `ms` falls in. */
@@ -60,16 +65,21 @@ function dayStart(ms: number): number {
 }
 
 /** How a row names its close: the clock for a close on the day `today` starts, else the date (the
- *  year only when it differs), with what a reader hears for it. */
-function closedWhen(ms: number, today: number): { readonly short: string; readonly said: string } {
+ *  year only when it differs), with what a reader hears for it ("Bot, closed at 14:02" for a Bot). */
+function closedWhen(
+  ms: number,
+  today: number,
+  bot: boolean,
+): { readonly short: string; readonly said: string } {
+  const closed = bot ? "Bot, closed" : "Closed";
   if (dayStart(ms) === today) {
     const clock = formatClock(ms);
-    return { short: clock, said: `Closed at ${clock}` };
+    return { short: clock, said: `${closed} at ${clock}` };
   }
   const sameYear = new Date(ms).getFullYear() === new Date(today).getFullYear();
   return {
     short: formatShortDate(ms, { year: !sameYear }),
-    said: `Closed ${formatWeekdayStamp(ms)}`,
+    said: `${closed} ${formatWeekdayStamp(ms)}`,
   };
 }
 
@@ -158,7 +168,7 @@ export function initHistorySection(): void {
     const mark = side.noteFocus() ?? side.markRow(ref);
     deletePress.set(ref, lastPress());
     try {
-      if (await deleteClosedChat(ref, row.label)) {
+      if (await deleteClosedChat(ref, row.label, row.entry.bot === true)) {
         // History refreshes when it shows, so the chat leaves it too.
         refreshActiveView();
       }
@@ -219,7 +229,6 @@ export function initHistorySection(): void {
       id: `history-row-desc-${String(descSeq)}`,
     });
     button.setAttribute("aria-describedby", closedAt.id);
-    // A closed Bot's row takes this same Delete.
     const trash = iconEl(ICON_TRASH);
     trash.setAttribute("aria-hidden", "true");
     const remove = el(
@@ -238,7 +247,7 @@ export function initHistorySection(): void {
     // A rename after the close changes the record, not the entry.
     const named = watchSession(entry.ref)?.name ?? entry.name;
     const label = named === "" ? "Untitled chat" : named;
-    const when = closedWhen(entry.closed_at, today);
+    const when = closedWhen(entry.closed_at, today, entry.bot === true);
     const drawn = `${label}\n${when.short}\n${when.said}`;
     if (row.drawn === drawn && row.time.dateTime !== "") {
       return;
@@ -281,7 +290,8 @@ export function initHistorySection(): void {
         rows.set(entry.ref, row);
       }
       paintRow(row, entry, today);
-      return { ref: entry.ref, li: row.li, controls: [row.button, row.remove] };
+      const noun: SidebarSection["noun"] = entry.bot === true ? "Bot" : "chat";
+      return { ref: entry.ref, li: row.li, controls: [row.button, row.remove], noun };
     });
     side.seat(seated);
     side.restoreFocus(mark, mark !== null && "ref" in mark ? deletePress.get(mark.ref) : undefined);

@@ -312,6 +312,35 @@ const SITES: readonly Site[] = [
     labelTol: BASELINE_PX,
   },
   {
+    id: "a closed Bot's glyph, name and time",
+    surface: surface("the sidebar"),
+    frame: ".history-row:has(> svg.ic-ui)",
+    sizes: [1180, 390],
+    must: [
+      /^icon-text: .*svg\.ic-ui/,
+      /^label: .*history-row-name$/,
+      /^label: .*history-row-time$/,
+    ],
+    labelTol: BASELINE_PX,
+  },
+  {
+    id: "a Bot row's glyph, name and meta",
+    surface: surface("the sidebar"),
+    frame: "#bot-list .tab",
+    sizes: [1180],
+    must: [
+      /^icon-text: .*tab-icon > svg\.ic-ui ~ .*tab-name/,
+      /^baseline: .*tab-name \| .*tab-meta/,
+    ],
+  },
+  {
+    id: "a closed Bot's History title and tag",
+    surface: surface("the History page"),
+    frame: ".entry:has(.bot-tag)",
+    sizes: [1180, 390],
+    must: [/^baseline: .*entry-title \| .*bot-tag/, /^box-text: .*bot-tag/],
+  },
+  {
     id: "a live run's name",
     surface: surface("the sidebar"),
     frame: ".runs-row",
@@ -416,28 +445,29 @@ describe("text and icon alignment", () => {
       if (!site.sizes.includes(vp.size)) {
         continue;
       }
-      it(`${site.id} at ${String(vp.w)}x${String(vp.h)}`, { timeout: 60_000 }, async () => {
-        await page.viewport(vp.w, vp.h);
-        const off: string[] = [];
-        for (const theme of THEMES) {
-          setTheme(theme);
-          await mountSurface(site.surface, vp.size, vp.tier);
-          await frames();
-          const got = measureSite(site);
-          for (const re of site.must) {
-            expect(
-              got.some((m) => re.test(m.what)),
-              `${theme}: a measurement matching ${String(re)}`,
-            ).toBe(true);
-          }
-          for (const m of got) {
-            if (Math.abs(m.delta) > m.tol) {
-              off.push(`${theme}: ${m.what} is ${String(m.delta)} px (within ${String(m.tol)})`);
+      for (const theme of THEMES) {
+        it(
+          `${site.id} at ${String(vp.w)}x${String(vp.h)} in ${theme}`,
+          { timeout: 60_000 },
+          async () => {
+            await page.viewport(vp.w, vp.h);
+            setTheme(theme);
+            await mountSurface(site.surface, vp.size, vp.tier);
+            await frames();
+            const got = measureSite(site);
+            for (const re of site.must) {
+              expect(
+                got.some((m) => re.test(m.what)),
+                `a measurement matching ${String(re)}`,
+              ).toBe(true);
             }
-          }
-        }
-        expect(off, `at DPR ${String(window.devicePixelRatio)}`).toEqual([]);
-      });
+            const off = got
+              .filter((m) => Math.abs(m.delta) > m.tol)
+              .map((m) => `${m.what} is ${String(m.delta)} px (within ${String(m.tol)})`);
+            expect(off, `at DPR ${String(window.devicePixelRatio)}`).toEqual([]);
+          },
+        );
+      }
     }
   }
 });
@@ -548,6 +578,7 @@ const ROW_TYPES: readonly { row: string; surface: Surface; sizes: readonly Size[
   { row: ".run-head", surface: surface("a run card"), sizes: [1180, 390] },
   { row: ".run-head", surface: surface("a run card's nested loop"), sizes: [1180, 390] },
   { row: ".history-row", surface: surface("the sidebar"), sizes: [1180, 390] },
+  { row: "#bot-list .tab", surface: surface("the sidebar"), sizes: [1180, 390] },
   { row: ".section-title-status-row", surface: surface("Settings, General"), sizes: [1180, 390] },
   { row: ".recipe-sched-btn", surface: surface("the workflow list"), sizes: [1180] },
   { row: ".tool-diff-stats", surface: surface("a turn"), sizes: [1180, 390] },

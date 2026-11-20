@@ -37,7 +37,7 @@ import { confirm } from "./confirm.js";
 import { labelForMode } from "./roles.js";
 import { applyOutcome } from "./tool-card.js";
 import type { ToolRenderInfo } from "./tool-schema.js";
-import { ICON_TAB_RUN, ICON_TRASH } from "./icons.js";
+import { ICON_MODEL_UI, ICON_TAB_RUN, ICON_TRASH } from "./icons.js";
 import { iconEl } from "./icon-el.js";
 import { historyLoadError, paneNote } from "./history-note.js";
 import { senderWords } from "./sent-by.js";
@@ -77,13 +77,17 @@ interface HistoryRow {
 /**
  * The row's second line when the agent declared no description: the owning chat's facts as `/api/sessions` states
  * them. Never the client's open chats, which hold only the chats with a tab and so lose a chat the moment it closes.
+ * A Bot's role is fixed, so "Bot" stands first in place of a mode label.
  */
 function chatFacts(s: ResumableSession): string[] {
   const facts: string[] = [];
+  if (s.bot === true) {
+    facts.push("Bot");
+  }
   if ((s.model ?? "") !== "") {
     facts.push(s.model ?? "");
   }
-  if ((s.current_mode_id ?? "") !== "") {
+  if (s.bot !== true && (s.current_mode_id ?? "") !== "") {
     facts.push(labelForMode(s.current_mode_id ?? ""));
   }
   const turns = s.turn_count ?? 0;
@@ -274,7 +278,12 @@ function toRows(sessions: ResumableSession[], runs: WorkflowRun[]): HistoryRow[]
       kind: "chat",
       title: s.title === "" ? "Untitled session" : s.title,
       updatedAt: s.updated_at,
-      sub: description !== "" ? description : chatFacts(s).join(" · "),
+      sub:
+        description === ""
+          ? chatFacts(s).join(" · ")
+          : s.bot === true
+            ? `Bot · ${description}`
+            : description,
       outcome: null,
       mark: "",
       runCount: launched.get(s.chat_id ?? "") ?? 0,
@@ -692,7 +701,9 @@ function openRow(row: HistoryRow, onGone: () => void): void {
 async function deleteRow(row: HistoryRow): Promise<boolean> {
   if (row.kind === "chat") {
     const chatID = row.session?.chat_id ?? "";
-    return chatID !== "" && confirmDeleteChat(chatID, row.title, row.runCount);
+    return (
+      chatID !== "" && confirmDeleteChat(chatID, row.title, row.runCount, row.session?.bot === true)
+    );
   }
   if (row.run === undefined) {
     return false;
@@ -712,6 +723,7 @@ function buildRow(row: HistoryRow, refresh: () => void): HTMLElement {
     key: row.key,
     title: row.title,
     lead: buildLead(row),
+    mark: row.session?.bot === true ? botTag() : undefined,
     time: row.updatedAt > 0 ? { ms: row.updatedAt } : undefined,
     sub: row.sub !== "" ? { kind: "line", text: row.sub } : undefined,
     actions: del === null ? undefined : [del],
@@ -730,13 +742,23 @@ function buildRow(row: HistoryRow, refresh: () => void): HTMLElement {
   return node;
 }
 
+/** The name's "Bot" tag; hidden from a reader, whose row says Bot in its facts. */
+function botTag(): HTMLElement {
+  return el("span", { className: "bot-tag", "aria-hidden": "true" }, "Bot");
+}
+
 /**
- * An empty slot for a run with nothing to state, so every Runs title starts at one offset; chats have no slot.
- * `.tool-icon` is the shared outcome vocabulary's DOM contract.
+ * An empty slot for a run with nothing to state, so every Runs title starts at one offset; a Bot leads with its
+ * glyph and other chats have no slot. `.tool-icon` is the shared outcome vocabulary's DOM contract.
  */
 function buildLead(row: HistoryRow): HTMLElement | undefined {
   if (row.kind !== "run") {
-    return undefined;
+    if (row.session?.bot !== true) {
+      return undefined;
+    }
+    const glyph = iconEl(ICON_MODEL_UI);
+    glyph.setAttribute("aria-hidden", "true");
+    return el("span", { className: "entry-lead" }, glyph);
   }
   if (row.mark !== "") {
     return el(

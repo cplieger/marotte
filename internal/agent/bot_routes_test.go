@@ -118,10 +118,13 @@ func TestBotSetupRoute_AnswersThinkingOffAsTheSwitchsOffStop(t *testing.T) {
 	}
 }
 
-func TestBotSetupRoute_StatesNoMemoryWhileItIsOff(t *testing.T) {
-	t.Parallel()
+func TestBotSetupRoute_StatesNoMemoryBeforeTheFileExists(t *testing.T) {
 	h, cs, _ := newTestHub()
-	seedSetupBot(t, cs, false)
+	seedSetupBot(t, cs, true)
+	_, file := botMemoryHome(t)
+	if _, err := os.Lstat(file); !os.IsNotExist(err) {
+		t.Fatalf("Setup: %s exists (%v), want no memory file", file, err)
+	}
 
 	rec := getRoute(t, h, "/api/bots/c1")
 
@@ -129,7 +132,29 @@ func TestBotSetupRoute_StatesNoMemoryWhileItIsOff(t *testing.T) {
 		t.Fatalf("GET /api/bots/c1 = %d %s, want 200", rec.Code, rec.Body)
 	}
 	if got := decodeBody[map[string]json.RawMessage](t, rec); got["memory"] != nil {
-		t.Errorf("memory = %s, want absent while memory is off", got["memory"])
+		t.Errorf("memory = %s, want absent before the file exists", got["memory"])
+	}
+}
+
+// The confirm for deleting a Bot names its memory file from this read, and the delete removes the notes whatever
+// the switch says, so the read states a file left from before memory was turned off.
+func TestBotSetupRoute_StatesTheMemoryFileWhileMemoryIsOff(t *testing.T) {
+	h, cs, _ := newTestHub()
+	seedSetupBot(t, cs, false)
+	at := time.UnixMilli(1_700_000_789_000)
+	writeBotNotes(t, "- left from before\n", at)
+
+	rec := getRoute(t, h, "/api/bots/c1")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/bots/c1 = %d %s, want 200", rec.Code, rec.Body)
+	}
+	got := decodeBody[marotte.BotSetup](t, rec)
+	if got.Bot == nil || got.Bot.Memory {
+		t.Errorf("bot = %+v, want memory off", got.Bot)
+	}
+	if got.Memory == nil || got.Memory.Bytes != int64(len("- left from before\n")) || got.Memory.UpdatedAt != at.UnixMilli() {
+		t.Errorf("memory = %+v, want %d bytes at %d", got.Memory, len("- left from before\n"), at.UnixMilli())
 	}
 }
 
@@ -212,6 +237,34 @@ func TestBotMemoryRoute_IsNotFoundWhileMemoryIsOff(t *testing.T) {
 func TestBotMemoryRoute_RefusesALinkedFile(t *testing.T) {
 	h, cs, _ := newTestHub()
 	seedSetupBot(t, cs, true)
+	linkBotNotes(t)
+
+	rec := getRoute(t, h, "/api/bots/c1/memory")
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("GET /api/bots/c1/memory through a link = %d, want 500", rec.Code)
+	}
+	if got := decodeBody[map[string]string](t, rec); got["text"] != "" {
+		t.Errorf("body = %s, want nothing read through the link", rec.Body)
+	}
+}
+
+// The setup read stats the memory file whatever the switch says, so a linked file fails it while memory is off too.
+func TestBotSetupRoute_RefusesALinkedMemoryFile(t *testing.T) {
+	h, cs, _ := newTestHub()
+	seedSetupBot(t, cs, false)
+	linkBotNotes(t)
+
+	rec := getRoute(t, h, "/api/bots/c1")
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("GET /api/bots/c1 with a linked memory file = %d %s, want 500", rec.Code, rec.Body)
+	}
+}
+
+// linkBotNotes makes c1's memory file a link to a secret beside KIRO_HOME's bots directory.
+func linkBotNotes(t *testing.T) {
+	t.Helper()
 	kiroHome, file := botMemoryHome(t)
 	secret := filepath.Join(kiroHome, "bot-routes-secret.json")
 	if err := os.WriteFile(secret, []byte(`{"token":"x"}`), 0o600); err != nil {
@@ -224,14 +277,5 @@ func TestBotMemoryRoute_RefusesALinkedFile(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(file)) })
 	if err := os.Symlink(filepath.Join("..", "..", "bot-routes-secret.json"), file); err != nil {
 		t.Fatal(err)
-	}
-
-	rec := getRoute(t, h, "/api/bots/c1/memory")
-
-	if rec.Code != http.StatusInternalServerError {
-		t.Errorf("GET /api/bots/c1/memory through a link = %d, want 500", rec.Code)
-	}
-	if got := decodeBody[map[string]string](t, rec); got["text"] != "" {
-		t.Errorf("body = %s, want nothing read through the link", rec.Body)
 	}
 }
