@@ -6,7 +6,9 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { userEvent } from "vitest/browser";
 import { initActions } from "./actions/boot.js";
+import { setAttachments } from "./actions/chat.js";
 import { ActionError, apiAction, defineAction, pendingCount } from "./actions/index.js";
+import { defineSwitchCommand } from "./actions/tabs.js";
 import { apiPost } from "./api-client.js";
 import { _resetForTest } from "./build-check.js";
 import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
@@ -31,12 +33,14 @@ const FAILED = "A change could not be saved, so marotte did not reload.";
 
 const saveRow = apiAction<undefined, unknown>({
   name: "build-check-writes-test.save_row",
+  effect: "write",
   request: () => ({ method: "POST", path: "/api/rows", body: {} }),
 });
 
 /** A write sent over the action's own fetch, as files.delete and forge.clone_repo send theirs. */
 const deleteRow = defineAction<undefined, undefined>({
   name: "build-check-writes-test.delete_row",
+  effect: "write",
   run: async (_args, signal) => {
     const r = await fetch("/api/rows/1", { method: "DELETE", signal });
     if (!r.ok) {
@@ -588,7 +592,7 @@ describe("a page whose reload is pending", () => {
 });
 
 describe("a composer draft the server refused", () => {
-  it("is seen when it is refused while the discard dialog is open: no reload, and the error is shown", async () => {
+  it("is seen when it is refused while the discard dialog is open: no reload, and the error names it", async () => {
     const message = field("textarea", "commit-message");
     holdFields("a commit message", [message]);
     await userEvent.type(message, "first");
@@ -613,7 +617,9 @@ describe("a composer draft the server refused", () => {
     await tasks(4);
     expect(reloads).toBe(0);
     expect(appRoot().inert).toBe(false);
-    expect(document.body.textContent).toContain(FAILED);
+    expect(document.body.textContent).toContain(
+      "Your message draft could not be saved, so marotte did not reload.",
+    );
     expect(box.value).toBe("half a thought");
   });
 
@@ -641,10 +647,23 @@ describe("a composer draft the server refused", () => {
     expect(draftsSent()).toEqual([{ text: "half a thought" }]);
   });
 
-  it("is named by the discard dialog and sent again before the person's reload", async () => {
-    await draftRefused("half a thought");
+  it("is named by the discard dialog, and Discard and reload never sends it again", async () => {
+    const box = await composerHolding("half a thought");
+    flushWrites();
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    void setAttachments.dispatch({ chatID: "c1", paths: ["a.txt"] });
+    sent[0]?.refuse();
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+    await tasks(2);
+    box.focus();
+    await userEvent.keyboard(", and more");
     connectTo(OTHER_BUILD);
 
+    // The click's blur queues the newer draft behind the attachment save still in flight.
     await userEvent.click(reloadButton());
     await vi.waitFor(() => {
       expect(dialog()).not.toBeNull();
@@ -652,19 +671,29 @@ describe("a composer draft the server refused", () => {
     expect(dialog()?.textContent).toContain("message draft");
     dialog()?.querySelector<HTMLButtonElement>(".uip-ask-ok")?.click();
     await vi.waitFor(() => {
-      expect(draftsSent()).toEqual([{ text: "half a thought" }, { text: "half a thought" }]);
+      expect(cover()).not.toBeNull();
     });
-    await nextTask();
-    expect(reloads).toBe(0);
-
+    await tasks(2);
     sent[1]?.answer();
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(3);
+    });
+    await tasks(2);
+    expect(reloads).toBe(0);
+    sent[2]?.answer();
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+    await tasks(2);
+    expect(draftsSent()).toEqual([
+      { text: "half a thought" },
+      { text: "half a thought, and more" },
+    ]);
   });
 
-  it("keeps the page with the error shown when it is refused again", async () => {
-    await draftRefused("half a thought");
+  it("over the server's 16 KiB draft limit does not keep Discard and reload from reloading", async () => {
+    // internal/marotte/domain_ids.go MaxDraftBytes: the server refuses every save of this text.
+    await draftRefused("x".repeat(16 * 1024 + 1));
     connectTo(OTHER_BUILD);
 
     await userEvent.click(reloadButton());
@@ -673,15 +702,61 @@ describe("a composer draft the server refused", () => {
     });
     dialog()?.querySelector<HTMLButtonElement>(".uip-ask-ok")?.click();
     await vi.waitFor(() => {
-      expect(draftsSent()).toHaveLength(2);
+      expect(reloads).toBe(1);
     });
-    sent[1]?.refuse();
+    expect(draftsSent()).toHaveLength(1);
+  });
+});
+
+describe("a silent background save the server refuses while a reload waits", () => {
+  it("releases the page with an error naming the attached files, and does not reload", async () => {
+    field("textarea", "prompt-input");
+    initComposerState();
+    restoreComposerState("c1");
+    void setAttachments.dispatch({ chatID: "c1", paths: ["a.txt"] });
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
     await vi.waitFor(() => {
-      expect(pendingCount()).toBe(0);
+      expect(cover()).not.toBeNull();
     });
-    await tasks(4);
+    sent[0]?.refuse();
+    await vi.waitFor(() => {
+      expect(appRoot().inert).toBe(false);
+    });
+    await tasks(2);
     expect(reloads).toBe(0);
-    expect(appRoot().inert).toBe(false);
-    expect(document.body.textContent).toContain(FAILED);
+    expect(document.body.textContent).toContain(
+      "Your list of attached files could not be saved, so marotte did not reload.",
+    );
+  });
+});
+
+describe("a read that fails while a reload waits", () => {
+  it("leaves the reload pending: a tab switch whose view does not load", async () => {
+    const switchTab = defineSwitchCommand(
+      {
+        begin: () => ({ gen: 0, from: "", history: null, covered: "" }),
+        settle: () => Promise.reject(new ActionError("gone", { status: 404 })),
+        revert: () => false,
+      },
+      10_000,
+    );
+    void saveRow.dispatch(undefined);
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await vi.waitFor(() => {
+      expect(cover()).not.toBeNull();
+    });
+    await expect(switchTab.dispatch({ to: "t2", subject: "" }).outcome).resolves.toMatchObject({
+      status: "error",
+    });
+    await tasks(2);
+    expect(appRoot().inert).toBe(true);
+    sent[0]?.answer();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
   });
 });

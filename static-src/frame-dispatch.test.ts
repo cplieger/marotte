@@ -543,6 +543,7 @@ describe("frame-batch", () => {
       make: (seen: (busy: boolean) => void) =>
         actions.defineAction<undefined, undefined>({
           name: "frame-batch.define",
+          effect: "write",
           run: () => {
             seen(store.isBusy(chatID));
             return Promise.resolve(undefined);
@@ -554,6 +555,7 @@ describe("frame-batch", () => {
       make: (seen: (busy: boolean) => void) =>
         actions.apiAction<undefined, undefined>({
           name: "frame-batch.api",
+          effect: "write",
           request: () => {
             seen(store.isBusy(chatID));
             return { method: "POST", path: "/api/frame-batch-probe" };
@@ -565,6 +567,7 @@ describe("frame-batch", () => {
       make: (seen: (busy: boolean) => void) =>
         actions.transportAction<undefined>({
           name: "frame-batch.transport",
+          effect: "write",
           command: () => {
             seen(store.isBusy(chatID));
             return { type: "cancel" as const, chat_id: chatID };

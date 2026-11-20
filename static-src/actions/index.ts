@@ -26,30 +26,33 @@ function afterFrames<D extends { optimistic?: ((args: never) => unknown) | undef
   };
 }
 
-/** The defineActions declared `readOnly`. */
-const readOnly = new Set<string>();
-/** Each apiAction's test of whether a dispatch's request is a GET. */
-const readsByRequest = new Map<string, (args: unknown) => boolean>();
+/** What a dispatch does to the server. `"write"`: it changes what the server keeps (a setting, a
+ *  file, a chat, a run, a tab, a sign-in), so its failure is a change the person would lose, and it
+ *  fails a pending reload (page-reload.ts). `"read"`: it only loads, checks or refreshes what the
+ *  page shows, which a reload does again. Required, with no default, on every action. */
+type Effect = "read" | "write";
 
-/** Whether `instance` is a dispatch that can change the server: an apiAction whose request is not a
- *  GET, any transportAction, and any defineAction not declared `readOnly`. */
-export function changesServer(instance: ActionInstance): boolean {
-  const isRead = readsByRequest.get(instance.name);
-  if (isRead !== undefined) {
-    return instance.sensitive === true || !isRead(instance.args);
-  }
-  return !readOnly.has(instance.name);
+/** A defineAction's definition with its effect. */
+export type EffectDefinition<TArgs, TResult, TOp = unknown> = ActionDefinition<
+  TArgs,
+  TResult,
+  TOp
+> & {
+  readonly effect: Effect;
+};
+
+const effects = new Map<string, Effect>();
+
+/** Whether `instance` is a dispatch of an action declared `effect: "write"`. */
+export function isWrite(instance: ActionInstance): boolean {
+  return effects.get(instance.name) === "write";
 }
 
-/** `readOnly`: a dispatch changes nothing on the server, so its failure keeps no pending reload
- *  from happening (page-reload.ts). Without it the action counts as a write. */
 export function defineAction<TArgs, TResult, TOp = unknown>(
-  def: ActionDefinition<TArgs, TResult, TOp> & { readonly readOnly?: true },
+  def: EffectDefinition<TArgs, TResult, TOp>,
 ): Action<TArgs, TResult> {
-  const { run, readOnly: reads, ...rest } = def;
-  if (reads === true) {
-    readOnly.add(def.name);
-  }
+  const { run, effect, ...rest } = def;
+  effects.set(def.name, effect);
   return libDefineAction(
     captureSubjectNames<TArgs, ActionDefinition<TArgs, TResult, TOp>>(
       afterFrames({
@@ -65,17 +68,16 @@ export function defineAction<TArgs, TResult, TOp = unknown>(
 
 /** A GET's dispatch carries read-gate.ts's signal: once reads stop it settles cancelled, unsent or
  *  aborted, which fires no notification and neither `onSuccess` nor `onError`. `request` also runs
- *  at dispatch and at settle (`changesServer`), to read the method, so it must build the spec and
- *  nothing else. */
+ *  at dispatch, to read the method, so it must build the spec and nothing else. */
 export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
-  def: ApiActionDefinition<TArgs, TResult, TOp>,
+  def: ApiActionDefinition<TArgs, TResult, TOp> & { readonly effect: Effect },
 ): Action<TArgs, TResult> {
-  const { request } = def;
-  readsByRequest.set(def.name, (args) => request(args as TArgs).method === "GET");
+  const { request, effect, ...rest } = def;
+  effects.set(def.name, effect);
   const action = libApiAction(
-    captureSubjectNames<TArgs, typeof def>(
+    captureSubjectNames<TArgs, ApiActionDefinition<TArgs, TResult, TOp>>(
       afterFrames({
-        ...def,
+        ...rest,
         request: (args) => {
           flushFrames();
           return request(args);
@@ -95,14 +97,17 @@ export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
   };
 }
 
+type TransportDefinition<TArgs, TOp> = Parameters<typeof libTransportAction<TArgs, TOp>>[0];
+
 export function transportAction<TArgs, TOp = unknown>(
-  def: Parameters<typeof libTransportAction<TArgs, TOp>>[0],
+  def: TransportDefinition<TArgs, TOp> & { readonly effect: Effect },
 ): Action<TArgs, void> {
-  const { command } = def;
+  const { command, effect, ...rest } = def;
+  effects.set(def.name, effect);
   return libTransportAction(
-    captureSubjectNames<TArgs, typeof def>(
+    captureSubjectNames<TArgs, TransportDefinition<TArgs, TOp>>(
       afterFrames({
-        ...def,
+        ...rest,
         command: (args) => {
           flushFrames();
           return command(args);
@@ -136,6 +141,7 @@ export { withTimeout, API_TIMEOUT_MS } from "@cplieger/reactive/fetch";
 export type {
   ActionContext,
   ActionErrorLike,
+  ActionInstance,
   ActionOutcome,
   DebouncedDispatch,
   ApiErrorInfo,

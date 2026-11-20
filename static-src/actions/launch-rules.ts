@@ -14,6 +14,7 @@ export const loadLaunchRules = apiAction<
   LaunchRulesResponse
 >({
   name: "launch-rules.list",
+  effect: "read",
   dedupe: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
@@ -59,6 +60,7 @@ function saveRequest(a: LaunchRuleBody): RequestSpec {
  *  would mint a second rule the form never shows. */
 export const saveLaunchRule = apiAction<LaunchRuleBody, LaunchRuleView>({
   name: "launch-rules.save",
+  effect: "write",
   dedupe: saveDedupe,
   request: saveRequest,
   error: (_args, err) => serverSentence(err) ?? "Could not save the rule",
@@ -68,6 +70,7 @@ export const saveLaunchRule = apiAction<LaunchRuleBody, LaunchRuleView>({
  *  first 409 is the held-event confirm's question, not an error. */
 export const saveEventRule = apiAction<LaunchRuleBody, LaunchRuleView>({
   name: "launch-rules.save-event",
+  effect: "write",
   dedupe: saveDedupe,
   request: saveRequest,
   error: false,
@@ -76,6 +79,7 @@ export const saveEventRule = apiAction<LaunchRuleBody, LaunchRuleView>({
 /** Remove a rule by its minted id; an event rule's held events go with it. */
 export const deleteLaunchRule = apiAction<string, { ok: boolean }>({
   name: "launch-rules.delete",
+  effect: "write",
   request: (id) => ({ method: "DELETE", path: `/api/launch-rules/${encodeURIComponent(id)}` }),
   error: "Could not remove the rule",
 });
@@ -83,6 +87,7 @@ export const deleteLaunchRule = apiAction<string, { ok: boolean }>({
 /** Clear an event rule's gap segments, answering the rule as it now reads. */
 export const dismissGap = apiAction<string, LaunchRuleView>({
   name: "launch-rules.dismiss-gap",
+  effect: "write",
   request: (id) => ({
     method: "POST",
     path: `/api/launch-rules/${encodeURIComponent(id)}/dismiss-gap`,

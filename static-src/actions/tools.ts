@@ -36,6 +36,7 @@ export const TOOLS_UNAVAILABLE = "tools_unavailable";
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
 export const loadTools = apiAction<void, Inventory>({
   name: "tools.load",
+  effect: "read",
   retryable: (err) => err.code !== TOOLS_UNAVAILABLE && retryNetwork(err),
   retry: RETRY_STANDARD,
   dedupe: true,
@@ -48,6 +49,7 @@ export const loadTools = apiAction<void, Inventory>({
  *  the refused request carried a token. */
 export const createTool = apiAction<CreateToolRequest, JobResponse>({
   name: "tools.create",
+  effect: "write",
   scope: "tools",
   idempotencyKey: true,
   request: (body) => ({ method: "POST", path: "/api/tools", body }),
@@ -68,6 +70,7 @@ export const createTool = apiAction<CreateToolRequest, JobResponse>({
 
 export const installTool = apiAction<{ name: string }, JobResponse>({
   name: "tools.install",
+  effect: "write",
   scope: "tools",
   idempotencyKey: true,
   request: ({ name }) => ({
@@ -81,6 +84,7 @@ export const installTool = apiAction<{ name: string }, JobResponse>({
 
 export const updateTools = apiAction<{ names?: string[] } | undefined, JobResponse>({
   name: "tools.update",
+  effect: "write",
   scope: "tools",
   idempotencyKey: true,
   request: (body) => ({ method: "POST", path: "/api/tools/update", body: body ?? {} }),
@@ -111,6 +115,7 @@ export const patchTool = apiAction<
   PatchToolResult
 >({
   name: "tools.patch",
+  effect: "write",
   scope: "tools",
   idempotencyKey: true,
   retryable: retryNetwork,
@@ -137,6 +142,7 @@ const DELETE_TIMEOUT_MS = 30_000;
 
 export const deleteTool = apiAction<{ name: string; force?: boolean }, DeleteToolResult>({
   name: "tools.delete",
+  effect: "write",
   scope: "tools",
   idempotencyKey: true,
   request: ({ name, force }) => ({
@@ -196,6 +202,7 @@ async function runEnsure(
 
 export const ensureTool = defineAction<{ name: string }, JobResponse>({
   name: "tools.ensure",
+  effect: "write",
   scope: "tools",
   idempotencyKey: true,
   run: runEnsure,
@@ -244,6 +251,7 @@ function decodeSearch(data: unknown): ToolSearchResponse {
 
 export const searchTools = apiAction<{ q: string }, ToolSearchResponse>({
   name: "tools.search",
+  effect: "read",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   dedupe: true,
@@ -258,6 +266,7 @@ export const searchTools = apiAction<{ q: string }, ToolSearchResponse>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
 export const getToolsJobs = apiAction<void, JobsResponse>({
   name: "tools.jobs",
+  effect: "read",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   dedupe: true,
@@ -268,6 +277,7 @@ export const getToolsJobs = apiAction<void, JobsResponse>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
 export const getCatalogInfo = apiAction<void, CatalogInfo>({
   name: "tools.catalog_info",
+  effect: "read",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   dedupe: true,
@@ -279,6 +289,7 @@ export const getCatalogInfo = apiAction<void, CatalogInfo>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
 export const refreshCatalog = apiAction<void, JobResponse>({
   name: "tools.refresh_catalog",
+  effect: "write",
   scope: "tools",
   request: () => ({ method: "POST", path: "/api/tools/catalog/refresh" }),
   error: "Could not refresh the tool catalog",
@@ -286,6 +297,7 @@ export const refreshCatalog = apiAction<void, JobResponse>({
 
 export const cancelToolJob = apiAction<{ id: string }>({
   name: "tools.cancel_job",
+  effect: "write",
   scope: "tools",
   idempotencyKey: true,
   request: ({ id }) => ({
@@ -299,6 +311,7 @@ export const cancelToolJob = apiAction<{ id: string }>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const runDiagnostics = apiAction<void, { report?: string; error?: string }>({
   name: "tools.run_diagnostics",
+  effect: "read",
   dedupe: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
@@ -310,6 +323,7 @@ export const runDiagnostics = apiAction<void, { report?: string; error?: string 
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
 export const getToolsStatus = apiAction<void, Record<string, boolean>>({
   name: "tools.status",
+  effect: "read",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   dedupe: true,

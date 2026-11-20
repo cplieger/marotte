@@ -66,21 +66,11 @@ export function initComposerState(): void {
   el.addEventListener("input", onInput);
   el.addEventListener("blur", onBlur);
   window.addEventListener("pagehide", onPageHide);
-  const held = {
-    drafts: holdRefusedSaves(setDraft, "an unsaved message draft", ({ chatID }) => chatID),
-    attachments: holdRefusedSaves(
-      setAttachments,
-      "an unsaved list of attached files",
-      ({ chatID }) => chatID,
-    ),
+  refused = {
+    drafts: holdRefusedSaves(setDraft, "message draft", ({ chatID }) => chatID),
+    attachments: holdRefusedSaves(setAttachments, "list of attached files", ({ chatID }) => chatID),
   };
-  refused = held;
-  // The refused saves go first: each chat's saves run in order, so a pending newer one lands last.
-  unflush = onFlushWrites(() => {
-    held.drafts.resend();
-    held.attachments.resend();
-    onPageHide();
-  });
+  unflush = onFlushWrites(onPageHide);
   registerCleanup(() => {
     unwire();
     el.removeEventListener("input", onInput);
@@ -269,7 +259,7 @@ export function adoptRemoteComposerState(chatID: string, text: string, paths: st
     return;
   }
   drafts.set(chatID, text);
-  // The server took a newer draft, which a refused one sent again would overwrite.
+  // The server took a newer draft, so the refused one is no longer unsaved input.
   refused?.drafts.forget(chatID);
   refused?.attachments.forget(chatID);
 }

@@ -8,6 +8,7 @@ import { _resetForTest, _setReloadForTest, reloadPage } from "./page-reload.js";
 
 const saveRow = apiAction<undefined, unknown>({
   name: "page-reload-cover-test.save_row",
+  effect: "write",
   request: () => ({ method: "POST", path: "/api/rows", body: {} }),
 });
 

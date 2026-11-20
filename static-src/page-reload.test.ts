@@ -8,19 +8,21 @@ import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 const saveRow = apiAction<undefined, unknown>({
   name: "page-reload-test.save_row",
+  effect: "write",
   request: () => ({ method: "POST", path: "/api/rows", body: {} }),
 });
 
 /** A read that fails as soon as it runs, as a stat poll does while the server restarts. */
 const statFails = defineAction<undefined, undefined>({
   name: "page-reload-test.stat",
-  readOnly: true,
+  effect: "read",
   error: false,
   run: () => Promise.reject(new ActionError("Couldn't read the file", { code: "network" })),
 });
 
 const listRows = apiAction<undefined, unknown>({
   name: "page-reload-test.list_rows",
+  effect: "read",
   error: false,
   request: () => ({ method: "GET", path: "/api/rows" }),
 });

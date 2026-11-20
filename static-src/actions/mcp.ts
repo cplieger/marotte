@@ -87,6 +87,7 @@ interface ToggleArgs {
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const toggleServer = apiAction<ToggleArgs, void, Server>({
   name: "mcp.toggle_server",
+  effect: "write",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   scope: (args) => "mcp:" + args.id,
@@ -114,6 +115,7 @@ interface DeleteArgs {
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const deleteServer = apiAction<DeleteArgs, void, [Server, number]>({
   name: "mcp.delete_server",
+  effect: "write",
   dedupe: (args) => `mcp.delete:${args.id}`,
   scope: (args) => "mcp:" + args.id,
   request: ({ id }) => ({
@@ -134,6 +136,7 @@ export const deleteServer = apiAction<DeleteArgs, void, [Server, number]>({
 
 export const openEdit = apiAction<string, Server>({
   name: "mcp.open_edit",
+  effect: "read",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   dedupe: (id) => id,
@@ -152,6 +155,7 @@ interface SaveArgs {
 
 export const saveServer = apiAction<SaveArgs, Server>({
   name: "mcp.save_server",
+  effect: "write",
   idempotencyKey: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
@@ -215,6 +219,7 @@ export function decodeImportResult(body: unknown): ImportServersResult {
 
 export const importServers = apiAction<Record<string, unknown>, ImportServersResult>({
   name: "mcp.import_servers",
+  effect: "write",
   idempotencyKey: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
@@ -293,6 +298,7 @@ export function registryFailureOf(
 // retry waits out every upstream timeout in series. The panel's Retry button covers it.
 export const searchRegistry = apiAction<SearchRegistryArgs, RegistrySearchResult>({
   name: "mcp.search_registry",
+  effect: "read",
   dedupe: (args) => args.q,
   request: ({ q }) => ({
     method: "GET",
@@ -308,6 +314,7 @@ export const searchRegistry = apiAction<SearchRegistryArgs, RegistrySearchResult
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
 export const reconnectServer = apiAction<{ server: string }, void>({
   name: "mcp.reconnect_server",
+  effect: "write",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   scope: (args) => "mcp-reconnect:" + args.server,
@@ -324,6 +331,7 @@ export const reconnectServer = apiAction<{ server: string }, void>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
 export const signInServer = apiAction<{ server: string }, void>({
   name: "mcp.sign_in",
+  effect: "write",
   // NO retry: a second sign-in discards the credentials the first one is creating.
   scope: (args) => "mcp-sign-in:" + args.server,
   request: ({ server }) => ({
@@ -340,6 +348,7 @@ export const signInServer = apiAction<{ server: string }, void>({
 
 export const relayOAuthCallback = apiAction<{ server: string; redirect_url: string }>({
   name: "mcp.relay_oauth_callback",
+  effect: "write",
   // NO retry: an authorization code is single-use, and a replay would spend it twice.
   scope: (args) => "mcp-oauth-relay:" + args.server,
   request: ({ server, redirect_url }) => ({

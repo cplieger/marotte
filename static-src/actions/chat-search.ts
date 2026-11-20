@@ -7,6 +7,7 @@ import type { SearchAllResult } from "../wire/types.gen.js";
 
 export const searchChats = apiAction<string, SearchAllResult>({
   name: "chat.search_all",
+  effect: "read",
   dedupe: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,

@@ -4,7 +4,7 @@ import { defineAction, ActionError } from "./index.js";
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const copyClipboard = defineAction<string, void>({
   name: "ui.copy_clipboard",
-  readOnly: true,
+  effect: "read",
   networkMode: "always",
   run: async (text) => {
     try {

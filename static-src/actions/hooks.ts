@@ -15,6 +15,7 @@ interface SetEnabledArgs {
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
 export const setHookEnabled = apiAction<SetEnabledArgs, void>({
   name: "hooks.set_enabled",
+  effect: "write",
   dedupe: (args) => `hooks.set_enabled:${args.id}`,
   request: ({ id, enabled }) => ({
     method: "POST",

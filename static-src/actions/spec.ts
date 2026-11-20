@@ -25,6 +25,7 @@ export const approveSpecPhase = defineAction<
   void
 >({
   name: "spec.approve_phase",
+  effect: "write",
   networkMode: "always",
   scope: ({ dir }) => `spec-approve:${dir}`,
   idempotencyKey: true,

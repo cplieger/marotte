@@ -1,9 +1,9 @@
 // A background save the server refused is unsaved input: it holds the page until a later save of
-// its key starts, and a resend sends it again.
+// its key starts, and the reload's error names what it carried.
 
-import { describe, it, expect, afterEach, vi } from "vitest";
-import { ActionError, defineAction, pendingCount } from "./actions/index.js";
-import { holdRefusedSaves, type RefusedSaves } from "./refused-saves.js";
+import { describe, it, expect, afterEach } from "vitest";
+import { ActionError, defineAction } from "./actions/index.js";
+import { holdRefusedSaves, refusedSaveNoun, type RefusedSaves } from "./refused-saves.js";
 import { unsavedOwners, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 interface Save {
@@ -16,6 +16,7 @@ const sent: Save[] = [];
 
 const saveDraft = defineAction<Save, undefined>({
   name: "refused-saves-test.save_draft",
+  effect: "write",
   scope: ({ chatID }) => `refused-saves-test:${chatID}`,
   error: false,
   run: (args) => {
@@ -29,7 +30,7 @@ const saveDraft = defineAction<Save, undefined>({
 let saves: RefusedSaves | null = null;
 
 function watch(): RefusedSaves {
-  saves = holdRefusedSaves(saveDraft, "an unsaved message draft", ({ chatID }) => chatID);
+  saves = holdRefusedSaves(saveDraft, "message draft", ({ chatID }) => chatID);
   return saves;
 }
 
@@ -64,29 +65,11 @@ describe("a refused background save", () => {
     expect(unsavedOwners()).toEqual(["an unsaved message draft"]);
   });
 
-  it("is sent again by resend, ahead of a newer save of its key queued after it", async () => {
+  it("names what it carried while it is watched", () => {
     const held = watch();
-    verdicts.set("one", "refuse");
-    await settled({ chatID: "c1", text: "one" });
-    verdicts.clear();
-
-    held.resend();
-    await settled({ chatID: "c1", text: "one two" });
-    expect(sent.map((s) => s.text)).toEqual(["one", "one", "one two"]);
-    expect(unsavedOwners()).toEqual([]);
-  });
-
-  it("is held again when the server refuses it again", async () => {
-    const held = watch();
-    verdicts.set("one", "refuse");
-    await settled({ chatID: "c1", text: "one" });
-
-    held.resend();
-    await vi.waitFor(() => {
-      expect(sent).toHaveLength(2);
-      expect(pendingCount()).toBe(0);
-    });
-    expect(unsavedOwners()).toEqual(["an unsaved message draft"]);
+    expect(refusedSaveNoun("refused-saves-test.save_draft")).toBe("message draft");
+    held.release();
+    expect(refusedSaveNoun("refused-saves-test.save_draft")).toBeUndefined();
   });
 
   it("is let go by forget and by release", async () => {
@@ -95,8 +78,6 @@ describe("a refused background save", () => {
     await settled({ chatID: "c1", text: "one" });
     held.forget("c1");
     expect(unsavedOwners()).toEqual([]);
-    held.resend();
-    expect(sent).toHaveLength(1);
 
     await settled({ chatID: "c1", text: "one" });
     held.release();

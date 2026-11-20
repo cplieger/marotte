@@ -5,12 +5,13 @@
 // start" panel, which takes no host reload.
 
 import { el, effect, untracked } from "@cplieger/reactive";
-import { changesServer, pendingCount, subscribeToActions } from "./actions/index.js";
+import { isWrite, pendingCount, subscribeToActions, type ActionInstance } from "./actions/index.js";
 import { confirm } from "./confirm.js";
 import { maybeEl } from "./dom.js";
 import { announce } from "./legacy-ui/announce.js";
 import { createModal, type ModalController } from "./legacy-ui/modal.js";
 import { flushWrites, writesUnanswered } from "./pending-writes.js";
+import { refusedSaveNoun } from "./refused-saves.js";
 import { spinnerEl } from "./spinner.js";
 import { showToast } from "./toast.js";
 import { recheckUnsaved, unsavedOwners } from "./unsaved.js";
@@ -49,9 +50,9 @@ export async function reloadPage(by: "person" | "page", wanted: () => boolean): 
     if (by === "page") {
       return false;
     }
-    const asked = { refused: false };
-    const unwatch = onWriteRefused(() => {
-      asked.refused = true;
+    const refusals: string[] = [];
+    const unwatch = onWriteRefused((instance) => {
+      refusals.push(refusal(instance));
     });
     let discard: boolean;
     try {
@@ -68,8 +69,10 @@ export async function reloadPage(by: "person" | "page", wanted: () => boolean): 
     if (!discard || decided() || !wanted()) {
       return false;
     }
-    if (asked.refused) {
-      showToast(FAILED, "error");
+    // A named background save outranks a write whose own error already shows.
+    const refused = refusals.findLast((said) => said !== FAILED) ?? refusals[0];
+    if (refused !== undefined) {
+      showToast(refused, "error");
       return false;
     }
   }
@@ -77,12 +80,21 @@ export async function reloadPage(by: "person" | "page", wanted: () => boolean): 
   return true;
 }
 
-function onWriteRefused(fn: () => void): () => void {
+function onWriteRefused(fn: (instance: ActionInstance) => void): () => void {
   return subscribeToActions((instance) => {
-    if (instance.status === "error" && changesServer(instance)) {
-      fn();
+    if (instance.status === "error" && isWrite(instance)) {
+      fn(instance);
     }
   });
+}
+
+/** The reload's error for a refused write: a background save shows nothing of its own, so the
+ *  error names what it carried. */
+function refusal(instance: ActionInstance): string {
+  const noun = refusedSaveNoun(instance.name);
+  return noun === undefined
+    ? FAILED
+    : `Your ${noun} could not be saved, so marotte did not reload.`;
 }
 
 function decided(): boolean {
@@ -149,9 +161,9 @@ function settle(): void {
   reload();
 }
 
-function failed(): void {
+function failed(instance: ActionInstance): void {
   release();
-  showToast(FAILED, "error");
+  showToast(refusal(instance), "error");
 }
 
 /** An action still running, or a write sent outside one with no answer yet. Reactive. */

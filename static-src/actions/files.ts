@@ -50,6 +50,7 @@ export const CREATE_FOLDER_ERROR = "Could not create folder";
 
 export const createFile = apiAction<CreateArgs, CreateOutcome>({
   name: "files.create_file",
+  effect: "write",
   scope: (args) => "dir:" + args.dir,
   retry: RETRY_STANDARD,
   retryable: retryNetwork,
@@ -67,6 +68,7 @@ export const createFile = apiAction<CreateArgs, CreateOutcome>({
 
 export const createFolder = apiAction<CreateArgs, CreateOutcome>({
   name: "files.create_folder",
+  effect: "write",
   scope: (args) => "dir:" + args.dir,
   retry: RETRY_STANDARD,
   retryable: retryNetwork,
@@ -82,6 +84,7 @@ export const createFolder = apiAction<CreateArgs, CreateOutcome>({
 
 export const renameFile = apiAction<{ dir: string; original: string; newName: string }>({
   name: "files.rename",
+  effect: "write",
   scope: (args) => "file:" + args.dir + "/" + args.original,
   idempotencyKey: true,
   request: ({ dir, original, newName }) => ({
@@ -107,6 +110,7 @@ interface DeleteArgs {
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const deleteFilesBatch = defineAction<DeleteArgs, void>({
   name: "files.delete",
+  effect: "write",
   scope: (args) => "dir:" + args.dir,
   // Nested join: a comma-joined list could not distinguish ["a,b"] from ["a","b"].
   dedupe: (args) => joinKey("files.delete", joinKey(...args.names.slice().sort())),
@@ -203,7 +207,7 @@ export const deleteFilesBatch = defineAction<DeleteArgs, void>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const downloadFiles = defineAction<{ paths: string[] }, void>({
   name: "files.download",
-  readOnly: true,
+  effect: "read",
   retryable: retryNetwork,
   run: async (args, signal) => {
     const blob = await readDownload(
@@ -258,6 +262,7 @@ export function partialUploadOf(cause: unknown): string[] {
 
 export const upload = defineAction<UploadArgs, string[]>({
   name: "files.upload",
+  effect: "write",
   scope: "upload",
   // Not retryable: a multipart XHR cannot safely retry after partial transmission. `scope: "upload"`
   // serializes dispatches, so two rapid drops cannot both pass or both reject.

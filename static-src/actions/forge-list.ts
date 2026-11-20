@@ -51,6 +51,7 @@ const decodeForgesListResponse: Decoder<ForgesListResponse> = (v) => {
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void as a generic argument for an action taking no args
 export const listForges = apiAction<void, ForgesListResponse>({
   name: "forges.list",
+  effect: "read",
   request: () => ({ method: "GET", path: API_PATH_FORGES }),
   decode: (data) => decodeForgesListResponse(data),
   error: false,

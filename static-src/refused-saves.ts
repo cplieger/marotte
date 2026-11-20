@@ -1,6 +1,6 @@
 // A background save (the composer's draft and attachment list) shows nothing when the server
 // refuses it, so a reload would drop what it carried with no word. A refused save is held as
-// unsaved input until a later save of its key starts, and a reload's flush sends it once more.
+// unsaved input until a later save of its key starts; nothing sends it again.
 
 import { signal } from "@cplieger/reactive";
 import type { Action } from "@cplieger/reactive/actions";
@@ -8,57 +8,59 @@ import { subscribeByName } from "./actions/index.js";
 import { holdUnsaved } from "./unsaved.js";
 
 export interface RefusedSaves {
-  /** Send each held save again; one the server refuses again is held again. */
-  resend(): void;
   /** Stop holding `key`'s save, for a key whose state the page no longer keeps. */
   forget(key: string): void;
   /** Stop watching, and hold nothing. */
   release(): void;
 }
 
+/** The noun each watched action's save is named by, by action name. */
+const nouns = new Map<string, string>();
+
+/** What a refused save of the action `name` carried ("message draft"), when it is watched. */
+export function refusedSaveNoun(name: string): string | undefined {
+  return nouns.get(name);
+}
+
 /**
- * Hold the page, as the unsaved input `owner`, while the last save of a key that `action` started
- * is one the server refused. Saves of one key must run in order (one scope), or an older one sent
- * again can land over a newer one.
+ * Hold the page, as the unsaved input "an unsaved `noun`", while the last save of a key that
+ * `action` started is one the server refused.
  */
 export function holdRefusedSaves<A, R>(
   action: Action<A, R>,
-  owner: string,
+  noun: string,
   keyOf: (args: A) => string,
 ): RefusedSaves {
-  const held = signal<ReadonlyMap<string, A>>(new Map());
-  const update = (change: (m: Map<string, A>) => void): void => {
-    const next = new Map(held.peek());
+  const held = signal<ReadonlySet<string>>(new Set());
+  const update = (change: (s: Set<string>) => void): void => {
+    const next = new Set(held.peek());
     change(next);
     held.value = next;
   };
+  nouns.set(action.name, noun);
   const unwatch = subscribeByName(action.name, (instance) => {
     if (instance.sensitive === true) {
       return;
     }
-    const args = instance.args as A;
+    const key = keyOf(instance.args as A);
     if (instance.status === "pending") {
-      update((m) => m.delete(keyOf(args)));
+      update((s) => s.delete(key));
     } else if (instance.status === "error") {
-      update((m) => m.set(keyOf(args), args));
+      update((s) => s.add(key));
     }
   });
-  const unhold = holdUnsaved(owner, () => held.value.size > 0);
+  const unhold = holdUnsaved(`an unsaved ${noun}`, () => held.value.size > 0);
   return {
-    resend: () => {
-      for (const args of held.peek().values()) {
-        void action.dispatch(args);
-      }
-    },
     forget: (key) => {
       if (held.peek().has(key)) {
-        update((m) => m.delete(key));
+        update((s) => s.delete(key));
       }
     },
     release: () => {
       unwatch();
       unhold();
-      held.value = new Map();
+      nouns.delete(action.name);
+      held.value = new Set();
     },
   };
 }

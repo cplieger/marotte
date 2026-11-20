@@ -23,6 +23,7 @@ export type SaveOutcome =
  *  them with the dispatch-time snapshot. `fileId` absent writes unconditionally (Overwrite). */
 export const saveFile = apiAction<{ path: string; content: string; fileId?: string }, SaveOutcome>({
   name: "editor.save_file",
+  effect: "write",
   scope: (args) => "file:" + args.path,
   retryable: retryNetwork,
   request: ({ path, content, fileId }) => ({
@@ -43,6 +44,7 @@ export const fetchAgentLines = apiAction<
   { changes: { start_line: number; end_line: number }[] }
 >({
   name: "editor.fetch_agent_lines",
+  effect: "read",
   dedupe: (args) => JSON.stringify([args.chatID, args.path]),
   request: ({ chatID, path }) => ({
     method: "GET",
@@ -64,7 +66,7 @@ export type StatAnswer =
  *  counts as a miss; every answer the server gave resolves. */
 export const statFile = defineAction<{ path: string; shown: () => boolean }, StatAnswer>({
   name: "editor.stat_file",
-  readOnly: true,
+  effect: "read",
   run: async ({ path, shown }, signal) => {
     if (!shown()) {
       return { kind: "skipped" };
@@ -146,7 +148,7 @@ function baseSide(
  *  container-absolute and `/api/git/show` repo- or workspace-relative. */
 export const loadDiff = defineAction<{ path: string; repo: string; ref: string }, DiffSources>({
   name: "editor.load_diff",
-  readOnly: true,
+  effect: "read",
   retryable: retryNetwork,
   run: async ({ path, repo, ref }, signal) => {
     const { readFile, showRevision } = await import("../viewer-reads.js");

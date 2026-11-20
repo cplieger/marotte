@@ -15,6 +15,7 @@ interface FallbackArgs {
 // one the account keeps.
 export const setModelFallback = apiAction<FallbackArgs, ModelFallback>({
   name: "model.fallback",
+  effect: "write",
   scope: ({ model }) => `model.fallback:${model}`,
   request: (body) => ({ method: "PUT", path: "/api/model-fallback", body }),
   decode: (data) => decodeModelFallback(data),

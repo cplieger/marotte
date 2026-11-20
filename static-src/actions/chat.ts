@@ -64,6 +64,7 @@ export const createChat = defineAction<
   CreatedChat | null
 >({
   name: "chat.create",
+  effect: "write",
   networkMode: "always",
   idempotencyKey: true,
   retryable: retryNetwork,
@@ -135,6 +136,7 @@ export const deleteChat = defineAction<
   { session: Session; atIndex: number; wasActive: boolean }
 >({
   name: "chat.delete",
+  effect: "write",
   networkMode: "always",
   scope: ({ id }) => `chat:${id}`,
   dedupe: ({ id }) => joinKey("chat.delete", id),
@@ -192,6 +194,7 @@ export const setSupervised = transportAction<
   { prev: boolean }
 >({
   name: "chat.set_supervised",
+  effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   command: ({ chatID, enabled }) => ({
@@ -260,6 +263,7 @@ export const setChatProfile = transportAction<
   { prev: string }
 >({
   name: "chat.set_security_profile",
+  effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   command: ({ chatID, profile }) => ({
@@ -296,6 +300,7 @@ export const MAX_CHAT_NAME_UNITS = 128;
  *  server's `chat_updated`, and a refused name leaves the old one standing. */
 export const renameChat = transportAction<{ chatID: string; name: string }>({
   name: "chat.rename",
+  effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `chat-name:${chatID}`,
   dedupe: ({ chatID, name }) => joinKey("chat.rename", chatID, name),
@@ -318,7 +323,7 @@ const SESSION_DOWNLOAD_TIMEOUT_MS = 120_000;
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
 export const downloadKiroSession = defineAction<{ chatID: string; name: string }, void>({
   name: "chat.download_kiro_session",
-  readOnly: true,
+  effect: "read",
   dedupe: ({ chatID }) => chatID,
   run: async ({ chatID, name }, signal) => {
     const blob = await readDownload(
@@ -351,6 +356,7 @@ export const downloadKiroSession = defineAction<{ chatID: string; name: string }
  *  since `draft_changed` carries both fields. */
 export const setDraft = transportAction<{ chatID: string; text: string }>({
   name: "chat.set_draft",
+  effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `composer:${chatID}`,
   command: ({ chatID, text }) => ({
@@ -366,6 +372,7 @@ export const setDraft = transportAction<{ chatID: string; text: string }>({
  *  retry. Paths only (the server reads each file at send time); sends the WHOLE list. */
 export const setAttachments = transportAction<{ chatID: string; paths: string[] }>({
   name: "chat.set_attachments",
+  effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `composer:${chatID}`,
   command: ({ chatID, paths }) => ({
@@ -382,6 +389,7 @@ export const setAttachments = transportAction<{ chatID: string; paths: string[] 
  *  one toast, is the outcome. `idempotencyKey`: a double compact summarizes a summary. */
 export const compactChat = defineAction<{ chatID: string }, undefined>({
   name: "chat.compact",
+  effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `compact:${chatID}`,
   idempotencyKey: true,
@@ -465,6 +473,7 @@ export function mergeRefused(err: ActionErrorLike): boolean {
  *  owns what the outcome tells the user. */
 export const mergeTangent = defineAction<{ chatID: string; opID: string }, MergeAnswer>({
   name: "chat.merge_tangent",
+  effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   retryable: retryMerge,
@@ -485,6 +494,7 @@ export const mergeTangent = defineAction<{ chatID: string; opID: string }, Merge
 /** The server's word on one merge op, for an admission whose answer never arrived. */
 export const readMergeStatus = apiAction<{ chatID: string; opID: string }, MergeAnswer>({
   name: "chat.merge_status",
+  effect: "read",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   request: ({ chatID, opID }) => ({
@@ -499,6 +509,7 @@ export const readMergeStatus = apiAction<{ chatID: string; opID: string }, Merge
  *  because two devices can discard the same row. */
 export const unqueuePrompt = transportAction<{ chatID: string; messageID: string }>({
   name: "chat.unqueue_prompt",
+  effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   dedupe: (args) => joinKey("chat.unqueue_prompt", args.chatID, args.messageID),
@@ -515,6 +526,7 @@ export const unqueuePrompt = transportAction<{ chatID: string; messageID: string
 /** The queue's Resume: the rows the reader's stop paused go in order, as if the reader had sent a message. */
 export const resumeQueue = transportAction<{ chatID: string }>({
   name: "chat.resume_queue",
+  effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   dedupe: ({ chatID }) => joinKey("chat.resume_queue", chatID),
@@ -535,6 +547,7 @@ export const sendQueuedNow = defineAction<
   boolean
 >({
   name: "chat.send_queued_now",
+  effect: "write",
   networkMode: "always",
   idempotencyKey: true,
   dedupe: (args) => joinKey("chat.send_queued_now", args.chatID, args.messageID),
@@ -568,6 +581,7 @@ export const clearSteers = transportAction<
   { chatID: string; removed: readonly PendingSteer[] }
 >({
   name: "chat.clear_steers",
+  effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   command: ({ chatID }) => ({ type: "steer_clear", chat_id: chatID }),
@@ -592,6 +606,7 @@ export const removeSteer = defineAction<
   void
 >({
   name: "chat.remove_steer",
+  effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   dedupe: ({ chatID, steerID, queue }) =>
@@ -617,6 +632,7 @@ export const removeSteer = defineAction<
 
 export const setMode = transportAction<{ chatID: string; modeID: string }, { prev: string }>({
   name: "chat.set_mode",
+  effect: "write",
   scope: ({ chatID }) => `chat:${chatID}`,
   command: ({ chatID, modeID }) => ({
     type: "set_mode",
@@ -650,6 +666,7 @@ export const loadSessions = apiAction<
   SessionListResponse
 >({
   name: "chat.load_sessions",
+  effect: "read",
   dedupe: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
@@ -673,6 +690,7 @@ export const forkChat = defineAction<
   ForkedChat | null
 >({
   name: "chat.fork",
+  effect: "write",
   networkMode: "always",
   idempotencyKey: true,
   retryable: retryUnlessStill,
@@ -718,6 +736,7 @@ function stopped(r: SendResult): boolean {
 export const cancelTurn = defineAction<{ chatID: string; target?: string; lead?: string }, boolean>(
   {
     name: "chat.cancel_turn",
+    effect: "write",
     run: async ({ chatID, target, lead }, signal) => {
       const payload = {
         ...(target !== undefined && target !== "" ? { target } : {}),
@@ -752,6 +771,7 @@ export const switchModel = defineAction<
   { prev: string; prevEffort: string; thinking: string; thinkingActive: string }
 >({
   name: "chat.switch_model",
+  effect: "write",
   scope: ({ chatID }) => `chat:${chatID}`,
   idempotencyKey: true,
   retryable: retryUnlessStill,
@@ -867,6 +887,7 @@ function placedAs(body: unknown): "sent" | "steered" | "queued" {
 
 export const sendPrompt = defineAction<SendPromptArgs, SendPromptAnswer>({
   name: "chat.send_prompt",
+  effect: "write",
   scope: ({ chatID }) => `chat:${chatID}`,
   idempotencyKey: true,
   run: async (args, signal, ctx) => {
@@ -992,6 +1013,7 @@ export const respondPermission = defineAction<
   DecisionAnswer
 >({
   name: "chat.respond_permission",
+  effect: "write",
   scope: ({ chatID, requestID }) => `perm:${chatID}:${String(requestID)}`,
   idempotencyKey: true,
   retryable: retryNetwork,
@@ -1031,6 +1053,7 @@ export const respondElicitation = defineAction<
   DecisionAnswer
 >({
   name: "chat.respond_elicitation",
+  effect: "write",
   scope: ({ chatID, requestID }) => `elicit:${chatID}:${String(requestID)}`,
   idempotencyKey: true,
   retryable: retryNetwork,
@@ -1061,6 +1084,7 @@ export const respondUserInput = defineAction<
   DecisionAnswer
 >({
   name: "chat.respond_user_input",
+  effect: "write",
   scope: ({ chatID, requestID }) => `user-input:${chatID}:${String(requestID)}`,
   idempotencyKey: true,
   retryable: retryNetwork,

@@ -19,12 +19,14 @@ const SAVE_FIRST = "marotte was updated. Save your changes, then reload.";
 const settledWith = vi.fn();
 const readRows = apiAction<undefined, unknown>({
   name: "build-check-test.read_rows",
+  effect: "read",
   request: () => ({ method: "GET", path: "/api/rows" }),
   onSuccess: settledWith,
   onError: settledWith,
 });
 const saveRow = apiAction<undefined, unknown>({
   name: "build-check-test.save_row",
+  effect: "write",
   request: () => ({ method: "POST", path: "/api/rows", body: {} }),
 });
 
