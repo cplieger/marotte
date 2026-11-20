@@ -203,6 +203,7 @@ export const deleteFilesBatch = defineAction<DeleteArgs, void>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const downloadFiles = defineAction<{ paths: string[] }, void>({
   name: "files.download",
+  readOnly: true,
   retryable: retryNetwork,
   run: async (args, signal) => {
     const blob = await readDownload(

@@ -318,6 +318,7 @@ const SESSION_DOWNLOAD_TIMEOUT_MS = 120_000;
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
 export const downloadKiroSession = defineAction<{ chatID: string; name: string }, void>({
   name: "chat.download_kiro_session",
+  readOnly: true,
   dedupe: ({ chatID }) => chatID,
   run: async ({ chatID, name }, signal) => {
     const blob = await readDownload(

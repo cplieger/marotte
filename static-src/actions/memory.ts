@@ -79,6 +79,7 @@ function localDate(d: Date): string {
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
 export const downloadMemoryExport = defineAction<Record<string, never>, void>({
   name: "memory.export",
+  readOnly: true,
   dedupe: () => "memory.export",
   run: async (_args, signal) => {
     const blob = await readDownload(

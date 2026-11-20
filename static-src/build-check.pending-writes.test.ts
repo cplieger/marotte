@@ -1,19 +1,21 @@
 // A page of another build reloads, by itself while hidden or from the banner's Reload, only once
 // every write it holds has reached the server and been answered: a reload cuts a request off
-// mid-flight and drops a queued one. While it waits the page takes no input, and a write that fails
-// keeps the page.
+// mid-flight and drops a queued one. While it waits the page takes no input and nothing dismisses
+// its cover, and a write that fails keeps the page; a draft the server refused holds it.
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { userEvent } from "vitest/browser";
 import { initActions } from "./actions/boot.js";
-import { apiAction } from "./actions/index.js";
+import { ActionError, apiAction, defineAction, pendingCount } from "./actions/index.js";
 import { apiPost } from "./api-client.js";
 import { _resetForTest } from "./build-check.js";
 import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
 import {
   _resetComposerStateForTest,
+  adoptRemoteComposerState,
   initComposerState,
   restoreComposerState,
+  saveComposerState,
 } from "./composer-state.js";
 import { initKnowledgeTuningControls } from "./knowledge-tuning.js";
 import { flushWrites } from "./pending-writes.js";
@@ -21,13 +23,27 @@ import { __testResetTracking, adoptSettings } from "./persist.js";
 import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
 import { startInlineRename } from "./inline-rename.js";
+import { _resetForTest as resetToasts } from "./toast.js";
 import { holdFields, holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 const OTHER_BUILD = "ffffffffffffffff";
+const FAILED = "A change could not be saved, so marotte did not reload.";
 
 const saveRow = apiAction<undefined, unknown>({
   name: "build-check-writes-test.save_row",
   request: () => ({ method: "POST", path: "/api/rows", body: {} }),
+});
+
+/** A write sent over the action's own fetch, as files.delete and forge.clone_repo send theirs. */
+const deleteRow = defineAction<undefined, undefined>({
+  name: "build-check-writes-test.delete_row",
+  run: async (_args, signal) => {
+    const r = await fetch("/api/rows/1", { method: "DELETE", signal });
+    if (!r.ok) {
+      throw new ActionError("Couldn't delete the row", { status: r.status });
+    }
+    return undefined;
+  },
 });
 
 interface Sent {
@@ -102,6 +118,42 @@ async function typeInto(box: HTMLInputElement | HTMLTextAreaElement, text: strin
   await userEvent.keyboard(text);
 }
 
+/** The composer of chat c1 holding `text`, its draft save still debounced. */
+async function composerHolding(text: string): Promise<HTMLTextAreaElement> {
+  const box = field("textarea", "prompt-input");
+  initComposerState();
+  restoreComposerState("c1");
+  await userEvent.fill(box, text);
+  return box;
+}
+
+/** The composer of chat c1 holding `text`, whose draft save the server refused. */
+async function draftRefused(text: string): Promise<void> {
+  await composerHolding(text);
+  flushWrites();
+  await vi.waitFor(() => {
+    expect(sent).toHaveLength(1);
+  });
+  sent[0]?.refuse();
+  await vi.waitFor(() => {
+    expect(pendingCount()).toBe(0);
+  });
+  await nextTask();
+}
+
+function draftsSent(): unknown[] {
+  return sent
+    .map((r) => JSON.parse(r.body || "{}") as { type?: string; payload?: unknown })
+    .filter((b) => b.type === "set_draft")
+    .map((b) => b.payload);
+}
+
+async function tasks(n: number): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    await nextTask();
+  }
+}
+
 beforeAll(() => {
   // Boot wires transport actions to transport.ts, which sends the composer's draft.
   initActions();
@@ -162,6 +214,8 @@ afterEach(async () => {
   fields = [];
   dialog()?.close();
   saveRow.cancel();
+  deleteRow.cancel();
+  resetToasts();
   // A queued write left by a case would send into the next one.
   _resetComposerStateForTest();
   __testResetTracking();
@@ -494,13 +548,140 @@ describe("a page whose reload is pending", () => {
     await vi.waitFor(() => {
       expect(cover()).toBeNull();
     });
-    expect(document.body.textContent).toContain(
-      "A change could not be saved, so marotte did not reload.",
-    );
+    expect(document.body.textContent).toContain(FAILED);
 
     await userEvent.click(reloadButton());
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+  });
+
+  it("is released with the error shown when an action over its own fetch fails, and does not reload", async () => {
+    const deleting = deleteRow.dispatch(undefined);
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await nextTask();
+    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual(["DELETE /api/rows/1"]);
+
+    sent[0]?.refuse();
+    await expect(deleting.outcome).resolves.toMatchObject({ status: "error" });
+    await tasks(4);
+    expect(reloads).toBe(0);
+    expect(appRoot().inert).toBe(false);
+    expect(document.body.textContent).toContain(FAILED);
+  });
+
+  it("stays covered and inert as it reloads", async () => {
+    void saveRow.dispatch(undefined);
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await nextTask();
+    sent[0]?.answer();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+    expect(appRoot().inert).toBe(true);
+    expect(cover()).not.toBeNull();
+  });
+});
+
+describe("a composer draft the server refused", () => {
+  it("is seen when it is refused while the discard dialog is open: no reload, and the error is shown", async () => {
+    const message = field("textarea", "commit-message");
+    holdFields("a commit message", [message]);
+    await userEvent.type(message, "first");
+    const box = await composerHolding("half a thought");
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await vi.waitFor(() => {
+      expect(dialog()).not.toBeNull();
+    });
+    await vi.waitFor(() => {
+      expect(draftsSent()).toEqual([{ text: "half a thought" }]);
+    });
+    sent[0]?.refuse();
+    await vi.waitFor(() => {
+      expect(pendingCount()).toBe(0);
+    });
+    dialog()?.querySelector<HTMLButtonElement>(".uip-ask-ok")?.click();
+    await vi.waitFor(() => {
+      expect(dialog()).toBeNull();
+    });
+    await tasks(4);
+    expect(reloads).toBe(0);
+    expect(appRoot().inert).toBe(false);
+    expect(document.body.textContent).toContain(FAILED);
+    expect(box.value).toBe("half a thought");
+  });
+
+  it("holds the page's own reload, and nothing is sent", async () => {
+    await draftRefused("half a thought");
+    connectTo(OTHER_BUILD);
+
+    hide();
+    await tasks(4);
+    expect(reloads).toBe(0);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("holds nothing once another device saved that chat's draft, and the page reloads", async () => {
+    await draftRefused("half a thought");
+    saveComposerState();
+    restoreComposerState("c2");
+    adoptRemoteComposerState("c1", "written elsewhere", []);
+    connectTo(OTHER_BUILD);
+
+    hide();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+    expect(draftsSent()).toEqual([{ text: "half a thought" }]);
+  });
+
+  it("is named by the discard dialog and sent again before the person's reload", async () => {
+    await draftRefused("half a thought");
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await vi.waitFor(() => {
+      expect(dialog()).not.toBeNull();
+    });
+    expect(dialog()?.textContent).toContain("message draft");
+    dialog()?.querySelector<HTMLButtonElement>(".uip-ask-ok")?.click();
+    await vi.waitFor(() => {
+      expect(draftsSent()).toEqual([{ text: "half a thought" }, { text: "half a thought" }]);
+    });
+    await nextTask();
+    expect(reloads).toBe(0);
+
+    sent[1]?.answer();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+  });
+
+  it("keeps the page with the error shown when it is refused again", async () => {
+    await draftRefused("half a thought");
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await vi.waitFor(() => {
+      expect(dialog()).not.toBeNull();
+    });
+    dialog()?.querySelector<HTMLButtonElement>(".uip-ask-ok")?.click();
+    await vi.waitFor(() => {
+      expect(draftsSent()).toHaveLength(2);
+    });
+    sent[1]?.refuse();
+    await vi.waitFor(() => {
+      expect(pendingCount()).toBe(0);
+    });
+    await tasks(4);
+    expect(reloads).toBe(0);
+    expect(appRoot().inert).toBe(false);
+    expect(document.body.textContent).toContain(FAILED);
   });
 });

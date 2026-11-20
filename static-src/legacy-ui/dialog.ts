@@ -23,7 +23,8 @@ import { SUPERSEDED, ownedBinding } from "./owner.js";
 export interface DialogOptions {
   /** Close when the backdrop is clicked. Default `true`. */
   closeOnBackdrop?: boolean;
-  /** Close on Escape. Default `true`. */
+  /** Close on Escape. Default `true`. `false` also keeps it open through every other close
+   *  request (a back gesture), through `closedby="none"` while the controller lives. */
   closeOnEscape?: boolean;
   /** Dismiss guard, consulted on every USER dismissal attempt (backdrop click,
    *  Escape): return `false` to refuse it and keep the dialog open. The wiring
@@ -172,9 +173,22 @@ export function createDialog(dialog: HTMLDialogElement, opts?: DialogOptions): D
         if (disarm === null) {
           dialog.addEventListener("cancel", onCancel);
           const removeBackdrop = o.closeOnBackdrop ? listenBackdrop(dialog, dismiss) : null;
+          const closedBy = dialog.getAttribute("closedby");
+          // A close request with no user activation left closes a modal dialog without a
+          // cancelable `cancel` (https://html.spec.whatwg.org/multipage/interaction.html#close-requests).
+          if (!o.closeOnEscape) {
+            dialog.setAttribute("closedby", "none");
+          }
           disarm = () => {
             dialog.removeEventListener("cancel", onCancel);
             removeBackdrop?.();
+            if (!o.closeOnEscape) {
+              if (closedBy === null) {
+                dialog.removeAttribute("closedby");
+              } else {
+                dialog.setAttribute("closedby", closedBy);
+              }
+            }
           };
         }
         fx.addClass(dialog, "uip-dialog");

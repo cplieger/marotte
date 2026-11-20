@@ -5,12 +5,12 @@
 // start" panel, which takes no host reload.
 
 import { el, effect, untracked } from "@cplieger/reactive";
-import { pendingCount } from "./actions/index.js";
+import { changesServer, pendingCount, subscribeToActions } from "./actions/index.js";
 import { confirm } from "./confirm.js";
 import { maybeEl } from "./dom.js";
 import { announce } from "./legacy-ui/announce.js";
 import { createModal, type ModalController } from "./legacy-ui/modal.js";
-import { flushWrites, onWriteFailed, writesUnanswered } from "./pending-writes.js";
+import { flushWrites, writesUnanswered } from "./pending-writes.js";
 import { spinnerEl } from "./spinner.js";
 import { showToast } from "./toast.js";
 import { recheckUnsaved, unsavedOwners } from "./unsaved.js";
@@ -32,12 +32,12 @@ let watch: (() => void) | null = null;
 let unfail: (() => void) | null = null;
 
 /**
- * Reload the page once every write it holds is sent and answered, if `wanted()` is still true
- * then. A "person" reload with input held asks "Discard unsaved changes?" naming it first; a "page"
- * reload, which no person asked for, does nothing while input is held. Once decided, the page
- * takes no input until it reloads: it is covered and `#app` is inert. A write that fails releases
- * the page and cancels the reload. Resolves true once decided; false when `wanted()` is false, the
- * person declines, input is held for a "page" reload, or a reload is already decided or made.
+ * Reload the page once no action is running and every write it holds is answered, if `wanted()`
+ * is still true then. A "person" reload with input held first asks "Discard unsaved changes?"
+ * naming it; a "page" reload does nothing while input is held. Once decided, the page is covered
+ * and `#app` inert until it navigates; a write failing from the ask on releases it with an error.
+ * Resolves true once decided; false when `wanted()` is false, the person declines, input is held
+ * for a "page" reload, a write fails while the person is asked, or a reload is already decided.
  */
 export async function reloadPage(by: "person" | "page", wanted: () => boolean): Promise<boolean> {
   if (decided() || !wanted()) {
@@ -49,19 +49,40 @@ export async function reloadPage(by: "person" | "page", wanted: () => boolean): 
     if (by === "page") {
       return false;
     }
-    const discard = await confirm({
-      title: "Discard unsaved changes?",
-      body: `Reloading drops ${listed(held)}.`,
-      confirmLabel: "Discard and reload",
-      variant: "destructive",
+    const asked = { refused: false };
+    const unwatch = onWriteRefused(() => {
+      asked.refused = true;
     });
+    let discard: boolean;
+    try {
+      discard = await confirm({
+        title: "Discard unsaved changes?",
+        body: `Reloading drops ${listed(held)}.`,
+        confirmLabel: "Discard and reload",
+        variant: "destructive",
+      });
+    } finally {
+      unwatch();
+    }
     // Another reload can have been decided while the dialog was open.
     if (!discard || decided() || !wanted()) {
+      return false;
+    }
+    if (asked.refused) {
+      showToast(FAILED, "error");
       return false;
     }
   }
   decide(wanted);
   return true;
+}
+
+function onWriteRefused(fn: () => void): () => void {
+  return subscribeToActions((instance) => {
+    if (instance.status === "error" && changesServer(instance)) {
+      fn();
+    }
+  });
 }
 
 function decided(): boolean {
@@ -80,7 +101,7 @@ function decide(wanted: () => boolean): void {
   if (document.activeElement instanceof HTMLElement) {
     document.activeElement.blur();
   }
-  unfail = onWriteFailed(failed);
+  unfail = onWriteRefused(failed);
   showCover();
   flushWrites();
   timer = setTimeout(settle, 0);
@@ -117,12 +138,15 @@ function settle(): void {
     });
     return;
   }
-  const wanted = pending;
-  release();
-  if (wanted?.() === true) {
-    reloaded = true;
-    reload();
+  if (pending?.() !== true) {
+    release();
+    return;
   }
+  // The cover and `inert` stay: `location.reload()` only starts the navigation, and the page takes
+  // input until its answer arrives.
+  stopWaiting();
+  reloaded = true;
+  reload();
 }
 
 function failed(): void {
@@ -135,7 +159,7 @@ function writesOpen(): boolean {
   return pendingCount() > 0 || writesUnanswered() > 0;
 }
 
-function release(): void {
+function stopWaiting(): void {
   if (timer !== null) {
     clearTimeout(timer);
     timer = null;
@@ -145,6 +169,10 @@ function release(): void {
   unfail?.();
   unfail = null;
   pending = null;
+}
+
+function release(): void {
+  stopWaiting();
   cover?.close();
   const app = maybeEl("app");
   if (app !== null) {

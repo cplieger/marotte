@@ -14,7 +14,7 @@ const ROOT = import.meta.dirname;
 const COMMITTED = "page-reload.ts commits a focused field before any reload";
 const SAVES_AS_IT_CHANGES: Readonly<Record<string, string>> = {
   "#prompt-input":
-    "composer-state.ts saves the draft 600 ms after the last keystroke, sent at once before a reload",
+    "composer-state.ts saves the draft 600 ms after the last keystroke, sent at once before a reload; a draft the server refused holds the reload (refused-saves.ts)",
   "#knowledge-include-patterns": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
   "#knowledge-exclude-patterns": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
   "#knowledge-chunk-size": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,

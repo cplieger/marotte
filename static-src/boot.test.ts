@@ -151,6 +151,7 @@ const m = vi.hoisted(() => {
 // No action runs here, so page-reload.ts's wait for writes ends at once.
 vi.mock("./actions/index.js", () => ({
   subscribeByName: m.subscribeByName,
+  subscribeToActions: () => vi.fn(),
   pendingCount: () => 0,
 }));
 vi.mock("./forge-store.js", () => ({ notifyStreamConnected: m.notifyStreamConnected }));

@@ -44,6 +44,7 @@ const fetchStatusAll = apiAction<ScopeArgs, StatusAllResponse>({
 
 const refreshAction = defineAction<ScopeArgs, StatusAllResponse>({
   name: "git-status.refresh",
+  readOnly: true,
   // Keyed on the scope: two reads naming different repositories are two, or the second repository's rows go stale;
   // and on the root generation, so a read for a new server never joins one the previous server answers.
   dedupe: (args) => `git-status.refresh${scopeQuery(args.paths)}#${String(args.gen ?? 0)}`,

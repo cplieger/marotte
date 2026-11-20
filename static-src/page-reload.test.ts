@@ -2,13 +2,27 @@
 // and asks first, and a reload with no person behind it waits while input is held.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { apiAction } from "./actions/index.js";
+import { ActionError, apiAction, defineAction } from "./actions/index.js";
 import { _resetForTest, _setReloadForTest, reloadPage } from "./page-reload.js";
 import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 const saveRow = apiAction<undefined, unknown>({
   name: "page-reload-test.save_row",
   request: () => ({ method: "POST", path: "/api/rows", body: {} }),
+});
+
+/** A read that fails as soon as it runs, as a stat poll does while the server restarts. */
+const statFails = defineAction<undefined, undefined>({
+  name: "page-reload-test.stat",
+  readOnly: true,
+  error: false,
+  run: () => Promise.reject(new ActionError("Couldn't read the file", { code: "network" })),
+});
+
+const listRows = apiAction<undefined, unknown>({
+  name: "page-reload-test.list_rows",
+  error: false,
+  request: () => ({ method: "GET", path: "/api/rows" }),
 });
 
 let answers: (() => void)[] = [];
@@ -38,14 +52,15 @@ beforeEach(() => {
   if (document.getElementById("app") === null) {
     document.body.appendChild(Object.assign(document.createElement("div"), { id: "app" }));
   }
-  vi.stubGlobal(
-    "fetch",
-    () =>
-      new Promise<Response>((resolve) => {
-        answers.push(() => {
-          resolve(new Response("{}", { headers: { "content-type": "application/json" } }));
-        });
-      }),
+  vi.stubGlobal("fetch", (_input: RequestInfo | URL, init?: RequestInit) =>
+    // A read is refused at once; a write waits for its test to answer it.
+    (init?.method ?? "GET") === "GET"
+      ? Promise.resolve(new Response("{}", { status: 503 }))
+      : new Promise<Response>((resolve) => {
+          answers.push(() => {
+            resolve(new Response("{}", { headers: { "content-type": "application/json" } }));
+          });
+        }),
   );
   _setReloadForTest(() => {
     reloads++;
@@ -153,5 +168,22 @@ describe("a reload the person asked for", () => {
     });
     await nextTask();
     expect(reloads).toBe(1);
+  });
+});
+
+describe("a read that fails while a reload is pending", () => {
+  it("keeps the page covered, and it reloads once the write is answered", async () => {
+    void saveRow.dispatch(undefined);
+    await expect(reloadPage("page", () => true)).resolves.toBe(true);
+
+    await expect(statFails.dispatch(undefined).outcome).resolves.toMatchObject({ status: "error" });
+    await expect(listRows.dispatch(undefined).outcome).resolves.toMatchObject({ status: "error" });
+    await nextTask();
+    expect(document.getElementById("app")?.inert).toBe(true);
+
+    answers[0]?.();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
   });
 });

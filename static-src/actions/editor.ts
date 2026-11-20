@@ -64,6 +64,7 @@ export type StatAnswer =
  *  counts as a miss; every answer the server gave resolves. */
 export const statFile = defineAction<{ path: string; shown: () => boolean }, StatAnswer>({
   name: "editor.stat_file",
+  readOnly: true,
   run: async ({ path, shown }, signal) => {
     if (!shown()) {
       return { kind: "skipped" };
@@ -145,6 +146,7 @@ function baseSide(
  *  container-absolute and `/api/git/show` repo- or workspace-relative. */
 export const loadDiff = defineAction<{ path: string; repo: string; ref: string }, DiffSources>({
   name: "editor.load_diff",
+  readOnly: true,
   retryable: retryNetwork,
   run: async ({ path, repo, ref }, signal) => {
     const { readFile, showRevision } = await import("../viewer-reads.js");

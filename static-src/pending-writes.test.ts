@@ -1,54 +1,34 @@
-// A write the server did not take reports a failure, so a reload waiting on it can release the
-// page; a cancelled write is the page's own doing and reports none.
+// A write sent outside an action holds a pending reload until it settles, whatever its answer.
 
-import { describe, it, expect, afterEach } from "vitest";
-import { onWriteFailed, sentWrite, writesUnanswered } from "./pending-writes.js";
+import { describe, it, expect } from "vitest";
+import { sentWrite, writesUnanswered } from "./pending-writes.js";
 
-let failures = 0;
-let release = onWriteFailed(() => {
-  failures++;
-});
+describe("sentWrite", () => {
+  it("counts a write until it is answered", async () => {
+    let answer!: (r: Response) => void;
+    const sending = sentWrite(
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    expect(writesUnanswered()).toBe(1);
 
-afterEach(() => {
-  failures = 0;
-});
-
-async function settled(request: Promise<unknown>): Promise<void> {
-  try {
-    await sentWrite(request);
-  } catch {
-    // The rejection is the case under test; sentWrite passes it on.
-  }
-}
-
-describe("sentWrite's failure report", () => {
-  it("reports an answer the server refused", async () => {
-    await settled(Promise.resolve(new Response("{}", { status: 400 })));
-    expect(failures).toBe(1);
+    answer(new Response("{}", { status: 400 }));
+    await expect(sending).resolves.toMatchObject({ status: 400 });
     expect(writesUnanswered()).toBe(0);
   });
 
-  it("reports a refused fetch envelope and a request that failed", async () => {
-    await settled(Promise.resolve({ ok: false, status: 0, code: "network" }));
-    await settled(Promise.reject(new TypeError("Failed to fetch")));
-    await settled(Promise.reject(new DOMException("timed out", "TimeoutError")));
-    expect(failures).toBe(3);
-  });
+  it("stops counting a write that failed, and passes its error on", async () => {
+    let fail!: (e: Error) => void;
+    const sending = sentWrite(
+      new Promise<Response>((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    expect(writesUnanswered()).toBe(1);
 
-  it("reports no answer the server took, and no cancelled or aborted write", async () => {
-    await settled(Promise.resolve(new Response("{}", { status: 200 })));
-    await settled(Promise.resolve({ ok: false, status: 0, code: "cancelled" }));
-    await settled(Promise.reject(new DOMException("aborted", "AbortError")));
-    await settled(Promise.resolve(undefined));
-    expect(failures).toBe(0);
-  });
-
-  it("stops reporting to a listener once it is released", async () => {
-    release();
-    await settled(Promise.resolve(new Response("{}", { status: 500 })));
-    expect(failures).toBe(0);
-    release = onWriteFailed(() => {
-      failures++;
-    });
+    fail(new TypeError("Failed to fetch"));
+    await expect(sending).rejects.toThrow("Failed to fetch");
+    expect(writesUnanswered()).toBe(0);
   });
 });

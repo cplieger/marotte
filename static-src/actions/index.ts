@@ -6,11 +6,10 @@ import {
   transportAction as libTransportAction,
   type Action,
   type ActionDefinition,
+  type ActionInstance,
   type ApiActionDefinition,
-  type DispatchHandle,
 } from "@cplieger/reactive/actions";
 import { flushFrames } from "../frame-dispatch.js";
-import { writeFailed } from "../pending-writes.js";
 import { readSignal } from "../read-gate.js";
 import { captureSubjectNames } from "./subject.js";
 
@@ -27,14 +26,34 @@ function afterFrames<D extends { optimistic?: ((args: never) => unknown) | undef
   };
 }
 
+/** The defineActions declared `readOnly`. */
+const readOnly = new Set<string>();
+/** Each apiAction's test of whether a dispatch's request is a GET. */
+const readsByRequest = new Map<string, (args: unknown) => boolean>();
+
+/** Whether `instance` is a dispatch that can change the server: an apiAction whose request is not a
+ *  GET, any transportAction, and any defineAction not declared `readOnly`. */
+export function changesServer(instance: ActionInstance): boolean {
+  const isRead = readsByRequest.get(instance.name);
+  if (isRead !== undefined) {
+    return instance.sensitive === true || !isRead(instance.args);
+  }
+  return !readOnly.has(instance.name);
+}
+
+/** `readOnly`: a dispatch changes nothing on the server, so its failure keeps no pending reload
+ *  from happening (page-reload.ts). Without it the action counts as a write. */
 export function defineAction<TArgs, TResult, TOp = unknown>(
-  def: ActionDefinition<TArgs, TResult, TOp>,
+  def: ActionDefinition<TArgs, TResult, TOp> & { readonly readOnly?: true },
 ): Action<TArgs, TResult> {
-  const { run } = def;
+  const { run, readOnly: reads, ...rest } = def;
+  if (reads === true) {
+    readOnly.add(def.name);
+  }
   return libDefineAction(
-    captureSubjectNames<TArgs, typeof def>(
+    captureSubjectNames<TArgs, ActionDefinition<TArgs, TResult, TOp>>(
       afterFrames({
-        ...def,
+        ...rest,
         run: (args, signal, ctx) => {
           flushFrames();
           return run(args, signal, ctx);
@@ -45,13 +64,14 @@ export function defineAction<TArgs, TResult, TOp = unknown>(
 }
 
 /** A GET's dispatch carries read-gate.ts's signal: once reads stop it settles cancelled, unsent or
- *  aborted, which fires no notification and neither `onSuccess` nor `onError`. Any other dispatch
- *  that settles as an error reports a failed write (pending-writes.ts). `request` runs at dispatch
- *  too, to read the method, so it must build the spec and nothing else. */
+ *  aborted, which fires no notification and neither `onSuccess` nor `onError`. `request` also runs
+ *  at dispatch and at settle (`changesServer`), to read the method, so it must build the spec and
+ *  nothing else. */
 export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
   def: ApiActionDefinition<TArgs, TResult, TOp>,
 ): Action<TArgs, TResult> {
   const { request } = def;
+  readsByRequest.set(def.name, (args) => request(args as TArgs).method === "GET");
   const action = libApiAction(
     captureSubjectNames<TArgs, typeof def>(
       afterFrames({
@@ -71,18 +91,8 @@ export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
     dispatch: (args, opts) =>
       request(args).method === "GET"
         ? action.dispatch(args, { ...opts, signal: readSignal(opts?.signal) })
-        : reportingFailure(action.dispatch(args, opts)),
+        : action.dispatch(args, opts),
   };
-}
-
-// reactive's apiAction sends through its own fetch, not sentWrite, so its failures report here.
-function reportingFailure<T>(handle: DispatchHandle<T>): DispatchHandle<T> {
-  void handle.outcome.then((o) => {
-    if (o.status === "error") {
-      writeFailed();
-    }
-  });
-  return handle;
 }
 
 export function transportAction<TArgs, TOp = unknown>(

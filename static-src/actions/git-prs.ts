@@ -331,6 +331,7 @@ export const watchPRView = apiAction<WatchArgs>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type arguments for an action with no args and no result
 export const refreshPRs = defineAction<void, void>({
   name: "git.refresh_prs",
+  readOnly: true,
   dedupe: true,
   run: async (_args, signal) => {
     const { refreshPRs } = await import("../git-prs-tab.js");
