@@ -1,11 +1,10 @@
 // A page compiled into one build talking to a server of another (`connected.build`). It stops
 // reading routes, its stores keep what they hold and its writes still send; it reloads itself
-// while hidden unless unsaved.ts reports input only the page holds, and offers Reload while
-// visible, each through page-reload.ts. A server back on the page's build ends all of it.
+// while hidden and offers Reload while visible, each through page-reload.ts, which drops no input
+// the person did not consent to. A server back on the page's build ends all of it.
 
 import { effect, untracked } from "@cplieger/reactive";
 import { GLOBAL_BANNER, clearBannerCodes, ensureBound, showBanner } from "./banner-stack.js";
-import { confirm } from "./confirm.js";
 import { reloadAsAsked, reloadPage } from "./page-reload.js";
 import { reopenReads, stopReads } from "./read-gate.js";
 import { bootMode } from "./reload-guard.js";
@@ -63,7 +62,8 @@ function noteServerBuild(build: string): void {
       showBanner(GLOBAL_BANNER, BANNER_CODE, held ? SAVE_FIRST : UPDATED, "warning", false, {
         label: "Reload",
         onClick: () => {
-          void reloadAsked();
+          // The server can be back on this page's build by the time the person answers.
+          void reloadAsAsked(() => skewed);
         },
       });
       reloadIfHidden();
@@ -81,17 +81,11 @@ function reloadIfHidden(): void {
   reloadPage(mayReloadItself);
 }
 
-// Asked again when reloadPage decides: the page can be shown, held or back on its own build by
-// then.
+// Asked again when reloadPage decides: the page can be shown or back on its own build by then.
 function mayReloadItself(): boolean {
   // A reduced boot is the reload-loop guard's verdict (reload-guard.ts): another automatic reload
   // would feed the loop it is bounding.
-  return (
-    skewed &&
-    document.visibilityState === "hidden" &&
-    unsavedOwners().length === 0 &&
-    bootMode() !== "reduced"
-  );
+  return skewed && document.visibilityState === "hidden" && bootMode() !== "reduced";
 }
 
 function endSkew(): void {
@@ -103,30 +97,6 @@ function endSkew(): void {
   clearBannerCodes(GLOBAL_BANNER, [BANNER_CODE]);
   reopenReads();
   skewed = false;
-}
-
-async function reloadAsked(): Promise<void> {
-  recheckUnsaved();
-  const owners = unsavedOwners();
-  if (owners.length > 0) {
-    const ok = await confirm({
-      title: "Discard unsaved changes?",
-      body: `Reloading drops ${listed(owners)}.`,
-      confirmLabel: "Discard and reload",
-      variant: "destructive",
-    });
-    if (!ok) {
-      return;
-    }
-  }
-  // The server can be back on this page's build by the time the person answers.
-  reloadAsAsked(() => skewed, owners);
-}
-
-function listed(items: readonly string[]): string {
-  return items.length < 2
-    ? items.join("")
-    : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1] ?? ""}`;
 }
 
 // deadset:ignore DS1102 -- test seam: resets the skew state, its watchers and the banner

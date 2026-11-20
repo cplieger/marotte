@@ -332,6 +332,65 @@ describe("a write made while the reload waits", () => {
     });
   });
 
+  it("saves a settings box typed into during the wait, then reloads once it is saved", async () => {
+    __testResetTracking();
+    const box = field("input", "knowledge-include-patterns");
+    initKnowledgeTuningControls();
+    adoptSettings(settingsPayload());
+    void saveRow.dispatch(undefined);
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await nextTask();
+    await userEvent.type(box, "docs/**");
+    sent[0]?.answer();
+    await vi.waitFor(() => {
+      expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual([
+        "POST /api/rows",
+        "PATCH /api/settings",
+      ]);
+    });
+    expect(JSON.parse(sent[1]?.body ?? "{}")).toMatchObject({
+      knowledge_include_patterns: ["docs/**"],
+    });
+    await nextTask();
+    await nextTask();
+    expect(reloads).toBe(0);
+
+    sent[1]?.answer();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+  });
+
+  it("drops the reload when a second editor of the same file name is edited after the discard", async () => {
+    // editor-openers.ts names every buffer's hold by its base name.
+    holdUnsaved("unsaved edits to config.ts", () => true);
+    void saveRow.dispatch(undefined);
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await vi.waitFor(() => {
+      expect(dialog()).not.toBeNull();
+    });
+    dialog()?.querySelector<HTMLButtonElement>(".uip-ask-ok")?.click();
+    await vi.waitFor(() => {
+      expect(dialog()).toBeNull();
+    });
+    holdUnsaved("unsaved edits to config.ts", () => true);
+    sent[0]?.answer();
+    for (let i = 0; i < 4; i++) {
+      await nextTask();
+    }
+    expect(reloads).toBe(0);
+
+    await userEvent.click(reloadButton());
+    await vi.waitFor(() => {
+      expect(dialog()?.textContent).toContain("unsaved edits to config.ts");
+    });
+    expect(reloads).toBe(0);
+  });
+
   it("drops the reload when input the person did not accept losing appears, and asks at the next Reload", async () => {
     void saveRow.dispatch(undefined);
     connectTo(OTHER_BUILD);

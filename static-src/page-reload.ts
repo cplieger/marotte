@@ -6,57 +6,95 @@
 
 import { effect, untracked } from "@cplieger/reactive";
 import { pendingCount } from "./actions/index.js";
+import { confirm } from "./confirm.js";
 import { flushWrites, writesUnanswered } from "./pending-writes.js";
-import { recheckUnsaved, unsavedOwners } from "./unsaved.js";
+import { recheckUnsaved, unsavedHolds, type Hold } from "./unsaved.js";
 
 const defaultReload = (): void => {
   location.reload();
 };
 
+/** One caller's reload: wanted while `wanted()` holds, dropping no hold outside `consented`. */
+interface Ask {
+  readonly wanted: () => boolean;
+  readonly consented: readonly Hold[];
+}
+
 let reload = defaultReload;
 let reloaded = false;
-let wants: (() => boolean)[] = [];
+let asks: Ask[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
 let watch: (() => void) | null = null;
 
 /**
- * Reload once no action is running and no counted write is unanswered, if any caller's `wanted()`
- * is still true then; a call made while an earlier one waits joins it. The focused field is
- * blurred first, so a field that saves on change commits. Every queued write is sent at the call
- * and again before each decision, so a write queued during the wait is sent and waited for too.
- * Once the page has reloaded, a call does nothing.
+ * The reload no person asked for: it consents to no held input, so it waits for none and drops
+ * none. Reloads once no action is running and no counted write is unanswered, if `wanted()` is
+ * still true and nothing is held then; a call made while an earlier one waits joins it. Before
+ * each decision the focused field is blurred, so a field that saves on change commits, and every
+ * queued write is sent. Once the page has reloaded, a call does nothing.
  */
 export function reloadPage(wanted: () => boolean): void {
-  if (reloaded || !wanted()) {
-    return;
-  }
-  wants.push(wanted);
-  if (document.activeElement instanceof HTMLElement) {
-    document.activeElement.blur();
-  }
-  stopWaiting();
-  pass();
+  join({ wanted, consented: [] });
 }
 
 /**
- * The reload a person asked for: `reloadPage(wanted)`, dropped if input appears that `accepted`
- * (the owners holding input when they asked, unsaved.ts) does not name, so the next ask names it.
+ * The reload a person asked for. With input held, it asks "Discard unsaved changes?" naming it
+ * first; then it reloads as `reloadPage` does, dropping only the holds the dialog named, so a hold
+ * that appears after the ask drops the reload and the next ask names it. Resolves true once the
+ * reload is joined; false when `wanted()` is false, the person declines, a hold appeared while the
+ * dialog was open, or the page has already reloaded.
  */
-export function reloadAsAsked(
-  wanted: () => boolean,
-  accepted: readonly string[] = heldNow(),
-): void {
-  reloadPage(() => wanted() && heldNow().every((owner) => accepted.includes(owner)));
+export async function reloadAsAsked(wanted: () => boolean): Promise<boolean> {
+  if (!wanted()) {
+    return false;
+  }
+  // Captured before the dialog: a hold that appears while it is open was not named.
+  const consented = heldNow();
+  if (
+    consented.length > 0 &&
+    !(await confirm({
+      title: "Discard unsaved changes?",
+      body: `Reloading drops ${listed(consented.map((h) => h.owner))}.`,
+      confirmLabel: "Discard and reload",
+      variant: "destructive",
+    }))
+  ) {
+    return false;
+  }
+  return join({ wanted, consented });
 }
 
-function heldNow(): readonly string[] {
+function join(ask: Ask): boolean {
+  if (reloaded || !allowed(ask)) {
+    return false;
+  }
+  asks.push(ask);
+  stopWaiting();
+  pass();
+  return true;
+}
+
+function allowed(ask: Ask): boolean {
+  return ask.wanted() && heldNow().every((h) => ask.consented.includes(h));
+}
+
+function heldNow(): readonly Hold[] {
   recheckUnsaved();
-  return unsavedOwners();
+  return untracked(unsavedHolds);
+}
+
+function listed(items: readonly string[]): string {
+  return items.length < 2
+    ? items.join("")
+    : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1] ?? ""}`;
 }
 
 // A dispatch queued behind its action's scope counts as pending only some promise hops after it
 // is queued, so each flush is judged a task later, never in a microtask.
 function pass(): void {
+  if (document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
   flushWrites();
   timer = setTimeout(settle, 0);
 }
@@ -71,9 +109,9 @@ function settle(): void {
     });
     return;
   }
-  const asked = wants;
-  wants = [];
-  if (asked.some((wanted) => wanted())) {
+  const waiting = asks;
+  asks = [];
+  if (waiting.some(allowed)) {
     reloaded = true;
     reload();
   }
@@ -108,7 +146,7 @@ export function _setReloadForTest(fn: () => void): void {
 // deadset:ignore DS1102 -- test seam: drops a waiting reload and forgets one already made
 export function _resetForTest(): void {
   stopWaiting();
-  wants = [];
+  asks = [];
   reload = defaultReload;
   reloaded = false;
 }

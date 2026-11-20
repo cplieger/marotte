@@ -324,7 +324,7 @@ function resumeSnapshot(snap: BootSnapshot | null): boolean {
 }
 
 function reload(): void {
-  reloadAsAsked(() => true);
+  void reloadAsAsked(() => true);
 }
 
 /** Not dismissible; its link is the only control that clears the count. No duration claim: the count
@@ -340,8 +340,13 @@ function announceReloadLoop(): void {
     {
       label: "Start in full mode",
       onClick: () => {
-        clearReloadGuard();
-        reload();
+        void reloadAsAsked(() => true).then((joined) => {
+          // Cleared only once the person has not declined; the reload runs a task later at the
+          // earliest (page-reload.ts), so the next boot reads the cleared count.
+          if (joined) {
+            clearReloadGuard();
+          }
+        });
       },
     },
   );

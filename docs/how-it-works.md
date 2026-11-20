@@ -12,7 +12,7 @@ After you update marotte, a page still open from before the update no longer mat
 
 Before it reloads, by itself or from **Reload**, the page saves the setting you were typing in and sends what it still had waiting to save, and it reloads only once the server has answered every change. If the server goes back to the page's own version, for example after a rollback, the page loads data again, the banner goes away and the page does not reload.
 
-Typed text that only the page holds, such as unsaved edits to a file, a commit message or a form you have not sent, stops the page from reloading by itself. The banner then says "marotte was updated. Save your changes, then reload.", you can still save, and **Reload** asks before it discards your text. A message you are writing in a chat never holds the page, because marotte saves it as you type and sends the last of it before the reload.
+Typed text that only the page holds, such as unsaved edits to a file, a commit message or a form you have not sent, stops the page from reloading by itself. The banner then says "marotte was updated. Save your changes, then reload.", you can still save, and **Reload** asks before it discards your text, as every **Reload** button marotte shows does. Text you start typing while the page waits to reload keeps it open, and the next **Reload** asks about it. A message you are writing in a chat never holds the page, because marotte saves it as you type and sends the last of it before the reload.
 
 ## The agent engine
 

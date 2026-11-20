@@ -1,12 +1,13 @@
-// Typed input only this page holds, by the surface holding it: a reload would drop it with no
-// dialog, so build-check.ts asks here before any automatic reload. unsaved.node.test.ts keeps the
-// list of surfaces total.
+// Typed input only this page holds, by the surface holding it: a reload would drop it, so
+// page-reload.ts drops no hold the person did not consent to. unsaved.node.test.ts keeps the list
+// of surfaces total.
 
 import { computed, signal, touch } from "@cplieger/reactive";
 
 type TextField = HTMLInputElement | HTMLTextAreaElement;
 
-interface Hold {
+/** One surface's held input. Compared by identity: two surfaces can share an owner name. */
+export interface Hold {
   readonly owner: string;
   readonly isUnsaved: () => boolean;
   /** False once nothing can bring the hold's fields back to the page. */
@@ -19,13 +20,20 @@ const holds = signal<readonly Hold[]>([]);
 const typed = signal(0);
 let listening = false;
 
-const owners = computed<readonly string[]>(
+const sameItems = <T>(a: readonly T[], b: readonly T[]): boolean =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
+
+const held = computed<readonly Hold[]>(
   () => {
     touch(typed);
-    return holds.value.filter((h) => h.isUnsaved()).map((h) => h.owner);
+    return holds.value.filter((h) => h.isUnsaved());
   },
-  { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) },
+  { equals: sameItems },
 );
+
+const owners = computed<readonly string[]>(() => held.value.map((h) => h.owner), {
+  equals: sameItems,
+});
 
 function register(hold: Hold): () => void {
   if (!listening) {
@@ -106,6 +114,11 @@ export function recheckUnsaved(): void {
     holds.value = held.filter((h) => h.alive());
   }
   typed.value++;
+}
+
+/** The holds holding input now, in the order they registered. Reactive. */
+export function unsavedHolds(): readonly Hold[] {
+  return held.value;
 }
 
 /** The owners holding input now, in the order they registered. Reactive. */

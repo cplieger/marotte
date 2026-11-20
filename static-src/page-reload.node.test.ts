@@ -1,7 +1,7 @@
 // A reload cuts every request off and drops every queued write, and the fields unsaved.node.test.ts
 // lists as saved as they change are exempt from holding the page only because their write is sent
-// first. page-reload.ts's reloadPage is the one reload that sends and waits, so the page reloads
-// nowhere else.
+// first. page-reload.ts is the one place that sends, waits and asks, so the page reloads nowhere
+// else, and a reload a person starts goes through reloadAsAsked, which asks before it drops input.
 
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -9,6 +9,8 @@ import { join, relative } from "node:path";
 
 const ROOT = import.meta.dirname;
 const OWNER = "page-reload.ts";
+// The reloads no person starts: they consent to no held input, so they never ask.
+const AUTOMATIC = ["build-check.ts"];
 
 function productionSources(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -31,20 +33,36 @@ function reloads(src: string): boolean {
   );
 }
 
+function sources(): { name: string; src: string }[] {
+  return productionSources(ROOT).map((p) => ({
+    name: relative(ROOT, p),
+    src: readFileSync(p, "utf8"),
+  }));
+}
+
 describe("the page reloads only through page-reload.ts", () => {
   it("has no other reload in a production module or in index.html", () => {
-    const sources = productionSources(ROOT).map((p) => ({
-      name: relative(ROOT, p),
-      src: readFileSync(p, "utf8"),
-    }));
-    sources.push({
+    const all = sources();
+    all.push({
       name: "../static/index.html",
       src: readFileSync(join(ROOT, "..", "static", "index.html"), "utf8"),
     });
 
-    const others = sources.filter((s) => s.name !== OWNER && reloads(s.src)).map((s) => s.name);
+    const others = all.filter((s) => s.name !== OWNER && reloads(s.src)).map((s) => s.name);
     expect(others).toEqual([]);
-    expect(sources.find((s) => s.name === OWNER)?.src).toMatch(/\blocation\.reload\(\)/);
+    expect(all.find((s) => s.name === OWNER)?.src).toMatch(/\blocation\.reload\(\)/);
+  });
+
+  it("sends every reload a person starts through reloadAsAsked", () => {
+    const automatic = sources()
+      .filter((s) => s.name !== OWNER && /\breloadPage\s*\(/.test(s.src))
+      .map((s) => s.name);
+    expect(automatic).toEqual(AUTOMATIC);
+    const asked = sources()
+      .filter((s) => /\breloadAsAsked\s*\(/.test(s.src) && s.name !== OWNER)
+      .map((s) => s.name)
+      .sort();
+    expect(asked).toEqual(["boot.ts", "build-check.ts"]);
   });
 
   it("recognises each reload spelling and nothing else", () => {
