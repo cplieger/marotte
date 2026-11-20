@@ -1,10 +1,9 @@
 // A reload drops only the input the person consented to losing: their reload names what it drops
-// and asks first, a reload with no person behind it consents to nothing, and input that appears
-// during the wait keeps the page.
+// and asks first, and a reload with no person behind it waits while input is held.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { apiAction } from "./actions/index.js";
-import { _resetForTest, _setReloadForTest, reloadAsAsked, reloadPage } from "./page-reload.js";
+import { _resetForTest, _setReloadForTest, reloadPage } from "./page-reload.js";
 import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 const saveRow = apiAction<undefined, unknown>({
@@ -36,6 +35,9 @@ async function answerDialog(button: ".uip-ask-ok" | ".uip-ask-cancel"): Promise<
 beforeEach(() => {
   answers = [];
   reloads = 0;
+  if (document.getElementById("app") === null) {
+    document.body.appendChild(Object.assign(document.createElement("div"), { id: "app" }));
+  }
   vi.stubGlobal(
     "fetch",
     () =>
@@ -62,17 +64,33 @@ describe("a reload with no person behind it", () => {
     let dirty = true;
     holdUnsaved("unsaved edits to a.txt", () => dirty);
 
-    reloadPage(() => true);
+    await expect(reloadPage("page", () => true)).resolves.toBe(false);
     await nextTask();
     await nextTask();
     expect(reloads).toBe(0);
     expect(dialog()).toBeNull();
 
     dirty = false;
-    reloadPage(() => true);
+    await expect(reloadPage("page", () => true)).resolves.toBe(true);
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+  });
+
+  it("releases the page with no reload when it is no longer wanted once the writes are answered", async () => {
+    let wanted = true;
+    void saveRow.dispatch(undefined);
+
+    await reloadPage("page", () => wanted);
+    await nextTask();
+    expect(document.getElementById("app")?.inert).toBe(true);
+    wanted = false;
+    answers[0]?.();
+    for (let i = 0; i < 4; i++) {
+      await nextTask();
+    }
+    expect(reloads).toBe(0);
+    expect(document.getElementById("app")?.inert).toBe(false);
   });
 });
 
@@ -80,7 +98,7 @@ describe("a reload the person asked for", () => {
   it("asks before it drops held input, naming it, and reloads only once confirmed", async () => {
     holdUnsaved("unsaved edits to a.txt", () => true);
 
-    const asked = reloadAsAsked(() => true);
+    const asked = reloadPage("person", () => true);
     await vi.waitFor(() => {
       expect(dialog()?.querySelector(".uip-ask-title")?.textContent).toBe(
         "Discard unsaved changes?",
@@ -100,7 +118,7 @@ describe("a reload the person asked for", () => {
   it("keeps the page when the person declines", async () => {
     holdUnsaved("unsaved edits to a.txt", () => true);
 
-    const asked = reloadAsAsked(() => true);
+    const asked = reloadPage("person", () => true);
     await answerDialog(".uip-ask-cancel");
     await expect(asked).resolves.toBe(false);
     await nextTask();
@@ -112,7 +130,7 @@ describe("a reload the person asked for", () => {
     holdUnsaved("unsaved edits to a.txt", () => true);
     void saveRow.dispatch(undefined);
 
-    const asked = reloadAsAsked(() => true);
+    const asked = reloadPage("person", () => true);
     await answerDialog(".uip-ask-ok");
     await asked;
     await nextTask();
@@ -124,46 +142,16 @@ describe("a reload the person asked for", () => {
     });
   });
 
-  it("drops the reload once input appears that was not held at the ask", async () => {
+  it("is not decided again while a reload is pending, and the pending one still reloads", async () => {
     void saveRow.dispatch(undefined);
 
-    await reloadAsAsked(() => true);
-    await nextTask();
-    holdUnsaved("unsaved edits to b.txt", () => true);
+    await expect(reloadPage("person", () => true)).resolves.toBe(true);
+    await expect(reloadPage("person", () => true)).resolves.toBe(false);
     answers[0]?.();
-    for (let i = 0; i < 4; i++) {
-      await nextTask();
-    }
-    expect(reloads).toBe(0);
-  });
-
-  it("drops the reload when a hold appears while the dialog is open", async () => {
-    holdUnsaved("unsaved edits to a.txt", () => true);
-
-    const asked = reloadAsAsked(() => true);
     await vi.waitFor(() => {
-      expect(dialog()).not.toBeNull();
+      expect(reloads).toBe(1);
     });
-    holdUnsaved("unsaved edits to b.txt", () => true);
-    await answerDialog(".uip-ask-ok");
-    await expect(asked).resolves.toBe(false);
     await nextTask();
-    await nextTask();
-    expect(reloads).toBe(0);
-  });
-
-  it("drops the reload when a second hold with the consented hold's name appears", async () => {
-    holdUnsaved("unsaved edits to config.ts", () => true);
-    void saveRow.dispatch(undefined);
-
-    const asked = reloadAsAsked(() => true);
-    await answerDialog(".uip-ask-ok");
-    await asked;
-    holdUnsaved("unsaved edits to config.ts", () => true);
-    answers[0]?.();
-    for (let i = 0; i < 4; i++) {
-      await nextTask();
-    }
-    expect(reloads).toBe(0);
+    expect(reloads).toBe(1);
   });
 });

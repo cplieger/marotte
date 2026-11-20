@@ -5,7 +5,7 @@
 
 import { effect, untracked } from "@cplieger/reactive";
 import { GLOBAL_BANNER, clearBannerCodes, ensureBound, showBanner } from "./banner-stack.js";
-import { reloadAsAsked, reloadPage } from "./page-reload.js";
+import { reloadPage } from "./page-reload.js";
 import { reopenReads, stopReads } from "./read-gate.js";
 import { bootMode } from "./reload-guard.js";
 import { recheckUnsaved, unsavedOwners } from "./unsaved.js";
@@ -63,7 +63,7 @@ function noteServerBuild(build: string): void {
         label: "Reload",
         onClick: () => {
           // The server can be back on this page's build by the time the person answers.
-          void reloadAsAsked(() => skewed);
+          void reloadPage("person", () => skewed);
         },
       });
       reloadIfHidden();
@@ -71,17 +71,18 @@ function noteServerBuild(build: string): void {
   });
 }
 
-// A field changed by code fires no event, so the owners are asked again before deciding.
+// A field changed by code fires no event, so the owners are asked again here: on a return to
+// visible no reload decision runs to ask them, and the banner's text depends on them.
 function onVisibility(): void {
   recheckUnsaved();
   reloadIfHidden();
 }
 
 function reloadIfHidden(): void {
-  reloadPage(mayReloadItself);
+  void reloadPage("page", mayReloadItself);
 }
 
-// Asked again when reloadPage decides: the page can be shown or back on its own build by then.
+// Asked again once the writes are answered: the page can be shown or back on its own build by then.
 function mayReloadItself(): boolean {
   // A reduced boot is the reload-loop guard's verdict (reload-guard.ts): another automatic reload
   // would feed the loop it is bounding.

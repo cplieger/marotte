@@ -7,8 +7,10 @@ import {
   type Action,
   type ActionDefinition,
   type ApiActionDefinition,
+  type DispatchHandle,
 } from "@cplieger/reactive/actions";
 import { flushFrames } from "../frame-dispatch.js";
+import { writeFailed } from "../pending-writes.js";
 import { readSignal } from "../read-gate.js";
 import { captureSubjectNames } from "./subject.js";
 
@@ -43,8 +45,9 @@ export function defineAction<TArgs, TResult, TOp = unknown>(
 }
 
 /** A GET's dispatch carries read-gate.ts's signal: once reads stop it settles cancelled, unsent or
- *  aborted, which fires no notification and neither `onSuccess` nor `onError`. `request` runs at
- *  dispatch too, to read the method, so it must build the spec and nothing else. */
+ *  aborted, which fires no notification and neither `onSuccess` nor `onError`. Any other dispatch
+ *  that settles as an error reports a failed write (pending-writes.ts). `request` runs at dispatch
+ *  too, to read the method, so it must build the spec and nothing else. */
 export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
   def: ApiActionDefinition<TArgs, TResult, TOp>,
 ): Action<TArgs, TResult> {
@@ -68,8 +71,18 @@ export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
     dispatch: (args, opts) =>
       request(args).method === "GET"
         ? action.dispatch(args, { ...opts, signal: readSignal(opts?.signal) })
-        : action.dispatch(args, opts),
+        : reportingFailure(action.dispatch(args, opts)),
   };
+}
+
+// reactive's apiAction sends through its own fetch, not sentWrite, so its failures report here.
+function reportingFailure<T>(handle: DispatchHandle<T>): DispatchHandle<T> {
+  void handle.outcome.then((o) => {
+    if (o.status === "error") {
+      writeFailed();
+    }
+  });
+  return handle;
 }
 
 export function transportAction<TArgs, TOp = unknown>(

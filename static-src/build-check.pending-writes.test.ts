@@ -1,6 +1,7 @@
 // A page of another build reloads, by itself while hidden or from the banner's Reload, only once
 // every write it holds has reached the server and been answered: a reload cuts a request off
-// mid-flight and drops a queued one.
+// mid-flight and drops a queued one. While it waits the page takes no input, and a write that fails
+// keeps the page.
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { userEvent } from "vitest/browser";
@@ -19,7 +20,8 @@ import { flushWrites } from "./pending-writes.js";
 import { __testResetTracking, adoptSettings } from "./persist.js";
 import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
-import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
+import { startInlineRename } from "./inline-rename.js";
+import { holdFields, holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 const OTHER_BUILD = "ffffffffffffffff";
 
@@ -33,6 +35,7 @@ interface Sent {
   readonly url: string;
   readonly body: string;
   readonly answer: () => void;
+  readonly refuse: () => void;
 }
 
 let sent: Sent[] = [];
@@ -59,17 +62,44 @@ function dialog(): HTMLDialogElement | null {
   return document.querySelector<HTMLDialogElement>("dialog.uip-ask[open]");
 }
 
-function made<K extends keyof HTMLElementTagNameMap>(tag: K, id: string): HTMLElementTagNameMap[K] {
+/** The page's own cover while a reload is pending. */
+function cover(): HTMLElement | null {
+  return (
+    [...document.querySelectorAll<HTMLElement>("dialog[open]")].find((d) =>
+      d.textContent.includes("Saving and reloading marotte"),
+    ) ?? null
+  );
+}
+
+function made<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  id: string,
+  parent: HTMLElement = document.body,
+): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   node.id = id;
-  document.body.appendChild(node);
+  parent.appendChild(node);
   return node;
 }
 
-function field<K extends "input" | "textarea">(tag: K, id: string): HTMLElementTagNameMap[K] {
-  const node = made(tag, id);
+/** The app root, which index.html puts every screen inside. */
+function appRoot(): HTMLElement {
+  return document.getElementById("app") ?? made("div", "app");
+}
+
+function field<K extends "input" | "textarea" | "button" | "span">(
+  tag: K,
+  id: string,
+): HTMLElementTagNameMap[K] {
+  const node = made(tag, id, appRoot());
   fields.push(node);
   return node;
+}
+
+/** What `text` typed now changes: the person types into whatever has focus. */
+async function typeInto(box: HTMLInputElement | HTMLTextAreaElement, text: string): Promise<void> {
+  box.focus();
+  await userEvent.keyboard(text);
 }
 
 beforeAll(() => {
@@ -96,6 +126,14 @@ beforeEach(() => {
             const body = url === "/api/settings" ? JSON.stringify(settingsPayload()) : "{}";
             resolve(new Response(body, { headers: { "content-type": "application/json" } }));
           },
+          refuse: () => {
+            resolve(
+              new Response(JSON.stringify({ error: "refused" }), {
+                status: 400,
+                headers: { "content-type": "application/json" },
+              }),
+            );
+          },
         });
       }),
   );
@@ -107,12 +145,23 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A request a failed case left unanswered would hold every later case's reload, and answering
+  // one can send a write queued behind it, so the answers run until nothing new is sent.
+  for (let answered = 0; answered < sent.length;) {
+    for (const r of sent.slice(answered)) {
+      r.answer();
+    }
+    answered = sent.length;
+    await nextTask();
+    await nextTask();
+  }
   for (const node of fields) {
     node.remove();
   }
   fields = [];
   dialog()?.close();
+  saveRow.cancel();
   // A queued write left by a case would send into the next one.
   _resetComposerStateForTest();
   __testResetTracking();
@@ -157,7 +206,7 @@ describe("a write the page still holds queued when it hides", () => {
     const box = field("textarea", "prompt-input");
     initComposerState();
     restoreComposerState("c1");
-    await userEvent.type(box, "half a thought");
+    await userEvent.fill(box, "half a thought");
     connectTo(OTHER_BUILD);
 
     hide();
@@ -204,7 +253,7 @@ describe("the banner's Reload on a visible page", () => {
     const box = field("textarea", "prompt-input");
     initComposerState();
     restoreComposerState("c1");
-    await userEvent.type(box, "half a thought");
+    await userEvent.fill(box, "half a thought");
     connectTo(OTHER_BUILD);
 
     await userEvent.click(reloadButton());
@@ -269,7 +318,7 @@ describe("the banner's Reload on a visible page", () => {
   });
 });
 
-describe("a write made while the reload waits", () => {
+describe("a write queued behind another of its scope", () => {
   it("waits for a draft queued behind the same chat's draft still in flight", async () => {
     const box = field("textarea", "prompt-input");
     initComposerState();
@@ -302,8 +351,36 @@ describe("a write made while the reload waits", () => {
       expect(reloads).toBe(1);
     });
   });
+});
 
-  it("sends text typed into the composer during the wait, then reloads once it is answered", async () => {
+describe("a page whose reload is pending", () => {
+  it("is covered and inert, with focus on the cover and the wait announced", async () => {
+    void saveRow.dispatch(undefined);
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await nextTask();
+    const shown = cover();
+    expect(shown).not.toBeNull();
+    expect(appRoot().inert).toBe(true);
+    expect(shown?.contains(document.activeElement)).toBe(true);
+    await vi.waitFor(() => {
+      const regions = [
+        ...document.querySelectorAll("[aria-live], [role='alert'], [role='status']"),
+      ];
+      expect(regions.some((r) => r.textContent.includes("Saving and reloading marotte"))).toBe(
+        true,
+      );
+    });
+    expect(reloads).toBe(0);
+
+    sent[0]?.answer();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+  });
+
+  it("takes no typing into the composer, and reloads once the write in flight is answered", async () => {
     const box = field("textarea", "prompt-input");
     initComposerState();
     restoreComposerState("c1");
@@ -312,27 +389,17 @@ describe("a write made while the reload waits", () => {
 
     await userEvent.click(reloadButton());
     await nextTask();
-    await userEvent.type(box, "typed while waiting");
-    sent[0]?.answer();
-    await vi.waitFor(() => {
-      expect(sent).toHaveLength(2);
-    });
-    expect(JSON.parse(sent[1]?.body ?? "{}")).toMatchObject({
-      type: "set_draft",
-      chat_id: "c1",
-      payload: { text: "typed while waiting" },
-    });
-    await nextTask();
-    await nextTask();
-    expect(reloads).toBe(0);
+    await typeInto(box, "typed while waiting");
+    expect(box.value).toBe("");
 
-    sent[1]?.answer();
+    sent[0]?.answer();
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual(["POST /api/rows"]);
   });
 
-  it("saves a settings box typed into during the wait, then reloads once it is saved", async () => {
+  it("takes no typing into a settings box, and reloads once the write in flight is answered", async () => {
     __testResetTracking();
     const box = field("input", "knowledge-include-patterns");
     initKnowledgeTuningControls();
@@ -342,30 +409,20 @@ describe("a write made while the reload waits", () => {
 
     await userEvent.click(reloadButton());
     await nextTask();
-    await userEvent.type(box, "docs/**");
-    sent[0]?.answer();
-    await vi.waitFor(() => {
-      expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual([
-        "POST /api/rows",
-        "PATCH /api/settings",
-      ]);
-    });
-    expect(JSON.parse(sent[1]?.body ?? "{}")).toMatchObject({
-      knowledge_include_patterns: ["docs/**"],
-    });
-    await nextTask();
-    await nextTask();
-    expect(reloads).toBe(0);
+    await typeInto(box, "docs/**");
+    expect(box.value).toBe("");
 
-    sent[1]?.answer();
+    sent[0]?.answer();
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual(["POST /api/rows"]);
   });
 
-  it("drops the reload when a second editor of the same file name is edited after the discard", async () => {
-    // editor-openers.ts names every buffer's hold by its base name.
-    holdUnsaved("unsaved edits to config.ts", () => true);
+  it("takes no more typing into the input the person agreed to discard, and still reloads", async () => {
+    const box = field("textarea", "commit-message");
+    holdFields("a commit message", [box]);
+    await userEvent.type(box, "first");
     void saveRow.dispatch(undefined);
     connectTo(OTHER_BUILD);
 
@@ -377,37 +434,73 @@ describe("a write made while the reload waits", () => {
     await vi.waitFor(() => {
       expect(dialog()).toBeNull();
     });
-    holdUnsaved("unsaved edits to config.ts", () => true);
-    sent[0]?.answer();
-    for (let i = 0; i < 4; i++) {
-      await nextTask();
-    }
-    expect(reloads).toBe(0);
+    await nextTask();
+    await typeInto(box, " and more");
+    expect(box.value).toBe("first");
 
-    await userEvent.click(reloadButton());
+    sent[0]?.answer();
     await vi.waitFor(() => {
-      expect(dialog()?.textContent).toContain("unsaved edits to config.ts");
+      expect(reloads).toBe(1);
     });
-    expect(reloads).toBe(0);
   });
 
-  it("drops the reload when input the person did not accept losing appears, and asks at the next Reload", async () => {
+  it("starts no rename and sends none, and still reloads", async () => {
+    const name = field("span", "row-name");
+    name.textContent = "notes.md";
+    const rename = field("button", "row-rename");
+    rename.textContent = "Rename";
+    const commit = vi.fn();
+    rename.addEventListener("click", () => {
+      startInlineRename({
+        target: name,
+        original: "notes.md",
+        className: "name-edit",
+        commit,
+        restore: vi.fn(),
+      });
+    });
     void saveRow.dispatch(undefined);
     connectTo(OTHER_BUILD);
 
     await userEvent.click(reloadButton());
     await nextTask();
-    holdUnsaved("unsaved edits to b.txt", () => true);
+    // A pointer press lands where the button is drawn, which the cover is over.
+    await userEvent.click(rename, { force: true });
+    await userEvent.keyboard("draft");
+    expect(document.querySelector(".name-edit")).toBeNull();
+
     sent[0]?.answer();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it("is released with the error shown when a write fails, and does not reload", async () => {
+    const saving = saveRow.dispatch(undefined);
+    connectTo(OTHER_BUILD);
+
+    await userEvent.click(reloadButton());
+    await nextTask();
+
+    sent[0]?.refuse();
+    await expect(saving.outcome).resolves.toMatchObject({ status: "error" });
     for (let i = 0; i < 4; i++) {
       await nextTask();
     }
     expect(reloads).toBe(0);
+    expect(appRoot().inert).toBe(false);
+    // The cover closes through the modal's fade-out.
+    await vi.waitFor(() => {
+      expect(cover()).toBeNull();
+    });
+    expect(document.body.textContent).toContain(
+      "A change could not be saved, so marotte did not reload.",
+    );
 
     await userEvent.click(reloadButton());
     await vi.waitFor(() => {
-      expect(dialog()?.textContent).toContain("unsaved edits to b.txt");
+      expect(reloads).toBe(1);
     });
-    expect(reloads).toBe(0);
   });
 });

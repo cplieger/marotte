@@ -7,15 +7,49 @@ import { signal } from "@cplieger/reactive";
 
 const unanswered = signal(0);
 const flushes = new Set<() => void>();
+const failures = new Set<() => void>();
 
-/** `request`, counted as a write until it settles. */
+/** `request`, counted as a write until it settles. An answer with `ok` false, other than a
+ *  cancelled one, and a rejection other than an abort report a failed write. */
 export async function sentWrite<T>(request: Promise<T>): Promise<T> {
   unanswered.value++;
   try {
-    return await request;
+    const answer = await request;
+    if (refused(answer)) {
+      writeFailed();
+    }
+    return answer;
+  } catch (e) {
+    if (!(e instanceof DOMException && e.name === "AbortError")) {
+      writeFailed();
+    }
+    throw e;
   } finally {
     unanswered.value--;
   }
+}
+
+// A fetch Response, or reactive's fetch envelope, whose `code` "cancelled" is the caller's abort.
+function refused(answer: unknown): boolean {
+  if (typeof answer !== "object" || answer === null || !("ok" in answer) || answer.ok !== false) {
+    return false;
+  }
+  return !("code" in answer && answer.code === "cancelled");
+}
+
+/** Report a write the server did not take, to every `onWriteFailed` listener. */
+export function writeFailed(): void {
+  for (const fn of [...failures]) {
+    fn();
+  }
+}
+
+/** Call `fn` on each failed write until the returned release runs. */
+export function onWriteFailed(fn: () => void): () => void {
+  failures.add(fn);
+  return () => {
+    failures.delete(fn);
+  };
 }
 
 /** How many writes sent through `sentWrite` have no answer yet. Reactive. */

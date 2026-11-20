@@ -1,13 +1,13 @@
 // Typed input only this page holds, by the surface holding it: a reload would drop it, so
-// page-reload.ts drops no hold the person did not consent to. unsaved.node.test.ts keeps the list
-// of surfaces total.
+// page-reload.ts asks the person before dropping it and reloads by itself only while none is
+// held. unsaved.node.test.ts keeps the list of surfaces total.
 
 import { computed, signal, touch } from "@cplieger/reactive";
 
 type TextField = HTMLInputElement | HTMLTextAreaElement;
 
-/** One surface's held input. Compared by identity: two surfaces can share an owner name. */
-export interface Hold {
+/** One surface's held input. */
+interface Hold {
   readonly owner: string;
   readonly isUnsaved: () => boolean;
   /** False once nothing can bring the hold's fields back to the page. */
@@ -114,11 +114,6 @@ export function recheckUnsaved(): void {
     holds.value = held.filter((h) => h.alive());
   }
   typed.value++;
-}
-
-/** The holds holding input now, in the order they registered. Reactive. */
-export function unsavedHolds(): readonly Hold[] {
-  return held.value;
 }
 
 /** The owners holding input now, in the order they registered. Reactive. */

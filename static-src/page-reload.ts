@@ -4,83 +4,68 @@
 // marotte's sources. The one reload outside it is @cplieger/web-terminal-ui's "Terminal failed to
 // start" panel, which takes no host reload.
 
-import { effect, untracked } from "@cplieger/reactive";
+import { el, effect, untracked } from "@cplieger/reactive";
 import { pendingCount } from "./actions/index.js";
 import { confirm } from "./confirm.js";
-import { flushWrites, writesUnanswered } from "./pending-writes.js";
-import { recheckUnsaved, unsavedHolds, type Hold } from "./unsaved.js";
+import { maybeEl } from "./dom.js";
+import { announce } from "./legacy-ui/announce.js";
+import { createModal, type ModalController } from "./legacy-ui/modal.js";
+import { flushWrites, onWriteFailed, writesUnanswered } from "./pending-writes.js";
+import { spinnerEl } from "./spinner.js";
+import { showToast } from "./toast.js";
+import { recheckUnsaved, unsavedOwners } from "./unsaved.js";
+
+const WAITING = "Saving and reloading marotte…";
+const FAILED = "A change could not be saved, so marotte did not reload.";
 
 const defaultReload = (): void => {
   location.reload();
 };
 
-/** One caller's reload: wanted while `wanted()` holds, dropping no hold outside `consented`. */
-interface Ask {
-  readonly wanted: () => boolean;
-  readonly consented: readonly Hold[];
-}
-
 let reload = defaultReload;
 let reloaded = false;
-let asks: Ask[] = [];
+/** The decided reload's `wanted`, while the page waits for its writes. */
+let pending: (() => boolean) | null = null;
+let cover: ModalController | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let watch: (() => void) | null = null;
+let unfail: (() => void) | null = null;
 
 /**
- * The reload no person asked for: it consents to no held input, so it waits for none and drops
- * none. Reloads once no action is running and no counted write is unanswered, if `wanted()` is
- * still true and nothing is held then; a call made while an earlier one waits joins it. Before
- * each decision the focused field is blurred, so a field that saves on change commits, and every
- * queued write is sent. Once the page has reloaded, a call does nothing.
+ * Reload the page once every write it holds is sent and answered, if `wanted()` is still true
+ * then. A "person" reload with input held asks "Discard unsaved changes?" naming it first; a "page"
+ * reload, which no person asked for, does nothing while input is held. Once decided, the page
+ * takes no input until it reloads: it is covered and `#app` is inert. A write that fails releases
+ * the page and cancels the reload. Resolves true once decided; false when `wanted()` is false, the
+ * person declines, input is held for a "page" reload, or a reload is already decided or made.
  */
-export function reloadPage(wanted: () => boolean): void {
-  join({ wanted, consented: [] });
-}
-
-/**
- * The reload a person asked for. With input held, it asks "Discard unsaved changes?" naming it
- * first; then it reloads as `reloadPage` does, dropping only the holds the dialog named, so a hold
- * that appears after the ask drops the reload and the next ask names it. Resolves true once the
- * reload is joined; false when `wanted()` is false, the person declines, a hold appeared while the
- * dialog was open, or the page has already reloaded.
- */
-export async function reloadAsAsked(wanted: () => boolean): Promise<boolean> {
-  if (!wanted()) {
+export async function reloadPage(by: "person" | "page", wanted: () => boolean): Promise<boolean> {
+  if (decided() || !wanted()) {
     return false;
   }
-  // Captured before the dialog: a hold that appears while it is open was not named.
-  const consented = heldNow();
-  if (
-    consented.length > 0 &&
-    !(await confirm({
+  recheckUnsaved();
+  const held = untracked(unsavedOwners);
+  if (held.length > 0) {
+    if (by === "page") {
+      return false;
+    }
+    const discard = await confirm({
       title: "Discard unsaved changes?",
-      body: `Reloading drops ${listed(consented.map((h) => h.owner))}.`,
+      body: `Reloading drops ${listed(held)}.`,
       confirmLabel: "Discard and reload",
       variant: "destructive",
-    }))
-  ) {
-    return false;
+    });
+    // Another reload can have been decided while the dialog was open.
+    if (!discard || decided() || !wanted()) {
+      return false;
+    }
   }
-  return join({ wanted, consented });
-}
-
-function join(ask: Ask): boolean {
-  if (reloaded || !allowed(ask)) {
-    return false;
-  }
-  asks.push(ask);
-  stopWaiting();
-  pass();
+  decide(wanted);
   return true;
 }
 
-function allowed(ask: Ask): boolean {
-  return ask.wanted() && heldNow().every((h) => ask.consented.includes(h));
-}
-
-function heldNow(): readonly Hold[] {
-  recheckUnsaved();
-  return untracked(unsavedHolds);
+function decided(): boolean {
+  return reloaded || pending !== null;
 }
 
 function listed(items: readonly string[]): string {
@@ -89,39 +74,60 @@ function listed(items: readonly string[]): string {
     : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1] ?? ""}`;
 }
 
-// A dispatch queued behind its action's scope counts as pending only some promise hops after it
-// is queued, so each flush is judged a task later, never in a microtask.
-function pass(): void {
+// Blurred before `inert` and the flush, so a field that saves on change commits and is sent.
+function decide(wanted: () => boolean): void {
+  pending = wanted;
   if (document.activeElement instanceof HTMLElement) {
     document.activeElement.blur();
   }
+  unfail = onWriteFailed(failed);
+  showCover();
   flushWrites();
   timer = setTimeout(settle, 0);
 }
 
+function showCover(): void {
+  if (cover === null) {
+    const text = el("p", { id: "page-reload-title", tabIndex: -1 }, WAITING);
+    cover = createModal(el("div", {}, spinnerEl(), text), {
+      closeOnBackdrop: false,
+      closeOnEscape: false,
+      initialFocus: text,
+    });
+  }
+  cover.open();
+  const app = maybeEl("app");
+  if (app !== null) {
+    app.inert = true;
+  }
+  announce(WAITING);
+}
+
+// A dispatch queued behind its action's scope counts as pending only some promise hops after it
+// is queued, so the wait is judged a task after the flush, and a task after each write settles.
 function settle(): void {
   timer = null;
+  watch?.();
+  watch = null;
   if (untracked(writesOpen)) {
     watch = effect(() => {
       if (!writesOpen() && timer === null) {
-        timer = setTimeout(nextPass, 0);
+        timer = setTimeout(settle, 0);
       }
     });
     return;
   }
-  const waiting = asks;
-  asks = [];
-  if (waiting.some(allowed)) {
+  const wanted = pending;
+  release();
+  if (wanted?.() === true) {
     reloaded = true;
     reload();
   }
 }
 
-function nextPass(): void {
-  timer = null;
-  watch?.();
-  watch = null;
-  pass();
+function failed(): void {
+  release();
+  showToast(FAILED, "error");
 }
 
 /** An action still running, or a write sent outside one with no answer yet. Reactive. */
@@ -129,13 +135,21 @@ function writesOpen(): boolean {
   return pendingCount() > 0 || writesUnanswered() > 0;
 }
 
-function stopWaiting(): void {
+function release(): void {
   if (timer !== null) {
     clearTimeout(timer);
     timer = null;
   }
   watch?.();
   watch = null;
+  unfail?.();
+  unfail = null;
+  pending = null;
+  cover?.close();
+  const app = maybeEl("app");
+  if (app !== null) {
+    app.inert = false;
+  }
 }
 
 // deadset:ignore DS1102 -- test seam: stands in for location.reload
@@ -143,10 +157,11 @@ export function _setReloadForTest(fn: () => void): void {
   reload = fn;
 }
 
-// deadset:ignore DS1102 -- test seam: drops a waiting reload and forgets one already made
+// deadset:ignore DS1102 -- test seam: drops a pending reload, its cover, and one already made
 export function _resetForTest(): void {
-  stopWaiting();
-  asks = [];
+  release();
+  cover?.dispose();
+  cover = null;
   reload = defaultReload;
   reloaded = false;
 }
