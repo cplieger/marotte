@@ -36,7 +36,7 @@
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.16.0",
     "fast-check": "4.11.0",
-    "knip": "6.48.0",
+    "knip": "6.49.0",
     "msw": "3.0.8",
     "playwright": "1.65.1",
     "prettier": "3.10.1",
