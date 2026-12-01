@@ -16,7 +16,7 @@ function roomBeside(anchor: HTMLElement): number {
 }
 
 /** No `setOptions`: the group is joined only while open, which a patch would bypass. */
-export type AnchoredPopover = Pick<
+type AnchoredPopover = Pick<
   PopoverController,
   "show" | "hide" | "toggle" | "reposition" | "isOpen"
 >;
