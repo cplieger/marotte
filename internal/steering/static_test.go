@@ -395,7 +395,7 @@ func TestWriteUIGuide_NamesTheBackgroundJobControls(t *testing.T) {
 		`"Background jobs" on`,
 		`"Stop" and "Show output"`,
 		`"Move to background"`,
-		"still running after 10 seconds",
+		"still running after 60 seconds",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("writeUIGuide output missing %q:\n%s", want, out)

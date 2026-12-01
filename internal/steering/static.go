@@ -247,7 +247,7 @@ func writeUIGuide(b *strings.Builder, workDir, configDir string) {
 	b.WriteString("reading \"After this turn\", \"After 2 turns\" and so on. `/compact` compacts the context\n")
 	b.WriteString("- Background jobs (with Settings → General → \"Background jobs\" on): a box above the composer lists ")
 	b.WriteString("the chat's running jobs, each with \"Stop\" and \"Show output\"; a running command's card shows ")
-	b.WriteString("\"Move to background\", which makes it a job at once (kiro-cli moves one still running after 10 ")
+	b.WriteString("\"Move to background\", which makes it a job at once (kiro-cli moves one still running after 60 ")
 	b.WriteString("seconds itself)\n")
 	b.WriteString("- Turn footer: \"Copy as text\", \"Copy as markdown\", \"Copy chat ID\", \"Export chat as ")
 	b.WriteString("JSON\", one row per changed file (opens its diff), and \"Rewind\" (see Chat capabilities)\n")

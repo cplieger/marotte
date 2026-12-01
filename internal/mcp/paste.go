@@ -65,12 +65,13 @@ const keyOAuthScopes = "oauthScopes"
 // accepted and discarded silently.
 var pasteOAuthKeys = []string{"clientId", "clientMetadataUrl", "mode", keyOAuthScopes, "redirectUri", "scopes"}
 
-// pasteOAuthSecretKey is refused by name, before the typo pass: a confidential
-// client cannot authenticate through KAS, so the server would fail at its token
-// endpoint with invalid_client rather than at the paste.
+// pasteOAuthSecretKey is refused by name, before the typo pass: marotte has no path into KAS's
+// client-secret store, so the secret would be dropped and the server fail at its token endpoint
+// with invalid_client rather than at the paste. The refusal never quotes the value.
 const pasteOAuthSecretKey = "clientSecret"
 
-const confidentialClientRefusal = "Kiro's v3 engine has no OAuth client secret, so it supports public pre-registered clients only"
+const confidentialClientRefusal = "marotte has no way to enter an OAuth client secret yet, " +
+	"so give a client ID registered as a public client, with no secret"
 
 // The wrapper and the organization provider are consumed; a single-server object is detected by both
 // being absent.
