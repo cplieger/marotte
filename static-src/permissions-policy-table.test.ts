@@ -329,3 +329,23 @@ describe("Test a decision", () => {
     expect(out).not.toContain("rule:");
   });
 });
+
+// A rule's identity leaves its effect out, and a policy file can hold one rule twice with two
+// effects: the add row stores `shell` allow and then `shell` deny as two rules.
+describe("two rules that differ only in effect", () => {
+  const rows = (): string[] =>
+    [...byId("native-policy-list").querySelectorAll<HTMLElement>(".native-rule")].map(
+      (r) => `${r.className}:${r.querySelector(".native-rule-cap")?.textContent ?? ""}`,
+    );
+
+  it("renders both rows, and leaves neither behind when the view moves on", async () => {
+    await mount(view([userRule("shell"), userRule("shell", { effect: "deny" })]));
+    expect(rows()).toEqual([
+      "native-rule native-rule-allow:shell",
+      "native-rule native-rule-deny:shell",
+    ]);
+
+    await reload(view([userRule("fs_read")]));
+    expect(rows()).toEqual(["native-rule native-rule-allow:fs_read"]);
+  });
+});

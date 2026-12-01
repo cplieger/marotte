@@ -1103,6 +1103,41 @@ describe("the Hooks tab: staying current", () => {
     docsRoute.value = "hooks";
   });
 
+  // The server names an unnamed hook after its file, so one file can give two rows one path and name.
+  it("renders two hooks sharing a file and a name as two rows, and leaves neither behind", async () => {
+    const { _renderActiveForTest } = await import("./docs.js");
+    const panel = document.querySelector('[data-docs-panel="hooks"]');
+    const titles = (): string[] =>
+      [...(panel?.querySelectorAll(".entry-title") ?? [])].map((t) => t.textContent);
+    const toggles = (): [boolean, string | null | undefined][] =>
+      [...(panel?.querySelectorAll<HTMLInputElement>(".hook-toggle") ?? [])].map((t) => [
+        t.checked,
+        t.closest("[data-hook-id]")?.getAttribute("data-hook-id"),
+      ]);
+    docsRoute.value = "hooks";
+    _setDocsForTest([
+      wsHookDoc({ trigger: "Manual", action: "echo one" }),
+      wsHookDoc({ trigger: "Manual", action: "echo two" }),
+    ]);
+    _setHooksForTest([
+      wsHook({ id: "id-one", command: "echo one", enabled: true }),
+      wsHook({ id: "id-two", command: "echo two", enabled: false }),
+    ]);
+    _renderActiveForTest();
+    expect(titles()).toEqual(["greet", "greet"]);
+    expect(panel?.textContent).toContain("echo one");
+    expect(panel?.textContent).toContain("echo two");
+    // Each row joins its own hook, so its toggle shows and flips that hook.
+    expect(toggles()).toEqual([
+      [true, "id-one"],
+      [false, "id-two"],
+    ]);
+
+    _setDocsForTest([wsHookDoc({ name: "wave", action: "echo wave" })]);
+    _renderActiveForTest();
+    expect(titles()).toEqual(["wave"]);
+  });
+
   it("refetches the inventory when kiro_docs_changed arrives", async () => {
     const { apiGetTyped } = await import("./api-client.js");
     vi.mocked(apiGetTyped).mockClear().mockImplementation(serveDocsPage());

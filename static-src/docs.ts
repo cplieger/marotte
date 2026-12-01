@@ -24,6 +24,7 @@ import { openSpec } from "./navigate.js";
 import { specDirOf } from "./spec-path.js";
 import { relToWorkspace } from "./workspace.js";
 import { reconcile } from "./reconcile.js";
+import { occurrenceKeys } from "./turn-info-panel.js";
 import { join as joinKey } from "@cplieger/keyenc";
 import { paintIfChanged, sigChanged } from "./paint-sig.js";
 import { entryRow, entryList, entrySkeleton } from "./entry-row.js";
@@ -220,8 +221,11 @@ const panelScroll = new SharedScroll(
 const memoryOff = signal<boolean | null>(null);
 /** Kept so a tab switch repaints from memory. */
 let docs: KiroDoc[] = [];
-/** Separate from `docs`: different invalidation triggers (`settings_updated` vs `hooks_changed`). */
+/** Separate from `docs`: different invalidation triggers (`settings_updated` vs `hooks_changed`). Keyed by
+ *  `hookStateMap`. */
 let hooks = new Map<string, HookState>();
+/** Each Hooks-tab row's join key into `hooks`, numbered by `hookRows`. */
+const hookJoinKeys = new WeakMap<KiroDoc, string>();
 /** Own fetch and broadcast (`steering_issues_changed`), so a failure does not blank the list. */
 let steeringIssues = new Map<string, SteeringIssue[]>();
 let inited = false;
@@ -351,16 +355,19 @@ function loadHookState(): void {
       settle(false);
       return;
     }
-    const next = new Map<string, HookState>();
-    for (const h of d.hooks) {
-      next.set(hookKey(hookScopeOf(h), h.file_path ?? "", h.name), h);
-    }
-    hooks = next;
+    hooks = hookStateMap(d.hooks);
     if (shownTab.peek() === "hooks") {
       renderActive();
     }
     settle(true);
   });
+}
+
+/** One file can repeat a hook's name, so the n-th hook of a (scope, path, name) keys as its n-th occurrence, and
+ *  `hookRows` numbers the rows the same way. */
+function hookStateMap(list: readonly HookState[]): Map<string, HookState> {
+  const keys = occurrenceKeys(list.map((h) => hookKey(hookScopeOf(h), h.file_path ?? "", h.name)));
+  return new Map(list.map((h, i) => [keys[i] ?? "", h]));
 }
 
 function initDocsView(): void {
@@ -707,11 +714,18 @@ function fillSection(node: HTMLElement, s: Section): void {
   if (list === null) {
     return;
   }
-  reconcile(list, s.docs, {
-    key: rowKey,
-    mount: buildRow,
-    update: updateRow,
-  });
+  const keys = occurrenceKeys(s.docs.map(rowKey));
+  reconcile(
+    list,
+    s.docs.map((doc, i) => ({ doc, key: keys[i] ?? rowKey(doc) })),
+    {
+      key: (k) => k.key,
+      mount: (k) => buildRow(k.doc),
+      update: (row, k) => {
+        updateRow(row, k.doc);
+      },
+    },
+  );
 }
 
 /**
@@ -763,7 +777,8 @@ function specDoor(s: Section): HTMLElement | null {
   return btn;
 }
 
-/** Path and name, because one hook file expands to one row per hook. */
+/** Path and name, because one hook file expands to one row per hook; a file can still repeat a name, so the
+ *  section numbers repeats (`fillSection`). */
 function rowKey(doc: KiroDoc): string {
   return joinKey("d", doc.path, doc.name);
 }
@@ -809,7 +824,10 @@ function hookRows(): KiroDoc[] {
     }
     globals.push(synthesizedHookDoc(h));
   }
-  return [...scanned, ...globals];
+  const rows = [...scanned, ...globals];
+  const keys = occurrenceKeys(rows.map((d) => hookKey(rowScope(d), d.path, d.name)));
+  rows.forEach((d, i) => hookJoinKeys.set(d, keys[i] ?? ""));
+  return rows;
 }
 
 /**
@@ -842,7 +860,10 @@ function hookFor(doc: KiroDoc): HookState | undefined {
   if (doc.category !== TAB_CATEGORY.hooks) {
     return undefined;
   }
-  return hooks.get(hookKey(rowScope(doc), doc.path, doc.name));
+  // A row no list numbered is occurrence 0, the key hookStateMap gives the first hook of its triple.
+  const key =
+    hookJoinKeys.get(doc) ?? occurrenceKeys([hookKey(rowScope(doc), doc.path, doc.name)])[0];
+  return key === undefined ? undefined : hooks.get(key);
 }
 
 /** One row, from the shared builder, which owns the row's shape and its height;
@@ -1219,7 +1240,7 @@ export function _setDocsForTest(list: KiroDoc[]): void {
  *  join keys it. */
 // deadset:ignore DS1102 -- test seam: seeds the hook state map without a fetch
 export function _setHooksForTest(list: HookState[]): void {
-  hooks = new Map(list.map((h) => [hookKey(hookScopeOf(h), h.file_path ?? "", h.name), h]));
+  hooks = hookStateMap(list);
 }
 
 /** @internal Test seam for the Hooks tab's row set — the one tab that is not a

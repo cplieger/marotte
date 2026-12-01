@@ -238,7 +238,8 @@ func newSearchVisitor(ctx context.Context, w http.ResponseWriter, b searchBudget
 //
 // "/" is not a real directory in the allow-list model, so it fans out over every granted mount:
 // "search everything" is the honest reading of the root listing, and the caps are shared across
-// the fan-out rather than multiplied by it.
+// the fan-out rather than multiplied by it. A mount inside another is walked from its own root
+// only (searchWalk.rootDirs).
 func (h *Handler) searchRoots(w http.ResponseWriter, reqPath string) (roots []loc, ok bool) {
 	if reqPath == "" || reqPath == "." || filepath.Clean("/"+reqPath) == "/" {
 		roots = make([]loc, 0, len(h.mounts))
@@ -351,8 +352,11 @@ type walkEntry struct {
 
 // searchWalk carries one search's walk accounting. Every field is owned by the walk goroutine.
 type searchWalk struct {
-	ctx           context.Context
-	v             searchVisitor
+	ctx context.Context
+	v   searchVisitor
+	// rootDirs holds every root of a multi-root walk, so a root nested in another is walked
+	// once, from its own root, and never as the outer root's subdirectory.
+	rootDirs      map[string]bool
 	sensitive     Sensitive
 	filter        filesFilter
 	entries       int
@@ -372,6 +376,12 @@ type searchWalk struct {
 // walkRoots searches every root in one breadth-first walk, so on a "/" fan-out a budget cuts the
 // deepest level across all mounts rather than the last mount whole.
 func (w *searchWalk) walkRoots(roots []loc) {
+	if len(roots) > 1 {
+		w.rootDirs = make(map[string]bool, len(roots))
+		for _, l := range roots {
+			w.rootDirs[l.abs] = true
+		}
+	}
 	dirs := make([]*walkDir, 0, len(roots))
 	for _, l := range roots {
 		d, more := w.openRoot(l)
@@ -577,10 +587,13 @@ func (w *searchWalk) offer(d *walkDir, e fs.DirEntry, queued int) (sub queuedDir
 	return sub, queue, true
 }
 
-// child is e as a directory to visit, refused past the depth cap or when the directory budget is
-// spent counting the directories already queued: the walk's only directory guard, which also
-// bounds the queue by the budget.
+// child is e as a directory to visit, refused when it is another root of the walk, past the depth
+// cap, or when the directory budget is spent counting the directories already queued: the walk's
+// only directory guard, which also bounds the queue by the budget.
 func (w *searchWalk) child(d *walkDir, e *walkEntry, queued int) (queuedDir, bool) {
+	if w.rootDirs[e.abs] {
+		return queuedDir{}, false
+	}
 	if d.depth+1 > maxSearchDepth {
 		w.truncated = true
 		slog.Debug("filebrowse: search depth cap reached", "path", logsafe.Field(e.abs))

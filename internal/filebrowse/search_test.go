@@ -925,6 +925,35 @@ func TestSearch_RootFansOutOverMounts(t *testing.T) {
 	}
 }
 
+// Each file of a mount nested in another is found once, from its own mount, even under a path the
+// outer walk prunes; the client keys hits by path.
+func TestSearch_RootFanOutWalksANestedMountOnce(t *testing.T) {
+	for name, nested := range map[string]string{"plain": "inner", "node_modules": "node_modules/pkg", "git-ignored": "build"} {
+		t.Run(name, func(t *testing.T) {
+			outer := t.TempDir()
+			inner := filepath.Join(outer, nested)
+			writeTree(t, outer, map[string]string{
+				".git/HEAD": "ref: refs/heads/main\n", ".gitignore": "build/\n",
+				"needle-outer.txt": "needle\n", nested + "/needle-inner.txt": "needle\n",
+			})
+			h, err := New(Sensitive{}, []string{outer, inner})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, mode := range bothModes {
+				res := decodeSearch(t, searchReq(t, h, map[string]string{"mode": mode, "path": "/", "q": "needle"}))
+				got := matchPaths(res)
+				want := []string{filepath.Join(inner, "needle-inner.txt"), filepath.Join(outer, "needle-outer.txt")}
+				slices.Sort(got)
+				slices.Sort(want)
+				if !slices.Equal(got, want) {
+					t.Errorf("mode=%s matches = %v, want each file once: %v", mode, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestSearch_MalformedRequestIsRejected(t *testing.T) {
 	h, _, prefix := testDir(t)
 	for name, params := range map[string]map[string]string{

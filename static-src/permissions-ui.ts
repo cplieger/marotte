@@ -11,6 +11,7 @@ import type { AddForm } from "./add-form.js";
 import { registerCleanup, bindLoadingState } from "./actions/index.js";
 import { editNativeRule, explainPolicy, setSecurityProfile } from "./actions/permissions.js";
 import { reconcile } from "./reconcile.js";
+import { occurrenceKeys } from "./turn-info-panel.js";
 import { paintIfChanged, sigChanged } from "./paint-sig.js";
 import { join } from "@cplieger/keyenc";
 import { onSSE } from "./bus.js";
@@ -141,7 +142,13 @@ class PermissionsUIController {
     if (schedCheckbox !== null) {
       schedCheckbox.checked = shown.scheduled_auto_approve;
     }
-    this.ignoreFiles = [...shown.agent_ignore_files];
+    this.adoptIgnoreFiles(shown.agent_ignore_files);
+  }
+
+  /** A config.json edited on disk can repeat an entry the server's write path refuses, so the chips show
+   *  each entry once and a remove sends the list without the repeat. */
+  private adoptIgnoreFiles(files: readonly string[]): void {
+    this.ignoreFiles = [...new Set(files)];
     this.renderIgnoreChips();
   }
 
@@ -153,8 +160,7 @@ class PermissionsUIController {
     void patchSettings({ agent_ignore_files: next }).then(() => {
       const shown = settingsAsShown();
       if (shown !== null) {
-        this.ignoreFiles = [...shown.agent_ignore_files];
-        this.renderIgnoreChips();
+        this.adoptIgnoreFiles(shown.agent_ignore_files);
       }
     });
   }
@@ -164,8 +170,7 @@ class PermissionsUIController {
     // No `?? []`. The row is AUTHORITATIVE on write — an add or a remove sends whatever it holds —
     // so a fallback silently persists an empty list whenever the field is missing, discarding
     // entries the server was enforcing.
-    this.ignoreFiles = [...initial.agent_ignore_files];
-    this.renderIgnoreChips();
+    this.adoptIgnoreFiles(initial.agent_ignore_files);
 
     const input = maybeEl<HTMLInputElement>("agent-ignore-input");
     const form = input?.form ?? null;
@@ -694,9 +699,13 @@ class NativePolicyController {
         rows.push({ kind: "rule", scope, rule: r });
       }
     }
-    reconcile(list, rows, {
-      key: (e: PolicyEntry) => policyEntryKey(e),
-      mount: (e: PolicyEntry) => {
+    // One file can hold a rule twice with two effects (the add row upserts by rule and effect), so
+    // a repeated identity is numbered.
+    const keys = occurrenceKeys(rows.map(policyEntryKey));
+    const keyed = rows.map((e, i) => ({ e, key: keys[i] ?? policyEntryKey(e) }));
+    reconcile(list, keyed, {
+      key: (k) => k.key,
+      mount: ({ e }) => {
         if (e.kind === "label") {
           return el(
             "div",
@@ -712,7 +721,7 @@ class NativePolicyController {
       // The EFFECT is the only field not in the key, so it is the only one a kept row can be stale
       // about. It decides the row's class and its select's value, so the repaint is the row's
       // children plus that class.
-      update: (row: HTMLElement, e: PolicyEntry) => {
+      update: (row: HTMLElement, { e }) => {
         if (e.kind !== "rule" || !sigChanged(row, [e.rule.effect])) {
           return;
         }
