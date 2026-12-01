@@ -1,33 +1,12 @@
 {
  "last": {
-  "commit": "e713067c83e0de40bb8ef415c32d3ea8aa6d9c5d",
-  "date": "2026-12-01T09:45:42Z",
+  "commit": "03c23eb9443ecdf65ac05ec97d699f6b7b2eedd5",
+  "date": "2026-12-01T17:39:57Z",
   "guard_behind": null,
-  "run_url": "https://github.com/cplieger/marotte/actions/runs/46617302323",
+  "run_url": "https://github.com/cplieger/marotte/actions/runs/46703285348",
   "runner": "ubuntu-26.04"
  },
- "scenarios": {
-  "shell": {
-   "bad_runs": [
-    "https://github.com/cplieger/marotte/actions/runs/46617302323"
-   ],
-   "first_bad": {
-    "commit": "e713067c83e0de40bb8ef415c32d3ea8aa6d9c5d",
-    "date": "2026-12-01T09:45:42Z",
-    "run_url": "https://github.com/cplieger/marotte/actions/runs/46617302323"
-   },
-   "items": [
-    "shell/x1/webkit/phone/away/cpu_ms"
-   ],
-   "last_good": {
-    "commit": "ec9c9ac19a93185e5e934ae934bd46b67078edd1",
-    "date": "2026-12-01T01:35:26Z",
-    "run_url": "https://github.com/cplieger/marotte/actions/runs/46554516795"
-   },
-   "runner": "ubuntu-26.04",
-   "status": "suspect"
-  }
- },
+ "scenarios": {},
  "schema": 1,
  "series": "dev"
 }
