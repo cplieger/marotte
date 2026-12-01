@@ -438,3 +438,64 @@ func TestRunsHealth_AnUnreadRunIsUnknown(t *testing.T) {
 		t.Errorf("the unread run = %+v, want unknown, not read yet, unreachable", r)
 	}
 }
+
+// A question inside a live parallel cannot be answered while a sibling runs, since kiro-cli refuses the reply and runs
+// it as a plain turn beside the sibling (kirodotdev/Kiro#11863): its next move waits for the siblings or ends the step
+// by its nodeId, never a send_message, and a parentless run's is left to a person.
+func TestRunsHealth_ABlockedStepWaitsForItsSiblings(t *testing.T) {
+	t.Parallel()
+	g := newAttnRig(t, nil)
+	const launched, parentless = "wf_00000000000000eb", "wf_00000000000000ec"
+	tree := func(id string) json.RawMessage {
+		return inspectAsk(t, id, marotte.RunStatusRunning, parkedStep("review", "sess_review_"+id[len(id)-2:]),
+			askStepNode{id: "build", status: "running", session: "sess_build_" + id[len(id)-2:]})
+	}
+	g.launch(t, launched, "lanes")
+	g.read(t, launched, tree(launched))
+	g.h.runs.grantLease(t.Context(), parentless, "nightly", launchOrigin{origin: runlease.OriginManual}, hostSec())
+	g.read(t, parentless, tree(parentless))
+
+	r := healthRow(t, g.h, launched)
+	s, ok := stepRowOf(r, "review")
+	if !ok || s.Health != string(workflow.HealthWaitingOnParent) {
+		t.Fatalf("the blocked step = %+v, want waiting_on_parent", s)
+	}
+	if strings.Contains(s.Next, "send_message") || !strings.Contains(s.Next, stepEnd) || !strings.Contains(s.Next, "siblings") {
+		t.Errorf("the blocked step's next = %q, want the siblings' wait or the step's end, and no send_message", s.Next)
+	}
+	if r.Next != s.Next {
+		t.Errorf("the run's next = %q, want its lead step's %q", r.Next, s.Next)
+	}
+	r = healthRow(t, g.h, parentless)
+	s, ok = stepRowOf(r, "review")
+	if !ok || s.Health != string(workflow.HealthWaitingOnPerson) {
+		t.Fatalf("the parentless blocked step = %+v, want waiting_on_person", s)
+	}
+	if s.Next != stateNext[workflow.HealthWaitingOnPerson] || strings.Contains(s.Why, "update_workflow") {
+		t.Errorf("the parentless blocked step = %+v, want a person's next and no update_workflow in its why", s)
+	}
+}
+
+// A run whose newest read failed reads unknown and serves none of the older read's steps or their next moves, which
+// the wake does not offer either.
+func TestRunsHealth_AFailedReadServesNoSteps(t *testing.T) {
+	t.Parallel()
+	g := newAttnRig(t, nil)
+	const id = "wf_00000000000000ed"
+	g.launch(t, id, "perf")
+	g.read(t, id, retarget(t, reparkFixture, id))
+	if r := healthRow(t, g.h, id); r.Health != string(workflow.HealthParkedSilently) || len(r.Steps) == 0 {
+		t.Fatalf("Setup: the read run = %+v, want parked_silently with its step", r)
+	}
+	g.serve(id, json.RawMessage(`"not an inspect reply"`))
+	if _, err := g.h.runs.readAsks(t.Context(), g.h.runs.cellFor(id)); err == nil {
+		t.Fatal("Setup: an undecodable reply read without an error")
+	}
+	r := healthRow(t, g.h, id)
+	if r.Health != string(workflow.HealthUnknown) || r.AsksReachable || len(r.Steps) != 0 {
+		t.Errorf("the run after a failed read = %+v, want unknown, unreachable and no steps", r)
+	}
+	if r.Next != stateNext[workflow.HealthUnknown] {
+		t.Errorf("the run's next = %q, want the unknown run's %q", r.Next, stateNext[workflow.HealthUnknown])
+	}
+}

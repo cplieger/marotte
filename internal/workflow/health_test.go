@@ -500,6 +500,15 @@ func TestHealth_BlockedAskSaysWhy(t *testing.T) {
 	if !strings.Contains(s.Why, "update_workflow update_status completed or failed and its nodeId") {
 		t.Errorf("Why = %q, want the step's end through update_status completed or failed by nodeId", s.Why)
 	}
+	if !s.Blocked {
+		t.Errorf("step = %+v, want it marked blocked", s)
+	}
+	// update_workflow admits only the owning parent, which a parentless run has none of.
+	parentless := healthOf(in, HealthFacts{Reachable: true})
+	s, ok = stepState(parentless, "ask")
+	if !ok || !s.Blocked || !strings.Contains(s.Why, "cannot be answered while a sibling runs") || strings.Contains(s.Why, "update_workflow") {
+		t.Errorf("parentless step = %+v, want blocked, the sibling block named and no update_workflow", s)
+	}
 }
 
 func TestHealth_Hung(t *testing.T) {

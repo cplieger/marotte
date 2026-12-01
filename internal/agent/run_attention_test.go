@@ -1769,3 +1769,40 @@ func TestRunAttention_AWakeWithNoEndIsSwept(t *testing.T) {
 		t.Errorf("c1 got %q once the stray wake was swept, want one wake naming %s", wakes, id)
 	}
 }
+
+// A read handed over after a newer one is dropped, but the lease and run-log facts its observe took, which are newer
+// than the held ones, still apply.
+func TestObserve_AnOlderReadStillCarriesNewerStepFacts(t *testing.T) {
+	t.Parallel()
+	g := newAttnRig(t, nil)
+	const id = "wf_00000000000000ee"
+	g.launch(t, id, "seats")
+	in, err := workflow.DecodeInspect(id, runningTree(t, id, "probe"))
+	if err != nil {
+		t.Fatalf("Setup: decoding the run: %v", err)
+	}
+	path := workflow.PathKey([]string{id, "probe"})
+	steps := func(at time.Time) attnSteps {
+		return attnSteps{live: map[string]workflow.StepFacts{path: {LastAt: at, CountsTowardSilence: true}}}
+	}
+	now := g.clk.now()
+	a := g.h.runs.attention
+	a.mu.Lock()
+	a.observeLocked(&attentionInput{workflowID: id, reply: in, reachable: true, seq: 10},
+		&attnLease{chat: parkChat, name: "seats", steps: steps(now.Add(-time.Hour))})
+	before := a.runs[id].health.State
+	a.observeLocked(&attentionInput{workflowID: id, readFailed: true, seq: 9},
+		&attnLease{chat: parkChat, name: "renamed", steps: steps(now)})
+	r := a.runs[id]
+	seq, reachable, name, h := r.in.seq, r.in.reachable, r.name, r.health
+	a.mu.Unlock()
+	if before != workflow.HealthHung {
+		t.Fatalf("Setup: after an hour's quiet the run reads %s, want hung", before)
+	}
+	if seq != 10 || !reachable {
+		t.Errorf("held read = seq %d reachable %v, want the newer read's 10 and reachable", seq, reachable)
+	}
+	if s, ok := stepOf(h, "probe"); name != "renamed" || h.State != workflow.HealthHealthy || !ok || !s.LastAt.Equal(now) {
+		t.Errorf("run = %q %s, step %+v, want the later facts: renamed, healthy, last active at %v", name, h.State, s, now)
+	}
+}
