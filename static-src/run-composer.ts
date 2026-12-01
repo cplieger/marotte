@@ -11,6 +11,7 @@ import { ICON_SEND } from "./icons.js";
 import { beginStepMessage, settleStepMessage } from "./run-step-steers.js";
 import type { ExecNode } from "./exec-view/model.js";
 import type { RunStepMessageRefusal } from "./wire/types.gen.js";
+import { recheckUnsaved } from "./unsaved.js";
 
 interface RunComposerTarget {
   workflowID: string;
@@ -174,6 +175,13 @@ export function mountRunComposer(
   paint();
 }
 
+/** Whether the box or any step's draft holds words not yet sent. */
+export function runComposerHasText(): boolean {
+  return (
+    (mounted?.input.value.trim() ?? "") !== "" || [...drafts.values()].some((d) => d.trim() !== "")
+  );
+}
+
 export function setRunComposerTarget(next: RunComposerTarget): void {
   const nextKey = keyOf(next);
   target = next;
@@ -258,6 +266,7 @@ async function submit(): Promise<void> {
   const messageID = messageIDFor(key, text);
   input.value = "";
   drafts.delete(key);
+  recheckUnsaved();
   inFlight.add(key);
   paint();
   // Every send's settlement goes through run-step-steers.ts by id; a predicted steer also draws its
@@ -305,6 +314,7 @@ async function submit(): Promise<void> {
   if (draftKey === key) {
     mounted.input.value = text;
   }
+  recheckUnsaved();
   const message = refusalText(
     outcome.error.code,
     outcome.error.message || "Could not send the message",
@@ -334,6 +344,7 @@ export function takeIntoRunComposer(text: string): RunComposerEdit | undefined {
   if (draftKey !== "") {
     drafts.set(draftKey, text);
   }
+  recheckUnsaved();
   mounted.input.focus();
   return edit;
 }
@@ -352,4 +363,5 @@ export function restoreRunComposer(edit: RunComposerEdit): void {
   if (box !== undefined) {
     box.value = edit.before;
   }
+  recheckUnsaved();
 }

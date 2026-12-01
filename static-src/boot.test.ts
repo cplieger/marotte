@@ -1,6 +1,7 @@
 // The boot: reads ISSUED TOGETHER in the first frame, each answer adopted where it lands,
 // and the identity verdict gating one sidebar row rather than the app. Every collaborator
-// is mocked: under test are the ORDER of reads and the branches over their answers.
+// is mocked but page-reload.ts: under test are the ORDER of reads, the branches over their
+// answers, and that each Reload the boot offers asks before it drops held input.
 
 import type * as Dom from "./dom.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -13,6 +14,8 @@ import type { IdentityVerdict } from "./identity.js";
 import type { EffectiveSettings } from "./persist.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
 import { signedIn } from "./__test-helpers__/identity.js";
+import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
+import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 /** A promise plus the handle to settle it, so a test can hold one read open and
  *  watch what the boot does without it. */
@@ -145,7 +148,12 @@ const m = vi.hoisted(() => {
   };
 });
 
-vi.mock("./actions/index.js", () => ({ subscribeByName: m.subscribeByName }));
+// No action runs here, so page-reload.ts's wait for writes ends at once.
+vi.mock("./actions/index.js", () => ({
+  subscribeByName: m.subscribeByName,
+  subscribeToActions: () => vi.fn(),
+  pendingCount: () => 0,
+}));
 vi.mock("./forge-store.js", () => ({ notifyStreamConnected: m.notifyStreamConnected }));
 // Only the action's NAME is read here (boot.ts subscribes by it rather than by a
 // literal), so the definition itself needs no behaviour.
@@ -291,12 +299,42 @@ function arrangeHappy(settings: EffectiveSettings = settingsPayload()): void {
   m.navigationOrigin.mockReturnValue("deeplink");
 }
 
+let reloads = 0;
+
+function dialog(): HTMLDialogElement | null {
+  return document.querySelector<HTMLDialogElement>("dialog.uip-ask[open]");
+}
+
+async function answerDialog(button: ".uip-ask-ok" | ".uip-ask-cancel"): Promise<void> {
+  await vi.waitFor(() => {
+    expect(dialog()?.textContent).toContain("unsaved edits to a.txt");
+  });
+  dialog()?.querySelector<HTMLButtonElement>(button)?.click();
+  await vi.waitFor(() => {
+    expect(dialog()).toBeNull();
+  });
+}
+
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   // Neither the depth nor the recorded call sites are mock state, so
   // `clearAllMocks` does not reach them.
   m.resetDepths();
+  reloads = 0;
+  _setReloadForTest(() => {
+    reloads++;
+  });
   arrangeHappy();
+});
+
+afterEach(() => {
+  dialog()?.close();
+  resetPageReload();
+  resetUnsaved();
 });
 
 describe("the boot issues its reads together", () => {
@@ -454,6 +492,27 @@ describe("the identity verdict gates one row", () => {
     );
     // And the empty state still gets its fallback chat.
     expect(m.createSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks before the toast's Reload drops held input, and reloads once confirmed", async () => {
+    m.loadList.mockResolvedValue(false);
+    m.getSessions.mockReturnValue([]);
+    holdUnsaved("unsaved edits to a.txt", () => true);
+
+    const { startBoot } = await freshBoot();
+    await startBoot({ applyRoute: m.applyRoute });
+    const action = m.toastError.mock.calls[0]?.[1] as { onClick: () => void } | undefined;
+    action?.onClick();
+    await vi.waitFor(() => {
+      expect(dialog()?.textContent).toContain("unsaved edits to a.txt");
+    });
+    await nextTask();
+    expect(reloads).toBe(0);
+
+    await answerDialog(".uip-ask-ok");
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
   });
 });
 
@@ -1054,6 +1113,52 @@ describe("a boot inside a reload loop", () => {
       false,
       expect.objectContaining({ label: "Start in full mode" }),
     );
+  });
+
+  it("clears the guard and reloads from Start in full mode", async () => {
+    m.bootMode.mockReturnValue("reduced");
+
+    const { startBoot } = await freshBoot();
+    await startBoot({ applyRoute: m.applyRoute });
+    const action = m.showBanner.mock.calls[0]?.[5] as { onClick: () => void } | undefined;
+    action?.onClick();
+
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+    expect(m.clearReloadGuard).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks before Start in full mode drops held input, and Cancel keeps the page and the guard", async () => {
+    m.bootMode.mockReturnValue("reduced");
+    holdUnsaved("unsaved edits to a.txt", () => true);
+
+    const { startBoot } = await freshBoot();
+    await startBoot({ applyRoute: m.applyRoute });
+    const action = m.showBanner.mock.calls[0]?.[5] as { onClick: () => void } | undefined;
+    action?.onClick();
+    await answerDialog(".uip-ask-cancel");
+    await nextTask();
+    await nextTask();
+
+    expect(reloads).toBe(0);
+    expect(m.clearReloadGuard).not.toHaveBeenCalled();
+  });
+
+  it("clears the guard and reloads from Start in full mode once the discard is confirmed", async () => {
+    m.bootMode.mockReturnValue("reduced");
+    holdUnsaved("unsaved edits to a.txt", () => true);
+
+    const { startBoot } = await freshBoot();
+    await startBoot({ applyRoute: m.applyRoute });
+    const action = m.showBanner.mock.calls[0]?.[5] as { onClick: () => void } | undefined;
+    action?.onClick();
+    await answerDialog(".uip-ask-ok");
+
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+    expect(m.clearReloadGuard).toHaveBeenCalledTimes(1);
   });
 
   it("skips the fetch-only fan-outs and keeps the three that report state", async () => {

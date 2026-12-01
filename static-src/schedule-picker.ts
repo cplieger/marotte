@@ -6,6 +6,7 @@ import type { ScheduleFreq, ScheduleSpec, ScheduleView } from "./launch-rule-typ
 import type { RunDefaults, RunDefaultsPicker } from "./run-defaults-picker.js";
 import { formatClock, formatWeekdayStamp } from "./locale-time.js";
 import { buildRuleInputs } from "./rule-inputs.js";
+import { holdOnPage } from "./unsaved.js";
 
 const WEEKDAY_LABELS = ["S", "M", "T", "W", "T", "F", "S"];
 const WEEKDAY_NAMES = [
@@ -450,7 +451,7 @@ export function buildSchedulePicker(opts: PickerOptions): HTMLElement {
 
   renderDetail();
   paint();
-  return el(
+  const root = el(
     "div",
     { className: "sched-picker" },
     el("div", { className: "sched-row" }, freqSel),
@@ -464,4 +465,7 @@ export function buildSchedulePicker(opts: PickerOptions): HTMLElement {
     buildUnattendedNote(opts.autoApprove, opts.onOpenPermissions),
     actions,
   );
+  const opened = JSON.stringify([spec, enabled]);
+  holdOnPage("an unsaved schedule", root, () => JSON.stringify([spec, enabled]) !== opened);
+  return root;
 }

@@ -116,7 +116,7 @@ describe("the adapter holds frames until the chat store is hydrated", () => {
     const conn = await opened();
     conn.frame({
       type: "connected",
-      payload: { busy_stated: false, live_runs_stated: false, live_runs_version: "0" },
+      payload: { busy_stated: false, live_runs_stated: false, live_runs_version: "0", build: "" },
     });
     conn.frame({ type: "pending_snapshot", payload: { items: [] } });
     conn.frame({

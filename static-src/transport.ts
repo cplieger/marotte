@@ -6,6 +6,7 @@ import type { TabKind } from "./types.js";
 import type { AlwaysReach } from "./wire/types.gen.js";
 import { BUS_COMMAND_FAILED, emitBus } from "./bus.js";
 import { flushFrames } from "./frame-dispatch.js";
+import { sentWrite } from "./pending-writes.js";
 import { get } from "./store.js";
 import {
   registerCleanup,
@@ -231,22 +232,24 @@ export async function send(cmd: TypedCommand | Command, opts?: SendOptions): Pro
   const combined = AbortSignal.any(signals);
 
   try {
-    const r = await fetch("/api/command", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        // A HEADER and never a body field: as a header it reaches the server's
-        // one idempotency middleware, which marks in-flight and answers 409.
-        [IDEMPOTENCY_HEADER]: requestID,
-      },
-      signal: combined,
-      body: JSON.stringify({
-        type: cmd.type,
-        chat_id: chatID,
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        payload: "payload" in cmd && cmd.payload != null ? cmd.payload : {},
+    const r = await sentWrite(
+      fetch("/api/command", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          // A HEADER and never a body field: as a header it reaches the server's
+          // one idempotency middleware, which marks in-flight and answers 409.
+          [IDEMPOTENCY_HEADER]: requestID,
+        },
+        signal: combined,
+        body: JSON.stringify({
+          type: cmd.type,
+          chat_id: chatID,
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+          payload: "payload" in cmd && cmd.payload != null ? cmd.payload : {},
+        }),
       }),
-    });
+    );
     // Its answer applies after every frame that arrived before it.
     flushFrames();
     if (r.ok) {

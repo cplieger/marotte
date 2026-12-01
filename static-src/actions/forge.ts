@@ -73,6 +73,7 @@ interface ConnectionArgs {
  *  refusal inline. */
 export const startDeviceFlow = apiAction<StartDeviceFlowArgs, DeviceFlowResponse>({
   name: "forge.start_device_flow",
+  effect: "write",
   dedupe: true,
   retryable: retryNetwork,
   request: ({ kind, host, clientId, options }) => ({
@@ -88,6 +89,7 @@ export const startDeviceFlow = apiAction<StartDeviceFlowArgs, DeviceFlowResponse
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
 export const cancelDeviceFlow = apiAction<CancelDeviceFlowArgs, void>({
   name: "forge.cancel_device_flow",
+  effect: "write",
   retryable: retryNetwork,
   request: ({ kind, grantId }) => ({
     method: "POST",
@@ -103,6 +105,7 @@ export const cancelDeviceFlow = apiAction<CancelDeviceFlowArgs, void>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const signOut = apiAction<ConnectionArgs, void>({
   name: "forge.sign_out",
+  effect: "write",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   request: ({ forgeId }) => ({
@@ -116,6 +119,7 @@ export const signOut = apiAction<ConnectionArgs, void>({
  *  `reconnect_required` in its ActionError's code. Error toast suppressed: the account row renders the outcome. */
 export const probeForge = apiAction<ConnectionArgs, ProbeResult>({
   name: "forge.probe",
+  effect: "read",
   retryable: retryNetwork,
   request: ({ forgeId }) => ({
     method: "POST",
@@ -135,6 +139,7 @@ interface RepoPageArgs {
  *  `after`. Error toast suppressed: the repository list renders the refusal. */
 export const listRepoPage = apiAction<RepoPageArgs, RepoList>({
   name: "forge.list_repo_page",
+  effect: "read",
   dedupe: true,
   retryable: retryNetwork,
   request: ({ forgeId, after }) => ({
@@ -154,6 +159,7 @@ interface SetOwnersArgs {
  *  suppressed: the owners form renders the refusal. */
 export const setOwners = apiAction<SetOwnersArgs, OwnerScopes>({
   name: "forge.set_owners",
+  effect: "write",
   retryable: retryNetwork,
   request: ({ forgeId, owners }) => ({
     method: "PUT",
@@ -182,6 +188,7 @@ interface CloneStreamLine {
  *  stall timer. NOT retryable: a partial destination makes a retry report "already exists". */
 export const cloneRepo = defineAction<CloneArgs, { output?: string; error?: string }>({
   name: "forge.clone_repo",
+  effect: "write",
   run: async ({ url, onProgress }, signal) => {
     const ctrl = new AbortController();
     // Cancelling the reader unblocks a pending read() even when the body ignores the signal (test
@@ -275,6 +282,7 @@ export const cloneRepo = defineAction<CloneArgs, { output?: string; error?: stri
 /** Remove a locally-cloned repo from the workspace; callers toast. */
 export const deleteLocal = apiAction<DeleteLocalArgs, { status?: string; error?: string }>({
   name: "forge.delete_local",
+  effect: "write",
   request: ({ repoName }) => ({
     method: "POST",
     path: "/api/git/remove",
@@ -295,6 +303,7 @@ interface ConnectPATArgs {
  *  inline. A `sign_in_timed_out` 504 is not retried: the server's whole sign-in deadline already ran out once. */
 export const connectPAT = apiAction<ConnectPATArgs, LoginResult>({
   name: "forge.connect_pat",
+  effect: "write",
   idempotencyKey: true,
   retryable: (e) => retryNetwork(e) && e.code !== "sign_in_timed_out",
   retry: RETRY_STANDARD,
@@ -318,6 +327,7 @@ interface DetectArgs {
  *  refusal, and `family_undetected` is its own sentence there. */
 export const detectForge = apiAction<DetectArgs, Detection>({
   name: "forge.detect",
+  effect: "read",
   request: ({ host, token, options }) => ({
     method: "POST",
     path: "/api/forges/detect",

@@ -25,6 +25,7 @@ import { announce } from "./legacy-ui/announce.js";
 import { makeCopyButton } from "./code-blocks.js";
 import { openFileDialog } from "./file-dialog.js";
 import * as toast from "./toast.js";
+import { holdFields, recheckUnsaved } from "./unsaved.js";
 
 interface MemoryRecord {
   readonly id: string;
@@ -528,6 +529,7 @@ function importDialog(prompt: string): void {
   const close = el("button", { type: "button", className: "btn-small" }, "Close");
   const report = el("div", { className: "cp-batch-report", tabIndex: -1, hidden: true });
   let busy = false;
+  const releasePaste = holdFields("memories to import", [paste]);
   const syncSubmit = (): void => {
     submit.disabled = busy || paste.value.trim() === "";
   };
@@ -549,6 +551,7 @@ function importDialog(prompt: string): void {
           .text()
           .then((text) => {
             paste.value = text;
+            recheckUnsaved();
             syncSubmit();
           })
           .catch((err: unknown) => {
@@ -568,6 +571,7 @@ function importDialog(prompt: string): void {
       if (res === null) {
         return; // The action reported it; the box keeps what was pasted.
       }
+      releasePaste();
       showImportReport(report, res);
     });
   });
@@ -589,6 +593,7 @@ function importDialog(prompt: string): void {
   const ctrl = createModal(content, {
     initialFocus: copy,
     onClose: () => {
+      releasePaste();
       ctrl.dispose();
     },
   });
@@ -961,6 +966,7 @@ function editForm(m: MemoryRecord, content: string): HTMLElement {
     field("Content", body),
     el("div", { className: "memories-detail-actions" }, save, cancel),
   );
+  holdFields(`edits to the memory "${m.title}"`, [title, summary, body as HTMLTextAreaElement]);
   form.addEventListener("submit", (e: Event) => {
     e.preventDefault();
     const edit: MemoryEdit = {};

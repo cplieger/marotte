@@ -11,6 +11,7 @@ import { iconEl } from "./icon-el.js";
 import { ICON_GIT_BRANCH, ICON_SEND, findGlyph } from "./icons.js";
 import { createPopover, type PopoverController } from "./legacy-ui/popover.js";
 import { rovingFocus, type RovingFocusController } from "./legacy-ui/roving-focus.js";
+import { holdFields } from "./unsaved.js";
 
 interface BranchEntry {
   name: string;
@@ -98,6 +99,7 @@ export function openBranchSwitcher(repo: string, anchorEl: HTMLElement): void {
     createBtn,
   ) as HTMLFormElement;
   pop.append(branchField(findGlyph("filter"), filter), list, status, createForm);
+  holdFields("a new branch name", [createInput]);
   const ctl = createPopover(anchorEl, pop, {
     placement: "bottom",
     align: "start",

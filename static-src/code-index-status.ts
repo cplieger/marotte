@@ -79,6 +79,7 @@ export function codeIndexLine(st: CodeIndexStatusPayload | undefined): CodeIndex
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
 const startBuild = apiAction<undefined, void>({
   name: "codeIndex.build",
+  effect: "write",
   request: () => ({ method: "POST", path: "/api/code-index/build" }),
   error: false,
 });
@@ -86,6 +87,7 @@ const startBuild = apiAction<undefined, void>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
 const cancelBuild = apiAction<{ buildID: string }, void>({
   name: "codeIndex.cancel",
+  effect: "write",
   request: ({ buildID }) => ({
     method: "POST",
     path: "/api/code-index/cancel",

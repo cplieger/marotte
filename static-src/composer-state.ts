@@ -6,8 +6,10 @@
 import { $ } from "./dom.js";
 import { restoreComposerDraft, writeComposerSilently } from "./composer-value.js";
 import { get } from "./store.js";
-import { setDraft } from "./actions/chat.js";
+import { setAttachments, setDraft } from "./actions/chat.js";
 import { debouncedDispatch, registerCleanup, type DebouncedDispatch } from "./actions/index.js";
+import { onFlushWrites } from "./pending-writes.js";
+import { holdRefusedSaves, type RefusedSaves } from "./refused-saves.js";
 import {
   stashAttachments,
   restoreAttachments,
@@ -33,6 +35,10 @@ let liveChatID = "";
 let parkedChatID = "";
 
 let debouncedSave: DebouncedDispatch<{ chatID: string; text: string }> | null = null;
+
+/** The draft and attachment saves the server refused, per chat. */
+let refused: { drafts: RefusedSaves; attachments: RefusedSaves } | null = null;
+let unflush: (() => void) | null = null;
 
 /**
  * Wire the autosave, blur flush and unload flush. Called from app.ts, not prompt-input, to avoid an import cycle
@@ -60,7 +66,13 @@ export function initComposerState(): void {
   el.addEventListener("input", onInput);
   el.addEventListener("blur", onBlur);
   window.addEventListener("pagehide", onPageHide);
+  refused = {
+    drafts: holdRefusedSaves(setDraft, "message draft", ({ chatID }) => chatID),
+    attachments: holdRefusedSaves(setAttachments, "list of attached files", ({ chatID }) => chatID),
+  };
+  unflush = onFlushWrites(onPageHide);
   registerCleanup(() => {
+    unwire();
     el.removeEventListener("input", onInput);
     el.removeEventListener("blur", onBlur);
     window.removeEventListener("pagehide", onPageHide);
@@ -68,6 +80,14 @@ export function initComposerState(): void {
     flushAttachments();
     debouncedSave?.cancel();
   });
+}
+
+function unwire(): void {
+  unflush?.();
+  unflush = null;
+  refused?.drafts.release();
+  refused?.attachments.release();
+  refused = null;
 }
 
 /** Record the composer's text for the active chat and schedule its save; the one write path into the draft map. */
@@ -239,6 +259,9 @@ export function adoptRemoteComposerState(chatID: string, text: string, paths: st
     return;
   }
   drafts.set(chatID, text);
+  // The server took a newer draft, so the refused one is no longer unsaved input.
+  refused?.drafts.forget(chatID);
+  refused?.attachments.forget(chatID);
 }
 
 /**
@@ -248,6 +271,8 @@ export function adoptRemoteComposerState(chatID: string, text: string, paths: st
 export function dropComposerState(chatID: string): void {
   drafts.delete(chatID);
   dropAttachments(chatID);
+  refused?.drafts.forget(chatID);
+  refused?.attachments.forget(chatID);
   if (chatID === liveChatID) {
     liveChatID = "";
     writeComposerSilently("");
@@ -257,6 +282,7 @@ export function dropComposerState(chatID: string): void {
 /** Test seam: reset the module between cases. */
 // deadset:ignore DS1102 -- test seam: resets the drafts, live chat and pending save
 export function _resetComposerStateForTest(): void {
+  unwire();
   debouncedSave?.cancel();
   debouncedSave = null;
   drafts.clear();

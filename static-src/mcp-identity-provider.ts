@@ -19,6 +19,7 @@ import {
   signInOrganization,
   signOutOrganization,
 } from "./actions/mcp.js";
+import { holdFields } from "./unsaved.js";
 import type { IdentityProvider, MCPIdentityProviderPayload } from "./wire/types.gen.js";
 
 type CardState =
@@ -234,7 +235,10 @@ function buildForm(onClose: () => void): ProviderForm {
     el("div", { className: "mcp-idp-actions" }, save, discard),
   ) as HTMLFormElement;
 
+  let release: (() => void) | undefined;
   const close = (): void => {
+    release?.();
+    release = undefined;
     form.hidden = true;
     onClose();
   };
@@ -280,6 +284,8 @@ function buildForm(onClose: () => void): ProviderForm {
       err.classList.add("hidden");
       err.replaceChildren();
       form.hidden = false;
+      release?.();
+      release = holdFields("an organization sign-in being set up", [...inputs.values()]);
       inputs.get("issuer")?.focus();
     },
   };

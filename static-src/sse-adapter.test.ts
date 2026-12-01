@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RevalidateContext, TabRevalidateContext, WorkerHost } from "@cplieger/sse";
 
 import { BUS_PAGE_RESUMED, BUS_RECONCILE, onBus } from "./bus.js";
+import { queueFrame } from "./frame-dispatch.js";
+import { reopenReads, stopReads } from "./read-gate.js";
 import {
   adoptPushSubscription,
   init,
@@ -585,7 +587,7 @@ describe("frames", () => {
     const conn = await connect();
     conn?.frame({
       type: "connected",
-      payload: { busy_stated: false, live_runs_stated: false, live_runs_version: "0" },
+      payload: { busy_stated: false, live_runs_stated: false, live_runs_version: "0", build: "" },
     });
     // `options` is required by the wire's own decoder, which runs here.
     conn?.frame({
@@ -1572,6 +1574,103 @@ describe("every revalidation re-reads the held runs once", () => {
 
     expect(mockRereadHeldRuns).toHaveBeenCalledTimes(1);
     expect(mockRefetchLiveRuns).toHaveBeenCalledTimes(1);
+  });
+});
+
+// A page of another build reads nothing (build-check.ts), yet the frames that reached it still
+// apply: the stream is what keeps a stopped page current while it waits to reload.
+describe("a revalidation on a page whose reads stopped", () => {
+  afterEach(() => {
+    reopenReads();
+  });
+
+  /** Count the bus events a revalidation must not emit while reads are stopped. */
+  function busCounts(): { resumed: () => number; reconciled: () => number; off: () => void } {
+    let resumed = 0;
+    let reconciled = 0;
+    const offResumed = onBus(BUS_PAGE_RESUMED, () => {
+      resumed++;
+    });
+    const offReconcile = onBus(BUS_RECONCILE, () => {
+      reconciled++;
+    });
+    return {
+      resumed: () => resumed,
+      reconciled: () => reconciled,
+      off: () => {
+        offResumed();
+        offReconcile();
+      },
+    };
+  }
+
+  it("applies the queued frames, then sends no digest, re-reads no run and refreshes nothing", async () => {
+    observeStamp({ kind: "chat", ref: "X", version: "3" });
+    scripted.respond("/api/sync", digestAnswer([{ kind: "chat", ref: "X", version: "4" }]));
+    stopReads();
+    let applied = false;
+    queueFrame(() => {
+      applied = true;
+    });
+    const bus = busCounts();
+    try {
+      const run = _revalidateForTest(ctx({ cause: "visible" }));
+      expect(applied).toBe(true);
+      await run;
+      await _revalidateForTest(ctx({ cause: "hello", full: true }));
+    } finally {
+      bus.off();
+    }
+    expect(syncs()).toBe(0);
+    expect(mockRereadHeldRuns).not.toHaveBeenCalled();
+    expect(mockLoadMessages).not.toHaveBeenCalled();
+    expect({ resumed: bus.resumed(), reconciled: bus.reconciled() }).toEqual({
+      resumed: 0,
+      reconciled: 0,
+    });
+  });
+
+  it("applies the queued frames of the body the host routes, then runs none of its verdict", async () => {
+    observeStamp({ kind: "chat", ref: "X", version: "3" });
+    stopReads();
+    let applied = false;
+    queueFrame(() => {
+      applied = true;
+    });
+    const bus = busCounts();
+    try {
+      const run = _tabRevalidateForTest(
+        tabCtx({
+          cause: "visible",
+          changed: [{ kind: "chat", ref: "X", version: "4" }],
+          removed: [],
+        }),
+      );
+      expect(applied).toBe(true);
+      await run;
+      await _tabRevalidateForTest(tabCtx({ cause: "hello", epoch: EPOCH_B }));
+    } finally {
+      bus.off();
+    }
+    expect(mockRereadHeldRuns).not.toHaveBeenCalled();
+    expect(mockLoadMessages).not.toHaveBeenCalled();
+    expect({ resumed: bus.resumed(), reconciled: bus.reconciled() }).toEqual({
+      resumed: 0,
+      reconciled: 0,
+    });
+    expect(scripted.requests).toEqual([]);
+  });
+
+  it("reads again once reads reopen", async () => {
+    observeStamp({ kind: "chat", ref: "X", version: "3" });
+    scripted.respond("/api/sync", digestAnswer([{ kind: "chat", ref: "X", version: "4" }]));
+    stopReads();
+    await _revalidateForTest(ctx());
+    reopenReads();
+    await _revalidateForTest(ctx());
+    expect(syncs()).toBe(1);
+    expect(mockRereadHeldRuns).toHaveBeenCalledTimes(1);
+    expect(mockLoadMessages).toHaveBeenCalledTimes(1);
   });
 });
 

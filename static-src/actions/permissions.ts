@@ -23,6 +23,7 @@ interface NativeRuleArgs {
 
 export const editNativeRule = apiAction<NativeRuleArgs, { ok?: boolean; error?: string }>({
   name: "permissions.edit_native_rule",
+  effect: "write",
   // Both ops no-op server-side when already applied, so a retried timeout is safe.
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
@@ -39,6 +40,7 @@ export const explainPolicy = apiAction<
   PolicyExplainResult
 >({
   name: "permissions.explain",
+  effect: "read",
   scope: "permissions",
   request: (a) => ({ method: "POST", path: "/api/permissions/explain", body: a }),
   error: false,
@@ -53,6 +55,7 @@ export const setSecurityProfile = apiAction<
   { ok?: boolean; error?: string }
 >({
   name: "permissions.set_profile",
+  effect: "write",
   scope: "permissions",
   request: (a) => ({ method: "POST", path: "/api/permissions/profile", body: a }),
   error: false,

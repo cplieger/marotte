@@ -15,6 +15,7 @@ import { paintSettingLocks, writeSwitch } from "../governance.js";
  *  means the token could not be read; the caller keeps its own. */
 export const saveSteering = apiAction<{ content: string; etag: string }, string>({
   name: "settings.save_steering",
+  effect: "write",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   scope: "settings",
@@ -35,6 +36,7 @@ export const logout = apiAction<
   IdentityVerdict
 >({
   name: "settings.logout",
+  effect: "write",
   retryable: retryNetwork,
   request: () => ({ method: "POST", path: "/api/logout" }),
   // INJECTED, not imported: settings.ts imports this action, so importing renderIdentity is a cycle.
@@ -61,6 +63,7 @@ export const logout = apiAction<
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
 export const restartEngine = apiAction<void, true>({
   name: "settings.restart_engine",
+  effect: "write",
   request: () => ({ method: "POST", path: "/api/engine/restart" }),
   // The 202 has no body; the engine_status event carries what follows.
   decode: () => true,
@@ -72,6 +75,7 @@ export const restartEngine = apiAction<void, true>({
  *  reaches the reader; answers the settings the write committed. */
 export const setEngineHeap = apiAction<{ mib: number }, EffectiveSettings>({
   name: "settings.set_engine_heap",
+  effect: "write",
   scope: "settings",
   request: ({ mib }) => ({
     method: "PATCH",
@@ -86,6 +90,7 @@ export const setEngineHeap = apiAction<{ mib: number }, EffectiveSettings>({
 /** Write the additional-directory list on its own; answers the settings the write committed, or the server's refusal naming the entry and the reason. */
 export const setAdditionalDirectories = apiAction<{ dirs: readonly string[] }, EffectiveSettings>({
   name: "settings.set_additional_directories",
+  effect: "write",
   scope: "settings",
   request: ({ dirs }) => ({
     method: "PATCH",
@@ -109,6 +114,7 @@ interface KiroSettingOp {
 
 export const setKiroSetting = apiAction<KiroSettingArgs, unknown, KiroSettingOp>({
   name: "settings.set_kiro_setting",
+  effect: "write",
   scope: "settings",
   request: ({ key, value }) => ({
     method: "PUT",
@@ -136,6 +142,7 @@ export const setKiroSetting = apiAction<KiroSettingArgs, unknown, KiroSettingOp>
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
 export const loadSettings = apiAction<void, EffectiveSettings>({
   name: "settings.load",
+  effect: "read",
   retryable: retryNetwork,
   request: () => ({ method: "GET", path: "/api/settings" }),
   decode: (data) => decodeEffectiveSettings(data),
@@ -151,6 +158,7 @@ export const patchAppSettings = apiAction<
   EffectiveSettings
 >({
   name: "settings.patch",
+  effect: "write",
   scope: "settings",
   // The library's one hook that runs after the scope's wait and before the request.
   optimistic: ({ onStart }) => {

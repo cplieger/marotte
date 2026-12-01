@@ -11,6 +11,7 @@ import { mountRunDecisionDock, rerenderDocks, runPendingAsks } from "./decision-
 import { clearRunStepSteers, removeRunStepSteer } from "./actions/runs.js";
 import {
   mountRunComposer,
+  runComposerHasText,
   restoreRunComposer,
   setRunComposerTarget,
   takeIntoRunComposer,
@@ -77,6 +78,7 @@ import { buildPath } from "./route-path.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_EXTERNAL } from "./icons.js";
 import { maybeEl, queryEl } from "./dom.js";
+import { holdUnsaved } from "./unsaved.js";
 
 /** The run the one view effect paints, and the run the step reads and the decision dock address. */
 let shownRun = "";
@@ -413,6 +415,7 @@ function mountBottomBar(): void {
   }
   barMounted = true;
   mountRunComposer(form, input, send);
+  holdUnsaved("a message to a run step", runComposerHasText);
   mountSteerStack(stack, stepStackSource);
   mountHoldingArea(area);
 }

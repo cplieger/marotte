@@ -4,6 +4,9 @@ import { setupWorker } from "msw/browser";
 
 import { mountNewDocButton } from "./docs-new.js";
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
+import { _resetForTest } from "./build-check.js";
+import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
+import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
 
 const CREATE = "/api/workspace/kiro-docs/new";
 
@@ -474,5 +477,62 @@ describe("the spec form", () => {
     expect(form.querySelector(".docs-new-error")?.textContent).toBe(
       "Describe the spec in words first.",
     );
+  });
+});
+
+describe("an open form on a page of another build", () => {
+  let reloads = 0;
+  let visibility: DocumentVisibilityState = "visible";
+  let stack: HTMLElement;
+
+  beforeEach(() => {
+    reloads = 0;
+    visibility = "visible";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+    stack =
+      document.getElementById("banner-stack") ??
+      document.body.appendChild(
+        Object.assign(document.createElement("div"), { id: "banner-stack" }),
+      );
+    _setReloadForTest(() => {
+      reloads++;
+    });
+  });
+
+  afterEach(() => {
+    _resetForTest();
+    resetPageReload();
+    vi.restoreAllMocks();
+  });
+
+  function hide(): void {
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  it("holds the hidden reload while it holds typed text, and reloads once it closes", async () => {
+    const form = openForm("prompts");
+    setValue(labelled(form, "Name"), "review");
+    hide();
+    connectTo("ffffffffffffffff");
+    await nextTask();
+    expect(reloads).toBe(0);
+    expect(stack.querySelector(".banner-msg")?.textContent).toBe(
+      "marotte was updated. Save your changes, then reload.",
+    );
+
+    button()?.click();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+  });
+
+  it("holds nothing while it is open but empty", async () => {
+    openForm("prompts");
+    hide();
+    connectTo("ffffffffffffffff");
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
   });
 });

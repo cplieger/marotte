@@ -906,6 +906,7 @@ export const decodeConnectedPayload: Decoder<ConnectedPayload> = (v) => {
   const o = asObject(v, "$.connected_payload");
   const out: ConnectedPayload = {
     live_runs_version: reqStr(o, "live_runs_version", "$.connected_payload"),
+    build: reqStr(o, "build", "$.connected_payload"),
     busy_stated: reqBool(o, "busy_stated", "$.connected_payload"),
     live_runs_stated: reqBool(o, "live_runs_stated", "$.connected_payload"),
   };

@@ -13,6 +13,7 @@ interface CheckoutArgs {
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const checkoutBranch = apiAction<CheckoutArgs, void>({
   name: "git.checkout_branch",
+  effect: "write",
   scope: (args) => "git:" + args.repo,
   request: ({ repo, branch, create }) => ({
     method: "POST",

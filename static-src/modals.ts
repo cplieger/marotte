@@ -15,6 +15,7 @@ import {
 } from "./wire/decoders.gen.js";
 import type { LoginOptions, LoginResponse, WhoamiResponse } from "./wire/types.gen.js";
 import { isHttpMailtoOrRelativeURL } from "./utils-url.js";
+import { holdUnsaved } from "./unsaved.js";
 
 const controllers = new Map<HTMLElement, ModalController>();
 /** Open order; closeTopModal closes the last. */
@@ -284,6 +285,9 @@ export function showLoginModal(): void {
   });
 }
 
+/** What the administrator's options wrote into the sign-in fields; anything else there was typed. */
+const loginPrefill = { provider: "", region: "" };
+
 /** Offer only the sign-in doors the administrator permits and pre-fill the start
  *  URL. An unreadable answer offers both, as kiro-cli does for a missing file. */
 export function applyLoginOptions(opts: LoginOptions): void {
@@ -293,9 +297,11 @@ export function applyLoginOptions(opts: LoginOptions): void {
   const region = byId<HTMLInputElement>("modal-region");
   if (provider.value === "" && opts.idc_start_url !== undefined) {
     provider.value = opts.idc_start_url;
+    loginPrefill.provider = provider.value;
   }
   if (region.value === "" && opts.idc_region !== undefined) {
     region.value = opts.idc_region;
+    loginPrefill.region = region.value;
   }
   if (opts.idc && !opts.builder_id) {
     byId<HTMLDivElement>("modal-sso-form").classList.remove("hidden");
@@ -318,6 +324,13 @@ export function initLoginModal(onLoggedIn: () => void): void {
   const providerInput = byId<HTMLInputElement>("modal-provider");
   const regionInput = byId<HTMLInputElement>("modal-region");
   const status = byId<HTMLDivElement>("modal-status");
+  const modal = $.loginModal;
+  holdUnsaved(
+    "a sign-in start URL",
+    () =>
+      modal.isConnected &&
+      (providerInput.value !== loginPrefill.provider || regionInput.value !== loginPrefill.region),
+  );
 
   freeBtn.addEventListener("click", () => {
     ssoForm.classList.add("hidden");

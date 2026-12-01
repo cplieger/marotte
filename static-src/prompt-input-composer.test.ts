@@ -26,6 +26,7 @@ vi.mock("./actions/index.js", () => ({
   debouncedDispatch: () =>
     Object.assign(mockDispatch, { isPending: mockPending, flush: mockFlush, cancel: vi.fn() }),
   registerCleanup: vi.fn(),
+  subscribeByName: () => vi.fn(),
 }));
 // Both composer writers, because attachments.ts dispatches through the same debounced-action layer
 // as the draft: a mock naming only one of them fails the module's IMPORT, not an assertion, so the

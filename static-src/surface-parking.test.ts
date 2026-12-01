@@ -148,6 +148,7 @@ describe("a tab view hidden and shown again", () => {
     let finish = (): void => undefined;
     const restart = defineAction<undefined, undefined>({
       name: "surface-parking.restart",
+      effect: "write",
       run: () =>
         new Promise((r) => {
           finish = () => {

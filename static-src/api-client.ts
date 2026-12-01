@@ -10,6 +10,8 @@ import {
 } from "@cplieger/reactive/fetch";
 
 import { flushFrames } from "./frame-dispatch.js";
+import { sentWrite } from "./pending-writes.js";
+import { readSignal, readsStopped } from "./read-gate.js";
 
 export type { Decoder } from "./wire/validators.gen.js";
 import type { Decoder } from "./wire/validators.gen.js";
@@ -25,6 +27,21 @@ async function answered<T>(p: Promise<T>): Promise<T> {
   const r = await p;
   flushFrames();
   return r;
+}
+
+/** Every GET's answer once reads stop (read-gate.ts), unsent: `cancelled`, which logApiError
+ *  leaves silent. A GET in flight then is aborted to the same answer. */
+const STOPPED: ApiErr = {
+  ok: false,
+  status: 0,
+  error: "reads stopped: the server runs another build",
+  code: "cancelled",
+};
+
+function getRaw<T>(path: string, opts: RequestOptions<T>): Promise<FetchResult<T>> {
+  return readsStopped()
+    ? Promise.resolve(STOPPED)
+    : fx.apiGetRaw<T>(path, { ...opts, signal: readSignal(opts.signal) });
 }
 
 /** Build fetch RequestOptions, attaching `signal` only when defined —
@@ -62,7 +79,7 @@ function collapse<T>(r: FetchResult<T>, method: string, path: string): T | null 
 
 /** GET `path` and return parsed JSON, or null on failure. */
 export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T | null> {
-  return collapse(await answered(fx.apiGetRaw<T>(path, reqOpts({}, signal))), "GET", path);
+  return collapse(await answered(getRaw<T>(path, reqOpts({}, signal))), "GET", path);
 }
 
 /** POST `body` as JSON to `path`, return parsed JSON response or null. */
@@ -71,7 +88,11 @@ export async function apiPost<T>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T | null> {
-  return collapse(await answered(fx.apiPostRaw<T>(path, body, reqOpts({}, signal))), "POST", path);
+  return collapse(
+    await answered(sentWrite(fx.apiPostRaw<T>(path, body, reqOpts({}, signal)))),
+    "POST",
+    path,
+  );
 }
 
 /** A failure a caller has to distinguish rather than collapse. `error` is the
@@ -122,7 +143,7 @@ export async function apiGetTyped<T>(
   timeoutMs?: number,
 ): Promise<T | null> {
   const base: RequestOptions<T> = timeoutMs === undefined ? { decoder } : { decoder, timeoutMs };
-  return collapse(await answered(fx.apiGetRaw<T>(path, reqOpts(base, signal))), "GET", path);
+  return collapse(await answered(getRaw<T>(path, reqOpts(base, signal))), "GET", path);
 }
 
 /**
@@ -135,7 +156,7 @@ export async function apiGetTypedOrError<T>(
   decoder: Decoder<T>,
   signal?: AbortSignal,
 ): Promise<ApiResult<T>> {
-  return toApiResult(await answered(fx.apiGetRaw<T>(path, reqOpts({ decoder }, signal))));
+  return toApiResult(await answered(getRaw<T>(path, reqOpts({ decoder }, signal))));
 }
 
 /** A conditional GET's answer. `status` is 0 on a transport failure or an abort,
@@ -159,7 +180,7 @@ export async function apiGetConditional<T>(
 ): Promise<ConditionalGet<T>> {
   const base: RequestOptions<T> =
     etag === "" ? { decoder } : { decoder, headers: { "If-None-Match": etag } };
-  const r = await answered(fx.apiGetRaw<T>(path, reqOpts(base, signal)));
+  const r = await answered(getRaw<T>(path, reqOpts(base, signal)));
   const tag = r.headers?.get("ETag") ?? "";
   if (r.ok) {
     return { status: r.status, data: r.data ?? null, etag: tag };
@@ -179,7 +200,7 @@ export async function apiPostTyped<T>(
   signal?: AbortSignal,
 ): Promise<T | null> {
   return collapse(
-    await answered(fx.apiPostRaw<T>(path, body, reqOpts({ decoder }, signal))),
+    await answered(sentWrite(fx.apiPostRaw<T>(path, body, reqOpts({ decoder }, signal)))),
     "POST",
     path,
   );
@@ -192,14 +213,16 @@ export async function apiPostTypedOrError<T>(
   decoder: Decoder<T>,
   signal?: AbortSignal,
 ): Promise<ApiResult<T>> {
-  return toApiResult(await answered(fx.apiPostRaw<T>(path, body, reqOpts({ decoder }, signal))));
+  return toApiResult(
+    await answered(sentWrite(fx.apiPostRaw<T>(path, body, reqOpts({ decoder }, signal)))),
+  );
 }
 
 /** GET variant for a caller to whom a non-2xx body is itself meaningful —
  *  /healthz's 503 `reasons` is the canonical consumer. */
 export async function apiGetOrError<T>(path: string, signal?: AbortSignal): Promise<ApiResult<T>> {
   // Unlogged: that consumer polls health, where a 503 is an expected state.
-  return toApiResult(await answered(fx.apiGetRaw<T>(path, reqOpts({}, signal))));
+  return toApiResult(await answered(getRaw<T>(path, reqOpts({}, signal))));
 }
 
 /** A binary read: the 2xx body whole as a `Blob`, or fetch's failure envelope. Unlogged: the caller reports the failure. */
@@ -210,7 +233,12 @@ export async function apiBlobOrError(
   signal: AbortSignal,
   timeoutMs: number,
 ): Promise<FetchResult<Blob>> {
-  return answered(fx.requestRaw(method, path, { as: "blob", body, signal, timeoutMs }));
+  if (method === "GET" && readsStopped()) {
+    return answered(Promise.resolve(STOPPED));
+  }
+  const sent = method === "GET" ? readSignal(signal) : signal;
+  const request = fx.requestRaw(method, path, { as: "blob", body, signal: sent, timeoutMs });
+  return answered(method === "GET" ? request : sentWrite(request));
 }
 
 /** One AbortController slot: `start()` aborts the previous in-flight request
