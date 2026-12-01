@@ -1,6 +1,6 @@
 window.BENCHMARK_DATA = {
   "lastUpdate": 1796166865470,
-  "repoUrl": "https://github.com/cplieger/ci",
+  "repoUrl": "https://github.com/cplieger/marotte",
   "entries": {
     "Benchmark": [
       {
@@ -17162,19 +17162,19 @@ window.BENCHMARK_DATA = {
       {
         "commit": {
           "author": {
-            "name": "tribble-trouble[bot]",
-            "username": "tribble-trouble[bot]",
-            "email": "338123824+tribble-trouble[bot]@users.noreply.github.com"
+            "name": "Christopher Plieger",
+            "username": "cplieger",
+            "email": "917744+cplieger@users.noreply.github.com"
           },
           "committer": {
             "name": "GitHub",
             "username": "web-flow",
             "email": "noreply@github.com"
           },
-          "id": "4df9f5ca9ba20dac638a228f854196891cb50a91",
-          "message": "chore(deps): update cplieger/ci digest to c135e35 (#1284)\n\nCo-authored-by: tribble-trouble[bot] <338123824+tribble-trouble[bot]@users.noreply.github.com>",
-          "timestamp": "2026-12-01T19:28:16Z",
-          "url": "https://github.com/cplieger/ci/commit/4df9f5ca9ba20dac638a228f854196891cb50a91"
+          "id": "0aa051732054e88e75aa1f3b5ffd23fc2258f3a5",
+          "message": "fix: leave rate-limited prompts out of MarottePromptFailures (#2601)",
+          "timestamp": "2026-12-01T21:49:18Z",
+          "url": "https://github.com/cplieger/marotte/commit/0aa051732054e88e75aa1f3b5ffd23fc2258f3a5"
         },
         "date": 1796166865141,
         "tool": "customSmallerIsBetter",
