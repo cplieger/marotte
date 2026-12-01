@@ -249,9 +249,7 @@ func (a *runAttention) tick() {
 	cut := a.now().Add(-attentionForgetFor)
 	maps.DeleteFunc(a.forgotten, func(_ string, at time.Time) bool { return at.Before(cut) })
 	a.mu.Unlock()
-	for _, id := range ids {
-		a.recompute(id)
-	}
+	a.refresh(ids)
 	a.sweep()
 	a.deliverDue()
 }
@@ -306,30 +304,69 @@ func (a *runAttention) observe(in *attentionInput) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if r := a.observeLocked(in, &l); r != nil && r.chat != "" {
+		a.scheduleLocked(r.chat, a.now())
+	}
+}
+
+// observeLocked is observe's classification of a held run, nil when its read is older than the one held or the run
+// ended; it leaves the chat's outbox to the caller to schedule.
+func (a *runAttention) observeLocked(in *attentionInput, l *attnLease) *attnRun {
 	if _, ended := a.forgotten[in.workflowID]; ended {
-		return
+		return nil
 	}
 	r := a.runLocked(in.workflowID)
 	if in.seq != 0 && in.seq < r.in.seq {
-		return
+		return nil
 	}
 	r.in, r.chat, r.name, r.stoppedAt, r.steps, r.healTry = *in, l.chat, l.name, l.stoppedAt, l.steps, l.healTry
 	if in.reply.OK && in.reply.State != nil && in.reply.State.Status != string(marotte.RunStatusPaused) {
 		r.healingSince = time.Time{}
 	}
-	a.classifyLocked(r)
+	a.reclassifyLocked(r, a.now())
+	return r
 }
 
 // recompute classifies a run again from the cell's held read.
 func (a *runAttention) recompute(workflowID string) {
+	a.refresh([]string{workflowID})
+}
+
+// refresh classifies each run of ids again from its cell's held read, then schedules each chat's outbox once: an
+// outbox's due time reads every run of its chat, so scheduling it per run is quadratic in the chat's runs.
+func (a *runAttention) refresh(ids []string) {
 	if a == nil || a.host == nil {
 		return
 	}
-	in, ok := a.host.attentionCell(workflowID)
-	if !ok {
-		in = attentionInput{workflowID: workflowID}
+	type held struct {
+		l  attnLease
+		in attentionInput
 	}
-	a.observe(&in)
+	reads := make([]held, 0, len(ids))
+	for _, id := range ids {
+		in, ok := a.host.attentionCell(id)
+		if !ok {
+			in = attentionInput{workflowID: id}
+		}
+		l, leased := a.host.attentionLease(id)
+		if !leased {
+			a.forget(id)
+			continue
+		}
+		reads = append(reads, held{in: in, l: l})
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	chats := map[marotte.ChatID]bool{}
+	for i := range reads {
+		if r := a.observeLocked(&reads[i].in, &reads[i].l); r != nil && r.chat != "" {
+			chats[r.chat] = true
+		}
+	}
+	now := a.now()
+	for _, c := range slices.Sorted(maps.Keys(chats)) {
+		a.scheduleLocked(c, now)
+	}
 }
 
 // healing marks a run marotte's heal or restart sweep is resuming, try being the resume's number.
@@ -552,10 +589,18 @@ func (a *runAttention) runLocked(workflowID string) *attnRun {
 }
 
 // classifyLocked runs workflow.Health over what the ledger holds of r, dates each state entry's first sight, clears
-// the delivered key of every slot that went healthy, and schedules the chat's outbox. A grade is superseded once the
-// run log holds a turn on its path, open or already closed, opened after the graded one.
+// the delivered key of every slot that went healthy, and schedules the chat's outbox.
 func (a *runAttention) classifyLocked(r *attnRun) {
 	now := a.now()
+	a.reclassifyLocked(r, now)
+	if r.chat != "" {
+		a.scheduleLocked(r.chat, now)
+	}
+}
+
+// reclassifyLocked is classifyLocked short of scheduling the outbox. A grade is superseded once the run log holds a
+// turn on its path, open or already closed, opened after the graded one.
+func (a *runAttention) reclassifyLocked(r *attnRun, now time.Time) {
 	f := workflow.HealthFacts{
 		AutoResumeStoppedAt: r.stoppedAt, HealingSince: r.healingSince, HealTry: r.healTry,
 		Asks: r.in.asks, Reachable: r.in.reachable, ReadFailed: r.in.readFailed, Gone: r.in.gone, Launched: r.chat != "",
@@ -588,7 +633,6 @@ func (a *runAttention) classifyLocked(r *attnRun) {
 	maps.DeleteFunc(r.delivered, func(slot, _ string) bool { return !slots[slot] })
 	if r.chat != "" {
 		a.noteOwedLocked(r, now)
-		a.scheduleLocked(r.chat, now)
 	}
 }
 
@@ -1201,9 +1245,13 @@ func plural(n int, one, many string) string {
 	return many
 }
 
-// attnClean makes s one line of at most n bytes with no context-mention token.
+// attnClean makes s one line of at most n bytes with no context-mention token. The cap comes after the rewrite,
+// which lengthens the text.
 func attnClean(s string, n int) string {
-	s = strings.ReplaceAll(textsafe.SanitizeSingleLineBounded(s, n), "#[[", "#[ [")
+	s = strings.ReplaceAll(textsafe.SanitizeSingleLine(s), "#[[", "#[ [")
+	if len(s) > n {
+		s = textsafe.CapBytes(s, max(n-3, 0)) + "..."
+	}
 	return strings.TrimSpace(s)
 }
 
@@ -1219,20 +1267,33 @@ func attnTime(t, now time.Time) string {
 	return t.Format("2006-01-02 15:04") + " UTC"
 }
 
+// runResume is how the launching agent resumes a run: kiro-cli's update_workflow has no resume action.
+const runResume = "update_workflow update_status running, nodeId omitted"
+
+// stepEnd is how the launching agent ends a paused step; kiro-cli refuses update_status on a step that is not paused.
+const stepEnd = "update_workflow update_status completed or failed and its nodeId"
+
+// stepAnswer is how the launching agent answers a step: a session/prompt must reach the step's own session.
+const stepAnswer = "send_message to the step's session (inspect_workflow names it)"
+
 // stateNext is the next move of each state whose advice names no run fact.
 var stateNext = map[workflow.HealthState]string{
-	workflow.HealthParkedSilently:  "Send the step its next instruction with update_workflow, or end it with update_workflow update_status.",
-	workflow.HealthWaitingOnParent: "Answer it with update_workflow, or end the step with update_workflow update_status.",
-	workflow.HealthWaitingOnPerson: "Answer it with update_workflow, or end the step with update_workflow update_status.",
-	workflow.HealthHung:            "Read the step's tail; cancel the run or end the step with update_workflow update_status if its open call is stuck.",
-	workflow.HealthUnknown:         "Read the run with your workflow tools; if kiro-cli no longer has it, start it again with run_workflow.",
-	workflow.HealthAtCap:           "kiro-cli's cap note says how to go on; resume the run (update_workflow resume) or end it.",
-	workflow.HealthHealing:         "marotte is resuming the run; read it again in a minute.",
-	workflow.HealthPaused:          "Whoever paused it resumes it (update_workflow resume).",
+	workflow.HealthParkedSilently:  "Send the step its next instruction with " + stepAnswer + ", or end it with " + stepEnd + ".",
+	workflow.HealthWaitingOnParent: "Answer it with " + stepAnswer + ", or end the step with " + stepEnd + ".",
+	workflow.HealthWaitingOnPerson: "A person answers it, in the Run tab or on the request's card; tell the user it waits.",
+	workflow.HealthHung: "Read the step's tail; if its open call is stuck, pause then resume the run " +
+		"(update_workflow update_status paused, then running, nodeId omitted), which retries the step, or stop the run " +
+		"(update_status aborted).",
+	workflow.HealthUnknown: "Read the run with inspect_workflow; if kiro-cli no longer has it, start it again with run_workflow.",
+	workflow.HealthAtCap: "A repeat reached its iteration cap: grant it more with update_workflow extend_repeat " +
+		"(its nodeId and additionalIterations), or end the loop with update_workflow update_status completed and its nodeId.",
+	workflow.HealthHealing: "marotte is resuming the run; read it again in a minute.",
+	workflow.HealthPaused:  "Whoever paused it resumes it (" + runResume + ").",
 }
 
 // branchPausedNext is an engine-paused step's next move: kiro-cli holds the branch until its siblings finish.
-const branchPausedNext = "Wait for its siblings to finish, then resume the run (update_workflow resume); or end the step now with update_workflow update_status."
+const branchPausedNext = "Wait for its siblings to finish, then resume the run (" + runResume + "); or end the step now with " +
+	stepEnd + "."
 
 // nextOf is the next move of each slot h lists, the full advice beside a line's short one, sanitized to one line.
 func nextOf(r *attnRun, h *workflow.RunHealth) map[string]string {
@@ -1281,10 +1342,10 @@ func gradeNext(r *attnRun, path string) string {
 func enginePausedNext(r *attnRun) string {
 	if !r.stoppedAt.IsZero() {
 		s := r.in.reply.State
-		throttled := r.stopThrottled || (s != nil && strings.Contains(strings.ToLower(s.Pause.DetailCode), "throttl"))
+		throttled := r.stopThrottled || (s != nil && throttledCode(s.Pause.DetailCode))
 		return autoResumeStopNoteText(r.in.workflowID, r.name, throttled)
 	}
-	return "Resume the run (update_workflow resume) once its cause is cleared, or cancel it."
+	return "Resume the run (" + runResume + ") once its cause is cleared, or stop it (update_status aborted)."
 }
 
 // frozenLine is an ended run's unfinished step's line, with the finished-run advice: update_workflow can no longer

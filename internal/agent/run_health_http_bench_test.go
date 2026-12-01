@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// The health read is a map walk over what marotte holds: 128 leased runs, each with a running step, answer in well
-// under a millisecond of CPU.
+// The health read reclassifies each run from what marotte holds, with no engine call: 128 leased runs, each with a
+// running step.
 func BenchmarkRunsHealth_AllOf128Runs(b *testing.B) {
 	g := newAttnRig(b, nil)
 	for i := range 128 {

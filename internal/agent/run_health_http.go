@@ -104,8 +104,9 @@ func (rs *Runs) healthChat(ctx context.Context, sel healthSelector) (marotte.Cha
 	return owners[0], c.Name, nil
 }
 
-// handleRunsHealth serves GET /api/runs/health: how each leased run of one chat, or of every chat, stands. It reads
-// the held run reads, the run log and the run-attention ledger, so it makes no engine call and mints no revision.
+// handleRunsHealth serves GET /api/runs/health: how each leased run of one chat, or of every chat, stands. It has the
+// run-attention ledger reclassify each run from its held run read and the run log as they are now, so it makes no
+// engine call and mints no revision.
 func (rr *runRoutes) handleRunsHealth(w http.ResponseWriter, r *http.Request) {
 	sel, bad := healthSelectorOf(r.URL.Query())
 	if bad != "" {
@@ -128,6 +129,11 @@ func (rr *runRoutes) handleRunsHealth(w http.ResponseWriter, r *http.Request) {
 	slices.SortFunc(held, func(a, b runlease.Lease) int {
 		return cmp.Or(b.StartedAt.Compare(a.StartedAt), cmp.Compare(a.WorkflowID, b.WorkflowID))
 	})
+	runIDs := make([]string, len(held))
+	for i := range held {
+		runIDs[i] = held[i].WorkflowID
+	}
+	rs.attention.refresh(runIDs)
 	attention := 0
 	for i := range held {
 		row, line := rs.healthRowOf(&held[i])
@@ -137,20 +143,32 @@ func (rr *runRoutes) handleRunsHealth(w http.ResponseWriter, r *http.Request) {
 			attention++
 		}
 	}
-	out.Lines = append(out.Lines, rs.attention.frozenLines(chat)...)
-	out.Summary = healthSummary(attention, len(out.Runs))
+	frozen := rs.attention.frozenLines(chat)
+	out.Lines = append(out.Lines, frozen...)
+	out.Summary = healthSummary(attention, len(out.Runs), len(frozen))
 	httpserver.WriteJSON(w, out)
 }
 
-func healthSummary(attention, runs int) string {
+// healthSummary counts the leased runs needing attention among runs, then the ended runs' unfinished steps (frozen),
+// which no leased run holds.
+func healthSummary(attention, runs, frozen int) string {
+	var s string
 	switch {
+	case runs == 0 && frozen > 0:
+		s = "no live workflow runs"
 	case runs == 0:
-		return "no workflow runs"
+		s = "no workflow runs"
 	case attention == 0:
-		return strconv.Itoa(runs) + " " + plural(runs, "run is", "runs are") + " healthy"
+		s = strconv.Itoa(runs) + " " + plural(runs, "run is", "runs are") + " healthy"
+	default:
+		s = strconv.Itoa(attention) + " of " + strconv.Itoa(runs) + " " + plural(runs, "run", "runs") + " " +
+			plural(attention, "needs", "need") + " attention"
 	}
-	return strconv.Itoa(attention) + " of " + strconv.Itoa(runs) + " " + plural(runs, "run", "runs") + " " +
-		plural(attention, "needs", "need") + " attention"
+	if frozen > 0 {
+		s += "; " + strconv.Itoa(frozen) + " " + plural(frozen, "step of an ended run needs", "steps of ended runs need") +
+			" attention"
+	}
+	return s
 }
 
 // healthRowOf is a leased run's row and its line, "" for a healthy run.

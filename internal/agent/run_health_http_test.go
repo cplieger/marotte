@@ -387,7 +387,8 @@ func TestRunsHealth_ReadsTheRunLogAsItIsNow(t *testing.T) {
 	if s.Health != string(workflow.HealthHealthy) || s.OpenTool == nil || !s.OpenTool.StartedAt.Equal(callAt) {
 		t.Errorf("the revived step = %+v, want healthy with the call it opened at %v", s, callAt)
 	}
-	if s.LastActivityAt == nil || s.LastActivityAt.Before(callAt) {
+	// The run log stamps activity to the millisecond.
+	if s.LastActivityAt == nil || s.LastActivityAt.Before(callAt.Truncate(time.Millisecond)) {
 		t.Errorf("last_activity_at = %v, want at or after %v", s.LastActivityAt, callAt)
 	}
 	joinInflight(g.h)

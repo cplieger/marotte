@@ -137,9 +137,10 @@ type StepHealth struct {
 	Path    []string
 }
 
-// RunHealth is a run's state and its steps that are not healthy or are running. Lead indexes the step whose state
-// the run reads (-1 when the run's state is its own); Owner is set for at_cap, healing and a run-level paused, whose
-// owner is someone other than the launching chat, so no step state of the run calls on the chat.
+// RunHealth is a run's state and its steps that are not healthy, are running, or carry a Why (a told unfinished
+// step). Lead indexes the step whose state the run reads (-1 when the run's state is its own); Owner is set for
+// at_cap, healing and a run-level paused, whose owner is someone other than the launching chat, so no step state of
+// the run calls on the chat.
 type RunHealth struct {
 	Since time.Time
 	State HealthState
@@ -277,7 +278,7 @@ func detailWhy(p *RunPause, f *HealthFacts) string {
 	return "kiro-cli paused it (" + p.DetailClass + ")"
 }
 
-// stepsHealth classifies every leaf, listing the ones that are not healthy or are running.
+// stepsHealth classifies every leaf, listing the ones that are not healthy, are running, or carry a Why.
 func stepsHealth(in Inspect, f *HealthFacts, now time.Time) []StepHealth {
 	c := stepClassifier{s: in.State, f: f, now: now, sole: len(f.Asks) == 1}
 	c.asks = make(map[string]*Ask, len(f.Asks))
@@ -381,7 +382,7 @@ func (c *stepClassifier) parkedStep(st *StepHealth, n *node, ask *Ask, runPaused
 		st.State, st.Why, st.Quote = HealthParkedSilently, "ended a turn with no signal", ask.Text
 	}
 	if ask.Wait == marotte.RunAskBranchRunning {
-		st.Why += "; it cannot be answered while a sibling runs; end it with update_workflow update_status, or wait"
+		st.Why += "; it cannot be answered while a sibling runs; end it with update_workflow update_status completed or failed and its nodeId, or wait"
 	}
 }
 

@@ -386,10 +386,15 @@ func (rs *Runs) stopAutoResume(ctx context.Context, workflowID string, throttled
 	return err
 }
 
-// throttledPause reports whether a pause's detail is a model throttle; the run view's autoResumeStopSentence draws
-// the same line.
+// throttledPause reports whether a pause's detail is a model throttle.
 func throttledPause(d *pauseDetail) bool {
-	return d != nil && strings.Contains(strings.ToLower(d.Code), "throttl")
+	return d != nil && throttledCode(d.Code)
+}
+
+// throttledCode reports whether a pause's detail code is a model throttle; the run view's autoResumeStopSentence
+// draws the same line.
+func throttledCode(code string) bool {
+	return strings.Contains(strings.ToLower(code), "throttl")
 }
 
 // notifyAutoResumeStop pushes the stop under the run, and has the run-attention ledger read the run again, which wakes
@@ -420,7 +425,7 @@ func autoResumeStopNoteText(workflowID, name string, throttled bool) string {
 		run = name + " (" + workflowID + ")"
 	}
 	return "marotte stopped resuming workflow run " + run + " on its own: it kept pausing " + cause +
-		" with no progress between resumes. It stays paused until it is resumed (update_workflow resume) or ended."
+		" with no progress between resumes. It stays paused until it is resumed (" + runResume + ") or ended."
 }
 
 // endAutoResumeStop drops a run's stop and the spent heal budget behind it, reporting whether it had one: the run
