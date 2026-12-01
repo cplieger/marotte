@@ -101,14 +101,6 @@
   }
 }
 
-/* A PHONE-SHAPED SCREEN DRAWS NO MAP (29-turns.css), and the resume control's strip is the column's
- * end occupant, reserved whether or not the control shows so the text never reflows under it. */
-@media (width <= 48rem), (height <= 30rem) {
-  [id="messages-wrap-outer"] {
-    --end-occupant: calc(var(--resume-inset-end) + var(--btn-h) + var(--sp-2));
-  }
-}
-
 /* NO HALF-VIEWPORT RESERVE WHILE STREAMING — third attempt at one, so do not add
  * a fourth. Where the live edge lands is the scroll owner's to decide
  * (scroll-controller.ts `followTarget`), and a CSS reserve cannot see its pin.
@@ -1043,8 +1035,9 @@ code[data-math] {
   }
 }
 
-/* THE CONTROL NEVER COVERS TEXT. Where the map is not drawn it sits in the column's end strip
-   (`--end-occupant` above), both insets `--sp-2`; where the map draws, at the map's foot. */
+/* Where the map is not drawn (a phone-shaped screen) the control floats over the column's end
+   corner, its opaque fill over the text, both insets `--sp-2`: a strip reserved for it would narrow
+   the text for a control that shows only while scrolled up (user). Where the map draws, at its foot. */
 [id="scroll-bottom"] {
   position: absolute;
   right: var(--resume-inset-end);

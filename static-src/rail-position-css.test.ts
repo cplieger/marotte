@@ -379,13 +379,14 @@ describe("the map's visibility follows the phone-shaped screen query, never the 
     }
   });
 
-  // Where the map is not drawn the column's end strip is the resume control's, so the transcript ends before it.
+  // Where the map is not drawn the column reserves no strip for the resume control (user: no gutter on a phone); the
+  // control floats over the text's end corner.
   it.each([
     ["a phone in portrait", 390, 844],
     ["a phone in landscape", 844, 390],
     ["a large phone in landscape", 932, 430],
   ])(
-    "hides the map on %s, in touch mode and in mouse mode, its strip the resume control's",
+    "hides the map on %s, in touch mode and in mouse mode, and reserves no strip for the resume control",
     async (_, w, h) => {
       const width = await device(w, h);
       for (const tier of ["coarse", "fine"]) {
@@ -398,12 +399,12 @@ describe("the map's visibility follows the phone-shaped screen query, never the 
           "--scrollbar-w",
           `${String(scroller.offsetWidth - scroller.clientWidth)}px`,
         );
-        const control = m.resume.getBoundingClientRect();
-        near(
-          control.left - m.card.getBoundingClientRect().right,
-          lengthOf(m.outer, "--sp-2"),
-          `${tier}: text to control`,
-        );
+        const column = m.card.closest<HTMLElement>(".transcript-view")!;
+        expect(getComputedStyle(column).paddingInlineEnd, `${tier}: no end strip`).toBe("0px");
+        expect(
+          m.resume.getBoundingClientRect().left,
+          `${tier}: the control floats over the text`,
+        ).toBeLessThan(m.card.getBoundingClientRect().right);
         area?.remove();
       }
     },

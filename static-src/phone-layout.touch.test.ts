@@ -65,10 +65,13 @@ describe("a touch screen", () => {
     [390, 844],
     [1180, 820],
   ] as const) {
-    it(`keeps the resume control off the transcript's text at ${String(w)}x${String(h)}`, async () => {
-      await mountShell(w, h, "coarse");
-      coversNoText(await showResume());
-    });
+    // A phone-shaped screen reserves no strip, so there the chat's control floats over the text (user); the run tab keeps its strip.
+    if (w === 1180) {
+      it(`keeps the resume control off the transcript's text at ${String(w)}x${String(h)}`, async () => {
+        await mountShell(w, h, "coarse");
+        coversNoText(await showResume());
+      });
+    }
 
     it(`keeps the run tab's resume control off the run page's text at ${String(w)}x${String(h)}`, async () => {
       await mountShell(w, h, "coarse");
@@ -93,7 +96,7 @@ describe("a touch screen", () => {
     endsOnComposer();
   });
 
-  it("keeps the upright phone's resume control centred in its strip, both insets --sp-2", async () => {
+  it("keeps the upright phone's resume control in the reading area's corner, both insets --sp-2", async () => {
     await mountShell(390, 844, "coarse");
     const b = (await showResume()).getBoundingClientRect();
     const outer = document.querySelector("#messages-wrap-outer")!.getBoundingClientRect();
@@ -105,7 +108,7 @@ describe("a touch screen", () => {
   });
 
   // An iPhone on its side reports its notch on both inline edges (`safe-area-inset.test.ts` INSET_SIDE).
-  it("keeps both resume controls and the text clear of a 59px notch inset at 844x390", async () => {
+  it("keeps both resume controls clear of a 59px notch inset, and the run page's text clear of its control, at 844x390", async () => {
     await mountShell(844, 390, "coarse");
     await sideInsets(59);
     const chat = await showResume();
@@ -113,7 +116,6 @@ describe("a touch screen", () => {
       innerWidth - chat.getBoundingClientRect().right,
       "the chat's control",
     ).toBeGreaterThanOrEqual(59 - 0.5);
-    coversNoText(chat);
     await showRunTab();
     const run = await showResume("run-scroll-bottom", RUN_PAGE);
     expect(

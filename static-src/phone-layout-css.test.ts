@@ -69,7 +69,7 @@ describe("the phone layout's query", () => {
     expect(gated.toSorted()).toEqual(DRAWER_RULES.toSorted());
   });
 
-  // The map's hide gate, the column's strip reserve and the control's dock split the screen between them, so a
+  // The map's hide gate, the column's map reserve and the control's dock split the screen between them, so a
   // copy of either edge that drifts leaves a size band with two reserves or none.
   it("is built from the same two edges as every other query on the screen's height", () => {
     const [narrow = "", short = ""] = PHONE_SHAPED_QUERY.split(", ");
