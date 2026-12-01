@@ -539,8 +539,8 @@ func TestOnlyTheGrantPersists(t *testing.T) {
 	}
 	ctx := t.Context()
 	keys := []string{
-		keyOf("client"), keyOf("kiro-path-client"), keyOf("tokens"), keyOf("verifier"), keyOf("discovery"),
-		"kiro.mcp.deadbeef.tokens", idpKey,
+		keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens"), keyOf("verifier"), keyOf("discovery"),
+		keyOf("kiro-path-client"), "kiro.mcp.deadbeef.tokens", idpKey,
 		strings.TrimSuffix(idpKey, "session") + "verifier",
 		"kiro.mcp.idp." + strings.Repeat("a", 63) + ".session",
 		"kiro.mcp.idp." + strings.TrimPrefix(keyOf("tokens"), "kiro.mcp."),
@@ -551,7 +551,7 @@ func TestOnlyTheGrantPersists(t *testing.T) {
 		}
 	}
 
-	grant := []string{keyOf("client"), keyOf("kiro-path-client"), keyOf("tokens"), idpKey}
+	grant := []string{keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens"), idpKey}
 	slices.Sort(grant)
 	if got := storedKeys(t, dir); !slices.Equal(got, grant) {
 		t.Errorf("file keys = %v, want only %v", got, grant)
@@ -593,7 +593,7 @@ func TestSignInStateServesWithinTheStore(t *testing.T) {
 func TestForgetSignInStateKeepsTheGrant(t *testing.T) {
 	s := newStore(t)
 	ctx := t.Context()
-	for _, k := range []string{keyOf("client"), keyOf("kiro-path-client"), keyOf("tokens"), keyOf("verifier"), keyOf("discovery")} {
+	for _, k := range []string{keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens"), keyOf("verifier"), keyOf("discovery")} {
 		if err := s.Set(ctx, k, "v"); err != nil {
 			t.Fatalf("Set(%q) error = %v", k, err)
 		}
@@ -606,7 +606,7 @@ func TestForgetSignInStateKeepsTheGrant(t *testing.T) {
 			t.Errorf("Get(%q) ok = true after ForgetSignInState, want false", k)
 		}
 	}
-	for _, k := range []string{keyOf("client"), keyOf("kiro-path-client"), keyOf("tokens")} {
+	for _, k := range []string{keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens")} {
 		if _, ok := s.Get(k); !ok {
 			t.Errorf("Get(%q) ok = false after ForgetSignInState, want the grant kept", k)
 		}
@@ -720,7 +720,7 @@ func TestForgetIdentityProviderSessionsDeletesOnlyThem(t *testing.T) {
 	}
 	otherIDP := "kiro.mcp.idp." + strings.Repeat("cd", 32) + ".session"
 	idpVerifier := strings.TrimSuffix(idpKey, "session") + "verifier"
-	kept := []string{keyOf("client"), keyOf("kiro-path-client"), keyOf("tokens")}
+	kept := []string{keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens")}
 	for _, k := range append(slices.Clone(kept), idpKey, otherIDP, idpVerifier, keyOf("verifier")) {
 		if err := s.Set(t.Context(), k, "v-"+k); err != nil {
 			t.Fatalf("Set(%q) error = %v", k, err)

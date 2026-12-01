@@ -4,9 +4,9 @@
 //
 // KAS keys a server's state `kiro.mcp.<sha256 of the server config>.<kind>` and the
 // organization sign-in's `kiro.mcp.idp.<sha256 of issuer|client id>.session`. The grants (a
-// server's client, kiro-path-client and tokens, and the organization session) persist; every
-// other key (the PKCE verifier, the discovery state, any kind KAS adds later) is held in memory
-// until ForgetSignInState, the lifetime KAS gives it with no client storage, so a spent verifier
+// server's client, its first-party-document-refused record and tokens, and the organization
+// session) persist; every other key (the PKCE verifier, the discovery state, any kind KAS adds
+// later) is held in memory until ForgetSignInState, the lifetime KAS gives it with no client storage, so a spent verifier
 // or a stale authorization server never outlives its engine.
 //
 // The grant lives in one file, <configDir>/mcp-secrets.json, mode 0600, written atomically:
@@ -59,10 +59,10 @@ const (
 // store is full.
 var errTooLarge = errors.New("secretstore: value rejected (over limit)")
 
-// durableKey matches the keys that persist: a server's client registration (kiro-path-client
-// when the server config names no client id, metadata URL or redirect URI) and token set, and
-// the organization provider's session.
-var durableKey = regexp.MustCompile(`^kiro\.mcp\.(?:[0-9a-f]{64}\.(?:client|kiro-path-client|tokens)|idp\.[0-9a-f]{64}\.session)$`)
+// durableKey matches the keys that persist: a server's client registration, its record that the server refused
+// Kiro's client metadata document (KAS reads it while no client is stored, so losing it costs a sign-in), its token
+// set, and the organization provider's session.
+var durableKey = regexp.MustCompile(`^kiro\.mcp\.(?:[0-9a-f]{64}\.(?:client|first-party-document-refused|tokens)|idp\.[0-9a-f]{64}\.session)$`)
 
 // file is the on-disk shape: key → base64(value). A named field so an addition needs no
 // format migration.

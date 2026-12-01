@@ -577,6 +577,7 @@ describe("hook trigger wording", () => {
     ["SessionEnd", "at session end"],
     ["UserPromptSubmit", "at turn start (prompt sent)"],
     ["Stop", "at turn end (agent stops)"],
+    ["SubagentStop", "when a sub-agent stops"],
     ["PreToolUse", "before a tool runs"],
     ["PermissionRequest", "Runs when a permission rule would ask"],
     ["PostToolUse", "after a tool runs"],

@@ -72,16 +72,6 @@ func workflowsValue(s *SessionSpawn) map[string]any {
 	return v
 }
 
-// awarenessValue builds settings.sessionTools.awareness. mode rides it only when stated: KAS reads an awareness
-// object without the member as direct.
-func awarenessValue(s *SessionSpawn) map[string]any {
-	v := enabledIf(s.Awareness)
-	if s.Awareness && s.AwarenessMode != "" {
-		v["mode"] = s.AwarenessMode
-	}
-	return v
-}
-
 // knowledgeValue builds settings.knowledge: enabled plus each stated member of KnowledgeTuning, under KAS's member
 // names (the kiroAgent knowledge entries in 3.2.0), which ResolvedKnowledgeConfig reads whatever enabled says.
 func knowledgeValue(s *EngineSpawn) map[string]any {
@@ -281,6 +271,12 @@ var table = []decl{
 		send:     false,
 	},
 	{
+		key:      "vibeToDefaultV2Routing",
+		door:     doorSession,
+		resolver: resolverSetting,
+		send:     false,
+	},
+	{
 		key:      "workflows",
 		door:     doorSession,
 		resolver: resolverSetting,
@@ -295,14 +291,13 @@ var table = []decl{
 		// settings.sessionTools.<switch>.enabled (record fields sessionMessagingEnabled, sessionAwarenessEnabled,
 		// cloudSessionsEnabled). All always present: on load a stated value replaces the persisted field, so an explicit
 		// false is what turns a resumed chat's switch off. cloud is always false: it overrides every other settings
-		// layer (~/.kiro, Kiro's synced and organization config) that could turn create_session on. awareness.mode is
-		// fixed at session/new: on load KAS keeps the record's mode and reads the member only with no record.
+		// layer (~/.kiro, Kiro's synced and organization config) that could turn create_session on.
 		// session/set_config_option sessionToolsMessaging writes the same record field live, refused while a turn runs.
 		key:      "sessionTools",
 		door:     doorSession,
 		resolver: resolverSettingObject,
 		sessionGate: func(s *SessionSpawn) (any, bool) {
-			return map[string]any{"messaging": enabledIf(s.Messaging), "awareness": awarenessValue(s), "cloud": enabledIf(false)}, true
+			return map[string]any{"messaging": enabledIf(s.Messaging), "awareness": enabledIf(s.Awareness), "cloud": enabledIf(false)}, true
 		},
 		send: true,
 	},
@@ -349,12 +344,6 @@ var table = []decl{
 		resolver: resolverCapability,
 		value:    true,
 		send:     true,
-	},
-	{
-		key:      "session_title_llm",
-		door:     doorConnection,
-		resolver: resolverSetting,
-		send:     false,
 	},
 	{
 		key:      "sessionEviction",
@@ -600,7 +589,7 @@ var table = []decl{
 		send:     false,
 	},
 	{
-		key:      "KIRO_FEATURE_CONSOLIDATE_DISCLOSURES_ENABLED",
+		key:      "KIRO_FEATURE_GATEWAY_ATTESTATION_ENABLED",
 		door:     doorEnvironment,
 		resolver: resolverEnv,
 		send:     false,
@@ -619,12 +608,6 @@ var table = []decl{
 	},
 	{
 		key:      "KIRO_FEATURE_KUTS_TELEMETRY_ENABLED",
-		door:     doorEnvironment,
-		resolver: resolverEnv,
-		send:     false,
-	},
-	{
-		key:      "KIRO_FEATURE_MEMORY_EXTERNAL_ENABLED",
 		door:     doorEnvironment,
 		resolver: resolverEnv,
 		send:     false,
@@ -676,6 +659,12 @@ var table = []decl{
 		settingOwned: true,
 	},
 	{
+		key:      "KIRO_FEATURE_MODEL_PICKER_ENABLED",
+		door:     doorEnvironment,
+		resolver: resolverEnv,
+		send:     false,
+	},
+	{
 		key:      "KIRO_FEATURE_SANDBOX_ORG_SETTINGS_ENABLED",
 		door:     doorEnvironment,
 		resolver: resolverEnv,
@@ -683,12 +672,6 @@ var table = []decl{
 	},
 	{
 		key:      "KIRO_FEATURE_SANDBOX_UNIFIED_RULES_ENABLED",
-		door:     doorEnvironment,
-		resolver: resolverEnv,
-		send:     false,
-	},
-	{
-		key:      "KIRO_FEATURE_SESSION_TITLE_LLM_ENABLED",
 		door:     doorEnvironment,
 		resolver: resolverEnv,
 		send:     false,
@@ -713,12 +696,6 @@ var table = []decl{
 	},
 	{
 		key:      "KIRO_FEATURE_STREAM_IDLE_WATCHDOG_ENABLED",
-		door:     doorEnvironment,
-		resolver: resolverEnv,
-		send:     false,
-	},
-	{
-		key:      "KIRO_FEATURE_UNIFIED_AGENT_ENABLED",
 		door:     doorEnvironment,
 		resolver: resolverEnv,
 		send:     false,

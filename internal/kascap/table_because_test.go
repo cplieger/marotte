@@ -177,6 +177,11 @@ marotte offers no control for it: kiro-cli's own TUI writes no neverDefer either
 (its toolSearch.* keys map enabled, minPct and minTokens, none read by KAS), the
 key rides initialize so any change needs a new process, and what it saves is one
 load call per server per session.`,
+	"setting.vibeToDefaultV2Routing": `WITHHELD so the gate follows AWS's experiment ramp, as it does in kiro-cli's
+own TUI (decision: pin only where a marotte setting owns the behaviour; the user ruled
+"dont pin"). From 3.8.0 the experiment-gate resolver reads {enabled} here on session/new
+and session/load before the environment arm and the experiment, so it is the one client
+lever that serves Default v2 to a session asking for vibe; marotte offers no switch for it.`,
 	"setting.workflows": `_meta.kiro.settings.workflows gates the agent's workflow TOOLS the
 same way: resolveWorkflows resolves an absent key to false, and KAS then
 withholds every agent-side workflow tool (its run tool, its chat workflow
@@ -230,12 +235,12 @@ object without the member records no effort, so unset leaves the planning step
 of a run started from a prose request (wf-workflow-creator) at that agent's own
 effortLevel, and a stated value replaces the record on load.`,
 	"setting-object.sessionTools": `SENT on both session doors as {"messaging": {"enabled": bool},
-"awareness": {"enabled": bool, "mode"?: string}, "cloud": {"enabled": false}}. messaging is the Messages between chats
+"awareness": {"enabled": bool}, "cloud": {"enabled": false}}. messaging is the Messages between chats
 setting (chat_messaging_enabled, default off, kiro-cli's own
 sessionToolsMessaging default); awareness is Search other chats
 (chat_awareness_enabled, default off, kiro-cli's own sessionToolsAwareness
-default), which gives the session list_sessions, search_sessions and
-get_session_summary (createSessionAwarenessTools) and pushes it
+default), which gives the session list_sessions, search_sessions,
+get_session_summary and consult_sessions (createSessionAwarenessTools) and pushes it
 session_index_update progress while KAS indexes. Both switches are SessionToolSwitch
 rows with the same reader and record shape. KAS's session-tools reader takes
 settings.sessionTools and reads each switch's .enabled as a boolean, a
@@ -260,14 +265,7 @@ can resolve it on at session/new, which KAS persists as cloudSessionsEnabled;
 on load an absent member leaves that in force. marotte therefore states it false
 on every session/new and session/load: the session layer overrides every other
 one, and a stated false clears the persisted field. There is no setting for it.
-
-With awareness on, "Search method" (chat_awareness_mode, unset by default)
-adds awareness.mode, one of KAS's direct or consult (sessionToolsAwarenessMode).
-Unset leaves kiro-cli's own direct, the three tools above; consult gives the
-session consult_sessions only, one question a helper answers from the chats it
-reads. KAS reads the mode at session/new and records it as sessionAwarenessMode;
-session/load keeps the recorded mode and reads the member only for a session
-with no record, so a change reaches new chats only.`,
+`,
 	"setting-object.sendMessage": `SENT on the engine's initialize as {"deliveryLimit": n} when "Messages per
 exchange" (chat_message_delivery_limit) holds a value other than kiro-cli's own
 default, 50; the default withholds it. KAS reads settings.sendMessage.deliveryLimit
@@ -356,64 +354,6 @@ Harmless to send meanwhile: initialize reads _meta.kiro as a plain object
 (no schema, no strict()), so an unread key is ignored. If this row ever
 needs to be false, the WITHHOLDING is what expresses it — an absent key
 reads as false at every one of the sites above.`,
-	"setting.session_title_llm": `WITHHELD because it is INERT, and it was sent for a year on a
-premise measurement refuted. session_title_llm names KAS's LLM session
-title: one fire-and-forget call to its fast model (qdev::simple-task) on a
-session's FIRST prompt, asking for a 3-to-6-word Title Case name, with a
-15s abort budget.
-
-The refutation, off the pinned bundle. The key has exactly TWO sites: a
-feature-key-to-env-var map, and the kickoff's gate
-"process.env.KIRO_DISABLE_SESSION_TITLE_LLM === 'true' ||
-!t.featureConfig.get(SESSION_TITLE_LLM)". So it is read through
-featureConfig, NOT through isFeatureEnabled, and buildFeatureConfigRegistry
-constructs that registry with exactly two providers — the KAS process
-environment and upstream's experiment service. There is no client provider,
-so a key in clientCapabilities._meta.kiro.settings can never reach this
-gate. This row turned nothing on and could turn nothing off; every reader
-of the old because was reading a claim about isFeatureEnabled that does not
-apply to this key. Same class as memoryEnable's eligibility term, which
-the setting.memoryEnable row records.
-
-So the feature is on because upstream RAMPED the experiment (FEATURES
-default false, in-source "Ships dark … until the experiment ramps"), not
-because marotte asked, and the only lever marotte holds over the producer
-is KIRO_DISABLE_SESSION_TITLE_LLM=true in the child environment — tested
-first, so it beats both providers. The two levers over the RESULT are
-translate.TitleRefusal at the adoption door and that variable; nothing on
-the wire is one.
-
-Kept as a row rather than deleted because a map literal has no line for a
-key it omits, and this key is worth a line: it looks like a client setting,
-it is spelled like one, and the next reader to find it in the schema will
-reach for exactly the row this replaces.
-
-What the feature buys, unchanged and now credited to upstream: GET
-/api/sessions reads each row's title straight off _kiro/session/list, which
-is KAS's OWN stored title and never marotte's chat name, so a closed chat
-whose agent never called update_session_information used to show
-deriveSessionTitle's 80-char truncation of the first prompt. It also renames
-the TAB, and that is not separable — the title arrives on the shared
-focus_update channel, so applyFocusTitle adopts it about a second after the
-first prompt. There is no discriminator that would let History have it
-alone: KAS emits a title-only focus_update here while the
-update_session_information tool usually carries a description or status too,
-but the tool's fields are all optional, so filtering on title-only would
-drop a genuine agent rename to protect a truncation.
-
-And the cost, which is why the adoption door exists: a reply that passes
-titleIsPromptDerived is not thereby a title. Measured on the live volume —
-first prompt "test", so KAS asked its fast model to title a one-word
-conversation and the model correctly answered by asking for the message; the
-reply arrived 1.4s after the derivation and marotte stored it as the chat's
-name, where it stayed, because a name only moves UP the precedence.
-
-If upstream ever wires a client provider into featureConfig, this row
-becomes live and both spelling constraints apply: the CONNECTION door (the
-settings bridge is installed inside initialize, so a session-door row is
-never consulted) and NO leading underscore, because rawKeys is the client's
-object keys verbatim while the authoritative schema declares the
-experimental family with one.`,
 	"setting.sessionEviction": `WITHHELD, pending a probe that prices it. sessionEviction is an
 opt-in disk budget: resolveSessionEviction reads {enabled, maxBytes} off
 the session call's own settings, and when enabled createNewSessionState
@@ -661,34 +601,17 @@ the device read. TestDeviceMemoryDefaultMatchesBundle pins the three premises.`,
 It is KAS's legacy veto: chooseSessionMemory takes an explicit request first, then
 a userMemoryOptIn false as an opt-out (mode disabled), then the device Memory
 choice. Sending false would therefore override the Memory dropdown on every chat,
-and true grants nothing, since eligibility is the memory experiment's. It would
-also refuse the sessionless _kiro/memory/* calls the Memories tab makes: without a
-sessionId KAS resolves memory through the legacy path, which reads this key.
-TestUserMemoryOptInIsALegacyVeto pins each fact; kept as a row so the census keeps
-it claimed.`,
-	"setting.memoryEnable": `WITHHELD, like its sibling userMemoryOptIn but for a different reason:
-that key is redundant beside the explicit memory row and would refuse sessionless
-CRUD, while this one must not be sent in either direction, because it is read at
-two sites and only one of them is about the memory gate.
-
-Site one IS the memory gate: resolveMemoryEnabled takes
-isSettingEnabled(settings,"memoryEnable") as an isInsiderChannel substitute "for
-older CLI nightly builds". So the settings bridge does reach the gate here, which
-an earlier version of this row denied. It reaches the ELIGIBILITY term through
-nothing, though: eligibility needs the experiment value to be "all", or "insider"
-with this flag, and the internal arm defaults to "disabled" while the external one
-defaults to false. Sending it can therefore only turn memory ON, in the one
-configuration where AWS has shipped the insider arm.
-
-Site two is the reason to withhold it whatever site one does. The key is ALSO read
-through isFeatureEnabled("memoryEnable"), which feeds resolveRemoteToolAllowlist,
-and for a kiro-cli client that pushes the remote searchMemories tool into the
-allowlist. So sending it hands the model a remote memory-search tool marotte does
-not offer, beside the local store the memory row already controls.
-
-Withholding is sufficient at both sites: absent resolves false through
-isSettingEnabled and through the bridged isFeatureEnabled provider alike. The memory
-preference that matters is the memory row's, and it is a different key.`,
+and true grants nothing, since resolveMemoryEnabled enables memory unless the key
+is false. It would also refuse the sessionless _kiro/memory/* calls the Memories
+tab makes: without a sessionId KAS resolves memory through the legacy path, which
+reads this key. TestUserMemoryOptInIsALegacyVeto pins each fact; kept as a row so
+the census keeps it claimed.`,
+	"setting.memoryEnable": `WITHHELD. kiro-cli 3.8.0 keeps memoryEnable as a hidden registry row and a declared
+settings-wire key with no reader: resolveMemoryEnabled no longer takes it as an
+insider-channel substitute, and the memory gate has no experiment term left for it
+to open. Sending it changes nothing; the memory preference that matters is the
+memory row's, which is a different key. Kept as a row so the census keeps it
+claimed.`,
 	"capability.streamingShellContent": `SENT true. kiro-cli 2.19.1 added _kiro/tools/content_chunk, an A->C
 notification carrying a running shell command's output, gated on this capability.
 
@@ -786,11 +709,11 @@ row already pins it, and a session setting outranks this arm.`,
 	"env.KIRO_FEATURE_CGS_DELEGATION_V2_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 Subagent delegation v2; no marotte surface depends on which version runs.`,
-	"env.KIRO_FEATURE_CONSOLIDATE_DISCLOSURES_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
+	"env.KIRO_FEATURE_GATEWAY_ATTESTATION_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
-The consolidate_disclosures experiment (default off). On, load_resource replaces
-disclose_context, kiro_powers and tool_load in the tool belt; marotte's tool cards and
-environment steering read either belt.`,
+The gateway_attestation_enabled experiment (default off). kiro-cli 3.8.0 maps it to this
+variable and reads it nowhere else; the backend request schema gains attestationSecrets
+beside it, and no marotte surface sends or shows one.`,
 	"env.KIRO_FEATURE_KIRO_CREW_ORIGIN_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The kiro_crew_origin experiment (default off). Its treatment stamps KIRO_CREW as the
@@ -806,11 +729,6 @@ experiment, which is what decides when the setting is left at kiro-cli's default
 environment alone, with no experiment behind it, so unset it is on: exports go to
 telemetry.<region>.kiro.dev carrying the signed-in token, profile ARN and machine id. WHETHER
 anything is sent is the telemetryEnabled row, which the Data sharing switch drives.`,
-	"env.KIRO_FEATURE_MEMORY_EXTERNAL_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
-(decision: pin only where a marotte setting owns the behaviour).
-The external memory eligibility arm. marotte used to write it from the memory
-setting; the session-door memory row's explicit mode replaces that, and mode
-"disabled" holds whatever the arm says.`,
 	"env.KIRO_FEATURE_MEMORY_IMPORT_FEATURE_EXTERNAL_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The memory_import_feature_external_enabled experiment (default off). Either import arm on
@@ -843,6 +761,12 @@ getModelFallbacks serves; marotte records the move as a model_fallback entry.`,
 in kiro-cli 3.2.0's FEATURES model_fallback_refusal) says; off must be explicit. Lets a turn whose model refused move to the next model of
 the chain getModelFallbacks serves, and KAS then pins the chat to that model unless the user
 picked a different one explicitly.`,
+	"env.KIRO_FEATURE_MODEL_PICKER_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
+(decision: pin only where a marotte setting owns the behaviour).
+The model_picker experiment (default off). On, KAS applies the account's model picker
+choices (hidden models and their order) to the Model select it serves in configOptions;
+marotte withholds the sharedModelPicker capability, so KAS would also hide those models.
+marotte's Model select reads whatever list KAS serves.`,
 	"env.KIRO_FEATURE_SANDBOX_ORG_SETTINGS_ENABLED": `Withheld because no marotte setting owns KAS's sandbox. KAS reads this arm from the
 environment alone at startup (sandbox_org_settings, default off); on, it reads the
 organization's sandbox settings and refuses client sandbox writes an org layer locks.
@@ -853,10 +777,6 @@ The sandbox_unified_rules experiment (default off), which picks the unified or t
 legacy session sandbox rule model and gates the sandboxFsMode config option.
 marotte sends no sandbox config option and opens no sandbox, so the arm changes
 nothing it drives.`,
-	"env.KIRO_FEATURE_SESSION_TITLE_LLM_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
-(decision: pin only where a marotte setting owns the behaviour).
-The LLM session title; KIRO_DISABLE_SESSION_TITLE_LLM (withheld too) is its other
-lever.`,
 	"env.KIRO_FEATURE_SKILL_NAME_QUALIFIERS_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The experiment value of the hidden skillNameQualifiers setting (default off),
@@ -871,11 +791,6 @@ withheld too, so this arm decides for every new chat.`,
 	"env.KIRO_FEATURE_STREAM_IDLE_WATCHDOG_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The 60s/300s stream-idle watchdog and its _kiro/system/notify text (default on).`,
-	"env.KIRO_FEATURE_UNIFIED_AGENT_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
-(decision: pin only where a marotte setting owns the behaviour).
-Un-gates the bundled default-v2 mode. The gate reads only the environment and the
-experiment, so this variable is the one client lever: _meta.kiro.settings.unifiedAgent,
-which the bundle's experiment-gate helper names as its settingKey, has no reader.`,
 	"env.KIRO_FEATURE_UNIVERSAL_BACKGROUND_TOOL_ENABLED": `SENT "false", kiro-cli's own default (universal_background_tool, default off),
 so AWS's experiment ramp cannot turn session jobs on for a session that states no
 setting. KAS's workflow step sessions never carry the session row, and under a ramp
@@ -980,11 +895,12 @@ user's own prompt sends none, and a tangent's summary or merge prompt is marked 
 KAS maps the id to a style instruction for THAT turn only (an unknown id reads as default, and a
 continuation or agent-initiated prompt gets none), so it rides every user prompt rather than a
 session door. The default id is never sent: absent already means default.`,
-	"env.KIRO_DISABLE_SESSION_TITLE_LLM": `WITHHELD. KAS tests this variable before the feature registry in
-kickoffLlmSessionTitle, its only reader, so it would beat the ramped experiment;
-but it is environment-only and engine-wide, and the one engine serves chats,
-whose titles name History rows. No session-level seat exists for it, so the
-fast-model title call on a workflow step's first prompt is an accepted cost.`,
+	"env.KIRO_DISABLE_SESSION_TITLE_LLM": `WITHHELD. From kiro-cli 3.8.0 it is the only gate on kickoffLlmSessionTitle,
+which no longer consults the feature registry, so every session gets the fast-model
+title call on its first prompt unless this is "true". It is environment-only and
+engine-wide, and the one engine serves chats, whose titles name History rows. No
+session-level seat exists for it, so the title call on a workflow step's first
+prompt is an accepted cost.`,
 	"capability.inactiveItems": `SENT beside configurationState on the engine's initialize, so
 _kiro/configuration/getState also lists the items another layer displaced or
 switched off (agents, workflows, steering docs, MCP servers), each with the

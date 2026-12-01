@@ -366,6 +366,33 @@ func TestTurnWake_AJobEndWakeIsKnownAndNamesNothing(t *testing.T) {
 	}
 }
 
+// KAS 3.8.0 asks about a background job still running with job-end-wake, the reason a job's end wakes with; the
+// check-in row it appends first names the wake, once.
+func TestTurnWake_AJobCheckInWakeIsACheckIn(t *testing.T) {
+	h := newWakeHarness(t)
+	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.wake("chunk_job_end_wake")
+	closeChatTurn(t, h.deps, testChat)
+	h.wake("chunk_job_end_wake")
+
+	w := h.wakes()
+	if len(w) != 2 || w[0].Reason != marotte.WakeReasonJobCheckIn || w[1].Reason != marotte.WakeReasonJobEnded {
+		t.Errorf("turn_wake entries = %+v, want a check-in, then a job's end", w)
+	}
+}
+
+// A check-in whose wake never came leaves a later job end's wake a job end.
+func TestTurnWake_AJobEndAfterACheckInIsAnEnd(t *testing.T) {
+	h := newWakeHarness(t)
+	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.tr.HandleJobNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
+	h.wake("chunk_job_end_wake")
+
+	if w := h.onlyWake(); w.Reason != marotte.WakeReasonJobEnded {
+		t.Errorf("turn_wake = %+v, want job_ended", w)
+	}
+}
+
 // KAS wakes the idle chat for the first message to reach it and buffers what follows behind that wake, even when
 // the first was filed before marotte closed the previous turn.
 func TestTurnWake_TheOldestMessageWaitingWhenTheTurnOpenedIsTheWaker(t *testing.T) {

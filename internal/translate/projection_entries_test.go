@@ -676,6 +676,19 @@ func TestEntryProjection_AWorkflowProgressRowIsDropped(t *testing.T) {
 	}
 }
 
+// TestEntryProjection_AJobCheckInRowIsDropped pins that KAS's check-in about a running job is no steer: the wake it
+// started names it.
+func TestEntryProjection_AJobCheckInRowIsDropped(t *testing.T) {
+	turns := entryProject([][2]any{turnStartFrame(t), turnEndFrame(t, "end_turn"), pair(UserChunkKind, jobCheckIn(t))})
+	for i := range turns {
+		for _, e := range turns[i].Entries {
+			if e.Kind == marotte.EntryKindSteer || e.Kind == marotte.EntryKindJobEnded {
+				t.Errorf("projected the check-in row as %s:\n%s", e.Kind, dumpTurns(turns))
+			}
+		}
+	}
+}
+
 // TestEntryProjection_TheEmptyBoundaryRowDoesNotHijackTheNextPrompt pins the id-change flush.
 func TestEntryProjection_TheEmptyBoundaryRowDoesNotHijackTheNextPrompt(t *testing.T) {
 	turns := entryProject([][2]any{

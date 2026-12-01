@@ -65,6 +65,8 @@ export function wakeLine(w: EntryTurnWake): WakeLine {
       return rewakeLine(w.steers ?? []);
     case "job_ended":
       return JOB_ENDED;
+    case "job_check_in":
+      return JOB_CHECK_IN;
     case "unknown":
       return FALLBACK;
     default:
@@ -87,6 +89,17 @@ const JOB_ENDED_LINE = "A background job ended";
 const JOB_ENDED: WakeLine = {
   rest: JOB_ENDED_LINE,
   label: JOB_ENDED_LINE,
+  body: "",
+  fallback: false,
+  message: false,
+};
+
+/** The twin of the Go `wakeJobCheckInLine`. */
+const JOB_CHECK_IN_LINE = "A background job is still running";
+
+const JOB_CHECK_IN: WakeLine = {
+  rest: JOB_CHECK_IN_LINE,
+  label: JOB_CHECK_IN_LINE,
   body: "",
   fallback: false,
   message: false,
