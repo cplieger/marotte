@@ -261,6 +261,11 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.LiveRun](),
 	wiregen.TypeRef[marotte.LiveRunsResponse](),
 	wiregen.TypeRef[marotte.LiveRunPayload](),
+	// GET /api/runs/health, an agent's read; no page decodes it yet.
+	wiregen.TypeRef[marotte.OpenToolCall](),
+	wiregen.TypeRef[marotte.StepHealthRow](),
+	wiregen.TypeRef[marotte.RunHealthRow](),
+	wiregen.TypeRef[marotte.RunsHealthResponse](),
 	// REST replies; no `Payload` suffix, so the SSE-binding test exempts them.
 	wiregen.TypeRef[marotte.RunControlsResponse](),
 	wiregen.TypeRef[marotte.RunRetriedResponse](),

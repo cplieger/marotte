@@ -80,18 +80,23 @@ func TestFrozenLine_OffersANewRun(t *testing.T) {
 	}
 }
 
-// A wake opens with marotte's line counting its runs, one line per run, then the count of runs past the cap.
+// A wake opens with marotte's line counting its runs, one line per run, the count of runs past the cap, then the line
+// naming the health read.
 func TestWakeText_CountsItsRuns(t *testing.T) {
 	t.Parallel()
-	if got := wakeText([]string{"- a"}); got != wakeLead+"1 of your workflow runs needs attention.\n- a" {
+	if got := wakeText([]string{"- a"}, ""); got != wakeLead+"1 of your workflow runs needs attention.\n- a" {
 		t.Errorf("one-run wake = %q", got)
+	}
+	if got := wakeText([]string{"- a"}, "Details: x"); got != wakeLead+"1 of your workflow runs needs attention.\n- a\nDetails: x" {
+		t.Errorf("one-run wake with details = %q", got)
 	}
 	lines := make([]string, attentionMaxLines+3)
 	for i := range lines {
 		lines[i] = "- r"
 	}
-	got := wakeText(lines)
-	if !strings.HasPrefix(got, wakeLead+"23 of your workflow runs need attention.") || !strings.HasSuffix(got, "\nand 3 more") {
+	got := wakeText(lines, "Details: x")
+	if !strings.HasPrefix(got, wakeLead+"23 of your workflow runs need attention.") ||
+		!strings.HasSuffix(got, "\nand 3 more, which the read below lists\nDetails: x") {
 		t.Errorf("a wake past the cap = %q", got)
 	}
 	if n := strings.Count(got, "\n- r"); n != attentionMaxLines {

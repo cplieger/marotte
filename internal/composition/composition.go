@@ -210,6 +210,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		agent.WithLaunchRules(launchRules),
 		withTriggerConfirmer(confirmer),
 		agent.WithRunLeases(leaseStore),
+		agent.WithServerAddr(cfg.LocalAddr),
 		agent.WithTabs(tabStore),
 		agent.WithSpecApprovals(approvalStore),
 		agent.WithVersions(versions),

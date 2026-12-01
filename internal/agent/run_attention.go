@@ -44,6 +44,9 @@ const (
 	attentionMaxLines   = 20
 	attentionLineBytes  = 300
 	attentionQuoteBytes = 120
+	// attentionNextBytes bounds a next move: the empty-answer advice is about 620 bytes, and a refusal's model
+	// explanation is the unbounded part.
+	attentionNextBytes = 1024
 )
 
 const wakeLead = "[marotte] marotte (automated, not the user): "
@@ -113,13 +116,16 @@ type attentionHost interface {
 	attentionAfter(d time.Duration, fn func()) *time.Timer
 }
 
-// attnGrade is a step's newest unfinished grade. n is its path's newest turn ordinal when it was graded (attnTurn).
+// attnGrade is a step's newest unfinished grade. n is its path's newest turn ordinal when it was graded (attnTurn);
+// sessionID and refusal are what its next move names.
 type attnGrade struct {
 	at         time.Time
+	toldAt     time.Time
+	refusal    *marotte.RefusalInfo
 	kind       workflow.UnfinishedKind
 	turnID     string
+	sessionID  string
 	n          int
-	told       bool
 	superseded bool
 }
 
@@ -137,6 +143,8 @@ type attnRun struct {
 	name      string
 	health    workflow.RunHealth
 	healTry   int
+	// stopThrottled: marotte stopped resuming the run after model throttles (stopAutoResume).
+	stopThrottled bool
 }
 
 // attnItem is one state entry a launching chat is owed.
@@ -203,8 +211,11 @@ type runAttention struct {
 	boxes     map[marotte.ChatID]*attnOutbox
 	timer     *time.Timer
 	timerAt   time.Time
-	frozenSeq uint64
-	mu        sync.Mutex
+	// serverAddr is where a process in the container reaches marotte's server, which a wake's Details line names;
+	// "" leaves the line out.
+	serverAddr string
+	frozenSeq  uint64
+	mu         sync.Mutex
 }
 
 func newRunAttention() *runAttention {
@@ -339,6 +350,19 @@ func (a *runAttention) healing(workflowID string, try int) {
 	a.classifyLocked(r)
 }
 
+// stopped records that marotte stopped resuming the run, throttled saying it kept pausing on model throttles.
+func (a *runAttention) stopped(workflowID string, throttled bool) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ended := a.forgotten[workflowID]; ended {
+		return
+	}
+	a.runLocked(workflowID).stopThrottled = throttled
+}
+
 // healed clears the mark: the resume did not take the run.
 func (a *runAttention) healed(workflowID string) {
 	if a == nil {
@@ -444,6 +468,80 @@ func (a *runAttention) granted(workflowID string) {
 	delete(a.forgotten, workflowID)
 }
 
+// runAttentionFacts is a run as the health read serves it. health is a copy of the ledger's newest classification
+// with every undated state's first sight as its since; next is each listed slot's next move by step PathKey ("" for
+// the run's own); head and why are the run's line in a wake's words, "" for a healthy run.
+type runAttentionFacts struct {
+	next      map[string]string
+	head, why string
+	health    workflow.RunHealth
+	reachable bool
+}
+
+// facts is run workflowID as the health read serves it, name naming it before a read did. A run the ledger holds no
+// classification of reads as one marotte has not read yet.
+func (a *runAttention) facts(workflowID, name string) runAttentionFacts {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := a.now()
+	r := a.runs[workflowID]
+	if r == nil {
+		r = &attnRun{in: attentionInput{workflowID: workflowID}, health: workflow.Health(workflow.Inspect{}, &workflow.HealthFacts{}, now)}
+	}
+	h := r.health
+	h.Steps = slices.Clone(h.Steps)
+	for _, s := range slotsOf(&h) {
+		first := r.seen[baseKey(s.slot, s.state, s.disc)]
+		switch {
+		case s.step != nil && s.step.Since.IsZero():
+			s.step.Since = first
+		case s.step == nil && h.Since.IsZero():
+			h.Since = first
+		}
+	}
+	if h.Lead >= 0 && h.Since.IsZero() {
+		h.Since = h.Steps[h.Lead].Since
+	}
+	f := runAttentionFacts{health: h, next: nextOf(r, &h), reachable: r.in.reachable}
+	if h.State != workflow.HealthHealthy {
+		it, more := leadItem(&h)
+		f.head, f.why = lineParts(workflowID, cmp.Or(r.name, name), h.Why, &it, more, now)
+	}
+	return f
+}
+
+// leadItem is the state a run's line names, its lead step's or its own, and how many other steps call on the chat.
+func leadItem(h *workflow.RunHealth) (it attnItem, more int) {
+	it = attnItem{state: h.State, since: h.Since}
+	if h.Lead >= 0 {
+		st := &h.Steps[h.Lead]
+		it.step, it.state, it.since = st, st.State, st.Since
+	}
+	if !h.Owner && h.State != workflow.HealthUnknown {
+		for i := range h.Steps {
+			if i != h.Lead && h.Steps[i].State != workflow.HealthHealthy {
+				more++
+			}
+		}
+	}
+	return it, more
+}
+
+// frozenLines is the ended runs' lines chat's outbox still owes, every chat's when chat is "".
+func (a *runAttention) frozenLines(chat marotte.ChatID) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []string
+	for _, c := range slices.Sorted(maps.Keys(a.boxes)) {
+		if chat == "" || c == chat {
+			for _, f := range a.boxes[c].frozen {
+				out = append(out, f.line)
+			}
+		}
+	}
+	return out
+}
+
 func (a *runAttention) runLocked(workflowID string) *attnRun {
 	r, ok := a.runs[workflowID]
 	if !ok {
@@ -470,7 +568,7 @@ func (a *runAttention) classifyLocked(r *attnRun) {
 	for path, g := range r.grades {
 		sf := f.Steps[path]
 		sf.Grade = &workflow.StepGrade{
-			At: g.at, Kind: g.kind, TurnID: g.turnID, Told: g.told,
+			At: g.at, Kind: g.kind, TurnID: g.turnID, ToldAt: g.toldAt,
 			Superseded: g.superseded || r.steps.newest[path].n > g.n,
 		}
 		f.Steps[path] = sf
@@ -951,8 +1049,8 @@ func (a *runAttention) markDeliveredLocked(b *attnOutbox, d *attnDelivery) {
 			continue
 		}
 		r.delivered[c.slot] = c.key
-		if g := r.grades[c.slot]; c.grade && g != nil {
-			g.told = true
+		if g := r.grades[c.slot]; c.grade && g != nil && g.toldAt.IsZero() {
+			g.toldAt = a.now()
 		}
 	}
 	b.frozen = slices.DeleteFunc(b.frozen, func(f attnFrozen) bool { return slices.Contains(d.frozen, f.id) })
@@ -1013,11 +1111,19 @@ func (a *runAttention) buildLocked(chat marotte.ChatID, b *attnOutbox, replace s
 	if len(lines) == 0 {
 		return "", d
 	}
-	return wakeText(lines), d
+	return wakeText(lines, a.detailsLocked(chat)), d
 }
 
-// wakeText is the wake: its opening line, which counts the runs, then at most attentionMaxLines lines.
-func wakeText(lines []string) string {
+// detailsLocked is the wake's last line, which names the health read of chat; "" with no server address.
+func (a *runAttention) detailsLocked(chat marotte.ChatID) string {
+	if a.serverAddr == "" {
+		return ""
+	}
+	return `Details: curl -s "` + a.serverAddr + "/api/runs/health?chat=" + string(chat) + `"`
+}
+
+// wakeText is the wake: its opening line, which counts the runs, at most attentionMaxLines lines, then details.
+func wakeText(lines []string, details string) string {
 	var sb strings.Builder
 	sb.WriteString(wakeLead)
 	n := len(lines)
@@ -1031,21 +1137,35 @@ func wakeText(lines []string) string {
 	}
 	if n > attentionMaxLines {
 		sb.WriteString("\nand " + strconv.Itoa(n-attentionMaxLines) + " more")
+		if details != "" {
+			sb.WriteString(", which the read below lists")
+		}
+	}
+	if details != "" {
+		sb.WriteString("\n" + details)
 	}
 	return sb.String()
 }
 
-// runLine is a run's line for its highest owed item: "- <id> (<name>): <state> since <time>: <why>", at most
-// attentionLineBytes. Untrusted values are made one line with no context mention, and the line passes the notify
-// door's own text check: a quote that fails it is dropped, and a line that still fails is cut to its head.
+// runLine is a run's line for its highest owed item: "- <id> (<name>): <state> since <time>: <why>" (lineParts).
 func runLine(id string, r *attnRun, it *attnItem, more int, now time.Time) string {
-	head := "- " + id
-	if name := attnClean(r.name, 64); name != "" {
-		head += " (" + name + ")"
+	head, why := lineParts(id, r.name, r.health.Why, it, more, now)
+	if why == "" {
+		return head
+	}
+	return head + ": " + why
+}
+
+// lineParts is a line's head and its why, which together fit attentionLineBytes. Untrusted values are made one line
+// with no context mention, and the line passes the notify door's own text check: a quote that fails it is dropped,
+// and a why that still fails is dropped ("").
+func lineParts(id, name, runWhy string, it *attnItem, more int, now time.Time) (head, why string) {
+	head = "- " + id
+	if n := attnClean(name, 64); n != "" {
+		head += " (" + n + ")"
 	}
 	head += ": " + strings.ReplaceAll(string(it.state), "_", " ") + " since " + attnTime(it.since, now)
-	why := r.health.Why
-	quote := ""
+	why, quote := runWhy, ""
 	if st := it.step; st != nil {
 		why = "step " + attnClean(st.NodeID, 64) + ": " + st.Why
 		if st.State == workflow.HealthParkedSilently {
@@ -1053,23 +1173,25 @@ func runLine(id string, r *attnRun, it *attnItem, more int, now time.Time) strin
 		}
 	}
 	why = attnClean(why, attentionLineBytes)
+	if it.state == workflow.HealthUnfinishedStep {
+		why += "; the health read's next field has the call"
+	}
 	if more > 0 {
 		why += "; " + strconv.Itoa(more) + " more " + plural(more, "step needs", "steps need") + " attention"
 	}
-	line := head + ": " + why
 	if quote != "" {
-		if withQuote := line + `; its last words: "` + quote + `"`; len(withQuote) <= attentionLineBytes &&
-			command.CheckNotifyText(withQuote) == nil {
-			return withQuote
+		if withQuote := why + `; its last words: "` + quote + `"`; len(head)+2+len(withQuote) <= attentionLineBytes &&
+			command.CheckNotifyText(head+": "+withQuote) == nil {
+			return head, withQuote
 		}
 	}
-	if len(line) > attentionLineBytes {
-		line = textsafe.CapBytes(line, attentionLineBytes-3) + "..."
+	if room := attentionLineBytes - len(head) - 2; len(why) > room {
+		why = textsafe.CapBytes(why, max(room-3, 0)) + "..."
 	}
-	if command.CheckNotifyText(line) != nil {
-		return head
+	if command.CheckNotifyText(head+": "+why) != nil {
+		return head, ""
 	}
-	return line
+	return head, why
 }
 
 func plural(n int, one, many string) string {
@@ -1095,6 +1217,74 @@ func attnTime(t, now time.Time) string {
 		return t.Format("15:04") + " UTC"
 	}
 	return t.Format("2006-01-02 15:04") + " UTC"
+}
+
+// stateNext is the next move of each state whose advice names no run fact.
+var stateNext = map[workflow.HealthState]string{
+	workflow.HealthParkedSilently:  "Send the step its next instruction with update_workflow, or end it with update_workflow update_status.",
+	workflow.HealthWaitingOnParent: "Answer it with update_workflow, or end the step with update_workflow update_status.",
+	workflow.HealthWaitingOnPerson: "Answer it with update_workflow, or end the step with update_workflow update_status.",
+	workflow.HealthHung:            "Read the step's tail; cancel the run or end the step with update_workflow update_status if its open call is stuck.",
+	workflow.HealthUnknown:         "Read the run with your workflow tools; if kiro-cli no longer has it, start it again with run_workflow.",
+	workflow.HealthAtCap:           "kiro-cli's cap note says how to go on; resume the run (update_workflow resume) or end it.",
+	workflow.HealthHealing:         "marotte is resuming the run; read it again in a minute.",
+	workflow.HealthPaused:          "Whoever paused it resumes it (update_workflow resume).",
+}
+
+// branchPausedNext is an engine-paused step's next move: kiro-cli holds the branch until its siblings finish.
+const branchPausedNext = "Wait for its siblings to finish, then resume the run (update_workflow resume); or end the step now with update_workflow update_status."
+
+// nextOf is the next move of each slot h lists, the full advice beside a line's short one, sanitized to one line.
+func nextOf(r *attnRun, h *workflow.RunHealth) map[string]string {
+	out := map[string]string{}
+	put := func(slot, next string) {
+		if next != "" {
+			out[slot] = textsafe.SanitizeSingleLineBounded(next, attentionNextBytes)
+		}
+	}
+	if h.Lead < 0 && h.State == workflow.HealthEnginePaused {
+		put("", enginePausedNext(r))
+	} else if h.Lead < 0 {
+		put("", stateNext[h.State])
+	}
+	for i := range h.Steps {
+		st := &h.Steps[i]
+		switch {
+		case st.Grade != "":
+			put(st.PathKey, gradeNext(r, st.PathKey))
+		case st.State == workflow.HealthEnginePaused:
+			put(st.PathKey, branchPausedNext)
+		default:
+			put(st.PathKey, stateNext[st.State])
+		}
+	}
+	return out
+}
+
+// gradeNext is an unfinished step's next move while its run is live: the note builders' advice.
+func gradeNext(r *attnRun, path string) string {
+	g := r.grades[path]
+	if g == nil {
+		return ""
+	}
+	switch g.kind {
+	case workflow.UnfinishedRefused:
+		return stepRefusalNoteText(cmp.Or(r.name, "Workflow run"), path, g.refusal)
+	case workflow.UnfinishedModelCallLimit:
+		return stepModelCallLimitNoteText(cmp.Or(r.name, "Workflow run"), path)
+	}
+	return stepEmptyAnswerNoteText(r.in.workflowID, r.name, path, g.sessionID, false)
+}
+
+// enginePausedNext is a run-level engine pause's next move. stopThrottled is lost on a restart, so a stop is also read
+// as throttled from the pause the cell holds.
+func enginePausedNext(r *attnRun) string {
+	if !r.stoppedAt.IsZero() {
+		s := r.in.reply.State
+		throttled := r.stopThrottled || (s != nil && strings.Contains(strings.ToLower(s.Pause.DetailCode), "throttl"))
+		return autoResumeStopNoteText(r.in.workflowID, r.name, throttled)
+	}
+	return "Resume the run (update_workflow resume) once its cause is cleared, or cancel it."
 }
 
 // frozenLine is an ended run's unfinished step's line, with the finished-run advice: update_workflow can no longer

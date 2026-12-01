@@ -33,6 +33,7 @@ var versionSources = []string{
 	"TrackFileChanges", "RecordToolStart", "ComputeDuration", "MarkInFlightToolsAborted",
 	"mergeStamped", "snapshotStamped", "pendingSnapshotStamped", "pendingSnapshot",
 	"liveRunRowsStamped", "modesModelsStamped", "listStamped", "statusRowsStamped", "identityProviderStamped",
+	"ListStamped",
 }
 
 // mintingBodies are the critical sections themselves, exempted while their callers are checked. The four page

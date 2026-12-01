@@ -55,7 +55,7 @@ func healthRow(t *testing.T, h *Runtime, id string) marotte.RunHealthRow {
 	return marotte.RunHealthRow{}
 }
 
-func rowOf(rows []marotte.RunHealthRow, id string) (marotte.RunHealthRow, bool) {
+func runRowOf(rows []marotte.RunHealthRow, id string) (marotte.RunHealthRow, bool) {
 	i := slices.IndexFunc(rows, func(r marotte.RunHealthRow) bool { return r.WorkflowID == id })
 	if i < 0 {
 		return marotte.RunHealthRow{}, false
@@ -72,7 +72,7 @@ func stepRowOf(r marotte.RunHealthRow, nodeID string) (marotte.StepHealthRow, bo
 }
 
 // lineOf is the line of lines that names run id, "" for none.
-func lineOf(lines []string, id string) string {
+func runLineOf(lines []string, id string) string {
 	for _, l := range lines {
 		if strings.HasPrefix(l, "- "+id+" ") || strings.HasPrefix(l, "- "+id+":") {
 			return l
@@ -133,7 +133,9 @@ func TestRunsHealth_AChatsRuns(t *testing.T) {
 	g.launch(t, capped, "repeat")
 	g.read(t, capped, retarget(t, "at-cap", capped))
 	g.clk.advance(40 * time.Minute)
+	// A text entry is filed once the next one opens.
 	g.stepSays(t, steadyRun, steady, "still working")
+	g.stepSays(t, steadyRun, steady, "nearly there")
 	g.h.runs.attention.tick()
 	joinInflight(g.h)
 
@@ -169,7 +171,7 @@ func TestRunsHealth_AChatsRuns(t *testing.T) {
 				emptyRun: workflow.HealthUnfinishedStep, capped: workflow.HealthAtCap,
 			}
 			for id, state := range want {
-				r, ok := rowOf(out.Runs, id)
+				r, ok := runRowOf(out.Runs, id)
 				if !ok {
 					t.Errorf("run %s is not listed", id)
 					continue
@@ -177,7 +179,7 @@ func TestRunsHealth_AChatsRuns(t *testing.T) {
 				if r.Health != string(state) || r.ChatID != string(parkChat) || !r.AsksReachable || r.Rev == 0 {
 					t.Errorf("run %s = %+v, want %s on %s, reachable, with its revision", id, r, state, parkChat)
 				}
-				line := lineOf(out.Lines, id)
+				line := runLineOf(out.Lines, id)
 				if state == workflow.HealthHealthy {
 					if line != "" {
 						t.Errorf("the healthy run has a line: %q", line)
@@ -191,29 +193,29 @@ func TestRunsHealth_AChatsRuns(t *testing.T) {
 					t.Errorf("run %s's line = %q, want its state and its why %q", id, line, r.Why)
 				}
 			}
-			if r, _ := rowOf(out.Runs, steadyRun); len(r.Steps) != 1 || r.Steps[0].LastActivityAt == nil {
+			if r, _ := runRowOf(out.Runs, steadyRun); len(r.Steps) != 1 || r.Steps[0].LastActivityAt == nil {
 				t.Errorf("the healthy run's steps = %+v, want its running step with its last activity", r.Steps)
 			}
-			r, _ := rowOf(out.Runs, hungRun)
+			r, _ := runRowOf(out.Runs, hungRun)
 			s, ok := stepRowOf(r, "probe")
 			if !ok || s.Health != string(workflow.HealthHung) || s.OpenTool == nil {
 				t.Fatalf("the hung step = %+v, want hung with its open call", s)
 			}
-			if oc := s.OpenTool; oc.Title != "go test ./..." || oc.Kind != string(marotte.ToolKindExecute) || !oc.StartedAt.Equal(callAt.Truncate(time.Millisecond)) {
+			if oc := s.OpenTool; oc.Title != "go test ./..." || oc.Kind != string(marotte.ToolKindExecute) || !oc.StartedAt.Equal(callAt) {
 				t.Errorf("open_tool = %+v, want the shell call started at %v", oc, callAt)
 			}
 			if !strings.Contains(r.Next, "tail") {
 				t.Errorf("the hung run's next = %q, want it to read the step's tail", r.Next)
 			}
-			r, _ = rowOf(out.Runs, parkRun)
+			r, _ = runRowOf(out.Runs, parkRun)
 			if !strings.Contains(r.Why, "no signal") || !strings.Contains(r.Next, "update_workflow") {
 				t.Errorf("the re-parked run = %+v, want why no signal and next naming update_workflow", r)
 			}
-			r, _ = rowOf(out.Runs, branchRun)
+			r, _ = runRowOf(out.Runs, branchRun)
 			if s, ok := stepRowOf(r, "media-build"); !ok || s.Health != string(workflow.HealthEnginePaused) || !strings.Contains(s.Next, "siblings") {
 				t.Errorf("the engine-paused branch = %+v, want engine_paused with the siblings' wait in next", s)
 			}
-			r, _ = rowOf(out.Runs, emptyRun)
+			r, _ = runRowOf(out.Runs, emptyRun)
 			if s, ok := stepRowOf(r, "seat-b"); !ok || s.Next != stepEmptyAnswerNoteText(emptyRun, "review", emptyPath, "step-session-1", false) {
 				t.Errorf("the empty answer's next = %q, want the empty-answer advice", s.Next)
 			}
@@ -302,13 +304,13 @@ func TestRunsHealth_Selectors(t *testing.T) {
 		if out.ChatID != "" || len(out.Runs) != 2 {
 			t.Fatalf("answer = %+v, want both runs and no chat", out)
 		}
-		if r, _ := rowOf(out.Runs, chatRun); r.Health != string(workflow.HealthWaitingOnParent) {
+		if r, _ := runRowOf(out.Runs, chatRun); r.Health != string(workflow.HealthWaitingOnParent) {
 			t.Errorf("the chat's question = %+v, want waiting_on_parent", r)
 		}
-		if r, _ := rowOf(out.Runs, parentless); r.Health != string(workflow.HealthWaitingOnPerson) || r.ChatID != "" {
+		if r, _ := runRowOf(out.Runs, parentless); r.Health != string(workflow.HealthWaitingOnPerson) || r.ChatID != "" {
 			t.Errorf("the parentless question = %+v, want waiting_on_person with no chat", r)
 		}
-		if lineOf(out.Lines, chatRun) == "" || lineOf(out.Lines, parentless) == "" {
+		if runLineOf(out.Lines, chatRun) == "" || runLineOf(out.Lines, parentless) == "" {
 			t.Errorf("lines = %q, want one per run", out.Lines)
 		}
 	})

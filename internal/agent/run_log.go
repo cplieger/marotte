@@ -1418,7 +1418,7 @@ func (*runLog) gradeLocked(ctx context.Context, rec *runRecord, path string, k k
 		return nil, err
 	}
 	rec.closes[path] = graded
-	g := &stepGrade{entry: e, nodePath: path, grade: graded}
+	g := &stepGrade{entry: e, nodePath: path, grade: graded, sessionID: kas.SessionID}
 	if n, held := rec.noteLeases[path]; held {
 		delete(rec.noteLeases, path)
 		if n.turn == c.turn {

@@ -31,7 +31,7 @@ func gatedPark(id, session string) askStepNode {
 
 // inspectAsk is an inspect reply of workflowID: one step under a sequence root, several under a
 // parallel one.
-func inspectAsk(t *testing.T, workflowID string, run marotte.RunStatus, steps ...askStepNode) json.RawMessage {
+func inspectAsk(t testing.TB, workflowID string, run marotte.RunStatus, steps ...askStepNode) json.RawMessage {
 	t.Helper()
 	kids := make([]any, 0, len(steps))
 	rootStatus := string(run)
@@ -113,7 +113,7 @@ func lastAsksOf(t *testing.T, h *Runtime, workflowID string) marotte.RunAsksPayl
 }
 
 // readNow is an explicit read of a leased run.
-func readNow(t *testing.T, h *Runtime, workflowID string) askRead {
+func readNow(t testing.TB, h *Runtime, workflowID string) askRead {
 	t.Helper()
 	c := h.runs.cellFor(workflowID)
 	if c == nil {

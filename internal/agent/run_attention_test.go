@@ -70,7 +70,7 @@ type attnRig struct {
 	mu      sync.Mutex
 }
 
-func newAttnRig(t *testing.T, leases *runlease.Store) *attnRig {
+func newAttnRig(t testing.TB, leases *runlease.Store) *attnRig {
 	t.Helper()
 	h, cs, br := newTestHub(withHealBaseDelay(time.Millisecond), WithServerAddr(testServerAddr))
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -273,7 +273,7 @@ func (g *attnRig) promptCount() int {
 }
 
 // launch leases id to c1 as an agent's run_workflow does.
-func (g *attnRig) launch(t *testing.T, id, name string) {
+func (g *attnRig) launch(t testing.TB, id, name string) {
 	t.Helper()
 	g.h.runs.grantLease(t.Context(), id, name, agentLaunch(), hostSec())
 	g.h.runs.recordParentSession(t.Context(), id, parkSession)
@@ -286,7 +286,7 @@ func (g *attnRig) serve(id string, raw json.RawMessage) {
 }
 
 // read serves raw for id and reads the run at once, as a frame's kicked read would.
-func (g *attnRig) read(t *testing.T, id string, raw json.RawMessage) {
+func (g *attnRig) read(t testing.TB, id string, raw json.RawMessage) {
 	t.Helper()
 	g.serve(id, raw)
 	readNow(t, g.h, id)
@@ -386,7 +386,7 @@ func retarget(t *testing.T, name, id string) json.RawMessage {
 }
 
 // edited is raw with edit applied to its decoded document.
-func edited(t *testing.T, raw json.RawMessage, edit func(doc map[string]any)) json.RawMessage {
+func edited(t testing.TB, raw json.RawMessage, edit func(doc map[string]any)) json.RawMessage {
 	t.Helper()
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -454,7 +454,7 @@ func stepOf(f workflow.RunHealth, nodeID string) (workflow.StepHealth, bool) {
 }
 
 // runningTree is a running run with one running step per id, each on its own session, under a parallel root.
-func runningTree(t *testing.T, id string, steps ...string) json.RawMessage {
+func runningTree(t testing.TB, id string, steps ...string) json.RawMessage {
 	t.Helper()
 	nodes := make([]askStepNode, 0, len(steps))
 	for _, s := range steps {
@@ -466,7 +466,7 @@ func runningTree(t *testing.T, id string, steps ...string) json.RawMessage {
 }
 
 // openStep opens a run-log turn for step nodeID of id, as its node_start does.
-func (g *attnRig) openStep(t *testing.T, id, nodeID string) string {
+func (g *attnRig) openStep(t testing.TB, id, nodeID string) string {
 	t.Helper()
 	path := workflow.PathKey([]string{id, nodeID})
 	g.h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: id, NodePath: path, SessionID: "sess-" + nodeID}, parkChat)
