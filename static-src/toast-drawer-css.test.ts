@@ -1,7 +1,6 @@
-// A toast over the open phone drawer hides no tab row and no drawer control. Under the notice
-// band, where it stands over the chat, it lands on the drawer's actions or its first rows, so a
-// refused close's toast hid the row it reported putting back. Rendered geometry at a phone
-// viewport, the drawer and the chat area sliced from `static/index.html`.
+// A toast keeps its place when the phone drawer opens (user: a toast that moves to the bottom when the menu
+// opens "is bad ux and not intuitive"). It stands under the notice band whether the drawer is open or not.
+// Rendered geometry at a phone viewport, the drawer and the chat area sliced from `static/index.html`.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { page } from "vitest/browser";
@@ -49,8 +48,6 @@ function slice(from: string, to: string): HTMLElement {
 }
 
 interface Mounted {
-  rows: HTMLElement[];
-  scroller: HTMLElement;
   toast: HTMLElement;
 }
 
@@ -118,50 +115,16 @@ function mount(open: boolean, count: number, banners: number): Mounted {
   // The History section shown unfolded, as a recent close and an unfold draw it, so More is the last row.
   history.hidden = false;
   more.closest("ul")?.removeAttribute("hidden");
-  return { rows: [...rows, more], scroller, toast };
+  return { toast };
 }
 
-function overlaps(a: DOMRect, b: DOMRect): boolean {
-  return a.top < b.bottom && b.top < a.bottom && a.left < b.right && b.left < a.right;
-}
-
-/** The part of `r` the strip's scroller shows, or null when the strip clips all of it. */
-function visibleIn(r: DOMRect, clip: DOMRect): DOMRect | null {
-  const top = Math.max(r.top, clip.top);
-  const bottom = Math.min(r.bottom, clip.bottom);
-  return bottom > top ? new DOMRect(r.left, top, r.width, bottom - top) : null;
-}
-
-describe("a toast over the open phone drawer", () => {
+describe("a toast and the phone drawer", () => {
   for (const banners of [0, 1]) {
-    for (const count of [1, 9, 40]) {
-      it(`covers no visible row of a ${String(count)}-row strip, ${String(banners)} banner(s) up`, () => {
-        const { rows, scroller, toast } = mount(true, count, banners);
-        const t = toast.getBoundingClientRect();
-        expect(t.height, "the toast is laid out").toBeGreaterThan(0);
-        expect(t.top, "on screen").toBeGreaterThanOrEqual(0);
-        expect(t.bottom, "on screen").toBeLessThanOrEqual(H);
-        const clip = scroller.getBoundingClientRect();
-        for (const [i, row] of rows.entries()) {
-          const shown = visibleIn(row.getBoundingClientRect(), clip);
-          expect(
-            shown !== null && overlaps(t, shown),
-            `row ${String(i)} is not under the toast (toast ${String(t.top)}..${String(t.bottom)})`,
-          ).toBe(false);
-        }
-      });
-    }
-
-    it(`covers none of the drawer's header or action controls, ${String(banners)} banner(s) up`, () => {
-      const { toast } = mount(true, 3, banners);
-      const t = toast.getBoundingClientRect();
-      for (const el of document.querySelectorAll<HTMLElement>(
-        "#sidebar .sidebar-header button:not(.hidden), #sidebar .sidebar-actions button",
-      )) {
-        expect(overlaps(t, el.getBoundingClientRect()), `#${el.id} is not under the toast`).toBe(
-          false,
-        );
-      }
+    it(`stays where it stood when the drawer opens, ${String(banners)} banner(s) up`, () => {
+      const closed = mount(false, 9, banners).toast.getBoundingClientRect();
+      const open = mount(true, 9, banners).toast.getBoundingClientRect();
+      expect(closed.height, "the toast is laid out").toBeGreaterThan(0);
+      expect([open.top, open.right], "the same place").toEqual([closed.top, closed.right]);
     });
   }
 

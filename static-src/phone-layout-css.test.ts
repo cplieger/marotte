@@ -16,9 +16,6 @@ const DRAWER_RULES: readonly string[] = [
   "50-mobile.css .mobile-only",
   "50-mobile.css .chat-toolbar .mobile-only",
   "10-shell-app.css .sidebar-footer",
-  '04-uip-skin.css :where(body:has([id="sidebar"].open)) .uip-toast-stack',
-  '04-uip-skin.css :where(body:has([id="sidebar"].open)) .uip-toast',
-  '04-uip-skin.css :where(body:has([id="sidebar"].open)) .uip-toast.is-leaving',
   "29-turns.css .turn-dot",
 ];
 
