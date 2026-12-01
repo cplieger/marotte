@@ -424,8 +424,8 @@ describe("forge-auth: 4-section layout", () => {
     expect(btn.innerHTML).toBe(glyph(ICON_PLUS_UI));
   });
 
-  // Checks are the server's background pass; opening Sources only reads.
-  it("sends no check for any account when Sources opens", async () => {
+  // Checks are the server's background pass; opening Integrations only reads.
+  it("sends no check for any account when Integrations opens", async () => {
     mockedApiGet.mockResolvedValueOnce({
       forges: [
         {

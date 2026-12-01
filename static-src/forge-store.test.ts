@@ -1,4 +1,4 @@
-// The store is the one client copy of the forge rows and Sources' listings. The network is faked at the actions and
+// The store is the one client copy of the forge rows and the accounts' repository listings. The network is faked at the actions and
 // the client; the store itself, its signals and its effects run for real.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { effect } from "@cplieger/reactive";

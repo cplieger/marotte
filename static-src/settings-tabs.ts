@@ -14,6 +14,7 @@ export const TABS: readonly SettingsTab[] = [
   "tools",
   "permissions",
   "instructions",
+  "integrations",
 ] as const;
 
 export const TAB_LABELS: Readonly<Record<SettingsTab, string>> = {
@@ -21,6 +22,7 @@ export const TAB_LABELS: Readonly<Record<SettingsTab, string>> = {
   tools: "Tools",
   permissions: "Permissions",
   instructions: "Custom instructions",
+  integrations: "Integrations",
 };
 
 /** Null while no Settings row is open; a computed, so a write that names the shown tab fires

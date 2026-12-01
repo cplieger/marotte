@@ -8,7 +8,7 @@ let bootSeq = 0;
 
 const H = vi.hoisted(() => ({
   refreshChanges: vi.fn(),
-  refreshSources: vi.fn(),
+  openSettingsView: vi.fn(),
   refreshPRsDispatch: vi.fn(),
   changesClose: vi.fn(),
   prsClose: vi.fn(),
@@ -47,16 +47,13 @@ vi.mock("./git-prs-tab.js", () => ({
 vi.mock("./actions/git-prs.js", () => ({
   refreshPRs: { dispatch: H.refreshPRsDispatch },
 }));
-vi.mock("./git-sources-tab.js", () => ({
-  initSourcesTab: vi.fn(),
-  refreshSources: H.refreshSources,
-}));
 vi.mock("./git-badge.js", () => ({ initGitBadge: vi.fn(), refreshGitBadge: vi.fn() }));
 vi.mock("./git-status-store.js", () => ({ refreshGitStatus: vi.fn() }));
 vi.mock("./find-registry.js", () => ({ registerFind: vi.fn() }));
 vi.mock("./tabs.js", async () => ({
   ...(await import("./__test-helpers__/tabs-mock.js")).tabsMock(),
   getActiveTabRoute: () => ({ kind: H.activeKind.current }),
+  openSettingsView: H.openSettingsView,
 }));
 
 /** A fresh module per test: `initialized` and `painted` are module-level. */
@@ -66,11 +63,7 @@ async function load(): Promise<typeof ModGit> {
 }
 
 function fetched(): number {
-  return (
-    H.refreshChanges.mock.calls.length +
-    H.refreshPRsDispatch.mock.calls.length +
-    H.refreshSources.mock.calls.length
-  );
+  return H.refreshChanges.mock.calls.length + H.refreshPRsDispatch.mock.calls.length;
 }
 
 beforeEach(() => {
@@ -146,18 +139,23 @@ describe("refreshGitView", () => {
 
     expect(H.refreshPRsDispatch).toHaveBeenCalledTimes(1);
     expect(H.refreshChanges).not.toHaveBeenCalled();
-    expect(H.refreshSources).not.toHaveBeenCalled();
   });
 
   it("forces the Changes tab, whose local fetch is the only way to learn remote state", async () => {
     const { refreshGitView } = await load();
 
     refreshGitView();
-    H.tab.current = "sources";
-    refreshGitView();
 
     expect(H.refreshChanges).toHaveBeenCalledWith(true);
-    expect(H.refreshSources).toHaveBeenCalledTimes(1);
+  });
+
+  it("fetches nothing on Sources, whose one line links to Settings", async () => {
+    H.tab.current = "sources";
+    const { refreshGitView } = await load();
+
+    refreshGitView();
+
+    expect(fetched()).toBe(0);
   });
 
   it("fetches nothing with no git row", async () => {
@@ -177,5 +175,59 @@ describe("refreshGitView", () => {
 
     expect(H.listener.fn).not.toBeNull();
     expect(H.refreshChanges).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the Sources tab's link", () => {
+  function plantLink(): HTMLAnchorElement {
+    document.body.innerHTML = `<p class="section-hint">Forge accounts and their repositories moved to <a id="git-sources-link" href="/settings/integrations">Settings → Integrations</a>.</p>`;
+    return document.getElementById("git-sources-link") as HTMLAnchorElement;
+  }
+
+  function press(link: HTMLAnchorElement, init: MouseEventInit): MouseEvent {
+    const ev = new MouseEvent("click", { bubbles: true, cancelable: true, ...init });
+    link.dispatchEvent(ev);
+    return ev;
+  }
+
+  it("opens Settings → Integrations in the app on a plain click", async () => {
+    const link = plantLink();
+    const { initGitPanel } = await load();
+    initGitPanel();
+
+    const ev = press(link, { button: 0 });
+
+    expect(ev.defaultPrevented).toBe(true);
+    expect(H.openSettingsView).toHaveBeenCalledExactlyOnceWith("integrations");
+  });
+
+  it.each([
+    { name: "ctrl", init: { button: 0, ctrlKey: true } },
+    { name: "meta", init: { button: 0, metaKey: true } },
+    { name: "shift", init: { button: 0, shiftKey: true } },
+    { name: "alt", init: { button: 0, altKey: true } },
+    { name: "middle", init: { button: 1 } },
+  ])("leaves a $name click to the browser", async ({ init }) => {
+    const link = plantLink();
+    // The browser would follow the href and leave the test page.
+    const stop = (e: Event): void => {
+      e.preventDefault();
+    };
+    const { initGitPanel } = await load();
+    initGitPanel();
+    let handled: boolean | null = null;
+    document.addEventListener(
+      "click",
+      (e) => {
+        handled = e.defaultPrevented;
+        stop(e);
+      },
+      { once: true },
+    );
+
+    press(link, init);
+
+    expect(handled).toBe(false);
+    expect(H.openSettingsView).not.toHaveBeenCalled();
   });
 });

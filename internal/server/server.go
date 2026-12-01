@@ -29,6 +29,7 @@ import (
 // Server holds shared state and registers all HTTP handlers.
 type Server struct {
 	forges     routeHandler
+	ssh        routeHandler
 	mcpConfig  routeHandler
 	chats      routeHandler
 	git        routeHandler
@@ -150,6 +151,9 @@ func WithMetrics(h http.Handler) Option { return func(s *Server) { s.metrics = h
 
 // WithForges sets the route handler for forge (GitHub/GitLab/Gitea) HTTP endpoints.
 func WithForges(r routeHandler) Option { return func(s *Server) { s.forges = r } }
+
+// WithSSH sets the route handler for the /api/ssh keys and hosts endpoints; nil leaves them unmounted.
+func WithSSH(r routeHandler) Option { return func(s *Server) { s.ssh = r } }
 
 // WithTools sets the source of the tools engine backing the /api/tools surface.
 func WithTools(src toolsSource) Option { return func(s *Server) { s.tools = src } }
@@ -356,6 +360,9 @@ func (s *Server) routes() *http.ServeMux {
 	s.mcpRegistry.RegisterRoutes(mux)
 	if s.forges != nil {
 		s.forges.RegisterRoutes(mux)
+	}
+	if s.ssh != nil {
+		s.ssh.RegisterRoutes(mux)
 	}
 	mux.HandleFunc("/api/permissions", s.handlePolicyView)
 	mux.HandleFunc("/api/permissions/explain", s.handlePolicyExplain)

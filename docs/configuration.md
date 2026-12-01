@@ -188,7 +188,7 @@ The shell commands the agent runs inherit the container's full `environment:`. A
 
 marotte drops credential-looking names from the kiro-cli process and logs which ones, by name only. That covers any name ending in `_TOKEN` or `_SECRET`, plus `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `KIRO_API_KEY`. Other variables pass unchanged, `AWS_REGION` and `AWS_PROFILE` included. An allowlisted `KIRO_API_KEY` makes the agent run as that key's identity instead of the account signed in on the page, because kiro-cli prefers the key, and marotte logs a warning at start when it does. While it does, the account menu shows the API key, and signing in or out on the page is refused. marotte keeps the saved sign-in, and it is used again once you remove the variable and recreate the container.
 
-Keep credentials out of the container environment anyway. Forge credentials belong in the git panel's Sources tab, which keeps them in marotte's own store. If a variable only looks like a credential, name it:
+Keep credentials out of the container environment anyway. Forge credentials belong under **Forge accounts** on the **Integrations** tab in **Settings**, which keeps them in marotte's own store. If a variable only looks like a credential, name it:
 
 ```yaml
 environment:
@@ -265,6 +265,7 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 | `/config/chats/` | Chat history, one folder per chat |
 | `/config/signin.json` | marotte's Kiro sign-in, readable only by the container's user |
 | `/config/home/` | The container's home folder: SSH keys, git settings, build caches, and the separate sign-in of a `kiro-cli` you run in the terminal |
+| `/config/home/.ssh/` | SSH keys and client files. `config` is yours, and marotte only adds `Include config.d/*.conf` at its top when the file does not already start with that line. `config.d/marotte.conf` is marotte's, written from **SSH hosts** on the **Integrations** tab in **Settings** and rewritten whole on each change. marotte only appends to `known_hosts`, and **Generate key** and **Import a key** write a new key pair beside them |
 | `/config/home/.kiro/` | kiro-cli's sessions, settings, steering, agents and logs |
 | `/config/home/.kiro/bots/` | One folder per Bot, named by its chat, holding the Bot's notes in `memory.md` while its memory is on. Only that Bot's own sessions can read or write it through the agent's file tools. Turning memory off keeps the notes. Deleting the Bot removes its folder, and a folder whose Bot no longer exists is removed the next time marotte starts |
 | `/config/tools/` | Installed tools. `bin/` and `go/bin/` are on the `PATH` of the server and the agent, so link any other binary into `bin/`. A login shell marotte starts searches them too, and a `docker exec` login shell searches the default `/config/tools` ([How kiro-cli is installed](how-it-works.md#how-kiro-cli-is-installed)) |

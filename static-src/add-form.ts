@@ -3,7 +3,7 @@
 
 import { el } from "@cplieger/reactive";
 
-type Field = HTMLInputElement | HTMLSelectElement;
+type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
 interface AddFormOptions {
   /** A returned promise holds the button disabled until it settles, whatever is typed meanwhile. */
@@ -29,7 +29,7 @@ export interface AddForm {
 }
 
 function fieldsOf(form: HTMLFormElement): Field[] {
-  return [...form.querySelectorAll<Field>("input, select")];
+  return [...form.querySelectorAll<Field>("input, select, textarea")];
 }
 
 /** Wire a `.add-form`: Enter and the button submit through the form, and the button is disabled while blocked. */

@@ -1,9 +1,8 @@
 // The URL vocabulary, DOM-free so the service worker shares it: `Route`, `parseRoute` and its
 // inverse `buildPath`.
 
-// Forge accounts live on the git view's Sources tab, so there is no "git" settings tab;
-// /settings/git canonicalizes to General via parseSettingsTab's default branch.
-export type SettingsTab = "general" | "tools" | "permissions" | "instructions";
+// /settings/git names no tab, so it canonicalizes to General via parseSettingsTab's default branch.
+export type SettingsTab = "general" | "tools" | "permissions" | "instructions" | "integrations";
 
 // The git view's three sub-tabs. "changes" is the canonical default (its URL omits the segment:
 // /git, not /git/changes), mirroring how SettingsTab's "general" maps to /settings.
@@ -238,6 +237,7 @@ function parseSettingsTab(seg: string | undefined): SettingsTab {
     case "tools":
     case "permissions":
     case "instructions":
+    case "integrations":
       return seg;
     default:
       return "general";

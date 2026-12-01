@@ -580,10 +580,10 @@ function plantSpec(): void {
   q("#spec-body").append(runIn, box("spec-tasks", [tree]));
 }
 
-/** The git page's Sources tab with an account's repository rows, through `renderRepoRow`. */
+/** Settings → Integrations with an account's repository rows, through `renderRepoRow`. */
 function plantRepoRows(): void {
-  show("git-view");
-  showPanel("data-git-panel", "sources");
+  show("settings-view");
+  showPanel("data-settings-panel", "integrations");
   const list = make("ul", "forge-account-repos-list");
   for (const name of ["marotte", "subflux"]) {
     list.appendChild(
@@ -608,7 +608,7 @@ function plantRepoRows(): void {
     );
   }
   const block = box("forge-account-repos", [box("forge-account-repos-body", [list])]);
-  q("#git-sources-mount").appendChild(block);
+  q("#integrations-forges-mount").appendChild(block);
 }
 
 /** Two recipe rows in `recipes.ts`'s shape: Run when…, an icon and its count on a phone. */
@@ -1365,7 +1365,7 @@ function plantEventRule(): void {
       onSave: () => Promise.resolve(null),
       onClose: () => undefined,
       onOpenPermissions: () => undefined,
-      onOpenSources: () => undefined,
+      onOpenIntegrations: () => undefined,
     }),
   );
   q('[data-docs-panel="workflows"]').appendChild(body);
@@ -1503,12 +1503,12 @@ function plantDiffPane(): void {
   );
 }
 
-/** The git page's add-a-server form with its connection options open. */
+/** Settings → Integrations' add-a-server form with its connection options open. */
 function plantForgeConnection(): void {
-  show("git-view");
-  showPanel("data-git-panel", "sources");
+  show("settings-view");
+  showPanel("data-settings-panel", "integrations");
   const target = renderConnectionTarget(null);
-  q("#git-sources-mount").appendChild(target.el);
+  q("#integrations-forges-mount").appendChild(target.el);
   for (const d of target.el.querySelectorAll("details")) {
     d.open = true;
   }
@@ -2072,7 +2072,7 @@ export const SURFACES: readonly Surface[] = [
     rows: ["#tt-filter-input"],
   },
   {
-    name: "the git page's sources",
+    name: "Settings, Integrations' forge accounts",
     sizes: TWO,
     setup: plantRepoRows,
     controls: [".forge-account-repo-row .btn-small"],

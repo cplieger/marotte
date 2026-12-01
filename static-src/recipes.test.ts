@@ -45,6 +45,7 @@ vi.mock("./actions/forge-list.js", () => ({
   listForges: { dispatch: vi.fn(async () => forgesReply) },
 }));
 vi.mock("./confirm.js", () => ({ confirm: vi.fn(async () => true) }));
+vi.mock("./tabs.js", async () => (await import("./__test-helpers__/tabs-mock.js")).tabsMock());
 
 const standing = vi.hoisted(() => ({ files: new Map<string, ConfigStanding>() }));
 vi.mock("./config-standing.js", async (importOriginal) => {
@@ -57,6 +58,7 @@ vi.mock("./config-standing.js", async (importOriginal) => {
 });
 
 import { renderRecipesPanel, setRecipeCountsListener } from "./recipes.js";
+import { openGitView, openSettingsView } from "./tabs.js";
 import { BUS_CATALOG_MODELS, BUS_ENGINE_READY, dispatch, emitBus } from "./bus.js";
 import {
   deleteLaunchRule,
@@ -113,6 +115,8 @@ beforeEach(() => {
   holdRecipes = null;
   document.body.replaceChildren();
   dispatched.length = 0;
+  vi.mocked(openSettingsView).mockClear();
+  vi.mocked(openGitView).mockClear();
   recipesReply = { recipes: [] };
   rulesReply = { rules: [] };
   forgesReply = { forges: [], kinds: [] };
@@ -885,6 +889,22 @@ describe("the Run when… popup", () => {
     });
   });
 
+  it("opens Settings → Integrations from an event form with no connection, and closes the popup", async () => {
+    const btn = await openPopup();
+    popupButton("When something happens on a forge").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector(".rw-form")?.textContent).toContain(
+        "Connect a forge in Settings → Integrations first",
+      );
+    });
+
+    popupButton("Open Integrations").click();
+
+    expect(vi.mocked(openSettingsView)).toHaveBeenCalledExactlyOnceWith("integrations");
+    expect(vi.mocked(openGitView)).not.toHaveBeenCalled();
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("keeps the event form open with the server's sentence on a refusal", async () => {
     forgesReply = {
       forges: [
@@ -902,7 +922,10 @@ describe("the Run when… popup", () => {
       _args: unknown,
       opts?: { onError?: (e: { message: string; status: number }) => void },
     ) => {
-      opts?.onError?.({ message: "Connect github.com in Sources first", status: 400 });
+      opts?.onError?.({
+        message: "Connect github.com in Settings → Integrations first",
+        status: 400,
+      });
       return Promise.resolve(null);
     }) as unknown as typeof saveEventRule.dispatch);
     const btn = await openPopup();
@@ -913,7 +936,7 @@ describe("the Run when… popup", () => {
     popupButton("Save").click();
     await vi.waitFor(() => {
       expect(document.querySelector(".rw-error")?.textContent).toBe(
-        "Connect github.com in Sources first",
+        "Connect github.com in Settings → Integrations first",
       );
     });
     expect(vi.mocked(saveEventRule.dispatch).mock.calls[0]?.[0]).toMatchObject({

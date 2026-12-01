@@ -59,7 +59,7 @@ beforeEach(() => {
         return Promise.resolve(decode({ account: "acct-1", repos: [] }));
     }
   });
-  // The Sources column of a 390px phone, in the viewport so every rect is real.
+  // The Integrations column of a 390px phone, in the viewport so every rect is real.
   document.body.innerHTML = `<div id="forges-panel" style="position:fixed;top:0;left:0;inline-size:366px"></div>`;
   style = mountAppCSS();
 });

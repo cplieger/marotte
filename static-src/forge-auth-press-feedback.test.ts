@@ -81,7 +81,7 @@ beforeEach(() => {
   H.confirm.mockImplementation(async () => true);
 });
 
-describe("the Sources tab", () => {
+describe("the Integrations forge accounts", () => {
   const KINDS = ["github", "gitlab", "codeberg", "gitea"];
   const ACCOUNT = {
     id: "github:github.com",
@@ -187,7 +187,7 @@ describe("the Sources tab", () => {
     clones.add("one");
     calls[0]!.answer(cloneAnswer({ output: "Cloning into 'one'..." }));
     await vi.waitFor(() => expect(control("one", "Remove local copy")).toBeDefined());
-    expect(row("one").querySelector(".git-sources-cloned-dot")).not.toBeNull();
+    expect(row("one").querySelector(".forge-repo-cloned-dot")).not.toBeNull();
     expectIdle(control("one", "Remove local copy"));
   });
 
@@ -228,7 +228,7 @@ describe("the Sources tab", () => {
     clones.delete("two");
     calls[0]!.answer(json({ status: "ok" }));
     await vi.waitFor(() => expectIdle(control("two", "Clone into workspace")));
-    expect(row("two").querySelector(".git-sources-cloned-dot")).toBeNull();
+    expect(row("two").querySelector(".forge-repo-cloned-dot")).toBeNull();
   });
 
   it("Remove local copy sends nothing and reports no outcome when its confirm is cancelled", async () => {
@@ -260,7 +260,7 @@ describe("the Sources tab", () => {
       expect(note("two")).toBe("Could not remove the local copy. remove failed"),
     );
     await waitForOnClock(() => expectIdle(control("two", "Remove local copy")), 3000);
-    expect(row("two").querySelector(".git-sources-cloned-dot")).not.toBeNull();
+    expect(row("two").querySelector(".forge-repo-cloned-dot")).not.toBeNull();
     expect(toast.error).not.toHaveBeenCalled();
   });
 

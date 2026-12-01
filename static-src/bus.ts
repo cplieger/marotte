@@ -143,6 +143,7 @@ export interface SSEPayloads {
   readonly terminal_exited: TerminalExitedPayload;
   readonly forges_changed: undefined;
   readonly forge_inventory: InventoryChangedPayload;
+  readonly ssh_hosts_changed: undefined;
   readonly hooks_changed: undefined;
   readonly kiro_docs_changed: undefined;
   readonly memories_changed: undefined;

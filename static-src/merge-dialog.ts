@@ -75,7 +75,8 @@ function controllerFor(dlg: HTMLDialogElement): DialogController {
   return ctl;
 }
 
-const ACCOUNT_GONE = "This forge account can no longer be used. Check it in Sources.";
+const ACCOUNT_GONE =
+  "This forge account can no longer be used. Check it in Settings → Integrations.";
 const ACCOUNT_CHANGED =
   "This forge account changed while the dialog was open. Close it and open it again.";
 
