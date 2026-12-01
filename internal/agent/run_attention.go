@@ -48,9 +48,8 @@ const (
 	attentionNextBytes = 1024
 )
 
-// attentionTickEvery is the period of the time-driven rules. A var for tests: the read-cost measurements run one call
-// long enough for a tick to land inside it on a slow runner.
-var attentionTickEvery = 60 * time.Second
+// attentionTickEvery is the period of the time-driven rules.
+const attentionTickEvery = 60 * time.Second
 
 const wakeLead = "[marotte] marotte (automated, not the user): "
 
