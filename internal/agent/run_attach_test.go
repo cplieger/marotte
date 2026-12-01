@@ -515,7 +515,7 @@ func TestLaunch_AnInvokeRefusalDeletesTheCreatedRun(t *testing.T) {
 				br.setCallRPCErr(methodKiroWorkflowDelete, tc.deleteErr)
 			}
 			var deleted atomic.Bool
-			br.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+			br.setOnCall(func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 				switch {
 				case method == methodKiroWorkflowDelete:
 					deleted.Store(true)
@@ -524,7 +524,7 @@ func TestLaunch_AnInvokeRefusalDeletesTheCreatedRun(t *testing.T) {
 						nil, true
 				}
 				return nil, nil, false
-			}
+			})
 			body, _ := json.Marshal(marotte.RunLaunchRequest{Source: "bundled://publish", ChatID: tc.chatID})
 
 			rec := postLaunch(t, h, string(body))
@@ -583,7 +583,7 @@ func TestLaunch_ATakenLaneDeletesTheCreatedRun(t *testing.T) {
 				br.setCallRPCErr(methodKiroWorkflowDelete, tc.deleteErr)
 			}
 			var deleted atomic.Bool
-			br.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+			br.setOnCall(func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 				switch {
 				case method == methodKiroWorkflowDelete:
 					deleted.Store(true)
@@ -592,7 +592,7 @@ func TestLaunch_ATakenLaneDeletesTheCreatedRun(t *testing.T) {
 						nil, true
 				}
 				return nil, nil, false
-			}
+			})
 			body := `{"source":"bundled://publish"}`
 
 			rec := postLaunch(t, h, body)

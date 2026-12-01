@@ -42,15 +42,18 @@ func scrubLog(s string) string {
 // kiro-cli 2.29.1 (1,011 ms over 20 samples). A var for tests.
 var settleQuiet = 5 * time.Second
 
-// Vars for tests. askRequery re-reads a run that holds an ask or a pending send; askPendingCeiling
-// is about ten times settleQuiet's measured window, after which an admitted answer whose turn never started
-// stops blocking the card; askStopCeiling is the browser's request budget; askVerbCeiling bounds
-// resume, retry and pause behind another verb's check.
+const (
+	// askRequery re-reads a run that holds an ask or a pending send.
+	askRequery = 60 * time.Second
+	// askVerbCeiling bounds resume, retry and pause behind another verb's check.
+	askVerbCeiling = 5 * time.Second
+)
+
+// Vars for tests. askPendingCeiling is about ten times settleQuiet's measured window, after which an admitted
+// answer whose turn never started stops blocking the card; askStopCeiling is the browser's request budget.
 var (
-	askRequery        = 60 * time.Second
 	askPendingCeiling = 10 * time.Second
 	askStopCeiling    = clientRequestBudget
-	askVerbCeiling    = 5 * time.Second
 )
 
 // runAsks holds one cell per leased run. mu guards cells, transients, seq and every cell's last; a
