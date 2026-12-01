@@ -1507,15 +1507,12 @@ function openHeldRow(row: TabRow, args: OpenTabArgs): void {
 }
 
 /** Open a tab for something that already exists, and activate it unless the user moved to another
- *  tab or asked for another navigation meanwhile. A subject the strip lacks resolves with its row
- *  adopted from the RESPONSE, so no frame round trip sits in the gesture's path.
- *
- *  A held non-chat subject opens locally, with no POST: the server answers that open
- *  `created: false` and commits nothing, ignoring `parent` and `owns`. A chat always POSTs: the
- *  server re-holds its record on every open (a gone one answers 404) and re-arms a closed Bot.
- *
- *  Never rejects: a refused open leaves the strip as it was and has raised its toast, except a 404
- *  under `quietNotFound`. A 404 answers `not-found`, any other failure `failed`. */
+ *  tab or asked for another navigation meanwhile. A subject the strip lacks adopts its row from
+ *  the RESPONSE, so no frame round trip sits in the gesture's path. A held non-chat subject opens
+ *  locally: the server would answer `created: false`, commit nothing and ignore `parent` and
+ *  `owns`. A chat always POSTs: the server re-holds its record (404 when gone) and re-arms a closed
+ *  Bot. Never rejects: a refused open leaves the strip as it was and has raised its toast, except
+ *  a 404 under `quietNotFound`. A 404 answers `not-found`, any other failure `failed`. */
 export async function openTab(args: OpenTabArgs): Promise<OpenTabOutcome> {
   const ref = args.ref ?? "";
   if (args.name !== undefined && args.name !== "") {

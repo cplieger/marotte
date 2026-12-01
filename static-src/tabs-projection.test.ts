@@ -632,9 +632,8 @@ describe("a double gesture on one door", () => {
     tabServer.setMode("event-first");
     await openTab({ kind: "chat", ref: "c-1" });
     await openTab({ kind: "chat", ref: "c-1" });
-    // The second tap is a real dispatch. The server's own `(kind, ref)` uniqueness
-    // is what makes it harmless, answering with the tab already open and committing
-    // nothing — so a late tap needs no client-side guard at all.
+    // The second open still POSTs: the server re-holds the chat record and re-arms a
+    // closed Bot, and the tab store answers with the row already open.
     expect(tabServer.sentOfType("open_tab")).toHaveLength(2);
     expect(await rowRefs()).toEqual(["c-1"]);
   });
