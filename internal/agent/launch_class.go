@@ -20,7 +20,7 @@ func classLaunch(err error) error {
 	case errors.Is(err, errEngineSlow):
 		return trigger.Classed(trigger.ErrLaunchRetryable, fmt.Errorf("%w: %w", schedule.ErrEngineBusy, err))
 	case errors.Is(err, errRecipeListSlow), errors.Is(err, errRunListUnavailable), errors.Is(err, errRuntimeDraining),
-		errors.Is(err, errRunHostStart), errors.Is(err, errHostSessionTaken), errors.Is(err, errDefaultsUncheckable):
+		errors.Is(err, errRunHostStart), errors.Is(err, errDefaultsUncheckable):
 		return trigger.Classed(trigger.ErrLaunchRetryable, err)
 	}
 	return err

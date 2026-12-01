@@ -259,15 +259,14 @@ func (rs *Runs) RunReadBound(ctx context.Context, workflowID string) (uint64, er
 	return read.position()
 }
 
-// withRunExtras splices marotte's top-level keys before the closing brace of KAS's reply, so KAS's keys and
-// nested values stay byte-identical and the reply is never decoded: `open_asks`, `step_ends` and `step_starts`, never
-// null because an agent could not tell "none" from "unsupported", `asks_reachable`, false when
-// `open_asks` is not a statement that nothing waits, `read_position` (runReadPosition), `display_name`
-// (Runs.runName, "" when nothing names the run), `plan_update` when servedPlan answers one, `controls`
-// (Runs.controls) when the reply's state carries a status, `auto_resume_stopped_at` when marotte stopped
-// resuming the run on its own (runlease.Lease.AutoResumeStoppedAt), `silent_since` when a step's open turn has sent
-// nothing past runSilenceBound (Runs.silentSince), and `rev` when a revision describes the read (run_rev.go). A reply
-// that is not one JSON object (null aside) is an error.
+// withRunExtras splices marotte's top-level keys before the closing brace of KAS's reply, which stays byte-identical
+// and is never decoded: `open_asks`, `step_ends` and `step_starts`, never null because an agent could not tell "none"
+// from "unsupported", `asks_reachable`, false when `open_asks` is not a statement that nothing waits, `read_position`
+// (runReadPosition), `display_name` (Runs.runName, "" when nothing names the run), `plan_update` when servedPlan
+// answers one, `controls` (Runs.controls) when the reply's state carries a status, `auto_resume_stopped_at` when
+// marotte stopped resuming the run on its own (runlease.Lease.AutoResumeStoppedAt), `silent_since` when a step's open
+// turn has sent nothing past runSilenceBound (Runs.silentSince), and `rev` when a revision describes the read
+// (run_rev.go). A reply that is not one JSON object (null aside) is an error.
 func withRunExtras(raw json.RawMessage, x *runExtras) (json.RawMessage, error) {
 	body := bytes.TrimSpace(raw)
 	if len(body) == 0 || bytes.Equal(body, []byte("null")) {
@@ -533,7 +532,8 @@ func (rr *runRoutes) handleRecipes(w http.ResponseWriter, r *http.Request) {
 	httpserver.WriteJSON(w, marotte.RecipesResponse{Recipes: recipes})
 }
 
-// handleLaunch serves POST /api/runs: one parentless run, 409 when the recipe already has a live run.
+// handleLaunch serves POST /api/runs: one run, parentless or attached to the request's chat_id; a refusal of the chat
+// or of a recipe with a live run answers its marotte.RunLaunchRefusal code.
 func (rr *runRoutes) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		httpreply.MethodNotAllowed(w, http.MethodPost)
@@ -554,7 +554,7 @@ func (rr *runRoutes) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		sent: sent,
 		call: func(ctx context.Context) engineReply {
 			id, name, warnings, err := rr.runs.launch(ctx, req.Source, req.Inputs, defaults,
-				func() { close(sent) })
+				marotte.ChatID(req.ChatID), func() { close(sent) })
 			if err != nil {
 				return engineReply{err: err, write: func(w http.ResponseWriter) { writeLaunchErr(w, req.Source, err) }}
 			}
@@ -565,15 +565,16 @@ func (rr *runRoutes) handleLaunch(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeLaunchErr(w http.ResponseWriter, source string, err error) {
-	if writeDefaultsErr(w, err) || writeStatusErr(w, err) {
+	if writeDefaultsErr(w, err) || writeLaunchRefusal(w, err) || writeStatusErr(w, err) {
 		return
 	}
 	if busy, ok := errors.AsType[*schedule.BusyError](err); ok {
-		httpreply.Conflict(w, busy.Error())
+		httpserver.WriteJSONStatus(w, http.StatusConflict,
+			httpreply.ErrorJSONWithCode(busy.Error(), string(marotte.RunLaunchRecipeBusy)))
 		return
 	}
 	slog.Warn("run launch failed", "source", logsafe.Field(source), "error", err, "detail", rpcerr.Details(err))
-	for _, lost := range []error{errLaunchUnconfirmed, errLaunchNewUnconfirmed} {
+	for _, lost := range []error{errLaunchUnconfirmed, errLaunchNewUnconfirmed, errLaunchUnremoved} {
 		if errors.Is(err, lost) {
 			httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(lost.Error()))
 			return

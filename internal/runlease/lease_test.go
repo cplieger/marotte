@@ -90,7 +90,7 @@ func TestLeaseBounded_IsTheSuccessorOfTheArmMap(t *testing.T) {
 // TestOriginValid pins that an unknown origin is refused on write and dropped on load.
 func TestOriginValid(t *testing.T) {
 	t.Parallel()
-	for _, o := range []Origin{OriginScheduled, OriginManual, OriginAgent} {
+	for _, o := range []Origin{OriginScheduled, OriginManual, OriginAgent, OriginAttached} {
 		if !o.valid() {
 			t.Errorf("%q rejected", o)
 		}
@@ -99,6 +99,46 @@ func TestOriginValid(t *testing.T) {
 		if o.valid() {
 			t.Errorf("%q accepted", o)
 		}
+	}
+}
+
+// TestOriginChatParented pins which origins name a run parented on a chat's session: the agent's own launch and an
+// API caller's attached one, never a parentless launch.
+func TestOriginChatParented(t *testing.T) {
+	t.Parallel()
+	for o, want := range map[Origin]bool{
+		OriginAgent: true, OriginAttached: true,
+		OriginManual: false, OriginScheduled: false, OriginTriggered: false,
+	} {
+		if got := o.ChatParented(); got != want {
+			t.Errorf("%q.ChatParented() = %v, want %v", o, got, want)
+		}
+	}
+}
+
+// TestAttachedLeaseRoundTrips pins that an attached lease is written and loaded back with its chat.
+func TestAttachedLeaseRoundTrips(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	s, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	l := &Lease{WorkflowID: "wf_1", Recipe: "publish", Origin: OriginAttached, ChatID: "c1", ParentSessionID: "sess_chat"}
+	if err := s.Put(t.Context(), l); err != nil {
+		t.Fatalf("Put of an attached lease: %v", err)
+	}
+	reopened, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	got, held := reopened.Get("wf_1")
+	if !held {
+		t.Fatal("the attached lease was dropped on load")
+	}
+	if got.Origin != OriginAttached || got.ChatID != "c1" || got.ParentSessionID != "sess_chat" {
+		t.Errorf("loaded lease = origin %q chat %q parent %q, want attached c1 sess_chat",
+			got.Origin, got.ChatID, got.ParentSessionID)
 	}
 }
 

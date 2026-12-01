@@ -19,22 +19,31 @@ import (
 // Origin says which launch produced the run: scheduled (bounded by its next slot and the
 // ceiling, unattended, sweepable), triggered (a forge event's launch rule: ceiling,
 // unattended, sweepable), manual (ceiling, attended, sweepable), agent (ceiling alone,
-// chat-parented, excluded from the orphan sweep's cancel arm).
+// chat-parented, excluded from the orphan sweep's cancel arm), attached (chat-parented as
+// agent is, launched on a chat's session by an API caller; it yields to its recipe's next
+// slot as manual does).
 type Origin string
 
-// The four launches marotte knows. There is no `tui` value: a TUI-launched run has no
+// The five launches marotte knows. There is no `tui` value: a TUI-launched run has no
 // lease, and that absence keeps the sweep off it.
 const (
 	OriginScheduled Origin = "scheduled"
 	OriginTriggered Origin = "triggered"
 	OriginManual    Origin = "manual"
 	OriginAgent     Origin = "agent"
+	OriginAttached  Origin = "attached"
 )
 
 // valid reports whether an origin is one this build understands. An unknown origin
 // cannot be reasoned about: sweepable and unattended are both unanswerable.
 func (o Origin) valid() bool {
-	return o == OriginScheduled || o == OriginTriggered || o == OriginManual || o == OriginAgent
+	return o == OriginScheduled || o == OriginTriggered || o == OriginManual || o.ChatParented()
+}
+
+// ChatParented reports whether the run's parent is a chat's session, which heals, keeps and deletes it with that
+// chat: agent and attached.
+func (o Origin) ChatParented() bool {
+	return o == OriginAgent || o == OriginAttached
 }
 
 // Lease is marotte's record of one run. Field order is govet fieldalignment's.
@@ -54,8 +63,8 @@ type Lease struct {
 	AutoResumeStoppedAt time.Time `json:"auto_resume_stopped_at,omitzero"`
 	// WorkflowID is KAS's id for the run, and the lease's key.
 	WorkflowID string `json:"workflow_id"`
-	// ChatID is the chat whose agent launched the run. Empty means "no chat to
-	// exempt": the parentless launch verbs mint with no chat by design.
+	// ChatID is the chat whose session parents the run: its agent's launch, or an attached one. Empty means
+	// "no chat to exempt": the parentless launch verbs mint with no chat by design.
 	ChatID string `json:"chat_id,omitempty"`
 	// ParentSessionID is the run's parent session as marotte recorded it at launch or from
 	// `run_start`: a parentless run's host session, which a driving verb loads when it is not
@@ -155,7 +164,7 @@ func (l *Lease) check() error {
 		return fmt.Errorf("lease workflow id %q is not a valid workflow id", logsafe.Field(l.WorkflowID))
 	}
 	if !l.Origin.valid() {
-		return fmt.Errorf("lease origin %q is not one of scheduled/manual/agent/triggered", l.Origin)
+		return fmt.Errorf("lease origin %q is not one of scheduled/manual/agent/triggered/attached", l.Origin)
 	}
 	return nil
 }

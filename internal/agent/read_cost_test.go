@@ -88,7 +88,8 @@ func TestReadCost_StepTranscriptCostsTheStepNotTheRun(t *testing.T) {
 			holdReadCost(t, op, costs[scale])
 		})
 	}
-	testsupport.HoldCost(t, "step transcript x10 against x1", costs[1], costs[10])
+	// Against x1's budget, not its measurement: two measurements' noise adds up past one slack.
+	testsupport.HoldCost(t, "step transcript x10 against x1", readCosts["step transcript x1"], costs[10])
 }
 
 func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {

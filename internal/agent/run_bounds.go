@@ -818,12 +818,12 @@ func (rs *Runs) idleVerdict(ctx context.Context, workflowID string) idleVerdict 
 	return idleStalled
 }
 
-// chatResumes reports whether the run's launching chat resumes it once its owner died
-// (resumeInterruptedRuns): an agent-launched run. Nothing resumes a parentless one, which the orphan
+// chatResumes reports whether the run's parent chat resumes it once its owner died
+// (resumeInterruptedRuns): a chat-parented run. Nothing resumes a parentless one, which the orphan
 // sweep clears instead (run_orphan.go).
 func (rs *Runs) chatResumes(workflowID string) bool {
 	l, held := rs.lease(workflowID)
-	return held && l.Origin == runlease.OriginAgent
+	return held && l.Origin.ChatParented()
 }
 
 // kasPaused reports whether KAS's own read says the run is paused. The error is a read kiro-cli did not answer
@@ -970,7 +970,7 @@ func (rs *Runs) notifyRunOutcome(ctx context.Context, chatID marotte.ChatID, f *
 	rs.coord.Notify(ctx, chatID, &n)
 }
 
-// parentChat is the chat whose agent launched the run, "" for a parentless run: the lease's
+// parentChat is the chat whose session parents the run, "" for a parentless run: the lease's
 // record, else the frame's door when that is a real chat.
 func (rs *Runs) parentChat(chatID marotte.ChatID, workflowID string) marotte.ChatID {
 	if l, held := rs.lease(workflowID); held {
