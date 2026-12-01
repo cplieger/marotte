@@ -296,6 +296,13 @@ const justClaimedMarker = "was just claimed by another process"
 // ErrJustClaimed means another claim on the run is in flight right now.
 var ErrJustClaimed = errors.New("another claim on this run is in flight")
 
+// The `error.data.errorType` classes of `_kiro/workflow/new`'s refusal of its parent session (acp-server.js
+// resolveScopedSessionRoots, kiro-cli 3.5.0): a session the engine does not hold, and one with no workspace roots.
+const (
+	SessionUnknownClass  = "WorkflowSessionUnknownError"
+	SessionRootlessClass = "WorkflowSessionRootlessError"
+)
+
 // Classify types a `_kiro/workflow/*` RPC failure AT THE BOUNDARY, wrapping its sentinel
 // with the original still unwrappable. It reads `error.data`, never the message chain:
 // RPCError.Error() for this shape is the literal "Internal error".

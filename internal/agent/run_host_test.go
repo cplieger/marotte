@@ -220,7 +220,7 @@ func TestLaunchRun_SequencesNewRegisterInvoke(t *testing.T) {
 		methodKiroWorkflowInvoke:      json.RawMessage(`{}`),
 	}
 
-	id, name, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, nil)
+	id, name, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil)
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestLaunchRun_RefusesAnUnknownSource(t *testing.T) {
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowListRecipes: json.RawMessage(`{"recipes":[{"name":"publish","source":"bundled://publish"}]}`),
 	}
-	if _, _, _, err := h.runs.launch(t.Context(), "/etc/passwd", nil, marotte.RunDefaults{}, nil); err == nil {
+	if _, _, _, err := h.runs.launch(t.Context(), "/etc/passwd", nil, marotte.RunDefaults{}, "", nil); err == nil {
 		t.Fatal("an unlisted source launched")
 	}
 	if !strings.Contains(br.lastCall(), "listRecipes") {
@@ -398,7 +398,7 @@ func TestLaunchRun_AnAgentSourceGoesStraightToNew(t *testing.T) {
 		methodKiroWorkflowNew:    json.RawMessage(`{"workflowId":"wf_9"}`),
 		methodKiroWorkflowInvoke: json.RawMessage(`{}`),
 	}
-	_, name, _, err := h.runs.launch(t.Context(), "agent://wf-coder", map[string]string{"prompt": "fix the build"}, marotte.RunDefaults{}, nil)
+	_, name, _, err := h.runs.launch(t.Context(), "agent://wf-coder", map[string]string{"prompt": "fix the build"}, marotte.RunDefaults{}, "", nil)
 	if err != nil {
 		t.Fatalf("Launch(agent://wf-coder) = %v, want nil", err)
 	}
@@ -427,7 +427,7 @@ func TestLaunchRun_AnAgentSourceIsValidatedBeforeAnyCall(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			h, _, br := newTestHub()
-			if _, _, _, err := h.runs.launch(t.Context(), tc.source, tc.inputs, marotte.RunDefaults{}, nil); err == nil {
+			if _, _, _, err := h.runs.launch(t.Context(), tc.source, tc.inputs, marotte.RunDefaults{}, "", nil); err == nil {
 				t.Errorf("Launch(%q, %v) = nil, want an error", tc.source, tc.inputs)
 			}
 			if calls := br.callLog(); slices.Contains(calls, methodKiroWorkflowNew) {
@@ -446,7 +446,7 @@ func TestLaunchRun_SingleRunRule(t *testing.T) {
 		// Both name fields as the wire sends them; they agree only while unlabelled.
 		methodKiroWorkflowList: json.RawMessage(`{"runs":[{"workflowId":"wf_1","name":"publish","workflowName":"publish","status":"running"}]}`),
 	}
-	_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, nil)
+	_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil)
 	if err == nil || !strings.Contains(err.Error(), "live run") {
 		t.Fatalf("err = %v, want the single-run refusal", err)
 	}
@@ -456,7 +456,7 @@ func TestLaunchRun_SingleRunRule(t *testing.T) {
 	)
 	br.callResults[methodKiroWorkflowNew] = json.RawMessage(`{"workflowId":"wf_2"}`)
 	br.callResults[methodKiroWorkflowInvoke] = json.RawMessage(`{}`)
-	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, nil); err != nil {
+	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err != nil {
 		t.Fatalf("a terminal run blocked a relaunch: %v", err)
 	}
 }
@@ -810,7 +810,7 @@ func TestLaunchRun_ReportsTheReplysOwnError(t *testing.T) {
 		methodKiroWorkflowNew: {Code: -32602, Message: "inputs.branch: Required"},
 	}
 
-	_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, nil)
+	_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil)
 	if err == nil {
 		t.Fatal("a launch KAS refused reported success")
 	}
@@ -994,7 +994,7 @@ func TestLaunchRun_SendsTheHostSessionAsParent(t *testing.T) {
 		methodKiroWorkflowInvoke:      json.RawMessage(`{}`),
 	}
 
-	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, nil); err != nil {
+	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
 
@@ -1030,7 +1030,7 @@ func TestLaunchRun_RefusesAHostSessionDoorWithNoSessionID(t *testing.T) {
 	br.sessionID = ""
 	br.mu.Unlock()
 
-	_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, nil)
+	_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil)
 	if !errors.Is(err, errRunHostStart) {
 		t.Fatalf("Launch on a door with no session id = %v, want errRunHostStart", err)
 	}
@@ -1142,7 +1142,7 @@ func TestAgentLaunchKeepsPrompt(t *testing.T) {
 		methodKiroWorkflowInvoke: json.RawMessage(`{}`),
 	}
 	if _, _, _, err := h.runs.launch(t.Context(), "agent://wf-coder", map[string]string{"prompt": "fix the build"},
-		marotte.RunDefaults{}, nil); err != nil {
+		marotte.RunDefaults{}, "", nil); err != nil {
 		t.Fatalf("launch(agent://wf-coder): %v", err)
 	}
 	if got, want := sentInputs(t, br), map[string]any{"prompt": "fix the build"}; !maps.Equal(got, want) {
@@ -1218,7 +1218,7 @@ func TestConcurrentLaunchesOneRecipeOneRun(t *testing.T) {
 
 	errs := make(chan error, 2)
 	go func() {
-		_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, nil)
+		_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil)
 		errs <- err
 	}()
 	go func() {
@@ -1485,7 +1485,7 @@ func TestCancelAbandonedEndsUninvokedRun(t *testing.T) {
 	if !h.runs.claimTermination(before.WorkflowID) {
 		t.Error("the cancelled run's termination claim survived, though it sends no run_complete to release it")
 	}
-	if _, _, _, err := h.runs.launch(t.Context(), "bundled://probe", nil, marotte.RunDefaults{}, nil); err != nil {
+	if _, _, _, err := h.runs.launch(t.Context(), "bundled://probe", nil, marotte.RunDefaults{}, "", nil); err != nil {
 		t.Errorf("the next launch after the cancel = %v, want it launched", err)
 	}
 }
@@ -1533,7 +1533,7 @@ func TestCancelAbandonedRefusedKeepsRecipeBusy(t *testing.T) {
 	if _, held := h.runs.lease("wf_1"); !held {
 		t.Error("the refused cancel released the run's lease")
 	}
-	_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, nil)
+	_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil)
 	var be *schedule.BusyError
 	if !errors.As(err, &be) || be.WorkflowID != "wf_1" {
 		t.Errorf("the next launch = %v, want a BusyError naming wf_1", err)

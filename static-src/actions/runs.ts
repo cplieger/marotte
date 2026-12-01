@@ -60,8 +60,9 @@ export const loadRuns = apiAction<
   error: false,
 });
 
-/** Launch one PARENTLESS run. A 409 (the recipe already has a live run) is surfaced verbatim; a launch kiro-cli
- *  has not answered may still start, and run_started shows it if it does. */
+/** Launch one run, parentless unless the request names a chat. A 409 is surfaced verbatim, whether the recipe
+ *  already has a live run or the named chat cannot take one; a launch kiro-cli has not answered may still start, and
+ *  run_started shows it if it does. */
 export const launchRun = apiAction<RunLaunchRequest, RunLaunchedResponse>({
   name: "runs.launch",
   effect: "write",

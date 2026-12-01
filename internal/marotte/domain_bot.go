@@ -14,6 +14,9 @@ const BotRoleID = "marotte-bot"
 // DefaultModeID is KAS's bundled default mode, the client's DEFAULT_MODE_ID (static-src/roles.ts).
 const DefaultModeID = "vibe"
 
+// AutonomousModeID is KAS's Autonomous mode, in which `_kiro/workflow/new` refuses its parent session.
+const AutonomousModeID = "autonomous"
+
 // AdoptMode writes id as the chat's mode and reports whether the record changed. A Bot's record only ever names
 // BotRoleID, whatever id is, and a regular chat's never does.
 func (c *Chat) AdoptMode(id string) bool {

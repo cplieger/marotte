@@ -100,7 +100,6 @@ func TestLaunchClassTable(t *testing.T) {
 		{name: "an engine that did not answer", err: errEngineSlow, retryable: true},
 		{name: "a recipe list still loading", err: errRecipeListSlow, retryable: true},
 		{name: "a host session that did not start", err: errRunHostStart, retryable: true},
-		{name: "a host session already taken", err: errHostSessionTaken, retryable: true},
 		{name: "an unlisted error", err: errors.New("something new")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
