@@ -138,7 +138,7 @@ export function dockedLayout(): void {
 
 /** Where a resume control reads: the scroller it follows, the text in it, the area it must stay inside, the
  *  capped column the text draws in and the composer's box that column shares its start with. */
-export interface ReadingArea {
+interface ReadingArea {
   scroller: string;
   text: string;
   area: string;
