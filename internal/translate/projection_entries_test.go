@@ -746,6 +746,109 @@ func TestEntryProjection_AnAgentInitiatedTurnIsWoken(t *testing.T) {
 	}
 }
 
+// KAS's own replay of a check-in it woke the chat for (kiro-cli 3.8.0, live capture): the woken turn is the check-in's.
+func TestEntryProjection_ACapturedCheckInWakeIsTheCheckIns(t *testing.T) {
+	p := NewEntryProjection(seqIDs(), "").WithWakes()
+	for _, u := range loadKASCapture(t, "job_check_in").Replay {
+		p.Ingest(u.Kind, u.Update)
+	}
+	turns := p.Turns()
+	var got []marotte.EntryTurnWake
+	for _, turn := range turns {
+		got = append(got, wakesOf(turn)...)
+	}
+	if len(got) != 1 || got[0].Reason != marotte.WakeReasonJobCheckIn || len(wakesOf(turns[len(turns)-1])) != 1 {
+		t.Fatalf("turn_wake entries = %+v, want one job_check_in on the last turn:\n%s", got, dumpTurns(turns))
+	}
+}
+
+func hookReplayFrame(t *testing.T, op, status string, extra map[string]any) [2]any {
+	t.Helper()
+	kiro := map[string]any{"hook": map[string]any{
+		"hookId": "h1", "operationId": op, "name": "gate", "status": status, "actionType": "runCommand",
+	}}
+	maps.Copy(kiro, extra)
+	return pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "hook_update", kiro))
+}
+
+// A replayed hook is the live path's Hook fired card: in its lane inside a turn, and in the next turn when KAS
+// recorded it between turns, as it does a UserPromptSubmit hook ahead of the prompt's row.
+func TestEntryProjection_AReplayedHookIsItsCard(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		hookReplayFrame(t, "op-1", "completed", map[string]any{"agentSubtaskId": "sub-1"}),
+		turnEndFrame(t, "end_turn"),
+		hookReplayFrame(t, "op-2", "running", nil),
+		hookReplayFrame(t, "op-2", "failed", nil),
+		replayUserRow{id: "kas-rec-2", ts: "2026-09-15T09:00:00.000Z", text: "next"}.frame(t),
+		turnStartFrame(t),
+		turnEndFrame(t, "end_turn"),
+	})
+	if len(turns) != 2 {
+		t.Fatalf("projected %d turns, want 2:\n%s", len(turns), dumpTurns(turns))
+	}
+	for i, want := range []struct {
+		id, lane string
+		status   marotte.ToolStatus
+	}{{"hook-op-1", "sub-1", marotte.ToolCompleted}, {"hook-op-2", "", marotte.ToolFailed}} {
+		var cards []marotte.Entry
+		for _, e := range turns[i].Entries {
+			if e.Kind == marotte.EntryKindToolCall {
+				cards = append(cards, e)
+			}
+		}
+		if len(cards) != 1 || cards[0].ID != want.id || cards[0].Lane != want.lane {
+			t.Fatalf("turn %d tool calls = %+v, want only %s in lane %q:\n%s", i, cards, want.id, want.lane, dumpTurns(turns))
+		}
+		var call marotte.EntryToolCall
+		payloadOf(t, cards[0], &call)
+		if call.Kind != marotte.ToolKindHook || call.Status != want.status || call.Title != "Hook fired: gate" {
+			t.Errorf("turn %d card = %+v, want a %s Hook fired: gate card", i, call, want.status)
+		}
+	}
+}
+
+// KAS rewrites a moved call's stored result when its job ends, so the replay carries that end inside the call's turn.
+// A job that outlived its turn is sealed as the live close sealed it: completed, the job running, its end filed apart.
+func TestEntryProjection_AJobThatOutlivedItsTurnIsSealedAsLive(t *testing.T) {
+	job := func(endedAt string) map[string]any {
+		return map[string]any{"job": map[string]any{"id": "j1", "kind": "shell", "end": map[string]any{
+			"status": "cancelled", "stopReason": "session_close", "startedAt": "2026-09-15T12:00:02.000Z", "endedAt": endedAt,
+		}}}
+	}
+	cases := []struct {
+		name, endedAt string
+		want          marotte.EntryToolResult
+	}{
+		{"ended after the turn", "2026-09-15T12:05:00.000Z",
+			marotte.EntryToolResult{Status: marotte.ToolCompleted, Job: &marotte.BackgroundJob{ID: "j1"}}},
+		{"ended inside the turn", "2026-09-15T12:00:05.000Z",
+			marotte.EntryToolResult{Status: marotte.ToolFailed, Output: "cancelled"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			update := toolUpdateFrame(t, "call-1", "failed", job(c.endedAt))
+			var u map[string]any
+			_ = json.Unmarshal(update[1].(json.RawMessage), &u)
+			u["rawOutput"] = "cancelled"
+			update[1] = mustJSON(t, u)
+			turns := entryProject([][2]any{
+				turnStartFrame(t),
+				toolCallFrame(t, "call-1", nil),
+				update,
+				pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_end", map[string]any{
+					"turnEnd": map[string]any{"stopReason": "end_turn"}, "timestamp": "2026-09-15T12:00:10.000Z",
+				})),
+			})
+			var got marotte.EntryToolResult
+			payloadOf(t, entryOfKind(t, turns[0], marotte.EntryKindToolResult), &got)
+			if got.Status != c.want.Status || got.Output != c.want.Output || (c.want.Job != nil && (got.Job == nil || got.Job.End != nil)) {
+				t.Errorf("result = %+v (job %+v), want %+v", got, got.Job, c.want)
+			}
+		})
+	}
+}
+
 // A step's run log holds no turn_wake live, so a projection not filing wakes files none.
 func TestEntryProjection_AStepReplayFilesNoWake(t *testing.T) {
 	turns := entryProject([][2]any{turnStartFrame(t), wakeChunkFrame(t, "send-message-wake", "on it"), turnEndFrame(t, "end_turn")})

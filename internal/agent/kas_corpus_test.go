@@ -34,10 +34,11 @@ type kasLine struct {
 }
 
 type kasFrame struct {
-	ID     *int64          `json:"id"`
-	Method string          `json:"method"`
-	Params json.RawMessage `json:"params"`
-	Result json.RawMessage `json:"result"`
+	ID     *int64            `json:"id"`
+	Method string            `json:"method"`
+	Params json.RawMessage   `json:"params"`
+	Result json.RawMessage   `json:"result"`
+	Error  *marotte.RPCError `json:"error"`
 }
 
 func (l kasLine) frame(t *testing.T) kasFrame {
@@ -109,7 +110,8 @@ func loadKASCorpusFile(t *testing.T, name string) kasCorpusFile {
 	return c
 }
 
-// projectReplay projects the capture's replayed session/update frames as the load path does.
+// projectReplay projects the capture's replayed session/update frames as the load path does: only a replay-tagged
+// frame reaches the projection, so a live frame KAS sends during the load is left out.
 func projectReplay(t *testing.T, lines []kasLine, workDir string) []translate.ProjectedTurn {
 	t.Helper()
 	n := 0
@@ -127,9 +129,17 @@ func projectReplay(t *testing.T, lines []kasLine, workDir string) []translate.Pr
 		}
 		var kind struct {
 			SessionUpdate marotte.ACPUpdateKind `json:"sessionUpdate"`
+			Meta          struct {
+				Kiro struct {
+					Replay bool `json:"replay"`
+				} `json:"kiro"`
+			} `json:"_meta"`
 		}
 		if json.Unmarshal(f.Params, &params) != nil || json.Unmarshal(params.Update, &kind) != nil {
 			t.Fatalf("decode replayed update %s", l.Frame)
+		}
+		if !kind.Meta.Kiro.Replay {
+			continue
 		}
 		p.Ingest(kind.SessionUpdate, rewriteWorkDir(params.Update, workDir))
 	}
@@ -201,7 +211,7 @@ func newKASDrive(t *testing.T, lines []kasLine) *kasDrive {
 	}
 	br.mu.Lock()
 	br.sessionID = d.sid
-	br.onCall = d.onCall
+	br.onCallFails = d.onCall
 	br.mu.Unlock()
 	return d
 }
@@ -252,6 +262,15 @@ func (d *kasDrive) run() {
 			// The press answers while its call runs; the capture's next frame came after KAS answered it.
 			waitForWithin(t, 30*time.Second, func() bool { return !chatRecord(t, d.cs, kasChat).Compacting })
 		case marotte.MethodSessionClose:
+			// What KAS sent on the session after the close, a job the close stopped among it, reached the chat.
+			d.mu.Lock()
+			for _, l := range d.lines[d.pos+1:] {
+				if f := l.frame(t); l.Dir == "in" && f.Method != "" {
+					d.deliverLocked(l)
+				}
+			}
+			d.pos = len(d.lines)
+			d.mu.Unlock()
 			d.settle()
 			return
 		default:
@@ -299,26 +318,27 @@ func (d *kasDrive) prompt(f kasFrame) {
 }
 
 // onCall answers marotte's call with the capture: a prompt or compact delivers every captured
-// frame up to its reply first, as KAS streams a turn before answering.
-func (d *kasDrive) onCall(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+// frame up to its reply first, as KAS streams a turn before answering, and a captured refusal
+// fails the call as the engine's Call does.
+func (d *kasDrive) onCall(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
 	t := d.t
 	switch method {
 	case marotte.MethodPrompt, marotte.MethodSessionCompact, marotte.MethodSessionSteer:
 	default:
-		return nil, nil, false
+		return nil, nil, false, nil
 	}
 	d.mu.Lock()
 	if d.pos >= len(d.lines) {
 		d.mu.Unlock()
-		return nil, nil, false
+		return nil, nil, false, nil
 	}
 	out := d.lines[d.pos].frame(t)
 	if d.lines[d.pos].Dir != "out" || out.Method != method {
 		d.mu.Unlock()
 		if method == marotte.MethodSessionSteer {
-			return d.steerReply(params), nil, true
+			return d.steerReply(params), nil, true, nil
 		}
-		return nil, nil, false
+		return nil, nil, false, nil
 	}
 	for _, l := range d.early {
 		d.deliverLocked(l)
@@ -331,7 +351,12 @@ func (d *kasDrive) onCall(method string, params map[string]any) (json.RawMessage
 	}
 	d.pos++
 	d.mu.Unlock()
-	return d.streamUntilReply(*out.ID), nil, true
+	reply := d.streamUntilReply(*out.ID)
+	if reply.Error != nil {
+		_, err := refusedCall(reply.Error)
+		return nil, nil, false, err
+	}
+	return reply.Result, nil, true, nil
 }
 
 func (d *kasDrive) steerReply(params map[string]any) json.RawMessage {
@@ -354,7 +379,7 @@ func promptTagOfRaw(params json.RawMessage) string {
 	return promptTagOf(p)
 }
 
-func (d *kasDrive) streamUntilReply(id int64) json.RawMessage {
+func (d *kasDrive) streamUntilReply(id int64) kasFrame {
 	t := d.t
 	for {
 		d.mu.Lock()
@@ -368,7 +393,7 @@ func (d *kasDrive) streamUntilReply(id int64) json.RawMessage {
 		switch {
 		case l.Dir == "in" && f.Method == "" && f.ID != nil && *f.ID == id:
 			d.mu.Unlock()
-			return f.Result
+			return f
 		case l.Dir == "in" && f.Method == "":
 			d.mu.Unlock()
 		case l.Dir == "in":
@@ -482,7 +507,7 @@ func waitForWithin(t *testing.T, budget time.Duration, cond func() bool) {
 // adds nothing, and an entry the record lost comes back looking as it did live.
 func TestKASCorpus_LiveAndReplayAgree(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"steer", "compact", "compact_inturn", "delegate"} {
+	for _, name := range []string{"steer", "compact", "compact_inturn", "delegate", "job_check_in", "prompt_blocked"} {
 		t.Run(name, func(t *testing.T) {
 			c := loadKASCorpusFile(t, name)
 			d := newKASDrive(t, c.Live)
@@ -638,7 +663,7 @@ func entriesOfKind(t *testing.T, log []marotte.Entry, kind marotte.EntryKind) []
 // TestKASCorpus_DecodesWithoutRefusalOrUnknownKind pins that marotte consumes every frame KAS sent
 // it live, refuses none of KAS's requests, and reads each scenario's facts at the level KAS put them.
 func TestKASCorpus_DecodesWithoutRefusalOrUnknownKind(t *testing.T) {
-	for _, name := range []string{"steer", "compact", "compact_inturn", "delegate", "elicit"} {
+	for _, name := range []string{"steer", "compact", "compact_inturn", "delegate", "elicit", "job_check_in", "prompt_blocked"} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
 			c := loadKASCorpusFile(t, name)
@@ -652,7 +677,10 @@ func TestKASCorpus_DecodesWithoutRefusalOrUnknownKind(t *testing.T) {
 			log := logOf(t, d.cs, kasChat)
 
 			completions := liveKiro(t, c.Live, "turn_completion")
-			closes := closesOf(t, log)
+			// A blocked prompt opens no KAS turn, so its close has no turn_completion to match.
+			closes := slices.DeleteFunc(closesOf(t, log), func(c marotte.EntryTurnClose) bool {
+				return c.FailureKind == marotte.FailureKindPromptBlocked
+			})
 			if len(completions) == 0 || len(closes) != len(completions) {
 				t.Fatalf("%d turn_close entries for %d captured turn_completion frames", len(closes), len(completions))
 			}
@@ -672,6 +700,12 @@ func TestKASCorpus_DecodesWithoutRefusalOrUnknownKind(t *testing.T) {
 				checkInTurnCompactionFacts(t, log, d)
 			case "elicit":
 				checkElicitationFacts(t, c.Live, d)
+			case "delegate":
+				checkHookCard(t, log, "subagent-stop-note", marotte.ToolCompleted)
+			case "job_check_in":
+				checkCheckInFacts(t, log)
+			case "prompt_blocked":
+				checkPromptBlockedFacts(t, log)
 			}
 		})
 	}
@@ -764,6 +798,58 @@ func checkInTurnCompactionFacts(t *testing.T, log []marotte.Entry, d *kasDrive) 
 	if chatRecord(t, d.cs, kasChat).Compacting {
 		t.Error("the header still shows a compaction after the summary landed")
 	}
+}
+
+// checkHookCard pins that a workspace hook's run is one Hook fired card whose result has status.
+func checkHookCard(t *testing.T, log []marotte.Entry, name string, status marotte.ToolStatus) {
+	t.Helper()
+	var cards []marotte.Entry
+	for _, e := range entriesOfKind(t, log, marotte.EntryKindToolCall) {
+		var p marotte.EntryToolCall
+		decodePayload(t, e, &p)
+		if p.Kind == marotte.ToolKindHook && p.Title == "Hook fired: "+name {
+			cards = append(cards, e)
+		}
+	}
+	if len(cards) == 0 {
+		t.Fatalf("no Hook fired card for %s:\n%s", name, dumpEntries(log))
+	}
+	for _, card := range cards {
+		var p marotte.EntryToolCall
+		decodePayload(t, card, &p)
+		if p.Status != status {
+			t.Errorf("hook card %q status = %q, want %q", card.ID, p.Status, status)
+		}
+	}
+}
+
+// checkCheckInFacts reads KAS's check-in for a still-running job: the turn it woke is the check-in's, and the
+// check-in row is not a steer of the chat.
+func checkCheckInFacts(t *testing.T, log []marotte.Entry) {
+	t.Helper()
+	wakes := entriesOfKind(t, log, marotte.EntryKindTurnWake)
+	if len(wakes) != 1 {
+		t.Fatalf("%d turn_wake entries, want the check-in's one:\n%s", len(wakes), dumpEntries(log))
+	}
+	var w marotte.EntryTurnWake
+	decodePayload(t, wakes[0], &w)
+	if w.Reason != marotte.WakeReasonJobCheckIn {
+		t.Errorf("turn_wake reason = %q, want %q", w.Reason, marotte.WakeReasonJobCheckIn)
+	}
+	if steers := entriesOfKind(t, log, marotte.EntryKindSteer); len(steers) != 0 {
+		t.Errorf("steer entries:\n%s\nwant none: the check-in row is KAS's, not the user's", dumpEntries(steers))
+	}
+}
+
+// checkPromptBlockedFacts reads a prompt a UserPromptSubmit hook blocked: its close says so, its hook card failed,
+// and the next prompt, which the hook let through, ran.
+func checkPromptBlockedFacts(t *testing.T, log []marotte.Entry) {
+	t.Helper()
+	closes := closesOf(t, log)
+	if len(closes) != 2 || closes[0].FailureKind != marotte.FailureKindPromptBlocked || closes[1].Outcome != marotte.TurnOutcomeCompleted {
+		t.Fatalf("turn closes = %+v, want the blocked prompt's then a completed one", closes)
+	}
+	checkHookCard(t, log[:slices.IndexFunc(log, func(e marotte.Entry) bool { return e.Kind == marotte.EntryKindTurnClose })], "hold-gate", marotte.ToolFailed)
 }
 
 func checkElicitationFacts(t *testing.T, live []kasLine, d *kasDrive) {

@@ -82,7 +82,7 @@ func TestHandleSessionInfoUpdate_HookUpdateCard(t *testing.T) {
 	})
 
 	t.Run("FailsOnAnyOtherStatus", func(t *testing.T) {
-		for _, status := range []string{"", "running", "failed", "canceled", "awaiting_approval", "Success"} {
+		for _, status := range []string{"", "failed", "canceled", "awaiting_approval", "Success"} {
 			t.Run("status_"+status, func(t *testing.T) {
 				_, calls := hookCardCase(t, hookUpdateFrame(t, "probe", status), FrameAttribution{})
 				if len(calls) != 1 {
@@ -92,6 +92,14 @@ func TestHandleSessionInfoUpdate_HookUpdateCard(t *testing.T) {
 					t.Errorf("hookToolStatus(%q) = %q, want %q", status, calls[0].Status, marotte.ToolFailed)
 				}
 			})
+		}
+	})
+
+	// kiro-cli 3.8.0 reports a UserPromptSubmit command hook as running before it ends; the card is the end's.
+	t.Run("NoCardWhileRunning", func(t *testing.T) {
+		events, calls := hookCardCase(t, hookUpdateFrame(t, "probe", "running"), FrameAttribution{})
+		if len(calls) != 0 || hasEntryAppended(events, marotte.EntryKindToolCall) {
+			t.Errorf("a running hook filed %d cards, want none until it ends", len(calls))
 		}
 	})
 

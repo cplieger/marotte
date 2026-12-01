@@ -47,11 +47,18 @@ func (h *hookUpdateBlock) hookResult() (printed string, exitFailed bool) {
 // hookStatusCompleted is the wire status of a hook execution KAS reports as successful.
 const hookStatusCompleted = "completed"
 
+// hookStatusRunning is the frame kiro-cli 3.8.0 sends as a UserPromptSubmit command hook starts; the same
+// operation's end frame follows, and it alone is the card.
+const hookStatusRunning = "running"
+
 // handleHookUpdate appends a `Hook fired` tool_call card to the turn a content frame with
 // attr folds into (the chat's, or a step's run turn), in the lane of the sub-agent that ran
 // it (subtask, "" for the session's own agent). Every hook is recorded: hooks.showStatus is
 // applied where the transcript draws.
 func (t *Translator) handleHookUpdate(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, h *hookUpdateBlock, subtask string) {
+	if h.Status == hookStatusRunning {
+		return
+	}
 	call := hookToolCall(h, time.Now().UnixMilli(), t.workDir)
 	if trigger, ok := t.hookTriggers.HookTrigger(h.HookID); ok {
 		call.HookTrigger = trigger

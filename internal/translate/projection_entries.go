@@ -106,6 +106,8 @@ type EntryProjection struct {
 	callOrder []string
 	// heldSteering is the steering sets replayed between turns, for the next turn to open with.
 	heldSteering []heldSteering
+	// heldHooks are the hook cards replayed between turns: KAS records a UserPromptSubmit hook before the prompt's row.
+	heldHooks []heldHook
 	// workDir is the workspace root a projected diff path is made relative to. A plain
 	// string keeps the projection dependency-free.
 	workDir string
@@ -164,8 +166,7 @@ func (p *EntryProjection) relPath(ref string) string {
 	return relPathIn(p.workDir, ref)
 }
 
-// Ingest folds one replayed session/update frame into the projection; unknown kinds, and
-// `hook_update` (record-only, no twin to pair on), are ignored.
+// Ingest folds one replayed session/update frame into the projection; unknown kinds are ignored.
 func (p *EntryProjection) Ingest(kind marotte.ACPUpdateKind, raw json.RawMessage) {
 	switch kind {
 	case marotte.ACPUpdateSessionInfo:
@@ -196,9 +197,10 @@ func (p *EntryProjection) Turns() []ProjectedTurn {
 	if p.prompt != nil {
 		p.openTurn()
 	}
-	if len(p.heldSteering) > 0 {
+	if len(p.heldSteering) > 0 || len(p.heldHooks) > 0 {
 		p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
 		p.drainSteering()
+		p.drainHooks()
 	}
 	p.closeTurn()
 	p.sealCur()
@@ -610,6 +612,41 @@ func (p *EntryProjection) ingestInfo(raw json.RawMessage) {
 			modelRoutedPayload(u.Meta.Kiro.Message))
 	case infoKindModelFallback, infoKindModelFallbackPromoted:
 		p.ingestModelFallback(&u.Meta.Kiro)
+	default:
+		if h := u.Meta.Kiro.Hook; h != nil && h.Status != hookStatusRunning {
+			p.ingestHook(h, u.Meta.Kiro.subtask())
+		}
+	}
+}
+
+// heldHook is one replayed hook card waiting for its turn.
+type heldHook struct {
+	call marotte.EntryToolCall
+	lane string
+}
+
+// ingestHook files a hook's Hook fired card as the live path does (hookToolCall), in the open turn, else in the
+// next one to open.
+func (p *EntryProjection) ingestHook(h *hookUpdateBlock, lane string) {
+	wire := hookToolCall(h, p.frameTS(""), p.workDir)
+	hook := heldHook{call: marotte.EntryToolCallOf(&wire), lane: lane}
+	if p.cur == nil || p.closed {
+		p.heldHooks = append(p.heldHooks, hook)
+		return
+	}
+	p.appendHook(hook)
+}
+
+func (p *EntryProjection) appendHook(h heldHook) {
+	p.sealLane(h.lane)
+	p.appendEntry(marotte.EntryKindToolCall, h.call.ID, h.lane, h.call.Ts, h.call)
+}
+
+func (p *EntryProjection) drainHooks() {
+	held := p.heldHooks
+	p.heldHooks = nil
+	for _, h := range held {
+		p.appendHook(h)
 	}
 }
 
@@ -740,6 +777,7 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 		KASTurnID: kasTurn,
 	})
 	p.drainSteering()
+	p.drainHooks()
 }
 
 // closeTurn settles the newest turn and appends its turn_close when a turn_end reached it.
@@ -754,6 +792,7 @@ func (p *EntryProjection) closeTurn() {
 		return
 	}
 	p.closed = true
+	p.sealOutlivedJobs()
 	reason, kind := c.Reason, c.FailureKind
 	e := p.facts.engine
 	switch {
@@ -782,6 +821,29 @@ func (p *EntryProjection) closeTurn() {
 		footer.EngineErrorClass = turnlog.EngineClass(e.ErrorType, c.Outcome)
 	}
 	p.appendEntry(marotte.EntryKindTurnClose, p.newID(), "", p.facts.endTs, footer)
+}
+
+// sealOutlivedJobs gives a call whose job ended after the turn's end the live close's result (turnlog.closedResult):
+// KAS rewrites the stored result when the job ends, and live that end is a job_ended entry of its own.
+func (p *EntryProjection) sealOutlivedJobs() {
+	if p.facts.endTs == 0 {
+		return
+	}
+	for i := range p.cur {
+		e := &p.cur[i]
+		if e.Kind != marotte.EntryKindToolResult {
+			continue
+		}
+		var res marotte.EntryToolResult
+		if json.Unmarshal(e.Payload, &res) != nil || res.Job == nil || res.Job.End == nil ||
+			replayTS(res.Job.End.EndedAt) <= p.facts.endTs {
+			continue
+		}
+		p.rewritePayload(i, marotte.EntryToolResult{
+			Title: res.Title, Kind: res.Kind, Status: marotte.ToolCompleted, Input: res.Input,
+			Interaction: res.Interaction, Job: &marotte.BackgroundJob{ID: res.Job.ID},
+		})
+	}
 }
 
 // settle seals every lane's carry and aborts every tool call the replay never settled,
