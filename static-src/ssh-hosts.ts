@@ -12,6 +12,7 @@ import { confirm } from "./confirm.js";
 import { maybeEl } from "./dom.js";
 import { reconcile } from "./reconcile.js";
 import { spinnerEl } from "./spinner.js";
+import { holdUnsaved } from "./unsaved.js";
 import { copyClipboard } from "./actions/messages.js";
 import { serverSentence } from "./actions/server-sentence.js";
 import {
@@ -54,6 +55,8 @@ let editing: string | null = null;
 let generateForm: AddForm | null = null;
 let importForm: AddForm | null = null;
 let hostForm: AddForm | null = null;
+/** The host form's typed fields as it was last opened (blank, or the host being edited). */
+let hostOpened = "";
 
 const FIELD_LABELS: ReadonlyMap<string, string> = new Map([
   ["alias", "Alias"],
@@ -663,6 +666,19 @@ function setHostMode(alias: string | null): void {
   }
 }
 
+const HOST_TEXT_FIELDS = [
+  "ssh-host-alias",
+  "ssh-host-hostname",
+  "ssh-host-user",
+  "ssh-host-port",
+  "ssh-host-note",
+] as const;
+
+/** The host form's typed fields, joined, to compare with what it was opened with. */
+function hostTyped(): string {
+  return join(...HOST_TEXT_FIELDS.map((id) => input(id)?.value ?? ""));
+}
+
 function resetHostForm(): void {
   for (const id of ["ssh-host-alias", "ssh-host-hostname", "ssh-host-user", "ssh-host-note"]) {
     const f = input(id);
@@ -680,6 +696,7 @@ function resetHostForm(): void {
   }
   hostForm?.setError(null);
   setHostMode(null);
+  hostOpened = hostTyped();
 }
 
 function editHost(h: SSHHost): void {
@@ -697,6 +714,7 @@ function editHost(h: SSHHost): void {
   set("ssh-host-key", h.key);
   set("ssh-host-jump", h.proxy_jump);
   set("ssh-host-note", h.note);
+  hostOpened = hostTyped();
   hostForm?.setError(null);
   hostForm?.sync();
   input("ssh-host-hostname")?.focus();
@@ -753,6 +771,7 @@ export function initSSHSection(): void {
   const genName = input("ssh-generate-name");
   if (genName?.form != null) {
     const form = genName.form;
+    holdUnsaved("a key name to generate", () => genName.isConnected && genName.value !== "");
     generateForm = wireAddForm(form, {
       onSubmit: () => submitKey(form, generateForm, genName, null),
     });
@@ -761,6 +780,10 @@ export function initSSHSection(): void {
   const impKey = maybeEl<HTMLTextAreaElement>("ssh-import-key");
   if (impName?.form != null && impKey !== null) {
     const form = impName.form;
+    holdUnsaved(
+      "a key to import",
+      () => impName.isConnected && (impName.value !== "" || impKey.value !== ""),
+    );
     importForm = wireAddForm(form, {
       onSubmit: () => submitKey(form, importForm, impName, impKey),
     });
@@ -769,6 +792,11 @@ export function initSSHSection(): void {
   if (alias?.form != null) {
     const form = alias.form;
     const key = select("ssh-host-key");
+    hostOpened = hostTyped();
+    holdUnsaved(
+      "a host being added or edited",
+      () => alias.isConnected && hostTyped() !== hostOpened,
+    );
     hostForm = wireAddForm(form, {
       refuse: () => (view !== null && view.keys.length === 0 ? NO_KEY : null),
       ...(key === null ? {} : { refuses: key }),
@@ -793,4 +821,5 @@ export function _resetForTest(): void {
   generateForm = null;
   importForm = null;
   hostForm = null;
+  hostOpened = "";
 }

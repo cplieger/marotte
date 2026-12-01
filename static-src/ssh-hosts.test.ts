@@ -20,6 +20,7 @@ import { dispatch, emitBus, BUS_PAGE_RESUMED } from "./bus.js";
 import { confirm } from "./confirm.js";
 import * as toast from "./toast.js";
 import { _resetForTest, initSSHSection, refreshSSH } from "./ssh-hosts.js";
+import { _resetForTest as resetUnsaved, recheckUnsaved, unsavedOwners } from "./unsaved.js";
 import type { SSHHost, SSHKey, SSHView } from "./wire/types.gen.js";
 
 const FP = (c: string): string => "SHA256:" + c.repeat(43);
@@ -114,6 +115,7 @@ async function load(v: Partial<SSHView>): Promise<void> {
 beforeEach(() => {
   resetActionFramework();
   _resetForTest();
+  resetUnsaved();
   routes = new Map();
   calls = [];
   vi.mocked(confirm).mockClear();
@@ -415,6 +417,42 @@ describe("the host form", () => {
     expect(alias.readOnly).toBe(false);
     expect(cancel.hidden).toBe(true);
     expect(submit.textContent.trim()).toBe("Add host");
+  });
+});
+
+describe("typed input and a build reload", () => {
+  it("holds the page while a form has typed text, and lets go once it is cleared", async () => {
+    await load({ keys: [key()], hosts: [] });
+    expect(unsavedOwners()).toEqual([]);
+
+    fill($("#ssh-generate-name") as HTMLInputElement, "spare");
+    ($("#ssh-import-key") as HTMLTextAreaElement).value = "-----BEGIN";
+    recheckUnsaved();
+    fill($("#ssh-host-hostname") as HTMLInputElement, "10.0.0.9");
+    expect(unsavedOwners()).toEqual([
+      "a key name to generate",
+      "a key to import",
+      "a host being added or edited",
+    ]);
+
+    fill($("#ssh-generate-name") as HTMLInputElement, "");
+    ($("#ssh-import-key") as HTMLTextAreaElement).value = "";
+    fill($("#ssh-host-hostname") as HTMLInputElement, "");
+    expect(unsavedOwners()).toEqual([]);
+  });
+
+  it("holds an edit only once a field differs from the host it opened", async () => {
+    await load({ keys: [key()], hosts: [host()] });
+    button(row("web1"), "Edit")!.click();
+    recheckUnsaved();
+    expect(unsavedOwners()).toEqual([]);
+
+    fill($("#ssh-host-user") as HTMLInputElement, "ops");
+    expect(unsavedOwners()).toEqual(["a host being added or edited"]);
+
+    ($("#ssh-host-cancel") as HTMLButtonElement).click();
+    recheckUnsaved();
+    expect(unsavedOwners()).toEqual([]);
   });
 });
 

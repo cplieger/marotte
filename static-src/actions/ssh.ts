@@ -1,6 +1,7 @@
 // Settings → Integrations → SSH hosts: the /api/ssh writes. Every action renders its refusal inline, so none toasts.
 
 import { ActionError, apiAction } from "./index.js";
+import { seg } from "../path-segment.js";
 import type { ApiErrorDecision, ApiErrorInfo } from "./index.js";
 
 import {
@@ -86,7 +87,7 @@ export function sshFailureOf(err: { readonly cause?: unknown } | undefined): SSH
 }
 
 function hostPath(alias: string, op?: string): string {
-  const base = `/api/ssh/hosts/${encodeURIComponent(alias)}`;
+  const base = `/api/ssh/hosts/${seg(alias)}`;
   return op === undefined ? base : `${base}/${op}`;
 }
 
@@ -99,6 +100,7 @@ interface CreateKeyArgs {
 /** Generate or import a key pair. Sensitive: an import's args hold the private key, so the action log keeps no args. */
 export const createKey = apiAction<CreateKeyArgs, SSHKey>({
   name: "ssh.create_key",
+  effect: "write",
   sensitive: true,
   request: ({ name, privateKey }) => ({
     method: "POST",
@@ -113,9 +115,10 @@ export const createKey = apiAction<CreateKeyArgs, SSHKey>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
 export const deleteKey = apiAction<{ name: string }, void>({
   name: "ssh.delete_key",
+  effect: "write",
   request: ({ name }) => ({
     method: "DELETE",
-    path: `/api/ssh/keys/${encodeURIComponent(name)}`,
+    path: `/api/ssh/keys/${seg(name)}`,
   }),
   decodeError: decodeFailure,
   error: false,
@@ -123,6 +126,7 @@ export const deleteKey = apiAction<{ name: string }, void>({
 
 export const saveHost = apiAction<SSHHostInput, SSHView>({
   name: "ssh.save_host",
+  effect: "write",
   request: (input) => ({ method: "POST", path: "/api/ssh/hosts", body: input }),
   decode: (data) => decodeSSHView(data),
   decodeError: decodeFailure,
@@ -132,6 +136,7 @@ export const saveHost = apiAction<SSHHostInput, SSHView>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
 export const removeHost = apiAction<{ alias: string }, void>({
   name: "ssh.remove_host",
+  effect: "write",
   request: ({ alias }) => ({ method: "DELETE", path: hostPath(alias) }),
   decodeError: decodeFailure,
   error: false,
@@ -139,6 +144,7 @@ export const removeHost = apiAction<{ alias: string }, void>({
 
 export const scanHost = apiAction<{ alias: string }, SSHScan>({
   name: "ssh.scan_host",
+  effect: "read",
   request: ({ alias }) => ({ method: "POST", path: hostPath(alias, "scan"), body: {} }),
   decode: (data) => decodeSSHScan(data),
   decodeError: decodeFailure,
@@ -148,6 +154,7 @@ export const scanHost = apiAction<{ alias: string }, SSHScan>({
 /** Pin the fingerprints the person confirmed; a 409 `state_moved` carries the fresh scan. */
 export const trustHost = apiAction<{ alias: string; fingerprints: readonly string[] }, SSHScan>({
   name: "ssh.trust_host",
+  effect: "write",
   request: ({ alias, fingerprints }) => ({
     method: "POST",
     path: hostPath(alias, "trust"),
@@ -160,6 +167,7 @@ export const trustHost = apiAction<{ alias: string; fingerprints: readonly strin
 
 export const checkHost = apiAction<{ alias: string }, SSHCheck>({
   name: "ssh.check_host",
+  effect: "read",
   request: ({ alias }) => ({ method: "POST", path: hostPath(alias, "check"), body: {} }),
   decode: (data) => decodeSSHCheck(data),
   decodeError: decodeFailure,
