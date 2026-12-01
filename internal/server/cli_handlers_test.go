@@ -321,7 +321,7 @@ func processAlive(pid int) bool {
 }
 
 func TestHandleVersion_NamesTheConfigDir(t *testing.T) {
-	s := &Server{cliRunner: &fakeCLIRunner{stdout: "kiro-cli 2.0.0"}, cliTimeouts: defaultCLITimeouts(), configDir: "/data/marotte"}
+	s := &Server{configDir: "/data/marotte"}
 	rec := httptest.NewRecorder()
 
 	s.handleVersion(rec, httptest.NewRequest(http.MethodGet, "/api/version", nil))

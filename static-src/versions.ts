@@ -2,8 +2,8 @@ import { signal, type Signal } from "@cplieger/reactive";
 import { apiGet } from "./api-client.js";
 
 /** The wire shape of GET /api/version (internal/server/cli_handlers.go). Every
- *  field is optional: `kiro_cli` is omitted when the `--version` probe fails
- *  or times out, which is a normal state while the install is still running. */
+ *  field is optional: `kiro_cli` is omitted while the server has no active
+ *  kiro-cli version, which is a normal state while the install is still running. */
 interface VersionPayload {
   marotte?: string;
   kiro_cli?: string;
@@ -19,9 +19,9 @@ interface Versions {
 
 const EMPTY: Versions = { marotte: "", kiroCli: "" };
 
-/** Strip the program name kiro-cli prints with its version: the server passes raw `--version`
- *  stdout (`kiro-cli 2.20.2`), and every consumer already supplies the word. Only that exact leading
- *  token goes, so a bare number survives untouched. */
+/** Strip the program name the server answers with the version (`kiro-cli 2.20.2`, the shape
+ *  kiro-cli's `--version` prints), since every consumer already supplies the word. Only that exact
+ *  leading token goes, so a bare number survives untouched. */
 function bareKiroVersion(raw: string): string {
   const trimmed = raw.trim();
   const rest = trimmed.startsWith("kiro-cli ") ? trimmed.slice("kiro-cli ".length) : trimmed;

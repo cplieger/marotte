@@ -60,6 +60,8 @@ type Server struct {
 	// the spec GET carries no approvals.
 	specApprovals specApprovalReader
 	cliRunner     cliRunner
+	// kiroVersion is the install manager's active kiro-cli version; nil or "" means none.
+	kiroVersion func() string
 	// kiroDocs memoizes the .kiro inventory; a pointer so the zero Server needs no init.
 	kiroDocs *docsCache
 	tools    toolsSource
@@ -85,6 +87,7 @@ type Server struct {
 	sensitive filebrowse.Sensitive
 	// heldKiroPrefs keeps the user's value of each kiro-cli setting a lock pins.
 	heldKiroPrefs heldKiroPrefs
+	kiroSettings  kiroSettingsCache
 	// trustedProxies feeds clientIP; nil logs the unspoofable socket peer.
 	trustedProxies []netip.Prefix
 	acctUsage      acctUsageCache
@@ -190,6 +193,12 @@ func WithKiroCLI(resolvePath func() string, resolveEnv func() []string) Option {
 	return func(s *Server) {
 		s.cliRunner = &execCLIRunner{cliPath: resolvePath, env: resolveEnv}
 	}
+}
+
+// WithKiroVersion sets the resolver for the active kiro-cli version GET /api/version answers,
+// "" while none is active; unset, the answer names no kiro-cli version.
+func WithKiroVersion(version func() string) Option {
+	return func(s *Server) { s.kiroVersion = version }
 }
 
 // WithKiroReady sets the kiro-cli readiness verdict /healthz reports. Unset

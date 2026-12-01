@@ -382,7 +382,7 @@ export function initPostAuth(): void {
   // above stay (capability, degraded runtime, the agent engine).
   if (bootMode() === "full") {
     // The marotte + kiro-cli build pair. Fire-and-forget: the lines repaint through a
-    // signal, so nothing waits on the `--version` subprocess behind it.
+    // signal when the read lands.
     initStatusVersions();
     void loadVersions();
     // So the pickers have content before the first chat's session/new lands.

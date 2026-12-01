@@ -12,6 +12,7 @@ import (
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/sanitize"
@@ -28,10 +29,11 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	if s.configDir != "" {
 		payload["config_dir"] = s.configDir
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), s.cliTimeouts.Version)
-	defer cancel()
-	if out, err := s.cliRunner.Run(ctx, "--version"); err == nil {
-		payload["kiro_cli"] = strings.TrimSpace(string(out))
+	if s.kiroVersion != nil {
+		if v := s.kiroVersion(); v != "" {
+			// As `kiro-cli --version` prints it, the line the install manager took v from.
+			payload["kiro_cli"] = kirorelease.Name + " " + v
+		}
 	}
 	httpserver.WriteJSON(w, payload)
 }
@@ -70,9 +72,9 @@ func (s *Server) handleKiroSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // readKiroSettings answers GET /api/kiro-settings?keys=a,b,c (every allowlisted key when
-// absent) as {"settings": {key: value}}. One `settings list` spawn answers it, falling back
-// per key for a key it lacks (pre-2.20.2). ONE DEADLINE bounds every spawn; a key the
-// deadline beats answers "", rendered as the default.
+// absent) as {"settings": {key: value}} from the cached `settings list` document. A key the
+// document omits is unset and answers "", rendered as the default, as does every key when
+// kiro-cli cannot list.
 func (s *Server) readKiroSettings(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if unknownKiroSettingsQuery(q) {
@@ -84,16 +86,10 @@ func (s *Server) readKiroSettings(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "unknown setting key")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), s.cliTimeouts.Settings)
-	defer cancel()
-	listed := s.readKiroSettingsList(ctx)
+	listed := s.cachedKiroSettings(r.Context())
 	out := make(map[string]string, len(keys))
 	for _, key := range keys {
-		value, ok := listed[key]
-		if !ok {
-			value = s.readOneKiroSetting(ctx, key)
-		}
-		out[key] = value
+		out[key] = listed[key]
 	}
 	s.overlayHeldKiroPrefs(out)
 	httpserver.WriteJSON(w, map[string]any{"settings": out})
@@ -122,8 +118,7 @@ func (s *Server) overlayHeldKiroPrefs(out map[string]string) {
 func (s *Server) readKiroSettingsList(ctx context.Context) map[string]string {
 	out, truncated, err := s.cliRunner.RunStdoutCapped(ctx, settingsListMaxBytes, settingsListArgs...)
 	if err != nil {
-		slog.Debug("kiro-cli settings list failed; reading the requested keys one at a time",
-			"error", logsafe.Field(err.Error()))
+		slog.Debug("kiro-cli settings list failed", "error", logsafe.Field(err.Error()))
 		return nil
 	}
 	if truncated {
@@ -133,21 +128,10 @@ func (s *Server) readKiroSettingsList(ctx context.Context) map[string]string {
 	}
 	listed, err := parseKiroSettingsList(out)
 	if err != nil {
-		slog.Debug("kiro-cli settings list is not a JSON object; reading the requested keys one at a time",
-			"error", logsafe.Field(err.Error()))
+		slog.Debug("kiro-cli settings list is not a JSON object", "error", logsafe.Field(err.Error()))
 		return nil
 	}
 	return listed
-}
-
-// readOneKiroSetting reads a single setting with the per-key invocation, answering "" (unset)
-// when kiro-cli declines. The deadline is the caller's.
-func (s *Server) readOneKiroSetting(ctx context.Context, key string) string {
-	out, err := s.cliRunner.Run(ctx, "settings", key)
-	if err != nil {
-		return ""
-	}
-	return parseKiroSettingOutput(string(out))
 }
 
 // writeKiroSetting serves PUT /api/kiro-settings: one allowlisted key, one
@@ -189,7 +173,7 @@ func (s *Server) writeKiroSetting(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), s.cliTimeouts.Settings)
 	defer cancel()
-	out, err := s.cliRunner.Run(ctx, "settings", key, value)
+	out, err := s.runKiroSettingsWrite(ctx, "settings", key, value)
 	if err != nil {
 		// 502, not 200: the client classifies by STATUS, so a 200 read every refusal as success.
 		slog.Warn("kiro-cli settings write refused", "key", logsafe.Field(key), "error", logsafe.Field(err.Error()))
@@ -293,18 +277,16 @@ func (s *Server) applyKiroSettingLock(ctx context.Context, setting string, l mar
 }
 
 // readHeldKiroSetting reads the value a lock is about to overwrite: heldUnset when the listed
-// document lacks it, "" when kiro-cli cannot say. A failed list falls back to the per-key read,
-// which answers "" for unset too, so that lift keeps the organization's value.
+// document lacks it, "" when kiro-cli cannot list, so that lift keeps the organization's value.
 func (s *Server) readHeldKiroSetting(ctx context.Context, setting string) string {
-	cctx, cancel := context.WithTimeout(ctx, s.cliTimeouts.Settings)
-	defer cancel()
-	if listed := s.readKiroSettingsList(cctx); listed != nil {
-		if v, ok := listed[setting]; ok {
-			return v
-		}
-		return heldUnset
+	listed := s.refreshKiroSettings(ctx)
+	if listed == nil {
+		return ""
 	}
-	return s.readOneKiroSetting(cctx, setting)
+	if v, ok := listed[setting]; ok {
+		return v
+	}
+	return heldUnset
 }
 
 func (s *Server) restoreKiroSetting(ctx context.Context, setting, pref string) error {
@@ -313,13 +295,22 @@ func (s *Server) restoreKiroSetting(ctx context.Context, setting, pref string) e
 	}
 	cctx, cancel := context.WithTimeout(ctx, s.cliTimeouts.Settings)
 	defer cancel()
-	_, err := s.cliRunner.Run(cctx, "settings", "--delete", setting)
+	_, err := s.runKiroSettingsWrite(cctx, "settings", "--delete", setting)
 	return err
 }
 
 func (s *Server) runKiroSetting(ctx context.Context, setting, value string) error {
 	cctx, cancel := context.WithTimeout(ctx, s.cliTimeouts.Settings)
 	defer cancel()
-	_, err := s.cliRunner.Run(cctx, "settings", setting, value)
+	_, err := s.runKiroSettingsWrite(cctx, "settings", setting, value)
 	return err
+}
+
+// runKiroSettingsWrite is every write marotte makes through kiro-cli's settings command. It drops
+// the cache even on a refusal, which may have written part of the change, so a read that follows
+// it lists again, whether or not a watch saw the file move.
+func (s *Server) runKiroSettingsWrite(ctx context.Context, args ...string) ([]byte, error) {
+	out, err := s.cliRunner.Run(ctx, args...)
+	s.invalidateKiroSettings()
+	return out, err
 }

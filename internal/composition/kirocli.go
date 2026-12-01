@@ -223,6 +223,17 @@ func startKiroSettingsSeed(ctx context.Context, installed <-chan struct{}, seed 
 	})
 }
 
+// startKiroSettingsWatch starts the settings cache's cli.json watch. One that cannot start
+// leaves the cache on its expiry, so it warns and stops nothing.
+func startKiroSettingsWatch(watch func() (func(), error)) (stop func()) {
+	stop, err := watch()
+	if err != nil {
+		slog.Warn("kiro-cli settings watch did not start; settings re-read every minute", "error", err)
+		return nil
+	}
+	return stop
+}
+
 // engineSource is the agent engine's view of the kiro-cli runtime.
 type engineSource struct {
 	kiro  kiroRuntime
