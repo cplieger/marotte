@@ -100,18 +100,22 @@ groups:
       # pipe_death is a prompt the engine's own exit ended, which the engine
       # rules already cover. signin_outage is a prompt refused at once during
       # a known Kiro sign-in outage, which MarotteSignInFailing covers.
+      # throttled is the backend rate-limiting the account after its own retry
+      # layers spent their attempts: nothing to repair, and a busy day crosses
+      # any threshold on its own, so it is noise rather than a signal.
       - alert: MarottePromptFailures
         expr: |
-          sum without (class) (increase(marotte_prompt_failures_total{class!~"pipe_death|signin_outage"}[15m])) >= 5
+          sum without (class) (increase(marotte_prompt_failures_total{class!~"pipe_death|signin_outage|throttled"}[15m])) >= 5
         for: 0m
         labels:
           severity: warning
         annotations:
           summary: "marotte prompts keep failing"
           description: >
-            5 or more prompts failed in 15 minutes. Common causes are an
-            expired Kiro sign-in, a model the account cannot use and
-            throttling. The prompt failed log lines carry each failure's class.
+            5 or more prompts failed in 15 minutes, rate-limited ones left
+            out. Common causes are an expired Kiro sign-in, a model the
+            account cannot use and a refused request. The prompt failed log
+            lines carry each failure's class.
 
       - alert: MarotteSignInStagedCopyLeft
         expr: increase(marotte_signin_save_failures_total{reason="staged_copy_left"}[15m]) >= 1
