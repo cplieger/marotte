@@ -164,6 +164,7 @@ func TestHandleRun_CarriesTheRunsStepStarts(t *testing.T) {
 func hostedLeasedRun(t *testing.T, reply json.RawMessage) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
 	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ParentSessionID: testLaunchSession})
 	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
 	br.setCallResult(methodKiroWorkflowInspect, reply)

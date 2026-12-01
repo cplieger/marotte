@@ -1578,6 +1578,7 @@ func lostInvokeHub(t *testing.T) (*Runtime, *fakeBridge, *fakeConfirmer, error) 
 	t.Helper()
 	fc := &fakeConfirmer{}
 	h, _, br := newTestHub(WithTriggerConfirmer(fc))
+	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
 	br.mu.Lock()
 	delete(br.callResults, methodKiroWorkflowInvoke)
@@ -1659,6 +1660,7 @@ func triggeredRetryHub(t *testing.T, fc *fakeConfirmer, dir string) (*Runtime, *
 func triggeredRetryHubOn(t *testing.T, c TriggerConfirmer, dir string, o launchOrigin) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowRetry: json.RawMessage(`{}`),
 		methodKiroWorkflowList: json.RawMessage(`{"runs":[{"workflowId":"wf_1","name":"publish",` +

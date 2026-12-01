@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -98,30 +97,25 @@ func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
 	if !testsupport.Alone(t) {
 		return
 	}
-	// The x10 refresh runs for tens of seconds on a slow runner, long enough for a tick or a requery to land inside
-	// it and add its own allocations. No other test shares this process, so nothing else reads the periods.
-	attentionTickEvery, askRequery = time.Hour, time.Hour
 	for _, scale := range []int{1, 10} {
 		run := lanesRuns[scale]()
-		h, _ := hostedLeasedRun(t, run.inspect)
-		h.runs.log = newRunLog(t.TempDir())
-		rev := revOf(t, h)
-		startStepTurn(t, h, run.steps[0])
-		if heldRev(h) <= rev {
-			t.Fatalf("Setup: a step's first frame left the run at revision %d", rev)
-		}
+		// The runtime's timed loops allocate on the process's counters; on the bubble's clock none fires inside a
+		// measured call, however long a loaded host takes.
+		inBubble(t, fmt.Sprintf("x%d", scale), func(t *testing.T) {
+			h, _ := hostedLeasedRun(t, run.inspect)
+			h.runs.log = newRunLog(t.TempDir())
+			rev := revOf(t, h)
+			startStepTurn(t, h, run.steps[0])
+			if heldRev(h) <= rev {
+				t.Fatalf("Setup: a step's first frame left the run at revision %d", rev)
+			}
 
-		op := fmt.Sprintf("since read x%d", scale)
-		t.Run(op, func(t *testing.T) {
 			since := "since=" + strconv.FormatUint(rev, 10)
-			holdReadCost(t, op, testsupport.MeasureCost(201, func() { serveRun(t, h, since) }))
-		})
+			holdReadCost(t, fmt.Sprintf("since read x%d", scale), testsupport.MeasureCost(201, func() { serveRun(t, h, since) }))
 
-		// The client reads the glance again on every run_rev, and each is a revision the cache has not shaped.
-		op = fmt.Sprintf("glance read x%d", scale)
-		t.Run(op, func(t *testing.T) {
+			// The client reads the glance again on every run_rev, and each is a revision the cache has not shaped.
 			next := 1
-			holdReadCost(t, op, testsupport.MeasureCostAfter(testsupport.CostRuns(scale, 21, 3),
+			holdReadCost(t, fmt.Sprintf("glance read x%d", scale), testsupport.MeasureCostAfter(testsupport.CostRuns(scale, 21, 3),
 				func() {
 					before := heldRev(h)
 					startStepTurn(t, h, run.steps[next])
@@ -131,12 +125,9 @@ func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
 					}
 				},
 				func() { serveRun(t, h, "view=glance") }))
-		})
 
-		op = fmt.Sprintf("ask core refresh x%d", scale)
-		t.Run(op, func(t *testing.T) {
 			c := h.runs.cellFor("wf_1")
-			holdReadCost(t, op, testsupport.MeasureCost(testsupport.CostRuns(scale, 3, 1), func() {
+			holdReadCost(t, fmt.Sprintf("ask core refresh x%d", scale), testsupport.MeasureCost(testsupport.CostRuns(scale, 3, 1), func() {
 				if _, err := h.runs.refreshCell(t.Context(), c); err != nil {
 					t.Fatalf("refreshCell: %v", err)
 				}
@@ -150,6 +141,7 @@ func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
 func historySessions(t *testing.T, scale int) *Runtime {
 	t.Helper()
 	h, cs, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
 	type row struct {
 		SessionID string `json:"sessionId"`
 		Title     string `json:"title"`
@@ -199,7 +191,7 @@ func TestReadCost_SessionListingHoldsItsBudget(t *testing.T) {
 	}
 	for _, scale := range []int{1, 10} {
 		op := fmt.Sprintf("session listing x%d", scale)
-		t.Run(op, func(t *testing.T) {
+		inBubble(t, op, func(t *testing.T) {
 			h := historySessions(t, scale)
 			rec := httptest.NewRecorder()
 			h.handleSessionList(rec, httptest.NewRequest(http.MethodGet, "/api/sessions", http.NoBody))

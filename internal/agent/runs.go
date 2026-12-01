@@ -123,6 +123,11 @@ type Runs struct {
 	healBaseDelay         time.Duration
 	unattendedAskBudget   time.Duration
 	unattendedPauseBudget time.Duration
+	// settleQuiet, askPendingCeiling and askStopCeiling are the ask core's windows (defaultSettleQuiet,
+	// defaultAskPendingCeiling, defaultAskStopCeiling), per runtime as the gaps above.
+	settleQuiet       time.Duration
+	askPendingCeiling time.Duration
+	askStopCeiling    time.Duration
 	// revs mints every run read's revision (run_rev.go).
 	revs revMint
 	mu   sync.Mutex

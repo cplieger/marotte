@@ -48,7 +48,7 @@ func (rs *Runs) cellInput(c *askCell) attentionInput {
 	in := attentionInput{workflowID: c.workflowID, reply: c.reply, readFailed: c.readFailed, gone: c.gone, seq: rs.asks.attnSeq.Add(1)}
 	in.reachable = c.reply.OK && !c.readFailed
 	if c.reply.OK {
-		in.asks = workflow.OpenAsks(c.reply, c.runLogLocked(c.basis, epoch))
+		in.asks = workflow.OpenAsks(c.reply, c.runLogLocked(c.basis, epoch, rs.settleQuiet))
 	}
 	return in
 }

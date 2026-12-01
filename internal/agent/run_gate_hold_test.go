@@ -2570,6 +2570,7 @@ func agentRunOnChatAs(
 ) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, cs, br := newTestHub(opts...)
+	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	first.sessionID = session
 	e := fakeSourceOf(t, h).current()
