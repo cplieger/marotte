@@ -671,6 +671,19 @@ classifier from every chat on marotte's Approve for me profile until the user pi
 "on". Sending it needs a per-chat Approve for me choice in marotte first; until then
 the Approve for me profile's approve-for-me preset is the control, and the absent
 option leaves it untouched.`,
+	"capability.checksAutoApprovals": `WITHHELD. kiro-cli 3.8.0 reads _meta.kiro.checksAutoApprovals === true and,
+for a declaring client, turns each trust-classifier allow and each approve-for-me preset
+allow into a session/request_permission carrying _meta.kiro.autoApproval {decision:
+"allow", by}, for the client to accept or veto, instead of running the call at once.
+marotte's approval card does not read autoApproval, so declaring it would ask the user
+about every call the classifier already approved on the Approve for me profile.
+Sending it needs a card that shows an auto-approval as Kiro's decision with a veto first.`,
+	"capability.terminalInput": `WITHHELD. kiro-cli reads _meta.kiro.terminalInput === true to forward a
+background process's stdin writes to the client as _kiro/terminal/write. Nothing in
+kiro-cli 3.8.0 calls the background manager's writeInput, and terminal/create carries
+no interactive flag, so a client cannot tell which terminal would take input, and
+opening stdin on every terminal would hang every command that reads it. Sending it
+needs a caller and that flag first.`,
 	"setting.c2s": `SENT from "Kiro Code Analysis" (code_analysis_enabled, default off,
 matching KAS's own registry row kg("c2s","off",{hidden:true})). Value-gated, so
 off holds against any provider ramp. KAS reads c2s through its feature proxy to
@@ -768,15 +781,20 @@ choices (hidden models and their order) to the Model select it serves in configO
 marotte withholds the sharedModelPicker capability, so KAS would also hide those models.
 marotte's Model select reads whatever list KAS serves.`,
 	"env.KIRO_FEATURE_SANDBOX_ORG_SETTINGS_ENABLED": `Withheld because no marotte setting owns KAS's sandbox. KAS reads this arm from the
-environment alone at startup (sandbox_org_settings, default off); on, it reads the
-organization's sandbox settings and refuses client sandbox writes an org layer locks.
-marotte sends no sandbox config option, so unset keeps KAS's own default.`,
+environment alone at startup (sandbox_org_settings, default on from kiro-cli 3.8.0). On, the
+first stdio MCP spawn and the first command wait up to 10 s for the organization's sandbox
+settings, and client sandbox writes an org layer locks are refused. On a governed account, an
+organization sandbox requirement, a failed read or a read still pending at 10 s turns the
+sandbox on, which marotte's container cannot run, so KAS refuses every command and stdio MCP
+server with its own text on the card. marotte sends no sandbox config option, so unset keeps
+KAS's own default.`,
 	"env.KIRO_FEATURE_SANDBOX_UNIFIED_RULES_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
-The sandbox_unified_rules experiment (default off), which picks the unified or the
-legacy session sandbox rule model and gates the sandboxFsMode config option.
-marotte sends no sandbox config option and opens no sandbox, so the arm changes
-nothing it drives.`,
+The sandbox_unified_rules experiment (default on from kiro-cli 3.8.0), which picks the unified
+or the legacy session sandbox rule model and gates the sandboxFsMode config option. Outside a
+running sandbox the unified model only names a built-in agent's permission rules
+kas-agent-profile, which the sandbox path planner reads; marotte sends no sandbox config option
+and opens no sandbox, so the arm changes nothing it drives.`,
 	"env.KIRO_FEATURE_SKILL_NAME_QUALIFIERS_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The experiment value of the hidden skillNameQualifiers setting (default off),

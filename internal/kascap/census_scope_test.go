@@ -59,3 +59,13 @@ func TestGateSettingKeys_ReadsEachGateKey(t *testing.T) {
 		t.Errorf("gateSettingKeys = %v, want %v", got, want)
 	}
 }
+
+// The session builder's shape: a destructured clientMeta member renamed to a local is read in the binding's
+// block; an object literal passing clientMeta on, and a read of the same name past the block, name no key.
+func TestAliasedMetaKeys_ReadsTheDestructuredLocal(t *testing.T) {
+	src := `function Aya(t){let{homeDir:_,clientMeta:x,capabilities:C}=t;return f({checksAutoApprovals:x?.checksAutoApprovals===!0,h:x.hooks})}` +
+		`function B(t){return g({clientMeta:x,y:x.decoy})}function C(x){return x.outside}`
+	if got, want := aliasedMetaKeys(src), []string{"checksAutoApprovals", "hooks"}; !slices.Equal(got, want) {
+		t.Errorf("aliasedMetaKeys = %v, want %v", got, want)
+	}
+}

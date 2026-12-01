@@ -552,6 +552,18 @@ var table = []decl{
 		send:     false,
 	},
 	{
+		key:      "checksAutoApprovals",
+		door:     doorConnection,
+		resolver: resolverCapability,
+		send:     false,
+	},
+	{
+		key:      "terminalInput",
+		door:     doorConnection,
+		resolver: resolverCapability,
+		send:     false,
+	},
+	{
 		key:        "c2s",
 		door:       doorConnection,
 		resolver:   resolverSetting,

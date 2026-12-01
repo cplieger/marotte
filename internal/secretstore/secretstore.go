@@ -6,8 +6,8 @@
 // organization sign-in's `kiro.mcp.idp.<sha256 of issuer|client id>.session`. The grants (a
 // server's client, its first-party-document-refused record and tokens, and the organization
 // session) persist; every other key (the PKCE verifier, the discovery state, any kind KAS adds
-// later) is held in memory until ForgetSignInState, the lifetime KAS gives it with no client storage, so a spent verifier
-// or a stale authorization server never outlives its engine.
+// later) is held in memory until ForgetSignInState, the lifetime KAS gives it with no client
+// storage, so a spent verifier or a stale authorization server never outlives its engine.
 //
 // The grant lives in one file, <configDir>/mcp-secrets.json, mode 0600, written atomically:
 // `{"secrets": {"<key>": "<base64 value>"}}`. Base64 round-trips values byte-exactly; it is an

@@ -4,9 +4,9 @@ package agent
 // which a remote browser cannot reach: a server's on an ephemeral port (a declared redirectUri's own path, else
 // `/oauth/callback`), the organization sign-in's on the first free port of kiro-cli's fixed list, at `/oauth/callback`.
 // The user pastes the dead page's address and marotte replays the GET from inside, which completes only while that
-// listener waits; KAS sends the consent URL over _kiro/openExternalUrl. The pasted address is untrusted and that URL is the anchor: the dial target
-// comes from its `redirect_uri` and `state` must match, or this unauthenticated route injects authorization codes.
-// Rewriting redirect_uri fails RFC 6749 §4.1.3.
+// listener waits; KAS sends the consent URL over _kiro/openExternalUrl. The pasted address is untrusted and that URL
+// is the anchor: the dial target comes from its `redirect_uri` and `state` must match, or this unauthenticated route
+// injects authorization codes. Rewriting redirect_uri fails RFC 6749 §4.1.3.
 
 import (
 	"context"

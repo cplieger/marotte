@@ -52,6 +52,9 @@ var (
 	)
 	initBindLit = ".clientCapabilities?._meta?.kiro"
 
+	// clientMetaAliasRe matches a clientMeta member renamed to a local, `clientMeta:x`; group 1 is the local.
+	clientMetaAliasRe = regexp.MustCompile(`[{,]clientMeta:(` + jsIdent + `)[,}]`)
+
 	// flagHelperRe names a helper reading one flag off that block by a key parameter,
 	// `function f(t,e){let n=t.clientCapabilities?._meta?.kiro;return n!==null&&...&&Reflect.get(n,e)===!0}`;
 	// groups 2 and 3 must equal the receiver and groups 4 to 7 the local, which RE2 cannot say.
@@ -460,15 +463,16 @@ would record the emptiness as the new expectation.`, source)
 }
 
 // readCapabilityKeys returns every top-level _meta.kiro key the pinned agent
-// server reads from the client, from all four sites that read one.
+// server reads from the client, from every reader shape that reads one.
 func readCapabilityKeys(t *testing.T, src string) []string {
 	t.Helper()
 	resolved := requireNonEmpty(t, "resolveCapabilities body", resolvedBlockKeys(t, src))
 	stored := requireNonEmpty(t, "clientMeta reads", keysAround(clientMetaReadRe, "clientMeta", src))
 	adhoc := requireNonEmpty(t, "initialize-scope reads", initScopeKeys(t, src))
 	flagged := requireNonEmpty(t, "flag-helper reads", flagHelperKeys(src))
+	aliased := requireNonEmpty(t, "destructured clientMeta reads", aliasedMetaKeys(src))
 
-	all := slices.Concat(resolved, stored, adhoc, flagged)
+	all := slices.Concat(resolved, stored, adhoc, flagged, aliased)
 	slices.Sort(all)
 	return slices.Compact(all)
 }
@@ -537,17 +541,50 @@ func flagHelperKeys(src string) []string {
 	return slices.Compact(keys)
 }
 
+// aliasedMetaKeys returns the keys read off each local a destructuring binding takes from a clientMeta
+// member, `let{...,clientMeta:x,...}=t`, within the block that scopes the binding; an object literal
+// passing clientMeta on is no binding.
+func aliasedMetaKeys(src string) []string {
+	var keys []string
+	for _, m := range findAround(clientMetaAliasRe, "clientMeta:", src) {
+		open := enclosingBrace(src, m[2])
+		if open < 0 {
+			continue
+		}
+		end := open + len(jsBracketed(src, open))
+		head := src[:open]
+		declared := strings.HasSuffix(head, "let") || strings.HasSuffix(head, "var") || strings.HasSuffix(head, "const")
+		if !declared || end >= len(src) || src[end] != '=' {
+			continue
+		}
+		local := src[m[2]:m[3]]
+		keys = append(keys, keysIn(regexp.MustCompile(identStart+regexp.QuoteMeta(local)+`\??\.(`+jsIdent+`)`),
+			bindingScope(src, end))...)
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
+}
+
+// enclosingBrace returns the index of the innermost `{` whose balanced block holds pos, or -1.
+func enclosingBrace(src string, pos int) int {
+	floor := max(0, pos-bindingScopeReach)
+	for open := strings.LastIndexByte(src[:pos], '{'); open >= floor; open = strings.LastIndexByte(src[:open], '{') {
+		if body := jsBracketed(src, open); body != "" && open+len(body) > pos {
+			return open
+		}
+	}
+	return -1
+}
+
 // bindingScope returns src from pos to the end of the innermost block that encloses pos, which is
 // the lexical scope of a let binding made there. A read of the same name outside that block is a
 // different variable.
 func bindingScope(src string, pos int) string {
-	floor := max(0, pos-bindingScopeReach)
-	for open := strings.LastIndexByte(src[:pos], '{'); open >= floor; open = strings.LastIndexByte(src[:open], '{') {
-		if body := jsBracketed(src, open); body != "" && open+len(body) > pos {
-			return src[pos : open+len(body)]
-		}
+	open := enclosingBrace(src, pos)
+	if open < 0 {
+		return ""
 	}
-	return ""
+	return src[pos : open+len(jsBracketed(src, open))]
 }
 
 // readSettingKeys returns the _meta.kiro.settings keys the agent server reads through its eight

@@ -70,8 +70,8 @@ func toolLoaded(tc *ToolCall) []LoadedResource {
 	return nil
 }
 
-// loadTools load a resource by id; load_resource replaces the other two under KAS's
-// consolidate_disclosures experiment.
+// loadTools load a resource by id: load_resource from kiro-cli 3.8.0 on, tool_load and
+// disclose_context in older chats.
 var loadTools = map[string]bool{"tool_load": true, "disclose_context": true, "load_resource": true}
 
 // loadedIDs reads a load call's `id`, else an older call's `tool_ids`. A present `id` decides
