@@ -21,7 +21,6 @@ import (
 func runDefaultsHub(t *testing.T, opts ...Option) (*Runtime, *fakeBridge, *http.ServeMux) {
 	t.Helper()
 	h, _, br := newTestHub(opts...)
-	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_pick")
 	h.catalog.SetModels([]marotte.SessionModel{
 		{ID: "model-a", Name: "Model A", EffortTiers: []string{"low", "medium", "high"}},

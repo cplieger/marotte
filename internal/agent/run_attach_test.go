@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -440,11 +439,9 @@ func TestLaunchAttached_AnEngineOutlivingTheBudgetIsEngineSlow(t *testing.T) {
 	// Long enough for a loaded runner to finish the chat's door inside it: the after-the-door case needs that.
 	const engineSlowBudget = time.Second
 	for _, tc := range []struct {
-		arrange   func(t *testing.T, h *Runtime, br *fakeBridge)
-		name      string
-		prepareBy time.Duration
+		arrange func(t *testing.T, h *Runtime, br *fakeBridge)
+		name    string
 	}{
-		{name: "at the chat's record", prepareBy: time.Nanosecond, arrange: func(*testing.T, *Runtime, *fakeBridge) {}},
 		{name: "in the door", arrange: func(t *testing.T, _ *Runtime, br *fakeBridge) {
 			t.Helper()
 			gate := make(chan struct{})
@@ -462,9 +459,8 @@ func TestLaunchAttached_AnEngineOutlivingTheBudgetIsEngineSlow(t *testing.T) {
 			h, _, br := attachHub(t)
 			tc.arrange(t, h, br)
 
-			// The door cases block until the budget ends, so a long one still ends there, past the steps before it.
 			_, _, _, err := h.runs.launchAs(t.Context(), "bundled://publish", nil, marotte.RunDefaults{},
-				attachedLaunch(attachChat), &launchRequest{prepareBy: cmp.Or(tc.prepareBy, engineSlowBudget)})
+				attachedLaunch(attachChat), &launchRequest{prepareBy: engineSlowBudget})
 
 			if !errors.Is(err, errEngineSlow) {
 				t.Fatalf("launch = %v, want errEngineSlow", err)

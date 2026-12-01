@@ -66,16 +66,12 @@ func writeLaunchRefusal(w http.ResponseWriter, err error) bool {
 }
 
 // attachableChat refuses what the chat's record and tabs settle before anything is opened: an id no chat has, an
-// unreadable record, or a chat no tab shows, which is the user's closed chat. A read the prepare budget (pctx) cut
-// short is errEngineSlow, unless the caller's ctx ended first.
-func (rs *Runs) attachableChat(ctx, pctx context.Context, chatID marotte.ChatID) error {
+// unreadable record, or a chat no tab shows, which is the user's closed chat.
+func (rs *Runs) attachableChat(ctx context.Context, chatID marotte.ChatID) error {
 	if !ids.ValidChatID(string(chatID)) {
 		return refuseAttach(marotte.RunLaunchChatNotFound, fmt.Errorf("chat id %q is not a chat's", logsafe.Field(string(chatID))))
 	}
-	_, found, err := rs.chats.Lookup(pctx, chatID)
-	if slow := unanswered(ctx, err); errors.Is(slow, errEngineSlow) {
-		return slow
-	}
+	_, found, err := rs.chats.Lookup(ctx, chatID)
 	switch {
 	case err != nil:
 		return refuseAttach(marotte.RunLaunchChatSessionUnavailable, err)

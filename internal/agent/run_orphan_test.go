@@ -1208,7 +1208,6 @@ func autoResumable(t *testing.T, rs *Runs, workflowID string) (resume, read bool
 func orphanHub(t *testing.T, fc *fakeConfirmer, ids ...string) (h *Runtime, br *fakeBridge, cancelled func() []string) {
 	t.Helper()
 	h, _, br = newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
 	h.runs.confirmer = fc
 	rows := make([]map[string]any, 0, len(ids))
 	for _, id := range ids {

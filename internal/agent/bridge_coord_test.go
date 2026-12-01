@@ -50,7 +50,6 @@ func newRecordingStartHub(t *testing.T) (*Runtime, *testChatStore, *recordingSta
 	cs := newTestChatStore()
 	rb := newRecordingStartBridge()
 	h := newRuntimeOn(t.Context(), "/tmp/rec-start", fakeEngineOf(func() engineSession { return rb }, laneOf(rb)), cs)
-	t.Cleanup(func() { shutdownHub(t, h) })
 	cs.wire(h)
 	return h, cs, rb
 }

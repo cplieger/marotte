@@ -27,7 +27,6 @@ func closeTabHub(t *testing.T, opts ...Option) (*Runtime, *testChatStore, *fakeB
 		t.Fatalf("Setup: tab store: %v", err)
 	}
 	h, cs, br := newTestHub(append([]Option{WithTabs(st)}, opts...)...)
-	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	opened, err := h.Membership().OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c1"}, "op-open")
 	if err != nil {

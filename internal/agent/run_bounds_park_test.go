@@ -27,7 +27,6 @@ const (
 func agentRunOnChat(t *testing.T, id string, opts ...Option) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, cs, br := newTestHub(opts...)
-	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	br.sessionID = parkSession
 	h.insertBridgeNow(parkChat, testBridge(br, bridgeReady))

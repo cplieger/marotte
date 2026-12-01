@@ -18,7 +18,6 @@ func newDropHub(t *testing.T) (*Runtime, *recordingPush) {
 	fp := &recordingPush{sends: make(chan string, 4)}
 	fp.noSubs.Store(true)
 	h := newRuntimeOn(t.Context(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithPush(fp))
-	t.Cleanup(func() { shutdownHub(t, h) })
 	cs.wire(h)
 	return h, fp
 }

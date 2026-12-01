@@ -27,7 +27,6 @@ func openStep(t *testing.T, h *Runtime, workflowID string, path []string, sessio
 func stepFixture(t *testing.T, id string) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, _, br := newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
 	h.runs.log = newRunLog(t.TempDir())

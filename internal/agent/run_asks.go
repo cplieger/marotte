@@ -37,20 +37,20 @@ func scrubLog(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "\n", ""), "\r", "")
 }
 
-// defaultSettleQuiet is how long a live-looking run with nothing moving may read `settling` before it
+// settleQuiet is how long a live-looking run with nothing moving may read `settling` before it
 // reads `unsettled`: five times the longest admitted-answer-to-running window measured on
-// kiro-cli 2.29.1 (1,011 ms over 20 samples). Runs.settleQuiet carries it.
-const defaultSettleQuiet = 5 * time.Second
+// kiro-cli 2.29.1 (1,011 ms over 20 samples). A var for tests.
+var settleQuiet = 5 * time.Second
 
-// askRequery re-reads a run that holds an ask or a pending send; defaultAskPendingCeiling is about ten times
-// defaultSettleQuiet's measured window, after which an admitted answer whose turn never started stops blocking the
-// card; defaultAskStopCeiling is the browser's request budget; askVerbCeiling bounds resume, retry and pause behind
-// another verb's check.
-const (
-	askRequery               = 60 * time.Second
-	defaultAskPendingCeiling = 10 * time.Second
-	defaultAskStopCeiling    = clientRequestBudget
-	askVerbCeiling           = 5 * time.Second
+// Vars for tests. askRequery re-reads a run that holds an ask or a pending send; askPendingCeiling
+// is about ten times settleQuiet's measured window, after which an admitted answer whose turn never started
+// stops blocking the card; askStopCeiling is the browser's request budget; askVerbCeiling bounds
+// resume, retry and pause behind another verb's check.
+var (
+	askRequery        = 60 * time.Second
+	askPendingCeiling = 10 * time.Second
+	askStopCeiling    = clientRequestBudget
+	askVerbCeiling    = 5 * time.Second
 )
 
 // runAsks holds one cell per leased run. mu guards cells, transients, seq and every cell's last; a
@@ -334,9 +334,9 @@ func (c *askCell) basisLocked() askBasis {
 	return askBasis{steps: out, motion: c.lastMotion}
 }
 
-// runLogLocked is OpenAsks's second input: b, plus marotte's own requests as they stand now, quiet once nothing
-// moved for settleQuiet. The caller holds c.mu.
-func (c *askCell) runLogLocked(b askBasis, epoch string, settleQuiet time.Duration) workflow.RunLog {
+// runLogLocked is OpenAsks's second input: b, plus marotte's own requests as they stand now. The
+// caller holds c.mu.
+func (c *askCell) runLogLocked(b askBasis, epoch string) workflow.RunLog {
 	return workflow.RunLog{
 		Steps: b.steps, Epoch: epoch,
 		Stopping: c.stopping, Pending: c.pending != nil,
@@ -443,7 +443,7 @@ func (rs *Runs) republishLocked(ctx context.Context, c *askCell) askNotice {
 	if !c.reply.OK {
 		return askNotice{}
 	}
-	asks := workflow.OpenAsks(c.reply, c.runLogLocked(c.basis, rs.asks.epochNow(), rs.settleQuiet))
+	asks := workflow.OpenAsks(c.reply, c.runLogLocked(c.basis, rs.asks.epochNow()))
 	return rs.publishLocked(ctx, c, wireAsks(asks), c.last.Reachable)
 }
 
@@ -563,10 +563,10 @@ func (rs *Runs) refreshCell(ctx context.Context, c *askCell) (askRead, error) {
 	rs.readSaid(ctx, c, in, basis)
 	c.mu.Lock()
 	c.reply, c.raw, c.basis, c.readFailed, c.gone = in, raw, basis, false, false
-	asks := workflow.OpenAsks(in, c.runLogLocked(basis, rs.asks.epochNow(), rs.settleQuiet))
+	asks := workflow.OpenAsks(in, c.runLogLocked(basis, rs.asks.epochNow()))
 	c.settleOnReadLocked(in, asks)
 	// Settling can clear marotte's own holds, which are part of this snapshot.
-	asks = workflow.OpenAsks(in, c.runLogLocked(basis, rs.asks.epochNow(), rs.settleQuiet))
+	asks = workflow.OpenAsks(in, c.runLogLocked(basis, rs.asks.epochNow()))
 	n := rs.publishLocked(ctx, c, wireAsks(asks), true)
 	rs.armTimersLocked(c, asks)
 	held := attentionInput{workflowID: c.workflowID, reply: in, asks: asks, reachable: true, seq: rs.asks.attnSeq.Add(1)}
@@ -625,7 +625,7 @@ func (rs *Runs) armTimersLocked(c *askCell, asks []workflow.Ask) {
 	if !slices.ContainsFunc(asks, func(a workflow.Ask) bool { return a.Wait == marotte.RunAskSettling }) {
 		return
 	}
-	wait := max(rs.settleQuiet-time.Since(c.lastMotion), 0)
+	wait := max(settleQuiet-time.Since(c.lastMotion), 0)
 	c.quiet = time.AfterFunc(wait+time.Millisecond, func() { rs.kickCell(c) })
 }
 
@@ -938,7 +938,7 @@ func (c *askCell) sendingPending(p *pendingPrompt, session string) {
 }
 
 // repliedPending moves p to replied: it outlives the reply until the step's next turn_start, the
-// first wire evidence the loop took the words, or Runs.askPendingCeiling.
+// first wire evidence the loop took the words, or askPendingCeiling.
 func (rs *Runs) repliedPending(ctx context.Context, c *askCell, p *pendingPrompt) {
 	c.mu.Lock()
 	if c.pending != p {
@@ -960,7 +960,7 @@ func (rs *Runs) repliedPending(ctx context.Context, c *askCell, p *pendingPrompt
 		return
 	}
 	if rs.lifecycle != nil {
-		p.ceiling = rs.lifecycle.afterUnlessDraining(rs.askPendingCeiling, func() { rs.expirePending(c, p) })
+		p.ceiling = rs.lifecycle.afterUnlessDraining(askPendingCeiling, func() { rs.expirePending(c, p) })
 	}
 	c.mu.Unlock()
 }
@@ -984,7 +984,7 @@ func (rs *Runs) expirePending(c *askCell, p *pendingPrompt) {
 
 // stopSerialized sends a cancel or delete in order behind marotte's own sends on a leased run: it marks
 // the run stopping, waits for a pending answer to start its turn, and sends holding the serializer.
-// Past Runs.askStopCeiling it sends anyway, so an unattended run's deadline is never extended. send
+// Past askStopCeiling it sends anyway, so an unattended run's deadline is never extended. send
 // reports whether the stop may have landed; one that did not makes the run answerable again. A run
 // with no cell sends at once, unordered against a transient cell's step message.
 func (rs *Runs) stopSerialized(ctx context.Context, workflowID string, send func(context.Context) bool) {
@@ -993,7 +993,7 @@ func (rs *Runs) stopSerialized(ctx context.Context, workflowID string, send func
 		send(ctx)
 		return
 	}
-	sctx, cancel := context.WithTimeout(ctx, rs.askStopCeiling)
+	sctx, cancel := context.WithTimeout(ctx, askStopCeiling)
 	defer cancel()
 	held := c.acquire(sctx) == nil
 	rs.setStopping(ctx, c, true)

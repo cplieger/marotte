@@ -25,7 +25,6 @@ const silencePushBody = "No activity for 1 hour · a step is still running"
 func silentStep(t *testing.T, launch launchOrigin, ago time.Duration, opts ...Option) (*Runtime, *fakeBridge, time.Time) {
 	t.Helper()
 	h, _, br := newTestHub(opts...)
-	t.Cleanup(func() { shutdownHub(t, h) })
 	// The run-attention wake of a hung step is its own suite's (run_attention_test.go); here the launching chat has no
 	// session, and a wake would open one these hours-long bubbles never close.
 	h.runs.notifyChat = func(context.Context, marotte.ChatID, string) (command.NotifyReceipt, error) {

@@ -40,7 +40,6 @@ func retryReq(id string) *http.Request {
 func seedChatParentedRun(t *testing.T, openChat bool, nodes ...string) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, cs, br := newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowInspect: inspectLaunched(t, "wf_1", "aborted", "sess_owned", "publish"),
 		methodKiroWorkflowRetry:   retryReply(t, "wf_1", "running", nodes...),

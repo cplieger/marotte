@@ -199,7 +199,7 @@ func (rs *Runs) launchTarget(
 	ctx, pctx context.Context, source string, inputs map[string]string, o *launchOrigin,
 ) (marotte.Recipe, error) {
 	if o.origin == runlease.OriginAttached {
-		if err := rs.attachableChat(ctx, pctx, marotte.ChatID(o.chatID)); err != nil {
+		if err := rs.attachableChat(pctx, marotte.ChatID(o.chatID)); err != nil {
 			return marotte.Recipe{}, err
 		}
 	}

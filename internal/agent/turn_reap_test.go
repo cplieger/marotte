@@ -16,7 +16,6 @@ import (
 func newCompactionReapFixture(t *testing.T) (*Runtime, string, *turnlog.Turn, context.Context) {
 	t.Helper()
 	h, cs, _ := newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	pctx, cancel := context.WithCancelCause(t.Context())
 	t.Cleanup(func() { cancel(nil) })

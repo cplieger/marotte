@@ -37,12 +37,12 @@ func recordedReply(t *testing.T, name string) json.RawMessage {
 
 // askCoreHub is a hub whose run wf_1 is leased and hosted by its own host session, with a push that
 // records retractions.
-func askCoreHub(t *testing.T, workflowID string, reply json.RawMessage, opts ...Option) (*Runtime, *fakeBridge, *askPush) {
+func askCoreHub(t *testing.T, workflowID string, reply json.RawMessage) (*Runtime, *fakeBridge, *askPush) {
 	t.Helper()
 	cs := newTestChatStore()
 	br := newFakeBridge()
 	fp := &askPush{}
-	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs, append([]Option{WithPush(fp)}, opts...)...)
+	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs, WithPush(fp))
 	h.runs.cancelRetryBase = time.Hour
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -205,7 +205,7 @@ func TestRunAsks_SettlingTurnsUnsettledOnlyAfterTheQuietWindow(t *testing.T) {
 	}
 	c := h.runs.asks.get("wf_1")
 	c.mu.Lock()
-	c.lastMotion = time.Now().Add(-h.runs.settleQuiet)
+	c.lastMotion = time.Now().Add(-settleQuiet)
 	c.mu.Unlock()
 	if got := readNow(t, h, "wf_1").asks[0].Wait; got != marotte.RunAskUnsettled {
 		t.Errorf("after the quiet window = %q, want unsettled, so an agent retrying /answer gets a final code", got)
@@ -214,8 +214,10 @@ func TestRunAsks_SettlingTurnsUnsettledOnlyAfterTheQuietWindow(t *testing.T) {
 
 // settling becomes final with no frame and no request: the quiet window's own timer re-reads.
 func TestRunAsks_SettlingTurnsUnsettledOnItsOwnTimer(t *testing.T) {
-	h, _, _ := askCoreHub(t, "wf_1", inspectAsk(t, "wf_1", marotte.RunStatusRunning, parkedStep("review", "sess_step")),
-		func(h *Runtime) { h.runs.settleQuiet = 200 * time.Millisecond })
+	old := settleQuiet
+	settleQuiet = 200 * time.Millisecond
+	t.Cleanup(func() { settleQuiet = old })
+	h, _, _ := askCoreHub(t, "wf_1", inspectAsk(t, "wf_1", marotte.RunStatusRunning, parkedStep("review", "sess_step")))
 	c := h.runs.cellFor("wf_1")
 	c.mu.Lock()
 	c.lastMotion = time.Now()
@@ -358,8 +360,10 @@ func TestRunAsks_PendingEndsWhenTheStepsTurnStarts(t *testing.T) {
 
 // An admitted answer whose turn_start never arrives stops blocking the card after the ceiling.
 func TestRunAsks_PendingHasACeiling(t *testing.T) {
-	h, _, _ := askCoreHub(t, "wf_1", inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step")),
-		func(h *Runtime) { h.runs.askPendingCeiling = 20 * time.Millisecond })
+	old := askPendingCeiling
+	askPendingCeiling = 20 * time.Millisecond
+	t.Cleanup(func() { askPendingCeiling = old })
+	h, _, _ := askCoreHub(t, "wf_1", inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step")))
 	askID := readNow(t, h, "wf_1").asks[0].ID
 	if err := h.runs.answerInput(t.Context(), "wf_1", askID, "teal", nil); err != nil {
 		t.Fatalf("answer = %v", err)
@@ -372,10 +376,12 @@ func TestRunAsks_PendingHasACeiling(t *testing.T) {
 	})
 }
 
-// A stop waits for marotte's admitted answer, at most its runtime's askStopCeiling, then stops anyway.
+// A stop waits for marotte's admitted answer, at most askStopCeiling, then stops anyway.
 func TestRunAsks_AStopWaitsForAPendingAnswerWithinItsCeiling(t *testing.T) {
-	h, _, _ := askCoreHub(t, "wf_1", inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step")),
-		func(h *Runtime) { h.runs.askStopCeiling = 50 * time.Millisecond })
+	old := askStopCeiling
+	askStopCeiling = 50 * time.Millisecond
+	t.Cleanup(func() { askStopCeiling = old })
+	h, _, _ := askCoreHub(t, "wf_1", inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step")))
 	c := h.runs.cellFor("wf_1")
 	h.runs.registerPending(t.Context(), c)
 
@@ -385,7 +391,7 @@ func TestRunAsks_AStopWaitsForAPendingAnswerWithinItsCeiling(t *testing.T) {
 	if !sent {
 		t.Fatal("the stop never went out")
 	}
-	if waited := time.Since(start); waited < h.runs.askStopCeiling {
+	if waited := time.Since(start); waited < askStopCeiling {
 		t.Errorf("the stop went out after %v, before the pending answer's ceiling", waited)
 	}
 }

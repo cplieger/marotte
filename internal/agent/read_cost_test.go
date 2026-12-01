@@ -99,9 +99,10 @@ func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
 	}
 	for _, scale := range []int{1, 10} {
 		run := lanesRuns[scale]()
-		// The runtime's timed loops allocate on the process's counters; on the bubble's clock none fires inside a
-		// measured call, however long a loaded host takes.
-		inBubble(t, fmt.Sprintf("x%d", scale), func(t *testing.T) {
+		// Each operation builds its own hosted run inside its own bubble. The runtime's timed loops allocate on the
+		// process's counters (the attention tick adds 52,211 to one x10 refresh); on the bubble's clock none fires
+		// inside a measured call, however long a loaded host takes, and no package var is swapped to make it so.
+		hosted := func(t *testing.T) (*Runtime, uint64) {
 			h, _ := hostedLeasedRun(t, run.inspect)
 			h.runs.log = newRunLog(t.TempDir())
 			rev := revOf(t, h)
@@ -109,13 +110,22 @@ func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
 			if heldRev(h) <= rev {
 				t.Fatalf("Setup: a step's first frame left the run at revision %d", rev)
 			}
+			return h, rev
+		}
 
+		op := fmt.Sprintf("since read x%d", scale)
+		inBubble(t, op, func(t *testing.T) {
+			h, rev := hosted(t)
 			since := "since=" + strconv.FormatUint(rev, 10)
-			holdReadCost(t, fmt.Sprintf("since read x%d", scale), testsupport.MeasureCost(201, func() { serveRun(t, h, since) }))
+			holdReadCost(t, op, testsupport.MeasureCost(201, func() { serveRun(t, h, since) }))
+		})
 
-			// The client reads the glance again on every run_rev, and each is a revision the cache has not shaped.
+		// The client reads the glance again on every run_rev, and each is a revision the cache has not shaped.
+		op = fmt.Sprintf("glance read x%d", scale)
+		inBubble(t, op, func(t *testing.T) {
+			h, _ := hosted(t)
 			next := 1
-			holdReadCost(t, fmt.Sprintf("glance read x%d", scale), testsupport.MeasureCostAfter(testsupport.CostRuns(scale, 21, 3),
+			holdReadCost(t, op, testsupport.MeasureCostAfter(testsupport.CostRuns(scale, 21, 3),
 				func() {
 					before := heldRev(h)
 					startStepTurn(t, h, run.steps[next])
@@ -125,9 +135,13 @@ func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
 					}
 				},
 				func() { serveRun(t, h, "view=glance") }))
+		})
 
+		op = fmt.Sprintf("ask core refresh x%d", scale)
+		inBubble(t, op, func(t *testing.T) {
+			h, _ := hosted(t)
 			c := h.runs.cellFor("wf_1")
-			holdReadCost(t, fmt.Sprintf("ask core refresh x%d", scale), testsupport.MeasureCost(testsupport.CostRuns(scale, 3, 1), func() {
+			holdReadCost(t, op, testsupport.MeasureCost(testsupport.CostRuns(scale, 3, 1), func() {
 				if _, err := h.runs.refreshCell(t.Context(), c); err != nil {
 					t.Fatalf("refreshCell: %v", err)
 				}
