@@ -118,6 +118,24 @@ The agent's shell commands carry the chat's session ID as `KIRO_SESSION_ID`. In 
 
 Reported as [kirodotdev/Kiro#12427](https://github.com/kirodotdev/Kiro/issues/12427), open. marotte has no workaround, because kiro-cli sets the variable itself. Until it changes, a forked or branched chat cannot read its own ID, so address requests and messages only to chats that were not forked or branched.
 
+### Skipping a question reads to the agent as yes
+
+When the agent asks you a question and you choose **Skip**, kiro-cli tells the agent "User is ready to move on to the next phase". kiro-cli's own description of its question tool tells the agent to take that as a yes. The agent can then go ahead as if you had agreed, for example with a change it asked your permission for.
+
+Reported as [kirodotdev/Kiro#12637](https://github.com/kirodotdev/Kiro/issues/12637), open. marotte sends kiro-cli the skip the way kiro-cli defines it, and has no workaround. To decline, type your answer, such as "no", instead of choosing **Skip**.
+
+## MCP servers
+
+### A server whose sign-in renewal was refused offers no Sign in
+
+kiro-cli renews the sign-in of a remote MCP server with a token it stored when you signed in. Most sign-in services refuse an expired or revoked token with an answer kiro-cli recognises, and the server's row then offers **Sign in**. Some refuse it with an answer kiro-cli does not recognise, such as a bare 401 status. kiro-cli then reports the server as failed, and its row on the MCP page shows kiro-cli's message, for example:
+
+`Failed to start. Sign-in for <name> could not be refreshed (token endpoint answered 401). The sign-in is kept; retry the server when the token endpoint answers again.`
+
+The row offers **Reconnect**, which sends the refused token again, and no **Sign in**. Removing the server and adding it back with the same settings brings the refused sign-in back too.
+
+Reported as [kirodotdev/Kiro#12638](https://github.com/kirodotdev/Kiro/issues/12638), open. kiro-cli marks this failure only in its English message, and marotte offers **Sign in** only for a server kiro-cli reports as waiting for a sign-in. marotte has no workaround.
+
 ## Skills
 
 ### A skill with a long description or an underscore in its name never loads
@@ -145,6 +163,12 @@ Reported as [kirodotdev/Kiro#11863](https://github.com/kirodotdev/Kiro/issues/11
 When a step reports or a run finishes while the chat that launched it is replying, the result waits for the agent to read it. When the reply ends with an error, or kiro-cli stops carrying unread messages into it, before the agent reads the result, the agent never gets it and keeps waiting for it.
 
 Reported as [kirodotdev/Kiro#11857](https://github.com/kirodotdev/Kiro/issues/11857), open. marotte labels the lost result "Workflow result not delivered" in the chat. While a workflow result waits beside your unread messages, marotte deletes them only all together, and that drops the result too. Ask the agent to check the run when it keeps waiting.
+
+### Two finished runs with one name show no link to their run
+
+When a run the chat started finishes while the agent is replying, kiro-cli gives the agent a note about it. The chat shows the note with the run's name as a button that opens the run. kiro-cli names the run in the note only by its label, or by its workflow's name when it has no label. When two runs with the same name finish before the agent reads either note, both notes show without that button. The agent cannot tell from the notes which run finished. Its tools look a run up only by its ID, so after a compaction the agent may be unable to find the run a note names.
+
+Reported as [kirodotdev/Kiro#12636](https://github.com/kirodotdev/Kiro/issues/12636), open. marotte matches a note to its run by the name the note quotes, because kiro-cli sends no other detail they share. Until kiro-cli names the run's ID, ask the agent to give each run it starts a label of its own.
 
 ### A workflow step fails while marotte is signed out
 
