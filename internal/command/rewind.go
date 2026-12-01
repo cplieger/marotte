@@ -15,7 +15,6 @@ import (
 
 	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -233,14 +232,12 @@ func explainRevertRefusal(kasMessageID string, err error) error {
 
 // cmdSetEffort sets the chat's reasoning-effort level: switched in place on a running session,
 // persisted on the chat and applied to later sessions through SessionOpts.Effort. A bridgeless chat
-// auto-creates like cmdSetMode. The level is recorded LAST as the new-chat seed for this model, so
-// a refused level is never remembered. Serialized with cmdSetThinking through configLocks.
+// auto-creates like cmdSetMode. The level is saved LAST as this model's kiro-cli default, so a
+// refused level is never remembered. Serialized with cmdSetThinking through configLocks.
 func cmdSetEffort(
 	ctx context.Context,
 	bridges bridgeAccess,
 	chats chatStore,
-	bus broadcaster,
-	ws Workspace,
 	recorder effortRecorder,
 	configLocks *keylock.Set[marotte.ChatID],
 	cmd *marotte.ClientCommand,
@@ -274,8 +271,8 @@ func cmdSetEffort(
 	if changed {
 		recorder.PersistEffortChange(ctx, cmd.ChatID, model, p.Level)
 	}
-	if recorder.EffortSeedable(model, p.Level) {
-		RecordEffortSeed(ctx, bus, ws.ConfigDir, model, p.Level)
+	if model != "" {
+		recorder.RememberEffort(ctx, model, p.Level)
 	}
 	return responseWith(map[string]any{"level": p.Level}), nil
 }
@@ -335,32 +332,4 @@ func persistEffortPick(
 		return true
 	}))
 	return model, changed, err
-}
-
-// RecordEffortSeed remembers level as model's next new-chat level (settings.KeyLastEffortByModel),
-// after the pick landed. A failure only logs; an empty model is skipped.
-func RecordEffortSeed(ctx context.Context, bus broadcaster, configDir, model string, level marotte.EffortLevel) {
-	if configDir == "" || model == "" {
-		return
-	}
-	if _, err := settings.Update(ctx, configDir, func(doc map[string]json.RawMessage) error {
-		byModel := map[string]string{}
-		if raw, ok := doc[settings.KeyLastEffortByModel]; ok {
-			// A value that does not decode is one the effective-settings reader
-			// already ignores, so replacing it repairs the key rather than losing
-			// a level anything could read.
-			if err := json.Unmarshal(raw, &byModel); err != nil {
-				byModel = map[string]string{}
-			}
-		}
-		byModel[model] = string(level)
-		raw, err := json.Marshal(byModel)
-		if err != nil {
-			return err
-		}
-		doc[settings.KeyLastEffortByModel] = raw
-		return nil
-	}, bus.Broadcast); err != nil {
-		slog.Warn("effort seed not recorded", "model", model, "level", level, keyError, err)
-	}
 }

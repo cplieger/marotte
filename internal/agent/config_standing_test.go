@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +18,11 @@ import (
 
 // standingReply is a getState answer holding one displaced agent read from each file in uris.
 func standingReply(uris ...string) json.RawMessage {
+	return standingReplyWithSkills(nil, uris...)
+}
+
+// standingReplyWithSkills is standingReply plus one active skill read from each SKILL.md in skills.
+func standingReplyWithSkills(skills []string, uris ...string) json.RawMessage {
 	items := make([]map[string]any, 0, len(uris))
 	for _, uri := range uris {
 		items = append(items, map[string]any{
@@ -26,9 +32,20 @@ func standingReply(uris ...string) json.RawMessage {
 			"value":    map[string]any{"name": "reviewer"},
 		})
 	}
+	skillItems := make([]map[string]any, 0, len(skills))
+	for _, uri := range skills {
+		skillItems = append(skillItems, map[string]any{
+			"layer":    "workspace",
+			"standing": map[string]any{"kind": "active"},
+			"readFrom": map[string]any{"uri": "file://" + uri},
+		})
+	}
 	raw, _ := json.Marshal(map[string]any{
-		"layers":    []map[string]any{{"id": "user-local", "name": "Local Settings (~/.kiro)"}},
-		"resources": []map[string]any{{"type": "agent", "items": items}},
+		"layers": []map[string]any{{"id": "user-local", "name": "Local Settings (~/.kiro)"}},
+		"resources": []map[string]any{
+			{"type": "agent", "items": items},
+			{"type": "skill", "items": skillItems},
+		},
 	})
 	return raw
 }
@@ -37,6 +54,7 @@ func standingReply(uris ...string) json.RawMessage {
 type standingFixture struct {
 	c          *configStanding
 	lt         *lifetime
+	fail       error
 	reply      json.RawMessage
 	broadcasts atomic.Int32
 	fetches    atomic.Int32
@@ -47,10 +65,13 @@ func newStandingFixture(t *testing.T) *standingFixture {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &standingFixture{lt: &lifetime{shutdownCtx: ctx, shutdownCancel: cancel, done: make(chan struct{})}}
-	f.c = newConfigStanding(f.lt, func(context.Context) (json.RawMessage, error) {
+	f.c = newConfigStanding(f.lt, "work/.kiro", func(context.Context) (json.RawMessage, error) {
 		f.fetches.Add(1)
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.fail != nil {
+			return nil, f.fail
+		}
 		return f.reply, nil
 	}, func(context.Context) { f.broadcasts.Add(1) })
 	t.Cleanup(func() { cancel(); f.lt.inflight.Wait() })
@@ -194,5 +215,71 @@ func TestAgentLoadErrors_ClearOnlyTheChangedFile(t *testing.T) {
 	})
 	if !slices.Equal(got, []string{b[1:]}) {
 		t.Errorf("load errors after a.json changed = %v, want only b.json's", got)
+	}
+}
+
+func TestConfigStanding_ResponseCarriesTheLoadedSetOfTheLastRead(t *testing.T) {
+	t.Parallel()
+	f := newStandingFixture(t)
+	if got := f.c.response().Loaded; got != nil {
+		t.Fatalf("loaded before any read = %+v, want nil", got)
+	}
+	issued := time.Date(2026, 11, 20, 1, 0, 0, 0, time.UTC)
+	f.c.now = func() time.Time { return issued }
+	f.answer(standingReplyWithSkills([]string{"/work/.kiro/skills/a/SKILL.md"}, "/work/.kiro/agents/r.json"))
+	f.c.fetch = func(ctx context.Context) (json.RawMessage, error) {
+		// The clock moves while the read runs: ReadAt is when it was issued.
+		f.c.now = func() time.Time { return issued.Add(time.Minute) }
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.reply, nil
+	}
+	f.refetch()
+	want := marotte.LoadedFiles{
+		Scope:  "work/.kiro",
+		Keys:   []string{"work/.kiro/agents/r.json", "work/.kiro/skills/a/SKILL.md"},
+		ReadAt: issued,
+	}
+	assertLoaded := func(when string) {
+		t.Helper()
+		got := f.c.response().Loaded
+		if got == nil || got.Scope != want.Scope || !slices.Equal(got.Keys, want.Keys) || !got.ReadAt.Equal(want.ReadAt) {
+			t.Errorf("loaded %s = %+v, want %+v", when, got, want)
+		}
+	}
+	assertLoaded("after a read")
+	f.c.fetch = func(context.Context) (json.RawMessage, error) { return nil, errors.New("engine gone") }
+	f.refetch()
+	assertLoaded("after a failed read")
+}
+
+func TestConfigStanding_AMovedLoadedSetBroadcasts(t *testing.T) {
+	t.Parallel()
+	f := newStandingFixture(t)
+	agent := "/work/.kiro/agents/r.json"
+	f.answer(standingReplyWithSkills([]string{"/work/.kiro/skills/a/SKILL.md"}, agent))
+	f.refetch()
+	f.refetch()
+	if n := f.broadcasts.Load(); n != 1 {
+		t.Fatalf("broadcasts after two equal reads = %d, want 1", n)
+	}
+	f.answer(standingReplyWithSkills(nil, agent))
+	f.refetch()
+	if n := f.broadcasts.Load(); n != 2 {
+		t.Errorf("broadcasts after the skill left the loaded set = %d, want 2 although the standing did not move", n)
+	}
+}
+
+func TestWorkspaceNotify_ProgressiveContextRefetchesStanding(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	before := countCalls(br, methodKiroConfigurationGet)
+	if !h.dispatchWorkspace(t.Context(), "", &marotte.RPCResponse{Method: methodV3ProgressiveContext, Params: json.RawMessage(`{}`)}) {
+		t.Fatal("progressiveContext was not claimed as a workspace notification")
+	}
+	h.lifecycle.inflight.Wait()
+	if got := countCalls(br, methodKiroConfigurationGet) - before; got != 1 {
+		t.Errorf("getState calls after progressiveContext = %d, want 1", got)
 	}
 }

@@ -1,0 +1,298 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/cplieger/marotte/internal/command"
+	"github.com/cplieger/marotte/internal/marotte"
+)
+
+// recordContext records every _kiro/session/context call b is sent, installed before b serves a door; the reader it
+// returns lists their params in call order.
+func recordContext(b *fakeBridge) func() []map[string]any {
+	var mu sync.Mutex
+	var sent []map[string]any
+	b.onCallFails = func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
+		if method == marotte.MethodSessionContext {
+			mu.Lock()
+			sent = append(sent, p)
+			mu.Unlock()
+		}
+		return nil, nil, false, nil
+	}
+	return func() []map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(sent)
+	}
+}
+
+// contextStore answers _kiro/session/context as KAS's handleContext does: paths kept as the exact strings added,
+// removed only by that same string.
+func contextStore(b *fakeBridge) {
+	var mu sync.Mutex
+	held := map[string]bool{}
+	b.setOnCall(func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method != marotte.MethodSessionContext {
+			return nil, nil, false
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		path, _ := p["path"].(string)
+		var r marotte.SessionContextResult
+		switch p["subcommand"] {
+		case marotte.SessionContextAdd:
+			r = marotte.SessionContextResult{Success: true, Message: "Added '" + path + "' to context"}
+			if held[path] {
+				r.Message = "'" + path + "' is already in context"
+			}
+			held[path] = true
+		case marotte.SessionContextRemove:
+			r = marotte.SessionContextResult{Success: true, Message: "'" + path + "' is not in context"}
+			if held[path] {
+				r.Message = "Removed '" + path + "' from context"
+				delete(held, path)
+			}
+		}
+		raw, _ := json.Marshal(r)
+		return raw, nil, true
+	})
+}
+
+func editContext(t *testing.T, h *Runtime, edit marotte.EditContextCommand) marotte.EditContextResult {
+	t.Helper()
+	res, err := h.EditContext(t.Context(), "c1", edit)
+	if err != nil {
+		t.Fatalf("EditContext(%+v): %v", edit, err)
+	}
+	return res
+}
+
+func TestEditContext_AddSendsTheResolvedAbsolutePath(t *testing.T) {
+	br := newFakeBridge()
+	contextParams := recordContext(br)
+	h, cs := botRuntime(t, br)
+	seedModeChat(t, cs, "c1", false, true)
+
+	res := editContext(t, h, marotte.EditContextCommand{Subcommand: "add", Paths: []string{"docs/a.md"}})
+
+	sent := contextParams()
+	want := map[string]any{"sessionId": botSessionID(t, cs, "c1"), "subcommand": "add", "path": "/tmp/work/docs/a.md"}
+	if len(sent) != 1 || !jsonEqual(t, sent[0], want) {
+		t.Errorf("sent %v, want one %v", sent, want)
+	}
+	if len(res.Lines) != 1 || res.Lines[0].Path != "/tmp/work/docs/a.md" || !res.Lines[0].Success {
+		t.Errorf("lines = %+v, want one successful line for /tmp/work/docs/a.md", res.Lines)
+	}
+}
+
+func TestEditContext_RemoveMatchesARelativeAdd(t *testing.T) {
+	for _, tc := range []struct{ name, remove string }{
+		{"removed as typed", "docs/a.md"},
+		{"removed by its absolute path", "/tmp/work/docs/a.md"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			br := newFakeBridge()
+			contextStore(br)
+			h, cs := botRuntime(t, br)
+			seedModeChat(t, cs, "c1", false, true)
+
+			editContext(t, h, marotte.EditContextCommand{Subcommand: "add", Paths: []string{"docs/a.md"}})
+			res := editContext(t, h, marotte.EditContextCommand{Subcommand: "remove", Paths: []string{tc.remove}})
+
+			want := marotte.ContextFileLine{Path: "/tmp/work/docs/a.md", Message: "Removed '/tmp/work/docs/a.md' from context", Success: true}
+			if len(res.Lines) != 1 || res.Lines[0] != want {
+				t.Errorf("lines = %+v, want %+v", res.Lines, want)
+			}
+		})
+	}
+}
+
+func TestEditContext_RefusesAStartedBotsEdits(t *testing.T) {
+	for _, edit := range []marotte.EditContextCommand{
+		{Subcommand: "add", Paths: []string{"notes.md"}},
+		{Subcommand: "remove", Paths: []string{"notes.md"}},
+		{Subcommand: "clear"},
+	} {
+		t.Run(edit.Subcommand, func(t *testing.T) {
+			br := reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID)
+			contextParams := recordContext(br)
+			h, cs := botRuntime(t, br)
+			seedModeChat(t, cs, "c1", true, true)
+
+			_, err := h.EditContext(t.Context(), "c1", edit)
+
+			if !errors.Is(err, command.ErrBotContextOwned) {
+				t.Errorf("err = %v, want ErrBotContextOwned", err)
+			}
+			if sent := contextParams(); len(sent) != 0 {
+				t.Errorf("sent %v, want nothing", sent)
+			}
+		})
+	}
+	t.Run("show is served", func(t *testing.T) {
+		br := reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID)
+		contextParams := recordContext(br)
+		h, cs := botRuntime(t, br)
+		seedModeChat(t, cs, "c1", true, true)
+
+		res := editContext(t, h, marotte.EditContextCommand{Subcommand: "show"})
+
+		sent := contextParams()
+		if len(sent) == 0 || sent[len(sent)-1]["subcommand"] != "show" {
+			t.Errorf("sent %v, want a show last", sent)
+		}
+		if len(res.Lines) != 1 || !res.Lines[0].Success {
+			t.Errorf("lines = %+v, want one successful line", res.Lines)
+		}
+	})
+}
+
+func TestEditContext_ResumesABridgelessChat(t *testing.T) {
+	br := newFakeBridge()
+	contextParams := recordContext(br)
+	h, cs := botRuntime(t, br)
+	seedModeChat(t, cs, "c1", false, true)
+	if h.coord.bridgeFor("c1") != nil {
+		t.Fatal("the chat has a bridge before the edit")
+	}
+
+	editContext(t, h, marotte.EditContextCommand{Subcommand: "add", Paths: []string{"/abs/a.md"}})
+
+	if n := br.startCount(); n != 1 {
+		t.Errorf("%d doors ran, want 1", n)
+	}
+	sent := contextParams()
+	if len(sent) != 1 || sent[0]["sessionId"] != "sess_c1" {
+		t.Errorf("sent %v, want one call on the resumed session sess_c1", sent)
+	}
+}
+
+func TestEditContext_RefusesAWildcardAndSendsNothing(t *testing.T) {
+	br := newFakeBridge()
+	contextParams := recordContext(br)
+	h, cs := botRuntime(t, br)
+	seedModeChat(t, cs, "c1", false, true)
+
+	res := editContext(t, h, marotte.EditContextCommand{Subcommand: "add", Paths: []string{"*.md"}, Force: true})
+
+	if len(res.Lines) != 1 || res.Lines[0].Success || res.Lines[0].Message != contextWildcardRefused {
+		t.Errorf("lines = %+v, want one wildcard refusal", res.Lines)
+	}
+	if n := br.startCount(); n != 0 {
+		t.Errorf("%d doors ran for an edit with nothing to send, want none", n)
+	}
+	if sent := contextParams(); len(sent) != 0 {
+		t.Errorf("sent %v, want nothing", sent)
+	}
+}
+
+// An existing file whose name holds a wildcard character names one literal path, which KAS stats as it is.
+func TestEditContext_SendsAnExistingFileNamedWithABracket(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "[id].ts")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	br := newFakeBridge()
+	contextParams := recordContext(br)
+	h, cs := botRuntime(t, br)
+	seedModeChat(t, cs, "c1", false, true)
+
+	editContext(t, h, marotte.EditContextCommand{Subcommand: "add", Paths: []string{file}})
+
+	if sent := contextParams(); len(sent) != 1 || sent[0]["path"] != file {
+		t.Errorf("sent %v, want one add of %s", sent, file)
+	}
+}
+
+func TestEditContext_ClearAndShowSendNoPath(t *testing.T) {
+	entries := []marotte.ContextFileEntry{{Path: "docs/a.md", Category: "file", Matched: true}}
+	for _, sub := range []string{"clear", "show"} {
+		t.Run(sub, func(t *testing.T) {
+			br := newFakeBridge()
+			raw, _ := json.Marshal(marotte.SessionContextResult{Success: true, Entries: entries})
+			br.setCallResult(marotte.MethodSessionContext, raw)
+			contextParams := recordContext(br)
+			h, cs := botRuntime(t, br)
+			seedModeChat(t, cs, "c1", false, true)
+
+			res := editContext(t, h, marotte.EditContextCommand{Subcommand: sub})
+
+			sent := contextParams()
+			want := map[string]any{"sessionId": botSessionID(t, cs, "c1"), "subcommand": sub}
+			if len(sent) != 1 || !jsonEqual(t, sent[0], want) {
+				t.Errorf("sent %v, want one %v", sent, want)
+			}
+			wantEntries := entries
+			if sub == "clear" {
+				wantEntries = nil
+			}
+			if !slices.Equal(res.Entries, wantEntries) {
+				t.Errorf("entries = %+v, want %+v", res.Entries, wantEntries)
+			}
+		})
+	}
+}
+
+func TestEditContext_AFailedCallFailsItsLineOnly(t *testing.T) {
+	br := newFakeBridge()
+	var mu sync.Mutex
+	br.onCallFails = func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
+		if method != marotte.MethodSessionContext {
+			return nil, nil, false, nil
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if p["path"] == "/tmp/work/lost.md" {
+			return nil, nil, false, errors.New("write: broken pipe")
+		}
+		return json.RawMessage(`{"success":true,"message":"Added '/tmp/work/kept.md' to context"}`), nil, true, nil
+	}
+	h, cs := botRuntime(t, br)
+	seedModeChat(t, cs, "c1", false, true)
+
+	res := editContext(t, h, marotte.EditContextCommand{Subcommand: "add", Paths: []string{"lost.md", "kept.md"}})
+
+	if len(res.Lines) != 2 || res.Lines[0].Success || res.Lines[0].Message == "" || !res.Lines[1].Success {
+		t.Errorf("lines = %+v, want a failed line for lost.md then a successful one for kept.md", res.Lines)
+	}
+}
+
+func TestEditContext_AnUnknownChatIsNotFound(t *testing.T) {
+	h, _ := botRuntime(t)
+
+	_, err := h.EditContext(t.Context(), "c-none", marotte.EditContextCommand{Subcommand: "show"})
+
+	if !errors.Is(err, command.ErrChatNotFound) {
+		t.Errorf("err = %v, want ErrChatNotFound", err)
+	}
+}
+
+func TestWorkspacePath(t *testing.T) {
+	t.Parallel()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, typed, want string }{
+		{"relative", "docs", "/tmp/work/docs"},
+		{"relative cleaned", "a/../b", "/tmp/work/b"},
+		{"absolute", "/abs//path/", "/abs/path"},
+		{"home", "~/notes/a.md", filepath.Join(home, "notes/a.md")},
+		{"home alone", "~", home},
+		{"a tilde that names no home", "~user/a", "/tmp/work/~user/a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := workspacePath("/tmp/work", tc.typed); got != tc.want {
+				t.Errorf("workspacePath(%q) = %q, want %q", tc.typed, got, tc.want)
+			}
+		})
+	}
+}

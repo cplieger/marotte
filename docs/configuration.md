@@ -24,6 +24,7 @@ Variables go in the `environment:` block of `compose.yaml` and are read at start
 | `MAROTTE_TOOL_CATALOG_URL` | Where catalog updates come from. Point it at a fork or a mirror. | the [tool-catalog](https://github.com/cplieger/tool-catalog) latest release |
 | `MAROTTE_BUNDLED_TOOLS` | File inside the image naming the tools marotte bundles. A wrong path leaves the suggested language servers unable to install. | `/opt/marotte/bundled-tools.json` |
 | `VAPID_SUBJECT` | Contact address placed in the keys used for push notifications. | `mailto:marotte@noreply.invalid` |
+| `KIRO_DISABLE_TELEMETRY`, `Q_DISABLE_TELEMETRY` | Either one set, with any value, turns [kiro-cli telemetry](#kiro-cli-telemetry) off and locks its switch. | _(unset)_ |
 | `MAROTTE_NOTIFY_TOKEN` | Bearer token another service sends to [wake a chat](#waking-a-chat-from-another-service-marotte_notify_token). `MAROTTE_NOTIFY_TOKEN_FILE` reads it from a file instead. | _(unset: off)_ |
 
 ## Host allowlist (`ALLOWED_HOSTS`)
@@ -124,7 +125,9 @@ The switch does not cover kiro-cli run in the Shell panel, which follows its own
 
 ## kiro-cli telemetry
 
-kiro-cli's telemetry is a setting, not a variable: **kiro-cli telemetry** under **Data sharing** on the **General** tab in **Settings**. It is on by default, as in kiro-cli. One switch covers both kinds kiro-cli sends: its usage telemetry and its legacy toolkit telemetry. Off stops both. An existing install keeps the value it already has, so one that earlier versions started with telemetry off stays off. On an enterprise account, the organization's usage-analytics setting decides it instead, and the switch is locked. A change applies after the agent engine restarts, which it does by itself once no reply and no workflow is running.
+kiro-cli's telemetry is a setting: **kiro-cli telemetry** under **Data sharing** on the **General** tab in **Settings**. It is on by default, as in kiro-cli. One switch covers both kinds kiro-cli sends: its usage telemetry and its legacy toolkit telemetry. Off stops both. An existing install keeps the value it already has, so one that earlier versions started with telemetry off stays off. On an enterprise account, the organization's usage-analytics setting decides it instead, and the switch is locked. A change applies after the agent engine restarts, which it does by itself once no reply and no workflow is running.
+
+kiro-cli's own `KIRO_DISABLE_TELEMETRY` or `Q_DISABLE_TELEMETRY` in marotte's `environment:` also turns it off. Either name counts once it is set, whatever its value, even empty. The switch is then off and locked, with a note naming the variable, on an enterprise account too. marotte leaves kiro-cli's own setting as it was, and kiro-cli run in the Shell panel sees the same variable.
 
 ## Agent engine memory limit
 
@@ -148,11 +151,15 @@ marotte checks the engine's memory use once a minute. The first time it reaches 
 
 The flags go on the command line of kiro-cli's own Node.js, not in `NODE_OPTIONS`, so the programs the agent runs never see them. marotte names its own binary in `KIRO_KAS_NODE_PATH`, and that binary starts kiro-cli's Node.js with the flags. It does so only when the Node.js kiro-cli extracted matches the one the running kiro-cli bundles and reports the version the flags were tested on, v22.23.4. Otherwise the engine starts without them, and marotte's log names why in one `starting without the high throughput optimizations` warning. After a kiro-cli version change that happens once, while kiro-cli extracts its new Node.js. If that Node.js is still v22.23.4, the next engine start uses the flags again. A `KIRO_KAS_NODE_PATH` you set yourself also turns them off.
 
+The same start turns on Node.js's compile cache for kiro-cli's Node.js alone, so the engine starts faster the next time. The cache lives in `kiro-agent-compile-cache-<uid>` under `TMPDIR`, or under `/tmp` when `TMPDIR` is unset, and the programs the agent runs never see it. marotte uses the folder only when it is a real folder, not a symlink, that the container's user owns and no other account can write to. Delete the folder to clear it. A `/tmp` mounted as a `tmpfs` empties it at each stop, as [Read-only root](hardening.md#read-only-root) shows. A `NODE_COMPILE_CACHE` or `NODE_DISABLE_COMPILE_CACHE` you set takes precedence.
+
 ## Credentials in the container environment (`MAROTTE_ALLOW_BRIDGE_ENV`)
 
 The shell commands the agent runs inherit the container's full `environment:`. A `GITHUB_TOKEN` added there for another reason is a credential those commands can read and use. The kiro-cli process gets a screened copy instead. With **Background jobs** on under **Agent capabilities** in **Settings**, the agent's commands run inside kiro-cli, so they get the screened copy too.
 
 marotte drops credential-looking names from the kiro-cli process and logs which ones, by name only. That covers any name ending in `_TOKEN` or `_SECRET`, plus `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `KIRO_API_KEY`. Other variables pass unchanged, `AWS_REGION` and `AWS_PROFILE` included. An allowlisted `KIRO_API_KEY` makes the agent run as that key's identity instead of the account signed in on the page, because kiro-cli prefers the key, and marotte logs a warning at start when it does. While it does, the account menu shows the API key, and signing in or out on the page is refused. marotte keeps the saved sign-in, and it is used again once you remove the variable and recreate the container.
+
+An MCP server's settings can name a variable as `${NAME}`, which kiro-cli fills from the screened copy. A dropped name, or one that is not set, reaches the server as literal text. [MCP servers](features.md#mcp-servers) describes how the server's row names each such reference.
 
 Keep credentials out of the container environment anyway. Forge credentials belong in the git panel's Sources tab, which keeps them in marotte's own store. If a variable only looks like a credential, name it:
 

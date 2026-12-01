@@ -643,3 +643,126 @@ func TestPatchOne_UnchangedFlagReRendersADriftedFile(t *testing.T) {
 		t.Errorf("PATCH with the unchanged flag rewrote the record:\n%s\nto\n%s", record, after)
 	}
 }
+
+func TestList_CarriesUnresolvedRefsNamesOnly(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(t.Context(), dir, nil, withKASConfigPath(filepath.Join(dir, "kas-mcp.json")),
+		WithEnvProbe(func(name string) EnvRefCause {
+			if name == "GITHUB_TOKEN" {
+				return EnvRefWithheld
+			}
+			return EnvRefResolved
+		}))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	mux := http.NewServeMux()
+	s.RegisterRoutes(mux)
+	if _, err := s.Create(t.Context(), &Server{
+		Transport: TransportStdio, Name: "gh", Command: "npx", Enabled: true,
+		Env: []keyPair{{Name: "GITHUB_PERSONAL_ACCESS_TOKEN", Value: "Bearer ${GITHUB_TOKEN}"}},
+	}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	rec := doJSON(t, mux, http.MethodGet, "/api/mcp", nil)
+
+	var body struct {
+		Servers []struct {
+			Env            []keyPair         `json:"env"`
+			UnresolvedRefs []json.RawMessage `json:"unresolved_refs"`
+		} `json:"servers"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Servers) != 1 {
+		t.Fatalf("GET /api/mcp = %s (%v), want one server", rec.Body.String(), err)
+	}
+	sv := body.Servers[0]
+	if len(sv.Env) != 1 || sv.Env[0].Value != secretMask {
+		t.Errorf("env = %v, want the value masked", sv.Env)
+	}
+	if len(sv.UnresolvedRefs) != 1 || string(sv.UnresolvedRefs[0]) != `{"name":"GITHUB_TOKEN","cause":"withheld"}` {
+		t.Errorf("unresolved_refs = %s, want exactly the name and its cause", sv.UnresolvedRefs)
+	}
+	if strings.Contains(rec.Body.String(), "Bearer") {
+		t.Errorf("GET /api/mcp leaked the stored value: %s", rec.Body.String())
+	}
+}
+
+func TestList_CarriesTheKASFileRefusalUntilACleanRead(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		seed []byte
+		want string
+	}{
+		{name: "a broken file", seed: []byte("{garbage"), want: kasUnreadableHint},
+		{name: "a UTF-16 file", seed: utf16LE(`{}`), want: "it is saved as UTF-16; re-save it as UTF-8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			kas := filepath.Join(dir, "kas-mcp.json")
+			if err := os.WriteFile(kas, tc.seed, 0o600); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			s, err := New(t.Context(), dir, nil, withKASConfigPath(kas))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			mux := http.NewServeMux()
+			s.RegisterRoutes(mux)
+			notice := func() (string, bool) {
+				var body map[string]json.RawMessage
+				if err := json.Unmarshal(doJSON(t, mux, http.MethodGet, "/api/mcp", nil).Body.Bytes(), &body); err != nil {
+					t.Fatalf("unmarshal: %v", err)
+				}
+				raw, ok := body["kas_unreadable"]
+				var text string
+				if ok {
+					_ = json.Unmarshal(raw, &text)
+				}
+				return text, ok
+			}
+
+			if got, ok := notice(); !ok || !strings.Contains(got, tc.want) {
+				t.Errorf("kas_unreadable = %q (present %v), want it to contain %q", got, ok, tc.want)
+			}
+			if err := os.WriteFile(kas, []byte("{}"), 0o600); err != nil {
+				t.Fatalf("fix: %v", err)
+			}
+			if _, err := s.HealKASConfig(t.Context(), "test"); err != nil {
+				t.Fatalf("HealKASConfig over a fixed file: %v", err)
+			}
+			if got, ok := notice(); ok {
+				t.Errorf("kas_unreadable after a clean read = %q, want it omitted", got)
+			}
+		})
+	}
+}
+
+// GET reads the KAS refusal without the write turn while a render on it records one.
+func TestList_KASRefusalReadRace(t *testing.T) {
+	dir := t.TempDir()
+	kas := filepath.Join(dir, "kas-mcp.json")
+	if err := os.WriteFile(kas, []byte("{garbage"), 0o600); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	s, err := New(t.Context(), dir, nil, withKASConfigPath(kas))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	mux := http.NewServeMux()
+	s.RegisterRoutes(mux)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 20 {
+			_ = os.WriteFile(kas, []byte("{garbage"+strings.Repeat(" ", i)), 0o600)
+			_ = s.RenderKASConfig(t.Context())
+		}
+	}()
+	for range 20 {
+		if rec := doJSON(t, mux, http.MethodGet, "/api/mcp", nil); rec.Code != http.StatusOK {
+			t.Errorf("GET /api/mcp = %d", rec.Code)
+		}
+	}
+	<-done
+}

@@ -44,6 +44,18 @@ func maskedCopy(s *Server) *Server { return copyServer(s, true) }
 
 func rawCopy(s *Server) *Server { return copyServer(s, false) }
 
+// serverView is the record the HTTP API serves: masked, plus the references derived from the raw
+// values on every read. The derived field stays off Server, the on-disk schema.
+type serverView struct {
+	*Server
+	UnresolvedRefs []EnvRef `json:"unresolved_refs,omitempty"`
+}
+
+// publicView builds sv's served view. The caller holds sv steady (s.mu or the write turn).
+func (s *Store) publicView(sv *Server) *serverView {
+	return &serverView{Server: maskedCopy(sv), UnresolvedRefs: unresolvedRefs(sv, s.envProbe)}
+}
+
 func copyPairs(in []keyPair) []keyPair {
 	if in == nil {
 		return nil

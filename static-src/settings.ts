@@ -1,4 +1,4 @@
-// Settings panel UI. Workspace preferences (last_model, notifications, theme, the file browser's
+// Settings panel UI. Workspace preferences (notifications, theme, the file browser's
 // path) live in server-side /api/settings; the three fields that are genuinely this SCREEN's live
 // in device-view.ts.
 
@@ -44,7 +44,7 @@ import type { SignInState } from "./wire/types.gen.js";
 import { initNotificationToggles } from "./settings-notifications.js";
 
 import { showSaving, showSaved, showError } from "./save-indicator.js";
-import { logout, setEngineHeap, setKiroSetting } from "./actions/settings.js";
+import { logout, setDefaultModel, setEngineHeap, setKiroSetting } from "./actions/settings.js";
 import { runDiagnostics } from "./actions/tools.js";
 import { bindLoadingState, registerCleanup } from "./actions/index.js";
 import { initSteeringEditor, loadSteeringDoc } from "./settings-steering.js";
@@ -52,6 +52,8 @@ import { compactionPolicy } from "./context-indicator.js";
 import { onGovernanceChange, paintSettingLocks, writeSwitch } from "./governance.js";
 import { paintOutputStyle, paintOutputStyleHint } from "./output-style.js";
 import { resetAccountUsage } from "./account-usage.js";
+import { getCachedModels } from "./model-list.js";
+import { BUS_CATALOG_MODELS, onBus } from "./bus.js";
 import { bindLoadingSpinner } from "./spinner.js";
 
 // The kiro-cli settings endpoint does not go through persist.ts's settings state, so it keeps its own
@@ -240,6 +242,7 @@ export function initGeneralPanelControls(): void {
   initEngineHeapControl();
   initInterruptModeControl();
   initHistoryWindowControl();
+  initDefaultModelControl();
   maybeEl("settings-open-config")?.addEventListener("click", () => {
     void openConfigFile("config.json");
   });
@@ -744,9 +747,92 @@ function setAuthLine(text: string): void {
 
 /** What GET /api/kiro-settings answers: the requested keys and their values, as one document.
  *  ONE REQUEST FOR EVERY FLAG, because the server reads them all in one `kiro-cli settings list`
- *  subprocess. */
+ *  subprocess. `pinned` names the workspace file that decides a key, for a key one does. */
 interface KiroSettingsPayload {
   settings?: Record<string, string>;
+  pinned?: Record<string, string>;
+}
+
+/** kiro-cli's saved default model, the one a new chat opens on; unset is Kiro's own default. */
+const DEFAULT_MODEL_KEY = "chat.defaultModel";
+
+/** What the Default model row shows: the saved model ("" for Kiro default) and the workspace file
+ *  pinning it ("" when none does). */
+let defaultModelShown = { model: "", pin: "" };
+
+/** Discards a superseded read, as togglesGen does for the switches. */
+let defaultModelGen = 0;
+
+/** Kiro default, then every model the catalog lists, then the saved model when the catalog does not
+ *  list it, so the row never shows a value it has no option for. */
+function paintDefaultModel(): void {
+  const select = maybeEl<HTMLSelectElement>("default-model");
+  const pin = maybeEl("default-model-pin");
+  if (select === null || pin === null) {
+    return;
+  }
+  const { model, pin: file } = defaultModelShown;
+  const models = getCachedModels();
+  const options = [
+    el("option", { value: "" }, "Kiro default"),
+    ...models.map((m) => el("option", { value: m.model_id }, m.model_name || m.model_id)),
+  ];
+  if (model !== "" && !models.some((m) => m.model_id === model)) {
+    options.push(el("option", { value: model }, model));
+  }
+  select.replaceChildren(...options);
+  select.value = model;
+  select.disabled = file !== "";
+  pin.textContent = file === "" ? "" : `Set by this workspace's ${file}. Change it there.`;
+  pin.hidden = file === "";
+}
+
+/** Adopt a read's saved default and the workspace's pin, unless a newer read or write superseded it. */
+function adoptDefaultModel(gen: number, payload: KiroSettingsPayload | null): void {
+  if (gen !== defaultModelGen || payload === null) {
+    return;
+  }
+  defaultModelShown = {
+    model: payload.settings?.[DEFAULT_MODEL_KEY] ?? "",
+    pin: payload.pinned?.[DEFAULT_MODEL_KEY] ?? "",
+  };
+  paintDefaultModel();
+}
+
+/** Read the saved default and the workspace's pin alone, then repaint the row. */
+function loadDefaultModel(): void {
+  const gen = ++defaultModelGen;
+  void apiGet<KiroSettingsPayload>(`/api/kiro-settings?keys=${DEFAULT_MODEL_KEY}`).then(
+    (payload) => {
+      adoptDefaultModel(gen, payload);
+    },
+  );
+}
+
+function initDefaultModelControl(): void {
+  const select = maybeEl<HTMLSelectElement>("default-model");
+  if (select === null) {
+    return;
+  }
+  onBus(BUS_CATALOG_MODELS, paintDefaultModel);
+  select.addEventListener("change", () => {
+    const model = select.value;
+    showSaving(DEFAULT_MODEL_KEY);
+    const gen = ++defaultModelGen;
+    void setDefaultModel.dispatch({ model }, { silent: true }).then((r) => {
+      if (gen !== defaultModelGen) {
+        return;
+      }
+      if (r === null) {
+        showError(DEFAULT_MODEL_KEY);
+        // A refusal leaves kiro-cli's value, and a workspace pin found meanwhile disables the row.
+        loadDefaultModel();
+        return;
+      }
+      defaultModelShown = { model, pin: "" };
+      showSaved(DEFAULT_MODEL_KEY);
+    });
+  });
 }
 
 // experimentalFlags is the kiro-cli flags the UI exposes; a row here creates the toggle and its
@@ -784,13 +870,16 @@ let togglesAC: AbortController | null = null;
 
 export function initExperimentalToggles(): void {
   const inputs = experimentalFlags.map((flag) => maybeEl<HTMLInputElement>(flag.inputID));
-  const wanted = experimentalFlags.map((flag) => flag.key).join(",");
+  // The Default model row rides the same read.
+  const wanted = [...experimentalFlags.map((flag) => flag.key), DEFAULT_MODEL_KEY].join(",");
   const gen = ++togglesGen;
+  const modelGen = ++defaultModelGen;
   togglesAC?.abort();
   togglesAC = new AbortController();
   const { signal } = togglesAC;
   void apiGet<KiroSettingsPayload>(`/api/kiro-settings?keys=${encodeURIComponent(wanted)}`).then(
     (payload) => {
+      adoptDefaultModel(modelGen, payload);
       if (gen !== togglesGen) {
         return;
       }

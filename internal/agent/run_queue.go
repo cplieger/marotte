@@ -309,6 +309,11 @@ func (bc *bridgeCoordinator) steerEntry(lc *chatLifecycle, e *runEntry) {
 	}
 	s := &command.EntrySteer{Entry: e.id, Text: e.row.Text, Caller: e.row.Caller, Offer: e.offer, Resent: e.resent}
 	bc.spawnRun(func() {
+		// Before the send: an ask opened after it may be the agent acting on the steer.
+		var open []askRef
+		if bc.ownAskRefs != nil {
+			open = bc.ownAskRefs(lc.chatID)
+		}
 		refuse, accepted := command.SteerRefuseNoTurn, false
 		if bc.sendEntrySteer != nil {
 			refuse, accepted = bc.sendEntrySteer(context.Background(), lc.chatID, s)
@@ -316,12 +321,16 @@ func (bc *bridgeCoordinator) steerEntry(lc *chatLifecycle, e *runEntry) {
 		if refuse == "" {
 			if accepted && s.Caller == nil {
 				lc.mu.Lock()
-				// kiro-cli queued a person's steer into the turn, so its asks wait for them; a steer it dropped, one
-				// never sent and a failed call reached nobody.
+				// kiro-cli queued a person's steer into the turn: the asks open when it was sent are declined for them,
+				// so the steer is read, and later asks wait for them. A steer it dropped, one never sent and a failed
+				// call reached nobody.
 				if t := lc.own; t != nil && t.ID == offeredTo {
 					t.unattended = false
 				}
 				lc.mu.Unlock()
+				if bc.supersedeAsks != nil && len(open) > 0 {
+					bc.supersedeAsks(context.Background(), lc.chatID, open)
+				}
 			}
 			return
 		}

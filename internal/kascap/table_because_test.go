@@ -96,8 +96,9 @@ telemetry.enabled in cli.json nor KIRO_TELEMETRY_ENABLED; the TUI forwards that
 variable through this same capability. Measured on 2.28.0: cli.json at false
 logged only "[AgentTelemetry] Initialized", while this key at false logged
 "Telemetry disabled by user preference". So marotte resolves the Data sharing
-switch (kiro-cli's telemetry.enabled, or the organization's telemetry lock)
-when the engine starts. KAS reads it at initialize only, so a change applies
+switch (kiro-cli's telemetry.enabled, the organization's telemetry lock, or
+KIRO_DISABLE_TELEMETRY / Q_DISABLE_TELEMETRY in marotte's environment, which
+KAS also ignores) when the engine starts. KAS reads it at initialize only, so a change applies
 after the agent engine restarts.`,
 	"capability.secretStorage": `_meta.kiro.secretStorage opts into KAS's AcpSecretStorage: it then asks
 the client to HOLD the MCP OAuth credentials it derives (the DCR result,
@@ -170,13 +171,17 @@ own default (best, every indexed file type, no exclusion, 10000 files,
 matchesInclude includes nothing for one. KAS reads the members from the
 initialize block only (the kiroAgent table) and builds its knowledge
 registry once per process, so a change applies on engine restart.`,
-	"setting.toolSearch": `WITHHELD. KAS defers every MCP tool behind tool_load or load_resource, then tool_call, with no gate,
-and the only member it still reads here is neverDefer, a list of server::tool ids
-kept in the always-loaded belt (session tool assembly, 2.31.0 @11,676,859).
-marotte offers no control for it: kiro-cli's own TUI writes no neverDefer either
-(its toolSearch.* keys map enabled, minPct and minTokens, none read by KAS), the
-key rides initialize so any change needs a new process, and what it saves is one
-load call per server per session.`,
+	"setting.toolSearch": `WITHHELD. KAS defers every MCP tool behind tool_load or load_resource, then tool_call,
+except those of the servers ASBX_KIRO_MANDATORY_MCPS names, and the only member it
+still reads here is neverDefer, a list of server::tool ids kept in the
+always-loaded belt (session tool assembly, 2.31.0 @11,676,859). marotte offers no
+control for either: kiro-cli's own TUI writes no neverDefer (its toolSearch.* keys
+map enabled, minPct and minTokens, none read by KAS), the key rides initialize so
+any change needs a new process, and what it saves is one load call per server per
+session. marotte sets no value for the variable either, because it is a mandatory
+grant past agent policy (3.5.0 @2,059,808, read once per process): a listed server starts in every
+session whatever includeMcpJson says, and its tools join the agent's after
+allowedTools filtering.`,
 	"setting.workflows": `_meta.kiro.settings.workflows gates the agent's workflow TOOLS the
 same way: resolveWorkflows resolves an absent key to false, and KAS then
 withholds every agent-side workflow tool (its run tool, its chat workflow
@@ -638,8 +643,13 @@ KAS's schema with no reader and stay unsent.
 thinking, tangentMode, checkpoint, _subagent and _delegate are declared in KAS's
 schema with zero readers, so this table has no row for them. marotte's fork and
 Rewind need neither tangentMode nor checkpoint: TestTangentModeAndCheckpointHaveNoReader.`,
-	"setting-object.memory": `WITHHELD on chat and run host doors, SENT {"mode": "disabled", "reflection":
-false} on an observer pass (SessionSpawn.MemoryFromDevice is false). KAS reads it
+	"setting-object.memory": `WITHHELD on a regular chat's door, SENT {"mode": "disabled", "reflection":
+false} on a started Bot's door, a parentless run's host door and an observer pass
+(SessionOpts.MemoryFromDevice is false). A Bot keeps its memory in its own file,
+and a run no person's chat parents may read outsiders' text unattended; KAS
+copies a session's memory config into the runs it launches and its forks, so a
+Bot's runs and tangents are off too, and a chat-parented run follows its chat.
+KAS reads it
 through U$ (data.memory), not isSettingEnabled, so a sent value is {mode,
 reflection}, never the {enabled} object.
 

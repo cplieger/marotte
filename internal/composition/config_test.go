@@ -68,6 +68,17 @@ func TestConfigFromEnv_Overrides(t *testing.T) {
 	}
 }
 
+func TestConfigFromEnv_NamesTheTelemetryOptOut(t *testing.T) {
+	t.Setenv("KIRO_DISABLE_TELEMETRY", "")
+	if err := os.Unsetenv("KIRO_DISABLE_TELEMETRY"); err != nil {
+		t.Fatalf("Setup: unset KIRO_DISABLE_TELEMETRY: %v", err)
+	}
+	t.Setenv("Q_DISABLE_TELEMETRY", "")
+	if got := ConfigFromEnv().TelemetryOffVar; got != "Q_DISABLE_TELEMETRY" {
+		t.Errorf("TelemetryOffVar with an empty Q_DISABLE_TELEMETRY set = %q, want Q_DISABLE_TELEMETRY", got)
+	}
+}
+
 func TestConfigFromEnv_RelativeDirsBecomeAbsolute(t *testing.T) {
 	t.Chdir(t.TempDir())
 	cwd, err := os.Getwd()

@@ -16,7 +16,7 @@ import { adoptThemeFromSettings, applyGeneralPanel, syncSettings } from "../sett
 import { applyAgentDirs } from "../agent-dirs-ui.js";
 import { applyPermissionsPanel } from "../permissions-ui.js";
 import { noteSettingsEvent, settingsAsShown } from "../persist.js";
-import { restoreLastModel, restoreLastEffort } from "../session-context.js";
+import { restoreEffortDefaults } from "../session-context.js";
 import { adoptLinkGuard } from "../link-guard.js";
 import { adoptInterruptDefault } from "../interrupt-default.js";
 import { adoptChatMessaging } from "../chat-messaging.js";
@@ -113,8 +113,7 @@ onSSE("settings_updated", (_chatID, p) => {
       return;
     }
     adoptRetention(s);
-    restoreLastModel(s.last_model);
-    restoreLastEffort(s.last_effort_by_model);
+    restoreEffortDefaults(s.effort_defaults);
     adoptLinkGuard(s);
     adoptInterruptDefault(s);
     adoptChatMessaging(s);

@@ -20,6 +20,8 @@ const EXPECTED_KEYS = [
   "chat_retention_days",
   // History in the sidebar (settings.ts initHistoryWindowControl)
   "history_window_hours",
+  // Chat (settings.ts initDefaultModelControl): kiro-cli's default model
+  "chat.defaultModel",
   // Composer (settings.ts initInterruptModeControl)
   "interrupt_mode",
   // Links (settings.ts panelSwitches)
@@ -75,9 +77,9 @@ const EXPECTED_KEYS = [
   "steering",
 ] as const;
 
-/** Written by `patchSettings` but deliberately slotless: each is set from outside Settings,
+/** Written by `patchSettings` but deliberately slotless: set from outside Settings,
  *  where the control the user moved is the confirmation. */
-const NO_SLOT_KEYS = ["theme", "last_model", "last_effort_by_model"] as const;
+const NO_SLOT_KEYS = ["theme"] as const;
 
 function slots(): HTMLElement[] {
   const host = document.createElement("div");
@@ -125,12 +127,14 @@ describe("per-setting save slots (static/index.html)", () => {
     }
   });
 
-  it("names a kiro-cli flag for every dotted key", () => {
+  it("names a kiro-cli setting settings.ts writes for every dotted key", () => {
     for (const key of EXPECTED_KEYS) {
       if (!key.includes(".")) {
         continue;
       }
-      expect(settingsSrc, `${key} must be in experimentalFlags`).toContain(`key: "${key}"`);
+      // An experimentalFlags row, or the Default model row's key constant.
+      const named = [`key: "${key}"`, `_KEY = "${key}"`].some((s) => settingsSrc.includes(s));
+      expect(named, `${key} must be a kiro-cli setting settings.ts writes`).toBe(true);
     }
   });
 

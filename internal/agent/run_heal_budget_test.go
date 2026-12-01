@@ -17,10 +17,10 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 )
 
-// throttleCode is the pauseDetail.code KAS stamps on a model throttle (ClientThrottleError).
+// throttleCode is the pauseDetail.code KAS stamps on a per-user rate-limit throttle (ClientThrottleError).
 const throttleCode = "ClientThrottleError"
 
-// throttleRig is an agent-launched run KAS keeps pausing on a model throttle, with the pause and resume verbs
+// throttleRig is an agent-launched run KAS keeps pausing on a throttle, with the pause and resume verbs
 // marotte writes of it recorded.
 type throttleRig struct {
 	h      *Runtime
@@ -81,7 +81,7 @@ func newThrottleRig(t *testing.T, leases *runlease.Store, opts ...Option) *throt
 	return g
 }
 
-// throttled is KAS pausing the run on a model throttle: the run reads paused and the paused frame reaches the heal.
+// throttled is KAS pausing the run on a throttle: the run reads paused and the paused frame reaches the heal.
 func (g *throttleRig) throttled(t *testing.T) {
 	t.Helper()
 	g.br.setCallResult(methodKiroWorkflowInspect, inspectPausedWithDetail(t, gateRunID, modelServiceReason,
@@ -338,7 +338,7 @@ func TestHealPaused_AThrottleReportedAsAQuestionIsResumed(t *testing.T) {
 }
 
 // Throttled questions with no progress between them spend the heal budget like any throttle, and the stop says the
-// run kept pausing on model throttling.
+// run kept pausing on throttling.
 // The step's frames and the parent's pause frame travel on different sessions, so the last one's turn end can land
 // after its pause frame.
 func TestHealBudget_ThrottledAsksWithNoProgressStopWithTheThrottleRecord(t *testing.T) {
@@ -361,8 +361,8 @@ func TestHealBudget_ThrottledAsksWithNoProgressStopWithTheThrottleRecord(t *test
 			waitUntil(t, "the parent's notice", func() bool { return len(g.stopNotices()) > 0 })
 			awaitStepAnswers(t, g, maxAutoHeals)
 			msg, _ := g.stopNotices()[0]["message"].(string)
-			if !strings.Contains(msg, "for model throttling") {
-				t.Errorf("the parent's notice %q does not say the run kept pausing for model throttling", msg)
+			if !strings.Contains(msg, "for throttling") || strings.Contains(msg, "model throttling") {
+				t.Errorf("the parent's notice %q does not say the run kept pausing for throttling", msg)
 			}
 			if p := g.pauseParams(); len(p) != 0 {
 				t.Errorf("stopping the automatic answers wrote pauses %v", p)

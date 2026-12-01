@@ -34,7 +34,10 @@ type kasDoc struct {
 // parseKASDoc reads data as KAS does. fresh reports content with no document (whitespace or a
 // JSON null); a non-object document, or one deeper than kasMaxDepth, is an error.
 func parseKASDoc(data []byte) (doc *kasDoc, fresh bool, err error) {
-	body := userjson.Body(data)
+	body, err := userjson.Body(data)
+	if err != nil {
+		return nil, false, err
+	}
 	doc = &kasDoc{members: map[string]json.RawMessage{}}
 	if userjson.Empty(body) {
 		return doc, true, nil

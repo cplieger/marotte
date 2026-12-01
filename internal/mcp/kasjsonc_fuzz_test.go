@@ -34,7 +34,7 @@ func FuzzKASDoc_patchKeepsOtherMembers(f *testing.F) {
 			if err != nil {
 				t.Fatalf("render unchanged: %v", err)
 			}
-			body := userjson.Body([]byte(data))
+			body, _ := userjson.Body([]byte(data))
 			if got := string(out); got != string(body) && got != string(body)+"\n" {
 				t.Fatalf("an unchanged write rewrote the file:\n%q\nto\n%q", body, got)
 			}

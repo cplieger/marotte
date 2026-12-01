@@ -51,7 +51,7 @@ if ! load_boot_paths /app/marotte; then
 fi
 
 # kiro-cli pins, tracked by Renovate against
-# https://desktop-release.q.us-east-1.amazonaws.com/index.json. The server installs
+# https://prod.download.cli.kiro.dev/stable/index.json. The server installs
 # from them (internal/composition/kirocli.go) and enforces both per-arch sha256s.
 # Keep them bare double-quoted literals under their `# renovate:` anchors: the
 # shared custom datasource matches exactly this shape (tests/shell/pins_export_test.sh).

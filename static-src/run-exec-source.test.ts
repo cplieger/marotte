@@ -1040,8 +1040,9 @@ describe("runToExec alert precedence", () => {
     );
     expect(run.alert?.kind).toBe("paused");
     expect(run.alert?.text).toContain(
-      "marotte stopped resuming this run after repeated model throttling",
+      "marotte stopped resuming this run after repeated throttling",
     );
+    expect(run.alert?.text).not.toContain("model throttling");
     expect(run.alert?.text).not.toContain("by you");
     expect(run.alert?.text).not.toContain("paused by user");
   });

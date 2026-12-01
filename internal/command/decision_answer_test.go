@@ -440,9 +440,9 @@ func TestCmdElicitationResponse_URLAcceptCarriesNoContent(t *testing.T) {
 	}
 }
 
-// The same rule on the user-input wire: a dismissed question carries no answer,
-// because a dismissal is the user declining to give one.
-func TestCmdUserInputResponse_AnswerTravelsOnlyWhenAnswered(t *testing.T) {
+// KAS hands the model only an answered reply with text and reads anything else as a yes, so a
+// Skip travels as an answered reply saying the user declined.
+func TestCmdUserInputResponse_ASkipIsSentAsANonAgreementAnswer(t *testing.T) {
 	const typed = "use the second option"
 	cases := []struct {
 		name       string
@@ -450,7 +450,7 @@ func TestCmdUserInputResponse_AnswerTravelsOnlyWhenAnswered(t *testing.T) {
 		wantAnswer string
 	}{
 		{name: "answered forwards the text", action: marotte.UserInputActionAnswered, wantAnswer: typed},
-		{name: "dismissed forwards no text", action: marotte.UserInputActionDismissed, wantAnswer: ""},
+		{name: "a skip forwards the skipped text", action: marotte.UserInputActionDismissed, wantAnswer: marotte.UserInputSkippedAnswer},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -473,8 +473,8 @@ func TestCmdUserInputResponse_AnswerTravelsOnlyWhenAnswered(t *testing.T) {
 			if !ok {
 				t.Fatalf("answer = %T, want marotte.UserInputResult", bridge.results[0])
 			}
-			if result.Action != tc.action {
-				t.Errorf("action = %q, want %q", result.Action, tc.action)
+			if result.Action != marotte.UserInputActionAnswered {
+				t.Errorf("action for %q = %q, want %q", tc.action, result.Action, marotte.UserInputActionAnswered)
 			}
 			if result.Answer != tc.wantAnswer {
 				t.Errorf("answer for %q = %q, want %q", tc.action, result.Answer, tc.wantAnswer)

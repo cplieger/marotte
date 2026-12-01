@@ -206,6 +206,8 @@ type Membership struct {
 	// supervisedDefault reads the workspace-wide Supervised default a fresh
 	// record is seeded from. Nil reads as false — see supervisedDefaultValue.
 	supervisedDefault func(context.Context) bool
+	// newModel is the model a create naming none opens on.
+	newModel defaultModel
 	// ops is the create ledger, op_id -> chat id, so a retry resolves to the chat
 	// its first attempt made. Here rather than in the handlers because resolving
 	// an op and reserving a tab slot must happen in the same critical section.
@@ -244,6 +246,8 @@ type membershipDeps struct {
 	// A function so the coordinator keeps no filesystem knowledge and cannot disagree with the
 	// prompt path's reader; nil is false.
 	SupervisedDefault func(context.Context) bool
+	// DefaultModel is the model a create naming none opens on; nil opens it on KAS's own default.
+	DefaultModel defaultModel
 	// Runs nil refuses every new run tab and every create that claims a session's runs (503).
 	Runs runOwner
 	// Sessions answers the run purge's claim check. Nil spares every run with a
@@ -274,6 +278,7 @@ func newMembership(deps *membershipDeps) *Membership {
 		runs:              deps.Runs,
 		sessions:          deps.Sessions,
 		supervisedDefault: deps.SupervisedDefault,
+		newModel:          deps.DefaultModel,
 		ops:               newCreateLedger(),
 		purgingRuns:       map[string]struct{}{},
 		purgingSessions:   map[string]int{},

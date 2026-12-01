@@ -567,9 +567,11 @@
 }
 
 /* The `unknown` exception, uniform with the other four outcome surfaces here: an end
- * marotte could not read has no honest hue. MEASURED, because this is PROSE at `--fs-sm`
- * where AA binds: `--c-text-tertiary` on `--c-turn-body` reads 4.771:1 dark / 5.410:1 light. */
-.turn-notice[data-outcome="unknown"] {
+ * marotte could not read has no honest hue. A running turn's quiet line (`data-quiet`) takes
+ * the same ink, since it states a fact rather than a verdict. MEASURED, because this is PROSE
+ * at `--fs-sm` where AA binds: `--c-text-tertiary` on `--c-turn-body` reads 4.771:1 dark / 5.410:1 light. */
+.turn-notice[data-outcome="unknown"],
+.turn-notice[data-quiet] {
   color: var(--c-text-tertiary);
 }
 

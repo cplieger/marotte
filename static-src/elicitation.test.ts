@@ -31,14 +31,18 @@ function field(card: HTMLElement): HTMLInputElement {
   return inp;
 }
 
-function submitBtn(card: HTMLElement): HTMLButtonElement {
+function button(card: HTMLElement, text: string): HTMLButtonElement {
   const btn = [...card.querySelectorAll<HTMLButtonElement>("button")].find(
-    (b) => b.textContent === "Submit",
+    (b) => b.textContent === text,
   );
   if (btn === undefined) {
-    throw new Error("no submit button rendered");
+    throw new Error(`no ${text} button rendered`);
   }
   return btn;
+}
+
+function submitBtn(card: HTMLElement): HTMLButtonElement {
+  return button(card, "Submit");
 }
 
 /** Read off the content attribute, so an unimplemented type still reports what was asked. */
@@ -229,7 +233,7 @@ describe("the URL card", () => {
   it("answers accept with no content on Done", () => {
     const onSubmit = vi.fn<Submit>();
     const card = urlCard("https://example.com/", onSubmit);
-    [...card.querySelectorAll("button")].find((b) => b.textContent === "Done")?.click();
+    button(card, "Done").click();
     expect(onSubmit).toHaveBeenCalledWith("accept");
   });
 
@@ -241,7 +245,44 @@ describe("the URL card", () => {
   ])("never offers %s", (url) => {
     const card = urlCard(url);
     expect(card.querySelector("a[href]")).toBeNull();
-    expect(buttonTexts(card)).toEqual(["Decline"]);
+    expect(buttonTexts(card)).toEqual(["Decline", "Skip"]);
+  });
+
+  it("answers cancel on Skip, never decline", () => {
+    const onSubmit = vi.fn<Submit>();
+    const card = urlCard("https://example.com/", onSubmit);
+    button(card, "Skip").click();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith("cancel");
+    expect(onSubmit).not.toHaveBeenCalledWith("decline");
+  });
+});
+
+// MCP 2025-11-25 elicitation: accept, decline (an explicit refusal) and cancel (dismissed without a choice) are three
+// distinct answers.
+describe("every card offers MCP's three answers on separate controls", () => {
+  it.each([
+    ["a form", oneField({ type: "string" }), ["Submit", "Decline", "Skip"]],
+    [
+      "a link",
+      { request_id: 1, mode: "url", url: "https://example.com/" },
+      ["Done", "Decline", "Skip"],
+    ],
+    ["an unopenable link", { request_id: 1, mode: "url", url: "file:///etc/passwd" }, ["Decline", "Skip"]],
+  ] as const)("on %s, and only Decline reads as a refusal", (_, p, want) => {
+    const card = mount(p, vi.fn<Submit>());
+    expect(buttonTexts(card)).toEqual(want);
+    const danger = [...card.querySelectorAll("button.btn-danger")].map((b) => b.textContent);
+    expect(danger).toEqual(["Decline"]);
+  });
+
+  it("the form card answers cancel with no content on Skip", () => {
+    const onSubmit = vi.fn<Submit>();
+    const card = mount(oneField({ type: "string" }, true), onSubmit);
+    button(card, "Skip").click();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith("cancel");
+    expect(onSubmit.mock.calls[0]?.[1]).toBeUndefined();
   });
 });
 

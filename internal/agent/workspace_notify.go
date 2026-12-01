@@ -17,6 +17,8 @@ func (rt *Runtime) initWorkspaceHandlers() {
 		},
 		methodV3ProgressiveContext: func(ctx context.Context, _ marotte.ChatID, _ *marotte.RPCResponse) {
 			rt.Broadcast(ctx, marotte.NewEvent(marotte.EventKiroDocsChanged, "", marotte.KiroDocsChangedPayload{}))
+			// KAS sends this when its skill scan moved, which moves the loaded skill set.
+			rt.standing.refetchSoon()
 		},
 		methodV3Powers: func(ctx context.Context, _ marotte.ChatID, msg *marotte.RPCResponse) {
 			rt.powers.itemsChanged(ctx, msg.Params)

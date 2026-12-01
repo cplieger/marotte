@@ -20,7 +20,9 @@ func postCmdWithin(t *testing.T, h *Runtime, cmd marotte.ClientCommand) *httptes
 	t.Helper()
 	body, _ := json.Marshal(cmd)
 	rec := answeredWithin(t, func(w http.ResponseWriter) {
-		h.handleCommand(w, httptest.NewRequest(http.MethodPost, "/api/command", bytes.NewReader(body)))
+		req := httptest.NewRequest(http.MethodPost, "/api/command", bytes.NewReader(body))
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		h.handleCommand(w, req)
 	})
 	return rec
 }

@@ -6,13 +6,13 @@
 // organization sign-in's `kiro.mcp.idp.<sha256 of issuer|client id>.session`. The grants (a
 // server's client, kiro-path-client and tokens, and the organization session) persist; every
 // other key (the PKCE verifier, the discovery state, any kind KAS adds later) is held in memory
-// until ForgetSignInState, the lifetime KAS gives it with no client storage, so a spent verifier
-// or a stale authorization server never outlives its engine.
+// until ForgetSignInState, so a spent verifier or a stale authorization server never outlives its
+// engine. The grant lives in <configDir>/mcp-secrets.json, mode 0600, written atomically as one
+// keyed map of base64 values (`file`), so a key can never traverse a path.
 //
-// The grant lives in one file, <configDir>/mcp-secrets.json, mode 0600, written atomically:
-// `{"secrets": {"<key>": "<base64 value>"}}`. Base64 round-trips values byte-exactly; it is an
-// encoding, the 0600 is the protection. One keyed map rather than a file per key, so a key
-// can never traverse a path. Values are never logged; log lines carry the key.
+// A server's saved sign-in (its tokens key) is reported at Info when the engine finds, misses,
+// saves or clears it, once per change and again each engine generation. Lines name the key,
+// never a value.
 package secretstore
 
 import (
@@ -55,6 +55,14 @@ const (
 	fileName = "mcp-secrets.json"
 )
 
+// The sign-in report lines (reportLocked).
+const (
+	msgSignInFound   = "mcp sign-in: saved sign-in found"
+	msgSignInMissing = "mcp sign-in: no saved sign-in; the server will ask to sign in"
+	msgSignInSaved   = "mcp sign-in: sign-in saved"
+	msgSignInCleared = "mcp sign-in: saved sign-in cleared by the engine"
+)
+
 // errTooLarge is returned when a key or value exceeds its bound, or when the
 // store is full.
 var errTooLarge = errors.New("secretstore: value rejected (over limit)")
@@ -78,17 +86,20 @@ type Store struct {
 	secrets map[string]string
 	// signIn holds every other key, never written.
 	signIn map[string]string
-	path   string
-	mu     sync.RWMutex
+	// reported is each tokens key's last reported state, true for present.
+	reported map[string]bool
+	path     string
+	mu       sync.Mutex
 }
 
 // New opens (or creates) the store under configDir. A missing file is the first-run state;
 // an unparseable one is moved aside and treated as empty (the credentials are re-derivable).
 func New(configDir string) (*Store, error) {
 	s := &Store{
-		path:    filepath.Join(configDir, fileName),
-		secrets: map[string]string{},
-		signIn:  map[string]string{},
+		path:     filepath.Join(configDir, fileName),
+		secrets:  map[string]string{},
+		signIn:   map[string]string{},
+		reported: map[string]bool{},
 	}
 	if err := s.load(); err != nil {
 		return nil, err
@@ -167,10 +178,15 @@ func (s *Store) moveCorruptAside(cause error) {
 // Get returns the value for key and whether it was present. A miss is not an error: KAS
 // treats it as "not registered yet".
 func (s *Store) Get(key string) (string, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if durableKey.MatchString(key) {
 		v, ok := s.secrets[key]
+		if ok {
+			s.reportLocked(key, true, msgSignInFound)
+		} else {
+			s.reportLocked(key, false, msgSignInMissing)
+		}
 		return v, ok
 	}
 	v, ok := s.signIn[key]
@@ -210,6 +226,9 @@ func (s *Store) Set(ctx context.Context, key, value string) error {
 		}
 		return err
 	}
+	if !s.reportLocked(key, true, msgSignInSaved) {
+		slog.Debug("secretstore: persisted", "key", key)
+	}
 	return nil
 }
 
@@ -231,11 +250,13 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 		s.secrets[key] = prev
 		return err
 	}
+	s.reportLocked(key, false, msgSignInCleared)
 	return nil
 }
 
-// ForgetSignInState drops every key held in memory and keeps the persisted grant. The caller
-// runs it once per engine generation, before the engine can ask. Safe on a nil Store.
+// ForgetSignInState drops every key held in memory and keeps the persisted grant; the next
+// engine's first read of each saved sign-in is reported again. The caller runs it once per
+// engine generation, before the engine can ask. Safe on a nil Store.
 func (s *Store) ForgetSignInState() {
 	if s == nil {
 		return
@@ -243,6 +264,28 @@ func (s *Store) ForgetSignInState() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clear(s.signIn)
+	clear(s.reported)
+}
+
+// reportLocked logs msg for a tokens key whose present state changed or is first seen this
+// generation, and says whether it did. Past maxEntries keys nothing new is tracked or logged.
+// Caller holds s.mu.
+func (s *Store) reportLocked(key string, present bool, msg string) bool {
+	if !isTokensKey(key) {
+		return false
+	}
+	last, seen := s.reported[key]
+	if seen && last == present || !seen && len(s.reported) >= maxEntries {
+		return false
+	}
+	s.reported[key] = present
+	slog.Info(msg, "key", key)
+	return true
+}
+
+// isTokensKey reports whether key is a server's token set, its saved sign-in.
+func isTokensKey(key string) bool {
+	return strings.HasSuffix(key, ".tokens") && durableKey.MatchString(key)
 }
 
 // identityProviderKeyPrefix opens every key KAS derives for the organization provider.

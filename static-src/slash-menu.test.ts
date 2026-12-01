@@ -79,6 +79,7 @@ describe("menuEntries", () => {
       "marotte:context",
       "marotte:drop",
       "marotte:help",
+      "marotte:knowledge",
       "marotte:mcp",
       "marotte:memories",
       "marotte:model",

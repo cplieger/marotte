@@ -1,0 +1,62 @@
+package kirorelease
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"os/exec"
+	"time"
+
+	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/procgroup"
+	"github.com/cplieger/marotte/internal/procout"
+)
+
+const (
+	// stderrCap bounds stderr capture in RunStdoutCapped (logged, never returned).
+	stderrCap = 32 * 1024
+
+	// WaitDelay bounds Wait after a deadline kill. Short: the calls carry 2 to 20 s deadlines
+	// and the settings writes hold a mutex across theirs.
+	WaitDelay = 2 * time.Second
+)
+
+// Runner runs one-shot kiro-cli commands in their own process session. Path is a function because the
+// install manager selects, and can switch, the active version after construction; Env returns assignments
+// that override the inherited environment, and a nil Env adds none.
+type Runner struct {
+	Path func() string
+	Env  func() []string
+}
+
+func (r *Runner) command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, r.Path(), args...) //nolint:gosec // G204: binary path from the install manager, never user input
+	procgroup.OwnSession(cmd, WaitDelay)
+	env := os.Environ()
+	if r.Env != nil {
+		// The overlay lands after the inherited environment: os/exec keeps the last value for a repeated key.
+		env = append(env, r.Env()...)
+	}
+	SetCommandEnv(cmd, env)
+	return cmd
+}
+
+// Run executes kiro-cli and returns its combined stdout and stderr.
+func (r *Runner) Run(ctx context.Context, args ...string) ([]byte, error) {
+	return r.command(ctx, args...).CombinedOutput()
+}
+
+// RunStdoutCapped executes kiro-cli capturing stdout only, stopping at limit bytes and reporting whether it
+// truncated. stderr is captured separately, bounded and logged at Debug, never returned.
+func (r *Runner) RunStdoutCapped(ctx context.Context, limit int, args ...string) (out []byte, truncated bool, err error) {
+	stdout := procout.NewBuffer(limit)
+	stderr := procout.NewBuffer(stderrCap)
+	cmd := r.command(ctx, args...)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err = cmd.Run()
+	if stderr.Len() > 0 {
+		slog.Debug("cli stderr captured", "args", args, "stderr", logsafe.Field(stderr.String()))
+	}
+	return stdout.Bytes(), stdout.Truncated(), err
+}

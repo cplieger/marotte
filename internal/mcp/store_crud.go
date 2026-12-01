@@ -21,15 +21,15 @@ import (
 
 // list returns a deep copy of every server with secrets masked. Safe to
 // serve directly over the wire.
-func (s *Store) list(ctx context.Context) []*Server {
+func (s *Store) list(ctx context.Context) []*serverView {
 	if ctx.Err() != nil {
 		return nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]*Server, 0, len(s.servers))
+	out := make([]*serverView, 0, len(s.servers))
 	for _, sv := range s.servers {
-		out = append(out, maskedCopy(sv))
+		out = append(out, s.publicView(sv))
 	}
 	return out
 }
@@ -54,12 +54,12 @@ func (s *Store) enabledRaw(ctx context.Context) []*Server {
 }
 
 // get returns a masked copy of one server, or nil.
-func (s *Store) get(_ context.Context, id serverID) *Server {
+func (s *Store) get(_ context.Context, id serverID) *serverView {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, sv := range s.servers {
 		if sv.ID == id {
-			return maskedCopy(sv)
+			return s.publicView(sv)
 		}
 	}
 	return nil
@@ -68,7 +68,7 @@ func (s *Store) get(_ context.Context, id serverID) *Server {
 // Create inserts a new server, assigning a fresh ID and timestamps.
 // Validates shape before persisting. Returns a masked copy of the
 // stored record.
-func (s *Store) Create(ctx context.Context, in *Server) (*Server, error) {
+func (s *Store) Create(ctx context.Context, in *Server) (*serverView, error) {
 	now := time.Now().UnixMilli()
 	rec := &Server{
 		ID:                     newID(),
@@ -111,7 +111,7 @@ func (s *Store) Create(ctx context.Context, in *Server) (*Server, error) {
 			s.mu.Unlock()
 			return nil, errNameConflict
 		}
-		out := maskedCopy(existing)
+		out := s.publicView(existing)
 		s.mu.Unlock()
 		slog.Info("mcp: server already configured with this spec; keeping the stored one",
 			"id", existing.ID, "name", existing.Name)
@@ -136,7 +136,7 @@ func (s *Store) Create(ctx context.Context, in *Server) (*Server, error) {
 	slog.Info("mcp: server created", "id", rec.ID, "name", rec.Name,
 		"transport", rec.Transport, "enabled", rec.Enabled)
 	s.notifyChange()
-	return maskedCopy(rec), nil
+	return s.publicView(rec), nil
 }
 
 // trimmedScopes copies scopes with each entry trimmed; an empty list is absent.
@@ -306,7 +306,7 @@ func (s *Store) importOneLocked(sv *Server, now int64) (importResult, error) {
 // secretMask are preserved from the existing record, so a client can
 // edit non-secret fields without re-submitting the secret. Returns a
 // masked copy of the stored record.
-func (s *Store) update(ctx context.Context, id serverID, in *Server) (*Server, error) {
+func (s *Store) update(ctx context.Context, id serverID, in *Server) (*serverView, error) {
 	if err := s.acquireWrite(ctx); err != nil {
 		return nil, err
 	}
@@ -375,12 +375,12 @@ func (s *Store) update(ctx context.Context, id serverID, in *Server) (*Server, e
 	slog.Info("mcp: server updated", "id", rec.ID, "name", rec.Name,
 		"transport", rec.Transport, "enabled", rec.Enabled)
 	s.notifyChange()
-	return maskedCopy(rec), nil
+	return s.publicView(rec), nil
 }
 
 // setEnabled flips the enabled flag for one server. Returns the updated
 // masked copy. An unchanged flag writes no record but heals KAS's file.
-func (s *Store) setEnabled(ctx context.Context, id serverID, enabled bool) (*Server, error) {
+func (s *Store) setEnabled(ctx context.Context, id serverID, enabled bool) (*serverView, error) {
 	if err := s.acquireWrite(ctx); err != nil {
 		return nil, err
 	}
@@ -392,7 +392,7 @@ func (s *Store) setEnabled(ctx context.Context, id serverID, enabled bool) (*Ser
 		return nil, errNotFound
 	}
 	if s.servers[idx].Enabled == enabled {
-		out := maskedCopy(s.servers[idx])
+		out := s.publicView(s.servers[idx])
 		s.mu.Unlock()
 		// The record is unchanged, but the toggle doubles as the UI's repair of a drifted KAS file.
 		if _, err := s.healKASLocked(ctx, "toggle"); err != nil {
@@ -412,7 +412,7 @@ func (s *Store) setEnabled(ctx context.Context, id serverID, enabled bool) (*Ser
 		s.mu.Unlock()
 		return nil, err
 	}
-	out := maskedCopy(s.servers[idx])
+	out := s.publicView(s.servers[idx])
 	s.mu.Unlock()
 	slog.Info("mcp: server enabled toggled", "id", logsafe.Field(string(id)), "enabled", enabled)
 	s.notifyChange()

@@ -490,7 +490,7 @@ func TestRetry_SuccessClearsTheOldTerminalReason(t *testing.T) {
 	h.runs.recordEnd(id, runEndOverran)
 
 	// The zero affordance is a parentless run's gate result; run_retry_test.go covers the chat-parented one.
-	if _, err := h.runs.retry(t.Context(), id, &runAffordance{}); err != nil {
+	if _, err := h.runs.retry(t.Context(), id, &runAffordance{}, h.runs.retrySends.at(id)); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if got := h.runs.endReason(id); got != "" {
@@ -516,7 +516,7 @@ func TestRetry_FailureKeepsTheOldTerminalReason(t *testing.T) {
 	h.runs.claimTermination(id)
 	h.runs.recordEnd(id, runEndOverran)
 
-	if _, err := h.runs.retry(t.Context(), id, &runAffordance{}); err == nil {
+	if _, err := h.runs.retry(t.Context(), id, &runAffordance{}, h.runs.retrySends.at(id)); err == nil {
 		t.Fatal("a refused retry reported success")
 	}
 	if got := h.runs.endReason(id); got != runEndOverran {
@@ -543,7 +543,7 @@ func TestRetry_AFrameArrivingDuringTheRetryCannotMakeTheRunUnsweepable(t *testin
 
 	done := make(chan error, 1)
 	go func() {
-		_, rErr := h.runs.retry(t.Context(), id, aff)
+		_, rErr := h.runs.retry(t.Context(), id, aff, h.runs.retrySends.at(id))
 		done <- rErr
 	}()
 
@@ -597,7 +597,7 @@ func TestRetry_AReloadedHostRunTakesItsRecipeFromItsState(t *testing.T) {
 	}
 	aff := h.runs.affordance(id, launchedHead("aborted", testLaunchSession, "nightly"))
 
-	if _, err := h.runs.retry(t.Context(), id, aff); err != nil {
+	if _, err := h.runs.retry(t.Context(), id, aff, h.runs.retrySends.at(id)); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	l, ok := h.runs.lease(id)
@@ -624,7 +624,7 @@ func TestRetry_CancelsNothingAndKeepsNoLeaseWhenTheRetryIsRefused(t *testing.T) 
 	br.callResults = map[string]json.RawMessage{}
 	br.callErrs = map[string]error{methodKiroWorkflowRetry: errors.New("kas refused")}
 
-	_, err := h.runs.retry(t.Context(), id, h.runs.affordance(id, launchedHead("aborted", testLaunchSession, "nightly")))
+	_, err := h.runs.retry(t.Context(), id, h.runs.affordance(id, launchedHead("aborted", testLaunchSession, "nightly")), h.runs.retrySends.at(id))
 	if !slices.Contains(br.callLog(), methodKiroWorkflowRetry) {
 		t.Fatalf("Setup: the retry never reached KAS (err %v); calls were %v", err, br.callLog())
 	}
@@ -1679,7 +1679,7 @@ func triggeredRetryHubOn(t *testing.T, c TriggerConfirmer, dir string, o launchO
 
 func retryFailed(t *testing.T, h *Runtime) error {
 	t.Helper()
-	_, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", testLaunchSession, "publish")))
+	_, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", testLaunchSession, "publish")), h.runs.retrySends.at("wf_1"))
 	return err
 }
 

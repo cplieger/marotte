@@ -19,6 +19,7 @@ import (
 	"os"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/marotte/internal/userjson"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -410,15 +411,44 @@ var ErrKASUnreadable = errors.New("kas mcp.json is not a readable JSON object")
 // kasUnreadableHint is ErrKASUnreadable's text for the person whose save it refused.
 const kasUnreadableHint = "marotte could not read ~/.kiro/settings/mcp.json, so it left the file unchanged. The file must be one JSON object under 4 MB; comments and trailing commas are fine. Fix the file or move it aside, then save again."
 
+// kasEncodingHint is ErrKASUnreadable's text when the cause is the file's encoding. kiro-cli reads the
+// file as UTF-8 too, so it loads none of the servers in it.
+func kasEncodingHint(enc *userjson.EncodingError) string {
+	return "marotte could not read ~/.kiro/settings/mcp.json, so it left the file unchanged: " + enc.Error() +
+		", then save again. kiro-cli cannot read it either, so chats start without the servers in it."
+}
+
+// kasRefusalHint is the person's text for an ErrKASUnreadable refusal of cause.
+func kasRefusalHint(cause error) string {
+	if enc, ok := errors.AsType[*userjson.EncodingError](cause); ok {
+		return kasEncodingHint(enc)
+	}
+	return kasUnreadableHint
+}
+
+// kasRefusal is one refused KAS file state: key tells a repeat of the same state, cause picks the hint.
+type kasRefusal struct {
+	cause error
+	key   string
+}
+
+// kasUnreadableNotice is the hint for the last refused read of KAS's file, "" after a clean one.
+func (s *Store) kasUnreadableNotice() string {
+	if r := s.kasRefused.Load(); r != nil {
+		return kasRefusalHint(r.cause)
+	}
+	return ""
+}
+
 // readKASDoc returns the existing document; an absent file is an empty one. fresh is true when
 // the file holds no document (only whitespace or JSON null, after an optional UTF-8 BOM), so the
 // caller puts marotte's own key back. A file that cannot be stat'd, read or parsed, or is over
-// kasFileMaxBytes, returns ErrKASUnreadable. MUST be called on the write turn, or before New
+// kasFileMaxBytes, returns ErrKASUnreadable, wrapping a *userjson.EncodingError for a wide encoding. MUST be called on the write turn, or before New
 // returns: it records the last refusal and takes the holdOrphans snapshot.
 func (s *Store) readKASDoc() (doc *kasDoc, fresh bool, err error) {
 	info, err := os.Stat(s.kasPath)
 	if errors.Is(err, os.ErrNotExist) {
-		s.kasRefused = ""
+		s.kasRefused.Store(nil)
 		if s.orphanCheck != nil {
 			s.holdOrphans(nil)
 		}
@@ -438,7 +468,7 @@ func (s *Store) readKASDoc() (doc *kasDoc, fresh bool, err error) {
 	if err != nil {
 		return nil, false, s.refuseKAS(info, err)
 	}
-	s.kasRefused = ""
+	s.kasRefused.Store(nil)
 	if s.orphanCheck != nil {
 		s.holdOrphans(doc.members[kasServerKey])
 	}
@@ -454,10 +484,10 @@ func (s *Store) refuseKAS(info os.FileInfo, cause error) error {
 		key = fmt.Sprintf("%d:%d:%s", info.Size(), info.ModTime().UnixNano(), key)
 	}
 	msg := "mcp: kas config file is not a readable JSON object; leaving it unchanged and refusing the write"
-	if key == s.kasRefused {
+	if prev := s.kasRefused.Load(); prev != nil && prev.key == key {
 		slog.Debug(msg, "path", s.kasPath, "error", cause)
 	} else {
-		s.kasRefused = key
+		s.kasRefused.Store(&kasRefusal{key: key, cause: cause})
 		slog.Error(msg, "path", s.kasPath, "error", cause)
 	}
 	return fmt.Errorf("%w: %w", ErrKASUnreadable, cause)

@@ -139,7 +139,7 @@ async function paint(turnEntries: readonly Entry[][], watermark?: string): Promi
       ...(watermark === undefined ? {} : { compaction_watermark: watermark }),
       thinking: false,
       working_label: "",
-      usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0, has_real_data: false },
+      usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
     },
   ]);
   store.setActive(id);

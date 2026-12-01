@@ -169,7 +169,7 @@ func TestHandleV3Summarization_SuccessCompletes(t *testing.T) {
 func TestHandleV3Summarization_ALandedCompactionLeavesTheFigureToKAS(t *testing.T) {
 	deps, _, store := depsWithStore(t, "c1")
 	if _, err := store.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
-		c.Usage = marotte.Usage{ContextPct: 93, HasRealData: true, ContextSize: 200000, Credits: 1.5}
+		c.Usage = marotte.Usage{ContextPct: new(93.0), ContextSize: 200000, Credits: 1.5}
 		return true
 	}); err != nil {
 		t.Fatalf("seed usage: %v", err)
@@ -179,8 +179,8 @@ func TestHandleV3Summarization_ALandedCompactionLeavesTheFigureToKAS(t *testing.
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", summarizationInfo(t, "success", "history summary"), FrameAttribution{})
 
 	c, _ := store.Get(t.Context(), "c1")
-	if u := c.Usage; u.ContextPct != 93 || !u.HasRealData || u.ContextSize != 200000 || u.Credits != 1.5 {
-		t.Errorf("usage after the summary = %+v, want {pct 93, real, size 200000, credits 1.5} kept", u)
+	if u := c.Usage; contextPctOf(u) != 93 || u.ContextSize != 200000 || u.Credits != 1.5 {
+		t.Errorf("usage after the summary = %+v, want {pct 93, size 200000, credits 1.5} kept", u)
 	}
 	if c.CompactionWatermark == "" {
 		t.Error("CompactionWatermark is empty after a landed summary, want it set")

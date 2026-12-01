@@ -19,8 +19,20 @@ import {
   sessionBusy,
   isBusy,
   isEmptyChat,
+  watchBusy,
 } from "./store.js";
-import { clearTurnSigs } from "./store-signals.js";
+import { clearTurnSigs, peekToolCallSig } from "./store-signals.js";
+import {
+  SILENCE_THRESHOLD_MS,
+  forgetTurnSilence,
+  seedTurnActivity,
+  silenceMinutes,
+  turnSilenceMsFor,
+} from "./silence.js";
+import { hasPendingDecision } from "./decision-dock.js";
+import { IDLE_RUN, liveTurnState } from "./run-order.js";
+import { isToolActive } from "./tool-schema.js";
+import { callIDOfToolResult } from "./entry-ids.js";
 import { BUS_FOLDS_CHANGED, onBus } from "./bus.js";
 import { hookStatusShown, onHookVisibility } from "./hook-fold.js";
 import { bodyMemo } from "./body-memo.js";
@@ -308,6 +320,7 @@ function parkView(view: ChatView): void {
     }
     pauseTurnBody(view, turnID);
   }
+  releaseQuietWatchIn(view.el);
   view.el.classList.remove("is-active");
   view.el.inert = true;
   view.parked = true;
@@ -434,6 +447,7 @@ export function disposeChatView(chatID: string): void {
   // survives unmounts, so the view's dispose is where they stop meaning anything.
   forgetHeights(get(chatID)?.turn_order ?? []);
   disposeToolEffectsForChat(chatID, view.el);
+  releaseQuietWatchIn(view.el);
   view.el.remove();
   views.delete(chatID);
   if (activeView === view) {
@@ -1437,6 +1451,7 @@ function paintPass(
   reachableEntries = entryCount(turns);
   refreshResumeLabel();
   lastNewestTurnID = newestTurnID(session);
+  syncQuietWatch(session, turns, cards);
   // Last: a pass that throws leaves the next paint a chat switch, so it runs the full pass again.
   lastPaintedId = session.id;
   return cards;
@@ -1729,6 +1744,7 @@ export function teardownAll(): void {
   }
   // For what no view reaches: a detached render's effects and rows a view walk could not see. Idempotent.
   disposeAllToolEffects();
+  disposeQuietWatch();
   resetBlockRenders();
   resetScrollState();
   resetTurnRail();
@@ -1839,6 +1855,7 @@ const turnSpec: ReconcileSpec<Turn> = {
   onRemove: (card, key) => {
     // The face holds only prose and leaves with the card. The body is never asked for again, so dispose it here.
     disposeTurnBody(key);
+    releaseQuietWatchIn(card);
     // A rewind truncation drops a card while its view lives, so `disposeChatView` never runs for it.
     releaseClampsIn(card);
     releaseMarkdownIn(card);
@@ -2280,11 +2297,11 @@ function syncTurnFace(card: HTMLElement, t: Turn): void {
 
 /**
  * Mount or refresh the outcome notice: one card-level row saying why the turn ended badly, or which bound cut a
- * completed turn short, tinted by severity. Card-level so it survives a stub with no body; `syncTurnFace`'s anchor
- * keeps it last before the ledger.
+ * completed turn short, tinted by severity; while it runs, how long it has been quiet. Card-level so it survives a
+ * stub with no body; `syncTurnFace`'s anchor keeps it last before the ledger.
  */
 function syncTurnNotice(card: HTMLElement, t: Turn): void {
-  syncNoticeText(card, t);
+  syncNoticeText(card, t, getPaintedId());
   syncNoticeAction(card, t);
 }
 
@@ -2358,13 +2375,17 @@ function syncNoticeAction(card: HTMLElement, t: Turn): void {
   notice.after(row);
 }
 
-function syncNoticeText(card: HTMLElement, t: Turn): void {
+function syncNoticeText(card: HTMLElement, t: Turn, chatID: string): void {
   const failure = turnFailureText(t);
   const text = failure !== "" ? failure : turnBoundText(t);
-  const existing = card.querySelector<HTMLElement>(":scope > .turn-notice");
+  let existing = card.querySelector<HTMLElement>(":scope > .turn-notice");
   if (text === "") {
-    existing?.remove();
+    syncQuietLine(card, t, chatID, existing);
     return;
+  }
+  if (existing?.hasAttribute("data-quiet") === true) {
+    existing.remove();
+    existing = null;
   }
   // A bound's line rides a `clean` grade, so it takes the stop ink: the base ink is the failure red.
   const severity = failure === "" ? "stopped" : severityOf(t.outcome);
@@ -2393,6 +2414,147 @@ function syncNoticeText(card: HTMLElement, t: Turn): void {
   } else {
     card.appendChild(notice);
   }
+}
+
+/** Whether `t` holds a tool call in flight, whose own card states its silence. A background job's card states none. */
+function holdsCallInFlight(chatID: string, t: Turn): boolean {
+  const settled = new Set<string>();
+  for (const e of t.body) {
+    const callID = e.kind === "tool_result" ? callIDOfToolResult(e.id) : null;
+    if (callID !== null) {
+      settled.add(callID);
+    }
+  }
+  for (const e of t.body) {
+    const call = payloadOf(e, "tool_call");
+    if (call === undefined || settled.has(e.id)) {
+      continue;
+    }
+    const shown = peekToolCallSig(chatID, call.id);
+    if (isToolActive(shown?.status ?? call.status) && shown?.job === undefined) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The silence a running turn's notice states, or undefined when it states none: while the turn starts or stops, or
+ *  while another surface already speaks for it (a tool card's marker, a waiting decision, a compaction). */
+function quietTurnSilence(session: Session, t: Turn, ms: number | undefined): number | undefined {
+  if (ms === undefined || ms < SILENCE_THRESHOLD_MS || t.outcome !== "running") {
+    return undefined;
+  }
+  if (!sessionBusy(session) || liveTurnState(session.run ?? IDLE_RUN) !== "running") {
+    return undefined;
+  }
+  if (hasPendingDecision(session.id) || session.compacting === true) {
+    return undefined;
+  }
+  return holdsCallInFlight(session.id, t) ? undefined : ms;
+}
+
+/** The running turn's quiet line, in the notice slot a running turn leaves empty. CHROME with no find unit, since it
+ *  states a fact about this view's frames; the count sits outside the live region, so a reader is told once. */
+function syncQuietLine(
+  card: HTMLElement,
+  t: Turn,
+  chatID: string,
+  existing: HTMLElement | null,
+): void {
+  const session = get(chatID);
+  // Untracked: the paint effect calls this too, and must not rerun on every tick. The quiet watch tracks the inputs.
+  const ms = untracked(() =>
+    session === undefined ? undefined : quietTurnSilence(session, t, turnSilenceMsFor(chatID)),
+  );
+  if (ms === undefined) {
+    existing?.remove();
+    return;
+  }
+  const minutes = silenceMinutes(ms);
+  const count =
+    existing?.hasAttribute("data-quiet") === true
+      ? existing.querySelector<HTMLElement>(":scope > .turn-quiet-count")
+      : null;
+  if (count !== null) {
+    if (count.textContent !== minutes) {
+      count.textContent = minutes;
+    }
+    return;
+  }
+  existing?.remove();
+  const notice = el(
+    "div",
+    { className: "turn-notice", [CHROME_ATTR]: "" },
+    "No output for ",
+    el("span", { className: "turn-quiet-count", "aria-live": "off" }, minutes),
+  );
+  notice.toggleAttribute("data-quiet", true);
+  notice.setAttribute("role", "status");
+  const footer = card.querySelector<HTMLElement>(":scope > .turn-footer");
+  if (footer !== null) {
+    footer.before(notice);
+  } else {
+    card.appendChild(notice);
+  }
+}
+
+/** The painted chat's newest running turn's card and the effect that keeps its quiet line current with no frame. */
+let quietWatch: { card: HTMLElement; dispose: () => void } | undefined;
+
+function disposeQuietWatch(): void {
+  quietWatch?.dispose();
+  quietWatch = undefined;
+}
+
+/** Dispose the watch when its card is `root` or inside it: a card's removal, a view's park or dispose. */
+function releaseQuietWatchIn(root: HTMLElement): void {
+  if (quietWatch !== undefined && root.contains(quietWatch.card)) {
+    disposeQuietWatch();
+  }
+}
+
+/** Arm the watch on the newest running turn's card once per card, from the full pass rather than `updateTurn`, which
+ *  the card-input check skips. A chat with no turn running needs no turn clock. */
+function syncQuietWatch(session: Session, turns: readonly Turn[], cards: readonly HTMLElement[]): void {
+  const newest = turns[turns.length - 1];
+  const card =
+    newest?.outcome === "running"
+      ? cards.find((c) => c.getAttribute(KEY_ATTR) === newest.id)
+      : undefined;
+  if (newest === undefined || card === undefined) {
+    disposeQuietWatch();
+    if (newest !== undefined && !sessionBusy(session)) {
+      forgetTurnSilence(session.id);
+    }
+    return;
+  }
+  if (quietWatch?.card === card) {
+    return;
+  }
+  disposeQuietWatch();
+  const chatID = session.id;
+  const turnID = newest.id;
+  quietWatch = {
+    card,
+    dispose: effect(() => {
+      // What moves the gate with no frame of the turn's own: the clock, a decision, and the session (run order,
+      // compaction).
+      const ms = turnSilenceMsFor(chatID);
+      hasPendingDecision(chatID);
+      watchBusy(chatID);
+      untracked(() => {
+        const showing = card.querySelector(":scope > .turn-notice[data-quiet]") !== null;
+        if (!card.isConnected || (!showing && (ms === undefined || ms < SILENCE_THRESHOLD_MS))) {
+          return;
+        }
+        const s = get(chatID);
+        const t = s === undefined ? undefined : projectTurn(s, turnID);
+        if (t !== undefined) {
+          syncNoticeText(card, t, chatID);
+        }
+      });
+    }),
+  };
 }
 
 /**
@@ -2456,6 +2618,7 @@ function buildTurn(t: Turn): HTMLElement {
   mountTurnFooter(card, t);
   // After the footer, which holds Rewind; the face's order is independent since it anchors on the notice.
   mountRewind(card, t);
+  seedRunningTurn(t);
   syncTurnNotice(card, t);
   syncTurnCloseNotes(card, t, getPaintedId());
   syncTurnFace(card, t);
@@ -2492,10 +2655,18 @@ function updateTurn(card: HTMLElement, t: Turn): void {
   }
   mountTurnFooter(card, t);
   mountRewind(card, t);
+  seedRunningTurn(t);
   syncTurnNotice(card, t);
   syncTurnCloseNotes(card, t, getPaintedId());
   syncTurnBodyless(card);
   syncTurnFace(card, t);
+}
+
+/** A running turn this view did not watch open (a reload, a second device) counts its silence from the build. */
+function seedRunningTurn(t: Turn): void {
+  if (t.outcome === "running") {
+    seedTurnActivity(getPaintedId());
+  }
 }
 
 /** Start a stub's body in place from the current projection; `startFirstSlice` decides how much lands this frame. */

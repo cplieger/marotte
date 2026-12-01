@@ -1,0 +1,261 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/settings"
+)
+
+// kiroModelDefaultsKey is kiro-cli's saved per-model reasoning defaults: model id to an entry holding the effort
+// at output_config.effort or reasoning.effort, and thinking.type.
+const kiroModelDefaultsKey = "chat.modelDefaults"
+
+// The entry's effort paths in kiro-cli's read order, and the thinking block its picker keeps coherent with them.
+var effortEntryPaths = []string{"output_config", "reasoning"}
+
+const (
+	thinkingAdaptive = "adaptive"
+	thinkingDisabled = "disabled"
+	// effortXHigh and max are the levels kiro-cli's picker refuses to leave running with thinking disabled.
+	effortXHigh = "xhigh"
+)
+
+// effortWriteTimeout bounds one `kiro-cli settings` write of the map.
+const effortWriteTimeout = 5 * time.Second
+
+// modelDefaultsFields is chat.modelDefaults in the workspace file, then the global one.
+type modelDefaultsFields struct {
+	workspace, global *cachedField[json.RawMessage]
+}
+
+func newModelDefaultsFields(workDir string) modelDefaultsFields {
+	ws := ""
+	if workDir != "" {
+		ws = filepath.Join(workDir, filepath.FromSlash(WorkspaceKiroSettingsFile))
+	}
+	return modelDefaultsFields{
+		workspace: newCachedField[json.RawMessage](ws, kiroModelDefaultsKey, nil),
+		global:    newCachedField[json.RawMessage](kiroSettingsPath(), kiroModelDefaultsKey, nil),
+	}
+}
+
+// resolve is the map in force: the workspace file's whenever it holds the key, else the global one's. kiro-cli
+// layers its files per top-level key, so the two maps are never merged, and a workspace value that is not an
+// object means no defaults at all.
+func (f modelDefaultsFields) resolve() map[string]json.RawMessage {
+	raw := f.workspace.get()
+	if raw == nil {
+		raw = f.global.get()
+	}
+	return entriesOf(raw)
+}
+
+func entriesOf(raw json.RawMessage) map[string]json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	return m
+}
+
+// effortFor is model's saved level, "" when none is saved or it is not an effort id.
+func (f modelDefaultsFields) effortFor(model string) string {
+	if model == "" {
+		return ""
+	}
+	level, _ := savedEffort(f.resolve()[model])
+	return level
+}
+
+// efforts is every model's saved level; an empty model id names no model.
+func (f modelDefaultsFields) efforts() map[string]string {
+	out := map[string]string{}
+	for model, entry := range f.resolve() {
+		if level, _ := savedEffort(entry); level != "" && model != "" {
+			out[model] = level
+		}
+	}
+	return out
+}
+
+// savedEffort is an entry's level and the path holding it: the first non-empty string of effortEntryPaths, kept
+// only when it is an effort id.
+func savedEffort(entry json.RawMessage) (level, path string) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(entry, &m) != nil {
+		return "", ""
+	}
+	for _, p := range effortEntryPaths {
+		var leaf struct {
+			Effort string `json:"effort"`
+		}
+		if json.Unmarshal(m[p], &leaf) != nil || leaf.Effort == "" {
+			continue
+		}
+		if !marotte.EffortLevel(leaf.Effort).Valid() {
+			return "", ""
+		}
+		return leaf.Effort, p
+	}
+	return "", ""
+}
+
+// effortPick is one landed pick and the catalog facts its save depends on.
+type effortPick struct {
+	model, level, schemaPath string
+	toggleable, defaultOff   bool
+}
+
+// leafPath is where pick's level is saved: the catalog's schema path, else the path entry already uses, else ""
+// for none, which kiro-cli applies to the session only.
+func (p *effortPick) leafPath(entry json.RawMessage) string {
+	if slices.Contains(effortEntryPaths, p.schemaPath) {
+		return p.schemaPath
+	}
+	_, path := savedEffort(entry)
+	return path
+}
+
+// mergeEffortDefault is global with pick saved under path, as kiro-cli's picker edits it: the leaf set, the other
+// effort leaf deleted with an emptied parent, every other key kept, and thinking.type turned adaptive when an
+// xhigh or max level would otherwise run with thinking off. changed is false when the result equals global.
+func mergeEffortDefault(global map[string]json.RawMessage, pick *effortPick, path string) (map[string]json.RawMessage, bool) {
+	entry := map[string]any{}
+	if old, ok := global[pick.model]; ok {
+		dec := json.NewDecoder(bytes.NewReader(old))
+		dec.UseNumber()
+		if dec.Decode(&entry) != nil || entry == nil {
+			entry = map[string]any{}
+		}
+	}
+	for _, p := range effortEntryPaths {
+		block, _ := entry[p].(map[string]any)
+		if p == path {
+			if block == nil {
+				block = map[string]any{}
+			}
+			block["effort"] = pick.level
+			entry[p] = block
+			continue
+		}
+		if block == nil {
+			continue
+		}
+		delete(block, "effort")
+		if len(block) == 0 {
+			delete(entry, p)
+		}
+	}
+	if pick.toggleable && (pick.level == effortXHigh || pick.level == string(marotte.EffortMax)) {
+		thinking, _ := entry["thinking"].(map[string]any)
+		saved, _ := thinking["type"].(string)
+		if saved == thinkingDisabled || (saved == "" && pick.defaultOff) {
+			if thinking == nil {
+				thinking = map[string]any{}
+			}
+			thinking["type"] = thinkingAdaptive
+			entry["thinking"] = thinking
+		}
+	}
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		return global, false
+	}
+	if old, ok := global[pick.model]; ok && sameJSON(old, raw) {
+		return global, false
+	}
+	out := make(map[string]json.RawMessage, len(global)+1)
+	for k, v := range global {
+		out[k] = v
+	}
+	out[pick.model] = raw
+	return out, true
+}
+
+// sameJSON compares two documents by value, so a key order kiro-cli wrote differently is no change.
+func sameJSON(a, b json.RawMessage) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	ca, errA := json.Marshal(x)
+	cb, errB := json.Marshal(y)
+	return errA == nil && errB == nil && bytes.Equal(ca, cb)
+}
+
+// kiroCLIRun runs one kiro-cli command; *kirorelease.Runner satisfies it.
+type kiroCLIRun interface {
+	Run(ctx context.Context, args ...string) ([]byte, error)
+}
+
+// effortDefaultsWriter saves picks into the global file's chat.modelDefaults through `kiro-cli settings`.
+type effortDefaultsWriter struct {
+	run kiroCLIRun
+	// path is the kiro-cli binary, "" while none is installed.
+	path func() string
+	// mu serialises read, merge and write, so two picks on different models never drop one.
+	mu sync.Mutex
+}
+
+// remember saves pick, reporting whether kiro-cli wrote a changed map. A failure only logs.
+func (w *effortDefaultsWriter) remember(ctx context.Context, fields modelDefaultsFields, pick *effortPick) bool {
+	if w == nil || w.run == nil || w.path == nil || w.path() == "" {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	global := entriesOf(fields.global.get())
+	path := pick.leafPath(global[pick.model])
+	if path == "" {
+		slog.Debug("effort default not saved: the model names no effort path", "model", pick.model, "level", pick.level)
+		return false
+	}
+	merged, changed := mergeEffortDefault(global, pick, path)
+	if !changed {
+		return false
+	}
+	value, err := json.Marshal(merged)
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), effortWriteTimeout)
+	defer cancel()
+	if out, err := w.run.Run(ctx, "settings", "--global", kiroModelDefaultsKey, string(value)); err != nil {
+		slog.Warn("effort default not saved", "model", pick.model, "level", pick.level,
+			"error", logsafe.Field(err.Error()), "output", logsafe.Field(string(out)))
+		return false
+	}
+	return true
+}
+
+// EffortDefaults is kiro-cli's saved effort level per model, workspace file over global.
+func (st *Settings) EffortDefaults() map[string]string {
+	return st.lifecycle.kiroModelDefaults.efforts()
+}
+
+// RememberEffort saves level as model's kiro-cli default when the catalog offers it the tier, and announces the
+// change. An empty model saves nothing.
+func (bc *bridgeCoordinator) RememberEffort(ctx context.Context, model string, level marotte.EffortLevel) {
+	if model == "" {
+		return
+	}
+	if tiers := bc.catalog.tiersOf(model); tiers.known == tiersListed && !slices.Contains(tiers.levels, string(level)) {
+		return
+	}
+	pick := &effortPick{
+		model: model, level: string(level), schemaPath: bc.catalog.effortSchemaPathOf(model),
+		toggleable: bc.catalog.thinkingToggleable(model), defaultOff: bc.catalog.thinkingDefaultOff(model),
+	}
+	if bc.lifecycle.effortDefaults.remember(ctx, bc.lifecycle.kiroModelDefaults, pick) {
+		settings.Announce(ctx, bc.lifecycle.configDir, bc.broadcast)
+	}
+}

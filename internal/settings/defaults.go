@@ -22,13 +22,7 @@ const (
 	KeyHistoryWindowHours = "history_window_hours"
 
 	KeyDebugLogs            = "debug_logs"
-	KeyLastModel            = "last_model"
 	KeyNotificationsEnabled = "notifications_enabled"
-
-	// KeyLastEffortByModel maps model id to the effort level last picked under it: the preference
-	// a chat holding no level for that model takes, then pinned onto Chat.Effort, which owns it
-	// from there; both readers (effortSeedFor, getLastEffortFor) look up the chat's model.
-	KeyLastEffortByModel = "last_effort_by_model"
 
 	// KeyLastMergeMethod is the PR merge method last picked (forge spelling), the merge dialog's
 	// next default when the repository offers it. Empty means none picked.
@@ -105,6 +99,9 @@ const (
 	// KeyModelFallbackSeeded lists the models whose account fallback marotte no longer fills with Kiro's default
 	// (internal/agent's seedModelFallbacks): it filled the row once, or found one already chosen.
 	KeyModelFallbackSeeded = "model_fallback_seeded"
+	// KeyHeldKiroSettings maps each kiro-cli setting a governance lock pins to the user's own value, which the lift
+	// restores (internal/server's heldKiroPrefs): null for no value, "" for one kiro-cli could not report.
+	KeyHeldKiroSettings = "held_kiro_settings"
 	// KeyWorkflowLaunch is asserted at the session doors as KAS's workflowLaunch option, and
 	// read only while KeyWorkflowsEnabled is on.
 	KeyWorkflowLaunch = "workflow_launch"
@@ -171,7 +168,7 @@ func defaultAdditionalDirectories() []string {
 
 // KnownKeys is the set of marotte-managed config.json keys; PATCH warns about others but
 // does not reject them. kiro-cli's own settings (cli.json) are not in it. There is no
-// model_effort key: effort is per chat (Chat.Effort), seeded by KeyLastEffortByModel.
+// model_effort key: effort is per chat (Chat.Effort), seeded by kiro-cli's chat.modelDefaults.
 var KnownKeys = map[string]struct{}{
 	KeyAgentIgnoreFiles:         {},
 	KeyAdditionalDirectories:    {},
@@ -202,6 +199,7 @@ var KnownKeys = map[string]struct{}{
 	KeyWorkflowLaunch:           {},
 	KeyWorkflowCreatorEffort:    {},
 	KeyGuardPayloadLinks:        {},
+	KeyHeldKiroSettings:         {},
 	KeyKnowledgeEnabled:         {},
 	KeyKnowledgeIndexType:       {},
 	KeyKnowledgeIncludePatterns: {},
@@ -211,9 +209,7 @@ var KnownKeys = map[string]struct{}{
 	KeyModelFallback:            {},
 	KeyModelFallbackSeeded:      {},
 	KeyContentCollectionEnabled: {},
-	KeyLastEffortByModel:        {},
 	KeyLastMergeMethod:          {},
-	KeyLastModel:                {},
 	KeyMCPWaitForReady:          {},
 	KeyNotificationsEnabled:     {},
 	KeyNotifyAgentFinished:      {},
@@ -231,6 +227,21 @@ var KnownKeys = map[string]struct{}{
 
 	keyTriggerMaxLiveRuns:        {},
 	keyTriggerMaxLaunchesPerHour: {},
+}
+
+// OwnerKeys are the KnownKeys only marotte's page may write, because each widens what an agent reaches without
+// asking; a program's settings write naming one is refused.
+var OwnerKeys = map[string]struct{}{
+	// The profile new chats, observer passes and parentless run hosts open with.
+	KeySecurityProfile: {},
+	// Unattended approval of a scheduled or triggered run's tool requests.
+	KeyScheduledAutoApprove: {},
+	// Unattended approval of an automatic Bot turn's tool requests.
+	KeyBotAutoApprove: {},
+	// Whether a new chat starts with its review gate on.
+	KeySupervisedDefault: {},
+	// The directories beyond the workspace an agent may read and write.
+	KeyAdditionalDirectories: {},
 }
 
 // WarnUnknownKeys logs a warning for each key in keys outside KnownKeys and returns them

@@ -33,10 +33,9 @@ const unattendedApprovalBudget = 180 * time.Second
 // maxToolNameBytes bounds the tool name in the log attribute and the schedule row, both one-line and persisted on every fire.
 const maxToolNameBytes = 128
 
-// unattendedRejectionReason is the deny note, so the step's agent does not retry.
+// unattendedRejectionReason is the run floor's deny note: it asks the step's agent for a reroute, not a retry.
 const unattendedRejectionReason = "This run started with no one watching it, " +
-	"so the permission was refused automatically. Finish the task without it, " +
-	"or stop and name the permission the task needs."
+	"so the permission was refused automatically. " + refusedAskNext
 
 // KAS's `_meta.kiro.askKind` values the floor names or refuses an ask by.
 const (

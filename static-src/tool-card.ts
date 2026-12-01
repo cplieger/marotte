@@ -24,7 +24,7 @@ import {
   noteToolActivity,
   silenceLabel,
   silenceMsFor,
-} from "./tool-silence.js";
+} from "./silence.js";
 import { createDisclosure, type DisclosureController } from "./legacy-ui/disclosure.js";
 import {
   renderInfoFor,

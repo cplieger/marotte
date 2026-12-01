@@ -102,7 +102,6 @@ function usage(): Usage {
     context_size: 0,
     credits: 0,
     last_turn_ms: 0,
-    has_real_data: false,
   };
 }
 

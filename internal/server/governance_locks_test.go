@@ -104,6 +104,117 @@ func TestWriteKiroSetting_RefusesAValueTheOrganizationLocked(t *testing.T) {
 	}
 }
 
+func environmentTelemetryLock() fakeLocks {
+	return fakeLocks{marotte.LockTelemetry: {
+		Value: false, Source: marotte.LockSourceEnvironment, Reason: "Turned off by Q_DISABLE_TELEMETRY in Marotte's environment",
+	}}
+}
+
+// kiro-cli's own processes inherit the opt-out variable, so the lock writes nothing into kiro-cli's store, where it
+// would outlive the variable.
+func TestApplyGovernanceLocks_LeavesKiroCLIUntouchedForAnEnvironmentLock(t *testing.T) {
+	runner := &argsRunner{store: map[string]string{"telemetry.enabled": "true"}}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), governance: environmentTelemetryLock()}
+	s.ApplyGovernanceLocks(t.Context())
+	for _, run := range runner.runs {
+		if len(run) == 3 {
+			t.Errorf("an environment lock ran the kiro-cli write %v", run)
+		}
+	}
+	if got := runner.value("telemetry.enabled"); got != "true" {
+		t.Errorf("kiro-cli holds telemetry.enabled = %q under an environment lock, want the user's \"true\"", got)
+	}
+	if len(s.heldKiroPrefs.held) != 0 {
+		t.Errorf("an environment lock holds %v, want nothing held", s.heldKiroPrefs.held)
+	}
+}
+
+func TestWriteKiroSetting_RefusesAValueTheEnvironmentLocked(t *testing.T) {
+	runner := &argsRunner{}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), governance: environmentTelemetryLock()}
+	rec := putKiroSetting(t, s, `{"key":"telemetry.enabled","value":"true"}`)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("PUT telemetry true under the environment lock = %d, want 409: %s", rec.Code, rec.Body)
+	}
+	if want := "Turned off by Q_DISABLE_TELEMETRY in Marotte's environment"; !bytes.Contains(rec.Body.Bytes(), []byte(want)) {
+		t.Errorf("409 body = %s, want the lock's reason %q", rec.Body, want)
+	}
+	if len(runner.runs) != 0 {
+		t.Errorf("a refused write still ran kiro-cli: %v", runner.runs)
+	}
+}
+
+// The user's own value under a lock is in config.json, so a restart while the lock stands still restores it.
+func TestApplyGovernanceLocks_ARestartUnderTheLockKeepsTheUserValue(t *testing.T) {
+	const key = "telemetry.enabled"
+	locked := map[string]marotte.GovernanceLock{marotte.LockTelemetry: {Value: true, Source: marotte.LockSourceOrganization}}
+	boot := func(dir string, runner *argsRunner, gov *liveLocks) *Server {
+		s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), governance: gov, configDir: dir}
+		s.ApplyGovernanceLocks(t.Context())
+		return s
+	}
+	t.Run("value_held_from_before_the_restart", func(t *testing.T) {
+		dir := t.TempDir()
+		runner := &argsRunner{store: map[string]string{key: "false"}}
+		gov := &liveLocks{m: locked}
+		boot(dir, runner, gov)
+		restarted := boot(dir, runner, gov)
+		gov.set(nil)
+		restarted.ApplyGovernanceLocks(t.Context())
+		if got := runner.value(key); got != "false" {
+			t.Errorf("after a restart under the lock and its lift kiro-cli holds %s = %q, want the user's \"false\"", key, got)
+		}
+		if raw, ok := readConfigKey(t, dir, settings.KeyHeldKiroSettings); ok {
+			t.Errorf("after the lift config.json still holds %s = %s", settings.KeyHeldKiroSettings, raw)
+		}
+	})
+	t.Run("value_the_user_chose_under_the_lock", func(t *testing.T) {
+		dir := t.TempDir()
+		runner := &argsRunner{store: map[string]string{key: "false"}}
+		gov := &liveLocks{m: locked}
+		s := boot(dir, runner, gov)
+		if rec := putKiroSetting(t, s, `{"key":"`+key+`","value":"true"}`); rec.Code != http.StatusOK {
+			t.Fatalf("PUT %s true under an on lock = %d, want 200: %s", key, rec.Code, rec.Body)
+		}
+		restarted := boot(dir, runner, gov)
+		gov.set(nil)
+		restarted.ApplyGovernanceLocks(t.Context())
+		if got := runner.value(key); got != "true" {
+			t.Errorf("after a restart and the lift kiro-cli holds %s = %q, want the \"true\" chosen under the lock", key, got)
+		}
+	})
+	t.Run("value_kiro_cli_cannot_take_is_ignored", func(t *testing.T) {
+		dir := t.TempDir()
+		if _, err := settings.Update(t.Context(), dir, func(doc map[string]json.RawMessage) error {
+			doc[settings.KeyHeldKiroSettings] = json.RawMessage(`{"` + key + `":"--help"}`)
+			return nil
+		}, nil); err != nil {
+			t.Fatalf("Setup: write %s: %v", settings.KeyHeldKiroSettings, err)
+		}
+		runner := &argsRunner{store: map[string]string{key: "false"}}
+		gov := &liveLocks{m: locked}
+		s := boot(dir, runner, gov)
+		gov.set(nil)
+		s.ApplyGovernanceLocks(t.Context())
+		if got := runner.value(key); got != "false" {
+			t.Errorf("over an invalid stored value the lift leaves %s = %q, want the user's \"false\" read from kiro-cli", key, got)
+		}
+	})
+}
+
+func readConfigKey(t *testing.T, dir, key string) (json.RawMessage, bool) {
+	t.Helper()
+	d, _, err := settings.Read(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("read config.json: %v", err)
+	}
+	raw, ok, err := settings.Lookup[json.RawMessage](d, key)
+	if err != nil {
+		t.Fatalf("decode %s: %v", key, err)
+	}
+	return raw, ok
+}
+
 // A lock pins kiro-cli's one store to the organization's value; lifting it writes the
 // user's own choice back, including one recorded while the lock held.
 func TestApplyGovernanceLocks_RestoresTheUserValueWhenTheLockLifts(t *testing.T) {
@@ -346,7 +457,7 @@ func TestApplyGovernanceLocks_ReachesResidentSessionsWhenALiftRestoresTheUserVal
 // internal/agent's kiroCLIWrites routes each of these (live, reload, engine restart or none); a new key needs a row there.
 func TestAllowedKiroSettings_EachHasARoute(t *testing.T) {
 	want := []string{
-		"chat.disableInheritingDefaultResources", "chat.enableKnowledge", "chat.enablePromptHints",
+		"chat.defaultModel", "chat.disableInheritingDefaultResources", "chat.enableKnowledge", "chat.enablePromptHints",
 		"chat.enableSubagent", "hooks.showStatus", "telemetry.enabled",
 	}
 	if got := slices.Sorted(maps.Keys(allowedKiroSettings)); !slices.Equal(got, want) {

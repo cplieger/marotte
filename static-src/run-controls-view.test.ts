@@ -208,20 +208,62 @@ describe("a paused step's end buttons", () => {
     }
   });
 
-  it("ends the step with each status only once the person confirms", async () => {
-    const row = buildStepEndView("wf").current(paused());
-    const [done, failed] = [...(row?.querySelectorAll("button") ?? [])];
-    done?.click();
-    failed?.click();
+  it("marks the step done only once the person confirms", async () => {
+    buildStepEndView("wf").current(paused())?.querySelector("button")?.click();
     await settle();
     expect(m.asked).toEqual([
       "Mark review done? Its session closes, and the run goes on as if the step had finished.",
-      "Mark review failed? Its session closes, and the run handles it as a failed step.",
     ]);
     expect(m.dispatched).toEqual([
       'end_step:{"workflowID":"wf","nodePath":"root:review","status":"completed"}',
-      'end_step:{"workflowID":"wf","nodePath":"root:review","status":"failed"}',
     ]);
+  });
+
+  // The failed arm opens the real input dialog: confirm.js's mock replaces confirm() alone.
+  describe("Mark step failed", () => {
+    const openFailed = async (): Promise<HTMLDialogElement> => {
+      const failed = [...(buildStepEndView("wf").current(paused())?.querySelectorAll("button") ?? [])][1];
+      failed?.click();
+      await vi.waitFor(() => {
+        expect(document.querySelector<HTMLDialogElement>("dialog.uip-ask--input")?.open).toBe(true);
+      });
+      return document.querySelector<HTMLDialogElement>("dialog.uip-ask--input") as HTMLDialogElement;
+    };
+    const closed = async (): Promise<void> => {
+      await vi.waitFor(() => {
+        expect(document.querySelector<HTMLDialogElement>("dialog.uip-ask--input")?.open).toBe(false);
+      });
+      await settle();
+    };
+
+    it("sends the typed reason", async () => {
+      const dialog = await openFailed();
+      expect(m.asked).toEqual([]);
+      const input = dialog.querySelector<HTMLInputElement>("input") as HTMLInputElement;
+      expect(input.maxLength).toBe(500);
+      input.value = "  flaky upstream ";
+      dialog.querySelector("form")?.requestSubmit();
+      await closed();
+      expect(m.dispatched).toEqual([
+        'end_step:{"workflowID":"wf","nodePath":"root:review","status":"failed","reason":"flaky upstream"}',
+      ]);
+    });
+
+    it("sends an empty reason when the person types none", async () => {
+      const dialog = await openFailed();
+      dialog.querySelector("form")?.requestSubmit();
+      await closed();
+      expect(m.dispatched).toEqual([
+        'end_step:{"workflowID":"wf","nodePath":"root:review","status":"failed","reason":""}',
+      ]);
+    });
+
+    it("sends nothing when the person cancels", async () => {
+      const dialog = await openFailed();
+      [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Cancel")?.click();
+      await closed();
+      expect(m.dispatched).toEqual([]);
+    });
   });
 
   it("sends nothing when the person cancels", async () => {

@@ -385,8 +385,8 @@ func (rs *Runs) stopAutoResume(ctx context.Context, workflowID string, throttled
 	return err
 }
 
-// throttledPause reports whether a pause's detail is a model throttle; the run view's autoResumeStopSentence draws
-// the same line.
+// throttledPause reports whether a pause's detail is a throttle (any of KAS's ClientThrottleError, ModelThrottleError,
+// ServiceThrottleError); the run view's autoResumeStopSentence draws the same line.
 func throttledPause(d *pauseDetail) bool {
 	return d != nil && strings.Contains(strings.ToLower(d.Code), "throttl")
 }
@@ -417,7 +417,7 @@ func (rs *Runs) notifyAutoResumeStop(ctx context.Context, workflowID string, thr
 func autoResumeStopNoteText(workflowID, name string, throttled bool) string {
 	cause := "for a cause nobody chose"
 	if throttled {
-		cause = "for model throttling"
+		cause = "for throttling"
 	}
 	run := workflowID
 	if name != "" {

@@ -515,6 +515,30 @@ func DecodeConfigurationStanding(raw json.RawMessage) ([]marotte.ConfigStanding,
 	return out, true
 }
 
+// DecodeLoadedFileKeys reads which skill and agent files kiro-cli loaded out of a workspace getState answer: the
+// doc key of every skill and agent item, whatever its standing, since a displaced or disabled item was loaded. A
+// file kiro-cli refused has no item at all. Keys are sorted and unique; ok is false for an undecodable frame.
+func DecodeLoadedFileKeys(raw json.RawMessage) (keys []string, ok bool) {
+	var c configurationStanding
+	if json.Unmarshal(raw, &c) != nil {
+		return nil, false
+	}
+	keys = []string{}
+	for i := range c.Resources {
+		res := &c.Resources[i]
+		if res.Type != "skill" && res.Type != "agent" {
+			continue
+		}
+		for j := range res.Items {
+			if key := standingKey(res.Type, &res.Items[j]); key != "" {
+				keys = append(keys, key)
+			}
+		}
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys), true
+}
+
 // standingKey names an item the way the docs and MCP rows key it: an MCP server by its name, a file by its doc key
 // (read-from location first). "" means the item names neither.
 func standingKey(resourceType string, it *standingItem) string {

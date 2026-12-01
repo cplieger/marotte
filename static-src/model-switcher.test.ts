@@ -5,23 +5,24 @@ import type { EffectiveSettings } from "./persist.js";
 import type { ModelInfo } from "./types.js";
 import type { ModelFallback } from "./wire/types.gen.js";
 import type * as Strings from "./strings.js";
+import type * as SessionContext from "./session-context.js";
 
 let cachedModels: ModelInfo[] = [];
 
 let notice: { text: string; busy: boolean } | null = null;
 
-const { onExpand, onCollapse, effortDispatch, thinkingDispatch, fallbackDispatch } = vi.hoisted(
-  () => ({
+const { onExpand, onCollapse, effortDispatch, thinkingDispatch, fallbackDispatch, patchSettings } =
+  vi.hoisted(() => ({
     onExpand: { fn: null as null | (() => void) },
     onCollapse: { fn: null as null | (() => void) },
     effortDispatch: vi.fn(),
     thinkingDispatch: vi.fn(),
     fallbackDispatch: vi.fn(),
-  }),
-);
+    patchSettings: vi.fn(),
+  }));
 
 /** Read-only as in production: the set_effort command writes the seed. */
-let lastEffortByModel: Record<string, string> = {};
+let effortDefaults: Record<string, string> = {};
 
 vi.mock("./pill-expand.js", () => ({
   makeExpandable: (
@@ -74,6 +75,7 @@ vi.mock("./persist.js", async () => {
   const shownSettingsSignal = signal<EffectiveSettings | null>(null);
   return {
     shownSettingsSignal,
+    patchSettings,
     settingsAsShown: () => shownSettingsSignal.value,
     showFallbackAnswer: (row: ModelFallback) => {
       const s = shownSettingsSignal.value;
@@ -129,10 +131,10 @@ vi.mock("./actions/model-fallback.js", () => ({
   setModelFallback: { dispatch: fallbackDispatch },
 }));
 vi.mock("./context-ui.js", () => ({ refreshContextUI: vi.fn() }));
-vi.mock("./session-context.js", () => ({
-  setLastModel: vi.fn(),
-  getLastEffortFor: (model: string) =>
-    model !== "" && Object.hasOwn(lastEffortByModel, model) ? (lastEffortByModel[model] ?? "") : "",
+vi.mock("./session-context.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof SessionContext>()),
+  getEffortDefaultFor: (model: string) =>
+    model !== "" && Object.hasOwn(effortDefaults, model) ? (effortDefaults[model] ?? "") : "",
 }));
 // Only `humanName` is stubbed; `rateLabel` stays real because it decides whether
 // a credit readout exists at all.
@@ -145,7 +147,7 @@ vi.mock("./icons.js", () => ({ ICON_MODEL: "", ICON_CHEVRON_DOWN: "", modelIcon:
 
 import { activeSession } from "./store.js";
 import { shownSettingsSignal } from "./persist.js";
-import { initModelSwitcher } from "./model-switcher.js";
+import { initModelSwitcher, pickModel } from "./model-switcher.js";
 
 function model(
   id: string,
@@ -220,13 +222,25 @@ async function press(...keys: readonly string[]): Promise<void> {
   }
 }
 
-function setSession(s: TestSession): void {
-  (activeSession as unknown as { value: TestSession }).value = s;
+function setSession(s: TestSession | undefined): void {
+  (activeSession as unknown as { value: TestSession | undefined }).value = s;
 }
 
 function fiveTiers(): { id: string; name?: string }[] {
   return [{ id: "low" }, { id: "medium" }, { id: "high" }, { id: "xhigh" }, { id: "max" }];
 }
+
+describe("a model pick", () => {
+  // A new chat opens on kiro-cli's saved default, which Settings sets; a pick changes only its own chat.
+  it("a pick patches no settings", () => {
+    setSession(undefined);
+    patchSettings.mockClear();
+
+    pickModel("model-b");
+
+    expect(patchSettings).not.toHaveBeenCalled();
+  });
+});
 
 describe("the effort section", () => {
   beforeEach(() => {
@@ -239,7 +253,7 @@ describe("the effort section", () => {
     cachedModels = [];
     notice = null;
     onExpand.fn = null;
-    lastEffortByModel = {};
+    effortDefaults = {};
     initModelSwitcher(() => Promise.resolve());
   });
 
@@ -436,7 +450,7 @@ describe("the effort section", () => {
   });
 
   it("opens a new chat on the level the user last picked, under the same model", () => {
-    lastEffortByModel = { "model-a-5": "max" };
+    effortDefaults = { "model-a-5": "max" };
     cachedModels = [model("model-a-5", "high", false, FIVE)];
     setSession({ id: "c1", model: "model-a-5", effort: "" });
 
@@ -444,7 +458,7 @@ describe("the effort section", () => {
   });
 
   it("a level picked under ANOTHER model yields the current model's default", () => {
-    lastEffortByModel = { "model-a-5": "max" };
+    effortDefaults = { "model-a-5": "max" };
     cachedModels = [model("model-e-mini", "medium")];
     setSession({ id: "c1", model: "model-e-mini", effort: "", effort_levels: fiveTiers() });
 
@@ -452,7 +466,7 @@ describe("the effort section", () => {
   });
 
   it("ignores a remembered level the current model does not offer", () => {
-    lastEffortByModel = { "model-b-5": "max" };
+    effortDefaults = { "model-b-5": "max" };
     cachedModels = [model("model-b-5", "medium")];
     setSession({
       id: "c1",
@@ -465,7 +479,7 @@ describe("the effort section", () => {
   });
 
   it("marks the level the session reports over the remembered pick", () => {
-    lastEffortByModel = { "model-a-5": "low" };
+    effortDefaults = { "model-a-5": "low" };
     cachedModels = [model("model-a-5", "high")];
     setSession({
       id: "c1",
@@ -519,7 +533,7 @@ describe("the effort slider's thinking Off stop", () => {
     cachedModels = [];
     notice = null;
     onExpand.fn = null;
-    lastEffortByModel = {};
+    effortDefaults = {};
     initModelSwitcher(() => Promise.resolve());
     effortDispatch.mockClear();
     thinkingDispatch.mockClear();

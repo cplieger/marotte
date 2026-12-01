@@ -139,6 +139,8 @@ func (s *slot) kindLocked() StatusKind {
 
 func (s *slot) accountPendingLocked() bool { return genOf(s.desired) != genOf(s.effective) }
 
+func (s *slot) signOutPendingLocked() bool { return s.desired == nil && s.basis != nil }
+
 func (s *slot) answerabilityLocked() Answerability {
 	switch {
 	case s.effective == nil || s.effective.lapsed:
@@ -303,6 +305,19 @@ func (v *Vault) AccountPending(id BackendID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.accountPendingLocked()
+}
+
+// SignOutPending reports whether the running engine was answered an account that has since been signed out. The
+// engine keeps a token it was answered until its lease ends, whatever the vault answers next, so only a new engine
+// drops it; EngineSpawned clears it, and an engine never answered holds nothing to drop.
+func (v *Vault) SignOutPending(id BackendID) bool {
+	s := v.slots[id]
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.signOutPendingLocked()
 }
 
 // ReadingAccount names the account a reading the running engine takes now describes, ok only when that is the

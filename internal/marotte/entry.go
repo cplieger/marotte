@@ -429,6 +429,9 @@ const (
 	// ModelSwitchReasonRepinned is KAS moving the chat off a model it still offers,
 	// which states no cause: a model_fallback notice that follows names it.
 	ModelSwitchReasonRepinned ModelSwitchReason = "repinned"
+	// ModelSwitchReasonDefaultUnavailable is a new chat opening without the user's saved default model
+	// (kiro-cli's chat.defaultModel) because the account does not serve it.
+	ModelSwitchReasonDefaultUnavailable ModelSwitchReason = "default_unavailable"
 )
 
 // ModeSwitchSource says who applied a mode switch; a closed enum because the renderer

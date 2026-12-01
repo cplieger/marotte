@@ -46,13 +46,23 @@ type governanceLocks interface {
 }
 
 // kiroDefaultsReader answers what kiro-cli resolves each unset three-state setting to, keyed by
-// the marotte setting key, its hooks.showStatus, its fallback per model and its device Memory choice (nil until the
-// engine reported a view). *agent.Settings satisfies it.
+// the marotte setting key, its hooks.showStatus, its saved effort level per model, its fallback per model and its
+// device Memory choice (nil until the engine reported a view). *agent.Settings satisfies it.
 type kiroDefaultsReader interface {
 	KiroDefaults() map[string]marotte.KiroDefault
 	HookStatusShown() bool
+	EffortDefaults() map[string]string
 	ModelFallbacks() []marotte.ModelFallback
 	DeviceMemory() *marotte.DeviceMemory
+}
+
+// defaultModelSource answers what a chat.defaultModel write is checked against. *agent.Runtime satisfies it.
+type defaultModelSource interface {
+	// DefaultModelPin is the workspace's own chat.defaultModel and the file holding it, relative to the workspace;
+	// file is "" when the workspace pins none.
+	DefaultModelPin() (model, file string)
+	// ServedModelIDs is the model ids GET /api/config-template lists, false when no list is known.
+	ServedModelIDs(ctx context.Context) ([]string, bool)
 }
 
 // SteeringGenerator generates steering files for kiro-cli. *steering.Generator satisfies it.

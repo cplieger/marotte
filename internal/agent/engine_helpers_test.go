@@ -506,7 +506,7 @@ func (e *fakeEngine) Stalled() bool {
 // newRuntimeOn builds a runtime over src and binds src's exit hook to it; Shutdown it from the test. A first engine
 // that is coming up is waited for with its boot work (awaitBoot), since that work reads the fakes a test then edits.
 func newRuntimeOn(ctx context.Context, workDir string, src *fakeEngineSource, chats chatRecords, opts ...Option) *Runtime {
-	h := New(ctx, workDir, src, chats, append([]Option{parkedHeals()}, opts...)...)
+	h := New(ctx, workDir, src, chats, append(append([]Option{parkedHeals()}, opts...), kiroSettingsInConfigDir())...)
 	src.mu.Lock()
 	src.rt = h
 	src.mu.Unlock()

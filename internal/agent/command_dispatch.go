@@ -43,6 +43,7 @@ func (rt *Runtime) registerCommandHandlers() {
 		SteerJobs:      rt.steerQueue,
 		Status:         rt,
 		Compactor:      rt,
+		ContextEditor:  rt,
 		SummaryStreaks: rt.translator,
 		SignIn:         rt,
 		SendGate:       rt.coord,
@@ -54,6 +55,7 @@ func (rt *Runtime) registerCommandHandlers() {
 		SpecApprovals:  specApprovalsOrNil(rt.specApprovals),
 		Tangents:       rt,
 		Conversations:  rt,
+		DefaultModel:   rt.config.DefaultModel,
 	})
 
 	rt.dispatcher.RegisterBotWriteChange(marotte.CmdSwitchModel, rt.cmdSwitchModel)

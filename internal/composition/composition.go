@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/auth"
 	"github.com/cplieger/marotte/internal/bot"
+	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/filebrowse"
@@ -172,7 +174,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	mcpStore, err := mcp.New(appCtx, cfg.ConfigDir, nil,
 		mcp.WithWaitForReady(func(ctx context.Context) (bool, bool) {
 			return settings.MCPWaitForReady(ctx, cfg.ConfigDir)
-		}))
+		}),
+		mcp.WithEnvProbe(kiroCLIEnvProbe(cfg.BridgeEnvAllow)))
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +208,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		agent.WithDebugLogs(logctl.Debug, logctl.SetDebug),
 		agent.WithPresence(presence),
 		agent.WithACPArgs(cfg.ACPArgs),
+		agent.WithTelemetryOffEnv(cfg.TelemetryOffVar),
 		agent.WithPowers(powersMgr),
 		agent.WithSessionReaper(sessionReaper),
 		agent.WithLaunchRules(launchRules),
@@ -294,7 +298,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	sensitive := filebrowse.NewSensitive(cfg.ConfigDir)
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
 	configWatch := newConfigWatch(cfg.ConfigDir, h)
-	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome()}
+	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, standing: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome()}
 	fileOpts := append(ownedFileOptions(ownedFileDeps{Config: configWatch, Tools: tools, Dirs: agentDirs}),
 		filebrowse.WithLiveRoots(func(ctx context.Context) []string {
 			granted, _, _ := agentDirs.Granted(ctx)
@@ -365,6 +369,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithPolicy(h.Config()),
 		server.WithGovernanceLocks(h.Config()),
 		server.WithKiroDefaults(h.Config()),
+		server.WithDefaultModels(h),
 		// The recycle a security-profile change needs, or the policy view describes the
 		// profile that was in force before it.
 		server.WithPolicyReload(h),
@@ -1261,4 +1266,21 @@ func (l *lateLockSink) bind(ctx context.Context, apply func(context.Context)) {
 	l.apply = apply
 	l.mu.Unlock()
 	apply(ctx)
+}
+
+// kiroCLIEnvProbe answers an MCP ${NAME} reference from the environment kiro-cli inherits: this process's,
+// read after DropListenerEnv, minus the bridge's credential screen. A withheld name reads withheld whether
+// or not it is set, since setting it would not reach kiro-cli. A value starting with "()" is one KAS
+// refuses to expand.
+func kiroCLIEnvProbe(allow map[string]struct{}) mcp.EnvProbe {
+	return func(name string) mcp.EnvRefCause {
+		if bridge.Withholds(name, allow) {
+			return mcp.EnvRefWithheld
+		}
+		v, ok := os.LookupEnv(name)
+		if !ok || strings.HasPrefix(strings.TrimSpace(v), "()") {
+			return mcp.EnvRefUnset
+		}
+		return mcp.EnvRefResolved
+	}
 }

@@ -2253,6 +2253,29 @@ lose a capability a fresh one has. Captured:
 	}
 }
 
+// TestSessionDoor_MemoryOffUnlessTheDoorTakesTheDevice pins that the bridge reads the memory choice from the door's
+// flag alone: a chat-role door that does not take the device sends memory off.
+func TestSessionDoor_MemoryOffUnlessTheDoorTakesTheDevice(t *testing.T) {
+	off := map[string]any{"mode": "disabled", "reflection": false}
+	for _, method := range []string{"session/new", "session/load"} {
+		for _, fromDevice := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s fromDevice=%v", strings.TrimPrefix(method, "session/"), fromDevice), func(t *testing.T) {
+				opts := &marotte.SessionOpts{Model: "m", Role: marotte.SessionRoleChat, MemoryFromDevice: fromDevice}
+				if method == "session/load" {
+					opts.SessionID = "sess_resume_door"
+				}
+				got, present := metaKiroSettings(t, captureRequest(t, method, opts))["memory"]
+				switch {
+				case fromDevice && present:
+					t.Errorf("%s sent memory %#v, want it withheld so KAS takes the device choice", method, got)
+				case !fromDevice && !reflect.DeepEqual(got, off):
+					t.Errorf("%s sent memory %#v (present %v), want %#v", method, got, present, off)
+				}
+			})
+		}
+	}
+}
+
 // TestSessionDoorCarriesDisableAutoCompaction pins SessionOpts.DisableAutoCompaction on both verbs in both states.
 func TestSessionDoorCarriesDisableAutoCompaction(t *testing.T) {
 	for _, method := range []string{"session/new", "session/load"} {

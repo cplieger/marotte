@@ -185,7 +185,7 @@ func TestWriteKASConfig_RemoteCarriesOAuthMode(t *testing.T) {
 	var edit Server
 	for _, sv := range s.list(t.Context()) {
 		if sv.Name == "plain" {
-			edit = *sv
+			edit = *sv.Server
 		}
 	}
 	edit.OAuthMode = oauthModeAuto
@@ -695,5 +695,36 @@ func TestRenderKASServers_CarriesVersionNegotiation(t *testing.T) {
 				t.Errorf("rendered versionNegotiation = %q, want %q", v, "legacy")
 			}
 		})
+	}
+}
+
+// utf16LE encodes ASCII text as UTF-16LE behind its byte order mark, the way a Windows editor saves it.
+func utf16LE(text string) []byte {
+	out := []byte{0xFF, 0xFE}
+	for i := range len(text) {
+		out = append(out, text[i], 0)
+	}
+	return out
+}
+
+func TestSave_UTF16KASFileNamesTheEncoding(t *testing.T) {
+	s, kas := newIsolatedStore(t)
+	mux := http.NewServeMux()
+	s.RegisterRoutes(mux)
+	seed := utf16LE(`{"mcpServers":{}}`)
+	if err := os.WriteFile(kas, seed, 0o600); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	rec := doJSON(t, mux, http.MethodPost, "/api/mcp", &Server{Transport: TransportStdio, Name: "gh", Command: "bash", Enabled: true})
+
+	if rec.Code != http.StatusConflict {
+		t.Errorf("POST over a UTF-16 KAS file = %d, want 409", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "saved as UTF-16; re-save it as UTF-8") {
+		t.Errorf("body = %s, want the encoding named", rec.Body.String())
+	}
+	if got, err := os.ReadFile(kas); err != nil || !bytes.Equal(got, seed) {
+		t.Errorf("KAS file after the refusal = %q, %v; want it byte-identical", got, err)
 	}
 }

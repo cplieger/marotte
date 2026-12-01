@@ -500,9 +500,9 @@ export function collapseSettledDecision(
 }
 
 /**
- * Four causes read differently: another window (a person), the unattended floor (a deadline), `moot` (nobody;
+ * Five causes read differently: another window (a person), the unattended floor (a deadline), `moot` (nobody;
  * the subject moved on, so claiming an answer would be false), `ended` (nobody can: the agent session that asked
- * is gone).
+ * is gone), `steer` (the reader's own message into the running reply declined or dismissed it).
  */
 function settledMessage(kind: Decision["kind"], settledBy: SettledBy): string {
   const subject = settledSubject(kind);
@@ -515,6 +515,10 @@ function settledMessage(kind: Decision["kind"], settledBy: SettledBy): string {
       return `${subject} was closed because the agent session that asked it ended, so nothing is listening for an answer.`;
     case "user":
       return `${subject} was answered in another window.`;
+    case "steer":
+      return kind === "permission"
+        ? `${subject} was declined because you sent a message instead.`
+        : `${subject} was dismissed because you sent a message instead.`;
     default:
       settledBy satisfies never;
       return `${subject} is no longer waiting for an answer.`;

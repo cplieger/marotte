@@ -8,9 +8,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -190,7 +189,8 @@ func TestReadKiroSettings_AnUnreadableKeyAnswersEmptyRatherThanFailing(t *testin
 
 // No selection means the whole document, still in one spawn.
 func TestReadKiroSettings_AbsentKeysAnswersTheWholeAllowlist(t *testing.T) {
-	f := &settingsCLI{list: settingsListFixture}
+	// The measured document plus a set chat.defaultModel, so the list holds every allowlisted key.
+	f := &settingsCLI{list: strings.TrimSuffix(settingsListFixture, "}") + `,"chat.defaultModel":"model-a"}`}
 
 	code, got := getKiroSettings(t, f, "")
 
@@ -363,50 +363,4 @@ func TestParseKiroSettingsList(t *testing.T) {
 				"tell it apart from a document with no keys and would never fall back")
 		}
 	})
-}
-
-// TestExecCLIRunner_AppliesTheEnvironmentOverlay pins that the resolver's names reach the
-// child and land LAST, so an inherited value of the same name loses.
-func TestExecCLIRunner_AppliesTheEnvironmentOverlay(t *testing.T) {
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("sh not available")
-	}
-	t.Setenv("MAROTTE_OVERLAY_PROBE", "inherited")
-	r := &execCLIRunner{
-		cliPath: func() string { return sh },
-		env:     func() []string { return []string{"MAROTTE_OVERLAY_PROBE=overlaid"} },
-	}
-
-	out, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", `printf %s "$MAROTTE_OVERLAY_PROBE"`)
-	if err != nil {
-		t.Fatalf("RunStdoutCapped: %v", err)
-	}
-	if got := string(out); got != "overlaid" {
-		t.Errorf("child read MAROTTE_OVERLAY_PROBE=%q, want %q: the overlay has to reach the "+
-			"spawn and has to win over an inherited value of the same name", got, "overlaid")
-	}
-}
-
-// TestExecCLIRunner_NoOverlayInheritsTheParentEnvironment pins that a nil resolver does not
-// blank the child's environment.
-func TestExecCLIRunner_NoOverlayInheritsTheParentEnvironment(t *testing.T) {
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("sh not available")
-	}
-	t.Setenv("MAROTTE_OVERLAY_PROBE", "inherited")
-	r := &execCLIRunner{cliPath: func() string { return sh }}
-
-	out, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", `printf %s "$MAROTTE_OVERLAY_PROBE"`)
-	if err != nil {
-		t.Fatalf("RunStdoutCapped: %v", err)
-	}
-	if got := string(out); got != "inherited" {
-		t.Errorf("child read MAROTTE_OVERLAY_PROBE=%q, want %q", got, "inherited")
-	}
-	// Guard the premise: the variable must have reached the test process.
-	if os.Getenv("MAROTTE_OVERLAY_PROBE") != "inherited" {
-		t.Fatal("Setup: the probe variable is not set in the test process")
-	}
 }

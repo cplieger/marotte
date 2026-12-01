@@ -522,7 +522,13 @@ const (
 // RunStepEndRequest is POST /api/runs/{id}/steps/{path}/end's body: end the paused step at that node path.
 type RunStepEndRequest struct {
 	Status RunStepEndStatus `json:"status"`
+	// Reason is the person's words on a failed end, at most 500 UTF-16 code units (RunStepEndReasonMax); the route
+	// refuses one on a completed end, whose reason KAS would drop.
+	Reason string `json:"reason,omitempty"`
 }
+
+// RunStepEndReasonMax is KAS's own cap on a step's status reason, in UTF-16 code units as the page's maxlength counts.
+const RunStepEndReasonMax = 500
 
 // RunStepEndRefusal is the machine `code` of a 409 from the end route about the step itself.
 type RunStepEndRefusal string

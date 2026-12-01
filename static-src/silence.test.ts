@@ -1,14 +1,21 @@
-// The per-call SILENCE VALUE: `Date.now()`-derived and reading no entry `ts`, so it is never
-// ordering state. The CARD is `tool-card-silence.test.ts`'s.
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+// The per-call and per-turn SILENCE VALUE: `Date.now()`-derived and reading no entry `ts`, so it is never
+// ordering state. The tool CARD is `tool-card-silence.test.ts`'s, the turn card `turn-quiet.test.ts`'s.
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { effect } from "@cplieger/reactive";
 
 import {
   SILENCE_THRESHOLD_MS,
-  clearToolSilence,
+  clearSilence,
+  forgetToolSilence,
+  forgetTurnSilence,
   noteToolActivity,
+  noteTurnActivity,
+  seedTurnActivity,
+  startTurnSilence,
   silenceLabel,
   silenceMsFor,
-} from "./tool-silence.js";
+  turnSilenceMsFor,
+} from "./silence.js";
 import { setSessions, setActive, openTurn, appendEntry, applyToolProgress } from "./store.js";
 import { toolCallSigs } from "./store-signals.js";
 import { makeSession } from "./__test-helpers__/model.js";
@@ -65,12 +72,13 @@ function seedCall(tc: EntryToolCall = call()): { open: Entry; entry: Entry } {
 }
 
 beforeEach(() => {
-  clearToolSilence();
+  clearSilence();
   toolCallSigs.clearAll();
 });
 
 afterEach(() => {
-  clearToolSilence();
+  clearSilence();
+  vi.useRealTimers();
 });
 
 describe("what the marker says", () => {
@@ -123,5 +131,78 @@ describe("what the marker is derived from", () => {
       applyToolProgress(CHAT, TURN, { turn: TURN, tool_call_id: CALL, output_delta: "x" }),
     ).not.toThrow();
     expect(silenceMsFor(CHAT, CALL)).toBeLessThan(5_000);
+  });
+});
+
+describe("a chat's own turn", () => {
+  it("answers undefined until stamped, counts from its seed, and a frame restamps it", () => {
+    expect(turnSilenceMsFor(CHAT, 10_000)).toBeUndefined();
+
+    seedTurnActivity(CHAT, 1_000);
+    expect(turnSilenceMsFor(CHAT, 4_000)).toBe(3_000);
+
+    // A second seed is a repaint of the same running turn: the count must not restart.
+    seedTurnActivity(CHAT, 3_000);
+    expect(turnSilenceMsFor(CHAT, 4_000)).toBe(3_000);
+
+    noteTurnActivity(CHAT, 3_500);
+    expect(turnSilenceMsFor(CHAT, 4_000)).toBe(500);
+    expect(turnSilenceMsFor("c-other", 4_000)).toBeUndefined();
+
+    forgetTurnSilence(CHAT);
+    expect(turnSilenceMsFor(CHAT, 4_000)).toBeUndefined();
+  });
+
+  it("a frame after the settling close starts no clock, and an open restamps a held one", () => {
+    noteTurnActivity(CHAT, 1_000);
+    expect(turnSilenceMsFor(CHAT, 2_000)).toBeUndefined();
+
+    startTurnSilence(CHAT, 1_000);
+    startTurnSilence(CHAT, 1_500);
+    expect(turnSilenceMsFor(CHAT, 2_000)).toBe(500);
+  });
+
+  it("forgetting a turn stops the ticker once no call or turn is tracked", () => {
+    vi.useFakeTimers();
+    let runs = 0;
+    const dispose = effect(() => {
+      turnSilenceMsFor(CHAT);
+      runs += 1;
+    });
+    try {
+      noteToolActivity(CHAT, CALL);
+      startTurnSilence(CHAT);
+      // The call settles while the turn stays quiet: the ticker must keep running for the turn alone.
+      forgetToolSilence(CHAT, CALL);
+      const before = runs;
+      vi.advanceTimersByTime(15_000);
+      expect(runs).toBe(before + 1);
+
+      forgetTurnSilence(CHAT);
+      const stopped = runs;
+      vi.advanceTimersByTime(60_000);
+      expect(runs).toBe(stopped);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("repaints a reader on the frame that ends a silence past the threshold, and not on every frame", () => {
+    let runs = 0;
+    const dispose = effect(() => {
+      turnSilenceMsFor(CHAT);
+      runs += 1;
+    });
+    try {
+      startTurnSilence(CHAT, 1_000);
+      const settled = runs;
+      noteTurnActivity(CHAT, 2_000);
+      expect(runs).toBe(settled);
+
+      noteTurnActivity(CHAT, 2_000 + SILENCE_THRESHOLD_MS);
+      expect(runs).toBe(settled + 1);
+    } finally {
+      dispose();
+    }
   });
 });

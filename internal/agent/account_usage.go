@@ -29,6 +29,10 @@ func (rt *Runtime) AccountUsage(ctx context.Context) (*marotte.AccountUsage, err
 // the signed-in account (signed out, or the engine still holds another account's credential).
 func (rt *Runtime) UsageAccount() (key uint64, ok bool) { return rt.signin.readingAccount() }
 
+// kasUsageUnknown is what KAS's transformUsageLimits sends as planName without a subscriptionTitle and as
+// billingCycleReset without a nextDateReset; marotte.AccountUsage spells unknown "".
+const kasUsageUnknown = "Unknown"
+
 // kasUsageResult mirrors the KAS _kiro/account/getUsage reply ({success, message, data}).
 type kasUsageResult struct {
 	Data    *kasUsageData `json:"data"`
@@ -79,8 +83,8 @@ func parseAccountUsage(raw json.RawMessage) (*marotte.AccountUsage, error) {
 		out.Breakdowns = []marotte.AccountUsageBreakdown{}
 		return out, nil
 	}
-	out.PlanName = r.Data.PlanName
-	out.BillingCycleReset = r.Data.BillingCycleReset
+	out.PlanName = knownOrEmpty(r.Data.PlanName)
+	out.BillingCycleReset = knownOrEmpty(r.Data.BillingCycleReset)
 	out.IsEnterprise = r.Data.IsEnterprise
 	out.OveragesEnabled = r.Data.OveragesEnabled
 	out.Breakdowns = make([]marotte.AccountUsageBreakdown, 0, len(r.Data.UsageBreakdowns))
@@ -98,4 +102,11 @@ func parseAccountUsage(raw json.RawMessage) (*marotte.AccountUsage, error) {
 		})
 	}
 	return out, nil
+}
+
+func knownOrEmpty(v string) string {
+	if v == kasUsageUnknown {
+		return ""
+	}
+	return v
 }

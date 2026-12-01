@@ -20,11 +20,8 @@ vi.mock("./model-list.js", () => ({
 }));
 // Every export, because Browser Mode links ESM for real.
 vi.mock("./session-context.js", () => ({
-  getLastEffortFor: (model: string) => (model === "" ? "" : staged.seed),
-  getLastModel: () => "",
-  setLastModel: vi.fn(),
-  restoreLastModel: vi.fn(),
-  restoreLastEffort: vi.fn(),
+  getEffortDefaultFor: (model: string) => (model === "" ? "" : staged.seed),
+  restoreEffortDefaults: vi.fn(),
 }));
 vi.mock("./prompt-input.js", () => ({
   setSendState: vi.fn(),
@@ -115,7 +112,6 @@ function session(id: string, over: Partial<Session> = {}): Session {
         context_size: 200_000,
         credits: 0,
         last_turn_ms: 0,
-        has_real_data: false,
       },
     }),
     ...over,

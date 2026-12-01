@@ -14,7 +14,7 @@ const (
 )
 
 // EngineReason names what a pending restart would apply: a Settings key whose engine value differs from the one the
-// running engine was spawned with, or EngineReasonKiroCLIVersion or EngineReasonAccountSwitch.
+// running engine was spawned with, or EngineReasonKiroCLIVersion, EngineReasonAccountSwitch or EngineReasonSignOut.
 type EngineReason string
 
 const (
@@ -22,6 +22,8 @@ const (
 	EngineReasonKiroCLIVersion EngineReason = "kiro_cli_version"
 	// EngineReasonAccountSwitch means a sign-in the running engine cannot take live is waiting for it.
 	EngineReasonAccountSwitch EngineReason = "account_switch"
+	// EngineReasonSignOut means the running engine was answered an account that has since been signed out.
+	EngineReasonSignOut EngineReason = "sign_out"
 )
 
 // EngineStatus is GET /api/engine's answer and the engine_status event's payload.
@@ -32,6 +34,8 @@ type EngineStatus struct {
 	Busy     EngineBusy          `json:"busy"`
 	Restart  EngineRestart       `json:"restart"`
 	Version  EngineStatusVersion `json:"version"`
+	// Unavailable: marotte found no kiro-cli and has no install to wait for, so State stays down and nothing restarts.
+	Unavailable bool `json:"unavailable"`
 }
 
 // EngineStatusVersion orders snapshots that reach a reader by two paths, the GET and the event, in any order, and
@@ -77,4 +81,11 @@ type EngineBusyRun struct {
 type EngineExit struct {
 	At     time.Time `json:"at"`
 	Reason string    `json:"reason"`
+	// Exit is the kiro-cli process's own status, "exit_code=N" or "signal=NAME"; "" when unknown.
+	Exit string `json:"exit,omitempty"`
+	// Cause is what kiro-cli's last stderr lines prove ended it: no_space, task_limit, js_heap_oom or
+	// relay_write_timeout; "" when they prove none.
+	Cause string `json:"cause,omitempty"`
+	// LastLine is kiro-cli's last non-empty stderr line, sanitized to one line and capped; "" when it wrote none.
+	LastLine string `json:"last_line,omitempty"`
 }

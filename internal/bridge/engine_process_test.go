@@ -33,6 +33,32 @@ func TestProcessEnv_TurnsOffKiroCLISelfUpdate(t *testing.T) {
 	})
 }
 
+// kiro-cli's opt-out is the variable's presence, so an empty value still turns telemetry off.
+func TestTelemetryOffVar(t *testing.T) {
+	for _, tc := range []struct {
+		env  map[string]string
+		name string
+		want string
+	}{
+		{name: "none set"},
+		{name: "kiro opt-out", env: map[string]string{"KIRO_DISABLE_TELEMETRY": "1"}, want: "KIRO_DISABLE_TELEMETRY"},
+		{name: "an empty q opt-out counts", env: map[string]string{"Q_DISABLE_TELEMETRY": ""}, want: "Q_DISABLE_TELEMETRY"},
+		{
+			name: "both set names the kiro one",
+			env:  map[string]string{"Q_DISABLE_TELEMETRY": "1", "KIRO_DISABLE_TELEMETRY": "1"},
+			want: "KIRO_DISABLE_TELEMETRY",
+		},
+		{name: "an unrelated variable", env: map[string]string{"KIRO_DISABLE_TOOLKIT_TELEMETRY": "1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookup := func(name string) (string, bool) { v, ok := tc.env[name]; return v, ok }
+			if got := TelemetryOffVar(lookup); got != tc.want {
+				t.Errorf("TelemetryOffVar over %v = %q, want %q", tc.env, got, tc.want)
+			}
+		})
+	}
+}
+
 // A hook or stdio MCP server the engine spawns reads the engine's session and group, never the
 // server's, so `kill -- -<id>` inside it cannot reach marotte.
 func TestStartProcess_EngineChildrenReadTheEnginesOwnSession(t *testing.T) {

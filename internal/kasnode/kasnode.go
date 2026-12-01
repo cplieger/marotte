@@ -1,12 +1,15 @@
 // Package kasnode runs kiro-cli's agent server on its own bundled Node.js with the high throughput flags. kiro-cli
 // starts that node from KIRO_KAS_NODE_PATH when it is set, so marotte points the variable at its own binary, which
-// re-executes the real node with Flags ahead of kiro-cli's arguments (Exec).
+// re-executes the real node with Flags ahead of kiro-cli's arguments (Exec). The same argv turns on Node's compile
+// cache for that node alone (compileCachePreload).
 package kasnode
 
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,7 +40,8 @@ const ValidatedNodeVersion = "v22.23.4"
 // and later refuse --experimental-async-context-frame there. Validated on Node v22.23.4 only.
 var Flags = []string{"--experimental-async-context-frame", "--max-semi-space-size=64"}
 
-// Exec replaces the process with the node LaunchVar names, Flags, then args. It returns only on failure.
+// Exec replaces the process with the node LaunchVar names, Flags, the heap limit, the compile cache preload, then
+// args. It returns only on failure.
 func Exec(environ, args []string) error {
 	node, argv, env, err := launch(environ, args)
 	if err != nil {
@@ -51,8 +55,9 @@ func HeapLimitArg(mib int) string {
 	return "--max-old-space-size=" + strconv.Itoa(mib)
 }
 
-// launch builds Exec's call. Every variable leaves the environment, so nothing the agent server spawns (a nested
-// kiro-cli in a shell command) starts marotte as its node or inherits the engine's heap limit.
+// launch builds Exec's call. Every variable leaves the environment and none is added, so nothing the agent server
+// spawns (a nested kiro-cli in a shell command) starts marotte as its node or inherits the engine's heap limit or
+// compile cache.
 func launch(environ, args []string) (node string, argv, env []string, err error) {
 	heap, heapSet := "", false
 	for _, kv := range environ {
@@ -74,6 +79,7 @@ func launch(environ, args []string) (node string, argv, env []string, err error)
 		}
 		argv = append(argv, HeapLimitArg(mib))
 	}
+	argv = append(argv, "--import", compileCachePreload(compileCacheFolder(environ, os.Geteuid())))
 	env = slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
 		return strings.HasPrefix(kv, LaunchVar+"=") || strings.HasPrefix(kv, NodePathVar+"=") ||
 			strings.HasPrefix(kv, HeapLimitVar+"=")
@@ -82,6 +88,64 @@ func launch(environ, args []string) (node string, argv, env []string, err error)
 		argv = append(argv, args[1:]...)
 	}
 	return node, argv, env, nil
+}
+
+// The folder KAS's own standalone launcher picks, and the global KAS's startup reads to log kas.server.compile_cache
+// (only kind and reason). internal/kascap's TestBundleReadsTheLauncherCompileCacheRecord fails a kiro-cli bump that
+// stops reading it.
+const (
+	compileCacheDirPrefix    = "kiro-agent-compile-cache-"
+	compileCacheRecordSymbol = "kiro.agent.standaloneLauncher.compileCache"
+)
+
+// compileCacheFolder returns <TMPDIR, else /tmp>/kiro-agent-compile-cache-<euid>, created 0700 when missing, and
+// whether node may use it: a real directory, not a symlink, owned by euid and writable by no one else, since node
+// runs whatever compiled code it finds there.
+func compileCacheFolder(environ []string, euid int) (string, bool) {
+	tmp := "/tmp"
+	for _, kv := range environ {
+		if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok && v != "" {
+			tmp = v
+			break
+		}
+	}
+	dir := filepath.Join(tmp, compileCacheDirPrefix+strconv.Itoa(euid))
+	_ = os.Mkdir(dir, 0o700) // an existing folder is judged below like a new one
+	fi, err := os.Lstat(dir)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o022 != 0 {
+		return dir, false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return dir, ok && int(st.Uid) == euid
+}
+
+// compileCachePreload is the `--import` module that turns on Node's compile cache in dir, or records the refusal.
+// module.enableCompileCache affects only the calling process, so nothing the engine spawns inherits the cache, and an
+// operator's NODE_COMPILE_CACHE or NODE_DISABLE_COMPILE_CACHE wins: the call answers ALREADY_ENABLED or DISABLED.
+func compileCachePreload(dir string, ok bool) string {
+	// A JSON string is a JavaScript string literal.
+	quotedDir, _ := json.Marshal(dir)
+	quotedSymbol, _ := json.Marshal(compileCacheRecordSymbol)
+	src := fmt.Sprintf(`Reflect.set(globalThis, Symbol.for(%s), {kind: "refused", directory: %s});`, quotedSymbol, quotedDir)
+	if ok {
+		src = fmt.Sprintf(`import * as m from "node:module";
+const dir = %s;
+let rec = {kind: "unavailable"};
+if (typeof m.enableCompileCache === "function") {
+	try {
+		const r = m.enableCompileCache(dir);
+		const s = m.constants.compileCacheStatus;
+		rec = r.status === s.ENABLED || r.status === s.ALREADY_ENABLED
+			? {kind: "enabled", directory: r.directory ?? dir}
+			: {kind: "failed", directory: dir, reason: r.message ?? "disabled"};
+	} catch (e) {
+		rec = {kind: "failed", directory: dir, reason: String(e?.message ?? e)};
+	}
+}
+Reflect.set(globalThis, Symbol.for(%s), rec);
+`, quotedDir, quotedSymbol)
+	}
+	return "data:text/javascript;base64," + base64.StdEncoding.EncodeToString([]byte(src))
 }
 
 // errNoNodeHash means the binary does not contain the variable name with a hash before it.

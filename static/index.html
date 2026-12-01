@@ -403,10 +403,10 @@
                    interactive content inside a <button>. -->
               <span class="pill-slot">
                 <button id="context-indicator" class="pill pill-context pill-expandable" type="button" data-tooltip="Context usage: tokens, credits and turns for this chat. Compacts at 80%." aria-label="Context usage">
-                  <span id="context-label">0%</span>
+                  <span id="context-label">-</span>
                 </button>
                 <span id="context-card" class="pill-expand-content pill-context-content hidden">
-                  <span class="pill-ctx-row"><span class="pill-ctx-label">Tokens used</span><span id="ctx-tokens" class="pill-detail">0%</span></span>
+                  <span class="pill-ctx-row"><span class="pill-ctx-label">Tokens used</span><span id="ctx-tokens" class="pill-detail">-</span></span>
                   <span class="pill-ctx-row"><span class="pill-ctx-label">Credits this chat</span><span id="ctx-credits" class="pill-detail">0.00 cr</span></span>
                   <span class="pill-ctx-row"><span class="pill-ctx-label">Turns</span><span id="ctx-turns" class="pill-detail">0</span></span>
                   <span class="pill-ctx-row"><span class="pill-ctx-label">Last turn</span><span id="ctx-last-turn" class="pill-detail">-</span></span>
@@ -625,6 +625,23 @@
                     <option value="h12">12-hour</option>
                   </select>
                   <p class="section-hint" id="clock-choice-hint">How times of day are shown, on this device only. Automatic follows your browser's language and time format.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="page-section" id="general-chat-section">
+              <h2 class="section-title">Chat</h2>
+              <div class="section-option section-option-fixed" id="default-model-row">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="default-model">Default model</label>
+                    <span class="settings-save-status hidden" data-save-status="chat.defaultModel" aria-live="polite"></span>
+                  </div>
+                  <select id="default-model" class="rf-select" aria-describedby="default-model-hint default-model-pin">
+                    <option value="" selected>Kiro default</option>
+                  </select>
+                  <p class="section-hint" id="default-model-hint">The model a new chat opens on, the same default the kiro-cli terminal app uses. Picking a model in a chat changes only that chat. Kiro default lets Kiro choose.</p>
+                  <p class="section-hint" id="default-model-pin" hidden></p>
                 </div>
               </div>
             </div>

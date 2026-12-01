@@ -48,15 +48,20 @@ function turnKind(e: RunEntryView): boolean {
 /** Whether a turn runs on the chat by the server's list: any live turn-kind entry at its head, a
  *  wire turn and kiro-cli's own run included. */
 export function runLive(run: RunView): boolean {
+  return liveTurnState(run) !== undefined;
+}
+
+/** The state of the turn `runLive` finds, or undefined when none runs. */
+export function liveTurnState(run: RunView): RunEntryView["state"] | undefined {
   for (const e of run.entries) {
     if (!entryLive(e)) {
-      return false;
+      return undefined;
     }
     if (turnKind(e)) {
-      return true;
+      return e.state;
     }
   }
-  return false;
+  return undefined;
 }
 
 /** A row handed to kiro-cli as a steer of the running turn, answered or not: its dock row names it. */

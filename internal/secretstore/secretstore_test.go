@@ -227,15 +227,15 @@ func TestBounds(t *testing.T) {
 }
 
 func (s *Store) count() int {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return len(s.secrets)
 }
 
 // firstKey returns any key the store holds. Only for the cap test.
 func firstKey(s *Store) string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for k := range s.secrets {
 		return k
 	}
@@ -749,5 +749,173 @@ func TestForgetIdentityProviderSessionsDeletesOnlyThem(t *testing.T) {
 	}
 	if _, ok := reopened.Get(idpKey); ok {
 		t.Error("the organization session came back from disk")
+	}
+}
+
+// signInLines counts the sign-in report lines in logs by message.
+func signInLines(logs *bytes.Buffer) map[string]int {
+	got := map[string]int{}
+	for line := range strings.Lines(logs.String()) {
+		for _, msg := range []string{msgSignInFound, msgSignInMissing, msgSignInSaved, msgSignInCleared} {
+			if strings.Contains(line, `msg="`+msg+`"`) {
+				got[msg]++
+			}
+		}
+	}
+	return got
+}
+
+// TestSignInReportsEachTransitionOnce pins that a server's saved sign-in is reported when it changes between
+// present and absent, never on a repeat: KAS reads on every MCP connect and refreshes tokens in place.
+func TestSignInReportsEachTransitionOnce(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	key := keyOf("tokens")
+	logs := captureLogs(t)
+
+	s.Get(key)
+	s.Get(key)
+	if err := s.Set(ctx, key, "t1"); err != nil {
+		t.Fatalf("Set() error = %v", err)
+	}
+	s.Get(key)
+	if err := s.Set(ctx, key, "t2"); err != nil {
+		t.Fatalf("Set() refresh error = %v", err)
+	}
+	if err := s.Delete(ctx, key); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if err := s.Delete(ctx, key); err != nil {
+		t.Fatalf("Delete(absent) error = %v", err)
+	}
+	s.Get(key)
+
+	want := map[string]int{msgSignInMissing: 1, msgSignInSaved: 1, msgSignInCleared: 1}
+	if got := signInLines(logs); !maps.Equal(got, want) {
+		t.Errorf("sign-in lines = %v, want %v\nlogs:\n%s", got, want, logs)
+	}
+	if !strings.Contains(logs.String(), "key="+key) {
+		t.Errorf("logs = %q, want the lines to name %s", logs, key)
+	}
+}
+
+// TestSignInReportIsRearmedPerEngineGeneration pins that each engine generation leaves its own trace: the first read
+// after ForgetSignInState, or in a new process, is reported even though the state did not change.
+func TestSignInReportIsRearmedPerEngineGeneration(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	key := keyOf("tokens")
+	if err := s.Set(t.Context(), key, "t"); err != nil {
+		t.Fatalf("Set() error = %v", err)
+	}
+	logs := captureLogs(t)
+
+	s.ForgetSignInState()
+	s.Get(key)
+	s.Get(key)
+	if got := signInLines(logs)[msgSignInFound]; got != 1 {
+		t.Errorf("%q lines after ForgetSignInState = %d, want 1\nlogs:\n%s", msgSignInFound, got, logs)
+	}
+
+	reopened, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() (reopen) error = %v", err)
+	}
+	reopened.Get(key)
+	if got := signInLines(logs)[msgSignInFound]; got != 2 {
+		t.Errorf("%q lines after a reopen = %d, want 2\nlogs:\n%s", msgSignInFound, got, logs)
+	}
+}
+
+// TestSignInReportIgnoresOtherKinds pins that only a server's token set is a sign-in: a client registration, the
+// organization session and the memory-only keys write no report line.
+func TestSignInReportIgnoresOtherKinds(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	logs := captureLogs(t)
+	for _, k := range []string{keyOf("client"), keyOf("kiro-path-client"), keyOf("verifier"), keyOf("discovery"), idpKey,
+		"kiro.mcp.deadbeef.tokens"} {
+		s.Get(k)
+		if err := s.Set(ctx, k, "v"); err != nil {
+			t.Fatalf("Set(%q) error = %v", k, err)
+		}
+		s.Get(k)
+		if err := s.Delete(ctx, k); err != nil {
+			t.Fatalf("Delete(%q) error = %v", k, err)
+		}
+	}
+	if got := signInLines(logs); len(got) != 0 {
+		t.Errorf("sign-in lines = %v, want none\nlogs:\n%s", got, logs)
+	}
+}
+
+// TestSignInReportNeverCarriesTheValue pins that no line the store writes, at any level, holds a credential.
+func TestSignInReportNeverCarriesTheValue(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	logs := captureLogs(t)
+	const first, refreshed, client = "tok-first-secret", "tok-refreshed-secret", "client-secret-blob"
+	for _, step := range []struct {
+		key, value string
+	}{{keyOf("tokens"), first}, {keyOf("tokens"), refreshed}, {keyOf("client"), client}} {
+		if err := s.Set(ctx, step.key, step.value); err != nil {
+			t.Fatalf("Set(%q) error = %v", step.key, err)
+		}
+		s.Get(step.key)
+	}
+	if err := s.Delete(ctx, keyOf("tokens")); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if got := signInLines(logs); got[msgSignInSaved] != 1 || got[msgSignInCleared] != 1 {
+		t.Fatalf("sign-in lines = %v, want the save and the clear reported", got)
+	}
+	for _, v := range []string{first, refreshed, client} {
+		if strings.Contains(logs.String(), v) {
+			t.Errorf("logs carry the stored value %q:\n%s", v, logs)
+		}
+	}
+}
+
+// TestSignInReportSkipsAFailedSave pins that a save the store does not hold is never reported as saved: the failure
+// is the caller's to report, and the next read still says no saved sign-in.
+func TestSignInReportSkipsAFailedSave(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	key := keyOf("tokens")
+	logs := captureLogs(t)
+
+	if err := s.Set(ctx, key, strings.Repeat("x", maxValueBytes+1)); !errors.Is(err, errTooLarge) {
+		t.Fatalf("Set(oversize) error = %v, want errTooLarge", err)
+	}
+	// A directory at the store path fails the atomic rename, even for root.
+	if err := os.Mkdir(s.path, 0o700); err != nil {
+		t.Fatalf("mkdir in place of the store file: %v", err)
+	}
+	if err := s.Set(ctx, key, "t"); err == nil {
+		t.Fatal("Set() error = nil with a directory at the store path, want an error")
+	}
+	s.Get(key)
+
+	want := map[string]int{msgSignInMissing: 1}
+	if got := signInLines(logs); !maps.Equal(got, want) {
+		t.Errorf("sign-in lines = %v, want %v\nlogs:\n%s", got, want, logs)
+	}
+}
+
+// TestSignInReportIsBounded pins the report state's cap: past maxEntries distinct tokens keys nothing new is tracked.
+func TestSignInReportIsBounded(t *testing.T) {
+	s := newStore(t)
+	captureLogs(t)
+	for i := range maxEntries + 1 {
+		s.Get(fmt.Sprintf("kiro.mcp.%064x.tokens", i))
+	}
+	s.mu.Lock()
+	n := len(s.reported)
+	s.mu.Unlock()
+	if n != maxEntries {
+		t.Errorf("len(reported) = %d after %d distinct keys, want the cap %d", n, maxEntries+1, maxEntries)
 	}
 }

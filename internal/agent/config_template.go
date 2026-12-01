@@ -119,6 +119,26 @@ func (rt *Runtime) servedModels(ctx context.Context) ([]marotte.SessionModel, bo
 	return out.Models, out.Catalog == marotte.CatalogReady
 }
 
+// ServedModelIDs is the ids of the model list GET /api/config-template serves, false when that read has none.
+func (rt *Runtime) ServedModelIDs(ctx context.Context) ([]string, bool) {
+	models, ok := rt.servedModels(ctx)
+	if !ok {
+		return nil, false
+	}
+	return sessionModelIDs(models), true
+}
+
+// sessionModelIDs is the non-empty ids of models, in order.
+func sessionModelIDs(models []marotte.SessionModel) []string {
+	out := make([]string, 0, len(models))
+	for _, m := range models {
+		if m.ID != "" {
+			out = append(out, m.ID)
+		}
+	}
+	return out
+}
+
 // workspaceAgents is KAS's custom-agent list for workDir, or nil when getState fails within
 // workspaceAgentsTimeout: the catalog then serves its base modes alone, under the same verdict.
 func workspaceAgents(ctx context.Context, o *engineOwner, workDir string) []marotte.SessionMode {

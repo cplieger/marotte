@@ -1,9 +1,10 @@
 package agent
 
-// Account and workspace governance: the account profile, the organization's MCP registry and the
-// administrator's rules compose into GovernanceStatePayload.Locks. KAS enforces mcpEnabled,
-// webToolsEnabled, usageAnalytics and codeReferenceTracker; autonomousAgents, promptLogging and
-// contentCollection it only reports, so any lock on those is marotte's own.
+// Account and workspace governance: the account profile, the organization's MCP registry, the
+// administrator's rules and kiro-cli's telemetry opt-out variable compose into
+// GovernanceStatePayload.Locks. KAS enforces mcpEnabled, webToolsEnabled, usageAnalytics and
+// codeReferenceTracker; autonomousAgents, promptLogging and contentCollection it only reports, so any
+// lock on those is marotte's own.
 
 import (
 	"context"
@@ -30,7 +31,9 @@ type governanceCache struct {
 	registry *marotte.GovernanceMCPRegistry
 	snapshot *marotte.GovernanceStatePayload
 	warm     chan struct{}
-	admin    adminPolicy
+	// telemetryOffVar is the kiro-cli telemetry opt-out variable set in marotte's environment, "" for none.
+	telemetryOffVar string
+	admin           adminPolicy
 	// adminFailed overrides admin with failClosedPolicy while the managed file fails to load; only a policy reload clears it.
 	adminFailed bool
 	// adminKnown is false until the administrator rules were read or failed closed; Powers' MCP servers stay suppressed until then.
@@ -79,7 +82,7 @@ func (c *governanceCache) composeLocked() marotte.GovernanceStatePayload {
 	if c.adminFailed {
 		admin = failClosedPolicy()
 	}
-	out.Locks = composeLocks(c.profile, admin)
+	out.Locks = composeLocks(c.profile, admin, c.telemetryOffVar)
 	out.MCPRegistry = c.registry
 	out.AdminRestricted = admin.any
 	return out
@@ -101,6 +104,11 @@ func (c *governanceCache) setRegistry(r *marotte.GovernanceMCPRegistry) governan
 
 func (c *governanceCache) setAdmin(a adminPolicy) governanceChange {
 	return c.update(func() { c.admin, c.adminKnown = a, true })
+}
+
+// setTelemetryOffVar publishes nothing: it runs as a Runtime option, before anything subscribes.
+func (c *governanceCache) setTelemetryOffVar(name string) {
+	c.update(func() { c.telemetryOffVar = name })
 }
 
 func (c *governanceCache) setAdminFailed(failed bool) governanceChange {

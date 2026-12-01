@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Inspect is one decoded `_kiro/workflow/inspect` reply. OK is false for a reply with no readable
@@ -60,6 +61,8 @@ const (
 	statusPaused      = "paused"
 	statusCompleted   = "completed"
 	statusPending     = "pending"
+	statusFailed      = "failed"
+	statusAborted     = "aborted"
 	signalSuccess     = "success"
 	signalError       = "error"
 	attentionQuestion = "question"
@@ -91,6 +94,46 @@ func nodes(s *State) []visit {
 	}
 	walkAll(s.Root, nil, nil)
 	return out
+}
+
+// Retryable is whether KAS's whole-run retry would reset a node of a run's tree.
+type Retryable int
+
+const (
+	// RetryableUnknown is a tree marotte could not read, so only KAS can decide.
+	RetryableUnknown Retryable = iota
+	// RetryableNone is a tree with no failed or aborted node, whose retry KAS refuses.
+	RetryableNone
+	RetryableSome
+)
+
+// retryStatuses are the node statuses KAS's resetFailedNodesRecursive resets; kascap's census pins them to the bundle.
+var retryStatuses = []string{statusFailed, statusAborted}
+
+// RetryableOf mirrors KAS's resetFailedNodesRecursive: Some when any node of the tree, the root included, is failed or
+// aborted, None when none is, and Unknown for a nil state or a state with no tree.
+func RetryableOf(s *State) Retryable {
+	if s == nil || s.Root == nil {
+		return RetryableUnknown
+	}
+	for _, v := range nodes(s) {
+		if slices.Contains(retryStatuses, v.n.Status) {
+			return RetryableSome
+		}
+	}
+	return RetryableNone
+}
+
+// RetryableOfRoot is RetryableOf over a raw `state.root`: Unknown when it is absent, null or of another shape.
+func RetryableOfRoot(raw json.RawMessage) Retryable {
+	if len(raw) == 0 || string(raw) == "null" {
+		return RetryableUnknown
+	}
+	var root node
+	if json.Unmarshal(raw, &root) != nil {
+		return RetryableUnknown
+	}
+	return RetryableOf(&State{Root: &root})
 }
 
 // StepRecord is KAS's own record of how one step node stands: its status and completion signal, verbatim.

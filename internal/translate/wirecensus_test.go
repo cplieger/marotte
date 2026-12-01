@@ -59,6 +59,48 @@ func TestCensusMeta_ReportsAnUnknownFieldOnce(t *testing.T) {
 	}
 }
 
+// promptResultReader stands for marotte's own read of a session/prompt result: stopReason alone.
+type promptResultReader struct {
+	StopReason marotte.StopReason `json:"stopReason"`
+}
+
+// A member KAS adds to the session/prompt result, such as the usage its schema declares, reaches the log once.
+func TestCensusPromptResult_ReportsAnUnreadMemberOnce(t *testing.T) {
+	resetCensus(t)
+	var logbuf bytes.Buffer
+	captureSlog(t, &logbuf)
+
+	raw := json.RawMessage(`{"stopReason":"end_turn","usage":{"totalTokens":12,"cachedReadTokens":4}}`)
+	for range 3 {
+		CensusPromptResult(raw, reflect.TypeFor[promptResultReader]())
+	}
+
+	out := logbuf.String()
+	if n := strings.Count(out, "UNKNOWN session/prompt result member"); n != 1 {
+		t.Errorf("reported %d times for 3 identical results, want 1: %s", n, out)
+	}
+	for _, want := range []string{"field=usage", "type=object", "frame=session/prompt.result"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report does not carry %q: %s", want, out)
+		}
+	}
+	if strings.Contains(out, "field=stopReason") {
+		t.Errorf("reported the member marotte reads: %s", out)
+	}
+}
+
+func TestCensusPromptResult_AStopReasonAloneIsQuiet(t *testing.T) {
+	resetCensus(t)
+	var logbuf bytes.Buffer
+	captureSlog(t, &logbuf)
+
+	CensusPromptResult(json.RawMessage(`{"stopReason":"cancelled"}`), reflect.TypeFor[promptResultReader]())
+
+	if out := logbuf.String(); out != "" {
+		t.Errorf("logged %q for a result marotte reads whole, want nothing", out)
+	}
+}
+
 // TestCensusMeta_NeverLogsAValue pins the safety property: no field's contents reach the log.
 func TestCensusMeta_NeverLogsAValue(t *testing.T) {
 	resetCensus(t)

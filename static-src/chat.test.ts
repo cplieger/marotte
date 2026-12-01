@@ -23,7 +23,6 @@ const {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     created_at: 0,
     updated_at: 0,
@@ -104,7 +103,6 @@ vi.mock("./store.js", async () => {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     })),
     activeSession: { value: undefined },
     removeChat: vi.fn(),
@@ -188,7 +186,6 @@ vi.mock("./composer-state.js", () => ({
   flushComposerDraft: vi.fn(),
   dropComposerState: vi.fn(),
 }));
-vi.mock("./session-context.js", () => ({ getLastModel: () => "auto" }));
 vi.mock("./model-switcher.js", () => ({ applyLocalModel: vi.fn() }));
 vi.mock("./context-ui.js", () => ({ refreshContextUI: vi.fn() }));
 vi.mock("./submit.js", () => ({
@@ -385,7 +382,6 @@ describe("createSession is async, and what that means for its callers", () => {
           context_size: 0,
           credits: 0,
           last_turn_ms: 0,
-          has_real_data: false,
         },
         created_at: 0,
         updated_at: 0,
@@ -415,6 +411,12 @@ describe("createSession is async, and what that means for its callers", () => {
     expect(vi.mocked(adoptSubject)).not.toHaveBeenCalled();
     expect(vi.mocked(activateTab)).not.toHaveBeenCalled();
     expect(activeId).toBe("");
+  });
+
+  // The server opens a chat that names no model on kiro-cli's saved default, so the create names none.
+  it("createSession sends no model", async () => {
+    await chatModule.createSession();
+    expect(createDispatch.mock.calls[0]?.[0]).not.toHaveProperty("model");
   });
 
   // The tab rides the CREATE's reply (one coordinator lock), so no second `open_tab`.

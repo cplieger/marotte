@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/keyedrate"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/liveness"
@@ -66,10 +68,15 @@ type lifetime struct {
 	answerBy func() time.Time
 	// workRoot is the kernel-confined handle on workDir (lifetime.confine), never closed. nil when workDir could
 	// not be opened; the fs handlers then refuse.
-	workRoot       *os.Root
-	kiroTelemetry  *cachedBoolField
-	kiroHookStatus *cachedBoolField
-	workDir        string
+	workRoot         *os.Root
+	kiroTelemetry    *cachedField[bool]
+	kiroHookStatus   *cachedField[bool]
+	kiroDefaultModel defaultModelFields
+	// kiroModelDefaults is kiro-cli's chat.modelDefaults, the per-model effort a chat's first session starts at;
+	// effortDefaults saves a landed pick into it.
+	kiroModelDefaults modelDefaultsFields
+	effortDefaults    *effortDefaultsWriter
+	workDir           string
 	// uploadsDir is a root only the read verbs accept (lifetime.confine); "" grants nothing.
 	uploadsDir string
 	configDir  string
@@ -372,6 +379,12 @@ func WithACPArgs(args []string) Option {
 	return func(h *Runtime) { h.acpArgs = args }
 }
 
+// WithTelemetryOffEnv names the kiro-cli telemetry opt-out variable set in marotte's environment ("" for none),
+// which locks kiro-cli telemetry off from the first engine spawn.
+func WithTelemetryOffEnv(name string) Option {
+	return func(h *Runtime) { h.config.governance.setTelemetryOffVar(name) }
+}
+
 // WithGovernanceLocksHook wires a callback for when the governance lock map moves, for locks living outside
 // the runtime; it reads the locks itself (Settings.GovernanceLocks).
 func WithGovernanceLocksHook(fn func(context.Context)) Option {
@@ -441,6 +454,9 @@ func WithSessionReaper(r *kirosession.Reaper) Option {
 // The engine starts once the runtime is built: at once for an unmanaged kiro-cli, when the managed install is active.
 // A nil source never starts one.
 func New(ctx context.Context, workDir string, source EngineSource, chatStore chatRecords, opts ...Option) *Runtime {
+	if source == nil {
+		source = noEngine{}
+	}
 	// The bus exists before its hub so the presence hook can close over it.
 	sseP := &bus{
 		pendingPerms: newPendingPermsTracker(),
@@ -466,13 +482,19 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	}
 	sseP.scope = scope
 	lc := &lifetime{
-		workDir:        workDir,
-		uploadsDir:     marotte.DefaultUploadDir,
-		done:           make(chan struct{}),
-		kiroTelemetry:  newCachedBoolField(kiroSettingsPath(), kiroTelemetryKey, kiroTelemetryDefault),
-		kiroHookStatus: newCachedBoolField(kiroSettingsPath(), marotte.KiroHookStatusKey, true),
-		answerBudget:   defaultAnswerBudget,
-		admissionWait:  command.AdmissionWait,
+		workDir:           workDir,
+		uploadsDir:        marotte.DefaultUploadDir,
+		done:              make(chan struct{}),
+		kiroTelemetry:     newCachedField(kiroSettingsPath(), kiroTelemetryKey, kiroTelemetryDefault),
+		kiroHookStatus:    newCachedField(kiroSettingsPath(), marotte.KiroHookStatusKey, true),
+		kiroDefaultModel:  newDefaultModelFields(workDir),
+		kiroModelDefaults: newModelDefaultsFields(workDir),
+		effortDefaults: &effortDefaultsWriter{
+			run:  &kirorelease.Runner{Path: source.CLIPath, Env: source.Env},
+			path: source.CLIPath,
+		},
+		answerBudget:  defaultAnswerBudget,
+		admissionWait: command.AdmissionWait,
 	}
 	lc.shutdownCtx, lc.shutdownCancel = context.WithCancel(ctx)
 	// Best-effort: an unopenable workDir fails closed at the handlers, not at construction.
@@ -548,9 +570,6 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	// TestNew_EveryTranslateRoleIsWired pins it.
 	h.router = newEngineRouter()
 	h.router.replayOpen = runs.stepReplays.isOpen
-	if source == nil {
-		source = noEngine{}
-	}
 	hooks := h.engineHooks()
 	h.engine = newEngineOwner(source, lc, &hooks)
 	runs.engine, runs.router = h.engine, h.router
@@ -566,7 +585,8 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	runs.mutations.ctx = func() context.Context { return lc.shutdownCtx }
 	runs.mutations.after = lc.afterUnlessDraining
 	runs.mutations.onSettle(h.engine.poke)
-	h.standing = newConfigStanding(lc, func(c context.Context) (json.RawMessage, error) {
+	standingScope, _ := translate.DocKeyFromAbs(filepath.Join(workDir, ".kiro"))
+	h.standing = newConfigStanding(lc, standingScope, func(c context.Context) (json.RawMessage, error) {
 		return h.engine.workspaceConfigurationRaw(c, []string{workDir})
 	}, func(c context.Context) {
 		sseP.Broadcast(c, marotte.NewEvent(marotte.EventConfigStandingChanged, "", marotte.ConfigStandingChangedPayload{}))
@@ -687,6 +707,10 @@ func (rt *Runtime) MCPRegistry() RouteRegistrar { return rt.mcpRegistry }
 
 // EngineReady is closed once the first agent engine is ready; it never closes when none can start.
 func (rt *Runtime) EngineReady() <-chan struct{} { return rt.engine.firstReady }
+
+// RefreshConfigStanding re-reads the configuration standing and returns at once. The file-change reaction calls it
+// after marotte writes a skill or agent file, so the loaded set judges the new bytes.
+func (rt *Runtime) RefreshConfigStanding() { rt.standing.refetchSoon() }
 
 // MCPSnapshot returns, sorted by name, every MCP server some session has connected, whatever its row shows.
 func (rt *Runtime) MCPSnapshot() []marotte.MCPSnapshotServer {

@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/notify"
 	"github.com/cplieger/marotte/internal/preview"
 	"github.com/cplieger/marotte/internal/specapproval"
@@ -46,10 +47,12 @@ type Server struct {
 	governance governanceLocks
 	// kiroDefaults fills GET /api/settings' kiro_defaults; nil leaves it empty.
 	kiroDefaults kiroDefaultsReader
-	agent        chatEngine
-	steering     SteeringGenerator
-	mcpRegistry  routeHandler
-	staticFS     fs.FS
+	// defaultModels checks a chat.defaultModel write; nil checks nothing.
+	defaultModels defaultModelSource
+	agent         chatEngine
+	steering      SteeringGenerator
+	mcpRegistry   routeHandler
+	staticFS      fs.FS
 	// tabs is the open-tab set; nil (no config dir) answers an empty collection at version 0.
 	tabs tabReader
 	// preview serves /preview/ and its grant and stamp endpoints; nil leaves them unmounted.
@@ -173,6 +176,12 @@ func WithKiroDefaults(k kiroDefaultsReader) Option {
 	return func(s *Server) { s.kiroDefaults = k }
 }
 
+// WithDefaultModels sets what a chat.defaultModel write is checked against: the workspace's pin and the served
+// model list.
+func WithDefaultModels(d defaultModelSource) Option {
+	return func(s *Server) { s.defaultModels = d }
+}
+
 // WithPolicyReload wires what a security-profile change needs after it persisted. Optional:
 // unwired, live sessions keep the old presets and no client is told.
 func WithPolicyReload(p policyReloader) Option {
@@ -188,7 +197,7 @@ func WithStaticFS(staticFS fs.FS) Option {
 // because the install manager selects (and can switch) the active version after the bind.
 func WithKiroCLI(resolvePath func() string, resolveEnv func() []string) Option {
 	return func(s *Server) {
-		s.cliRunner = &execCLIRunner{cliPath: resolvePath, env: resolveEnv}
+		s.cliRunner = &kirorelease.Runner{Path: resolvePath, Env: resolveEnv}
 	}
 }
 

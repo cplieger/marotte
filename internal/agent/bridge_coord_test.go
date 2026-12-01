@@ -18,7 +18,6 @@ import (
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -289,17 +288,6 @@ func TestOpenBridge_RepairsNothingWithoutAChoice(t *testing.T) {
 	}
 }
 
-func writeEffortSeed(t *testing.T, dir string, seed map[string]string) {
-	t.Helper()
-	body, err := json.Marshal(map[string]any{settings.KeyLastEffortByModel: seed})
-	if err != nil {
-		t.Fatalf("marshal the seed map: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), body, 0o600); err != nil {
-		t.Fatalf("write config.json: %v", err)
-	}
-}
-
 // A chat holding no level reads the seed for its own model, refusing a malformed level; a
 // well-formed seed flows while no session has reported the model. No catalog is loaded here.
 func TestLevelRanOrFirst_ReadsTheSeedForItsOwnModel(t *testing.T) {
@@ -325,23 +313,28 @@ func TestLevelRanOrFirst_ReadsTheSeedForItsOwnModel(t *testing.T) {
 			h, _, _ := newTestHub(WithConfigDir(dir))
 
 			if got, _ := h.coord.levelRanOrFirst(t.Context(), &marotte.Chat{Model: test.model}); got != test.want {
-				t.Errorf("levelRanOrFirst(%q, last_effort_by_model=%v) = %q, want %q",
+				t.Errorf("levelRanOrFirst(%q, chat.modelDefaults=%v) = %q, want %q",
 					test.model, test.seed, got, test.want)
 			}
 		})
 	}
 }
 
-// A pick on one model must not retract another model's remembered level.
-func TestEffortSeedFor_OneModelsPickDoesNotRetractAnother(t *testing.T) {
+// A pick on one model must not retract another model's saved level.
+func TestModelDefaults_OneModelsPickDoesNotRetractAnother(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeEffortSeed(t, dir, map[string]string{"m1": "max", "m2": "low"})
 	h, _, _ := newTestHub(WithConfigDir(dir))
+	h.coord.catalog.SetModels([]marotte.SessionModel{
+		catalogModel(t, "m1", `{"kiro":{"effortSchemaPath":"output_config","effortLevels":["low","high","max"]}}`),
+	})
 
-	for model, want := range map[string]string{"m1": "max", "m2": "low"} {
-		if got := h.coord.effortSeedFor(t.Context(), model); got != want {
-			t.Errorf("effortSeedFor(%q) = %q, want %q — each model keeps its own remembered level", model, got, want)
+	h.coord.RememberEffort(t.Context(), "m1", "high")
+
+	for model, want := range map[string]string{"m1": "high", "m2": "low"} {
+		if got := h.lifecycle.kiroModelDefaults.effortFor(model); got != want {
+			t.Errorf("effortFor(%q) = %q, want %q: each model keeps its own saved level", model, got, want)
 		}
 	}
 }
@@ -402,7 +395,7 @@ func TestLevelRanOrFirst_SeedThenModelDefault(t *testing.T) {
 			h.coord.catalog.SetModels(catalog)
 
 			if got, _ := h.coord.levelRanOrFirst(t.Context(), &marotte.Chat{Model: test.target}); got != test.want {
-				t.Errorf("levelRanOrFirst(target=%q, last_effort_by_model=%v) = %q, want %q",
+				t.Errorf("levelRanOrFirst(target=%q, chat.modelDefaults=%v) = %q, want %q",
 					test.target, test.seed, got, test.want)
 			}
 		})
@@ -1485,5 +1478,66 @@ func TestChatForACPSession_NamesTheResidentChat(t *testing.T) {
 		if got, ok := h.coord.ChatForACPSession(sess); ok {
 			t.Errorf("ChatForACPSession(%q) = %q, want no chat", sess, got)
 		}
+	}
+}
+
+// A record no session has served is judged against the workspace's model list: an id the list lacks is withheld,
+// so the chat opens on KAS's default instead of a model every prompt would fail on.
+func TestSessionChoices_WithholdsAnUnservedModelOnAFreshChat(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		rec                 marotte.Chat
+		wantSent, wantWithh string
+	}{
+		"absent from the workspace list: withheld": {
+			rec: marotte.Chat{Model: "m-gone"}, wantWithh: "m-gone",
+		},
+		"listed: sent": {
+			rec: marotte.Chat{Model: "m-served"}, wantSent: "m-served",
+		},
+		"a record with its own served set keeps it": {
+			rec: marotte.Chat{Model: "m-gone", ServedModelIDs: []string{"m-gone"}}, wantSent: "m-gone",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, _, _ := newTestHub()
+			h.catalog.SetModels([]marotte.SessionModel{{ID: "m-served"}})
+
+			ask := h.coord.sessionChoices(t.Context(), "c1", &tc.rec, "")
+
+			if ask.model != tc.wantSent || ask.withheld != tc.wantWithh {
+				t.Errorf("sessionChoices = {model %q, withheld %q}, want {%q, %q}",
+					ask.model, ask.withheld, tc.wantSent, tc.wantWithh)
+			}
+		})
+	}
+}
+
+// A new chat whose saved default the account does not serve opens on the running model, and its switch row says
+// it was the default, which Settings changes.
+func TestCommitUnservedModel_NamesAnUnservedDefault(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newRecordingStartHub(t)
+	h.catalog.SetModels([]marotte.SessionModel{{ID: "fake-model"}})
+	h.coord.defaultModel = func() string { return "m-default" }
+	ctx := t.Context()
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.Model = "A", "m-default"
+		c.TurnCount = 1 // the first prompt's turn_open, which opens the door
+		return true
+	})
+
+	if _, err := h.coord.openReleased(ctx, "c1", ""); err != nil {
+		t.Fatalf("OpenBridge: %v", err)
+	}
+
+	want := []marotte.EntryModelSwitched{{From: "m-default", To: "fake-model", Reason: marotte.ModelSwitchReasonDefaultUnavailable}}
+	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, want) {
+		t.Errorf("model_switched entries = %+v, want %+v", got, want)
+	}
+	if c, _ := cs.Get(ctx, "c1"); c.Model != "fake-model" {
+		t.Errorf("header Model = %q, want the running model", c.Model)
 	}
 }

@@ -85,6 +85,8 @@ type Config struct {
 	// bridge.ParseACPArgs and appended to the agent engine's argv. An escape hatch for a flag
 	// upstream adds, not a capability switch.
 	ACPArgs []string
+	// TelemetryOffVar names the first kiro-cli telemetry opt-out variable set (bridge.TelemetryOffVar), "" for none.
+	TelemetryOffVar string
 	// ToolCatalogRefresh is the engine refresh cadence (toolbelt's 24h default), with no env override.
 	ToolCatalogRefresh time.Duration
 	// NotifyGate admits the notify route's bearer token from notify.TokenEnv; the zero Gate is
@@ -128,6 +130,7 @@ func ConfigFromEnv() Config {
 		ACPArgs:             bridge.ParseACPArgs(os.Getenv("MAROTTE_KIRO_ACP_ARGS")),
 		BridgeEnvAllow:      bridge.ParseEnvAllowlist(os.Getenv(bridge.EnvAllowVar)),
 		KiroAPIKeySet:       os.Getenv(bridge.KiroAPIKeyVar) != "",
+		TelemetryOffVar:     bridge.TelemetryOffVar(os.LookupEnv),
 	}
 }
 

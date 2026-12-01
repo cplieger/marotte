@@ -50,11 +50,25 @@ export const logout = apiAction<
     }
     render(op);
   },
-  // The engine keeps serving a token it holds until it expires (the vault advertises at most 240 s).
+  // A running engine keeps a token it was answered until its lease ends (at most 240 s), so the sign-out queues a
+  // restart that runs once nothing is running.
   success:
-    "Signed out. Chats stop using this account within about four minutes. To stop at once, restart the agent engine from Settings.",
+    "Signed out. The agent engine restarts to drop this account once nothing is running; a reply already running can use it for up to four minutes, and Restart now in Settings stops it at once.",
   // 500 (the saved sign-in stayed, so nothing is signed out) and 503 (not confirmed yet) say why.
   error: (_args, err) => serverSentence(err) ?? "Could not sign out",
+});
+
+/** Write kiro-cli's chat.defaultModel, the model a new chat opens on; "" deletes it, so Kiro's own default applies.
+ *  The server's sentence says why it refused: a model the account is not offered (400) or a workspace pin (409). */
+export const setDefaultModel = apiAction<{ model: string }>({
+  name: "settings.set_default_model",
+  scope: "settings",
+  request: ({ model }) => ({
+    method: "PUT",
+    path: "/api/kiro-settings",
+    body: { key: "chat.defaultModel", value: model },
+  }),
+  error: (_args, err) => serverSentence(err) ?? "Could not save the default model",
 });
 
 /** Restart the agent engine now. 202 admits it; 409 means one is already running, or config.json cannot be read while a restart is queued, and the server sentence says which. */

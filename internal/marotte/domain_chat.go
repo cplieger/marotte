@@ -219,8 +219,9 @@ type ToolOffload struct {
 
 // ToolInteraction is how a tool call's ask was answered, from KAS's interaction_resolved.
 // Type is `tool_approval` or `user_input`; Outcome is `selected`, `answered` or
-// `dismissed`. Choice is the chosen option's KIND for an approval (`allow_once`, …) and
-// the answer text for a question; empty when the outcome carries none.
+// `dismissed`, which also records a question closed with a not-an-answer text
+// (IsUserInputNonAnswer). Choice is the chosen option's KIND for an approval (`allow_once`, …)
+// and the answer text for a question; empty when the outcome carries none.
 type ToolInteraction struct {
 	Type    string `json:"type"`
 	Outcome string `json:"outcome"`
@@ -330,11 +331,11 @@ type PlanEntry struct {
 // Usage is a chat's last-known context and billing snapshot.
 type Usage struct {
 	MeteringItems []MeteringItem `json:"metering_items,omitempty"`
-	ContextPct    float64        `json:"context_pct"`
-	ContextSize   int            `json:"context_size"`
-	Credits       float64        `json:"credits"`
-	LastTurnMs    float64        `json:"last_turn_ms"`
-	HasRealData   bool           `json:"has_real_data"`
+	// ContextPct is nil until the first reading, and again after a model switch.
+	ContextPct  *float64 `json:"context_pct,omitempty"`
+	ContextSize int      `json:"context_size"`
+	Credits     float64  `json:"credits"`
+	LastTurnMs  float64  `json:"last_turn_ms"`
 }
 
 // MeteringItem is one usage dimension from kiro-cli's meteringUsage array.
@@ -369,6 +370,9 @@ type SessionModel struct {
 	// ThinkingOffEffortCap is the tier KAS runs xhigh and max at on this model while thinking is
 	// off (CapEffortForThinkingOff over its tiers), empty when none is lower. Server-side only.
 	ThinkingOffEffortCap string `json:"-"`
+	// EffortSchemaPath is the entry path, output_config or reasoning, under which kiro-cli saves this model's
+	// effort default (chat.modelDefaults); empty when KAS named none. Server-side only.
+	EffortSchemaPath string `json:"-"`
 	// EffortTiers are the model's tier ids, lowest first; empty when KAS named none. KAS
 	// silently drops a level sent to a tierless model (`auto`), so the effort row hides.
 	EffortTiers    []string `json:"effort_tiers,omitempty"`
@@ -389,6 +393,8 @@ type ModelChoiceMeta struct {
 		DefaultThinkingEnabled *bool `json:"defaultThinkingEnabled"`
 		// DefaultEffortLevel is the tier this MODEL defaults to.
 		DefaultEffortLevel string `json:"defaultEffortLevel"`
+		// EffortSchemaPath is the request path the model's effort rides on, output_config or reasoning.
+		EffortSchemaPath string `json:"effortSchemaPath"`
 		// EffortLevels are the model's tier ids, lowest first.
 		EffortLevels []string `json:"effortLevels"`
 		// RateMultiplier is the model's credit cost relative to the cheapest one.
@@ -409,6 +415,7 @@ func (m *ModelChoiceMeta) SessionModel(id, name, description string) SessionMode
 		ID: id, Name: name, Description: description,
 		DefaultEffortLevel:   m.Kiro.DefaultEffortLevel,
 		ThinkingOffEffortCap: m.thinkingOffEffortCap(),
+		EffortSchemaPath:     m.Kiro.EffortSchemaPath,
 		EffortTiers:          slices.Clone(m.Kiro.EffortLevels),
 		RateMultiplier:       m.Kiro.RateMultiplier,
 		ThinkingToggleable:   m.Kiro.ThinkingToggleable,
@@ -625,10 +632,6 @@ const creditResolution = 1e9
 func (c *Chat) recomputeCredits() {
 	credits := max(0, math.Round((c.CreditOffset+c.SessionCredits)*creditResolution)/creditResolution)
 	c.Usage.Credits = credits
-	// A measured 0.00 is not real data: only spend marks the figure as measured.
-	if credits > 0 {
-		c.Usage.HasRealData = true
-	}
 }
 
 // InterruptMode is what a message sent while a turn runs does: a send's own choice, else the interrupt_mode setting.

@@ -24,7 +24,7 @@ func newRemoteServer(t *testing.T, s *Store, transport Transport, rawURL string)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	return got
+	return got.Server
 }
 
 func TestUpdate_URLOriginChangeRefusesAPreservedHeader(t *testing.T) {

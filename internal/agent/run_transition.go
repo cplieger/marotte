@@ -178,9 +178,10 @@ type runRequest struct {
 	verb string
 	// node is a finish's repeat node.
 	node string
-	// path is an end's step, one workflow.PathKey, and status the status the end writes.
+	// path is an end's step, one workflow.PathKey, status the status the end writes, and reason its words.
 	path   string
 	status string
+	reason string
 	// chatID is a heal's launching chat, "" when unknown.
 	chatID marotte.ChatID
 	want   runWant
@@ -481,7 +482,7 @@ func (rs *Runs) finishAsked(ctx context.Context, workflowID string, req *runRequ
 	if err != nil {
 		return err
 	}
-	return rs.updateNodeStatus(ctx, host, workflowID, req.node, runStepCompleted)
+	return rs.updateNodeStatus(ctx, host, workflowID, req.node, runStepCompleted, "")
 }
 
 // holdPause writes the gate's reasoned pause of a running run, whose reason KAS keeps as the run's stopReason;

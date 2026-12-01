@@ -299,8 +299,8 @@ func TestTranslateV3_UsageUpdatePersistsContextPct(t *testing.T) {
 	h.translateACPEvent("c1", h.originOf("c1"), msg)
 
 	chat, _ := cs.Get(t.Context(), "c1")
-	if chat.Usage.ContextPct != 25 {
-		t.Errorf("context_pct = %v, want 25", chat.Usage.ContextPct)
+	if p := chat.Usage.ContextPct; p == nil || *p != 25 {
+		t.Errorf("context_pct = %v, want 25", p)
 	}
 }
 

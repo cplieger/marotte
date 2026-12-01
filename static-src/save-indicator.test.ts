@@ -85,8 +85,8 @@ describe("save-indicator", () => {
   it("does nothing for a key no slot names", () => {
     const slot = mountSlots("debug_logs");
 
-    showSaving("last_model");
-    showSaved("last_model");
+    showSaving("last_merge_method");
+    showSaved("last_merge_method");
 
     expect(slot("debug_logs").children.length).toBe(0);
   });

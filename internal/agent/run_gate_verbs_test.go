@@ -130,7 +130,7 @@ var closedGateVerbs = []closedGateVerb{
 	{
 		name: "a retry", route: "POST /api/runs/{id}/retry", want: gateRefuses,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
-			_, err := h.runs.retry(ctx, "wf_1", &runAffordance{})
+			_, err := h.runs.retry(ctx, "wf_1", &runAffordance{}, h.runs.retrySends.at("wf_1"))
 			return err
 		},
 	},
@@ -150,7 +150,7 @@ var closedGateVerbs = []closedGateVerb{
 		name: "a paused step's end", route: "POST /api/runs/{id}/steps/{path}/{verb}", want: gateRefuses,
 		hub: pausedStepHub,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
-			return h.runs.endStep(ctx, "wf_1", reviewPath, runStepCompleted)
+			return h.runs.endStep(ctx, "wf_1", reviewPath, runStepCompleted, "")
 		},
 	},
 	{

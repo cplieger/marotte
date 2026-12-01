@@ -157,6 +157,30 @@ func TestScreenBridgeEnv_AllowlistedExactNamePassesThrough(t *testing.T) {
 	}
 }
 
+func TestWithholds(t *testing.T) {
+	allow := ParseEnvAllowlist("BUILDKITE_AGENT_TOKEN")
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{name: "GITHUB_TOKEN", want: true},
+		{name: "AWS_SECRET_ACCESS_KEY", want: true},
+		{name: "AWS_ACCESS_KEY_ID", want: true},
+		{name: "CLIENT_SECRET", want: true},
+		{name: "BUILDKITE_AGENT_TOKEN", want: false},
+		{name: "_TOKEN", want: false},
+		{name: "AWS_REGION", want: false},
+		{name: "PATH", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Withholds(tt.name, allow); got != tt.want {
+				t.Errorf("Withholds(%q) = %v, want %v", tt.name, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseEnvAllowlist(t *testing.T) {
 	cases := map[string]struct {
 		raw  string
@@ -212,12 +236,12 @@ func FuzzScreenBridgeEnv(f *testing.F) {
 			if !ok {
 				name = kv
 			}
-			if isCredentialEnv(name, nil) {
+			if Withholds(name, nil) {
 				t.Errorf("credential-shaped name %q survived", name)
 			}
 		}
 		for _, name := range dropped {
-			if !isCredentialEnv(name, nil) {
+			if !Withholds(name, nil) {
 				t.Errorf("dropped %q, which is not credential-shaped", name)
 			}
 		}

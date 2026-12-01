@@ -104,7 +104,7 @@ func sessionSpawnOf(o *marotte.SessionOpts) kascap.SessionSpawn {
 		DisableAutoCompaction:   o.DisableAutoCompaction,
 		AutoCompactionThreshold: o.AutoCompactionThreshold,
 		ProfileAgentTurns:       o.Role == marotte.SessionRoleChat,
-		MemoryFromDevice:        o.Role != marotte.SessionRoleObserver,
+		MemoryFromDevice:        o.MemoryFromDevice,
 		BackgroundJobs:          o.Features.BackgroundJobs,
 	}
 }

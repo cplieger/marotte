@@ -540,6 +540,20 @@ describe("what a profile description promises", () => {
     },
   );
 
+  // marotte refuses an agent shell command naming Kiro's permission files on every rung, so a rung
+  // that allows shell commands must not promise that a redirect reaches them.
+  it.each(["trusted", "delegated", "unrestricted"])(
+    "says %s refuses a shell write to Kiro's permission files",
+    async (id) => {
+      await mount(view("guarded"));
+      const desc = descriptionFor(id);
+      expect(desc).toContain("Kiro's permission files");
+      expect(desc).toContain("refused");
+      expect(desc).not.toContain("any file through a redirect");
+      expect(desc).not.toContain("Kiro's settings included");
+    },
+  );
+
   // Every rung reaches workflow steps and subagents, a named rung through its presets and Custom
   // through its files, and no rung writes a rule to disk, so a description that singled one rung
   // out for either would push a reader up the ladder on a false premise.

@@ -98,7 +98,11 @@ func readServers(path string) (map[string]json.RawMessage, error) {
 	var doc struct {
 		MCPServers map[string]map[string]json.RawMessage `json:"mcpServers"`
 	}
-	if err := json.Unmarshal(userjson.Body(data), &doc); err != nil {
+	body, err := userjson.Body(data)
+	if err != nil {
+		return nil, fmt.Errorf("mcp.json: %w", err)
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
 		return nil, fmt.Errorf("mcp.json: %w", err)
 	}
 	out := make(map[string]json.RawMessage, len(doc.MCPServers))

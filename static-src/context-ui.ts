@@ -4,7 +4,7 @@ import type { Entry, Session, MeteringItem } from "./types.js";
 import { updateContextBar } from "./status.js";
 import { effortPillLabel } from "./effort.js";
 import { getCachedModels } from "./model-list.js";
-import { getLastEffortFor } from "./session-context.js";
+import { getEffortDefaultFor } from "./session-context.js";
 import { compactionPoint, compactionPolicy } from "./context-indicator.js";
 import { entryRenders, foldsByLane, NO_FOLDS } from "./block-window.js";
 import { bodyMemo } from "./body-memo.js";
@@ -102,7 +102,7 @@ export function refreshContextUI(s: Session): void {
   // A tracked read, so the caller's effect repaints the ring on a setting change with no new usage frame.
   const compaction = compactionPoint(compactionPolicy.value);
   updateContextBar({
-    pct: u.context_pct,
+    ...(u.context_pct === undefined ? {} : { pct: u.context_pct }),
     contextSize: u.context_size,
     compaction,
     credits: u.credits,
@@ -111,7 +111,7 @@ export function refreshContextUI(s: Session): void {
     model: s.model,
     // Resolved here, not in status.ts, so the pill repaints on every active-session change (set_effort, currentValue,
     // model switch).
-    effort: effortPillLabel(s, getCachedModels(), getLastEffortFor(s.model)),
+    effort: effortPillLabel(s, getCachedModels(), getEffortDefaultFor(s.model)),
     // The header's own field, so a pick from another device or applied at turn close reaches the badge.
     pendingModel: s.pending_model ?? "",
     metering,

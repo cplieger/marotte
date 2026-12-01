@@ -122,9 +122,9 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		TriggerMaxLiveRuns:        defaultTriggerMaxLiveRuns,
 		TriggerMaxLaunchesPerHour: defaultTriggerMaxLaunchesPerHour,
 		// Empty objects, not nil: nil marshals as null and no field here is optional.
-		LastEffortByModel: map[string]string{},
-		KiroDefaults:      map[string]marotte.KiroDefault{},
-		ModelFallbacks:    []marotte.ModelFallback{},
+		EffortDefaults: map[string]string{},
+		KiroDefaults:   map[string]marotte.KiroDefault{},
+		ModelFallbacks: []marotte.ModelFallback{},
 		// Resolved per GET against the filesystem (AgentDirs.Assess); nothing stored is refused.
 		AdditionalDirectoriesRefused: map[string]string{},
 		// The per-kind push defaults are not uniform; no polarity is safe for a client to guess.
@@ -203,11 +203,9 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		KeyHistoryWindowHours: func(r json.RawMessage) error {
 			return decodeChecked(&out.HistoryWindowHours, r, KeyHistoryWindowHours, validHistoryWindowHours)
 		},
-		KeyTheme:             func(r json.RawMessage) error { return decodeInto(&out.Theme, r) },
-		KeyLastModel:         func(r json.RawMessage) error { return decodeInto(&out.LastModel, r) },
-		KeyLastEffortByModel: func(r json.RawMessage) error { return decodeInto(&out.LastEffortByModel, r) },
-		KeyLastMergeMethod:   func(r json.RawMessage) error { return decodeInto(&out.LastMergeMethod, r) },
-		KeyKnowledgeEnabled:  func(r json.RawMessage) error { return decodeInto(&out.KnowledgeEnabled, r) },
+		KeyTheme:            func(r json.RawMessage) error { return decodeInto(&out.Theme, r) },
+		KeyLastMergeMethod:  func(r json.RawMessage) error { return decodeInto(&out.LastMergeMethod, r) },
+		KeyKnowledgeEnabled: func(r json.RawMessage) error { return decodeInto(&out.KnowledgeEnabled, r) },
 		KeyContentCollectionEnabled: func(r json.RawMessage) error {
 			return decodeInto(&out.ContentCollection, r)
 		},

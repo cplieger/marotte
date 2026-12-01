@@ -68,11 +68,6 @@ vi.mock("./composer-state.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ...(await import("./__test-helpers__/tab-switch-mocks.js").then((m) => m.composerStateMock())),
 }));
-vi.mock("./session-context.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  setCurrentModel: vi.fn(),
-  getLastModel: () => "auto",
-}));
 vi.mock("./model-switcher.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   applyLocalModel: vi.fn(),
@@ -143,7 +138,6 @@ function header(id: string, name: string): ChatHeader {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     created_at: 0,
     updated_at: 0,

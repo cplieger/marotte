@@ -136,6 +136,18 @@ func (c *catalog) thinkingOffCap(model string) []marotte.SessionEffortLevel {
 	return nil
 }
 
+// effortSchemaPathOf is the path kiro-cli saves model's effort default under, "" when unknown.
+func (c *catalog) effortSchemaPathOf(model string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.models {
+		if c.models[i].ID == model {
+			return c.models[i].EffortSchemaPath
+		}
+	}
+	return ""
+}
+
 // thinkingDefaultOff reports whether the catalog knows the model and defaults its thinking off.
 func (c *catalog) thinkingDefaultOff(model string) bool {
 	c.mu.Lock()

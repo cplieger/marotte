@@ -3,35 +3,23 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"maps"
 	"net/url"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/kirorelease"
-	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/procgroup"
-	"github.com/cplieger/marotte/internal/procout"
 )
 
 const (
 	// diagnosticsMaxBytes caps the report returned to the browser; the rest is "[truncated]".
 	diagnosticsMaxBytes = 256 * 1024
 
-	// cliStderrCap bounds stderr capture in RunStdoutCapped (logged, never returned).
-	cliStderrCap = 32 * 1024
-
 	// settingsListMaxBytes is the hostile-output bound on the `settings list` document.
 	settingsListMaxBytes = 64 * 1024
-
-	// cliWaitDelay bounds Wait after a deadline kill. Short: the calls carry 2 to 20 s deadlines
-	// and the settings writes hold a mutex across theirs.
-	cliWaitDelay = 2 * time.Second
 )
 
 // cliRunner abstracts subprocess execution for kiro-cli commands.
@@ -44,42 +32,7 @@ type cliRunner interface {
 	RunStdoutCapped(ctx context.Context, limit int, args ...string) (out []byte, truncated bool, err error)
 }
 
-// The path is a FUNCTION: the install manager selects and can switch the active version after
-// construction.
-type execCLIRunner struct {
-	cliPath func() string
-	// env returns assignments that override the inherited environment; nil adds none.
-	env func() []string
-}
-
-func (r *execCLIRunner) command(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, r.cliPath(), args...) //nolint:gosec // G204: binary path from the install manager, never user input
-	procgroup.OwnSession(cmd, cliWaitDelay)
-	env := os.Environ()
-	if r.env != nil {
-		// The overlay lands after the inherited environment: os/exec keeps the last value for a repeated key.
-		env = append(env, r.env()...)
-	}
-	kirorelease.SetCommandEnv(cmd, env)
-	return cmd
-}
-
-func (r *execCLIRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
-	return r.command(ctx, args...).CombinedOutput()
-}
-
-func (r *execCLIRunner) RunStdoutCapped(ctx context.Context, limit int, args ...string) (out []byte, truncated bool, err error) {
-	stdout := procout.NewBuffer(limit)
-	stderr := procout.NewBuffer(cliStderrCap)
-	cmd := r.command(ctx, args...)
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	err = cmd.Run()
-	if stderr.Len() > 0 {
-		slog.Debug("cli stderr captured", "args", args, "stderr", logsafe.Field(stderr.String()))
-	}
-	return stdout.Bytes(), stdout.Truncated(), err
-}
+var _ cliRunner = (*kirorelease.Runner)(nil)
 
 type cliTimeouts struct {
 	Version     time.Duration
@@ -95,18 +48,20 @@ func defaultCLITimeouts() cliTimeouts {
 	}
 }
 
-// settingKind distinguishes boolean-only from numeric-only kiro-cli settings. settingInt has
-// no user yet; it stays as the validation vocabulary for the next numeric setting.
+// settingKind is the value vocabulary of a kiro-cli setting. settingInt has no user yet; it stays as
+// the validation vocabulary for the next numeric setting. A settingModel setting is written by
+// writeKiroModelSetting, where "" deletes the key.
 type settingKind int
 
 const (
 	settingBool settingKind = iota
 	settingInt
+	settingModel
 	_settingKindCount // must remain last — compile-time exhaustiveness guard
 )
 
 // Fails to compile if a settingKind is added without updating safeKiroSettingValueFor.
-var _ = [1]struct{}{}[_settingKindCount-2]
+var _ = [1]struct{}{}[_settingKindCount-3]
 
 const (
 	kiroTrue  = "true"
@@ -130,7 +85,12 @@ var allowedKiroSettings = map[string]settingMeta{
 	"telemetry.enabled":       {Kind: settingBool},
 	// cleanup.periodDays is NOT here: marotte owns chat retention and pins kiro-cli's purge off.
 	"chat.disableInheritingDefaultResources": {Kind: settingBool, Seed: kiroFalse},
+	// No Seed: unset is KAS's own default, which a new chat then opens on.
+	kiroDefaultModelKey: {Kind: settingModel},
 }
+
+// kiroDefaultModelKey is kiro-cli's saved default model, the one a new chat opens on (agent.Settings.DefaultModel).
+const kiroDefaultModelKey = "chat.defaultModel"
 
 func safeKiroSetting(k string) string {
 	if _, ok := allowedKiroSettings[k]; ok {
@@ -153,6 +113,11 @@ func safeKiroSettingValueFor(v string, kind settingKind) string {
 			}
 		}
 		if v != "" && len(v) <= 4 {
+			return v
+		}
+		return ""
+	case settingModel:
+		if v != "" && ids.ValidIdent(v) {
 			return v
 		}
 		return ""

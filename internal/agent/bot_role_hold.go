@@ -25,7 +25,7 @@ var errBotRoleNotLoaded = errors.New(botRoleNotLoaded) //nolint:staticcheck // S
 // session tells the chat nothing about its role, so no mode_not_applied goes with it.
 var errBotRoleCut = errors.New("this Bot's session closed before this prompt was sent, so it was not sent; send it again")
 
-// botRoleSetTimeout bounds one session/set_mode to the role, and one context-file edit.
+// botRoleSetTimeout bounds one session/set_mode to the role.
 const botRoleSetTimeout = 10 * time.Second
 
 // holdBotDoor runs a started Bot's door steps on its just-opened session sb, the role then the memory file, after
@@ -181,19 +181,14 @@ func (bc *bridgeCoordinator) warnBotMemory(ctx context.Context, chatID marotte.C
 	}))
 }
 
-// callSessionContext sends one context-file edit; KAS answers a refusal it handled as {success: false}.
-func callSessionContext(ctx context.Context, s acpSessionCaller, params *marotte.SessionContextParams) error {
-	cctx, cancel := context.WithTimeout(ctx, botRoleSetTimeout)
-	defer cancel()
-	resp, err := s.Call(cctx, marotte.MethodSessionContext, params)
+// callSessionContext sends one context-file edit of a Bot's memory file; a refusal KAS handled is errBotMemoryRefused.
+func callSessionContext(ctx context.Context, s acpCaller, params *marotte.SessionContextParams) error {
+	r, err := sessionContext(ctx, s, params)
 	if err != nil {
 		return err
 	}
-	var r struct {
-		Success bool `json:"success"`
-	}
-	if json.Unmarshal(resp.Result, &r) != nil || !r.Success {
-		return fmt.Errorf("%w: %s", errBotMemoryRefused, resp.Result)
+	if !r.Success {
+		return fmt.Errorf("%w: %s", errBotMemoryRefused, r.Message)
 	}
 	return nil
 }

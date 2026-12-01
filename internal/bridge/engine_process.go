@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/kascap"
 	"github.com/cplieger/marotte/internal/kasnode"
 	"github.com/cplieger/marotte/internal/kirorelease"
+	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/nodeopts"
 	"github.com/cplieger/marotte/internal/procgroup"
@@ -85,6 +86,7 @@ func (e *Engine) reapProcess(pgid int, owns, endedItself, closed bool) {
 		awaitExit(e.cmd.Process.Pid, stdinEOFGrace)
 	}
 	e.signalTree(pgid, owns)
+	awaitStderr(e.stderrDrained)
 	// Wait releases the process entry, so restarts leak no zombies.
 	waitErr := e.cmd.Wait()
 	e.mu.Lock()
@@ -302,6 +304,20 @@ const toolkitTelemetryEnvVar = "KIRO_DISABLE_TOOLKIT_TELEMETRY"
 
 func isToolkitTelemetryEnv(kv string) bool { return strings.HasPrefix(kv, toolkitTelemetryEnvVar+"=") }
 
+// telemetryOffVars are kiro-cli's telemetry opt-out variables, in precedence order. kiro-cli's Rust binary reads them
+// and KAS does not, so they have no kascap row; marotte forwards the opt-out to KAS as telemetryEnabled false.
+var telemetryOffVars = []string{"KIRO_DISABLE_TELEMETRY", "Q_DISABLE_TELEMETRY"}
+
+// TelemetryOffVar answers the first of telemetryOffVars lookup finds set, whatever its value, or "" for none.
+func TelemetryOffVar(lookup func(string) (string, bool)) string {
+	for _, name := range telemetryOffVars {
+		if _, set := lookup(name); set {
+			return name
+		}
+	}
+	return ""
+}
+
 // toolkitTelemetryEnv follows the telemetryEnabled row: off sets the variable, on leaves it unset, kiro-cli's default.
 func toolkitTelemetryEnv(disable bool) []string {
 	if !disable {
@@ -447,28 +463,101 @@ func (e *Engine) processEnv() []string {
 	return env
 }
 
-// The stderr lines that name an engine end's cause; the node child writes to the kiro-cli process's stderr pipe.
+// stderrSettle bounds the reap's wait for kiro-cli's stderr to reach EOF: cmd.Wait closes the read end, losing what a
+// process still holding the write end (the node engine, an MCP server) writes after, and the sweep that ends such a
+// survivor runs after Wait. A var for tests.
+var stderrSettle = 250 * time.Millisecond
+
+func awaitStderr(drained <-chan struct{}) {
+	t := time.NewTimer(stderrSettle)
+	defer t.Stop()
+	select {
+	case <-drained:
+	case <-t.C:
+	}
+}
+
+// stderrCause is the engine-end cause a kiro-cli stderr line names; "" names none.
+type stderrCause string
+
 const (
-	jsHeapOOMLine         = "JavaScript heap out of memory"
+	stderrNoSpace           stderrCause = "no_space"
+	stderrTaskLimit         stderrCause = "task_limit"
+	stderrJSHeapOOM         stderrCause = "js_heap_oom"
+	stderrRelayWriteTimeout stderrCause = "relay_write_timeout"
+)
+
+// The lowercased stderr markers of each cause; the node child writes to the kiro-cli process's stderr pipe.
+const (
+	noSpaceLine = "no space left on device"
+	// EAGAIN from pthread_create, fork or libuv: the container's pids limit refused a task.
+	taskLimitLine         = "resource temporarily unavailable"
+	jsHeapOOMLine         = "javascript heap out of memory"
 	relayWriteTimeoutLine = "timed out writing to the v3 engine's stdin"
 )
 
+// stderrCausePriority ranks the causes host fault first: a full disk or a refused thread explains a stalled relay or
+// a failed allocation, not the reverse.
+var stderrCausePriority = []stderrCause{stderrNoSpace, stderrTaskLimit, stderrJSHeapOOM, stderrRelayWriteTimeout}
+
+// classifyStderrCause reads the forwarded line, never StderrLast's capped copy, so a marker past its cap still counts.
+func classifyStderrCause(line string) stderrCause {
+	low := strings.ToLower(line)
+	switch {
+	case strings.Contains(low, noSpaceLine):
+		return stderrNoSpace
+	case strings.Contains(low, taskLimitLine):
+		return stderrTaskLimit
+	case strings.Contains(low, jsHeapOOMLine):
+		return stderrJSHeapOOM
+	case strings.Contains(low, relayWriteTimeoutLine):
+		return stderrRelayWriteTimeout
+	}
+	return ""
+}
+
+// stderrWindow is how many of the last stderr lines can name a death: a warning a long-lived engine survived must not
+// name a later, unrelated end.
+const stderrWindow = 20
+
+// stderrTail is the last stderrWindow lines' causes, a ring, and the last non-empty line.
+type stderrTail struct {
+	last   string
+	causes [stderrWindow]stderrCause
+	next   int
+}
+
+func (t *stderrTail) record(line string) {
+	t.causes[t.next] = classifyStderrCause(line)
+	t.next = (t.next + 1) % stderrWindow
+	if strings.TrimSpace(line) != "" {
+		t.last = logsafe.Field(line)
+	}
+}
+
+func (t *stderrTail) cause() stderrCause {
+	for _, c := range stderrCausePriority {
+		if slices.Contains(t.causes[:], c) {
+			return c
+		}
+	}
+	return ""
+}
+
 // forwardStderr drains kiro-cli's stderr line by line into slog at the classified level with a source field, so crash
-// traces keep their level and kiro-cli cannot forge slog-shaped JSON into marotte's stderr. It also flags the two lines
-// the engine-exit record names. The goroutine ends when cmd.Wait closes the pipe.
+// traces keep their level and kiro-cli cannot forge slog-shaped JSON into marotte's stderr. It records each line for
+// the engine-exit record and closes stderrDrained on return, at EOF or when cmd.Wait closes the pipe.
 func (e *Engine) forwardStderr(r io.Reader) {
+	defer close(e.stderrDrained)
 	br := bufio.NewReaderSize(r, stderrLineCap+1)
 	for {
 		line, ok, err := readStderrLine(br)
 		if err != nil || !ok {
 			return
 		}
-		if strings.Contains(line, jsHeapOOMLine) {
-			e.jsHeapOOM.Store(true)
-		}
-		if strings.Contains(line, relayWriteTimeoutLine) {
-			e.relayWriteTimeout.Store(true)
-		}
+		e.mu.Lock()
+		e.stderrTail.record(line)
+		e.mu.Unlock()
 		slog.Log(e.lifecycleCtx, classifyStderrLevel(line), "kiro-cli stderr",
 			"source", "kiro_cli_stderr",
 			"line", line)

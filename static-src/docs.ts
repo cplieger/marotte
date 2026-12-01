@@ -49,7 +49,9 @@ import { setPageSubtitle } from "./page-title.js";
 import { classify, emptyNote, scanNote } from "./textsearch/copy.js";
 import {
   configStanding,
-  loadErrorText,
+  NOT_LOADED_LABEL,
+  notLoaded,
+  notLoadedText,
   refreshConfigStanding,
   standingBadge,
   standingDetail,
@@ -883,6 +885,11 @@ function badgesFor(doc: KiroDoc, hook: HookState | undefined, gates: RowGates): 
     badge.setAttribute("data-tooltip", issueTooltip(issues));
     out.push(badge);
   }
+  if (notLoaded(doc)) {
+    const badge = el("span", { className: "docs-badge docs-badge-warn" }, NOT_LOADED_LABEL);
+    badge.setAttribute("data-tooltip", notLoadedText(doc, configStanding.peek().loadErrors.get(doc.path)));
+    out.push(badge);
+  }
   const standing = configStanding.peek().files.get(doc.path);
   if (standing !== undefined) {
     out.push(standingBadge(standing));
@@ -970,10 +977,12 @@ function standingText(doc: KiroDoc): string[] {
   const { files, loadErrors } = configStanding.peek();
   const s = files.get(doc.path);
   const err = loadErrors.get(doc.path);
+  const unloaded = notLoaded(doc);
   return [
     s === undefined ? "" : standingLabel(s),
     s === undefined ? "" : standingDetail(s),
-    err === undefined ? "" : loadErrorText(err),
+    unloaded ? NOT_LOADED_LABEL : "",
+    unloaded || err !== undefined ? notLoadedText(doc, err) : "",
   ];
 }
 
@@ -992,11 +1001,11 @@ function subFor(doc: KiroDoc, hook: HookState | undefined): EntrySub {
       };
     default: {
       const err = configStanding.peek().loadErrors.get(doc.path);
-      return err === undefined
+      return err === undefined && !notLoaded(doc)
         ? { kind: "clamp", text: doc.description ?? "" }
         : {
             kind: "lines",
-            lines: [{ text: doc.description ?? "" }, { text: loadErrorText(err), error: true }],
+            lines: [{ text: doc.description ?? "" }, { text: notLoadedText(doc, err), error: true }],
           };
     }
   }

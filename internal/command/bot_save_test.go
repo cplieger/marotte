@@ -360,7 +360,7 @@ func TestCmdBotSave_AStartsHeldKickoffKeepsNoBotCommandWaiting(t *testing.T) {
 		roles.writes = d.botWrites
 		host := newTestHost(t, store)
 		rename := d.botWrite(bind3(chatStore(store), SessionRenamer(f), BotReloader(f), cmdRenameChat))
-		effort := d.botWrite(bind6(bridgeAccess(host), chatStore(store), broadcaster(host), Workspace{}, effortRecorder(host),
+		effort := d.botWrite(bind4(bridgeAccess(host), chatStore(store), effortRecorder(host),
 			keylock.New(cmp.Compare[marotte.ChatID]), cmdSetEffort))
 		kicked, release := make(chan struct{}), make(chan struct{})
 		roles.kickoff = func(context.Context, marotte.ChatID, *marotte.PromptCommand) error {

@@ -699,11 +699,13 @@ func (rr *runRoutes) handleRetry(w http.ResponseWriter, r *http.Request) {
 	// The gate's read sits inside the retry's own deadline, so the whole retry answers inside the client's budget.
 	ctx, cancel := context.WithTimeout(r.Context(), retryTimeout)
 	defer cancel()
+	// Read before the gate's read, so a retry sent during that read counts as one that overtook this one.
+	sent := rr.runs.retrySends.at(id)
 	aff, ok := rr.permits(w, r.WithContext(ctx), verbRetry, id)
 	if !ok {
 		return
 	}
-	out, err := rr.runs.retry(ctx, id, aff)
+	out, err := rr.runs.retry(ctx, id, aff, sent)
 	if err != nil {
 		rr.writeControlErr(w, verbRetry, id, err)
 		return
@@ -811,11 +813,7 @@ func (rr *runRoutes) handleStepEnd(w http.ResponseWriter, r *http.Request, id, n
 	if !httpreply.DecodeJSON(w, r, &body) {
 		return
 	}
-	if body.Status != marotte.RunStepEndCompleted && body.Status != marotte.RunStepEndFailed {
-		httpreply.BadRequest(w, "status must be completed or failed")
-		return
-	}
-	if err := rr.runs.endStep(r.Context(), id, nodePath, string(body.Status)); err != nil {
+	if err := rr.runs.endStep(r.Context(), id, nodePath, string(body.Status), body.Reason); err != nil {
 		rr.writeStepErr(w, verbEndStep, id, nodePath, err)
 		return
 	}
@@ -983,8 +981,11 @@ func launchRefusalText(verb string, err error) string {
 // writeControlErr answers a verb that reached KAS and failed: a refusal forwards KAS's actionable sentence;
 // InternalError is for faults that are not the reader's.
 func (*runRoutes) writeControlErr(w http.ResponseWriter, verb, id string, err error) {
+	busy, isBusy := errors.AsType[*schedule.BusyError](err)
 	switch {
 	case writeStatusErr(w, err):
+	case isBusy:
+		httpreply.Conflict(w, busy.Error())
 	case errors.Is(err, errRunHostSlow), errors.Is(err, errRunUnread):
 		slog.Warn("run control timed out waiting for the run, so nothing was sent",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)

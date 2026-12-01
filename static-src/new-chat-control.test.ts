@@ -25,7 +25,7 @@ const header = {
   id: "c-minted",
   name: "New conversation",
   model: "auto",
-  usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0, has_real_data: false },
+  usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
   created_at: 0,
   updated_at: 0,
   turn_count: 0,

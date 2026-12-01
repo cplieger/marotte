@@ -10,7 +10,7 @@ import (
 )
 
 // A size mismatch is a miss even when the mtime matches.
-func TestCachedBoolField_SizeTermInvalidates(t *testing.T) {
+func TestCachedField_SizeTermInvalidates(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "cli.json")
@@ -22,20 +22,20 @@ func TestCachedBoolField_SizeTermInvalidates(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c := newCachedBoolField(path, "k", false)
+	c := newCachedField(path, "k", false)
 	// A matching identity with a different size isolates the size term, which catches a same-tick in-place rewrite.
 	c.value = true
 	c.id = filesafe.Identify(info)
 	c.size = info.Size() + 1
 
 	if got := c.get(); got != false {
-		t.Errorf("cachedBoolField.get() = %v, want false (size mismatch must invalidate the cache)", got)
+		t.Errorf("cachedField.get() = %v, want false (size mismatch must invalidate the cache)", got)
 	}
 }
 
-// TestCachedBoolField_EqualLengthRenamePublishInvalidates pins the os.SameFile leg: kiro-cli
+// TestCachedField_EqualLengthRenamePublishInvalidates pins the os.SameFile leg: kiro-cli
 // publishes cli.json by rename (2.19.0), so an equal-length generation on the same mtime differs only by inode.
-func TestCachedBoolField_EqualLengthRenamePublishInvalidates(t *testing.T) {
+func TestCachedField_EqualLengthRenamePublishInvalidates(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -56,9 +56,9 @@ func TestCachedBoolField_EqualLengthRenamePublishInvalidates(t *testing.T) {
 	}
 
 	publish(v1)
-	c := newCachedBoolField(path, "k", false)
+	c := newCachedField(path, "k", false)
 	if got := c.get(); !got {
-		t.Fatalf("cachedBoolField.get() with %s = false, want true", v1)
+		t.Fatalf("cachedField.get() with %s = false, want true", v1)
 	}
 	info1, err := os.Stat(path)
 	if err != nil {
@@ -80,17 +80,73 @@ func TestCachedBoolField_EqualLengthRenamePublishInvalidates(t *testing.T) {
 	}
 
 	if got := c.get(); got {
-		t.Errorf("cachedBoolField.get() after an equal-length rename publish of %s = true, want false", v2)
+		t.Errorf("cachedField.get() after an equal-length rename publish of %s = true, want false", v2)
 	}
 }
 
-func TestCachedBoolField_BOMPrefixedFileIsRead(t *testing.T) {
+func TestCachedField_BOMPrefixedFileIsRead(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "cli.json")
 	if err := os.WriteFile(path, append([]byte{0xEF, 0xBB, 0xBF}, `{"k":false}`...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := newCachedBoolField(path, "k", true).get(); got {
-		t.Errorf("cachedBoolField.get() over a BOM-prefixed {\"k\":false} = true, want false (the default leaked through)")
+	if got := newCachedField(path, "k", true).get(); got {
+		t.Errorf("cachedField.get() over a BOM-prefixed {\"k\":false} = true, want false (the default leaked through)")
+	}
+}
+
+// chat.defaultModel resolves as kiro-cli resolves it: the workspace file over the global one, a non-id skipped and
+// auto meaning KAS's own default.
+func TestKiroDefaultModel(t *testing.T) {
+	cases := map[string]struct {
+		global, workspace string
+		noHome            bool
+		wantModel         string
+		wantPinned        bool
+	}{
+		"no file":                         {},
+		"global only":                     {global: `{"chat.defaultModel":"claude-g"}`, wantModel: "claude-g"},
+		"workspace over global":           {global: `{"chat.defaultModel":"claude-g"}`, workspace: `{"chat.defaultModel":"claude-w"}`, wantModel: "claude-w", wantPinned: true},
+		"auto is none":                    {global: `{"chat.defaultModel":"auto"}`},
+		"AUTO is none":                    {global: `{"chat.defaultModel":"AUTO"}`},
+		"a workspace auto pins none":      {global: `{"chat.defaultModel":"claude-g"}`, workspace: `{"chat.defaultModel":"auto"}`, wantPinned: true},
+		"a non-id is skipped":             {global: `{"chat.defaultModel":"claude-g"}`, workspace: `{"chat.defaultModel":"../evil"}`, wantModel: "claude-g"},
+		"a non-string is skipped":         {global: `{"chat.defaultModel":"claude-g"}`, workspace: `{"chat.defaultModel":7}`, wantModel: "claude-g"},
+		"a non-JSON workspace is skipped": {global: `{"chat.defaultModel":"claude-g"}`, workspace: `{not json`, wantModel: "claude-g"},
+		"no HOME":                         {noHome: true, workspace: ``},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			home, work := t.TempDir(), t.TempDir()
+			if tc.noHome {
+				t.Setenv("HOME", "")
+			} else {
+				t.Setenv("HOME", home)
+			}
+			write := func(path, body string) {
+				t.Helper()
+				if body == "" {
+					return
+				}
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(filepath.Join(home, ".kiro", "settings", "cli.json"), tc.global)
+			write(filepath.Join(work, ".kiro", "settings", "cli.json"), tc.workspace)
+
+			st := &Settings{lifecycle: &lifetime{kiroDefaultModel: newDefaultModelFields(work)}}
+			if got := st.DefaultModel(); got != tc.wantModel {
+				t.Errorf("DefaultModel() = %q, want %q", got, tc.wantModel)
+			}
+			rt := &Runtime{lifecycle: st.lifecycle}
+			_, file := rt.DefaultModelPin()
+			if pinned := file != ""; pinned != tc.wantPinned {
+				t.Errorf("DefaultModelPin() file = %q, want pinned %v", file, tc.wantPinned)
+			}
+		})
 	}
 }

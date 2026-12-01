@@ -190,11 +190,11 @@ func RunEnded(t Target, status marotte.RunStatus, parent, stopReason, pauseKind 
 }
 
 // AutoResumeStopped is marotte giving up resuming a paused run on its own after repeated pauses with no progress
-// between them; throttled names a model throttle, the cause a person can wait out, as the run view does.
+// between them; throttled names a throttle, the cause a person can wait out, as the run view does.
 func AutoResumeStopped(t Target, throttled bool) marotte.NotificationPayload {
 	cause := "pauses"
 	if throttled {
-		cause = "model throttling"
+		cause = "throttling"
 	}
 	return build(marotte.PushKindRunOutcome, t, "Workflow paused", "marotte stopped resuming it after repeated "+cause)
 }

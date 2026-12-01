@@ -15,6 +15,7 @@ const H = vi.hoisted(() => ({
   mockCleanup: vi.fn(),
   mockApplyTheme: vi.fn(),
   mockKiroDispatch: vi.fn(),
+  mockDefaultModelDispatch: vi.fn<(args: { model: string }) => Promise<unknown>>(),
   mockInitGitBadge: vi.fn(),
   mockInitGitPanel: vi.fn(),
   mockOpenConfigFile: vi.fn(() => Promise.resolve()),
@@ -43,11 +44,13 @@ vi.mock("./actions/settings.js", () => ({
   saveSteering: {},
   logout: {},
   setKiroSetting: { dispatch: (...a: unknown[]) => H.mockKiroDispatch(...a) },
+  setDefaultModel: { dispatch: (args: { model: string }) => H.mockDefaultModelDispatch(args) },
   setEngineHeap: { dispatch: (args: { mib: number }) => H.mockHeapDispatch(args) },
   setAdditionalDirectories: { dispatch: vi.fn() },
 }));
 vi.mock("./api-client.js", () => ({
-  apiGet: vi.fn(() => Promise.resolve(undefined)),
+  // null, as apiGet answers a failed read.
+  apiGet: vi.fn(() => Promise.resolve(null)),
   apiGetTyped: vi.fn(),
 }));
 vi.mock("./wire/decoders.gen.js", () => ({ decodeWhoamiResponse: vi.fn() }));
@@ -141,6 +144,8 @@ const {
   _resetThemeForTest,
 } = await import("./settings.js");
 const { setCatalogOutputStyles } = await import("./output-style.js");
+const { setCatalogModels } = await import("./model-list.js");
+const { apiGet } = await import("./api-client.js");
 
 /** Wire the General panel's listeners once, then seed it — the two halves the `settings_updated`
  *  arm keeps apart, in the order boot runs them. */
@@ -788,7 +793,7 @@ describe("initExperimentalToggles", () => {
   });
 
   // ONE request for every flag, naming them all.
-  it("reads every flag in one request", async () => {
+  it("reads every flag and the default model in one request", async () => {
     const { apiGet } = await import("./api-client.js");
     await initFlags();
 
@@ -799,6 +804,7 @@ describe("initExperimentalToggles", () => {
       "hooks.showStatus",
       "telemetry.enabled",
       "chat.disableInheritingDefaultResources",
+      "chat.defaultModel",
     ]);
   });
 
@@ -895,6 +901,97 @@ describe("initPostAuthUI", () => {
 // /api/steering`.
 
 // What a message sent while a turn runs does, for every chat: steer, the default, or queue.
+describe("the Default model row", () => {
+  const select = (): HTMLSelectElement =>
+    document.getElementById("default-model") as HTMLSelectElement;
+  const pin = (): HTMLElement => document.getElementById("default-model-pin") as HTMLElement;
+  const PIN_FILE = ".kiro/settings/cli.json";
+
+  function answers(...payloads: unknown[]): void {
+    for (const p of payloads) {
+      vi.mocked(apiGet).mockResolvedValueOnce(p);
+    }
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = `<select id="default-model"></select><p id="default-model-pin" hidden></p>`;
+    setCatalogModels([
+      { model_id: "m-a", model_name: "Model A" },
+      { model_id: "m-b", model_name: "Model B" },
+    ]);
+    initGeneralPanelControls();
+  });
+
+  it("lists Kiro default, then the served models, on the saved default", async () => {
+    answers({ settings: { "chat.defaultModel": "m-b" } });
+    initExperimentalToggles();
+    await flush();
+
+    expect([...select().options].map((o) => [o.value, o.textContent])).toEqual([
+      ["", "Kiro default"],
+      ["m-a", "Model A"],
+      ["m-b", "Model B"],
+    ]);
+    expect(select().value).toBe("m-b");
+    expect(select().disabled).toBe(false);
+    expect(pin().hidden).toBe(true);
+  });
+
+  it("writes the model picked, and Kiro default as no model", async () => {
+    answers({ settings: {} });
+    H.mockDefaultModelDispatch.mockResolvedValue({});
+    initExperimentalToggles();
+    await flush();
+
+    select().value = "m-a";
+    select().dispatchEvent(new Event("change"));
+    select().value = "";
+    select().dispatchEvent(new Event("change"));
+
+    expect(H.mockDefaultModelDispatch.mock.calls.map(([a]) => a)).toEqual([
+      { model: "m-a" },
+      { model: "" },
+    ]);
+  });
+
+  it("is disabled and names the file when the workspace pins the default", async () => {
+    answers({ settings: { "chat.defaultModel": "m-a" }, pinned: { "chat.defaultModel": PIN_FILE } });
+    initExperimentalToggles();
+    await flush();
+
+    expect(select().value).toBe("m-a");
+    expect(select().disabled).toBe(true);
+    expect(pin().hidden).toBe(false);
+    expect(pin().textContent).toContain(PIN_FILE);
+  });
+
+  it("rereads on a refused write, so a pin found meanwhile disables the row", async () => {
+    answers(
+      { settings: {} },
+      { settings: { "chat.defaultModel": "m-b" }, pinned: { "chat.defaultModel": PIN_FILE } },
+    );
+    H.mockDefaultModelDispatch.mockResolvedValue(null);
+    initExperimentalToggles();
+    await flush();
+
+    select().value = "m-a";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+
+    expect(select().disabled).toBe(true);
+    expect(select().value).toBe("m-b");
+    expect(pin().textContent).toContain(PIN_FILE);
+  });
+
+  it("keeps a saved model the catalog does not list as an option", async () => {
+    answers({ settings: { "chat.defaultModel": "m-old" } });
+    initExperimentalToggles();
+    await flush();
+
+    expect(select().value).toBe("m-old");
+  });
+});
+
 describe("the mid-turn send choice", () => {
   const select = (): HTMLSelectElement =>
     document.getElementById("interrupt-mode") as HTMLSelectElement;

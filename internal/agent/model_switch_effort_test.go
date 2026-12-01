@@ -83,7 +83,7 @@ func TestSwitchModel_ATierPickedWithTheSwitchIsWhatTheNewSessionRuns(t *testing.
 		t.Errorf("header = {Model %q, Effort %q, PendingModel %q, PendingEffort %q}, want {model-a, high, \"\", \"\"}",
 			c.Model, c.Effort, c.PendingModel, c.PendingEffort)
 	}
-	if got := h.coord.effortSeedFor(t.Context(), "model-a"); got != "high" {
+	if got := h.lifecycle.kiroModelDefaults.effortFor("model-a"); got != "high" {
 		t.Errorf("model-a's new-chat seed = %q, want high: the pick was made for model-a", got)
 	}
 
@@ -113,7 +113,7 @@ func TestSwitchModel_AModelSwitchCarriesTheLevelThePickSet(t *testing.T) {
 	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "high" {
 		t.Errorf("record level = %q, want high", c.Effort)
 	}
-	if seed := h.coord.effortSeedFor(t.Context(), "model-a"); seed != "medium" {
+	if seed := h.lifecycle.kiroModelDefaults.effortFor("model-a"); seed != "medium" {
 		t.Errorf("model-a's seed = %q, want medium untouched: a carried level is no pick for model-a", seed)
 	}
 }
@@ -137,7 +137,7 @@ func TestSwitchModel_ATierTheNewModelLacksFallsBackAndTheRowSaysSo(t *testing.T)
 	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "medium" {
 		t.Errorf("record level = %q, want medium: a tier model-e lacks is never stored for it", c.Effort)
 	}
-	if seed := h.coord.effortSeedFor(t.Context(), "model-e"); seed != "" {
+	if seed := h.lifecycle.kiroModelDefaults.effortFor("model-e"); seed != "" {
 		t.Errorf("model-e's seed = %q, want none: max never landed on model-e", seed)
 	}
 }
@@ -294,7 +294,7 @@ func TestSwitchModel_OffOverAParkedTierDropsIt(t *testing.T) {
 			if c, _ := d.cs.Get(t.Context(), "c1"); c.Thinking != marotte.ThinkingOff || c.Effort != "medium" {
 				t.Errorf("header = {Thinking %q, Effort %q}, want {off, medium}", c.Thinking, c.Effort)
 			}
-			if seed := h.coord.effortSeedFor(t.Context(), "model-a"); seed != "medium" {
+			if seed := h.lifecycle.kiroModelDefaults.effortFor("model-a"); seed != "medium" {
 				t.Errorf("model-a's seed = %q, want medium untouched: the dropped high never landed", seed)
 			}
 		})
@@ -368,7 +368,7 @@ func TestSwitchModel_AStopKeptOnTheRunningModelCancelsAParkedSwitch(t *testing.T
 			if got := switchEntries(t, d); !slices.Equal(got, tc.rows) {
 				t.Errorf("model_switched rows = %+v, want %+v", got, tc.rows)
 			}
-			if seed := h.coord.effortSeedFor(t.Context(), "model-a"); seed != "medium" {
+			if seed := h.lifecycle.kiroModelDefaults.effortFor("model-a"); seed != "medium" {
 				t.Errorf("model-a's seed = %q, want medium untouched: the cancelled high never landed", seed)
 			}
 		})

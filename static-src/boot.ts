@@ -36,7 +36,7 @@ import {
   restoreAll,
 } from "./settings.js";
 import type { EffectiveSettings } from "./persist.js";
-import { restoreLastEffort, restoreLastModel } from "./session-context.js";
+import { restoreEffortDefaults } from "./session-context.js";
 import { adoptLinkGuard } from "./link-guard.js";
 import { adoptInterruptDefault } from "./interrupt-default.js";
 import { adoptChatMessaging } from "./chat-messaging.js";
@@ -142,7 +142,7 @@ export async function startBoot(d: BootDeps): Promise<void> {
 }
 
 /**
- * The settings answer: theme, model and effort seeds, workspace prefs. Null means there is
+ * The settings answer: theme, kiro-cli's effort defaults, workspace prefs. Null means there is
  * nothing to adopt (persist.loadSettings), so nothing is restored: an invented value would
  * persist on the next write.
  */
@@ -151,8 +151,7 @@ function adoptSettings(settings: EffectiveSettings | null): void {
     return;
   }
   adoptRetention(settings);
-  restoreLastModel(settings.last_model);
-  restoreLastEffort(settings.last_effort_by_model);
+  restoreEffortDefaults(settings.effort_defaults);
   adoptLinkGuard(settings);
   adoptInterruptDefault(settings);
   adoptChatMessaging(settings);

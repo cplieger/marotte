@@ -232,8 +232,9 @@ func TestSecretStoreIsSharedAcrossSessions(t *testing.T) {
 	}
 }
 
-// TestSecretRequestReportsOnlyUndecodableParams pins that only undecodable params earn a line; KAS gets
-// on every MCP connect. No t.Parallel: captureLogs swaps the slog default.
+// TestSecretRequestReportsOnlyUndecodableParams pins that a handler reports only undecodable params; the store
+// reports a saved sign-in's transitions, and KAS gets on every MCP connect. No t.Parallel: captureLogs swaps the
+// slog default.
 func TestSecretRequestReportsOnlyUndecodableParams(t *testing.T) {
 	const wantLine = "v3 secret: undecodable params"
 

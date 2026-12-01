@@ -243,9 +243,10 @@ func promptEntry(p *marotte.PromptCommand, resends []string) *marotte.EntryPromp
 // left alone.
 func openPromptTurn(ctx context.Context, roles *promptRoles, chatID marotte.ChatID, p *marotte.PromptCommand, l *launch) (string, error) {
 	supervisedDefault := supervisedDefaultSetting(ctx, roles.workspace.ConfigDir)
+	model := roles.newModel.or(p.Model)
 	init := func(c *marotte.Chat) {
 		c.Name = marotte.DefaultChatName
-		c.Model = p.Model
+		c.Model = model
 		c.SupervisedMode = supervisedDefault
 	}
 	prompt := promptEntry(p, l.resends)

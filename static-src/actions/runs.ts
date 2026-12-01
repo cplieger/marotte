@@ -3,7 +3,7 @@
 
 import { ActionError, apiAction, defineAction, retryNetwork, RETRY_STANDARD } from "./index.js";
 import type { RequestSpec } from "@cplieger/reactive/actions";
-import { retryOutcomeNotice } from "../run-controls.js";
+import { retryOutcomeText } from "../run-controls.js";
 import { invalidateRun } from "../run-store.js";
 import { errorAbout, noticeAbout } from "./subject.js";
 import { serverSentence } from "./server-sentence.js";
@@ -151,9 +151,8 @@ export const pauseRuns = runBatch("pause", "Could not pause");
 export const resumeRuns = runBatch("resume", "Could not resume");
 
 /** Reset a failed run's failed and aborted steps (plus ancestors) and re-drive it, keeping every
- *  completed step. Not a `runControl`: it decodes the OUTCOME (which nodes were reset), reports a
- *  zero-node reset as a no-op rather than a success, and refetches the run and its affordance,
- *  since a no-op produces no `run_progress` frame. Refusals show the server's sentence alone. */
+ *  completed step. Not a `runControl`: it decodes the OUTCOME (which nodes were reset), reports how
+ *  many, and refetches the run and its affordance. Refusals show the server's sentence alone. */
 export const retryRun = apiAction<string, RunRetriedResponse>({
   name: "runs.retry",
   request: (workflowID) => ({
@@ -167,9 +166,7 @@ export const retryRun = apiAction<string, RunRetriedResponse>({
       : (serverSentence(err) ?? "Could not retry the run"),
   ),
   onSuccess: (res, workflowID) => {
-    const notice = retryOutcomeNotice(res.retried_node_ids.length);
-    noticeAbout(onRun(workflowID), notice.text, notice.level);
-    // Even on a zero-node outcome: the status and the verbs it offers can have moved.
+    noticeAbout(onRun(workflowID), retryOutcomeText(res.retried_node_ids.length), "success");
     rereadAfterVerb(workflowID);
   },
 });
@@ -246,10 +243,10 @@ export const clearRunStepSteers = apiAction<StepAddress, { ok: boolean }>({
  *  on, a twin execution shares its id, KAS's own decline) shows the server's sentence. */
 export const endRunStep = apiAction<StepAddress & RunStepEndRequest, { ok: boolean }>({
   name: "runs.end_step",
-  request: ({ workflowID, nodePath, status }) => ({
+  request: ({ workflowID, nodePath, status, reason }) => ({
     method: "POST",
     path: `${runStepURL(workflowID, nodePath)}/end`,
-    body: { status },
+    body: reason === undefined || reason === "" ? { status } : { status, reason },
   }),
   error: errorAbout(
     ({ workflowID }) => onRun(workflowID),

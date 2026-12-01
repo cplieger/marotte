@@ -72,7 +72,7 @@ func (rt *Runtime) admitSwitchModel(ctx context.Context, chatID marotte.ChatID, 
 	if !ok {
 		return command.StatusError(http.StatusNotFound, command.ErrChatNotFound)
 	}
-	in := rt.coord.effortInputFor(ctx, chat, resolveSwitchModel(chat, p), p.Effort)
+	in := rt.coord.effortInputFor(chat, resolveSwitchModel(chat, p), p.Effort)
 	in.admit = true
 	d := resolveEffort(&in)
 	if d.err != nil {
@@ -153,7 +153,7 @@ func (rt *Runtime) applyPendingModel(ctx context.Context, chatID marotte.ChatID)
 		return
 	}
 	// Resolved once: the swap asserts mv.sent, and the record keeps mv.pref.
-	in := rt.coord.effortInputFor(ctx, chat, chat.PendingModel, "")
+	in := rt.coord.effortInputFor(chat, chat.PendingModel, "")
 	mv := resolveEffort(&in)
 	if err := rt.coord.applyModelSwitch(ctx, chatID, &mv); err != nil {
 		if pickOutlivesSession(err) {

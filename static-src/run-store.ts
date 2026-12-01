@@ -236,7 +236,7 @@ export function autoResumeStopSentence(state: RunState): string | undefined {
     return undefined;
   }
   const throttled = /throttl/i.test(state.pauseDetail?.code ?? "");
-  return `marotte stopped resuming this run after repeated ${throttled ? "model throttling" : "pauses"}`;
+  return `marotte stopped resuming this run after repeated ${throttled ? "throttling" : "pauses"}`;
 }
 
 /** KAS's attribution on each run's newest resume: `run_start` carries it and no read does. */

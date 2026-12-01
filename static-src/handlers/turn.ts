@@ -24,6 +24,7 @@ import { respondPermission, respondElicitation, respondUserInput } from "../acti
 import { ERROR_ROUTES, type ErrorAction } from "./error-routing.js";
 import { clearTurnState } from "../turn-teardown.js";
 import { refreshTurnRail } from "../turn-rail.js";
+import { forgetTurnSilence, noteTurnActivity } from "../silence.js";
 
 onSSE("working_label", (chatID, p) => {
   setWorkingLabel(chatID, p.label);
@@ -93,6 +94,9 @@ onSSE("turn_closed", (chatID, p) => {
     // statement while `thinking` is also cleared is the gap-path flash `turnLive` removes.
     setTurnOpen(chatID, false);
     clearTurnState(chatID);
+    forgetTurnSilence(chatID);
+  } else {
+    noteTurnActivity(chatID);
   }
   // This chat's turn index changed, so its rail record needs a re-read. Ungated:
   // it is the one effect that reads the server's own authoritative liveness.

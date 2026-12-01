@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -31,12 +30,9 @@ func effortReq(t *testing.T, chatID marotte.ChatID, level string) *marotte.Clien
 	}
 }
 
-// An empty configDir means the seed is not this case's subject: the per-model memory is skipped,
-// and nothing touches a settings file.
-func setEffort(t *testing.T, host hostDouble, configDir string, chatID marotte.ChatID, level string) error {
+func setEffort(t *testing.T, host hostDouble, chatID marotte.ChatID, level string) error {
 	t.Helper()
-	_, err := cmdSetEffort(t.Context(), host, host, host, Workspace{ConfigDir: configDir}, host, keylock.New(cmp.Compare[marotte.ChatID]),
-		effortReq(t, chatID, level))
+	_, err := cmdSetEffort(t.Context(), host, host, host, keylock.New(cmp.Compare[marotte.ChatID]), effortReq(t, chatID, level))
 	return err
 }
 
@@ -51,8 +47,7 @@ func effortHost(t *testing.T, store chatStore, bridge Bridge) *bridgeDeps {
 	return h
 }
 
-// recordingBus counts the events a command published, so a test can tell a seed
-// write that landed from one that was refused.
+// recordingBus counts the events a command published.
 type recordingBus struct {
 	events []marotte.ServerEvent
 }
@@ -89,132 +84,47 @@ func writeConfig(t *testing.T, dir, body string) {
 	}
 }
 
-func effortSeeds(t *testing.T, dir string) map[string]string {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, settings.Filename))
-	if err != nil {
-		t.Fatalf("read config.json: %v", err)
-	}
-	var doc struct {
-		ByModel map[string]string `json:"last_effort_by_model"`
-	}
-	if err := json.Unmarshal(data, &doc); err != nil {
-		t.Fatalf("parse config.json (%s): %v", data, err)
-	}
-	return doc.ByModel
-}
-
-// TestCmdSetEffort_ARefusedSwitchWritesNoSeed is the hazard the seed's move
-// server-side closes: the client wrote it before dispatching, so a level the
-// session REFUSED was still recorded as the user's preference for that model —
-// they were told it did not apply and the app had already remembered it.
-func TestCmdSetEffort_ARefusedSwitchWritesNoSeed(t *testing.T) {
-	dir := t.TempDir()
-	writeConfig(t, dir, `{"last_effort_by_model":{"model-a-5":"low"}}`)
+// A level the session refused is never saved as the model's default: the reader was told it did not apply.
+func TestCmdSetEffort_ARefusedSwitchRemembersNothing(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	seedChatOnModel(t, store, "c1", "model-a-5")
-	b := &recordingBridge{callErr: errors.New("no such config option"), sessionID: "s"}
-	host := newBridgeHost(store, b)
-	bus := &recordingBus{}
+	host := effortHost(t, store, &recordingBridge{callErr: errors.New("no such config option"), sessionID: "s"})
 
-	_, err := cmdSetEffort(t.Context(), host, host, bus, Workspace{ConfigDir: dir}, host, keylock.New(cmp.Compare[marotte.ChatID]),
-		effortReq(t, "c1", "max"))
+	err := setEffort(t, host, "c1", "max")
 
 	if statusOf(err) != http.StatusBadGateway {
 		t.Fatalf("status = %d, want 502", statusOf(err))
 	}
-	if got := effortSeeds(t, dir)["model-a-5"]; got != "low" {
-		t.Errorf("seed for model-a-5 = %q, want %q; a refused level was remembered as a preference", got, "low")
-	}
-	if n := bus.countOf(marotte.EventSettingsUpdated); n != 0 {
-		t.Errorf("settings_updated broadcasts = %d, want 0 after a refusal", n)
+	if len(host.remembered) != 0 {
+		t.Errorf("RememberEffort calls = %v, want none after a refusal", host.remembered)
 	}
 }
 
-// TestCmdSetEffort_SeedsOnlyThePickedModel pins the per-model scope of the write:
-// one slot for the whole app would make a pick on any chat retract every other
-// model's remembered level.
-func TestCmdSetEffort_SeedsOnlyThePickedModel(t *testing.T) {
-	dir := t.TempDir()
-	writeConfig(t, dir, `{"theme":"dark","last_effort_by_model":{"model-a-5":"low","model-e-mini":"high"}}`)
+// An accepted pick is saved once, under the chat's own model.
+func TestCmdSetEffort_RemembersThePickedModel(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	seedChatOnModel(t, store, "c1", "model-a-5")
-	host := newBridgeHost(store, &recordingBridge{result: map[string]any{}, sessionID: "s"})
-	bus := &recordingBus{}
+	host := effortHost(t, store, &recordingBridge{result: map[string]any{}, sessionID: "s"})
 
-	_, err := cmdSetEffort(t.Context(), host, host, bus, Workspace{ConfigDir: dir}, host, keylock.New(cmp.Compare[marotte.ChatID]),
-		effortReq(t, "c1", "max"))
-
-	if statusOf(err) != http.StatusOK {
+	if err := setEffort(t, host, "c1", "max"); statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 	}
-	got := effortSeeds(t, dir)
-	want := map[string]string{"model-a-5": "max", "model-e-mini": "high"}
-	if !maps.Equal(got, want) {
-		t.Errorf("last_effort_by_model = %v, want %v", got, want)
-	}
-	if theme := storedKey(t, dir, settings.KeyTheme); theme != `"dark"` {
-		t.Errorf("theme = %s, want \"dark\"; the seed write replaced the document", theme)
-	}
-	if n := bus.countOf(marotte.EventSettingsUpdated); n != 1 {
-		t.Errorf("settings_updated broadcasts = %d, want 1 so the other devices converge", n)
+	if want := []effortRecord{{model: "model-a-5", level: "max"}}; !slices.Equal(host.remembered, want) {
+		t.Errorf("RememberEffort calls = %v, want %v", host.remembered, want)
 	}
 }
 
-// A seed is read back only while the model offers it, so a tier the listed model lacks
-// would be a remembered value no surface can show.
-func TestCmdSetEffort_ATierTheListedModelLacksRecordsNoSeed(t *testing.T) {
-	dir := t.TempDir()
-	writeConfig(t, dir, `{"last_effort_by_model":{"model-b":"high"}}`)
+// An auto-created record has no model, and a default under an empty key is one no reader resolves.
+func TestCmdSetEffort_AChatWithNoModelIsNotRemembered(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
-	seedChatOnModel(t, store, "c1", "model-b")
 	deps := newBenchDeps()
-	deps.tiers = map[string][]string{"model-b": {"low", "medium", "high"}}
 	host := &noBridgeDeps{storeDeps: &storeDeps{benchDeps: deps, store: store}}
-	bus := &recordingBus{}
 
-	_, err := cmdSetEffort(t.Context(), host, host, bus, Workspace{ConfigDir: dir}, host, keylock.New(cmp.Compare[marotte.ChatID]),
-		effortReq(t, "c1", "max"))
-
-	if statusOf(err) != http.StatusOK {
+	if err := setEffort(t, host, "c-brand-new", "high"); statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 	}
-	if got, want := effortSeeds(t, dir), map[string]string{"model-b": "high"}; !maps.Equal(got, want) {
-		t.Errorf("last_effort_by_model = %v, want %v kept", got, want)
-	}
-	if n := bus.countOf(marotte.EventSettingsUpdated); n != 0 {
-		t.Errorf("settings_updated broadcasts = %d, want 0", n)
-	}
-}
-
-func storedKey(t *testing.T, dir, key string) string {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, settings.Filename))
-	if err != nil {
-		t.Fatalf("read config.json: %v", err)
-	}
-	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(data, &doc); err != nil {
-		t.Fatalf("parse config.json: %v", err)
-	}
-	return string(doc[key])
-}
-
-// TestCmdSetEffort_AChatWithNoModelIsNotSeeded holds the one skip: an auto-created
-// record has no model, and a seed under an empty key is one no reader resolves.
-func TestCmdSetEffort_AChatWithNoModelIsNotSeeded(t *testing.T) {
-	dir := t.TempDir()
-	store := testsupport.NewInMemoryChatStore()
-	host := &noBridgeDeps{storeDeps: &storeDeps{benchDeps: newBenchDeps(), store: store}}
-
-	_, err := cmdSetEffort(t.Context(), host, host, host, Workspace{ConfigDir: dir}, host, keylock.New(cmp.Compare[marotte.ChatID]),
-		effortReq(t, "c-brand-new", "high"))
-
-	if statusOf(err) != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
-	}
-	if _, err := os.Stat(filepath.Join(dir, settings.Filename)); !os.IsNotExist(err) {
-		t.Errorf("config.json exists after a modelless pick (stat err %v), want no seed file at all", err)
+	if len(deps.remembered) != 0 {
+		t.Errorf("RememberEffort calls = %v, want none for a modelless chat", deps.remembered)
 	}
 }
 
@@ -224,7 +134,7 @@ func TestCmdSetEffort_PersistsOnTheChatRecord(t *testing.T) {
 	b := &recordingBridge{result: map[string]any{}, sessionID: "sess-1"}
 	host := newBridgeHost(store, b)
 
-	err := setEffort(t, host, "", "c1", "high")
+	err := setEffort(t, host, "c1", "high")
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -254,8 +164,8 @@ func TestCmdSetEffort_TwoChatsHoldDifferentLevels(t *testing.T) {
 	seedEmptyChat(t, store, "c2")
 	host := newBridgeHost(store, &recordingBridge{result: map[string]any{}, sessionID: "s"})
 
-	_ = setEffort(t, host, "", "c1", "low")
-	_ = setEffort(t, host, "", "c2", "max")
+	_ = setEffort(t, host, "c1", "low")
+	_ = setEffort(t, host, "c2", "max")
 
 	c1, _ := store.Get(t.Context(), "c1")
 	c2, _ := store.Get(t.Context(), "c2")
@@ -277,7 +187,7 @@ func TestCmdSetEffort_NoBridgeIsNotAConflict(t *testing.T) {
 	seedEmptyChat(t, store, "c1")
 	host := &noBridgeDeps{storeDeps: &storeDeps{benchDeps: newBenchDeps(), store: store}}
 
-	err := setEffort(t, host, "", "c1", "medium")
+	err := setEffort(t, host, "c1", "medium")
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -295,7 +205,7 @@ func TestCmdSetEffort_AutoCreatesTheRecordLikeSetMode(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	host := &noBridgeDeps{storeDeps: &storeDeps{benchDeps: newBenchDeps(), store: store}}
 
-	err := setEffort(t, host, "", "c-brand-new", "xhigh")
+	err := setEffort(t, host, "c-brand-new", "xhigh")
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -321,7 +231,7 @@ func TestCmdSetEffort_ARefusedLiveSwitchIsNotPersisted(t *testing.T) {
 	b := &recordingBridge{callErr: errors.New("no such config option"), sessionID: "sess-1"}
 	host := newBridgeHost(store, b)
 
-	err := setEffort(t, host, "", "c1", "max")
+	err := setEffort(t, host, "c1", "max")
 
 	if statusOf(err) != http.StatusBadGateway {
 		t.Errorf("status = %d, want 502", statusOf(err))
@@ -340,7 +250,7 @@ func TestCmdSetEffort_RejectsAMalformedLevel(t *testing.T) {
 			b := &recordingBridge{result: map[string]any{}, sessionID: "s"}
 			host := newBridgeHost(store, b)
 
-			err := setEffort(t, host, "", "c1", level)
+			err := setEffort(t, host, "c1", level)
 
 			if statusOf(err) != http.StatusBadRequest {
 				t.Errorf("status = %d, want 400", statusOf(err))
@@ -360,7 +270,7 @@ func TestCmdSetEffort_AcceptsATierOutsideTheConstants(t *testing.T) {
 	b := &recordingBridge{result: map[string]any{}, sessionID: "s"}
 	host := newBridgeHost(store, b)
 
-	err := setEffort(t, host, "", "c1", "none")
+	err := setEffort(t, host, "c1", "none")
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (err %v)", statusOf(err), err)
@@ -382,7 +292,7 @@ func TestCmdSetEffort_AnAcceptedTierRecordsOneRow(t *testing.T) {
 	seedChatOnModel(t, store, "c1", "model-a-5")
 	host := effortHost(t, store, &recordingBridge{result: map[string]any{}, sessionID: "s"})
 
-	_, err := cmdSetEffort(t.Context(), host, host, host, Workspace{}, host, keylock.New(cmp.Compare[marotte.ChatID]), effortReq(t, "c1", "max"))
+	_, err := cmdSetEffort(t.Context(), host, host, host, keylock.New(cmp.Compare[marotte.ChatID]), effortReq(t, "c1", "max"))
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -400,7 +310,7 @@ func TestCmdSetEffort_ARefusedSwitchRecordsNoRow(t *testing.T) {
 	seedChatOnModel(t, store, "c1", "model-a-5")
 	host := effortHost(t, store, &recordingBridge{callErr: errors.New("no such config option"), sessionID: "s"})
 
-	_, err := cmdSetEffort(t.Context(), host, host, host, Workspace{}, host, keylock.New(cmp.Compare[marotte.ChatID]), effortReq(t, "c1", "max"))
+	_, err := cmdSetEffort(t.Context(), host, host, host, keylock.New(cmp.Compare[marotte.ChatID]), effortReq(t, "c1", "max"))
 
 	if statusOf(err) != http.StatusBadGateway {
 		t.Fatalf("status = %d, want 502", statusOf(err))
@@ -420,7 +330,7 @@ func TestCmdSetEffort_ARepeatOfTheHeldTierRecordsNoSecondRow(t *testing.T) {
 	host := effortHost(t, store, &recordingBridge{result: map[string]any{}, sessionID: "s"})
 
 	for range 2 {
-		if _, err := cmdSetEffort(t.Context(), host, host, host, Workspace{}, host, keylock.New(cmp.Compare[marotte.ChatID]),
+		if _, err := cmdSetEffort(t.Context(), host, host, host, keylock.New(cmp.Compare[marotte.ChatID]),
 			effortReq(t, "c1", "high")); statusOf(err) != http.StatusOK {
 			t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 		}

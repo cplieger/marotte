@@ -212,8 +212,9 @@ const (
 	DecisionKindUserInput   DecisionKind = "user_input"
 )
 
-// SettledBy names what answered a decision. Attribution rather than a bare "it's gone":
-// the cases call for different reactions from the reader.
+// SettledBy names what answered a decision: a person, the unattended floor, nobody (moot or
+// ended), or the person's own steer. Attribution rather than a bare "it's gone": the cases call
+// for different reactions from the reader.
 type SettledBy string
 
 const (
@@ -234,6 +235,10 @@ const (
 	// ended, and an answer may only go back on that session. Separate from moot because the
 	// reader is owed the reason the card went.
 	SettledByEnded SettledBy = "ended"
+	// SettledBySteer means a person's own message into the running turn answered it: a permission
+	// declined, a question or form dismissed, so the agent reads the message at once. Neither user,
+	// which tells the sender's own window someone else answered, nor moot, which says nobody did.
+	SettledBySteer SettledBy = "steer"
 )
 
 // DecisionSettledPayload is the payload for type="decision_settled": the request named
@@ -515,20 +520,21 @@ const (
 	LockMCP               = "mcp"
 )
 
-// Lock sources: the organization's account profile, or the machine administrator's
-// managed-settings rules.
+// Lock sources: the organization's account profile, the machine administrator's managed-settings rules, or a
+// kiro-cli variable in marotte's environment.
 const (
 	LockSourceOrganization  = "organization"
 	LockSourceAdministrator = "administrator"
+	LockSourceEnvironment   = "environment"
 )
 
-// GovernanceLock is one setting an administrator pins.
+// GovernanceLock is one setting someone other than the user pins.
 type GovernanceLock struct {
-	// Source is LockSourceOrganization or LockSourceAdministrator.
+	// Source is LockSourceOrganization, LockSourceAdministrator or LockSourceEnvironment.
 	Source string `json:"source"`
 	// Reason is the sentence the locked control shows.
 	Reason string `json:"reason"`
-	// Value is the value the administrator requires.
+	// Value is the value the lock requires.
 	Value bool `json:"value"`
 }
 

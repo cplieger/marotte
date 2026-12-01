@@ -37,10 +37,7 @@ export interface Confirmation {
  *  once the dialog has closed: a focus the caller moves then lands. Preemption by a later confirm() resolves false
  *  at once, while that dialog is still open. Focus returns to the control whose click opened it. */
 export async function confirm(q: Confirmation): Promise<boolean> {
-  if (activated?.isConnected === true && document.activeElement !== activated) {
-    // Before `showModal`, which records the focused element as the one its close restores.
-    activated.focus({ preventScroll: true, ...focusOptions(activated) });
-  }
+  focusOpener();
   const yes = await ask(q.body ?? "", {
     title: q.title,
     confirmLabel: q.confirmLabel ?? "Confirm",
@@ -48,4 +45,35 @@ export async function confirm(q: Confirmation): Promise<boolean> {
   });
   await asksClosed();
   return yes;
+}
+
+/** The optional note a confirmWithReason collects. */
+export interface ReasonField {
+  /** The most UTF-16 code units the note may hold (the native `maxlength`). */
+  readonly maxLength: number;
+  readonly placeholder?: string;
+}
+
+/** confirm() with an optional note: the body labels a text field. Resolves the note trimmed, "" when left empty, or
+ *  null on cancel / Escape / backdrop click / preemption, once the dialog has closed. Focus returns as confirm's does. */
+export async function confirmWithReason(q: Confirmation, field: ReasonField): Promise<string | null> {
+  focusOpener();
+  const note = await ask(q.body ?? "", {
+    title: q.title,
+    confirmLabel: q.confirmLabel ?? "Confirm",
+    variant: q.variant ?? "normal",
+    input: {
+      maxLength: field.maxLength,
+      ...(field.placeholder === undefined ? {} : { placeholder: field.placeholder }),
+    },
+  });
+  await asksClosed();
+  return note?.trim() ?? null;
+}
+
+function focusOpener(): void {
+  if (activated?.isConnected === true && document.activeElement !== activated) {
+    // Before `showModal`, which records the focused element as the one its close restores.
+    activated.focus({ preventScroll: true, ...focusOptions(activated) });
+  }
 }

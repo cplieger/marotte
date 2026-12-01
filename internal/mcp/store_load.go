@@ -40,7 +40,11 @@ func (s *Store) load() error {
 		slog.Warn("mcp: mcp.json is not 0600 and could not be made 0600; the API keys in it may be readable by other users on this host",
 			"path", s.path, "error", chErr)
 	}
-	data := userjson.Body(raw)
+	data, bErr := userjson.Body(raw)
+	if bErr != nil {
+		s.moveAside(bErr)
+		return nil
+	}
 	if userjson.Empty(data) {
 		return nil
 	}

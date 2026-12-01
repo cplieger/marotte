@@ -3,6 +3,7 @@ package mcp
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -475,7 +476,8 @@ func validateRemote(s *Server) error {
 // The length and control-char checks are independent of each other and accumulate; everything after
 // them is SEQUENTIAL by necessity — url.Parse has to succeed before Scheme, Host and User can be
 // read, and a control character makes Parse fail with a message about syntax rather than about the
-// character.
+// character. Plain http to a non-loopback host mirrors KAS's insecure-url refusal: KAS refuses to
+// start that server, so it is refused here, naming the field.
 func validateRemoteURL(raw string) error {
 	var errs fieldErrs
 	if len(raw) > urlMax {
@@ -510,6 +512,12 @@ func validateRemoteURL(raw string) error {
 			Msg:   "url must not contain userinfo. Use Headers for auth",
 		}
 	}
+	if u.Scheme == schemeHTTP && !kasLoopbackHost(u.Hostname()) {
+		return &fieldError{
+			Field: fieldURL,
+			Msg:   fmt.Sprintf("url must use https, or http to localhost, 127.0.0.1 or [::1]: %q", raw),
+		}
+	}
 	return nil
 }
 
@@ -542,6 +550,18 @@ const (
 
 // loopbackIPv4 is the IPv4 loopback host KAS accepts beside localhost.
 const loopbackIPv4 = "127.0.0.1"
+
+// kasLoopbackHost mirrors KAS's isHttpsOrLocalhost host test, the hosts it lets plain http reach:
+// localhost, 127.0.0.1, or any spelling of the IPv6 loopback, which WHATWG canonicalises to [::1].
+// A zoned or IPv4-mapped address is refused, as in KAS.
+func kasLoopbackHost(host string) bool {
+	host = strings.ToLower(host)
+	if host == "localhost" || host == loopbackIPv4 {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr == netip.IPv6Loopback()
+}
 
 // validateOAuthRedirectURI mirrors KAS's three accepted redirectUri forms
 // ("host:port", ":port", or an http URL with no query or fragment) on a
@@ -700,9 +720,6 @@ func validateKeyPairs(kind string, pairs []keyPair, maxEntries, maxValue int, ca
 // idpNameMax bounds the provider's display name, which the card and every organization row show.
 const idpNameMax = 128
 
-// idpLoopbackHosts are the hosts KAS accepts an identity provider URL on over plain http (isHttpsOrLocalhost).
-var idpLoopbackHosts = []string{"localhost", loopbackIPv4, "::1"}
-
 // validateIdentityProvider mirrors KAS's parse of the identityProvider member (issuer, a non-empty clientId, each
 // URL https or on a loopback host), so a saved provider never reaches KAS as invalid-config. It accumulates.
 func validateIdentityProvider(p *IdentityProvider) error {
@@ -737,7 +754,7 @@ func validateIDPURL(field, label, raw string) error {
 		return &fieldError{Field: field, Msg: fmt.Sprintf("%s must be an absolute https URL: %q", label, raw)}
 	case u.Scheme == schemeHTTPS:
 		return nil
-	case u.Scheme == schemeHTTP && slices.Contains(idpLoopbackHosts, strings.ToLower(u.Hostname())):
+	case u.Scheme == schemeHTTP && kasLoopbackHost(u.Hostname()):
 		return nil
 	}
 	return &fieldError{Field: field, Msg: fmt.Sprintf("%s must use https, or http on localhost: %q", label, raw)}

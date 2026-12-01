@@ -98,11 +98,10 @@ type ExitInfo struct {
 	RSSPeakMiB int
 	// HeapLimitMiB is the engine's effective JavaScript heap limit, 0 when unknown.
 	HeapLimitMiB int
-	// JSHeapOOM: the engine's stderr carried Node's "JavaScript heap out of memory" line.
-	JSHeapOOM bool
-	// RelayWriteTimeout: the engine's stderr carried the relay's line for ending the session on a write to the node
-	// engine that stopped making progress.
-	RelayWriteTimeout bool
+	// StderrCause is the cause kiro-cli's last stderrWindow stderr lines name, "" for none (stderrCausePriority).
+	StderrCause stderrCause
+	// StderrLast is kiro-cli's last non-empty stderr line, sanitized to one line and capped (logsafe.Field).
+	StderrLast string
 }
 
 // DetachedSession is a session lane the engine cut loose because its consumer stopped reading: Requests are the
@@ -171,7 +170,11 @@ type Engine struct {
 	rssPeakMiB   int
 	heapLimitMiB int
 	// sidecarSignal is ExitInfo.SidecarSignal. Guarded by mu.
-	sidecarSignal       syscall.Signal
+	sidecarSignal syscall.Signal
+	// stderrTail is the record ExitInfo's stderr fields come from. Guarded by mu.
+	stderrTail stderrTail
+	// stderrDrained closes when forwardStderr returns, so the reap can wait for the pipe's last lines.
+	stderrDrained       chan struct{}
 	generation          uint64
 	stopOnce            sync.Once
 	exitOnce            sync.Once
@@ -185,10 +188,8 @@ type Engine struct {
 	readerExited atomic.Bool
 	// stdinClosed is set by teardown just before it closes stdin: a frame written in the EOF window would hit the
 	// closed pipe and log a false write failure.
-	stdinClosed       atomic.Bool
-	readLoopStarted   atomic.Bool
-	jsHeapOOM         atomic.Bool
-	relayWriteTimeout atomic.Bool
+	stdinClosed     atomic.Bool
+	readLoopStarted atomic.Bool
 	// contentCollectionApplied is the value KAS last took, at initialize or by notification; contentCollectionKnown is
 	// false until initialize lands and again after a notification fails, which may or may not have reached KAS.
 	// Guarded by mu.
@@ -235,6 +236,8 @@ func NewEngine(cliPath, workDir string, opts ...Option) *Engine {
 		done:       make(chan struct{}),
 		stopping:   make(chan struct{}),
 		exited:     make(chan struct{}),
+
+		stderrDrained: make(chan struct{}),
 	}
 	e.cpuTicks = e.engineCPU
 	for _, o := range opts {
@@ -259,13 +262,13 @@ func (e *Engine) Exit() ExitInfo {
 
 func (e *Engine) exitInfoLocked() ExitInfo {
 	info := ExitInfo{
-		Reason:            e.exitReason,
-		SidecarExit:       e.sidecarExit,
-		SidecarSignal:     e.sidecarSignal,
-		RSSPeakMiB:        e.rssPeakMiB,
-		HeapLimitMiB:      e.heapLimitMiB,
-		JSHeapOOM:         e.jsHeapOOM.Load(),
-		RelayWriteTimeout: e.relayWriteTimeout.Load(),
+		Reason:        e.exitReason,
+		SidecarExit:   e.sidecarExit,
+		SidecarSignal: e.sidecarSignal,
+		RSSPeakMiB:    e.rssPeakMiB,
+		HeapLimitMiB:  e.heapLimitMiB,
+		StderrCause:   e.stderrTail.cause(),
+		StderrLast:    e.stderrTail.last,
 	}
 	if !e.startedAt.IsZero() {
 		info.Uptime = time.Since(e.startedAt)

@@ -288,15 +288,62 @@ func (t *pendingPermsTracker) askRefs(chatID marotte.ChatID, scope command.Cance
 	return refs
 }
 
-// cancelAnswer is kind's answer for an ask nobody will answer: the result KAS reads as a refusal.
+// stepAskRefs lists the unclaimed asks workflowID's step nodeID raised, filed under chatID, in ask order. A watch
+// ask is raised on the launching session, so it is not the step's.
+func (t *pendingPermsTracker) stepAskRefs(chatID marotte.ChatID, workflowID, nodeID string) []askRef {
+	if workflowID == "" || nodeID == "" {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var refs []askRef
+	for id, e := range t.asks {
+		kind, known := marotte.DecisionKindForEvent(e.ask.evt.Type)
+		if !known || e.claimed || e.ask.evt.ChatID != chatID || marotte.DecisionRunID(e.ask.evt.Payload) != workflowID ||
+			marotte.DecisionNodeID(e.ask.evt.Payload) != nodeID {
+			continue
+		}
+		if p, ok := e.ask.evt.Payload.(marotte.PermissionNeededPayload); ok && p.Watch != nil {
+			continue
+		}
+		refs = append(refs, askRef{kind: kind, id: id})
+	}
+	slices.SortFunc(refs, func(a, b askRef) int { return cmp.Compare(a.id, b.id) })
+	return refs
+}
+
+// cancelAnswer is kind's answer for an ask nobody will answer: the result KAS reads as a refusal,
+// and for a question the unanswered text, since KAS hands the model a dismissed question as a yes.
 func cancelAnswer(kind marotte.DecisionKind) any {
 	switch kind {
 	case marotte.DecisionKindElicitation:
 		return marotte.ElicitationResult{Action: marotte.ElicitationActionCancel}
 	case marotte.DecisionKindUserInput:
-		return marotte.UserInputResult{Action: marotte.UserInputActionDismissed}
+		return marotte.UserInputUnanswered()
 	}
 	return marotte.PermissionOutcomeCancelled()
+}
+
+// steerAnswer is the answer a person's steer gives an ask that was open when it was sent: a permission refused with
+// steerRejectionReason (refusalOutcome), a form cancelled, a question skipped. False for a turn approval, whose
+// reject restores every staged write.
+func steerAnswer(payload any) (any, bool) {
+	switch p := payload.(type) {
+	case marotte.PermissionNeededPayload:
+		if len(p.Files) > 0 {
+			return nil, false
+		}
+		var rejectOnce string
+		if i := slices.IndexFunc(p.Options, func(o marotte.PermissionOption) bool { return o.Kind == optionKindRejectOnce }); i >= 0 {
+			rejectOnce = p.Options[i].OptionID
+		}
+		return refusalOutcome(rejectOnce, p.RejectionNote == marotte.RejectionNotePlanEdits, steerRejectionReason), true
+	case marotte.ElicitationNeededPayload:
+		return marotte.ElicitationResult{Action: marotte.ElicitationActionCancel}, true
+	case marotte.UserInputNeededPayload:
+		return marotte.UserInputSkipped(), true
+	}
+	return nil, false
 }
 
 // clearForRun drops every unresolved decision a run raised, wherever filed, so the connect replay
@@ -382,15 +429,51 @@ func (b *bus) CancelPendingAsks(ctx context.Context, chatID marotte.ChatID, scop
 }
 
 func (b *bus) cancelAsk(ctx context.Context, chatID marotte.ChatID, ref askRef) error {
+	err := b.answerAsk(ctx, chatID, ref, cancelAnswer(ref.kind), marotte.SettledByMoot)
+	if errors.Is(err, command.ErrCancelNotDelivered) {
+		slog.Error("cancel: a card's cancel answer could not be written",
+			"chat_id", chatID, "request_id", ref.id, "kind", ref.kind, "error", err)
+	}
+	return err
+}
+
+// SupersedeAsks answers each of chatID's asks in refs, the ones open when a person's accepted steer was sent, with
+// its steerAnswer, settled by the steer, in ask order. An ask a card answer claimed first keeps that answer, and a
+// turn approval stays open. A write that keeps failing leaves the card for the person.
+func (b *bus) SupersedeAsks(ctx context.Context, chatID marotte.ChatID, refs []askRef) {
+	for _, ref := range refs {
+		payload, open := peekPayload[any](b.pendingPerms, chatID, ref.id)
+		if !open {
+			continue
+		}
+		answer, ok := steerAnswer(payload)
+		if !ok {
+			continue
+		}
+		if err := b.answerAsk(ctx, chatID, ref, answer, marotte.SettledBySteer); err != nil {
+			slog.Warn("steer: a card open when the message was sent could not be declined",
+				"chat_id", chatID, "request_id", ref.id, "kind", ref.kind, "error", err)
+		}
+	}
+}
+
+// stepAskRefs is pendingPermsTracker.stepAskRefs.
+func (b *bus) stepAskRefs(chatID marotte.ChatID, workflowID, nodeID string) []askRef {
+	return b.pendingPerms.stepAskRefs(chatID, workflowID, nodeID)
+}
+
+// answerAsk claims ref and writes answer for it, settled by settledBy, retrying a write that fails on a session that
+// stays live up to cancelAttempts times (then command.ErrCancelNotDelivered). An ask already claimed or settled keeps
+// that answer.
+func (b *bus) answerAsk(ctx context.Context, chatID marotte.ChatID, ref askRef, answer any, settledBy marotte.SettledBy) error {
 	var wErr error
 	for range cancelAttempts {
 		ask, ok := b.pendingPerms.takeIfPresent(chatID, ref.id, ref.kind)
 		if !ok {
-			// A card answer claimed it first, or it settled; that answer stands.
 			return nil
 		}
-		r := &askReply{bus: b, ask: ask, id: ref.id, settledBy: marotte.SettledByMoot}
-		outcome, err := r.respondClaimed(ctx, cancelAnswer(ref.kind))
+		r := &askReply{bus: b, ask: ask, id: ref.id, settledBy: settledBy}
+		outcome, err := r.respondClaimed(ctx, answer)
 		switch outcome {
 		case claimEnded:
 			return fmt.Errorf("%w: the session ended while its card was answered", marotte.ErrBridgeExited)
@@ -400,8 +483,6 @@ func (b *bus) cancelAsk(ctx context.Context, chatID marotte.ChatID, ref askRef) 
 			return nil
 		}
 	}
-	slog.Error("cancel: a card's cancel answer could not be written",
-		"chat_id", chatID, "request_id", ref.id, "kind", ref.kind, "error", wErr)
 	return fmt.Errorf("%w: %w", command.ErrCancelNotDelivered, wErr)
 }
 

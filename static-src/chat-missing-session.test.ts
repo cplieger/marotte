@@ -38,11 +38,6 @@ vi.mock("./composer-state.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ...(await import("./__test-helpers__/tab-switch-mocks.js").then((m) => m.composerStateMock())),
 }));
-vi.mock("./session-context.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  setCurrentModel: vi.fn(),
-  getLastModel: () => "auto",
-}));
 vi.mock("./model-switcher.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   applyLocalModel: vi.fn(),

@@ -103,13 +103,6 @@ func (st *Settings) knowledgeShow(ctx context.Context) ([]knowledgeContext, erro
 	return out, nil
 }
 
-func (st *Settings) resolveKnowledgePath(p string) string {
-	if filepath.IsAbs(p) {
-		return filepath.Clean(p)
-	}
-	return filepath.Join(st.lifecycle.workDir, p)
-}
-
 // knowledgeNameUnaddressable reports why the per-base routes could never address a name, or "".
 // "." and ".." are unroutable; a "/" survives only as %2F through every proxy, so it is refused.
 func knowledgeNameUnaddressable(name string) string {
@@ -237,7 +230,7 @@ func (st *Settings) handleKnowledgeAdd(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "path required")
 		return
 	}
-	abs := st.resolveKnowledgePath(path)
+	abs := workspacePath(st.lifecycle.workDir, path)
 	name := strings.TrimSpace(body.Name)
 	if name == "" {
 		name = filepath.Base(abs)

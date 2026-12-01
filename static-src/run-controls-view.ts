@@ -5,7 +5,7 @@
 import { createRoot, el } from "@cplieger/reactive";
 import { join } from "@cplieger/keyenc";
 import { bindLoadingState } from "./actions/index.js";
-import { confirm } from "./confirm.js";
+import { confirm, confirmWithReason } from "./confirm.js";
 import {
   cancelRun,
   endRunStep,
@@ -43,6 +43,9 @@ export interface RunControlsView {
 
 /** Largest count one extend may add; the server refuses anything past it. */
 const MAX_EXTEND = 1000;
+
+/** Longest reason a failed end may carry, in UTF-16 code units (RunStepEndReasonMax); the server refuses one past it. */
+const MAX_END_REASON = 500;
 
 type RepeatVerb = "extend" | "finish_loop";
 
@@ -212,7 +215,8 @@ const STEP_END: Record<
   failed: {
     label: "Mark step failed",
     icon: ICON_SAVE_FAIL,
-    confirm: "Its session closes, and the run handles it as a failed step.",
+    confirm:
+      "Its session closes, and the run handles it as a failed step. Any reason you give is recorded as the step's failure.",
     variant: "destructive",
   },
 };
@@ -261,15 +265,24 @@ export function buildStepEndView(workflowID: string): StepEndView {
             "data-tooltip": end.label,
             onclick: () =>
               void (async () => {
-                const verb = status === "completed" ? "done" : "failed";
-                const ok = await confirm({
-                  title: `Mark ${label} ${verb}?`,
+                const q = {
+                  title: `Mark ${label} ${status === "completed" ? "done" : "failed"}?`,
                   body: end.confirm,
                   confirmLabel: end.label,
                   variant: end.variant,
+                };
+                if (status === "completed") {
+                  if (await confirm(q)) {
+                    void endRunStep.dispatch({ workflowID, nodePath: node.path, status });
+                  }
+                  return;
+                }
+                const reason = await confirmWithReason(q, {
+                  maxLength: MAX_END_REASON,
+                  placeholder: "Optional reason",
                 });
-                if (ok) {
-                  void endRunStep.dispatch({ workflowID, nodePath: node.path, status });
+                if (reason !== null) {
+                  void endRunStep.dispatch({ workflowID, nodePath: node.path, status, reason });
                 }
               })(),
           },

@@ -204,7 +204,17 @@ func TestValidate_RemoteURLShapes(t *testing.T) {
 		{"schemeless_double_slash", "//example.com/mcp", true},
 		{"uppercase_scheme", "HTTPS://x.example/mcp", false},
 		{"with_port_and_path", "https://x.example:8443/mcp?k=v", false},
-		{"valid_http", "http://x.example/mcp", false},
+		{"http_non_loopback", "http://x.example/mcp", true},
+		{"https_any_host", "https://lan.example/mcp", false},
+		{"http_localhost", "http://localhost:3000/mcp", false},
+		{"http_localhost_uppercase", "HTTP://LOCALHOST:3000/mcp", false},
+		{"http_ipv4_loopback", "http://127.0.0.1:8080/mcp", false},
+		{"http_ipv6_loopback", "http://[::1]:8080/mcp", false},
+		{"http_ipv6_loopback_long_form", "http://[0:0:0:0:0:0:0:1]/mcp", false},
+		{"http_other_ipv4_loopback", "http://127.0.0.2/mcp", true},
+		{"http_localhost_trailing_dot", "http://localhost./mcp", true},
+		{"http_unspecified", "http://0.0.0.0/mcp", true},
+		{"http_ipv4_mapped_loopback", "http://[::ffff:127.0.0.1]/mcp", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -214,6 +224,19 @@ func TestValidate_RemoteURLShapes(t *testing.T) {
 			gotErr := err != nil
 			if gotErr != tc.wantErr {
 				t.Errorf("Validate(URL=%q) err = %v, wantErr = %v", tc.url, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// KAS refuses to start a remote server on plain http to a host other than localhost, 127.0.0.1 or [::1], so the
+// save door refuses it on the url field for either remote transport.
+func TestValidate_InsecureURLNamesField(t *testing.T) {
+	for _, tr := range []Transport{transportHTTP, transportSSE} {
+		t.Run(string(tr), func(t *testing.T) {
+			got := fieldErrors(validate(&Server{Transport: tr, Name: "ok", URL: "http://lan.example/mcp"}))
+			if len(got) != 1 || got[0].Field != fieldURL {
+				t.Errorf("field errors = %+v, want exactly one on %q", got, fieldURL)
 			}
 		})
 	}

@@ -560,31 +560,6 @@ func stringifiedRawOutputMessage(raw json.RawMessage, content string) string {
 	return strings.TrimSpace(out.Message)
 }
 
-// mcpEnvelopeResponse returns the tool text from KAS's MCP result envelope
-// {response, imageBase64Urls?} when content is that object stringified. Keys match
-// exactly, so no other tool's object is unwrapped.
-func mcpEnvelopeResponse(raw json.RawMessage, content string) string {
-	var rawObject map[string]any
-	var contentObject map[string]any
-	if json.Unmarshal(raw, &rawObject) != nil {
-		return ""
-	}
-	response, ok := rawObject["response"].(string)
-	if !ok {
-		return ""
-	}
-	for key := range rawObject {
-		if key != "response" && key != "imageBase64Urls" {
-			return ""
-		}
-	}
-	if json.Unmarshal([]byte(strings.TrimSpace(content)), &contentObject) != nil ||
-		!reflect.DeepEqual(rawObject, contentObject) {
-		return ""
-	}
-	return strings.TrimSpace(response)
-}
-
 func rawOutputFailureText(raw json.RawMessage) string {
 	if text := rawOutputString(raw); text != "" {
 		return text

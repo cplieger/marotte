@@ -55,7 +55,7 @@ import {
   toolCallSigKey,
   writeEntryText,
 } from "./store-signals.js";
-import { noteToolActivity } from "./tool-silence.js";
+import { noteToolActivity } from "./silence.js";
 import {
   releaseWorkflowTakeUps,
   settleWorkflowMessages,
@@ -1709,10 +1709,8 @@ export function contextSizeFor(modelID: string): number {
 
 export function defaultUsage(): Usage {
   return {
-    context_pct: 0,
     context_size: 0,
     credits: 0,
     last_turn_ms: 0,
-    has_real_data: false,
   };
 }

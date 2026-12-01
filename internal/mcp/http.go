@@ -15,7 +15,8 @@ import (
 )
 
 // RegisterRoutes wires the MCP config endpoints: GET/POST /api/mcp (list masked with the count of
-// record entries that could not be read as `unreadable`, create), POST
+// record entries that could not be read as `unreadable` and, while the last read of KAS's file was
+// refused, its hint as `kas_unreadable`; create), POST
 // /api/mcp/import (every server of a pasted README block), GET, PUT and DELETE
 // /api/mcp/identity-provider (the organization provider with its live sign-in status), and GET
 // (masked), PUT (keeps "***" values), PATCH ({"enabled": bool}) and DELETE on /api/mcp/{id}.
@@ -108,7 +109,11 @@ func (s *Store) handleImport(w http.ResponseWriter, r *http.Request) {
 func (s *Store) handleCollection(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		httpserver.WriteJSON(w, map[string]any{"servers": s.list(r.Context()), "unreadable": len(s.unreadable)})
+		out := map[string]any{"servers": s.list(r.Context()), "unreadable": len(s.unreadable)}
+		if notice := s.kasUnreadableNotice(); notice != "" {
+			out["kas_unreadable"] = notice
+		}
+		httpserver.WriteJSON(w, out)
 	case http.MethodPost:
 		var in Server
 		if !httpreply.DecodeJSON(w, r, &in) {
@@ -226,7 +231,7 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 		httpreply.Conflict(w, err.Error())
 	case errors.Is(err, ErrKASUnreadable):
 		// readKASDoc logged the cause.
-		httpreply.Conflict(w, kasUnreadableHint)
+		httpreply.Conflict(w, kasRefusalHint(err))
 	case errors.Is(err, errPersist):
 		if errors.Is(err, errPersistMarshal) {
 			slog.Error("mcp: http persist marshal failure (programmer bug)", "error", err)

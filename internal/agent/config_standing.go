@@ -21,9 +21,9 @@ import (
 // standingFetchTimeout bounds one workspace getState read.
 const standingFetchTimeout = 30 * time.Second
 
-// configStanding caches what kiro-cli loaded but does not use (the standing of each displaced or disabled item) and
-// the load errors it reported for agent files, both keyed by the Docs row's Path. Standing is refetched on the
-// configuration push and on a settings write; a load error clears once its file changed or went away.
+// configStanding caches what kiro-cli loaded but does not use (the standing of each displaced or disabled item), the
+// skill and agent files it loaded at all, and the load errors it reported for agent files, all keyed by the Docs
+// row's Path. A load error clears once its file changed or went away.
 type configStanding struct {
 	fetch     func(ctx context.Context) (json.RawMessage, error)
 	broadcast func(ctx context.Context)
@@ -31,10 +31,15 @@ type configStanding struct {
 	lstat     func(name string) (fs.FileInfo, error)
 	now       func() time.Time
 	errors    map[string]agentLoadError
+	loadedAt  time.Time
+	scope     string
 	standing  []marotte.ConfigStanding
+	loaded    []string
 	mu        sync.Mutex
 	running   bool
 	again     bool
+	// loadedKnown is false until a read decoded, so an empty loaded set is never mistaken for "nothing loaded".
+	loadedKnown bool
 }
 
 // agentLoadError is one cached load error with the file's size and mtime when it was reported.
@@ -44,9 +49,11 @@ type agentLoadError struct {
 	size int64
 }
 
-func newConfigStanding(lt *lifetime, fetch func(ctx context.Context) (json.RawMessage, error), broadcast func(context.Context)) *configStanding {
+// newConfigStanding reads through fetch, whose getState roots scope names as a doc key ("" when it has none, which
+// judges no row).
+func newConfigStanding(lt *lifetime, scope string, fetch func(ctx context.Context) (json.RawMessage, error), broadcast func(context.Context)) *configStanding {
 	return &configStanding{
-		fetch: fetch, broadcast: broadcast, lifetime: lt,
+		fetch: fetch, broadcast: broadcast, lifetime: lt, scope: scope,
 		lstat: os.Lstat, now: time.Now, errors: map[string]agentLoadError{},
 	}
 }
@@ -86,19 +93,23 @@ func (c *configStanding) refetchLoop() {
 func (c *configStanding) refetch(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, standingFetchTimeout)
 	defer cancel()
+	// Stamped before the call: a file written while it runs may be missing from its answer.
+	start := c.now().UTC()
 	raw, err := c.fetch(ctx)
 	if err != nil {
 		slog.Warn("configuration standing: the workspace read failed; the previous standing stands", "error", err)
 		return
 	}
 	next, ok := translate.DecodeConfigurationStanding(raw)
-	if !ok {
+	loaded, loadedOK := translate.DecodeLoadedFileKeys(raw)
+	if !ok || !loadedOK {
 		slog.Warn("configuration standing: the workspace read did not decode")
 		return
 	}
 	c.mu.Lock()
-	changed := !slices.Equal(c.standing, next)
+	changed := !slices.Equal(c.standing, next) || !c.loadedKnown || !slices.Equal(c.loaded, loaded)
 	c.standing = next
+	c.loaded, c.loadedAt, c.loadedKnown = loaded, start, true
 	c.mu.Unlock()
 	if changed {
 		c.broadcast(ctx)
@@ -159,6 +170,9 @@ func (c *configStanding) response() marotte.ConfigStandingResponse {
 	}
 	for k, e := range c.errors {
 		out.LoadErrors[k] = e.AgentLoadError
+	}
+	if c.loadedKnown {
+		out.Loaded = &marotte.LoadedFiles{Scope: c.scope, Keys: slices.Clone(c.loaded), ReadAt: c.loadedAt}
 	}
 	return out
 }

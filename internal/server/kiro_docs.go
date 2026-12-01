@@ -7,6 +7,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -76,8 +78,17 @@ type KiroDoc struct {
 	Trigger string `json:"trigger,omitempty"`
 	Action  string `json:"action,omitempty"`
 
-	Tools            []string `json:"tools,omitempty"`
-	SteeringOverride bool     `json:"steering_override,omitempty"`
+	// KASRefusal is a skill or agent row's refusal code (the refusal* constants): the kiro-cli load rule its bytes
+	// break, a hint the client shows only once kiro-cli's own read left the file unloaded.
+	KASRefusal string `json:"kas_refusal,omitempty"`
+
+	Tools []string `json:"tools,omitempty"`
+
+	// ModifiedAt is a skill or agent row's file mtime (a manifest-less skill's directory), absent when unknown. The
+	// client judges a row against a kiro-cli read only when the file predates that read.
+	ModifiedAt *time.Time `json:"modified_at,omitempty"`
+
+	SteeringOverride bool `json:"steering_override,omitempty"`
 
 	// ReadOnly says this row is not writable, so it renders without edit or delete. omitempty, so
 	// read-only is only ever asserted by the server, never produced by a field failing to arrive.
@@ -354,11 +365,17 @@ func skillRow(root fs.FS, prefix, name, skills string, guard pathGuard) (KiroDoc
 	if !v.allowed || pathinside.Root(v.resolved).Contains(skills) {
 		return KiroDoc{}, false
 	}
-	data, _, rErr := readGuardedFS(root, dir+"/SKILL.md", guard)
+	manifest := dir + "/SKILL.md"
+	data, _, rErr := readGuardedFS(root, manifest, guard)
 	if rErr != nil && !holdsFiles(root, dir, guard) {
 		return KiroDoc{}, false
 	}
 	fm := steering.Parse(data)
+	stamped := manifest
+	if rErr != nil {
+		// No manifest to stamp; adding one moves the directory's mtime.
+		stamped = dir
+	}
 	// A DECLARED mode only, never steering.Parse's "always" default: KAS's skill schema declares
 	// no `inclusion`, so the default badged every skill always-loaded. A declared `manual` or
 	// `auto` does make a skill a slash command, so that is shown.
@@ -373,9 +390,50 @@ func skillRow(root fs.FS, prefix, name, skills string, guard pathGuard) (KiroDoc
 		Description:      fm.Description,
 		Inclusion:        inclusion,
 		SteeringOverride: fm.SteeringOverride,
+		KASRefusal:       skillRefusal(rErr, &fm),
+		ModifiedAt:       modTime(root, stamped),
 		// The delete removes the directory, so a linked directory is what must not offer it.
 		DeleteProtected: v.deleteProtected,
 	}, true
+}
+
+// KiroDoc.KASRefusal codes, the client's to word. Each mirrors one kiro-cli load rule; kiro-cli's read decides
+// whether a file loaded, so a rule this copy misses shows a generic reason and one kiro-cli relaxed shows nothing.
+const (
+	refusalSkillManifestMissing    = "skill_manifest_missing"
+	refusalSkillFrontMatterMissing = "skill_front_matter_missing"
+	refusalSkillFieldsMissing      = "skill_fields_missing"
+	refusalSkillNameInvalid        = "skill_name_invalid"
+	refusalSkillDescriptionLong    = "skill_description_too_long"
+	refusalAgentCLIOnly            = "agent_cli_only"
+)
+
+// skillRefusal is the first KAS skill rule (parseSkillMd, validateSkillMd) a SKILL.md breaks, or "". rErr is the
+// manifest's read error.
+func skillRefusal(rErr error, fm *steering.FrontMatter) string {
+	switch {
+	case rErr != nil:
+		return refusalSkillManifestMissing
+	case !fm.HasFrontMatter:
+		return refusalSkillFrontMatterMissing
+	case fm.Name == "" || fm.Description == "":
+		return refusalSkillFieldsMissing
+	case len(fm.Name) > maxSkillName || !skillNameRe.MatchString(fm.Name):
+		return refusalSkillNameInvalid
+	case utf16Len(fm.Description) > maxSkillDescription:
+		return refusalSkillDescriptionLong
+	}
+	return ""
+}
+
+// modTime is name's mtime in UTC, or nil when the stat fails or reports no time.
+func modTime(root fs.FS, name string) *time.Time {
+	fi, err := fs.Stat(root, name)
+	if err != nil || fi.ModTime().IsZero() {
+		return nil
+	}
+	t := fi.ModTime().UTC()
+	return &t
 }
 
 // holdsFiles reports whether a manifest-less skill directory is a broken skill to repair or
@@ -408,15 +466,16 @@ func scanDocsAgents(ctx context.Context, root fs.FS, prefix string, guard pathGu
 			slog.Warn("kiro docs: read agent", "name", logsafe.Field(file), "error", logsafe.Field(rErr.Error()))
 			data = nil
 		}
-		fm := steering.Parse(data)
-		name := cmp.Or(fm.Name, base)
+		fm, refusal := agentFields(file, data)
 		kept := sc.add(&KiroDoc{
 			Category:    catAgent,
-			Name:        name,
+			Name:        cmp.Or(fm.Name, base),
 			Path:        prefix + "/agents/" + file,
 			Description: fm.Description,
 			Model:       fm.Model,
 			Tools:       fm.Tools,
+			KASRefusal:  refusal,
+			ModifiedAt:  modTime(root, "agents/"+file),
 			// Withheld for each shape presentDocTargets refuses: a refused or linked own file, a linked
 			// twin, a regular twin the guard refuses.
 			DeleteProtected: !verdict.allowed || verdict.deleteProtected || linked[file] || linked[twin] ||
@@ -427,6 +486,44 @@ func scanDocsAgents(ctx context.Context, root fs.FS, prefix string, guard pathGu
 		}
 	}
 	return sc
+}
+
+// agentFields reads an agent file's row fields and its refusal code: a markdown agent's front matter, or a .json
+// agent's top-level name, description, model and tools. A .json that is no object yields no fields and no code.
+func agentFields(file string, data []byte) (steering.FrontMatter, string) {
+	if !strings.HasSuffix(file, ".json") {
+		return steering.Parse(data), ""
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(data, &doc) != nil || doc == nil {
+		return steering.FrontMatter{}, ""
+	}
+	var fm steering.FrontMatter
+	var tools []string
+	if json.Unmarshal(doc["tools"], &tools) == nil {
+		fm.Tools = tools
+	}
+	fm.Name, fm.Description, fm.Model = jsonText(doc, "name"), jsonText(doc, "description"), jsonText(doc, "model")
+	return fm, cliOnlyRefusal(doc)
+}
+
+// jsonText is doc[key] when it is a JSON string, else "".
+func jsonText(doc map[string]json.RawMessage, key string) string {
+	var v string
+	_ = json.Unmarshal(doc[key], &v)
+	return v
+}
+
+// cliOnlyRefusal mirrors KAS's profile loader, which drops a .json agent carrying allowedTools or toolsSettings (any
+// value: it tests `in`) and no non-null permissions as cli_only_agent, and never reports it in config_error.
+func cliOnlyRefusal(doc map[string]json.RawMessage) string {
+	_, allowed := doc["allowedTools"]
+	_, settings := doc["toolsSettings"]
+	perms, hasPerms := doc["permissions"]
+	if (allowed || settings) && (!hasPerms || string(perms) == "null") {
+		return refusalAgentCLIOnly
+	}
+	return ""
 }
 
 // agentFileKinds answers which agents/ entries are links to a regular file and which are regular

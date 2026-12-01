@@ -44,7 +44,6 @@ function makeSession(id: string, extra?: Partial<Session>): Session {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     turns: new Map(),
     turn_order: [],
@@ -454,7 +453,6 @@ describe("chat.create", () => {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     created_at: 0,
     updated_at: 0,
@@ -465,13 +463,10 @@ describe("chat.create", () => {
   it("sends create_chat with the op id and NO chat id", async () => {
     mockSend.mockResolvedValue({ ok: true, status: 200, body: { ok: true, chat: header } });
     const { createChat } = await import("./chat.js");
-    await createChat.dispatch({ opID: "op-1", model: "model-a-5" });
+    await createChat.dispatch({ opID: "op-1" });
 
     const sent = mockSend.mock.calls.at(-1)?.[0] as { chat_id?: string; payload: unknown };
-    expect(sent).toMatchObject({
-      type: "create_chat",
-      payload: { op_id: "op-1", model: "model-a-5" },
-    });
+    expect(sent).toMatchObject({ type: "create_chat", payload: { op_id: "op-1" } });
     expect(sent.chat_id).toBeUndefined();
   });
 
@@ -536,11 +531,12 @@ describe("chat.create", () => {
     expect(await createChat.dispatch({ opID: "op-1" })).toBeNull();
   });
 
-  // The server defaults an absent name and model; sending "" would read as a choice.
-  it("omits an unset name and model rather than sending empty strings", async () => {
+  // The server defaults an absent name and opens the chat on kiro-cli's saved default model; sending "" would
+  // read as a choice.
+  it("omits an unset name and any model rather than sending empty strings", async () => {
     mockSend.mockResolvedValue({ ok: true, status: 200, body: { ok: true, chat: header } });
     const { createChat } = await import("./chat.js");
-    await createChat.dispatch({ opID: "op-1", name: "", model: "" });
+    await createChat.dispatch({ opID: "op-1", name: "" });
 
     const sent = mockSend.mock.calls.at(-1)?.[0] as { payload: Record<string, unknown> };
     expect(sent.payload).toEqual({ op_id: "op-1" });

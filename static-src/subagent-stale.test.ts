@@ -108,7 +108,6 @@ function seedChat(turnLive: boolean): void {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     turn_count: 1,
     created_at: 0,

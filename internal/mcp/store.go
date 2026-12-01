@@ -172,6 +172,9 @@ type Store struct {
 	end context.CancelFunc
 	// rendered is written on the write turn and read without it, so RenderedWaitForReady never queues behind a render.
 	rendered atomic.Pointer[renderedWait]
+	// kasRefused is the last KAS file state readKASDoc refused, nil after a clean read. Written on the write
+	// turn and read without it, so GET /api/mcp never queues behind a render.
+	kasRefused atomic.Pointer[kasRefusal]
 	// writeTurn is the store's one writer slot, taken before mu: every change to servers and every write of either
 	// file holds it, so a holder reads servers without mu. A channel because a turn awaited under a context must be
 	// abandonable, which sync.Mutex.Lock is not.
@@ -197,10 +200,9 @@ type Store struct {
 	identityProviderStatus IdentityProviderStatusFunc
 	path                   string
 	kasPath                string
-	// kasRefused keys the last KAS file state readKASDoc refused, so a retry over it is not
-	// reported again; written on the write turn.
-	kasRefused string
-	servers    []*Server
+	// envProbe answers how kiro-cli's environment holds a ${NAME} reference; nil reads every one resolved.
+	envProbe EnvProbe
+	servers  []*Server
 	// unreadable are the record's entries load could not decode, which persist writes back. Set
 	// before New returns and never changed, so read without mu.
 	unreadable []json.RawMessage
@@ -266,6 +268,12 @@ type Option func(*Store)
 // with the store's write lock held when a mutation persists.
 func WithWaitForReady(fn func(context.Context) (waitForReady, readable bool)) Option {
 	return func(s *Store) { s.waitForReady = fn }
+}
+
+// WithEnvProbe supplies the answer for each ${NAME} reference a server's values hold, which the served
+// view reports as unresolved_refs. Unwired, every reference reads resolved.
+func WithEnvProbe(probe EnvProbe) Option {
+	return func(s *Store) { s.envProbe = probe }
 }
 
 // renderPolicy runs on the write turn, or before New returns.

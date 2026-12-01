@@ -164,6 +164,19 @@ func jsonKindOf(raw json.RawMessage) string {
 // wire type does not consume. declined lists members skipped on purpose, without which
 // the probe would fire on its first frame and mute itself.
 func censusMeta(label string, raw json.RawMessage, target reflect.Type, declined ...string) {
+	censusMembers(label, raw, target, "wire census: UNKNOWN _meta.kiro field dropped, KAS may have added one", declined)
+}
+
+// CensusPromptResult reports, once per process, every member of a session/prompt result that
+// target, the reader's own decode type, does not consume.
+func CensusPromptResult(raw json.RawMessage, target reflect.Type) {
+	censusMembers("session/prompt.result", raw, target,
+		"wire census: UNKNOWN session/prompt result member dropped, KAS may have added one", nil)
+}
+
+// censusMembers is the object probe behind censusMeta and CensusPromptResult: msg is the
+// report's log message.
+func censusMembers(label string, raw json.RawMessage, target reflect.Type, msg string, declined []string) {
 	if len(raw) == 0 || len(raw) > maxCensusObjectBytes || census.disabled() {
 		return
 	}
@@ -191,7 +204,7 @@ func censusMeta(label string, raw json.RawMessage, target reflect.Type, declined
 		if !novel {
 			continue
 		}
-		slog.Warn("wire census: UNKNOWN _meta.kiro field dropped, KAS may have added one",
+		slog.Warn(msg,
 			"frame", label,
 			"field", textsafe.SanitizeSingleLineBounded(name, maxCensusNameBytes),
 			"type", kind)

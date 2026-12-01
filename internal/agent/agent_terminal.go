@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sync"
 	"syscall"
@@ -20,9 +21,11 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/procgroup"
 	"github.com/cplieger/marotte/internal/sanitize"
 	"github.com/cplieger/marotte/internal/systembin"
+	"github.com/cplieger/marotte/internal/workspace"
 )
 
 // keySignal is the signal key of an ACP terminal exit status (KAS zTerminalExitStatus).
@@ -190,7 +193,9 @@ type agentTerminals struct {
 	bridges *bridgeManager
 	// lifecycle supplies the process lifetime, the in-flight counter and the workspace dir.
 	lifecycle *lifetime
-	mu        sync.Mutex
+	// kiroHome is workspace.KiroHome; a field because parallel tests cannot set HOME.
+	kiroHome func() string
+	mu       sync.Mutex
 }
 
 // retiredOutput is what survives a terminal: raw bytes plus the identity to evict it.
@@ -217,6 +222,7 @@ func newAgentTerminals(bridges *bridgeManager, lc *lifetime,
 		lifecycle:   lc,
 		broadcast:   broadcast,
 		currentTurn: currentTurn,
+		kiroHome:    workspace.KiroHome,
 	}
 }
 
@@ -529,6 +535,14 @@ func derefArgs(args *[]string) []string {
 	return *args
 }
 
+func permissionFilesRefusal(kiroHome string) string {
+	user := filepath.Join(kiroHome, "settings", "permissions.yaml")
+	return "refused: this command names Kiro's permission files (" + user + ", " +
+		filepath.Join(kiroHome, "workspace-roots", "*", "permissions.yaml") +
+		"), which Kiro reloads into every chat; only the person changes them, in Settings > Permissions " +
+		"or by answering a request with Always allow. To read one, run a single plain command such as `cat " + user + "`."
+}
+
 // failCreate answers and logs a terminal/create that could not start; without it a failed exec leaves no server-side trace.
 func (at *agentTerminals) failCreate(
 	ctx context.Context, chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse, line, reason string,
@@ -575,6 +589,12 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 	}
 	if params.Command == "" {
 		at.failCreate(ctx, chatID, origin, msg, params.Command, "command is required")
+		return
+	}
+	if home := at.kiroHome(); policyfile.RefusedShellCommand(policyfile.ShellCommand{
+		KiroHome: home, Line: params.Command, Args: params.Args,
+	}) {
+		at.failCreate(ctx, chatID, origin, msg, params.Command, permissionFilesRefusal(home))
 		return
 	}
 	limit := outputBufferLimit
