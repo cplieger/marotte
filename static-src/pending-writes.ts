@@ -8,9 +8,9 @@ import { signal } from "@cplieger/reactive";
 const unanswered = signal(0);
 const flushes = new Set<() => void>();
 
-/** `request`, counted as a write until it settles. Only an action's failure releases a pending
- *  reload (page-reload.ts); a write sent outside one, as the sign-in flows send theirs, shows its
- *  own outcome and is only waited for. */
+/** `request`, counted as a write until it settles. Only a failure of an action declared effect
+ *  "write" releases a pending reload (page-reload.ts); a write sent outside one, as the sign-in
+ *  flows send theirs, shows its own outcome and is only waited for. */
 export async function sentWrite<T>(request: Promise<T>): Promise<T> {
   unanswered.value++;
   try {
