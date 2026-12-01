@@ -18,9 +18,7 @@ func (s *Server) SeedKiroSettings(ctx context.Context) {
 	// absence check and the seed.
 	s.heldKiroPrefs.mu.Lock()
 	defer s.heldKiroPrefs.mu.Unlock()
-	listCtx, cancel := context.WithTimeout(ctx, s.cliTimeouts.Settings)
-	listed := s.readKiroSettingsList(listCtx)
-	cancel()
+	listed := s.refreshKiroSettings(ctx)
 	if listed == nil {
 		slog.Warn("kiro-cli settings could not be listed; seeding none, so an unset switch shows its default")
 		return

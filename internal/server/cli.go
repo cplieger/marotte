@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -50,11 +51,19 @@ type execCLIRunner struct {
 	cliPath func() string
 	// env returns assignments that override the inherited environment; nil adds none.
 	env func() []string
+	// dir returns the workspace kiro-cli runs in: `settings list` merges <cwd>/.kiro/settings/cli.json,
+	// so a list run elsewhere misses the workspace's values. nil or a relative path keeps marotte's cwd.
+	dir func() string
 }
 
 func (r *execCLIRunner) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, r.cliPath(), args...) //nolint:gosec // G204: binary path from the install manager, never user input
 	procgroup.OwnSession(cmd, cliWaitDelay)
+	if r.dir != nil {
+		if d := r.dir(); filepath.IsAbs(d) {
+			cmd.Dir = d
+		}
+	}
 	env := os.Environ()
 	if r.env != nil {
 		// The overlay lands after the inherited environment: os/exec keeps the last value for a repeated key.
@@ -82,14 +91,12 @@ func (r *execCLIRunner) RunStdoutCapped(ctx context.Context, limit int, args ...
 }
 
 type cliTimeouts struct {
-	Version     time.Duration
 	Diagnostics time.Duration
 	Settings    time.Duration
 }
 
 func defaultCLITimeouts() cliTimeouts {
 	return cliTimeouts{
-		Version:     2 * time.Second,
 		Diagnostics: 20 * time.Second,
 		Settings:    3 * time.Second,
 	}
@@ -160,23 +167,11 @@ func safeKiroSettingValueFor(v string, kind settingKind) string {
 	return ""
 }
 
-// parseKiroSettingOutput strips the scope suffix kiro-cli appends to every
-// non-empty setting value ("true (global)", "0 (local)") and returns the bare
-// value. `before != ""` is the guard for a value that is entirely parenthesized,
-// which is a value rather than a suffix.
-func parseKiroSettingOutput(s string) string {
-	s = strings.TrimSpace(s)
-	if before, _, found := strings.CutLast(s, "("); found && before != "" {
-		s = strings.TrimSpace(before)
-	}
-	return s
-}
-
 // settingsListArgs reads every kiro-cli setting in ONE invocation (one flat JSON object).
 var settingsListArgs = []string{"settings", "list", "--format", "json"}
 
-// parseKiroSettingsList maps the settings-list document to the string values the per-key
-// form answers, keeping only allowlisted keys.
+// parseKiroSettingsList maps the settings-list document to string values, keeping only
+// allowlisted keys.
 func parseKiroSettingsList(raw []byte) (map[string]string, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
