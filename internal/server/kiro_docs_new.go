@@ -441,7 +441,7 @@ func newAgentDoc(req *kiroDocNewRequest, _ matcherCheck) (newDoc, error) {
 var hookTriggers = map[string]bool{
 	"PostFileCreate": true, "PostFileSave": true, "PostFileDelete": true,
 	"PreToolUse": true, "PermissionRequest": true, "PostToolUse": true,
-	"UserPromptSubmit": true, "SessionStart": true, "Stop": true,
+	"UserPromptSubmit": true, "SessionStart": true, "Stop": true, "SubagentStop": true,
 	"PreTaskExec": true, "PostTaskExec": true,
 	"PreCompact": true, "PostCompact": true,
 }
@@ -520,7 +520,7 @@ func hookEntryFrom(req *kiroDocNewRequest, accepts matcherCheck) (hookEntry, err
 		entry.Timeout = req.Timeout
 	case hookActionAgent:
 		if marotte.HookTriggerRunsCommandsOnly(req.Trigger) {
-			return hookEntry{}, fieldError("Permission Request hooks can only run a command.")
+			return hookEntry{}, fieldError("This trigger's hooks can only run a command.")
 		}
 		if content == "" {
 			return hookEntry{}, fieldError("Instructions are required for the Ask Kiro action.")

@@ -86,7 +86,7 @@ const TURN_OPEN_SOURCE_NAMES = ["prompt", "wire_turn_start", "empty_retry", "eve
 const TURN_OUTCOMES = ["running", "completed", "cancelled", "interrupted", "failed", "refused", "unknown", "empty"] as const;
 const TURN_REVERT_CAUSES = ["rewind"] as const;
 const WAKE_NOTES = ["network", "network_lost", "repeat_cap"] as const;
-const WAKE_REASONS = ["step_message", "run_finished", "rewake", "job_ended", "unknown"] as const;
+const WAKE_REASONS = ["step_message", "run_finished", "rewake", "job_ended", "job_check_in", "unknown"] as const;
 const WHOAMI_STATES = ["signed_in", "signed_out", "unavailable"] as const;
 
 export const decodeAccountUsage: Decoder<AccountUsage> = (v) => {
@@ -1093,7 +1093,6 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     output_style: reqStr(o, "output_style", "$.effective_settings"),
     workflow_launch: reqStr(o, "workflow_launch", "$.effective_settings"),
     workflow_creator_effort: reqStr(o, "workflow_creator_effort", "$.effective_settings"),
-    chat_awareness_mode: reqStr(o, "chat_awareness_mode", "$.effective_settings"),
     knowledge_index_type: reqStr(o, "knowledge_index_type", "$.effective_settings"),
     knowledge_include_patterns: own(o, "knowledge_include_patterns") === null ? [] : decodeArray(own(o, "knowledge_include_patterns"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.effective_settings.knowledge_include_patterns"),
     knowledge_exclude_patterns: own(o, "knowledge_exclude_patterns") === null ? [] : decodeArray(own(o, "knowledge_exclude_patterns"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.effective_settings.knowledge_exclude_patterns"),

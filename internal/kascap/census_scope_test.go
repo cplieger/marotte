@@ -37,3 +37,35 @@ func TestComputedResolverKeys_ReadsTheLiteralKeyAtEachCallSite(t *testing.T) {
 		t.Errorf("computedResolverKeys(%q) = %v, want %v", src, got, want)
 	}
 }
+
+// A key read through a flag helper taking the key as a parameter, the 3.8.0 declaresKiroFlag shape; a
+// look-alike whose Reflect.get reads another local names no key.
+func TestFlagHelperKeys_ReadsTheLiteralKeyAtEachCallSite(t *testing.T) {
+	src := `function Pxr(t,e){let n=t.clientCapabilities?._meta?.kiro;return n!==null&&typeof n=="object"&&Reflect.get(n,e)===!0}` +
+		`function Ixr(t){return Pxr(t,"configurationState")}function Its(t){return Pxr(t,"environmentChanges")}` +
+		`function Q(t,e){let n=t.clientCapabilities?._meta?.kiro;return n!==null&&typeof n=="object"&&Reflect.get(o,e)===!0}` +
+		`function R(t){return Q(t,"decoy")}`
+	if got, want := flagHelperKeys(src), []string{"configurationState", "environmentChanges"}; !slices.Equal(got, want) {
+		t.Errorf("flagHelperKeys = %v, want %v", got, want)
+	}
+}
+
+// The 3.8.0 experiment-gate shape: the resolver reads each gate's settingKey off the request's settings, so the key
+// is the literal at the gate's declaration; a look-alike factory with another name declares none.
+func TestGateSettingKeys_ReadsEachGateKey(t *testing.T) {
+	src := `a(Ryr,"defineExperimentGate");iel=Ryr({settingKey:"vibeToDefaultV2Routing"}),Iyr=[iel];` +
+		`Q({settingKey:"decoy"});function D8t(t){let e={};for(let n of Iyr){let r=AH(t.settings,n.settingKey),i=r??n.resolve()}}`
+	if got, want := gateSettingKeys(t, src), []string{"vibeToDefaultV2Routing"}; !slices.Equal(got, want) {
+		t.Errorf("gateSettingKeys = %v, want %v", got, want)
+	}
+}
+
+// The session builder's shape: a destructured clientMeta member renamed to a local is read in the binding's
+// block; an object literal passing clientMeta on, and a read of the same name past the block, name no key.
+func TestAliasedMetaKeys_ReadsTheDestructuredLocal(t *testing.T) {
+	src := `function Aya(t){let{homeDir:_,clientMeta:x,capabilities:C}=t;return f({checksAutoApprovals:x?.checksAutoApprovals===!0,h:x.hooks})}` +
+		`function B(t){return g({clientMeta:x,y:x.decoy})}function C(x){return x.outside}`
+	if got, want := aliasedMetaKeys(src), []string{"checksAutoApprovals", "hooks"}; !slices.Equal(got, want) {
+		t.Errorf("aliasedMetaKeys = %v, want %v", got, want)
+	}
+}

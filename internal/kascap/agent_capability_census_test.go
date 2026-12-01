@@ -27,12 +27,9 @@ var (
 		`\("sendMessage","deliveryLimit",\{min:(` + jsIdent + `),max:(` + jsIdent + `)\}\)\}`)
 	creatorEffortRowRe  = regexp.MustCompile(`workflowsCreatorEffort:` + jsIdent + `\("workflowsCreatorEffort",(` + jsIdent + `),`)
 	creatorEffortWireRe = regexp.MustCompile(`=` + jsIdent + `\("workflows","creatorEffort"\)`)
-	awarenessModeRowRe  = regexp.MustCompile(`=` + jsIdent + `\("sessionToolsAwarenessMode",(` + jsIdent + `),`)
-	awarenessModeWireRe = regexp.MustCompile(`let (` + jsIdent + `)=` + jsIdent + `\.awareness;return!` + jsIdent + `\((` + jsIdent +
-		`)\)\|\|(` + jsIdent + `)\.mode===void 0`)
-	infraSafetyRowRe   = regexp.MustCompile(`infraSafety:` + jsIdent + `\("infraSafety",(` + jsIdent + `),`)
-	knowledgeWireRe    = regexp.MustCompile(`\{key:` + jsIdent + `\.knowledge([A-Za-z]+),wire:` + jsIdent + `\("knowledge","([A-Za-z]+)"\)\}`)
-	knowledgeChunkWire = regexp.MustCompile(`\{keys:\["knowledge"\],read:` + jsIdent + `\(` + jsIdent + `=>\{let ` + jsIdent + `=` + jsIdent +
+	infraSafetyRowRe    = regexp.MustCompile(`infraSafety:` + jsIdent + `\("infraSafety",(` + jsIdent + `),`)
+	knowledgeWireRe     = regexp.MustCompile(`\{key:` + jsIdent + `\.knowledge([A-Za-z]+),wire:` + jsIdent + `\("knowledge","([A-Za-z]+)"\)\}`)
+	knowledgeChunkWire  = regexp.MustCompile(`\{keys:\["knowledge"\],read:` + jsIdent + `\(` + jsIdent + `=>\{let ` + jsIdent + `=` + jsIdent +
 		`\.knowledge;if\(!` + jsIdent + `\(` + jsIdent + `\)\)return ` + jsIdent + `;let\{chunkSize:` + jsIdent + `,chunkOverlap:` + jsIdent + `\}=`)
 	knowledgeTableRe    = regexp.MustCompile(`(` + jsIdent + `)=\[\{key:` + jsIdent + `\.knowledge,wire:`)
 	knowledgeChunkRowRe = regexp.MustCompile(`knowledgeChunking:` + jsIdent + `\("knowledgeChunking",(` + jsIdent + `),(` + jsIdent + `),`)
@@ -42,9 +39,8 @@ var (
 	indexNormalizeRe = regexp.MustCompile(`function ` + jsIdent + `\((` + jsIdent + `)\)\{return (` + jsIdent + `)==="fast"\?"fast":"best"\}`)
 	matchesIncludeRe = regexp.MustCompile(`function ` + jsIdent + `\(` + jsIdent + `,(` + jsIdent + `)\)\{return!(` + jsIdent + `)\|\|(` +
 		jsIdent + `)\.some\(`)
-	memoryOptInReadRe = regexp.MustCompile(`resolveMemoryEnabled\(` + jsIdent + `,(` + jsIdent + `)\)\{let (` + jsIdent +
-		`)=this\.clientMeta\?\.settings\?\?\{\};return ` + jsIdent + `\(\{[^{}]*,userOptIn:(` + jsIdent + `)==="legacy"&&(` +
-		jsIdent + `)\((` + jsIdent + `)\)\?!1:void 0\}\)`)
+	memoryOptInReadRe = regexp.MustCompile(`resolveMemoryEnabled\((` + jsIdent + `)\)\{return (` + jsIdent + `)\(\{userOptIn:(` +
+		jsIdent + `)==="legacy"&&(` + jsIdent + `)\(this\.clientMeta\?\.settings\)\?!1:void 0\}\)\}`)
 	memoryOptOutRe = regexp.MustCompile(`function (` + jsIdent + `)\((` + jsIdent + `)\)\{return typeof (` + jsIdent +
 		`)!="object"\|\|(` + jsIdent + `)===null\|\|!Object\.hasOwn\((` + jsIdent + `),"userMemoryOptIn"\)\?!1:!` + jsIdent +
 		`\((` + jsIdent + `),"userMemoryOptIn"\)\}`)
@@ -52,16 +48,15 @@ var (
 		`)\.source==="explicit"\)return\{[^;]*origin:"request"\};if\((` + jsIdent + `)\.optsOut\)return\{choice:\{config:` + jsIdent +
 		`\(\{\.\.\.(` + jsIdent + `)\.config,mode:"disabled"\}\),source:"explicit"\},origin:"optOut"\};let (` + jsIdent + `)=` +
 		`await (` + jsIdent + `)\.read\(\);return\{choice:(` + jsIdent + `),origin:`)
-	memoryOptInVetoRe = regexp.MustCompile(`userOptIn:(` + jsIdent + `)\}=` + jsIdent + `;return ` + jsIdent + `\(\{treatment:` +
-		jsIdent + `,` + jsIdent + `:` + jsIdent + `\}\)\?(` + jsIdent + `)===!1\?\(` + jsIdent + `\("disabledByOptOut"\),!1\):\(` +
-		jsIdent + `\("enabled"\),!0\)`)
+	memoryOptInVetoRe = regexp.MustCompile(`function (` + jsIdent + `)\((` + jsIdent + `)\)\{return (` + jsIdent +
+		`)\.userOptIn===!1\?\(` + jsIdent + `\("disabledByOptOut"\),!1\):\(` + jsIdent + `\("enabled"\),!0\)\}`)
 	memorySourceRe = regexp.MustCompile(`captureMemoryConfig\((` + jsIdent + `)\)\{let (` + jsIdent + `)=typeof (` + jsIdent +
 		`)=="object"&&[^,]*\?(` + jsIdent + `)\.settings:void 0,.*?,(` + jsIdent + `)=` + jsIdent + `\((` + jsIdent +
 		`)=>\{[^{}]*let (` + jsIdent + `)=(` + jsIdent + `)\.memory;[^{}]*hasOwnProperty\.call\((` + jsIdent +
 		`),"mode"\)[^{}]*\},"hasPreference"\);return\{[^{}]*\b(?:memoryConfigS|s)ource:(` + jsIdent + `)\((` + jsIdent +
 		`)\)\|\|` + jsIdent + `\(` + jsIdent + `\)\?"explicit":"legacy"`)
-	sessionlessMemoryGateRe = regexp.MustCompile(`\?` + jsIdent + `\.memoryEnabled:this\.resolveMemoryEnabled\(this\.buildFeatureConfigRegistry\(` +
-		jsIdent + `\),"legacy"\)\)\)throw new ` + jsIdent + `\("Memory is not enabled\."\)`)
+	sessionlessMemoryGateRe = regexp.MustCompile(`\?` + jsIdent + `\.memoryEnabled:this\.resolveMemoryEnabled\("legacy"\)\)\)throw new ` +
+		jsIdent + `\("Memory is not enabled\."\)`)
 	lspServerRowRe  = regexp.MustCompile(`([a-z]+):\{name:"([a-z-]+)",command:"[a-z-]+",args:`)
 	languageLabelRe = regexp.MustCompile(`(?m)^  \["([a-z-]+)", "[^"]+"\],$`)
 )
@@ -169,38 +164,6 @@ func TestCreatorEffortVocabularyMatchesTheBundle(t *testing.T) {
 		}
 		if len(findAround(creatorEffortWireRe, `("workflows","creatorEffort")`, b.src)) != 1 {
 			t.Error(`the bundle has no one wire reader <f>("workflows","creatorEffort"); creatorEffort would ride a member KAS does not read`)
-		}
-	})
-}
-
-// TestAwarenessModeMatchesTheBundle pins the sessionToolsAwarenessMode vocabulary chat_awareness_mode offers and its
-// wire member settings.sessionTools.awareness.mode: KAS reads any other value as malformed and keeps its default.
-func TestAwarenessModeMatchesTheBundle(t *testing.T) {
-	forEachBundle(t, func(t *testing.T, b bundle) {
-		ident := discoverOneAround(t, "sessionToolsAwarenessMode registry row", awarenessModeRowRe, `("sessionToolsAwarenessMode",`, b.src)
-		modes, err := stringArrayBinding(b.src, ident)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range modes {
-			if !settings.ValidChatAwarenessMode(m) {
-				t.Errorf("kiro-cli's awareness mode %q is not a value chat_awareness_mode accepts", m)
-			}
-		}
-		for _, m := range settings.ChatAwarenessModes() {
-			if !slices.Contains(modes, m) {
-				t.Errorf("chat_awareness_mode accepts %q, which kiro-cli's %v does not", m, modes)
-			}
-		}
-		readers := 0
-		for _, m := range findAround(awarenessModeWireRe, `.awareness;return!`, b.src) {
-			if n := b.src[m[2]:m[3]]; b.src[m[4]:m[5]] == n && b.src[m[6]:m[7]] == n {
-				readers++
-			}
-		}
-		if readers != 1 {
-			t.Errorf("found %d wire readers `let <n>=<e>.awareness;return!<f>(<n>)||<n>.mode===void 0`, want 1; mode would ride a member KAS does not read",
-				readers)
 		}
 	})
 }
@@ -327,16 +290,17 @@ func TestKnowledgeTuningMatchesTheBundle(t *testing.T) {
 // TestUserMemoryOptInIsALegacyVeto pins why userMemoryOptIn stays withheld with no Settings row. A chat or run session
 // sends no settings.memory, so captureMemoryConfig marks it legacy and chooseSessionMemory reaches the opt-out, where
 // false would replace the device Memory choice with disabled, before the device read. True grants nothing:
-// resolveMemoryEnabled reads the key for a legacy source only as false, after the experiment's eligibility. The
-// sessionless _kiro/memory gate the Memories tab passes resolves as legacy, so false would refuse that tab.
+// resolveMemoryEnabled reads the key for a legacy source only as false, and its gate enables memory for anything else.
+// The sessionless _kiro/memory gate the Memories tab passes resolves as legacy, so false would refuse that tab.
 func TestUserMemoryOptInIsALegacyVeto(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
-		read := false
+		gates := map[string]bool{}
 		for _, m := range findAround(memoryOptInReadRe, `==="legacy"&&`, b.src) {
-			source, settings, optsOut := b.src[m[2]:m[3]], b.src[m[4]:m[5]], b.src[m[8]:m[9]]
-			read = read || (b.src[m[6]:m[7]] == source && b.src[m[10]:m[11]] == settings && optsOutOfMemory(b.src, optsOut))
+			if b.src[m[2]:m[3]] == b.src[m[6]:m[7]] && optsOutOfMemory(b.src, b.src[m[8]:m[9]]) {
+				gates[b.src[m[4]:m[5]]] = true
+			}
 		}
-		if !read {
+		if len(gates) != 1 {
 			t.Error(`resolveMemoryEnabled no longer reads userMemoryOptIn from clientMeta.settings only when the source is "legacy", ` +
 				"and only as false when the key is present and off; re-read what the key now does to a marotte chat, which is legacy")
 		}
@@ -354,11 +318,11 @@ func TestUserMemoryOptInIsALegacyVeto(t *testing.T) {
 
 		veto := false
 		for _, m := range findAround(memoryOptInVetoRe, `("disabledByOptOut")`, b.src) {
-			veto = veto || b.src[m[2]:m[3]] == b.src[m[4]:m[5]]
+			veto = veto || (gates[b.src[m[2]:m[3]]] && b.src[m[4]:m[5]] == b.src[m[6]:m[7]])
 		}
 		if !veto {
-			t.Error("the memory gate no longer reads the opt-in only as `optIn===false` after the experiment's eligibility; " +
-				"re-read whether userMemoryOptIn can now turn memory on")
+			t.Error("resolveMemoryEnabled's gate no longer reads the opt-in only as `userOptIn===!1`, enabling memory otherwise; " +
+				"re-read whether userMemoryOptIn can now turn memory on or off another way")
 		}
 
 		explicit := false

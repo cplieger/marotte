@@ -440,6 +440,37 @@ describe("the Permission Request trigger", () => {
   });
 });
 
+describe("the Subagent Stop trigger", () => {
+  it("follows Agent Stop, matches agent names and runs only a command", async () => {
+    answer(201, { path: "p" });
+    const form = openForm("hooks");
+    const lifecycle = [
+      ...labelled(form, "Trigger").querySelectorAll(
+        'optgroup[label="Prompt & Lifecycle Hooks"] option',
+      ),
+    ];
+    expect(lifecycle.map((o) => o.textContent)).toEqual([
+      "Prompt Submit",
+      "Session Start",
+      "Agent Stop",
+      "Subagent Stop",
+    ]);
+    setValue(labelled(form, "Title"), "Review helper");
+    setValue(labelled(form, "Action"), "agent");
+    setValue(labelled(form, "Trigger"), "SubagentStop");
+    expect(labels(form)).toContain("Agent name pattern");
+    setValue(labelled(form, "Agent name pattern"), "*");
+    setValue(labelled(form, "Command to execute"), "./check.sh");
+    submit(form);
+    await vi.waitFor(() => {
+      expect(onCreated).toHaveBeenCalled();
+    });
+    expect(posted().body).toEqual(
+      expect.objectContaining({ trigger: "SubagentStop", matcher: "*", action: "command" }),
+    );
+  });
+});
+
 describe("the spec form", () => {
   it("starts kiro-cli's spec chat with the description as the shown message", () => {
     const form = openForm("specs");

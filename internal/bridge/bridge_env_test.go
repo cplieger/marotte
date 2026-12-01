@@ -395,15 +395,6 @@ func spawnEnvDump(t *testing.T, opts *marotte.EngineOpts) []string {
 	return strings.Split(string(dump), "\n")
 }
 
-// The session door's memory mode is the one memory switch, so the engine leaves the memory arm to AWS's ramp.
-func TestStart_ChildEnvironmentPinsNoMemoryArm(t *testing.T) {
-	for _, line := range spawnEnvDump(t, &marotte.EngineOpts{}) {
-		if strings.HasPrefix(line, "KIRO_FEATURE_MEMORY_EXTERNAL_ENABLED=") {
-			t.Errorf("child environment carries %q; the memory arm must follow the ramp", line)
-		}
-	}
-}
-
 // The one engine serves chats, whose titles name History rows, so it never turns KAS's LLM session title off.
 func TestStart_NeverDisablesSessionTitles(t *testing.T) {
 	for _, line := range spawnEnvDump(t, &marotte.EngineOpts{Knowledge: true, DisableTelemetry: true}) {

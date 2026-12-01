@@ -132,9 +132,7 @@ While the setting is on, each chat has its own **Messages between chats** switch
 
 **Messages per exchange**, below the switch and shown while it is on, caps how many messages two chats' agents can pass back and forth in one exchange, from 1 to 500, 50 by default as in kiro-cli. A change applies after the agent engine restarts.
 
-**Search other chats**, the next switch, lets the agent browse and search your other chats by branch, file or topic and read each one's saved summary: what it decided, which files it changed and what its workflows produced. It is off by default, as in kiro-cli, and a change reaches a chat at its next message or when you open it.
-
-**Search method**, below the switch and shown while it is on, says how the agent reads your other chats. **Browse and read**, which **Default** picks today, lets it list and search them and read each one's summary itself. **Ask a question** gives it one tool instead, which asks a hidden helper to read your other chats and answer, citing the chats it used. That keeps their text out of the chat, but each question spends extra model calls. A change applies only to chats you start after it.
+**Search other chats**, the next switch, lets the agent browse and search your other chats by branch, file or topic and read each one's saved summary: what it decided, which files it changed and what its workflows produced. It can also ask a hidden helper a question about your other chats, which reads them and answers citing the chats it used. That keeps their text out of the chat, but each question spends extra model calls. The switch is off by default, as in kiro-cli, and a change reaches a chat at its next message or when you open it.
 
 ## Knowledge index settings
 
