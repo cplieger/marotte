@@ -496,9 +496,9 @@ export interface ByLeaf {
 }
 
 /**
- * Caller marks a message a program sent through marotte's API, or a Bot's rule sent, rather than one the user typed
- * in its page; a message with no Caller is the user's own. Label is the name the sender gave itself, "" when it gave
- * none.
+ * Caller marks a message a program sent through marotte's API, a Bot's rule sent, or marotte sent on its own, rather
+ * than one the user typed in its page; a message with no Caller is the user's own. Label is the name the sender gave
+ * itself, "" when it gave none.
  */
 export interface Caller {
   kind?: string;
