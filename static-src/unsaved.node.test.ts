@@ -66,6 +66,14 @@ const HELD_BY: Readonly<Record<string, string>> = {
   "#native-rule-exclude": "permissions-ui.ts",
   "#agent-ignore-input": "permissions-ui.ts",
   "#agent-dirs-input": "agent-dirs-ui.ts",
+  "#ssh-generate-name": "ssh-hosts.ts",
+  "#ssh-import-key": "ssh-hosts.ts",
+  "#ssh-import-name": "ssh-hosts.ts",
+  "#ssh-host-alias": "ssh-hosts.ts",
+  "#ssh-host-hostname": "ssh-hosts.ts",
+  "#ssh-host-user": "ssh-hosts.ts",
+  "#ssh-host-port": "ssh-hosts.ts",
+  "#ssh-host-note": "ssh-hosts.ts",
 };
 
 /** The input types a person types text into. A type the source computes counts as text. */
