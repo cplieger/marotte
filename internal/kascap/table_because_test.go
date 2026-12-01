@@ -678,6 +678,25 @@ allow into a session/request_permission carrying _meta.kiro.autoApproval {decisi
 marotte's approval card does not read autoApproval, so declaring it would ask the user
 about every call the classifier already approved on the Approve for me profile.
 Sending it needs a card that shows an auto-approval as Kiro's decision with a veto first.`,
+	"object.mcpApps": `WITHHELD. kiro-cli 3.8.0 reads _meta.kiro.mcpApps through rendersMcpApps: an object whose
+mimeTypes array holds "text/html;profile=mcp-app". A declaring client gets _meta.kiro.mcpApp
+{serverName, toolName, resourceUri, result} on the tool_call_update of an MCP tool with a ui://
+resource, live and on replay (withoutMcpApp strips it for any other client), and fetches the app's
+HTML with _kiro/mcp/getResource. marotte has no MCP app host (a sandboxed frame and its bridge), so
+the field would arrive on a card that drops it. Sending it needs that host first.`,
+	"capability.subagentSessions": `WITHHELD. kiro-cli 3.8.0 reads _meta.kiro.subagentSessions === true and, for a
+declaring client with background jobs on, opens each top-level invoke_sub_agent run (no spec task,
+not spec generation) as its own session: role subagent, its own lease and frames, listed by
+session/list filter.subagentOf and promptable to redirect it. marotte reads a subagent's frames
+on the parent's session by agentSubtaskId and has no view for a child session, so declaring it
+would move every subagent's work off the chat. Sending it needs a subagent transcript first.`,
+	"setting.codeReview": `WITHHELD, so KAS's own settings layers decide, and its registry default is off
+(codeReview in its settings table, read at initialize and recorded per session as
+codeReviewEnabled). On, KAS adds the code_review tool, which sends the session's redacted change
+set to the hosted review service behind an approval, plus _kiro/codeReview/list and get and the
+_kiro/codeReview/changed notification; a finished review wakes the session. marotte shows no
+review list or findings, so the result would reach only the model. Sending it needs a Settings row
+and a review view first.`,
 	"capability.sharedModelPicker": `SENT true. kiro-cli 3.8.0 reads _meta.kiro.sharedModelPicker === true in one place,
 pickerForModelOption: with its model_picker experiment on, an undeclaring client's Model select
 leaves out every model the account hid in another Kiro client (keeping the default, Auto and the

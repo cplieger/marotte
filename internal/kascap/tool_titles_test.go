@@ -96,7 +96,7 @@ var toolIDRoutedNameRe = regexp.MustCompile(`[\w$]+\(([\w$]+),"isToolIdRoutedAct
 // membership function, each discovery unique; ok is false when any step finds none or several.
 func toolIDMetaSet(src string) (members []string, ok bool) {
 	// The two class-led patterns run through findAround on their literal; the function step opens on one.
-	only := func(re *regexp.Regexp, lit string) []string {
+	only := func(re *regexp.Regexp, lit string) ([]string, int) {
 		var m [][]int
 		if lit == "" {
 			m = re.FindAllStringSubmatchIndex(src, -1)
@@ -104,24 +104,23 @@ func toolIDMetaSet(src string) (members []string, ok bool) {
 			m = findAround(re, lit, src)
 		}
 		if len(m) != 1 {
-			return nil
+			return nil, 0
 		}
-		return submatches(src, m)
+		return submatches(src, m), m[0][0]
 	}
-	fn := only(toolIDRoutedNameRe, `,"isToolIdRoutedActionType")`)
+	fn, _ := only(toolIDRoutedNameRe, `,"isToolIdRoutedActionType")`)
 	if fn == nil {
 		return nil, false
 	}
-	set := only(regexp.MustCompile(`function `+regexp.QuoteMeta(fn[1])+`\(t\)\{return ([\w$]+)\.has\(t\)\}`), "")
+	set, _ := only(regexp.MustCompile(`function `+regexp.QuoteMeta(fn[1])+`\(t\)\{return ([\w$]+)\.has\(t\)\}`), "")
 	if set == nil {
 		return nil, false
 	}
-	list := only(regexp.MustCompile(`[,;\s]`+regexp.QuoteMeta(set[1])+`=new Set\(\[((?:(?:"[a-z_]+"|[\w$]+),?)+)\]\)`),
+	list, use := only(regexp.MustCompile(`[,;\s]`+regexp.QuoteMeta(set[1])+`=new Set\(\[((?:(?:"[a-z_]+"|[\w$]+),?)+)\]\)`),
 		set[1]+`=new Set([`)
 	if list == nil {
 		return nil, false
 	}
-	use := strings.Index(src, set[1]+`=new Set([`)
 	for member := range strings.SplitSeq(list[1], ",") {
 		if name, quoted := strings.CutPrefix(member, `"`); quoted {
 			members = append(members, strings.TrimSuffix(name, `"`))
@@ -193,6 +192,12 @@ func TestToolIDMetaSetExtractor(t *testing.T) {
 		`var Ain="...",zGl=new Set(["disclose_context","create_diagram",zIe]);function zW(t){return zGl.has(t)}a(zW,"isToolIdRoutedActionType");`
 	if got, ok := toolIDMetaSet(bound); !ok || !slices.Equal(got, []string{"disclose_context", "create_diagram", "run_subagent_session"}) {
 		t.Errorf("a member bound to a name: toolIDMetaSet = %v, %v; want it resolved to its string", got, ok)
+	}
+	// A set whose name ends with the real set's name, and a local of the member's name in a scope closed before the
+	// real set, both precede it: the member resolves at the real set's position.
+	suffixed := `var azGl=new Set(["other"]);function q(){let zIe="decoy"}` + bound
+	if got, ok := toolIDMetaSet(suffixed); !ok || !slices.Equal(got, []string{"disclose_context", "create_diagram", "run_subagent_session"}) {
+		t.Errorf("a suffix-colliding set first: toolIDMetaSet = %v, %v; want the real set's members", got, ok)
 	}
 	want := []string{"disclose_context", "create_diagram"}
 	for name, src := range map[string]string{"set beside its function": adjacent, "set hoisted into a lazy module": hoisted} {

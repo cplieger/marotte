@@ -63,9 +63,12 @@ var (
 		`)=="object"&&Reflect\.get\((` + jsIdent + `),(` + jsIdent + `)\)===!0\}`)
 
 	// gateSettingReadRe is the experiment-gate resolver reading each gate's key off the request's settings first,
-	// `for(let n of G){let r=f(t.settings,n.settingKey),...`; groups 1 and 2 must be the one loop variable.
-	gateSettingReadRe = regexp.MustCompile(`for\(let (` + jsIdent + `) of ` + jsIdent + `\)\{let ` + jsIdent + `=` + jsIdent +
+	// `for(let n of G){let r=f(t.settings,n.settingKey),...`; group 2 is the gate array, and groups 1 and 3 must be
+	// the one loop variable.
+	gateSettingReadRe = regexp.MustCompile(`for\(let (` + jsIdent + `) of (` + jsIdent + `)\)\{let ` + jsIdent + `=` + jsIdent +
 		`\(` + jsIdent + `\.settings,(` + jsIdent + `)\.settingKey\)`)
+	gateKeyMemberRe = regexp.MustCompile(`[{,]settingKey:"(` + jsIdent + `)"`)
+	identLiteralRe  = regexp.MustCompile(`^["'](` + jsIdent + `)["']$`)
 	// gateFactoryRe names defineExperimentGate, whose calls declare each gate's settingKey.
 	gateFactoryRe = regexp.MustCompile(identStart + jsIdent + `\((` + jsIdent + `),"defineExperimentGate"\)`)
 
@@ -79,20 +82,12 @@ var (
 			jsIdent + `\.enabled\s*:\s*!1\s*\}`,
 	)
 
-	// settingEnabledRe is the direct settings gate (absent means false) for a bundle that still
-	// spells the callee out.
-	settingEnabledRe = regexp.MustCompile(`isSettingEnabled\([^,()]*,\s*["'](` + jsIdent + `)["']\)`)
-
 	// featureEnabledFnRe names the mangled isFeatureEnabled wrapper through the model-config
 	// provider method it forwards to.
 	featureEnabledFnRe = regexp.MustCompile(
 		`function\s+(` + jsIdent + `)\s*\(` + jsIdent + `\)\s*\{\s*return\s+` +
 			jsIdent + `\.isFeatureEnabled\(` + jsIdent + `\)\s*\}`,
 	)
-
-	// featureEnabledRe is the FEATURE-FLAG gate: isFeatureEnabled(key) resolves through the model
-	// config, a reader shape the census once missed.
-	featureEnabledRe = regexp.MustCompile(`isFeatureEnabled\(["'](` + jsIdent + `)["']\)`)
 
 	// settingResolverRe is the resolver family, which reads the same block but applies a per-key
 	// default; the receiver is a wildcard.
@@ -503,7 +498,8 @@ of parameters. Re-read the pattern rather than regenerating the fixture.`,
 	bindRe := regexp.MustCompile(`(` + jsIdent + `)\s*=\s*` +
 		regexp.QuoteMeta(param) + `\??\._meta\?\.kiro`)
 	local := discoverOne(t, "the top-level _meta.kiro local in "+name, bindRe, body)
-	return keysIn(regexp.MustCompile(identStart+regexp.QuoteMeta(local)+`\??\.(`+jsIdent+`)`), body)
+	at := bindRe.FindStringSubmatchIndex(body)
+	return scopedReads(body[at[2]:], local)
 }
 
 // initScopeKeys returns the keys read off every local the agent server binds to
@@ -518,7 +514,7 @@ func initScopeKeys(t *testing.T, src string) []string {
 		if scope == "" {
 			t.Fatalf("the _meta.kiro binding at byte %d has no enclosing block within %d bytes", m[0], bindingScopeReach)
 		}
-		keys = append(keys, keysIn(regexp.MustCompile(identStart+regexp.QuoteMeta(local)+`\??\.(`+jsIdent+`)`), scope)...)
+		keys = append(keys, scopedReads(scope, local)...)
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
@@ -534,8 +530,7 @@ func flagHelperKeys(src string) []string {
 		if g[5] != g[2] || g[6] != local || g[7] != local || g[8] != local || g[9] != key {
 			continue
 		}
-		keys = append(keys, keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(g[1])+
-			`\([^,()]*,"(`+jsIdent+`)"\)`), g[1]+"(", src)...)
+		keys = append(keys, literalArgKeys(src, g[1], 1)...)
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
@@ -557,12 +552,192 @@ func aliasedMetaKeys(src string) []string {
 		if !declared || end >= len(src) || src[end] != '=' {
 			continue
 		}
-		local := src[m[2]:m[3]]
-		keys = append(keys, keysIn(regexp.MustCompile(identStart+regexp.QuoteMeta(local)+`\??\.(`+jsIdent+`)`),
-			bindingScope(src, end))...)
+		keys = append(keys, scopedReads(bindingScope(src, end), src[m[2]:m[3]])...)
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
+}
+
+// scopedReads returns the members read off local in scope, which opens where local is bound. A read inside a nested
+// function, catch clause, loop head or block declaration binding the same name is another variable's.
+func scopedReads(scope, local string) []string {
+	shadows := shadowedRanges(scope, local)
+	seen := make(map[string]bool)
+	for _, m := range regexp.MustCompile(identStart+regexp.QuoteMeta(local)+`\??\.(`+jsIdent+`)`).FindAllStringSubmatchIndex(scope, -1) {
+		if !slices.ContainsFunc(shadows, func(r [2]int) bool { return m[2] >= r[0] && m[2] < r[1] }) {
+			seen[scope[m[2]:m[3]]] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// shadowedRanges returns the spans of src where a nested binding of name hides the outer one.
+func shadowedRanges(src, name string) [][2]int {
+	// A member access or an object key is no binding.
+	binds := regexp.MustCompile(`(?:^|[^A-Za-z0-9_$.])` + regexp.QuoteMeta(name) + `(?:[^A-Za-z0-9_$:]|$)`)
+	var out [][2]int
+	for _, at := range literalSites(src, name+"=>", false) {
+		out = append(out, [2]int{at, bodyEnd(src, at+len(name)+2)})
+	}
+	for c := strings.IndexByte(src, ')'); c >= 0; c = nextByte(src, c+1, ')') {
+		start := c + 1
+		switch {
+		case strings.HasPrefix(src[c+1:], "=>"):
+			start = c + 3
+		case !strings.HasPrefix(src[c+1:], "{"):
+			continue
+		}
+		open := matchingParen(src, c)
+		if open < 0 {
+			continue
+		}
+		head := src[open+1 : c]
+		switch word, _ := identBefore(src, open); word {
+		case "if", "while", "switch", "with":
+			continue
+		case "for":
+			if !declarationHead(head) {
+				continue
+			}
+			head, _, _ = strings.Cut(strings.NewReplacer(" of ", ";", " in ", ";").Replace(head), ";")
+		}
+		if binds.MatchString(head) {
+			out = append(out, [2]int{open, bodyEnd(src, start)})
+		}
+	}
+	for _, at := range literalSites(src, name, false) {
+		if end := at + len(name); end < len(src) && isIdentByte(src[end], true) || inParens(src, at) || !declaredHere(src, at, name) {
+			continue
+		}
+		if open := enclosingBrace(src, at); open >= 0 {
+			out = append(out, [2]int{at, open + len(jsBracketed(src, open))})
+		}
+	}
+	return out
+}
+
+func nextByte(src string, from int, b byte) int {
+	if i := strings.IndexByte(src[from:], b); i >= 0 {
+		return from + i
+	}
+	return -1
+}
+
+func declarationHead(head string) bool {
+	return slices.ContainsFunc([]string{"let", "const", "var"}, func(kw string) bool {
+		rest, ok := strings.CutPrefix(head, kw)
+		return ok && rest != "" && !isIdentByte(rest[0], true)
+	})
+}
+
+// declaredHere reports whether name at at is declared by let, const or var, alone (`let x;`) or in a chain.
+func declaredHere(src string, at int, name string) bool {
+	if at > 0 && src[at-1] == ' ' && declarationKeywordBefore(src, at-1) {
+		return true
+	}
+	rest := src[at+len(name):]
+	return strings.HasPrefix(rest, "=") && !strings.HasPrefix(rest, "==") && !bareAssignment(src, at)
+}
+
+// inParens reports whether at sits inside an unclosed `(` of its block, such as a for head.
+func inParens(src string, at int) bool {
+	depth := 0
+	for i := at - 1; i >= 0; i-- {
+		switch src[i] {
+		case '"', '\'', '`':
+			i = jsStringStart(src, i)
+		case ')', ']', '}':
+			depth++
+		case '(', '[', '{':
+			if depth--; depth < 0 {
+				return src[i] == '('
+			}
+		}
+	}
+	return false
+}
+
+// matchingParen returns the index of the `(` the `)` at close closes, or -1.
+func matchingParen(src string, close int) int {
+	depth := 0
+	for i := close; i >= 0; i-- {
+		switch src[i] {
+		case '"', '\'', '`':
+			i = jsStringStart(src, i)
+		case ')', ']', '}':
+			depth++
+		case '(', '[', '{':
+			if depth--; depth == 0 {
+				if src[i] == '(' {
+					return i
+				}
+				return -1
+			}
+		}
+	}
+	return -1
+}
+
+// bodyEnd returns where the function body starting at start ends: its block, or an arrow's expression, which runs
+// to the first `,`, `;` or unmatched closer.
+func bodyEnd(src string, start int) int {
+	if start < len(src) && src[start] == '{' {
+		return start + len(jsBracketed(src, start))
+	}
+	depth := 0
+	for i := start; i < len(src); i++ {
+		switch src[i] {
+		case '"', '\'', '`':
+			i = jsStringEnd(src, i)
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth--; depth < 0 {
+				return i
+			}
+		case ',', ';':
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(src)
+}
+
+// literalArgKeys returns the identifier-shaped string literal passed as argument n at each call of fn.
+func literalArgKeys(src, fn string, n int) []string {
+	seen := make(map[string]bool)
+	for _, at := range literalSites(src, fn+"(", true) {
+		if args := callArgs(src, at+len(fn)); n < len(args) {
+			if m := identLiteralRe.FindStringSubmatch(strings.TrimSpace(args[n])); m != nil {
+				seen[m[1]] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// callArgs returns the top-level arguments of the call whose `(` is at open, nil when it does not close.
+func callArgs(src string, open int) []string {
+	var args []string
+	depth, start := 0, open+1
+	for i := open; i < len(src); i++ {
+		switch src[i] {
+		case '"', '\'', '`':
+			i = jsStringEnd(src, i)
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth--; depth == 0 {
+				return append(args, src[start:i])
+			}
+		case ',':
+			if depth == 1 {
+				args, start = append(args, src[start:i]), i+1
+			}
+		}
+	}
+	return nil
 }
 
 // enclosingBrace returns the index of the innermost `{` whose balanced block holds pos, or -1.
@@ -595,15 +770,9 @@ func readSettingKeys(t *testing.T, src string) []string {
 	featureFn := discoverOne(t, "the isFeatureEnabled wrapper", featureEnabledFnRe, src)
 
 	direct := requireNonEmpty(t, "isSettingEnabled calls", slices.Concat(
-		keysIn(settingEnabledRe, src),
-		keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(settingFn)+
-			`\([^,()]*,\s*["'](`+jsIdent+`)["']\)`), settingFn+"(", src),
-	))
+		literalArgKeys(src, "isSettingEnabled", 1), literalArgKeys(src, settingFn, 1)))
 	features := requireNonEmpty(t, "isFeatureEnabled calls", slices.Concat(
-		keysIn(featureEnabledRe, src),
-		keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(featureFn)+
-			`\(["'](`+jsIdent+`)["']\)`), featureFn+"(", src),
-	))
+		literalArgKeys(src, "isFeatureEnabled", 0), literalArgKeys(src, featureFn, 0)))
 	resolved := requireNonEmpty(t, "settings resolvers", keysAround(settingResolverRe, ".data.", src))
 	destructured := requireNonEmpty(t, "destructuring resolvers", keysAround(settingDestructureRe, ".data.", src))
 	computed := requireNonEmpty(t, "computed-member resolver calls", computedResolverKeys(t, src))
@@ -616,21 +785,40 @@ func readSettingKeys(t *testing.T, src string) []string {
 	return slices.Compact(all)
 }
 
-// gateSettingKeys returns each experiment gate's settingKey, which the gate resolver reads off the request's
-// settings through the gate, never as a literal at the read; it fails when that read is gone.
+// gateSettingKeys returns the settingKey of each experiment gate in the array the gate resolver loops over, which it
+// reads off the request's settings through the gate, never as a literal at the read; it fails when a step is gone.
 func gateSettingKeys(t *testing.T, src string) []string {
 	t.Helper()
-	reads := 0
+	var arrays []string
 	for _, m := range gateSettingReadRe.FindAllStringSubmatch(src, -1) {
-		if m[1] == m[2] {
-			reads++
+		if m[1] == m[3] {
+			arrays = append(arrays, m[2])
 		}
 	}
-	if reads != 1 {
-		t.Fatalf("found %d experiment-gate resolvers reading the request's settings, want 1; re-read the gate resolver", reads)
+	if len(arrays) != 1 {
+		t.Fatalf("found %d experiment-gate resolvers reading the request's settings, want 1; re-read the gate resolver", len(arrays))
 	}
+	sites := literalSites(src, arrays[0]+"=[", false)
+	if len(sites) != 1 {
+		t.Fatalf("gate array %s: found %d `%s=[` assignments, want 1", arrays[0], len(sites), arrays[0])
+	}
+	list := jsBracketed(src, sites[0]+len(arrays[0])+1)
 	factory := discoverOne(t, "defineExperimentGate", gateFactoryRe, src)
-	return keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(factory)+`\(\{settingKey:"(`+jsIdent+`)"\}\)`), factory+"(", src)
+	var keys []string
+	for gate := range strings.SplitSeq(strings.Trim(list, "[]"), ",") {
+		decls := literalSites(src, gate+"="+factory+"(", false)
+		if identAt(gate, 0) != gate || len(decls) != 1 {
+			t.Fatalf("gate %q in %s: found %d `%s=%s(` declarations, want one gate built by the factory", gate, arrays[0], len(decls), gate, factory)
+		}
+		obj := jsBracketed(src, decls[0]+len(gate)+1+len(factory)+1)
+		m := gateKeyMemberRe.FindAllStringSubmatch(obj, -1)
+		if len(m) != 1 {
+			t.Fatalf("gate %s: found %d settingKey members in %q, want 1", gate, len(m), obj)
+		}
+		keys = append(keys, m[0][1])
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
 }
 
 // wireFactoryKeys returns the literal keys passed to the settings registry's reader factories.
@@ -638,7 +826,7 @@ func wireFactoryKeys(t *testing.T, src string) []string {
 	t.Helper()
 	var keys []string
 	for _, fn := range requireNonEmpty(t, "wire-reader factories", wireFactories(src)) {
-		keys = append(keys, keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(fn)+`\("(`+jsIdent+`)"`), fn+"(", src)...)
+		keys = append(keys, literalArgKeys(src, fn, 0)...)
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
@@ -659,7 +847,7 @@ func wireFactories(src string) []string {
 func computedResolverKeys(t *testing.T, src string) []string {
 	t.Helper()
 	fn := discoverOne(t, "the computed-member settings resolver", settingComputedFnRe, src)
-	return keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(fn)+`\([^,()]*,\s*["'](`+jsIdent+`)["']`), fn+"(", src)
+	return literalArgKeys(src, fn, 1)
 }
 
 // A withheld row counts as declared: recording a deliberate omission is the table's job.
