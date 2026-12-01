@@ -484,7 +484,7 @@ interface HookLike {
   disabled_reason?: string;
   file_path?: string;
   index?: number;
-  scan_name?: string;
+  scan_name: string;
   trigger?: string;
   command?: string;
   prompt?: string;
@@ -492,10 +492,13 @@ interface HookLike {
   matcher_warning?: string;
 }
 
+/** `scan_name` follows `name` unless a case sets it: the server sends both on every hook. */
 function wsHook(over: Partial<HookLike> = {}): HookLike {
+  const name = over.name ?? "greet";
   return {
     id: "id-greet",
-    name: "greet",
+    name,
+    scan_name: name,
     enabled: true,
     scope: "workspace",
     file_path: ".kiro/hooks/greet.json",
@@ -1152,6 +1155,40 @@ describe("the Hooks tab: staying current", () => {
     expect(titles()).toEqual(["wave"]);
   });
 
+  // A synthesized row shows its hook's scan name, so a name the scan rewrites (a backtick reads as a quote) keeps
+  // the toggle.
+  it("keeps the toggle on a global hook whose name the scan rewrites", async () => {
+    const { _renderActiveForTest } = await import("./docs.js");
+    const panel = document.querySelector('[data-docs-panel="hooks"]');
+    docsRoute.value = "hooks";
+    _setDocsForTest([]);
+    _setHooksForTest([
+      wsHook({
+        id: "id-g",
+        scope: "global",
+        file_path: "~/.kiro/hooks/g.json",
+        name: "Run `lint`",
+        scan_name: "Run 'lint'",
+      }),
+      wsHook({
+        id: "id-h",
+        scope: "global",
+        file_path: "~/.kiro/hooks/g.json",
+        name: "plain",
+        index: 1,
+      }),
+    ]);
+    _renderActiveForTest();
+    const ids = [...(panel?.querySelectorAll(".hook-toggle") ?? [])].map((t) =>
+      t.closest("[data-hook-id]")?.getAttribute("data-hook-id"),
+    );
+    expect(ids).toEqual(["id-g", "id-h"]);
+    expect([...(panel?.querySelectorAll(".entry-title") ?? [])].map((t) => t.textContent)).toEqual([
+      "Run 'lint'",
+      "plain",
+    ]);
+  });
+
   // The scan defuses a name (a tab reads as a space) and both sides name the same file differently, so each row
   // joins its hook by the hook file's workspace-relative path and the hook's place in it.
   it("gives each toggle its own hook when the scan and /api/hooks spell a name differently", async () => {
@@ -1169,7 +1206,13 @@ describe("the Hooks tab: staying current", () => {
       wsHookDoc({ name: "Run checks", action: "make lint", hook_index: 1 }),
     ]);
     _setHooksForTest([
-      wsHook({ id: "id-tab", name: "Run\tchecks", command: "make check", index: 0 }),
+      wsHook({
+        id: "id-tab",
+        name: "Run\tchecks",
+        scan_name: "Run checks",
+        command: "make check",
+        index: 0,
+      }),
       wsHook({ id: "id-space", name: "Run checks", command: "make lint", index: 1 }),
     ]);
     _renderActiveForTest();

@@ -377,6 +377,7 @@ describe("what it says", () => {
       {
         id: "g1",
         name: "quokka",
+        scan_name: "quokka",
         enabled: true,
         scope: "global",
         file_path: "~/.kiro/hooks/quokka.json",
@@ -656,6 +657,7 @@ describe("the census: every string a row renders is matchable", () => {
       {
         id: "h-guard",
         name: "guard",
+        scan_name: "guard",
         enabled: true,
         scope: "workspace",
         file_path: ".kiro/hooks/guard.json",
@@ -668,6 +670,7 @@ describe("the census: every string a row renders is matchable", () => {
       {
         id: "h-sleepy",
         name: "sleepy",
+        scan_name: "sleepy",
         enabled: false,
         scope: "workspace",
         file_path: ".kiro/hooks/sleepy.json",
@@ -679,6 +682,7 @@ describe("the census: every string a row renders is matchable", () => {
       {
         id: "h-global",
         name: "quokka",
+        scan_name: "quokka",
         enabled: true,
         scope: "global",
         file_path: "~/.kiro/hooks/quokka.json",
@@ -731,6 +735,7 @@ describe("a hook row narrowed by the filter", () => {
   const hook = (id: string, command: string, index: number): HookRecord => ({
     id,
     name: "greet",
+    scan_name: "greet",
     enabled: true,
     scope: "workspace",
     file_path: ".kiro/hooks/greet.json",
