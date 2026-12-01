@@ -32,9 +32,10 @@ type SettingLock struct {
 	Name  string `json:"name"`
 }
 
-// DeviceMemory is the Memory choice kiro-cli keeps for the signed-in account on this machine (its memoryMode and
-// memoryReflection rows at user-local), reduced as kiro-cli's terminal UI reduces them: Mode is "off", "read_only",
-// "read_write" or "learn", and Lock is set while a layer locks either row.
+// DeviceMemory is marotte's presentation of the Memory rows kiro-cli keeps for the signed-in account on this machine
+// (memoryMode and memoryReflection at user-local): Mode is "off", "read_only", "read_write" (reflection off) or
+// "learn" (read_write with reflection on), and Lock is set while a layer locks either row. kiro-cli's terminal UI
+// offers fewer choices over the same two rows.
 type DeviceMemory struct {
 	Lock *SettingLock `json:"lock"`
 	Mode string       `json:"mode"`

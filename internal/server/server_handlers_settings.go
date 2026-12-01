@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -288,12 +289,11 @@ func (s *Server) handleSettingsWrite(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "invalid json")
 		return
 	}
-	// Warn, don't reject, on unknown keys; they persist verbatim (readers use Field[T]).
-	patchKeys := make([]string, 0, len(patch))
-	for k := range patch {
-		patchKeys = append(patchKeys, k)
+	patchKeys := slices.Sorted(maps.Keys(patch))
+	if unknown := settings.UnknownKeys(patchKeys); len(unknown) > 0 {
+		httpreply.BadRequest(w, "not a marotte setting: "+strings.Join(unknown, ", "))
+		return
 	}
-	_ = settings.WarnUnknownKeys(patchKeys, r.Method+" "+r.URL.Path)
 	for _, key := range []string{settings.KeySettingsEpoch, settings.KeySettingsRevision} {
 		if _, ok := patch[key]; ok {
 			httpreply.BadRequest(w, key+" is counted by the server and cannot be written")
