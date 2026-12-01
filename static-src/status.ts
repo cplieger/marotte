@@ -76,7 +76,10 @@ class ContextBarController {
           ? `${formatTokens(Math.round(tokensUsed(pct, contextSize)))} / ${formatTokens(contextSize)}`
           : `${pct.toFixed(1)}%`;
     }
-    $.contextIndicator.setAttribute("data-tooltip", contextTooltip(compaction.at, pct !== undefined));
+    $.contextIndicator.setAttribute(
+      "data-tooltip",
+      contextTooltip(compaction.at, pct !== undefined),
+    );
     $.ctxCompactRow.classList.toggle("hidden", compaction.at === null);
     $.ctxCompactAt.textContent =
       compaction.at === null ? "" : `${String(Math.round(compaction.at))}%`;

@@ -66,10 +66,7 @@ const onChat = ({ chatID }: { readonly chatID: string }): string => chatID;
 // resolves via the server's op_id ledger (command/create_ledger.go). No `dedupe`: two clicks are
 // two chats.
 
-export const createChat = defineAction<
-  { opID: string; name?: string },
-  CreatedChat | null
->({
+export const createChat = defineAction<{ opID: string; name?: string }, CreatedChat | null>({
   name: "chat.create",
   effect: "write",
   networkMode: "always",

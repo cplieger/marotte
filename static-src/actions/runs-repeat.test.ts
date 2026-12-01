@@ -116,9 +116,22 @@ describe("ending a paused step", () => {
   });
 
   it("carries a failed end's reason, and omits an empty one", async () => {
-    await endRunStep.dispatch({ workflowID: "wf_1", nodePath: "root:a", status: "failed", reason: "why" });
-    await endRunStep.dispatch({ workflowID: "wf_1", nodePath: "root:a", status: "failed", reason: "" });
-    expect(m.requests.map((r) => r.body)).toEqual([{ status: "failed", reason: "why" }, { status: "failed" }]);
+    await endRunStep.dispatch({
+      workflowID: "wf_1",
+      nodePath: "root:a",
+      status: "failed",
+      reason: "why",
+    });
+    await endRunStep.dispatch({
+      workflowID: "wf_1",
+      nodePath: "root:a",
+      status: "failed",
+      reason: "",
+    });
+    expect(m.requests.map((r) => r.body)).toEqual([
+      { status: "failed", reason: "why" },
+      { status: "failed" },
+    ]);
   });
 
   it("shows a refusal as the server's sentence alone", async () => {

@@ -56,7 +56,10 @@ export interface ReasonField {
 
 /** confirm() with an optional note: the body labels a text field. Resolves the note trimmed, "" when left empty, or
  *  null on cancel / Escape / backdrop click / preemption, once the dialog has closed. Focus returns as confirm's does. */
-export async function confirmWithReason(q: Confirmation, field: ReasonField): Promise<string | null> {
+export async function confirmWithReason(
+  q: Confirmation,
+  field: ReasonField,
+): Promise<string | null> {
   focusOpener();
   const note = await ask(q.body ?? "", {
     title: q.title,

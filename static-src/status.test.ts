@@ -401,6 +401,8 @@ describe("the context pill", () => {
     const { $ } = await import("./dom.js");
     expect($.contextLabel.textContent).toBe("0%");
     expect($.contextLabel.style.getPropertyValue("--ctx-ink")).toBe("var(--ctx-ink-green)");
-    expect($.contextIndicator.getAttribute("data-tooltip")).not.toContain("No context reading yet.");
+    expect($.contextIndicator.getAttribute("data-tooltip")).not.toContain(
+      "No context reading yet.",
+    );
   });
 });

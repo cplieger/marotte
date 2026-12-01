@@ -142,7 +142,9 @@ describe("the context share", () => {
     const unmeasured = bar({ usage: { context_size: 200_000, credits: 0, last_turn_ms: 0 } });
     expect(unmeasured).not.toHaveProperty("pct");
     vi.clearAllMocks();
-    const measured = bar({ usage: { context_pct: 0, context_size: 200_000, credits: 0, last_turn_ms: 0 } });
+    const measured = bar({
+      usage: { context_pct: 0, context_size: 200_000, credits: 0, last_turn_ms: 0 },
+    });
     expect(measured["pct"]).toBe(0);
   });
 });

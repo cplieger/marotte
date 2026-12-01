@@ -46,7 +46,12 @@ mountChatView();
 const TURN = "t1";
 const PAST_THRESHOLD_MS = 2 * 60_000 + 5_000;
 
-function entry(seq: number, kind: Entry["kind"], payload: unknown, id = `${TURN}-e${String(seq)}`): Entry {
+function entry(
+  seq: number,
+  kind: Entry["kind"],
+  payload: unknown,
+  id = `${TURN}-e${String(seq)}`,
+): Entry {
   return { id, turn: TURN, lane: "", kind, seq, ts: seq + 1, payload } as Entry;
 }
 
@@ -74,7 +79,14 @@ async function paintRunning(chatID: string, setup: Setup = {}): Promise<HTMLElem
       run: {
         send: "prompt",
         entries: [
-          { id: "r1", kind: "turn", state: setup.head ?? "running", origin: "prompt", turn: TURN },
+          {
+            id: "r1",
+            kind: "turn",
+            state: setup.head ?? "running",
+            origin: "prompt",
+            turn: TURN,
+            wait: { after: "next" },
+          },
         ],
         next_wait: { after: "next" },
         unread_wait: { after: "next" },
@@ -143,7 +155,13 @@ describe("a quiet running turn", () => {
     vi.advanceTimersByTime(PAST_THRESHOLD_MS);
     expect(notice(card)).not.toBeNull();
 
-    send("entry_delta", "c-delta", { turn: TURN, entry_id: `${TURN}-e9`, lane: "", n: 1, delta: "x" });
+    send("entry_delta", "c-delta", {
+      turn: TURN,
+      entry_id: `${TURN}-e9`,
+      lane: "",
+      n: 1,
+      delta: "x",
+    });
     expect(notice(card)).toBeNull();
   });
 

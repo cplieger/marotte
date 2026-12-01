@@ -955,7 +955,10 @@ describe("the Default model row", () => {
   });
 
   it("is disabled and names the file when the workspace pins the default", async () => {
-    answers({ settings: { "chat.defaultModel": "m-a" }, pinned: { "chat.defaultModel": PIN_FILE } });
+    answers({
+      settings: { "chat.defaultModel": "m-a" },
+      pinned: { "chat.defaultModel": PIN_FILE },
+    });
     initExperimentalToggles();
     await flush();
 

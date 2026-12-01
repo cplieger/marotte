@@ -36,7 +36,12 @@ vi.mock(import("./bus.js"), async (importOriginal) => {
 });
 
 import { BUS_RECONCILE } from "./bus.js";
-import { configStanding, notLoaded, notLoadedText, refreshConfigStanding } from "./config-standing.js";
+import {
+  configStanding,
+  notLoaded,
+  notLoadedText,
+  refreshConfigStanding,
+} from "./config-standing.js";
 
 function answer(i: number, body: unknown): void {
   const reply = net.pending[i];
@@ -128,8 +133,12 @@ describe("notLoaded", () => {
     expect(notLoaded(row(skill, undefined)), "a file with no known mtime").toBe(false);
     expect(notLoaded(row(`${scope}/agents/ok.json`, before, "agent")), "a loaded file").toBe(false);
     expect(notLoaded(row("ws/repo/.kiro/skills/a/SKILL.md", before)), "another tree").toBe(false);
-    expect(notLoaded(row("ws/.kiro-old/skills/a/SKILL.md", before)), "a look-alike tree").toBe(false);
-    expect(notLoaded(row(`${scope}/steering/s.md`, before, "steering")), "a steering doc").toBe(false);
+    expect(notLoaded(row("ws/.kiro-old/skills/a/SKILL.md", before)), "a look-alike tree").toBe(
+      false,
+    );
+    expect(notLoaded(row(`${scope}/steering/s.md`, before, "steering")), "a steering doc").toBe(
+      false,
+    );
   });
 
   it("judges nothing when the read named no scope", async () => {
@@ -141,12 +150,18 @@ describe("notLoaded", () => {
 describe("notLoadedText", () => {
   it("prefers kiro-cli's own error, then the file's broken rule, then a generic sentence", () => {
     const err = { at: "2026-10-16T00:00:00Z", reason_code: "invalid_json", error: "bad json" };
-    const doc = { category: "agent", path: "ws/.kiro/agents/a.json", kas_refusal: "agent_cli_only" };
+    const doc = {
+      category: "agent",
+      path: "ws/.kiro/agents/a.json",
+      kas_refusal: "agent_cli_only",
+    };
     expect(notLoadedText(doc, err)).toBe("kiro-cli could not load this agent: bad json");
     expect(notLoadedText(doc)).toBe(
       "kiro-cli did not load this agent: a .json agent with allowedTools or toolsSettings also needs a permissions block",
     );
-    expect(notLoadedText({ ...doc, kas_refusal: "a_future_code" })).toBe("kiro-cli did not load this file");
+    expect(notLoadedText({ ...doc, kas_refusal: "a_future_code" })).toBe(
+      "kiro-cli did not load this file",
+    );
     expect(notLoadedText({ category: "skill", path: "x" })).toBe("kiro-cli did not load this file");
   });
 });

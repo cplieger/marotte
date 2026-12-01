@@ -204,7 +204,7 @@ function exitWords(exit: string | undefined): string | null {
 
 /** The down banner's sentence for the engine's last end. Only a cause kiro-cli's output proves is worded as one; a
  *  failed start's last output is shown as what it is. */
-export function downText(lastExit: EngineExit | undefined): string {
+function downText(lastExit: EngineExit | undefined): string {
   const cause = CAUSE_TEXT.get(lastExit?.cause ?? "");
   if (cause !== undefined) {
     return cause;

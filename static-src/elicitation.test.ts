@@ -268,7 +268,11 @@ describe("every card offers MCP's three answers on separate controls", () => {
       { request_id: 1, mode: "url", url: "https://example.com/" },
       ["Done", "Decline", "Skip"],
     ],
-    ["an unopenable link", { request_id: 1, mode: "url", url: "file:///etc/passwd" }, ["Decline", "Skip"]],
+    [
+      "an unopenable link",
+      { request_id: 1, mode: "url", url: "file:///etc/passwd" },
+      ["Decline", "Skip"],
+    ],
   ] as const)("on %s, and only Decline reads as a refusal", (_, p, want) => {
     const card = mount(p, vi.fn<Submit>());
     expect(buttonTexts(card)).toEqual(want);

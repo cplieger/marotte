@@ -1070,7 +1070,10 @@ describe("settings_updated re-seeds the General panel", () => {
     const { adoptRetention } = await import("../retention.js");
     const { applyPermissionsPanel } = await import("../permissions-ui.js");
     const { restoreEffortDefaults } = await import("../session-context.js");
-    const payload = settingsPayload({ chat_retention_days: -1, effort_defaults: { "model-a-5": "low" } });
+    const payload = settingsPayload({
+      chat_retention_days: -1,
+      effort_defaults: { "model-a-5": "low" },
+    });
     vi.mocked(syncSettings).mockResolvedValueOnce(payload);
 
     fireSSE("settings_updated", "", { settings_epoch: 0, settings_revision: 0 });

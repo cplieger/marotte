@@ -754,7 +754,11 @@ describe("settings sync ordering", () => {
   });
 
   it("saves a value picked back after another device's settings were read", async () => {
-    let server = settingsPayload({ settings_epoch: 1, settings_revision: 1, last_merge_method: "A" });
+    let server = settingsPayload({
+      settings_epoch: 1,
+      settings_revision: 1,
+      last_merge_method: "A",
+    });
     await boot(server);
     expect(settingsAsShown()?.last_merge_method).toBe("A");
     void patchSettings({ last_merge_method: "B" });

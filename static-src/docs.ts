@@ -887,7 +887,10 @@ function badgesFor(doc: KiroDoc, hook: HookState | undefined, gates: RowGates): 
   }
   if (notLoaded(doc)) {
     const badge = el("span", { className: "docs-badge docs-badge-warn" }, NOT_LOADED_LABEL);
-    badge.setAttribute("data-tooltip", notLoadedText(doc, configStanding.peek().loadErrors.get(doc.path)));
+    badge.setAttribute(
+      "data-tooltip",
+      notLoadedText(doc, configStanding.peek().loadErrors.get(doc.path)),
+    );
     out.push(badge);
   }
   const standing = configStanding.peek().files.get(doc.path);
@@ -1005,7 +1008,10 @@ function subFor(doc: KiroDoc, hook: HookState | undefined): EntrySub {
         ? { kind: "clamp", text: doc.description ?? "" }
         : {
             kind: "lines",
-            lines: [{ text: doc.description ?? "" }, { text: notLoadedText(doc, err), error: true }],
+            lines: [
+              { text: doc.description ?? "" },
+              { text: notLoadedText(doc, err), error: true },
+            ],
           };
     }
   }

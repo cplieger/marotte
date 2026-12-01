@@ -487,7 +487,9 @@ describe("loadSettings", () => {
         // of EffectiveSettings is required, so a sparse body is a response the server cannot
         // produce and the decoder refuses.
         new Response(
-          JSON.stringify(settingsPayload({ last_merge_method: "model-b", chat_retention_days: 30 })),
+          JSON.stringify(
+            settingsPayload({ last_merge_method: "model-b", chat_retention_days: 30 }),
+          ),
           {
             status: 200,
             headers: { "content-type": "application/json" },

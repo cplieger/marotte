@@ -324,14 +324,23 @@ describe("what it matches", () => {
               modified_at: old,
               kas_refusal: "skill_name_invalid",
             },
-            { category: "skill", name: "review", path: "w/.kiro/skills/review/SKILL.md", modified_at: old },
+            {
+              category: "skill",
+              name: "review",
+              path: "w/.kiro/skills/review/SKILL.md",
+              modified_at: old,
+            },
           ],
           truncated: false,
         },
         {
           standing: [],
           load_errors: {},
-          loaded: { scope: "w/.kiro", keys: ["w/.kiro/skills/review/SKILL.md"], read_at: "2026-11-20T00:00:00Z" },
+          loaded: {
+            scope: "w/.kiro",
+            keys: ["w/.kiro/skills/review/SKILL.md"],
+            read_at: "2026-11-20T00:00:00Z",
+          },
         },
       ) as typeof apiGetTyped,
     );

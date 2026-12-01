@@ -240,16 +240,22 @@ describe("a paused step's end buttons", () => {
   // The failed arm opens the real input dialog: confirm.js's mock replaces confirm() alone.
   describe("Mark step failed", () => {
     const openFailed = async (): Promise<HTMLDialogElement> => {
-      const failed = [...(buildStepEndView("wf").current(paused())?.querySelectorAll("button") ?? [])][1];
+      const failed = [
+        ...(buildStepEndView("wf").current(paused())?.querySelectorAll("button") ?? []),
+      ][1];
       failed?.click();
       await vi.waitFor(() => {
         expect(document.querySelector<HTMLDialogElement>("dialog.uip-ask--input")?.open).toBe(true);
       });
-      return document.querySelector<HTMLDialogElement>("dialog.uip-ask--input") as HTMLDialogElement;
+      return document.querySelector<HTMLDialogElement>(
+        "dialog.uip-ask--input",
+      ) as HTMLDialogElement;
     };
     const closed = async (): Promise<void> => {
       await vi.waitFor(() => {
-        expect(document.querySelector<HTMLDialogElement>("dialog.uip-ask--input")?.open).toBe(false);
+        expect(document.querySelector<HTMLDialogElement>("dialog.uip-ask--input")?.open).toBe(
+          false,
+        );
       });
       await settle();
     };

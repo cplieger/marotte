@@ -1120,7 +1120,13 @@ describe("the Hooks tab: staying current", () => {
           kas_refusal: "skill_name_invalid",
         },
         { category: "skill", name: "review", path: loaded, modified_at: old },
-        { category: "agent", name: "legacy", path: agent, modified_at: old, kas_refusal: "agent_cli_only" },
+        {
+          category: "agent",
+          name: "legacy",
+          path: agent,
+          modified_at: old,
+          kas_refusal: "agent_cli_only",
+        },
       ],
       truncated: false,
     };
@@ -1130,7 +1136,11 @@ describe("the Hooks tab: staying current", () => {
         serveDocsPage(inventory, undefined, {
           standing: [],
           load_errors: {
-            [agent]: { at: "2026-11-20T00:00:00Z", reason_code: "cli_only_agent", error: "needs permissions" },
+            [agent]: {
+              at: "2026-11-20T00:00:00Z",
+              reason_code: "cli_only_agent",
+              error: "needs permissions",
+            },
           },
           loaded: { scope: "workspace/.kiro", keys: [loaded], read_at: "2026-11-20T00:00:00Z" },
         }),
@@ -1153,12 +1163,16 @@ describe("the Hooks tab: staying current", () => {
     const reason =
       "kiro-cli did not load this skill: its name must be 1 to 64 lowercase letters, digits and single inner hyphens";
     await vi.waitFor(() => {
-      expect(row("skills", refused, "My Skill")?.querySelector(".entry-sub-error")?.textContent).toBe(reason);
+      expect(
+        row("skills", refused, "My Skill")?.querySelector(".entry-sub-error")?.textContent,
+      ).toBe(reason);
     });
     expect(badge(row("skills", refused, "My Skill"))).toBe("Not loaded");
-    expect(row("skills", refused, "My Skill")?.querySelector(".docs-badge-warn")?.getAttribute("data-tooltip")).toBe(
-      reason,
-    );
+    expect(
+      row("skills", refused, "My Skill")
+        ?.querySelector(".docs-badge-warn")
+        ?.getAttribute("data-tooltip"),
+    ).toBe(reason);
     expect(badge(row("skills", loaded, "review"))).toBeUndefined();
     expect(row("skills", loaded, "review")?.querySelector(".entry-sub-error")).toBeNull();
 

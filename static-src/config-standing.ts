@@ -74,7 +74,11 @@ function toView(d: ConfigStandingResponse): StandingView {
   const loaded =
     d.loaded === undefined
       ? null
-      : { scope: d.loaded.scope, keys: new Set(d.loaded.keys), readAtMs: Date.parse(d.loaded.read_at) };
+      : {
+          scope: d.loaded.scope,
+          keys: new Set(d.loaded.keys),
+          readAtMs: Date.parse(d.loaded.read_at),
+        };
   return { files, servers, loadErrors: new Map(Object.entries(d.load_errors)), loaded };
 }
 
@@ -133,26 +137,42 @@ type JudgedDoc = Pick<KiroDoc, "category" | "path" | "modified_at" | "kas_refusa
  *  and only once its file predates the read, so a file written since waits for the next read. */
 export function notLoaded(doc: JudgedDoc): boolean {
   const loaded = view.peek().loaded;
-  if (loaded === null || loaded.scope === "" || (doc.category !== "skill" && doc.category !== "agent")) {
+  if (
+    loaded === null ||
+    loaded.scope === "" ||
+    (doc.category !== "skill" && doc.category !== "agent")
+  ) {
     return false;
   }
-  if (!doc.path.startsWith(`${loaded.scope}/`) || loaded.keys.has(doc.path) || doc.modified_at === undefined) {
+  if (
+    !doc.path.startsWith(`${loaded.scope}/`) ||
+    loaded.keys.has(doc.path) ||
+    doc.modified_at === undefined
+  ) {
     return false;
   }
   const modifiedMs = Date.parse(doc.modified_at);
-  return !Number.isNaN(modifiedMs) && !Number.isNaN(loaded.readAtMs) && modifiedMs < loaded.readAtMs;
+  return (
+    !Number.isNaN(modifiedMs) && !Number.isNaN(loaded.readAtMs) && modifiedMs < loaded.readAtMs
+  );
 }
 
 /** Each kas_refusal code's reason, worded for the row; the server's docs scan names the codes. */
 const REFUSAL_TEXT = new Map<string, string>([
   ["skill_manifest_missing", "kiro-cli did not load this skill: its folder has no SKILL.md"],
   ["skill_front_matter_missing", "kiro-cli did not load this skill: SKILL.md has no front matter"],
-  ["skill_fields_missing", "kiro-cli did not load this skill: its front matter needs a name and a description"],
+  [
+    "skill_fields_missing",
+    "kiro-cli did not load this skill: its front matter needs a name and a description",
+  ],
   [
     "skill_name_invalid",
     "kiro-cli did not load this skill: its name must be 1 to 64 lowercase letters, digits and single inner hyphens",
   ],
-  ["skill_description_too_long", "kiro-cli did not load this skill: its description is over 1,024 characters"],
+  [
+    "skill_description_too_long",
+    "kiro-cli did not load this skill: its description is over 1,024 characters",
+  ],
   [
     "agent_cli_only",
     "kiro-cli did not load this agent: a .json agent with allowedTools or toolsSettings also needs a permissions block",

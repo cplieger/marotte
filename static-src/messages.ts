@@ -2515,7 +2515,11 @@ function releaseQuietWatchIn(root: HTMLElement): void {
 
 /** Arm the watch on the newest running turn's card once per card, from the full pass rather than `updateTurn`, which
  *  the card-input check skips. A chat with no turn running needs no turn clock. */
-function syncQuietWatch(session: Session, turns: readonly Turn[], cards: readonly HTMLElement[]): void {
+function syncQuietWatch(
+  session: Session,
+  turns: readonly Turn[],
+  cards: readonly HTMLElement[],
+): void {
   const newest = turns[turns.length - 1];
   const card =
     newest?.outcome === "running"

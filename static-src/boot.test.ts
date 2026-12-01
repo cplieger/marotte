@@ -360,7 +360,10 @@ describe("the boot issues its reads together", () => {
     expect(m.restoreAll).not.toHaveBeenCalled();
     expect(m.adoptRetention).not.toHaveBeenCalled();
 
-    const payload = settingsPayload({ chat_retention_days: 0, effort_defaults: { "model-a-5": "max" } });
+    const payload = settingsPayload({
+      chat_retention_days: 0,
+      effort_defaults: { "model-a-5": "max" },
+    });
     settings.resolve(payload);
     identity.resolve(SIGNED_IN);
     chats.resolve(true);
