@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -104,5 +106,91 @@ func TestWakeText_CountsItsRuns(t *testing.T) {
 	}
 	if err := command.CheckNotifyText(got); err != nil {
 		t.Errorf("the notify door refuses the wake: %v", err)
+	}
+}
+
+// attnClean's cap holds after it breaks a context mention apart, which lengthens the text.
+func TestAttnClean_StaysWithinItsCap(t *testing.T) {
+	t.Parallel()
+	for _, s := range []string{strings.Repeat("#[[", 200), strings.Repeat("é#[[", 100), "#[[" + strings.Repeat("x", 298)} {
+		got := attnClean(s, attentionLineBytes)
+		if len(got) > attentionLineBytes || strings.Contains(got, "#[[") {
+			t.Errorf("attnClean(%d bytes) = %d bytes %q, want at most %d with no context mention", len(s), len(got), got, attentionLineBytes)
+		}
+	}
+}
+
+// kiro-cli 3.5.0's update_workflow schema (acp-server.js): its action enum, and the statuses update_status takes.
+var (
+	kiroUpdateWorkflowActions = []string{"update_status", "replace_remaining", "extend_repeat"}
+	kiroUpdateStatuses        = []string{"running", "paused", "aborted", "completed", "failed"}
+	afterUpdateWorkflow       = regexp.MustCompile("update_workflow[`\\s(]*([a-z_]*)")
+	afterUpdateStatus         = regexp.MustCompile("update_status[`\\s(]*([a-z_]+)")
+	afterAction               = regexp.MustCompile(`\baction ([a-z_]+)`)
+)
+
+// wantRealUpdateWorkflowCalls fails t when text tells an agent to make an update_workflow call kiro-cli's schema has
+// no action or status for.
+func wantRealUpdateWorkflowCalls(t *testing.T, text string) {
+	t.Helper()
+	for _, m := range afterUpdateWorkflow.FindAllStringSubmatch(text, -1) {
+		switch w := m[1]; {
+		case slices.Contains(kiroUpdateWorkflowActions, w):
+		case w == "on" && afterAction.MatchString(text), strings.Contains(text, "update_workflow can no longer"):
+		default:
+			t.Errorf("%q names update_workflow %q, which is no action of %v", text, w, kiroUpdateWorkflowActions)
+		}
+	}
+	for _, m := range afterAction.FindAllStringSubmatch(text, -1) {
+		if !slices.Contains(kiroUpdateWorkflowActions, m[1]) {
+			t.Errorf("%q names action %q, which is no action of %v", text, m[1], kiroUpdateWorkflowActions)
+		}
+	}
+	for _, m := range afterUpdateStatus.FindAllStringSubmatch(text, -1) {
+		if !slices.Contains(kiroUpdateStatuses, m[1]) {
+			t.Errorf("%q names update_status with %q, which is no status of %v", text, m[1], kiroUpdateStatuses)
+		}
+	}
+}
+
+// Every next move the health read serves names only calls kiro-cli's tools take: a step's question is answered with
+// send_message, a person's request is the person's, a capped repeat is extended or ended, and a run resumes through
+// update_status running.
+func TestNextMoves_NameCallsKiroCliTakes(t *testing.T) {
+	t.Parallel()
+	const id = "wf_0123456789abcdef"
+	texts := []string{
+		branchPausedNext,
+		enginePausedNext(&attnRun{}),
+		enginePausedNext(&attnRun{stoppedAt: lineNow}),
+		autoResumeStopNoteText(id, "perf", true),
+		autoResumeStopNoteText(id, "", false),
+		stepEmptyAnswerNoteText(id, "perf", "seat-b", "sess", false),
+		stepEmptyAnswerNoteText(id, "perf", "seat-b", "sess", true),
+	}
+	for _, kind := range []workflow.UnfinishedKind{workflow.UnfinishedEmptyAnswer, workflow.UnfinishedRefused, workflow.UnfinishedModelCallLimit} {
+		texts = append(texts, frozenLine(id, "perf", "seat-b", &attnGrade{kind: kind, at: lineNow}, lineNow))
+	}
+	for _, next := range stateNext {
+		texts = append(texts, next)
+	}
+	for _, text := range texts {
+		wantRealUpdateWorkflowCalls(t, text)
+	}
+	for _, s := range []workflow.HealthState{workflow.HealthWaitingOnParent, workflow.HealthParkedSilently} {
+		if !strings.Contains(stateNext[s], "send_message") {
+			t.Errorf("%s's next %q does not answer the step with send_message", s, stateNext[s])
+		}
+	}
+	if p := stateNext[workflow.HealthWaitingOnPerson]; !strings.Contains(p, "person") || strings.Contains(p, "send_message") || strings.Contains(p, "update_workflow") {
+		t.Errorf("waiting_on_person's next %q, want it left to a person", p)
+	}
+	if c := stateNext[workflow.HealthAtCap]; !strings.Contains(c, "extend_repeat") {
+		t.Errorf("at_cap's next %q does not name extend_repeat", c)
+	}
+	for _, s := range []string{stateNext[workflow.HealthPaused], branchPausedNext, enginePausedNext(&attnRun{}), autoResumeStopNoteText(id, "", false)} {
+		if !strings.Contains(s, "update_workflow update_status running, nodeId omitted") {
+			t.Errorf("%q does not resume the run through update_status running with no nodeId", s)
+		}
 	}
 }

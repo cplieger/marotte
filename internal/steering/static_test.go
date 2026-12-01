@@ -599,15 +599,24 @@ func TestWriteChatCapabilities(t *testing.T) {
 		"`curl -s \"127.0.0.1:9847/api/runs/health?session=$KIRO_SESSION_ID\"`",
 		"in a forked chat that is the source chat",
 		"A `[marotte]` message gives the exact `chat=` to pass",
-		"one marotte stopped resuming stays paused until you resume it (`update_workflow` `resume`) or end it",
+		"one marotte stopped resuming stays paused until you resume it (`update_workflow` `update_status` `running`, " +
+			"`nodeId` omitted) or end it",
+		"You can also end a paused step (`update_workflow` `update_status` `completed` or `failed` with its `nodeId`)",
+		"answer the step with `send_message`",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("writeChatCapabilities output missing %q:\n%s", want, out)
 		}
 	}
-	// marotte's own stop note tells the agent to call update_workflow resume.
+	// marotte's own stop note tells the agent to resume the run through update_workflow.
 	if strings.Contains(out, "no resume or retry tool") {
 		t.Errorf("writeChatCapabilities says there is no resume tool:\n%s", out)
+	}
+	// kiro-cli 3.5.0's update_workflow has no resume action, and refuses update_status on a step that is not paused.
+	for _, wrong := range []string{"`update_workflow` `resume`", "wedged in-flight step"} {
+		if strings.Contains(out, wrong) {
+			t.Errorf("writeChatCapabilities names %q, which kiro-cli refuses:\n%s", wrong, out)
+		}
 	}
 	// marotte captures nothing per turn.
 	if strings.Contains(out, "checkpointed server-side") {

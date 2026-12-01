@@ -496,6 +496,10 @@ func TestHealth_BlockedAskSaysWhy(t *testing.T) {
 	if !strings.Contains(s.Why, "cannot be answered while a sibling runs") {
 		t.Errorf("Why = %q, want the sibling block named", s.Why)
 	}
+	// kiro-cli 3.5.0's update_status ends a paused step by its nodeId, with status completed or failed.
+	if !strings.Contains(s.Why, "update_workflow update_status completed or failed and its nodeId") {
+		t.Errorf("Why = %q, want the step's end through update_status completed or failed by nodeId", s.Why)
+	}
 }
 
 func TestHealth_Hung(t *testing.T) {

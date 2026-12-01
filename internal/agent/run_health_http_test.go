@@ -4,6 +4,7 @@ package agent
 // each leased run of a chat stands, from what marotte holds.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
@@ -136,7 +138,6 @@ func TestRunsHealth_AChatsRuns(t *testing.T) {
 	// A text entry is filed once the next one opens.
 	g.stepSays(t, steadyRun, steady, "still working")
 	g.stepSays(t, steadyRun, steady, "nearly there")
-	g.h.runs.attention.tick()
 	joinInflight(g.h)
 
 	inspects := g.inspectCalls()
@@ -208,8 +209,8 @@ func TestRunsHealth_AChatsRuns(t *testing.T) {
 				t.Errorf("the hung run's next = %q, want it to read the step's tail", r.Next)
 			}
 			r, _ = runRowOf(out.Runs, parkRun)
-			if !strings.Contains(r.Why, "no signal") || !strings.Contains(r.Next, "update_workflow") {
-				t.Errorf("the re-parked run = %+v, want why no signal and next naming update_workflow", r)
+			if !strings.Contains(r.Why, "no signal") || !strings.Contains(r.Next, "send_message") {
+				t.Errorf("the re-parked run = %+v, want why no signal and next naming send_message", r)
 			}
 			r, _ = runRowOf(out.Runs, branchRun)
 			if s, ok := stepRowOf(r, "media-build"); !ok || s.Health != string(workflow.HealthEnginePaused) || !strings.Contains(s.Next, "siblings") {
@@ -289,9 +290,34 @@ func TestRunsHealth_Selectors(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a session one chat held earlier", func(t *testing.T) {
+	t.Run("a chat's current session", func(t *testing.T) {
 		if out := healthRead(t, g.h, "session=sess_c2"); out.ChatID != "c2" || out.ChatName != "c2" || len(out.Runs) != 0 {
 			t.Errorf("answer = %+v, want c2 with no runs", out)
+		}
+	})
+	seed := func(c marotte.ChatID, sessions ...string) {
+		t.Helper()
+		if _, err := g.cs.Mutate(t.Context(), c, func(ch *marotte.Chat, _ bool) bool {
+			ch.Name = string(c)
+			for _, s := range sessions {
+				ch.RecordSession(s)
+			}
+			return true
+		}); err != nil {
+			t.Fatalf("Setup: seed %s: %v", c, err)
+		}
+	}
+	seed("c4", "sess_seed", "sess_now")
+	seed("c5", "sess_moved", "sess_c5")
+	seed("c6", "sess_moved")
+	t.Run("a session one chat held earlier", func(t *testing.T) {
+		if out := healthRead(t, g.h, "session=sess_seed"); out.ChatID != "c4" || out.ChatName != "c4" {
+			t.Errorf("answer = %+v, want c4, whose earlier session it is", out)
+		}
+	})
+	t.Run("the chat holding it now over one that held it earlier", func(t *testing.T) {
+		if out := healthRead(t, g.h, "session=sess_moved"); out.ChatID != "c6" {
+			t.Errorf("answer = %+v, want c6, whose current session it is", out)
 		}
 	})
 	t.Run("every run", func(t *testing.T) {
@@ -314,6 +340,90 @@ func TestRunsHealth_Selectors(t *testing.T) {
 			t.Errorf("lines = %q, want one per run", out.Lines)
 		}
 	})
+}
+
+// A session no chat holds now, read from a chat list the store could not read whole, is 503: an unread chat may hold
+// it.
+func TestRunsHealth_AnIncompleteChatListIs503(t *testing.T) {
+	t.Parallel()
+	g := newAttnRig(t, nil)
+	g.cs.ownerScan = func(_ context.Context, s chat.OwnerScan) chat.OwnerScan {
+		s.Complete = false
+		return s
+	}
+	code, body := healthGet(t, g.h, "session=sess_nobody")
+	if code != http.StatusServiceUnavailable || !strings.Contains(string(body), "the chat list could not be read") {
+		t.Errorf("GET ?session=sess_nobody = %d %s, want 503", code, body)
+	}
+	if out := healthRead(t, g.h, "session="+parkSession); out.ChatID != string(parkChat) {
+		t.Errorf("the current session's answer = %+v, want %s, which needs no whole list", out, parkChat)
+	}
+}
+
+// A step flagged hung that comes back to life reads healthy with its new open call on the next read, with no tick
+// between, and the read still costs no engine call.
+func TestRunsHealth_ReadsTheRunLogAsItIsNow(t *testing.T) {
+	t.Parallel()
+	g := newAttnRig(t, nil)
+	const id = "wf_00000000000000e8"
+	g.launch(t, id, "seats")
+	path := g.openStep(t, id, "probe")
+	g.read(t, id, runningTree(t, id, "probe"))
+	g.clk.advance(40 * time.Minute)
+	if s, _ := stepRowOf(healthRow(t, g.h, id), "probe"); s.Health != string(workflow.HealthHung) {
+		t.Fatalf("after 40 quiet minutes the step = %+v, want hung", s)
+	}
+	g.stepSays(t, id, path, "back")
+	g.stepSays(t, id, path, "again")
+	turn, _ := g.h.runs.RunOpenTurn(id, path)
+	callAt := g.clk.now()
+	if _, err := turn.ToolCall(t.Context(), "", &marotte.EntryToolCall{ID: "call-2", Title: "go test ./...", Kind: marotte.ToolKindExecute}); err != nil {
+		t.Fatalf("Setup: tool call: %v", err)
+	}
+	g.clk.advance(30 * time.Second)
+	joinInflight(g.h)
+	inspects := g.inspectCalls()
+	s, _ := stepRowOf(healthRow(t, g.h, id), "probe")
+	if s.Health != string(workflow.HealthHealthy) || s.OpenTool == nil || !s.OpenTool.StartedAt.Equal(callAt) {
+		t.Errorf("the revived step = %+v, want healthy with the call it opened at %v", s, callAt)
+	}
+	if s.LastActivityAt == nil || s.LastActivityAt.Before(callAt) {
+		t.Errorf("last_activity_at = %v, want at or after %v", s.LastActivityAt, callAt)
+	}
+	joinInflight(g.h)
+	if n := g.inspectCalls() - inspects; n != 0 {
+		t.Errorf("the read made %d inspect calls, want none", n)
+	}
+}
+
+// An ended run's unfinished step is the read's line, and the summary counts it beside the live runs it counts.
+func TestRunsHealth_AnEndedRunsLine(t *testing.T) {
+	t.Parallel()
+	g := newAttnRig(t, nil)
+	// The chat is busy throughout, so no wake settles and drops the ended run's line.
+	g.host.mu.Lock()
+	g.host.refuse = command.StatusError(http.StatusConflict, errors.New("busy"))
+	g.host.mu.Unlock()
+	const ended, steady = "wf_00000000000000e9", "wf_00000000000000ea"
+	g.launch(t, ended, "review")
+	g.gradeStep(t, ended, "seat-b", workflow.UnfinishedEmptyAnswer)
+	g.h.runs.releaseLease(t.Context(), ended)
+	joinInflight(g.h)
+
+	out := healthRead(t, g.h, "chat="+string(parkChat))
+	if len(out.Runs) != 0 || len(out.Lines) != 1 || !strings.HasPrefix(out.Lines[0], "- "+ended+" ") || !strings.Contains(out.Lines[0], "run_workflow") {
+		t.Fatalf("answer = %+v, want no live run and the ended run's line offering a new run", out)
+	}
+	if out.Summary != "no live workflow runs; 1 step of an ended run needs attention" {
+		t.Errorf("summary = %q, want the ended run's step counted", out.Summary)
+	}
+	g.launch(t, steady, "steady")
+	g.openStep(t, steady, "lane")
+	g.read(t, steady, runningTree(t, steady, "lane"))
+	out = healthRead(t, g.h, "chat="+string(parkChat))
+	if out.Summary != "1 run is healthy; 1 step of an ended run needs attention" {
+		t.Errorf("summary = %q, want the healthy run and the ended run's step", out.Summary)
+	}
 }
 
 // A leased run marotte has not read yet is listed unknown, never an error.

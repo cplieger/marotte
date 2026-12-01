@@ -100,7 +100,7 @@ func TestHealStop_WakesTheLaunchingChat(t *testing.T) {
 		t.Errorf("the stop steered %d warning notices into the launching session, want none: %v", len(n), n)
 	}
 	next := healthRow(t, g.h, gateRunID).Next
-	for _, want := range []string{"for model throttling", "update_workflow resume"} {
+	for _, want := range []string{"for model throttling", "update_workflow update_status running"} {
 		if !strings.Contains(next, want) {
 			t.Errorf("the run's next move %q does not name %q", next, want)
 		}
