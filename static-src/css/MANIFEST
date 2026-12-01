@@ -24,7 +24,8 @@
 #          feature files override its shell chrome (chevrons, icon buttons)
 #          by coming later at equal specificity.
 #   30-40  utilities, a11y
-#   50     mobile — the cross-surface shell rules for <=48rem, LATE so they
+#   50     mobile — the phone layout (screen-shape.ts) and the cross-surface
+#          shell rules for <=48rem, LATE so they
 #          beat the feature slices. A surface-specific mobile override lives
 #          in its feature file's own @media block instead (the house pattern;
 #          see 15-input.css, 24-find.css, 28-docs.css).

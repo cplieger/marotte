@@ -25,21 +25,33 @@
 
   /* The map's reserved FOOT, which the docked resume control sits in. Reserved
    * UNCONDITIONALLY where it docks, because the control appears only once the reader has
-   * scrolled up and the map may not move then; every form that does not dock leaves `--sp-3`.
-   * It clears the control's target: `--ctl-h-sm` painted, lifted to the hit floor where the
-   * floor is taller. */
+   * scrolled up and the map may not move then. It clears the control's target: `--ctl-h-sm`
+   * painted, lifted to the hit floor where the floor is taller. */
   --rail-foot: calc(var(--sp-3) + max(var(--ctl-h-sm), var(--hit-floor)) + var(--sp-2));
+
+  /* The resume control's inset from the box's end where the map is not drawn: its strip centres it,
+   * `--sp-2` either side. */
+  --resume-inset-end: calc(
+    var(--scrollbar-w, 0px) + max(var(--sp-2), env(safe-area-inset-right, 0px))
+  );
 }
 
-/* A FINGER'S RAIL, on a touch device or in touch mode: the resume control does not dock, so the
- * foot is bare. A selector cannot OR an attribute with a media query. */
+/* A FINGER'S DOCK, on a touch device or in touch mode, is the `--btn-h` box, and the map's last step
+ * takes a finger's target past its own box (29-turns.css), so the `--sp-2` is from that target. A
+ * selector cannot OR an attribute with a media query. */
 :root[data-pointer="coarse"] [id="messages-wrap-outer"] {
-  --rail-foot: var(--sp-3);
+  --rail-foot: calc(
+    var(--sp-3) + var(--btn-h) + var(--sp-2) +
+      max(0px, (var(--hit-floor-touch) - var(--ctl-h-sm)) / 2)
+  );
 }
 
 @media (any-pointer: coarse) {
   [id="messages-wrap-outer"] {
-    --rail-foot: var(--sp-3);
+    --rail-foot: calc(
+      var(--sp-3) + var(--btn-h) + var(--sp-2) +
+        max(0px, (var(--hit-floor-touch) - var(--ctl-h-sm)) / 2)
+    );
   }
 }
 
@@ -64,26 +76,36 @@
  * geometry, gutter included, so its column lands on the transcript's. */
 [id="messages-wrap"],
 .transcript-cover {
-  padding-inline: max(var(--sp-4), env(safe-area-inset-left, 0))
-    max(0px, calc(var(--sp-4) - var(--scrollbar-w, 0px)), env(safe-area-inset-right, 0));
+  /* Named for the column's end reserve below, which subtracts it. */
+  --wrap-pad-end: max(
+    0px,
+    calc(var(--sp-4) - var(--scrollbar-w, 0px)),
+    env(safe-area-inset-right, 0px)
+  );
+
+  padding-inline: max(var(--sp-4), env(safe-area-inset-left, 0)) var(--wrap-pad-end);
   scrollbar-gutter: stable;
 }
 
 /* UNDER 57.5rem THE COLUMN LEAVES NO GUTTER, so the map sits `--sp-2` inside the chat area's end,
- * clear of a classic scrollbar, and the scroller below reserves the map's column so it covers no
- * transcript text. The resume control does not dock here, so the foot is bare. A phone-shaped
- * screen draws no map (29-turns.css) and keeps its inset. */
+ * clear of a classic scrollbar, and the column gives up its strip. */
 @container chat-area (width < 57.5rem) {
   [id="messages-wrap-outer"] {
     --rail-inset-end: calc(var(--scrollbar-w, 0px) + var(--sp-2));
-    --rail-foot: var(--sp-3);
   }
 
   @media (width > 48rem) and (height > 30rem) {
-    [id="messages-wrap"],
-    .transcript-cover {
-      padding-inline-end: max(calc(var(--rail-w) + 2 * var(--sp-2)), env(safe-area-inset-right, 0));
+    [id="messages-wrap-outer"] {
+      --end-occupant: calc(var(--rail-inset-end) + var(--rail-w) + var(--sp-2));
     }
+  }
+}
+
+/* A PHONE-SHAPED SCREEN DRAWS NO MAP (29-turns.css), and the resume control's strip is the column's
+ * end occupant, reserved whether or not the control shows so the text never reflows under it. */
+@media (width <= 48rem), (height <= 30rem) {
+  [id="messages-wrap-outer"] {
+    --end-occupant: calc(var(--resume-inset-end) + var(--btn-h) + var(--sp-2));
   }
 }
 
@@ -145,6 +167,18 @@
   width: 100%;
   min-height: 100%;
   justify-content: flex-end;
+
+  /* THE COLUMN'S END GIVES UP ONLY WHAT AN END OCCUPANT REACHES OF IT, so its start stays on the
+   * composer's. `--end-occupant` is the occupant's reach from the reading area's end, gap included;
+   * the column box already sits the scrollbar, the scroller's end inset and its gutter (`50%` is half
+   * of `#messages`) from that end. Padding on the capped box, not the scroller, which would re-centre it. */
+  padding-inline-end: max(
+    0px,
+    calc(
+      var(--end-occupant, 0px) - var(--scrollbar-w, 0px) - var(--wrap-pad-end) -
+        max(0px, 50% - var(--content-max-w) / 2)
+    )
+  );
 }
 
 .transcript-cover-body {
@@ -973,8 +1007,7 @@ code[data-math] {
 
 /* THE RESUME CONTROL, one component for the chat (`#scroll-bottom`) and the run tab
    (`#run-scroll-bottom`): a square glyph button in the reading area's end corner, each
-   view placing it. NO DROP SHADOW: the opaque fill separates it from the text under it.
-   It paints at least the toolbar's `--btn-h` and takes the shared expander
+   view placing it. It paints at least the toolbar's `--btn-h` and takes the shared expander
    (61-mcp-tools.css) as its target; the rules below shape the labelled and docked forms. */
 .scroll-resume {
   z-index: 10;
@@ -1010,91 +1043,76 @@ code[data-math] {
   }
 }
 
-/* BOTH INSETS ARE `--sp-4`: the transcript column and the composer end `--sp-4` from
-   the screen edge (`#messages-wrap`, `.bottom-bar`), and a box docked in a corner
-   reads off-square unless its two insets match. */
+/* THE CONTROL NEVER COVERS TEXT. Where the map is not drawn it sits in the column's end strip
+   (`--end-occupant` above), both insets `--sp-2`; where the map draws, at the map's foot. */
 [id="scroll-bottom"] {
   position: absolute;
-  right: var(--sp-4);
-  bottom: var(--sp-4);
+  right: var(--resume-inset-end);
+  bottom: var(--sp-2);
 }
 
-/* Past a phone the chat's control is the labelled pill centred over the transcript
-   ("N new blocks"), unless the turn map's foot takes it below. */
-@media (width > 48rem) {
+/* DOCKED AT THE FOOT OF THE TURN MAP, on every pointer and chat area the map draws in: anywhere
+ * else in the reading area it would sit over the last lines the reader is behind on. Pinned by its
+ * inline-START edge, so a label grows RIGHT into the gutter rather than back over the cards, and
+ * `--sp-3` short of the wrapper's end because #chat-area clips. */
+@media (width > 48rem) and (height > 30rem) {
   [id="scroll-bottom"] {
     right: auto;
-    left: 50%;
+    left: var(--rail-inset-start);
     bottom: var(--sp-3);
-    transform: translateX(-50%);
-    padding: 0 var(--sp-3);
-  }
+    max-inline-size: max(var(--btn-h), calc(var(--rail-inset-end) + var(--rail-w) - var(--sp-3)));
 
-  [id="scroll-bottom"] > span {
-    display: inline;
+    /* The map's step-button text size on every pointer, so the label reads the same on both tiers. */
+    font-size: var(--fs-xs);
   }
 }
 
-/* DOCKED AT THE FOOT OF THE TURN MAP, wherever the map draws to a mouse: a floating form
- * sits over the last lines of the content the reader is behind on, while the map's column
- * is empty space below the stack. The height gate is the map's own (29-turns.css). Mouse
- * only, device and tier: the dock hides the label under 70rem and a hover reveals it, so
- * a touch device or touch mode keeps the labelled pill. Pinned by its inline-START edge,
- * so the label grows RIGHT into the gutter rather than back over the cards, and `--sp-3`
- * short of the wrapper's end because #chat-area clips. Both thresholds track `--rail-w`. */
-@container chat-area (width >= 57.5rem) {
-  @media (height > 30rem) and (not (any-pointer: coarse)) {
-    :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"] {
-      left: calc(var(--rail-inset-start) + var(--rail-col-start));
-      transform: none;
-      min-inline-size: var(--rail-col-w);
-      max-inline-size: max(
-        var(--rail-col-w),
-        calc(var(--rail-inset-end) + var(--rail-w) - var(--rail-col-start) - var(--sp-3))
-      );
+/* A MOUSE'S DOCK, device and tier, takes the map's step-button look; a finger keeps the standalone
+ * box above, a visible `--btn-h` target with no hover to reveal it. */
+@media (width > 48rem) and (height > 30rem) and (not (any-pointer: coarse)) {
+  :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"] {
+    left: calc(var(--rail-inset-start) + var(--rail-col-start));
+    min-inline-size: var(--rail-col-w);
+    max-inline-size: max(
+      var(--rail-col-w),
+      calc(var(--rail-inset-end) + var(--rail-w) - var(--rail-col-start) - var(--sp-3))
+    );
 
-      /* THE MAP'S STEP-BUTTON VOCABULARY (`.turn-map-step`, 29-turns.css), because it is
-       * the foot of the map's own column: `--ctl-h-sm` tall, no surface at rest, the
-       * hover pair on demand. Spelled with the floor, which this rule would otherwise
-       * override at class specificity. */
-      min-block-size: max(var(--ctl-h-sm), var(--hit-floor));
-      background: transparent;
-      border-color: transparent;
-      color: var(--c-text-tertiary);
-      font-size: var(--fs-xs);
-      justify-content: flex-start;
-      gap: 0;
-      padding: 0;
-      border-radius: var(--r-sm);
-    }
+    /* THE MAP'S STEP-BUTTON VOCABULARY (`.turn-map-step`, 29-turns.css), because it is
+     * the foot of the map's own column: `--ctl-h-sm` tall, no surface at rest, the
+     * hover pair on demand. Spelled with the floor, which this rule would otherwise
+     * override at class specificity. */
+    min-block-size: max(var(--ctl-h-sm), var(--hit-floor));
+    background: transparent;
+    border-color: transparent;
+    color: var(--c-text-tertiary);
+    justify-content: flex-start;
+    gap: 0;
+    padding: 0;
+    border-radius: var(--r-sm);
+  }
 
-    :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"]:hover {
-      background: var(--c-hover);
-      color: var(--c-text-primary);
-    }
+  :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"]:hover {
+    background: var(--c-hover);
+    color: var(--c-text-primary);
+  }
 
-    /* The glyph takes the timeline's column, so it sits under the stack whether or not
-     * the label is showing. `- 2px` is this button's two borders, which the column
-     * width does not include. A WIDTH, not a flex-basis: Gecko sizes this shrink-to-fit
-     * box from each item's width, so a basis wider than `.ic-ui`'s 16px clipped the
-     * revealed label by the difference in Firefox. */
-    :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"] > svg {
-      flex: none;
-      inline-size: calc(var(--rail-col-w) - 2px);
-    }
-
-    /* HIDDEN, not truncated, at a width the gutter cannot hold: `setResumeLabel`
-     * also writes the label to the tooltip, which is published as this button's
-     * accessible description, so the count is never the only copy. */
-    :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"] > span {
-      display: none;
-    }
+  /* The glyph takes the timeline's column, so it sits under the stack whether or not
+   * the label is showing. `- 2px` is this button's two borders, which the column
+   * width does not include. A WIDTH, not a flex-basis: Gecko sizes this shrink-to-fit
+   * box from each item's width, so a basis wider than `.ic-ui`'s 16px clipped the
+   * revealed label by the difference in Firefox. */
+  :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"] > svg {
+    flex: none;
+    inline-size: calc(var(--rail-col-w) - 2px);
   }
 }
 
 /* THE LABEL IS THE CONTROL'S WHOLE VALUE — it says how far behind the reader is
  * ("N new blocks"), which no glyph can — so it is REVEALED rather than dropped, and
- * this width query is a FLOOR on that reveal rather than the reveal itself.
+ * this width query is a FLOOR on that reveal rather than the reveal itself. Below it
+ * `setResumeLabel` writes the count to the tooltip, published as the accessible
+ * description, so the count is never the only copy.
  *
  * 70rem is where `--rail-inset-end` reaches 6.75rem: the longest label is about 5rem
  * at `--fs-sm` and the rest is the glyph column, its end padding and the `--sp-3` the
@@ -1107,35 +1125,35 @@ code[data-math] {
  * gutter, no other element's box moves, and `#messages`' scrollHeight is out of
  * reach. */
 @container chat-area (width >= 70rem) {
-  @media (height > 30rem) and (not (any-pointer: coarse)) {
-    :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"] > span {
+  @media (height > 30rem) {
+    [id="scroll-bottom"] > span {
       display: block;
       min-width: 0;
       padding-inline-end: var(--sp-2);
       overflow: hidden;
       text-overflow: ellipsis;
     }
+  }
 
-    /* ICON-ONLY AT REST, and the reveal is HOVER rather than width. A width query
-     * decides for every reader at once; the control is a navigator sitting over the
-     * last lines of the transcript, so at rest it earns the rail's own footprint and
-     * the words arrive when a pointer or the keyboard asks for them.
-     *
-     * `any-hover: hover`, never `hover: hover`: those report only the PRIMARY input
-     * and iPadOS answers `hover: none` with a trackpad attached. OUTSIDE this query
-     * the rule above stands unchanged and the label is simply always visible, which is
-     * the right default for a device that has no hover to reveal it with rather than a
-     * fallback — and `:focus-visible` is paired with `:hover` so a keyboard user is
-     * not the one reader who can never see it. */
-    @media (any-hover: hover) {
-      :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"] > span {
-        display: none;
-      }
+  /* ICON-ONLY AT REST FOR A MOUSE, and the reveal is HOVER rather than width. A width query
+   * decides for every reader at once; the control is a navigator beside the last lines of the
+   * transcript, so at rest it earns the rail's own footprint and the words arrive when a pointer
+   * or the keyboard asks for them.
+   *
+   * `any-hover: hover`, never `hover: hover`: those report only the PRIMARY input
+   * and iPadOS answers `hover: none` with a trackpad attached. OUTSIDE this query
+   * the rule above stands unchanged and the label is simply always visible, which is
+   * the right default for a device that has no hover to reveal it with rather than a
+   * fallback — and `:focus-visible` is paired with `:hover` so a keyboard user is
+   * not the one reader who can never see it. */
+  @media (height > 30rem) and (any-hover: hover) and (not (any-pointer: coarse)) {
+    :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"] > span {
+      display: none;
+    }
 
-      :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"]:hover > span,
-      :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"]:focus-visible > span {
-        display: block;
-      }
+    :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"]:hover > span,
+    :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"]:focus-visible > span {
+      display: block;
     }
   }
 }

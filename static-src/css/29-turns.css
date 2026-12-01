@@ -135,12 +135,10 @@
   background: var(--c-text-tertiary);
 }
 
-/* Revealed at the SIDEBAR DRAWER's own breakpoint: below 48rem `#sidebar` is off-canvas
- * (50-mobile.css), so the tab dot is unreachable without covering the transcript. The
- * coupling is the NUMBER and nothing else — there is no device attribute to key on, so
- * `turn-dot-visibility-css.test.ts` asserts the two queries stay equal. Only `display` is
- * gated; `[data-severity="clean"] .turn-dot` (0,3,0) still outranks this (0,1,0). */
-@media (width <= 48rem) {
+/* Revealed in the PHONE LAYOUT (`screen-shape.ts` `PHONE_LAYOUT_QUERY`), where `#sidebar` is
+ * off-canvas (50-mobile.css), so the tab dot is unreachable without covering the transcript.
+ * Only `display` is gated; `[data-severity="clean"] .turn-dot` (0,3,0) still outranks this (0,1,0). */
+@media (width <= 48rem), (height <= 30rem) and (not (any-pointer: fine)) {
   .turn-dot {
     display: block;
   }

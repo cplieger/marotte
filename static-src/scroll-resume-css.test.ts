@@ -58,7 +58,7 @@ function runTab(): { scroller: HTMLElement; btn: HTMLButtonElement } {
 function chat(width = 800): HTMLButtonElement {
   host = document.createElement("div");
   host.id = "chat-area";
-  host.style.cssText = `position:fixed;top:0;left:0;inline-size:min(100vw, ${String(width)}px);block-size:100vh;`;
+  host.style.cssText = `position:fixed;top:0;left:0;margin:0;inline-size:min(100vw, ${String(width)}px);block-size:100vh;`;
   const outer = document.createElement("div");
   outer.id = "messages-wrap-outer";
   outer.style.cssText = "position:relative;block-size:600px;";
@@ -93,52 +93,67 @@ describe("the run tab's resume control", () => {
 });
 
 describe("the chat's resume control", () => {
-  it("docks in the corner on a phone", async () => {
+  it("sits in its strip's corner on a phone, --sp-2 from the end and the foot", async () => {
     await page.viewport(390, 844);
     const btn = chat();
     const outer = btn.parentElement!.getBoundingClientRect();
     const b = btn.getBoundingClientRect();
-    expect(Math.abs(outer.right - b.right - 16)).toBeLessThanOrEqual(1);
+    expect(Math.abs(outer.right - b.right - 8)).toBeLessThanOrEqual(1);
+    expect(Math.abs(outer.bottom - b.bottom - 8)).toBeLessThanOrEqual(1);
     expect(getComputedStyle(btn.querySelector("span")!).display).toBe("none");
   });
 
-  it("is the centred labelled pill on a wider window", () => {
+  // Where the turn map draws, the control is the foot of the map's column at the chat area's end.
+  it("docks at the end of a wider window's chat area, glyph only", () => {
     const btn = chat();
     const outer = btn.parentElement!.getBoundingClientRect();
     const b = btn.getBoundingClientRect();
-    expect(Math.abs(b.left + b.width / 2 - (outer.left + outer.width / 2))).toBeLessThanOrEqual(1);
-    expect(getComputedStyle(btn.querySelector("span")!).display).not.toBe("none");
+    expect(b.left - outer.left).toBeGreaterThan((outer.right - b.right) * 4);
+    expect(getComputedStyle(btn.querySelector("span")!).display).toBe("none");
   });
 
   // 560 and 920 are an iPad's chat area in portrait and landscape; 1120 is past the label's 70rem.
-  it.each([560, 920, 1120])(
-    "stays the centred labelled pill in touch mode in a %ipx chat area, with a 44px target",
-    (width) => {
+  it.each([
+    [560, false],
+    [920, false],
+    [1120, true],
+  ])(
+    "docks at the map's foot in touch mode in a %ipx chat area, with a 44px target (label %s)",
+    (width, label) => {
       document.documentElement.dataset["pointer"] = "coarse";
       const btn = chat(width);
       const outer = btn.parentElement!.getBoundingClientRect();
       const b = btn.getBoundingClientRect();
-      expect(Math.abs(b.left + b.width / 2 - (outer.left + outer.width / 2))).toBeLessThanOrEqual(
-        1,
+      expect(b.left - outer.left, "at the chat area's end").toBeGreaterThan(outer.width / 2);
+      expect(b.right, "inside the chat area").toBeLessThanOrEqual(outer.right);
+      expect(getComputedStyle(btn.querySelector("span")!).display !== "none", "the label").toBe(
+        label,
       );
-      expect(getComputedStyle(btn.querySelector("span")!).display).not.toBe("none");
       const cx = b.left + b.width / 2;
       const cy = b.top + b.height / 2;
-      for (const y of [cy - 21.5, cy + 21.5]) {
-        const at = document.elementFromPoint(cx, y);
-        expect(at !== null && btn.contains(at), `a press ${String(y - cy)}px off centre`).toBe(
-          true,
-        );
+      for (const [x, y] of [
+        [cx, cy - 21.5],
+        [cx, cy + 21.5],
+        [b.left + 0.5, cy],
+        [b.right - 0.5, cy],
+      ] as const) {
+        const at = document.elementFromPoint(x, y);
+        expect(at !== null && btn.contains(at), `a press at ${String(x)},${String(y)}`).toBe(true);
+      }
+      if (!label) {
+        expect(b.width, "the 44px square").toBeGreaterThanOrEqual(44 - 0.5);
       }
     },
   );
 
-  it("stays the centred labelled pill on a window too short for the turn map", async () => {
+  // Too short for the turn map, the transcript shows a few lines, which a centred pill would cover.
+  it("docks glyph only at the inline end on a window too short for the turn map", async () => {
     await page.viewport(1280, 400);
     const btn = chat(1120);
     const outer = btn.parentElement!.getBoundingClientRect();
     const b = btn.getBoundingClientRect();
-    expect(Math.abs(b.left + b.width / 2 - (outer.left + outer.width / 2))).toBeLessThanOrEqual(1);
-    expect(getComputedStyle(btn.querySelector("span")!).display).not.toBe("none");
+    expect(b.left - outer.left).toBeGreaterThan((outer.right - b.right) * 4);
+    expect(Math.abs(b.width - b.height)).toBeLessThanOrEqual(0.5);
+    expect(getComputedStyle(btn.querySelector("span")!).display).toBe("none");
   });
 });

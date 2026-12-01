@@ -1,18 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { userEvent } from "vitest/browser";
 
-import {
-  atRuleBody,
-  loadCSS,
-  mountAppCSS,
-  ruleBody,
-  ruleContaining,
-} from "./__test-helpers__/css-rules.js";
+import { loadCSS, mountAppCSS, ruleBody, ruleContaining } from "./__test-helpers__/css-rules.js";
 
 const messagesCSS = loadCSS("13-messages.css");
 const REVEAL_QUERY = "any-hover: hover";
-/** The width at which the docked variant applies, and the width at which the gutter can hold the
- *  label. Both are the stylesheet's own thresholds. */
+/** A chat area whose gutter is the map's strip alone, and the width at which the gutter can hold the
+ *  label (the stylesheet's 70rem). */
 const DOCKED_PX = 920;
 const LABEL_PX = 1120;
 
@@ -294,7 +288,7 @@ describe("icon-only at rest, the label on hover", () => {
   });
 
   it("withholds the label where the gutter cannot hold it", async () => {
-    // At the docked threshold the leftover gutter is `--rail-w` and the label wants about 80px
+    // At 57.5rem the leftover gutter is `--rail-w` and the label wants about 80px
     // more, so hovering could only produce a clipped or empty expansion. The width query is a FLOOR
     // on the reveal, not the reveal itself.
     const { resume, label } = build(DOCKED_PX);
@@ -348,10 +342,9 @@ describe("the reveal, read as source", () => {
     // with, so always-on is the right default rather than a fallback. Read as source because a test
     // page cannot answer `(any-hover: none)`.
     const container = ruleBody(messagesCSS, "@container chat-area (width >= 70rem)");
-    const docked = atRuleBody(container, "not (any-pointer: coarse)");
-    const beforeHoverGate = docked.split("@media")[0] ?? "";
+    const beforeHoverGate = container.split(REVEAL_QUERY)[0] ?? "";
     expect(beforeHoverGate).not.toBe("");
-    const shown = ruleContaining(beforeHoverGate, `${DOCKED} > span`, "top");
+    const shown = ruleContaining(beforeHoverGate, '[id="scroll-bottom"] > span');
     expect(shown.body).toMatch(/display:\s*block/u);
   });
 

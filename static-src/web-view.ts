@@ -17,8 +17,8 @@ import { LS_WEB_VIEWPORT_KEY } from "./ls-keys.js";
 import { openAtLine } from "./navigate.js";
 import { readPerChat, updatePerChat } from "./per-chat-store.js";
 import { getActiveTabKind } from "./tabs.js";
+import { PHONE_SHAPED_QUERY } from "./screen-shape.js";
 import {
-  PHONE_SHAPED_QUERY,
   PRESET_WIDTH,
   frameGeometry,
   parseStoredPick,

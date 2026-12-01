@@ -335,12 +335,13 @@ describe("a touch device in mouse mode", () => {
     }
   });
 
-  it("keeps the resume control's centred labelled pill, with no hover to reveal a docked label", () => {
+  it("docks the resume control at the turn map's foot, its label shown in a gutter that holds it", () => {
     document.documentElement.dataset["pointer"] = "fine";
     const btn = document.getElementById("scroll-bottom");
     const outer = document.getElementById("messages-wrap-outer");
-    if (btn === null || outer === null) {
-      throw new Error("no resume control or wrap-outer");
+    const map = document.querySelector<HTMLElement>(".turn-map");
+    if (btn === null || outer === null || map === null) {
+      throw new Error("no resume control, wrap-outer or map");
     }
     const home = btn.parentElement;
     const label = document.createElement("span");
@@ -350,10 +351,11 @@ describe("a touch device in mouse mode", () => {
     btn.hidden = false;
     outer.append(btn);
     try {
-      expect(getComputedStyle(label).display).not.toBe("none");
-      const o = outer.getBoundingClientRect();
+      expect(getComputedStyle(label).display, "no hover to reveal it").not.toBe("none");
+      const m = map.getBoundingClientRect();
       const b = btn.getBoundingClientRect();
-      expect(Math.abs(b.left + b.width / 2 - (o.left + o.width / 2))).toBeLessThanOrEqual(1);
+      expect(Math.abs(b.left - m.left), "in the map's column").toBeLessThanOrEqual(0.5);
+      expect(b.top, "below the map").toBeGreaterThanOrEqual(m.bottom);
     } finally {
       label.remove();
       btn.hidden = true;

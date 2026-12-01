@@ -25,6 +25,7 @@ import {
   tabIdFor,
 } from "./tabs.js";
 import type { RecentClose } from "./wire/types.gen.js";
+import { phoneLayout } from "./screen-shape.js";
 
 let descSeq = 0;
 
@@ -135,7 +136,7 @@ export function initHistorySection(): void {
         return;
       }
       // The phone's open dismissed the drawer, so the row is out of sight there.
-      if (matchMedia("(width <= 48rem)").matches || !focusTabRow(tabID)) {
+      if (phoneLayout() || !focusTabRow(tabID)) {
         $.promptInput.focus();
       }
     } finally {

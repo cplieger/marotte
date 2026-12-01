@@ -2,7 +2,8 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { page } from "vitest/browser";
 
-import { loadCSS, manifestSheets, mountAppCSS } from "./__test-helpers__/css-rules.js";
+import { manifestSheets, mountAppCSS } from "./__test-helpers__/css-rules.js";
+import { PHONE_LAYOUT_QUERY } from "./screen-shape.js";
 
 let style: HTMLStyleElement;
 /** The size every later file in this worker expects to measure at. `page.viewport` has no
@@ -205,7 +206,7 @@ describe("360x800 — a phone in portrait", () => {
   });
 });
 
-describe("900x400 — the SHORT arm, which is about absence", () => {
+describe("900x400 with a mouse — the SHORT arm, which is about absence", () => {
   it("renders the DESKTOP layout with no pointer attribute at all", async () => {
     await viewport(900, 400);
     // THE PREMISE, asserted: this case measures the NO-attribute tier, so a leaked attribute from
@@ -214,8 +215,8 @@ describe("900x400 — the SHORT arm, which is about absence", () => {
       document.documentElement.dataset["pointer"],
       "the short arm measures the NO-attribute tier",
     ).toBeUndefined();
-    // 900px is past 48rem, so no width arm matches and nothing height-keyed reaches the footer: the
-    // floor is the fine tier's 24px.
+    // 900px is past 48rem and a mouse keeps the phone layout's short arm off, so nothing reaches the
+    // footer: the floor is the fine tier's 24px.
     expect(tokenPx("--hit-floor")).toBeCloseTo(24, 0);
     assertFooter("900x400 bare", 24);
   });
@@ -234,7 +235,7 @@ describe("900x400 — the SHORT arm, which is about absence", () => {
     const { footer } = mountFooter();
     expect(
       getComputedStyle(footer).columnGap,
-      "900px is past 48rem, so the phone gap must not apply",
+      "900px is past 48rem and a mouse is attached, so the phone gap must not apply",
     ).toBe(`${String(tokenPx("--sp-3"))}px`);
   });
 });
@@ -248,16 +249,15 @@ describe("1024x768 — the negative control", () => {
   });
 });
 
-describe("read as source: the footer carries no height-keyed rule", () => {
-  it("finds the height <= 30rem queries in css/, none naming the footer", () => {
+describe("read as source: the footer's one height-keyed rule is the phone layout's", () => {
+  it("finds the height <= 30rem queries in css/, and only the phone layout's names the footer", () => {
     // The EVIDENCE under the short-arm cases, as a grep over every sheet rather than as a
-    // remembered fact. The CONCLUSION holds however many there are, because no body names a footer
-    // selector.
-    const found: { sheet: string; body: string }[] = [];
+    // remembered fact: a short screen reaches the footer only as the phone layout's drawer.
+    const found: { sheet: string; prelude: string; body: string }[] = [];
     for (const { name, css } of manifestSheets()) {
       // Comments stripped, so a prose mention of the query is not a hit.
       const bare = css.replace(/\/\*[\s\S]*?\*\//gu, " ");
-      for (const m of bare.matchAll(/@media[^{]*height\s*<=\s*30rem[^{]*\{/gu)) {
+      for (const m of bare.matchAll(/@media([^{]*height\s*<=\s*30rem[^{]*)\{/gu)) {
         // Balance the braces from the at-rule's opening one.
         let depth = 1;
         let i = (m.index ?? 0) + m[0].length;
@@ -270,23 +270,18 @@ describe("read as source: the footer carries no height-keyed rule", () => {
           }
           i++;
         }
-        found.push({ sheet: name, body: bare.slice(start, i - 1) });
+        found.push({ sheet: name, prelude: (m[1] ?? "").trim(), body: bare.slice(start, i - 1) });
       }
     }
     expect(found.length, "premise: the scan finds the app's height-keyed queries").toBeGreaterThan(
       0,
     );
-    for (const { sheet, body } of found) {
-      expect(body, `${sheet}'s height arm names no footer selector`).not.toMatch(
-        /sidebar-footer|account-btn|sidebar-email|status-dot|popup-anchor/u,
-      );
-    }
-  });
-
-  it("finds no height-keyed rule anywhere near the footer's own sheet", () => {
-    // Narrower and cheaper: the sheet that owns every footer rule declares no height-keyed query at
-    // all, so the sweep above is not the only guard.
-    const bare = loadCSS("10-shell-app.css").replace(/\/\*[\s\S]*?\*\//gu, " ");
-    expect(bare, "10-shell-app.css keys on width alone").not.toMatch(/@media[^{]*height\s*<=/u);
+    const naming = found.filter(({ body }) =>
+      /sidebar-footer|account-btn|sidebar-email|status-dot|popup-anchor/u.test(body),
+    );
+    expect(
+      naming.map(({ sheet, prelude }) => `${sheet} @media ${prelude}`),
+      "the height arms naming a footer selector",
+    ).toEqual([`10-shell-app.css @media ${PHONE_LAYOUT_QUERY}`]);
   });
 });

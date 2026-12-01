@@ -2288,6 +2288,20 @@
   &[hidden] {
     display: none;
   }
+
+  /* Under a soft keyboard the band (`--dock-viewport-h`, `dock-ask.ts`) ends at the text box, so the
+     menu takes what the band leaves above the box down to the draft's end (`--prompt-text-h`,
+     `holding-area.ts`; one line until it is measured) and the menu's gap. */
+  :where(:root[data-keyboard]) & {
+    max-height: min(
+      18rem,
+      40dvh,
+      calc(
+        var(--dock-viewport-h, 100dvh) -
+          var(--prompt-text-h, calc(var(--btn-h) + 2 * var(--pill-inset) + 1px)) - var(--stack-gap)
+      )
+    );
+  }
 }
 
 .slash-opt {
