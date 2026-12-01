@@ -2,7 +2,9 @@ package secretstore
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -565,6 +567,72 @@ func TestOnlyTheGrantPersists(t *testing.T) {
 		if want := slices.Contains(grant, k); ok != want {
 			t.Errorf("after a reopen Get(%q) ok = %v, want %v", k, ok, want)
 		}
+	}
+}
+
+// sha256Hex is KAS's digest: the hex sha256 of its parts joined with "|".
+func sha256Hex(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
+	return hex.EncodeToString(sum[:])
+}
+
+// TestClientSecretSurvivesAnEngineGeneration pins the confidential-client keys KAS 3.8.0's ClientSecretStore builds:
+// `kiro.mcp.client-secret.<digest(url, client id)>` and `kiro.mcp.client-secret-issuer.<digest(target, digest(secret))>`.
+// They outlive the engine and the process, a Delete removes them from disk, and the sign-in state stays in memory.
+func TestClientSecretSurvivesAnEngineGeneration(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	ctx := t.Context()
+	target := sha256Hex("https://mcp.example.com/mcp", "client-1")
+	secretKey := "kiro.mcp.client-secret." + target
+	issuerKey := "kiro.mcp.client-secret-issuer." + sha256Hex(target, sha256Hex("test-value"))
+	transient := []string{
+		keyOf("verifier"), keyOf("discovery"),
+		"kiro.mcp.client-secret." + target[:63],
+		"kiro.mcp.client-secret-issuer." + strings.ToUpper(target),
+		"kiro.mcp.client-secret." + target + ".tokens",
+	}
+	for _, k := range append([]string{secretKey, issuerKey}, transient...) {
+		if err := s.Set(ctx, k, "v-"+k); err != nil {
+			t.Fatalf("Set(%q) error = %v", k, err)
+		}
+	}
+
+	durable := []string{issuerKey, secretKey}
+	slices.Sort(durable)
+	if got := storedKeys(t, dir); !slices.Equal(got, durable) {
+		t.Errorf("file keys = %v, want only %v", got, durable)
+	}
+	s.ForgetSignInState()
+	for _, k := range durable {
+		if v, ok := s.Get(k); !ok || v != "v-"+k {
+			t.Errorf("Get(%q) after ForgetSignInState = (%q, %v), want it kept", k, v, ok)
+		}
+	}
+	for _, k := range transient {
+		if _, ok := s.Get(k); ok {
+			t.Errorf("Get(%q) ok = true after ForgetSignInState, want it gone", k)
+		}
+	}
+	reopened, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() (reopen) error = %v", err)
+	}
+	for _, k := range durable {
+		if v, ok := reopened.Get(k); !ok || v != "v-"+k {
+			t.Errorf("Get(%q) after a reopen = (%q, %v), want it kept", k, v, ok)
+		}
+	}
+	for _, k := range durable {
+		if err := reopened.Delete(ctx, k); err != nil {
+			t.Fatalf("Delete(%q) error = %v", k, err)
+		}
+	}
+	if got := storedKeys(t, dir); len(got) != 0 {
+		t.Errorf("file keys after both Deletes = %v, want none", got)
 	}
 }
 

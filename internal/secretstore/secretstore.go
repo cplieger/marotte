@@ -2,10 +2,11 @@
 // `_kiro/secret/*` requests. KAS runs MCP OAuth but keeps it only in memory, so without this
 // store every engine start re-runs Dynamic Client Registration.
 //
-// KAS keys a server's state `kiro.mcp.<sha256 of the server config>.<kind>` and the
-// organization sign-in's `kiro.mcp.idp.<sha256 of issuer|client id>.session`. The grants (a
-// server's client, its first-party-document-refused record and tokens, and the organization
-// session) persist; every other key (the PKCE verifier, the discovery state, any kind KAS adds
+// KAS keys a server's state `kiro.mcp.<sha256 of the server config>.<kind>`, the organization
+// sign-in's `kiro.mcp.idp.<sha256 of issuer|client id>.session` and a confidential client's
+// secret `kiro.mcp.client-secret[-issuer].<sha256>`. The grants (a server's client, its
+// first-party-document-refused record and tokens, the organization session, a client secret and
+// its issuer) persist; every other key (the PKCE verifier, the discovery state, any kind KAS adds
 // later) is held in memory until ForgetSignInState, the lifetime KAS gives it with no client
 // storage, so a spent verifier or a stale authorization server never outlives its engine.
 //
@@ -42,8 +43,8 @@ const (
 	maxValueBytes = 64 << 10
 	// maxKeyBytes caps a key. KAS's own keys are ~80 bytes.
 	maxKeyBytes = 512
-	// maxEntries caps the persisted keys: at most three per server configuration and one per
-	// organization provider.
+	// maxEntries caps the persisted keys: at most three per server configuration, one per
+	// organization provider and two per confidential client.
 	maxEntries = 1024
 	// maxSignInEntries caps the memory half: two per server configuration in one engine.
 	maxSignInEntries = 512
@@ -61,8 +62,9 @@ var errTooLarge = errors.New("secretstore: value rejected (over limit)")
 
 // durableKey matches the keys that persist: a server's client registration, its record that the server refused
 // Kiro's client metadata document (KAS reads it while no client is stored, so losing it costs a sign-in), its token
-// set, and the organization provider's session.
-var durableKey = regexp.MustCompile(`^kiro\.mcp\.(?:[0-9a-f]{64}\.(?:client|first-party-document-refused|tokens)|idp\.[0-9a-f]{64}\.session)$`)
+// set, the organization provider's session, and a confidential client's secret and the issuer it was entered for.
+// The client-secret forms are KAS 3.8.0 ClientSecretStore's secretKey and issuerKey: a fixed prefix and one hex sha256.
+var durableKey = regexp.MustCompile(`^kiro\.mcp\.(?:[0-9a-f]{64}\.(?:client|first-party-document-refused|tokens)|idp\.[0-9a-f]{64}\.session|client-secret(?:-issuer)?\.[0-9a-f]{64})$`)
 
 // file is the on-disk shape: key → base64(value). A named field so an addition needs no
 // format migration.
