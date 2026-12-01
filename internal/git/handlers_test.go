@@ -3019,3 +3019,57 @@ func TestHandleLog_CommitURLPrefix(t *testing.T) {
 		})
 	}
 }
+
+// Two refs whose first 512 bytes agree share a capped display name; each still carries its own
+// complete ref, which the picker keys its rows by and checks out.
+func TestHandleBranches_LongRefsSharingADisplayPrefixKeepTheirFullRef(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	prefix := strings.Repeat("a", 200) + "/" + strings.Repeat("b", 200) + "/" + strings.Repeat("c", 200) + "/"
+	runGit(t, workDir, "branch", prefix+"one")
+	runGit(t, workDir, "branch", prefix+"two")
+	h := newTestHandler(t, workDir)
+	rec := httptest.NewRecorder()
+	h.handleBranches(rec, httptest.NewRequest(http.MethodGet, "/api/git/branches", nil))
+	var resp struct {
+		Branches []struct {
+			Name string `json:"name"`
+			Ref  string `json:"ref"`
+		} `json:"branches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	refs := map[string]string{}
+	for _, b := range resp.Branches {
+		refs[b.Ref] = b.Name
+	}
+	for _, want := range []string{prefix + "one", prefix + "two", "main"} {
+		if _, ok := refs[want]; !ok {
+			t.Errorf("no branch carries ref %.20q…%q; got %d branches", want, want[len(want)-4:], len(resp.Branches))
+		}
+	}
+	if name := refs[prefix+"one"]; len(name) > 512+len("…") {
+		t.Errorf("display name is %d bytes, want it capped", len(name))
+	}
+}
+
+// A repository directory whose name JSON cannot carry is not offered: the client would name its
+// valid U+FFFD sibling instead.
+func TestDiscoverRepos_ANameJSONCannotCarryIsLeftOut(t *testing.T) {
+	workDir := t.TempDir()
+	for _, name := range []string{"r\xff", "r\uFFFD"} {
+		dir := filepath.Join(workDir, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Skipf("filesystem refuses %q: %v", name, err)
+		}
+		initFixtureRepo(t, dir)
+	}
+	var names []string
+	for _, r := range discoverRepos(t.Context(), workDir) {
+		names = append(names, r.Name)
+	}
+	if !slices.Equal(names, []string{"r\uFFFD"}) {
+		t.Errorf("repos = %q, want only r\\uFFFD", names)
+	}
+}

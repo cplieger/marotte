@@ -495,6 +495,11 @@ func (f filesFilter) excludes(s *entrySubject) bool { return anyPattern(f.exclud
 
 func (f filesFilter) includes(s *entrySubject) bool { return anyPattern(f.include, s) }
 
+// includesAny reports whether an include matches s or any of more: one entry's views.
+func (f filesFilter) includesAny(s *entrySubject, more []*entrySubject) bool {
+	return f.includes(s) || slices.ContainsFunc(more, f.includes)
+}
+
 func anyPattern(ps []filterPattern, s *entrySubject) bool {
 	for i := range ps {
 		if ps[i].matches(s) {

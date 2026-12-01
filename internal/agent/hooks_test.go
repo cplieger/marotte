@@ -242,3 +242,21 @@ func TestHookSetEnabled_AStalledEngineAnswersStillApplying(t *testing.T) {
 	release()
 	awaitEventCount(t, h, marotte.EventHooksChanged, before+1)
 }
+
+// The index KAS's id carries is what a docs row joins on beside the file.
+func TestHookIndexOf(t *testing.T) {
+	t.Parallel()
+	for id, want := range map[string]int{
+		"/workspace/.kiro/hooks/a.json#hook-0":  0,
+		"/workspace/.kiro/hooks/a.json#hook-12": 12,
+		"kiro_default#hook-1":                   1,
+		"/workspace/.kiro/hooks/a.json#hook-x":  -1,
+		"/workspace/.kiro/hooks/a.json#hook-":   -1,
+		"/workspace/.kiro/hooks/a.json#hook--1": -1,
+		"no-index":                              -1,
+	} {
+		if got := hookIndexOf(id); got != want {
+			t.Errorf("hookIndexOf(%q) = %d, want %d", id, got, want)
+		}
+	}
+}

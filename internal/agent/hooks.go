@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -81,7 +82,10 @@ type hookInfo struct {
 	MatcherWarning string `json:"matcher_warning,omitempty"`
 	FilePath       string `json:"file_path,omitempty"`
 	DisabledReason string `json:"disabled_reason,omitempty"`
-	Enabled        bool   `json:"enabled"`
+	// Index is the hook's place in its file's hooks array, from KAS's `#hook-<index>` id; -1
+	// when the id carries none. With FilePath it names the hook the docs scan's row shows.
+	Index   int  `json:"index"`
+	Enabled bool `json:"enabled"`
 }
 
 // Hook scopes for hookInfo.Scope.
@@ -158,6 +162,7 @@ func (st *Settings) toHookInfo(k *kasHook) hookInfo {
 		MatcherWarning: string(marotte.ClassifyHookMatcher(k.Meta.Trigger, k.Meta.Matcher)),
 		FilePath:       path,
 		DisabledReason: k.Meta.DisabledReason,
+		Index:          hookIndexOf(k.ID),
 		Enabled:        k.Meta.Enabled,
 	}
 	switch k.Action.Type {
@@ -167,6 +172,19 @@ func (st *Settings) toHookInfo(k *kasHook) hookInfo {
 		info.Prompt = k.Action.Prompt
 	}
 	return info
+}
+
+// hookIndexOf is the index a KAS hook id `<file>#hook-<index>` ends with, or -1.
+func hookIndexOf(kasID string) int {
+	_, index, found := strings.CutLast(kasID, "#hook-")
+	if !found {
+		return -1
+	}
+	n, err := strconv.Atoi(index)
+	if err != nil || n < 0 {
+		return -1
+	}
+	return n
 }
 
 func (st *Settings) handleHooksList(w http.ResponseWriter, r *http.Request) {

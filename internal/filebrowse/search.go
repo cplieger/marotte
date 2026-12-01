@@ -19,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -257,6 +258,9 @@ func (h *Handler) searchRoots(w http.ResponseWriter, reqPath string) (roots []lo
 	return []loc{l}, true
 }
 
+// gitDirName is a repository's metadata directory, which a walk never enters.
+const gitDirName = ".git"
+
 // searchVisitor is what one mode does with the entries the walker admits. The walker calls it in
 // level order, each directory's entries in path order; the only state they share is the walk's
 // own budget accounting.
@@ -296,6 +300,8 @@ type walkDir struct {
 	srel string
 	// rrel is the path relative to the enclosing git repository's root.
 	rrel string
+	// views matters only below a root nested in another root of the walk (enclosingView).
+	views directoryViews
 	// depth is 0 at the search root and counts the handles the cursor holds below it.
 	depth int
 	// id is the directory's identity at the cursor's first open, which every reopen must match.
@@ -311,6 +317,15 @@ type walkDir struct {
 	pruneGit bool
 }
 
+// directoryViews are the other paths a directory has as the patterns see them: its path under
+// each enclosing root of the walk whose own walk would have reached it, so granting a folder
+// inside another loses no match the outer folder's paths gave. ownOut says the directory's path
+// under its own root was excluded at or above it, so only the views still admit what lies below.
+type directoryViews struct {
+	srels  []string
+	ownOut bool
+}
+
 func (d *walkDir) child(name string) (abs, srel string) {
 	return filepath.Join(d.abs, name), path.Join(d.srel, name)
 }
@@ -321,6 +336,7 @@ type queuedDir struct {
 	root     *walkDir
 	parent   *walkDir
 	name     string
+	views    directoryViews
 	included bool
 }
 
@@ -334,17 +350,20 @@ func (q queuedDir) dir() *walkDir {
 	abs, srel := p.child(q.name)
 	return &walkDir{
 		parent: p, name: q.name, ign: p.ign, abs: abs, srel: srel, rrel: path.Join(p.rrel, q.name),
-		depth: p.depth + 1, inRepo: p.inRepo, included: q.included, pruneGit: p.pruneGit,
+		depth: p.depth + 1, inRepo: p.inRepo, included: q.included, pruneGit: p.pruneGit, views: q.views,
 	}
 }
 
 // walkEntry is one entry every gate admitted.
 type walkEntry struct {
-	sub  *entrySubject
-	name string
-	abs  string
-	srel string
-	typ  fs.FileMode
+	// sub is the first view of the entry that admits it, and more the others (directoryViews).
+	sub   *entrySubject
+	name  string
+	abs   string
+	srel  string
+	more  []*entrySubject
+	views directoryViews
+	typ   fs.FileMode
 	// inFilter says the entry passes the include half of the Files filter.
 	inFilter bool
 	included bool
@@ -386,6 +405,7 @@ func (w *searchWalk) walkRoots(roots []loc) {
 	for _, l := range roots {
 		d, more := w.openRoot(l)
 		if d != nil {
+			w.addEnclosingViews(d, l, roots)
 			dirs = append(dirs, d)
 		}
 		if !more {
@@ -396,6 +416,40 @@ func (w *searchWalk) walkRoots(roots []loc) {
 		}
 	}
 	w.walkDirs(dirs)
+}
+
+// addEnclosingViews gives root d, opened from l, its path under every other root of the walk
+// that encloses it and would have reached it.
+func (w *searchWalk) addEnclosingViews(d *walkDir, l loc, roots []loc) {
+	for _, o := range roots {
+		if srel, included, ok := w.enclosingView(o, l); ok {
+			d.views.srels = append(d.views.srels, srel)
+			d.included = d.included || included
+		}
+	}
+}
+
+// enclosingView is root inner's path under root outer, when outer holds it and outer's own walk
+// would have reached it: no denylisted, node_modules, git-ignored, .git or excluded directory on
+// the way. included says an include pattern matched a directory on that path, or inner itself.
+func (w *searchWalk) enclosingView(outer, inner loc) (srel string, included, ok bool) {
+	if !strings.HasPrefix(inner.abs, outer.abs+string(filepath.Separator)) {
+		return "", false, false
+	}
+	if _, hidden := w.rootFrame(loc{m: outer.m, abs: inner.abs}, true); hidden {
+		return "", false, false
+	}
+	pruneGit := !insideGitDir(outer.abs)
+	cur := outer.abs
+	for seg := range strings.SplitSeq(relUnder(outer.abs, inner.abs), "/") {
+		cur, srel = filepath.Join(cur, seg), path.Join(srel, seg)
+		sub := newEntrySubject(seg, srel, true, w.caseSensitive)
+		if w.sensitive.Blocks(cur) || (pruneGit && seg == gitDirName) || w.filter.excludes(sub) {
+			return "", false, false
+		}
+		included = included || (w.filter.hasIncludes() && w.filter.includes(sub))
+	}
+	return srel, included, true
 }
 
 // openRoot answers root l as a directory to walk, or searches it on the spot when it is a file;
@@ -603,7 +657,7 @@ func (w *searchWalk) child(d *walkDir, e *walkEntry, queued int) (queuedDir, boo
 		w.truncated, w.spent = true, true
 		return queuedDir{}, false
 	}
-	return queuedDir{parent: d, name: e.name, included: e.included}, true
+	return queuedDir{parent: d, name: e.name, views: e.views, included: e.included}, true
 }
 
 // dirCursor holds one open handle per level from a search root down to the directory being
@@ -769,7 +823,7 @@ func (w *searchWalk) enterIgnore(d *walkDir, entries []fs.DirEntry, whole bool) 
 func ruleFilesListed(entries []fs.DirEntry) (hasGit, gitIsDir, hasIgnore bool) {
 	for _, e := range entries {
 		switch e.Name() {
-		case ".git":
+		case gitDirName:
 			hasGit, gitIsDir = true, e.IsDir()
 		case ".gitignore":
 			hasIgnore = e.Type().IsRegular()
@@ -786,27 +840,51 @@ func ruleFilesAt(dir *os.File, abs string) (hasGit, gitIsDir, hasIgnore bool, er
 }
 
 // admit records the include half of the Files filter on the entry rather than applying it, since
-// each visitor decides what an entry outside the includes is worth.
+// each visitor decides what an entry outside the includes is worth. A name that is not valid
+// UTF-8 is refused, as a listing refuses it (listEntries).
 func (w *searchWalk) admit(d *walkDir, e fs.DirEntry) (*walkEntry, bool) {
 	name := e.Name()
 	abs, srel := d.child(name)
-	if w.sensitive.Blocks(abs) {
+	if !utf8.ValidString(name) || w.sensitive.Blocks(abs) {
 		return nil, false
 	}
 	isDir := e.IsDir()
 	rrel := path.Join(d.rrel, name)
-	if d.pruneGit && ((isDir && name == ".git") || w.ignoredByRules(d, rrel, name, isDir)) {
+	if d.pruneGit && ((isDir && name == gitDirName) || w.ignoredByRules(d, rrel, name, isDir)) {
 		return nil, false
 	}
-	sub := newEntrySubject(name, srel, isDir, w.caseSensitive)
-	if w.filter.excludes(sub) {
+	we := &walkEntry{name: name, abs: abs, srel: srel, typ: e.Type()}
+	if !w.viewEntry(d, we, isDir) {
 		return nil, false
 	}
-	included := d.included || (w.filter.hasIncludes() && w.filter.includes(sub))
-	return &walkEntry{
-		sub: sub, name: name, abs: abs, srel: srel, typ: e.Type(),
-		inFilter: !w.filter.hasIncludes() || included, included: included,
-	}, true
+	we.included = d.included || (w.filter.hasIncludes() && w.filter.includesAny(we.sub, we.more))
+	we.inFilter = !w.filter.hasIncludes() || we.included
+	return we, true
+}
+
+// viewEntry sets we's subjects: its path under its own root unless an exclude took that path at
+// or above it, then its path under each enclosing root (directoryViews) the excludes leave. False
+// when no view is left.
+func (w *searchWalk) viewEntry(d *walkDir, we *walkEntry, isDir bool) bool {
+	name := we.name
+	if own := newEntrySubject(name, we.srel, isDir, w.caseSensitive); d.views.ownOut || w.filter.excludes(own) {
+		we.views.ownOut = true
+	} else {
+		we.sub = own
+	}
+	for _, view := range d.views.srels {
+		alt := newEntrySubject(name, path.Join(view, name), isDir, w.caseSensitive)
+		if w.filter.excludes(alt) {
+			continue
+		}
+		we.views.srels = append(we.views.srels, alt.srel)
+		if we.sub == nil {
+			we.sub = alt
+		} else {
+			we.more = append(we.more, alt)
+		}
+	}
+	return we.sub != nil
 }
 
 func (w *searchWalk) ignoredByRules(d *walkDir, rrel, name string, isDir bool) bool {

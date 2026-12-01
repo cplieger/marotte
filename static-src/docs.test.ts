@@ -483,6 +483,7 @@ interface HookLike {
   scope?: string;
   disabled_reason?: string;
   file_path?: string;
+  index?: number;
   trigger?: string;
   command?: string;
   prompt?: string;
@@ -497,6 +498,7 @@ function wsHook(over: Partial<HookLike> = {}): HookLike {
     enabled: true,
     scope: "workspace",
     file_path: ".kiro/hooks/greet.json",
+    index: 0,
     trigger: "Manual",
     command: "echo hello",
     ...over,
@@ -522,6 +524,8 @@ function wsHookDoc(over: Partial<Parameters<typeof _renderRowForTest>[0]> = {}) 
     category: "hook",
     name: "greet",
     path: "workspace/.kiro/hooks/greet.json",
+    hook_file: ".kiro/hooks/greet.json",
+    hook_index: 0,
     group: "greet.json",
     trigger: "Manual",
     action: "echo hello",
@@ -554,14 +558,14 @@ describe("the Hooks tab: joining state onto a scanned row", () => {
     expect(row.querySelector(".hook-toggle")).not.toBeNull();
   });
 
-  it("keys the join on (path, NAME), because one file can hold several hooks", () => {
+  it("keys the join on the hook's place in its file, because one file can hold several hooks", () => {
     // One v1 envelope expands to one row per hook sharing a Path; keyed on path alone, one toggle would apply to all.
     _setHooksForTest([
-      wsHook({ id: "id-a", name: "first", enabled: true }),
-      wsHook({ id: "id-b", name: "second", enabled: false }),
+      wsHook({ id: "id-a", name: "first", enabled: true, index: 0 }),
+      wsHook({ id: "id-b", name: "second", enabled: false, index: 1 }),
     ]);
-    const first = _renderRowForTest(wsHookDoc({ name: "first" }));
-    const second = _renderRowForTest(wsHookDoc({ name: "second" }));
+    const first = _renderRowForTest(wsHookDoc({ name: "first", hook_index: 0 }));
+    const second = _renderRowForTest(wsHookDoc({ name: "second", hook_index: 1 }));
     expect((first.querySelector(".hook-toggle") as HTMLInputElement | null)?.checked).toBe(true);
     expect((second.querySelector(".hook-toggle") as HTMLInputElement | null)?.checked).toBe(false);
     expect(first.querySelector("[data-hook-id]")?.getAttribute("data-hook-id")).toBe("id-a");
@@ -618,7 +622,11 @@ describe("the Hooks tab: joining state onto a scanned row", () => {
       }),
     ]);
     const row = _renderRowForTest(
-      wsHookDoc({ path: "~/.kiro/hooks/greet.json", hook_scope: "global" }),
+      wsHookDoc({
+        path: "~/.kiro/hooks/greet.json",
+        hook_file: "~/.kiro/hooks/greet.json",
+        hook_scope: "global",
+      }),
     );
     const badges = [...(row.querySelector(".entry-badges")?.children ?? [])];
     expect(badges.map((b) => b.textContent)).toEqual(["Manual", "global"]);
@@ -707,7 +715,12 @@ describe("the Hooks tab: a global hook is unreachable, not merely read-only", ()
     wsHook({ scope: "global", file_path: "~/.kiro/hooks/greet.json", ...over });
 
   // A synthesized global row carries `hook_scope`, which the join keys on.
-  const globalDoc = () => wsHookDoc({ path: "~/.kiro/hooks/greet.json", hook_scope: "global" });
+  const globalDoc = () =>
+    wsHookDoc({
+      path: "~/.kiro/hooks/greet.json",
+      hook_file: "~/.kiro/hooks/greet.json",
+      hook_scope: "global",
+    });
 
   it("gives it neither an open surface nor a delete", () => {
     _setHooksForTest([globalHook()]);
@@ -1117,11 +1130,11 @@ describe("the Hooks tab: staying current", () => {
     docsRoute.value = "hooks";
     _setDocsForTest([
       wsHookDoc({ trigger: "Manual", action: "echo one" }),
-      wsHookDoc({ trigger: "Manual", action: "echo two" }),
+      wsHookDoc({ trigger: "Manual", action: "echo two", hook_index: 1 }),
     ]);
     _setHooksForTest([
       wsHook({ id: "id-one", command: "echo one", enabled: true }),
-      wsHook({ id: "id-two", command: "echo two", enabled: false }),
+      wsHook({ id: "id-two", command: "echo two", enabled: false, index: 1 }),
     ]);
     _renderActiveForTest();
     expect(titles()).toEqual(["greet", "greet"]);
@@ -1136,6 +1149,56 @@ describe("the Hooks tab: staying current", () => {
     _setDocsForTest([wsHookDoc({ name: "wave", action: "echo wave" })]);
     _renderActiveForTest();
     expect(titles()).toEqual(["wave"]);
+  });
+
+  // The scan defuses a name (a tab reads as a space) and both sides name the same file differently, so each row
+  // joins its hook by the hook file's workspace-relative path and the hook's place in it.
+  it("gives each toggle its own hook when the scan and /api/hooks spell a name differently", async () => {
+    const { _renderActiveForTest } = await import("./docs.js");
+    const panel = document.querySelector('[data-docs-panel="hooks"]');
+    const ids = (): (string | null | undefined)[] =>
+      [...(panel?.querySelectorAll(".entry-row, [data-key]") ?? [])]
+        .filter((r) => r.querySelector(".entry-title") !== null)
+        .map((r) =>
+          r.querySelector(".hook-toggle")?.closest("[data-hook-id]")?.getAttribute("data-hook-id"),
+        );
+    docsRoute.value = "hooks";
+    _setDocsForTest([
+      wsHookDoc({ name: "Run checks", action: "make check", hook_index: 0 }),
+      wsHookDoc({ name: "Run checks", action: "make lint", hook_index: 1 }),
+    ]);
+    _setHooksForTest([
+      wsHook({ id: "id-tab", name: "Run\tchecks", command: "make check", index: 0 }),
+      wsHook({ id: "id-space", name: "Run checks", command: "make lint", index: 1 }),
+    ]);
+    _renderActiveForTest();
+    expect(ids()).toEqual(["id-tab", "id-space"]);
+  });
+
+  it("keeps two repositories' same-named hook files apart", async () => {
+    const { _renderActiveForTest } = await import("./docs.js");
+    const panel = document.querySelector('[data-docs-panel="hooks"]');
+    const ids = (): (string | null | undefined)[] =>
+      [...(panel?.querySelectorAll(".hook-toggle") ?? [])].map((t) =>
+        t.closest("[data-hook-id]")?.getAttribute("data-hook-id"),
+      );
+    docsRoute.value = "hooks";
+    _setDocsForTest([
+      wsHookDoc({
+        path: "workspace/a/.kiro/hooks/greet.json",
+        hook_file: "a/.kiro/hooks/greet.json",
+      }),
+      wsHookDoc({
+        path: "workspace/b/.kiro/hooks/greet.json",
+        hook_file: "b/.kiro/hooks/greet.json",
+      }),
+    ]);
+    _setHooksForTest([
+      wsHook({ id: "id-b", file_path: "b/.kiro/hooks/greet.json" }),
+      wsHook({ id: "id-a", file_path: "a/.kiro/hooks/greet.json" }),
+    ]);
+    _renderActiveForTest();
+    expect(ids()).toEqual(["id-a", "id-b"]);
   });
 
   it("refetches the inventory when kiro_docs_changed arrives", async () => {
@@ -1421,9 +1484,25 @@ describe("grouped tabs render one section per group", () => {
     const { _setDocsForTest, _setHooksForTest, _renderActiveForTest } = await import("./docs.js");
     _setHooksForTest([]);
     _setDocsForTest([
-      wsHookDoc({ name: "first", group: "a.json", path: "workspace/.kiro/hooks/a.json" }),
-      wsHookDoc({ name: "second", group: "a.json", path: "workspace/.kiro/hooks/a.json" }),
-      wsHookDoc({ name: "third", group: "b.json", path: "workspace/.kiro/hooks/b.json" }),
+      wsHookDoc({
+        name: "first",
+        group: "a.json",
+        path: "workspace/.kiro/hooks/a.json",
+        hook_file: ".kiro/hooks/a.json",
+      }),
+      wsHookDoc({
+        name: "second",
+        group: "a.json",
+        path: "workspace/.kiro/hooks/a.json",
+        hook_file: ".kiro/hooks/a.json",
+        hook_index: 1,
+      }),
+      wsHookDoc({
+        name: "third",
+        group: "b.json",
+        path: "workspace/.kiro/hooks/b.json",
+        hook_file: ".kiro/hooks/b.json",
+      }),
     ]);
     docsRoute.value = "hooks";
     _renderActiveForTest();

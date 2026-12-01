@@ -38,8 +38,8 @@ async function holdCheckout(): Promise<void> {
 
 const BRANCHES = {
   branches: [
-    { name: "main", current: true },
-    { name: "dev", current: false },
+    { name: "main", ref: "main", current: true },
+    { name: "dev", ref: "dev", current: false },
   ],
 };
 
@@ -204,5 +204,38 @@ describe("focus when the branch switcher closes", () => {
     expect(document.querySelector(".git-branch-popover")).toBeNull();
     expect(document.activeElement).toBe(composer);
     composer.remove();
+  });
+});
+
+describe("two long refs that share a capped display name", () => {
+  const LONG = "a".repeat(200) + "/" + "b".repeat(200) + "/" + "c".repeat(200) + "/";
+  const SHOWN = LONG.slice(0, 511) + "…";
+
+  it("lists both, and each row checks out its own whole ref", async () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return Promise.resolve(
+        new Response(JSON.stringify({ error: "nope" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+    const pop = open();
+    m.loads[0]!.answer({
+      branches: [
+        { name: "main", ref: "main", current: true },
+        { name: SHOWN, ref: LONG + "one", current: false },
+        { name: SHOWN, ref: LONG + "two", current: false },
+      ],
+    });
+    await settle();
+    const rows = [...pop.querySelectorAll<HTMLButtonElement>(".git-branch-popover-row")];
+    expect(rows.map((r) => r.textContent)).toEqual(["main", SHOWN, SHOWN]);
+    rows[2]!.click();
+    await vi.waitFor(() => {
+      expect(sent).toEqual([{ repo: "repo", branch: LONG + "two", create: false }]);
+    });
   });
 });

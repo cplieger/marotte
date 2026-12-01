@@ -2817,6 +2817,10 @@ export const decodeKiroDoc: Decoder<KiroDoc> = (v) => {
     if ($v !== undefined && $v !== null) out.action = reqStr(o, "action", "$.kiro_doc");
   }
   {
+    const $v = own(o, "hook_file");
+    if ($v !== undefined && $v !== null) out.hook_file = reqStr(o, "hook_file", "$.kiro_doc");
+  }
+  {
     const $v = own(o, "tools");
     if ($v !== undefined && $v !== null) out.tools = own(o, "tools") === null ? [] : decodeArray(own(o, "tools"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.kiro_doc.tools");
   }
@@ -2831,6 +2835,10 @@ export const decodeKiroDoc: Decoder<KiroDoc> = (v) => {
   {
     const $v = own(o, "delete_protected");
     if ($v !== undefined && $v !== null) out.delete_protected = reqBool(o, "delete_protected", "$.kiro_doc");
+  }
+  {
+    const $v = own(o, "hook_index");
+    if ($v !== undefined && $v !== null) out.hook_index = reqNum(o, "hook_index", "$.kiro_doc");
   }
   return out;
 };

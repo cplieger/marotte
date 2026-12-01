@@ -1442,3 +1442,41 @@ func TestFileSearchWireContract(t *testing.T) {
 
 	pinGolden(t, "testdata/file_search.json", fx, "TestFileSearchWireContract", "files-search.node.test.ts")
 }
+
+// Granting a folder inside another keeps every "/" search that found its files before finding
+// them: a path term and a Files filter written against the outer folder still match, once.
+func TestSearch_ANestedMountStillMatchesThePathUnderTheOuterOne(t *testing.T) {
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "pkg")
+	writeTree(t, outer, map[string]string{"pkg/needle.ts": "needle\n", "other/needle.ts": "needle\n"})
+	h, err := New(Sensitive{}, []string{outer, inner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(inner, "needle.ts")}
+	for name, params := range map[string]map[string]string{
+		"path query":    {"path": "/", "q": "pkg/needle.ts"},
+		"files filter":  {"path": "/", "files": "pkg/*.ts"},
+		"filter + term": {"path": "/", "q": "needle", "files": "pkg/**"},
+	} {
+		got := matchPaths(decodeSearch(t, searchReq(t, h, params)))
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: matches = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestSearch_ANameJSONCannotCarryIsNotAMatch(t *testing.T) {
+	h, dir, _ := testDir(t)
+	for _, name := range []string{"needle\xff", "needle\uFFFD"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("needle\n"), 0o644); err != nil {
+			t.Skipf("filesystem refuses %q: %v", name, err)
+		}
+	}
+	for _, mode := range bothModes {
+		got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"mode": mode, "path": "/", "q": "needle"})))
+		if want := []string{filepath.Join(dir, "needle\uFFFD")}; !slices.Equal(got, want) {
+			t.Errorf("mode=%s matches = %q, want %q", mode, got, want)
+		}
+	}
+}

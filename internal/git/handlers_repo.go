@@ -434,6 +434,7 @@ func (h *Handler) handleBranches(w http.ResponseWriter, r *http.Request) {
 	}
 	type branchEntry struct {
 		Name    string `json:"name"`
+		Ref     string `json:"ref"`
 		Current bool   `json:"current"`
 	}
 	branches := []branchEntry{}
@@ -444,10 +445,17 @@ func (h *Handler) handleBranches(w http.ResponseWriter, r *http.Request) {
 		}
 		parts := strings.SplitN(line, "\t", 2)
 		// A refname comes back FROM git, so it is upstream text: git forbids ASCII controls in
-		// refnames but not Unicode format characters such as bidi controls.
-		name := clientLine(parts[0])
+		// refnames but not Unicode format characters such as bidi controls. name is for display
+		// and capped, so two long refs can share it; ref is the whole refname, which the picker
+		// keys its rows by and checks out. A ref checkout would refuse, or that JSON cannot carry
+		// byte for byte, is left out.
+		ref := parts[0]
+		if !utf8.ValidString(ref) || !isValidGitRef(ref) {
+			continue
+		}
+		name := clientLine(ref)
 		isCurrent := len(parts) > 1 && strings.TrimSpace(parts[1]) == "*"
-		branches = append(branches, branchEntry{Name: name, Current: isCurrent})
+		branches = append(branches, branchEntry{Name: name, Ref: ref, Current: isCurrent})
 		if isCurrent {
 			current = name
 		}

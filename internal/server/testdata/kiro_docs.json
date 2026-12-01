@@ -75,7 +75,8 @@
         "path": "ws/.kiro/hooks/two.json",
         "group": "two.json",
         "trigger": "PostFileSave",
-        "action": "echo one"
+        "action": "echo one",
+        "hook_file": ".kiro/hooks/two.json"
       },
       {
         "category": "hook",
@@ -83,7 +84,9 @@
         "path": "ws/.kiro/hooks/two.json",
         "group": "two.json",
         "trigger": "SessionStart",
-        "action": "do a thing"
+        "action": "do a thing",
+        "hook_file": ".kiro/hooks/two.json",
+        "hook_index": 1
       }
     ],
     "truncated": false

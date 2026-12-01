@@ -253,3 +253,38 @@ func TestMemoryListCarriesCloudState(t *testing.T) {
 		t.Errorf("body %s passes KAS's _meta through", rec.Body.String())
 	}
 }
+
+// A continuation page can repeat a record the page before it ended on; the list names it once, in its first
+// place, so the Memories section never gets one row key twice.
+func TestMemoryList_AnIDRepeatedAcrossPagesIsOneRow(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	br.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method != methodKiroMemoryList {
+			return nil, nil, false
+		}
+		if params["cursor"] == nil {
+			return json.RawMessage(`{"nextCursor":"p2","memories":[` +
+				`{"id":"A","memoryType":"SEMANTIC","title":"a","summary":"s"},` +
+				`{"id":"B","memoryType":"SEMANTIC","title":"b first","summary":"s"}]}`), nil, true
+		}
+		return json.RawMessage(`{"memories":[` +
+			`{"id":"B","memoryType":"SEMANTIC","title":"b again","summary":"s"},` +
+			`{"id":"C","memoryType":"SEMANTIC","title":"c","summary":"s"}]}`), nil, true
+	}
+	rec := httptest.NewRecorder()
+	h.config.handleMemoryCollection(rec, httptest.NewRequest(http.MethodGet, "/api/memory", nil))
+	var got memoryListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("GET = %d %s", rec.Code, rec.Body.String())
+	}
+	var ids, titles []string
+	for _, m := range got.Memories {
+		ids = append(ids, m.ID)
+		titles = append(titles, m.Title)
+	}
+	if strings.Join(ids, ",") != "A,B,C" || titles[1] != "b first" {
+		t.Errorf("ids = %v titles = %v, want [A B C] with B's first page record", ids, titles)
+	}
+}

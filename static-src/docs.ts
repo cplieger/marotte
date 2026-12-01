@@ -6,7 +6,7 @@ import { decodeKiroDocsResponse, decodeSteeringIssuesResponse } from "./wire/dec
 import type { KiroDoc as WireKiroDoc, KiroDocsResponse, SteeringIssue } from "./wire/types.gen.js";
 import { defineAction, ActionError, retryNetwork, registerCleanup } from "./actions/index.js";
 import { setHookEnabled } from "./actions/hooks.js";
-import { asObject, decodeArray, optStr, reqBool, reqStr } from "./wire/validators.gen.js";
+import { asObject, decodeArray, optNum, optStr, reqBool, reqStr } from "./wire/validators.gen.js";
 import { onSSE } from "./bus.js";
 import { engineRead } from "./engine-read.js";
 import { $, byId, maybeEl, queryAll, queryEl } from "./dom.js";
@@ -24,7 +24,6 @@ import { openSpec } from "./navigate.js";
 import { specDirOf } from "./spec-path.js";
 import { relToWorkspace } from "./workspace.js";
 import { reconcile } from "./reconcile.js";
-import { occurrenceKeys } from "./turn-info-panel.js";
 import { join as joinKey } from "@cplieger/keyenc";
 import { paintIfChanged, sigChanged } from "./paint-sig.js";
 import { entryRow, entryList, entrySkeleton } from "./entry-row.js";
@@ -79,6 +78,8 @@ interface HookState {
   enabled: boolean;
   disabled_reason?: string;
   file_path?: string;
+  /** The hook's place in its file's hooks array; -1 when KAS's id names none. */
+  index?: number;
   trigger?: string;
   command?: string;
   prompt?: string;
@@ -115,6 +116,10 @@ const decodeHook: Decoder<HookState> = (v) => {
       out[key] = val;
     }
   }
+  const index = optNum(o, "index", HP);
+  if (index !== undefined) {
+    out.index = index;
+  }
   return out;
 };
 
@@ -142,18 +147,19 @@ function rowScope(doc: KiroDoc): HookScope {
   return doc.hook_scope ?? "workspace";
 }
 
-/** Normalize either path shape to its `.kiro/...` tail; "" when there is no `.kiro` segment (no join). */
-function hookPathKey(path: string): string {
-  const idx = path.indexOf(".kiro/");
-  return idx < 0 ? "" : path.slice(idx);
+/**
+ * The join key: (scope, hook file, index), the hook KAS's id names as `<file>#hook-<index>`. The file is
+ * workspace-relative for a workspace hook on both sides (`KiroDoc.hook_file`, `HookState.file_path`), so neither a
+ * name the scan defused nor two repositories' same-named files can join a row to another hook. keyenc, because a
+ * path is arbitrary text.
+ */
+function hookKey(scope: HookScope, file: string, index: number): string {
+  return joinKey(scope, file, String(index));
 }
 
-/**
- * The join key: (scope, path tail, name). keyenc, because a hook name is arbitrary text. Scope leads because
- * `hookPathKey` discards what told the scopes apart.
- */
-function hookKey(scope: HookScope, path: string, name: string): string {
-  return joinKey(scope, hookPathKey(path), name);
+/** A row's join key, which is also its row key: unique per hook, and given before any filter narrows the list. */
+function docHookKey(doc: KiroDoc): string {
+  return hookKey(rowScope(doc), doc.hook_file ?? "", doc.hook_index ?? 0);
 }
 
 /** Tab order is fixed; it must match the `data-docs-tab` order in index.html. */
@@ -224,8 +230,6 @@ let docs: KiroDoc[] = [];
 /** Separate from `docs`: different invalidation triggers (`settings_updated` vs `hooks_changed`). Keyed by
  *  `hookStateMap`. */
 let hooks = new Map<string, HookState>();
-/** Each Hooks-tab row's join key into `hooks`, numbered by `hookRows`. */
-const hookJoinKeys = new WeakMap<KiroDoc, string>();
 /** Own fetch and broadcast (`steering_issues_changed`), so a failure does not blank the list. */
 let steeringIssues = new Map<string, SteeringIssue[]>();
 let inited = false;
@@ -363,11 +367,9 @@ function loadHookState(): void {
   });
 }
 
-/** One file can repeat a hook's name, so the n-th hook of a (scope, path, name) keys as its n-th occurrence, and
- *  `hookRows` numbers the rows the same way. */
+/** Each hook under its `hookKey`. */
 function hookStateMap(list: readonly HookState[]): Map<string, HookState> {
-  const keys = occurrenceKeys(list.map((h) => hookKey(hookScopeOf(h), h.file_path ?? "", h.name)));
-  return new Map(list.map((h, i) => [keys[i] ?? "", h]));
+  return new Map(list.map((h) => [hookKey(hookScopeOf(h), h.file_path ?? "", h.index ?? -1), h]));
 }
 
 function initDocsView(): void {
@@ -714,18 +716,11 @@ function fillSection(node: HTMLElement, s: Section): void {
   if (list === null) {
     return;
   }
-  const keys = occurrenceKeys(s.docs.map(rowKey));
-  reconcile(
-    list,
-    s.docs.map((doc, i) => ({ doc, key: keys[i] ?? rowKey(doc) })),
-    {
-      key: (k) => k.key,
-      mount: (k) => buildRow(k.doc),
-      update: (row, k) => {
-        updateRow(row, k.doc);
-      },
-    },
-  );
+  reconcile(list, s.docs, {
+    key: rowKey,
+    mount: buildRow,
+    update: updateRow,
+  });
 }
 
 /**
@@ -777,10 +772,12 @@ function specDoor(s: Section): HTMLElement | null {
   return btn;
 }
 
-/** Path and name, because one hook file expands to one row per hook; a file can still repeat a name, so the
- *  section numbers repeats (`fillSection`). */
+/** A doc's path, or a hook row's hook (`docHookKey`), because one hook file expands to one row per hook and can
+ *  repeat a name. */
 function rowKey(doc: KiroDoc): string {
-  return joinKey("d", doc.path, doc.name);
+  return doc.category === TAB_CATEGORY.hooks
+    ? joinKey("h", docHookKey(doc))
+    : joinKey("d", doc.path, doc.name);
 }
 
 function buildRow(doc: KiroDoc): HTMLElement {
@@ -824,10 +821,7 @@ function hookRows(): KiroDoc[] {
     }
     globals.push(synthesizedHookDoc(h));
   }
-  const rows = [...scanned, ...globals];
-  const keys = occurrenceKeys(rows.map((d) => hookKey(rowScope(d), d.path, d.name)));
-  rows.forEach((d, i) => hookJoinKeys.set(d, keys[i] ?? ""));
-  return rows;
+  return [...scanned, ...globals];
 }
 
 /**
@@ -843,6 +837,8 @@ function synthesizedHookDoc(h: HookState): KiroDoc {
     group: path.slice(path.lastIndexOf("/") + 1),
     // Stamped so the row keys back to its own state, not a same-named workspace hook's.
     hook_scope: "global",
+    hook_file: path,
+    hook_index: h.index ?? -1,
   };
   if (h.trigger !== undefined && h.trigger !== "") {
     out.trigger = h.trigger;
@@ -860,10 +856,7 @@ function hookFor(doc: KiroDoc): HookState | undefined {
   if (doc.category !== TAB_CATEGORY.hooks) {
     return undefined;
   }
-  // A row no list numbered is occurrence 0, the key hookStateMap gives the first hook of its triple.
-  const key =
-    hookJoinKeys.get(doc) ?? occurrenceKeys([hookKey(rowScope(doc), doc.path, doc.name)])[0];
-  return key === undefined ? undefined : hooks.get(key);
+  return hooks.get(docHookKey(doc));
 }
 
 /** One row, from the shared builder, which owns the row's shape and its height;

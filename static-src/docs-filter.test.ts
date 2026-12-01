@@ -627,6 +627,7 @@ describe("the census: every string a row renders is matchable", () => {
         category: "hook",
         name: "guard",
         path: "workspace/.kiro/hooks/guard.json",
+        hook_file: ".kiro/hooks/guard.json",
         group: "guard.json",
         trigger: "PreToolUse",
         action: "python3 scripts/scan.py",
@@ -635,6 +636,7 @@ describe("the census: every string a row renders is matchable", () => {
         category: "hook",
         name: "alias",
         path: "workspace/.kiro/hooks/alias.json",
+        hook_file: ".kiro/hooks/alias.json",
         group: "alias.json",
         trigger: "SessionStart",
         action: "echo hi",
@@ -644,6 +646,7 @@ describe("the census: every string a row renders is matchable", () => {
         category: "hook",
         name: "sleepy",
         path: "workspace/.kiro/hooks/sleepy.json",
+        hook_file: ".kiro/hooks/sleepy.json",
         group: "sleepy.json",
         trigger: "SessionStart",
         action: "sleep 1",
@@ -656,6 +659,7 @@ describe("the census: every string a row renders is matchable", () => {
         enabled: true,
         scope: "workspace",
         file_path: ".kiro/hooks/guard.json",
+        index: 0,
         trigger: "PreToolUse",
         command: "python3 scripts/scan.py",
         matcher: "fsWrite|executeBash",
@@ -667,6 +671,7 @@ describe("the census: every string a row renders is matchable", () => {
         enabled: false,
         scope: "workspace",
         file_path: ".kiro/hooks/sleepy.json",
+        index: 0,
         trigger: "SessionStart",
         command: "sleep 1",
         disabled_reason: "no such file",
@@ -707,5 +712,49 @@ describe("the census: every string a row renders is matchable", () => {
     setHooks([]);
     forceTab("steering");
     render();
+  });
+});
+
+// A row's key is its hook's identity, given before the filter narrows the list, so narrowing never moves a
+// surviving row onto another row's key.
+describe("a hook row narrowed by the filter", () => {
+  const hookDoc = (action: string, index: number): DocRecord => ({
+    category: "hook",
+    name: "greet",
+    path: "workspace/.kiro/hooks/greet.json",
+    hook_file: ".kiro/hooks/greet.json",
+    hook_index: index,
+    group: "greet.json",
+    trigger: "Manual",
+    action,
+  });
+  const hook = (id: string, command: string, index: number): HookRecord => ({
+    id,
+    name: "greet",
+    enabled: true,
+    scope: "workspace",
+    file_path: ".kiro/hooks/greet.json",
+    index,
+    trigger: "Manual",
+    command,
+  });
+
+  it("keeps the second hook's row and toggle through narrowing and clearing", () => {
+    setDocs([hookDoc("echo one", 0), hookDoc("echo two", 1)]);
+    setHooks([hook("id-one", "echo one", 0), hook("id-two", "echo two", 1)]);
+    forceTab("hooks");
+    render();
+    const rows = (): HTMLElement[] => [...panel("hooks").querySelectorAll<HTMLElement>(".entry")];
+    const second = rows()[1];
+    const toggle = second?.querySelector<HTMLInputElement>(".hook-toggle");
+    expect(toggle).not.toBeNull();
+
+    type("echo two");
+    expect(rows()).toEqual([second]);
+    expect(second?.querySelector(".hook-toggle")).toBe(toggle);
+
+    type("");
+    expect(rows()[1]).toBe(second);
+    expect(second?.querySelector(".hook-toggle")).toBe(toggle);
   });
 });

@@ -222,6 +222,7 @@ func TestHandlePowersList_ACatalogueRepeatIsOneRow(t *testing.T) {
 	backend := &fakePowers{catalog: []powers.Entry{
 		{Name: "figma", DisplayName: "Figma"},
 		{Name: "postman", DisplayName: "API Testing"},
+		{Name: "figma", DisplayName: "Figma"},
 		{Name: "figma", DisplayName: "Figma again"},
 	}}
 	h, br := newPowersHub(t, backend)
@@ -242,6 +243,9 @@ func TestHandlePowersList_ACatalogueRepeatIsOneRow(t *testing.T) {
 	}
 	if !slices.Equal(names, []string{"figma", "postman", "local-only"}) {
 		t.Errorf("rows = %v, want the repeated figma once, at its first place", names)
+	}
+	if len(body.Powers) > 0 && body.Powers[0].DisplayName != "Figma" {
+		t.Errorf("figma row = %q, want the first entry's display name Figma", body.Powers[0].DisplayName)
 	}
 }
 

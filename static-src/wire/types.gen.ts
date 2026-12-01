@@ -2488,6 +2488,12 @@ export interface KiroDoc {
   /** Trigger and Action carry a hook row (hooks are JSON, not markdown). */
   trigger?: string;
   action?: string;
+  /**
+   * HookFile and HookIndex name a hook row's hook as GET /api/hooks does: the hook file's
+   * workspace-relative path and the hook's place in its hooks array, which KAS's hook id
+   * carries as `#hook-<index>`. Absent HookIndex is 0.
+   */
+  hook_file?: string;
   tools?: string[];
   steering_override?: boolean;
   /**
@@ -2500,6 +2506,7 @@ export interface KiroDoc {
    * reached through a symlink, where the delete route would unlink the link's TARGET.
    */
   delete_protected?: boolean;
+  hook_index?: number;
 }
 
 /**

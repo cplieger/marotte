@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/pathinside"
 )
@@ -203,6 +204,11 @@ func openMounts(rootDirs []string) ([]mount, []error) {
 		clean := filepath.Clean(dir)
 		if !filepath.IsAbs(clean) || clean == "/" {
 			errs = append(errs, fmt.Errorf("browse root %q: must be an absolute path other than /", dir))
+			continue
+		}
+		// Paths reach the client as JSON strings, which carry only valid UTF-8.
+		if !utf8.ValidString(clean) {
+			errs = append(errs, fmt.Errorf("browse root %q: must be valid UTF-8", dir))
 			continue
 		}
 		if seen[clean] {

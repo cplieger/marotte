@@ -75,6 +75,10 @@ type KiroDoc struct {
 	// Trigger and Action carry a hook row (hooks are JSON, not markdown).
 	Trigger string `json:"trigger,omitempty"`
 	Action  string `json:"action,omitempty"`
+	// HookFile and HookIndex name a hook row's hook as GET /api/hooks does: the hook file's
+	// workspace-relative path and the hook's place in its hooks array, which KAS's hook id
+	// carries as `#hook-<index>`. Absent HookIndex is 0.
+	HookFile string `json:"hook_file,omitempty"`
 
 	Tools            []string `json:"tools,omitempty"`
 	SteeringOverride bool     `json:"steering_override,omitempty"`
@@ -86,6 +90,8 @@ type KiroDoc struct {
 	// DeleteProtected says this row renders without DELETE but keeps its edit: set for an entry
 	// reached through a symlink, where the delete route would unlink the link's TARGET.
 	DeleteProtected bool `json:"delete_protected,omitempty"`
+
+	HookIndex int `json:"hook_index,omitempty"`
 }
 
 // KiroDocsResponse is GET /api/workspace/kiro-docs's reply. Truncated says a cap
@@ -166,6 +172,9 @@ func (s *Server) collectKiroDocs(ctx context.Context) KiroDocsResponse {
 type kiroRoot struct {
 	fsPath string
 	prefix string
+	// rel is the tree's workspace-relative path (spec.Root.Rel), which a hook row's HookFile
+	// starts with.
+	rel string
 }
 
 // kiroRoots enumerates the `.kiro` trees in scope: the workspace root's plus one per non-dot
@@ -175,7 +184,7 @@ func (s *Server) kiroRoots() []kiroRoot {
 	specRoots := spec.Roots(s.workDir)
 	roots := make([]kiroRoot, 0, len(specRoots))
 	for _, r := range specRoots {
-		roots = append(roots, kiroRoot{fsPath: r.Dir, prefix: workBase + "/" + r.Rel})
+		roots = append(roots, kiroRoot{fsPath: r.Dir, prefix: workBase + "/" + r.Rel, rel: r.Rel})
 	}
 	return roots
 }
@@ -275,8 +284,14 @@ func scanKiroRoots(ctx context.Context, roots []kiroRoot, sensitive filebrowse.S
 			sc.truncated = true
 			break
 		}
-		sc.absorb(scanKiroDocsFS(ctx, kiroDirFS(root.fsPath), root.prefix,
-			newRootGuard(root.fsPath, root.prefix, sensitive)))
+		part := scanKiroDocsFS(ctx, kiroDirFS(root.fsPath), root.prefix,
+			newRootGuard(root.fsPath, root.prefix, sensitive))
+		for i := range part.docs {
+			if d := &part.docs[i]; d.Category == catHook {
+				d.HookFile = root.rel + strings.TrimPrefix(d.Path, root.prefix)
+			}
+		}
+		sc.absorb(part)
 	}
 	if len(sc.docs) > maxDocsTotal {
 		sc.docs = sc.docs[:maxDocsTotal]
@@ -596,9 +611,10 @@ func scanDocsPrompts(ctx context.Context, root fs.FS, prefix string, guard pathG
 func hookRows(data []byte, prefix, file string, deleteProtected bool) []KiroDoc {
 	parsed := steering.ParseHooks(data)
 	out := make([]KiroDoc, 0, len(parsed))
-	for _, h := range parsed {
+	for i, h := range parsed {
 		name := cmp.Or(h.Name, strings.TrimSuffix(file, ".json"))
 		out = append(out, KiroDoc{
+			HookIndex:       i,
 			Category:        catHook,
 			Name:            name,
 			Path:            prefix + "/hooks/" + file,

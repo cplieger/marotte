@@ -349,3 +349,54 @@ describe("two rules that differ only in effect", () => {
     expect(rows()).toEqual(["native-rule native-rule-allow:fs_read"]);
   });
 });
+
+// A row keeps its key across refetches: another client removing one of two same-identity rules,
+// or moving a rule's effect, never hands the surviving row's key to another row.
+describe("a kept rule row across refetches", () => {
+  const selectOf = (row: HTMLElement): HTMLSelectElement => {
+    const sel = row.querySelector<HTMLSelectElement>("select.native-rule-effect");
+    if (sel === null) {
+      throw new Error("no effect select");
+    }
+    return sel;
+  };
+  const ruleRows = (): HTMLElement[] => [
+    ...byId("native-policy-list").querySelectorAll<HTMLElement>(".native-rule"),
+  ];
+
+  it("keeps the deny row and its focused select when its allow sibling goes", async () => {
+    await mount(view([userRule("shell"), userRule("shell", { effect: "deny" })]));
+    const deny = ruleRows()[1]!;
+    const sel = selectOf(deny);
+    sel.focus();
+
+    await reload(view([userRule("shell", { effect: "deny" })]));
+    expect(ruleRows()).toEqual([deny]);
+    expect(selectOf(deny)).toBe(sel);
+    expect(document.activeElement).toBe(sel);
+    expect(sel.value).toBe("deny");
+  });
+
+  it("moves an effect in place, and the next edit starts from the effect shown", async () => {
+    await mount(view([userRule("shell")]));
+    const row = ruleRows()[0]!;
+    const sel = selectOf(row);
+    sel.focus();
+
+    await reload(view([userRule("shell", { effect: "deny" })]));
+    expect(ruleRows()).toEqual([row]);
+    expect(selectOf(row)).toBe(sel);
+    expect(document.activeElement).toBe(sel);
+    expect(row.className).toBe("native-rule native-rule-deny");
+    expect(sel.value).toBe("deny");
+
+    mocks.confirm.mockResolvedValue(true);
+    mocks.editDispatch.mockResolvedValue({ ok: true });
+    sel.value = "ask";
+    sel.dispatchEvent(new Event("change"));
+    await flush();
+    expect(mocks.editDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ op: "update", effect: "deny", new_effect: "ask" }),
+    );
+  });
+});

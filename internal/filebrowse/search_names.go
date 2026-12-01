@@ -94,6 +94,11 @@ func (v *nameVisitor) dir(_ *walkDir, e *walkEntry) bool {
 
 func (v *nameVisitor) consider(e *walkEntry, kind FileMatchKind) {
 	tier, ranges, ok := v.query.match(e.sub)
+	for _, alt := range e.more {
+		if t, r, altOK := v.query.match(alt); altOK && (!ok || t < tier) {
+			tier, ranges, ok = t, r, true
+		}
+	}
 	if !ok {
 		return
 	}

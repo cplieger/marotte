@@ -11,7 +11,6 @@ import type { AddForm } from "./add-form.js";
 import { registerCleanup, bindLoadingState } from "./actions/index.js";
 import { editNativeRule, explainPolicy, setSecurityProfile } from "./actions/permissions.js";
 import { reconcile } from "./reconcile.js";
-import { occurrenceKeys } from "./turn-info-panel.js";
 import { paintIfChanged, sigChanged } from "./paint-sig.js";
 import { join } from "@cplieger/keyenc";
 import { onSSE } from "./bus.js";
@@ -304,6 +303,12 @@ function loadErrorsText(errors: readonly PolicyErrorItem[]): string {
 
 class NativePolicyController {
   private writable = new Set<string>();
+  /** Last render's row keys per rule identity, each with the effect its row showed (retainKeys). */
+  private rowKeys = new Map<string, { key: string; effect: string }[]>();
+  private keySerial = 0;
+  /** A writable rule row's in-place effect move: its class, its select and the rule its controls
+   *  act on. */
+  private readonly effectMovers = new WeakMap<HTMLElement, (r: PolicyRule) => void>();
   /** The load in flight, null when none is. */
   private ctrl: AbortController | null = null;
   /** permissions_changed frames come in bursts of one per live session; until the panel has
@@ -699,10 +704,7 @@ class NativePolicyController {
         rows.push({ kind: "rule", scope, rule: r });
       }
     }
-    // One file can hold a rule twice with two effects (the add row upserts by rule and effect), so
-    // a repeated identity is numbered.
-    const keys = occurrenceKeys(rows.map(policyEntryKey));
-    const keyed = rows.map((e, i) => ({ e, key: keys[i] ?? policyEntryKey(e) }));
+    const keyed = this.retainKeys(rows);
     reconcile(list, keyed, {
       key: (k) => k.key,
       mount: ({ e }) => {
@@ -719,22 +721,72 @@ class NativePolicyController {
         return row;
       },
       // The EFFECT is the only field not in the key, so it is the only one a kept row can be stale
-      // about. It decides the row's class and its select's value, so the repaint is the row's
-      // children plus that class.
+      // about. It is moved in place, so a focused select stays the one focused.
       update: (row: HTMLElement, { e }) => {
         if (e.kind !== "rule" || !sigChanged(row, [e.rule.effect])) {
           return;
         }
-        row.className = `native-rule native-rule-${e.rule.effect}`;
-        row.replaceChildren(...Array.from(this.ruleRow(e.rule).childNodes));
+        const moveTo = this.effectMovers.get(row);
+        if (moveTo !== undefined) {
+          moveTo(e.rule);
+        } else {
+          row.className = `native-rule native-rule-${e.rule.effect}`;
+          row.replaceChildren(...Array.from(this.ruleRow(e.rule).childNodes));
+        }
       },
     });
   }
 
-  private ruleRow(r: PolicyRule): HTMLElement {
+  /** Keys `rows` so a row keeps its key across renders. One file can hold a rule twice with two
+   *  effects (the add row upserts by rule and effect), so one identity (policyEntryKey) can name
+   *  several rows. Within an identity a row takes the key last render gave a row with its effect,
+   *  else a key left over there (an effect moved in place), else a new one. So a row never takes
+   *  over a sibling's key when that sibling goes or moves. */
+  private retainKeys(rows: PolicyEntry[]): { e: PolicyEntry; key: string }[] {
+    const effectOf = (e: PolicyEntry): string => (e.kind === "rule" ? e.rule.effect : "");
+    const keyed = rows.map((e) => ({ e, key: "" }));
+    const byIdentity = new Map<string, { e: PolicyEntry; key: string }[]>();
+    for (const k of keyed) {
+      const id = policyEntryKey(k.e);
+      byIdentity.set(id, [...(byIdentity.get(id) ?? []), k]);
+    }
+    const next = new Map<string, { key: string; effect: string }[]>();
+    for (const [id, group] of byIdentity) {
+      const free = [...(this.rowKeys.get(id) ?? [])];
+      const take = (pick: (f: { effect: string }) => boolean): string => {
+        const j = free.findIndex(pick);
+        return j < 0 ? "" : (free.splice(j, 1)[0]?.key ?? "");
+      };
+      for (const k of group) {
+        k.key = take((f) => f.effect === effectOf(k.e));
+      }
+      for (const k of group) {
+        if (k.key === "") {
+          k.key = take(() => true) || join(id, String(++this.keySerial));
+        }
+      }
+      next.set(
+        id,
+        group.map((k) => ({ key: k.key, effect: effectOf(k.e) })),
+      );
+    }
+    this.rowKeys = next;
+    return keyed;
+  }
+
+  private ruleRow(rule: PolicyRule): HTMLElement {
+    let r = rule;
+    const current = (): PolicyRule => r;
     const row = el("div", { className: `native-rule native-rule-${r.effect}` });
     if (r.editable) {
-      row.append(this.effectSelect(r));
+      const sel = this.effectSelect(current);
+      row.append(sel);
+      this.effectMovers.set(row, (next) => {
+        r = next;
+        row.className = `native-rule native-rule-${r.effect}`;
+        sel.className = `native-rule-effect eff-${r.effect}`;
+        sel.value = r.effect;
+      });
     } else {
       row.append(el("span", { className: `native-rule-effect eff-${r.effect}` }, r.effect));
     }
@@ -765,7 +817,7 @@ class NativePolicyController {
       rm.setAttribute("aria-label", "Remove rule");
       rm.setAttribute("data-tooltip", "Remove rule");
       rm.addEventListener("click", () => {
-        void this.removeRule(r);
+        void this.removeRule(current());
       });
       row.append(rm);
     }
@@ -773,7 +825,8 @@ class NativePolicyController {
   }
 
   /** Build the in-place effect editor for a writable rule: a select styled */
-  private effectSelect(r: PolicyRule): HTMLSelectElement {
+  private effectSelect(current: () => PolicyRule): HTMLSelectElement {
+    const r = current();
     const sel = el("select", {
       className: `native-rule-effect eff-${r.effect}`,
     }) as HTMLSelectElement;
@@ -786,7 +839,7 @@ class NativePolicyController {
     sel.setAttribute("aria-label", `Effect for the ${r.capability} rule`);
     sel.setAttribute("data-tooltip", "Change this rule's effect");
     sel.addEventListener("change", () => {
-      void this.updateEffect(r, sel);
+      void this.updateEffect(current(), sel);
     });
     return sel;
   }
