@@ -558,6 +558,13 @@ var table = []decl{
 		send:     false,
 	},
 	{
+		key:      "sharedModelPicker",
+		door:     doorConnection,
+		resolver: resolverCapability,
+		value:    true,
+		send:     true,
+	},
+	{
 		key:      "terminalInput",
 		door:     doorConnection,
 		resolver: resolverCapability,

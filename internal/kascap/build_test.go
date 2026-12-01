@@ -747,3 +747,19 @@ func TestInitialize_ContentCollectionAlwaysSent(t *testing.T) {
 		}
 	}
 }
+
+// TestInitialize_DeclaresSharedModelPicker pins the declaration that keeps KAS's Model select the account's full
+// served set: undeclared, its model_picker experiment drops models hidden elsewhere, and ModelServed and
+// dropUnservedModel would refuse or clear a model the account runs.
+func TestInitialize_DeclaresSharedModelPicker(t *testing.T) {
+	for _, tc := range engineMatrix {
+		if got := Capabilities(&tc.spawn)["sharedModelPicker"]; got != true {
+			t.Errorf("%s: Capabilities()[sharedModelPicker] = %#v, want true", tc.name, got)
+		}
+	}
+	for _, tc := range sessionMatrix {
+		if _, present := SessionMeta(&tc.spawn)["sharedModelPicker"]; present {
+			t.Errorf("%s: SessionMeta carries sharedModelPicker; KAS reads it at initialize only", tc.name)
+		}
+	}
+}

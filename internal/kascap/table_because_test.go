@@ -678,6 +678,14 @@ allow into a session/request_permission carrying _meta.kiro.autoApproval {decisi
 marotte's approval card does not read autoApproval, so declaring it would ask the user
 about every call the classifier already approved on the Approve for me profile.
 Sending it needs a card that shows an auto-approval as Kiro's decision with a veto first.`,
+	"capability.sharedModelPicker": `SENT true. kiro-cli 3.8.0 reads _meta.kiro.sharedModelPicker === true in one place,
+pickerForModelOption: with its model_picker experiment on, an undeclaring client's Model select
+leaves out every model the account hid in another Kiro client (keeping the default, Auto and the
+session's current model), while a declaring client gets every model in the account's order and
+is left to apply the hidden list, which marotte's Model menu does not. marotte reads the select's choices as the models the account can run
+(ServedModelIDs, read by ModelServed): a filtered list would refuse an explicit switch to a hidden
+model and clear a chat's saved pick of one on resume. With the experiment off the select is
+unfiltered either way, so the declaration changes nothing until AWS ramps it.`,
 	"capability.terminalInput": `WITHHELD. kiro-cli reads _meta.kiro.terminalInput === true to forward a
 background process's stdin writes to the client as _kiro/terminal/write. Nothing in
 kiro-cli 3.8.0 calls the background manager's writeInput, and terminal/create carries
@@ -777,9 +785,8 @@ picked a different one explicitly.`,
 	"env.KIRO_FEATURE_MODEL_PICKER_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The model_picker experiment (default off). On, KAS applies the account's model picker
-choices (hidden models and their order) to the Model select it serves in configOptions;
-marotte withholds the sharedModelPicker capability, so KAS would also hide those models.
-marotte's Model select reads whatever list KAS serves.`,
+choices to the Model select it serves in configOptions: marotte declares sharedModelPicker,
+so the select keeps every model and follows the account's order.`,
 	"env.KIRO_FEATURE_SANDBOX_ORG_SETTINGS_ENABLED": `Withheld because no marotte setting owns KAS's sandbox. KAS reads this arm from the
 environment alone at startup (sandbox_org_settings, default on from kiro-cli 3.8.0). On, client
 sandbox writes an org layer locks are refused, and on a governed account (IAM Identity Center)
