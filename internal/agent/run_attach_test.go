@@ -436,6 +436,8 @@ func TestOriginReaders_TreatAnAttachedRunAsChatParented(t *testing.T) {
 // retryable answer, never a refusal of the chat; nothing is created.
 func TestLaunchAttached_AnEngineOutlivingTheBudgetIsEngineSlow(t *testing.T) {
 	t.Parallel()
+	// Long enough for a loaded runner to finish the chat's door inside it: the after-the-door case needs that.
+	const engineSlowBudget = time.Second
 	for _, tc := range []struct {
 		arrange func(t *testing.T, h *Runtime, br *fakeBridge)
 		name    string
@@ -458,7 +460,7 @@ func TestLaunchAttached_AnEngineOutlivingTheBudgetIsEngineSlow(t *testing.T) {
 			tc.arrange(t, h, br)
 
 			_, _, _, err := h.runs.launchAs(t.Context(), "bundled://publish", nil, marotte.RunDefaults{},
-				attachedLaunch(attachChat), &launchRequest{prepareBy: 50 * time.Millisecond})
+				attachedLaunch(attachChat), &launchRequest{prepareBy: engineSlowBudget})
 
 			if !errors.Is(err, errEngineSlow) {
 				t.Fatalf("launch = %v, want errEngineSlow", err)
