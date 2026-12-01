@@ -655,9 +655,10 @@ type recordEntryIndex struct {
 	notices map[marotte.EntryKind][]int
 	// steering is every steering box in seq order, paired by ordinal for the same reason.
 	steering []int
-	// turnOpen and turnClose pair by kind: their ids are minted differently on each side.
+	// turnOpen, turnClose and turnWake pair by kind: their ids are minted differently on each side.
 	turnOpen  int
 	turnClose int
+	turnWake  int
 }
 
 // workflowMessageIndex is the record's workflow messages, whose KAS id never reached this process
@@ -676,6 +677,7 @@ func indexRecordEntries(entries []marotte.Entry) recordEntryIndex {
 		messages:  &workflowMessageIndex{byWords: map[workflowMessageKey][]int{}, deliveredAs: map[string]string{}},
 		turnOpen:  -1,
 		turnClose: -1,
+		turnWake:  -1,
 	}
 	for i := range entries {
 		idx.add(&entries[i], i)
@@ -696,6 +698,10 @@ func (idx *recordEntryIndex) add(e *marotte.Entry, i int) {
 	case marotte.EntryKindTurnClose:
 		if idx.turnClose < 0 {
 			idx.turnClose = i
+		}
+	case marotte.EntryKindTurnWake:
+		if idx.turnWake < 0 && e.Lane == "" {
+			idx.turnWake = i
 		}
 	case marotte.EntryKindModelRouted, marotte.EntryKindModelFallback:
 		idx.notices[e.Kind] = append(idx.notices[e.Kind], i)
@@ -848,6 +854,8 @@ func pairEntries(rec, proj []marotte.Entry, idx recordEntryIndex) []entryPairing
 			c.claim(j, idx.turnOpen)
 		case marotte.EntryKindTurnClose:
 			c.claim(j, idx.turnClose)
+		case marotte.EntryKindTurnWake:
+			c.claim(j, idx.turnWake)
 		case marotte.EntryKindText, marotte.EntryKindThinking:
 			c.claim(j, idx.bySay[marotte.SayIDOf(e.ID)]...)
 		case marotte.EntryKindSteer:
@@ -991,9 +999,24 @@ func unionEntry(rec, proj *marotte.Entry, excess string, watched bool) marotte.E
 		unionCompaction(&out, proj)
 	case marotte.EntryKindTurnClose:
 		unionTurnClose(&out, proj)
+	case marotte.EntryKindTurnWake:
+		unionTurnWake(&out, proj)
 	}
 	// Every other kind: the projection adds nothing.
 	return out
+}
+
+// unionTurnWake takes the replay's check-in over a live job end: the live path names a check-in only when this
+// process saw its row before the wake.
+func unionTurnWake(out, proj *marotte.Entry) {
+	var rec, replayed marotte.EntryTurnWake
+	if json.Unmarshal(out.Payload, &rec) != nil || json.Unmarshal(proj.Payload, &replayed) != nil {
+		return
+	}
+	if rec.Reason == marotte.WakeReasonJobEnded && replayed.Reason == marotte.WakeReasonJobCheckIn {
+		rec.Reason = marotte.WakeReasonJobCheckIn
+		setPayload(out, rec)
+	}
 }
 
 func unionSay(out *marotte.Entry, excess string) {

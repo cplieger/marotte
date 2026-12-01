@@ -689,6 +689,71 @@ func TestEntryProjection_AJobCheckInRowIsDropped(t *testing.T) {
 	}
 }
 
+// wakeChunkFrame is a replayed say of a turn KAS started itself: its records keep the prompt's agentInitiated meta.
+func wakeChunkFrame(t *testing.T, reason, text string) [2]any {
+	t.Helper()
+	return pair(replayFrame(t, marotte.ACPUpdateAgentChunk, text, "", map[string]any{
+		"agentInitiated": true, "agentInitiatedReason": reason, "messageId": "wake-say",
+	}))
+}
+
+func wakesOf(turn ProjectedTurn) []marotte.EntryTurnWake {
+	var out []marotte.EntryTurnWake
+	for _, e := range turn.Entries {
+		if e.Kind == marotte.EntryKindTurnWake {
+			var w marotte.EntryTurnWake
+			if json.Unmarshal(e.Payload, &w) == nil {
+				out = append(out, w)
+			}
+		}
+	}
+	return out
+}
+
+// A chat's replay files the turn_wake the live path files at an agent-initiated turn's first frame, before its
+// content; a job-end-wake whose turn opened over KAS's check-in row is the check-in's.
+func TestEntryProjection_AnAgentInitiatedTurnIsWoken(t *testing.T) {
+	cases := []struct {
+		name   string
+		before [][2]any
+		want   marotte.WakeReason
+	}{
+		{"a check-in", [][2]any{pair(UserChunkKind, jobCheckIn(t))}, marotte.WakeReasonJobCheckIn},
+		{"a job end", nil, marotte.WakeReasonJobEnded},
+		{"a check-in then a job end", [][2]any{pair(UserChunkKind, jobCheckIn(t)), pair(UserChunkKind, jobNotice(t, "completed"))}, marotte.WakeReasonJobEnded},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			frames := [][2]any{turnStartFrame(t), agentChunkFrame(t, "started"), turnEndFrame(t, "end_turn")}
+			frames = append(frames, c.before...)
+			frames = append(frames, turnStartFrame(t), wakeChunkFrame(t, "job-end-wake", "still running"), turnEndFrame(t, "end_turn"))
+			p := NewEntryProjection(seqIDs(), "").WithWakes()
+			for _, f := range frames {
+				p.Ingest(f[0].(marotte.ACPUpdateKind), f[1].(json.RawMessage))
+			}
+			turns := p.Turns()
+			if len(turns) != 2 || len(wakesOf(turns[0])) != 0 {
+				t.Fatalf("want two turns, the first unwoken:\n%s", dumpTurns(turns))
+			}
+			w := wakesOf(turns[1])
+			if len(w) != 1 || w[0].Reason != c.want {
+				t.Fatalf("turn_wake entries = %+v, want one %s:\n%s", w, c.want, dumpTurns(turns))
+			}
+			if e := turns[1].Entries[1]; e.Kind != marotte.EntryKindTurnWake {
+				t.Errorf("entry 1 is %s, want the turn_wake ahead of the content:\n%s", e.Kind, dumpTurns(turns))
+			}
+		})
+	}
+}
+
+// A step's run log holds no turn_wake live, so a projection not filing wakes files none.
+func TestEntryProjection_AStepReplayFilesNoWake(t *testing.T) {
+	turns := entryProject([][2]any{turnStartFrame(t), wakeChunkFrame(t, "send-message-wake", "on it"), turnEndFrame(t, "end_turn")})
+	if len(turns) != 1 || len(wakesOf(turns[0])) != 0 {
+		t.Errorf("want one unwoken turn:\n%s", dumpTurns(turns))
+	}
+}
+
 // TestEntryProjection_TheEmptyBoundaryRowDoesNotHijackTheNextPrompt pins the id-change flush.
 func TestEntryProjection_TheEmptyBoundaryRowDoesNotHijackTheNextPrompt(t *testing.T) {
 	turns := entryProject([][2]any{

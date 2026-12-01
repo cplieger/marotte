@@ -139,12 +139,25 @@ type EntryProjection struct {
 	closed      bool
 	userSteer   bool
 	userPending bool
+	// wakes files each agent-initiated turn's turn_wake, as the live chat path does (a step's run log holds none).
+	wakes bool
+	// checkInSeen is a job check-in row since the last turn_start; curCheckIn is that the newest turn opened over
+	// one, which KAS wakes for next (its JobCheckIns), and woke that the newest turn's turn_wake is filed.
+	checkInSeen bool
+	curCheckIn  bool
+	woke        bool
 }
 
 // NewEntryProjection returns an empty EntryProjection. newID mints unique ids for the bracket
 // entries and id-less deltas (injected for determinism); workDir relativizes diff paths.
 func NewEntryProjection(newID func() string, workDir string) *EntryProjection {
 	return &EntryProjection{newID: newID, workDir: workDir, compactAt: -1, jobCards: map[string]string{}}
+}
+
+// WithWakes makes the projection file a turn_wake for each agent-initiated turn: a chat's, never a step's.
+func (p *EntryProjection) WithWakes() *EntryProjection {
+	p.wakes = true
+	return p
 }
 
 func (p *EntryProjection) relPath(ref string) string {
@@ -203,9 +216,12 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 	}
 	// The wake it started reads it in its turn's header.
 	if isJobCheckIn(&c.Meta) {
+		p.checkInSeen = true
 		return
 	}
 	if end, ok := jobNoticeOf(&c.Meta, c.Content.Text); ok {
+		// KAS appends a job's end row before its own wake: a check-in before it was never woken for.
+		p.checkInSeen = false
 		end.ToolCallID = p.jobCards[end.JobID]
 		p.flushUser()
 		p.ensureTurn(marotte.TurnOpenNameEvent)
@@ -285,6 +301,7 @@ func (p *EntryProjection) ingestAgentText(raw json.RawMessage, kind marotte.Entr
 	}
 	p.flushUser()
 	p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
+	p.fileWake(&c.Meta)
 	lane := c.Meta.Kiro.AgentSubtaskID
 	p.lane = lane
 	// markRefusal's rule: the tagged chunk seals the lane and never becomes prose.
@@ -314,6 +331,21 @@ func (p *EntryProjection) ingestAgentText(raw json.RawMessage, kind marotte.Entr
 		}
 	}
 	p.extendSay(kind, sayID, lane, replayTS(c.Meta.Kiro.Timestamp), text)
+}
+
+// fileWake files the newest turn's turn_wake at its first agentInitiated frame, before the frame's content, as
+// Translator.recordWake does live; a job-end-wake over a check-in is the check-in's.
+func (p *EntryProjection) fileWake(meta *acpKiroMeta) {
+	if !p.wakes || p.woke || !meta.Kiro.AgentInitiated {
+		return
+	}
+	p.woke = true
+	w := marotte.EntryTurnWake{Reason: meta.Kiro.AgentInitiatedReason.wakeReason()}
+	if w.Reason == marotte.WakeReasonJobEnded && p.curCheckIn {
+		w.Reason = marotte.WakeReasonJobCheckIn
+	}
+	p.sealLanes()
+	p.appendEntry(marotte.EntryKindTurnWake, p.newID(), "", p.frameTS(meta.Kiro.Timestamp), w)
 }
 
 // sayIDFor is the say a delta belongs to (`<uuid>-say`, or `<reasoningActionId>-say` for a
@@ -421,6 +453,7 @@ func (p *EntryProjection) ingestToolCall(raw json.RawMessage) {
 	}
 	p.flushUser()
 	p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
+	p.fileWake(&tc.Meta)
 	ts := p.frameTS(tc.Meta.Kiro.Timestamp)
 	// The live path's own builder, so one frame decodes one way.
 	wire := toolCallFromWire(&tc, "",
@@ -535,6 +568,7 @@ func (p *EntryProjection) ingestInfo(raw json.RawMessage) {
 		k := &u.Meta.Kiro
 		p.openTurnAt(cmp.Or(k.TurnID, k.ExecutionID), replayTS(k.Timestamp))
 		p.curTag = k.UserMessageTag
+		p.curCheckIn, p.checkInSeen = p.checkInSeen, false
 	case infoKindTurnCompletion:
 		p.noteTurnMetering(u.Meta.Kiro.PromptTurnSummaries, u.Meta.Kiro.ElapsedTime)
 		k := &u.Meta.Kiro
@@ -697,6 +731,7 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	p.callOrder = nil
 	p.lane = ""
 	p.closed = false
+	p.curCheckIn, p.woke = false, false
 	p.compactAt = -1
 	p.facts = projectedFacts{}
 	p.appendEntry(marotte.EntryKindTurnOpen, p.curID, "", ts, marotte.EntryTurnOpen{

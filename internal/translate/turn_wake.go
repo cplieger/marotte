@@ -149,6 +149,9 @@ type wakeMemory struct {
 	notes  map[string]map[string]stepNote
 	// checkIns is each chat whose newest job row is a check-in: KAS appends the row, then wakes for it.
 	checkIns map[marotte.ChatID]struct{}
+	// checkInTurns is each chat whose newest turn opened over a check-in, bound at its turn_start so a
+	// job's end row filed before the turn's first content cannot relabel it.
+	checkInTurns map[marotte.ChatID]struct{}
 	// noteOrder is the classified rows oldest first, as run and row id, for the maxNotes bound.
 	noteOrder [][2]string
 	mu        sync.Mutex
@@ -182,12 +185,13 @@ type stepNote struct {
 
 func newWakeMemory() *wakeMemory {
 	return &wakeMemory{
-		finished:  map[marotte.ChatID]*finishQueue{},
-		caps:      map[string]repeatCap{},
-		retryWait: map[string]map[string]struct{}{},
-		gaveUp:    map[string]map[string]struct{}{},
-		notes:     map[string]map[string]stepNote{},
-		checkIns:  map[marotte.ChatID]struct{}{},
+		finished:     map[marotte.ChatID]*finishQueue{},
+		caps:         map[string]repeatCap{},
+		retryWait:    map[string]map[string]struct{}{},
+		gaveUp:       map[string]map[string]struct{}{},
+		notes:        map[string]map[string]stepNote{},
+		checkIns:     map[marotte.ChatID]struct{}{},
+		checkInTurns: map[marotte.ChatID]struct{}{},
 	}
 }
 
@@ -209,8 +213,8 @@ func (w *wakeMemory) jobEndNoticed(chatID marotte.ChatID) {
 func (w *wakeMemory) takeCheckIn(chatID marotte.ChatID) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	_, ok := w.checkIns[chatID]
-	delete(w.checkIns, chatID)
+	_, ok := w.checkInTurns[chatID]
+	delete(w.checkInTurns, chatID)
 	return ok
 }
 
@@ -228,10 +232,15 @@ func (w *wakeMemory) runFinished(chatID marotte.ChatID, f *runFinish) {
 	}
 }
 
-// turnStarted makes the completions seen since the last turn_start the new turn's candidates.
+// turnStarted makes the completions and the check-in seen since the last turn_start the new turn's candidates.
 func (w *wakeMemory) turnStarted(chatID marotte.ChatID) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	delete(w.checkInTurns, chatID)
+	if _, ok := w.checkIns[chatID]; ok {
+		w.checkInTurns[chatID] = struct{}{}
+		delete(w.checkIns, chatID)
+	}
 	q := w.finished[chatID]
 	if q == nil {
 		return

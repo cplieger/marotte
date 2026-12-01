@@ -75,7 +75,7 @@
       "reason": "",
       "label": "Workflow result",
       "sites": [
-        "internal/translate/projection_entries.go:256",
+        "internal/translate/projection_entries.go:272",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -113,7 +113,7 @@
       "reason": "",
       "label": "Message from the main agent",
       "sites": [
-        "internal/translate/projection_entries.go:256",
+        "internal/translate/projection_entries.go:272",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -151,7 +151,7 @@
       "reason": "",
       "label": "Message from another chat",
       "sites": [
-        "internal/translate/projection_entries.go:256",
+        "internal/translate/projection_entries.go:272",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -189,7 +189,7 @@
       "reason": "",
       "label": "Message to the main agent",
       "sites": [
-        "internal/translate/projection_entries.go:256",
+        "internal/translate/projection_entries.go:272",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -221,7 +221,7 @@
       "label": "Mid-turn message",
       "sites": [
         "internal/agent/run_appender.go:410",
-        "internal/agent/run_message.go:524",
+        "internal/agent/run_message.go:530",
         "internal/translate/steering.go:130",
         "internal/translate/steering.go:272"
       ]
@@ -232,7 +232,7 @@
       "reason": "",
       "label": "Mid-turn message",
       "sites": [
-        "internal/translate/projection_entries.go:256",
+        "internal/translate/projection_entries.go:272",
         "internal/translate/workflow_message.go:41"
       ]
     }
@@ -281,7 +281,7 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/run_message.go:524",
+      "site": "internal/agent/run_message.go:530",
       "form": "literal",
       "origin": "user",
       "state": "read",
@@ -316,7 +316,7 @@
       "reason": "boundary"
     },
     {
-      "site": "internal/translate/projection_entries.go:256",
+      "site": "internal/translate/projection_entries.go:272",
       "form": "literal",
       "origin": "",
       "state": "",
