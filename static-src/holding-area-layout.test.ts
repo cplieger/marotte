@@ -136,6 +136,59 @@ describe("the holding area", () => {
     });
   }
 
+  describe("a finger's snap at 390x844", () => {
+    /** The area's scroll offset once a snap has had its frames to settle. */
+    async function scrolledTo(area: HTMLElement, top: number): Promise<number> {
+      area.scrollTop = top;
+      await settle();
+      await settle();
+      return area.scrollTop;
+    }
+
+    /** The run strip's box, its top border inside the area's scrollport. */
+    function hostTopShown(area: HTMLElement): void {
+      const host = area.querySelector(".tracker-host")!.getBoundingClientRect();
+      expect(host.top, "the run strip's top border").toBeGreaterThanOrEqual(
+        area.getBoundingClientRect().top - 0.5,
+      );
+    }
+
+    for (const runs of [5, 1]) {
+      const what = runs === 1 ? "one run, no fold row" : `${String(runs)} runs`;
+      it(`rests at the run strip's top with ${what}, and scrolling to it stays there`, async () => {
+        openStack(true);
+        document.documentElement.setAttribute("data-pointer", "coarse");
+        const chat = await mountChat(390, 844, runs, true, 17, 0);
+        if (runs === 1) {
+          // `tracker-fold.ts` heads a list only from two items.
+          chat.area.querySelector<HTMLElement>("#run-bar-fold")!.hidden = true;
+          await settle();
+        }
+        expect(getComputedStyle(chat.area).scrollSnapType, "the touch tier's snap").not.toBe(
+          "none",
+        );
+        expect(chat.area.scrollHeight, "the area scrolls").toBeGreaterThan(chat.area.clientHeight);
+
+        expect(await scrolledTo(chat.area, 0), "a scroll to the top stays at the top").toBe(0);
+        hostTopShown(chat.area);
+        expect(await scrolledTo(chat.area, 3), "a fling ending near the top rests at it").toBe(0);
+        hostTopShown(chat.area);
+      });
+    }
+
+    it("still rests a fling on a queued row's start further down", async () => {
+      openStack(true);
+      document.documentElement.setAttribute("data-pointer", "coarse");
+      const chat = await mountChat(390, 844, 5, true, 17, 0);
+      const row = chat.area.querySelectorAll<HTMLElement>(".steer-stack > li")[2]!;
+      const start =
+        row.getBoundingClientRect().top -
+        chat.area.getBoundingClientRect().top +
+        chat.area.scrollTop;
+      expect(await scrolledTo(chat.area, start + 3)).toBeCloseTo(start, 0);
+    });
+  });
+
   it("shows the area for a running background job alone, and hides it once none runs", async () => {
     await browser.viewport(1440, 900);
     style = mountAppCSS();

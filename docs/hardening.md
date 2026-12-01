@@ -18,6 +18,8 @@ A request with no `Origin` or `Sec-Fetch-Site` header comes from a program, not 
 
 This stops an agent from approving its own requests by mistake. A program that sends one of those headers gets through, so it is no defence against a deliberate attacker.
 
+Every answer under `/api`, refusals included, carries `Cache-Control: no-store`, so neither the browser nor a proxy in front of marotte keeps a copy of a chat, a setting or a sign-in state. A file downloaded from the file browser is the one exception: it carries `Cache-Control: no-cache`, so a copy is checked with marotte each time it is opened.
+
 The file browser shows only the folders it is given, `/workspace`, `/config`, `/uploads` and the agent's additional directories by default. Credential and internal files under `/config`, such as SSH keys, cloud tokens, forge credentials, the Kiro sign-in, the chat store and the MCP configuration, stay hidden. The preview tab follows the same list. It refuses a page whose folder holds those files or sits among them.
 
 ## The container user
@@ -75,7 +77,7 @@ marotte sends no telemetry. Its outbound requests are these:
 
 AWS may use what marotte sends the model, which is your chats and workflow runs, to improve its service. The **Share content with AWS for service improvement** switch under **Data sharing** in **Settings** decides it. It is on by default, as in kiro-cli, and a switch you turned off stays off. On an enterprise account, the organization's setting decides it instead. kiro-cli run in the Shell panel follows its own setting, which [Content sharing with AWS](configuration.md#content-sharing-with-aws) covers.
 
-**Memory** under **General** in **Settings** is Off by default. Under any other choice, the agent reads memories in every chat started after the change and in the workflow runs the agent starts from such a chat. Under the last two choices it also adds memories there. A Bot and its runs never read or add memories. Nor does a run no chat started, from **Run**, a schedule, an event rule or the API. The choice belongs to the Kiro account signed in on this machine and is shared with kiro-cli signed in to the same account.
+**Memory** under **General** in **Settings** is Off by default. Under any other choice, the agent reads memories in every chat started after the change and in the workflow runs the agent or a script starts in such a chat. Under the last two choices it also adds memories there. A Bot and its runs never read or add memories. Nor does a run no chat started, from a schedule, an event rule or a script that names no chat. The choice belongs to the Kiro account signed in on this machine and is shared with kiro-cli signed in to the same account.
 
 kiro-cli's own telemetry is on by default, as in kiro-cli. The **kiro-cli telemetry** switch under **Data sharing** in **Settings** covers both kinds: its usage telemetry, which sends usage data linked to your signed-in account, and its legacy toolkit telemetry. Turned off, it stops both. On an enterprise account, the organization's usage-analytics setting decides it instead. `KIRO_DISABLE_TELEMETRY` or `Q_DISABLE_TELEMETRY` set in marotte's environment, with any value, turns it off and locks the switch, over the organization's setting too. Push notifications go only to the browser vendors' push services, over HTTPS on port 443. Each push connection is checked again after the name is resolved.
 

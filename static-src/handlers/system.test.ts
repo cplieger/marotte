@@ -322,7 +322,7 @@ beforeEach(() => {
 describe("connected handshake", () => {
   it("records the workspace root", () => {
     expect.assertions(1);
-    fireSSE("connected", "", { workspace: "/workspace", floor: 1, head: 9 });
+    fireSSE("connected", "", { workspace: "/workspace", floor: 1, head: 9, build: "" });
     expect(workspaceRoot()).toBe("/workspace");
   });
 
@@ -330,20 +330,20 @@ describe("connected handshake", () => {
     // An older server, or a frame that lost the field: leaving the root unknown
     // makes the file request fail as it did before rather than being rewritten.
     expect.assertions(1);
-    fireSSE("connected", "", { floor: 1, head: 9 });
+    fireSSE("connected", "", { floor: 1, head: 9, build: "" });
     expect(workspaceRoot()).toBe("");
   });
 
   it("ignores an empty workspace rather than recording it as the root", () => {
     expect.assertions(1);
     setWorkspaceRoot("/workspace");
-    fireSSE("connected", "", { workspace: "", floor: 1, head: 9 });
+    fireSSE("connected", "", { workspace: "", floor: 1, head: 9, build: "" });
     expect(workspaceRoot()).toBe("/workspace");
   });
 
   it("ignores a non-string workspace", () => {
     expect.assertions(1);
-    fireSSE("connected", "", { workspace: 42, floor: 1, head: 9 });
+    fireSSE("connected", "", { workspace: 42, floor: 1, head: 9, build: "" });
     expect(workspaceRoot()).toBe("");
   });
 });
@@ -362,6 +362,7 @@ function fireConnected(over: Record<string, unknown> = {}): void {
     live_runs_stated: true,
     live_runs: [],
     live_runs_version: nextRunsVersion(),
+    build: "",
     ...over,
   });
 }

@@ -19,6 +19,7 @@ import { buildRuleInputs, type RuleInputs } from "./rule-inputs.js";
 import { formatClock } from "./locale-time.js";
 import { usableStatus } from "./forge-auth-status.js";
 import { chevronEl } from "./chevron.js";
+import { holdFields } from "./unsaved.js";
 
 const KINDS: readonly [EventKind, string][] = [
   ["issue_labeled", "an issue gets a label"],
@@ -718,6 +719,7 @@ export function buildEventForm(opts: EventFormOptions): HTMLElement {
   });
 
   paintKind();
+  holdFields("a run-when rule", [repo, label, authors, workflow, branch, interval, cap]);
   return el(
     "div",
     { className: "sched-picker rw-form" },

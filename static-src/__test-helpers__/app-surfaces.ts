@@ -611,7 +611,7 @@ function plantRepoRows(): void {
   q("#git-sources-mount").appendChild(block);
 }
 
-/** Two recipe rows in `recipes.ts`'s shape: Run when… (an icon and its count on a phone) and Run. */
+/** Two recipe rows in `recipes.ts`'s shape: Run when…, an icon and its count on a phone. */
 function plantRecipeRows(): void {
   show("docs-view");
   showPanel("data-docs-panel", "workflows");
@@ -635,27 +635,11 @@ function plantRecipeRows(): void {
         title: key,
         badges: [text("span", "docs-badge", "bundled")],
         sub: { kind: "lines", lines: [{ text: `${key} desc` }, { text: "watching" }] },
-        actions: [sched, button("btn-small recipe-run-btn", "Run")],
+        actions: [sched],
       }),
     );
   }
   q('[data-docs-panel="workflows"]').appendChild(list);
-}
-
-/** A recipe's run form in `recipes.ts`'s shape, with the run picker it carries. */
-function plantRecipeForm(): void {
-  show("docs-view");
-  const form = make("form", "recipe-input-form");
-  for (const key of ["repo", "branch"]) {
-    const label = text("label", "recipe-input-label", `${key}: `);
-    label.appendChild(make("input", "recipe-input", { type: "text", "aria-label": key }));
-    form.appendChild(label);
-  }
-  const picker = buildRunDefaultsPicker({ models: [], initial: {} });
-  form.append(picker.el, button("btn-small recipe-launch-btn", "Run"));
-  q('[data-docs-panel="workflows"]').classList.remove("hidden");
-  showPanel("data-docs-panel", "workflows");
-  q('[data-docs-panel="workflows"]').appendChild(form);
 }
 
 /** A reply with a shell block, a delegate's card and a plan, through their builders. */
@@ -2098,15 +2082,8 @@ export const SURFACES: readonly Surface[] = [
     name: "the workflow list",
     sizes: ALL,
     setup: plantRecipeRows,
-    controls: [".recipe-sched-btn", ".recipe-run-btn"],
+    controls: [".recipe-sched-btn"],
     rows: [],
-  },
-  {
-    name: "a workflow's run form",
-    sizes: TWO,
-    setup: plantRecipeForm,
-    controls: [".recipe-launch-btn"],
-    rows: [".recipe-input", ".run-pick-select"],
   },
   {
     name: "the Spec tab",

@@ -99,7 +99,7 @@ func catalogSample(t *testing.T, kind rule.TriggerKind) map[string]any {
 	return nil
 }
 
-// The setup carries each rule's spec and status and the engine's in-memory facts, and is never cached.
+// The setup carries each rule's spec and status and the engine's in-memory facts.
 func TestBotSetupRoute_CarriesTheRulesAndTheEngine(t *testing.T) {
 	t.Parallel()
 	since := time.UnixMilli(1_700_000_600_000)
@@ -116,9 +116,6 @@ func TestBotSetupRoute_CarriesTheRulesAndTheEngine(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/bots/c1 = %d %s, want 200", rec.Code, rec.Body)
-	}
-	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
-		t.Errorf("Cache-Control = %q, want no-store", got)
 	}
 	got := decodeBody[marotte.BotSetup](t, rec)
 	if got.Bot == nil || len(got.Bot.Rules) != 1 {

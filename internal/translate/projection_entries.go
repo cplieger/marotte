@@ -201,6 +201,10 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 	if isWorkflowProgress(&c.Meta) {
 		return
 	}
+	// The wake it started reads it in its turn's header.
+	if isJobCheckIn(&c.Meta) {
+		return
+	}
 	if end, ok := jobNoticeOf(&c.Meta, c.Content.Text); ok {
 		end.ToolCallID = p.jobCards[end.JobID]
 		p.flushUser()

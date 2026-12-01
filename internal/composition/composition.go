@@ -21,6 +21,7 @@ import (
 	"github.com/cplieger/marotte/internal/auth"
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/bridge"
+	"github.com/cplieger/marotte/internal/buildstamp"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/filebrowse"
@@ -67,6 +68,8 @@ type App struct {
 	stopOrphanSweep func()
 	// stopKiroSeed stops the kiro-cli settings seed and waits for its goroutine.
 	stopKiroSeed func()
+	// stopKiroSettingsWatch stops the kiro-cli cli.json watch and waits for a report in flight.
+	stopKiroSettingsWatch func()
 	// stopConfigWatch stops the config.json watch and waits for a pass or effect in flight.
 	stopConfigWatch func()
 	// stopToolsWatch stops the tools.json watch between ticks.
@@ -201,6 +204,14 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	tabStore := openTabStore(appCtx, cfg.ConfigDir)
 	approvalStore := openSpecApprovalStore(cfg.ConfigDir)
 	lockedSettings := new(lateLockSink)
+	static, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		return nil, err
+	}
+	build, err := buildstamp.Read(static)
+	if err != nil {
+		return nil, fmt.Errorf("bundle build stamp: %w", err)
+	}
 	h := agent.New(appCtx, cfg.WorkDir, engineSource{kiro: kiro, allow: cfg.BridgeEnvAllow}, chatStore,
 		agent.WithSignIn(vault, engineBackend), agent.WithAPIKey(apiKey),
 		agent.WithConfigDir(cfg.ConfigDir), agent.WithMCPConfig(mcpStore), agent.WithPush(pushSvc),
@@ -209,11 +220,13 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		agent.WithPresence(presence),
 		agent.WithACPArgs(cfg.ACPArgs),
 		agent.WithTelemetryOffEnv(cfg.TelemetryOffVar),
+		agent.WithBuild(build),
 		agent.WithPowers(powersMgr),
 		agent.WithSessionReaper(sessionReaper),
 		agent.WithLaunchRules(launchRules),
 		withTriggerConfirmer(confirmer),
 		agent.WithRunLeases(leaseStore),
+		agent.WithServerAddr(cfg.LocalAddr),
 		agent.WithTabs(tabStore),
 		agent.WithSpecApprovals(approvalStore),
 		agent.WithVersions(versions),
@@ -325,11 +338,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	stopPRPoller := runBackground(ctx, "pr status poller", prPoller.Run)
 	stopForgeKeeper := runBackground(ctx, "forge credential keeper", forges.NewKeeper(forgesManager).Run)
 
-	static, err := fs.Sub(staticFS, "static")
-	if err != nil {
-		return nil, err
-	}
-
 	// The transcript GET reads both. Injected post-construction because the store cannot import
 	// the agent.
 	chat.WithLiveTurn(h.TurnLive)(chatStore)
@@ -375,6 +383,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithPolicyReload(h),
 		server.WithStaticFS(static),
 		server.WithKiroCLI(kiro.cliPath, kiro.env),
+		server.WithKiroVersion(kiro.version),
 		server.WithKiroReady(kiro.ready),
 		server.WithKiroRescan(kiro.rescan),
 		server.WithAuthUnavailable(h.SignInRefused),
@@ -393,41 +402,45 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithOnListen(sync.OnceFunc(func() { close(listenerBound) })),
 	)
 	lockedSettings.bind(appCtx, srv.ApplyGovernanceLocks)
+	// The watch first: going live drops the kept document, so a seed listing before it would
+	// not be kept for the first read.
+	stopKiroSettingsWatch := startKiroSettingsWatch(srv.WatchKiroSettings)
 	stopKiroSeed := startKiroSettingsSeed(appCtx, kiro.installed, srv.SeedKiroSettings)
 	stopConfigWatch := startConfigWatch(appCtx, configWatch)
 	stopToolsWatch := startToolsWatch(appCtx, tools)
 
 	built = true
 	return &App{
-		Runtime:              h,
-		Server:               srv,
-		purgeScheduler:       purgeScheduler,
-		mcpPrewarm:           mcpPrewarm,
-		tools:                tools,
-		stopKiro:             kiro.stop,
-		stopOrphanSweep:      stopOrphanSweep,
-		stopKiroSeed:         stopKiroSeed,
-		stopConfigWatch:      stopConfigWatch,
-		stopToolsWatch:       stopToolsWatch,
-		stopPRPoller:         stopPRPoller,
-		stopForgeKeeper:      stopForgeKeeper,
-		stopForges:           func() { shutdownWithin("forge reads", forgesManager.Shutdown) },
-		stopGitScans:         func() { shutdownWithin("git status scans", gitHandler.Shutdown) },
-		stopMCPCallbacks:     func() { shutdownWithin("mcp change callbacks", mcpStore.Shutdown) },
-		stopForgeSteering:    forgeSteer.close,
-		stopScheduleRunner:   stopScheduleRunner,
-		stopTriggerConfirmer: stopTriggerConfirmer,
-		stopTriggerLauncher:  stopTriggerLauncher,
-		stopTriggerRunner:    stopTriggerRunner,
-		stopKASHeal:          stopKASHeal,
-		stopRecentExpiry:     stopRecentExpiry,
-		stopRuleEngine:       stopRuleEngine,
-		stopToolsSteering:    stopToolsSteering,
-		stopKeepState:        stopKeepState,
-		stopSessionSweep:     stopSessionSweep,
-		stopApp:              stopApp,
-		waitSignIn:           vault.Wait,
-		roots:                roots,
+		Runtime:               h,
+		Server:                srv,
+		purgeScheduler:        purgeScheduler,
+		mcpPrewarm:            mcpPrewarm,
+		tools:                 tools,
+		stopKiro:              kiro.stop,
+		stopOrphanSweep:       stopOrphanSweep,
+		stopKiroSeed:          stopKiroSeed,
+		stopKiroSettingsWatch: stopKiroSettingsWatch,
+		stopConfigWatch:       stopConfigWatch,
+		stopToolsWatch:        stopToolsWatch,
+		stopPRPoller:          stopPRPoller,
+		stopForgeKeeper:       stopForgeKeeper,
+		stopForges:            func() { shutdownWithin("forge reads", forgesManager.Shutdown) },
+		stopGitScans:          func() { shutdownWithin("git status scans", gitHandler.Shutdown) },
+		stopMCPCallbacks:      func() { shutdownWithin("mcp change callbacks", mcpStore.Shutdown) },
+		stopForgeSteering:     forgeSteer.close,
+		stopScheduleRunner:    stopScheduleRunner,
+		stopTriggerConfirmer:  stopTriggerConfirmer,
+		stopTriggerLauncher:   stopTriggerLauncher,
+		stopTriggerRunner:     stopTriggerRunner,
+		stopKASHeal:           stopKASHeal,
+		stopRecentExpiry:      stopRecentExpiry,
+		stopRuleEngine:        stopRuleEngine,
+		stopToolsSteering:     stopToolsSteering,
+		stopKeepState:         stopKeepState,
+		stopSessionSweep:      stopSessionSweep,
+		stopApp:               stopApp,
+		waitSignIn:            vault.Wait,
+		roots:                 roots,
 	}, nil
 }
 
@@ -478,6 +491,7 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopKeepState)
 	callIfSet(a.stopSessionSweep)
 	callIfSet(a.stopKiroSeed)
+	callIfSet(a.stopKiroSettingsWatch)
 	callIfSet(a.stopKiro)
 	if a.purgeScheduler != nil {
 		a.purgeScheduler.Stop()

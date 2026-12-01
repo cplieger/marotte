@@ -16,57 +16,25 @@ import type {
   RunStepMessageResponse,
   RunStepSteerRequest,
 } from "../wire/types.gen.js";
-import type {
-  RecipesResponse,
-  RunLaunchRequest,
-  RunLaunchedResponse,
-  SessionListResponse,
-} from "../types.js";
-import { decodeSessionListResponse } from "../wire/decoders.gen.js";
+import type { RecipesResponse } from "../types.js";
+import { seg } from "../path-segment.js";
 
 /** A run's notification subject, the `run:` key `noticeSubject` names by label. */
 const onRun = (workflowID: string): string => `run:${workflowID}`;
 
-/** The launchable recipe list, bundled + workspace. */
+/** The recipe list, bundled + workspace. */
 export const loadRecipes = apiAction<
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
   void,
   RecipesResponse
 >({
   name: "runs.recipes",
+  effect: "read",
   dedupe: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   request: () => ({ method: "GET", path: "/api/recipes" }),
   error: "Could not load workflows",
-});
-
-/** The current run inventory: the history page's endpoint, but its own action, so history
- *  cancelling its dispatch on teardown cannot cost the Workflows tab its refresh. */
-export const loadRuns = apiAction<
-  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
-  void,
-  SessionListResponse
->({
-  name: "runs.list",
-  dedupe: true,
-  retryable: retryNetwork,
-  retry: RETRY_STANDARD,
-  request: () => ({ method: "GET", path: "/api/sessions" }),
-  // The same reply as chat.load_sessions, so one generated decoder.
-  decode: decodeSessionListResponse,
-  error: false,
-});
-
-/** Launch one PARENTLESS run. A 409 (the recipe already has a live run) is surfaced verbatim; a launch kiro-cli
- *  has not answered may still start, and run_started shows it if it does. */
-export const launchRun = apiAction<RunLaunchRequest, RunLaunchedResponse>({
-  name: "runs.launch",
-  request: (body) => ({ method: "POST", path: "/api/runs", body }),
-  error: (_args, err) =>
-    mayStillApply(err)
-      ? "Still starting the run; it appears if kiro-cli starts it"
-      : (serverSentence(err) ?? "Could not launch"),
 });
 
 /** A verb's success can move what the run offers with no frame to say so (a landed Pause only
@@ -80,9 +48,10 @@ function rereadAfterVerb(workflowID: string): void {
  *  in-flight node's end. */
 export const cancelRun = apiAction<string, { ok: boolean }>({
   name: "runs.cancel",
+  effect: "write",
   request: (workflowID) => ({
     method: "POST",
-    path: `/api/runs/${encodeURIComponent(workflowID)}/cancel`,
+    path: `/api/runs/${seg(workflowID)}/cancel`,
   }),
   error: errorAbout(onRun, "Could not cancel the run"),
   onSuccess: (_res, workflowID) => {
@@ -94,13 +63,14 @@ export const cancelRun = apiAction<string, { ok: boolean }>({
 function controlRequest(verb: string): (workflowID: string) => RequestSpec {
   return (workflowID) => ({
     method: "POST",
-    path: `/api/runs/${encodeURIComponent(workflowID)}/${verb}`,
+    path: `/api/runs/${seg(workflowID)}/${verb}`,
   });
 }
 
 function runControl(verb: string, errorText: string) {
   return apiAction<string, { ok: boolean }>({
     name: `runs.${verb}`,
+    effect: "write",
     request: controlRequest(verb),
     error: errorAbout(onRun, errorText),
     onSuccess: (_res, workflowID) => {
@@ -120,12 +90,14 @@ export interface RunRef {
 function runBatch(verb: "pause" | "resume", errorLead: string) {
   const one = apiAction<string, { ok: boolean }>({
     name: `runs.${verb}_one`,
+    effect: "write",
     request: controlRequest(verb),
     error: false,
     onSettled: rereadAfterVerb,
   });
   return defineAction<readonly RunRef[], undefined>({
     name: `runs.${verb}_all`,
+    effect: "write",
     run: async (runs) => {
       const outcomes = await Promise.all(runs.map((r) => one.dispatch(r.id).outcome));
       const failed = runs.filter((_, i) => outcomes[i]?.status === "error");
@@ -155,9 +127,10 @@ export const resumeRuns = runBatch("resume", "Could not resume");
  *  many, and refetches the run and its affordance. Refusals show the server's sentence alone. */
 export const retryRun = apiAction<string, RunRetriedResponse>({
   name: "runs.retry",
+  effect: "write",
   request: (workflowID) => ({
     method: "POST",
-    path: `/api/runs/${encodeURIComponent(workflowID)}/retry`,
+    path: `/api/runs/${seg(workflowID)}/retry`,
   }),
   decode: (data) => decodeRunRetriedResponse(data),
   error: errorAbout(onRun, (_args, err) =>
@@ -179,7 +152,7 @@ export const resumeRun = runControl("resume", "Could not resume the run");
  *  verbs are sub-paths. The workflow id and the node path are independent, so neither is derived from
  *  the other. */
 export function runStepURL(workflowID: string, nodePath: string): string {
-  return `/api/runs/${encodeURIComponent(workflowID)}/steps/${encodeURIComponent(nodePath)}`;
+  return `/api/runs/${seg(workflowID)}/steps/${seg(nodePath)}`;
 }
 
 /** GET a step's whole captured output, which the run read carries only as its summary. */
@@ -202,6 +175,7 @@ export const messageRunStep = apiAction<
   RunStepMessageResponse
 >({
   name: "runs.message_step",
+  effect: "write",
   idempotencyKey: ({ message_id }) => message_id,
   request: ({ workflowID, nodePath, text, message_id, ask_id }) => ({
     method: "POST",
@@ -217,6 +191,7 @@ export const messageRunStep = apiAction<
 export const removeRunStepSteer = apiAction<StepAddress & RunStepSteerRequest, { deleted: string }>(
   {
     name: "runs.remove_step_steer",
+    effect: "write",
     request: ({ workflowID, nodePath, steer_id }) => ({
       method: "POST",
       path: `${runStepURL(workflowID, nodePath)}/steer-remove`,
@@ -229,6 +204,7 @@ export const removeRunStepSteer = apiAction<StepAddress & RunStepSteerRequest, {
 /** Discard every unread row of a step's dock (the chat's steer_clear, on the step's session). */
 export const clearRunStepSteers = apiAction<StepAddress, { ok: boolean }>({
   name: "runs.clear_step_steers",
+  effect: "write",
   request: ({ workflowID, nodePath }) => ({
     method: "POST",
     path: `${runStepURL(workflowID, nodePath)}/steer-clear`,
@@ -243,6 +219,7 @@ export const clearRunStepSteers = apiAction<StepAddress, { ok: boolean }>({
  *  on, a twin execution shares its id, KAS's own decline) shows the server's sentence. */
 export const endRunStep = apiAction<StepAddress & RunStepEndRequest, { ok: boolean }>({
   name: "runs.end_step",
+  effect: "write",
   request: ({ workflowID, nodePath, status, reason }) => ({
     method: "POST",
     path: `${runStepURL(workflowID, nodePath)}/end`,
@@ -262,9 +239,10 @@ export const extendRunRepeat = apiAction<
   { ok: boolean }
 >({
   name: "runs.extend",
+  effect: "write",
   request: ({ workflowID, nodeID, iterations }) => ({
     method: "POST",
-    path: `/api/runs/${encodeURIComponent(workflowID)}/extend`,
+    path: `/api/runs/${seg(workflowID)}/extend`,
     body: { node_id: nodeID, iterations },
   }),
   error: errorAbout(
@@ -278,9 +256,10 @@ export const extendRunRepeat = apiAction<
 
 export const finishRunRepeat = apiAction<{ workflowID: string; nodeID: string }, { ok: boolean }>({
   name: "runs.finish_loop",
+  effect: "write",
   request: ({ workflowID, nodeID }) => ({
     method: "POST",
-    path: `/api/runs/${encodeURIComponent(workflowID)}/finish-loop`,
+    path: `/api/runs/${seg(workflowID)}/finish-loop`,
     body: { node_id: nodeID },
   }),
   error: errorAbout(
@@ -296,9 +275,10 @@ export const finishRunRepeat = apiAction<{ workflowID: string; nodeID: string },
  *  run verb that cannot be undone, so the caller confirms first (`modals.ts`). */
 export const deleteRun = apiAction<string, { ok: boolean }>({
   name: "runs.delete",
+  effect: "write",
   request: (workflowID) => ({
     method: "DELETE",
-    path: `/api/runs/${encodeURIComponent(workflowID)}`,
+    path: `/api/runs/${seg(workflowID)}`,
   }),
   error: errorAbout(onRun, "Could not delete the run"),
 });

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -40,8 +41,9 @@ func (l *liveLocks) GovernanceLocks() map[string]marotte.GovernanceLock {
 	return l.m
 }
 
+// argsRunner is a kiro-cli settings store answering as the pinned 3.5.0 does: the list prints
+// only the keys that hold a value, a write sets one and --delete unsets one.
 type argsRunner struct {
-	fakeCLIRunner
 	store      map[string]string
 	onWrite    func(key, value string)
 	runs       [][]string
@@ -50,25 +52,41 @@ type argsRunner struct {
 }
 
 func (a *argsRunner) Run(_ context.Context, args ...string) ([]byte, error) {
-	if len(args) == 3 && a.onWrite != nil {
+	if len(args) == 3 && args[1] != "--delete" && a.onWrite != nil {
 		a.onWrite(args[1], args[2])
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.runs = append(a.runs, args)
-	if len(args) == 2 {
-		return []byte(a.store[args[1]] + " (global)"), nil
+	if len(args) != 3 {
+		return nil, fmt.Errorf("argsRunner: unexpected Run args %v", args)
 	}
-	if len(args) == 3 {
-		if a.failWrites {
-			return nil, errors.New("refused")
-		}
-		if a.store == nil {
-			a.store = map[string]string{}
-		}
-		a.store[args[1]] = args[2]
+	if a.failWrites {
+		return nil, errors.New("refused")
 	}
+	if args[1] == "--delete" {
+		delete(a.store, args[2])
+		return nil, nil
+	}
+	if a.store == nil {
+		a.store = map[string]string{}
+	}
+	a.store[args[1]] = args[2]
 	return nil, nil
+}
+
+func (a *argsRunner) RunStdoutCapped(_ context.Context, _ int, args ...string) ([]byte, bool, error) {
+	if !slices.Equal(args, settingsListArgs) {
+		return nil, false, fmt.Errorf("argsRunner: unexpected RunStdoutCapped args %v", args)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	doc := make(map[string]json.RawMessage, len(a.store))
+	for k, v := range a.store {
+		doc[k] = json.RawMessage(v)
+	}
+	out, err := json.Marshal(doc)
+	return out, false, err
 }
 
 func (a *argsRunner) value(key string) string {

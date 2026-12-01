@@ -3,6 +3,7 @@
 
 import { apiAction, RETRY_STANDARD } from "./index.js";
 import { retryUnlessStill, stillOr } from "./still-applying.js";
+import { seg } from "../path-segment.js";
 
 const KNOWLEDGE_API = "/api/knowledge";
 
@@ -15,6 +16,7 @@ interface AddArgs {
  *  on its row's error line from the dispatch's typed outcome. */
 export const addKnowledge = apiAction<AddArgs, { message?: string }>({
   name: "knowledge.add",
+  effect: "write",
   idempotencyKey: true,
   retryable: retryUnlessStill,
   retry: RETRY_STANDARD,
@@ -35,10 +37,11 @@ interface RemoveArgs {
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
 export const removeKnowledge = apiAction<RemoveArgs, void>({
   name: "knowledge.remove",
+  effect: "write",
   dedupe: (args) => `knowledge.remove:${args.name}`,
   request: ({ name }) => ({
     method: "DELETE",
-    path: `${KNOWLEDGE_API}/${encodeURIComponent(name)}`,
+    path: `${KNOWLEDGE_API}/${seg(name)}`,
   }),
   error: stillOr("removing the knowledge base", "Could not remove knowledge base"),
 });
@@ -51,10 +54,11 @@ interface ReindexArgs {
 // indexing. `update` matches on the source path, so the name resolves server-side (404 if not).
 export const reindexKnowledge = apiAction<ReindexArgs, { message?: string }>({
   name: "knowledge.reindex",
+  effect: "write",
   dedupe: (args) => `knowledge.reindex:${args.name}`,
   request: ({ name }) => ({
     method: "POST",
-    path: `${KNOWLEDGE_API}/${encodeURIComponent(name)}/reindex`,
+    path: `${KNOWLEDGE_API}/${seg(name)}/reindex`,
   }),
   error: stillOr("starting the re-index", "Could not re-index knowledge base"),
 });
@@ -66,10 +70,11 @@ interface CancelArgs {
 // No auto-retry: a timed-out POST may already have stopped the index; a retry would 404.
 export const cancelKnowledgeIndexing = apiAction<CancelArgs, { message?: string }>({
   name: "knowledge.cancel",
+  effect: "write",
   dedupe: (args) => `knowledge.cancel:${args.name}`,
   request: ({ name }) => ({
     method: "POST",
-    path: `${KNOWLEDGE_API}/${encodeURIComponent(name)}/cancel`,
+    path: `${KNOWLEDGE_API}/${seg(name)}/cancel`,
   }),
   error: stillOr("stopping the index", "Couldn't stop indexing"),
 });
@@ -78,6 +83,7 @@ export const cancelKnowledgeIndexing = apiAction<CancelArgs, { message?: string 
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
 export const clearKnowledge = apiAction<void, void>({
   name: "knowledge.clear",
+  effect: "write",
   request: () => ({ method: "DELETE", path: KNOWLEDGE_API }),
   error: stillOr("clearing the knowledge bases", "Couldn't clear knowledge bases"),
 });

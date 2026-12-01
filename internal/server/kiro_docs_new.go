@@ -404,7 +404,7 @@ func newPromptDoc(req *kiroDocNewRequest, _ matcherCheck) (newDoc, error) {
 	}, nil
 }
 
-// The agent-run button's rule, so every created agent can also be launched from the tab.
+// KAS's agent:// rule (agentNamePattern, internal/agent) minus a leading dot: the name is also the file agents/<name>.json, which must not be hidden.
 var agentNameRe = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
 
 // agentSkeleton is kiro-cli's `/agent create` file; field order is the file's.
@@ -441,7 +441,7 @@ func newAgentDoc(req *kiroDocNewRequest, _ matcherCheck) (newDoc, error) {
 var hookTriggers = map[string]bool{
 	"PostFileCreate": true, "PostFileSave": true, "PostFileDelete": true,
 	"PreToolUse": true, "PermissionRequest": true, "PostToolUse": true,
-	"UserPromptSubmit": true, "SessionStart": true, "Stop": true,
+	"UserPromptSubmit": true, "SessionStart": true, "Stop": true, "SubagentStop": true,
 	"PreTaskExec": true, "PostTaskExec": true,
 	"PreCompact": true, "PostCompact": true,
 }
@@ -520,7 +520,7 @@ func hookEntryFrom(req *kiroDocNewRequest, accepts matcherCheck) (hookEntry, err
 		entry.Timeout = req.Timeout
 	case hookActionAgent:
 		if marotte.HookTriggerRunsCommandsOnly(req.Trigger) {
-			return hookEntry{}, fieldError("Permission Request hooks can only run a command.")
+			return hookEntry{}, fieldError("This trigger's hooks can only run a command.")
 		}
 		if content == "" {
 			return hookEntry{}, fieldError("Instructions are required for the Ask Kiro action.")

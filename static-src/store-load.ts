@@ -39,6 +39,7 @@ import { observeStamp } from "./subject-versions.js";
 import { mergeOpenTails } from "./open-tails.js";
 import { settleWorkflowMessages, turnsInOrder } from "./workflow-delivery.js";
 import type { Entry, OpenEntry, SubjectStamp } from "./wire/types.gen.js";
+import { isSegment, seg } from "./path-segment.js";
 
 const decodeChatListResponseLocal: Decoder<{ chats?: ChatHeader[]; subject?: SubjectStamp }> = (
   v,
@@ -441,10 +442,14 @@ export async function confirmChatExists(chatID: string): Promise<ChatVerdict> {
   // answers anything else with its own 20-turn default, so 1 is served rather than widened — and
   // the transcript is not what is being asked about.
   const mark = headerFrameMark();
-  const r = await apiGetTypedOrError(
-    `/api/chats/${encodeURIComponent(chatID)}?limit=1`,
-    decodeChatConfirmResponseLocal,
-  );
+  let path: string;
+  try {
+    path = `/api/chats/${seg(chatID)}?limit=1`;
+  } catch {
+    // seg refuses only ids that are not chat-shaped, so none of them names a chat.
+    return "gone";
+  }
+  const r = await apiGetTypedOrError(path, decodeChatConfirmResponseLocal);
   if (r.ok && r.data !== null) {
     const h = r.data.chat;
     upsertHeader(
@@ -722,6 +727,9 @@ export type PageLoad =
   | { readonly kind: "aborted" }
   | { readonly kind: "failed"; readonly status: number };
 
+/** The load of a chat id seg refuses: no request, read as the server's 400 for that path. */
+const REFUSED_PAGE: PageLoad = { kind: "failed", status: 400 };
+
 /** Read one page of `chatID` into the store: the newest, or the one older than `beforeTurnID`. A
  *  newest-page load superseded by a newer one answers that one's verdict. */
 export function loadMessages(
@@ -729,6 +737,9 @@ export function loadMessages(
   beforeTurnID?: string,
   signal?: AbortSignal,
 ): Promise<PageLoad> {
+  if (!isSegment(chatID)) {
+    return Promise.resolve(REFUSED_PAGE);
+  }
   const previous = msgControllers.get(chatID);
   previous?.controller.abort();
   const controller = new AbortController();
@@ -756,7 +767,7 @@ async function fetchPage(
     params.set("before", beforeTurnID);
   }
   const query = params.toString();
-  const path = `/api/chats/${encodeURIComponent(chatID)}${query === "" ? "" : `?${query}`}`;
+  const path = `/api/chats/${seg(chatID)}${query === "" ? "" : `?${query}`}`;
   const heldAtRequest = new Set(beforeTurnID === undefined ? (get(chatID)?.turn_order ?? []) : []);
   const mark = headerFrameMark();
   const r = await apiGetTypedOrError(path, decodeChatGetResponseLocal, combined);
@@ -925,13 +936,13 @@ export function abortReadsForRevert(chatID: string, turnIDs: readonly string[]):
 
 async function runTurnRange(chatID: string, turnID: string, afterSeq?: number): Promise<void> {
   const key = join(chatID, turnID);
-  if (turnRepairs.has(key)) {
+  if (!isSegment(chatID) || !isSegment(turnID) || turnRepairs.has(key)) {
     return;
   }
   const controller = new AbortController();
   turnRepairs.set(key, { chatID, controller });
   const params = afterSeq === undefined ? "" : `?after=${String(afterSeq)}`;
-  const path = `/api/chats/${encodeURIComponent(chatID)}/turns/${encodeURIComponent(turnID)}${params}`;
+  const path = `/api/chats/${seg(chatID)}/turns/${seg(turnID)}${params}`;
   let d: TurnRangeResponse | null;
   // Released the moment it settles, before the seat: a read still counting itself keeps
   // `repairsPending` true so the window never returns to `loaded`, and the in-flight guard above

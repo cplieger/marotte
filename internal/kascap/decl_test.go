@@ -387,7 +387,7 @@ var (
 			Presets:           []string{"read-workspace"},
 			SpecPlan:          "full", SpecAskClarification: true, WorkValidation: "on",
 			MemoryFromDevice: true, BackgroundJobs: true,
-			Workflows: true, WorkflowCreatorEffort: "high", Messaging: true, Awareness: true, AwarenessMode: "consult",
+			Workflows: true, WorkflowCreatorEffort: "high", Messaging: true, Awareness: true,
 			DisableAutoCompaction: true, AutoCompactionThreshold: 80, ProfileAgentTurns: true,
 			CustomAgents: []marotte.ClientCustomAgent{probeAgent},
 		}},

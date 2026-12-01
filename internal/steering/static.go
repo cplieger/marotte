@@ -279,7 +279,7 @@ func writeUIGuide(b *strings.Builder, workDir, configDir string) {
 	b.WriteString("- Settings → Custom instructions: \"Global instructions\" (the textarea IS `custom.md`, ")
 	b.WriteString("autosaved) and \"Knowledge bases\"\n")
 	b.WriteString("- \"Kiro docs\" (`/docs`): Steering, Skills, Prompts, Agents, Specs, Hooks (enable/disable toggle, ")
-	b.WriteString("open, delete), Workflows (\"Run\" ⇄ \"Cancel\" a recipe with its inputs, \"Schedule\" it), Memories ")
+	b.WriteString("open, delete), Workflows (\"Run when…\" schedules a recipe or starts it on a forge event; nothing launches a run here), Memories ")
 	b.WriteString("(review and delete; hidden while the Memory setting is Off, and `/memories` then says so), Powers\n")
 	b.WriteString("- \"History\" (`/history`, the sidebar's foot row; it opens in the main area, not as a tab): previous chats and workflow runs from kiro-cli's own inventory, ")
 	b.WriteString("a \"Search conversations…\" box that searches every chat file, open to resume, \"Delete\"\n")
@@ -413,9 +413,9 @@ func writeCapabilities(b *strings.Builder, configDir string) {
 	b.WriteString("- Shell commands execute in the workspace directory\n")
 }
 
-// The agent's tool surface has no resume/retry verb; state only the
-// chat-recovery path.
-func writeChatCapabilities(b *strings.Builder) {
+// writeChatCapabilities tells every chat agent what it can do to a chat and to its workflow runs, and where to read
+// how those runs stand: serverAddr is where a process in the container reaches marotte's server.
+func writeChatCapabilities(b *strings.Builder, serverAddr string) {
 	b.WriteString("## Chat capabilities\n\n")
 	b.WriteString("- In the UI, Ctrl+F searches the open chat and History → \"Search conversations…\" ")
 	b.WriteString("searches every chat\n")
@@ -424,8 +424,15 @@ func writeChatCapabilities(b *strings.Builder) {
 	b.WriteString("footer reverts those files AND drops that prompt and everything after it (a confirm step, ")
 	b.WriteString("disabled mid-turn). There is no per-file restore\n")
 	b.WriteString("- A run the agent engine's restart paused resumes on its own once the engine is ")
-	b.WriteString("back. You have no ")
-	b.WriteString("resume or retry tool, so do not plan around one; a run you cannot reach is ")
-	b.WriteString("reported to the user, not worked around. What you CAN do to a live run is mark ")
-	b.WriteString("a wedged in-flight step completed or failed so the run advances past it\n")
+	b.WriteString("back; one marotte stopped resuming stays paused until you resume it (`update_workflow` ")
+	b.WriteString("`update_status` `running`, `nodeId` omitted) or end it. A run you cannot reach is reported to ")
+	b.WriteString("the user, not worked around. You can also end a paused step (`update_workflow` `update_status` ")
+	b.WriteString("`completed` or `failed` with its `nodeId`) so the run advances past it\n")
+	b.WriteString("- Your workflow runs: `curl -s \"" + serverAddr + "/api/runs/health?session=$KIRO_SESSION_ID\"` ")
+	b.WriteString("answers how each run of the chat holding your session stands: healthy, or what it waits on, ")
+	b.WriteString("since when, why, and the next move. Its `chat_id` and `chat_name` say which chat it read: in a ")
+	b.WriteString("forked chat that is the source chat, whose runs are not yours to act on. A `[marotte]` message ")
+	b.WriteString("gives the exact `chat=` to pass. Read it when a `[marotte]` message names a run, before you tell ")
+	b.WriteString("the user how runs stand, and when a run is quieter than you expect; then act on it (answer the ")
+	b.WriteString("step with `send_message`, resume or end the run) or tell the user\n")
 }

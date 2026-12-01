@@ -7,6 +7,7 @@ import { cancelDeviceFlow, startDeviceFlow } from "./actions/forge.js";
 import { DEFAULT_HOST, kindTitle } from "./forge-types.js";
 import type { DeviceFlowResponse, ForgeKind } from "./wire/types.gen.js";
 import { decodePollResult } from "./wire/decoders.gen.js";
+import { holdFields } from "./unsaved.js";
 
 export function isDeviceKind(kind: ForgeKind): kind is DeviceKind {
   return kind === "github" || kind === "gitlab";
@@ -96,6 +97,7 @@ export function renderDeviceSignIn(
       el("span", { className: "tool-form-hint" }, CLIENT_ID_HINT[target.kind]),
     ),
   );
+  holdFields("an OAuth client ID", [clientIdInput]);
   const status = el("div", { className: "forge-card-status", "aria-live": "polite" });
   const start = el(
     "button",

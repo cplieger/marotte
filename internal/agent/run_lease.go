@@ -31,7 +31,7 @@ type launchOrigin struct {
 	row *launchrule.Row
 	// event is a triggered launch's event, nil for any other origin.
 	event *triggerEvent
-	// chatID is the launching chat for an agent's run (runStartLaunch), empty for a parentless launch.
+	// chatID is the parent chat of an agent's run (runStartLaunch) or an attached one, empty for a parentless launch.
 	chatID string
 	origin runlease.Origin
 }
@@ -302,6 +302,7 @@ func (rs *Runs) grantKeeping(
 			"workflow_id", workflowID, "recipe", recipe, "origin", o.origin, "error", err)
 	}
 	rs.beginLife(workflowID)
+	rs.attention.granted(workflowID)
 	// A triggered run's row start is its run_start's confirmation, not the grant.
 	if o.origin != runlease.OriginTriggered {
 		run := ruleRun(&l)
@@ -385,62 +386,46 @@ func (rs *Runs) stopAutoResume(ctx context.Context, workflowID string, throttled
 	return err
 }
 
-// throttledPause reports whether a pause's detail is a throttle (any of KAS's ClientThrottleError, ModelThrottleError,
-// ServiceThrottleError); the run view's autoResumeStopSentence draws the same line.
+// throttledPause reports whether a pause's detail is a model throttle.
 func throttledPause(d *pauseDetail) bool {
-	return d != nil && strings.Contains(strings.ToLower(d.Code), "throttl")
+	return d != nil && throttledCode(d.Code)
 }
 
-// notifyAutoResumeStop pushes the stop under the run and tells the launching agent, off the caller's resume lock:
-// the steer can wait behind KAS's write backpressure.
+// throttledCode reports whether a pause's detail code is a model throttle; the run view's autoResumeStopSentence
+// draws the same line.
+func throttledCode(code string) bool {
+	return strings.Contains(strings.ToLower(code), "throttl")
+}
+
+// notifyAutoResumeStop pushes the stop under the run, and has the run-attention ledger read the run again, which wakes
+// the launching agent: the heal reads the run outside its cell, so the cell may hold no read of the pause.
 func (rs *Runs) notifyAutoResumeStop(ctx context.Context, workflowID string, throttled bool) {
 	l, held := rs.lease(workflowID)
 	if !held || rs.coord == nil {
 		return
 	}
-	name := rs.leasedRunName(&l)
-	n := notice.AutoResumeStopped(notice.RunTarget(workflowID, name), throttled)
+	n := notice.AutoResumeStopped(notice.RunTarget(workflowID, rs.leasedRunName(&l)), throttled)
 	rs.coord.Notify(ctx, marotte.ChatID(l.ChatID), &n)
-	chat := marotte.ChatID(l.ChatID)
-	if chat == "" || marotte.IsRunHostChat(chat) || rs.lifecycle == nil {
-		return
+	rs.attention.stopped(workflowID, throttled)
+	rs.attention.recompute(workflowID)
+	if c := rs.cellFor(workflowID); c != nil {
+		rs.kickCell(c)
 	}
-	text := autoResumeStopNoteText(workflowID, name, throttled)
-	rs.lifecycle.goUnlessDraining(func() {
-		nctx, cancel := rs.lifecycle.derivedContext()
-		defer cancel()
-		rs.tellLaunchingAgent(nctx, workflowID, chat, "marotte stopped resuming it", text)
-	})
 }
 
-// autoResumeStopNoteText is the launching agent's copy of the stop, naming the run by id for its workflow tools.
+// autoResumeStopNoteText is the stop's next move, as the health read serves it, naming the run by id for the
+// launching agent's workflow tools.
 func autoResumeStopNoteText(workflowID, name string, throttled bool) string {
 	cause := "for a cause nobody chose"
 	if throttled {
-		cause = "for throttling"
+		cause = "for model throttling"
 	}
 	run := workflowID
 	if name != "" {
 		run = name + " (" + workflowID + ")"
 	}
 	return "marotte stopped resuming workflow run " + run + " on its own: it kept pausing " + cause +
-		" with no progress between resumes. It stays paused until it is resumed (update_workflow resume) or ended."
-}
-
-// tellLaunchingAgent files text in the run's launching session; command.SteerWarningNotice owns how it is read. about
-// names what it tells, for the log.
-func (rs *Runs) tellLaunchingAgent(ctx context.Context, workflowID string, chat marotte.ChatID, about, text string) {
-	host, release, err := rs.ensureResident(ctx, workflowID)
-	defer release()
-	if err == nil {
-		err = command.SteerWarningNotice(ctx, host.sb, text)
-	}
-	if err != nil {
-		slog.Warn("a run's launching agent could not be told", "about", about,
-			"workflow_id", workflowID, "chat_id", chat, "error", err)
-		return
-	}
-	slog.Info("told a run's launching agent", "about", about, "workflow_id", workflowID, "chat_id", chat)
+		" with no progress between resumes. It stays paused until it is resumed (" + runResume + ") or ended."
 }
 
 // endAutoResumeStop drops a run's stop and the spent heal budget behind it, reporting whether it had one: the run

@@ -702,30 +702,33 @@ func checkSteerFacts(t *testing.T, live []kasLine, log []marotte.Entry) {
 
 func checkCompactionFacts(t *testing.T, live []kasLine, log []marotte.Entry, d *kasDrive) {
 	t.Helper()
+	// KAS summarizes again inside one turn while the context stays over the threshold, so a capture can hold several.
 	done := liveKiro(t, live, "summarization_completed")
-	if len(done) != 1 {
-		t.Fatalf("%d summarization_completed frames, want 1", len(done))
-	}
-	s, _ := done[0]["summarization"].(map[string]any)
-	sum, _ := s["summary"].(map[string]any)
-	want, _ := sum["conversationSummary"].(string)
-	// The drive rewrites the work dir in the raw frame, where a quoted path inside the summary is escaped, so the
-	// expected summary goes through the same rewrite as JSON.
-	raw, err := json.Marshal(want)
-	if err != nil || json.Unmarshal(rewriteWorkDir(raw, d.workDir), &want) != nil {
-		t.Fatalf("rewrite the work dir in %q", want)
-	}
-	if want == "" {
-		t.Fatal("the captured frame carries no summarization.summary.conversationSummary")
+	if len(done) == 0 {
+		t.Fatal("no summarization_completed frame")
 	}
 	compactions := entriesOfKind(t, log, marotte.EntryKindCompaction)
-	if len(compactions) != 1 {
-		t.Fatalf("%d compaction entries, want 1:\n%s", len(compactions), dumpEntries(log))
+	if len(compactions) != len(done) {
+		t.Fatalf("%d compaction entries for %d summarization_completed frames:\n%s", len(compactions), len(done), dumpEntries(log))
 	}
-	var p marotte.EntryCompaction
-	decodePayload(t, compactions[0], &p)
-	if p.Summary != want {
-		t.Errorf("compaction summary = %q, want the frame's conversationSummary %q", p.Summary, want)
+	for i, frame := range done {
+		s, _ := frame["summarization"].(map[string]any)
+		sum, _ := s["summary"].(map[string]any)
+		want, _ := sum["conversationSummary"].(string)
+		// The drive rewrites the work dir in the raw frame, where a quoted path inside the summary is escaped, so the
+		// expected summary goes through the same rewrite as JSON.
+		raw, err := json.Marshal(want)
+		if err != nil || json.Unmarshal(rewriteWorkDir(raw, d.workDir), &want) != nil {
+			t.Fatalf("rewrite the work dir in %q", want)
+		}
+		if want == "" {
+			t.Fatalf("captured frame %d carries no summarization.summary.conversationSummary", i)
+		}
+		var p marotte.EntryCompaction
+		decodePayload(t, compactions[i], &p)
+		if p.Summary != want {
+			t.Errorf("compaction %d summary = %q, want the frame's conversationSummary %q", i, p.Summary, want)
+		}
 	}
 	if chat := chatRecord(t, d.cs, kasChat); chat.CompactionWatermark == "" {
 		t.Errorf("the chat holds no compaction watermark after a compaction")
@@ -733,14 +736,15 @@ func checkCompactionFacts(t *testing.T, live []kasLine, log []marotte.Entry, d *
 }
 
 // checkInTurnCompactionFacts reads kiro-cli's own compaction inside a turn, with a steer and a Compact press sent while
-// its summary ran: the entry sits in that turn, nothing failed, the steer was read, and the press sent no call, since
+// its summary ran: every entry sits in that turn, nothing failed, the steer was read, and the press sent no call, since
 // KAS answers one with {success: false} before its summary lands.
 func checkInTurnCompactionFacts(t *testing.T, log []marotte.Entry, d *kasDrive) {
 	t.Helper()
-	compaction := entriesOfKind(t, log, marotte.EntryKindCompaction)[0]
 	closes := entriesOfKind(t, log, marotte.EntryKindTurnClose)
-	if len(closes) != 1 || compaction.Turn == "" || compaction.Turn != closes[0].Turn {
-		t.Errorf("the compaction is in turn %q, want the one turn's %v", compaction.Turn, closes)
+	for _, compaction := range entriesOfKind(t, log, marotte.EntryKindCompaction) {
+		if len(closes) != 1 || compaction.Turn == "" || compaction.Turn != closes[0].Turn {
+			t.Errorf("the compaction is in turn %q, want the one turn's %v", compaction.Turn, closes)
+		}
 	}
 	if got := entriesOfKind(t, log, marotte.EntryKindCompactionFailed); len(got) != 0 {
 		t.Errorf("compaction_failed entries:\n%s\nwant none", dumpEntries(got))

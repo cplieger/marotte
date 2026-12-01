@@ -329,8 +329,8 @@ describe("draft_changed", () => {
 describe("connected", () => {
   it("asks the server where this device's unsettled merges stand on every connection", () => {
     mockReconcileMerges.mockClear();
-    fireSSE("connected", "", {});
-    fireSSE("connected", "", {});
+    fireSSE("connected", "", { build: "" });
+    fireSSE("connected", "", { build: "" });
     expect(mockReconcileMerges).toHaveBeenCalledTimes(2);
   });
 });

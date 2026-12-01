@@ -2,13 +2,13 @@ package marotte
 
 import "strings"
 
-// The hook trigger vocabulary: the fifteen canonical trigger names, the spellings marotte accepts
+// The hook trigger vocabulary: the sixteen canonical trigger names, the spellings marotte accepts
 // for each (case-folded), and what each trigger's matcher tests.
 
 // HookMatcherSubject is what a trigger's matcher is tested against, and it is
 // the fact that decides whether a matcher means anything for that trigger.
 //
-// The three values mirror KAS's own matcherSubjectForTrigger, spelling included,
+// The four values mirror KAS's own matcherSubjectForTrigger, spelling included,
 // and TestHookTriggersMatchBundle pins them to the bundle. Keeping the spellings
 // identical is deliberate: the classification is upstream's, so a divergence here
 // would be marotte inventing a rule and attributing it to KAS.
@@ -24,6 +24,9 @@ const (
 	// PATH. A matcher here is fully effective, so neither presence nor absence
 	// is a defect.
 	hookMatcherSubjectFilePath HookMatcherSubject = "filePath"
+	// HookMatcherSubjectAgentName means the matcher is tested against the name
+	// of the sub-agent that stopped; KAS reads `*` as every sub-agent.
+	HookMatcherSubjectAgentName HookMatcherSubject = "agentName"
 	// HookMatcherSubjectNone means the trigger carries nothing to match on, so a
 	// matcher is IGNORED. Upstream warns to its own log and tells no client, which
 	// is why marotte badges the pairing on the Hooks tab.
@@ -42,16 +45,17 @@ const (
 	HookCallSeatAfter HookCallSeat = "after"
 )
 
-// The fifteen canonical trigger names, as KAS's hook loader spells them.
+// The sixteen canonical trigger names, as KAS's hook loader spells them.
 //
 // Constants rather than repeated literals because the spelling table below points
 // many spellings at ONE canonical name, and that is the file's invariant: a typo
-// in an alias would otherwise mint a silent sixteenth trigger that KAS then drops.
+// in an alias would otherwise mint a silent seventeenth trigger that KAS then drops.
 // Unexported — nothing outside this package names a trigger, it normalizes one.
 const (
 	triggerSessionStart      = "SessionStart"
 	triggerSessionEnd        = "SessionEnd"
 	triggerStop              = "Stop"
+	triggerSubagentStop      = "SubagentStop"
 	triggerPreToolUse        = "PreToolUse"
 	triggerPermissionRequest = "PermissionRequest"
 	triggerPostToolUse       = "PostToolUse"
@@ -82,6 +86,7 @@ var triggerTable = map[string]triggerFacts{
 	triggerSessionStart:      {subject: HookMatcherSubjectNone},
 	triggerSessionEnd:        {subject: HookMatcherSubjectNone, commandOnly: true},
 	triggerStop:              {subject: HookMatcherSubjectNone},
+	triggerSubagentStop:      {subject: HookMatcherSubjectAgentName, commandOnly: true},
 	triggerPreToolUse:        {subject: HookMatcherSubjectToolName, seat: HookCallSeatBefore},
 	triggerPermissionRequest: {subject: HookMatcherSubjectToolName, seat: HookCallSeatAfter, commandOnly: true},
 	triggerPostToolUse:       {subject: HookMatcherSubjectToolName, seat: HookCallSeatAfter},
@@ -103,6 +108,7 @@ var hookTriggerNames = map[string]string{
 	"sessionstart":      triggerSessionStart,
 	"sessionend":        triggerSessionEnd,
 	"stop":              triggerStop,
+	"subagentstop":      triggerSubagentStop,
 	"pretooluse":        triggerPreToolUse,
 	"permissionrequest": triggerPermissionRequest,
 	"posttooluse":       triggerPostToolUse,
@@ -200,11 +206,10 @@ func ClassifyHookMatcher(trigger, matcher string) HookMatcherDefect {
 		if hasMatcher {
 			return hookMatcherIneffective
 		}
-	case hookMatcherSubjectFilePath:
-		// A path matcher is fully effective and its absence is a legitimate
-		// "every file". Nothing to report in either direction, and saying so is
-		// the point: this arm is what keeps the switch exhaustive over the
-		// subject enum rather than leaving filePath in a default nobody reads.
+	case hookMatcherSubjectFilePath, HookMatcherSubjectAgentName:
+		// A path or agent-name matcher is fully effective and its absence is a
+		// legitimate "every file" or "every sub-agent". This arm keeps the switch
+		// exhaustive over the subject enum.
 	}
 	return hookMatcherOK
 }

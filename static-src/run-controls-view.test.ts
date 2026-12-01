@@ -4,6 +4,7 @@ import type * as Confirm from "./confirm.js";
 import type * as RunStore from "./run-store.js";
 import type * as RunActions from "./actions/runs.js";
 import type { ExecNode } from "./exec-view/model.js";
+import { recheckUnsaved, unsavedOwners, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 const m = vi.hoisted(() => ({
   answer: undefined as RunControlsResponse | undefined,
@@ -49,6 +50,7 @@ const { buildRunControlsView, buildStepEndView } = await import("./run-controls-
 const { runControls } = await import("./run-store.js");
 
 beforeEach(() => {
+  resetUnsaved();
   m.answer = undefined;
   m.dispatched.length = 0;
   m.asked.length = 0;
@@ -113,6 +115,22 @@ describe("the run's controls row", () => {
       'finish_loop:{"workflowID":"wf","nodeID":"loop-1"}',
       "cancel:wf",
     ]);
+  });
+
+  it("holds the build reload while a typed count is unsent, until the row is gone", () => {
+    m.answer = { verbs: ["extend"], pause_node_id: "loop-1" };
+    const row = buildRunControlsView("wf").current();
+    document.body.append(row!);
+    const count = row!.querySelector<HTMLInputElement>(".run-extend-count")!;
+    expect(unsavedOwners()).toEqual([]);
+
+    count.value = "7";
+    count.dispatchEvent(new Event("input"));
+    expect(unsavedOwners()).toEqual(["the passes to add to a run"]);
+
+    row!.remove();
+    recheckUnsaved();
+    expect(unsavedOwners()).toEqual([]);
   });
 
   it("refuses an out-of-range count without sending", () => {

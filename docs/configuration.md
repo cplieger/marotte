@@ -89,6 +89,42 @@ When a loop in a run the agent started stops at its pass limit, kiro-cli tells t
 
 A workflow can also start itself on a schedule or when something happens on a forge, through **Run when…** on its row on the **Workflows** panel. [Event triggers](triggers.md) describes the forge rules and the two settings that cap the runs they start.
 
+## Starting a workflow run from a script
+
+A script can start a run with `POST /api/runs`. With no `chat_id`, the run belongs to no chat and shows under **Runs** in the sidebar. With `chat_id`, it starts as a run that chat's agent started: it shows in that chat, its notifications name the chat, and kiro-cli wakes the chat's agent when the run ends, which starts a reply in that chat. kiro-cli also passes the agent a note when a loop in the run stops at its pass limit. Take the chat's id from its address, `/chat/<id>`, or from the `ref` of its `chat` tab in `GET /api/tabs`; it is not the session ID the agent's shell carries as `KIRO_SESSION_ID`. Take `source` from `GET /api/recipes`.
+
+```sh
+curl -X POST http://127.0.0.1:9847/api/runs \
+  -H 'Content-Type: application/json' \
+  -d '{"source":"bundled://publish","inputs":{},"chat_id":"'"$CHAT_ID"'"}'
+```
+
+| Field | Rule |
+| --- | --- |
+| `source` | The workflow to run, as `GET /api/recipes` lists it. Required. |
+| `inputs` | The workflow's inputs by name. |
+| `model`, `effort` | The model and effort of every step that sets neither. Empty uses the workflow's own. |
+| `chat_id` | The chat to start the run in. The chat must have an open tab, and marotte loads its session first when it is not loaded. Empty starts a run that belongs to no chat. |
+
+An error answer's body is `{"error":"<what happened and what to do>","code":"<code>"}`, with the code the table names; an answer with no code in the table has none.
+
+| Answer | Meaning |
+| --- | --- |
+| `200 {"workflow_id":"…","name":"…"}` | The run started. `warnings` lists kiro-cli's advisories, when it has any. |
+| `400` | The body is not a JSON object, kiro-cli refused the workflow or its inputs, or `model` or `effort` is not one it offers, and the error says why. |
+| `404` `chat_not_found` | No chat has this `chat_id`. |
+| `409` `chat_closed` | The chat's tab is closed. Reopen the chat from **History**, then send again. |
+| `409` `chat_autonomous` | The chat is in Autonomous mode, where kiro-cli runs no workflows. Switch the chat to another mode. |
+| `409` `chat_no_folder` | The chat's session has no folder open, so kiro-cli cannot start a workflow from it. |
+| `409` `recipe_busy` | The workflow already has a run going, and marotte runs one at a time per workflow. Wait for it to end or stop it. |
+| `502` | kiro-cli did not confirm the run, or a run it created could not be started and marotte could not remove it. The run may exist; it then shows in marotte. |
+| `503` `chat_session_unavailable` | marotte could not load the chat's session. Open the chat in marotte to see why. |
+| `503` with `Retry-After` | The agent engine is busy or starting (`engine_slow`, `recipe_list_slow`, `model_list_unreadable`). No run was started; send again after `Retry-After`. |
+| `503` | marotte is stopping. No run was started. |
+| `504` `still_applying` | kiro-cli has not answered yet and may still start the run, which then shows in marotte. |
+
+No refusal starts the run without its chat: an answer other than `200`, `502` or `504` means no run was started.
+
 ## Messages between chats
 
 Whether the agent in one chat can send a message to another chat is a setting, not a variable: **Messages between chats** under **Agent capabilities** on the **General** tab in **Settings**, off by default, as in kiro-cli. With it on, the agent can message another chat, which shows the message with the chat it came from, while the sending chat shows it with the chat it went to. The message starts a reply from the receiving chat's agent, even in a chat you do not have open. The agent names the other chat by its session ID. With **Search other chats** on, it can look the chat up itself; otherwise, tell it which chat to reach. A chat's agent can read its own ID as `KIRO_SESSION_ID` in its shell commands, except in a forked or branched chat, where that variable names the chat it came from ([a known kiro-cli issue](known-upstream-issues.md#a-forked-or-branched-chat-carries-the-id-of-the-chat-it-came-from)). Both chats need it on, and a workflow step cannot receive a message. Sending also needs **Workflows** on and a mode other than Plan, Autonomous, Spec, Quick Spec or Bug Fix, because kiro-cli gives a chat the tool that sends only then; a chat receives in any mode, with **Workflows** on or off. A change in Settings reaches new chats and open chats at once, a chat in the middle of a turn when the turn ends, and a chat that is not open when it next opens.
@@ -97,9 +133,7 @@ While the setting is on, each chat has its own **Messages between chats** switch
 
 **Messages per exchange**, below the switch and shown while it is on, caps how many messages two chats' agents can pass back and forth in one exchange, from 1 to 500, 50 by default as in kiro-cli. A change applies after the agent engine restarts.
 
-**Search other chats**, the next switch, lets the agent browse and search your other chats by branch, file or topic and read each one's saved summary: what it decided, which files it changed and what its workflows produced. It is off by default, as in kiro-cli, and a change reaches a chat at its next message or when you open it.
-
-**Search method**, below the switch and shown while it is on, says how the agent reads your other chats. **Browse and read**, which **Default** picks today, lets it list and search them and read each one's summary itself. **Ask a question** gives it one tool instead, which asks a hidden helper to read your other chats and answer, citing the chats it used. That keeps their text out of the chat, but each question spends extra model calls. A change applies only to chats you start after it.
+**Search other chats**, the next switch, lets the agent browse and search your other chats by branch, file or topic and read each one's saved summary: what it decided, which files it changed and what its workflows produced. It can also ask a hidden helper a question about your other chats, which reads them and answers citing the chats it used. That keeps their text out of the chat, but each question spends extra model calls. The switch is off by default, as in kiro-cli, and a change reaches a chat at its next message or when you open it.
 
 ## Knowledge index settings
 

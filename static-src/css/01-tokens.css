@@ -409,6 +409,9 @@
      * so the target is --hit-floor on each axis the host is smaller than it, and
      * the host's own box on an axis that already clears it. */
     --hit-inset: min(0px, calc((100% - var(--hit-floor)) / 2));
+    /* How far a button's hover, selected or press fill sits inside its box where the box meets its
+     * container's edge. */
+    --hover-inset: var(--sp-1);
     /* A row that IS the target (a list entry, a menu item, a disclosure head) grows
      * to the floor, because its fill is what shows the finger its target. One per
      * control height the row stands at on a mouse. */

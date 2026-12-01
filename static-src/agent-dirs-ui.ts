@@ -15,6 +15,7 @@ import { showSaving, showSaved, showError } from "./save-indicator.js";
 import { setAdditionalDirectories as setLinkableDirectories } from "./workspace.js";
 import { adoptWriteAnswer, newestSettings } from "./persist.js";
 import type { EffectiveSettings } from "./persist.js";
+import { holdUnsaved } from "./unsaved.js";
 
 const SAVE_KEY = "additional_directories";
 
@@ -165,6 +166,7 @@ export function initAgentDirsUI(): void {
   if (field === null || form === null) {
     return;
   }
+  holdUnsaved("a directory to add", () => field.value !== "");
   row = wireAddForm(form, {
     busy: () => lock !== "none",
     onSubmit: () => {

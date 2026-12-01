@@ -63,6 +63,7 @@ import {
 } from "./powers.js";
 import type { PowerRow } from "./powers.js";
 import { confirm } from "./confirm.js";
+import { apiGetTyped } from "./api-client.js";
 import { BUS_ENGINE_READY, dispatch, emitBus } from "./bus.js";
 
 function row(name: string, over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -408,6 +409,19 @@ describe("install and uninstall", () => {
     });
     expect(installed).toEqual(["zeta"]);
   });
+
+  it.each([".", ".."])(
+    "reads no servers for a Power named %j and leaves the refusal to the install",
+    async (name) => {
+      listReply = ok({ catalog: "ready", installed: "ready", powers: [row(name)] });
+      await mount();
+      panel.querySelector<HTMLButtonElement>(`[aria-label="Install ${name}"]`)?.click();
+      await settle();
+      expect(vi.mocked(apiGetTyped)).not.toHaveBeenCalled();
+      expect(vi.mocked(confirm).mock.calls[0]?.[0].body).toBe(serverSentence(null));
+      expect(installed).toEqual([name]);
+    },
+  );
 
   it("installs nothing when the confirm is refused", async () => {
     confirmAnswer = false;

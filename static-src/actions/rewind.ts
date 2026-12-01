@@ -16,6 +16,7 @@ interface RewindArgs {
  *  backstop. */
 export const rewindChat = transportAction<RewindArgs>({
   name: "rewind.revert",
+  effect: "write",
   networkMode: "always",
   scope: (args) => "rewind:" + args.chatID,
   idempotencyKey: true,

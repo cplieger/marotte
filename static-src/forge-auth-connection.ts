@@ -5,6 +5,7 @@ import { chevronEl } from "./chevron.js";
 import type { ConnectionOptions } from "./actions/forge.js";
 import { DEFAULT_HOST, HOST_LOCKED_KINDS } from "./forge-types.js";
 import type { ForgeKind } from "./wire/types.gen.js";
+import { holdFields } from "./unsaved.js";
 
 export interface ConnectionTarget {
   readonly el: HTMLElement;
@@ -79,6 +80,7 @@ export function renderConnectionTarget(kind: ForgeKind | null): ConnectionTarget
     ),
   );
   block.appendChild(details);
+  holdFields("a forge connection", [hostInput, proxy, caPEM, certPEM, keyPEM]);
 
   const host = (): string => hostInput.value.trim();
   return {

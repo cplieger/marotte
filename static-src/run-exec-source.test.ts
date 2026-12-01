@@ -15,7 +15,7 @@ afterEach(() => {
 
 import { effect } from "@cplieger/reactive";
 import { BUS_CATALOG_MODELS, emitBus } from "./bus.js";
-import { runToExec, indexPlan, planToExec, type ExecFoldMemo } from "./run-exec-source.js";
+import { runToExec, indexPlan, type ExecFoldMemo } from "./run-exec-source.js";
 import { nodePathKey } from "./run-node-key.js";
 import { flatten, workNodes, counters, miniBar, type ExecNode } from "./exec-view/model.js";
 import extendedLoopRaw from "./testdata/run-extended-loop.json?raw";
@@ -1040,9 +1040,8 @@ describe("runToExec alert precedence", () => {
     );
     expect(run.alert?.kind).toBe("paused");
     expect(run.alert?.text).toContain(
-      "marotte stopped resuming this run after repeated throttling",
+      "marotte stopped resuming this run after repeated model throttling",
     );
-    expect(run.alert?.text).not.toContain("model throttling");
     expect(run.alert?.text).not.toContain("by you");
     expect(run.alert?.text).not.toContain("paused by user");
   });
@@ -2100,75 +2099,6 @@ describe("endable against the server's end table", () => {
     const node = flatten(runToExec(state, undefined, asks).nodes).find((n) => n.path === path);
     expect(node).toBeDefined();
     expect(node?.endable === true).toBe(c.endable);
-  });
-});
-
-describe("planToExec, the Run form's preview", () => {
-  const PLAN = [
-    { nodeId: "a", type: "step", agentName: "x", modelId: "m", effortLevel: "high" },
-    {
-      nodeId: "r",
-      type: "repeat",
-      maxIterations: 3,
-      stopCondition: "done",
-      steps: [{ nodeId: "b", type: "step" }],
-    },
-    {
-      nodeId: "fan",
-      type: "parallel",
-      branches: [
-        { nodeId: "c", type: "step" },
-        { nodeId: "d", type: "step" },
-      ],
-    },
-  ];
-
-  const shape = (nodes: readonly ExecNode[]): string[] =>
-    flatten(nodes).map((n) => `${n.kind}:${n.label}:${n.state}`);
-
-  it("folds a repeat's first pass and a parallel's branches, every node pending", () => {
-    const nodes = planToExec(PLAN);
-    expect(shape(nodes)).toEqual([
-      "step:a:pending",
-      "repeat:r:pending",
-      "sequence:pass 1:pending",
-      "step:b:pending",
-      "parallel:fan:pending",
-      "step:c:pending",
-      "step:d:pending",
-    ]);
-    expect(nodes[1]?.subtitle).toBe("up to 3 passes \u00b7 until done");
-    const facts = new Map((nodes[0]?.facts ?? []).map((f) => [f.label, f.value]));
-    expect([facts.get("Agent"), facts.get("Model"), facts.get("Effort")]).toEqual([
-      "x",
-      "m",
-      "high",
-    ]);
-  });
-
-  it("draws what the run tab draws for the same plan before the run starts", () => {
-    const unstarted = { nodeId: "wf_1", type: "sequence", status: "pending" };
-    const live = runToExec(stateWith(unstarted), PLAN, NO_ASKS).nodes;
-    expect(shape(planToExec(PLAN))).toEqual(shape(live));
-  });
-
-  it("offers no verb, ask or end on a node nothing has started", () => {
-    for (const n of flatten(planToExec(PLAN))) {
-      expect([n.verb, n.ask, n.endable], n.label).toEqual([undefined, undefined, undefined]);
-    }
-  });
-
-  it("folds an absent plan, or one naming no node, to nothing", () => {
-    for (const plan of [
-      undefined,
-      null,
-      [],
-      [{ type: "step" }],
-      [{ nodeId: "" }],
-      { nodeId: "a" },
-    ]) {
-      expect(planToExec(plan), JSON.stringify(plan)).toEqual([]);
-    }
   });
 });
 

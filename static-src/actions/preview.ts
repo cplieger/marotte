@@ -14,6 +14,7 @@ const isRefusal = (status: number): boolean => status >= 400 && status < 500 && 
  *  two grants, so the later load's hint and stamp describe the later read. */
 export const grantPreview = apiAction<string, GrantOutcome>({
   name: "preview.grant",
+  effect: "read",
   request: (path) => ({ method: "POST", path: "/api/preview/grant", body: { path } }),
   decode: (data) => ({ kind: "granted", grant: decodePreviewGrant(data) }),
   decodeError: (info) =>
@@ -27,6 +28,7 @@ export const grantPreview = apiAction<string, GrantOutcome>({
  *  live-reload loop reads as "no news". */
 export const previewStamp = apiAction<string, PreviewStamp>({
   name: "preview.stamp",
+  effect: "read",
   dedupe: (path) => path,
   request: (path) => ({
     method: "GET",

@@ -22,6 +22,8 @@ const {
   requestStepTranscript,
   rereadStepTranscript,
   rereadUnavailableSteps,
+  requestStepCapture,
+  stepCapture,
   stepRead,
   stepTranscriptVersion,
 } = await import("./run-step-transcript.js");
@@ -130,6 +132,30 @@ describe("run-step-transcript: the URL", () => {
       "/api/runs/wf_1/steps/wf_1%3Aa%2Fb%3Ac",
       "/api/runs/wf_1/steps/wf_1%3Aa%3Ab%2Fc",
     ]);
+  });
+});
+
+describe("run-step-transcript: a node path seg refuses", () => {
+  it.each([".", ".."])(
+    "settles the transcript read of %j as unaddressable, unsent",
+    async (path) => {
+      requestStepTranscript("wf_1", path);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(stepRead("wf_1", path)?.state).toBe("unaddressable");
+      rereadUnavailableSteps();
+      requestStepTranscript("wf_1", path);
+      expect(apiGetTypedOrError).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["", ".", ".."])("asks for no capture of %j and throws nothing", (path) => {
+    expect(() => {
+      requestStepCapture("wf_1", path);
+      requestStepCapture("wf_1", path);
+    }).not.toThrow();
+    expect(stepCapture("wf_1", path)).toBeUndefined();
+    expect(apiGetTypedOrError).not.toHaveBeenCalled();
   });
 });
 

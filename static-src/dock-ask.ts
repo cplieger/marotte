@@ -2,6 +2,7 @@
 
 import { el } from "@cplieger/reactive";
 import { attachClamp } from "./clamp-text.js";
+import { holdFields } from "./unsaved.js";
 
 /**
  * Four lines, as `.steer-text` uses: the bar grows upward into the transcript. The stylesheet clamps to the same count
@@ -48,8 +49,9 @@ export function askHead(question: string): AskHead {
 }
 
 /**
- * The answer box, growing with its text. `rows` is the opening height; growth and ceiling are CSS
- * (`css/26-dock.css`), read through `--ask-rows`.
+ * The answer box, growing with its text, which holds the build reload until it leaves the page.
+ * `rows` is the opening height; growth and ceiling are CSS (`css/26-dock.css`), read through
+ * `--ask-rows`.
  */
 export function askEditor(opts: {
   readonly rows: string;
@@ -64,6 +66,7 @@ export function askEditor(opts: {
   }) as HTMLTextAreaElement;
   input.style.setProperty(ASK_ROWS_PROP, opts.rows);
   publishViewportHeight();
+  holdFields("an answer to a question", [input]);
   return input;
 }
 

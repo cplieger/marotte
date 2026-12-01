@@ -261,6 +261,11 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.LiveRun](),
 	wiregen.TypeRef[marotte.LiveRunsResponse](),
 	wiregen.TypeRef[marotte.LiveRunPayload](),
+	// GET /api/runs/health, an agent's read; no page decodes it yet.
+	wiregen.TypeRef[marotte.OpenToolCall](),
+	wiregen.TypeRef[marotte.StepHealthRow](),
+	wiregen.TypeRef[marotte.RunHealthRow](),
+	wiregen.TypeRef[marotte.RunsHealthResponse](),
 	// REST replies; no `Payload` suffix, so the SSE-binding test exempts them.
 	wiregen.TypeRef[marotte.RunControlsResponse](),
 	wiregen.TypeRef[marotte.RunRetriedResponse](),
@@ -482,6 +487,8 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[marotte.RunAskText](),
 	wiregen.StringEnum[marotte.RunAskBlocker](),
 	wiregen.StringEnum[marotte.RunAskRefusal](),
+	// POST /api/runs's refusals, so a script launching runs branches on one spelling of each code.
+	wiregen.StringEnum[marotte.RunLaunchRefusal](),
 	// Registered for CatalogState's reason below.
 	wiregen.StringEnum[marotte.RunStepTranscriptState](),
 	wiregen.StringEnum[marotte.DecisionKind](),

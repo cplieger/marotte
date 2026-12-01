@@ -192,6 +192,14 @@ describe("sendCloseOnUnload", () => {
     expect(requestBody()).toEqual({});
   });
 
+  it.each(["", ".", ".."])("sends nothing and throws nothing for an id of %j", (id) => {
+    expect(() => {
+      sendCloseOnUnload({ ...prArgs, forge_id: id });
+      sendCloseOnUnload({ ...prArgs, repo_id: id });
+    }).not.toThrow();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   it("swallows a refused send, which no page is left to show", async () => {
     mockFetch.mockRejectedValue(new TypeError("Failed to fetch"));
     expect(() => {

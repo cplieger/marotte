@@ -278,15 +278,32 @@ func (t *Translator) lateJobEnd(ctx context.Context, chatID marotte.ChatID, attr
 var jobNoticeDescription = regexp.MustCompile(`<notification [^>]*\bdescription="([^"]*)"`)
 
 // HandleJobNotice files the end KAS's job notice reports: a user_message_chunk whose notification is a
-// system-notification naming a job. It is never a steer; any other user chunk is ignored.
+// system-notification naming a job. It is never a steer; any other user chunk is ignored. A job check-in's
+// row names the wake KAS starts next (wakeMemory.jobCheckedIn).
 func (t *Translator) HandleJobNotice(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
 	var c acpChunkWire
 	if attr.Step || json.Unmarshal(raw, &c) != nil {
 		return
 	}
+	if isJobCheckIn(&c.Meta) {
+		t.wakeMem.jobCheckedIn(chatID)
+		return
+	}
 	if end, ok := jobNoticeOf(&c.Meta, c.Content.Text); ok {
+		t.wakeMem.jobEndNoticed(chatID)
 		t.fileJobEnd(ctx, chatID, &end)
 	}
+}
+
+// jobCheckInID is the id of KAS's check-in row about a background job still running
+// (jobCheckInNotice's `notify-job-<jobId>-check-in-<n>`); a job's end row is `notify-job-<jobId>`.
+var jobCheckInID = regexp.MustCompile(`^notify-job-.+-check-in-[1-9]\d*$`)
+
+// isJobCheckIn reports KAS's check-in row: KAS wakes an idle session about a job still running with it
+// (JobCheckIns), under the job-end-wake reason its job ends use.
+func isJobCheckIn(meta *acpKiroMeta) bool {
+	n := &meta.Kiro.Notification
+	return n.Kind == notificationKindSystem && n.JobID == "" && jobCheckInID.MatchString(meta.Kiro.MessageID)
 }
 
 // jobNoticeOf is the job_ended entry a job notice row states; false when the row is not one.

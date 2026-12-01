@@ -686,6 +686,41 @@ class FakeEngine(unittest.TestCase):
         )
         self.assertEqual(answer, {'jsonrpc': '2.0', 'id': 7, 'result': {'queued': True}})
 
+    def settings(self, home: pathlib.Path, *args: str) -> subprocess.CompletedProcess:
+        env = {**os.environ, 'KIRO_HOME': str(home)}
+        env.pop('FAKE_KIRO_LOG', None)
+        return subprocess.run(
+            [sys.executable, str(PERF / 'synth' / 'fake-kiro-cli.py'), 'settings', *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+
+    def test_settings_answer_as_kiro_cli_3_5_0_does(self):
+        listing = ('list', '--format', 'json')
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp) / '.kiro'
+            self.assertEqual(self.settings(home, *listing).stdout, '{}\n')
+            unset = self.settings(home, 'chat.enableKnowledge')
+            self.assertEqual(unset.returncode, 1)
+            self.assertIn('No value associated with chat.enableKnowledge', unset.stderr)
+            self.assertEqual(self.settings(home, 'chat.enableKnowledge', 'true').returncode, 0)
+            self.assertEqual(self.settings(home, 'chat.defaultModel', 'model-a').returncode, 0)
+            self.assertEqual(
+                json.loads(self.settings(home, *listing).stdout),
+                {'chat.enableKnowledge': True, 'chat.defaultModel': 'model-a'},
+            )
+            self.assertEqual(
+                json.loads((home / 'settings' / 'cli.json').read_text()),
+                {'chat.enableKnowledge': True, 'chat.defaultModel': 'model-a'},
+            )
+            self.assertEqual(self.settings(home, '--delete', 'chat.enableKnowledge').returncode, 0)
+            self.assertEqual(
+                json.loads(self.settings(home, *listing).stdout), {'chat.defaultModel': 'model-a'}
+            )
+
 
 UNSETTLED = {'settled': False, 'ms': 60000, 'inflight': 2, 'path': '/files', 'ready': True}
 

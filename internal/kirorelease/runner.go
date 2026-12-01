@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/cplieger/marotte/internal/logsafe"
@@ -23,15 +24,23 @@ const (
 
 // Runner runs one-shot kiro-cli commands in their own process session. Path is a function because the
 // install manager selects, and can switch, the active version after construction; Env returns assignments
-// that override the inherited environment, and a nil Env adds none.
+// that override the inherited environment, and a nil Env adds none. Dir returns the directory kiro-cli
+// runs in: `settings list` merges <cwd>/.kiro/settings/cli.json, so a list run elsewhere misses the
+// workspace's values. A nil Dir or a relative path keeps marotte's own directory.
 type Runner struct {
 	Path func() string
 	Env  func() []string
+	Dir  func() string
 }
 
 func (r *Runner) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, r.Path(), args...) //nolint:gosec // G204: binary path from the install manager, never user input
 	procgroup.OwnSession(cmd, WaitDelay)
+	if r.Dir != nil {
+		if d := r.Dir(); filepath.IsAbs(d) {
+			cmd.Dir = d
+		}
+	}
 	env := os.Environ()
 	if r.Env != nil {
 		// The overlay lands after the inherited environment: os/exec keeps the last value for a repeated key.

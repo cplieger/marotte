@@ -46,6 +46,8 @@ import { paneBody, viewer } from "./editor-pane.js";
 import { readFile } from "./viewer-reads.js";
 import { configFilePath } from "./versions.js";
 import { error as toastError } from "./toast.js";
+import { baseName } from "./files-shared.js";
+import { holdUnsaved } from "./unsaved.js";
 
 // --- Active-load cancellation ---
 
@@ -114,7 +116,7 @@ interface OpenOpts {
   repo?: string;
 }
 
-// Per-file dirty->tab-indicator effects, disposed on close.
+// Per-file dirty bindings (the tab's mark, the unsaved hold), disposed on close.
 const dirtyTabUnbinds = new Map<string, () => void>();
 
 /** This module's state for one path, created on first sight: by `open()`, or by `activateFile`
@@ -132,13 +134,15 @@ function ensureFileState(path: string): FileState {
 }
 
 function bindDirtyTab(path: string, state: FileState): void {
-  dirtyTabUnbinds.set(
-    path,
-    effect(() => {
-      // Resolved per run: the tab id is server-minted and does not exist on this effect's first run.
-      setTabDirty(tabIdFor("editor", path), state.dirty.value);
-    }),
-  );
+  const unbindTab = effect(() => {
+    // Resolved per run: the tab id is server-minted and does not exist on this effect's first run.
+    setTabDirty(tabIdFor("editor", path), state.dirty.value);
+  });
+  const release = holdUnsaved(`unsaved edits to ${baseName(path)}`, () => state.dirty.value);
+  dirtyTabUnbinds.set(path, () => {
+    unbindTab();
+    release();
+  });
 }
 
 /** Drop what this module keys by `path` beside the record itself. */

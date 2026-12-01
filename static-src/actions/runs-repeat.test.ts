@@ -31,7 +31,6 @@ import {
   endRunStep,
   extendRunRepeat,
   finishRunRepeat,
-  launchRun,
   pauseRun,
   resumeRun,
 } from "./runs.js";
@@ -151,13 +150,5 @@ describe("the run verbs", () => {
     m.err = { status: 409, body: { error: "Not running." } };
     await pauseRun.dispatch("wf_p");
     expect(m.reread).toEqual([]);
-  });
-});
-
-describe("launching a run", () => {
-  it("shows a launch refusal as the server's sentence alone", async () => {
-    m.err = { status: 502, body: { error: "Agent reviewer is not registered." } };
-    await launchRun.dispatch({ source: "agent://reviewer", inputs: { prompt: "go" } });
-    expect(vi.mocked(toastError)).toHaveBeenCalledWith("Agent reviewer is not registered.");
   });
 });

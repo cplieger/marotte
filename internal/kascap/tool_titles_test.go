@@ -116,12 +116,24 @@ func toolIDMetaSet(src string) (members []string, ok bool) {
 	if set == nil {
 		return nil, false
 	}
-	list := only(regexp.MustCompile(`[,;\s]`+regexp.QuoteMeta(set[1])+`=new Set\(\[((?:"[a-z_]+",?)+)\]\)`),
+	list := only(regexp.MustCompile(`[,;\s]`+regexp.QuoteMeta(set[1])+`=new Set\(\[((?:(?:"[a-z_]+"|[\w$]+),?)+)\]\)`),
 		set[1]+`=new Set([`)
 	if list == nil {
 		return nil, false
 	}
-	return strings.Split(strings.ReplaceAll(list[1], `"`, ""), ","), true
+	use := strings.Index(src, set[1]+`=new Set([`)
+	for member := range strings.SplitSeq(list[1], ",") {
+		if name, quoted := strings.CutPrefix(member, `"`); quoted {
+			members = append(members, strings.TrimSuffix(name, `"`))
+			continue
+		}
+		name, err := stringBinding(src, member, use)
+		if err != nil {
+			return nil, false
+		}
+		members = append(members, name)
+	}
+	return members, true
 }
 
 // The pinned agent server titles a built-in from its tool class (`static id="x";static title="Y"`)
@@ -164,7 +176,8 @@ func TestToolIDMetaIsStampedOnTheKnownTools(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: no unique toolId action-type set behind isToolIdRoutedActionType; re-anchor this test", b.name)
 		}
-		want := []string{"disclose_context", "create_diagram"}
+		// run_subagent_session is stamped only for a client declaring subagentSessions, which marotte withholds.
+		want := []string{"disclose_context", "create_diagram", "run_subagent_session"}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: KAS stamps toolId on %v, want %v", b.name, got, want)
 		}
@@ -176,6 +189,11 @@ func TestToolIDMetaSetExtractor(t *testing.T) {
 		`a(lOe,"isToolIdRoutedActionType");function zWt(t,e){if(t!=="disclose_context")return}`
 	hoisted := `function Dq(t){return bel.has(t)}function bGt(t,e){if(t!=="disclose_context")return}` +
 		`var wGt,bel,A6=_(()=>{wGt="...",bel=new Set(["disclose_context","create_diagram"]);a(Dq,"isToolIdRoutedActionType");})`
+	bound := `var U1,zIe,N5=E(()=>{U1="invoke_sub_agent",zIe="run_subagent_session"});` +
+		`var Ain="...",zGl=new Set(["disclose_context","create_diagram",zIe]);function zW(t){return zGl.has(t)}a(zW,"isToolIdRoutedActionType");`
+	if got, ok := toolIDMetaSet(bound); !ok || !slices.Equal(got, []string{"disclose_context", "create_diagram", "run_subagent_session"}) {
+		t.Errorf("a member bound to a name: toolIDMetaSet = %v, %v; want it resolved to its string", got, ok)
+	}
 	want := []string{"disclose_context", "create_diagram"}
 	for name, src := range map[string]string{"set beside its function": adjacent, "set hoisted into a lazy module": hoisted} {
 		if got, ok := toolIDMetaSet(src); !ok || !slices.Equal(got, want) {

@@ -294,7 +294,8 @@
           <svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="18" x="3" y="3" rx="1"/><path d="M7 3v18"/><path d="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z"/></svg>
         </button>
         <!-- LAST of the persistent buttons, and deliberately not last child: the
-             hamburger below is `display: none` above 48rem, so Settings IS the
+             hamburger below is `display: none` outside the phone layout
+             (screen-shape.ts `PHONE_LAYOUT_QUERY`), so Settings IS the
              visually last item on a desktop, while on a phone the rightmost slot
              belongs to the menu by platform convention and is the only reason that
              button exists. Nothing reads this button's parent — settings.ts binds
@@ -1078,21 +1079,7 @@
                     <span class="section-option-label">Search other chats</span>
                     <span class="settings-save-status hidden" data-save-status="chat_awareness_enabled" aria-live="polite"></span>
                   </div>
-                  <p class="section-hint" id="flag-chat-awareness-hint">On: the agent can use your other chats to build on earlier work or find a chat to message, and Search method says how. Off by default.</p>
-                </div>
-              </div>
-              <div class="section-option section-option-fixed" id="chat-awareness-mode-row">
-                <div class="section-field">
-                  <div class="section-title-status-row">
-                    <label class="section-option-label" for="chat-awareness-mode">Search method</label>
-                    <span class="settings-save-status hidden" data-save-status="chat_awareness_mode" aria-live="polite"></span>
-                  </div>
-                  <select id="chat-awareness-mode" class="rf-select" aria-describedby="chat-awareness-mode-hint">
-                    <option value="" selected>Default</option>
-                    <option value="direct">Browse and read</option>
-                    <option value="consult">Ask a question</option>
-                  </select>
-                  <p class="section-hint" id="chat-awareness-mode-hint">How the agent reads your other chats. Browse and read: it lists and searches them and reads each one's summary itself. Ask a question: it asks once and a hidden helper reads the chats and answers, citing the chats it used, which keeps their text out of this chat but spends extra model calls. Default lets Kiro decide (Browse and read today). Applies to chats you start after the change.</p>
+                  <p class="section-hint" id="flag-chat-awareness-hint">On: the agent can use your other chats to build on earlier work or find a chat to message. It can browse and search them and read their summaries, or ask a hidden helper a question about them, which spends extra model calls. Off by default.</p>
                 </div>
               </div>
               <div class="section-option section-option-fixed">

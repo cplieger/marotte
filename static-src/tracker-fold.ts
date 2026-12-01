@@ -5,6 +5,7 @@ import { el } from "@cplieger/reactive";
 import { chevronEl } from "./chevron.js";
 import { isSliding, selectableButton, slideBox, targetOpen } from "./disclosure-row.js";
 import { setAttr, setText } from "./dom.js";
+import { followShortTouchScreen, shortTouchScreen } from "./screen-shape.js";
 import { FOLD_AT } from "./stack-fold.js";
 
 /** From this many items the header row shows; one item gets none. */
@@ -37,9 +38,10 @@ export function trackerFold(spec: TrackerFoldSpec): TrackerFold {
   const { list, header } = spec;
   let btn: HTMLElement | null = null;
   const words = el("span", { className: "tracker-count" });
-  /** Whether the list shows its rows for `count` items. */
+  /** Whether the list shows its rows for `count` items. A phone on its side leaves the transcript a few
+   *  lines, so with no choice stored it starts folded from the header's count. */
   const isOpen = (count: number): boolean =>
-    count < HEADER_AT || (spec.stored() ?? count < FOLD_AT);
+    count < HEADER_AT || (spec.stored() ?? (count < FOLD_AT && !shortTouchScreen()));
   const apply = (open: boolean): void => {
     list.toggleAttribute("data-folded", !open);
   };
@@ -74,6 +76,8 @@ export function trackerFold(spec: TrackerFoldSpec): TrackerFold {
     }
   };
 
+  // The fold lives as long as the page, so the listener does too.
+  followShortTouchScreen(spec.repaint);
   return {
     paint(count, summary, resized) {
       const open = isOpen(count);

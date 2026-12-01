@@ -8,6 +8,7 @@ import { subscribeByName } from "./actions/index.js";
 import { logout } from "./actions/settings.js";
 import { GLOBAL_BANNER, showBanner } from "./banner-stack.js";
 import { $, maybeEl } from "./dom.js";
+import { reloadPage } from "./page-reload.js";
 import { bootMode, clearReloadGuard, noteBootAlive, reloadCount } from "./reload-guard.js";
 import { abortReadsForRevert, loadList, requestTurnRange } from "./store-load.js";
 import {
@@ -322,7 +323,7 @@ function resumeSnapshot(snap: BootSnapshot | null): boolean {
 }
 
 function reload(): void {
-  location.reload();
+  void reloadPage("person", () => true);
 }
 
 /** Not dismissible; its link is the only control that clears the count. No duration claim: the count
@@ -338,8 +339,13 @@ function announceReloadLoop(): void {
     {
       label: "Start in full mode",
       onClick: () => {
-        clearReloadGuard();
-        reload();
+        void reloadPage("person", () => true).then((decided) => {
+          // Cleared only once the person has not declined; the reload runs a task later at the
+          // earliest (page-reload.ts), so the next boot reads the cleared count.
+          if (decided) {
+            clearReloadGuard();
+          }
+        });
       },
     },
   );
@@ -375,7 +381,7 @@ export function initPostAuth(): void {
   // above stay (capability, degraded runtime, the agent engine).
   if (bootMode() === "full") {
     // The marotte + kiro-cli build pair. Fire-and-forget: the lines repaint through a
-    // signal, so nothing waits on the `--version` subprocess behind it.
+    // signal when the read lands.
     initStatusVersions();
     void loadVersions();
     // So the pickers have content before the first chat's session/new lands.

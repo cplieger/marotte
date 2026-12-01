@@ -457,21 +457,6 @@ describe("row affordances", () => {
     expect(row.querySelector(".docs-edit")).not.toBeNull();
   });
 
-  it("offers an agent row a Run control, and only when its name is addressable", () => {
-    const row = _renderRowForTest({
-      category: "agent",
-      name: "reviewer",
-      path: "workspace/.kiro/agents/reviewer.json",
-    });
-    expect(row.querySelector(".docs-agent-run")?.getAttribute("aria-label")).toBe("Run reviewer");
-    const spaced = _renderRowForTest({
-      category: "agent",
-      name: "code reviewer",
-      path: "workspace/.kiro/agents/code.md",
-    });
-    expect(spaced.querySelector(".docs-agent-run")).toBeNull();
-  });
-
   it("keeps the actions OUTSIDE the open button", () => {
     // A button cannot hold another (invalid HTML), so the two are siblings.
     const row = _renderRowForTest({
@@ -482,7 +467,7 @@ describe("row affordances", () => {
     const door = row.querySelector<HTMLElement>("button.entry-open");
     const actions = row.querySelector<HTMLElement>(".entry-actions");
     expect(door).not.toBeNull();
-    expect(actions?.querySelectorAll("button")).toHaveLength(3);
+    expect(actions?.querySelectorAll("button")).toHaveLength(2);
     expect(door?.contains(actions ?? null)).toBe(false);
     expect(door?.querySelector("button")).toBeNull();
   });

@@ -456,6 +456,11 @@ describe("which chat the map belongs to", () => {
     expect(markers()).toEqual([]);
   });
 
+  it.each(["", ".", ".."])("asks nothing to refresh a chat id of %j", async (id) => {
+    await refreshTurnRail(id);
+    expect(apiGet).not.toHaveBeenCalled();
+  });
+
   it("keeps what it is showing when the fetch fails", async () => {
     vi.mocked(apiGet).mockResolvedValue({ turns: [turn(1)] });
     await loadTurnRail("c-a");

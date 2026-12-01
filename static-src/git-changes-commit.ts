@@ -4,7 +4,8 @@ import type { ActionOutcome } from "./actions/index.js";
 import { el } from "@cplieger/reactive";
 import { isHttpURL } from "./url-safety.js";
 import type { GitRepoStatus } from "./git-types.js";
-import { queryEl } from "./dom.js";
+import { queryAll, queryEl } from "./dom.js";
+import { holdUnsaved, recheckUnsaved } from "./unsaved.js";
 
 type RepoStatus = GitRepoStatus;
 
@@ -147,6 +148,18 @@ export function renderRecentCommits(r: RepoStatus, deps: CommitDeps): HTMLElemen
   return wrap;
 }
 
+let releaseMessages: (() => void) | null = null;
+
+/** A typed message in a box on the page, or carried for a repository whose box is not painted. */
+function messageTyped(messages: ReadonlyMap<string, string>): boolean {
+  const boxes = queryAll<HTMLTextAreaElement>(".git-commit-input[data-repo]");
+  const painted = new Set(boxes.map((b) => b.dataset["repo"]));
+  return (
+    boxes.some((b) => b.value.trim() !== "") ||
+    [...messages].some(([repo, m]) => !painted.has(repo) && m.trim() !== "")
+  );
+}
+
 /**
  * Render the commit message box and the Commit button. `stagedCount` is the staged file count, which the button
  * names so the one control that writes history says what it will write.
@@ -157,6 +170,8 @@ export function renderCommitArea(
   stagedCount: number,
 ): HTMLElement {
   const wrap = el("div", { className: "git-commit-area" });
+  releaseMessages?.();
+  releaseMessages = holdUnsaved("a commit message", () => messageTyped(deps.commitMessages));
 
   const ta = el("textarea", {
     className: "git-commit-input",
@@ -193,6 +208,7 @@ export function renderCommitArea(
       // Re-read: a repaint during the request replaced the box, and carries the typed message into the new one.
       (liveBox(r.repo) ?? box).value = "";
       deps.commitMessages.delete(r.repo);
+      recheckUnsaved();
       return null;
     }),
   );

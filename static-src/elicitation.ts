@@ -9,6 +9,7 @@ import type {
   ElicitationPropertySchema,
 } from "./types.js";
 import { isHttpURL } from "./url-safety.js";
+import { holdFields } from "./unsaved.js";
 
 type ElicitAction = "accept" | "decline" | "cancel";
 type SubmitFn = (action: ElicitAction, content?: Record<string, unknown>) => void;
@@ -101,6 +102,9 @@ export function buildElicitationCard(
     }
   });
   actions.append(submitBtn, declineBtn, skipBtn);
+  holdFields("an answer to an input request", [
+    ...fieldsEl.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea"),
+  ]);
 
   return el("div", { className: "dock-card dock-elicitation" }, body, fieldsEl, actions);
 }

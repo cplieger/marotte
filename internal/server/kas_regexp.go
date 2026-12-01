@@ -64,10 +64,13 @@ func (k kasRegExp) compiles(ctx context.Context, pattern string) (bool, error) {
 	}
 }
 
-// kasAcceptsMatcher is KAS 2.28 `ARr`'s verdict on a hook matcher: it compiles as a RegExp, or,
-// on a tool trigger, it is a `*`/`?` glob with none of `\^$()[]{}|+`.
+// kasAcceptsMatcher is KAS's hook-matcher parse verdict: it compiles as a RegExp; or, on a tool
+// trigger, it is a `*`/`?` glob with none of `\^$()[]{}|+`; or, on SubagentStop, it is `*`.
 func kasAcceptsMatcher(ctx context.Context, re kasRegExp, subject marotte.HookMatcherSubject, m string) (bool, error) {
 	if subject == marotte.HookMatcherSubjectToolName && strings.ContainsAny(m, "*?") && !strings.ContainsAny(m, `\^$()[]{}|+`) {
+		return true, nil
+	}
+	if subject == marotte.HookMatcherSubjectAgentName && m == "*" {
 		return true, nil
 	}
 	return re.compiles(ctx, m)

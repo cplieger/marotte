@@ -52,6 +52,23 @@ var (
 	)
 	initBindLit = ".clientCapabilities?._meta?.kiro"
 
+	// clientMetaAliasRe matches a clientMeta member renamed to a local, `clientMeta:x`; group 1 is the local.
+	clientMetaAliasRe = regexp.MustCompile(`[{,]clientMeta:(` + jsIdent + `)[,}]`)
+
+	// flagHelperRe names a helper reading one flag off that block by a key parameter,
+	// `function f(t,e){let n=t.clientCapabilities?._meta?.kiro;return n!==null&&...&&Reflect.get(n,e)===!0}`;
+	// groups 2 and 3 must equal the receiver and groups 4 to 7 the local, which RE2 cannot say.
+	flagHelperRe = regexp.MustCompile(`function (` + jsIdent + `)\((` + jsIdent + `),(` + jsIdent + `)\)\{let (` + jsIdent +
+		`)=(` + jsIdent + `)\.clientCapabilities\?\._meta\?\.kiro;return (` + jsIdent + `)!==null&&typeof (` + jsIdent +
+		`)=="object"&&Reflect\.get\((` + jsIdent + `),(` + jsIdent + `)\)===!0\}`)
+
+	// gateSettingReadRe is the experiment-gate resolver reading each gate's key off the request's settings first,
+	// `for(let n of G){let r=f(t.settings,n.settingKey),...`; groups 1 and 2 must be the one loop variable.
+	gateSettingReadRe = regexp.MustCompile(`for\(let (` + jsIdent + `) of ` + jsIdent + `\)\{let ` + jsIdent + `=` + jsIdent +
+		`\(` + jsIdent + `\.settings,(` + jsIdent + `)\.settingKey\)`)
+	// gateFactoryRe names defineExperimentGate, whose calls declare each gate's settingKey.
+	gateFactoryRe = regexp.MustCompile(identStart + jsIdent + `\((` + jsIdent + `),"defineExperimentGate"\)`)
+
 	// settingEnabledFnRe names the mangled isSettingEnabled by its BODY, since the module-local
 	// identifier does not survive.
 	settingEnabledFnRe = regexp.MustCompile(
@@ -446,14 +463,16 @@ would record the emptiness as the new expectation.`, source)
 }
 
 // readCapabilityKeys returns every top-level _meta.kiro key the pinned agent
-// server reads from the client, from all three sites that read one.
+// server reads from the client, from every reader shape that reads one.
 func readCapabilityKeys(t *testing.T, src string) []string {
 	t.Helper()
 	resolved := requireNonEmpty(t, "resolveCapabilities body", resolvedBlockKeys(t, src))
 	stored := requireNonEmpty(t, "clientMeta reads", keysAround(clientMetaReadRe, "clientMeta", src))
 	adhoc := requireNonEmpty(t, "initialize-scope reads", initScopeKeys(t, src))
+	flagged := requireNonEmpty(t, "flag-helper reads", flagHelperKeys(src))
+	aliased := requireNonEmpty(t, "destructured clientMeta reads", aliasedMetaKeys(src))
 
-	all := slices.Concat(resolved, stored, adhoc)
+	all := slices.Concat(resolved, stored, adhoc, flagged, aliased)
 	slices.Sort(all)
 	return slices.Compact(all)
 }
@@ -505,20 +524,70 @@ func initScopeKeys(t *testing.T, src string) []string {
 	return slices.Compact(keys)
 }
 
+// flagHelperKeys returns the literal keys passed to each helper that reads one flag off the client's
+// _meta.kiro block by a key parameter.
+func flagHelperKeys(src string) []string {
+	var keys []string
+	for _, m := range findAround(flagHelperRe, initBindLit+";return ", src) {
+		g := submatches(src, [][]int{m})
+		local, key := g[4], g[3]
+		if g[5] != g[2] || g[6] != local || g[7] != local || g[8] != local || g[9] != key {
+			continue
+		}
+		keys = append(keys, keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(g[1])+
+			`\([^,()]*,"(`+jsIdent+`)"\)`), g[1]+"(", src)...)
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
+}
+
+// aliasedMetaKeys returns the keys read off each local a destructuring binding takes from a clientMeta
+// member, `let{...,clientMeta:x,...}=t`, within the block that scopes the binding; an object literal
+// passing clientMeta on is no binding.
+func aliasedMetaKeys(src string) []string {
+	var keys []string
+	for _, m := range findAround(clientMetaAliasRe, "clientMeta:", src) {
+		open := enclosingBrace(src, m[2])
+		if open < 0 {
+			continue
+		}
+		end := open + len(jsBracketed(src, open))
+		head := src[:open]
+		declared := strings.HasSuffix(head, "let") || strings.HasSuffix(head, "var") || strings.HasSuffix(head, "const")
+		if !declared || end >= len(src) || src[end] != '=' {
+			continue
+		}
+		local := src[m[2]:m[3]]
+		keys = append(keys, keysIn(regexp.MustCompile(identStart+regexp.QuoteMeta(local)+`\??\.(`+jsIdent+`)`),
+			bindingScope(src, end))...)
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
+}
+
+// enclosingBrace returns the index of the innermost `{` whose balanced block holds pos, or -1.
+func enclosingBrace(src string, pos int) int {
+	floor := max(0, pos-bindingScopeReach)
+	for open := strings.LastIndexByte(src[:pos], '{'); open >= floor; open = strings.LastIndexByte(src[:open], '{') {
+		if body := jsBracketed(src, open); body != "" && open+len(body) > pos {
+			return open
+		}
+	}
+	return -1
+}
+
 // bindingScope returns src from pos to the end of the innermost block that encloses pos, which is
 // the lexical scope of a let binding made there. A read of the same name outside that block is a
 // different variable.
 func bindingScope(src string, pos int) string {
-	floor := max(0, pos-bindingScopeReach)
-	for open := strings.LastIndexByte(src[:pos], '{'); open >= floor; open = strings.LastIndexByte(src[:open], '{') {
-		if body := jsBracketed(src, open); body != "" && open+len(body) > pos {
-			return src[pos : open+len(body)]
-		}
+	open := enclosingBrace(src, pos)
+	if open < 0 {
+		return ""
 	}
-	return ""
+	return src[pos : open+len(jsBracketed(src, open))]
 }
 
-// readSettingKeys returns the _meta.kiro.settings keys the agent server reads through its seven
+// readSettingKeys returns the _meta.kiro.settings keys the agent server reads through its eight
 // static reader shapes.
 func readSettingKeys(t *testing.T, src string) []string {
 	t.Helper()
@@ -540,10 +609,28 @@ func readSettingKeys(t *testing.T, src string) []string {
 	computed := requireNonEmpty(t, "computed-member resolver calls", computedResolverKeys(t, src))
 	wired := requireNonEmpty(t, "fixed-key wire readers", keysAround(wireReaderRe, wireReaderLit, src))
 	built := requireNonEmpty(t, "wire-reader factory calls", wireFactoryKeys(t, src))
+	gated := requireNonEmpty(t, "experiment-gate reads", gateSettingKeys(t, src))
 
-	all := slices.Concat(direct, features, resolved, destructured, computed, wired, built)
+	all := slices.Concat(direct, features, resolved, destructured, computed, wired, built, gated)
 	slices.Sort(all)
 	return slices.Compact(all)
+}
+
+// gateSettingKeys returns each experiment gate's settingKey, which the gate resolver reads off the request's
+// settings through the gate, never as a literal at the read; it fails when that read is gone.
+func gateSettingKeys(t *testing.T, src string) []string {
+	t.Helper()
+	reads := 0
+	for _, m := range gateSettingReadRe.FindAllStringSubmatch(src, -1) {
+		if m[1] == m[2] {
+			reads++
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("found %d experiment-gate resolvers reading the request's settings, want 1; re-read the gate resolver", reads)
+	}
+	factory := discoverOne(t, "defineExperimentGate", gateFactoryRe, src)
+	return keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(factory)+`\(\{settingKey:"(`+jsIdent+`)"\}\)`), factory+"(", src)
 }
 
 // wireFactoryKeys returns the literal keys passed to the settings registry's reader factories.
@@ -780,10 +867,10 @@ func TestTrustClassifierGateMatchesBundle(t *testing.T) {
 }
 
 func TestBundleEnvArms_DerivesTheGateHelperName(t *testing.T) {
-	got := bundleEnvArms(`x="KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED";lkr({settingKey:"unifiedAgent"});"KIRO_DISABLE_RECAP";` +
+	got := bundleEnvArms(`x="KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED";lkr({settingKey:"vibeToDefaultV2Routing"});"KIRO_DISABLE_RECAP";` +
 		`y=process.env.KIRO_FEATURE_X_CONFIG;N="KIRO_TRUST_CLASSIFIER_MODE";` + "`KIRO_FEATURE_${n}`")
 	want := []string{
-		"KIRO_DISABLE_RECAP", "KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED", "KIRO_FEATURE_UNIFIED_AGENT_ENABLED", "KIRO_FEATURE_X_CONFIG",
+		"KIRO_DISABLE_RECAP", "KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED", "KIRO_FEATURE_VIBE_TO_DEFAULT_V2_ROUTING_ENABLED", "KIRO_FEATURE_X_CONFIG",
 		"KIRO_TRUST_CLASSIFIER_MODE",
 	}
 	if !slices.Equal(got, want) {

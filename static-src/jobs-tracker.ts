@@ -16,6 +16,7 @@ import { formatElapsed } from "./strings.js";
 import { trackerFold } from "./tracker-fold.js";
 import { decodeBackgroundJobOutput, decodeBackgroundJobsView } from "./wire/decoders.gen.js";
 import type { BackgroundJobPayload } from "./wire/types.gen.js";
+import { isSegment, seg } from "./path-segment.js";
 
 /** The lines Show output reads, the most kiro-cli serves. */
 const OUTPUT_LINES = 1000;
@@ -26,6 +27,7 @@ const ELAPSED_TICK_MS = 5_000;
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
 const stopJob = apiAction<{ chatID: string; jobID: string }, void>({
   name: "jobs.stop",
+  effect: "write",
   request: ({ chatID, jobID }) => ({ method: "POST", path: jobPath(chatID, jobID, "cancel") }),
   error: false,
 });
@@ -43,7 +45,7 @@ function jobElapsed(job: BackgroundJobPayload, now: number): string {
 }
 
 function jobPath(chatID: string, jobID: string, verb: string): string {
-  return `/api/chats/${encodeURIComponent(chatID)}/jobs/${encodeURIComponent(jobID)}/${verb}`;
+  return `/api/chats/${seg(chatID)}/jobs/${seg(jobID)}/${verb}`;
 }
 
 /** Mounts the tracker on `#jobs-tracker`, its header and its list; call once at boot. */
@@ -236,6 +238,10 @@ function createOutputDialog(): OutputDialog {
   // One read at a time: opening another job or closing the dialog aborts the read in flight, whose answer is dropped.
   const reads = new CancellableSlot();
   const load = (): void => {
+    if (!isSegment(chatID) || !isSegment(jobID)) {
+      status.textContent = "kiro-cli did not read the job's output.";
+      return;
+    }
     status.textContent = "";
     refresh.disabled = true;
     const abort = reads.start();

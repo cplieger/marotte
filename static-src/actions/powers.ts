@@ -3,6 +3,7 @@
 
 import { apiAction } from "./index.js";
 import type { ActionErrorLike } from "./index.js";
+import { seg } from "../path-segment.js";
 
 interface PowerArgs {
   name: string;
@@ -21,20 +22,22 @@ function failure(verb: string, name: string, err: ActionErrorLike): string {
 
 export const installPower = apiAction<PowerArgs>({
   name: "powers.install",
+  effect: "write",
   dedupe: (args) => `powers.install:${args.name}`,
   request: ({ name }) => ({
     method: "POST",
-    path: `/api/powers/${encodeURIComponent(name)}/install`,
+    path: `/api/powers/${seg(name)}/install`,
   }),
   error: (args, err) => failure("install", args.name, err),
 });
 
 export const uninstallPower = apiAction<PowerArgs>({
   name: "powers.uninstall",
+  effect: "write",
   dedupe: (args) => `powers.uninstall:${args.name}`,
   request: ({ name }) => ({
     method: "DELETE",
-    path: `/api/powers/${encodeURIComponent(name)}`,
+    path: `/api/powers/${seg(name)}`,
   }),
   error: (args, err) => failure("uninstall", args.name, err),
 });

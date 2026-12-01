@@ -245,9 +245,8 @@
    A button cannot sit inside the group header's `role="button"`, so it is the sibling of its host's header (the
    group's, a lone card's summary, or a delegate's or run's card's head), laid over that header's top-right corner
    and centred in its first line: the header's own surface, and so its highlight, spans the card.
-   It takes the turn footer's control box (61-mcp-tools.css), so its paint, hover and press are the footer buttons';
-   the shared expander holds the target. Its width is floored at the row's tap size, so the expander never grows
-   sideways over the header. */
+   It takes the turn footer's control box (61-mcp-tools.css), and the shared expander holds the target. Its width is
+   floored at the row's tap size, so the expander never grows sideways over the header. */
 .tool-group-hooks {
   position: absolute;
   z-index: 1;
@@ -280,7 +279,29 @@
 /* The footer row's ink, which the footer buttons inherit: the badge is no child of the header, so the shared box's
    `color: inherit` would give it the box's primary ink and leave hover no lift. (0,2,0), under the shared hover. */
 .tool-group-has-hooks > .tool-group-hooks {
+  /* Where the box is the row (touch), the fill is painted `--hover-inset` inside it; a mouse box already has air,
+     so 0. The radius grows by the border, and the padding shrinks by it so the glyph and count keep their place. */
+  --hooks-inset: max(0px, calc(var(--hover-inset) - (var(--row-tap) - var(--btn-h-sm)) / 2));
+
   color: var(--c-text-secondary);
+  border: var(--hooks-inset) solid transparent;
+  background-clip: padding-box;
+  border-radius: calc(var(--r-sm) + var(--hooks-inset));
+  padding-inline: calc(var(--sp-2) - var(--hooks-inset));
+
+  /* Forced colours force a border's colour, which would draw the spacing border as a frame; `Canvas` hides it. */
+  @media (forced-colors: active) {
+    border-color: Canvas;
+  }
+
+  /* The expander is placed against the padding box, so it reaches back out over the border to keep the target
+     whole. */
+  --hit-inset: min(calc(-1 * var(--hooks-inset)), calc((100% - var(--hit-floor)) / 2));
+
+  /* 61-mcp-tools.css's hover is a shorthand, which resets `background-clip`. */
+  &:hover {
+    background-clip: padding-box;
+  }
 }
 
 /* The list the hooks badge opens: one row per hook, its run count, its name and its hook file's chip. The menu

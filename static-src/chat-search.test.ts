@@ -105,8 +105,10 @@ describe("runServerSearch: the request", () => {
     );
   });
 
-  it("does not call the server for an empty chat id or a blank query", async () => {
+  it("does not call the server for a chat id seg refuses or a blank query", async () => {
     await runServerSearch("", "retry");
+    await runServerSearch(".", "retry");
+    await runServerSearch("..", "retry");
     await runServerSearch("c1", "   ");
     expect(apiGetTyped).not.toHaveBeenCalled();
   });

@@ -84,8 +84,8 @@ func (rs *Runs) sweepOrphaned(ctx context.Context) (reached bool) {
 			continue
 		}
 		switch {
-		case l.Origin == runlease.OriginAgent:
-			// KAS parents an agent's run on its chat, so it heals with that chat.
+		case l.Origin.ChatParented():
+			// A chat's session parents the run, so it heals with that chat.
 		case bootHeld[l.WorkflowID]:
 			// Its launch bound decides it.
 		case st == marotte.RunStatusPaused && rs.restartPaused(cctx, l.WorkflowID):
@@ -144,7 +144,7 @@ func (rs *Runs) bootReadOne(ctx context.Context, l *runlease.Lease) bool {
 	if c == nil {
 		return false
 	}
-	if l.Origin == runlease.OriginAgent {
+	if l.Origin.ChatParented() {
 		_, release, err := rs.ensureResident(ctx, l.WorkflowID)
 		defer release()
 		if err != nil {
@@ -296,8 +296,8 @@ func (rs *Runs) clearBlockingOrphan(ctx context.Context, workflowID string, stat
 		return false
 	}
 	l, held := rs.lease(workflowID)
-	if !held || l.Origin == runlease.OriginAgent || rs.bootHeld(workflowID) {
-		// No lease means the TUI's; an agent's run belongs to its chat; a boot-held run's launch bound decides it.
+	if !held || l.Origin.ChatParented() || rs.bootHeld(workflowID) {
+		// No lease means the TUI's; a chat-parented run belongs to its chat; a boot-held run's launch bound decides it.
 		return false
 	}
 	if !rs.restartPaused(ctx, workflowID) {

@@ -85,33 +85,6 @@ func TestSafeKiroSettingValue(t *testing.T) {
 	}
 }
 
-func TestParseKiroSettingOutput(t *testing.T) {
-	// kiro-cli appends " (global)" or " (local)" to every non-empty value; unstripped, every
-	// enabled toggle rendered off.
-	tests := []struct {
-		in, want string
-	}{
-		{"true (global)", "true"},
-		{"false (global)", "false"},
-		{"true (local)", "true"},
-		{"7 (global)", "7"},
-		{"true (global)\n", "true"},
-		{"  true (global)  ", "true"},
-		{"", ""},
-		{"true", "true"},
-		{"plain-value", "plain-value"},
-		// No leading paren: nothing to strip, bare text survives.
-		{"name (with parens) (global)", "name (with parens)"},
-		// A '(' at index 0 must not trim the whole value.
-		{"(foo)", "(foo)"},
-	}
-	for _, tt := range tests {
-		if got := parseKiroSettingOutput(tt.in); got != tt.want {
-			t.Errorf("parseKiroSettingOutput(%q) = %q, want %q", tt.in, got, tt.want)
-		}
-	}
-}
-
 func FuzzSafeKiroSettingValue(f *testing.F) {
 	f.Add("true")
 	f.Add("false")
@@ -139,30 +112,6 @@ func FuzzSafeKiroSettingValue(f *testing.F) {
 			if c < '0' || c > '9' {
 				t.Fatalf("accepted %q containing non-digit %q", got, c)
 			}
-		}
-	})
-}
-
-func FuzzParseKiroSettingOutput(f *testing.F) {
-	seeds := []string{
-		"true (global)", "false (global)", "true (local)",
-		"7 (global)", "true (global)\n", "  true (global)  ",
-		"", "true", "plain-value",
-		"name (with parens) (global)",
-	}
-	for _, s := range seeds {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, input string) {
-		output := parseKiroSettingOutput(input)
-		trimmed := strings.TrimSpace(input)
-		// Output must be a substring of the trimmed input (no fabrication).
-		if output != "" && !strings.Contains(trimmed, output) {
-			t.Errorf("output %q is not a substring of trimmed input %q", output, trimmed)
-		}
-		// Output length must not exceed trimmed input length.
-		if len(output) > len(trimmed) {
-			t.Errorf("output %q longer than trimmed input %q", output, trimmed)
 		}
 	})
 }
@@ -442,9 +391,6 @@ func TestHandleHealth_RefusesAWriteMethod(t *testing.T) {
 // duration) is caught.
 func TestDefaultCLITimeouts(t *testing.T) {
 	got := defaultCLITimeouts()
-	if s := got.Version.Seconds(); s != 2 {
-		t.Errorf("defaultCLITimeouts().Version = %v (%.0fs), want 2s", got.Version, s)
-	}
 	if s := got.Diagnostics.Seconds(); s != 20 {
 		t.Errorf("defaultCLITimeouts().Diagnostics = %v (%.0fs), want 20s", got.Diagnostics, s)
 	}

@@ -25,6 +25,8 @@ import { announce } from "./legacy-ui/announce.js";
 import { makeCopyButton } from "./code-blocks.js";
 import { openFileDialog } from "./file-dialog.js";
 import * as toast from "./toast.js";
+import { isSegment, seg } from "./path-segment.js";
+import { holdFields, recheckUnsaved } from "./unsaved.js";
 
 interface MemoryRecord {
   readonly id: string;
@@ -510,13 +512,13 @@ function importDialog(prompt: string): void {
   // end and Chromium scrolls the box to it on open.
   const promptBox = el(
     "textarea",
-    { className: "recipe-input memories-textarea", rows: 6 },
+    { className: "memories-input memories-textarea", rows: 6 },
     prompt,
   ) as HTMLTextAreaElement;
   promptBox.readOnly = true;
   const copy = makeCopyButton(() => prompt, "icon-btn");
   const paste = el("textarea", {
-    className: "recipe-input memories-textarea",
+    className: "memories-input memories-textarea",
     rows: 8,
   }) as HTMLTextAreaElement;
   const choose = el("button", { type: "button", className: "btn-small" }, "Choose file");
@@ -528,6 +530,7 @@ function importDialog(prompt: string): void {
   const close = el("button", { type: "button", className: "btn-small" }, "Close");
   const report = el("div", { className: "cp-batch-report", tabIndex: -1, hidden: true });
   let busy = false;
+  const releasePaste = holdFields("memories to import", [paste]);
   const syncSubmit = (): void => {
     submit.disabled = busy || paste.value.trim() === "";
   };
@@ -549,6 +552,7 @@ function importDialog(prompt: string): void {
           .text()
           .then((text) => {
             paste.value = text;
+            recheckUnsaved();
             syncSubmit();
           })
           .catch((err: unknown) => {
@@ -568,6 +572,7 @@ function importDialog(prompt: string): void {
       if (res === null) {
         return; // The action reported it; the box keeps what was pasted.
       }
+      releasePaste();
       showImportReport(report, res);
     });
   });
@@ -589,6 +594,7 @@ function importDialog(prompt: string): void {
   const ctrl = createModal(content, {
     initialFocus: copy,
     onClose: () => {
+      releasePaste();
       ctrl.dispose();
     },
   });
@@ -866,8 +872,13 @@ function openDetail(id: string, edit: boolean): void {
 }
 
 async function loadContent(id: string): Promise<void> {
+  if (!isSegment(id)) {
+    details.set(id, { kind: "failed" });
+    paint();
+    return;
+  }
   details.set(id, { kind: "loading" });
-  const res = await apiGetTypedOrError(`/api/memory/${encodeURIComponent(id)}`, decodeMemoryOne);
+  const res = await apiGetTypedOrError(`/api/memory/${seg(id)}`, decodeMemoryOne);
   if (details.get(id)?.kind !== "loading") {
     return; // Deleted or re-requested meanwhile.
   }
@@ -927,21 +938,21 @@ function viewBody(m: MemoryRecord, content: string): HTMLElement {
 }
 
 function field(label: string, control: HTMLElement): HTMLElement {
-  return el("label", { className: "recipe-input-label memories-field" }, label, control);
+  return el("label", { className: "memories-label memories-field" }, label, control);
 }
 
 function editForm(m: MemoryRecord, content: string): HTMLElement {
   const title = el("input", {
     type: "text",
-    className: "recipe-input",
+    className: "memories-input",
     value: m.title,
   }) as HTMLInputElement;
   const summary = el("input", {
     type: "text",
-    className: "recipe-input",
+    className: "memories-input",
     value: m.summary,
   }) as HTMLInputElement;
-  const body = el("textarea", { className: "recipe-input memories-textarea", rows: 8 });
+  const body = el("textarea", { className: "memories-input memories-textarea", rows: 8 });
   (body as HTMLTextAreaElement).value = content;
   const save = el("button", { type: "submit", className: "btn-small" }, "Save");
   const cancel = el("button", { type: "button", className: "btn-small" }, "Cancel");
@@ -961,6 +972,7 @@ function editForm(m: MemoryRecord, content: string): HTMLElement {
     field("Content", body),
     el("div", { className: "memories-detail-actions" }, save, cancel),
   );
+  holdFields(`edits to the memory "${m.title}"`, [title, summary, body as HTMLTextAreaElement]);
   form.addEventListener("submit", (e: Event) => {
     e.preventDefault();
     const edit: MemoryEdit = {};

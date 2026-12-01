@@ -22,6 +22,8 @@ import { ensureToolCallSig, peekToolCallSig } from "./store-signals.js";
 import { payloadOf } from "./turns.js";
 import { ICON_DIFF } from "./icons.js";
 import { iconEl } from "./icon-el.js";
+import { isSegment, seg } from "./path-segment.js";
+import { holdFields } from "./unsaved.js";
 
 /** One answer to a permission ask. `fileDecisions` rides only a turn approval; `rejectionReason`
  *  only a deny of an ask that accepts a note; `alwaysResource` and `alwaysReach` only an always
@@ -327,10 +329,16 @@ function bindToolInput(
     }
     shown = { input, gap };
     slot.replaceChildren(...toolInputNodes(input, gap, withCommand));
-    if (call?.has_full === true && !withCommand && !fetched) {
+    if (
+      call?.has_full === true &&
+      !withCommand &&
+      !fetched &&
+      isSegment(chatID) &&
+      isSegment(toolCallID)
+    ) {
       fetched = true;
       void apiGetTyped(
-        `/api/chats/${encodeURIComponent(chatID)}/tools/${encodeURIComponent(toolCallID)}`,
+        `/api/chats/${seg(chatID)}/tools/${seg(toolCallID)}`,
         decodeToolCallBulk,
       ).then((bulk) => {
         if (bulk !== null) {
@@ -388,6 +396,7 @@ function buildRejectionNote(kind: RejectionNote): HTMLTextAreaElement {
     placeholder: copy.placeholder,
   }) as HTMLTextAreaElement;
   note.setAttribute("aria-label", copy.ariaLabel);
+  holdFields("a note to the agent", [note]);
   return note;
 }
 

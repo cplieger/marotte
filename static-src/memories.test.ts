@@ -302,6 +302,17 @@ describe("one record", () => {
     ).toBe("true");
   });
 
+  it.each(["", ".", ".."])("shows a record id of %j as a failure, unsent", async (id) => {
+    listReply = ok({ memories: [record(id, "global", "Odd")], cap: 1000 });
+    await mount();
+    panel.querySelector<HTMLButtonElement>(`[data-memory-id="${id}"] .entry-open`)?.click();
+    await settle();
+    expect(panel.textContent).toContain("Couldn't load this memory.");
+    const reads = vi.mocked(apiGetTypedOrError).mock.calls.map((c) => c[0]);
+    const panelReads = new Set(["/api/memory", "/api/memory/sync", "/api/memory/import-prompt"]);
+    expect(reads.filter((p) => !panelReads.has(p))).toEqual([]);
+  });
+
   it("shows a failed fetch as a failure with Retry, never as an editable blank body", async () => {
     oneReply = { ok: false, status: 502, data: null, error: "memory request failed" };
     await mount();

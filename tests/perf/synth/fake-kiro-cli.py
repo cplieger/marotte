@@ -2,7 +2,8 @@
 """A fake kiro-cli (ACP, v3 engine) for the performance harness.
 
 It answers enough for marotte to boot, load the fixture's chat sessions, list History and the
-recipes, and read the fixture's runs, and it drives a run or a chat turn live on demand.
+recipes, and read the fixture's runs, and it drives a run or a chat turn live on demand. Its
+`settings` command keeps KIRO_HOME/settings/cli.json as kiro-cli 3.5.0 does.
 
 Environment:
   FAKE_KIRO_RUNS         JSON list of `_kiro/workflow/list` rows; recipes.json beside it answers
@@ -710,10 +711,57 @@ def inspect_reply(wid):
         return copy.deepcopy(r) if r else None
 
 
+def settings_path():
+    home = os.environ.get('KIRO_HOME') or os.path.join(os.environ.get('HOME', ''), '.kiro')
+    return os.path.join(home, 'settings', 'cli.json')
+
+
+def save_settings(path, doc):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(doc, f, indent=2)
+    os.replace(tmp, path)
+
+
+def settings(args):
+    """kiro-cli 3.5.0's settings command over KIRO_HOME/settings/cli.json: `list --format json`
+    prints only the keys set (`{}` on a fresh home), a read of an unset key exits 1, a write
+    stores a JSON-typed value and `--delete` removes the key."""
+    path = settings_path()
+    try:
+        doc = load_json(path)
+    except FileNotFoundError:
+        doc = {}
+    if args == ['list', '--format', 'json']:
+        print(json.dumps(doc, separators=(',', ':')))
+    elif len(args) == 2 and args[0] == '--delete':
+        doc.pop(args[1], None)
+        save_settings(path, doc)
+        print(f'Removing "{args[1]}"')
+    elif len(args) == 1 and not args[0].startswith('-'):
+        if args[0] not in doc:
+            sys.stderr.write(f'error: No value associated with {args[0]}\n')
+            sys.exit(1)
+        v = doc[args[0]]
+        print(v if isinstance(v, str) else json.dumps(v))
+    elif len(args) == 2 and not args[0].startswith('-'):
+        try:
+            doc[args[0]] = json.loads(args[1])
+        except ValueError:
+            doc[args[0]] = args[1]
+        save_settings(path, doc)
+    else:
+        sys.exit(1)
+
+
 def main():
     log({'t': time.time(), 'argv': sys.argv[1:]})
     if len(sys.argv) > 1 and sys.argv[1] in ('--version', 'version'):
         print('kiro-cli 3.1.0')
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == 'settings':
+        settings(sys.argv[2:])
         return
     if len(sys.argv) < 2 or sys.argv[1] != 'acp':
         sys.exit(1)

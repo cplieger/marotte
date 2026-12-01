@@ -437,6 +437,17 @@
       ]
     },
     {
+      "name": "a background job's check-in is worded without naming the job",
+      "wake": {
+        "reason": "job_check_in"
+      },
+      "label": "A background job is still running",
+      "body": "",
+      "search": [
+        "A background job is still running"
+      ]
+    },
+    {
       "name": "a step-message wake that names no message keeps today's line",
       "wake": {
         "reason": "step_message"

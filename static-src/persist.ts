@@ -7,6 +7,7 @@ import { signal, type Signal } from "@cplieger/reactive";
 import { showSaving, showSaved, showError } from "./save-indicator.js";
 import { patchAppSettings, loadSettings as loadSettingsAction } from "./actions/settings.js";
 import { registerCleanup } from "./actions/index.js";
+import { onFlushWrites } from "./pending-writes.js";
 import { paintSettingLocks, writeSwitch } from "./governance.js";
 import {
   accepts,
@@ -184,7 +185,7 @@ export function __testResetTracking(): void {
 }
 
 /** Shared dispatch body: sends the edit as one PATCH and resolves its callers. Called by the
- *  debounce timer and, for a still-debounced write, by the unload cleanup below. */
+ *  debounce timer and, for a still-debounced write, by flushPatch below. */
 function executePatch(): void {
   const id = ++writeSeq;
   const resolvers = patchResolvers;
@@ -237,16 +238,20 @@ function executePatch(): void {
   );
 }
 
-registerCleanup(() => {
-  // An armed timer means a NON-EMPTY edit, so this needs no emptiness test of its own:
-  // `patchSettings` fills the edit before it arms the timer, and the only two paths that empty it
-  // — `executePatch` itself and `__testResetTracking` — clear the timer with it.
+/** Send a still-debounced edit now. An armed timer means a NON-EMPTY edit, so this needs no
+ *  emptiness test of its own: `patchSettings` fills the edit before it arms the timer, and the only
+ *  two paths that empty it — `executePatch` itself and `__testResetTracking` — clear the timer with
+ *  it. */
+function flushPatch(): void {
   if (patchTimer !== undefined) {
     clearTimeout(patchTimer);
     patchTimer = undefined;
     executePatch();
   }
-});
+}
+
+registerCleanup(flushPatch);
+onFlushWrites(flushPatch);
 
 /** Queue what a click sends (settings-state.changes). Each switch is one this click flipped, painted
  *  from the settings state at once and again when the write settles, so a failed write leaves it at

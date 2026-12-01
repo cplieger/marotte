@@ -39,6 +39,7 @@ import {
   cleanupSearch,
 } from "./mcp-panels-search.js";
 import { bindLoadingSpinner } from "./spinner.js";
+import { holdUnsaved, recheckUnsaved } from "./unsaved.js";
 
 // "registry" has no tab: it is reached only by editing an organization-catalog row.
 type AddMode = "search" | "remote" | "npm" | "raw" | "registry";
@@ -123,6 +124,41 @@ export function initModal(args: InitArgs): void {
     byId<HTMLDivElement>(SECTION_DISABLED.sectionID).classList.add("hidden");
   }
   setMode(args.mode, args.server);
+  holdModal();
+}
+
+/** The modal's text fields as initModal left them; the search box only steers the list. */
+let openedFields: readonly (readonly [HTMLInputElement | HTMLTextAreaElement, string])[] = [];
+let modalHeld = false;
+
+function modalFields(modal: HTMLElement): (HTMLInputElement | HTMLTextAreaElement)[] {
+  return [
+    ...modal.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'input:not([type="checkbox"], [type="search"]), textarea',
+    ),
+  ];
+}
+
+/** Held while the modal is open (closed, it is parked off the page) and a field differs from its
+ *  opening value, or a pair row holding text was removed. */
+function holdModal(): void {
+  const modal = $.mcpModal;
+  openedFields = modalFields(modal).map((f) => [f, f.value] as const);
+  recheckUnsaved();
+  if (modalHeld) {
+    return;
+  }
+  modalHeld = true;
+  holdUnsaved("an integration being connected", () => {
+    if (!modal.isConnected) {
+      return false;
+    }
+    const opened = new Map(openedFields);
+    return (
+      modalFields(modal).some((f) => f.value !== (opened.get(f) ?? "")) ||
+      openedFields.some(([f, v]) => v !== "" && !modal.contains(f))
+    );
+  });
 }
 
 // Each mode's initialiser. The npm form states its own transport at its save site.

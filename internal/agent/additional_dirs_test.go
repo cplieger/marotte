@@ -121,7 +121,7 @@ func TestSessionDoors_StateTheirMemoryChoice(t *testing.T) {
 		launch func(t *testing.T, h *Runtime) error
 	}{
 		{"a launch from the API", func(t *testing.T, h *Runtime) error {
-			_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, nil)
+			_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil)
 			return err
 		}},
 		{"a scheduled launch", func(t *testing.T, h *Runtime) error {
@@ -290,7 +290,7 @@ func TestUnreadableConfig_EverySessionDoorOpensOnTheLastReadableSettings(t *test
 		br.setCallResult(methodKiroWorkflowList, json.RawMessage(`{"runs":[]}`))
 		br.setCallResult(methodKiroWorkflowNew, json.RawMessage(`{"workflowId":"wf_9"}`))
 		br.setCallResult(methodKiroWorkflowInvoke, json.RawMessage(`{}`))
-		if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, nil); err != nil {
+		if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err != nil {
 			t.Fatalf("Launch: %v", err)
 		}
 		checkDoor(t, br.lastSessionOpts(), f, "host")

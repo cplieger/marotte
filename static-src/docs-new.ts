@@ -5,6 +5,7 @@ import { hookCallSeat } from "./hook-fold.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_PLUS_UI } from "./icons.js";
 import type { DocsTab } from "./route-path.js";
+import { holdFields } from "./unsaved.js";
 
 type NewDocTab = "steering" | "skills" | "prompts" | "agents" | "specs" | "hooks";
 
@@ -60,9 +61,12 @@ export function mountNewDocButton(
     haspopup: "dialog",
     returnFocus: btn,
     onClose: () => {
+      releaseForm?.();
+      releaseForm = undefined;
       panel.remove();
     },
   });
+  let releaseForm: (() => void) | undefined;
 
   const close = (): void => {
     ctl.hide();
@@ -82,6 +86,9 @@ export function mountNewDocButton(
     panel.replaceChildren(el("h2", { className: "docs-new-title" }, NEW_LABEL[tab]), built.form);
     ctl.setOptions({ initialFocus: built.focus });
     ctl.show();
+    releaseForm = holdFields(`the ${NEW_LABEL[tab].toLowerCase()} form`, [
+      ...built.form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea"),
+    ]);
   });
 
   return (next: DocsTab): void => {
@@ -353,6 +360,7 @@ const HOOK_TRIGGER_GROUPS = [
       ["UserPromptSubmit", "Prompt Submit"],
       ["SessionStart", "Session Start"],
       ["Stop", "Agent Stop"],
+      ["SubagentStop", "Subagent Stop"],
     ],
   ],
   [
@@ -389,6 +397,12 @@ const FILE_MATCHER: MatcherCopy = {
   help: "Regular expression matched against the file path. Leave blank to match every file.",
 };
 
+const AGENT_MATCHER: MatcherCopy = {
+  label: "Agent name pattern",
+  placeholder: "e.g. context-gatherer",
+  help: "Regular expression matched against the sub-agent's name. Leave blank or enter * to match every sub-agent.",
+};
+
 function matcherCopy(trigger: string): MatcherCopy | null {
   if (hookCallSeat(trigger) !== "") {
     return TOOL_MATCHER;
@@ -396,11 +410,14 @@ function matcherCopy(trigger: string): MatcherCopy | null {
   if (trigger === "PostFileCreate" || trigger === "PostFileSave" || trigger === "PostFileDelete") {
     return FILE_MATCHER;
   }
+  if (trigger === "SubagentStop") {
+    return AGENT_MATCHER;
+  }
   return null;
 }
 
 // kiro-cli runs only Run Command hooks for these triggers (internal/marotte HookTriggerRunsCommandsOnly).
-const COMMANDS_ONLY: ReadonlySet<string> = new Set(["PermissionRequest"]);
+const COMMANDS_ONLY: ReadonlySet<string> = new Set(["PermissionRequest", "SubagentStop"]);
 
 // What a tool hook's command can print to answer for the call, in kiro-cli's create_hook wording.
 const ANSWER_HINTS: ReadonlyMap<string, string> = new Map([

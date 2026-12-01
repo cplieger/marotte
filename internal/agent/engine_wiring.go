@@ -10,7 +10,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/signin"
 )
 
@@ -121,7 +120,7 @@ func (rt *Runtime) resumeInterrupted(ctx context.Context, set interruptSet) {
 		if !leased {
 			continue
 		}
-		if l.Origin == runlease.OriginAgent && l.ChatID != "" {
+		if l.Origin.ChatParented() && l.ChatID != "" {
 			chats[marotte.ChatID(l.ChatID)] = true
 			continue
 		}
@@ -142,7 +141,7 @@ func (rt *Runtime) resumeInterrupted(ctx context.Context, set interruptSet) {
 // does: once while KAS may still list it running, an unreadable run included, and while its resume fails.
 func (rt *Runtime) resumeParentless(ctx context.Context, workflowID string) {
 	resume := func(ctx context.Context) (failed bool) {
-		return rt.runs.resumeIfInterrupted(ctx, marotte.RunHostChatID(workflowID), workflowID) == resumeFailed
+		return rt.runs.healResume(ctx, marotte.RunHostChatID(workflowID), workflowID) == resumeFailed
 	}
 	if !resume(ctx) {
 		if st, ok := rt.runs.inspect(ctx, workflowID); ok && st.State.Status != marotte.RunStatusRunning {

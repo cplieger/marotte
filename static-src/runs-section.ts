@@ -28,6 +28,7 @@ import {
   tabSetVersion,
 } from "./tabs.js";
 import { runLabelText } from "./workflow-run-label.js";
+import { phoneLayout } from "./screen-shape.js";
 
 interface Row {
   readonly id: string;
@@ -140,7 +141,7 @@ async function open(row: Row, side: SideSection): Promise<void> {
     return;
   }
   // The phone's open dismissed the drawer, so the tab row is out of sight there.
-  if (matchMedia("(width <= 48rem)").matches || !focusTabRow(tabID)) {
+  if (phoneLayout() || !focusTabRow(tabID)) {
     focusRunPage();
   }
 }

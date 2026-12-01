@@ -25,6 +25,7 @@ import type { SpecDir, SpecDoc, SpecDocRole, SpecTaskNode } from "./wire/types.g
 import { absPath } from "./workspace.js";
 import { formatFullStamp } from "./locale-time.js";
 import { maybeEl, queryEl } from "./dom.js";
+import { isSegment, seg } from "./path-segment.js";
 
 /** Tree depth, read by css/32-spec.css to indent a row, its note and its detail. */
 const DEPTH_PROP = "--depth";
@@ -375,7 +376,7 @@ function targetChat(ref: string): string {
 }
 
 function specPath(ref: string): string {
-  return `/api/specs/${encodeURIComponent(ref)}`;
+  return `/api/specs/${seg(ref)}`;
 }
 
 /** Fetch `ref` once, with one in-flight request and one trailing refetch remembered. Resolves
@@ -412,7 +413,10 @@ async function doFetch(ref: string, st: SpecPageState): Promise<void> {
   const ctl = new AbortController();
   st.controller = ctl;
   const gen = ++st.generation;
-  const r = await apiGetConditional(specPath(ref), st.etag, decodeSpecDir, ctl.signal);
+  // A ref seg refuses names no spec, so it reads as the 404 with no request.
+  const r = isSegment(ref)
+    ? await apiGetConditional(specPath(ref), st.etag, decodeSpecDir, ctl.signal)
+    : { status: 404, data: null, etag: "" };
   if (st.generation !== gen || !states.has(ref)) {
     return;
   }

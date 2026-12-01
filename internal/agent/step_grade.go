@@ -41,7 +41,7 @@ type stepGrade struct {
 	// note is the lease node_complete held for the close (runRecord.noteLeases), nil when it held none.
 	note      *runlease.Lease
 	nodePath  string
-	sessionID string    // KAS's record's step session, named by the empty-answer note
+	sessionID string    // KAS's record's step session, which the step's next move names
 	grade     stepClose // the close under the grade (withGrade)
 }
 

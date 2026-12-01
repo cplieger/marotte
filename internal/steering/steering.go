@@ -266,7 +266,7 @@ func (g *Generator) renderChat(forges ForgeSnapshot) string {
 	writeGitPanel(&b, g.workDir, len(forges.Providers) > 0)
 	writeUIGuide(&b, g.workDir, g.configDir)
 	writeAttachments(&b, marotte.DefaultUploadDir, g.workDir, g.configDir)
-	writeChatCapabilities(&b)
+	writeChatCapabilities(&b, g.serverAddr)
 	return b.String()
 }
 

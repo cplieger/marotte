@@ -14,41 +14,21 @@ import (
 	"time"
 )
 
-// settingsCLI answers the two settings reads separately, so a test can assert
-// WHICH door answered and how many subprocesses that took.
+// settingsCLI answers the settings list, so a test can count the spawns a read took and see
+// the deadline each ran under.
 type settingsCLI struct {
-	// list is the settings-list document. Empty makes that read fail, which is
-	// the older-kiro-cli case the fallback exists for.
+	// list is the settings-list document. Empty makes that read fail.
 	list string
-	// perKey answers `settings <key>`; a key absent from the map fails.
-	perKey map[string]string
-
-	listCalls   int
-	perKeyCalls []string
-	// deadlines is the deadline every spawn of the request saw, in call order, so
-	// a test can assert the whole read shares one rather than minting one each.
+	// deadlines is the deadline each list spawn saw, the zero time for one with none.
 	deadlines []time.Time
+	listCalls int
+	runCalls  int
 }
 
 var _ cliRunner = (*settingsCLI)(nil)
 
-// A context with none records the zero time, which no test expects, so an unbounded spawn is
-// visible.
-func (f *settingsCLI) recordDeadline(ctx context.Context) {
-	dl, _ := ctx.Deadline()
-	f.deadlines = append(f.deadlines, dl)
-}
-
-func (f *settingsCLI) Run(ctx context.Context, args ...string) ([]byte, error) {
-	if len(args) == 2 && args[0] == "settings" {
-		f.recordDeadline(ctx)
-		f.perKeyCalls = append(f.perKeyCalls, args[1])
-		v, ok := f.perKey[args[1]]
-		if !ok {
-			return nil, errors.New("settingsCLI: no such setting")
-		}
-		return []byte(v), nil
-	}
+func (f *settingsCLI) Run(_ context.Context, args ...string) ([]byte, error) {
+	f.runCalls++
 	return nil, fmt.Errorf("settingsCLI: unexpected Run args %v", args)
 }
 
@@ -56,7 +36,8 @@ func (f *settingsCLI) RunStdoutCapped(ctx context.Context, limit int, args ...st
 	if !slices.Equal(args, settingsListArgs) {
 		return nil, false, fmt.Errorf("settingsCLI: unexpected RunStdoutCapped args %v", args)
 	}
-	f.recordDeadline(ctx)
+	dl, _ := ctx.Deadline()
+	f.deadlines = append(f.deadlines, dl)
 	f.listCalls++
 	if f.list == "" {
 		return nil, false, errors.New("settingsCLI: unknown subcommand")
@@ -93,7 +74,7 @@ func getKiroSettings(t *testing.T, runner cliRunner, query string) (int, map[str
 }
 
 // TestReadKiroSettings_OneSubprocessAnswersEveryKey pins one spawn for the whole panel, and
-// the value spelling across both doors (native JSON vs "true (global)").
+// the value spelling of the document's native JSON.
 func TestReadKiroSettings_OneSubprocessAnswersEveryKey(t *testing.T) {
 	f := &settingsCLI{list: settingsListFixture}
 
@@ -114,61 +95,8 @@ func TestReadKiroSettings_OneSubprocessAnswersEveryKey(t *testing.T) {
 	if f.listCalls != 1 {
 		t.Errorf("settings list ran %d times, want exactly 1", f.listCalls)
 	}
-	if len(f.perKeyCalls) != 0 {
-		t.Errorf("per-key reads ran for %v, want none: the list read answered every key",
-			f.perKeyCalls)
-	}
-}
-
-// TestReadKiroSettings_FallsBackPerKeyWhenTheListReadFails pins the per-key fallback for
-// exactly the keys the request named.
-func TestReadKiroSettings_FallsBackPerKeyWhenTheListReadFails(t *testing.T) {
-	f := &settingsCLI{
-		perKey: map[string]string{
-			"hooks.showStatus":  "true (global)",
-			"telemetry.enabled": "false (global)",
-		},
-	}
-
-	code, got := getKiroSettings(t, f, "?keys=hooks.showStatus,telemetry.enabled")
-
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", code)
-	}
-	want := map[string]string{"hooks.showStatus": "true", "telemetry.enabled": "false"}
-	if !maps.Equal(got, want) {
-		t.Errorf("settings = %v, want %v", got, want)
-	}
-	if f.listCalls != 1 {
-		t.Errorf("settings list ran %d times, want 1 attempt before the fallback", f.listCalls)
-	}
-	asked := slices.Clone(f.perKeyCalls)
-	slices.Sort(asked)
-	if wantAsked := []string{"hooks.showStatus", "telemetry.enabled"}; !slices.Equal(asked, wantAsked) {
-		t.Errorf("per-key reads = %v, want %v — the fallback reads what the request named "+
-			"and nothing else", asked, wantAsked)
-	}
-}
-
-// A document that answers some of the keys costs one per-key spawn for the rest,
-// not one for all of them.
-func TestReadKiroSettings_AKeyTheListOmitsFallsBackAlone(t *testing.T) {
-	f := &settingsCLI{
-		list:   `{"hooks.showStatus":true,"telemetry.enabled":false}`,
-		perKey: map[string]string{"chat.enableSubagent": "true (global)"},
-	}
-
-	code, got := getKiroSettings(t,
-		f, "?keys=hooks.showStatus,telemetry.enabled,chat.enableSubagent")
-
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", code)
-	}
-	if got["chat.enableSubagent"] != "true" {
-		t.Errorf("chat.enableSubagent = %q, want %q", got["chat.enableSubagent"], "true")
-	}
-	if !slices.Equal(f.perKeyCalls, []string{"chat.enableSubagent"}) {
-		t.Errorf("per-key reads = %v, want only the key the document omitted", f.perKeyCalls)
+	if f.runCalls != 0 {
+		t.Errorf("the read ran %d other spawns, want none: the list answered every key", f.runCalls)
 	}
 }
 
@@ -206,9 +134,24 @@ func TestReadKiroSettings_AbsentKeysAnswersTheWholeAllowlist(t *testing.T) {
 			t.Errorf("allowlisted key %q is missing from the answer", key)
 		}
 	}
-	if f.listCalls != 1 || len(f.perKeyCalls) != 0 {
-		t.Errorf("list=%d per-key=%v, want one list read and no per-key reads",
-			f.listCalls, f.perKeyCalls)
+	if f.listCalls != 1 || f.runCalls != 0 {
+		t.Errorf("list=%d other=%d, want one list read and nothing else", f.listCalls, f.runCalls)
+	}
+}
+
+// A list that hangs must not hold the panel: the spawn runs under the settings budget.
+func TestReadKiroSettings_TheListRunsUnderTheSettingsBudget(t *testing.T) {
+	f := &settingsCLI{list: settingsListFixture}
+	before := time.Now()
+
+	getKiroSettings(t, f, "")
+
+	if len(f.deadlines) != 1 {
+		t.Fatalf("saw %d list spawns, want 1", len(f.deadlines))
+	}
+	budget := defaultCLITimeouts().Settings
+	if dl := f.deadlines[0]; dl.IsZero() || dl.Before(before) || dl.After(time.Now().Add(budget)) {
+		t.Errorf("the list ran with deadline %v, want within %s of the read", dl, budget)
 	}
 }
 
@@ -244,38 +187,6 @@ func TestReadKiroSettings_RefusesAQueryParameterItDoesNotRead(t *testing.T) {
 				t.Errorf("settings list ran %d times for a refused request, want 0", f.listCalls)
 			}
 		})
-	}
-}
-
-// TestReadKiroSettings_TheWholeReadSharesOneDeadline pins ONE deadline across every spawn
-// of a read; a shared deadline is an instant every spawn reports identically.
-func TestReadKiroSettings_TheWholeReadSharesOneDeadline(t *testing.T) {
-	// The list read fails, so every key takes the per-key door: four spawns for one request.
-	f := &settingsCLI{perKey: map[string]string{
-		"hooks.showStatus":    "true (global)",
-		"telemetry.enabled":   "false (global)",
-		"chat.enableSubagent": "true (global)",
-	}}
-
-	code, _ := getKiroSettings(t,
-		f, "?keys=hooks.showStatus,telemetry.enabled,chat.enableSubagent")
-
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", code)
-	}
-	if len(f.deadlines) != 4 {
-		t.Fatalf("saw %d spawns, want 4 (one failed list read plus three per-key reads)",
-			len(f.deadlines))
-	}
-	for i, dl := range f.deadlines {
-		if dl.IsZero() {
-			t.Errorf("spawn %d ran with no deadline at all", i)
-			continue
-		}
-		if !dl.Equal(f.deadlines[0]) {
-			t.Errorf("spawn %d is bounded at %v, spawn 0 at %v: a per-spawn budget makes a "+
-				"degraded read cost N × cliTimeouts.Settings", i, dl, f.deadlines[0])
-		}
 	}
 }
 
@@ -340,7 +251,7 @@ func TestRequestedKiroSettings(t *testing.T) {
 }
 
 func TestParseKiroSettingsList(t *testing.T) {
-	t.Run("native JSON types become the strings the per-key form answers", func(t *testing.T) {
+	t.Run("native JSON types become their literal strings", func(t *testing.T) {
 		got, err := parseKiroSettingsList([]byte(
 			`{"hooks.showStatus":true,"telemetry.enabled":false,"chat.enableKnowledge":"true"}`,
 		))
@@ -360,7 +271,7 @@ func TestParseKiroSettingsList(t *testing.T) {
 	t.Run("output that is not a JSON object is an error, not an empty answer", func(t *testing.T) {
 		if _, err := parseKiroSettingsList([]byte("error: No such file or directory")); err == nil {
 			t.Error("parseKiroSettingsList accepted a non-JSON document; the caller could not " +
-				"tell it apart from a document with no keys and would never fall back")
+				"tell it apart from a document with no keys, and would keep it")
 		}
 	})
 }

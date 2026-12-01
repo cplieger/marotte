@@ -63,6 +63,8 @@ type Server struct {
 	// the spec GET carries no approvals.
 	specApprovals specApprovalReader
 	cliRunner     cliRunner
+	// kiroVersion is the install manager's active kiro-cli version; nil or "" means none.
+	kiroVersion func() string
 	// kiroDocs memoizes the .kiro inventory; a pointer so the zero Server needs no init.
 	kiroDocs *docsCache
 	tools    toolsSource
@@ -88,6 +90,7 @@ type Server struct {
 	sensitive filebrowse.Sensitive
 	// heldKiroPrefs keeps the user's value of each kiro-cli setting a lock pins.
 	heldKiroPrefs heldKiroPrefs
+	kiroSettings  kiroSettingsCache
 	// trustedProxies feeds clientIP; nil logs the unspoofable socket peer.
 	trustedProxies []netip.Prefix
 	acctUsage      acctUsageCache
@@ -195,10 +198,17 @@ func WithStaticFS(staticFS fs.FS) Option {
 
 // WithKiroCLI sets the resolvers for the kiro-cli binary and its environment: resolvers
 // because the install manager selects (and can switch) the active version after the bind.
+// kiro-cli runs in the WithWorkDir directory, whichever option comes first.
 func WithKiroCLI(resolvePath func() string, resolveEnv func() []string) Option {
 	return func(s *Server) {
-		s.cliRunner = &kirorelease.Runner{Path: resolvePath, Env: resolveEnv}
+		s.cliRunner = &kirorelease.Runner{Path: resolvePath, Env: resolveEnv, Dir: func() string { return s.workDir }}
 	}
+}
+
+// WithKiroVersion sets the resolver for the active kiro-cli version GET /api/version answers,
+// "" while none is active; unset, the answer names no kiro-cli version.
+func WithKiroVersion(version func() string) Option {
+	return func(s *Server) { s.kiroVersion = version }
 }
 
 // WithKiroReady sets the kiro-cli readiness verdict /healthz reports. Unset
@@ -258,7 +268,8 @@ func WithSpecApprovals(st *specapproval.Store) Option {
 // start. Unset, a hook with a matcher cannot be created.
 func WithKASNode(node func() string) Option { return func(s *Server) { s.kasNode = node } }
 
-// WithWorkDir sets the workspace directory served by the file handler and git endpoints.
+// WithWorkDir sets the workspace directory served by the file handler and git endpoints, and the
+// directory kiro-cli runs in when it is absolute.
 func WithWorkDir(d string) Option { return func(s *Server) { s.workDir = d } }
 
 // WithTrustedProxies sets the reverse-proxy networks trusted when resolving the
@@ -469,8 +480,23 @@ var unknownEndpoint = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Reque
 	httpreply.NotFound(w, msgUnknownAPIEndpoint)
 })
 
+// apiNoStore marks every /api answer uncacheable; a handler that sets Cache-Control itself still
+// wins. Scoped by path so a non-API answer keeps its own policy, none included. The cleaned path
+// counts too, as in canonicalAPIPath, so that gate's 400 for /x/../api/version carries it.
+func apiNoStore(next http.Handler) http.Handler {
+	noStore := httpserver.NoStore()(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		clean, _ := httpserver.CanonicalRequestPath(r.URL.Path)
+		if isAPIPath(r.URL.Path) || isAPIPath(clean) {
+			noStore.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // middlewareStack returns the middleware wrapping the route mux, OUTERMOST FIRST: access log,
-// recovery, security (CSP + ALLOWED_HOSTS + CSRF), notify-token confinement, Fetch Metadata, the no-engine-wait read mark, canonical path, compression,
+// /api no-store, recovery, security (CSP + ALLOWED_HOSTS + CSRF), notify-token confinement, Fetch Metadata, the no-engine-wait read mark, canonical path, compression,
 // dedup. A method so the ORDER, a security property, is assertable without a port.
 func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []httpserver.Middleware {
 	return []httpserver.Middleware{
@@ -486,6 +512,8 @@ func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []htt
 			// A preview path carries a 12h bearer token, so it logs as the route template.
 			httpserver.WithTemplatePathsUnder(preview.PathPrefix),
 		),
+		// OUTSIDE every gate, so each gate's refusal carries it too.
+		apiNoStore,
 		httpserver.Recoverer(),
 		func(next http.Handler) http.Handler { return securityMiddleware(cspPolicy, s.hostPolicy, next) },
 		confineNotifyToken(s.notifyGate),

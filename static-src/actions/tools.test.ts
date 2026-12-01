@@ -39,6 +39,7 @@ import {
   getToolsStatus,
 } from "./tools.js";
 import { resetActionFramework, headerValue } from "./__test-helpers__/action-test-setup.js";
+import { INVALID_PATH_SEGMENT } from "../path-segment.js";
 
 const mockFetch = vi.fn();
 
@@ -251,6 +252,23 @@ describe("tools.ensure", () => {
     const d = await ensureTool.dispatch({ name: "gh" });
     expect(d).toBeNull();
   });
+});
+
+describe("a tool name the URL parser would drop or climb", () => {
+  const actions = [
+    ["tools.install", (name: string) => installTool.dispatch({ name })],
+    ["tools.patch", (name: string) => patchTool.dispatch({ name, pin: true })],
+    ["tools.delete", (name: string) => deleteTool.dispatch({ name })],
+    ["tools.ensure", (name: string) => ensureTool.dispatch({ name })],
+  ] as const;
+  for (const [action, dispatch] of actions) {
+    it.each(["", ".", ".."])(`${action} fails on %j and sends no request`, async (name) => {
+      mockFetch.mockResolvedValue(new Response(jobBody, { status: 202 }));
+      const o = await dispatch(name).outcome;
+      expect(o).toMatchObject({ status: "error", error: { code: INVALID_PATH_SEGMENT } });
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+  }
 });
 
 describe("tools.search", () => {

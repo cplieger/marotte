@@ -1,18 +1,31 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import type * as ApiClient from "./api-client.js";
 import type * as RunStore from "./run-store.js";
 import type * as Tabs from "./tabs.js";
 import type * as Toast from "./toast.js";
 
-const { mockActiveTabId, mockTabIdFor, mockActivateTab, mockOpenTab, mockRunLabel, mockNotice } =
-  vi.hoisted(() => ({
-    mockActiveTabId: vi.fn(() => ""),
-    // The chat id doubles as its own tab id, so assertions read without opaque ids.
-    mockTabIdFor: vi.fn((_kind: string, ref = "") => ref),
-    mockActivateTab: vi.fn(),
-    mockOpenTab: vi.fn(),
-    mockRunLabel: vi.fn((_id: string) => ""),
-    mockNotice: vi.fn(),
-  }));
+const {
+  mockActiveTabId,
+  mockTabIdFor,
+  mockActivateTab,
+  mockOpenTab,
+  mockRunLabel,
+  mockNotice,
+  mockApiGetOrError,
+} = vi.hoisted(() => ({
+  mockActiveTabId: vi.fn(() => ""),
+  // The chat id doubles as its own tab id, so assertions read without opaque ids.
+  mockTabIdFor: vi.fn((_kind: string, ref = "") => ref),
+  mockActivateTab: vi.fn(),
+  mockOpenTab: vi.fn(),
+  mockRunLabel: vi.fn((_id: string) => ""),
+  mockNotice: vi.fn(),
+  mockApiGetOrError: vi.fn(),
+}));
+vi.mock("./api-client.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof ApiClient>()),
+  apiGetOrError: mockApiGetOrError,
+}));
 vi.mock("./tabs.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Tabs>()),
   ...(await import("./__test-helpers__/tabs-mock.js")).tabsMock(),
@@ -31,7 +44,7 @@ vi.mock("./run-store.js", async (importOriginal) => ({
   runLabelOf: mockRunLabel,
 }));
 
-import { chatNotice, named, noticeSubject } from "./notice-subject.js";
+import { chatNotice, named, noticeSubject, runEndJump } from "./notice-subject.js";
 import { defaultUsage, setSessions } from "./store.js";
 import type { Session } from "./types.js";
 
@@ -120,6 +133,25 @@ describe("noticeSubject", () => {
     const s = noticeSubject("");
     expect(named(s, "catalog refreshed")).toBe("catalog refreshed");
     expect(s.open).toBeUndefined();
+  });
+});
+
+describe("runEndJump: a run whose parent chat the store no longer holds", () => {
+  /** Awaits the click's own promise, so a rejected open fails the case. */
+  async function click(workflowID: string): Promise<void> {
+    await (runEndJump(workflowID, "c-gone", "Build")?.onClick() as unknown);
+  }
+
+  // A 404 and a refused id both stop before the lazy run page import.
+  it("asks the server whether the run is gone", async () => {
+    mockApiGetOrError.mockResolvedValue({ ok: false, status: 404, data: null, error: "" });
+    await click("wf_1");
+    expect(mockApiGetOrError).toHaveBeenCalledWith("/api/runs/wf_1");
+  });
+
+  it.each(["", ".", ".."])("reads a run id of %j as gone, unsent", async (id) => {
+    await click(id);
+    expect(mockApiGetOrError).not.toHaveBeenCalled();
   });
 });
 

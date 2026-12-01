@@ -8,6 +8,7 @@ import { activateTab, getActiveTabId, openTab, tabIdFor } from "./tabs.js";
 import { truncate } from "./strings.js";
 import { runLabelOf } from "./run-store.js";
 import { apiGetOrError } from "./api-client.js";
+import { isSegment, seg } from "./path-segment.js";
 
 /** A chat is named from its first prompt (an 80-char cut server-side), which is a
  *  paragraph opener rather than a title, so the prefix keeps its leading words. */
@@ -137,9 +138,13 @@ async function openRunEnd(
   await openRunView(workflowID, runName);
 }
 
-/** True only when the server answers 404 for the run: any other failure is left for the open to report. */
+/** True when the server answers 404 for the run, or seg refuses its id: any other failure is left
+ *  for the open to report. */
 async function runIsGone(workflowID: string): Promise<boolean> {
-  const r = await apiGetOrError<unknown>(`/api/runs/${encodeURIComponent(workflowID)}`);
+  if (!isSegment(workflowID)) {
+    return true;
+  }
+  const r = await apiGetOrError<unknown>(`/api/runs/${seg(workflowID)}`);
   return r.status === 404;
 }
 

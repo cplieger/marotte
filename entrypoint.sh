@@ -56,11 +56,11 @@ fi
 # Keep them bare double-quoted literals under their `# renovate:` anchors: the
 # shared custom datasource matches exactly this shape (tests/shell/pins_export_test.sh).
 # renovate: datasource=custom.kiro-cli depName=kiro-cli
-KIRO_CLI_VERSION="3.5.0"
-KIRO_CLI_SHA256="7f9bb76921f477125629619450d5942e160942aba9dd8cdc4a66f7678a20c56d"
+KIRO_CLI_VERSION="3.8.0"
+KIRO_CLI_SHA256="c9b32d54c5a8aebe03e681242697a40efed73c6afbb93bbec6db62dcc2bcfa39"
 # The `# kiro-cli <version>` trailer is Renovate's anchor for this digest.
 # renovate: datasource=custom.kiro-cli-arm64 depName=kiro-cli-arm64
-KIRO_CLI_SHA256_ARM64="ed45f387bca9356d1e767022a7cb504c3fbda20d3881c55c7d771877335ceec0" # kiro-cli 3.5.0
+KIRO_CLI_SHA256_ARM64="f9affac1c88eb0483243e9feef6428bbb41002e2e0699679d6f19f4f1c5ff42e" # kiro-cli 3.8.0
 
 # Without the export the server sees no pins and turns its readiness gate off,
 # reporting healthy while installing nothing.

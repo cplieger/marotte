@@ -252,13 +252,26 @@ function addHost(hostEl: HTMLElement, match: (d: Decision) => boolean): void {
   };
 }
 
-/** On the bar: which of its text boxes last took the typing, `card` (the tray's) or `composer`, absent for another. */
+/** On the bar: which text box last took the typing, `card` (the tray's) or `composer`, absent for any other. */
 const TYPING_ATTR = "data-typing";
+
+/** The `input` types a person types into. */
+const TYPED_INPUTS = new Set(["text", "search", "email", "url", "tel", "password", "number"]);
+
+function takesTyping(t: EventTarget | null): t is HTMLElement {
+  if (t instanceof HTMLTextAreaElement) {
+    return true;
+  }
+  if (t instanceof HTMLInputElement) {
+    return TYPED_INPUTS.has(t.type);
+  }
+  return t instanceof HTMLElement && t.isContentEditable;
+}
 
 /**
  * Keep the tray's bar's `data-typing` (`css/26-dock.css` reads it under a soft keyboard and on a tight band). Written
- * only when a text box takes focus, never when it loses it: a pressed button takes focus at pointerdown, and a bar that
- * reflowed then would move the button out from under the pointer before the click.
+ * only when a text box anywhere in the page takes focus, never when one loses it: a pressed button takes focus at
+ * pointerdown, and a bar that reflowed then would move the button out from under the pointer before the click.
  */
 function followTyping(tray: HTMLElement): () => void {
   const bar = tray.parentElement;
@@ -266,12 +279,12 @@ function followTyping(tray: HTMLElement): () => void {
     return () => undefined;
   }
   const take = (box: EventTarget | null): void => {
-    if (!(box instanceof HTMLTextAreaElement) || !bar.contains(box)) {
+    if (!takesTyping(box)) {
       return;
     }
     if (tray.contains(box)) {
       bar.setAttribute(TYPING_ATTR, "card");
-    } else if (box.matches('[id="prompt-input"], [id="run-composer-input"]')) {
+    } else if (bar.contains(box) && box.matches('[id="prompt-input"], [id="run-composer-input"]')) {
       bar.setAttribute(TYPING_ATTR, "composer");
     } else {
       bar.removeAttribute(TYPING_ATTR);
@@ -281,9 +294,9 @@ function followTyping(tray: HTMLElement): () => void {
     take(e.target);
   };
   take(document.activeElement);
-  bar.addEventListener("focusin", onFocus);
+  document.addEventListener("focusin", onFocus);
   return () => {
-    bar.removeEventListener("focusin", onFocus);
+    document.removeEventListener("focusin", onFocus);
   };
 }
 

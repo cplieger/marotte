@@ -351,7 +351,9 @@ type Runtime struct {
 	powersBackend powersBackend
 	powers        *powersSurface
 	// acpArgs are the filtered operator launch flags (WithACPArgs), the engine's.
-	acpArgs     []string
+	acpArgs []string
+	// build is the embedded bundle's stamp (WithBuild), stated on every connect.
+	build       string
 	sessionSeen sessionBaseline
 	processLive processLive
 	// codeIndex is kiro-cli's latest code-index status per workspace root (code_index.go).
@@ -374,6 +376,12 @@ func WithConfigDir(dir string) Option {
 	return func(h *Runtime) { h.lifecycle.configDir = dir }
 }
 
+// WithBuild sets the stamp of the bundle this process serves (buildstamp.Read over its static
+// tree); absent, connect states "" and no page reloads for it.
+func WithBuild(stamp string) Option {
+	return func(h *Runtime) { h.build = stamp }
+}
+
 // WithACPArgs sets the operator kiro-cli flags appended to the agent engine's argv, pre-filtered by bridge.ParseACPArgs.
 func WithACPArgs(args []string) Option {
 	return func(h *Runtime) { h.acpArgs = args }
@@ -394,6 +402,12 @@ func WithGovernanceLocksHook(fn func(context.Context)) Option {
 // WithLaunchRules wires the launch-rule store; absent, the launch-rule routes are not registered.
 func WithLaunchRules(st *launchrule.Store) Option {
 	return func(h *Runtime) { h.runs.launchRules = st }
+}
+
+// WithServerAddr names the host:port a process in the container reaches marotte's server at, which a run-attention
+// wake names the health read at; absent, a wake names no read.
+func WithServerAddr(addr string) Option {
+	return func(h *Runtime) { h.runs.attention.serverAddr = addr }
 }
 
 // WithRunLeases wires the durable run-lease store. Absent falls back to memory (a lease carries the run's clock);
@@ -528,7 +542,9 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		resumes:               keylock.New(cmp.Compare[string]),
 		launchLocks:           keylock.New(cmp.Compare[string]),
 		sweep:                 gateSweep{turns: keylock.New(cmp.Compare[string])},
+		attention:             newRunAttention(),
 	}
+	runs.attention.host = runs
 
 	h := &Runtime{
 		lifecycle:      lc,
@@ -616,6 +632,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		runs.useLog(newRunLog(lc.configDir))
 	}
 	h.coord = newBridgeCoordinator(h)
+	h.coord.onAttentionClosed, h.coord.onAttentionRead = runs.attention.closed, runs.attention.read
 	if runs.log != nil {
 		runs.log.steps = h.coord.turns
 	}
@@ -678,6 +695,9 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.translator = translate.New(h.translateRoles())
 	runs.translate = h.translator
 	h.dispatcher = command.New()
+	runs.notifyChat = func(ctx context.Context, chat marotte.ChatID, text string) (command.NotifyReceipt, error) {
+		return h.dispatcher.Notify(ctx, chat, text, &marotte.Caller{Kind: marotte.CallerKindMarotte, Label: "marotte"}, command.NotifyOptions{})
+	}
 	h.registerCommandHandlers()
 	runs.runEnded = h.membership.WakeRetention
 	h.initDispatch()
@@ -693,6 +713,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	requireCollaborators(h)
 	h.sessionSeen.chat, _ = h.sessionFingerprint(lc.shutdownCtx)
 	lc.loops.Go(func() { h.powers.syncLoop(lc.shutdownCtx, lc.done) })
+	lc.loops.Go(func() { runs.attention.loop(lc.done) })
 	h.engine.start()
 	return h
 }

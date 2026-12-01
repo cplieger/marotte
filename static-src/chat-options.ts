@@ -45,6 +45,7 @@ import { compactRefusal } from "./typed-commands.js";
 import * as toast from "./toast.js";
 import { chatNotice } from "./notice-subject.js";
 import type { Session } from "./types.js";
+import { holdFields } from "./unsaved.js";
 
 /**
  * KAS's own clamp on the goal loop's budget, mirrored: `parseGoalCommand` runs
@@ -452,6 +453,7 @@ function goalForm(): HTMLElement {
       form.remove();
     }
   });
+  holdFields("a goal", [description, cap]);
   return form;
 }
 
@@ -534,6 +536,7 @@ function renameForm(): HTMLElement {
   queueMicrotask(() => {
     input.select();
   });
+  holdFields("a new chat name", [input]);
   return form;
 }
 

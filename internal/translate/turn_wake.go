@@ -44,7 +44,12 @@ func (t *Translator) wakeOf(ctx context.Context, chatID marotte.ChatID, reason m
 		}
 		return w
 	case marotte.WakeReasonStepMessage, marotte.WakeReasonRewake:
-	case marotte.WakeReasonJobEnded, marotte.WakeReasonUnknown:
+	case marotte.WakeReasonJobEnded:
+		if t.wakeMem.takeCheckIn(chatID) {
+			w.Reason = marotte.WakeReasonJobCheckIn
+		}
+		return w
+	case marotte.WakeReasonJobCheckIn, marotte.WakeReasonUnknown:
 		return w
 	}
 	causes, err := t.chats.WakeCauses(ctx, chatID, t.sessions.ParentACPSession(chatID))
@@ -142,6 +147,8 @@ type wakeMemory struct {
 	// run's paused run_complete, so the next note from the node is that one.
 	gaveUp map[string]map[string]struct{}
 	notes  map[string]map[string]stepNote
+	// checkIns is each chat whose newest job row is a check-in: KAS appends the row, then wakes for it.
+	checkIns map[marotte.ChatID]struct{}
 	// noteOrder is the classified rows oldest first, as run and row id, for the maxNotes bound.
 	noteOrder [][2]string
 	mu        sync.Mutex
@@ -180,7 +187,31 @@ func newWakeMemory() *wakeMemory {
 		retryWait: map[string]map[string]struct{}{},
 		gaveUp:    map[string]map[string]struct{}{},
 		notes:     map[string]map[string]stepNote{},
+		checkIns:  map[marotte.ChatID]struct{}{},
 	}
+}
+
+func (w *wakeMemory) jobCheckedIn(chatID marotte.ChatID) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.checkIns[chatID] = struct{}{}
+}
+
+// jobEndNoticed is a job end's row, which KAS appends before its own wake: a check-in whose wake never
+// came names nothing after it.
+func (w *wakeMemory) jobEndNoticed(chatID marotte.ChatID) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.checkIns, chatID)
+}
+
+// takeCheckIn reports, once, that the chat's job-end-wake is a check-in's: KAS sends both under that reason.
+func (w *wakeMemory) takeCheckIn(chatID marotte.ChatID) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, ok := w.checkIns[chatID]
+	delete(w.checkIns, chatID)
+	return ok
 }
 
 func (w *wakeMemory) runFinished(chatID marotte.ChatID, f *runFinish) {

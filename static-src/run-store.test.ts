@@ -1509,6 +1509,21 @@ describe("the retry ladder behind a run read that produced nothing", () => {
     expect(store.runGone("r1")).toBe(false);
   });
 
+  it("asks nothing for an empty run id", async () => {
+    store.invalidateRun("");
+    await settle();
+    expect(fetches).toEqual([]);
+  });
+
+  it.each([".", ".."])("settles a run id of %j as gone, unsent and unretried", async (id) => {
+    vi.useFakeTimers();
+    store.invalidateRun(id);
+    await settle();
+    expect(store.runGone(id)).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetches).toEqual([]);
+  });
+
   it("does not call a run gone for a failure that is not a 404", async () => {
     vi.useFakeTimers();
     responses = [undefined];

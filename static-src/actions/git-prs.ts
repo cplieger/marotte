@@ -22,6 +22,7 @@ import type {
   PRChanged,
   RepoAffordances,
 } from "../wire/types.gen.js";
+import { isSegment, seg } from "../path-segment.js";
 
 export interface PRArgs {
   forge_id: string;
@@ -63,7 +64,7 @@ function mergeChoice(args: MergePRArgs): Record<string, string> {
 }
 
 function prPath(args: PRArgs, action: string): string {
-  return `/api/forges/${encodeURIComponent(args.forge_id)}/repos/${encodeURIComponent(args.repo_id)}/prs/${args.pr_number}/${action}`;
+  return `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/prs/${args.pr_number}/${action}`;
 }
 
 /** The query string of the re-run route, which carries the head pin. */
@@ -77,6 +78,7 @@ function pinnedQuery(args: PinnedPRArgs): string {
  *  removal (an accepted merge is still open) and no toast (the row renders the refusal). */
 export const mergePR = apiAction<MergePRArgs, MergeResult>({
   name: "git.merge_pr",
+  effect: "write",
   scope: (args) => "git:" + args.forge_id + ":" + args.owner + "/" + args.name,
   dedupe: true,
   request: (args) => ({
@@ -95,6 +97,7 @@ export const mergePR = apiAction<MergePRArgs, MergeResult>({
  *  not merge, so the row stays and re-renders as armed. No toast. */
 export const armAutoMerge = apiAction<MergePRArgs, MergeResult>({
   name: "git.arm_auto_merge",
+  effect: "write",
   scope: (args) => "git:" + args.forge_id + ":" + args.owner + "/" + args.name,
   dedupe: true,
   request: (args) => ({ method: "POST", path: prPath(args, "merge"), body: mergeBody(args, true) }),
@@ -111,6 +114,7 @@ export const armAutoMerge = apiAction<MergePRArgs, MergeResult>({
  *  sends, and puts it back with the refusal. */
 export const closePR = apiAction<PRArgs, PRChanged>({
   name: "git.close_pr",
+  effect: "write",
   scope: (args) => "git:" + args.forge_id + ":" + args.owner + "/" + args.name,
   dedupe: true,
   request: (args) => ({ method: "POST", path: prPath(args, "close"), body: {} }),
@@ -125,6 +129,9 @@ export const closePR = apiAction<PRArgs, PRChanged>({
 /** Send a held close as the page goes away. The unload cancels an ordinary
  *  request and keeps a keepalive one, and no page is left to show its answer. */
 export function sendCloseOnUnload(args: PRArgs): void {
+  if (!isSegment(args.forge_id) || !isSegment(args.repo_id)) {
+    return;
+  }
   fetch(prPath(args, "close"), {
     method: "POST",
     keepalive: true,
@@ -137,6 +144,7 @@ export function sendCloseOnUnload(args: PRArgs): void {
  *  brings it back) and no toast. */
 export const reopenPR = apiAction<PRArgs>({
   name: "git.reopen_pr",
+  effect: "write",
   scope: (args) => "git:" + args.forge_id + ":" + args.owner + "/" + args.name,
   dedupe: true,
   request: (args) => ({ method: "POST", path: prPath(args, "reopen"), body: {} }),
@@ -153,6 +161,7 @@ export const reopenPR = apiAction<PRArgs>({
  *  becomes its message. */
 export const rerunChecks = apiAction<PinnedPRArgs>({
   name: "git.rerun_checks",
+  effect: "write",
   scope: (args) => "git:" + args.forge_id + ":" + args.owner + "/" + args.name,
   dedupe: true,
   request: (args) => ({
@@ -216,9 +225,10 @@ function capabilityDetail(body: unknown): string {
  *  before it. */
 export const readCapabilities = apiAction<{ forge_id: string }, Capabilities>({
   name: "git.read_capabilities",
+  effect: "read",
   request: (args) => ({
     method: "GET",
-    path: `/api/forges/${encodeURIComponent(args.forge_id)}/capabilities`,
+    path: `/api/forges/${seg(args.forge_id)}/capabilities`,
   }),
   decode: (data) => decodeCapabilities(data),
   error: false,
@@ -229,10 +239,11 @@ export const readCapabilities = apiAction<{ forge_id: string }, Capabilities>({
  *  states a failed read. */
 export const readAffordances = apiAction<{ forge_id: string; repo_id: string }, RepoAffordances>({
   name: "git.read_affordances",
+  effect: "read",
   dedupe: true,
   request: (args) => ({
     method: "GET",
-    path: `/api/forges/${encodeURIComponent(args.forge_id)}/repos/${encodeURIComponent(args.repo_id)}/affordances`,
+    path: `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/affordances`,
   }),
   decode: (data) => decodeRepoAffordances(data),
   error: false,
@@ -242,6 +253,7 @@ export const readAffordances = apiAction<{ forge_id: string; repo_id: string }, 
  *  that follows an accepted or queued merge. No toast: the row follows it. */
 export const readMergeStatus = apiAction<PRArgs, MergeStatus>({
   name: "git.read_merge_status",
+  effect: "read",
   dedupe: true,
   request: (args) => ({ method: "GET", path: prPath(args, "merge") }),
   decode: (data) => decodeMergeStatus(data),
@@ -264,6 +276,7 @@ interface CreatePRArgs {
  *  NOT retryable: a timed-out create may have opened it, so a retry could duplicate. */
 export const createPR = apiAction<CreatePRArgs, PR>({
   name: "git.create_pr",
+  effect: "write",
   scope: (args) =>
     "git:" +
     args.forge_id +
@@ -278,7 +291,7 @@ export const createPR = apiAction<CreatePRArgs, PR>({
   dedupe: true,
   request: (args) => ({
     method: "POST",
-    path: `/api/forges/${encodeURIComponent(args.forge_id)}/repos/${encodeURIComponent(args.repo_id)}/prs`,
+    path: `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/prs`,
     body: {
       source_branch: args.source_branch,
       target_branch: args.target_branch,
@@ -298,6 +311,7 @@ export const createPR = apiAction<CreatePRArgs, PR>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no args
 export const requestPRCycle = apiAction<void, InventoryRefresh>({
   name: "git.request_pr_cycle",
+  effect: "read",
   dedupe: true,
   request: () => ({ method: "POST", path: "/api/forges/inventory/refresh" }),
   decode: decodeInventoryRefresh,
@@ -317,6 +331,7 @@ interface WatchArgs {
  *  watch costs the list's cadence, not its contents. */
 export const watchPRView = apiAction<WatchArgs>({
   name: "git.watch_prs",
+  effect: "read",
   request: (args) => ({
     method: "POST",
     path: "/api/forges/inventory/watch",
@@ -331,6 +346,7 @@ export const watchPRView = apiAction<WatchArgs>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type arguments for an action with no args and no result
 export const refreshPRs = defineAction<void, void>({
   name: "git.refresh_prs",
+  effect: "read",
   dedupe: true,
   run: async (_args, signal) => {
     const { refreshPRs } = await import("../git-prs-tab.js");

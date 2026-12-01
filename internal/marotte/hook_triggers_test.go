@@ -79,6 +79,7 @@ func TestEveryCanonicalTriggerHasASubject(t *testing.T) {
 		"SessionStart":      HookMatcherSubjectNone,
 		"SessionEnd":        HookMatcherSubjectNone,
 		"Stop":              HookMatcherSubjectNone,
+		"SubagentStop":      HookMatcherSubjectAgentName,
 		"UserPromptSubmit":  HookMatcherSubjectNone,
 		"PreTaskExec":       HookMatcherSubjectNone,
 		"PostTaskExec":      HookMatcherSubjectNone,
@@ -143,6 +144,10 @@ func TestClassifyHookMatcher(t *testing.T) {
 		// filePath-subject: effective either way, so neither direction reports.
 		{"file save with a matcher", "PostFileSave", `\.go$`, hookMatcherOK},
 		{"file save with no matcher", "PostFileSave", "", hookMatcherOK},
+		// agentName-subject: KAS matches the stopped sub-agent's name, `*` or blank meaning every one.
+		{"subagent stop with a matcher", "SubagentStop", "context-gatherer", hookMatcherOK},
+		{"subagent stop with every agent", "SubagentStop", "*", hookMatcherOK},
+		{"subagent stop with no matcher", "SubagentStop", "", hookMatcherOK},
 		// An unknown trigger is a different and larger defect: KAS drops the hook.
 		{"unknown trigger reports nothing", "someFutureTrigger", "x", hookMatcherOK},
 	} {
@@ -156,8 +161,8 @@ func TestClassifyHookMatcher(t *testing.T) {
 
 // TestHookCallSeatOf pins, per trigger KAS loads, where its hook sits beside its tool call's card and
 // whether KAS runs only its command hooks. KAS runs a PermissionRequest hook inside its call's
-// permission check, after the card exists, and runs PermissionRequest and SessionEnd hooks through
-// a command-only filter.
+// permission check, after the card exists, and runs PermissionRequest, SessionEnd and SubagentStop
+// hooks through a command-only filter.
 func TestHookCallSeatOf(t *testing.T) {
 	for _, tc := range []struct {
 		trigger     string
@@ -170,6 +175,7 @@ func TestHookCallSeatOf(t *testing.T) {
 		{"SessionStart", HookCallSeatNone, false},
 		{"SessionEnd", HookCallSeatNone, true},
 		{"Stop", HookCallSeatNone, false},
+		{"SubagentStop", HookCallSeatNone, true},
 		{"UserPromptSubmit", HookCallSeatNone, false},
 		{"PreTaskExec", HookCallSeatNone, false},
 		{"PostTaskExec", HookCallSeatNone, false},
@@ -192,7 +198,7 @@ func TestHookCallSeatOf(t *testing.T) {
 			}
 		})
 	}
-	if len(triggerTable) != 15 {
-		t.Errorf("the table holds %d triggers, this test lists 15; add the new trigger's row", len(triggerTable))
+	if len(triggerTable) != 16 {
+		t.Errorf("the table holds %d triggers, this test lists 16; add the new trigger's row", len(triggerTable))
 	}
 }

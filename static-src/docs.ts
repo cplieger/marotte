@@ -34,7 +34,6 @@ import { paintPlaceholder } from "./skeleton.js";
 import { replaceRoute } from "./router.js";
 import { buildPath, type DocsTab } from "./route-path.js";
 import { renderRecipesPanel, setRecipeCountsListener } from "./recipes.js";
-import { agentRunButton } from "./agent-run.js";
 import { mountNewDocButton } from "./docs-new.js";
 import { renderMemoriesPanel, setMemoryCountsListener } from "./memories.js";
 import { loadSettings, refreshSettings } from "./persist.js";
@@ -243,6 +242,7 @@ const NOUNS: Nouns = {
 
 const loadDocsAction = defineAction<undefined, KiroDocsResponse>({
   name: "docs.load",
+  effect: "read",
   retryable: retryNetwork,
   retry: { count: 2, delay: 300 },
   run: async (_args, sig) => {
@@ -1083,12 +1083,6 @@ async function deleteRow(doc: KiroDoc): Promise<void> {
 /** Siblings of the open control: a `<button>` cannot hold another. */
 function rowActions(doc: KiroDoc, hook: HookState | undefined, gates: RowGates): HTMLElement[] {
   const out: HTMLElement[] = [];
-  if (doc.category === "agent") {
-    const run = agentRunButton(doc.name);
-    if (run !== null) {
-      out.push(run);
-    }
-  }
   // Before every gate below, since none governs it.
   if (hook !== undefined) {
     out.push(hookToggle(hook));

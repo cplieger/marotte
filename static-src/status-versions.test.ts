@@ -134,8 +134,7 @@ describe("the status card's version lines", () => {
   });
 
   it("keeps a build string that does not carry the program name", async () => {
-    // A fork, or a future --version that prints the bare number. The strip is that one exact token,
-    // not a hunt for a version-shaped substring.
+    // The strip is that one exact token, not a hunt for a version-shaped substring.
     mocks.apiGet.mockResolvedValue({ marotte: "v0.5.61", kiro_cli: "2.99.0-rc1" });
     await loadVersions();
     expect(getVersions().kiroCli).toBe("2.99.0-rc1");

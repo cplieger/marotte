@@ -172,6 +172,33 @@ func TestIdempotency_clientErrorCachedAndReplayed(t *testing.T) {
 	}
 }
 
+// A 429 asks the client to retry, so a retry under the same key must reach the handler again;
+// a 400 beside it stays a replayed outcome.
+func TestIdempotency_tooManyRequestsNotReplayed(t *testing.T) {
+	c := newIdempotencyCache(idempotencyTTL)
+	defer c.stop()
+	for _, tc := range []struct {
+		name, key         string
+		status, wantCalls int
+	}{
+		{"429 runs again", "k429", http.StatusTooManyRequests, 2},
+		{"400 replays", "k400", http.StatusBadRequest, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, calls := idemHandler(tc.status, "application/json", `{"error":"x"}`)
+			mw := c.middleware(h)
+			rec1 := serveIdem(mw, idemReq(http.MethodPost, "/api/git/stash", tc.key))
+			rec2 := serveIdem(mw, idemReq(http.MethodPost, "/api/git/stash", tc.key))
+			if got := int(calls.Load()); got != tc.wantCalls {
+				t.Errorf("handler calls = %d, want %d", got, tc.wantCalls)
+			}
+			if rec1.Code != tc.status || rec2.Code != tc.status {
+				t.Errorf("statuses = %d, %d, want %d, %d", rec1.Code, rec2.Code, tc.status, tc.status)
+			}
+		})
+	}
+}
+
 // TestIdempotency_completeDoesNotAliasTheCallerBody pins complete's copy contract: no test
 // caught a straight assignment, and the copy guards against a future pooled writer.
 func TestIdempotency_completeDoesNotAliasTheCallerBody(t *testing.T) {

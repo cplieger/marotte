@@ -153,7 +153,7 @@ func beginDraining(h *Runtime) {
 }
 
 // shutdownHub uses context.Background(): from t.Cleanup t.Context() is already done. 30s is above any unit test and below go test's timeout.
-func shutdownHub(t *testing.T, h *Runtime) {
+func shutdownHub(t testing.TB, h *Runtime) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

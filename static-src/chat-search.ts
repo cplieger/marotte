@@ -9,6 +9,7 @@ import { openForSearch, clearSearchOpened } from "./fold-state.js";
 import { bumpMessages } from "./store.js";
 import { decodeSearchResult } from "./wire/decoders.gen.js";
 import type { Hit, SearchResult } from "./wire/types.gen.js";
+import { isSegment, seg } from "./path-segment.js";
 
 /** The typing pause before Find in chat and History search. 300 ms waits out a typical keystroke gap (about 230 ms
  *  at 52 WPM) and still answers well inside NN/g's one-second flow limit; VS Code's search-on-type uses the same. */
@@ -73,7 +74,7 @@ export async function runServerSearch(
   query: string,
   caseSensitive = false,
 ): Promise<SearchResult | null> {
-  if (chatID === "" || query.trim() === "") {
+  if (!isSegment(chatID) || query.trim() === "") {
     resetServerSearch();
     return EMPTY_ANSWER;
   }
@@ -81,7 +82,7 @@ export async function runServerSearch(
   // insensitive, so the default stays the behaviour it has always had.
   const flag = caseSensitive ? "&case=1" : "";
   const d = await apiGetTyped(
-    `/api/chats/${encodeURIComponent(chatID)}/search?q=${encodeURIComponent(query)}${flag}`,
+    `/api/chats/${seg(chatID)}/search?q=${encodeURIComponent(query)}${flag}`,
     decodeSearchResult,
   );
   // A failed fetch (logged centrally): keep the previous counts and return `null`, so the

@@ -31,7 +31,7 @@ var (
 // RunHolders names the chats a run's keep fact goes to: every chat whose session chain holds one of the run's
 // parent sessions (the test the purge teardown deletes runs by), plus the holders its lease already records.
 // known is false when nothing names a launcher and the run could be a chat's: no valid parent session, and a
-// lease that is absent or of OriginAgent with no holder.
+// lease that is absent or chat-parented (runlease.Origin.ChatParented) with no holder.
 func RunHolders(parents []string, l *runlease.Lease, owners chat.SessionOwners) (holders []marotte.ChatID, known bool) {
 	set := map[marotte.ChatID]struct{}{}
 	parented := false
@@ -52,7 +52,7 @@ func RunHolders(parents []string, l *runlease.Lease, owners chat.SessionOwners) 
 		}
 	}
 	holders = slices.Sorted(maps.Keys(set))
-	known = len(holders) > 0 || parented || (l != nil && l.Origin != runlease.OriginAgent)
+	known = len(holders) > 0 || parented || (l != nil && !l.Origin.ChatParented())
 	return holders, known
 }
 

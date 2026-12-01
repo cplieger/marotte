@@ -26,6 +26,7 @@ import {
 import { ICON_CLOSE_UI, ICON_PLUS_UI, ICON_REFRESH, ICON_TRASH_UI } from "./icons.js";
 import { iconEl } from "./icon-el.js";
 import { asObject, decodeArray, optBool, optStr, reqNum, reqStr } from "./wire/validators.gen.js";
+import { holdFields, recheckUnsaved } from "./unsaved.js";
 
 // Wire type and decoder, matching internal/hub/knowledge.go knowledgeContext.
 
@@ -440,6 +441,7 @@ function buildKnowledgeForm(): HTMLFormElement {
     errorId: "knowledge-add-error",
   });
   form.hidden = true;
+  holdFields("a knowledge base to add", [pathInput, nameInput]);
   const row = wireAddForm(form, {
     onSubmit: () => onAdd(pathInput, nameInput, row),
   });
@@ -476,6 +478,7 @@ async function onAdd(
   showToast(`Indexing "${label}" in the background…`, "success");
   pathInput.value = "";
   nameInput.value = "";
+  recheckUnsaved();
   hideAddForm();
   loadKnowledge();
 }

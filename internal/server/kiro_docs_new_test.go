@@ -243,7 +243,7 @@ func TestHandleKiroDocNew_PermissionRequestHookRunsCommandsOnly(t *testing.T) {
 		dir := t.TempDir()
 		rec := postKiroDocNew(t, docServer(dir), `{"category":"hook","name":"Ask","trigger":"PermissionRequest",`+
 			`"matcher":"fs_read","action":"agent","content":"Decide"}`)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Permission Request hooks can only run a command.") {
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "This trigger's hooks can only run a command.") {
 			t.Errorf("status = %d, body %s; want 400 refusing the Ask Kiro action", rec.Code, rec.Body.String())
 		}
 		if got := treeOf(t, dir); len(got) != 1 {
@@ -466,6 +466,9 @@ func TestHandleKiroDocNew_ChecksMatchersWithKASsEngine(t *testing.T) {
 		{"python_named_group", "PostFileSave", `(?P<d>src)`, false},
 		{"bare_star_on_a_file_trigger", "PostFileSave", `*`, false},
 		{"bare_star_on_a_tool_trigger", "PreToolUse", `*`, true},
+		{"bare_star_on_subagent_stop", "SubagentStop", `*`, true},
+		{"agent_name_regex", "SubagentStop", `^context-`, true},
+		{"unterminated_group_on_subagent_stop", "SubagentStop", `(`, false},
 		{"glob_on_a_tool_trigger", "PostToolUse", `@mcp/?`, true},
 		{"glob_with_regex_syntax", "PreToolUse", `(*`, false},
 	}

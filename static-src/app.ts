@@ -3,7 +3,6 @@
 // endpoint and the model list's Retry. Boot is `boot.ts`, whoami is `identity.ts`.
 // The server is the source of truth: a prompt posts a command and SSE drives rendering.
 
-import type { ServerEvent } from "./types.js";
 import type { InterruptMode } from "./wire/types.gen.js";
 import { getActiveId, getSessions } from "./store.js";
 import { effect } from "@cplieger/reactive";
@@ -145,6 +144,7 @@ import { installLinkGuard, setLinkCopyCallback } from "./link-guard.js";
 import { registerCleanup, subscribeToActions } from "./actions/index.js";
 import { initActions } from "./actions/boot.js";
 import { initBeatPhase } from "./beat-phase.js";
+import { checkingBuild } from "./build-check.js";
 
 // Init
 
@@ -244,7 +244,7 @@ function init(): void {
   });
   installMirrors();
 
-  sse.init((evt: ServerEvent) => dispatch(evt), onTransportStatus);
+  sse.init(checkingBuild(dispatch), onTransportStatus);
 
   installStoreSubscribers();
 

@@ -78,7 +78,7 @@ func TestBuilders_titleIsTheTabAndBodyIsPhraseThenDetail(t *testing.T) {
 		}},
 		{"auto-resume stopped on throttling", AutoResumeStopped(run, true), marotte.NotificationPayload{
 			PushSubject: marotte.RunSubject("wf1"), Kind: marotte.PushKindRunOutcome,
-			Title: "nightly · scheduled", Body: "Workflow paused · marotte stopped resuming it after repeated throttling",
+			Title: "nightly · scheduled", Body: "Workflow paused · marotte stopped resuming it after repeated model throttling",
 		}},
 		{"auto-resume stopped on another cause", AutoResumeStopped(run, false), marotte.NotificationPayload{
 			PushSubject: marotte.RunSubject("wf1"), Kind: marotte.PushKindRunOutcome,

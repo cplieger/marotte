@@ -37,7 +37,7 @@ const (
 )
 
 // newBudgetRuntime wires the open-tab set: unwired, every chat looks open for another reason.
-func newBudgetRuntime(t *testing.T) *Runtime {
+func newBudgetRuntime(t *testing.T, opts ...Option) *Runtime {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := tabs.NewStore(dir, settings.DefaultHistoryWindow)
@@ -47,7 +47,7 @@ func newBudgetRuntime(t *testing.T) *Runtime {
 	cs := newTestChatStore()
 	br := newFakeBridge()
 	rt := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs,
-		WithTabs(st), WithConfigDir(dir))
+		append([]Option{WithTabs(st), WithConfigDir(dir)}, opts...)...)
 	cs.wire(rt)
 	t.Cleanup(func() { shutdownHub(t, rt) })
 	awaitBoot(rt)

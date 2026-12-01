@@ -63,6 +63,7 @@ export const setEffortAction = transportAction<
   { prev: string; thinking: string; thinkingActive: string }
 >({
   name: "chat.set_effort",
+  effect: "write",
   scope: ({ chatID }) => `chat:${chatID}`,
   command: ({ chatID, level }) => ({
     type: "set_effort",
@@ -106,6 +107,7 @@ export const setThinkingOffAction = transportAction<
   { thinking: string; thinkingActive: string }
 >({
   name: "chat.set_thinking",
+  effect: "write",
   scope: ({ chatID }) => `chat:${chatID}`,
   command: ({ chatID }) => ({
     type: "set_thinking",

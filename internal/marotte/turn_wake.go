@@ -23,6 +23,9 @@ const (
 	WakeReasonRewake WakeReason = "rewake"
 	// WakeReasonJobEnded is a background job ending in a session with jobs on (job-end-wake).
 	WakeReasonJobEnded WakeReason = "job_ended"
+	// WakeReasonJobCheckIn is KAS asking about a background job still running in an idle session; KAS
+	// sends it as job-end-wake, and the check-in row before it tells them apart.
+	WakeReasonJobCheckIn WakeReason = "job_check_in"
 	// WakeReasonUnknown is a reason this build does not know, or none.
 	WakeReasonUnknown WakeReason = "unknown"
 )
@@ -268,6 +271,9 @@ var fallbackLabel = wakeLabel{rest: WakeFallbackLine}
 // before the wake does.
 const wakeJobEndedLine = "A background job ended"
 
+// wakeJobCheckInLine names no job: the wake frames carry none, and KAS's check-in row is not drawn.
+const wakeJobCheckInLine = "A background job is still running"
+
 func wakeLineOf(w *EntryTurnWake) (label wakeLabel, body string) {
 	switch w.Reason {
 	case WakeReasonStepMessage:
@@ -278,6 +284,8 @@ func wakeLineOf(w *EntryTurnWake) (label wakeLabel, body string) {
 		return rewakeLine(w.Steers)
 	case WakeReasonJobEnded:
 		return wakeLabel{rest: wakeJobEndedLine}, ""
+	case WakeReasonJobCheckIn:
+		return wakeLabel{rest: wakeJobCheckInLine}, ""
 	case WakeReasonUnknown:
 	}
 	return fallbackLabel, ""

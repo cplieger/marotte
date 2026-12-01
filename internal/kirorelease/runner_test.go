@@ -242,3 +242,43 @@ func TestRunner_TurnsOffKiroCLISelfUpdate(t *testing.T) {
 		})
 	}
 }
+
+// kiro-cli's `settings list` merges <cwd>/.kiro/settings/cli.json, so an absolute Dir is where every spawn runs.
+func TestRunner_RunsInTheDir(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	work := t.TempDir()
+	want, err := filepath.EvalSymlinks(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Path: func() string { return sh }, Dir: func() string { return work }}
+	if out, err := r.Run(t.Context(), "-c", "pwd -P"); err != nil || strings.TrimSpace(string(out)) != want {
+		t.Errorf("Run ran in %q (err %v), want %q", strings.TrimSpace(string(out)), err, want)
+	}
+	if out, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", "pwd -P"); err != nil || strings.TrimSpace(string(out)) != want {
+		t.Errorf("RunStdoutCapped ran in %q (err %v), want %q", strings.TrimSpace(string(out)), err, want)
+	}
+}
+
+// A relative Dir names no directory to run in, so kiro-cli keeps marotte's own.
+func TestRunner_ARelativeDirKeepsTheProcessDirectory(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Path: func() string { return sh }, Dir: func() string { return "workspace" }}
+	if out, err := r.Run(t.Context(), "-c", "pwd -P"); err != nil || strings.TrimSpace(string(out)) != want {
+		t.Errorf("Run ran in %q (err %v), want marotte's own %q", strings.TrimSpace(string(out)), err, want)
+	}
+}

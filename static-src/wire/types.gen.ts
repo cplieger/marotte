@@ -108,6 +108,8 @@ export type RunEntryOrigin = "prompt" | "queue" | "tangent" | "summary" | "retry
 
 export type RunEntryState = "pending" | "paused" | "held" | "offered" | "in_kas" | "starting" | "running" | "stopping" | "closing";
 
+export type RunLaunchRefusal = "chat_not_found" | "chat_closed" | "chat_session_unavailable" | "chat_autonomous" | "chat_no_folder" | "recipe_busy";
+
 export type RunNodeStatus = "pending" | "running" | "paused" | "completed" | "failed" | "aborted" | "skipped";
 
 export type RunProgressKind = "node_start" | "node_complete" | "node_paused" | "loop_iteration" | "watch_poll" | "paused" | "steps_queued" | "silence";
@@ -180,7 +182,7 @@ export type TurnSeverity = "running" | "clean" | "stopped" | "broken";
 
 export type WakeNote = "network" | "network_lost" | "repeat_cap";
 
-export type WakeReason = "step_message" | "run_finished" | "rewake" | "job_ended" | "unknown";
+export type WakeReason = "step_message" | "run_finished" | "rewake" | "job_ended" | "job_check_in" | "unknown";
 
 export type WhoamiState = "signed_in" | "signed_out" | "unavailable";
 
@@ -496,9 +498,9 @@ export interface ByLeaf {
 }
 
 /**
- * Caller marks a message a program sent through marotte's API, or a Bot's rule sent, rather than one the user typed
- * in its page; a message with no Caller is the user's own. Label is the name the sender gave itself, "" when it gave
- * none.
+ * Caller marks a message a program sent through marotte's API, a Bot's rule sent, or marotte sent on its own, rather
+ * than one the user typed in its page; a message with no Caller is the user's own. Label is the name the sender gave
+ * itself, "" when it gave none.
  */
 export interface Caller {
   kind?: string;
@@ -860,6 +862,12 @@ export interface ConnectedPayload {
    */
   live_runs_version: string;
   /**
+   * Build is the stamp of the bundle this process embeds (internal/buildstamp), "" when it
+   * embeds none. No omitempty, so wiregen emits a REQUIRED field and "" stays a statement
+   * that there is no bundle to match.
+   */
+  build: string;
+  /**
    * Floor and Head are the replay ring's bounds, present ONLY on a legacy connect
    * (a client that sent no SSE-Wire header): the v2 bundle reads them as numbers
    * to detect a gap, and a v3 client gets the same facts from the library's hello.
@@ -1103,11 +1111,6 @@ export interface EffectiveSettings {
    * workflow from a prose request; it applies only while WorkflowsEnabled is on.
    */
   workflow_creator_effort: string;
-  /**
-   * ChatAwarenessMode is "" (kiro-cli decides), "direct" or "consult"; it applies only while ChatAwareness is on and
-   * to chats created after the change.
-   */
-  chat_awareness_mode: string;
   /**
    * KnowledgeIndexType is "" (kiro-cli's own, semantic unless its legacy knowledge.json says fast), "fast" or
    * "best": the index a knowledge base added from now on is built as.
@@ -2968,6 +2971,13 @@ export interface OpenExternalURLPayload {
   identity_provider?: boolean;
 }
 
+/** OpenToolCall is a step's oldest own tool call still open. */
+export interface OpenToolCall {
+  started_at: string;
+  title: string;
+  kind: string;
+}
+
 /**
  * OutputStyle is one choice of the template's outputStyle select; ID is the value
  * EffectiveSettings.OutputStyle stores.
@@ -4132,7 +4142,25 @@ export interface RunFinishedPayload {
 }
 
 /**
- * RunLaunchRequest is POST /api/runs's body: launch one recipe, PARENTLESS.
+ * RunHealthRow is one leased run's state: Health is workflow.HealthState's value. Steps lists every step that is not
+ * healthy or is running, or carries a why. Rev is the run read's revision, 0 before marotte read the run.
+ */
+export interface RunHealthRow {
+  since?: string;
+  workflow_id: string;
+  name?: string;
+  chat_id?: string;
+  status?: string;
+  health: string;
+  why?: string;
+  next?: string;
+  steps: StepHealthRow[];
+  rev?: number;
+  asks_reachable: boolean;
+}
+
+/**
+ * RunLaunchRequest is POST /api/runs's body: launch one recipe, parentless or attached to a chat.
  *
  * Source is `_kiro/workflow/listRecipes`' own value verbatim. The server
  * re-validates it against a fresh listRecipes call rather than trusting it, so the
@@ -4145,6 +4173,11 @@ export interface RunLaunchRequest {
   /** Model and Effort are the run's step defaults (RunDefaults); empty sends none. */
   model?: string;
   effort?: string;
+  /**
+   * ChatID attaches the run to this chat: the chat's session parents it, so the run shows in the chat and its end
+   * wakes the chat's agent. Empty launches the run parentless.
+   */
+  chat_id?: string;
 }
 
 /**
@@ -4431,6 +4464,21 @@ export interface RunWait {
   turns?: number;
   /** This marks one turn that is the running head's. */
   this?: boolean;
+}
+
+/**
+ * RunsHealthResponse is GET /api/runs/health's reply: how each leased run of one chat, or of every chat, stands, from
+ * what marotte holds. ChatID and ChatName name the chat read, empty for all=1. Lines has one line per run that is
+ * not healthy, in a wake's words, then the ended runs' lines a wake still owes.
+ */
+export interface RunsHealthResponse {
+  /** Subject is the `runs` digest stamp with the hub epoch, paired with the set under the lease store's lock. */
+  subject?: SubjectStamp;
+  chat_id?: string;
+  chat_name?: string;
+  summary: string;
+  lines: string[];
+  runs: RunHealthRow[];
 }
 
 /**
@@ -5007,6 +5055,21 @@ export interface SteeringIssue {
  */
 export interface SteeringIssuesResponse {
   issues: { [key: string]: SteeringIssue[] };
+}
+
+/** StepHealthRow is one step's state. ToldAt is when a wake that named the step's unfinished end settled. */
+export interface StepHealthRow {
+  since?: string;
+  told_at?: string;
+  last_activity_at?: string;
+  open_tool?: OpenToolCall;
+  path: string;
+  node_id: string;
+  agent?: string;
+  health: string;
+  why?: string;
+  next?: string;
+  ask_id?: string;
 }
 
 /**
