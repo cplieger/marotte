@@ -25,6 +25,9 @@ import (
 
 const wakeOpening = "[marotte] marotte (automated, not the user): "
 
+// testServerAddr is the address the rig's wakes name the health read at.
+const testServerAddr = "127.0.0.1:9847"
+
 // attnClock is the ledger's, the model gate's and the run log's clock in a test: it moves only on advance.
 type attnClock struct {
 	t  time.Time
@@ -69,7 +72,7 @@ type attnRig struct {
 
 func newAttnRig(t *testing.T, leases *runlease.Store) *attnRig {
 	t.Helper()
-	h, cs, br := newTestHub(withHealBaseDelay(time.Millisecond))
+	h, cs, br := newTestHub(withHealBaseDelay(time.Millisecond), WithServerAddr(testServerAddr))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if leases != nil {
 		h.runs.leases = leases
@@ -660,22 +663,38 @@ func (g *attnRig) finishStep(t *testing.T, id, nodeID string) {
 
 // A step KAS counted completed though its work may be unfinished (an empty answer, a refusal, the model-call limit)
 // wakes the chat with a line of at most 300 bytes naming the kind and the short next move; the full advice is the
-// step's next move in the ledger's facts.
+// step's next move in the health read.
 func TestRunAttention_UnfinishedSteps(t *testing.T) {
 	t.Parallel()
+	refusal := &marotte.RefusalInfo{Category: "policy", Explanation: "I will not continue with this request."}
 	for _, tc := range []struct {
+		next func(nodePath string) string
 		kind workflow.UnfinishedKind
 		word string
 	}{
-		{workflow.UnfinishedEmptyAnswer, "empty"},
-		{workflow.UnfinishedRefused, "declined"},
-		{workflow.UnfinishedModelCallLimit, "model-call limit"},
+		{
+			kind: workflow.UnfinishedEmptyAnswer, word: "empty",
+			next: func(p string) string {
+				return stepEmptyAnswerNoteText("wf_00000000000000b1", "review", p, "step-session-1", false)
+			},
+		},
+		{
+			kind: workflow.UnfinishedRefused, word: "declined",
+			next: func(p string) string { return stepRefusalNoteText("review", p, refusal) },
+		},
+		{
+			kind: workflow.UnfinishedModelCallLimit, word: "model-call limit",
+			next: func(p string) string { return stepModelCallLimitNoteText("review", p) },
+		},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			g := newAttnRig(t, nil)
 			const id = "wf_00000000000000b1"
 			g.launch(t, id, "review")
-			g.gradeStep(t, id, "seat-b", tc.kind)
+			nodePath := g.gradeStep(t, id, "seat-b", tc.kind)
+			if s, _ := stepRowOf(healthRow(t, g.h, id), "seat-b"); s.Next != tc.next(nodePath) {
+				t.Errorf("the step's next move = %q, want %q", s.Next, tc.next(nodePath))
+			}
 			g.deliver()
 			wakes := g.awaitWakes(t, 1)
 			if len(wakes) != 1 {

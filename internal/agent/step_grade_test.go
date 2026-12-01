@@ -533,6 +533,15 @@ func TestStepEnd_AStepKASCompletedWithNoSignalAfterAnEmptyAnswerReadsFailed(t *t
 						t.Errorf("wake text = %q, want it to name %q", wakes[0], want)
 					}
 				}
+				next := ""
+				if s, ok := stepRowOf(healthRow(t, h, id), "review-b"); ok {
+					next = s.Next
+				}
+				for _, want := range []string{nodePath, session, "ended with an empty model turn and no completion signal"} {
+					if !strings.Contains(next, want) {
+						t.Errorf("the step's next move = %q, want it to name %q", next, want)
+					}
+				}
 			})
 		})
 	}

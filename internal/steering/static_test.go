@@ -581,7 +581,7 @@ func TestWriteCapabilities(t *testing.T) {
 		t.Errorf("writeCapabilities output missing the chat history path:\n%s", out)
 	}
 	// Chat-only bullets live in writeChatCapabilities; a copy here would reach steps and the TUI.
-	for _, chatOnly := range []string{"Rewind", "Ctrl+F", "no resume or retry tool"} {
+	for _, chatOnly := range []string{"Rewind", "Ctrl+F", "/api/runs/health"} {
 		if strings.Contains(out, chatOnly) {
 			t.Errorf("writeCapabilities carries the chat-only %q:\n%s", chatOnly, out)
 		}
@@ -590,17 +590,24 @@ func TestWriteCapabilities(t *testing.T) {
 
 func TestWriteChatCapabilities(t *testing.T) {
 	var b strings.Builder
-	writeChatCapabilities(&b)
+	writeChatCapabilities(&b, "127.0.0.1:9847")
 	out := b.String()
 	for _, want := range []string{
 		"## Chat capabilities",
 		"Undo is per TURN, not per file",
-		"no resume or retry tool",
 		"\"Search conversations…\"",
+		"`curl -s \"127.0.0.1:9847/api/runs/health?session=$KIRO_SESSION_ID\"`",
+		"in a forked chat that is the source chat",
+		"A `[marotte]` message gives the exact `chat=` to pass",
+		"one marotte stopped resuming stays paused until you resume it (`update_workflow` `resume`) or end it",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("writeChatCapabilities output missing %q:\n%s", want, out)
 		}
+	}
+	// marotte's own stop note tells the agent to call update_workflow resume.
+	if strings.Contains(out, "no resume or retry tool") {
+		t.Errorf("writeChatCapabilities says there is no resume tool:\n%s", out)
 	}
 	// marotte captures nothing per turn.
 	if strings.Contains(out, "checkpointed server-side") {

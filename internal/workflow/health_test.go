@@ -552,7 +552,7 @@ func TestHealth_UnfinishedStep(t *testing.T) {
 		{name: "an empty answer", grade: StepGrade{Kind: UnfinishedEmptyAnswer, At: at, TurnID: "t-1"}, want: HealthUnfinishedStep},
 		{name: "a refusal", grade: StepGrade{Kind: UnfinishedRefused, At: at, TurnID: "t-1"}, want: HealthUnfinishedStep},
 		{name: "a model-call limit", grade: StepGrade{Kind: UnfinishedModelCallLimit, At: at, TurnID: "t-1"}, want: HealthUnfinishedStep},
-		{name: "told", grade: StepGrade{Kind: UnfinishedEmptyAnswer, At: at, TurnID: "t-1", Told: true}, want: HealthHealthy},
+		{name: "told", grade: StepGrade{Kind: UnfinishedEmptyAnswer, At: at, TurnID: "t-1", ToldAt: healthNow}, want: HealthHealthy},
 		{name: "a newer turn opened", grade: StepGrade{Kind: UnfinishedEmptyAnswer, At: at, TurnID: "t-1", Superseded: true}, want: HealthHealthy},
 	}
 	for _, c := range cases {
@@ -571,6 +571,26 @@ func TestHealth_UnfinishedStep(t *testing.T) {
 				t.Errorf("step = %+v, want key t-1, since the grade, kind %q", s, c.grade.Kind)
 			}
 		})
+	}
+}
+
+// A step whose unfinished end its launching chat was told of calls on nobody, and is still listed with its end and when
+// the chat was told, since its work may be unfinished.
+func TestHealth_AToldStepIsListed(t *testing.T) {
+	t.Parallel()
+	in := overlaid(t, "running-after-answer", nil)
+	path := PathKey([]string{fixtureRun, "ask"})
+	g := StepGrade{Kind: UnfinishedRefused, At: healthNow.Add(-time.Minute), TurnID: "t-1", ToldAt: healthNow}
+	h := healthOf(in, HealthFacts{Reachable: true, Launched: true, Steps: map[string]StepFacts{path: {Grade: &g}}})
+	if h.State != HealthHealthy {
+		t.Fatalf("run state = %q (%s), want healthy", h.State, h.Why)
+	}
+	s, ok := stepState(h, "ask")
+	if !ok {
+		t.Fatalf("steps = %+v, want the told step listed", h.Steps)
+	}
+	if s.State != HealthHealthy || s.Grade != UnfinishedRefused || !s.ToldAt.Equal(healthNow) || !strings.Contains(s.Why, "declined") {
+		t.Errorf("step = %+v, want healthy, the refusal, told at %v, and a why naming the refusal", s, healthNow)
 	}
 }
 
