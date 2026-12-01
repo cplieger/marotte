@@ -83,10 +83,6 @@ func runLineOf(lines []string, id string) string {
 	return ""
 }
 
-func sameTime(got *time.Time, want time.Time) bool {
-	return got != nil && got.Equal(want)
-}
-
 // inspectCalls counts the rig's inspect calls.
 func (g *attnRig) inspectCalls() int {
 	n := 0

@@ -59,8 +59,6 @@ type healthChatError struct {
 	status int
 }
 
-func (e *healthChatError) Error() string { return e.msg }
-
 var errHealthChatsUnread = &healthChatError{status: http.StatusServiceUnavailable, msg: "the chat list could not be read"}
 
 // healthChat is the chat sel names and its name. session= answers the chat whose current session it is, else the one
