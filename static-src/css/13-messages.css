@@ -29,8 +29,8 @@
    * painted, lifted to the hit floor where the floor is taller. */
   --rail-foot: calc(var(--sp-3) + max(var(--ctl-h-sm), var(--hit-floor)) + var(--sp-2));
 
-  /* The resume control's inset from the box's end where the map is not drawn: its strip centres it,
-   * `--sp-2` either side. */
+  /* The resume control's inset from the box's end where the map is not drawn: `--sp-2`, or the
+   * safe-area inset where wider. */
   --resume-inset-end: calc(
     var(--scrollbar-w, 0px) + max(var(--sp-2), env(safe-area-inset-right, 0px))
   );
@@ -1036,8 +1036,7 @@ code[data-math] {
 }
 
 /* Where the map is not drawn (a phone-shaped screen) the control floats over the column's end
-   corner, its opaque fill over the text, both insets `--sp-2`: a strip reserved for it would narrow
-   the text for a control that shows only while scrolled up (user). Where the map draws, at its foot. */
+   corner, its opaque fill over the text, both insets `--sp-2`; where the map draws, at its foot. */
 [id="scroll-bottom"] {
   position: absolute;
   right: var(--resume-inset-end);

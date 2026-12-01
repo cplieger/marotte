@@ -379,8 +379,7 @@ describe("the map's visibility follows the phone-shaped screen query, never the 
     }
   });
 
-  // Where the map is not drawn the column reserves no strip for the resume control (user: no gutter on a phone); the
-  // control floats over the text's end corner.
+  // Where the map is not drawn the column reserves no strip: the control floats over the text's end corner.
   it.each([
     ["a phone in portrait", 390, 844],
     ["a phone in landscape", 844, 390],

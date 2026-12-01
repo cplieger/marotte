@@ -58,6 +58,12 @@ describe("a touch screen", () => {
     expect(phoneLayout()).toBe(false);
   });
 
+  // Only where the turn map draws: on a phone-shaped screen the chat's control floats over the text.
+  it("keeps the resume control off the transcript's text at 1180x820", async () => {
+    await mountShell(1180, 820, "coarse");
+    coversNoText(await showResume());
+  });
+
   // A phone on its side, a small one, a phone upright, and a tablet whose chat area sits beside the sidebar.
   for (const [w, h] of [
     [844, 390],
@@ -65,14 +71,6 @@ describe("a touch screen", () => {
     [390, 844],
     [1180, 820],
   ] as const) {
-    // A phone-shaped screen reserves no strip, so there the chat's control floats over the text (user); the run tab keeps its strip.
-    if (w === 1180) {
-      it(`keeps the resume control off the transcript's text at ${String(w)}x${String(h)}`, async () => {
-        await mountShell(w, h, "coarse");
-        coversNoText(await showResume());
-      });
-    }
-
     it(`keeps the run tab's resume control off the run page's text at ${String(w)}x${String(h)}`, async () => {
       await mountShell(w, h, "coarse");
       await showRunTab();

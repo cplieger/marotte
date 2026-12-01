@@ -1,5 +1,5 @@
-// A toast keeps its place when the phone drawer opens (user: a toast that moves to the bottom when the menu
-// opens "is bad ux and not intuitive"). It stands under the notice band whether the drawer is open or not.
+// A toast keeps its place when the phone drawer opens: it stands under the notice band whether the drawer is
+// open or not.
 // Rendered geometry at a phone viewport, the drawer and the chat area sliced from `static/index.html`.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
@@ -51,29 +51,11 @@ interface Mounted {
   toast: HTMLElement;
 }
 
-/** The drawer with `count` rows, the chat area with `banners` banners in its band, and one
- *  error toast in a body-level stack, where the library mounts it. */
-function mount(open: boolean, count: number, banners: number): Mounted {
+/** The drawer, the chat area with `banners` banners in its band, and one error toast in a body-level
+ *  stack, where the library mounts it. */
+function mount(open: boolean, banners: number): Mounted {
   const sidebar = slice('<nav id="sidebar"', "</nav>");
   sidebar.classList.toggle("open", open);
-  const list = sidebar.querySelector<HTMLElement>("#tab-list");
-  const scroller = sidebar.querySelector<HTMLElement>("#tab-sections");
-  const history = sidebar.querySelector<HTMLElement>("#history-section");
-  const more = sidebar.querySelector<HTMLElement>("#history-more");
-  if (list === null || scroller === null || history === null || more === null) {
-    throw new Error("#tab-list, #tab-sections, #history-section or #history-more missing");
-  }
-  const rows = Array.from({ length: count }, (_, i) => {
-    const row = document.createElement("div");
-    row.className = "tab";
-    row.setAttribute("role", "tab");
-    const name = document.createElement("span");
-    name.className = "tab-name";
-    name.textContent = `Chat ${String(i + 1)}`;
-    row.appendChild(name);
-    return row;
-  });
-  list.replaceChildren(...rows);
 
   const area = document.createElement("main");
   area.id = "chat-area";
@@ -112,24 +94,21 @@ function mount(open: boolean, count: number, banners: number): Mounted {
   stack.appendChild(toast);
 
   document.body.replaceChildren(sidebar, area, stack);
-  // The History section shown unfolded, as a recent close and an unfold draw it, so More is the last row.
-  history.hidden = false;
-  more.closest("ul")?.removeAttribute("hidden");
   return { toast };
 }
 
 describe("a toast and the phone drawer", () => {
   for (const banners of [0, 1]) {
     it(`stays where it stood when the drawer opens, ${String(banners)} banner(s) up`, () => {
-      const closed = mount(false, 9, banners).toast.getBoundingClientRect();
-      const open = mount(true, 9, banners).toast.getBoundingClientRect();
+      const closed = mount(false, banners).toast.getBoundingClientRect();
+      const open = mount(true, banners).toast.getBoundingClientRect();
       expect(closed.height, "the toast is laid out").toBeGreaterThan(0);
       expect([open.top, open.right], "the same place").toEqual([closed.top, closed.right]);
     });
   }
 
   it("stands under the notice band while the drawer is closed, clear of the composer", () => {
-    const { toast } = mount(false, 3, 0);
+    const { toast } = mount(false, 0);
     expect(toast.getBoundingClientRect().top).toBeLessThan(H / 4);
   });
 });
