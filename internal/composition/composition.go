@@ -370,6 +370,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithMCPStatus(h.MCPRegistry()),
 		server.WithMCPRegistry(mcpRegistry),
 		server.WithForges(forgesHTTP),
+		wireSSHHosts(appCtx, h, steer),
 		server.WithPreview(preview.New(cfg.WorkDir, sensitive, previewSigner, slog.Default())),
 		server.WithMetrics(obs.Handler()),
 		server.WithTools(tools),
@@ -917,7 +918,7 @@ func warnIfGitHubRateLimited(j *toolbelt.Job) {
 	case j.RateLimit.Authenticated:
 		hint = "the connected GitHub account's limit was reached; retry after the reset"
 	default:
-		hint = "connect a GitHub account in Git -> Sources to raise the limit"
+		hint = "connect a GitHub account in Settings -> Integrations to raise the limit"
 	}
 	resets := "unknown"
 	if j.RateLimit.ResetAt > 0 {

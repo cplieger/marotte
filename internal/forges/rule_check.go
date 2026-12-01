@@ -20,7 +20,7 @@ const ruleCheckTimeout = 20 * time.Second
 func (m *Manager) CheckEventRule(ctx context.Context, ev *launchrule.EventSpec) error {
 	h, err := m.reader(ev.Connection)
 	if err != nil {
-		return &launchrule.ForgeCheckError{Text: "Connect this rule's forge in Sources first"}
+		return &launchrule.ForgeCheckError{Text: "Connect this rule's forge in Settings → Integrations first"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, ruleCheckTimeout)
 	defer cancel()
@@ -56,7 +56,7 @@ func checkRefusal(err error, affordances bool) error {
 	case !ok:
 		return &launchrule.ForgeCheckError{Text: "The forge did not answer; try again", Unavailable: true}
 	case fe.Code == forgeapi.CodeReconnectRequired || fe.Kind == forgeapi.KindUnauthorized:
-		return &launchrule.ForgeCheckError{Text: "This rule's forge asks you to reconnect in Sources"}
+		return &launchrule.ForgeCheckError{Text: "This rule's forge asks you to reconnect in Settings → Integrations"}
 	case fe.Code == forgeapi.CodeRunUndated:
 		return &launchrule.ForgeCheckError{
 			Text: "This Gitea lists runs with no creation time, so marotte cannot watch them for a finished run",

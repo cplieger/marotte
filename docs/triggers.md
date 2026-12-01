@@ -1,12 +1,12 @@
 # Event triggers
 
-A workflow can start itself when something happens in a repository: an issue or pull request gets a label, an issue or pull request is opened by an account you list, or a CI run finishes. marotte watches the repository through a forge connection from the **Sources** tab, by polling it. It needs no webhook, so it works for a marotte the forge cannot reach.
+A workflow can start itself when something happens in a repository: an issue or pull request gets a label, an issue or pull request is opened by an account you list, or a CI run finishes. marotte watches the repository through a forge connection from **Forge accounts** on the **Integrations** tab in **Settings**, by polling it. It needs no webhook, so it works for a marotte the forge cannot reach.
 
 ## Adding a rule
 
 On the **Workflows** panel of the `/docs` page, open **Run when…** on the workflow's row. The button counts the enabled rules when there is more than one, as in "Run when… 2". **Add a rule** offers **On a schedule**, the schedule picker, and **When something happens on a forge**, the event form:
 
-1. **Connection**: one of the connections the **Sources** tab lists. GitHub, GitLab, Gitea, Forgejo and Codeberg connections work.
+1. **Connection**: one of the connections **Integrations** lists. GitHub, GitLab, Gitea, Forgejo and Codeberg connections work.
 2. **Repository**: `owner/name`, or a GitLab group path.
 3. **When**: "an issue gets a label", "a pull request gets a label", "an issue is opened by…", "a pull request is opened by…" or "a CI run finishes".
 4. The kind's own fields: the label; the accounts, one login per line; or the workflow file path, the branch and the results (success, failure, neutral) of a CI run.

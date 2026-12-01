@@ -1,0 +1,487 @@
+package sshhosts
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/marotte/internal/httpreply"
+)
+
+// Refusals a host-key operation answers with, besides ErrUnknownAlias and *InvalidError.
+var (
+	// ErrResolveFailed is ssh -G failing for an alias or resolving it to a host name marotte cannot pass on.
+	ErrResolveFailed = errors.New("ssh could not resolve this alias")
+	// ErrKeyMoved is a trust whose confirmed fingerprints are not the keys the host presents now.
+	ErrKeyMoved = errors.New("the host presents other keys than the ones confirmed")
+	// ErrStateMoved is a trust of a host whose keys are no longer new; StateMovedError carries the fresh scan.
+	ErrStateMoved = errors.New("the host's keys are no longer new")
+)
+
+// StateMovedError is a trust refused because a fresh scan is not ScanNew; Scan is that scan.
+type StateMovedError struct {
+	Scan Scan
+}
+
+func (e *StateMovedError) Error() string { return ErrStateMoved.Error() + ": " + string(e.Scan.State) }
+
+func (e *StateMovedError) Unwrap() error { return ErrStateMoved }
+
+const (
+	knownHostsName = "known_hosts"
+	resolveTimeout = 5 * time.Second
+	keyscanTimeout = 10 * time.Second
+	// loginTimeout covers ConnectTimeout=5 once per hop of a ProxyJump chain.
+	loginTimeout   = 20 * time.Second
+	maxFingerprint = 8
+	maxCaptureSize = 64 << 10
+	maxDetailBytes = 300
+	detailTimedOut = "timed out"
+)
+
+// resolved is the part of ssh -G's answer for an alias that host-key checks use.
+type resolved struct {
+	hostname string
+	jump     string
+	pattern  string
+	port     int
+	proxied  bool
+}
+
+// presentedKey is one host key as read from the wire, with its decoded blob.
+type presentedKey struct {
+	typ  string
+	b64  string
+	blob []byte
+}
+
+// requireAlias answers ErrUnknownAlias unless alias is a managed or hand-written host.
+func (s *Service) requireAlias(ctx context.Context, alias string) error {
+	root, err := s.openRoot(false)
+	if err != nil {
+		return err
+	}
+	if root == nil {
+		return ErrUnknownAlias
+	}
+	defer root.Close()
+	st := s.load(ctx, root)
+	if _, ok := findAlias(st.managed, alias); ok {
+		return nil
+	}
+	if _, ok := findAlias(st.hand, alias); ok {
+		return nil
+	}
+	if err := st.unreadable(); err != nil {
+		return err
+	}
+	return ErrUnknownAlias
+}
+
+// configPath is passed as -F so ssh reads only this Dir's config; that also skips /etc/ssh/ssh_config,
+// which an agent's plain ssh <alias> reads too.
+func (s *Service) configPath() string { return s.dir + "/" + configName }
+
+// runFailure maps a Runner error: a timeout of the run's own deadline is (true, nil), and a caller's cancel or a
+// missing binary is returned as the failure.
+func runFailure(parent context.Context, err error) (timedOut bool, failure error) {
+	if parent.Err() != nil {
+		return false, parent.Err()
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true, nil
+	}
+	return false, err
+}
+
+func (s *Service) resolve(ctx context.Context, alias string) (resolved, error) {
+	rctx, cancel := context.WithTimeout(ctx, resolveTimeout)
+	defer cancel()
+	out, err := s.runner.Run(rctx, BinSSH, []string{"-F", s.configPath(), "-G", "--", alias})
+	if err != nil {
+		if timedOut, ferr := runFailure(ctx, err); !timedOut {
+			return resolved{}, ferr
+		}
+		out = Output{Exit: -1}
+	}
+	if out.Exit != 0 {
+		s.logger.Info("ssh: alias did not resolve", "alias", alias, "exit", out.Exit, "stderr", lastLine(out.Stderr))
+		return resolved{}, fmt.Errorf("%w: ssh -G exited %d", ErrResolveFailed, out.Exit)
+	}
+	r, err := parseResolved(out.Stdout)
+	if err != nil {
+		s.logger.Info("ssh: alias did not resolve", "alias", alias, "error", err)
+		return resolved{}, fmt.Errorf("%w: %w", ErrResolveFailed, err)
+	}
+	return r, nil
+}
+
+// parseResolved reads ssh -G's "keyword value" lines. The pattern is the name ssh records the host under in
+// known_hosts: HostKeyAlias as is, else the host name, bracketed with its port when that is not 22.
+func parseResolved(stdout []byte) (resolved, error) {
+	values := map[string]string{}
+	for line := range strings.SplitSeq(string(stdout), "\n") {
+		kw, v, _ := strings.Cut(strings.TrimRight(line, "\r"), " ")
+		if _, dup := values[kw]; !dup {
+			values[kw] = v
+		}
+	}
+	hostname, err := parseHostName(values["hostname"])
+	if err != nil {
+		return resolved{}, fmt.Errorf("hostname: %w", err)
+	}
+	port, err := strconv.Atoi(values["port"])
+	if err != nil || validPort(port) != nil {
+		return resolved{}, errors.New("port: not a port from 1 to 65535")
+	}
+	r := resolved{hostname: hostname, port: port, jump: values["proxyjump"], pattern: hostname}
+	if pc := values["proxycommand"]; r.jump != "" || (pc != "" && pc != "none") {
+		r.proxied = true
+	}
+	switch alias := values["hostkeyalias"]; {
+	case alias != "":
+		if !plainTokenRE.MatchString(alias) {
+			return resolved{}, errors.New("hostkeyalias: not one plain name")
+		}
+		r.pattern = alias
+	case port != 22:
+		r.pattern = "[" + hostname + "]:" + strconv.Itoa(port)
+	}
+	return r, nil
+}
+
+// parseHostKeyLines reads the key of each "host type base64" line, skipping comments, markers and duplicates.
+func parseHostKeyLines(data []byte) []presentedKey {
+	var keys []presentedKey
+	for line := range strings.SplitSeq(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 || strings.HasPrefix(f[0], "#") || strings.HasPrefix(f[0], "@") {
+			continue
+		}
+		typ, blob, ok := parsePublicKey(f[1] + " " + f[2])
+		if !ok || slices.ContainsFunc(keys, func(k presentedKey) bool { return bytes.Equal(k.blob, blob) }) {
+			continue
+		}
+		keys = append(keys, presentedKey{typ: typ, b64: f[2], blob: blob})
+	}
+	return keys
+}
+
+// presented reads the keys the host behind r offers. A host behind a proxy cannot be reached by ssh-keyscan, so
+// its key is captured by a login that authenticates with nothing and records the key in a throwaway file.
+func (s *Service) presented(ctx context.Context, alias string, r resolved) ([]presentedKey, string, error) {
+	if r.proxied {
+		return s.capture(ctx, alias, r)
+	}
+	kctx, cancel := context.WithTimeout(ctx, keyscanTimeout)
+	defer cancel()
+	args := []string{"-T", "5", "-p", strconv.Itoa(r.port), "-t", "ed25519,ecdsa,rsa", "--", r.hostname}
+	out, err := s.runner.Run(kctx, BinKeyscan, args)
+	if err != nil {
+		if timedOut, ferr := runFailure(ctx, err); !timedOut {
+			return nil, "", ferr
+		}
+		return nil, detailTimedOut, nil
+	}
+	return parseHostKeyLines(out.Stdout), lastLine(out.Stderr), nil
+}
+
+func (s *Service) capture(ctx context.Context, alias string, r resolved) ([]presentedKey, string, error) {
+	tmp, err := os.MkdirTemp("", "marotte-ssh-scan-")
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() {
+		if rmErr := os.RemoveAll(tmp); rmErr != nil {
+			s.logger.Warn("ssh: scan directory left behind", "path", tmp, "error", rmErr)
+		}
+	}()
+	kh := filepath.Join(tmp, "kh")
+	cctx, cancel := context.WithTimeout(ctx, loginTimeout)
+	defer cancel()
+	out, err := s.runner.Run(cctx, BinSSH, []string{
+		"-F", s.configPath(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
+		"-o", "UserKnownHostsFile=" + kh, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HashKnownHosts=no",
+		"-o", "UpdateHostKeys=no", "-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no",
+		"-o", "KbdInteractiveAuthentication=no", "-o", "GSSAPIAuthentication=no", "-o", "HostbasedAuthentication=no",
+		"--", alias, "true",
+	})
+	detail := lastLine(out.Stderr)
+	if err != nil {
+		if timedOut, ferr := runFailure(ctx, err); !timedOut {
+			return nil, "", ferr
+		}
+		detail = detailTimedOut
+	}
+	data, rerr := filesafe.ReadBounded(ctx, kh, maxCaptureSize)
+	if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+		return nil, "", rerr
+	}
+	keys := parseHostKeyLines(data)
+	if len(keys) == 0 && r.jump != "" {
+		// The jump hop checks its key against the real known_hosts, so an unpinned jump host blocks the capture.
+		detail = "no host key read through " + r.jump + "; test that host first, its key must be pinned: " + detail
+	}
+	return keys, detail, nil
+}
+
+// pinnedLines is ssh-keygen -F's answer for pattern in known_hosts, hashed lines included: the plain key lines
+// and the @revoked ones. @cert-authority lines are left out.
+func (s *Service) pinnedLines(ctx context.Context, pattern string) (pinned, revoked []presentedKey, err error) {
+	root, err := s.openRoot(false)
+	if err != nil || root == nil {
+		return nil, nil, err
+	}
+	fi, err := root.Lstat(knownHostsName)
+	root.Close()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("%s is not a regular file", knownHostsName)
+	}
+	kctx, cancel := context.WithTimeout(ctx, keygenTimeout)
+	defer cancel()
+	out, err := s.runner.Run(kctx, BinKeygen, []string{"-F", pattern, "-f", s.dir + "/" + knownHostsName})
+	if err != nil {
+		return nil, nil, fmt.Errorf("ssh-keygen -F: %w", err)
+	}
+	// Exit 1 is no line found.
+	if out.Exit != 0 && out.Exit != 1 {
+		return nil, nil, fmt.Errorf("ssh-keygen -F exited %d: %s", out.Exit, lastLine(out.Stderr))
+	}
+	for line := range strings.SplitSeq(string(out.Stdout), "\n") {
+		if rest, ok := strings.CutPrefix(line, "@revoked "); ok {
+			revoked = append(revoked, parseHostKeyLines([]byte(rest))...)
+		} else if !strings.HasPrefix(line, "@") {
+			pinned = append(pinned, parseHostKeyLines([]byte(line))...)
+		}
+	}
+	return pinned, revoked, nil
+}
+
+// compare is the state of the presented keys against known_hosts, by ssh's own rule: a revoked key or a presented
+// type pinned only with other keys is a changed host, and one matching key with no such mismatch is pinned.
+func compare(keys, pinned, revoked []presentedKey) ScanState {
+	matched, mismatched := false, false
+	for _, k := range keys {
+		if slices.ContainsFunc(revoked, func(r presentedKey) bool { return bytes.Equal(r.blob, k.blob) }) {
+			return ScanRevoked
+		}
+		sameType, match := false, false
+		for _, p := range pinned {
+			if p.typ == k.typ {
+				sameType = true
+				match = match || bytes.Equal(p.blob, k.blob)
+			}
+		}
+		matched = matched || match
+		mismatched = mismatched || (sameType && !match)
+	}
+	switch {
+	case len(pinned) == 0:
+		return ScanNew
+	case matched && !mismatched:
+		return ScanPinned
+	}
+	return ScanChanged
+}
+
+// scanResolved scans the host behind r, returning the keys it presented for Trust to append.
+func (s *Service) scanResolved(ctx context.Context, alias string, r resolved) (Scan, []presentedKey, error) {
+	keys, detail, err := s.presented(ctx, alias, r)
+	if err != nil {
+		return Scan{}, nil, err
+	}
+	scan := Scan{HostPattern: r.pattern, Keys: make([]HostKey, 0, len(keys))}
+	for _, k := range keys {
+		scan.Keys = append(scan.Keys, HostKey{Type: k.typ, Fingerprint: fingerprint(k.blob)})
+	}
+	if len(keys) == 0 {
+		scan.State, scan.Detail = ScanUnreachable, textsafe.SanitizeSingleLineBounded(detail, maxDetailBytes)
+		return scan, nil, nil
+	}
+	pinned, revoked, err := s.pinnedLines(ctx, r.pattern)
+	if err != nil {
+		return Scan{}, nil, err
+	}
+	scan.State = compare(keys, pinned, revoked)
+	return scan, keys, nil
+}
+
+// Scan reads the host keys alias presents and compares them with known_hosts. A host that answers with no key is
+// ScanUnreachable with a nil error. It answers ErrUnknownAlias, ErrResolveFailed or ErrSSHUnavailable.
+func (s *Service) Scan(ctx context.Context, alias string) (Scan, error) {
+	if err := s.requireAlias(ctx, alias); err != nil {
+		return Scan{}, err
+	}
+	r, err := s.resolve(ctx, alias)
+	if err != nil {
+		return Scan{}, err
+	}
+	scan, _, err := s.scanResolved(ctx, alias, r)
+	return scan, err
+}
+
+func fingerprintFields(fps []string) []httpreply.FieldError {
+	if len(fps) == 0 || len(fps) > maxFingerprint {
+		return []httpreply.FieldError{{Field: "fingerprints", Error: "confirm 1 to 8 fingerprints"}}
+	}
+	for _, fp := range fps {
+		if err := validFingerprint(fp); err != nil {
+			return []httpreply.FieldError{{Field: "fingerprints", Error: err.Error()}}
+		}
+	}
+	return nil
+}
+
+// Trust appends the keys alias presents to known_hosts once a fresh scan finds them new and their fingerprints are
+// exactly fps, the ones the person confirmed. No existing line changes. It answers *InvalidError, ErrUnknownAlias,
+// ErrResolveFailed, ErrSSHUnavailable, ErrKeyMoved or a *StateMovedError.
+func (s *Service) Trust(ctx context.Context, alias string, fps []string) (Scan, error) {
+	if fields := fingerprintFields(fps); fields != nil {
+		return Scan{}, &InvalidError{Fields: fields}
+	}
+	if err := s.requireAlias(ctx, alias); err != nil {
+		return Scan{}, err
+	}
+	r, err := s.resolve(ctx, alias)
+	if err != nil {
+		return Scan{}, err
+	}
+	scan, keys, err := s.scanResolved(ctx, alias, r)
+	if err != nil {
+		return Scan{}, err
+	}
+	if scan.State != ScanNew {
+		return Scan{}, &StateMovedError{Scan: scan}
+	}
+	got := make([]string, 0, len(scan.Keys))
+	for _, k := range scan.Keys {
+		got = append(got, k.Fingerprint)
+	}
+	want := slices.Clone(fps)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, slices.Compact(want)) {
+		return Scan{}, ErrKeyMoved
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// The scan ran unlocked; another trust or ssh itself may have pinned the host since.
+	pinned, revoked, err := s.pinnedLines(ctx, r.pattern)
+	if err != nil {
+		return Scan{}, err
+	}
+	if state := compare(keys, pinned, revoked); state != ScanNew {
+		scan.State = state
+		return Scan{}, &StateMovedError{Scan: scan}
+	}
+	if err := s.appendKnownHosts(r.pattern, keys); err != nil {
+		return Scan{}, err
+	}
+	s.logger.Info("ssh: host key pinned", "alias", alias, "host", r.pattern)
+	scan.State = ScanPinned
+	return scan, nil
+}
+
+// appendKnownHosts adds one line per key at the end of known_hosts, creating it 0600. It never follows a symlink
+// and never truncates, so every existing line, hashed or not, stays byte for byte.
+func (s *Service) appendKnownHosts(pattern string, keys []presentedKey) error {
+	root, err := s.openRoot(true)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(knownHostsName, os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		s.logger.Error("ssh: known_hosts open failed", "path", knownHostsName, "error", err)
+		return fmt.Errorf("open %s: %w", knownHostsName, err)
+	}
+	var b bytes.Buffer
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a regular file", knownHostsName)
+	}
+	if err == nil && fi.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err = f.ReadAt(last, fi.Size()-1); err == nil && last[0] != '\n' {
+			b.WriteByte('\n')
+		}
+	}
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s %s %s\n", pattern, k.typ, base64.StdEncoding.EncodeToString(k.blob))
+	}
+	if err == nil {
+		_, err = f.Write(b.Bytes())
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		s.logger.Error("ssh: known_hosts append failed", "path", knownHostsName, "error", err)
+		return fmt.Errorf("append %s: %w", knownHostsName, err)
+	}
+	return nil
+}
+
+// checkMarkers maps ssh's stderr to a CheckCode, first match wins: a changed or revoked key's warning also ends
+// "Host key verification failed".
+var checkMarkers = []struct {
+	code    CheckCode
+	markers []string
+}{
+	{CheckHostKeyChanged, []string{"REMOTE HOST IDENTIFICATION HAS CHANGED", "REVOKED HOST KEY"}},
+	{CheckHostKeyUnknown, []string{"Host key verification failed", "host key is known"}},
+	{CheckAuthRefused, []string{"Permission denied", "No more authentication methods"}},
+	{CheckUnreachable, []string{
+		"timed out", "Connection refused", "No route to host", "Could not resolve hostname", "Network is unreachable",
+	}},
+}
+
+func classify(stderr string) CheckCode {
+	for _, c := range checkMarkers {
+		for _, m := range c.markers {
+			if strings.Contains(stderr, m) {
+				return c.code
+			}
+		}
+	}
+	return CheckFailed
+}
+
+// Check runs "true" on alias in batch mode against the pinned known_hosts only. A refused or failed login is a
+// CheckResult with a nil error. It answers ErrUnknownAlias, ErrConfigUnreadable or ErrSSHUnavailable.
+func (s *Service) Check(ctx context.Context, alias string) (CheckResult, error) {
+	if err := s.requireAlias(ctx, alias); err != nil {
+		return CheckResult{}, err
+	}
+	cctx, cancel := context.WithTimeout(ctx, loginTimeout)
+	defer cancel()
+	out, err := s.runner.Run(cctx, BinSSH, []string{
+		"-F", s.configPath(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes",
+		"-o", "UserKnownHostsFile=" + s.dir + "/" + knownHostsName, "--", alias, "true",
+	})
+	if err != nil {
+		if timedOut, ferr := runFailure(ctx, err); !timedOut {
+			return CheckResult{}, ferr
+		}
+		return CheckResult{Code: CheckUnreachable, Detail: detailTimedOut}, nil
+	}
+	if out.Exit == 0 {
+		return CheckResult{Code: CheckOK}, nil
+	}
+	return CheckResult{Code: classify(string(out.Stderr)), Detail: lastLine(out.Stderr)}, nil
+}

@@ -195,7 +195,7 @@ marotte drops credential-looking names from the kiro-cli process and logs which 
 
 An MCP server's settings can name a variable as `${NAME}`, which kiro-cli fills from the screened copy. A dropped name, or one that is not set, reaches the server as literal text. [MCP servers](features.md#mcp-servers) describes how the server's row names each such reference.
 
-Keep credentials out of the container environment anyway. Forge credentials belong in the git panel's Sources tab, which keeps them in marotte's own store. If a variable only looks like a credential, name it:
+Keep credentials out of the container environment anyway. Forge credentials belong under **Forge accounts** on the **Integrations** tab in **Settings**, which keeps them in marotte's own store. If a variable only looks like a credential, name it:
 
 ```yaml
 environment:
@@ -272,6 +272,7 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 | `/config/chats/` | Chat history, one folder per chat |
 | `/config/signin.json` | marotte's Kiro sign-in, readable only by the container's user |
 | `/config/home/` | The container's home folder: SSH keys, git settings, build caches, and the separate sign-in of a `kiro-cli` you run in the terminal |
+| `/config/home/.ssh/` | SSH keys and client files. `config` is yours, and marotte only adds `Include config.d/*.conf` at its top when the file does not already start with that line. `config.d/marotte.conf` is marotte's, written from **SSH hosts** on the **Integrations** tab in **Settings** and rewritten whole on each change. marotte only appends to `known_hosts`, and **Generate key** and **Import a key** write a new key pair beside them |
 | `/config/home/.kiro/` | kiro-cli's sessions, settings, steering, agents and logs |
 | `/config/home/.kiro/bots/` | One folder per Bot, named by its chat, holding the Bot's notes in `memory.md` while its memory is on. Only that Bot's own sessions can read or write it through the agent's file tools. Turning memory off keeps the notes. Deleting the Bot removes its folder, and a folder whose Bot no longer exists is removed the next time marotte starts |
 | `/config/tools/` | Installed tools. `bin/` and `go/bin/` are on the `PATH` of the server and the agent, so link any other binary into `bin/`. A login shell marotte starts searches them too, and a `docker exec` login shell searches the default `/config/tools` ([How kiro-cli is installed](how-it-works.md#how-kiro-cli-is-installed)) |

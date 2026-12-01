@@ -27,7 +27,7 @@ func TestCheckEventRule_ARefusalQuotesNeitherTheConnectionNorTheRepository(t *te
 				ev.Connection = MakeID(KindGitHub, marker+".test")
 				return ev
 			},
-			want: "Connect this rule's forge in Sources first",
+			want: "Connect this rule's forge in Settings → Integrations first",
 		},
 		"an unreadable repository": {
 			core: &ruleCheckCore{affErr: &forgeapi.Error{Op: "RepoAffordances", Kind: forgeapi.KindNotFound, Status: 404}},

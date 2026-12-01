@@ -523,7 +523,7 @@ function paintInner(): void {
     root.innerHTML = renderEmptyState({
       icon: ICON_REPO_EMPTY,
       title: "No repositories cloned",
-      hint: "Open the <strong>Sources</strong> tab to clone one.",
+      hint: "Clone one from <strong>Settings → Integrations</strong>.",
     });
     return;
   }

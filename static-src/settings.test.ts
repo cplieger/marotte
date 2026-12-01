@@ -132,6 +132,10 @@ vi.mock("./permissions-ui.js", () => ({
 vi.mock("./mcp-ui.js", () => ({
   initMCP: undefined,
 }));
+vi.mock("./settings-integrations.js", () => ({
+  initIntegrationsPanel: undefined,
+  loadIntegrationsPanel: undefined,
+}));
 vi.mock("./knowledge.js", () => ({
   initKnowledge: undefined,
   loadKnowledge: undefined,

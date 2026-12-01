@@ -1,0 +1,432 @@
+package sshhosts
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func newHTTPFixture(t *testing.T) (*http.ServeMux, *Service, string, *fakeRunner) {
+	t.Helper()
+	s, dir, fake := newScanService(t)
+	mux := http.NewServeMux()
+	NewHTTPHandler(s).RegisterRoutes(mux)
+	return mux, s, dir, fake
+}
+
+func serve(t *testing.T, mux http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func jsonBody(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func decodeAs[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatalf("decode %T from %q: %v", v, rec.Body.String(), err)
+	}
+	return v
+}
+
+// privateLines are the base64 body lines of a PEM-armoured private key file.
+func privateLines(t *testing.T, path string) []string {
+	t.Helper()
+	var out []string
+	for line := range strings.SplitSeq(readFile(t, path), "\n") {
+		if line != "" && !strings.HasPrefix(line, "-----") {
+			out = append(out, line)
+		}
+	}
+	if len(out) == 0 {
+		t.Fatalf("%s holds no key body", path)
+	}
+	return out
+}
+
+func TestNoAnswerCarriesPrivateKey(t *testing.T) {
+	t.Parallel()
+	mux, _, dir, fake := newHTTPFixture(t)
+	fixture := fixtureKey(t, "")
+	hostKey := newHostKey(t, "ed25519")
+	scriptSSH(fake, resolvedAs("192.168.1.77", "22"), func([]string) (Output, error) { return Output{}, nil })
+	scriptKeyscan(fake, "192.168.1.77", hostKey)
+
+	secrets := privateLines(t, fixture)
+	var answers []*httptest.ResponseRecorder
+	step := func(method, path, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := serve(t, mux, method, path, body)
+		if rec.Code != want {
+			t.Fatalf("%s %s = %d %s, want %d", method, path, rec.Code, rec.Body.String(), want)
+		}
+		answers = append(answers, rec)
+		return rec
+	}
+
+	gen := decodeAs[Key](t, step(http.MethodPost, "/api/ssh/keys", `{"name":"web1_ed25519"}`, http.StatusCreated))
+	if want := keygenFingerprint(t, filepath.Join(dir, "web1_ed25519.pub")); gen.Name != "web1_ed25519" || gen.Fingerprint != want {
+		t.Errorf("generated key = %+v, want web1_ed25519 with %s", gen, want)
+	}
+	if want := strings.TrimSpace(readFile(t, filepath.Join(dir, "web1_ed25519.pub"))); gen.PublicKey != want {
+		t.Errorf("public_key = %q, want the .pub line %q", gen.PublicKey, want)
+	}
+	secrets = append(secrets, privateLines(t, filepath.Join(dir, "web1_ed25519"))...)
+
+	imp := decodeAs[Key](t, step(http.MethodPost, "/api/ssh/keys",
+		jsonBody(t, map[string]string{"name": "imported", "private_key": readFile(t, fixture)}), http.StatusCreated))
+	if want := keygenFingerprint(t, fixture+".pub"); imp.Fingerprint != want {
+		t.Errorf("imported fingerprint = %s, want %s", imp.Fingerprint, want)
+	}
+	if got, want := readFile(t, filepath.Join(dir, "imported")), readFile(t, fixture); got != want {
+		t.Error("the imported private key on disk differs from the one sent")
+	}
+
+	view := decodeAs[View](t, step(http.MethodGet, "/api/ssh", "", http.StatusOK))
+	if len(view.Keys) != 2 || findHost(t, view, "borgcube").HandWritten != true {
+		t.Errorf("view = %+v, want two keys and the hand-written borgcube", view)
+	}
+
+	saved := decodeAs[View](t, step(http.MethodPost, "/api/ssh/hosts", jsonBody(t, HostInput{
+		Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "web1_ed25519", ProxyJump: "borgcube", Note: "Staging",
+	}), http.StatusOK))
+	if h := findHost(t, saved, "web1"); h.IdentityFile != dir+"/web1_ed25519" || h.ProxyJump != "borgcube" {
+		t.Errorf("saved web1 = %+v", h)
+	}
+
+	scan := decodeAs[Scan](t, step(http.MethodPost, "/api/ssh/hosts/borgcube/scan", "", http.StatusOK))
+	if scan.State != ScanNew || !slices.Equal(scan.Keys, []HostKey{hostKey.hostKey()}) {
+		t.Fatalf("scan = %+v, want new with %s", scan, hostKey.fp)
+	}
+	pinned := decodeAs[Scan](t, step(http.MethodPost, "/api/ssh/hosts/borgcube/trust",
+		jsonBody(t, map[string][]string{"fingerprints": {hostKey.fp}}), http.StatusOK))
+	if pinned.State != ScanPinned {
+		t.Errorf("trust state = %q, want pinned", pinned.State)
+	}
+	if check := decodeAs[CheckResult](t, step(http.MethodPost, "/api/ssh/hosts/borgcube/check", "", http.StatusOK)); check.Code != CheckOK {
+		t.Errorf("check = %+v, want ok", check)
+	}
+
+	step(http.MethodDelete, "/api/ssh/hosts/web1", "", http.StatusNoContent)
+	step(http.MethodDelete, "/api/ssh/keys/web1_ed25519", "", http.StatusNoContent)
+	step(http.MethodDelete, "/api/ssh/keys/imported", "", http.StatusNoContent)
+	if _, err := os.Stat(filepath.Join(dir, "imported")); !os.IsNotExist(err) {
+		t.Errorf("imported private key still on disk: %v", err)
+	}
+
+	for i, rec := range answers {
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("answer %d Cache-Control = %q, want no-store", i, got)
+		}
+		body := rec.Body.String()
+		if strings.Contains(body, "PRIVATE KEY") {
+			t.Errorf("answer %d carries private key armour: %s", i, body)
+		}
+		for _, line := range secrets {
+			if strings.Contains(body, line) {
+				t.Errorf("answer %d carries a private key line", i)
+			}
+		}
+	}
+}
+
+// fieldNames reads a 400 fields envelope, failing unless the answer is one.
+func fieldNames(t *testing.T, rec *httptest.ResponseRecorder) map[string]string {
+	t.Helper()
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	body := decodeAs[struct {
+		Error  string `json:"error"`
+		Fields []struct {
+			Field string `json:"field"`
+			Error string `json:"error"`
+		} `json:"fields"`
+	}](t, rec)
+	out := map[string]string{}
+	for _, f := range body.Fields {
+		out[f.Field] = f.Error
+	}
+	if body.Error == "" || len(out) == 0 {
+		t.Fatalf("body %s is not a fields envelope", rec.Body.String())
+	}
+	return out
+}
+
+func TestHTTPFieldErrors(t *testing.T) {
+	t.Parallel()
+	mux, _, _, fake := newHTTPFixture(t)
+
+	t.Run("host", func(t *testing.T) {
+		t.Parallel()
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts", jsonBody(t, HostInput{
+			Alias: "Bad Alias", HostName: "a b", User: "-x", Port: 0, Key: "nope", ProxyJump: "ghost", Note: "x\u202e",
+		}))
+		got := fieldNames(t, rec)
+		for _, field := range []string{"alias", "hostname", "user", "port", "key", "proxy_jump", "note"} {
+			if _, ok := got[field]; !ok {
+				t.Errorf("fields %v lack %s", got, field)
+			}
+		}
+		if strings.Contains(rec.Body.String(), "Bad Alias") {
+			t.Errorf("refusal echoes the refused alias: %s", rec.Body.String())
+		}
+	})
+	t.Run("key name", func(t *testing.T) {
+		t.Parallel()
+		if got := fieldNames(t, serve(t, mux, http.MethodPost, "/api/ssh/keys", `{"name":"../x"}`)); got["name"] == "" {
+			t.Errorf("fields = %v, want name", got)
+		}
+	})
+	t.Run("garbage private key", func(t *testing.T) {
+		t.Parallel()
+		got := fieldNames(t, serve(t, mux, http.MethodPost, "/api/ssh/keys", `{"name":"junk","private_key":"not a key"}`))
+		if got[fieldPrivateKey] != errPrivateKeyShape {
+			t.Errorf("fields = %v, want private_key %q", got, errPrivateKeyShape)
+		}
+	})
+	t.Run("empty private key is an import", func(t *testing.T) {
+		t.Parallel()
+		got := fieldNames(t, serve(t, mux, http.MethodPost, "/api/ssh/keys", `{"name":"empty","private_key":""}`))
+		if got[fieldPrivateKey] == "" {
+			t.Errorf("fields = %v, want private_key", got)
+		}
+	})
+	t.Run("private key over 16 KiB", func(t *testing.T) {
+		t.Parallel()
+		body := jsonBody(t, map[string]string{"name": "big", "private_key": strings.Repeat("A", 20<<10)})
+		if got := fieldNames(t, serve(t, mux, http.MethodPost, "/api/ssh/keys", body)); got[fieldPrivateKey] == "" {
+			t.Errorf("fields = %v, want private_key", got)
+		}
+	})
+	t.Run("fingerprints", func(t *testing.T) {
+		t.Parallel()
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust", `{"fingerprints":["SHA256:short"]}`)
+		if got := fieldNames(t, rec); got["fingerprints"] == "" {
+			t.Errorf("fields = %v, want fingerprints", got)
+		}
+	})
+	if calls := fake.callsOf(BinSSH); len(calls) != 0 {
+		t.Errorf("a refused request ran ssh: %q", calls)
+	}
+}
+
+func TestHTTPBodyRefusals(t *testing.T) {
+	t.Parallel()
+	mux, _, _, _ := newHTTPFixture(t)
+	cases := []struct {
+		name, path, body, contentType string
+		want                          int
+	}{
+		{"keys body over 32 KiB", "/api/ssh/keys", jsonBody(t, map[string]string{"name": "big", "private_key": strings.Repeat("A", 40<<10)}), "application/json", http.StatusRequestEntityTooLarge},
+		{"malformed json", "/api/ssh/hosts", `{`, "application/json", http.StatusBadRequest},
+		{"trailing data", "/api/ssh/keys", `{"name":"a"}{"name":"b"}`, "application/json", http.StatusBadRequest},
+		{"not json", "/api/ssh/hosts", `{}`, "text/plain", http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, c.path, strings.NewReader(c.body))
+			req.Header.Set("Content-Type", c.contentType)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != c.want {
+				t.Errorf("status = %d %s, want %d", rec.Code, rec.Body.String(), c.want)
+			}
+		})
+	}
+}
+
+// newRefusalFixture holds the hand-written borgcube, the key k1, web1 on k1 jumping through borgcube, and web2 on
+// k1 jumping through web1.
+func newRefusalFixture(t *testing.T) (http.Handler, string, *fakeRunner) {
+	t.Helper()
+	mux, s, dir, fake := newHTTPFixture(t)
+	plantKeyFiles(t, dir, "k1")
+	for _, in := range []HostInput{
+		{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "k1", ProxyJump: "borgcube"},
+		{Alias: "web2", HostName: "10.0.0.6", User: "deploy", Port: 22, Key: "k1", ProxyJump: "web1"},
+	} {
+		if _, err := s.SaveHost(t.Context(), &in); err != nil {
+			t.Fatalf("SaveHost %s: %v", in.Alias, err)
+		}
+	}
+	return mux, dir, fake
+}
+
+func TestHTTPRefusals(t *testing.T) {
+	t.Parallel()
+	mux, _, _ := newRefusalFixture(t)
+	host := func(alias string, replace bool) string {
+		return jsonBody(t, HostInput{Alias: alias, HostName: "10.0.0.9", User: "deploy", Port: 22, Key: "k1", Replace: replace})
+	}
+	cases := []struct {
+		name, method, path, body string
+		status                   int
+		code                     Reason
+		usedBy                   []string
+	}{
+		{"alias taken", http.MethodPost, "/api/ssh/hosts", host("web1", false), http.StatusConflict, ReasonAliasTaken, nil},
+		{"hand-written alias taken", http.MethodPost, "/api/ssh/hosts", host("borgcube", false), http.StatusConflict, ReasonAliasTaken, nil},
+		{"replace hand-written", http.MethodPost, "/api/ssh/hosts", host("borgcube", true), http.StatusConflict, ReasonHandWritten, nil},
+		{"replace unknown", http.MethodPost, "/api/ssh/hosts", host("ghost", true), http.StatusNotFound, ReasonUnknownAlias, nil},
+		{"remove hand-written", http.MethodDelete, "/api/ssh/hosts/borgcube", "", http.StatusConflict, ReasonHandWritten, nil},
+		{"remove unknown", http.MethodDelete, "/api/ssh/hosts/ghost", "", http.StatusNotFound, ReasonUnknownAlias, nil},
+		{"remove jump in use", http.MethodDelete, "/api/ssh/hosts/web1", "", http.StatusConflict, ReasonJumpInUse, []string{"web2"}},
+		{"key exists", http.MethodPost, "/api/ssh/keys", `{"name":"k1"}`, http.StatusConflict, ReasonKeyExists, nil},
+		{"delete unknown key", http.MethodDelete, "/api/ssh/keys/ghost", "", http.StatusNotFound, ReasonUnknownKey, nil},
+		{"delete key in use", http.MethodDelete, "/api/ssh/keys/k1", "", http.StatusConflict, ReasonKeyInUse, []string{"web1", "web2"}},
+		{"scan unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/scan", "", http.StatusNotFound, ReasonUnknownAlias, nil},
+		{"check unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/check", "", http.StatusNotFound, ReasonUnknownAlias, nil},
+		{"trust unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/trust", `{"fingerprints":["SHA256:` + strings.Repeat("A", 43) + `"]}`, http.StatusNotFound, ReasonUnknownAlias, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			rec := serve(t, mux, c.method, c.path, c.body)
+			if rec.Code != c.status {
+				t.Fatalf("status = %d %s, want %d", rec.Code, rec.Body.String(), c.status)
+			}
+			got := decodeAs[Refusal](t, rec)
+			if got.Code != c.code || got.Error == "" || !slices.Equal(got.UsedBy, c.usedBy) {
+				t.Errorf("refusal = %+v, want code %s used_by %v", got, c.code, c.usedBy)
+			}
+			if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", cc)
+			}
+		})
+	}
+}
+
+func TestHTTPRouting(t *testing.T) {
+	t.Parallel()
+	mux, _, _ := newRefusalFixture(t)
+	cases := []struct {
+		name, method, path string
+		status             int
+		allow              string
+	}{
+		{"view method", http.MethodPut, "/api/ssh", http.StatusMethodNotAllowed, "GET"},
+		{"keys method", http.MethodGet, "/api/ssh/keys", http.StatusMethodNotAllowed, "POST"},
+		{"key method", http.MethodGet, "/api/ssh/keys/k1", http.StatusMethodNotAllowed, "DELETE"},
+		{"hosts method", http.MethodGet, "/api/ssh/hosts", http.StatusMethodNotAllowed, "POST"},
+		{"host method", http.MethodGet, "/api/ssh/hosts/web1", http.StatusMethodNotAllowed, "DELETE"},
+		{"op method", http.MethodGet, "/api/ssh/hosts/web1/scan", http.StatusMethodNotAllowed, "POST"},
+		{"unknown op", http.MethodPost, "/api/ssh/hosts/web1/exec", http.StatusNotFound, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			rec := serve(t, mux, c.method, c.path, "")
+			if rec.Code != c.status || rec.Header().Get("Allow") != c.allow {
+				t.Errorf("%s %s = %d Allow %q, want %d Allow %q", c.method, c.path, rec.Code, rec.Header().Get("Allow"), c.status, c.allow)
+			}
+		})
+	}
+}
+
+func TestHTTPHostKeyRefusals(t *testing.T) {
+	t.Parallel()
+	k := newHostKey(t, "ed25519")
+	trust := func(fp string) string { return jsonBody(t, map[string][]string{"fingerprints": {fp}}) }
+
+	t.Run("state moved", func(t *testing.T) {
+		t.Parallel()
+		mux, _, dir, fake := newHTTPFixture(t)
+		writeFile(t, knownHostsPath(dir), "192.168.1.77 "+k.line+"\n", 0o600)
+		scriptSSH(fake, resolvedAs("192.168.1.77", "22"), nil)
+		scriptKeyscan(fake, "192.168.1.77", k)
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust", trust(k.fp))
+		got := decodeAs[Refusal](t, rec)
+		if rec.Code != http.StatusConflict || got.Code != ReasonStateMoved || got.Scan == nil || got.Scan.State != ScanPinned {
+			t.Errorf("trust = %d %s, want 409 state_moved with the pinned scan", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("key moved", func(t *testing.T) {
+		t.Parallel()
+		mux, _, dir, fake := newHTTPFixture(t)
+		scriptSSH(fake, resolvedAs("192.168.1.77", "22"), nil)
+		scriptKeyscan(fake, "192.168.1.77", k)
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/trust", trust(newHostKey(t, "ed25519").fp))
+		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusConflict || got.Code != ReasonKeyMoved {
+			t.Errorf("trust = %d %s, want 409 key_moved", rec.Code, rec.Body.String())
+		}
+		if _, err := os.Stat(knownHostsPath(dir)); !os.IsNotExist(err) {
+			t.Errorf("a refused trust wrote known_hosts: %v", err)
+		}
+	})
+	t.Run("ssh unavailable", func(t *testing.T) {
+		t.Parallel()
+		mux, _, _, fake := newHTTPFixture(t)
+		fake.script[BinSSH] = func([]string) (Output, error) { return Output{}, ErrSSHUnavailable }
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/check", "")
+		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusServiceUnavailable || got.Code != ReasonSSHUnavailable {
+			t.Errorf("check = %d %s, want 503 ssh_unavailable", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("resolve failed", func(t *testing.T) {
+		t.Parallel()
+		mux, _, _, fake := newHTTPFixture(t)
+		fake.script[BinSSH] = func([]string) (Output, error) { return Output{Exit: 255, Stderr: []byte("bad config\n")}, nil }
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/scan", "")
+		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusBadGateway || got.Code != ReasonResolveFailed {
+			t.Errorf("scan = %d %s, want 502 resolve_failed", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+func TestHTTPConfigUnreadableAndFailure(t *testing.T) {
+	t.Parallel()
+	in := jsonBody(t, HostInput{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "k1"})
+
+	t.Run("config unreadable", func(t *testing.T) {
+		t.Parallel()
+		mux, _, dir, _ := newHTTPFixture(t)
+		plantKeyFiles(t, dir, "k1")
+		real := filepath.Join(t.TempDir(), "real-config")
+		writeFile(t, real, handConfig, 0o600)
+		if err := os.Remove(filepath.Join(dir, "config")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(real, filepath.Join(dir, "config")); err != nil {
+			t.Fatal(err)
+		}
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts", in)
+		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusConflict || got.Code != ReasonConfigUnreadable {
+			t.Errorf("save = %d %s, want 409 config_unreadable", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("keygen failure", func(t *testing.T) {
+		t.Parallel()
+		mux, _, dir, fake := newHTTPFixture(t)
+		fake.script[BinKeygen] = func([]string) (Output, error) {
+			return Output{Exit: 1, Stderr: []byte("Saving key \"" + dir + "/.gen-x/k\" failed\n")}, nil
+		}
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/keys", `{"name":"web1"}`)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("generate = %d %s, want 500", rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), dir) || strings.Contains(rec.Body.String(), "exited") {
+			t.Errorf("500 body leaks the cause: %s", rec.Body.String())
+		}
+	})
+}

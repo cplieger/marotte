@@ -1,0 +1,137 @@
+package sshhosts
+
+// View is everything Settings → Integrations → SSH hosts shows. No field carries private key bytes.
+type View struct {
+	Keys     []Key     `json:"keys"`
+	Hosts    []Host    `json:"hosts"`
+	Problems []Problem `json:"problems"`
+}
+
+// Key is one key pair in the SSH directory, described by its public half only.
+type Key struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Fingerprint string `json:"fingerprint"`
+	// PublicKey is the .pub file's line.
+	PublicKey string   `json:"public_key"`
+	UsedBy    []string `json:"used_by"`
+}
+
+// Host is one alias ssh resolves. A managed host has Key set and IdentityFile is that key's path; a hand-written
+// one has Key "" and IdentityFile as its config line spells it.
+type Host struct {
+	Alias        string `json:"alias"`
+	HostName     string `json:"hostname"`
+	User         string `json:"user"`
+	Key          string `json:"key"`
+	IdentityFile string `json:"identity_file"`
+	ProxyJump    string `json:"proxy_jump"`
+	Note         string `json:"note"`
+	Port         int    `json:"port"`
+	HandWritten  bool   `json:"hand_written"`
+}
+
+// ProblemCode names why part of the SSH directory is missing from a View.
+type ProblemCode string
+
+// The ProblemCode values.
+const (
+	// ProblemConfigUnreadable is a config file that is not a regular file within the size cap; Subject is its path
+	// relative to the SSH directory.
+	ProblemConfigUnreadable ProblemCode = "config_unreadable"
+	// ProblemManagedBlockSkipped is a marotte.conf block that failed validation; Subject is its alias. The next
+	// save rewrites the file without it.
+	ProblemManagedBlockSkipped ProblemCode = "managed_block_skipped"
+)
+
+// Problem is one part of the SSH directory a View leaves out.
+type Problem struct {
+	Code    ProblemCode `json:"code"`
+	Subject string      `json:"subject"`
+}
+
+// ScanState is how the keys a host presents compare with its known_hosts lines.
+type ScanState string
+
+// The ScanState values. Only ScanNew may be trusted.
+const (
+	ScanNew         ScanState = "new"
+	ScanPinned      ScanState = "pinned"
+	ScanChanged     ScanState = "changed"
+	ScanRevoked     ScanState = "revoked"
+	ScanUnreachable ScanState = "unreachable"
+)
+
+// Scan is the host keys one alias presented. HostPattern is the name ssh looks the host up by in known_hosts.
+type Scan struct {
+	State       ScanState `json:"state"`
+	HostPattern string    `json:"host_pattern"`
+	// Detail is ssh's last stderr line when no key was read.
+	Detail string    `json:"detail"`
+	Keys   []HostKey `json:"keys"`
+}
+
+// HostKey is one host key, by type and SHA256 fingerprint.
+type HostKey struct {
+	Type        string `json:"type"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+// CheckCode is the outcome of one batch-mode ssh login.
+type CheckCode string
+
+// The CheckCode values.
+const (
+	CheckOK             CheckCode = "ok"
+	CheckAuthRefused    CheckCode = "auth_refused"
+	CheckHostKeyUnknown CheckCode = "host_key_unknown"
+	CheckHostKeyChanged CheckCode = "host_key_changed"
+	CheckUnreachable    CheckCode = "unreachable"
+	CheckFailed         CheckCode = "failed"
+)
+
+// CheckResult is the result of a test login; Detail is ssh's last stderr line.
+type CheckResult struct {
+	Code   CheckCode `json:"code"`
+	Detail string    `json:"detail"`
+}
+
+// HostInput is a request to add a managed host, or with Replace to change an existing one.
+type HostInput struct {
+	Alias     string `json:"alias"`
+	HostName  string `json:"hostname"`
+	User      string `json:"user"`
+	Key       string `json:"key"`
+	ProxyJump string `json:"proxy_jump"`
+	Note      string `json:"note"`
+	Port      int    `json:"port"`
+	Replace   bool   `json:"replace"`
+}
+
+// Reason names why an /api/ssh request was refused.
+type Reason string
+
+// The Reason values.
+const (
+	ReasonAliasTaken       Reason = "alias_taken"
+	ReasonHandWritten      Reason = "hand_written"
+	ReasonUnknownAlias     Reason = "unknown_alias"
+	ReasonJumpInUse        Reason = "jump_in_use"
+	ReasonKeyExists        Reason = "key_exists"
+	ReasonUnknownKey       Reason = "unknown_key"
+	ReasonKeyInUse         Reason = "key_in_use"
+	ReasonConfigUnreadable Reason = "config_unreadable"
+	ReasonSSHUnavailable   Reason = "ssh_unavailable"
+	ReasonResolveFailed    Reason = "resolve_failed"
+	ReasonKeyMoved         Reason = "key_moved"
+	ReasonStateMoved       Reason = "state_moved"
+)
+
+// Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a removal (jump_in_use,
+// key_in_use); Scan is the fresh scan behind a state_moved trust.
+type Refusal struct {
+	Scan   *Scan    `json:"scan,omitempty"`
+	Error  string   `json:"error"`
+	Code   Reason   `json:"code"`
+	UsedBy []string `json:"used_by,omitempty"`
+}
