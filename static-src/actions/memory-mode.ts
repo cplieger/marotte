@@ -16,6 +16,7 @@ export const memoryModeError = stillOr("changing Memory", "Couldn't change Memor
 // No auto-retry: a timed-out write may have landed.
 export const setMemoryMode = apiAction<MemoryModeArgs, DeviceMemory>({
   name: "memory.mode",
+  effect: "write",
   scope: () => "memory.mode",
   request: (body) => ({ method: "PUT", path: "/api/memory/mode", body }),
   decode: (data) => decodeDeviceMemory(data),

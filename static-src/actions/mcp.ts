@@ -366,6 +366,7 @@ const IDP_API = `${MCP_API}/identity-provider`;
 
 export const saveIdentityProvider = apiAction<IdentityProvider, IdentityProvider>({
   name: "mcp.save_identity_provider",
+  effect: "write",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   scope: () => "mcp-identity-provider",
@@ -377,6 +378,7 @@ export const saveIdentityProvider = apiAction<IdentityProvider, IdentityProvider
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const removeIdentityProvider = apiAction<void, void>({
   name: "mcp.remove_identity_provider",
+  effect: "write",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   scope: () => "mcp-identity-provider",
@@ -388,6 +390,7 @@ export const removeIdentityProvider = apiAction<void, void>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const signInOrganization = apiAction<void, void>({
   name: "mcp.sign_in_organization",
+  effect: "write",
   // NO retry: kiro-cli starts a new browser round trip for each one.
   scope: () => "mcp-identity-provider-session",
   request: () => ({ method: "POST", path: `${IDP_API}/sign-in` }),
@@ -398,6 +401,7 @@ export const signInOrganization = apiAction<void, void>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const signOutOrganization = apiAction<void, void>({
   name: "mcp.sign_out_organization",
+  effect: "write",
   scope: () => "mcp-identity-provider-session",
   request: () => ({ method: "POST", path: `${IDP_API}/sign-out` }),
   error: "Could not sign out of the organization",

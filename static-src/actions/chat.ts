@@ -230,6 +230,7 @@ export const setChatMessaging = transportAction<
   { prev: boolean }
 >({
   name: "chat.set_messaging",
+  effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   command: ({ chatID, enabled }) => ({

@@ -26,6 +26,7 @@ const ELAPSED_TICK_MS = 5_000;
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
 const stopJob = apiAction<{ chatID: string; jobID: string }, void>({
   name: "jobs.stop",
+  effect: "write",
   request: ({ chatID, jobID }) => ({ method: "POST", path: jobPath(chatID, jobID, "cancel") }),
   error: false,
 });
