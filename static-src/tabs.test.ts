@@ -432,14 +432,14 @@ describe("openTab", () => {
     expect(getActiveTabId()).toBe(chatID("c"));
   });
 
-  // `(kind, ref)` uniqueness makes a second open idempotent; `created: false` emits no frame, so
-  // openTab resolves from the response.
+  // `(kind, ref)` uniqueness makes a second open idempotent, and the server answers one for an
+  // open row `created: false`, so the strip's own row is activated with no round trip.
   it("re-activates rather than opening a second tab for one subject", async () => {
     expect.assertions(3);
     await openChats("a", "b");
     await openChat("a");
     expect(getActiveTabId()).toBe(chatID("a"));
-    expect(tabServer.sentOfType("open_tab")).toHaveLength(3);
+    expect(tabServer.sentOfType("open_tab")).toHaveLength(2);
     expect(await rowRefs()).toEqual(["a", "b"]);
   });
 

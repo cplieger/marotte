@@ -101,9 +101,8 @@ export function applyRoute(route: Route, origin: RouteOrigin = "deeplink"): Prom
         void openTab({ kind: "files", ref: dir });
         break;
       }
-      // `activateTab` rather than `openTab`: activating an already-open tab is a LOCAL move, where
-      // openTab would spend a POST /api/command round trip per Back press for a mutation the server
-      // answers created:false to.
+      // `activateTab` rather than `openTab`: the browser found may be open at another folder, a ref
+      // openTab's (kind, ref) lookup would miss and open a second browser for.
       pointFilesTab(ref, dir);
       void activateTab(id);
       break;

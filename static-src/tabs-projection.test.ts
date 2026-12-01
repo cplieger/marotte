@@ -627,16 +627,17 @@ describe("a double gesture on one door", () => {
     expect(await rowRefs()).toEqual(["c-1", "c-2"]);
   });
 
-  it("reaches the server again once the first open has resolved", async () => {
-    expect.assertions(2);
+  it("opens locally once the first open has resolved", async () => {
+    expect.assertions(3);
     tabServer.setMode("event-first");
     await openTab({ kind: "chat", ref: "c-1" });
+    await openTab({ kind: "chat", ref: "c-2" });
+    // The row is in the strip, so the late tap is an activation: the server would answer it
+    // `created: false` and commit nothing.
     await openTab({ kind: "chat", ref: "c-1" });
-    // The second tap is a real dispatch. The server's own `(kind, ref)` uniqueness
-    // is what makes it harmless, answering with the tab already open and committing
-    // nothing — so a late tap needs no client-side guard at all.
     expect(tabServer.sentOfType("open_tab")).toHaveLength(2);
-    expect(await rowRefs()).toEqual(["c-1"]);
+    expect(await rowRefs()).toEqual(["c-1", "c-2"]);
+    expect(getActiveTabId()).toBe(tabIdFor("chat", "c-1"));
   });
 
   it("collapses two closes of one tab, and the outcome is the same either way", async () => {
