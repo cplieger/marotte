@@ -1,7 +1,7 @@
 // Deleting a chat that has no open tab for good: the one door the History page's chat rows and the
 // sidebar History section's closed rows share, so both ask the same question and send the same delete.
 
-import { deleteChat as deleteChatAction, loadSessions } from "./actions/chat.js";
+import { deleteChat as deleteChatAction } from "./actions/chat.js";
 import { retryNetwork } from "./actions/index.js";
 import { serverImpactOf } from "./actions/close-impact.js";
 import { deleteStopsWork } from "./close-busy.js";
@@ -24,18 +24,21 @@ export function runsLaunched(runs: readonly WorkflowRun[]): Map<string, number> 
 }
 
 /**
- * Ask, then run `delete_chat`: the chat file, its `runCount` runs, its KAS session chain, and the
- * chat tabs under its tabs, whose work the confirm names. Not recoverable. True when gone.
+ * Ask, then run `delete_chat`: the chat file, the runs it launched, its KAS session chain, and the
+ * chat tabs under its tabs, whose work the confirm names. `runCount` undefined names the runs
+ * without a count. Not recoverable. True when gone.
  */
 export async function confirmDeleteChat(
   chatID: string,
   title: string,
-  runCount: number,
+  runCount: number | undefined,
 ): Promise<boolean> {
   const runs =
-    runCount === 0
-      ? ""
-      : ` It also deletes the ${runCount === 1 ? "workflow run" : `${String(runCount)} workflow runs`} it started.`;
+    runCount === undefined
+      ? " It also deletes any workflow runs it started."
+      : runCount === 0
+        ? ""
+        : ` It also deletes the ${runCount === 1 ? "workflow run" : `${String(runCount)} workflow runs`} it started.`;
   const stops = deleteStopsWork(descendantChatsOf(chatID));
   const ok = await confirm({
     title: "Delete this conversation?",
@@ -48,14 +51,11 @@ export async function confirmDeleteChat(
   return ok && deleteChatAsked(chatID, title, stops.impact);
 }
 
-/** `confirmDeleteChat` for a caller holding no run list: reads `/api/sessions` for the runs the
- *  confirm names, and asks nothing when that read fails, since the confirm could not say them. */
-export async function deleteClosedChat(chatID: string, title: string): Promise<boolean> {
-  const listed = await loadSessions.dispatch(undefined);
-  if (listed === null) {
-    return false;
-  }
-  return confirmDeleteChat(chatID, title, runsLaunched(listed.runs).get(chatID) ?? 0);
+/** `confirmDeleteChat` for a caller holding no run list. It reads none, so the confirm opens at
+ *  once: the full `/api/sessions` read waits on the engine's session list, which a busy engine can
+ *  hold for minutes. */
+export function deleteClosedChat(chatID: string, title: string): Promise<boolean> {
+  return confirmDeleteChat(chatID, title, undefined);
 }
 
 /** Send the delete with what the confirm named; a stale confirm (another device changed what the delete stops in

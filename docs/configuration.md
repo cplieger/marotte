@@ -1,6 +1,6 @@
 # Configuration
 
-This page lists every environment variable marotte reads and explains the ones that guard access or change what the agent can do. Most people need none of them. Models, permissions, tools, notifications and chat retention are set on the page under **Settings**.
+This page lists every environment variable marotte reads and explains the ones that guard access or change what the agent can do. Most people need none of them. Models, permissions, tools, notifications and chat and run retention are set on the page under **Settings**.
 
 Variables go in the `environment:` block of `compose.yaml` and are read at start, so recreate the container after a change.
 
@@ -123,6 +123,14 @@ An error answer's body is `{"error":"<what happened and what to do>","code":"<co
 | `504` `still_applying` | kiro-cli has not answered yet and may still start the run, which then shows in marotte. |
 
 No refusal starts the run without its chat: an answer other than `200`, `502` or `504` means no run was started.
+
+## Pruning old workflow logs
+
+kiro-cli keeps one session index per workspace and rewrites all of it each time it creates, updates or deletes a session, so every stored session makes each change slower ([a known kiro-cli issue](known-upstream-issues.md#the-whole-app-slows-down-as-stored-chats-and-workflow-steps-grow)). Each workflow step adds one session. **Days kept** under **Chat and run retention** on the **General** tab in **Settings** deletes finished runs with their step logs by age, as [Features](features.md#chat) describes. Below it, **Prune old workflow logs when they slow marotte down**, on by default, also bounds them by cost.
+
+marotte reads how long each index rewrite took from kiro-cli's own log, `kiro.log`. When the median over 15 minutes passes half a second, it removes the step logs of the oldest finished runs, those that completed, failed or were stopped. One batch takes at most a quarter of the finished runs' step logs, never leaves fewer than 5,000 of them, and never touches a run that ended in the last 24 hours. marotte then waits 30 minutes and judges the writes logged after that batch, so a cost that stays high takes another batch, and a cost back under half a second takes none. The first 15 minutes after the agent engine starts are never judged.
+
+A pruned run stays in **History** with its status, result and timeline, and a removed step's view says its log was removed. Chats, running and paused runs, runs waiting for your answer and a run whose tab is open are never touched. **Keep forever** does not stop the prune: it decides how long runs are kept, not how many step logs kiro-cli can carry. Turn the switch off to keep every step log, and **Days kept** then decides alone. The switch is checked every 5 minutes, and [Monitoring](monitoring.md#metrics) lists the series that show each prune.
 
 ## Messages between chats
 
@@ -266,6 +274,7 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 | `/config/signin.json` | marotte's Kiro sign-in, readable only by the container's user |
 | `/config/home/` | The container's home folder: SSH keys, git settings, build caches, and the separate sign-in of a `kiro-cli` you run in the terminal |
 | `/config/home/.kiro/` | kiro-cli's sessions, settings, steering, agents and logs |
+| `/config/home/.kiro/marotte-trash/` | Workflow runs and session folders marotte is removing. Each entry is gone when its removal ends, and one an interrupted removal left behind is removed at the next retention pass |
 | `/config/home/.kiro/bots/` | One folder per Bot, named by its chat, holding the Bot's notes in `memory.md` while its memory is on. Only that Bot's own sessions can read or write it through the agent's file tools. Turning memory off keeps the notes. Deleting the Bot removes its folder, and a folder whose Bot no longer exists is removed the next time marotte starts |
 | `/config/tools/` | Installed tools. `bin/` and `go/bin/` are on the `PATH` of the server and the agent, so link any other binary into `bin/`. A login shell marotte starts searches them too, and a `docker exec` login shell searches the default `/config/tools` ([How kiro-cli is installed](how-it-works.md#how-kiro-cli-is-installed)) |
 | `/config/*.json` | marotte's settings, the tools list and its state, and the MCP server list |

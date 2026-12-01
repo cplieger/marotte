@@ -46,6 +46,9 @@ var shippedAlerts = map[string]string{
 	"MarotteRuleDeliveryFailing":        "",
 	"MarotteBotTurnNeedsApproval":       "",
 	"MarotteBotTurnSelfApproved":        "",
+	"MarotteRunRetentionFailing":        "",
+	"MarotteRetentionStalled":           "",
+	"MarotteStepIndexSignalMissing":     "",
 }
 
 type ruleFile struct {

@@ -5,6 +5,7 @@ package agent
 // triggered one gets one host session under the synthetic chat id `run:<workflowId>`, which has no chat file.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/durable"
+	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -563,11 +565,11 @@ func (rs *Runs) cancelRPC(ctx context.Context, workflowID string, stop runStop) 
 }
 
 // delete removes a run and everything kept about it, on the user's behalf; unrecoverable, and a refused
-// delete leaves everything. No termination claim (KAS's delete cancels a live run itself), and the bridge
-// is closed. errRunDeleting refuses a run another delete holds; errDeleteUnconfirmed reports a delete
-// KAS was sent whose outcome is still being read back.
+// delete leaves everything. A finished run is removed on disk; a live one is cancelled, then removed once kiro-cli
+// lets it go (awaitRemoval), and the engine's delete is the last resort. errRunDeleting refuses a run another delete
+// holds; errDeleteUnconfirmed reports an engine delete whose outcome is still being read back.
 func (rs *Runs) delete(ctx context.Context, workflowID string) error {
-	return rs.deleteAs(ctx, workflowID, userStop(""))
+	return rs.deleteAs(ctx, workflowID, userStop(""), viaDelete)
 }
 
 var errDeleteUnconfirmed = errors.New("the delete reached the run's agent but its answer was lost; " +
@@ -576,8 +578,8 @@ var errDeleteUnconfirmed = errors.New("the delete reached the run's agent but it
 // deleteReconcileRetry is how long an unconfirmed delete waits before its run is read again. A var for tests.
 var deleteReconcileRetry = 30 * time.Second
 
-// deleteAs is Delete attributed to stop.
-func (rs *Runs) deleteAs(ctx context.Context, workflowID string, stop runStop) error {
+// deleteAs is Delete attributed to stop, for via (viaDelete, viaChatDelete or viaStop).
+func (rs *Runs) deleteAs(ctx context.Context, workflowID string, stop runStop, via string) error {
 	if workflowID == "" {
 		return errors.New("missing workflow id")
 	}
@@ -585,17 +587,17 @@ func (rs *Runs) deleteAs(ctx context.Context, workflowID string, stop runStop) e
 	if err != nil {
 		return err
 	}
-	return rs.deleteHeld(ctx, d, stop)
+	return rs.deleteHeld(ctx, d, stop, via)
 }
 
-// deleteHeld sends the delete d holds its run closed for, and settles d once KAS's answer is known. A run KAS no longer
-// finds is torn down all the same, and its not-found error returned.
-func (rs *Runs) deleteHeld(ctx context.Context, d *runDeletion, stop runStop) error {
+// deleteHeld deletes the run d holds closed (deleteSteps) and settles d once the outcome is known. A run kiro-cli no
+// longer finds is torn down all the same, and its not-found error returned.
+func (rs *Runs) deleteHeld(ctx context.Context, d *runDeletion, stop runStop, via string) error {
 	workflowID := d.workflowID
 	var got kasVerdict
 	var err error
 	rs.stopSerialized(ctx, workflowID, func(sctx context.Context) bool {
-		got, err = rs.deleteCall(sctx, workflowID, stop)
+		got, err = rs.deleteSteps(sctx, workflowID, stop, via)
 		return got != kasRefused
 	})
 	switch got {
@@ -615,6 +617,94 @@ func (rs *Runs) deleteHeld(ctx context.Context, d *runDeletion, stop runStop) er
 	rs.teardownDeleted(ctx, workflowID)
 	d.settle()
 	return nil
+}
+
+// deleteSteps removes the run on disk, kasTook once it is gone. A run kiro-cli has no state of goes to the engine's
+// delete, which answers a gone run with success. A live or still-held run is cancelled and waited for (awaitRemoval),
+// except on viaStop, whose stop window already spent its cancels, and one still held after that gets the engine's
+// delete. No store sends the engine's delete.
+func (rs *Runs) deleteSteps(ctx context.Context, workflowID string, stop runStop, via string) (kasVerdict, error) {
+	if rs.store == nil {
+		return rs.deleteCall(ctx, workflowID, stop)
+	}
+	scan := rs.chats.SessionOwners(ctx)
+	if !scan.Complete {
+		slog.Warn("run delete: the chat list could not all be read; keeping every session a readable chat names",
+			"workflow_id", workflowID)
+	}
+	try := func(opts kirosession.RemoveOptions) error {
+		rem, err := rs.store.RemoveFinishedRun(workflowID, time.Now(), opts)
+		if err == nil {
+			logRemoved(&rem, via, len(scan.Owners.Of(rem.State.ParentSessionID)) > 0)
+		}
+		return err
+	}
+	opts := kirosession.RemoveOptions{Held: chatHeld(scan)}
+	err := try(opts)
+	if removalWaitable(err) && via != viaStop {
+		err = rs.awaitRemoval(durable.Context(ctx), workflowID, stop, err, func(bound time.Time) error {
+			opts.SettleBound = bound
+			return try(opts)
+		})
+	}
+	switch {
+	case err == nil, errors.Is(err, kirosession.ErrRunRemoved):
+		return kasTook, nil
+	case errors.Is(err, kirosession.ErrRunAbsent):
+		return rs.deleteCall(ctx, workflowID, stop)
+	case removalWaitable(err):
+		slog.Warn("run delete: the run did not end within the stop window; asking the engine to delete it",
+			"workflow_id", workflowID, "error", err, "window", rs.deleteWindow())
+		return rs.deleteCall(ctx, workflowID, stop)
+	}
+	return kasRefused, err
+}
+
+// defaultDeleteRetryBase and deleteRetryCeiling are awaitRemoval's first wait and its longest.
+const (
+	defaultDeleteRetryBase = time.Second
+	deleteRetryCeiling     = 10 * time.Second
+)
+
+func (rs *Runs) deleteWindow() time.Duration { return cmp.Or(rs.deleteStopWindow, runStopWindow) }
+
+// awaitRemoval cancels a run the removal found live or held, retried while the cancel fails, and attempts the removal
+// again at 1, 2, 4 and 8 s and then every 10 s until the stop window ends; the window's last attempt lets an unsettled
+// checkpoint cleanup go, logged by logRemoved. It answers the last attempt's error, or the runtime's shutdown.
+func (rs *Runs) awaitRemoval(
+	ctx context.Context, workflowID string, stop runStop, first error, attempt func(settleBound time.Time) error,
+) error {
+	deadline := time.Now().Add(rs.deleteWindow())
+	wait := cmp.Or(rs.deleteRetryBase, defaultDeleteRetryBase)
+	cancelOwed := errors.Is(first, kirosession.ErrRunNotFinished) || errors.Is(first, kirosession.ErrRunOwned)
+	for {
+		if cancelOwed {
+			cctx, cancel := context.WithDeadline(ctx, deadline)
+			err := rs.cancelRPC(cctx, workflowID, stop)
+			cancel()
+			if err != nil {
+				slog.Warn("run delete: the run's cancel failed; retrying until the stop window ends",
+					"workflow_id", workflowID, "error", err)
+			} else {
+				cancelOwed = false
+			}
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return attempt(time.Now())
+		}
+		t := time.NewTimer(min(wait, left))
+		select {
+		case <-t.C:
+		case <-rs.lifecycle.shutdownCtx.Done():
+			t.Stop()
+			return rs.lifecycle.shutdownCtx.Err()
+		}
+		wait = min(wait*2, deleteRetryCeiling)
+		if err := attempt(time.Time{}); !removalWaitable(err) {
+			return err
+		}
+	}
 }
 
 // deleteCall sends the delete once the engine is ready, then waits for its answer detached from ctx: a delete KAS
@@ -688,7 +778,7 @@ func (rs *Runs) readBack(ctx context.Context, workflowID string) readBackVerdict
 	return runKept
 }
 
-// teardownDeleted drops everything marotte keeps about a run KAS deleted or no longer finds.
+// teardownDeleted drops everything marotte keeps about a run that is gone from KAS's store.
 func (rs *Runs) teardownDeleted(ctx context.Context, workflowID string) {
 	rs.dropMCPSessions(ctx, rs.router.forgetWorkflow(workflowID))
 	rs.translate.ForgetRunSteps(workflowID)
@@ -1897,10 +1987,10 @@ func (rs *Runs) listRaw(ctx context.Context) ([]kasWorkflowRun, error) {
 // unanswered list is not a chat that launched nothing.
 func (rs *Runs) runInventory(ctx context.Context) ([]kasWorkflowRun, error) {
 	runs, err := rs.listRaw(ctx)
-	if err == nil || rs.runsOnDisk == nil {
+	if err == nil || rs.store == nil {
 		return runs, err
 	}
-	states, dErr := rs.runsOnDisk()
+	states, dErr := rs.store.RunsOnDisk()
 	if dErr != nil {
 		return nil, errors.Join(err, dErr)
 	}
@@ -1931,7 +2021,7 @@ func (rs *Runs) deleteForSessions(ctx context.Context, chatID marotte.ChatID, se
 		if len(owners.Of(r.ParentSessionID)) == 0 {
 			continue
 		}
-		if dErr := rs.deleteAs(ctx, r.WorkflowID, stop); dErr != nil {
+		if dErr := rs.deleteAs(ctx, r.WorkflowID, stop, viaChatDelete); dErr != nil {
 			slog.Warn("delete: run delete failed", "workflow_id", r.WorkflowID, "chat_id", chatID, "error", dErr)
 		}
 	}

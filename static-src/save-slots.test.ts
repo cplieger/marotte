@@ -16,8 +16,10 @@ const EXPECTED_KEYS = [
   "notify_pr_status",
   "notify_run_outcome",
   "notify_sign_in",
-  // Chat retention — one value, two controls, so one slot on the section title
+  // Chat and run retention — one value, two controls, so one slot on the section title
   "chat_retention_days",
+  // Its step-log prune switch (settings.ts panelSwitches)
+  "prune_step_logs",
   // History in the sidebar (settings.ts initHistoryWindowControl)
   "history_window_hours",
   // Composer (settings.ts initInterruptModeControl)

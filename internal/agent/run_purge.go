@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -9,17 +8,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
-	"github.com/cplieger/marotte/internal/ids"
-	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/workflow"
+	"github.com/cplieger/marotte/internal/kirosession"
+	"github.com/cplieger/marotte/internal/obs"
 )
 
 // RunRetention is how the retention side passes treat runs and run logs, read from chat_retention_days.
 type RunRetention struct {
-	Window   time.Duration
-	Enabled  bool // false under Keep forever and for a config.json that cannot be read
-	ChatRuns bool // a living chat's finished runs age out too; only with a positive Window
+	Window  time.Duration
+	Enabled bool // false under Keep forever and for a config.json that cannot be read
 }
 
 // RunPurgeResult reports one retention side pass over runs or run logs; NextDeadline is when the earliest keep that
@@ -35,288 +33,342 @@ type RunPurgeResult struct {
 // keep counts a kept item and folds the instant its keep lapses by itself, zero for never, into NextDeadline.
 func (res *RunPurgeResult) keep(until time.Time) {
 	res.Kept++
-	if !until.IsZero() && (res.NextDeadline.IsZero() || until.Before(res.NextDeadline)) {
-		res.NextDeadline = until
+	res.wakeAt(until)
+}
+
+// wakeAt folds at, zero for none, into NextDeadline.
+func (res *RunPurgeResult) wakeAt(at time.Time) {
+	if !at.IsZero() && (res.NextDeadline.IsZero() || at.Before(res.NextDeadline)) {
+		res.NextDeadline = at
 	}
 }
 
-// runPurgePace is the least gap between two run deletes, and between two sweep passes that remove logs, whatever
-// wakes the passes sooner. Each delete rewrites KAS's session index once per step session (about 5.5 s of KAS
-// main-thread time for a 238-step run), so one delete a minute keeps those rewrites paced.
-const runPurgePace = time.Minute
+// runSettle is how long after its end a finished run stays whatever the window: the "soon after it ends" of Days
+// kept 0, so a run someone watched finish can still be opened from its notice, and the bound on kiro-cli's checkpoint
+// settlement, after which an unsettled cleanup no longer keeps the run (kirosession.RemoveOptions.SettleBound).
+const runSettle = 10 * time.Minute
 
-// deletePacer holds when a retention pass last spent its delete: the run purge on a delete sent or a run KAS no
-// longer finds, the log sweep on a pass that attempted a removal. The zero value is ready.
-type deletePacer struct {
-	last time.Time
-	mu   sync.Mutex
-}
+// runOwnedRetry is when a run kiro-cli has not let go of, or re-created during its removal, is tried again.
+const runOwnedRetry = time.Minute
 
-func (d *deletePacer) mark(at time.Time) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.last = at
-}
-
-// next is when the next delete may run, zero when it may run at now.
-func (d *deletePacer) next(now time.Time) time.Time {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if due := d.last.Add(runPurgePace); now.Before(due) {
-		return due
-	}
-	return time.Time{}
-}
-
-// runPurgeFailBackoff is how long a run whose delete failed waits before the purge tries it again, so one failing
-// delete cannot take every pass's single delete.
+// runPurgeFailBackoff is how long a run whose removal failed waits before retention tries it again, so one failing
+// removal cannot fill every pass's log.
 const runPurgeFailBackoff = time.Hour
 
 // ReattributeRuns is Runs.reattributeRuns, a retention side pass.
 func (rt *Runtime) ReattributeRuns(ctx context.Context) { rt.runs.reattributeRuns(ctx) }
 
-// PurgeFinishedRuns deletes, oldest first and at most one per runPurgePace, finished runs older than p.Window (from
-// last update) with no retry in flight, judged on the list and again on a fresh read before the delete, whether or not
-// a chat claims them; with p.ChatRuns false a claimed run is left to its chat. Shown, live or paused runs, unreadable
-// ages, runs naming no valid launching session and runs whose launching chat is in teardown are kept, and nothing is
-// deleted while the tab arrangement is unread or a chat file is.
+// PurgeFinishedRuns removes on disk, oldest end first, every finished run whose end is more than
+// max(p.Window, runSettle) past, whatever its chat, unless a tab shows it, marotte leases it, a retry is in flight or
+// its launching chat is in teardown. It reads kiro-cli's run states from disk, so it runs whether the engine is up,
+// slow or down. Nothing is removed while a chat file or the tab arrangement cannot be read. With p not Enabled it only
+// finishes interrupted removals.
 func (rt *Runtime) PurgeFinishedRuns(ctx context.Context, p RunRetention) RunPurgeResult {
-	if !p.Enabled {
+	rs := rt.runs
+	if rs.store == nil {
 		return RunPurgeResult{}
 	}
-	// The purge scheduler outlives Shutdown; once draining, the next boot's pass purges.
+	// The purge scheduler outlives Shutdown; once draining, the next boot's pass removes.
 	release, ok := rt.lifecycle.enterUnlessDraining()
 	if !ok {
 		return RunPurgeResult{}
 	}
 	defer release()
-	rt.runs.retries.sweep(time.Now())
-	runs, err := rt.runs.listRaw(ctx)
-	if err != nil {
-		slog.Warn("run purge: run list unavailable, purging nothing this pass", "error", err)
-		return RunPurgeResult{}
+	start := time.Now()
+	rs.retries.sweep(start)
+	// Before the Keep forever return: a person's or a chat's delete interrupted mid-removal is finished whatever the
+	// setting.
+	trashed, trashFailures := rt.finishRemovals()
+	if !p.Enabled {
+		return RunPurgeResult{Errors: trashFailures}
 	}
-	// After the run list, so a chat created between the reads counts as its run's owner.
+	window := max(p.Window, runSettle)
+	cutoff := start.Add(-window)
+	cands, err := rs.store.RunCandidates(cutoff)
+	if err != nil {
+		slog.Warn("run retention: the run states on disk could not be listed, removing nothing this pass", "error", err)
+		return RunPurgeResult{Errors: 1 + trashFailures}
+	}
+	// After the listing, so a chat created between the reads holds its sessions.
 	scan := rt.chatStore.SessionOwners(ctx)
 	if !scan.Complete {
-		slog.Warn("run purge: a chat file could not be read, purging nothing this pass")
-		return RunPurgeResult{}
+		slog.Warn("run retention: a chat file could not be read, removing nothing this pass")
+		return RunPurgeResult{Errors: 1 + trashFailures}
 	}
-	now := time.Now()
-	pass := finishedRunPass{p: p, now: now, waitUntil: rt.runs.purgePace.next(now)}
-	for _, r := range oldestFinishedFirst(runs) {
-		rt.purgeStep(ctx, &pass, r, len(scan.Owners.Of(r.ParentSessionID)) > 0)
+	slog.Info("run retention: pass started", "runs_on_disk", len(cands.Runs)+len(cands.Skipped),
+		"candidates", len(cands.Runs), "window", p.Window, "trash_finished", trashed)
+	if bad := slices.Concat(cands.Unreadable, cands.Corrupt); len(bad) > 0 {
+		slog.Warn("run retention: run states that could not be read or decoded are kept", "paths", bad)
 	}
-	pass.report()
+	pass := runRetentionPass{cutoff: cutoff, scan: scan, held: chatHeld(scan)}
+	pass.res.Errors = trashFailures
+	pass.res.wakeAt(rs.skipped.unmovedDue(cands.Skipped, window))
+	for _, s := range oldestFinishedFirst(cands.Runs) {
+		if ctx.Err() != nil {
+			// The scheduler's budget ended the pass; the rest is due at once.
+			pass.res.wakeAt(time.Now())
+			break
+		}
+		rt.retainStep(ctx, &pass, s)
+	}
+	pass.report(time.Since(start), p.Window)
 	return pass.res
 }
 
-// finishedRunPass is one PurgeFinishedRuns pass's state across its candidates.
-type finishedRunPass struct {
-	now time.Time
-	// waitUntil is when the next delete may run, zero while this pass may still reach one.
-	waitUntil   time.Time
-	unreadAside string
-	unparented  []string
-	res         RunPurgeResult
-	p           RunRetention
-	deferred    int
+// finishRemovals is the store's FinishRemovals with the ready engine's process start, counting what it could not
+// delete.
+func (rt *Runtime) finishRemovals() (finished, failures int) {
+	started, _ := rt.engine.processStart()
+	finished, failures = rt.runs.store.FinishRemovals(started)
+	obs.RetentionRemovalFailed(failures)
+	return finished, failures
 }
 
-// purgeStep takes one finished run's list row: kept, skipped, deferred while a delete is runPurgePace away, or tried.
-func (rt *Runtime) purgeStep(ctx context.Context, pass *finishedRunPass, r *kasWorkflowRun, owned bool) {
-	switch {
-	case !ids.ValidSessionID(r.ParentSessionID):
-		// A run whose launcher is unknown is not a run no chat owns.
-		pass.unparented = append(pass.unparented, r.WorkflowID)
-		pass.res.Kept++
-		return
-	case owned && !pass.p.ChatRuns:
-		return
-	case !pass.waitUntil.IsZero():
-		if why, until := rt.runs.purgeKeep(r.WorkflowID, listedRead(r), pass.p.Window, pass.now); why != "" {
-			pass.res.keep(until)
-			return
-		}
-		pass.deferred++
-		pass.res.keep(pass.waitUntil)
+// runRetentionPass is one PurgeFinishedRuns pass's state across its candidates.
+type runRetentionPass struct {
+	cutoff      time.Time
+	held        map[string]struct{}
+	unreadAside string
+	scan        chat.OwnerScan
+	res         RunPurgeResult
+	steps       int
+}
+
+// retainStep judges one finished run read from disk and removes it unless something keeps it.
+func (rt *Runtime) retainStep(ctx context.Context, pass *runRetentionPass, s *kirosession.RunState) {
+	rs := rt.runs
+	now := time.Now()
+	if why, until := rs.purgeKeep(s.WorkflowID, s.EndedAt, pass.cutoff, now); why != "" {
+		pass.res.keep(until)
 		return
 	}
-	if failedAt, ok := rt.runs.purgeFailed.recent(r.WorkflowID, pass.now); ok {
-		slog.Warn("run purge: a run's delete failed recently, trying the next one",
-			"workflow_id", r.WorkflowID, "failed_at", failedAt)
+	if failedAt, ok := rs.purgeFailed.recent(s.WorkflowID, now); ok {
+		slog.Warn("run retention: a run's removal failed recently, trying the next one",
+			"workflow_id", s.WorkflowID, "failed_at", failedAt)
 		pass.res.keep(failedAt.Add(runPurgeFailBackoff))
 		return
 	}
-	spent, refused := rt.purgeCandidate(ctx, r, pass.p.Window, pass.now, owned, &pass.res)
-	if spent {
-		at := time.Now()
-		rt.runs.purgePace.mark(at)
-		pass.waitUntil = at.Add(runPurgePace)
-	}
+	rem, refused, err := rt.removeHeld(ctx, s.WorkflowID, pass.cutoff, pass.held)
 	if unread, ok := errors.AsType[*command.ArrangementUnreadError](refused); ok {
 		pass.unreadAside = unread.Aside
 	}
+	pass.settle(rs, s.WorkflowID, &rem, err)
 }
 
-func (pass *finishedRunPass) report() {
-	if len(pass.unparented) > 0 {
-		slog.Warn("run purge: finished runs name no valid launching session, keeping them", "workflow_ids", pass.unparented)
+// settle counts one removal's answer, per kirosession's sentinels.
+func (pass *runRetentionPass) settle(rs *Runs, workflowID string, rem *kirosession.RunRemoval, err error) {
+	switch {
+	case err == nil:
+		rs.purgeFailed.clear(workflowID)
+		pass.res.Purged++
+		pass.steps += rem.Steps
+		pass.res.Errors += rem.StepFailures
+		logRemoved(rem, viaRetention, len(pass.scan.Owners.Of(rem.State.ParentSessionID)) > 0)
+	case runGoneBy(err):
+	case errors.Is(err, kirosession.ErrRunNotFinished):
+		slog.Info("run retention: a listed run is no longer finished", "workflow_id", workflowID, "error", err)
+		pass.res.keep(time.Time{})
+	case errors.Is(err, kirosession.ErrRunKept):
+		kept, _ := errors.AsType[*kirosession.KeptError](err)
+		slog.Info("run retention: keeping a run", "workflow_id", workflowID, "why", kept.Why)
+		pass.res.keep(kept.Until)
+	case isCtxErr(err):
+		// The scheduler's budget ended the pass while this run waited for its hold; it is due at once.
+		pass.res.wakeAt(time.Now())
+	case removalWaitable(err), errors.Is(err, errRunDeleting):
+		pass.res.keep(time.Now().Add(runOwnedRetry))
+	default:
+		pass.res.Errors++
+		rs.purgeFailed.record(workflowID, time.Now())
+		slog.Warn("run retention: removal failed", "workflow_id", workflowID, "error", err)
 	}
+}
+
+func (pass *runRetentionPass) report(took, window time.Duration) {
 	if pass.unreadAside != "" {
-		slog.Warn("run purge: the tab arrangement was unreadable, deleting no run", "aside", pass.unreadAside)
+		slog.Warn("run retention: the tab arrangement was unreadable, removing no run", "aside", pass.unreadAside)
 	}
 	res := pass.res
-	if res.Purged > 0 || res.Errors > 0 || pass.deferred > 0 {
-		slog.Info("run purge: pass complete", "purged", res.Purged, "kept", res.Kept, "errors", res.Errors,
-			"deferred", pass.deferred, "window", pass.p.Window, "chat_runs", pass.p.ChatRuns)
+	level := slog.LevelInfo
+	if res.Errors > 0 {
+		level = slog.LevelWarn
 	}
+	slog.Log(context.Background(), level, "run retention: pass complete", "runs_removed", res.Purged,
+		"step_sessions_removed", pass.steps, "kept", res.Kept, "errors", res.Errors, "took", took, "window", window)
 }
 
-// oldestFinishedFirst is runs' finished rows with a workflow id, oldest last update first; an unreadable age sorts last.
-func oldestFinishedFirst(runs []kasWorkflowRun) []*kasWorkflowRun {
-	var out []*kasWorkflowRun
-	for i := range runs {
-		if r := &runs[i]; r.WorkflowID != "" && marotte.RunStatus(r.Status).Terminal() {
-			out = append(out, r)
+// chatHeld is every session id a chat's chain names in scan.
+func chatHeld(scan chat.OwnerScan) map[string]struct{} {
+	held := make(map[string]struct{}, len(scan.Owners))
+	for id := range scan.Owners {
+		held[id] = struct{}{}
+	}
+	return held
+}
+
+// oldestFinishedFirst is the finished runs of states, oldest end first.
+func oldestFinishedFirst(states []kirosession.RunState) []*kirosession.RunState {
+	var out []*kirosession.RunState
+	for i := range states {
+		if s := &states[i]; kirosession.FinishedStatus(s.Status) {
+			out = append(out, s)
 		}
 	}
-	slices.SortStableFunc(out, func(a, b *kasWorkflowRun) int {
-		ua, ub := parseKASTime(a.UpdatedAt), parseKASTime(b.UpdatedAt)
-		if (ua <= 0) != (ub <= 0) {
-			if ua <= 0 {
-				return 1
-			}
-			return -1
-		}
-		return cmp.Compare(ua, ub)
-	})
+	slices.SortStableFunc(out, func(a, b *kirosession.RunState) int { return a.EndedAt.Compare(b.EndedAt) })
 	return out
 }
 
-// listedRead is a run's list row as purgeKeep judges it.
-func listedRead(r *kasWorkflowRun) purgeRead {
-	return purgeRead{status: marotte.RunStatus(r.Status), updated: parseKASTime(r.UpdatedAt)}
+// skippedStates holds the mtime of each run state file the last pass skipped as written since its cutoff. A file
+// whose mtime did not move between two passes is not being written (kiro-cli rewrites a running state every second),
+// so its due time can arm the next pass, and a live run arms nothing. The zero value is ready.
+type skippedStates struct {
+	at map[string]time.Time
+	mu sync.Mutex
 }
 
-// purgeCandidate deletes one finished run that purgeKeep finds purgeable on its list row and again under the delete's
-// hold, owned when a chat claims its launching session. It answers whether it sent the delete or dropped a run KAS no
-// longer knows (a keep on the re-read sends none), and admission's refusal, if any.
-func (rt *Runtime) purgeCandidate(
-	ctx context.Context, r *kasWorkflowRun, window time.Duration, now time.Time, owned bool, res *RunPurgeResult,
-) (spent bool, refused error) {
-	if why, until := rt.runs.purgeKeep(r.WorkflowID, listedRead(r), window, now); why != "" {
-		res.keep(until)
-		return false, nil
+// unmovedDue records skipped and answers the earliest due time, mtime plus window, of a file whose mtime is the same
+// as at the previous pass; zero for none.
+func (s *skippedStates) unmovedDue(skipped map[string]time.Time, window time.Duration) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var due time.Time
+	for id, mt := range skipped {
+		if prev, ok := s.at[id]; ok && prev.Equal(mt) {
+			if d := mt.Add(window); due.IsZero() || d.Before(due) {
+				due = d
+			}
+		}
 	}
-	done, refused := rt.admitRunPurge(ctx, r.WorkflowID, r.ParentSessionID, owned)
-	if refused != nil {
-		res.Kept++
-		return false, refused
-	}
-	deleted, until, err := rt.runs.deleteIfPurgeable(ctx, r.WorkflowID, window)
-	done()
-	switch {
-	case err != nil:
-		res.Errors++
-		rt.runs.purgeFailed.record(r.WorkflowID, time.Now())
-		slog.Warn("run purge: delete failed", "workflow_id", r.WorkflowID, "error", err)
-	case deleted:
-		rt.runs.purgeFailed.clear(r.WorkflowID)
-		res.Purged++
-		slog.Info("run purge: deleted a finished run", "workflow_id", r.WorkflowID, "chat_owned", owned,
-			"updated_at", r.UpdatedAt)
-	default:
-		res.keep(until)
-		return false, nil
-	}
-	return true, nil
+	s.at = skipped
+	return due
 }
 
-// purgeRead is one read of a run, from KAS's list or its inspect, as purgeKeep judges it.
-type purgeRead struct {
-	status marotte.RunStatus
-	// updated is the run's last activity in epoch millis (the list's updatedAt, workflow.State.UpdatedAt), 0 unreadable.
-	updated int64
-}
-
-// purgeKeep is the purge's one eligibility rule: a run is purgeable once finished, older than window by its own last
-// activity, and with no retry in flight. It answers why the run is kept, "" for purgeable, and when that reason lapses
-// by itself, zero for never.
-func (rs *Runs) purgeKeep(workflowID string, r purgeRead, window time.Duration, now time.Time) (why string, until time.Time) {
-	switch {
-	case !r.status.Terminal():
-		return "it is not finished", time.Time{}
-	case r.updated <= 0:
-		return "its last activity is unreadable", time.Time{}
+// purgeKeep is retention's age and retry rule: a finished run may go once it ended before cutoff and no retry is in
+// flight. It answers why the run is kept, "" for removable, and when that reason lapses by itself, zero for never.
+func (rs *Runs) purgeKeep(workflowID string, ended, cutoff, now time.Time) (why string, until time.Time) {
+	if !ended.Before(cutoff) {
+		return "it ended within the retention window", ended.Add(now.Sub(cutoff))
 	}
-	last := time.UnixMilli(r.updated)
-	if due := last.Add(window); due.After(now) {
-		return "it was active within the retention window", due
-	}
-	if until, ok := rs.retries.inFlight(workflowID, last, now); ok {
+	if until, ok := rs.retries.inFlight(workflowID, ended, now); ok {
 		return "a retry marotte sent has not shown taking effect", until
 	}
 	return "", time.Time{}
 }
 
-// deleteIfPurgeable deletes a run its list row showed purgeable only when, under the delete's hold that marotte's
-// retry is admitted through, purgeKeep finds it purgeable again on a fresh inspect; until is when a keep lapses. A run
-// KAS no longer finds is torn down here, since no later list names it; any other answer keeps the run, logged with
-// why. Another KAS client's retry does not pass the hold.
-func (rs *Runs) deleteIfPurgeable(ctx context.Context, workflowID string, window time.Duration) (deleted bool, until time.Time, err error) {
-	d, err := rs.life.beginDelete(ctx, workflowID)
-	if err != nil {
-		return false, time.Time{}, err
-	}
-	read, err := rs.inspectPurgeRead(ctx, workflowID)
-	switch {
-	case workflowNotFound(err):
-		slog.Info("run purge: KAS no longer knows a run it listed finished, dropping marotte's record of it",
-			"workflow_id", workflowID)
-		rs.teardownDeleted(ctx, workflowID)
-		d.settle()
-		return true, time.Time{}, nil
-	case err != nil:
-		slog.Warn("run purge: could not re-read a finished run before deleting it, keeping it",
-			"workflow_id", workflowID, "error", err)
-		d.settle()
-		return false, time.Time{}, nil
-	}
-	if read.updated > 0 {
-		rs.retries.dropOvertaken(workflowID, time.UnixMilli(read.updated))
-	}
-	why, until := rs.purgeKeep(workflowID, read, window, time.Now())
-	if why == "" {
-		err = rs.deleteHeld(ctx, d, runStop{})
-		if workflowNotFound(err) {
-			return true, time.Time{}, nil
-		}
-		return err == nil, time.Time{}, err
-	}
-	slog.Info("run purge: a fresh read no longer finds a listed run purgeable, keeping it",
-		"workflow_id", workflowID, "reason", why)
-	d.settle()
-	return false, until, nil
+// purgeAdmission is what keepFor's admission left: done ends it, refused is why it was refused.
+type purgeAdmission struct {
+	done    func()
+	refused error
 }
 
-// inspectPurgeRead is a run's status and last activity as KAS's inspect reports them, refusing a reply with no state
-// or about another run.
-func (rs *Runs) inspectPurgeRead(ctx context.Context, workflowID string) (purgeRead, error) {
-	raw, err := rs.rawInspect(ctx, workflowID)
-	if err != nil {
-		return purgeRead{}, err
+func (a *purgeAdmission) end() {
+	if a.done != nil {
+		a.done()
 	}
-	in, err := workflow.DecodeInspect(workflowID, raw)
-	if err != nil {
-		return purgeRead{}, err
+}
+
+// keepFor is retention's one keep set, run by kirosession on the fresh state under the run's delete hold and
+// kiro-cli's run.claim, so nothing marotte admits slips between the decision and the removal: purgeKeep at cutoff,
+// marotte's lease row, then AdmitRunPurge, whose admission adm holds until the removal returns.
+func (rt *Runtime) keepFor(ctx context.Context, cutoff time.Time, adm *purgeAdmission) func(kirosession.RunState) (string, time.Time) {
+	rs := rt.runs
+	return func(s kirosession.RunState) (string, time.Time) {
+		rs.retries.dropOvertaken(s.WorkflowID, s.EndedAt)
+		if why, until := rs.purgeKeep(s.WorkflowID, s.EndedAt, cutoff, time.Now()); why != "" {
+			return why, until
+		}
+		if why := rs.leaseKeeps(s.WorkflowID); why != "" {
+			return why, time.Time{}
+		}
+		done, refused := rt.admitRunPurge(ctx, s.WorkflowID, s.ParentSessionID)
+		if refused != nil {
+			adm.refused = refused
+			return refused.Error(), time.Time{}
+		}
+		adm.done = done
+		return "", time.Time{}
 	}
-	return purgeRead{status: marotte.RunStatus(in.State.Status), updated: parseKASTime(in.State.UpdatedAt())}, nil
+}
+
+// leaseKeeps answers why marotte's lease store keeps a run, "" when it does not: a lease row means marotte still
+// treats the run as live, and an unread runs.json keeps every run.
+func (rs *Runs) leaseKeeps(workflowID string) string {
+	st := rs.leaseStore()
+	if aside := st.Unread(); aside != "" {
+		return "the run leases could not be read (" + aside + ")"
+	}
+	if _, held := st.Get(workflowID); held {
+		return "marotte holds a lease on it"
+	}
+	return ""
+}
+
+// removeHeld removes one finished run that ended before cutoff, on disk, under its delete hold, with keepFor's keep
+// set; a run removed or already gone is torn down. refused is the admission's refusal when one kept the run.
+func (rt *Runtime) removeHeld(
+	ctx context.Context, workflowID string, cutoff time.Time, held map[string]struct{},
+) (rem kirosession.RunRemoval, refused, err error) {
+	rs := rt.runs
+	d, err := rs.life.beginDelete(ctx, workflowID)
+	if err != nil {
+		return kirosession.RunRemoval{}, nil, err
+	}
+	defer d.settle()
+	var adm purgeAdmission
+	defer adm.end()
+	opts := kirosession.RemoveOptions{
+		SettleBound: time.Now().Add(-runSettle), Held: held, Keep: rt.keepFor(ctx, cutoff, &adm),
+	}
+	rs.stopSerialized(ctx, workflowID, func(context.Context) bool {
+		rem, err = rs.store.RemoveFinishedRun(workflowID, cutoff, opts)
+		return err == nil || runGoneBy(err)
+	})
+	if err == nil || runGoneBy(err) {
+		rs.teardownDeleted(ctx, workflowID)
+	}
+	return rem, adm.refused, err
+}
+
+// runGoneBy reports a removal that found the run already gone from disk, or marotte's tombstone in its place.
+func runGoneBy(err error) bool {
+	return errors.Is(err, kirosession.ErrRunAbsent) || errors.Is(err, kirosession.ErrRunRemoved)
+}
+
+// removalWaitable reports a removal kiro-cli's hold refused (the run is live, still held, has a resident step, or was
+// re-created mid-removal), which a later attempt can pass.
+func removalWaitable(err error) bool {
+	return errors.Is(err, kirosession.ErrRunNotFinished) || errors.Is(err, kirosession.ErrRunOwned) ||
+		errors.Is(err, kirosession.ErrStepResident) || errors.Is(err, kirosession.ErrRunReclaimed)
+}
+
+// Why a run was removed, for its log line and the removal counters.
+const (
+	viaRetention  = "retention"
+	viaDelete     = "delete"
+	viaChatDelete = "chat_delete"
+	viaStop       = "stop"
+)
+
+// logRemoved logs and counts one run kirosession removed, by via.
+func logRemoved(rem *kirosession.RunRemoval, via string, chatOwned bool) {
+	reason, prefix := obs.RetentionDelete, "run delete: "
+	if via == viaRetention {
+		reason, prefix = obs.RetentionAge, "run retention: "
+	}
+	obs.RetentionRemoved(obs.RetentionKindRun, reason, 1)
+	obs.RetentionRemoved(obs.RetentionKindStepSession, reason, rem.Steps)
+	obs.RetentionRemovalFailed(rem.StepFailures)
+	if rem.UnsettledCleanup {
+		slog.Info(prefix+"the engine never settled this run's checkpoint cleanup; removing it anyway",
+			"workflow_id", rem.State.WorkflowID)
+	}
+	slog.Info("run retention: removed a finished run", "workflow_id", rem.State.WorkflowID, "status", rem.State.Status,
+		"ended_at", rem.State.EndedAt, "step_sessions", rem.Steps, "chat_owned", chatOwned, "via", via)
 }
 
 // retryInFlightBound is how long a retry marotte sent keeps its run from the purge while KAS shows no sign of it.
 // KAS loads the run from disk before it marks it running, under no deadline marotte knows, so the bound sits far past
-// retryTimeout: holding a finished run's delete that long costs at most one purge pass.
+// retryTimeout: holding a finished run's removal that long costs at most one purge pass.
 const retryInFlightBound = 10 * time.Minute
 
 // retryMarks holds, per run, when marotte last sent it a retry KAS has not shown taking effect: the purge's "retry in
@@ -347,7 +399,7 @@ func (m *retryMarks) clear(workflowID string) {
 	delete(m.at, workflowID)
 }
 
-// dropOvertaken drops workflowID's mark once a fresh inspect shows the run's last activity at or after it.
+// dropOvertaken drops workflowID's mark once a fresh read shows the run's last activity at or after it.
 func (m *retryMarks) dropOvertaken(workflowID string, last time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -383,15 +435,15 @@ func (m *retryMarks) inFlight(workflowID string, last, now time.Time) (until tim
 	return until, true
 }
 
-func (rt *Runtime) admitRunPurge(ctx context.Context, workflowID, parentSessionID string, owned bool) (done func(), refused error) {
+func (rt *Runtime) admitRunPurge(ctx context.Context, workflowID, parentSessionID string) (done func(), refused error) {
 	if rt.membership == nil {
 		return func() {}, nil
 	}
-	return rt.membership.AdmitRunPurge(ctx, workflowID, parentSessionID, owned)
+	return rt.membership.AdmitRunPurge(ctx, workflowID, parentSessionID)
 }
 
-// purgeFailures holds when each run's last purge delete failed, until it succeeds or runPurgeFailBackoff lapses. The
-// zero value is ready.
+// purgeFailures holds when each run's last retention removal failed, until it succeeds or runPurgeFailBackoff lapses.
+// The zero value is ready.
 type purgeFailures struct {
 	at map[string]time.Time
 	mu sync.Mutex
@@ -412,7 +464,7 @@ func (f *purgeFailures) clear(workflowID string) {
 	delete(f.at, workflowID)
 }
 
-// recent reports when workflowID's delete last failed, while that is within runPurgeFailBackoff of now; a lapsed
+// recent reports when workflowID's removal last failed, while that is within runPurgeFailBackoff of now; a lapsed
 // failure is dropped.
 func (f *purgeFailures) recent(workflowID string, now time.Time) (failedAt time.Time, ok bool) {
 	f.mu.Lock()

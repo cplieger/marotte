@@ -83,6 +83,28 @@ func TestGuardPayloadLinks_DefaultsOnAndAStoredOffIsHonoured(t *testing.T) {
 	}
 }
 
+func TestPruneStepLogs_DefaultsOnAndRoundTrips(t *testing.T) {
+	if !EffectiveDefaults().PruneStepLogs {
+		t.Error("EffectiveDefaults().PruneStepLogs = false, want true")
+	}
+	dir := t.TempDir()
+	if _, err := Update(t.Context(), dir, setRaw(KeyPruneStepLogs, "false"), nil); err != nil {
+		t.Fatalf("Update(%s=false): %v", KeyPruneStepLogs, err)
+	}
+	on, found, err := FieldStrict[bool](t.Context(), dir, KeyPruneStepLogs)
+	if err != nil || !found || on {
+		t.Errorf("FieldStrict after a stored false = (%v, %v, %v), want (false, true, nil)", on, found, err)
+	}
+	got, rejected := EffectiveFrom(map[string]json.RawMessage{KeyPruneStepLogs: json.RawMessage(`false`)})
+	if got.PruneStepLogs || len(rejected) != 0 {
+		t.Errorf("EffectiveFrom(false) = %v rejected %v, want false and nothing rejected", got.PruneStepLogs, rejected)
+	}
+	got, rejected = EffectiveFrom(map[string]json.RawMessage{KeyPruneStepLogs: json.RawMessage(`"off"`)})
+	if !got.PruneStepLogs || !slices.Contains(rejected, KeyPruneStepLogs) {
+		t.Errorf("EffectiveFrom(\"off\") = %v rejected %v, want the default and the key rejected", got.PruneStepLogs, rejected)
+	}
+}
+
 func TestEffective_MCPWaitForReadyDefaultsOffAndDecodes(t *testing.T) {
 	if EffectiveDefaults().MCPWaitForReady {
 		t.Error("EffectiveDefaults().MCPWaitForReady = true, want false")

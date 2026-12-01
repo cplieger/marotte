@@ -1325,31 +1325,21 @@ describe("the touch hold on a closed row", () => {
   });
 });
 
-/** What `/api/sessions` answers, at the network seam: the runs each chat launched, which its
- *  delete deletes too; null answers 503. */
-function stubSessions(runs: { chat: string; id: string }[] | null): void {
+/** `/api/sessions` as a busy engine serves it, at the network seam: it never answers. Answers
+ *  how many reads it was asked for. */
+function stallSessions(): () => number {
+  let reads = 0;
   configureApi({
     fetchFn: (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (!url.includes("/api/sessions") || runs === null) {
+      if (!url.includes("/api/sessions")) {
         return Promise.resolve(new Response("{}", { status: 503 }));
       }
-      const body = {
-        sessions_state: "ready",
-        runs_state: "ready",
-        sessions: [],
-        runs: runs.map((r) => ({
-          workflow_id: r.id,
-          name: r.id,
-          parent_chat_id: r.chat,
-          updated_at: 1,
-        })),
-      };
-      return Promise.resolve(
-        new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } }),
-      );
+      reads++;
+      return new Promise<Response>(() => undefined);
     },
   });
+  return () => reads;
 }
 
 const ask = (): HTMLDialogElement | null =>
@@ -1410,12 +1400,8 @@ describe("deleting a closed chat from the History section", () => {
     }
   });
 
-  it("asks with the History page's words, then deletes the chat for good and drops the row", async () => {
-    stubSessions([
-      { chat: "c-a", id: "w-1" },
-      { chat: "c-a", id: "w-2" },
-      { chat: "c-x", id: "w-3" },
-    ]);
+  it("asks at once while the session list never answers, then deletes the chat for good and drops the row", async () => {
+    const reads = stallSessions();
     tabServer.trackRecent({ "c-a": "Alpha", "c-b": "Beta" });
     await tabServer.seed({ kind: "chat", ref: "c-a" }, { kind: "chat", ref: "c-b" });
     tabServer.closeRemotely(tabServer.idFor("chat", "c-b"));
@@ -1423,21 +1409,22 @@ describe("deleting a closed chat from the History section", () => {
     await settle();
     unfold();
     deleteFor("Alpha").click();
-    const d = await askShown();
-    expect(d.getAttribute("role")).toBe("alertdialog");
-    expect(d.querySelector(".uip-ask-title")?.textContent).toBe("Delete this conversation?");
-    expect(d.querySelector(".uip-ask-msg")?.textContent).toBe(
-      '"Alpha" and its stored history are removed for good. It also deletes the 2 workflow runs it started.',
+    const d = ask();
+    expect(d, "the confirm is open in the click's own task").not.toBeNull();
+    expect(d?.getAttribute("role")).toBe("alertdialog");
+    expect(d?.querySelector(".uip-ask-title")?.textContent).toBe("Delete this conversation?");
+    expect(d?.querySelector(".uip-ask-msg")?.textContent).toBe(
+      '"Alpha" and its stored history are removed for good. It also deletes any workflow runs it started.',
     );
     expect(opens(), "the press reopens nothing").toHaveLength(0);
     await answer("Delete");
     expect(deletes().map((c) => c.payload)).toEqual([{ impact: { chats: [] } }]);
     expect(rowNames()).toEqual(["Beta"]);
     expect(section().hidden).toBe(false);
+    expect(reads(), "no /api/sessions read").toBe(0);
   });
 
   it("deletes nothing when the confirm is cancelled", async () => {
-    stubSessions([]);
     tabServer.trackRecent({ "c-a": "Alpha" });
     await tabServer.seed({ kind: "chat", ref: "c-a" });
     tabServer.closeRemotely(tabServer.idFor("chat", "c-a"));
@@ -1450,21 +1437,26 @@ describe("deleting a closed chat from the History section", () => {
     expect(opens()).toHaveLength(0);
   });
 
-  it("asks nothing and deletes nothing when the run list cannot be read", async () => {
-    stubSessions(null);
-    await listed(entry("c-a", "Alpha"));
+  it("opens the confirm from the row menu's Delete in the same task, reading no session list", async () => {
+    const reads = stallSessions();
+    tabServer.trackRecent({ "c-a": "Alpha" });
+    await tabServer.seed({ kind: "chat", ref: "c-a" });
+    tabServer.closeRemotely(tabServer.idFor("chat", "c-a"));
+    await settle();
     unfold();
-    deleteFor("Alpha").click();
-    for (let i = 0; i < 10; i++) {
-      await settle();
-    }
-    expect(ask()).toBeNull();
-    expect(deletes()).toHaveLength(0);
-    expect(rowNames()).toEqual(["Alpha"]);
+    rowFor("Alpha").focus();
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    await settle();
+    const item = menus()[0]?.querySelectorAll<HTMLElement>("[role='menuitem']")[1];
+    expect(item?.textContent.trim()).toBe("Delete");
+    item?.click();
+    expect(ask(), "the confirm is open in the click's own task").not.toBeNull();
+    await answer("Delete");
+    expect(deletes().map((c) => c.payload)).toEqual([{ impact: { chats: [] } }]);
+    expect(reads(), "no /api/sessions read").toBe(0);
   });
 
   it("hides the section once its last row is deleted", async () => {
-    stubSessions([]);
     tabServer.trackRecent({ "c-a": "Alpha" });
     await tabServer.seed({ kind: "chat", ref: "c-a" });
     tabServer.closeRemotely(tabServer.idFor("chat", "c-a"));
@@ -1477,7 +1469,6 @@ describe("deleting a closed chat from the History section", () => {
   });
 
   it("deletes from Delete in the row menu", async () => {
-    stubSessions([]);
     tabServer.trackRecent({ "c-a": "Alpha", "c-b": "Beta" });
     await tabServer.seed({ kind: "chat", ref: "c-a" }, { kind: "chat", ref: "c-b" });
     tabServer.closeRemotely(tabServer.idFor("chat", "c-b"));
@@ -1496,7 +1487,6 @@ describe("deleting a closed chat from the History section", () => {
   });
 
   it("moves focus to the next row after a delete from the keyboard", async () => {
-    stubSessions([]);
     tabServer.trackRecent({ "c-a": "Alpha", "c-b": "Beta" });
     await tabServer.seed({ kind: "chat", ref: "c-a" }, { kind: "chat", ref: "c-b" });
     tabServer.closeRemotely(tabServer.idFor("chat", "c-b"));
@@ -1511,7 +1501,6 @@ describe("deleting a closed chat from the History section", () => {
   });
 
   it("moves focus to the row before after a delete of the last row from the keyboard", async () => {
-    stubSessions([]);
     tabServer.trackRecent({ "c-a": "Alpha", "c-b": "Beta" });
     await tabServer.seed({ kind: "chat", ref: "c-a" }, { kind: "chat", ref: "c-b" });
     tabServer.closeRemotely(tabServer.idFor("chat", "c-b"));
@@ -1526,7 +1515,6 @@ describe("deleting a closed chat from the History section", () => {
   });
 
   it("opens the confirm from the keyboard on its Delete", async () => {
-    stubSessions([]);
     await listed(entry("c-a", "Alpha"));
     unfold();
     rowFor("Alpha").focus();
@@ -1734,23 +1722,6 @@ describe("focus when the History section changes under it", () => {
   let openRef = "";
   let opened = 0;
   const openRow = (): HTMLElement | null => tabRow(openRef);
-  /** `/api/sessions` held until `answer()` replies 503, so a frame can land while the delete reads it. */
-  const holdSessions = (): { answer: () => void } => {
-    let reply = (): void => undefined;
-    configureApi({
-      fetchFn: () =>
-        new Promise<Response>((resolve) => {
-          reply = () => {
-            resolve(new Response("{}", { status: 503 }));
-          };
-        }),
-    });
-    return {
-      answer: () => {
-        reply();
-      },
-    };
-  };
 
   const causes: {
     cause: string;
@@ -1834,26 +1805,11 @@ describe("focus when the History section changes under it", () => {
       },
       want: () => rowFor("Gamma"),
     },
-    {
-      cause: "a frame dropping its chat while the delete reads the run list",
-      on: "delete",
-      run: async () => {
-        const sessions = holdSessions();
-        await userEvent.keyboard("{Enter}");
-        await framed(A, C);
-        sessions.answer();
-        for (let i = 0; i < 10; i++) {
-          await settle();
-        }
-      },
-      want: () => rowFor("Gamma"),
-    },
   ];
 
   it.each(causes)(
     "lands as the rule says after $cause, from its $on",
     async ({ on, run, want }) => {
-      stubSessions([]);
       openRef = `c-o${String(++opened)}`;
       await tabServer.seed({ kind: "chat", ref: openRef });
       // The strip paints on an animation frame, which a loaded runner can hold past `settle()`.

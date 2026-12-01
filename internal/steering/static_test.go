@@ -425,6 +425,26 @@ func TestWriteUIGuide_NotificationsPath(t *testing.T) {
 	}
 }
 
+func TestWriteUIGuide_NamesTheRetentionSection(t *testing.T) {
+	var b strings.Builder
+	writeUIGuide(&b, "/w", "/cfg")
+	out := b.String()
+	for _, want := range []string{
+		`"Chat and run retention"`,
+		"for closed chats and for finished workflow runs with their step logs, counted from each run's end",
+		`"Prune old workflow logs when they slow marotte down", on by default`,
+		"never a run that ended in the last 24 hours",
+		"Keep forever included",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("writeUIGuide output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, `"Chat retention"`) {
+		t.Errorf("writeUIGuide output still names the section by its old title:\n%s", out)
+	}
+}
+
 func TestWriteUIGuide_NamesTheMemorySetting(t *testing.T) {
 	var b strings.Builder
 	writeUIGuide(&b, "/w", "/cfg")

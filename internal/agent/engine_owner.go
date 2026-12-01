@@ -111,8 +111,10 @@ type interruptSet struct {
 // engineOwner owns the one agent engine: it spawns it, gates every session door and engine call on its readiness,
 // respawns it after a crash, restarts it to apply engine-wide settings, and resumes the runs an end interrupted.
 type engineOwner struct {
-	hooks       engineHooks
-	since       time.Time
+	hooks engineHooks
+	since time.Time
+	// spawnedAt is when the newest generation's spawn began, before its process started.
+	spawnedAt   time.Time
 	engine      engineHandle `wiring:"optional"`
 	startErr    error        `wiring:"optional"`
 	source      EngineSource
@@ -282,6 +284,7 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	o.gen++
 	gen := o.gen
 	o.state = marotte.EngineStarting
+	o.spawnedAt = o.now()
 	o.mu.Unlock()
 	o.publish()
 	if path == "" {
@@ -663,6 +666,30 @@ func (o *engineOwner) callAt(ctx context.Context, method string, params any) (*m
 	defer release()
 	resp, seq, err := h.CallAt(ctx, method, params)
 	return resp, drainPoint{gen: gen, seq: seq}, err
+}
+
+// readyLog is the ready engine's log dir and when it became ready; ready is false while none is.
+func (o *engineOwner) readyLog() (logDir string, since time.Time, ready bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.state != marotte.EngineReady || o.engine == nil {
+		return "", time.Time{}, false
+	}
+	return o.engine.KASLogDir(), o.since, true
+}
+
+// processStart is when the ready engine's process was spawned, no later than anything it read from disk; ok is false
+// while no engine is ready, or on a nil owner.
+func (o *engineOwner) processStart() (at time.Time, ok bool) {
+	if o == nil {
+		return time.Time{}, false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.state != marotte.EngineReady || o.engine == nil {
+		return time.Time{}, false
+	}
+	return o.spawnedAt, true
 }
 
 // current is the ready engine and its generation, or nil when none is.

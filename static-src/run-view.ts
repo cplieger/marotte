@@ -909,7 +909,7 @@ function stepEmptyNote(node: ExecNode): string {
       // answered, which is its own fact: the step ran and wrote nothing.
       return "This step ran without producing a transcript.";
     case "gone":
-      return "This step's transcript is no longer stored. What the step CAPTURED is above, when it declared captureOutput.";
+      return "This step's log was removed to keep marotte fast. The run's result and timeline are kept, and what the step captured is above when it declared captureOutput.";
     case "unavailable":
       return "This step's transcript could not be read right now.";
     case "unaddressable":

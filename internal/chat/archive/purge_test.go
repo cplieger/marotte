@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // TestPurge_RetentionCutoff asserts that chats last used before (now - maxAge) are purged, newer ones survive.
@@ -587,5 +588,38 @@ func TestMergePurgeResults_SumsCountsAndKeepsTheEarlierDeadline(t *testing.T) {
 				t.Errorf("mergePurgeResults().KeptBy = %v, want tab 5, run 2", got.KeptBy)
 			}
 		})
+	}
+}
+
+// Each pass sets the retention deadline gauge to its next wake, and the last-success gauge only when no side pass
+// reported an error. Serial: the gauges are process-wide.
+func TestPurgeScheduler_ExportsItsDeadlineAndLastSuccess(t *testing.T) {
+	const deadline = "marotte_retention_deadline_timestamp_seconds"
+	const success = "marotte_retention_last_success_timestamp_seconds"
+	svc, _ := newPurgeTestService(t, func(marotte.ChatID, []string) {})
+	errs := 0
+	sched := NewPurgeScheduler(svc, func() time.Duration { return 0 },
+		func(context.Context) PurgeResult { return PurgeResult{Errors: errs} })
+
+	before := time.Now()
+	timer, _ := sched.purgeAndReschedule(t.Context())
+	timer.Stop()
+
+	gotDeadline := testsupport.MetricValue(t, deadline)
+	if want := before.Add(maxWait); gotDeadline < float64(want.Unix()-1) || gotDeadline > float64(time.Now().Add(maxWait).Unix()+1) {
+		t.Errorf("%s = %v, want about %d, the keep-forever ceiling's wake", deadline, gotDeadline, want.Unix())
+	}
+	firstSuccess := testsupport.MetricValue(t, success)
+	if firstSuccess < float64(before.Unix()) {
+		t.Errorf("%s = %v after an error-free pass, want at least %d", success, firstSuccess, before.Unix())
+	}
+
+	errs = 1
+	time.Sleep(1100 * time.Millisecond) // the gauge has second resolution
+	timer, _ = sched.purgeAndReschedule(t.Context())
+	timer.Stop()
+
+	if got := testsupport.MetricValue(t, success); got != firstSuccess {
+		t.Errorf("%s moved to %v after a pass with an error, want it left at %v", success, got, firstSuccess)
 	}
 }

@@ -1955,11 +1955,12 @@ describe("run view empty step notes", () => {
   // `gone` is the verdict for a step whose session KAS no longer holds, and it is the one that
   // REPLACED the route-keyed "never stored" sentence — which was true for a parentless run and
   // false for a chat-parented one.
-  it("says a gone transcript is no longer stored, on either route", async () => {
+  it("says a gone transcript's log was removed and the run's result is kept, on either route", async () => {
     for (const parentless of [true, false]) {
       m.reads.set("wf_1:coder", { state: "gone" });
       const text = await note("completed", { parentless, root: settled("completed") });
-      expect(text).toContain("no longer stored");
+      expect(text).toContain("This step's log was removed to keep marotte fast.");
+      expect(text).toContain("The run's result and timeline are kept");
       expect(text).toContain("captureOutput");
       expect(text).not.toContain("Waiting");
     }
@@ -1971,7 +1972,7 @@ describe("run view empty step notes", () => {
     m.reads.set("wf_1:coder", { state: "unavailable" });
     const text = await note("completed", { root: settled("completed") });
     expect(text).toContain("could not be read");
-    expect(text).not.toContain("no longer stored");
+    expect(text).not.toContain("log was removed");
     expect(text).not.toContain("captureOutput");
   });
 
@@ -1999,7 +2000,7 @@ describe("run view empty step notes", () => {
     const text = await note("completed", { root: settled("completed") });
     expect(text).toContain("Loading this step");
     expect(text).not.toContain("could not be read");
-    expect(text).not.toContain("no longer stored");
+    expect(text).not.toContain("log was removed");
   });
 
   // The FOURTH arm, and the only one that is not the endpoint's own verdict: a 4xx means the server
@@ -2009,7 +2010,7 @@ describe("run view empty step notes", () => {
     const text = await note("completed", { root: settled("completed") });
     expect(text).toContain("the run's plan does not name it");
     expect(text).not.toContain("could not be read");
-    expect(text).not.toContain("no longer stored");
+    expect(text).not.toContain("log was removed");
   });
 
   // IN FLIGHT is answered IN FULL and identically for both run populations, which is the collapse
@@ -2027,7 +2028,7 @@ describe("run view empty step notes", () => {
     const text = await note("running", { root: oneLeaf("paused") });
     expect(text).toContain("Waiting for this step");
     expect(text).not.toContain("Loading");
-    expect(text).not.toContain("no longer stored");
+    expect(text).not.toContain("log was removed");
   });
 
   // The FIRST question, asked ahead of every verdict because no read can change its answer: a

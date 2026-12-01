@@ -137,6 +137,10 @@ func summarizedOrWhole(id string, raw json.RawMessage) json.RawMessage {
 // writeInspectErr grades a failed `inspect` two ways, since a client treats 404 as final: the engine
 // unreached (502), the engine answering that it has no such run (404).
 func writeInspectErr(w http.ResponseWriter, id string, err error) {
+	if errors.Is(err, errRunRemovedOnDisk) {
+		httpreply.NotFound(w, "run not found")
+		return
+	}
 	// Only KAS's own *marotte.RPCError is the engine answering; anything else, an unread answer included, says
 	// nothing about whether the run exists, so it is not a 404.
 	if !isRPCRefusal(err) || marotte.ReplyUnread(err) {

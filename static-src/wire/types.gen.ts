@@ -1194,6 +1194,11 @@ export interface EffectiveSettings {
    */
   guard_payload_links: boolean;
   /**
+   * PruneStepLogs defaults to settings.DefaultPruneStepLogs: the step-log prune may remove the oldest finished
+   * runs' step sessions while the engine's index writes are slow.
+   */
+  prune_step_logs: boolean;
+  /**
    * MCPWaitForReady renders waitForReady on every server in KAS's MCP file, so
    * a prompt waits for the servers to settle. Default off.
    */

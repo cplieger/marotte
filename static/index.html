@@ -649,13 +649,13 @@
 
             <div class="page-section" id="general-retention-section">
               <div class="section-title-status-row">
-                <h2 class="section-title">Chat retention</h2>
+                <h2 class="section-title">Chat and run retention</h2>
                 <span class="settings-save-status hidden" data-save-status="chat_retention_days" aria-live="polite"></span>
               </div>
-              <p class="section-hint">Closed chats stay in <strong>History</strong> for the <strong>Days kept</strong>, or for good with <strong>Keep forever</strong>. With <strong>Days kept</strong> above 0, finished workflow runs are deleted that many days after they last ran, even while their chat stays open. Set <strong>0</strong> to delete a chat as soon as you close it.</p>
+              <p class="section-hint">Closed chats stay in <strong>History</strong> for the <strong>Days kept</strong>, or for good with <strong>Keep forever</strong>. Finished workflow runs and their step logs are deleted the same number of days after they end, unless a tab shows them. <strong>Keep forever</strong> keeps runs too, but not their oldest step logs while <strong>Prune old workflow logs when they slow marotte down</strong> is on. With <strong>0</strong>, a chat is deleted as soon as you close it, and a finished run soon after it ends, unless a tab shows it.</p>
               <div class="section-option">
                 <label class="toggle">
-                  <input type="checkbox" id="chat-retention-forever" aria-label="Keep archived chats forever">
+                  <input type="checkbox" id="chat-retention-forever" aria-label="Keep chats and workflow runs forever">
                   <span class="toggle-slider"></span>
                 </label>
                 <div>
@@ -665,7 +665,7 @@
               <div class="section-option section-option-fixed" id="chat-retention-days-row">
                 <div class="section-field">
                   <label for="chat-retention-days" class="section-option-label">Days kept</label>
-                  <input type="number" id="chat-retention-days" class="rf-input rf-number" autocomplete="off" min="0" max="90" value="1" aria-label="Chat retention days">
+                  <input type="number" id="chat-retention-days" class="rf-input rf-number" autocomplete="off" min="0" max="90" value="1" aria-label="Days kept for chats and workflow runs">
                 </div>
               </div>
               <div class="section-option section-option-fixed" id="history-window-row">
@@ -675,8 +675,21 @@
                     <span class="settings-save-status hidden" data-save-status="history_window_hours" aria-live="polite"></span>
                   </div>
                   <select id="history-window-hours" class="rf-select" aria-describedby="history-window-hours-hint history-window-hours-cap"></select>
-                  <p class="section-hint" id="history-window-hours-hint">How long a chat you close stays in the sidebar's <strong>History</strong>, up to the 10 most recent. 24 hours is the default, and the History page keeps a closed chat for as long as <strong>Chat retention</strong> does.</p>
+                  <p class="section-hint" id="history-window-hours-hint">How long a chat you close stays in the sidebar's <strong>History</strong>, up to the 10 most recent. 24 hours is the default, and the History page keeps a closed chat for as long as <strong>Chat and run retention</strong> does.</p>
                   <p class="section-hint" id="history-window-hours-cap" hidden></p>
+                </div>
+              </div>
+              <div class="section-option">
+                <label class="toggle">
+                  <input type="checkbox" id="flag-prune-step-logs" aria-label="Prune old workflow logs when they slow marotte down" checked>
+                  <span class="toggle-slider"></span>
+                </label>
+                <div>
+                  <div class="section-title-status-row">
+                    <span class="section-option-label">Prune old workflow logs when they slow marotte down</span>
+                    <span class="settings-save-status hidden" data-save-status="prune_step_logs" aria-live="polite"></span>
+                  </div>
+                  <p class="section-hint">On by default. marotte watches how long kiro-cli takes to update its list of step logs, and when that passes about half a second, it removes the step logs of the oldest finished workflow runs, a batch at a time. Those runs stay in <strong>History</strong> with their status and result. Runs that ended in the last 24 hours, running or paused runs, and a run whose tab is open are never touched. With <strong>Keep forever</strong> the runs are kept, but their oldest step logs can still go. Turn it off to keep every step log.</p>
                 </div>
               </div>
             </div>

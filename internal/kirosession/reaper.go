@@ -3,16 +3,15 @@
 // (a run's launching session), or its own record naming a run whose state exists (a step session). marotte
 // is the sole retention authority: KAS's sessionEviction defaults to disabled and boot conformance keeps it so.
 //
-// Layout (KAS 2.12):
-//
-//	$KIRO_HOME/sessions/<workspace-hash>/sess_<id>/   — the KAS session dir
-//	$KIRO_HOME/sessions/<workspace-hash>/workflows/<workflowId>/ — a run's state
+//	$KIRO_HOME/sessions/<workspace-hash>/{sess_<id>,workflows/<workflowId>}/ — a session dir, a run's state
 //	<workspace>/.kiro/workflows/<workflowId>/          — a run's state KAS still finds by id
-//	$KIRO_HOME/sessions/cli/sess_<id>.history         — its history sidecar
-//	$KIRO_HOME/sessions/cli/<uuid>.{json,jsonl,lock}  — dead v2-engine files
+//	$KIRO_HOME/sessions/cli/sess_<id>.history         — its history sidecar ({json,jsonl,lock}: dead v2 files)
+//	$KIRO_HOME/marotte-trash/<entry>/                 — removals in progress
 //
-// The workspace-hash dir is untracked, so a session is found by globbing sessions/*/sess_<id>,
-// which crosses every bucket: each match must still name this workspace (belongsToWorkspace).
+// The workspace-hash dir is untracked, so a session is found as sessions/<bucket>/sess_<id> in every bucket,
+// and each match must still name this workspace (belongsToWorkspace). Every folder
+// marotte removes leaves its bucket in one rename into marotte-trash and is deleted there, so an interrupted
+// removal never leaves a part-removed folder in a bucket.
 package kirosession
 
 import (
@@ -25,6 +24,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cplieger/marotte/internal/ids"
@@ -64,12 +64,23 @@ const stateStatusKey = "status"
 // Reaper removes on-disk KAS session state under sessionsDir, for the one
 // workspace it is entitled to reap.
 type Reaper struct {
+	// inFlight, guarded by mu, holds the trash entries a removal is still filling or emptying, which
+	// FinishRemovals must not delete under it.
+	inFlight map[string]struct{}
+	// parents, guarded by parentsMu, is parentsNaming's scan of each run state file, reused while the file's size
+	// and mtime are unchanged: every removal reads every other run's parents, so a pass that removes many runs would
+	// otherwise read every state once per removal.
+	parents map[string]stateParents
+	// hook, when set by a test, runs at each removalStage.
+	hook        func(removalStage)
 	sessionsDir string
 	// workspaceRoot is the workspace this reaper may delete sessions for. Every
 	// removal reads the candidate's own workspacePaths and skips a session whose
 	// list does not name it; an empty root names nothing, so it reaps nothing.
 	workspaceRoot string
 	guard         time.Duration
+	mu            sync.Mutex
+	parentsMu     sync.Mutex
 }
 
 // New returns a Reaper rooted at sessionsDir (typically
@@ -80,7 +91,7 @@ func New(sessionsDir, workspaceRoot string) *Reaper {
 	if root != "" {
 		root = filepath.Clean(root)
 	}
-	return &Reaper{sessionsDir: sessionsDir, workspaceRoot: root, guard: defaultGuard}
+	return &Reaper{sessionsDir: sessionsDir, workspaceRoot: root, guard: defaultGuard, inFlight: map[string]struct{}{}}
 }
 
 // A mismatch is a skip and so is DOUBT (unreadable record, empty list): a wrong skip costs disk, a
@@ -134,7 +145,7 @@ func WorkspacePaths(sessionsDir, sessionID string) (paths []string, ok bool) {
 	if !validSessionID(sessionID) {
 		return nil, false
 	}
-	dirs, _ := filepath.Glob(filepath.Join(sessionsDir, "*", sessionID))
+	dirs := sessionDirs(sessionsDir, sessionID)
 	for _, dir := range dirs {
 		paths, _, ok := readSessionRecord(dir)
 		if ok && len(paths) > 0 && !slices.ContainsFunc(paths, func(p string) bool { return !filepath.IsAbs(p) }) {
@@ -153,16 +164,16 @@ func (r *Reaper) Reap(sessionID string) {
 	if r == nil || !validSessionID(sessionID) {
 		return
 	}
-	// Session dir under an untracked per-workspace-hash subdir: glob for it. Each
+	// Session dir under an untracked per-workspace-hash subdir: look in each. Each
 	// match still has to say it belongs to this workspace before it is removed.
-	dirs, _ := filepath.Glob(filepath.Join(r.sessionsDir, "*", sessionID))
+	dirs := sessionDirs(r.sessionsDir, sessionID)
 	for _, d := range dirs {
 		if !r.belongsToWorkspace(d) {
 			slog.Debug("kirosession: skipped a session dir that does not name this workspace",
 				"session", sessionID, "path", d, "workspace", r.workspaceRoot)
 			continue
 		}
-		if err := os.RemoveAll(d); err != nil {
+		if _, err := r.trashFolder(d); err != nil {
 			slog.Warn("kirosession: remove session dir", "session", sessionID, "path", d, "error", err)
 		}
 	}
@@ -283,8 +294,12 @@ func (r *Reaper) reapOrphanSessionDir(sub string, sd os.DirEntry, referenced map
 		return false
 	case spareNone:
 	}
-	if err := os.RemoveAll(path); err != nil {
+	moved, err := r.trashFolder(path)
+	if err != nil {
 		slog.Warn("kirosession sweep: remove session dir", "path", path, "error", err)
+		return false
+	}
+	if !moved {
 		return false
 	}
 	r.removeCLISidecars(name)
@@ -411,9 +426,24 @@ func (r *Reaper) RunStates() (map[string]struct{}, error) {
 
 // RunState is one run as the state file KAS keeps for it records it.
 type RunState struct {
+	// EndedAt is the later of root.endedAt and the state file's mtime: KAS stamps endedAt only on completion, and
+	// its terminal write is its last write of the file, so a failed or aborted run ends at its mtime.
+	EndedAt         time.Time
 	WorkflowID      string
 	ParentSessionID string
 	Status          string
+	// StopInitiator is who stopped an aborted run ("user" for marotte's cancel).
+	StopInitiator string
+}
+
+// FinishedStatus reports whether status is in KAS's terminal set (isTerminalWorkflowStatus): completed, failed or
+// aborted. cancelled is not, since KAS keeps such a run registered and resumable.
+func FinishedStatus(status string) bool {
+	switch status {
+	case "completed", "failed", "aborted":
+		return true
+	}
+	return false
 }
 
 // RunsOnDisk answers every run whose state file KAS keeps (eachRunState's places), each file read whole. A state file
@@ -465,26 +495,117 @@ func (r *Reaper) eachDecodedRunState(fn func(RunState)) (corrupt []string, err e
 			return nil
 		}
 		s.WorkflowID = workflowID
+		if info, sErr := os.Stat(path); sErr == nil {
+			s.EndedAt = laterOf(s.EndedAt, info.ModTime())
+		}
 		fn(s)
 		return nil
 	})
 	return corrupt, err
 }
 
-// decodeRunState reads stateParentKey and stateStatusKey off a run state, ok false when the file is not a JSON object
-// or either member is not a string. Members are looked up by their exact keys: a struct tag cannot name a constant,
-// and its decode would also match a differently-cased key KAS's reader ignores.
+func laterOf(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+// RunCandidates is one read of every run state on disk for the retention passes.
+type RunCandidates struct {
+	// Runs are the states whose file was last written before the cutoff, decoded.
+	Runs []RunState
+	// Skipped maps each run whose state file was written at or after the cutoff to that mtime, undecoded.
+	Skipped map[string]time.Time
+	// Unreadable names the state files that could not be stat'ed or read, and Corrupt those that did not decode.
+	Unreadable, Corrupt []string
+}
+
+// RunCandidates stats every run state file and decodes only those last written before cutoff (a zero cutoff
+// decodes all): KAS's terminal write is its last write of a finished run's state, and engine start, list and
+// inspect leave the mtime alone, so a file written since the cutoff cannot hold a run that ended before it. A
+// listing failure but a missing directory is an error. A nil reaper answers none.
+func (r *Reaper) RunCandidates(cutoff time.Time) (RunCandidates, error) {
+	out := RunCandidates{Skipped: map[string]time.Time{}}
+	if r == nil {
+		return out, nil
+	}
+	err := r.eachRunState(func(workflowID, dir string) error {
+		path := filepath.Join(dir, runStateFileName)
+		info, err := os.Stat(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil:
+			out.Unreadable = append(out.Unreadable, path)
+			return nil
+		case !cutoff.IsZero() && !info.ModTime().Before(cutoff):
+			out.Skipped[workflowID] = info.ModTime()
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				out.Unreadable = append(out.Unreadable, path)
+			}
+			return nil
+		}
+		s, ok := decodeRunState(data)
+		if !ok {
+			out.Corrupt = append(out.Corrupt, path)
+			return nil
+		}
+		s.WorkflowID = workflowID
+		s.EndedAt = laterOf(s.EndedAt, info.ModTime())
+		out.Runs = append(out.Runs, s)
+		return nil
+	})
+	if err != nil {
+		return RunCandidates{}, err
+	}
+	return out, nil
+}
+
+// decodeRunState reads stateParentKey, stateStatusKey, stopInitiator and root.endedAt off a run state, ok false when
+// the file is not a JSON object, root is present and not an object, or any of those members is not a string.
+// Members are looked up by their exact keys: a struct tag cannot name a constant, and its decode would also match a
+// differently-cased key KAS's reader ignores. An endedAt that is not RFC 3339 leaves EndedAt zero.
 func decodeRunState(data []byte) (s RunState, ok bool) {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(data, &m) != nil || m == nil {
 		return RunState{}, false
 	}
-	for key, dst := range map[string]*string{stateParentKey: &s.ParentSessionID, stateStatusKey: &s.Status} {
-		if raw, present := m[key]; present && json.Unmarshal(raw, dst) != nil {
-			return RunState{}, false
-		}
+	if !decodeStrings(m, map[string]*string{
+		stateParentKey: &s.ParentSessionID, stateStatusKey: &s.Status, "stopInitiator": &s.StopInitiator,
+	}) {
+		return RunState{}, false
+	}
+	raw, present := m["root"]
+	if !present {
+		return s, true
+	}
+	var root map[string]json.RawMessage
+	if json.Unmarshal(raw, &root) != nil {
+		return RunState{}, false
+	}
+	var ended string
+	if !decodeStrings(root, map[string]*string{"endedAt": &ended}) {
+		return RunState{}, false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, ended); err == nil {
+		s.EndedAt = t
 	}
 	return s, true
+}
+
+// decodeStrings decodes each present member of m named in dst into its string, false when one is not a string.
+func decodeStrings(m map[string]json.RawMessage, dst map[string]*string) bool {
+	for key, d := range dst {
+		if raw, present := m[key]; present && json.Unmarshal(raw, d) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // sweepCLI reaps orphaned files under sessions/cli/: v3 sess_<id>.* sidecars whose
@@ -538,7 +659,7 @@ func (r *Reaper) reapOrphanCLIFile(cliDir string, e os.DirEntry, referenced map[
 // A sidecar carries no workspacePaths, so its session DIR answers; a sidecar with no dir anywhere
 // is stranded (a crash between removals) and stays reclaimable.
 func (r *Reaper) sidecarReapable(sessionID string) bool {
-	dirs, _ := filepath.Glob(filepath.Join(r.sessionsDir, "*", sessionID))
+	dirs := sessionDirs(r.sessionsDir, sessionID)
 	stranded := true
 	for _, d := range dirs {
 		info, err := os.Stat(d)
@@ -563,6 +684,24 @@ func (r *Reaper) removeCLISidecars(sessionID string) {
 			slog.Warn("kirosession: remove cli sidecar", "session", sessionID, "path", s, "error", err)
 		}
 	}
+}
+
+// sessionDirs answers sessionsDir/<bucket>/<id> for every bucket holding an entry named id, in bucket order. Not
+// filepath.Glob(sessionsDir/*/id): Glob reads and sorts each bucket's whole listing to match a literal name, so a
+// removal of S steps from a bucket of N sessions would cost S*N.
+func sessionDirs(sessionsDir, id string) []string {
+	buckets, err := os.ReadDir(sessionsDir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, b := range buckets {
+		p := filepath.Join(sessionsDir, b.Name(), id)
+		if _, err := os.Lstat(p); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // validSessionID reports whether id is a well-formed KAS session id safe to use in

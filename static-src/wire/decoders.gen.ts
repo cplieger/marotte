@@ -1118,6 +1118,7 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     knowledge_enabled: reqBool(o, "knowledge_enabled", "$.effective_settings"),
     content_collection_enabled: reqBool(o, "content_collection_enabled", "$.effective_settings"),
     guard_payload_links: reqBool(o, "guard_payload_links", "$.effective_settings"),
+    prune_step_logs: reqBool(o, "prune_step_logs", "$.effective_settings"),
     mcp_wait_for_ready: reqBool(o, "mcp_wait_for_ready", "$.effective_settings"),
     notifications_enabled: reqBool(o, "notifications_enabled", "$.effective_settings"),
     notify_agent_finished: reqBool(o, "notify_agent_finished", "$.effective_settings"),

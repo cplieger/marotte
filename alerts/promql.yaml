@@ -383,3 +383,59 @@ groups:
             marotte gave up on a Bot rule's prompt: 10 tries failed, or the
             rule could not be evaluated or rendered, or its text was refused.
             The rule's card says why. Check that the agent engine is up.
+
+      # A failed removal leaves a finished run's step sessions in the agent
+      # engine's store, and every session the store holds slows each of the
+      # engine's session writes.
+      - alert: MarotteRunRetentionFailing
+        expr: increase(marotte_retention_removal_failures_total[1h]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "marotte could not remove a finished workflow run's files"
+          description: >
+            In the last hour marotte failed to remove a finished workflow run
+            or its step logs from the agent engine's store. They stay on disk,
+            and enough of them slow the whole app down. The run retention
+            warning log lines name the path and the error; check the volume's
+            free space and permissions.
+
+      # The scheduler re-arms at least once an hour, so a deadline two hours
+      # past means it stopped. The boot pass arms the deadline within seconds,
+      # so a 0 that lasts 10 minutes means it never armed.
+      - alert: MarotteRetentionStalled
+        expr: |
+          (time() > marotte_retention_deadline_timestamp_seconds + 7200
+            and marotte_retention_deadline_timestamp_seconds > 0)
+          or marotte_retention_deadline_timestamp_seconds == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "marotte's retention passes have stopped"
+          description: >
+            marotte's retention scheduler, which removes old chats and finished
+            workflow runs, has not run when it was due. Old runs and their step
+            logs pile up in the agent engine's store until it runs again.
+            Restart marotte, and check its log for a retention pass that never
+            completed.
+
+      # The step-log prune follows the agent engine's own index-write times,
+      # read from the engine's log. Sessions created with no such line for 15
+      # minutes mean the prune cannot see the cost, most likely because a
+      # kiro-cli upgrade changed the line.
+      - alert: MarotteStepIndexSignalMissing
+        expr: marotte_retention_index_signal_missing == 1
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "marotte cannot see how slow the agent engine's session writes are"
+          description: >
+            The agent engine keeps creating sessions, but for 15 minutes its log
+            has shown none of the index-write lines marotte reads to decide when
+            to prune old workflow step logs. Until it sees them again, those logs
+            are pruned only by Days kept, and a busy store can slow the whole app
+            down. A kiro-cli upgrade that changed its log line is the likely
+            cause; check marotte's known upstream issues for that version.

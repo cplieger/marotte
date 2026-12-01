@@ -310,7 +310,9 @@ type Runtime struct {
 	// standing is the configuration standing and agent load errors the Docs tab shows (config_standing.go).
 	standing *configStanding
 	// runs owns the workflow-run surface.
-	runs      *Runs
+	runs *Runs
+	// prune is the step-log prune's state (step_prune.go).
+	prune     *stepPruner
 	runRoutes *runRoutes
 	inbound   *inbound
 	// specs coalesces spec-directory marks into spec_changed broadcasts.
@@ -572,8 +574,9 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	runs.engine, runs.router = h.engine, h.router
 	runs.answerEarly = h.answerEarly
 	if h.sessionReaper != nil {
-		runs.runsOnDisk = h.sessionReaper.RunsOnDisk
+		runs.store = h.sessionReaper
 	}
+	h.prune = newStepPruner(h)
 	runs.doorSettings = h.readSessionSettings
 	bridgeP.mgr.closeSession = h.closeSession
 	runs.mutations.covered = func(wf string) bool { return runs.bounded(wf) || (runs.log != nil && runs.log.hasOpen(wf)) }

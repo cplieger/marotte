@@ -144,6 +144,7 @@ describe("the config.json door", () => {
 describe("the Settings booleans", () => {
   it.each([
     "chat-retention-forever",
+    "flag-prune-step-logs",
     "supervised-default-checkbox",
     "scheduled-auto-approve-checkbox",
   ])("%s is a standard toggle row", (id) => {
@@ -152,6 +153,51 @@ describe("the Settings booleans", () => {
     expect(input!.parentElement?.matches("label.toggle")).toBe(true);
     expect(input!.nextElementSibling?.matches(".toggle-slider")).toBe(true);
     expect(input!.closest(".section-option")).not.toBeNull();
+  });
+});
+
+describe("the chat and run retention section", () => {
+  const section = (): Element | null => page.querySelector("#general-retention-section");
+  const text = (el: Element | null | undefined): string =>
+    (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+
+  it("says finished workflow runs and their step logs follow Days kept", () => {
+    expect(text(section()?.querySelector(".section-title"))).toBe("Chat and run retention");
+    const hint = text(section()?.querySelector(":scope > .section-hint"));
+    expect(hint).toContain(
+      "Finished workflow runs and their step logs are deleted the same number of days after they end, unless a tab shows them.",
+    );
+    expect(hint).toContain(
+      "Keep forever keeps runs too, but not their oldest step logs while Prune old workflow logs when they slow marotte down is on.",
+    );
+    expect(hint).toContain("and a finished run soon after it ends, unless a tab shows it.");
+    expect(page.querySelector("#chat-retention-forever")?.getAttribute("aria-label")).toBe(
+      "Keep chats and workflow runs forever",
+    );
+    expect(page.querySelector("#chat-retention-days")?.getAttribute("aria-label")).toBe(
+      "Days kept for chats and workflow runs",
+    );
+  });
+
+  it("ends with the step-log prune switch, on before settings load, with its own save slot", () => {
+    const want = "Prune old workflow logs when they slow marotte down";
+    const input = page.querySelector<HTMLInputElement>("#flag-prune-step-logs");
+    const row = input?.closest(".section-option");
+    expect(row?.parentElement).toBe(section());
+    expect(row?.nextElementSibling, "the last row of the section").toBeNull();
+    expect(input?.checked, "on by default").toBe(true);
+    expect(input?.getAttribute("aria-label")).toBe(want);
+    expect(text(row?.querySelector(".section-option-label"))).toBe(want);
+    expect(row?.querySelector('[data-save-status="prune_step_logs"]')).not.toBeNull();
+    const hint = text(row?.querySelector(".section-hint"));
+    expect(hint).toContain("how long kiro-cli takes to update its list of step logs");
+    expect(hint).toContain("about half a second");
+    expect(hint).toContain("Those runs stay in History with their status and result.");
+    expect(hint).toContain(
+      "Runs that ended in the last 24 hours, running or paused runs, and a run whose tab is open are never touched.",
+    );
+    expect(hint).toContain("With Keep forever the runs are kept");
+    expect(hint).toContain("Turn it off to keep every step log.");
   });
 });
 

@@ -20,8 +20,34 @@ import (
 // its first step opens a log, and a list or disk read can race a run that young.
 const orphanRunLogGuard = 10 * time.Minute
 
-// orphanRunLogCap is the removals one sweep pass attempts; the rest wait runPurgePace.
+// orphanRunLogCap is the removals one sweep pass attempts; the rest wait runLogSweepPace.
 const orphanRunLogCap = 50
+
+// runLogSweepPace is the least gap between two sweep passes that remove logs, whatever wakes the passes sooner, so
+// orphanRunLogCap bounds a minute's removals inside the retention scheduler's shared pass budget.
+const runLogSweepPace = time.Minute
+
+// deletePacer holds when a sweep pass last attempted a removal. The zero value is ready.
+type deletePacer struct {
+	last time.Time
+	mu   sync.Mutex
+}
+
+func (d *deletePacer) mark(at time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.last = at
+}
+
+// next is when the next removal may run, zero when it may run at now.
+func (d *deletePacer) next(now time.Time) time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if due := d.last.Add(runLogSweepPace); now.Before(due) {
+		return due
+	}
+	return time.Time{}
+}
 
 // logSweepState is the sweep's process-lifetime memory. The zero value is ready.
 type logSweepState struct {
@@ -77,7 +103,7 @@ func (t *logSweepTally) result() RunPurgeResult {
 	return res
 }
 
-// SweepOrphanRunLogs removes, oldest first and at most orphanRunLogCap per runPurgePace, the run logs under the
+// SweepOrphanRunLogs removes, oldest first and at most orphanRunLogCap per runLogSweepPace, the run logs under the
 // config dir's runs/ older than p.Window (and orphanRunLogGuard) whose run is absent from a complete workflow/list and
 // from KAS's run state on disk. A failed or partial list, an unreadable KAS store or lease file removes nothing; a log
 // marotte leases or has a step open in is kept; a log whose removal fails is skipped until restart.
@@ -141,7 +167,7 @@ func (rt *Runtime) SweepOrphanRunLogs(ctx context.Context, p RunRetention) RunPu
 	if attempts > 0 {
 		at := time.Now()
 		rs.logSweep.pace.mark(at)
-		wait = at.Add(runPurgePace)
+		wait = at.Add(runLogSweepPace)
 	}
 	t.wait = wait
 	return t.result()

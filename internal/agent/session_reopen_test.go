@@ -300,6 +300,8 @@ var configWrites = []struct {
 	{key: settings.KeyNotifyBotRule, value: true, reach: reachNoChat},
 	{key: settings.KeyDebugLogs, value: true, reach: reachEngine},
 	{key: settings.KeyChatRetentionDays, value: 30, reach: reachNoChat},
+	// The step-log prune's loop reads it at each evaluation.
+	{key: settings.KeyPruneStepLogs, value: false, reach: reachNoChat},
 	// The Recently closed expiry runner reads it, through Runtime.SettingsWritten.
 	{key: settings.KeyHistoryWindowHours, value: 6, reach: reachNoChat},
 	{key: settings.KeyTheme, value: "light", reach: reachNoChat},

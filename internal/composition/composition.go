@@ -104,6 +104,8 @@ type App struct {
 	stopKeepState func()
 	// stopSessionSweep stops the orphan session sweep and waits: a round in flight reads the runtime's resident sessions.
 	stopSessionSweep func()
+	// stopStepPrune stops the step-log prune's loop and waits for its evaluation in flight.
+	stopStepPrune func()
 	// stopApp ends the app's LIFETIME: what every process-bound component is parented on.
 	stopApp func()
 	// waitSignIn waits for the sign-in vault's goroutines, which end with the app's lifetime.
@@ -346,6 +348,9 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	purgeScheduler.Start(appCtx)
 	stopKeepState := startKeepState()
+	stopStepPrune := runBackground(appCtx, "step-log prune", func(ctx context.Context) {
+		h.RunStepLogPrune(ctx, func(c context.Context) bool { return pruneStepLogs(c, cfg.ConfigDir) })
+	})
 
 	previewSigner, err := preview.NewSigner()
 	if err != nil {
@@ -433,6 +438,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopToolsSteering:     stopToolsSteering,
 		stopKeepState:         stopKeepState,
 		stopSessionSweep:      stopSessionSweep,
+		stopStepPrune:         stopStepPrune,
 		stopApp:               stopApp,
 		waitSignIn:            vault.Wait,
 		roots:                 roots,
@@ -485,6 +491,7 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopOrphanSweep)
 	callIfSet(a.stopKeepState)
 	callIfSet(a.stopSessionSweep)
+	callIfSet(a.stopStepPrune)
 	callIfSet(a.stopKiroSeed)
 	callIfSet(a.stopKiroSettingsWatch)
 	callIfSet(a.stopKiro)
@@ -573,9 +580,9 @@ func chatRetention(ctx context.Context, configDir string) time.Duration {
 }
 
 // runRetention resolves how the run purge and the run-log sweep treat finished runs: disabled for
-// keep-forever and for a config.json that cannot be read; a zero window purges an
-// unclaimed run once no tab shows it and leaves a chat's runs to the chat; N days ages out every
-// finished run N days after its last update. An absent key takes the default, as chatRetention does.
+// keep-forever and for a config.json that cannot be read; otherwise every finished run, whatever its chat, ages out
+// N days after its end (agent.PurgeFinishedRuns owns the settle a zero window still waits). An absent key takes the
+// default, as chatRetention does.
 func runRetention(ctx context.Context, configDir string) agent.RunRetention {
 	days, ok, err := settings.FieldStrict[int](ctx, configDir, settings.KeyChatRetentionDays)
 	if err != nil {
@@ -587,7 +594,21 @@ func runRetention(ctx context.Context, configDir string) agent.RunRetention {
 	if days < 0 {
 		return agent.RunRetention{}
 	}
-	return agent.RunRetention{Window: time.Duration(days) * 24 * time.Hour, Enabled: true, ChatRuns: days > 0}
+	return agent.RunRetention{Window: time.Duration(days) * 24 * time.Hour, Enabled: true}
+}
+
+// pruneStepLogs reads the step-log prune's switch on every evaluation: an absent key is on
+// (settings.DefaultPruneStepLogs), and a config.json that cannot be read, or a value that is not a boolean, prunes
+// nothing. Days kept does not gate it.
+func pruneStepLogs(ctx context.Context, configDir string) bool {
+	on, ok, err := settings.FieldStrict[bool](ctx, configDir, settings.KeyPruneStepLogs)
+	if err != nil {
+		return false
+	}
+	if !ok {
+		return settings.DefaultPruneStepLogs
+	}
+	return on
 }
 
 // sweepStaleTemps removes orphan temps left by SIGKILL between CreateTemp and Rename, sparing

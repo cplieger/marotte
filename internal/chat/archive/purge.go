@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/parallel"
 )
 
@@ -239,11 +240,18 @@ func (p *PurgeScheduler) purgeAndReschedule(ctx context.Context) (timer *time.Ti
 	if retention > 0 {
 		res = p.svc.Purge(purgeCtx, retention)
 	}
+	sideErrors := 0
 	for _, pass := range p.sidePasses {
-		res = mergePurgeResults(res, pass(purgeCtx))
+		side := pass(purgeCtx)
+		sideErrors += side.Errors
+		res = mergePurgeResults(res, side)
 	}
 	purgeCancel()
+	if sideErrors == 0 {
+		obs.RetentionSucceeded(time.Now())
+	}
 	wait := p.armWait(retention, res)
+	obs.RetentionDeadline(time.Now().Add(wait))
 	slog.Debug("chat purge scheduled", "in", wait, "retention", retention,
 		"purged", res.Purged, "kept", res.Kept, "has_deadline", !res.NextDeadline.IsZero())
 	t := time.NewTimer(wait)

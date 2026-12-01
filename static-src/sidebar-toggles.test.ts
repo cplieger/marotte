@@ -173,7 +173,7 @@ describe("the Days kept hint", () => {
       .querySelector("#general-retention-section .section-hint");
     expect(hint, "the Days kept hint").not.toBeNull();
     expect(hint?.innerHTML).toContain(
-      "Set <strong>0</strong> to delete a chat as soon as you close it.",
+      "With <strong>0</strong>, a chat is deleted as soon as you close it, and a finished run soon after it ends, unless a tab shows it.",
     );
     expect(hint?.textContent).not.toMatch(/hide/i);
   });

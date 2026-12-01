@@ -46,6 +46,12 @@ Reported as [kirodotdev/Kiro#12261](https://github.com/kirodotdev/Kiro/issues/12
 
 While the engine's thread stays busy, marotte waits up to 2 minutes before it restarts the engine, so one long stop does not end the replies in every chat. kiro-cli itself still ends the engine, and the replies in every chat, when a very long message, such as a large pasted prompt, is sent to it during a stop of more than 15 seconds. A change you make to a chat during the stop, such as a new mode or effort, shows as still applying instead of failed. The chat shows the change once kiro-cli applies it.
 
+### The whole app slows down as stored chats and workflow steps grow
+
+Every chat, workflow step and subagent session kiro-cli stores makes the whole app slower. Replies, workflow launches, the chat list and deletes all wait longer, and with tens of thousands of stored workflow steps, the sidebar's **History** and a delete can wait for minutes. kiro-cli keeps one list of every session per workspace and rewrites all of it, on the engine's one thread, each time it creates, updates or deletes a session. It also adds a line to a per-workspace journal for every session it creates and never shortens it. Every session delete also reads every stored workflow run, and a workflow launch waits while it does: 3 to 6 seconds with 1,100 stored runs.
+
+Reported as [kirodotdev/Kiro#12525](https://github.com/kirodotdev/Kiro/issues/12525), open. marotte keeps the count down. Finished workflow runs and their step logs are deleted **Days kept** after they end, whatever their chat ([Features](features.md#chat)). With **Prune old workflow logs when they slow marotte down** on, the default, marotte also removes the step logs of the oldest finished runs while kiro-cli's rewrites stay slow ([Configuration](configuration.md#pruning-old-workflow-logs)). A running or paused run's steps stay until it finishes. marotte removes these files itself, because kiro-cli's own delete of a run rewrites the list once for each of its steps. The sidebar's **History** delete asks you at once instead of waiting for the run list.
+
 ### A command that finished can show as timed out
 
 When the engine's thread stops for longer than a command's time limit, and the command finishes during that stop, kiro-cli reports the command as timed out. In a chat, the agent is told that the command timed out and gets only part of its output. A workflow watch step that polls a command can drop a result the command printed in time, and the next step never receives it.

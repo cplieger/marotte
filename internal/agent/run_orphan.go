@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -243,6 +244,9 @@ func (rs *Runs) inspectGone(ctx context.Context, workflowID string) (launchrule.
 // workflowNotFound reports KAS's WorkflowNotFoundError from a search that covered every session (kiro-cli 2.37.0
 // acp-server.js): KAS sets searchIncomplete when a relayed session it could not reach may still hold the run.
 func workflowNotFound(err error) bool {
+	if errors.Is(err, errRunRemovedOnDisk) {
+		return true
+	}
 	e, ok := errors.AsType[*marotte.RPCError](err)
 	if !ok {
 		return false
@@ -398,6 +402,10 @@ func (rs *Runs) readInspect(ctx context.Context, workflowID string) (inspectRunS
 	return res, raw, nil
 }
 
+// errRunRemovedOnDisk is an inspect of a run marotte removed on disk: kiro-cli answers its tombstone with ENOTDIR or
+// WorkflowSourceUnresolvableError rather than not-found, or from memory, and workflowNotFound reads this as gone.
+var errRunRemovedOnDisk = errors.New("marotte removed this run")
+
 // rawInspect issues `_kiro/workflow/inspect` and types its failure, so callers use errors.Is. Every
 // successful read seeds the step-session registry before any caller acts on it: after a restart it is
 // the only attribution a step's unmarked frames get, and a caller may send to a step from this read.
@@ -406,6 +414,13 @@ func (rs *Runs) rawInspect(ctx context.Context, workflowID string) (json.RawMess
 	defer cancel()
 	raw, err := rs.engine.rawCall(cctx, "workflow inspect call", methodKiroWorkflowInspect,
 		map[string]any{keyWorkflowID: workflowID})
+	// Checked on success too: kiro-cli answers from memory a run it loaded before marotte removed it.
+	if rs.store != nil && rs.store.Tombstoned(workflowID) {
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errRunRemovedOnDisk, workflow.Classify(err))
+		}
+		return nil, errRunRemovedOnDisk
+	}
 	if err != nil {
 		return nil, workflow.Classify(err)
 	}

@@ -195,13 +195,14 @@ func (rs *Runs) stepStop(j *runStopJob) {
 }
 
 // deleteStoppedRun is the stop's last step: a run the window's cancels did not end is deleted, which ends it for
-// good with its record. A delete that fails leaves the run's mark, rewritten here, to keep its chat by time.
+// good with its record: removed on disk if it ended since, else by the engine's delete (deleteSteps, viaStop). A
+// delete that fails leaves the run's mark, rewritten here, to keep its chat by time.
 func (rs *Runs) deleteStoppedRun(ctx context.Context, j *runStopJob) {
 	defer rs.endStop(ctx, j)
 	rs.markRunAlive(ctx, j.workflowID, j.holders)
 	slog.Warn("close: a run's cancel did not stop it within the stop window; deleting it",
 		"workflow_id", j.workflowID, "chat_id", j.chatID, "attempts", j.attempt, "window", runStopWindow)
-	err := rs.deleteAs(ctx, j.workflowID, userStop(stopWhyTabClosed))
+	err := rs.deleteAs(ctx, j.workflowID, userStop(stopWhyTabClosed), viaStop)
 	if err != nil && !workflowNotFound(err) {
 		slog.Error("close: a run the closed chat launched could not be stopped; its keep mark ages out on its own",
 			"workflow_id", j.workflowID, "chat_id", j.chatID, "error", err)

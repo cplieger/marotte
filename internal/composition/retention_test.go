@@ -74,9 +74,9 @@ func writeConfig(t *testing.T, path, content string) {
 	}
 }
 
-// The run purge reads the same setting with a different zero: 0 purges a finished
-// parentless run at once and leaves a living chat's runs, where for chats it purges
-// nothing; N days ages out every finished run, a chat's included.
+// The run purge reads the same setting with a different zero: 0 removes every finished run
+// soon after it ends, where for chats it purges nothing; N days ages out every finished run,
+// whatever its chat.
 func TestRunRetention_MapsEverySetting(t *testing.T) {
 	cases := []struct {
 		desc, config string
@@ -86,7 +86,7 @@ func TestRunRetention_MapsEverySetting(t *testing.T) {
 		{desc: "off", config: `{"chat_retention_days":0}`, want: agent.RunRetention{Enabled: true}},
 		{
 			desc: "days", config: `{"chat_retention_days":14}`,
-			want: agent.RunRetention{Window: 14 * 24 * time.Hour, Enabled: true, ChatRuns: true},
+			want: agent.RunRetention{Window: 14 * 24 * time.Hour, Enabled: true},
 		},
 		{desc: "unreadable", config: `{`, want: agent.RunRetention{}},
 	}
@@ -101,10 +101,39 @@ func TestRunRetention_MapsEverySetting(t *testing.T) {
 	}
 	t.Run("absent", func(t *testing.T) {
 		want := agent.RunRetention{
-			Window: time.Duration(settings.DefaultChatRetentionDays) * 24 * time.Hour, Enabled: true, ChatRuns: true,
+			Window: time.Duration(settings.DefaultChatRetentionDays) * 24 * time.Hour, Enabled: true,
 		}
 		if got := runRetention(t.Context(), t.TempDir()); got != want {
 			t.Errorf("runRetention(no config.json) = %+v, want %+v", got, want)
+		}
+	})
+}
+
+// The step-log prune follows only its own switch: Keep forever does not turn it off.
+func TestPruneStepLogs_ReadsOnlyItsSwitch(t *testing.T) {
+	cases := []struct {
+		desc, config string
+		want         bool
+	}{
+		{desc: "absent", config: `{"chat_retention_days":7}`, want: true},
+		{desc: "absent under keep forever", config: `{"chat_retention_days":-1}`, want: true},
+		{desc: "on under keep forever", config: `{"chat_retention_days":-1,"prune_step_logs":true}`, want: true},
+		{desc: "off", config: `{"chat_retention_days":7,"prune_step_logs":false}`, want: false},
+		{desc: "not a boolean", config: `{"prune_step_logs":"yes"}`, want: false},
+		{desc: "unreadable", config: `{`, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.desc, func(t *testing.T) {
+			dir := t.TempDir()
+			writeConfig(t, filepath.Join(dir, settings.Filename), tc.config)
+			if got := pruneStepLogs(t.Context(), dir); got != tc.want {
+				t.Errorf("pruneStepLogs(%s) = %v, want %v", tc.config, got, tc.want)
+			}
+		})
+	}
+	t.Run("no config.json", func(t *testing.T) {
+		if !pruneStepLogs(t.Context(), t.TempDir()) {
+			t.Error("pruneStepLogs(no config.json) = false, want the default, on")
 		}
 	})
 }

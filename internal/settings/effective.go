@@ -85,6 +85,7 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		AutoCompactPctRange:   AutoCompactPctRange(),
 		RejectedKeys:          []string{},
 		ChatRetentionDays:     DefaultChatRetentionDays,
+		PruneStepLogs:         DefaultPruneStepLogs,
 		HistoryWindowHours:    defaultHistoryWindowHours,
 		HistoryWindowChoices:  slices.Clone(historyWindowChoices),
 		GuardPayloadLinks:     defaultGuardPayloadLinks,
@@ -199,6 +200,7 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		KeyAutoCompactionEnabled: func(r json.RawMessage) error { return decodeInto(&out.AutoCompactionEnabled, r) },
 		KeyAutoCompactPct:        func(r json.RawMessage) error { return decodeAutoCompactPct(&out.AutoCompactPct, r) },
 		KeyChatRetentionDays:     func(r json.RawMessage) error { return decodeInto(&out.ChatRetentionDays, r) },
+		KeyPruneStepLogs:         func(r json.RawMessage) error { return decodeInto(&out.PruneStepLogs, r) },
 		KeyHistoryWindowHours: func(r json.RawMessage) error {
 			return decodeChecked(&out.HistoryWindowHours, r, KeyHistoryWindowHours, validHistoryWindowHours)
 		},

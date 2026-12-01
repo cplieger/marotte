@@ -19,6 +19,7 @@ export function settingsPayload(overrides: Partial<EffectiveSettings> = {}): Eff
     knowledge_enabled: true,
     content_collection_enabled: true,
     guard_payload_links: true,
+    prune_step_logs: true,
     interrupt_mode: "steer",
     model_fallback_enabled: true,
     memory: { mode: "off", lock: null },
