@@ -205,6 +205,31 @@ func TestStepHookUpdate_RecordedInTheStepsRunTurn(t *testing.T) {
 	}
 }
 
+// KAS 3.8.0 runs UserPromptSubmit hooks on the words that resume a paused step before its next turn opens, and a
+// block opens none: the hook's card is filed after the step's closed turn, where the refusal tells the reader to look.
+func TestStepHookUpdate_AfterTheStepsTurnClosedIsFiledAfterIt(t *testing.T) {
+	deps, _ := newEventCaptureDeps()
+	tr := New(rolesOf(deps))
+	path := []string{"wf_1", "review"}
+	attr := FrameAttribution{Step: true, RunID: "wf_1", SessionID: "sess_step", NodePath: workflow.PathKey(path)}
+	deps.RunNodeStart(t.Context(), &RunStep{RunID: attr.RunID, NodePath: attr.NodePath}, "c1")
+	deps.RunNodeComplete(t.Context(), attr.RunID, path, "paused", "")
+	blocked := hookUpdateFrame(t, "no-secrets", "error")
+	hookBlock(blocked)["output"] = map[string]any{"result": map[string]any{"output": "prompt names a secret\n", "exitCode": 2}}
+
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", mustJSON(t, blocked), attr)
+
+	late := deps.runBetween[runPathKey(attr.RunID, attr.NodePath)]
+	if len(late) != 1 || late[0].Kind != marotte.EntryKindToolCall {
+		t.Fatalf("filed after the close: %+v, want one hook tool_call", late)
+	}
+	got := decodePayload[marotte.EntryToolCall](t, &late[0])
+	if late[0].ID != "hook-op-1" || got.Kind != marotte.ToolKindHook || got.Status != marotte.ToolFailed ||
+		got.Output != "prompt names a secret\n" {
+		t.Errorf("late hook card id %q = %+v, want a failed hook-op-1 card carrying the hook's output", late[0].ID, got)
+	}
+}
+
 func runToolCallsAppended(events *[]marotte.ServerEvent, runID string) int {
 	n := 0
 	for _, e := range *events {

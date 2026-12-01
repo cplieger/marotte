@@ -52,19 +52,32 @@ const hookStatusCompleted = "completed"
 // it (subtask, "" for the session's own agent). Every hook is recorded: hooks.showStatus is
 // applied where the transcript draws.
 func (t *Translator) handleHookUpdate(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, h *hookUpdateBlock, subtask string) {
-	turn, sc, ok := t.foldTarget(ctx, chatID, attr)
-	if !ok {
-		return
-	}
 	call := hookToolCall(h, time.Now().UnixMilli(), t.workDir)
 	if trigger, ok := t.hookTriggers.HookTrigger(h.HookID); ok {
 		call.HookTrigger = trigger
 	}
 	entry := marotte.EntryToolCallOf(&call)
+	turn, sc, ok := t.foldTarget(ctx, chatID, attr)
+	if !ok {
+		if attr.Step {
+			t.lateStepHook(ctx, attr, subtask, &entry)
+		}
+		return
+	}
 	sealed, err := turn.ToolCall(ctx, subtask, &entry)
 	t.publishSealed(ctx, sc, sealed)
 	if err != nil {
 		appendFailed(sc, "hook tool_call", err)
+	}
+}
+
+// lateStepHook files a step's hook card after the path's closed turn: KAS runs UserPromptSubmit hooks on the words
+// that resume a paused step before its next turn opens, and a hook that blocks them opens none.
+func (t *Translator) lateStepHook(ctx context.Context, attr FrameAttribution, subtask string, call *marotte.EntryToolCall) {
+	e := marotte.Entry{Kind: marotte.EntryKindToolCall, ID: call.ID, Lane: subtask}
+	setPayload(&e, call)
+	if err := t.runs.RunAppendAfterClosed(ctx, attr.RunID, attr.NodePath, &e); err != nil {
+		appendFailed(runScope(attr.RunID), "late hook tool_call", err)
 	}
 }
 

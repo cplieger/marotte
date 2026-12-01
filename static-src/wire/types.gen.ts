@@ -34,7 +34,7 @@ export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | 
 
 export type ErrorCode = "recovery_failed" | "bridge_start_failed" | "prompt_failed" | "agent_not_found" | "agent_config_error" | "rate_limit" | "switch_failed" | "compaction_failed" | "mode_not_applied" | "supervised_not_applied" | "memory_not_loaded" | "model_not_served" | "auth_token_unavailable" | "tangent_merge_failed";
 
-export type FailureKind = "context_limit" | "model_call_limit" | "empty_answer" | "sign_in" | "sign_in_unreachable" | "api_key_refused";
+export type FailureKind = "context_limit" | "model_call_limit" | "empty_answer" | "sign_in" | "sign_in_unreachable" | "api_key_refused" | "prompt_blocked";
 
 export type FieldOp = "is" | "one_of" | "contains" | "starts_with" | "matches" | "above" | "below" | "is_set";
 
@@ -122,7 +122,7 @@ export type RunStepEndRefusal = "step_not_paused" | "step_unnamed";
 
 export type RunStepEndStatus = "completed" | "failed";
 
-export type RunStepMessageRefusal = "not_started" | "finished" | "run_paused" | "busy" | "waits_on_run" | "full";
+export type RunStepMessageRefusal = "not_started" | "finished" | "run_paused" | "busy" | "waits_on_run" | "full" | "hook_blocked";
 
 export type RunStepMessageVerb = "steer" | "answer" | "prompt";
 
@@ -994,9 +994,10 @@ export interface DeviceFlowResponse {
 }
 
 /**
- * DeviceMemory is the Memory choice kiro-cli keeps for the signed-in account on this machine (its memoryMode and
- * memoryReflection rows at user-local), reduced as kiro-cli's terminal UI reduces them: Mode is "off", "read_only",
- * "read_write" or "learn", and Lock is set while a layer locks either row.
+ * DeviceMemory is marotte's presentation of the Memory rows kiro-cli keeps for the signed-in account on this machine
+ * (memoryMode and memoryReflection at user-local): Mode is "off", "read_only", "read_write" (reflection off) or
+ * "learn" (read_write with reflection on), and Lock is set while a layer locks either row. kiro-cli's terminal UI
+ * offers fewer choices over the same two rows.
  */
 export interface DeviceMemory {
   lock: SettingLock | null;
