@@ -225,7 +225,7 @@ func TestHTTPFieldErrors(t *testing.T) {
 			t.Errorf("fields = %v, want fingerprints", got)
 		}
 	})
-	if calls := fake.callsOf(BinSSH); len(calls) != 0 {
+	if calls := fake.callsOf(binSSH); len(calls) != 0 {
 		t.Errorf("a refused request ran ssh: %q", calls)
 	}
 }
@@ -258,9 +258,9 @@ func TestHTTPBodyRefusals(t *testing.T) {
 
 // newRefusalFixture holds the hand-written borgcube, the key k1, web1 on k1 jumping through borgcube, and web2 on
 // k1 jumping through web1.
-func newRefusalFixture(t *testing.T) (http.Handler, string, *fakeRunner) {
+func newRefusalFixture(t *testing.T) http.Handler {
 	t.Helper()
-	mux, s, dir, fake := newHTTPFixture(t)
+	mux, s, dir, _ := newHTTPFixture(t)
 	plantKeyFiles(t, dir, "k1")
 	for _, in := range []HostInput{
 		{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "k1", ProxyJump: "borgcube"},
@@ -270,12 +270,12 @@ func newRefusalFixture(t *testing.T) (http.Handler, string, *fakeRunner) {
 			t.Fatalf("SaveHost %s: %v", in.Alias, err)
 		}
 	}
-	return mux, dir, fake
+	return mux
 }
 
 func TestHTTPRefusals(t *testing.T) {
 	t.Parallel()
-	mux, _, _ := newRefusalFixture(t)
+	mux := newRefusalFixture(t)
 	host := func(alias string, replace bool) string {
 		return jsonBody(t, HostInput{Alias: alias, HostName: "10.0.0.9", User: "deploy", Port: 22, Key: "k1", Replace: replace})
 	}
@@ -319,7 +319,7 @@ func TestHTTPRefusals(t *testing.T) {
 
 func TestHTTPRouting(t *testing.T) {
 	t.Parallel()
-	mux, _, _ := newRefusalFixture(t)
+	mux := newRefusalFixture(t)
 	cases := []struct {
 		name, method, path string
 		status             int
@@ -377,7 +377,7 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 	t.Run("ssh unavailable", func(t *testing.T) {
 		t.Parallel()
 		mux, _, _, fake := newHTTPFixture(t)
-		fake.script[BinSSH] = func([]string) (Output, error) { return Output{}, ErrSSHUnavailable }
+		fake.script[binSSH] = func([]string) (Output, error) { return Output{}, errSSHUnavailable }
 		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/check", "")
 		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusServiceUnavailable || got.Code != ReasonSSHUnavailable {
 			t.Errorf("check = %d %s, want 503 ssh_unavailable", rec.Code, rec.Body.String())
@@ -386,7 +386,7 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 	t.Run("resolve failed", func(t *testing.T) {
 		t.Parallel()
 		mux, _, _, fake := newHTTPFixture(t)
-		fake.script[BinSSH] = func([]string) (Output, error) { return Output{Exit: 255, Stderr: []byte("bad config\n")}, nil }
+		fake.script[binSSH] = func([]string) (Output, error) { return Output{Exit: 255, Stderr: []byte("bad config\n")}, nil }
 		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/scan", "")
 		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusBadGateway || got.Code != ReasonResolveFailed {
 			t.Errorf("scan = %d %s, want 502 resolve_failed", rec.Code, rec.Body.String())
@@ -418,7 +418,7 @@ func TestHTTPConfigUnreadableAndFailure(t *testing.T) {
 	t.Run("keygen failure", func(t *testing.T) {
 		t.Parallel()
 		mux, _, dir, fake := newHTTPFixture(t)
-		fake.script[BinKeygen] = func([]string) (Output, error) {
+		fake.script[binKeygen] = func([]string) (Output, error) {
 			return Output{Exit: 1, Stderr: []byte("Saving key \"" + dir + "/.gen-x/k\" failed\n")}, nil
 		}
 		rec := serve(t, mux, http.MethodPost, "/api/ssh/keys", `{"name":"web1"}`)

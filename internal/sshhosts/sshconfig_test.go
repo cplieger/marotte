@@ -249,8 +249,8 @@ func TestSecondSaveLeavesConfigByteIdentical(t *testing.T) {
 	if _, err := s.SaveHost(t.Context(), in); err != nil {
 		t.Fatalf("second SaveHost: %v", err)
 	}
-	if err := s.RemoveHost(t.Context(), "web1"); err != nil {
-		t.Fatalf("RemoveHost: %v", err)
+	if err := s.removeHost(t.Context(), "web1"); err != nil {
+		t.Fatalf("removeHost: %v", err)
 	}
 	if got := readFile(t, cfgPath); got != first {
 		t.Errorf("config changed on a later save:\n%q\nwant\n%q", got, first)
@@ -273,8 +273,8 @@ func TestConfigSymlinkRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := s.SaveHost(t.Context(), web1())
-	if !errors.Is(err, ErrConfigUnreadable) {
-		t.Fatalf("SaveHost err = %v, want ErrConfigUnreadable", err)
+	if !errors.Is(err, errConfigUnreadable) {
+		t.Fatalf("SaveHost err = %v, want errConfigUnreadable", err)
 	}
 	if got := readFile(t, filepath.Join(dir, "real_config")); got != "Host a\n" {
 		t.Errorf("symlink target changed: %q", got)
@@ -295,9 +295,9 @@ func TestSkippedBlockHeals(t *testing.T) {
 		"Host bad\n  HostName bad host\n  User deploy\n  Port 22\n  IdentityFile "+dir+"/web1_ed25519\n"+
 		"Host evil\n  HostName 10.0.0.1\n  User deploy\n  Port 22\n  IdentityFile /etc/shadow\n", 0o600)
 
-	v, err := s.List(t.Context())
+	v, err := s.list(t.Context())
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("list: %v", err)
 	}
 	if got := aliases(v.Hosts); !slices.Equal(got, []string{"good"}) {
 		t.Errorf("hosts = %v, want [good]", got)
@@ -314,9 +314,9 @@ func TestSkippedBlockHeals(t *testing.T) {
 	if strings.Contains(got, "bad") || strings.Contains(got, "evil") || strings.Contains(got, "/etc/shadow") {
 		t.Errorf("rewrite kept a skipped block:\n%s", got)
 	}
-	v, err = s.List(t.Context())
+	v, err = s.list(t.Context())
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("list: %v", err)
 	}
 	if got := aliases(v.Hosts); !slices.Equal(got, []string{"good", "web1"}) {
 		t.Errorf("hosts after heal = %v, want [good web1]", got)
@@ -340,9 +340,9 @@ func TestHandWrittenListed(t *testing.T) {
 		"Match host borgcube\n  HostName 1.1.1.1\n\n"+
 		"Host borgcube\n  HostName 2.2.2.2\n", 0o600)
 
-	v, err := s.List(t.Context())
+	v, err := s.list(t.Context())
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("list: %v", err)
 	}
 	want := []Host{
 		{Alias: "borgcube", HostName: "192.168.1.77", User: "root", Port: 22, IdentityFile: "~/.ssh/id_ed25519", HandWritten: true},
@@ -358,9 +358,9 @@ func TestHandWrittenWithoutHostNameUsesAlias(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	writeFile(t, filepath.Join(dir, "config"), "Host nas\n  User admin\n", 0o600)
-	v, err := s.List(t.Context())
+	v, err := s.list(t.Context())
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("list: %v", err)
 	}
 	if h := findHost(t, v, "nas"); h.HostName != "nas" {
 		t.Errorf("hostname = %q, want the alias", h.HostName)
@@ -373,9 +373,9 @@ func TestConfigUnreadableIsAProblem(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "config"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	v, err := s.List(t.Context())
+	v, err := s.list(t.Context())
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("list: %v", err)
 	}
 	if len(v.Hosts) != 0 {
 		t.Errorf("hosts = %v, want none", aliases(v.Hosts))
@@ -388,9 +388,9 @@ func TestConfigUnreadableIsAProblem(t *testing.T) {
 func TestListEmptyDirectory(t *testing.T) {
 	t.Parallel()
 	s, _ := newTestService(t, Config{})
-	v, err := s.List(t.Context())
+	v, err := s.list(t.Context())
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("list: %v", err)
 	}
 	if len(v.Hosts) != 0 || len(v.Problems) != 0 || v.Hosts == nil || v.Keys == nil || v.Problems == nil {
 		t.Errorf("view = %+v, want empty non-nil lists", v)
@@ -406,15 +406,15 @@ func TestHandWrittenNotEditable(t *testing.T) {
 
 	in := web1()
 	in.Alias = "borgcube"
-	if _, err := s.SaveHost(t.Context(), in); !errors.Is(err, ErrAliasTaken) {
-		t.Errorf("create borgcube err = %v, want ErrAliasTaken", err)
+	if _, err := s.SaveHost(t.Context(), in); !errors.Is(err, errAliasTaken) {
+		t.Errorf("create borgcube err = %v, want errAliasTaken", err)
 	}
 	in.Replace = true
-	if _, err := s.SaveHost(t.Context(), in); !errors.Is(err, ErrHandWritten) {
-		t.Errorf("replace borgcube err = %v, want ErrHandWritten", err)
+	if _, err := s.SaveHost(t.Context(), in); !errors.Is(err, errHandWritten) {
+		t.Errorf("replace borgcube err = %v, want errHandWritten", err)
 	}
-	if err := s.RemoveHost(t.Context(), "borgcube"); !errors.Is(err, ErrHandWritten) {
-		t.Errorf("remove borgcube err = %v, want ErrHandWritten", err)
+	if err := s.removeHost(t.Context(), "borgcube"); !errors.Is(err, errHandWritten) {
+		t.Errorf("remove borgcube err = %v, want errHandWritten", err)
 	}
 	if got := readFile(t, filepath.Join(dir, "config")); got != orig {
 		t.Errorf("config changed:\n%q", got)
@@ -428,17 +428,17 @@ func TestSaveRefusesTakenAndUnknown(t *testing.T) {
 	if _, err := s.SaveHost(t.Context(), web1()); err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
-	if _, err := s.SaveHost(t.Context(), web1()); !errors.Is(err, ErrAliasTaken) {
-		t.Errorf("second create err = %v, want ErrAliasTaken", err)
+	if _, err := s.SaveHost(t.Context(), web1()); !errors.Is(err, errAliasTaken) {
+		t.Errorf("second create err = %v, want errAliasTaken", err)
 	}
 	in := web1()
 	in.Alias = "web2"
 	in.Replace = true
-	if _, err := s.SaveHost(t.Context(), in); !errors.Is(err, ErrUnknownAlias) {
-		t.Errorf("replace web2 err = %v, want ErrUnknownAlias", err)
+	if _, err := s.SaveHost(t.Context(), in); !errors.Is(err, errUnknownAlias) {
+		t.Errorf("replace web2 err = %v, want errUnknownAlias", err)
 	}
-	if err := s.RemoveHost(t.Context(), "web2"); !errors.Is(err, ErrUnknownAlias) {
-		t.Errorf("remove web2 err = %v, want ErrUnknownAlias", err)
+	if err := s.removeHost(t.Context(), "web2"); !errors.Is(err, errUnknownAlias) {
+		t.Errorf("remove web2 err = %v, want errUnknownAlias", err)
 	}
 }
 
@@ -476,12 +476,12 @@ func TestRemoveHost(t *testing.T) {
 	if _, err := s.SaveHost(t.Context(), web1()); err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
-	if err := s.RemoveHost(t.Context(), "web1"); err != nil {
-		t.Fatalf("RemoveHost: %v", err)
+	if err := s.removeHost(t.Context(), "web1"); err != nil {
+		t.Fatalf("removeHost: %v", err)
 	}
-	v, err := s.List(t.Context())
+	v, err := s.list(t.Context())
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("list: %v", err)
 	}
 	if len(v.Hosts) != 0 {
 		t.Errorf("hosts = %v, want none", aliases(v.Hosts))
@@ -609,10 +609,10 @@ func TestRemoveRefusesJumpInUse(t *testing.T) {
 			t.Fatalf("SaveHost %s: %v", h.alias, err)
 		}
 	}
-	err := s.RemoveHost(t.Context(), "bastion")
-	var inUse *InUseError
-	if !errors.As(err, &inUse) || !errors.Is(err, ErrJumpInUse) {
-		t.Fatalf("RemoveHost err = %v, want an *InUseError wrapping ErrJumpInUse", err)
+	err := s.removeHost(t.Context(), "bastion")
+	var inUse *inUseError
+	if !errors.As(err, &inUse) || !errors.Is(err, errJumpInUse) {
+		t.Fatalf("removeHost err = %v, want an *inUseError wrapping errJumpInUse", err)
 	}
 	if !slices.Equal(inUse.UsedBy, []string{"b", "c"}) {
 		t.Errorf("used_by = %v, want [b c]", inUse.UsedBy)

@@ -133,14 +133,14 @@ func TestGenerateKey(t *testing.T) {
 	if notified != 1 {
 		t.Errorf("OnChange calls = %d, want 1", notified)
 	}
-	calls := fake.callsOf(BinKeygen)
+	calls := fake.callsOf(binKeygen)
 	if len(calls) != 1 || !containsSeq(calls[0], "-t", "ed25519") || !containsSeq(calls[0], "-N", "") {
 		t.Errorf("ssh-keygen calls = %q, want one -t ed25519 -N '' call", calls)
 	}
 
-	v, err := s.List(t.Context())
+	v, err := s.list(t.Context())
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("list: %v", err)
 	}
 	if len(v.Keys) != 1 || v.Keys[0].Fingerprint != k.Fingerprint || v.Keys[0].PublicKey != k.PublicKey {
 		t.Errorf("listed keys = %+v, want the generated key", v.Keys)
@@ -166,9 +166,9 @@ func TestImportKey(t *testing.T) {
 	s, dir, _ := newKeyService(t, Config{}, filepath.Dir(src))
 	body := []byte(strings.TrimSuffix(readFile(t, src), "\n"))
 
-	k, err := s.ImportKey(t.Context(), "imported", body)
+	k, err := s.importKey(t.Context(), "imported", body)
 	if err != nil {
-		t.Fatalf("ImportKey: %v", err)
+		t.Fatalf("importKey: %v", err)
 	}
 	priv, pub := filepath.Join(dir, "imported"), filepath.Join(dir, "imported.pub")
 	if got := readFile(t, priv); got != readFile(t, src) {
@@ -208,7 +208,7 @@ func TestImportRefusesEncryptedAndGarbage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s, dir, _ := newKeyService(t, Config{})
-			_, err := s.ImportKey(t.Context(), "imported", body)
+			_, err := s.importKey(t.Context(), "imported", body)
 			if f := fieldsOf(t, err); f["private_key"] == "" {
 				t.Errorf("fields = %v, want a private_key error", f)
 			}
@@ -223,7 +223,7 @@ func TestImportRefusalNamesTheKeyShape(t *testing.T) {
 	t.Parallel()
 	enc := fixtureKey(t, "correct horse")
 	s, _, _ := newKeyService(t, Config{}, filepath.Dir(enc))
-	_, err := s.ImportKey(t.Context(), "imported", []byte(readFile(t, enc)))
+	_, err := s.importKey(t.Context(), "imported", []byte(readFile(t, enc)))
 	want := "not an unencrypted OpenSSH or PEM private key; remove its passphrase first"
 	if got := fieldsOf(t, err)["private_key"]; got != want {
 		t.Errorf("private_key error = %q, want %q", got, want)
@@ -242,8 +242,8 @@ func TestCreateKeyRefusesExisting(t *testing.T) {
 				t.Errorf("GenerateKey err = %v, want ErrKeyExists", err)
 			}
 			src := fixtureKey(t, "")
-			if _, err := s.ImportKey(t.Context(), "web1", []byte(readFile(t, src))); !errors.Is(err, ErrKeyExists) {
-				t.Errorf("ImportKey err = %v, want ErrKeyExists", err)
+			if _, err := s.importKey(t.Context(), "web1", []byte(readFile(t, src))); !errors.Is(err, ErrKeyExists) {
+				t.Errorf("importKey err = %v, want ErrKeyExists", err)
 			}
 			if got := readFile(t, filepath.Join(dir, existing)); got != "mine\n" {
 				t.Errorf("%s was overwritten: %q", existing, got)
@@ -262,8 +262,8 @@ func TestCreateKeyRefusesBadName(t *testing.T) {
 		if _, err := s.GenerateKey(t.Context(), name); fieldsOf(t, err)["name"] == "" {
 			t.Errorf("GenerateKey(%q): want a name error", name)
 		}
-		if _, err := s.ImportKey(t.Context(), name, []byte("x")); fieldsOf(t, err)["name"] == "" {
-			t.Errorf("ImportKey(%q): want a name error", name)
+		if _, err := s.importKey(t.Context(), name, []byte("x")); fieldsOf(t, err)["name"] == "" {
+			t.Errorf("importKey(%q): want a name error", name)
 		}
 	}
 }
@@ -271,7 +271,7 @@ func TestCreateKeyRefusesBadName(t *testing.T) {
 func TestGenerateKeygenFailure(t *testing.T) {
 	t.Parallel()
 	s, dir, fake := newKeyService(t, Config{})
-	fake.script[BinKeygen] = func([]string) (Output, error) { return Output{Exit: 1, Stderr: []byte("boom\n")}, nil }
+	fake.script[binKeygen] = func([]string) (Output, error) { return Output{Exit: 1, Stderr: []byte("boom\n")}, nil }
 	if _, err := s.GenerateKey(t.Context(), "web1"); err == nil || errors.Is(err, ErrKeyExists) {
 		t.Errorf("err = %v, want a generate failure", err)
 	}
@@ -283,7 +283,7 @@ func TestGenerateKeygenFailure(t *testing.T) {
 type unavailableRunner struct{}
 
 func (unavailableRunner) Run(context.Context, Bin, []string) (Output, error) {
-	return Output{}, ErrSSHUnavailable
+	return Output{}, errSSHUnavailable
 }
 
 func TestKeygenUnavailable(t *testing.T) {
@@ -293,11 +293,11 @@ func TestKeygenUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.GenerateKey(t.Context(), "web1"); !errors.Is(err, ErrSSHUnavailable) {
-		t.Errorf("GenerateKey err = %v, want ErrSSHUnavailable", err)
+	if _, err := s.GenerateKey(t.Context(), "web1"); !errors.Is(err, errSSHUnavailable) {
+		t.Errorf("GenerateKey err = %v, want errSSHUnavailable", err)
 	}
-	if _, err := s.ImportKey(t.Context(), "web1", []byte("x")); !errors.Is(err, ErrSSHUnavailable) {
-		t.Errorf("ImportKey err = %v, want ErrSSHUnavailable", err)
+	if _, err := s.importKey(t.Context(), "web1", []byte("x")); !errors.Is(err, errSSHUnavailable) {
+		t.Errorf("importKey err = %v, want errSSHUnavailable", err)
 	}
 }
 
@@ -323,9 +323,9 @@ func TestListKeys(t *testing.T) {
 		t.Fatalf("SaveHost: %v", err)
 	}
 
-	v, err := s.List(t.Context())
+	v, err := s.list(t.Context())
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("list: %v", err)
 	}
 	var names []string
 	for _, k := range v.Keys {
@@ -369,17 +369,17 @@ func TestDeleteKey(t *testing.T) {
 	}
 	notified = 0
 
-	var inUse *InUseError
-	if err := s.DeleteKey(t.Context(), "used"); !errors.As(err, &inUse) || !errors.Is(err, ErrKeyInUse) || strings.Join(inUse.UsedBy, ",") != "web1" {
-		t.Errorf("DeleteKey(used) err = %v, want ErrKeyInUse used by web1", err)
+	var inUse *inUseError
+	if err := s.deleteKey(t.Context(), "used"); !errors.As(err, &inUse) || !errors.Is(err, errKeyInUse) || strings.Join(inUse.UsedBy, ",") != "web1" {
+		t.Errorf("deleteKey(used) err = %v, want errKeyInUse used by web1", err)
 	}
 	for _, name := range []string{"ghost", "../etc", "config"} {
-		if err := s.DeleteKey(t.Context(), name); !errors.Is(err, ErrUnknownKey) {
-			t.Errorf("DeleteKey(%q) err = %v, want ErrUnknownKey", name, err)
+		if err := s.deleteKey(t.Context(), name); !errors.Is(err, errUnknownKey) {
+			t.Errorf("deleteKey(%q) err = %v, want errUnknownKey", name, err)
 		}
 	}
-	if err := s.DeleteKey(t.Context(), "spare"); err != nil {
-		t.Fatalf("DeleteKey(spare): %v", err)
+	if err := s.deleteKey(t.Context(), "spare"); err != nil {
+		t.Fatalf("deleteKey(spare): %v", err)
 	}
 	for _, name := range []string{"spare", "spare.pub"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {

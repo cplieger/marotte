@@ -808,7 +808,7 @@ export function initSSHSection(): void {
   }
 }
 
-// deadset:ignore DS1004 -- test seam: the module's view, read counter, subscriptions, test lines and form state
+// deadset:ignore DS1102 -- test seam: the module's view, read counter, subscriptions, test lines and form state
 export function _resetForTest(): void {
   for (const off of unsubscribe) {
     off();

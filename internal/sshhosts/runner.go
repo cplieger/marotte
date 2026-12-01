@@ -12,17 +12,17 @@ import (
 	"github.com/cplieger/marotte/internal/systembin"
 )
 
-// ErrSSHUnavailable is an OpenSSH client binary missing from the image's system directories.
-var ErrSSHUnavailable = errors.New("the OpenSSH client is not installed")
+// errSSHUnavailable is an OpenSSH client binary missing from the image's system directories.
+var errSSHUnavailable = errors.New("the OpenSSH client is not installed")
 
 // Bin names one OpenSSH client binary.
 type Bin string
 
 // The binaries a Runner runs.
 const (
-	BinSSH     Bin = "ssh"
-	BinKeygen  Bin = "ssh-keygen"
-	BinKeyscan Bin = "ssh-keyscan"
+	binSSH     Bin = "ssh"
+	binKeygen  Bin = "ssh-keygen"
+	binKeyscan Bin = "ssh-keyscan"
 )
 
 // Output is one finished run. Each stream is capped at maxOutputBytes.
@@ -34,23 +34,23 @@ type Output struct {
 
 const maxOutputBytes = 64 << 10
 
-// Runner runs one OpenSSH client binary with empty stdin. err is a start failure (ErrSSHUnavailable among them) or
+// Runner runs one OpenSSH client binary with empty stdin. err is a start failure (errSSHUnavailable among them) or
 // the context's error; a non-zero exit is Output.Exit with a nil error.
 type Runner interface {
 	Run(ctx context.Context, bin Bin, args []string) (Output, error)
 }
 
-// ExecRunner is the production Runner. It spawns the binary from the system directories in its own session, so a
+// execRunner is the production Runner. It spawns the binary from the system directories in its own session, so a
 // ProxyJump child dies with it.
-type ExecRunner struct{}
+type execRunner struct{}
 
-var _ Runner = ExecRunner{}
+var _ Runner = execRunner{}
 
 // Run implements Runner.
-func (ExecRunner) Run(ctx context.Context, bin Bin, args []string) (Output, error) {
+func (execRunner) Run(ctx context.Context, bin Bin, args []string) (Output, error) {
 	path, ok := systembin.Resolve(string(bin))
 	if !ok {
-		return Output{}, fmt.Errorf("%w: %s", ErrSSHUnavailable, bin)
+		return Output{}, fmt.Errorf("%w: %s", errSSHUnavailable, bin)
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
 	procgroup.OwnSession(cmd, 2*time.Second)

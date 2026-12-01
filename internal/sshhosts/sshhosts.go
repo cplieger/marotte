@@ -21,21 +21,21 @@ import (
 
 // Refusals a mutation answers with; HTTP maps each to a status and code.
 var (
-	ErrAliasTaken   = errors.New("an SSH host already uses this alias")
-	ErrHandWritten  = errors.New("this host is managed in ~/.ssh/config")
-	ErrUnknownAlias = errors.New("no SSH host has this alias")
-	ErrJumpInUse    = errors.New("other hosts jump through this host")
-	// ErrConfigUnreadable is a config file marotte must read before writing, which is not a regular file within
+	errAliasTaken   = errors.New("an SSH host already uses this alias")
+	errHandWritten  = errors.New("this host is managed in ~/.ssh/config")
+	errUnknownAlias = errors.New("no SSH host has this alias")
+	errJumpInUse    = errors.New("other hosts jump through this host")
+	// errConfigUnreadable is a config file marotte must read before writing, which is not a regular file within
 	// the size cap.
-	ErrConfigUnreadable = errors.New("an ssh config file is not a regular file under 256 KiB")
+	errConfigUnreadable = errors.New("an ssh config file is not a regular file under 256 KiB")
 )
 
-// InvalidError is a request refused field by field. No message echoes the refused value.
-type InvalidError struct {
+// invalidError is a request refused field by field. No message echoes the refused value.
+type invalidError struct {
 	Fields []httpreply.FieldError
 }
 
-func (e *InvalidError) Error() string {
+func (e *invalidError) Error() string {
 	names := make([]string, 0, len(e.Fields))
 	for _, f := range e.Fields {
 		names = append(names, f.Field)
@@ -43,15 +43,15 @@ func (e *InvalidError) Error() string {
 	return "invalid " + strings.Join(names, ", ")
 }
 
-// InUseError is a removal refused because other hosts or keys depend on the subject; Err is the sentinel.
-type InUseError struct {
+// inUseError is a removal refused because other hosts or keys depend on the subject; Err is the sentinel.
+type inUseError struct {
 	Err    error
 	UsedBy []string
 }
 
-func (e *InUseError) Error() string { return e.Err.Error() + ": " + strings.Join(e.UsedBy, ", ") }
+func (e *inUseError) Error() string { return e.Err.Error() + ": " + strings.Join(e.UsedBy, ", ") }
 
-func (e *InUseError) Unwrap() error { return e.Err }
+func (e *inUseError) Unwrap() error { return e.Err }
 
 // Config is what New needs.
 type Config struct {
@@ -59,7 +59,7 @@ type Config struct {
 	Logger *slog.Logger
 	// OnChange runs after every successful mutation, outside the Service's lock.
 	OnChange func(context.Context)
-	// Runner defaults to ExecRunner.
+	// Runner defaults to execRunner.
 	Runner Runner
 	// Dir is the absolute SSH directory, the ~/.ssh that ssh itself reads.
 	Dir string
@@ -91,7 +91,7 @@ func New(cfg Config) (*Service, error) {
 	}
 	runner := cfg.Runner
 	if runner == nil {
-		runner = ExecRunner{}
+		runner = execRunner{}
 	}
 	return &Service{dir: cfg.Dir, logger: logger, onChange: onChange, runner: runner}, nil
 }
@@ -160,14 +160,14 @@ func findAlias(hosts []Host, alias string) (int, bool) {
 	return i, i >= 0
 }
 
-// unreadable is ErrConfigUnreadable when either config file could not be read, so a check over every host would
+// unreadable is errConfigUnreadable when either config file could not be read, so a check over every host would
 // miss some.
 func (st *state) unreadable() error {
 	switch {
 	case st.managedErr != nil:
-		return fmt.Errorf("%w: %s: %w", ErrConfigUnreadable, managedName, st.managedErr)
+		return fmt.Errorf("%w: %s: %w", errConfigUnreadable, managedName, st.managedErr)
 	case st.handErr != nil:
-		return fmt.Errorf("%w: %s: %w", ErrConfigUnreadable, configName, st.handErr)
+		return fmt.Errorf("%w: %s: %w", errConfigUnreadable, configName, st.handErr)
 	}
 	return nil
 }
@@ -182,8 +182,8 @@ func (s *Service) view(ctx context.Context, root *os.Root, st *state) (View, err
 	return View{Keys: keys, Hosts: hosts, Problems: st.problems}, nil
 }
 
-// List reads the directory. A missing directory is an empty View.
-func (s *Service) List(ctx context.Context) (View, error) {
+// list reads the directory. A missing directory is an empty View.
+func (s *Service) list(ctx context.Context) (View, error) {
 	root, err := s.openRoot(false)
 	if err != nil {
 		return View{}, err
@@ -196,7 +196,7 @@ func (s *Service) List(ctx context.Context) (View, error) {
 }
 
 // SaveHost adds in as a managed host, or with in.Replace changes the managed host of that alias, and returns the
-// new View. It answers *InvalidError, ErrAliasTaken, ErrHandWritten, ErrUnknownAlias or ErrConfigUnreadable.
+// new View. It answers *invalidError, errAliasTaken, errHandWritten, errUnknownAlias or errConfigUnreadable.
 func (s *Service) SaveHost(ctx context.Context, in *HostInput) (View, error) {
 	s.mu.Lock()
 	v, err := s.saveHostLocked(ctx, in)
@@ -215,11 +215,11 @@ func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (View, erro
 	defer root.Close()
 	st := s.load(ctx, root)
 	if st.managedErr != nil {
-		return View{}, fmt.Errorf("%w: %s: %w", ErrConfigUnreadable, managedName, st.managedErr)
+		return View{}, fmt.Errorf("%w: %s: %w", errConfigUnreadable, managedName, st.managedErr)
 	}
 	h, fields := s.checkHost(ctx, root, in, &st)
 	if len(fields) > 0 {
-		return View{}, &InvalidError{Fields: fields}
+		return View{}, &invalidError{Fields: fields}
 	}
 	i, err := placeHost(h.Alias, in.Replace, &st)
 	if err != nil {
@@ -233,7 +233,7 @@ func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (View, erro
 	}
 	// The Include goes first: a marotte.conf nothing includes would be a silent no-op.
 	if err := ensureInclude(ctx, root, s.dir); err != nil {
-		if !errors.Is(err, ErrConfigUnreadable) {
+		if !errors.Is(err, errConfigUnreadable) {
 			s.logger.Error("ssh: config write failed", "path", configName, "error", err)
 		}
 		return View{}, err
@@ -251,11 +251,11 @@ func placeHost(alias string, replace bool, st *state) (int, error) {
 	_, hand := findAlias(st.hand, alias)
 	switch {
 	case !replace && (managed || hand):
-		return 0, ErrAliasTaken
+		return 0, errAliasTaken
 	case replace && !managed && hand:
-		return 0, ErrHandWritten
+		return 0, errHandWritten
 	case replace && !managed:
-		return 0, ErrUnknownAlias
+		return 0, errUnknownAlias
 	}
 	return i, nil
 }
@@ -327,9 +327,9 @@ func (s *Service) writeManaged(ctx context.Context, root *os.Root, hosts []Host)
 	return nil
 }
 
-// RemoveHost drops a managed host. It answers ErrHandWritten, ErrUnknownAlias, an *InUseError wrapping
-// ErrJumpInUse, or ErrConfigUnreadable.
-func (s *Service) RemoveHost(ctx context.Context, alias string) error {
+// removeHost drops a managed host. It answers errHandWritten, errUnknownAlias, an *inUseError wrapping
+// errJumpInUse, or errConfigUnreadable.
+func (s *Service) removeHost(ctx context.Context, alias string) error {
 	s.mu.Lock()
 	err := s.removeHostLocked(ctx, alias)
 	s.mu.Unlock()
@@ -345,19 +345,19 @@ func (s *Service) removeHostLocked(ctx context.Context, alias string) error {
 		return err
 	}
 	if root == nil {
-		return ErrUnknownAlias
+		return errUnknownAlias
 	}
 	defer root.Close()
 	st := s.load(ctx, root)
 	if st.managedErr != nil {
-		return fmt.Errorf("%w: %s: %w", ErrConfigUnreadable, managedName, st.managedErr)
+		return fmt.Errorf("%w: %s: %w", errConfigUnreadable, managedName, st.managedErr)
 	}
 	i, ok := findAlias(st.managed, alias)
 	if !ok {
 		if _, hand := findAlias(st.hand, alias); hand {
-			return ErrHandWritten
+			return errHandWritten
 		}
-		return ErrUnknownAlias
+		return errUnknownAlias
 	}
 	var usedBy []string
 	for j := range st.managed {
@@ -366,7 +366,7 @@ func (s *Service) removeHostLocked(ctx context.Context, alias string) error {
 		}
 	}
 	if len(usedBy) > 0 {
-		return &InUseError{Err: ErrJumpInUse, UsedBy: usedBy}
+		return &inUseError{Err: errJumpInUse, UsedBy: usedBy}
 	}
 	return s.writeManaged(ctx, root, slices.Delete(slices.Clone(st.managed), i, i+1))
 }

@@ -257,7 +257,7 @@ func readConfigFile(ctx context.Context, root *os.Root, name string) ([]byte, fs
 func ensureInclude(ctx context.Context, root *os.Root, dir string) error {
 	data, fi, err := readConfigFile(ctx, root, configName)
 	if err != nil {
-		return fmt.Errorf("%w: %s: %w", ErrConfigUnreadable, configName, err)
+		return fmt.Errorf("%w: %s: %w", errConfigUnreadable, configName, err)
 	}
 	if hasTopInclude(data, dir) {
 		return nil

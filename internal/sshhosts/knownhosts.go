@@ -20,24 +20,24 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 )
 
-// Refusals a host-key operation answers with, besides ErrUnknownAlias and *InvalidError.
+// Refusals a host-key operation answers with, besides errUnknownAlias and *invalidError.
 var (
-	// ErrResolveFailed is ssh -G failing for an alias or resolving it to a host name marotte cannot pass on.
-	ErrResolveFailed = errors.New("ssh could not resolve this alias")
-	// ErrKeyMoved is a trust whose confirmed fingerprints are not the keys the host presents now.
-	ErrKeyMoved = errors.New("the host presents other keys than the ones confirmed")
-	// ErrStateMoved is a trust of a host whose keys are no longer new; StateMovedError carries the fresh scan.
-	ErrStateMoved = errors.New("the host's keys are no longer new")
+	// errResolveFailed is ssh -G failing for an alias or resolving it to a host name marotte cannot pass on.
+	errResolveFailed = errors.New("ssh could not resolve this alias")
+	// errKeyMoved is a trust whose confirmed fingerprints are not the keys the host presents now.
+	errKeyMoved = errors.New("the host presents other keys than the ones confirmed")
+	// errStateMoved is a trust of a host whose keys are no longer new; stateMovedError carries the fresh scan.
+	errStateMoved = errors.New("the host's keys are no longer new")
 )
 
-// StateMovedError is a trust refused because a fresh scan is not ScanNew; Scan is that scan.
-type StateMovedError struct {
+// stateMovedError is a trust refused because a fresh scan is not ScanNew; Scan is that scan.
+type stateMovedError struct {
 	Scan Scan
 }
 
-func (e *StateMovedError) Error() string { return ErrStateMoved.Error() + ": " + string(e.Scan.State) }
+func (e *stateMovedError) Error() string { return errStateMoved.Error() + ": " + string(e.Scan.State) }
 
-func (e *StateMovedError) Unwrap() error { return ErrStateMoved }
+func (*stateMovedError) Unwrap() error { return errStateMoved }
 
 const (
 	knownHostsName = "known_hosts"
@@ -63,18 +63,17 @@ type resolved struct {
 // presentedKey is one host key as read from the wire, with its decoded blob.
 type presentedKey struct {
 	typ  string
-	b64  string
 	blob []byte
 }
 
-// requireAlias answers ErrUnknownAlias unless alias is a managed or hand-written host.
+// requireAlias answers errUnknownAlias unless alias is a managed or hand-written host.
 func (s *Service) requireAlias(ctx context.Context, alias string) error {
 	root, err := s.openRoot(false)
 	if err != nil {
 		return err
 	}
 	if root == nil {
-		return ErrUnknownAlias
+		return errUnknownAlias
 	}
 	defer root.Close()
 	st := s.load(ctx, root)
@@ -87,7 +86,7 @@ func (s *Service) requireAlias(ctx context.Context, alias string) error {
 	if err := st.unreadable(); err != nil {
 		return err
 	}
-	return ErrUnknownAlias
+	return errUnknownAlias
 }
 
 // configPath is passed as -F so ssh reads only this Dir's config; that also skips /etc/ssh/ssh_config,
@@ -109,7 +108,7 @@ func runFailure(parent context.Context, err error) (timedOut bool, failure error
 func (s *Service) resolve(ctx context.Context, alias string) (resolved, error) {
 	rctx, cancel := context.WithTimeout(ctx, resolveTimeout)
 	defer cancel()
-	out, err := s.runner.Run(rctx, BinSSH, []string{"-F", s.configPath(), "-G", "--", alias})
+	out, err := s.runner.Run(rctx, binSSH, []string{"-F", s.configPath(), "-G", "--", alias})
 	if err != nil {
 		if timedOut, ferr := runFailure(ctx, err); !timedOut {
 			return resolved{}, ferr
@@ -118,12 +117,12 @@ func (s *Service) resolve(ctx context.Context, alias string) (resolved, error) {
 	}
 	if out.Exit != 0 {
 		s.logger.Info("ssh: alias did not resolve", "alias", alias, "exit", out.Exit, "stderr", lastLine(out.Stderr))
-		return resolved{}, fmt.Errorf("%w: ssh -G exited %d", ErrResolveFailed, out.Exit)
+		return resolved{}, fmt.Errorf("%w: ssh -G exited %d", errResolveFailed, out.Exit)
 	}
 	r, err := parseResolved(out.Stdout)
 	if err != nil {
 		s.logger.Info("ssh: alias did not resolve", "alias", alias, "error", err)
-		return resolved{}, fmt.Errorf("%w: %w", ErrResolveFailed, err)
+		return resolved{}, fmt.Errorf("%w: %w", errResolveFailed, err)
 	}
 	return r, nil
 }
@@ -174,7 +173,7 @@ func parseHostKeyLines(data []byte) []presentedKey {
 		if !ok || slices.ContainsFunc(keys, func(k presentedKey) bool { return bytes.Equal(k.blob, blob) }) {
 			continue
 		}
-		keys = append(keys, presentedKey{typ: typ, b64: f[2], blob: blob})
+		keys = append(keys, presentedKey{typ: typ, blob: blob})
 	}
 	return keys
 }
@@ -188,7 +187,7 @@ func (s *Service) presented(ctx context.Context, alias string, r resolved) ([]pr
 	kctx, cancel := context.WithTimeout(ctx, keyscanTimeout)
 	defer cancel()
 	args := []string{"-T", "5", "-p", strconv.Itoa(r.port), "-t", "ed25519,ecdsa,rsa", "--", r.hostname}
-	out, err := s.runner.Run(kctx, BinKeyscan, args)
+	out, err := s.runner.Run(kctx, binKeyscan, args)
 	if err != nil {
 		if timedOut, ferr := runFailure(ctx, err); !timedOut {
 			return nil, "", ferr
@@ -211,7 +210,7 @@ func (s *Service) capture(ctx context.Context, alias string, r resolved) ([]pres
 	kh := filepath.Join(tmp, "kh")
 	cctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	out, err := s.runner.Run(cctx, BinSSH, []string{
+	out, err := s.runner.Run(cctx, binSSH, []string{
 		"-F", s.configPath(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
 		"-o", "UserKnownHostsFile=" + kh, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HashKnownHosts=no",
 		"-o", "UpdateHostKeys=no", "-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no",
@@ -257,7 +256,7 @@ func (s *Service) pinnedLines(ctx context.Context, pattern string) (pinned, revo
 	}
 	kctx, cancel := context.WithTimeout(ctx, keygenTimeout)
 	defer cancel()
-	out, err := s.runner.Run(kctx, BinKeygen, []string{"-F", pattern, "-f", s.dir + "/" + knownHostsName})
+	out, err := s.runner.Run(kctx, binKeygen, []string{"-F", pattern, "-f", s.dir + "/" + knownHostsName})
 	if err != nil {
 		return nil, nil, fmt.Errorf("ssh-keygen -F: %w", err)
 	}
@@ -324,9 +323,9 @@ func (s *Service) scanResolved(ctx context.Context, alias string, r resolved) (S
 	return scan, keys, nil
 }
 
-// Scan reads the host keys alias presents and compares them with known_hosts. A host that answers with no key is
-// ScanUnreachable with a nil error. It answers ErrUnknownAlias, ErrResolveFailed or ErrSSHUnavailable.
-func (s *Service) Scan(ctx context.Context, alias string) (Scan, error) {
+// scan reads the host keys alias presents and compares them with known_hosts. A host that answers with no key is
+// ScanUnreachable with a nil error. It answers errUnknownAlias, errResolveFailed or errSSHUnavailable.
+func (s *Service) scan(ctx context.Context, alias string) (Scan, error) {
 	if err := s.requireAlias(ctx, alias); err != nil {
 		return Scan{}, err
 	}
@@ -350,12 +349,12 @@ func fingerprintFields(fps []string) []httpreply.FieldError {
 	return nil
 }
 
-// Trust appends the keys alias presents to known_hosts once a fresh scan finds them new and their fingerprints are
-// exactly fps, the ones the person confirmed. No existing line changes. It answers *InvalidError, ErrUnknownAlias,
-// ErrResolveFailed, ErrSSHUnavailable, ErrKeyMoved or a *StateMovedError.
-func (s *Service) Trust(ctx context.Context, alias string, fps []string) (Scan, error) {
+// trust appends the keys alias presents to known_hosts once a fresh scan finds them new and their fingerprints are
+// exactly fps, the ones the person confirmed. No existing line changes. It answers *invalidError, errUnknownAlias,
+// errResolveFailed, errSSHUnavailable, errKeyMoved or a *stateMovedError.
+func (s *Service) trust(ctx context.Context, alias string, fps []string) (Scan, error) {
 	if fields := fingerprintFields(fps); fields != nil {
-		return Scan{}, &InvalidError{Fields: fields}
+		return Scan{}, &invalidError{Fields: fields}
 	}
 	if err := s.requireAlias(ctx, alias); err != nil {
 		return Scan{}, err
@@ -369,7 +368,7 @@ func (s *Service) Trust(ctx context.Context, alias string, fps []string) (Scan, 
 		return Scan{}, err
 	}
 	if scan.State != ScanNew {
-		return Scan{}, &StateMovedError{Scan: scan}
+		return Scan{}, &stateMovedError{Scan: scan}
 	}
 	got := make([]string, 0, len(scan.Keys))
 	for _, k := range scan.Keys {
@@ -379,7 +378,7 @@ func (s *Service) Trust(ctx context.Context, alias string, fps []string) (Scan, 
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, slices.Compact(want)) {
-		return Scan{}, ErrKeyMoved
+		return Scan{}, errKeyMoved
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -390,7 +389,7 @@ func (s *Service) Trust(ctx context.Context, alias string, fps []string) (Scan, 
 	}
 	if state := compare(keys, pinned, revoked); state != ScanNew {
 		scan.State = state
-		return Scan{}, &StateMovedError{Scan: scan}
+		return Scan{}, &stateMovedError{Scan: scan}
 	}
 	if err := s.appendKnownHosts(r.pattern, keys); err != nil {
 		return Scan{}, err
@@ -462,15 +461,15 @@ func classify(stderr string) CheckCode {
 	return CheckFailed
 }
 
-// Check runs "true" on alias in batch mode against the pinned known_hosts only. A refused or failed login is a
-// CheckResult with a nil error. It answers ErrUnknownAlias, ErrConfigUnreadable or ErrSSHUnavailable.
-func (s *Service) Check(ctx context.Context, alias string) (CheckResult, error) {
+// check runs "true" on alias in batch mode against the pinned known_hosts only. A refused or failed login is a
+// CheckResult with a nil error. It answers errUnknownAlias, errConfigUnreadable or errSSHUnavailable.
+func (s *Service) check(ctx context.Context, alias string) (CheckResult, error) {
 	if err := s.requireAlias(ctx, alias); err != nil {
 		return CheckResult{}, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	out, err := s.runner.Run(cctx, BinSSH, []string{
+	out, err := s.runner.Run(cctx, binSSH, []string{
 		"-F", s.configPath(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes",
 		"-o", "UserKnownHostsFile=" + s.dir + "/" + knownHostsName, "--", alias, "true",
 	})
