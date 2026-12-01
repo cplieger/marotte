@@ -1488,7 +1488,9 @@ function holdDoorRoute(key: string, route: SubTabRoute): DoorRoute {
   return door;
 }
 
-/** `openTab` for a row the strip holds: the door's name and route land on it, then it activates. */
+/** `openTab` for a row the strip holds: the door's name and route land on it, then it activates.
+ *  The claim is what retires an earlier open still in flight: `activateTab` advances nothing for
+ *  the row already active, so that open's reply would otherwise take the view. */
 function openHeldRow(row: TabRow, args: OpenTabArgs): void {
   if (args.route !== undefined) {
     setTabRoute(row.subject.id, args.route);
@@ -1499,16 +1501,18 @@ function openHeldRow(row: TabRow, args: OpenTabArgs): void {
     emit();
   }
   if (args.activate !== false) {
+    claimNavigation();
     void activateTab(row.subject.id);
   }
 }
 
 /** Open a tab for something that already exists, and activate it unless the user moved to another
- *  tab or asked for another navigation meanwhile. Resolves with the row in the projection, adopted
- *  from the RESPONSE, so no frame round trip sits in the gesture's path.
+ *  tab or asked for another navigation meanwhile. A subject the strip lacks resolves with its row
+ *  adopted from the RESPONSE, so no frame round trip sits in the gesture's path.
  *
- *  A subject the strip already holds opens locally, with no POST: the server answers that open
- *  `created: false` and commits nothing, ignoring `parent` and `owns`.
+ *  A held non-chat subject opens locally, with no POST: the server answers that open
+ *  `created: false` and commits nothing, ignoring `parent` and `owns`. A chat always POSTs: the
+ *  server re-holds its record on every open (a gone one answers 404) and re-arms a closed Bot.
  *
  *  Never rejects: a refused open leaves the strip as it was and has raised its toast, except a 404
  *  under `quietNotFound`. A 404 answers `not-found`, any other failure `failed`. */
@@ -1520,7 +1524,7 @@ export async function openTab(args: OpenTabArgs): Promise<OpenTabOutcome> {
     // beat and then snapping.
     nameOverrides.set(subjectKey(args.kind, ref), args.name);
   }
-  const held = rowOfID(tabIdFor(args.kind, ref));
+  const held = args.kind === "chat" ? undefined : rowOfID(tabIdFor(args.kind, ref));
   if (held !== undefined) {
     openHeldRow(held, args);
     return "opened";
@@ -3645,9 +3649,9 @@ function focusAfterClose(node: HTMLElement): void {
 
 // --- Singleton tab helpers ---
 
-/** Open or toggle a singleton tab: close it when active, else open/activate. Both halves are round
- *  trips, so the toggles return the promise; a toggle resolving before the frame lands would let a
- *  second click race the first. */
+/** Open or toggle a singleton tab: close it when active, else open/activate. A close, and an open
+ *  of a singleton the strip lacks, are round trips, so the toggles return the promise; a toggle
+ *  resolving before the frame lands would let a second click race the first. */
 async function toggleSingleton(kind: TabKind): Promise<void> {
   const open = tabIdFor(kind);
   if (open !== "" && selectedTabId() === open) {

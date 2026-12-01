@@ -133,12 +133,13 @@ export function applyRoute(route: Route, origin: RouteOrigin = "deeplink"): Prom
         .catch(showUnshownTab);
     case "spec":
       // RETURNED for the run arm's reason: the claim on this location stands until the open
-      // settles, and the open is a server round trip.
+      // settles, a server round trip when the strip has no row for the spec.
       return openTab({ kind: "spec", ref: route.dir, owns: false })
         .then(() => undefined)
         .catch(showUnshownTab);
     case "web":
-      // Returned so the location claim stands until the open's round trip settles.
+      // Returned so the location claim stands until the open settles, a round trip when the strip
+      // has no row for the page.
       return openTab({ kind: "web", ref: route.path })
         .then(() => undefined)
         .catch(showUnshownTab);
