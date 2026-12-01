@@ -103,12 +103,12 @@ func findHost(t *testing.T, v View, alias string) Host {
 	return v.Hosts[i]
 }
 
-// fieldsOf returns the refused field names of an *InvalidError, or fails the test.
+// fieldsOf returns the refused field names of an *invalidError, or fails the test.
 func fieldsOf(t *testing.T, err error) map[string]string {
 	t.Helper()
-	var inv *InvalidError
+	var inv *invalidError
 	if !errors.As(err, &inv) {
-		t.Fatalf("err = %v, want *InvalidError", err)
+		t.Fatalf("err = %v, want *invalidError", err)
 	}
 	out := map[string]string{}
 	for _, f := range inv.Fields {

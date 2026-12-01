@@ -41,7 +41,7 @@ func (h *HTTPHandler) handleView(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.RequireMethod(w, r, http.MethodGet) {
 		return
 	}
-	v, err := h.svc.List(r.Context())
+	v, err := h.svc.list(r.Context())
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -71,7 +71,7 @@ func (h *HTTPHandler) handleKeys(w http.ResponseWriter, r *http.Request) {
 	if req.PrivateKey == nil {
 		k, err = h.svc.GenerateKey(r.Context(), req.Name)
 	} else {
-		k, err = h.svc.ImportKey(r.Context(), req.Name, []byte(*req.PrivateKey))
+		k, err = h.svc.importKey(r.Context(), req.Name, []byte(*req.PrivateKey))
 	}
 	if err != nil {
 		h.writeError(w, r, err)
@@ -84,7 +84,7 @@ func (h *HTTPHandler) handleKey(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.RequireMethod(w, r, http.MethodDelete) {
 		return
 	}
-	if err := h.svc.DeleteKey(r.Context(), r.PathValue("name")); err != nil {
+	if err := h.svc.deleteKey(r.Context(), r.PathValue("name")); err != nil {
 		h.writeError(w, r, err)
 		return
 	}
@@ -111,7 +111,7 @@ func (h *HTTPHandler) handleHost(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.RequireMethod(w, r, http.MethodDelete) {
 		return
 	}
-	if err := h.svc.RemoveHost(r.Context(), r.PathValue("alias")); err != nil {
+	if err := h.svc.removeHost(r.Context(), r.PathValue("alias")); err != nil {
 		h.writeError(w, r, err)
 		return
 	}
@@ -138,15 +138,15 @@ func (h *HTTPHandler) handleHostOp(w http.ResponseWriter, r *http.Request) {
 	)
 	switch op {
 	case "scan":
-		v, err = h.svc.Scan(r.Context(), alias)
+		v, err = h.svc.scan(r.Context(), alias)
 	case "trust":
 		var req trustRequest
 		if !httpreply.DecodeJSON(w, r, &req) {
 			return
 		}
-		v, err = h.svc.Trust(r.Context(), alias, req.Fingerprints)
+		v, err = h.svc.trust(r.Context(), alias, req.Fingerprints)
 	default:
-		v, err = h.svc.Check(r.Context(), alias)
+		v, err = h.svc.check(r.Context(), alias)
 	}
 	if err != nil {
 		h.writeError(w, r, err)
@@ -161,25 +161,25 @@ var refusals = []struct {
 	code   Reason
 	status int
 }{
-	{ErrAliasTaken, ReasonAliasTaken, http.StatusConflict},
-	{ErrHandWritten, ReasonHandWritten, http.StatusConflict},
-	{ErrUnknownAlias, ReasonUnknownAlias, http.StatusNotFound},
-	{ErrJumpInUse, ReasonJumpInUse, http.StatusConflict},
+	{errAliasTaken, ReasonAliasTaken, http.StatusConflict},
+	{errHandWritten, ReasonHandWritten, http.StatusConflict},
+	{errUnknownAlias, ReasonUnknownAlias, http.StatusNotFound},
+	{errJumpInUse, ReasonJumpInUse, http.StatusConflict},
 	{ErrKeyExists, ReasonKeyExists, http.StatusConflict},
-	{ErrUnknownKey, ReasonUnknownKey, http.StatusNotFound},
-	{ErrKeyInUse, ReasonKeyInUse, http.StatusConflict},
-	{ErrConfigUnreadable, ReasonConfigUnreadable, http.StatusConflict},
-	{ErrSSHUnavailable, ReasonSSHUnavailable, http.StatusServiceUnavailable},
-	{ErrResolveFailed, ReasonResolveFailed, http.StatusBadGateway},
-	{ErrKeyMoved, ReasonKeyMoved, http.StatusConflict},
-	{ErrStateMoved, ReasonStateMoved, http.StatusConflict},
+	{errUnknownKey, ReasonUnknownKey, http.StatusNotFound},
+	{errKeyInUse, ReasonKeyInUse, http.StatusConflict},
+	{errConfigUnreadable, ReasonConfigUnreadable, http.StatusConflict},
+	{errSSHUnavailable, ReasonSSHUnavailable, http.StatusServiceUnavailable},
+	{errResolveFailed, ReasonResolveFailed, http.StatusBadGateway},
+	{errKeyMoved, ReasonKeyMoved, http.StatusConflict},
+	{errStateMoved, ReasonStateMoved, http.StatusConflict},
 }
 
 func (h *HTTPHandler) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Context().Err() != nil {
 		return
 	}
-	if inv, ok := errors.AsType[*InvalidError](err); ok {
+	if inv, ok := errors.AsType[*invalidError](err); ok {
 		httpreply.BadRequestFields(w, "invalid request", inv.Fields)
 		return
 	}
@@ -189,10 +189,10 @@ func (h *HTTPHandler) writeError(w http.ResponseWriter, r *http.Request, err err
 		}
 		// The sentinel's own text: a wrapped cause can name a path or carry ssh's output.
 		body := Refusal{Error: ref.err.Error(), Code: ref.code}
-		if inUse, ok := errors.AsType[*InUseError](err); ok {
+		if inUse, ok := errors.AsType[*inUseError](err); ok {
 			body.UsedBy = inUse.UsedBy
 		}
-		if moved, ok := errors.AsType[*StateMovedError](err); ok {
+		if moved, ok := errors.AsType[*stateMovedError](err); ok {
 			body.Scan = &moved.Scan
 		}
 		if ref.code == ReasonSSHUnavailable {

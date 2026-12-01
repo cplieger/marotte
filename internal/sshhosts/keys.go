@@ -20,11 +20,11 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 )
 
-// Refusals a key mutation answers with, besides *InvalidError.
+// Refusals a key mutation answers with, besides *invalidError.
 var (
 	ErrKeyExists  = errors.New("an SSH key with this name already exists")
-	ErrUnknownKey = errors.New("no SSH key has this name")
-	ErrKeyInUse   = errors.New("SSH hosts use this key")
+	errUnknownKey = errors.New("no SSH key has this name")
+	errKeyInUse   = errors.New("SSH hosts use this key")
 )
 
 const (
@@ -140,7 +140,7 @@ func keyFields(name string, private []byte, importing bool) []httpreply.FieldErr
 }
 
 // GenerateKey creates an unencrypted ed25519 pair named name, the private half 0600 and the public 0644. It
-// answers *InvalidError, ErrKeyExists or ErrSSHUnavailable, and never overwrites a file.
+// answers *invalidError, ErrKeyExists or errSSHUnavailable, and never overwrites a file.
 func (s *Service) GenerateKey(ctx context.Context, name string) (Key, error) {
 	s.mu.Lock()
 	k, err := s.generateLocked(ctx, name)
@@ -154,7 +154,7 @@ func (s *Service) GenerateKey(ctx context.Context, name string) (Key, error) {
 
 func (s *Service) generateLocked(ctx context.Context, name string) (Key, error) {
 	if fields := keyFields(name, nil, false); len(fields) > 0 {
-		return Key{}, &InvalidError{Fields: fields}
+		return Key{}, &invalidError{Fields: fields}
 	}
 	root, tmp, err := s.prepareKey(name, ".gen-")
 	if err != nil {
@@ -164,7 +164,7 @@ func (s *Service) generateLocked(ctx context.Context, name string) (Key, error) 
 	defer s.removeTemp(root, tmp)
 	ctx, cancel := context.WithTimeout(ctx, keygenTimeout)
 	defer cancel()
-	out, err := s.runner.Run(ctx, BinKeygen, []string{"-q", "-t", "ed25519", "-N", "", "-C", name, "-f", s.dir + "/" + tmp + "/k"})
+	out, err := s.runner.Run(ctx, binKeygen, []string{"-q", "-t", "ed25519", "-N", "", "-C", name, "-f", s.dir + "/" + tmp + "/k"})
 	if err != nil {
 		return Key{}, fmt.Errorf("ssh-keygen: %w", err)
 	}
@@ -175,9 +175,9 @@ func (s *Service) generateLocked(ctx context.Context, name string) (Key, error) 
 	return s.installPair(ctx, root, tmp, name)
 }
 
-// ImportKey stores private as the key pair name after ssh-keygen derives its public half. private is never
-// logged or returned. It answers *InvalidError, ErrKeyExists or ErrSSHUnavailable.
-func (s *Service) ImportKey(ctx context.Context, name string, private []byte) (Key, error) {
+// importKey stores private as the key pair name after ssh-keygen derives its public half. private is never
+// logged or returned. It answers *invalidError, ErrKeyExists or errSSHUnavailable.
+func (s *Service) importKey(ctx context.Context, name string, private []byte) (Key, error) {
 	s.mu.Lock()
 	k, err := s.importLocked(ctx, name, private)
 	s.mu.Unlock()
@@ -190,7 +190,7 @@ func (s *Service) ImportKey(ctx context.Context, name string, private []byte) (K
 
 func (s *Service) importLocked(ctx context.Context, name string, private []byte) (Key, error) {
 	if fields := keyFields(name, private, true); len(fields) > 0 {
-		return Key{}, &InvalidError{Fields: fields}
+		return Key{}, &invalidError{Fields: fields}
 	}
 	root, tmp, err := s.prepareKey(name, ".import-")
 	if err != nil {
@@ -208,13 +208,13 @@ func (s *Service) importLocked(ctx context.Context, name string, private []byte)
 	}
 	ctx, cancel := context.WithTimeout(ctx, keygenTimeout)
 	defer cancel()
-	out, err := s.runner.Run(ctx, BinKeygen, []string{"-y", "-P", "", "-f", s.dir + "/" + tmp + "/k"})
+	out, err := s.runner.Run(ctx, binKeygen, []string{"-y", "-P", "", "-f", s.dir + "/" + tmp + "/k"})
 	if err != nil {
 		return Key{}, fmt.Errorf("ssh-keygen: %w", err)
 	}
 	line, _, _ := bytes.Cut(out.Stdout, []byte("\n"))
 	if _, _, ok := parsePublicKey(string(line)); out.Exit != 0 || !ok {
-		return Key{}, &InvalidError{Fields: []httpreply.FieldError{{Field: fieldPrivateKey, Error: errPrivateKeyShape}}}
+		return Key{}, &invalidError{Fields: []httpreply.FieldError{{Field: fieldPrivateKey, Error: errPrivateKeyShape}}}
 	}
 	if err := writeNew(root, tmp+"/k.pub", append(bytes.TrimSpace(line), '\n'), 0o644); err != nil {
 		return Key{}, err
@@ -300,9 +300,9 @@ func (s *Service) link(root *os.Root, from, to string) error {
 	return nil
 }
 
-// DeleteKey removes the pair name. It answers ErrUnknownKey, an *InUseError wrapping ErrKeyInUse, or
-// ErrConfigUnreadable when a config file it must check for users cannot be read.
-func (s *Service) DeleteKey(ctx context.Context, name string) error {
+// deleteKey removes the pair name. It answers errUnknownKey, an *inUseError wrapping errKeyInUse, or
+// errConfigUnreadable when a config file it must check for users cannot be read.
+func (s *Service) deleteKey(ctx context.Context, name string) error {
 	s.mu.Lock()
 	err := s.deleteKeyLocked(ctx, name)
 	s.mu.Unlock()
@@ -315,25 +315,25 @@ func (s *Service) DeleteKey(ctx context.Context, name string) error {
 
 func (s *Service) deleteKeyLocked(ctx context.Context, name string) error {
 	if validKeyName(name) != nil {
-		return ErrUnknownKey
+		return errUnknownKey
 	}
 	root, err := s.openRoot(false)
 	if err != nil {
 		return err
 	}
 	if root == nil {
-		return ErrUnknownKey
+		return errUnknownKey
 	}
 	defer root.Close()
 	if _, ok := readKey(ctx, root, name); !ok {
-		return ErrUnknownKey
+		return errUnknownKey
 	}
 	st := s.load(ctx, root)
 	if err := st.unreadable(); err != nil {
 		return err
 	}
 	if users := usedBy(slices.Concat(st.managed, st.hand), s.dir, name); len(users) > 0 {
-		return &InUseError{Err: ErrKeyInUse, UsedBy: users}
+		return &inUseError{Err: errKeyInUse, UsedBy: users}
 	}
 	// The private half goes first, so a failure part way leaves at most a public key behind.
 	for _, n := range []string{name, name + ".pub"} {

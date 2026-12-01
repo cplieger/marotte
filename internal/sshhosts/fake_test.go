@@ -39,7 +39,7 @@ func (f *fakeRunner) Run(ctx context.Context, bin Bin, args []string) (Output, e
 	if fn != nil {
 		return fn(args)
 	}
-	if bin != BinKeygen {
+	if bin != binKeygen {
 		f.t.Errorf("unscripted %s call: %q", bin, args)
 		return Output{Exit: 255}, nil
 	}
@@ -49,7 +49,7 @@ func (f *fakeRunner) Run(ctx context.Context, bin Bin, args []string) (Output, e
 			return Output{Exit: 255}, nil
 		}
 	}
-	return ExecRunner{}.Run(ctx, bin, args)
+	return execRunner{}.Run(ctx, bin, args)
 }
 
 func (f *fakeRunner) inAllowed(path string) bool {
