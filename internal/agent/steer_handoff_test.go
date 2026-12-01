@@ -179,6 +179,7 @@ func TestBeginChatTeardown_AResendOpenedBeforeTheCloseKeepsItsSteers(t *testing.
 func pickHub(t *testing.T) (*Runtime, *testChatStore, *pausingStore) {
 	t.Helper()
 	h, cs, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	br.chunksOnCall = map[string][]string{marotte.MethodPrompt: {"done"}}
 	h.insertBridgeNow("c1", testBridge(br, bridgeReady))

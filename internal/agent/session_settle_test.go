@@ -93,6 +93,7 @@ func newReplayingHub(t *testing.T, withhold int) (*Runtime, *testChatStore) {
 		b.withholdReplay = withhold
 		return b
 	}, nil), cs)
+	t.Cleanup(func() { shutdownHub(t, h) })
 	cs.wire(h)
 	loadedChat(t, cs, "c1")
 	return h, cs

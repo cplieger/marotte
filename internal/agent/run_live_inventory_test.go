@@ -17,6 +17,7 @@ import (
 func launchParentless(t *testing.T) *Runtime {
 	t.Helper()
 	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
 	rec := httptest.NewRecorder()
 	h.runRoutes.handleLaunch(rec, launchReq(t))
