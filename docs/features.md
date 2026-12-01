@@ -95,6 +95,8 @@ The agent uses the Kiro account you sign in with on the page, with AWS Builder I
 
 An IAM Identity Center account needs a Kiro profile, and without one the sign-in says "This account has no Kiro profile marotte can use". A Builder ID account signs in with or without one. When a sign-in fails after the browser step, the dialog says why instead of waiting. marotte reports the account's class the way kiro-cli does, so an organization's governance applies as it does in kiro-cli.
 
+kiro-cli's organization sandbox check is on by default, as in kiro-cli. When the agent engine starts, its first command and its first local MCP server can wait up to 10 seconds while kiro-cli reads the organization's settings. On an IAM Identity Center account, kiro-cli turns its command sandbox on when the organization requires it, when it cannot read the organization's settings, or when that read takes longer than 10 seconds. marotte's container cannot run that sandbox, so every command and every local MCP server is then refused, with kiro-cli's reason on each tool card and server row. Whether a Builder ID account waits at all has not been measured.
+
 The account menu shows the sign-in method, start URL and region, and the account's email when Kiro's account service returns one at sign-in.
 
 Signing in as another account reaches every open chat and running workflow with no restart. kiro-cli asks marotte for the account again at its first model call a minute or more after its last ask. That call can still use the previous account while kiro-cli renews in the background, and the call after it uses the new one. A call made after the previous account's token expired, about four minutes after the last ask, waits for the renewal and uses the new account.
