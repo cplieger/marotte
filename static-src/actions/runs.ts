@@ -23,6 +23,7 @@ import type {
   SessionListResponse,
 } from "../types.js";
 import { decodeSessionListResponse } from "../wire/decoders.gen.js";
+import { seg } from "../path-segment.js";
 
 /** A run's notification subject, the `run:` key `noticeSubject` names by label. */
 const onRun = (workflowID: string): string => `run:${workflowID}`;
@@ -87,7 +88,7 @@ export const cancelRun = apiAction<string, { ok: boolean }>({
   effect: "write",
   request: (workflowID) => ({
     method: "POST",
-    path: `/api/runs/${encodeURIComponent(workflowID)}/cancel`,
+    path: `/api/runs/${seg(workflowID)}/cancel`,
   }),
   error: errorAbout(onRun, "Could not cancel the run"),
   onSuccess: (_res, workflowID) => {
@@ -99,7 +100,7 @@ export const cancelRun = apiAction<string, { ok: boolean }>({
 function controlRequest(verb: string): (workflowID: string) => RequestSpec {
   return (workflowID) => ({
     method: "POST",
-    path: `/api/runs/${encodeURIComponent(workflowID)}/${verb}`,
+    path: `/api/runs/${seg(workflowID)}/${verb}`,
   });
 }
 
@@ -167,7 +168,7 @@ export const retryRun = apiAction<string, RunRetriedResponse>({
   effect: "write",
   request: (workflowID) => ({
     method: "POST",
-    path: `/api/runs/${encodeURIComponent(workflowID)}/retry`,
+    path: `/api/runs/${seg(workflowID)}/retry`,
   }),
   decode: (data) => decodeRunRetriedResponse(data),
   error: errorAbout(onRun, (_args, err) =>
@@ -191,7 +192,7 @@ export const resumeRun = runControl("resume", "Could not resume the run");
  *  verbs are sub-paths. The workflow id and the node path are independent, so neither is derived from
  *  the other. */
 export function runStepURL(workflowID: string, nodePath: string): string {
-  return `/api/runs/${encodeURIComponent(workflowID)}/steps/${encodeURIComponent(nodePath)}`;
+  return `/api/runs/${seg(workflowID)}/steps/${seg(nodePath)}`;
 }
 
 /** GET a step's whole captured output, which the run read carries only as its summary. */
@@ -281,7 +282,7 @@ export const extendRunRepeat = apiAction<
   effect: "write",
   request: ({ workflowID, nodeID, iterations }) => ({
     method: "POST",
-    path: `/api/runs/${encodeURIComponent(workflowID)}/extend`,
+    path: `/api/runs/${seg(workflowID)}/extend`,
     body: { node_id: nodeID, iterations },
   }),
   error: errorAbout(
@@ -298,7 +299,7 @@ export const finishRunRepeat = apiAction<{ workflowID: string; nodeID: string },
   effect: "write",
   request: ({ workflowID, nodeID }) => ({
     method: "POST",
-    path: `/api/runs/${encodeURIComponent(workflowID)}/finish-loop`,
+    path: `/api/runs/${seg(workflowID)}/finish-loop`,
     body: { node_id: nodeID },
   }),
   error: errorAbout(
@@ -317,7 +318,7 @@ export const deleteRun = apiAction<string, { ok: boolean }>({
   effect: "write",
   request: (workflowID) => ({
     method: "DELETE",
-    path: `/api/runs/${encodeURIComponent(workflowID)}`,
+    path: `/api/runs/${seg(workflowID)}`,
   }),
   error: errorAbout(onRun, "Could not delete the run"),
 });

@@ -12,6 +12,7 @@ import { usableStatus } from "./forge-auth-status.js";
 import { readFirstPage, readNextPage, type RepoListing } from "./forge-auth-repos.js";
 import type { ConfiguredForge } from "./wire/types.gen.js";
 import { decodeRepoList } from "./wire/decoders.gen.js";
+import { isSegment, seg } from "./path-segment.js";
 
 const rows = signal<ForgesListResponse | null>(null);
 const failed = signal(false);
@@ -212,6 +213,9 @@ export async function refreshListing(id: string): Promise<boolean> {
  * supersedes it, so a cached answer never lands over the forge's.
  */
 function readFirst(id: string, account: string, fresh: boolean): Promise<boolean> {
+  if (!isSegment(id)) {
+    return Promise.resolve(false);
+  }
   const key = join(id, account);
   const inFlight = pendingFirst.get(key);
   if (inFlight !== undefined && (inFlight.fresh || !fresh)) {
@@ -230,7 +234,7 @@ async function sendFirst(
   read: FirstRead,
 ): Promise<boolean> {
   const page = await apiGetTyped(
-    `/api/forges/${encodeURIComponent(id)}/repos${read.fresh ? "?refresh=1" : ""}`,
+    `/api/forges/${seg(id)}/repos${read.fresh ? "?refresh=1" : ""}`,
     decodeRepoList,
   );
   if (pendingFirst.get(key) !== read) {

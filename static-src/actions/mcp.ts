@@ -13,6 +13,7 @@ import type {
   RegistrySearchFailure,
   RegistrySearchResult,
 } from "../wire/types.gen.js";
+import { seg } from "../path-segment.js";
 
 /** Base path for MCP API endpoints. */
 export const MCP_API = "/api/mcp";
@@ -93,7 +94,7 @@ export const toggleServer = apiAction<ToggleArgs, void, Server>({
   scope: (args) => "mcp:" + args.id,
   request: ({ id, enabled }) => ({
     method: "PATCH",
-    path: `${MCP_API}/${encodeURIComponent(id)}`,
+    path: `${MCP_API}/${seg(id)}`,
     body: { enabled },
   }),
   optimistic: ({ id, enabled }) => {
@@ -120,7 +121,7 @@ export const deleteServer = apiAction<DeleteArgs, void, [Server, number]>({
   scope: (args) => "mcp:" + args.id,
   request: ({ id }) => ({
     method: "DELETE",
-    path: `${MCP_API}/${encodeURIComponent(id)}`,
+    path: `${MCP_API}/${seg(id)}`,
   }),
   optimistic: ({ id }) => {
     return removeConfiguredEntry(id);
@@ -142,7 +143,7 @@ export const openEdit = apiAction<string, Server>({
   dedupe: (id) => id,
   request: (id) => ({
     method: "GET",
-    path: `${MCP_API}/${encodeURIComponent(id)}`,
+    path: `${MCP_API}/${seg(id)}`,
   }),
   error: "Could not load integration details",
 });
@@ -162,7 +163,7 @@ export const saveServer = apiAction<SaveArgs, Server>({
   scope: (args) => "mcp:" + args.id,
   request: ({ id, body }) => ({
     method: id === "" ? "POST" : "PUT",
-    path: id === "" ? MCP_API : `${MCP_API}/${encodeURIComponent(id)}`,
+    path: id === "" ? MCP_API : `${MCP_API}/${seg(id)}`,
     body,
   }),
   decodeError: decodeValidationError,

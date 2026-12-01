@@ -776,6 +776,16 @@ describe("fetch and state", () => {
     expect(body().querySelector(".spec-bar")).toBeNull();
   });
 
+  it.each(["", ".", ".."])("renders a ref of %j as the 404 empty state, unsent", async (ref) => {
+    m.specTabs.set(ref, "c1");
+    m.chatTabs.add("c1");
+    tabsVersion.value++;
+    view.showSpec(ref);
+    await settle();
+    expect(body().querySelector(".spec-empty")?.textContent).toBe(`Nothing is at ${ref} any more`);
+    expect(m.requests).toEqual([]);
+  });
+
   it("lets go of a document's tables when the pane repaints and when the page is released", async () => {
     const before = liveRenderCount();
     openParented();

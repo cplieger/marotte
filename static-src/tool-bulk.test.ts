@@ -40,6 +40,12 @@ beforeEach(() => {
 });
 
 describe("toolCallBulk", () => {
+  it.each(["", ".", ".."])("answers null for a tool call id of %j, unsent", async (id) => {
+    await expect(toolCallBulk(CHAT, id)).resolves.toBeNull();
+    await expect(toolCallBulk(id, "t1")).resolves.toBeNull();
+    expect(api.paths).toEqual([]);
+  });
+
   it("collapses concurrent readers onto one request", async () => {
     const gate = Promise.withResolvers<unknown>();
     api.answers.set("t1", () => gate.promise);

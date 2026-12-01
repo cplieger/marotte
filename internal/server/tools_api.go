@@ -34,8 +34,6 @@ type toolsAPI struct {
 func (a *toolsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	engine, down := a.src.Engine()
 	if engine == nil {
-		// httpapi's own policy, kept on the refusal too: this answer changes without a deploy.
-		w.Header().Set("Cache-Control", "no-store")
 		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
 			httpreply.ErrorJSONWithCode(down.Error(), errCodeToolsUnavailable))
 		return

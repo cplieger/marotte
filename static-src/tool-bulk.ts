@@ -5,6 +5,7 @@
 import { apiGetTyped } from "./api-client.js";
 import { decodeToolCallBulk } from "./wire/decoders.gen.js";
 import type { TextSpan, ToolCallBulk, ToolDiff } from "./wire/types.gen.js";
+import { isSegment, seg } from "./path-segment.js";
 
 /** What a reveal renders, and all this module holds. Not the wire `ToolCallBulk`: its `input` is
  *  read by nobody (a `has_full` card is never live) and is `unknown`, so dropping it keeps every
@@ -97,7 +98,7 @@ function settle(k: string, entry: Entry, d: ToolCallBulk | null): ToolBulk | nul
 /** Fetch one tool call's whole output, style spans and diffs. `null` when unknown to the server or
  *  failed: the held preview is the fallback. A failure is not retained, so a re-open retries. */
 export function toolCallBulk(chatID: string, toolCallID: string): Promise<ToolBulk | null> {
-  if (chatID === "" || toolCallID === "") {
+  if (!isSegment(chatID) || !isSegment(toolCallID)) {
     return Promise.resolve(null);
   }
   const k = key(chatID, toolCallID);
@@ -110,7 +111,7 @@ export function toolCallBulk(chatID: string, toolCallID: string): Promise<ToolBu
   const entry: Entry = {
     cost: undefined,
     promise: apiGetTyped(
-      `/api/chats/${encodeURIComponent(chatID)}/tools/${encodeURIComponent(toolCallID)}`,
+      `/api/chats/${seg(chatID)}/tools/${seg(toolCallID)}`,
       decodeToolCallBulk,
     ).then((d) => settle(k, entry, d)),
   };

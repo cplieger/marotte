@@ -241,6 +241,14 @@ afterEach(() => {
   resetAdapter();
 });
 
+describe("a range read for an id seg refuses", () => {
+  it.each(["", ".", ".."])("sends nothing for %j", async (id) => {
+    requestRunTurnRange(runID, id);
+    requestRunTurnRange(id, TURN);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(api.getTyped).not.toHaveBeenCalled();
+  });
+});
 describe("a step that opened and closed entirely inside the gap", () => {
   beforeEach(() => {
     closedStep();

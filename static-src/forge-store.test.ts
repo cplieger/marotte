@@ -268,6 +268,13 @@ describe("the listings", () => {
     return store;
   }
 
+  it.each(["", ".", ".."])("fails the first-page read of a row id %j, unsent", async (id) => {
+    const store = await heldRows([forgeRow({ id })]);
+    expect(store.ensureListing(id)).toBeUndefined();
+    expect(await store.refreshListing(id)).toBe(false);
+    expect(repoReads()).toEqual([]);
+  });
+
   it("starts one first-page read per (row, account), and none while it is in flight", async () => {
     const held = deferred<RepoList | null>();
     answerPages(() => held.promise);

@@ -65,9 +65,9 @@ describe("downloadChatExport", () => {
     expect(document.querySelectorAll("a[download]").length).toBe(0);
   });
 
-  it("is a no-op for an empty chat id", () => {
+  it.each(["", ".", ".."])("is a no-op for a chat id of %j", (id) => {
     const a = captureDownloadAnchor(() => {
-      downloadChatExport("", "My Chat", "md");
+      downloadChatExport(id, "My Chat", "md");
     });
     expect(a).toBeNull();
     expect(document.querySelectorAll("a[download]").length).toBe(0);

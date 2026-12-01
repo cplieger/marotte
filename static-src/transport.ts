@@ -131,11 +131,12 @@ const TRANSPORT_ERROR_CODES = {
   TIMEOUT: "timeout",
   CANCELLED: "cancelled",
   NETWORK: "network",
+  REDIRECT: "redirect",
 } as const;
 
 export interface SendResult {
   ok: boolean;
-  /** HTTP status. 0 for non-HTTP failures (timeout, network). */
+  /** HTTP status. 0 for non-HTTP failures (timeout, network, redirect). */
   status: number;
   /** Server error message, if any. */
   error?: string;
@@ -235,7 +236,11 @@ export async function send(cmd: TypedCommand | Command, opts?: SendOptions): Pro
     const r = await sentWrite(
       fetch("/api/command", {
         method: "POST",
+        // A 3xx is never the command's answer: it is a proxy's sign-in page or a moved route, whose
+        // followed 200 would read as success.
+        redirect: "manual",
         headers: {
+          Accept: "application/json",
           "Content-Type": "application/json",
           // A HEADER and never a body field: as a header it reaches the server's
           // one idempotency middleware, which marks in-flight and answers 409.
@@ -252,6 +257,13 @@ export async function send(cmd: TypedCommand | Command, opts?: SendOptions): Pro
     );
     // Its answer applies after every frame that arrived before it.
     flushFrames();
+    if (r.type === "opaqueredirect") {
+      const msg = "Request redirected";
+      if (opts?.reportSendState ?? true) {
+        emitBus(BUS_COMMAND_FAILED, { chatID, chatName, message: msg });
+      }
+      return { ok: false, status: 0, error: msg, code: TRANSPORT_ERROR_CODES.REDIRECT };
+    }
     if (r.ok) {
       // A command whose body is not JSON is still a success — the status is what
       // says so, and only the creating commands read a body at all. Parsed here

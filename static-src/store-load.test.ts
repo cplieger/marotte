@@ -609,6 +609,23 @@ describe("the retry ladder behind a failed list load", () => {
   });
 });
 
+describe("an id seg refuses", () => {
+  it.each(["", ".", ".."])("fails the page load of chat %j as a 400, unsent", async (id) => {
+    expect(await loadMessages(id)).toEqual({ kind: "failed", status: 400 });
+    expect(mockApiGetTypedOrError).not.toHaveBeenCalled();
+  });
+
+  it.each(["", ".", ".."])("sends no range read for turn %j and wedges nothing", async (id) => {
+    requestTurnRange("c1", id);
+    requestTurnRange(id, "t1");
+    await Promise.resolve();
+    expect(rangeReads()).toEqual([]);
+    mockApiGetTyped.mockResolvedValueOnce(null);
+    requestTurnRange("c1", "t1");
+    expect(rangeReads()).toEqual([{ turnID: "t1", after: null }]);
+  });
+});
+
 describe("loadMessages walks a page's entries into whole turns", () => {
   it("opens a TurnState per turn_open and appends every other entry at its seq", async () => {
     seedSession("c1");

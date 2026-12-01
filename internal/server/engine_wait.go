@@ -2,7 +2,6 @@ package server
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -12,8 +11,7 @@ import (
 // stall the chat reads queued behind them. A write still waits, since the engine may be seconds from ready.
 func readsWithoutEngineWait(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
-			(r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, apiPathPrefix)) {
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && isAPIPath(r.URL.Path) {
 			r = r.WithContext(marotte.WithoutEngineWait(r.Context()))
 		}
 		next.ServeHTTP(w, r)

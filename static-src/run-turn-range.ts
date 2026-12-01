@@ -14,6 +14,7 @@ import {
 } from "./run-store.js";
 import { registerCleanup } from "./actions/index.js";
 import type { Entry, OpenEntry } from "./wire/types.gen.js";
+import { isSegment, seg } from "./path-segment.js";
 
 interface RunTurnRangeResponse {
   entries: Entry[];
@@ -74,11 +75,11 @@ export function requestRunTurnRange(workflowID: string, turnID: string, afterSeq
 
 function rangeURL(workflowID: string, turnID: string, afterSeq?: number): string {
   const params = afterSeq === undefined ? "" : `?after=${String(afterSeq)}`;
-  return `/api/runs/${encodeURIComponent(workflowID)}/turns/${encodeURIComponent(turnID)}${params}`;
+  return `/api/runs/${seg(workflowID)}/turns/${seg(turnID)}${params}`;
 }
 
 async function runRange(workflowID: string, turnID: string, afterSeq?: number): Promise<void> {
-  if (workflowID === "" || turnID === "") {
+  if (!isSegment(workflowID) || !isSegment(turnID)) {
     return;
   }
   const key = join(workflowID, turnID);

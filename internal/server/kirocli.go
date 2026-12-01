@@ -64,7 +64,6 @@ func (s *Server) handleKiroRescan(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.RequireMethod(w, r, http.MethodPost) {
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	ok, err := s.kiroRescan(r.Context())
 	if ok {
 		httpserver.WriteJSON(w, rescanBody{Status: "ok"})

@@ -52,6 +52,7 @@ import { runOfAnswer } from "../run-order.js";
 import { send as transportSend, type SendResult } from "../transport.js";
 import type { AlwaysReach, CloseImpact, InterruptMode } from "../wire/types.gen.js";
 import { impactRefusal } from "./close-impact.js";
+import { seg } from "../path-segment.js";
 
 const onChat = ({ chatID }: { readonly chatID: string }): string => chatID;
 
@@ -328,7 +329,7 @@ export const downloadKiroSession = defineAction<{ chatID: string; name: string }
   dedupe: ({ chatID }) => chatID,
   run: async ({ chatID, name }, signal) => {
     const blob = await readDownload(
-      { method: "GET", path: `/api/chats/${encodeURIComponent(chatID)}/kiro-session` },
+      { method: "GET", path: `/api/chats/${seg(chatID)}/kiro-session` },
       signal,
       SESSION_DOWNLOAD_TIMEOUT_MS,
     );
@@ -500,7 +501,7 @@ export const readMergeStatus = apiAction<{ chatID: string; opID: string }, Merge
   retry: RETRY_STANDARD,
   request: ({ chatID, opID }) => ({
     method: "GET",
-    path: `/api/chats/${encodeURIComponent(chatID)}/merges/${encodeURIComponent(opID)}`,
+    path: `/api/chats/${seg(chatID)}/merges/${seg(opID)}`,
   }),
   decode: decodeMergeAnswer,
   error: false,

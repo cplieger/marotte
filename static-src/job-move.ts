@@ -9,6 +9,7 @@ import { shownSettingsSignal } from "./persist.js";
 import { toolCallSigKey } from "./store-signals.js";
 import type { ToolCall } from "./types.js";
 import type { BackgroundJobMoveRequest } from "./wire/types.gen.js";
+import { seg } from "./path-segment.js";
 
 /** Cards whose move the server answered, keyed `toolCallSigKey`: any answer ends the control for that call. */
 const answered = new Set<string>();
@@ -19,7 +20,7 @@ const moveJob = apiAction<{ chatID: string; toolCallID: string }, void>({
   effect: "write",
   request: ({ chatID, toolCallID }) => ({
     method: "POST",
-    path: `/api/chats/${encodeURIComponent(chatID)}/jobs`,
+    path: `/api/chats/${seg(chatID)}/jobs`,
     body: { tool_call_id: toolCallID } satisfies BackgroundJobMoveRequest,
   }),
   // The server's words are kiro-cli's refusal or its own failure sentence, each whole.

@@ -22,6 +22,7 @@ import type {
   PRChanged,
   RepoAffordances,
 } from "../wire/types.gen.js";
+import { isSegment, seg } from "../path-segment.js";
 
 export interface PRArgs {
   forge_id: string;
@@ -63,7 +64,7 @@ function mergeChoice(args: MergePRArgs): Record<string, string> {
 }
 
 function prPath(args: PRArgs, action: string): string {
-  return `/api/forges/${encodeURIComponent(args.forge_id)}/repos/${encodeURIComponent(args.repo_id)}/prs/${args.pr_number}/${action}`;
+  return `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/prs/${args.pr_number}/${action}`;
 }
 
 /** The query string of the re-run route, which carries the head pin. */
@@ -128,6 +129,9 @@ export const closePR = apiAction<PRArgs, PRChanged>({
 /** Send a held close as the page goes away. The unload cancels an ordinary
  *  request and keeps a keepalive one, and no page is left to show its answer. */
 export function sendCloseOnUnload(args: PRArgs): void {
+  if (!isSegment(args.forge_id) || !isSegment(args.repo_id)) {
+    return;
+  }
   fetch(prPath(args, "close"), {
     method: "POST",
     keepalive: true,
@@ -224,7 +228,7 @@ export const readCapabilities = apiAction<{ forge_id: string }, Capabilities>({
   effect: "read",
   request: (args) => ({
     method: "GET",
-    path: `/api/forges/${encodeURIComponent(args.forge_id)}/capabilities`,
+    path: `/api/forges/${seg(args.forge_id)}/capabilities`,
   }),
   decode: (data) => decodeCapabilities(data),
   error: false,
@@ -239,7 +243,7 @@ export const readAffordances = apiAction<{ forge_id: string; repo_id: string }, 
   dedupe: true,
   request: (args) => ({
     method: "GET",
-    path: `/api/forges/${encodeURIComponent(args.forge_id)}/repos/${encodeURIComponent(args.repo_id)}/affordances`,
+    path: `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/affordances`,
   }),
   decode: (data) => decodeRepoAffordances(data),
   error: false,
@@ -287,7 +291,7 @@ export const createPR = apiAction<CreatePRArgs, PR>({
   dedupe: true,
   request: (args) => ({
     method: "POST",
-    path: `/api/forges/${encodeURIComponent(args.forge_id)}/repos/${encodeURIComponent(args.repo_id)}/prs`,
+    path: `/api/forges/${seg(args.forge_id)}/repos/${seg(args.repo_id)}/prs`,
     body: {
       source_branch: args.source_branch,
       target_branch: args.target_branch,

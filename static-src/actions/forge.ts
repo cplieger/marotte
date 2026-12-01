@@ -25,6 +25,7 @@ import type {
   ProbeResult,
   RepoList,
 } from "../wire/types.gen.js";
+import { seg } from "../path-segment.js";
 
 /** The per-connection fields a token connect and a device-grant start carry
  *  beside the credential. An unset field is absent, so the server's default
@@ -110,7 +111,7 @@ export const signOut = apiAction<ConnectionArgs, void>({
   retry: RETRY_STANDARD,
   request: ({ forgeId }) => ({
     method: "DELETE",
-    path: `/api/forges/${encodeURIComponent(forgeId)}`,
+    path: `/api/forges/${seg(forgeId)}`,
   }),
   error: false,
 });
@@ -123,7 +124,7 @@ export const probeForge = apiAction<ConnectionArgs, ProbeResult>({
   retryable: retryNetwork,
   request: ({ forgeId }) => ({
     method: "POST",
-    path: `/api/forges/${encodeURIComponent(forgeId)}/probe`,
+    path: `/api/forges/${seg(forgeId)}/probe`,
     body: {},
   }),
   decode: (data) => decodeProbeResult(data),
@@ -144,7 +145,7 @@ export const listRepoPage = apiAction<RepoPageArgs, RepoList>({
   retryable: retryNetwork,
   request: ({ forgeId, after }) => ({
     method: "GET",
-    path: `/api/forges/${encodeURIComponent(forgeId)}/repos?${new URLSearchParams({ after }).toString()}`,
+    path: `/api/forges/${seg(forgeId)}/repos?${new URLSearchParams({ after }).toString()}`,
   }),
   decode: (data) => decodeRepoList(data),
   error: false,
@@ -163,7 +164,7 @@ export const setOwners = apiAction<SetOwnersArgs, OwnerScopes>({
   retryable: retryNetwork,
   request: ({ forgeId, owners }) => ({
     method: "PUT",
-    path: `/api/forges/${encodeURIComponent(forgeId)}/owners`,
+    path: `/api/forges/${seg(forgeId)}/owners`,
     body: { owners },
   }),
   decode: (data) => decodeOwnerScopes(data),

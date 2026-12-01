@@ -3,6 +3,7 @@
 
 import { apiAction, RETRY_STANDARD } from "./index.js";
 import { retryUnlessStill, stillOr } from "./still-applying.js";
+import { seg } from "../path-segment.js";
 
 const KNOWLEDGE_API = "/api/knowledge";
 
@@ -40,7 +41,7 @@ export const removeKnowledge = apiAction<RemoveArgs, void>({
   dedupe: (args) => `knowledge.remove:${args.name}`,
   request: ({ name }) => ({
     method: "DELETE",
-    path: `${KNOWLEDGE_API}/${encodeURIComponent(name)}`,
+    path: `${KNOWLEDGE_API}/${seg(name)}`,
   }),
   error: stillOr("removing the knowledge base", "Could not remove knowledge base"),
 });
@@ -57,7 +58,7 @@ export const reindexKnowledge = apiAction<ReindexArgs, { message?: string }>({
   dedupe: (args) => `knowledge.reindex:${args.name}`,
   request: ({ name }) => ({
     method: "POST",
-    path: `${KNOWLEDGE_API}/${encodeURIComponent(name)}/reindex`,
+    path: `${KNOWLEDGE_API}/${seg(name)}/reindex`,
   }),
   error: stillOr("starting the re-index", "Could not re-index knowledge base"),
 });
@@ -73,7 +74,7 @@ export const cancelKnowledgeIndexing = apiAction<CancelArgs, { message?: string 
   dedupe: (args) => `knowledge.cancel:${args.name}`,
   request: ({ name }) => ({
     method: "POST",
-    path: `${KNOWLEDGE_API}/${encodeURIComponent(name)}/cancel`,
+    path: `${KNOWLEDGE_API}/${seg(name)}/cancel`,
   }),
   error: stillOr("stopping the index", "Couldn't stop indexing"),
 });

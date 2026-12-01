@@ -25,6 +25,7 @@ import { announce } from "./legacy-ui/announce.js";
 import { makeCopyButton } from "./code-blocks.js";
 import { openFileDialog } from "./file-dialog.js";
 import * as toast from "./toast.js";
+import { isSegment, seg } from "./path-segment.js";
 import { holdFields, recheckUnsaved } from "./unsaved.js";
 
 interface MemoryRecord {
@@ -871,8 +872,13 @@ function openDetail(id: string, edit: boolean): void {
 }
 
 async function loadContent(id: string): Promise<void> {
+  if (!isSegment(id)) {
+    details.set(id, { kind: "failed" });
+    paint();
+    return;
+  }
   details.set(id, { kind: "loading" });
-  const res = await apiGetTypedOrError(`/api/memory/${encodeURIComponent(id)}`, decodeMemoryOne);
+  const res = await apiGetTypedOrError(`/api/memory/${seg(id)}`, decodeMemoryOne);
   if (details.get(id)?.kind !== "loading") {
     return; // Deleted or re-requested meanwhile.
   }
