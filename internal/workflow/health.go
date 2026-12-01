@@ -135,6 +135,8 @@ type StepHealth struct {
 	Status  string
 	Grade   UnfinishedKind
 	Path    []string
+	// Blocked: the step's ask cannot be answered while a sibling runs (marotte.RunAskBranchRunning).
+	Blocked bool
 }
 
 // RunHealth is a run's state and its steps that are not healthy, are running, or carry a Why (a told unfinished
@@ -382,7 +384,11 @@ func (c *stepClassifier) parkedStep(st *StepHealth, n *node, ask *Ask, runPaused
 		st.State, st.Why, st.Quote = HealthParkedSilently, "ended a turn with no signal", ask.Text
 	}
 	if ask.Wait == marotte.RunAskBranchRunning {
-		st.Why += "; it cannot be answered while a sibling runs; end it with update_workflow update_status completed or failed and its nodeId, or wait"
+		st.Blocked = true
+		st.Why += "; it cannot be answered while a sibling runs"
+		if c.f.Launched {
+			st.Why += "; end it with update_workflow update_status completed or failed and its nodeId, or wait"
+		}
 	}
 }
 

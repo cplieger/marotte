@@ -220,7 +220,8 @@ func censusHealth() (launched, parentless *attnRun, h workflow.RunHealth) {
 			h.Steps = append(h.Steps, st)
 		}
 	}
-	h.Steps = append(h.Steps, workflow.StepHealth{PathKey: "b/ask", NodeID: "ask", State: workflow.HealthWaitingOnParent, Blocked: true})
+	h.Steps = append(h.Steps, workflow.StepHealth{PathKey: "b/ask", NodeID: "ask", State: workflow.HealthWaitingOnParent, Blocked: true},
+		workflow.StepHealth{PathKey: "b/paused", NodeID: "held", State: workflow.HealthPaused, Blocked: true})
 	launched = &attnRun{in: attentionInput{workflowID: "wf_0123456789abcdef"}, name: "perf", chat: parkChat, grades: grades}
 	parentless = &attnRun{in: launched.in, name: "nightly", grades: grades}
 	return launched, parentless, h
@@ -308,14 +309,20 @@ func TestNextMoves_NameCallsKiroCliTakes(t *testing.T) {
 	if b := alone["b/ask"]; b != stateNext[workflow.HealthWaitingOnPerson] {
 		t.Errorf("the parentless blocked step's next %q, want a person's", b)
 	}
+	if b := steps["b/paused"]; b != stateNext[workflow.HealthPaused] {
+		t.Errorf("a paused step beside a running sibling has next %q, want the paused step's resume %q", b, stateNext[workflow.HealthPaused])
+	}
 	if p := steps["s/"+string(workflow.HealthWaitingOnPerson)]; !strings.Contains(p, "person") || strings.Contains(p, "send_message") || strings.Contains(p, "update_workflow") {
 		t.Errorf("waiting_on_person's next %q, want it left to a person", p)
 	}
 	if c := steps["s/"+string(workflow.HealthAtCap)]; !strings.Contains(c, "extend_repeat") {
 		t.Errorf("at_cap's next %q does not name extend_repeat", c)
 	}
-	for _, s := range []string{steps["s/"+string(workflow.HealthPaused)], steps["s/"+string(workflow.HealthEnginePaused)],
-		enginePausedNext(&attnRun{}), autoResumeStopNoteText(id, "", false)} {
+	resumes := []string{
+		steps["s/"+string(workflow.HealthPaused)], steps["s/"+string(workflow.HealthEnginePaused)],
+		enginePausedNext(&attnRun{}), autoResumeStopNoteText(id, "", false),
+	}
+	for _, s := range resumes {
 		if !strings.Contains(s, "update_workflow update_status running, nodeId omitted") {
 			t.Errorf("%q does not resume the run through update_status running with no nodeId", s)
 		}
@@ -329,7 +336,7 @@ func TestNextMoves_NameCallsKiroCliTakes(t *testing.T) {
 
 // A run pause cancels every step's in-flight turn, not only the stuck one's, and rolls back no work; ending a step held
 // in a live parallel completes it unrun while its lane waits, and a resume before its siblings finish interrupts them
-// (workflow-engine.md, kiro-cli 3.5.0's update_workflow).
+// (kirodotdev/Kiro#12281, kiro-cli 3.5.0's update_workflow).
 func TestNextMoves_NameTheirEffects(t *testing.T) {
 	t.Parallel()
 	hung := stateNext[workflow.HealthHung]
