@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -22,7 +23,9 @@ import (
 type kiroSettingsStore struct {
 	set map[string]string
 	// hold, when non-nil, parks every list read until it is closed or the read's context ends.
-	hold     chan struct{}
+	hold chan struct{}
+	// file, when set, is the cli.json each write through Run rewrites, as kiro-cli's own does.
+	file     string
 	others   [][]string
 	lists    int
 	mu       sync.Mutex
@@ -59,10 +62,10 @@ func (f *kiroSettingsStore) Run(_ context.Context, args ...string) ([]byte, erro
 		f.mu.Lock()
 		delete(f.set, args[2])
 		f.mu.Unlock()
-		return nil, nil
+		return nil, f.save()
 	case len(args) == 3 && args[0] == "settings":
 		f.put(args[1], args[2])
-		return nil, nil
+		return nil, f.save()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -74,6 +77,28 @@ func (f *kiroSettingsStore) Run(_ context.Context, args ...string) ([]byte, erro
 		return []byte("error: No value associated with " + args[1]), errors.New("exit status 1")
 	}
 	return nil, fmt.Errorf("kiroSettingsStore: unexpected Run args %v", args)
+}
+
+func (f *kiroSettingsStore) save() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.file == "" {
+		return nil
+	}
+	out, err := json.Marshal(f.document())
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(f.file, out, 0o600)
+}
+
+// document is what `settings list --format json` prints. The caller holds mu.
+func (f *kiroSettingsStore) document() map[string]json.RawMessage {
+	doc := make(map[string]json.RawMessage, len(f.set))
+	for k, v := range f.set {
+		doc[k] = json.RawMessage(v)
+	}
+	return doc
 }
 
 func (f *kiroSettingsStore) RunStdoutCapped(ctx context.Context, _ int, args ...string) ([]byte, bool, error) {
@@ -96,11 +121,7 @@ func (f *kiroSettingsStore) RunStdoutCapped(ctx context.Context, _ int, args ...
 	if f.failList {
 		return nil, false, errors.New("exit status 1")
 	}
-	doc := make(map[string]json.RawMessage, len(f.set))
-	for k, v := range f.set {
-		doc[k] = json.RawMessage(v)
-	}
-	out, err := json.Marshal(doc)
+	out, err := json.Marshal(f.document())
 	return out, false, err
 }
 

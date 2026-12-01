@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -147,6 +148,45 @@ func TestKiroSettingsWatch_OtherFilesAndAChmodRefillNothing(t *testing.T) {
 
 	if quietLists != 1 {
 		t.Errorf("settings list ran %d times after the other writes and the chmod, want 1", quietLists)
+	}
+}
+
+func invalidations(s *Server) uint64 {
+	s.kiroSettings.mu.Lock()
+	defer s.kiroSettings.mu.Unlock()
+	return s.kiroSettings.gen
+}
+
+// A PUT drops the cache, and the watch then reports kiro-cli's own write of cli.json and drops
+// it again; reads after both still list once.
+func TestKiroSettingsWatch_APutRefillsOnce(t *testing.T) {
+	f := &kiroSettingsStore{}
+	s, files := watchedSettingsServer(t, f)
+	f.file = files.global
+	writeSettingsFile(t, files.global, `{}`)
+	startSettingsWatch(t, s)
+	readSettingsFrom(t, s, "")
+	before := invalidations(s)
+
+	if rec := putKiroSetting(t, s, `{"key":"chat.enableKnowledge","value":"false"}`); rec.Code != http.StatusOK {
+		t.Fatalf("PUT = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for invalidations(s) < before+2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the watch never reported the PUT's write of cli.json: %d invalidations, want %d",
+				invalidations(s)-before, 2)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	got := readSettingsFrom(t, s, "?keys=chat.enableKnowledge")
+	readSettingsFrom(t, s, "")
+
+	if got["chat.enableKnowledge"] != "false" {
+		t.Errorf("chat.enableKnowledge after the PUT = %q, want %q", got["chat.enableKnowledge"], "false")
+	}
+	if f.listCount() != 2 {
+		t.Errorf("settings list ran %d times, want 2: the fill and one after the PUT", f.listCount())
 	}
 }
 

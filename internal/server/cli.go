@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -50,11 +51,19 @@ type execCLIRunner struct {
 	cliPath func() string
 	// env returns assignments that override the inherited environment; nil adds none.
 	env func() []string
+	// dir returns the workspace kiro-cli runs in: `settings list` merges <cwd>/.kiro/settings/cli.json,
+	// so a list run elsewhere misses the workspace's values. nil or a relative path keeps marotte's cwd.
+	dir func() string
 }
 
 func (r *execCLIRunner) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, r.cliPath(), args...) //nolint:gosec // G204: binary path from the install manager, never user input
 	procgroup.OwnSession(cmd, cliWaitDelay)
+	if r.dir != nil {
+		if d := r.dir(); filepath.IsAbs(d) {
+			cmd.Dir = d
+		}
+	}
 	env := os.Environ()
 	if r.env != nil {
 		// The overlay lands after the inherited environment: os/exec keeps the last value for a repeated key.

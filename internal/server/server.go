@@ -189,9 +189,10 @@ func WithStaticFS(staticFS fs.FS) Option {
 
 // WithKiroCLI sets the resolvers for the kiro-cli binary and its environment: resolvers
 // because the install manager selects (and can switch) the active version after the bind.
+// kiro-cli runs in the WithWorkDir directory, whichever option comes first.
 func WithKiroCLI(resolvePath func() string, resolveEnv func() []string) Option {
 	return func(s *Server) {
-		s.cliRunner = &execCLIRunner{cliPath: resolvePath, env: resolveEnv}
+		s.cliRunner = &execCLIRunner{cliPath: resolvePath, env: resolveEnv, dir: func() string { return s.workDir }}
 	}
 }
 
@@ -258,7 +259,8 @@ func WithSpecApprovals(st *specapproval.Store) Option {
 // start. Unset, a hook with a matcher cannot be created.
 func WithKASNode(node func() string) Option { return func(s *Server) { s.kasNode = node } }
 
-// WithWorkDir sets the workspace directory served by the file handler and git endpoints.
+// WithWorkDir sets the workspace directory served by the file handler and git endpoints, and the
+// directory kiro-cli runs in when it is absolute.
 func WithWorkDir(d string) Option { return func(s *Server) { s.workDir = d } }
 
 // WithTrustedProxies sets the reverse-proxy networks trusted when resolving the
