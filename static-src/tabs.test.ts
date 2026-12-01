@@ -433,7 +433,7 @@ describe("openTab", () => {
   });
 
   // `(kind, ref)` uniqueness makes a second open idempotent; `created: false` emits no frame, so
-  // openTab resolves from the response.
+  // openTab resolves from the response. A chat still POSTs: the server re-holds its record.
   it("re-activates rather than opening a second tab for one subject", async () => {
     expect.assertions(3);
     await openChats("a", "b");
@@ -441,6 +441,17 @@ describe("openTab", () => {
     expect(getActiveTabId()).toBe(chatID("a"));
     expect(tabServer.sentOfType("open_tab")).toHaveLength(3);
     expect(await rowRefs()).toEqual(["a", "b"]);
+  });
+
+  // The server answers an open of a held non-chat row `created: false` and commits nothing.
+  it("activates a held non-chat tab with no round trip", async () => {
+    expect.assertions(3);
+    await openTab({ kind: "settings" });
+    await openChat("a");
+    await openTab({ kind: "settings" });
+    expect(getActiveTabId()).toBe(tabIdFor("settings"));
+    expect(tabServer.sentOfType("open_tab")).toHaveLength(2);
+    expect(await rowRefs()).toEqual(["settings", "a"]);
   });
 
   // `activate: false` is what a bulk restore passes: the strip is the reader's,

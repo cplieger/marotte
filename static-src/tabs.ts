@@ -205,9 +205,8 @@ interface OpenTabFields {
 
 type SubTabKind = SubTabRoute["kind"];
 
-/** `route`, a sub-tab singleton's only, names the sub-tab: an open row is pointed at it before the
- *  dispatch and a new row is born on it. Absent, a new row takes the factory's default and an open
- *  row keeps its own. */
+/** `route`, a sub-tab singleton's only, names the sub-tab: an open row is pointed at it and a new
+ *  row is born on it. Absent, a new row takes the factory's default and an open row keeps its own. */
 export type OpenTabArgs =
   | (OpenTabFields & { kind: Exclude<TabKind, SubTabKind>; route?: never })
   | {
@@ -1482,23 +1481,38 @@ export function adoptSubject(subject: TabSubject, name?: string): void {
  *  the chat), a different fact from a network that failed to answer. */
 export type OpenTabOutcome = "opened" | "not-found" | "failed";
 
-/** Hold `route` for this open's rows and point the open row, if any, at it. */
-function holdDoorRoute(key: string, open: string, route: SubTabRoute): DoorRoute {
+/** Hold `route` for the rows this open builds. */
+function holdDoorRoute(key: string, route: SubTabRoute): DoorRoute {
   const door: DoorRoute = { route, reached: new Set() };
   doorRoutes.set(key, door);
-  if (open !== "") {
-    setTabRoute(open, route);
-    door.reached.add(open);
-  }
   return door;
 }
 
+/** `openTab` for a row the strip holds: the door's name and route land on it, then it activates.
+ *  The claim is what retires an earlier open still in flight: `activateTab` advances nothing for
+ *  the row already active, so that open's reply would otherwise take the view. */
+function openHeldRow(row: TabRow, args: OpenTabArgs): void {
+  if (args.route !== undefined) {
+    setTabRoute(row.subject.id, args.route);
+  }
+  const name = nameFor(row.subject, row.spec);
+  if (row.name !== name) {
+    row.name = name;
+    emit();
+  }
+  if (args.activate !== false) {
+    claimNavigation();
+    void activateTab(row.subject.id);
+  }
+}
+
 /** Open a tab for something that already exists, and activate it unless the user moved to another
- *  tab or asked for another navigation meanwhile. Resolves with the row in the projection, adopted
- *  from the RESPONSE, so no frame round trip sits in the gesture's path.
- *
- *  Never rejects: a refused open leaves the strip as it was and has raised its toast, except a 404
- *  under `quietNotFound`. A 404 answers `not-found`, any other failure `failed`. */
+ *  tab or asked for another navigation meanwhile. A subject the strip lacks adopts its row from
+ *  the RESPONSE, so no frame round trip sits in the gesture's path. A held non-chat subject opens
+ *  locally: the server would answer `created: false`, commit nothing and ignore `parent` and
+ *  `owns`. A chat always POSTs: the server re-holds its record (404 when gone) and re-arms a closed
+ *  Bot. Never rejects: a refused open leaves the strip as it was and has raised its toast, except
+ *  a 404 under `quietNotFound`. A 404 answers `not-found`, any other failure `failed`. */
 export async function openTab(args: OpenTabArgs): Promise<OpenTabOutcome> {
   const ref = args.ref ?? "";
   if (args.name !== undefined && args.name !== "") {
@@ -1507,11 +1521,13 @@ export async function openTab(args: OpenTabArgs): Promise<OpenTabOutcome> {
     // beat and then snapping.
     nameOverrides.set(subjectKey(args.kind, ref), args.name);
   }
+  const held = args.kind === "chat" ? undefined : rowOfID(tabIdFor(args.kind, ref));
+  if (held !== undefined) {
+    openHeldRow(held, args);
+    return "opened";
+  }
   const doorKey = subjectKey(args.kind, ref);
-  const door =
-    args.route === undefined
-      ? undefined
-      : holdDoorRoute(doorKey, tabIdFor(args.kind, ref), args.route);
+  const door = args.route === undefined ? undefined : holdDoorRoute(doorKey, args.route);
   // Only this call's entry: a later door's route for the same row stays for that door's open.
   const ownsDoor = (): boolean => door !== undefined && doorRoutes.get(doorKey) === door;
   const dropDoorRoute = (): void => {
@@ -3630,9 +3646,9 @@ function focusAfterClose(node: HTMLElement): void {
 
 // --- Singleton tab helpers ---
 
-/** Open or toggle a singleton tab: close it when active, else open/activate. Both halves are round
- *  trips, so the toggles return the promise; a toggle resolving before the frame lands would let a
- *  second click race the first. */
+/** Open or toggle a singleton tab: close it when active, else open/activate. A close, and an open
+ *  of a singleton the strip lacks, are round trips, so the toggles return the promise; a toggle
+ *  resolving before the frame lands would let a second click race the first. */
 async function toggleSingleton(kind: TabKind): Promise<void> {
   const open = tabIdFor(kind);
   if (open !== "" && selectedTabId() === open) {

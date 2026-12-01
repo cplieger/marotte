@@ -384,6 +384,21 @@ describe("a door's sub-tab", () => {
     expect(loaded()).toEqual(["permissions"]);
   });
 
+  it("a door into an open Settings points it at the sub-tab with no round trip", async () => {
+    await settingsOn("tools");
+    const sent = tabServer.sentOfType("open_tab").length;
+    clearSpies();
+
+    await openSettingsView("permissions");
+    await settled(() => loaded().length > 0, "the door's load");
+    await quiet();
+
+    expect(tabServer.sentOfType("open_tab")).toHaveLength(sent);
+    expect(shownPanel("settings")).toBe("permissions");
+    expect(getActiveTabRoute()).toEqual({ kind: "settings", tab: "permissions" });
+    expect(spies.loaders.permissions).toHaveBeenCalledTimes(1);
+  });
+
   it("a failed door leaves no sub-tab for the next Settings row", async () => {
     tabServer.failNext("open_tab");
     await openSettingsView("tools");
@@ -455,9 +470,10 @@ describe("a door's sub-tab while the row leaves and returns during its open", ()
   /** Start the door with its response held, and wait for its dispatch to reach the server. Boxed:
    *  an async function returning the door's promise would wait for it. */
   async function heldDoor(tab: SettingsTab): Promise<{ door: Promise<void> }> {
+    const sent = tabServer.sentOfType("open_tab").length;
     tabServer.holdResponses();
     const door = openSettingsView(tab);
-    await settled(() => tabServer.sentOfType("open_tab").length > 0, "the door's dispatch");
+    await settled(() => tabServer.sentOfType("open_tab").length > sent, "the door's dispatch");
     return { door };
   }
 
@@ -467,19 +483,6 @@ describe("a door's sub-tab while the row leaves and returns during its open", ()
     flushActivationForTest();
     await settled(() => loaded().length > 0, "the rebuilt row's load");
   }
-
-  it("an open Settings removed and rebuilt by the response shows the door's sub-tab", async () => {
-    await settingsOn("tools");
-    const { door } = await heldDoor("permissions");
-    tabServer.closeRemotely(tabIdFor("settings"));
-    expect(tabIdFor("settings")).toBe("");
-    clearSpies();
-
-    await landed(door);
-
-    expect(getActiveTabRoute()).toEqual({ kind: "settings", tab: "permissions" });
-    expect(shownPanel("settings")).toBe("permissions");
-  });
 
   it("a row a frame built, removed and rebuilt by the response shows the door's sub-tab", async () => {
     const { door } = await heldDoor("permissions");
@@ -510,9 +513,11 @@ describe("a door's sub-tab while the row leaves and returns during its open", ()
     expect(shownPanel("settings")).toBe("permissions");
   });
 
-  it("a pill clicked on the row the door pointed keeps its sub-tab when the response lands", async () => {
-    await settingsOn("tools");
+  it("a pill clicked on the row the door built keeps its sub-tab when the response lands", async () => {
     const { door } = await heldDoor("permissions");
+    expect(tabIdFor("settings"), "the open's frame built the row").not.toBe("");
+    await activateTab(tabIdFor("settings"));
+    flushActivationForTest();
     expect(getActiveTabRoute()).toEqual({ kind: "settings", tab: "permissions" });
     click("settings", "instructions");
 

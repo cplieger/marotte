@@ -157,7 +157,7 @@ vi.mock("./api-client.js", async (importOriginal) => ({
   apiGet: vi.fn(() => Promise.resolve(null)),
 }));
 
-import { closeTab, getActiveTabRoute, tabIdFor, _resetForTest } from "./tabs.js";
+import { closeTab, getActiveTabId, getActiveTabRoute, tabIdFor, _resetForTest } from "./tabs.js";
 import { get, getActiveId } from "./store.js";
 import { switchSession } from "./chat.js";
 import { jumpToTurn as jumpToTurnFn } from "./turn-rail.js";
@@ -293,4 +293,35 @@ describe("applyRoute for a docs sub-tab", () => {
       "the docs tab's route names the applied sub-tab",
     );
   });
+});
+
+// The server answers an open of a (kind, ref) the strip holds with `created: false` and changes
+// nothing, so a deep link or Back to such a tab activates it with no round trip.
+describe("applyRoute to a tab already in the strip", () => {
+  const cases: { route: Route; kind: Parameters<typeof tabIdFor>[0]; ref: string }[] = [
+    { route: { kind: "docs", tab: "steering" }, kind: "docs", ref: "" },
+    { route: { kind: "settings", tab: "general" }, kind: "settings", ref: "" },
+    { route: { kind: "git", tab: "changes" }, kind: "git", ref: "" },
+    { route: { kind: "run", id: "wf_1" }, kind: "run", ref: "wf_1" },
+    { route: { kind: "spec", dir: "/workspace/s" }, kind: "spec", ref: "/workspace/s" },
+    { route: { kind: "subagent", chat: "c1", id: "t1" }, kind: "subagent", ref: "c1/t1" },
+    { route: webRoute, kind: "web", ref: page },
+  ];
+  for (const c of cases) {
+    it(`activates an open ${c.route.kind} tab without sending open_tab`, async () => {
+      expect.assertions(4);
+      await applyRoute(c.route, "deeplink");
+      await settled(() => tabIdFor(c.kind, c.ref) !== "", `the ${c.route.kind} tab opened`);
+      const away = c.kind === "web" ? otherPage : page;
+      await applyRoute({ kind: "web", path: away }, "deeplink");
+      await settled(() => getActiveTabId() === tabIdFor("web", away), "another tab is active");
+      const sends = tabServer.sentOfType("open_tab").length;
+      await applyRoute(c.route, "deeplink");
+      await settled(
+        () => getActiveTabId() === tabIdFor(c.kind, c.ref),
+        `the ${c.route.kind} tab is active`,
+      );
+      expect(tabServer.sentOfType("open_tab")).toHaveLength(sends);
+    });
+  }
 });

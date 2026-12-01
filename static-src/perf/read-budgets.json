@@ -428,10 +428,6 @@
           "count": 1,
           "maxBytes": 710
         },
-        "POST /api/command": {
-          "count": 1,
-          "maxBytes": 154
-        },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
           "maxBytes": 24251
@@ -630,10 +626,6 @@
         "GET /api/runs/{run}?view=header": {
           "count": 1,
           "maxBytes": 710
-        },
-        "POST /api/command": {
-          "count": 1,
-          "maxBytes": 154
         },
         "GET /api/recipes": {
           "count": 2,
@@ -1017,10 +1009,6 @@
           "count": 1,
           "maxBytes": 710
         },
-        "POST /api/command": {
-          "count": 1,
-          "maxBytes": 153
-        },
         "GET /api/forges": {
           "count": 2,
           "maxBytes": 251
@@ -1211,10 +1199,6 @@
         "GET /api/runs/{run}?view=header": {
           "count": 1,
           "maxBytes": 710
-        },
-        "POST /api/command": {
-          "count": 1,
-          "maxBytes": 153
         },
         "GET /api/forges": {
           "count": 2,
@@ -1900,10 +1884,6 @@
           "count": 1,
           "maxBytes": 710
         },
-        "POST /api/command": {
-          "count": 1,
-          "maxBytes": 281
-        },
         "POST /api/events/scope": {
           "count": 1,
           "maxBytes": 42
@@ -2083,10 +2063,6 @@
           "count": 1,
           "maxBytes": 710
         },
-        "POST /api/command": {
-          "count": 1,
-          "maxBytes": 158
-        },
         "GET /api/kiro-settings?keys": {
           "count": 1,
           "maxBytes": 103
@@ -2265,10 +2241,6 @@
         "GET /api/runs/{run}?view=header": {
           "count": 1,
           "maxBytes": 710
-        },
-        "POST /api/command": {
-          "count": 1,
-          "maxBytes": 158
         },
         "GET /api/tools/{id}": {
           "count": 1,
