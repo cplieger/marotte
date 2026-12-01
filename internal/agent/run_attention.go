@@ -35,7 +35,6 @@ const (
 	attentionRenudge = 10 * time.Minute
 	// attentionUnknownAfter outlasts a boot pass's reads and an engine restart's failed ones.
 	attentionUnknownAfter = 10 * time.Minute
-	attentionTickEvery    = 60 * time.Second
 	// attentionForgetFor outlasts a grade or read already under way when a lease ended, each bounded by
 	// clientRequestBudget, so none brings the run back as a live one.
 	attentionForgetFor = 10 * time.Minute
@@ -48,6 +47,10 @@ const (
 	// explanation is the unbounded part.
 	attentionNextBytes = 1024
 )
+
+// attentionTickEvery is the period of the time-driven rules. A var for tests: the read-cost measurements run one call
+// long enough for a tick to land inside it on a slow runner.
+var attentionTickEvery = 60 * time.Second
 
 const wakeLead = "[marotte] marotte (automated, not the user): "
 

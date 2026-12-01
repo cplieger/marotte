@@ -16,8 +16,9 @@ import {
   RETRY_STANDARD,
   IDEMPOTENCY_COMMAND_FIELD,
   type ActionErrorLike,
+  type EffectDefinition,
 } from "./index.js";
-import type { Action, ActionDefinition } from "@cplieger/reactive/actions";
+import type { Action } from "@cplieger/reactive/actions";
 import { errorAbout } from "./subject.js";
 import { send as transportSend, type SendResult } from "../transport.js";
 import type { TabKind, TabSubject } from "../types.js";
@@ -56,8 +57,9 @@ export function openTabRefusal(err: ActionErrorLike): string {
     : "Could not open that tab";
 }
 
-const openTabDefinition: ActionDefinition<OpenTabArgs, OpenTabReply | null> = {
+const openTabDefinition: EffectDefinition<OpenTabArgs, OpenTabReply | null> = {
   name: "tabs.open",
+  effect: "write",
   networkMode: "always",
   idempotencyKey: true,
   retryable: retryNetwork,
@@ -104,6 +106,7 @@ export const openTabCommand = defineAction(openTabDefinition);
 export const openTabQuietCommand = defineAction({
   ...openTabDefinition,
   name: "tabs.open.quiet",
+  effect: "write",
   error: false,
 });
 
@@ -124,6 +127,7 @@ interface CloseTabReply {
 
 export const closeTabCommand = defineAction<CloseTabArgs, CloseTabReply | null>({
   name: "tabs.close",
+  effect: "write",
   networkMode: "always",
   idempotencyKey: true,
   retryable: retryNetwork,
@@ -174,6 +178,7 @@ export const reorderTabsCommand = defineAction<
   ReorderTabsReply | typeof REORDER_STALE | null
 >({
   name: "tabs.reorder",
+  effect: "write",
   networkMode: "always",
   idempotencyKey: true,
   retryable: retryNetwork,
@@ -210,6 +215,7 @@ interface PinTabArgs {
 
 export const pinTabCommand = defineAction<PinTabArgs, boolean>({
   name: "tabs.pin",
+  effect: "write",
   networkMode: "always",
   idempotencyKey: true,
   retryable: retryNetwork,
@@ -244,6 +250,7 @@ interface ReparentTabArgs {
  *  carries the subject, since an unchanged parent emits no frame to adopt from. */
 export const reparentTabCommand = defineAction<ReparentTabArgs, TabSubject>({
   name: "tabs.reparent",
+  effect: "write",
   networkMode: "always",
   idempotencyKey: true,
   retryable: retryNetwork,
@@ -282,6 +289,7 @@ interface AckTabArgs {
  *  not open. */
 export const ackTabCommand = defineAction<AckTabArgs, number>({
   name: "tabs.ack",
+  effect: "write",
   networkMode: "always",
   idempotencyKey: true,
   retryable: retryNetwork,
@@ -386,6 +394,7 @@ export function defineSwitchCommand(
 ): Action<SwitchArgs, SwitchVerdict> {
   return defineAction<SwitchArgs, SwitchVerdict, SwitchOp>({
     name: "tabs.switch",
+    effect: "read",
     // A resident view needs no network; an offline load fails as `network`.
     networkMode: "always",
     timeout: timeoutMs,

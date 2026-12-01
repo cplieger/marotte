@@ -6,6 +6,7 @@ import { apiAction } from "./index.js";
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void as the args type for an action taking none, per notify.ts
 export const restartShell = apiAction<void, { ok?: boolean }>({
   name: "shell.restart",
+  effect: "write",
   request: () => ({ method: "POST", path: "/api/shell/restart" }),
   success: false,
   error: "Shell restart failed",

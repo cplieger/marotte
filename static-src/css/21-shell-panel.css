@@ -167,7 +167,6 @@
   position: relative;
   z-index: 2;
   background: none;
-  border: none;
   color: var(--c-text-primary);
   cursor: pointer;
   padding: 0;
@@ -175,16 +174,31 @@
   /* The toolbar's size on every tier; the shared expander (61-mcp-tools.css) holds the target. */
   width: var(--btn-h);
   height: var(--btn-h);
-  border-radius: var(--r);
+
+  /* The box is as tall as the header's band, so the fill is painted `--hover-inset` inside it (the radius grows by
+     the border so the fill keeps `--r`). 70-selection.css sets `background-clip` for the selected states.
+     The expander is placed against the padding box, so it reaches back out over the border to keep the target
+     whole. */
+  border: var(--hover-inset) solid transparent;
+  background-clip: padding-box;
+  border-radius: calc(var(--r) + var(--hover-inset));
+
+  --hit-inset: min(calc(-1 * var(--hover-inset)), calc((100% - var(--hit-floor)) / 2));
+
   display: flex;
   align-items: center;
   justify-content: center;
   line-height: 0;
   transition: background var(--dur-micro) var(--ease-standard);
+
+  /* Forced colours force a border's colour, which would draw the spacing border as a frame; `Canvas` hides it. */
+  @media (forced-colors: active) {
+    border-color: Canvas;
+  }
 }
 
 .shell-header-btn:hover {
-  background: var(--c-bg-tertiary);
+  background-color: var(--c-bg-tertiary);
 }
 
 .shell-terminal {

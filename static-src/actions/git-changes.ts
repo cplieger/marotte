@@ -48,6 +48,7 @@ export function decodeGitResult(data: unknown): GitCmdResult {
 /** Stage files (used for both "stage all" and single-file stage). */
 export const stage = apiAction<GitRepoFilesArgs, GitCmdResult>({
   name: "git.stage",
+  effect: "write",
   scope: (args) => "git:" + args.repo,
   request: (args) => ({ method: "POST", path: "/api/git/stage", body: args }),
   decode: decodeGitResult,
@@ -59,6 +60,7 @@ export const stage = apiAction<GitRepoFilesArgs, GitCmdResult>({
 /** Discard files (used for both "discard all" and single-file discard). */
 export const discard = apiAction<GitRepoFilesArgs, GitCmdResult>({
   name: "git.discard",
+  effect: "write",
   scope: (args) => "git:" + args.repo,
   request: (args) => ({ method: "POST", path: "/api/git/discard", body: args }),
   decode: decodeGitResult,
@@ -68,6 +70,7 @@ export const discard = apiAction<GitRepoFilesArgs, GitCmdResult>({
 
 export const unstage = apiAction<GitRepoFilesArgs, GitCmdResult>({
   name: "git.unstage",
+  effect: "write",
   scope: (args) => "git:" + args.repo,
   request: (args) => ({ method: "POST", path: "/api/git/unstage", body: args }),
   decode: decodeGitResult,
@@ -78,6 +81,7 @@ export const unstage = apiAction<GitRepoFilesArgs, GitCmdResult>({
 
 export const pull = apiAction<GitRepoArgs, GitCmdResult>({
   name: "git.pull",
+  effect: "write",
   scope: (args) => "git:" + args.repo,
   request: (args) => ({ method: "POST", path: "/api/git/pull", body: args }),
   decode: decodeGitResult,
@@ -120,6 +124,7 @@ function decodePullAll(data: unknown): GitPullResult[] {
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no args
 export const pullAll = apiAction<void, GitPullResult[]>({
   name: "git.pull_all",
+  effect: "write",
   dedupe: true,
   request: () => ({ method: "POST", path: "/api/git/pull-all" }),
   decode: decodePullAll,
@@ -129,6 +134,7 @@ export const pullAll = apiAction<void, GitPullResult[]>({
 
 export const push = apiAction<GitRepoArgs, GitCmdResult>({
   name: "git.push",
+  effect: "write",
   scope: (args) => "git:" + args.repo,
   request: (args) => ({ method: "POST", path: "/api/git/push", body: args }),
   decode: decodeGitResult,
@@ -139,6 +145,7 @@ export const push = apiAction<GitRepoArgs, GitCmdResult>({
 
 export const stash = apiAction<GitRepoArgs, GitCmdResult>({
   name: "git.stash",
+  effect: "write",
   scope: (args) => "git:" + args.repo,
   request: (args) => ({ method: "POST", path: "/api/git/stash", body: args }),
   decode: decodeGitResult,
@@ -149,6 +156,7 @@ export const stash = apiAction<GitRepoArgs, GitCmdResult>({
 
 export const stashPop = apiAction<GitRepoArgs, GitCmdResult>({
   name: "git.stash_pop",
+  effect: "write",
   scope: (args) => "git:" + args.repo,
   request: (args) => ({ method: "POST", path: "/api/git/stash-pop", body: args }),
   decode: decodeGitResult,
@@ -159,6 +167,7 @@ export const stashPop = apiAction<GitRepoArgs, GitCmdResult>({
 
 export const commit = apiAction<{ repo: string; message: string }, GitCmdResult>({
   name: "git.commit",
+  effect: "write",
   scope: (args) => "git:" + args.repo,
   request: (args) => ({ method: "POST", path: "/api/git/commit", body: args }),
   decode: decodeGitResult,

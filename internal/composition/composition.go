@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/auth"
 	"github.com/cplieger/marotte/internal/bot"
+	"github.com/cplieger/marotte/internal/buildstamp"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/filebrowse"
@@ -198,6 +199,14 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	tabStore := openTabStore(appCtx, cfg.ConfigDir)
 	approvalStore := openSpecApprovalStore(cfg.ConfigDir)
 	lockedSettings := new(lateLockSink)
+	static, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		return nil, err
+	}
+	build, err := buildstamp.Read(static)
+	if err != nil {
+		return nil, fmt.Errorf("bundle build stamp: %w", err)
+	}
 	h := agent.New(appCtx, cfg.WorkDir, engineSource{kiro: kiro, allow: cfg.BridgeEnvAllow}, chatStore,
 		agent.WithSignIn(vault, engineBackend), agent.WithAPIKey(apiKey),
 		agent.WithConfigDir(cfg.ConfigDir), agent.WithMCPConfig(mcpStore), agent.WithPush(pushSvc),
@@ -205,6 +214,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		agent.WithDebugLogs(logctl.Debug, logctl.SetDebug),
 		agent.WithPresence(presence),
 		agent.WithACPArgs(cfg.ACPArgs),
+		agent.WithBuild(build),
 		agent.WithPowers(powersMgr),
 		agent.WithSessionReaper(sessionReaper),
 		agent.WithLaunchRules(launchRules),
@@ -321,11 +331,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgeSteer.kick()
 	stopPRPoller := runBackground(ctx, "pr status poller", prPoller.Run)
 	stopForgeKeeper := runBackground(ctx, "forge credential keeper", forges.NewKeeper(forgesManager).Run)
-
-	static, err := fs.Sub(staticFS, "static")
-	if err != nil {
-		return nil, err
-	}
 
 	// The transcript GET reads both. Injected post-construction because the store cannot import
 	// the agent.

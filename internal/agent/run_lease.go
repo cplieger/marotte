@@ -31,7 +31,7 @@ type launchOrigin struct {
 	row *launchrule.Row
 	// event is a triggered launch's event, nil for any other origin.
 	event *triggerEvent
-	// chatID is the launching chat for an agent's run (runStartLaunch), empty for a parentless launch.
+	// chatID is the parent chat of an agent's run (runStartLaunch) or an attached one, empty for a parentless launch.
 	chatID string
 	origin runlease.Origin
 }

@@ -28,6 +28,7 @@ import {
 import type { ExecNode } from "./exec-view/model.js";
 import { CONTROL_LABEL, offeredVerbs, refusalSentences, type RunVerb } from "./run-controls.js";
 import { runControls } from "./run-store.js";
+import { holdFields } from "./unsaved.js";
 import type { RunControlsResponse, RunStepEndStatus } from "./wire/types.gen.js";
 
 export interface RunControlsView {
@@ -162,6 +163,7 @@ function render(workflowID: string, answer: RunControlsResponse): HTMLElement | 
         void extendRunRepeat.dispatch({ workflowID, nodeID, iterations: count.valueAsNumber });
       });
       bindLoadingState(extendRunRepeat.name, btn);
+      holdFields("the passes to add to a run", [count]);
       out.append(el("span", { className: "run-extend" }, count, btn));
       continue;
     }

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -88,7 +89,8 @@ func TestReadCost_StepTranscriptCostsTheStepNotTheRun(t *testing.T) {
 			holdReadCost(t, op, costs[scale])
 		})
 	}
-	testsupport.HoldCost(t, "step transcript x10 against x1", costs[1], costs[10])
+	// Against x1's budget, not its measurement: two measurements' noise adds up past one slack.
+	testsupport.HoldCost(t, "step transcript x10 against x1", readCosts["step transcript x1"], costs[10])
 }
 
 func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
@@ -96,6 +98,9 @@ func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
 	if !testsupport.Alone(t) {
 		return
 	}
+	// The x10 refresh runs for tens of seconds on a slow runner, long enough for a tick or a requery to land inside
+	// it and add its own allocations. No other test shares this process, so nothing else reads the periods.
+	attentionTickEvery, askRequery = time.Hour, time.Hour
 	for _, scale := range []int{1, 10} {
 		run := lanesRuns[scale]()
 		h, _ := hostedLeasedRun(t, run.inspect)

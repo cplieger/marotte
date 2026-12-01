@@ -12,6 +12,7 @@ import { buildAddForm, wireAddForm } from "./add-form.js";
 import { setOwners } from "./actions/forge.js";
 import { readForges } from "./forge-store.js";
 import type { ConfiguredForge } from "./wire/types.gen.js";
+import { holdFields } from "./unsaved.js";
 
 interface Block {
   readonly id: string;
@@ -54,6 +55,7 @@ export function buildOwnerScopes(a: ConfiguredForge): HTMLElement {
     ariaLabel: "Add an owner",
     errorId: `forge-owner-error-${a.id}`,
   });
+  holdFields("an owner to add", [input]);
 
   const hint =
     a.kind === "gitlab"

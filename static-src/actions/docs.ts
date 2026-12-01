@@ -7,6 +7,7 @@ import { asObject, reqStr } from "../wire/validators.gen.js";
  *  verbatim. */
 export const deleteDoc = apiAction<{ path: string; name: string }>({
   name: "docs.delete",
+  effect: "write",
   scope: (args) => "doc:" + args.path,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
@@ -38,6 +39,7 @@ const NP = "$.created";
  *  replay rather than meet its own 409. */
 export const createDoc = apiAction<NewDocRequest, { path: string }>({
   name: "docs.create",
+  effect: "write",
   idempotencyKey: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,

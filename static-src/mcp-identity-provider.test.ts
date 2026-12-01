@@ -19,6 +19,7 @@ vi.mock("./tools.js", async (importOriginal) => ({
 
 import { mountIdentityProviderCard, type SignInSlot } from "./mcp-identity-provider.js";
 import { mcpState } from "./mcp-state.js";
+import { unsavedOwners, _resetForTest as resetUnsaved } from "./unsaved.js";
 import type { IdentityProvider, MCPIdentityProviderPayload } from "./wire/types.gen.js";
 
 const ACME: IdentityProvider = {
@@ -73,6 +74,7 @@ afterEach(() => {
   posted.length = 0;
   puts.length = 0;
   document.body.replaceChildren();
+  resetUnsaved();
 });
 
 afterAll(() => {
@@ -306,5 +308,25 @@ describe("the card's actions", () => {
     const issuer = host.querySelector<HTMLInputElement>("#mcp-idp-issuer");
     await until(() => issuer?.getAttribute("aria-invalid") === "true");
     expect(host.querySelector(".mcp-form-error")?.textContent).toBe("issuer: must be https");
+  });
+
+  it("holds the build reload while an opened form differs from the record, until Cancel", async () => {
+    const host = await card(ACME, {
+      known: true,
+      status: { state: "signed-out", ...ISSUER_STATUS },
+    });
+    press(host, "Edit");
+    expect(unsavedOwners()).toEqual([]);
+
+    const issuer = host.querySelector<HTMLInputElement>("#mcp-idp-issuer");
+    if (issuer === null) {
+      throw new Error("no issuer field");
+    }
+    issuer.value = "https://other.okta.com";
+    issuer.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(unsavedOwners()).toEqual(["an organization sign-in being set up"]);
+
+    host.querySelector<HTMLButtonElement>(".mcp-idp-discard")?.click();
+    expect(unsavedOwners()).toEqual([]);
   });
 });

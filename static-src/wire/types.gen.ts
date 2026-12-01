@@ -108,6 +108,8 @@ export type RunEntryOrigin = "prompt" | "queue" | "tangent" | "summary" | "retry
 
 export type RunEntryState = "pending" | "paused" | "held" | "offered" | "in_kas" | "starting" | "running" | "stopping" | "closing";
 
+export type RunLaunchRefusal = "chat_not_found" | "chat_closed" | "chat_session_unavailable" | "chat_autonomous" | "chat_no_folder" | "recipe_busy";
+
 export type RunNodeStatus = "pending" | "running" | "paused" | "completed" | "failed" | "aborted" | "skipped";
 
 export type RunProgressKind = "node_start" | "node_complete" | "node_paused" | "loop_iteration" | "watch_poll" | "paused" | "steps_queued" | "silence";
@@ -858,6 +860,12 @@ export interface ConnectedPayload {
    * read, stated even when the list is withheld.
    */
   live_runs_version: string;
+  /**
+   * Build is the stamp of the bundle this process embeds (internal/buildstamp), "" when it
+   * embeds none. No omitempty, so wiregen emits a REQUIRED field and "" stays a statement
+   * that there is no bundle to match.
+   */
+  build: string;
   /**
    * Floor and Head are the replay ring's bounds, present ONLY on a legacy connect
    * (a client that sent no SSE-Wire header): the v2 bundle reads them as numbers
@@ -4105,7 +4113,7 @@ export interface RunHealthRow {
 }
 
 /**
- * RunLaunchRequest is POST /api/runs's body: launch one recipe, PARENTLESS.
+ * RunLaunchRequest is POST /api/runs's body: launch one recipe, parentless or attached to a chat.
  *
  * Source is `_kiro/workflow/listRecipes`' own value verbatim. The server
  * re-validates it against a fresh listRecipes call rather than trusting it, so the
@@ -4118,6 +4126,11 @@ export interface RunLaunchRequest {
   /** Model and Effort are the run's step defaults (RunDefaults); empty sends none. */
   model?: string;
   effort?: string;
+  /**
+   * ChatID attaches the run to this chat: the chat's session parents it, so the run shows in the chat and its end
+   * wakes the chat's agent. Empty launches the run parentless.
+   */
+  chat_id?: string;
 }
 
 /**

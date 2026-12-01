@@ -1093,6 +1093,8 @@ type testChatStore struct {
 	beforeDeleteIf atomic.Pointer[func(id marotte.ChatID)]
 	// mutateFault, when set, fails every Mutate with it and writes nothing, for a test about a header write lost.
 	mutateFault atomic.Pointer[error]
+	// lookupFault, when set, fails every Lookup with it, for a test about a record that cannot be read.
+	lookupFault atomic.Pointer[error]
 	// tornDown names sessions SessionInTeardown reports in teardown besides the store's own, set through tearDown.
 	tornDown   map[string]bool
 	tornDownMu sync.Mutex
@@ -1165,6 +1167,13 @@ func (s *testChatStore) Get(ctx context.Context, id marotte.ChatID) (*marotte.Ch
 		(*hook)(id)
 	}
 	return s.Store.Get(ctx, id)
+}
+
+func (s *testChatStore) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
+	if fault := s.lookupFault.Load(); fault != nil {
+		return nil, false, *fault
+	}
+	return s.Store.Lookup(ctx, id)
 }
 
 func (s *testChatStore) Mutate(ctx context.Context, id marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error) {

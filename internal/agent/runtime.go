@@ -344,7 +344,9 @@ type Runtime struct {
 	powersBackend powersBackend
 	powers        *powersSurface
 	// acpArgs are the filtered operator launch flags (WithACPArgs), the engine's.
-	acpArgs     []string
+	acpArgs []string
+	// build is the embedded bundle's stamp (WithBuild), stated on every connect.
+	build       string
 	sessionSeen sessionBaseline
 	processLive processLive
 	// codeIndex is kiro-cli's latest code-index status per workspace root (code_index.go).
@@ -365,6 +367,12 @@ type Option func(*Runtime)
 // checkpoints, and ignore rules.
 func WithConfigDir(dir string) Option {
 	return func(h *Runtime) { h.lifecycle.configDir = dir }
+}
+
+// WithBuild sets the stamp of the bundle this process serves (buildstamp.Read over its static
+// tree); absent, connect states "" and no page reloads for it.
+func WithBuild(stamp string) Option {
+	return func(h *Runtime) { h.build = stamp }
 }
 
 // WithACPArgs sets the operator kiro-cli flags appended to the agent engine's argv, pre-filtered by bridge.ParseACPArgs.

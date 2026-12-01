@@ -234,6 +234,14 @@
   box-shadow: none;
 }
 
+/* The shell header buttons paint their selected fill inside the box (21-shell-panel.css); the shorthand above resets
+   `background-clip`. */
+.shell-header-btn[aria-pressed="true"],
+.shell-header-btn[aria-pressed="true"]:hover,
+.shell-header-btn[aria-pressed="true"]:active {
+  background-clip: padding-box;
+}
+
 /* A ROW YIELDS ITS PRESS TO A CONTROL INSIDE IT: `:active` matches the pressed
    element AND its ancestors, so a press on the tab's × would light the whole row.
    Scored (0,4,0) against that rule's (0,3,0), so it wins wherever either file sits;

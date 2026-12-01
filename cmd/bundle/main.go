@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cplieger/marotte/internal/buildstamp"
 	"github.com/evanw/esbuild/pkg/api"
 )
 
@@ -146,7 +148,7 @@ func bundleOwns(name string) bool {
 		return true
 	}
 	// Named rather than matched by ".json": static/manifest.json is hand-authored.
-	return name == "style.css" || name == precacheName
+	return name == "style.css" || name == precacheName || name == buildstamp.Name
 }
 
 func removeBundleFiles(dir string) error {
@@ -212,17 +214,48 @@ func bundleScripts() (map[string]bool, error) {
 // workerURLDefine is the identifier static-src/globals.d.ts declares for the worker's URL.
 const workerURLDefine = "__SSE_WORKER_URL__"
 
+// buildStampDefine is the identifier static-src/globals.d.ts declares for the build stamp.
+const buildStampDefine = "__BUILD_STAMP__"
+
+// buildStampPlaceholder stands in for the stamp in the pass that measures it; no written script carries it.
+const buildStampPlaceholder = "marotte-build-stamp-pending"
+
+// bundleApp builds the app twice: once unwritten with the placeholder, to hash every script it
+// emits, then written with that hash defined. The stamp cannot be patched into the output
+// afterwards, because the define can land in a chunk whose hashed name must cover its bytes.
 // The entry keeps its stable /app.js name, so the HTML is never rewritten.
 func bundleApp(workerURL string) (map[string]bool, error) {
-	result := api.Build(api.BuildOptions{
-		EntryPoints:       []string{filepath.Join(srcDir, "app.ts")},
-		Outdir:            outDir,
-		Bundle:            true,
-		Format:            api.FormatESModule,
-		Splitting:         true,
-		EntryNames:        fixedEntryName,
-		ChunkNames:        "chunks/[name]-[hash]",
-		Define:            map[string]string{workerURLDefine: strconv.Quote(workerURL)},
+	probe := api.Build(appBuildOptions(workerURL, buildStampPlaceholder, false))
+	if err := buildErr("app", &probe); err != nil {
+		return nil, err
+	}
+	stamp, err := scriptsStamp(probe.OutputFiles)
+	if err != nil {
+		return nil, err
+	}
+	result := api.Build(appBuildOptions(workerURL, stamp, true))
+	if err := buildErr("app", &result); err != nil {
+		return nil, err
+	}
+	if err := writeBuildStamp(stamp); err != nil {
+		return nil, err
+	}
+	return onDemandChunks(result.Metafile)
+}
+
+func appBuildOptions(workerURL, stamp string, write bool) api.BuildOptions {
+	return api.BuildOptions{
+		EntryPoints: []string{filepath.Join(srcDir, "app.ts")},
+		Outdir:      outDir,
+		Bundle:      true,
+		Format:      api.FormatESModule,
+		Splitting:   true,
+		EntryNames:  fixedEntryName,
+		ChunkNames:  "chunks/[name]-[hash]",
+		Define: map[string]string{
+			workerURLDefine:  strconv.Quote(workerURL),
+			buildStampDefine: strconv.Quote(stamp),
+		},
 		MinifyWhitespace:  true,
 		MinifyIdentifiers: true,
 		MinifySyntax:      true,
@@ -230,12 +263,48 @@ func bundleApp(workerURL string) (map[string]bool, error) {
 		Charset:           api.CharsetUTF8,
 		LogLevel:          api.LogLevelWarning,
 		Metafile:          true,
-		Write:             true,
-	})
-	if err := buildErr("app", &result); err != nil {
-		return nil, err
+		Write:             write,
 	}
-	return onDemandChunks(result.Metafile)
+}
+
+// scriptsStamp is the first 16 hex of a SHA-256 over every emitted script's outDir-relative
+// path and bytes, in path order. app.js keeps its name across builds, so names alone would miss
+// a change to it.
+func scriptsStamp(files []api.OutputFile) (string, error) {
+	root, err := filepath.Abs(outDir)
+	if err != nil {
+		return "", fmt.Errorf("build stamp: %w", err)
+	}
+	scripts := make(map[string][]byte, len(files))
+	for _, f := range files {
+		if filepath.Ext(f.Path) != jsExt {
+			continue
+		}
+		rel, err := filepath.Rel(root, f.Path)
+		if err != nil {
+			return "", fmt.Errorf("build stamp: app output %q is outside %s: %w", f.Path, outDir, err)
+		}
+		scripts[filepath.ToSlash(rel)] = f.Contents
+	}
+	if len(scripts) == 0 {
+		return "", errors.New("build stamp: the app build emitted no script")
+	}
+	sum := sha256.New()
+	for _, name := range slices.Sorted(maps.Keys(scripts)) {
+		// Length-prefixed, so no two path and byte sequences hash as the same stream.
+		fmt.Fprintf(sum, "%s\n%d\n", name, len(scripts[name]))
+		sum.Write(scripts[name])
+	}
+	return hex.EncodeToString(sum.Sum(nil))[:16], nil
+}
+
+// writeBuildStamp writes static/build.json, which the server reads from its embedded tree.
+func writeBuildStamp(stamp string) error {
+	doc, err := buildstamp.Encode(stamp)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(outDir, buildstamp.Name), doc, 0o600)
 }
 
 // onDemandPackages are dependencies the page imports only on meeting their content (pele: a

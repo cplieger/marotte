@@ -13,6 +13,7 @@ vi.mock("./actions/index.js", () => ({
   debouncedDispatch: () =>
     Object.assign(mockDispatch, { isPending: mockPending, flush: mockFlush, cancel: vi.fn() }),
   registerCleanup: vi.fn(),
+  subscribeByName: () => vi.fn(),
 }));
 // Both composer writers: a mock naming only one fails the module's import, not an assertion.
 vi.mock("./actions/chat.js", () => ({

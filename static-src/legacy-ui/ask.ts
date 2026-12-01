@@ -10,6 +10,7 @@ import { el, untracked } from "@cplieger/reactive";
 
 import { listenBackdrop } from "./dialog.js";
 import { dialogEngine, type DialogEngine, type DialogFacet } from "./dialog-engine.js";
+import { holdUnsaved, recheckUnsaved } from "../unsaved.js";
 
 /** Input configuration for an input-collecting ask. */
 interface AskInput {
@@ -119,6 +120,7 @@ function replaceCurrent(
 ): void {
   const previous = current;
   current = next;
+  recheckUnsaved();
   if (previous === null) {
     return;
   }
@@ -353,6 +355,12 @@ function createSlot(shape: Shape): Slot {
     },
   };
   const slot: Slot = { refs, engine: dialogEngine(refs.dialog), facet, question: null };
+  if (input !== null) {
+    holdUnsaved("an answer in an open dialog", () => {
+      const q = slot.question;
+      return q !== null && q === current && input.input.value !== q.view.input?.initialValue;
+    });
+  }
   slot.engine.attach(facet);
   return slot;
 }

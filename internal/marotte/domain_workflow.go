@@ -388,7 +388,7 @@ const (
 	RunStepFull RunStepMessageRefusal = "full"
 )
 
-// RunLaunchRequest is POST /api/runs's body: launch one recipe, PARENTLESS.
+// RunLaunchRequest is POST /api/runs's body: launch one recipe, parentless or attached to a chat.
 //
 // Source is `_kiro/workflow/listRecipes`' own value verbatim. The server
 // re-validates it against a fresh listRecipes call rather than trusting it, so the
@@ -400,7 +400,29 @@ type RunLaunchRequest struct {
 	// Model and Effort are the run's step defaults (RunDefaults); empty sends none.
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// ChatID attaches the run to this chat: the chat's session parents it, so the run shows in the chat and its end
+	// wakes the chat's agent. Empty launches the run parentless.
+	ChatID string `json:"chat_id,omitempty"`
 }
+
+// RunLaunchRefusal is the `code` of POST /api/runs's refusal of the request's chat or of a recipe with a live run.
+// The engine's own 503 codes are shared with other routes.
+type RunLaunchRefusal string
+
+const (
+	// RunLaunchChatNotFound means no chat has the request's chat_id.
+	RunLaunchChatNotFound RunLaunchRefusal = "chat_not_found"
+	// RunLaunchChatClosed means no tab shows the chat.
+	RunLaunchChatClosed RunLaunchRefusal = "chat_closed"
+	// RunLaunchChatSessionUnavailable means the chat's session could not be loaded.
+	RunLaunchChatSessionUnavailable RunLaunchRefusal = "chat_session_unavailable"
+	// RunLaunchChatAutonomous means the chat is in Autonomous mode, where kiro-cli runs no workflow.
+	RunLaunchChatAutonomous RunLaunchRefusal = "chat_autonomous"
+	// RunLaunchChatNoFolder means the chat's session has no folder open.
+	RunLaunchChatNoFolder RunLaunchRefusal = "chat_no_folder"
+	// RunLaunchRecipeBusy means the recipe already has a live run.
+	RunLaunchRecipeBusy RunLaunchRefusal = "recipe_busy"
+)
 
 // RunDefaults are `_kiro/workflow/new`'s `modelId` and `effortLevel`: the model and effort tier
 // of every step that pins neither, over the recipe's own root values. The zero value sends

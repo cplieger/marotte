@@ -906,6 +906,7 @@ export const decodeConnectedPayload: Decoder<ConnectedPayload> = (v) => {
   const o = asObject(v, "$.connected_payload");
   const out: ConnectedPayload = {
     live_runs_version: reqStr(o, "live_runs_version", "$.connected_payload"),
+    build: reqStr(o, "build", "$.connected_payload"),
     busy_stated: reqBool(o, "busy_stated", "$.connected_payload"),
     live_runs_stated: reqBool(o, "live_runs_stated", "$.connected_payload"),
   };
@@ -4990,6 +4991,10 @@ export const decodeRunLaunchRequest: Decoder<RunLaunchRequest> = (v) => {
   {
     const $v = own(o, "effort");
     if ($v !== undefined && $v !== null) out.effort = reqStr(o, "effort", "$.run_launch_request");
+  }
+  {
+    const $v = own(o, "chat_id");
+    if ($v !== undefined && $v !== null) out.chat_id = reqStr(o, "chat_id", "$.run_launch_request");
   }
   return out;
 };

@@ -21,7 +21,8 @@ import { _resetScrollLockForTest, flushScrollLock, holdScrollLock } from "./scro
 interface ModalOptions {
   /** Close when the backdrop is clicked (drag-safe). Default `true`. */
   closeOnBackdrop?: boolean;
-  /** Close on Escape. Default `true`. */
+  /** Close on Escape. Default `true`. `false` also keeps it open through every other close
+   *  request (a back gesture). */
   closeOnEscape?: boolean;
   /** ARIA role for the dialog. Default `"dialog"` (the <dialog> implicit role);
    *  `"alertdialog"` sets the role + the `.uip-modal--alert` modifier. */
@@ -111,6 +112,9 @@ export function createModal(content: HTMLElement, opts?: ModalOptions): ModalCon
       ...(o.role === "alertdialog" ? { role: "alertdialog" } : {}),
       ...(labelledBy === null ? {} : { "aria-labelledby": labelledBy }),
       ...(describedBy === null ? {} : { "aria-describedby": describedBy }),
+      // A close request with no user activation left closes a modal dialog without a cancelable
+      // `cancel` (https://html.spec.whatwg.org/multipage/interaction.html#close-requests).
+      ...(o.closeOnEscape ? {} : { closedby: "none" }),
     }) as HTMLDialogElement;
     const me = Symbol("modal");
     let engine: DialogEngine | null = null;

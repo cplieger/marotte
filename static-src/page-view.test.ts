@@ -112,7 +112,7 @@ describe("installPageView", () => {
     teardown = installPageView();
     await tick();
     const base = sent().length;
-    dispatch({ type: "connected", chat_id: "", payload: {} });
+    dispatch({ type: "connected", chat_id: "", payload: { build: "" } });
     await tick();
     expect(sent()).toHaveLength(base + 1);
     show("hidden");

@@ -241,6 +241,7 @@ const NOUNS: Nouns = {
 
 const loadDocsAction = defineAction<undefined, KiroDocsResponse>({
   name: "docs.load",
+  effect: "read",
   retryable: retryNetwork,
   retry: { count: 2, delay: 300 },
   run: async (_args, sig) => {

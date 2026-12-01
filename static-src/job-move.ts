@@ -16,6 +16,7 @@ const answered = new Set<string>();
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
 const moveJob = apiAction<{ chatID: string; toolCallID: string }, void>({
   name: "jobs.move",
+  effect: "write",
   request: ({ chatID, toolCallID }) => ({
     method: "POST",
     path: `/api/chats/${encodeURIComponent(chatID)}/jobs`,

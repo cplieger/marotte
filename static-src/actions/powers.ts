@@ -21,6 +21,7 @@ function failure(verb: string, name: string, err: ActionErrorLike): string {
 
 export const installPower = apiAction<PowerArgs>({
   name: "powers.install",
+  effect: "write",
   dedupe: (args) => `powers.install:${args.name}`,
   request: ({ name }) => ({
     method: "POST",
@@ -31,6 +32,7 @@ export const installPower = apiAction<PowerArgs>({
 
 export const uninstallPower = apiAction<PowerArgs>({
   name: "powers.uninstall",
+  effect: "write",
   dedupe: (args) => `powers.uninstall:${args.name}`,
   request: ({ name }) => ({
     method: "DELETE",

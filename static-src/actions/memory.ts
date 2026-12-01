@@ -22,6 +22,7 @@ interface UpdateArgs {
 // No auto-retry on either: a timed-out write may have landed.
 export const updateMemory = apiAction<UpdateArgs>({
   name: "memory.update",
+  effect: "write",
   dedupe: (args) => `memory.update:${args.id}`,
   request: ({ id, edit }) => ({
     method: "PATCH",
@@ -37,6 +38,7 @@ interface DeleteArgs {
 
 export const deleteMemory = apiAction<DeleteArgs>({
   name: "memory.delete",
+  effect: "write",
   dedupe: (args) => `memory.delete:${args.id}`,
   request: ({ id }) => ({
     method: "DELETE",
@@ -52,6 +54,7 @@ interface SyncArgs {
 /** Writes the account's cloudMemory choice; the section refetches on memory_sync_changed. */
 export const setMemorySync = apiAction<SyncArgs>({
   name: "memory.sync",
+  effect: "write",
   dedupe: () => "memory.sync",
   request: (body) => ({ method: "PUT", path: `${MEMORY_API}/sync`, body }),
   error: stillOr("changing memory sync", "Couldn't change memory sync"),
@@ -60,6 +63,7 @@ export const setMemorySync = apiAction<SyncArgs>({
 /** Posts another assistant's JSONL answer as the raw body; resolves to the server's import report, unread. */
 export const importMemories = apiAction<{ content: string }>({
   name: "memory.import",
+  effect: "write",
   dedupe: () => "memory.import",
   request: ({ content }) => ({
     method: "POST",
@@ -79,6 +83,7 @@ function localDate(d: Date): string {
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
 export const downloadMemoryExport = defineAction<Record<string, never>, void>({
   name: "memory.export",
+  effect: "read",
   dedupe: () => "memory.export",
   run: async (_args, signal) => {
     const blob = await readDownload(

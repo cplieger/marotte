@@ -19,6 +19,7 @@ import {
   restoreBrowserLanguages,
   setBrowserLanguages,
 } from "./__test-helpers__/browser-languages.js";
+import { unsavedOwners, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 const mockFetch = vi.fn();
 
@@ -31,6 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   restoreBrowserLanguages();
   document.body.replaceChildren();
+  resetUnsaved();
 });
 
 const weekly: EventSpec = {
@@ -403,6 +405,19 @@ describe("buildEventForm", () => {
     expect(form.isConnected).toBe(true);
     expect(onClose).not.toHaveBeenCalled();
   });
+});
+
+describe("an edited rule not yet saved", () => {
+  it.each([".rw-repo", ".rw-interval", ".rw-hold-cap"])(
+    "holds the build reload while %s differs from its opening value",
+    (sel) => {
+      const form = eventForm();
+      expect(unsavedOwners()).toEqual([]);
+
+      pick(form, sel, "7");
+      expect(unsavedOwners()).toEqual(["a run-when rule"]);
+    },
+  );
 });
 
 describe("buildRuleList", () => {

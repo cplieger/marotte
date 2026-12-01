@@ -235,6 +235,18 @@ class Canned(unittest.TestCase):
         )
         self.assertEqual([f['envelope']['type'] for f in hello['frames']], ['connected'])
 
+    def test_connect_claims_no_build(self):
+        plan = {'scenarios': {'a': {'drivers': {}}}}
+        self.stream_recording('a', [])
+        path = self.dir / 'a.json.sse.jsonl'
+        records = [json.loads(line) for line in path.read_text().splitlines()]
+        data = json.dumps({'type': 'connected', 'payload': {'build': '0123456789abcdef'}})
+        records[1] |= {'data': data, 'bytes': len(data)}
+        path.write_text('\n'.join(json.dumps(r) for r in records) + '\n')
+        out = canned.streams(self.dir, FIX, plan, ['a'])
+        frames = json.loads(out['frames/connect.json'])['frames']
+        self.assertEqual(frames[0]['envelope']['payload'], {'build': ''})
+
     def test_streams_keep_one_window_per_chat_a_driver_streamed(self):
         plan = {'scenarios': {s: {'drivers': {'live': 'shown'}} for s in 'ab'}}
         for s in 'ab':

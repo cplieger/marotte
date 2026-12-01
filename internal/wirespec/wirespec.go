@@ -482,6 +482,8 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[marotte.RunAskText](),
 	wiregen.StringEnum[marotte.RunAskBlocker](),
 	wiregen.StringEnum[marotte.RunAskRefusal](),
+	// POST /api/runs's refusals, so a script launching runs branches on one spelling of each code.
+	wiregen.StringEnum[marotte.RunLaunchRefusal](),
 	// Registered for CatalogState's reason below.
 	wiregen.StringEnum[marotte.RunStepTranscriptState](),
 	wiregen.StringEnum[marotte.DecisionKind](),

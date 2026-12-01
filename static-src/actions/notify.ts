@@ -10,6 +10,7 @@ const API_PUSH_VAPID_KEY = "/api/push/vapid-key";
  *  retry — best-effort cleanup when the user disables notifications. */
 export const unsubscribePush = apiAction<{ endpoint: string }>({
   name: "notify.unsubscribe_push",
+  effect: "write",
   request: ({ endpoint }) => ({
     method: "POST",
     path: API_PUSH_UNSUBSCRIBE,
@@ -24,6 +25,7 @@ export const unsubscribePush = apiAction<{ endpoint: string }>({
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const registerPush = defineAction<void, ServiceWorkerRegistration>({
   name: "notify.register_push",
+  effect: "write",
   retryable: retryNetwork,
   run: async (_args, signal) => {
     if (!("serviceWorker" in navigator)) {

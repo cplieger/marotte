@@ -10,7 +10,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/signin"
 )
 
@@ -121,7 +120,7 @@ func (rt *Runtime) resumeInterrupted(ctx context.Context, set interruptSet) {
 		if !leased {
 			continue
 		}
-		if l.Origin == runlease.OriginAgent && l.ChatID != "" {
+		if l.Origin.ChatParented() && l.ChatID != "" {
 			chats[marotte.ChatID(l.ChatID)] = true
 			continue
 		}

@@ -229,6 +229,11 @@ def connect(scenario: str, doc: dict, records: list[dict]) -> dict:
         raise CannedError(f'the {scenario} stream recorded no hello payload')
     cold = doc['windows']['cold']
     frames = stream_frames(records, hello['t'], cold['end'], False)
+    for f in frames:
+        # The recorded build is the measured binary's; a page under test compiled with its own
+        # stamp would read any other as a deploy and stop reading. "" claims no build.
+        if f['envelope'].get('type') == 'connected':
+            f['envelope'].setdefault('payload', {})['build'] = ''
     return {
         'scenario': scenario,
         'at': hello['t'],

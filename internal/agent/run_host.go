@@ -1,8 +1,8 @@
 package agent
 
-// The run host: launching a parentless workflow run and the session that holds it. An agent-launched
-// run is parented on its chat's session by KAS; a manual or scheduled one gets one host session under
-// the synthetic chat id `run:<workflowId>`, which has no chat file.
+// The run host: launching a workflow run and the session that holds it. An agent-launched run is parented on its
+// chat's session by KAS, and an attached launch creates it on that chat's session too; a manual, scheduled or
+// triggered one gets one host session under the synthetic chat id `run:<workflowId>`, which has no chat file.
 
 import (
 	"context"
@@ -59,13 +59,20 @@ var errLaunchNewUnconfirmed = errors.New("the engine's answer to the launch was 
 // stall (engineOwner.stallAware). A var so a test can shorten it.
 var launchTimeout = 120 * time.Second
 
-// launch starts one parentless attended run of the recipe for POST /api/runs and returns its workflow id, its name and
-// KAS's launch warnings. Every step before workflow/new answers within lifetime.answerBudget; sent, when set, runs just
-// before workflow/new is written.
+// launch starts one attended run of the recipe for POST /api/runs and returns its workflow id, its name and KAS's
+// launch warnings: parentless when chatID is empty, else attached to that chat, whose session parents it. An attached
+// launch the chat cannot take is refused with a *attachRefusalError, never launched parentless. lifetime.answerBudget
+// bounds every engine step before workflow/new except the chat record's read after the chat's door, which stays
+// detached (openChatSeat owns why); sent, when set, runs just before workflow/new is written.
 func (rs *Runs) launch(
-	ctx context.Context, source string, inputs map[string]string, defaults marotte.RunDefaults, sent func(),
+	ctx context.Context, source string, inputs map[string]string, defaults marotte.RunDefaults, chatID marotte.ChatID,
+	sent func(),
 ) (id, name string, warnings []string, err error) {
-	return rs.launchAs(ctx, source, inputs, defaults, manualLaunch(), &launchRequest{sent: sent, prepareBy: rs.lifecycle.answerBudget})
+	o := manualLaunch()
+	if chatID != "" {
+		o = attachedLaunch(chatID)
+	}
+	return rs.launchAs(ctx, source, inputs, defaults, o, &launchRequest{sent: sent, prepareBy: rs.lifecycle.answerBudget})
 }
 
 // LaunchScheduled launches an unattended run for a schedule. slotAt is its next slot; zero leaves the idle window.
@@ -139,13 +146,9 @@ func (rs *Runs) launchAs(
 	pctx, pcancel := req.prepareContext(cctx)
 	defer pcancel()
 
-	recipe, err := rs.launchRecipe(pctx, source, inputs)
+	recipe, err := rs.launchTarget(ctx, pctx, source, inputs, &o)
 	if err != nil {
-		return "", "", nil, unanswered(ctx, err)
-	}
-	if o.origin == runlease.OriginManual && !isAgentSource(source) {
-		// A manual run yields to its recipe's next slot.
-		o.slotAt = rs.manualSlot(recipe.Source)
+		return "", "", nil, err
 	}
 	unlock, bErr := rs.lockIdleRecipe(pctx, recipe.Name, &o)
 	if bErr != nil {
@@ -159,65 +162,139 @@ func (rs *Runs) launchAs(
 		rs.resetFailedMCP(pctx)
 	}
 
-	// The host session's presets are resolved once and recorded on the lease: a reload after a restart applies
-	// these, never the profile as it is then.
-	settings := rs.doorSettings(pctx)
-	presets := settings.RunPresets
-	sb := newSharedBridge(runHostLife{ctx: rs.lifecycle.shutdownCtx})
-	var relay *hostRelay
-	door := &marotte.SessionOpts{
-		Role: marotte.SessionRoleHost, Presets: presets, AdditionalDirectories: settings.AdditionalDirectories,
+	seat, err := rs.openSeat(ctx, pctx, &o)
+	if err != nil {
+		return "", "", nil, err
 	}
-	if _, oErr := rs.engine.openSession(pctx, door,
-		func(s engineSession) error {
-			relay = newHostRelay(s, func(msg *marotte.RPCResponse) { rs.answerEarly(s, msg) })
-			sb.attach(relay)
-			return nil
-		}); oErr != nil {
-		return "", "", nil, unanswered(ctx, fmt.Errorf("%w: %w", errRunHostStart, oErr))
+	defer seat.release()
+	parent := seat.sb.SessionID()
+	if seat.hosted() {
+		defer rs.launchHosts.claim(string(parent))()
 	}
-	parent := sb.SessionID()
-	if parent == "" {
-		sb.closeOwned(rs.bridges.closeSession)
-		return "", "", nil, fmt.Errorf("%w: the host session's door answered no session id", errRunHostStart)
-	}
-	defer rs.launchHosts.claim(string(parent))()
 	req.markSent()
 	var wfID string
-	err = sb.useRun(cctx, func(ctx context.Context, s engineSession) error {
+	err = seat.sb.useRun(cctx, func(ctx context.Context, s engineSession) error {
 		var nErr error
 		wfID, warnings, nErr = rs.workflowNew(ctx, s, recipe.Source, inputs, defaults, parent, o.runLabel(recipe.Name))
 		return nErr
 	})
 	if err != nil {
-		sb.closeOwned(rs.bridges.closeSession)
-		if ctx.Err() == nil && (verdictOf(err) == kasUnconfirmed || isCtxErr(err)) {
-			err = fmt.Errorf("%w: %w", errLaunchNewUnconfirmed, err)
-		}
-		return "", "", nil, err
-	}
-	rs.launchHosts.name(string(parent), wfID)
-	if !rs.bridges.insert(marotte.RunHostChatID(wfID), sb) {
-		sb.closeOwned(rs.bridges.closeSession)
-		return "", "", nil, fmt.Errorf("workflow %s %w", wfID, errHostSessionTaken)
+		return "", "", nil, rs.newFailed(ctx, seat, err)
 	}
 	// The run exists: a caller that stops waiting now must not leave it half launched, its row naming a run that
 	// nothing tracks, so the rest keeps the launch's budget and drops the caller's cancel. A stall-aware context's
 	// Deadline is its extension ceiling, not its budget, so the budget's end is carried over instead.
 	rctx, rcancel := rs.engine.stallAware(context.WithoutCancel(ctx), time.Until(budgetEnd))
 	defer rcancel()
-	sb.setReady()
-	sb.settled.settle(nil)
-	_ = sb.useRun(cctx, func(_ context.Context, s engineSession) error {
-		rs.coord.goRunForward(marotte.RunHostChatID(wfID), s)
-		return nil
-	})
-	relay.begin()
-	if sErr := rs.startLaunched(rctx, a, sb, wfID, recipe.Name, &o, hostSecurityOf(presets), unlock); sErr != nil {
+	if sErr := rs.startLaunched(rctx, a, seat, wfID, recipe.Name, &o, unlock); sErr != nil {
 		return wfID, recipe.Name, warnings, sErr
 	}
 	logLaunched(wfID, recipe.Name, dropped)
 	return wfID, recipe.Name, warnings, nil
+}
+
+// launchTarget resolves the recipe o launches, refusing an attached launch's chat before anything else. ctx is the
+// caller's, for unanswered.
+func (rs *Runs) launchTarget(
+	ctx, pctx context.Context, source string, inputs map[string]string, o *launchOrigin,
+) (marotte.Recipe, error) {
+	if o.origin == runlease.OriginAttached {
+		if err := rs.attachableChat(pctx, marotte.ChatID(o.chatID)); err != nil {
+			return marotte.Recipe{}, err
+		}
+	}
+	recipe, err := rs.launchRecipe(pctx, source, inputs)
+	if err != nil {
+		return marotte.Recipe{}, unanswered(ctx, err)
+	}
+	if (o.origin == runlease.OriginManual || o.origin == runlease.OriginAttached) && !isAgentSource(source) {
+		// A person's or a script's run yields to its recipe's next slot.
+		o.slotAt = rs.manualSlot(recipe.Source)
+	}
+	return recipe, nil
+}
+
+// launchSeat is the session a launch creates its run on: a new host session, or an attached chat's own session.
+type launchSeat struct {
+	sb *sharedBridge
+	// relay holds a host session's frames until the run names its lane (hostRun); nil on a chat's session.
+	relay *hostRelay
+	// host is a host session's security, recorded on the lease; nil on a chat's session.
+	host *runlease.HostSecurity
+	// release ends the launch's open hold on a chat's session (openBridge); a no-op for a host session.
+	release func()
+	// chat is the attached chat, "" for a host session.
+	chat marotte.ChatID
+}
+
+// hosted reports a host session the launch opened and owns, as opposed to a chat's session, which stays the chat's.
+func (s *launchSeat) hosted() bool { return s.chat == "" }
+
+// openSeat opens the session o's run is created on. ctx is the caller's, for unanswered.
+func (rs *Runs) openSeat(ctx, pctx context.Context, o *launchOrigin) (*launchSeat, error) {
+	if o.origin == runlease.OriginAttached {
+		return rs.openChatSeat(ctx, pctx, marotte.ChatID(o.chatID))
+	}
+	return rs.openHostSeat(ctx, pctx)
+}
+
+// openHostSeat opens a parentless run's host session. Its presets are resolved once and recorded on the lease: a
+// reload after a restart applies these, never the profile as it is then.
+func (rs *Runs) openHostSeat(ctx, pctx context.Context) (*launchSeat, error) {
+	settings := rs.doorSettings(pctx)
+	seat := &launchSeat{
+		sb:      newSharedBridge(runHostLife{ctx: rs.lifecycle.shutdownCtx}),
+		host:    hostSecurityOf(settings.RunPresets),
+		release: func() {},
+	}
+	door := &marotte.SessionOpts{
+		Role: marotte.SessionRoleHost, Presets: settings.RunPresets, AdditionalDirectories: settings.AdditionalDirectories,
+	}
+	if _, oErr := rs.engine.openSession(pctx, door,
+		func(s engineSession) error {
+			seat.relay = newHostRelay(s, func(msg *marotte.RPCResponse) { rs.answerEarly(s, msg) })
+			seat.sb.attach(seat.relay)
+			return nil
+		}); oErr != nil {
+		return nil, unanswered(ctx, fmt.Errorf("%w: %w", errRunHostStart, oErr))
+	}
+	if seat.sb.SessionID() == "" {
+		seat.sb.closeOwned(rs.bridges.closeSession)
+		return nil, fmt.Errorf("%w: the host session's door answered no session id", errRunHostStart)
+	}
+	return seat, nil
+}
+
+// newFailed settles a launch whose workflow/new failed, so no run is known to exist: a host session closes, and a
+// chat's typed refusal of its session becomes the launch's (attachNewRefusal).
+func (rs *Runs) newFailed(ctx context.Context, seat *launchSeat, err error) error {
+	if seat.hosted() {
+		seat.sb.closeOwned(rs.bridges.closeSession)
+	} else if refusal := attachNewRefusal(err); refusal != nil {
+		return refusal
+	}
+	if ctx.Err() == nil && (verdictOf(err) == kasUnconfirmed || isCtxErr(err)) {
+		return fmt.Errorf("%w: %w", errLaunchNewUnconfirmed, err)
+	}
+	return err
+}
+
+// hostRun names a host session's lane after its run: run:<wfID> is registered and its forward starts, the frames
+// the relay held delivered first.
+func (rs *Runs) hostRun(ctx context.Context, seat *launchSeat, wfID string) error {
+	rs.launchHosts.name(string(seat.sb.SessionID()), wfID)
+	if !rs.bridges.insert(marotte.RunHostChatID(wfID), seat.sb) {
+		seat.sb.closeOwned(rs.bridges.closeSession)
+		return fmt.Errorf("workflow %s %w", wfID, errHostSessionTaken)
+	}
+	seat.sb.setReady()
+	seat.sb.settled.settle(nil)
+	_ = seat.sb.useRun(ctx, func(_ context.Context, s engineSession) error {
+		rs.coord.goRunForward(marotte.RunHostChatID(wfID), s)
+		return nil
+	})
+	seat.relay.begin()
+	return nil
 }
 
 // lockIdleRecipe takes the recipe's launch lock and runs the single-run check under it. The caller holds the lock until
@@ -239,24 +316,30 @@ func (rs *Runs) lockIdleRecipe(ctx context.Context, recipe string, o *launchOrig
 	return unlock, nil
 }
 
-// startLaunched leases, routes and invokes a run workflow/new created on sb, releasing the recipe's launch lock once
-// the lease is granted. A run that must not be invoked has its host session closed.
+// startLaunched leases, routes and invokes a run workflow/new created on seat, releasing the recipe's launch lock once
+// the lease is granted. A host session's lane is named after the lease, so a run whose lane is taken is settled as
+// one never started (unstarted) rather than left unleased.
 func (rs *Runs) startLaunched(
-	ctx context.Context, a runAdmission, sb *sharedBridge, wfID, recipe string, o *launchOrigin,
-	host *runlease.HostSecurity, unlock func(),
+	ctx context.Context, a runAdmission, seat *launchSeat, wfID, recipe string, o *launchOrigin, unlock func(),
 ) error {
-	err := rs.leaseLaunched(ctx, wfID, recipe, o, host)
+	err := rs.leaseLaunched(ctx, wfID, recipe, o, seat.host)
 	unlock()
 	if err != nil {
-		rs.coord.closeBridge(ctx, marotte.RunHostChatID(wfID), marotte.TurnOutcomeInterrupted)
+		// Only a triggered launch, always on a host session, fails here, before its lane is named.
+		seat.sb.closeOwned(rs.bridges.closeSession)
 		return err
 	}
-	parent := sb.SessionID()
+	if seat.hosted() {
+		if err := rs.hostRun(ctx, seat, wfID); err != nil {
+			return rs.unstarted(durable.Context(ctx), wfID, o, err)
+		}
+	}
+	parent := seat.sb.SessionID()
 	rs.recordParentSession(ctx, wfID, string(parent))
-	rs.recordHost(ctx, wfID, string(parent), host)
-	// Visible to Route before invoke is written, so the run's first frame reaches the host's lane.
+	rs.recordHost(ctx, wfID, string(parent), seat.host)
+	// Visible to Route before invoke is written, so the run's first frame reaches its parent session's lane.
 	rs.router.registerOwner(wfID, parent)
-	if _, err := rs.write(ctx, a, sb, wfID, methodKiroWorkflowInvoke,
+	if _, err := rs.write(ctx, a, seat.sb, wfID, methodKiroWorkflowInvoke,
 		map[string]any{keyWorkflowID: wfID}, mutationDrive); err != nil {
 		return rs.invokeFailed(durable.Context(ctx), wfID, recipe, o, err)
 	}
@@ -271,7 +354,11 @@ func (rs *Runs) startLaunched(
 func (rs *Runs) leaseLaunched(
 	ctx context.Context, wfID, recipe string, o *launchOrigin, host *runlease.HostSecurity,
 ) error {
-	if o.event == nil {
+	switch {
+	case o.origin == runlease.OriginAttached:
+		rs.grantAttached(ctx, wfID, recipe, o)
+		return nil
+	case o.event == nil:
 		rs.grantLease(ctx, wfID, recipe, *o, host)
 		return nil
 	}
@@ -296,12 +383,12 @@ func logLaunched(wfID, recipe string, dropped []string) {
 	slog.Info("workflow run launched", attrs...)
 }
 
-// invokeFailed settles a launch whose invoke failed and returns its error. For a manual or scheduled launch, an
-// unconfirmed (verdictOf) or deadline-outlived answer may have started the run, so it keeps its lease, route and
-// bridge under an armed deadline (errLaunchUnconfirmed); a refusal records the failure on the row grantLease wrote and
-// releases the run. A triggered launch returns with its lease and host session kept and its deadline unarmed,
-// whatever the error: a lost reply can follow a run_start that already confirmed the event and armed it, and the
-// attempt table decides from what the error proves.
+// invokeFailed settles a launch whose invoke failed and returns its error. For a manual, attached or scheduled launch,
+// an unconfirmed (verdictOf) or deadline-outlived answer may have started the run, so it keeps its lease, route and
+// session under an armed deadline (errLaunchUnconfirmed); a refusal is a run never started (unstarted). A triggered
+// launch returns with its lease and host session kept and its deadline unarmed, whatever the error: a lost reply can
+// follow a run_start that already confirmed the event and armed it, and the attempt table decides from what the error
+// proves.
 func (rs *Runs) invokeFailed(ctx context.Context, wfID, recipe string, o *launchOrigin, err error) error {
 	err = fmt.Errorf("workflow invoke: %w", err)
 	if o.event != nil {
@@ -313,11 +400,40 @@ func (rs *Runs) invokeFailed(ctx context.Context, wfID, recipe string, o *launch
 			"workflow_id", wfID, "recipe", recipe, "error", err)
 		return fmt.Errorf("%w: %w", errLaunchUnconfirmed, err)
 	}
+	return rs.unstarted(ctx, wfID, o, err)
+}
+
+// unstarted settles a leased run that was created and never started, and returns err. A triggered launch keeps its
+// lease with its deadline unarmed, and the attempt table decides from what err proves. Any other run is deleted
+// (removeUninvoked). A scheduled launch first records the failure on its schedule row; a manual or attached launch
+// has no row.
+func (rs *Runs) unstarted(ctx context.Context, wfID string, o *launchOrigin, err error) error {
+	if o.event != nil {
+		return err
+	}
 	rs.recordScheduleOutcome(ctx, launchrule.Run{ScheduleID: o.scheduleRow().ID, WorkflowID: wfID},
 		launchrule.Outcome{Status: launchrule.StatusFailed, Reason: launchrule.ReasonText(err.Error())})
-	rs.releaseLease(ctx, wfID)
-	rs.coord.closeBridge(ctx, marotte.RunHostChatID(wfID), marotte.TurnOutcomeInterrupted)
-	return err
+	return rs.removeUninvoked(ctx, wfID, err)
+}
+
+// errLaunchUnremoved is a run never started whose delete failed, so it exists and holds its recipe.
+var errLaunchUnremoved = errors.New("the run was created but could not be started, and marotte could not remove it, " +
+	"so it holds its recipe until its deadline stops it. Open the run from History to delete it")
+
+// removeUninvoked deletes a created run that never started, then drops marotte's record of it; refused is why it did
+// not start. KAS lists a created, never-invoked run as running whatever became of its session
+// (testdata/kas-probe/cancel-uninvoked.json), so a run left behind unleased would hold its recipe for good
+// (recipeIdle). One KAS keeps stays leased under an armed deadline.
+func (rs *Runs) removeUninvoked(ctx context.Context, wfID string, refused error) error {
+	got, err := rs.deleteCall(ctx, wfID, runStop{})
+	if got == kasTook || workflowNotFound(err) {
+		rs.teardownDeleted(ctx, wfID)
+		return refused
+	}
+	rs.armDeadline(ctx, wfID)
+	slog.Warn("a workflow run that never started could not be deleted; kept until its deadline",
+		"workflow_id", wfID, "error", err)
+	return fmt.Errorf("%w: %w", errLaunchUnremoved, errors.Join(refused, err))
 }
 
 // sentInputs is what the launch sends of inputs: an unattended launch sends only the inputs its recipe declares,
@@ -1269,8 +1385,8 @@ func (rs *Runs) fetchRecipes(ctx context.Context) ([]marotte.Recipe, error) {
 }
 
 // workflowNew creates the run on bridge and returns its id and KAS's launch warnings, each also logged, since the log
-// is the only place an unattended launch's warnings reach. parent is the run host session's id, so frames route back
-// to that session. workspacePaths stays for pre-0.63.3 engines.
+// is the only place an unattended launch's warnings reach. parent is the id of the session bridge is on, so frames
+// route back to that session. workspacePaths stays for pre-0.63.3 engines.
 func (rs *Runs) workflowNew(
 	ctx context.Context, bridge acpCaller, source string, inputs map[string]string,
 	defaults marotte.RunDefaults, parent marotte.SessionID, label string,
@@ -1632,9 +1748,9 @@ func (rs *Runs) healsPause(ctx context.Context, chatID marotte.ChatID, f *pauseF
 }
 
 // parentlessRunChat is the chat id a parentless run's heal is addressed by, as resumeParentless addresses it; "" for
-// an agent's run, whose frames name its chat, and for a run marotte holds no lease for.
+// a chat-parented run, whose frames name its chat, and for a run marotte holds no lease for.
 func (rs *Runs) parentlessRunChat(workflowID string) marotte.ChatID {
-	if l, held := rs.lease(workflowID); held && l.Origin != runlease.OriginAgent {
+	if l, held := rs.lease(workflowID); held && !l.Origin.ChatParented() {
 		return marotte.RunHostChatID(workflowID)
 	}
 	return ""
