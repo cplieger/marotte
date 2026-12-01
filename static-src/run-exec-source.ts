@@ -1051,13 +1051,3 @@ function runCredits(node: RunNode): number {
   }
   return total;
 }
-
-/** A recipe's plan (`Recipe.plan`) drawn as its run tab draws it before the first step starts:
- *  every node pending. */
-export function planToExec(plan: unknown): ExecNode[] {
-  return runToExec(
-    { workflowId: "", root: { nodeId: "", type: "sequence", status: "pending" } },
-    plan,
-    { count: 0, asked: [], label: "" },
-  ).nodes;
-}

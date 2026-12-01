@@ -38,7 +38,7 @@ vi.mock("./tabs.js", () => ({
   // The tab factory reaches `showDocsTab` lazily; the toggle only has to resolve.
   toggleDocsView: vi.fn(() => Promise.resolve()),
 }));
-// `onBus` too: the Workflows panel (recipes.ts) subscribes to the run bus.
+// `onBus` too: the Workflows panel (recipes.ts) subscribes to the model catalog bus.
 vi.mock("./bus.js", () => ({
   onSSE: vi.fn(() => () => undefined),
   onBus: vi.fn(() => () => undefined),

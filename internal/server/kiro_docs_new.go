@@ -404,7 +404,7 @@ func newPromptDoc(req *kiroDocNewRequest, _ matcherCheck) (newDoc, error) {
 	}, nil
 }
 
-// The agent-run button's rule, so every created agent can also be launched from the tab.
+// KAS's agent:// rule (agentNamePattern, internal/agent) minus a leading dot: the name is also the file agents/<name>.json, which must not be hidden.
 var agentNameRe = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
 
 // agentSkeleton is kiro-cli's `/agent create` file; field order is the file's.

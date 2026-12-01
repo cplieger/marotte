@@ -13,8 +13,6 @@ const authoredSource = import.meta.glob<string>(
 const dispatched: { name: string; args: unknown }[] = [];
 /** Holds the recipe read until released, with the reply it was asked under. */
 let holdRecipes: Promise<void> | null = null;
-/** The warnings the launch answers with, or none. */
-let launchWarnings: string[] | undefined;
 
 vi.mock("./actions/runs.js", () => ({
   loadRecipes: {
@@ -24,42 +22,6 @@ vi.mock("./actions/runs.js", () => ({
       return holdRecipes === null ? Promise.resolve(reply) : holdRecipes.then(() => reply);
     }),
   },
-  loadRuns: {
-    dispatch: vi.fn((args: unknown) => {
-      dispatched.push({ name: "runs", args });
-      return Promise.resolve(runsRefused ? null : runsReply);
-    }),
-  },
-  launchRun: {
-    dispatch: vi.fn(
-      (
-        args: unknown,
-        opts?: {
-          onSuccess?: (d: { workflow_id: string; name: string; warnings?: string[] }) => void;
-        },
-      ) => {
-        dispatched.push({ name: "launch", args });
-        const d = {
-          workflow_id: "wf_new",
-          name: "goal",
-          ...(launchWarnings === undefined ? {} : { warnings: launchWarnings }),
-        };
-        opts?.onSuccess?.(d);
-        return Promise.resolve(d);
-      },
-    ),
-  },
-  cancelRun: {
-    dispatch: vi.fn((args: unknown) => {
-      dispatched.push({ name: "cancel", args });
-      return Promise.resolve({ ok: true });
-    }),
-  },
-}));
-vi.mock("./run-view.js", () => ({ openRunView: vi.fn() }));
-vi.mock("./toast.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof Toast>()),
-  notice: vi.fn(() => () => undefined),
 }));
 const catalog = vi.hoisted(() => ({ models: [] as ModelInfo[] }));
 vi.mock("./model-list.js", () => ({ getCachedModels: () => catalog.models }));
@@ -103,12 +65,9 @@ import {
   saveLaunchRule,
 } from "./actions/launch-rules.js";
 import { confirm } from "./confirm.js";
-import { openRunView } from "./run-view.js";
-import { launchRun, cancelRun, loadRecipes } from "./actions/runs.js";
-import { notice } from "./toast.js";
-import type * as Toast from "./toast.js";
-import type { ModelInfo, RecipesResponse, WorkflowRun, ResumableSession } from "./types.js";
-import type { ConfigStanding, RunStatus } from "./wire/types.gen.js";
+import { loadRecipes } from "./actions/runs.js";
+import type { ModelInfo, RecipesResponse } from "./types.js";
+import type { ConfigStanding } from "./wire/types.gen.js";
 import type { LaunchRulesResponse, LaunchRuleView } from "./launch-rule-types.js";
 import type { ForgesListResponse } from "./actions/forge-list.js";
 import type * as ConfigStandingModule from "./config-standing.js";
@@ -116,36 +75,17 @@ import type * as ConfigStandingModule from "./config-standing.js";
 let recipesReply: RecipesResponse | null = { recipes: [] };
 let rulesReply: LaunchRulesResponse = { rules: [] };
 let forgesReply: ForgesListResponse = { forges: [], kinds: [] };
-/** The run list answers nothing, as a read the server refused. */
-let runsRefused = false;
-let runsReply: { sessions: ResumableSession[]; runs: WorkflowRun[] } = {
-  sessions: [],
-  runs: [],
-};
 
 function recipe(name: string, inputs?: Record<string, string>): RecipesResponse["recipes"][0] {
   const base = { name, source: `bundled://${name}`, description: `${name} desc` };
   return inputs === undefined ? base : { ...base, inputs };
 }
 
-// `status` is a bare string, not `RunStatus`: one case spells a word an engine ahead of this build
-// would send, which is exactly what the live/terminal read has to survive. The cast is the wire lie
-// being modelled.
-function run(recipe: string, id: string, status: string): WorkflowRun {
-  return {
-    workflow_id: id,
-    name: recipe,
-    workflow_name: recipe,
-    status: status as RunStatus,
-    updated_at: 0,
-  };
-}
-
 async function render(filter = ""): Promise<HTMLElement> {
   const panel = document.createElement("div");
   document.body.appendChild(panel);
   renderRecipesPanel(panel, filter);
-  // renderRecipesPanel awaits its two fetches before painting.
+  // renderRecipesPanel awaits its fetch before painting.
   await Promise.resolve();
   await Promise.resolve();
   await Promise.resolve();
@@ -156,8 +96,8 @@ function names(panel: HTMLElement): string[] {
   return [...panel.querySelectorAll(".entry-title")].map((e) => e.textContent ?? "");
 }
 
-function buttonFor(panel: HTMLElement, source: string): HTMLButtonElement | null {
-  return panel.querySelector<HTMLButtonElement>(`[data-recipe="${source}"] .recipe-run-btn`);
+function schedFor(panel: HTMLElement, source: string): HTMLButtonElement | null {
+  return panel.querySelector<HTMLButtonElement>(`[data-recipe="${source}"] .recipe-sched-btn`);
 }
 
 /** A button's painted text, part by part: its parts are flex items, which `innerText` puts on lines. */
@@ -171,18 +111,11 @@ function shownText(btn: HTMLElement): string {
 
 beforeEach(() => {
   holdRecipes = null;
-  launchWarnings = undefined;
   document.body.replaceChildren();
   dispatched.length = 0;
-  vi.mocked(openRunView).mockClear();
-  vi.mocked(notice).mockClear();
-  vi.mocked(launchRun.dispatch).mockClear();
-  vi.mocked(cancelRun.dispatch).mockClear();
   recipesReply = { recipes: [] };
   rulesReply = { rules: [] };
   forgesReply = { forges: [], kinds: [] };
-  runsReply = { sessions: [], runs: [] };
-  runsRefused = false;
 });
 
 // A read the server refused while no engine was ready is asked again when the engine is back.
@@ -193,24 +126,21 @@ describe("the engine's return", () => {
     }
   }
 
-  it("re-asks a refused recipe list and run list while the tab is on screen", async () => {
+  it("re-asks a refused recipe list while the tab is on screen", async () => {
     recipesReply = null;
-    runsRefused = true;
     const panel = await render();
     recipesReply = { recipes: [recipe("goal")] };
-    runsRefused = false;
-    runsReply = { sessions: [], runs: [run("goal", "wf_1", "running")] };
     dispatched.length = 0;
 
     emitBus(BUS_ENGINE_READY);
     await flush();
 
-    expect(dispatched.map((d) => d.name).sort()).toEqual(["recipes", "runs"]);
+    expect(dispatched.map((d) => d.name)).toEqual(["recipes"]);
     expect(names(panel)).toEqual(["goal"]);
     dispatched.length = 0;
     emitBus(BUS_ENGINE_READY);
     await flush();
-    expect(dispatched, "lists that answered are not re-asked").toEqual([]);
+    expect(dispatched, "a list that answered is not re-asked").toEqual([]);
   });
 
   it("reads the recipe list once more after the engine came back during its read", async () => {
@@ -229,10 +159,7 @@ describe("the engine's return", () => {
     recipesReply = { recipes: [recipe("goal")] };
     release();
     await flush();
-    expect(
-      dispatched.map((d) => d.name),
-      "one more recipe read, the run list answered",
-    ).toEqual(["recipes"]);
+    expect(dispatched.map((d) => d.name)).toEqual(["recipes"]);
     expect(names(panel)).toEqual(["goal"]);
   });
 
@@ -307,186 +234,32 @@ describe("configuration standing", () => {
   });
 });
 
-describe("the Run ⇄ Cancel row", () => {
-  it("labels an idle recipe Run and a live one Cancel", async () => {
-    recipesReply = { recipes: [recipe("goal"), recipe("investigate")] };
-    runsReply.runs = [run("investigate", "wf_9", "running")];
-    const panel = await render();
-
-    expect(buttonFor(panel, "bundled://goal")?.textContent).toBe("Run");
-    expect(buttonFor(panel, "bundled://investigate")?.textContent).toBe("Cancel");
-  });
-
-  it("keys a live run on its recipe, never on a display name that matches another recipe", async () => {
-    recipesReply = { recipes: [recipe("goal")] };
-    runsReply.runs = [{ workflow_id: "wf_prompt", name: "goal", status: "running", updated_at: 0 }];
-    const panel = await render();
-    expect(buttonFor(panel, "bundled://goal")?.textContent).toBe("Run");
-  });
-
-  it("treats an unknown status as live and keeps Cancel available", async () => {
-    recipesReply = { recipes: [recipe("goal")] };
-    runsReply.runs = [run("goal", "wf_future", "quiesced")];
-    const panel = await render();
-    expect(buttonFor(panel, "bundled://goal")?.textContent).toBe("Cancel");
-  });
-
-  it("treats a PAUSED run as live — Cancel, or the recipe wedges", async () => {
-    recipesReply = { recipes: [recipe("goal")] };
-    runsReply.runs = [run("goal", "wf_1", "paused")];
-    const panel = await render();
-    expect(buttonFor(panel, "bundled://goal")?.textContent).toBe("Cancel");
-  });
-
-  it("returns a TERMINAL run's row to Run — a fresh run, never a retry", async () => {
-    recipesReply = { recipes: [recipe("goal")] };
-    runsReply.runs = [run("goal", "wf_1", "failed")];
-    const panel = await render();
-    expect(buttonFor(panel, "bundled://goal")?.textContent).toBe("Run");
-  });
-
-  it("opens the form for an input-less recipe, its Launch focused, and sends Default as nothing", async () => {
-    recipesReply = { recipes: [recipe("goal")] };
-    const panel = await render();
-
-    buttonFor(panel, "bundled://goal")?.click();
-    expect(vi.mocked(launchRun.dispatch)).not.toHaveBeenCalled();
-    const launchBtn = panel.querySelector<HTMLButtonElement>(".recipe-launch-btn");
-    expect(document.activeElement).toBe(launchBtn);
-    launchBtn?.click();
-    expect(vi.mocked(launchRun.dispatch).mock.calls[0]?.[0]).toEqual({
-      source: "bundled://goal",
-      inputs: {},
-    });
-    expect(vi.mocked(openRunView)).toHaveBeenCalledWith("wf_new", "goal");
-  });
-
-  it("a launch with warnings shows them", async () => {
-    const warnings = ["[workflow] step 'a' modelId 'm-x' is not a served model", "second advisory"];
-    launchWarnings = warnings;
-    recipesReply = { recipes: [recipe("goal")] };
-    const panel = await render();
-    buttonFor(panel, "bundled://goal")?.click();
-    panel.querySelector<HTMLButtonElement>(".recipe-launch-btn")?.click();
-    expect(vi.mocked(notice)).toHaveBeenCalledWith(warnings.join("\n"), "warning");
-    expect(vi.mocked(openRunView)).toHaveBeenCalledWith("wf_new", "goal");
-  });
-
-  it("a launch with no warnings shows no toast", async () => {
-    recipesReply = { recipes: [recipe("goal")] };
-    const panel = await render();
-    buttonFor(panel, "bundled://goal")?.click();
-    panel.querySelector<HTMLButtonElement>(".recipe-launch-btn")?.click();
-    expect(vi.mocked(openRunView)).toHaveBeenCalledWith("wf_new", "goal");
-    expect(vi.mocked(notice)).not.toHaveBeenCalled();
-  });
-
-  it("launches with the model and effort picked on the form", async () => {
-    catalog.models = [
-      { model_id: "model-a", model_name: "Model A", effort_tiers: ["low", "high"] },
-    ];
-    recipesReply = { recipes: [recipe("picked")] };
-    const panel = await render();
-    buttonFor(panel, "bundled://picked")?.click();
-    const [model, effort] = [...panel.querySelectorAll<HTMLSelectElement>(".run-pick-select")];
-    if (model === undefined || effort === undefined) {
-      throw new Error("the Run form has no Model or no Effort select");
-    }
-    model.value = "model-a";
-    model.dispatchEvent(new Event("change"));
-    effort.value = "high";
-    effort.dispatchEvent(new Event("change"));
-    panel.querySelector<HTMLButtonElement>(".recipe-launch-btn")?.click();
-    catalog.models = [];
-    expect(vi.mocked(launchRun.dispatch).mock.calls[0]?.[0]).toEqual({
-      source: "bundled://picked",
-      inputs: {},
-      model: "model-a",
-      effort: "high",
-    });
-  });
-
-  it("gives an open Run form the catalog that lands after it opened", async () => {
-    catalog.models = [];
-    recipesReply = { recipes: [recipe("late")] };
-    const panel = await render();
-    buttonFor(panel, "bundled://late")?.click();
-    const model = panel.querySelector<HTMLSelectElement>(".run-pick-select");
-    expect([...(model?.options ?? [])].map((o) => o.value)).toEqual([""]);
-    catalog.models = [{ model_id: "model-a", model_name: "Model A" }];
-    emitBus(BUS_CATALOG_MODELS);
-    catalog.models = [];
-    expect([...(model?.options ?? [])].map((o) => o.value)).toEqual(["", "model-a"]);
-  });
-
-  it("cancels the LIVE run on click, whoever launched it", async () => {
-    recipesReply = { recipes: [recipe("goal")] };
-    runsReply.runs = [run("goal", "wf_7", "running")];
-    const panel = await render();
-
-    buttonFor(panel, "bundled://goal")?.click();
-    expect(vi.mocked(cancelRun.dispatch).mock.calls[0]?.[0]).toBe("wf_7");
-    expect(vi.mocked(launchRun.dispatch)).not.toHaveBeenCalled();
-  });
-
-  it("collects declared inputs inline before launching — no modal", async () => {
-    recipesReply = { recipes: [recipe("goal", { prompt: "prompt", max_iterations: "string" })] };
-    const panel = await render();
-
-    // First click expands the form instead of launching.
-    buttonFor(panel, "bundled://goal")?.click();
-    expect(vi.mocked(launchRun.dispatch)).not.toHaveBeenCalled();
-    const form = panel.querySelector<HTMLFormElement>(".recipe-input-form");
-    expect(form).not.toBeNull();
-
-    // Fill one field, leave the other empty (allowed), submit.
-    const field = form?.querySelector<HTMLInputElement>("input");
-    if (field !== null && field !== undefined) {
-      field.value = "make the tests pass";
-    }
-    form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    const args = vi.mocked(launchRun.dispatch).mock.calls[0]?.[0] as {
-      source: string;
-      inputs: Record<string, string>;
-    };
-    expect(args.source).toBe("bundled://goal");
-    expect(args.inputs).toEqual({ prompt: "make the tests pass" });
-  });
-});
-
 describe("a recipe KAS cannot launch", () => {
   const reason =
     "Invalid workflow: include 'review' (./review-seats.workflow.json): recipe was not resolved";
 
-  it("offers no Run, and says why on the row and the button", async () => {
+  it("offers no Run when…, and says why on the row and the button", async () => {
     recipesReply = { recipes: [{ ...recipe("fix-and-review"), validation_error: reason }] };
     const panel = await render();
-    const btn = buttonFor(panel, "bundled://fix-and-review");
-    expect(btn?.disabled).toBe(true);
-    expect(btn?.getAttribute("data-tooltip")).toBe(reason);
     const line = panel.querySelector<HTMLElement>(
       '[data-recipe="bundled://fix-and-review"] [data-line="about"]',
     );
     expect(line?.textContent).toBe(reason);
     expect(line?.classList.contains("entry-sub-error")).toBe(true);
-    const sched = panel.querySelector<HTMLButtonElement>(
-      '[data-recipe="bundled://fix-and-review"] .recipe-sched-btn',
-    );
+    const sched = schedFor(panel, "bundled://fix-and-review");
     expect(sched?.disabled).toBe(true);
-    btn?.click();
-    expect(launchRun.dispatch).not.toHaveBeenCalled();
+    expect(sched?.getAttribute("data-tooltip")).toBe(reason);
   });
 
-  it("offers Run again, with its description, once a re-read finds it fixed", async () => {
+  it("offers Run when… again, with its description, once a re-read finds it fixed", async () => {
     recipesReply = { recipes: [{ ...recipe("fix-and-review"), validation_error: reason }] };
     const panel = await render();
     recipesReply = { recipes: [recipe("fix-and-review")] };
     dispatch({ type: "recipes_changed", chat_id: "" });
     await Promise.resolve();
     await Promise.resolve();
-    const btn = buttonFor(panel, "bundled://fix-and-review");
-    expect(btn?.disabled).toBe(false);
-    expect(btn?.hasAttribute("data-tooltip")).toBe(false);
+    const sched = schedFor(panel, "bundled://fix-and-review");
+    expect(sched?.disabled).toBe(false);
     const line = panel.querySelector<HTMLElement>(
       '[data-recipe="bundled://fix-and-review"] [data-line="about"]',
     );
@@ -510,113 +283,6 @@ describe("a recipe KAS cannot launch", () => {
     expect(panel.querySelector('[data-recipe="bundled://fix-and-review"]')).toBe(row);
     expect(lines()).toEqual(["Not scheduled"]);
     expect(row?.querySelector('[data-line="about"]')).toBeNull();
-  });
-
-  describe("under an input form opened while it was valid", () => {
-    async function openTypedForm(): Promise<{
-      panel: HTMLElement;
-      form: HTMLFormElement;
-      field: HTMLInputElement;
-      launchBtn: HTMLButtonElement;
-    }> {
-      recipesReply = { recipes: [recipe("fix-and-review", { prompt: "prompt" })] };
-      const panel = await render();
-      // The open form is module state, so an earlier case can leave it open.
-      if (panel.querySelector(".recipe-input-form") === null) {
-        buttonFor(panel, "bundled://fix-and-review")?.click();
-      }
-      const form = panel.querySelector<HTMLFormElement>(".recipe-input-form");
-      if (form === null) {
-        throw new Error("the input form did not open");
-      }
-      const field = form.querySelector<HTMLInputElement>("input");
-      const launchBtn = form.querySelector<HTMLButtonElement>('button[type="submit"]');
-      if (field === null || launchBtn === null) {
-        throw new Error("the input form has no field or no Launch");
-      }
-      field.value = "make the tests pass";
-      return { panel, form, field, launchBtn };
-    }
-
-    async function catalogChanges(next: RecipesResponse): Promise<void> {
-      recipesReply = next;
-      dispatch({ type: "recipes_changed", chat_id: "" });
-      await Promise.resolve();
-      await Promise.resolve();
-    }
-
-    function submit(form: HTMLFormElement): void {
-      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    }
-
-    it("turns Launch off with the reason, keeps what was typed, and refuses a submit", async () => {
-      const { panel, form, field, launchBtn } = await openTypedForm();
-      expect(launchBtn.disabled).toBe(false);
-
-      await catalogChanges({
-        recipes: [{ ...recipe("fix-and-review", { prompt: "prompt" }), validation_error: reason }],
-      });
-
-      expect(panel.querySelector(".recipe-input-form")).toBe(form);
-      expect(field.value).toBe("make the tests pass");
-      expect(launchBtn.disabled).toBe(true);
-      expect(launchBtn.getAttribute("data-tooltip")).toBe(reason);
-      submit(form);
-      expect(launchRun.dispatch).not.toHaveBeenCalled();
-    });
-
-    it("still folds the form from Run, then turns Run off, launching nothing", async () => {
-      const { panel } = await openTypedForm();
-      await catalogChanges({
-        recipes: [{ ...recipe("fix-and-review", { prompt: "prompt" }), validation_error: reason }],
-      });
-      const run = buttonFor(panel, "bundled://fix-and-review");
-      expect(run?.disabled).toBe(false);
-      expect(run?.getAttribute("aria-expanded")).toBe("true");
-      expect(run?.getAttribute("data-tooltip")).toBe(reason);
-
-      run?.click();
-      expect(panel.querySelector(".recipe-input-form")).toBeNull();
-      expect(run?.disabled).toBe(true);
-      expect(run?.getAttribute("aria-expanded")).toBe("false");
-      // Folded for good: a filter round trip does not bring it back.
-      renderRecipesPanel(panel, "no such recipe");
-      renderRecipesPanel(panel, "");
-      expect(panel.querySelector(".recipe-input-form")).toBeNull();
-      expect(launchRun.dispatch).not.toHaveBeenCalled();
-    });
-
-    it("mounts the form again with Launch off when a filter hides and re-shows it", async () => {
-      const { panel } = await openTypedForm();
-      await catalogChanges({
-        recipes: [{ ...recipe("fix-and-review", { prompt: "prompt" }), validation_error: reason }],
-      });
-      renderRecipesPanel(panel, "no such recipe");
-      expect(panel.querySelector(".recipe-input-form")).toBeNull();
-      renderRecipesPanel(panel, "");
-
-      const launchBtn = panel.querySelector<HTMLButtonElement>(
-        '.recipe-input-form button[type="submit"]',
-      );
-      expect(launchBtn?.disabled).toBe(true);
-      expect(launchBtn?.getAttribute("data-tooltip")).toBe(reason);
-    });
-
-    it("launches the typed inputs once a re-read finds it fixed", async () => {
-      const { form, launchBtn } = await openTypedForm();
-      await catalogChanges({
-        recipes: [{ ...recipe("fix-and-review", { prompt: "prompt" }), validation_error: reason }],
-      });
-      await catalogChanges({ recipes: [recipe("fix-and-review", { prompt: "prompt" })] });
-
-      expect(launchBtn.disabled).toBe(false);
-      expect(launchBtn.hasAttribute("data-tooltip")).toBe(false);
-      submit(form);
-      expect(vi.mocked(launchRun.dispatch).mock.calls[0]?.[0]).toEqual({
-        source: "bundled://fix-and-review",
-        inputs: { prompt: "make the tests pass" },
-      });
-    });
   });
 });
 
@@ -658,8 +324,7 @@ describe("the recipe row on the shared builder", () => {
   // Each case names its own recipe.
 
   it("is an inert entry whose two lines are the description and the rules", async () => {
-    // Not a door: a recipe row's one destination is the run its button launches, and that run opens
-    // its own tab.
+    // Not a door: a recipe row holds only its rules.
     recipesReply = { recipes: [{ ...recipe("shape", { prompt: "prompt" }), built_in: true }] };
     const panel = await render();
     const row = rowFor(panel, "bundled://shape");
@@ -687,17 +352,14 @@ describe("the recipe row on the shared builder", () => {
     expect(row.querySelector('[data-line="rules"]')?.textContent).toBe("Not scheduled");
   });
 
-  it("puts Run when… then Run in the actions slot as text buttons", async () => {
+  it("puts Run when… alone in the actions slot: the tab launches nothing itself", async () => {
     recipesReply = { recipes: [recipe("actions")] };
     const panel = await render();
     const actions = [
       ...(rowFor(panel, "bundled://actions").querySelector(".entry-actions")?.children ?? []),
     ];
-    expect(actions.map((a) => a.className)).toEqual([
-      "btn-small recipe-sched-btn",
-      "btn-small recipe-run-btn",
-    ]);
-    expect(actions.map((a) => a.textContent)).toEqual(["Run when…", "Run"]);
+    expect(actions.map((a) => a.className)).toEqual(["btn-small recipe-sched-btn"]);
+    expect(actions.map((a) => a.textContent)).toEqual(["Run when…"]);
   });
 
   it("keeps the second line for the rules when a recipe declares no inputs", async () => {
@@ -707,58 +369,6 @@ describe("the recipe row on the shared builder", () => {
       ...(rowFor(panel, "bundled://plain").querySelector(".entry-lines")?.children ?? []),
     ];
     expect(lines.map((l) => l.textContent)).toEqual(["plain desc", "Not scheduled"]);
-  });
-
-  it("mounts the input form as a detail region UNDER the row, never inside it", async () => {
-    // The row is its own lines; what grows is a sibling region below it, so the row never moves.
-    recipesReply = {
-      recipes: [recipe("form-host", { prompt: "prompt", max_iterations: "string" })],
-    };
-    const panel = await render();
-    const row = rowFor(panel, "bundled://form-host");
-    buttonFor(panel, "bundled://form-host")?.click();
-
-    const detail = row.nextElementSibling;
-    expect(detail?.classList.contains("entry-detail")).toBe(true);
-    expect(detail?.getAttribute("role")).toBe("listitem");
-    expect(detail?.classList.contains("open")).toBe(true);
-    expect(detail?.querySelector(".recipe-input-form")).not.toBeNull();
-    expect(row.querySelector(".recipe-input-form")).toBeNull();
-    expect(detail?.parentElement).toBe(row.parentElement);
-    // A second press closes it.
-    buttonFor(panel, "bundled://form-host")?.click();
-    expect(panel.querySelector(".entry-detail")).toBeNull();
-  });
-
-  it("keeps what the reader typed across a repaint", async () => {
-    // The panel repaints on its own schedule — the run poll, the rules fetch — so a form that
-    // was rebuilt on each one would lose its values.
-    recipesReply = { recipes: [recipe("typing", { prompt: "prompt" })] };
-    const panel = await render();
-    buttonFor(panel, "bundled://typing")?.click();
-    const form = panel.querySelector<HTMLFormElement>(".recipe-input-form");
-    const field = form?.querySelector<HTMLInputElement>("input");
-    if (field !== null && field !== undefined) {
-      field.value = "half typed";
-    }
-
-    renderRecipesPanel(panel);
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(panel.querySelector(".recipe-input-form")).toBe(form);
-    expect(panel.querySelector<HTMLInputElement>(".recipe-input")?.value).toBe("half typed");
-  });
-
-  it("closes the form when it launches", async () => {
-    recipesReply = { recipes: [recipe("launcher", { prompt: "prompt" })] };
-    const panel = await render();
-    buttonFor(panel, "bundled://launcher")?.click();
-    const form = panel.querySelector<HTMLFormElement>(".recipe-input-form");
-    form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    expect(panel.querySelector(".entry-detail")).toBeNull();
-    expect(vi.mocked(launchRun.dispatch)).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -880,7 +490,7 @@ describe("the filter", () => {
 
   it("reports its counts on every repaint, not only on the fetch", async () => {
     // The note describes what is on screen, so whichever caller changed what is on screen owes the
-    // update — the run poll and the schedules fetch repaint too.
+    // update — the schedules fetch and a filter change repaint too.
     const seen: { total: number; shown: number }[] = [];
     setRecipeCountsListener((c) => {
       seen.push(c);
@@ -889,17 +499,6 @@ describe("the filter", () => {
     await render("goal");
     expect(seen.at(-1)).toEqual({ total: 2, shown: 1 });
     setRecipeCountsListener(() => undefined);
-  });
-
-  it("keeps a row's click bound to the recipe it names, not to the filtered index", async () => {
-    // recipeRow resolves at CLICK time against the UNFILTERED list, which is what survives
-    // reconcile keeping a row across a keystroke.
-    recipesReply = { recipes: [recipe("goal"), recipe("triage")] };
-    const panel = await render("triage");
-    buttonFor(panel, "bundled://triage")?.click();
-    panel.querySelector<HTMLButtonElement>(".recipe-launch-btn")?.click();
-    expect(dispatched.filter((d) => d.name === "launch")).toHaveLength(1);
-    expect(dispatched.at(-1)?.args).toMatchObject({ source: "bundled://triage" });
   });
 });
 
@@ -1409,121 +1008,6 @@ describe("a rule whose recipe is gone", () => {
   });
 });
 
-describe("the Run form's plan", () => {
-  const PLAN = [
-    { nodeId: "a", type: "step", agentName: "x", modelId: "m" },
-    { nodeId: "r", type: "repeat", maxIterations: 3, steps: [{ nodeId: "b", type: "step" }] },
-    {
-      nodeId: "fan",
-      type: "parallel",
-      branches: [
-        { nodeId: "c", type: "step" },
-        { nodeId: "d", type: "step" },
-      ],
-    },
-  ];
-  const LABELS = ["a", "r", "pass 1", "b", "fan", "c", "d"];
-
-  function planned(name: string, plan: unknown): RecipesResponse["recipes"][0] {
-    return { ...recipe(name), plan };
-  }
-
-  async function openForm(r: RecipesResponse["recipes"][0]): Promise<{
-    panel: HTMLElement;
-    form: HTMLFormElement;
-  }> {
-    recipesReply = { recipes: [r] };
-    const panel = await render();
-    buttonFor(panel, r.source)?.click();
-    const form = panel.querySelector<HTMLFormElement>(".recipe-input-form");
-    if (form === null) {
-      throw new Error("the input form did not open");
-    }
-    return { panel, form };
-  }
-
-  function rowLabels(form: HTMLElement): string[] {
-    return [...form.querySelectorAll(".recipe-plan .ev-row > .ev-row-main .ev-label")].map(
-      (l) => l.textContent ?? "",
-    );
-  }
-
-  async function catalogChanges(next: RecipesResponse): Promise<void> {
-    recipesReply = next;
-    dispatch({ type: "recipes_changed", chat_id: "" });
-    await Promise.resolve();
-    await Promise.resolve();
-  }
-
-  it("shows the recipe's steps, all pending, in front of Launch", async () => {
-    const { form } = await openForm(planned("planned", PLAN));
-    const region = form.querySelector<HTMLElement>(".recipe-plan");
-
-    expect(region?.nextElementSibling).toBe(form.querySelector(".recipe-launch-btn"));
-    expect(region?.querySelector(".recipe-plan-head")?.textContent).toBe("Plan \u00b7 4 steps");
-    expect(rowLabels(form)).toEqual(LABELS);
-    const states = [...form.querySelectorAll<HTMLElement>(".recipe-plan .ev-row")].map(
-      (r) => r.dataset["state"],
-    );
-    expect(new Set(states)).toEqual(new Set(["pending"]));
-    expect(form.querySelector('.recipe-plan [role="tree"]')?.getAttribute("aria-label")).toBe(
-      "Planned steps",
-    );
-  });
-
-  it("shows no plan region for a recipe whose plan names no node", async () => {
-    for (const [name, plan] of [
-      ["unplanned", undefined],
-      ["nameless", [{ type: "step" }]],
-    ] as const) {
-      const { form } = await openForm(planned(name, plan));
-      expect(form.querySelector(".recipe-plan"), name).toBeNull();
-      expect(form.textContent, name).not.toContain("Plan");
-    }
-  });
-
-  it("follows a recipes_changed refetch under the kept form", async () => {
-    const { panel, form } = await openForm(planned("replanned", PLAN));
-
-    await catalogChanges({ recipes: [planned("replanned", [{ nodeId: "z", type: "step" }])] });
-    expect(panel.querySelector(".recipe-input-form")).toBe(form);
-    expect(rowLabels(form)).toEqual(["z"]);
-    expect(form.querySelector(".recipe-plan-head")?.textContent).toBe("Plan \u00b7 1 step");
-
-    await catalogChanges({ recipes: [planned("replanned", undefined)] });
-    expect(form.querySelector(".recipe-plan")).toBeNull();
-
-    await catalogChanges({ recipes: [planned("replanned", PLAN)] });
-    expect(form.querySelector(".recipe-plan")?.nextElementSibling).toBe(
-      form.querySelector(".recipe-launch-btn"),
-    );
-    expect(rowLabels(form)).toEqual(LABELS);
-  });
-
-  it("scrolls a long plan in a box about eight rows tall, keyboard-reachable", async () => {
-    const style = document.createElement("style");
-    style.textContent = `:root { --btn-h: 36px; --row-tap: 36px; }\n${loadCSS("28-docs.css")}\n${loadCSS("31-exec-view.css")}`;
-    document.head.appendChild(style);
-    try {
-      const steps = Array.from({ length: 50 }, (_, i) => ({
-        nodeId: `s${String(i)}`,
-        type: "step",
-      }));
-      const { form } = await openForm(planned("long", steps));
-      const box = form.querySelector<HTMLElement>(".recipe-plan-steps");
-      if (box === null) {
-        throw new Error("no plan scroll box");
-      }
-      expect(box.clientHeight).toBeLessThanOrEqual(8 * 36);
-      expect(box.clientHeight).toBeGreaterThan(4 * 36);
-      expect(box.scrollHeight).toBeGreaterThan(box.clientHeight);
-      expect(box.tabIndex).toBe(0);
-    } finally {
-      style.remove();
-    }
-  });
-});
-
 describe("the Run when… popup's placement", () => {
   let style: HTMLStyleElement;
   let entry: { readonly width: number; readonly height: number } | null = null;
@@ -1665,13 +1149,18 @@ describe("the Run when… popup's placement", () => {
     it("shows Run when… as an icon with its count on a phone, at the row's control size", async () => {
       const row = await renderWatched(390, 844);
       const sched = row.querySelector<HTMLButtonElement>(".recipe-sched-btn")!;
-      const run = row.querySelector<HTMLButtonElement>(".recipe-run-btn")!;
       expect(shownText(sched), "the count is the only text").toBe("3");
       expect(sched.querySelector("svg") !== null && shown(sched.querySelector("svg")!)).toBe(true);
       expect(sched.getAttribute("aria-label")).toMatch(/^Run when… /);
       expect(sched.getAttribute("data-tooltip")).toBe("Run when…");
       const b = sched.getBoundingClientRect();
-      expect(b.height, "the row's control height").toBe(run.getBoundingClientRect().height);
+      const probe = document.createElement("div");
+      probe.style.blockSize = "var(--ctl-h-dense)";
+      row.append(probe);
+      const btnH = probe.getBoundingClientRect().height;
+      probe.remove();
+      expect(btnH, "the probe resolves the control height").toBeGreaterThan(0);
+      expect(b.height, "the row's control height").toBe(btnH);
       expect(b.width, "at least square").toBeGreaterThanOrEqual(b.height);
     });
 

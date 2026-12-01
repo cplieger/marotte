@@ -16,19 +16,13 @@ import type {
   RunStepMessageResponse,
   RunStepSteerRequest,
 } from "../wire/types.gen.js";
-import type {
-  RecipesResponse,
-  RunLaunchRequest,
-  RunLaunchedResponse,
-  SessionListResponse,
-} from "../types.js";
-import { decodeSessionListResponse } from "../wire/decoders.gen.js";
+import type { RecipesResponse } from "../types.js";
 import { seg } from "../path-segment.js";
 
 /** A run's notification subject, the `run:` key `noticeSubject` names by label. */
 const onRun = (workflowID: string): string => `run:${workflowID}`;
 
-/** The launchable recipe list, bundled + workspace. */
+/** The recipe list, bundled + workspace. */
 export const loadRecipes = apiAction<
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
   void,
@@ -41,37 +35,6 @@ export const loadRecipes = apiAction<
   retry: RETRY_STANDARD,
   request: () => ({ method: "GET", path: "/api/recipes" }),
   error: "Could not load workflows",
-});
-
-/** The current run inventory: the history page's endpoint, but its own action, so history
- *  cancelling its dispatch on teardown cannot cost the Workflows tab its refresh. */
-export const loadRuns = apiAction<
-  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
-  void,
-  SessionListResponse
->({
-  name: "runs.list",
-  effect: "read",
-  dedupe: true,
-  retryable: retryNetwork,
-  retry: RETRY_STANDARD,
-  request: () => ({ method: "GET", path: "/api/sessions" }),
-  // The same reply as chat.load_sessions, so one generated decoder.
-  decode: decodeSessionListResponse,
-  error: false,
-});
-
-/** Launch one run, parentless unless the request names a chat. A 409 is surfaced verbatim, whether the recipe
- *  already has a live run or the named chat cannot take one; a launch kiro-cli has not answered may still start, and
- *  run_started shows it if it does. */
-export const launchRun = apiAction<RunLaunchRequest, RunLaunchedResponse>({
-  name: "runs.launch",
-  effect: "write",
-  request: (body) => ({ method: "POST", path: "/api/runs", body }),
-  error: (_args, err) =>
-    mayStillApply(err)
-      ? "Still starting the run; it appears if kiro-cli starts it"
-      : (serverSentence(err) ?? "Could not launch"),
 });
 
 /** A verb's success can move what the run offers with no frame to say so (a landed Pause only

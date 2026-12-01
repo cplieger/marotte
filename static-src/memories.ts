@@ -512,13 +512,13 @@ function importDialog(prompt: string): void {
   // end and Chromium scrolls the box to it on open.
   const promptBox = el(
     "textarea",
-    { className: "recipe-input memories-textarea", rows: 6 },
+    { className: "memories-input memories-textarea", rows: 6 },
     prompt,
   ) as HTMLTextAreaElement;
   promptBox.readOnly = true;
   const copy = makeCopyButton(() => prompt, "icon-btn");
   const paste = el("textarea", {
-    className: "recipe-input memories-textarea",
+    className: "memories-input memories-textarea",
     rows: 8,
   }) as HTMLTextAreaElement;
   const choose = el("button", { type: "button", className: "btn-small" }, "Choose file");
@@ -938,21 +938,21 @@ function viewBody(m: MemoryRecord, content: string): HTMLElement {
 }
 
 function field(label: string, control: HTMLElement): HTMLElement {
-  return el("label", { className: "recipe-input-label memories-field" }, label, control);
+  return el("label", { className: "memories-label memories-field" }, label, control);
 }
 
 function editForm(m: MemoryRecord, content: string): HTMLElement {
   const title = el("input", {
     type: "text",
-    className: "recipe-input",
+    className: "memories-input",
     value: m.title,
   }) as HTMLInputElement;
   const summary = el("input", {
     type: "text",
-    className: "recipe-input",
+    className: "memories-input",
     value: m.summary,
   }) as HTMLInputElement;
-  const body = el("textarea", { className: "recipe-input memories-textarea", rows: 8 });
+  const body = el("textarea", { className: "memories-input memories-textarea", rows: 8 });
   (body as HTMLTextAreaElement).value = content;
   const save = el("button", { type: "submit", className: "btn-small" }, "Save");
   const cancel = el("button", { type: "button", className: "btn-small" }, "Cancel");

@@ -639,10 +639,6 @@
           "count": 2,
           "maxBytes": 5291
         },
-        "GET /api/sessions": {
-          "count": 2,
-          "maxBytes": 15716
-        },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
           "maxBytes": 24251
@@ -681,10 +677,6 @@
           "count": 5,
           "maxBytes": 710
         },
-        "GET /api/sessions": {
-          "count": 5,
-          "maxBytes": 15716
-        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -713,10 +705,6 @@
         "GET /api/runs/{run}?view=header": {
           "count": 5,
           "maxBytes": 710
-        },
-        "GET /api/sessions": {
-          "count": 5,
-          "maxBytes": 15716
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -750,10 +738,6 @@
         "GET /api/recipes": {
           "count": 1,
           "maxBytes": 5291
-        },
-        "GET /api/sessions": {
-          "count": 1,
-          "maxBytes": 15716
         },
         "GET /api/launch-rules": {
           "count": 1,

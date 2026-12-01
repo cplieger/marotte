@@ -26,7 +26,7 @@ import {
   reindexKnowledge,
   removeKnowledge,
 } from "./knowledge.js";
-import { launchRun, retryRun } from "./runs.js";
+import { retryRun } from "./runs.js";
 import { configureSubjectNotice } from "./subject.js";
 
 function json(status: number, body: unknown): () => Promise<Response> {
@@ -122,12 +122,6 @@ const cases: { what: string; run: () => Promise<unknown>; still: string; failed:
     what: "a run retry",
     run: () => retryRun.dispatch("wf_1"),
     still: "Still retrying the run; it updates if kiro-cli takes the retry",
-    failed: "kiro-cli refused",
-  },
-  {
-    what: "a run launch",
-    run: () => launchRun.dispatch({ source: "agent://reviewer", inputs: { prompt: "go" } }),
-    still: "Still starting the run; it appears if kiro-cli starts it",
     failed: "kiro-cli refused",
   },
 ];
