@@ -242,7 +242,10 @@
   .uip-toast.is-leaving {
     transform: translateY(-0.5rem);
   }
+}
 
+/* The drawer exists in the phone layout (`screen-shape.ts` `PHONE_LAYOUT_QUERY`). */
+@media (width <= 48rem), (height <= 30rem) and (not (any-pointer: fine)) {
   /* THE OPEN DRAWER IS THE WHOLE SCREEN, and under the notice band a toast lands on its
      actions row or its first tab rows, the row a close or switch toast reports on. It sits
      over the footer band instead (`toast-drawer-css.test.ts`): a tap meant for the account

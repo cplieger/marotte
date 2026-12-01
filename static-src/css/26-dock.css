@@ -357,6 +357,17 @@
   }
 }
 
+/* A SOFT KEYBOARD UP WHILE A COMPOSER HOLDS THE TYPING leaves the bar to the composer: the run strip
+   and the holding area step aside, the `/` menu and the transcript stay. `display: none` keeps every
+   row and its fold state for the keyboard going down. A waiting question keeps the rules above. */
+.bottom-bar[data-typing="composer"]:where(:not(:has(> .decision-dock > .dock-user-input))) {
+  & > :is(.holding-area, .ev-dock-host) {
+    :where(:root[data-keyboard]) & {
+      display: none;
+    }
+  }
+}
+
 .bottom-bar:where(:has(> .decision-dock > .dock-user-input)) {
   & > .holding-area,
   & > .decision-dock > .dock-depth,
@@ -986,12 +997,19 @@
   }
 }
 
-/* A fling rests on a row's start. Touch only: a wheel's small steps would snap back. */
+/* A fling rests on a row's start. Touch only: a wheel's small steps would snap back. A tracker's box
+   is the snap area, never its fold row inside the box's border and padding, which would leave the
+   box's top above every snap position. Its first row under no fold row, and a folded list's rows,
+   would be a second stop a few pixels from the box's. */
 :where(:root[data-pointer="coarse"]) .holding-area {
   scroll-snap-type: y proximity;
 
-  & :is(.tracker-fold, .run-bar > li, .jobs-tracker-list > li, .steer-stack > li) {
+  & :is(.tracker-host, .run-bar > li, .jobs-tracker-list > li, .steer-stack > li) {
     scroll-snap-align: start;
+  }
+
+  & :is(.tracker-fold[hidden] + * > li:first-child, [data-folded] > li) {
+    scroll-snap-align: none;
   }
 }
 

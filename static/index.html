@@ -294,7 +294,8 @@
           <svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="18" x="3" y="3" rx="1"/><path d="M7 3v18"/><path d="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z"/></svg>
         </button>
         <!-- LAST of the persistent buttons, and deliberately not last child: the
-             hamburger below is `display: none` above 48rem, so Settings IS the
+             hamburger below is `display: none` outside the phone layout
+             (screen-shape.ts `PHONE_LAYOUT_QUERY`), so Settings IS the
              visually last item on a desktop, while on a phone the rightmost slot
              belongs to the menu by platform convention and is the only reason that
              button exists. Nothing reads this button's parent — settings.ts binds

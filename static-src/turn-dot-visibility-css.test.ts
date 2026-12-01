@@ -1,15 +1,14 @@
-// The turn header dot exists only where the TAB STRIP cannot be reached: above the drawer breakpoint
-// the strip's dot says it better, below it the strip is off-canvas (50-mobile.css). Two claims, two
-// tests: the hide APPLIES against the assembled cascade (computed), and its breakpoint EQUALS the
-// drawer's (source; the drawer is a pure media query). The mobile side runs in an IFRAME, since the
-// page viewport is pinned at 1280x720.
+// The turn header dot exists only where the TAB STRIP cannot be reached: outside the phone layout the
+// strip's dot says it better, inside it the strip is off-canvas (50-mobile.css). Two claims, two tests:
+// the hide APPLIES against the assembled cascade (computed), and its gate is the drawer's (source; both
+// copy `screen-shape.ts` `PHONE_LAYOUT_QUERY`). The mobile side runs in an IFRAME, since the page
+// viewport is pinned at 1280x720.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 
 import { loadCSS, mountAppCSS, ruleContaining } from "./__test-helpers__/css-rules.js";
+import { PHONE_LAYOUT_QUERY } from "./screen-shape.js";
 import { severityOf } from "./turn-severity.js";
 import type { TurnOutcome } from "./turns.js";
-
-const BREAKPOINT = "width <= 48rem";
 
 let style: HTMLStyleElement;
 
@@ -38,7 +37,7 @@ function mountDot(doc: Document, outcome: TurnOutcome): HTMLElement {
   return dot;
 }
 
-describe("the turn header dot at desktop width", () => {
+describe("the turn header dot outside the phone layout", () => {
   it("does not render, at the real viewport against the real cascade", () => {
     const dot = mountDot(document, "running");
     expect(window.innerWidth).toBeGreaterThan(768);
@@ -54,14 +53,14 @@ describe("the turn header dot at desktop width", () => {
   });
 });
 
-describe("the turn header dot below the drawer breakpoint", () => {
+describe("the turn header dot in the phone layout", () => {
   let frame: HTMLIFrameElement;
   let doc: Document;
 
   beforeAll(() => {
     frame = document.createElement("iframe");
-    // 700px is inside 48rem (768px at the 16px root size the app never changes),
-    // and the height is irrelevant to a width query.
+    // 700px is inside 48rem (768px at the 16px root size the app never changes), the query's
+    // narrow arm, which matches at any height.
     frame.width = "700";
     frame.height = "400";
     document.body.appendChild(frame);
@@ -93,13 +92,12 @@ describe("the turn header dot below the drawer breakpoint", () => {
   });
 });
 
-describe("the gate's breakpoint", () => {
-  it("is the same width the sidebar drawer uses", () => {
-    // A media query cannot read a custom property, so the coupling is the number in both PRELUDES.
-    const turns = ruleContaining(loadCSS("29-turns.css"), ".turn-dot", BREAKPOINT);
+describe("the gate", () => {
+  it("is the sidebar drawer's gate", () => {
+    const turns = ruleContaining(loadCSS("29-turns.css"), ".turn-dot", PHONE_LAYOUT_QUERY);
     expect(turns.body).toMatch(/display:\s*block/u);
 
-    const drawer = ruleContaining(loadCSS("50-mobile.css"), '[id="sidebar"]', BREAKPOINT);
+    const drawer = ruleContaining(loadCSS("50-mobile.css"), '[id="sidebar"]', PHONE_LAYOUT_QUERY);
     expect(drawer.body).toContain("translateX(-100%)");
   });
 

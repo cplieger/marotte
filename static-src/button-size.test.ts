@@ -26,6 +26,7 @@ import type { updateContextBar as updateContextBarFn } from "./status.js";
 import { makeSession } from "./__test-helpers__/model.js";
 import { BUTTON_REFERENCE, MENU_ROW } from "./__test-helpers__/button-reference.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
+import { PHONE_SHAPED_QUERY } from "./screen-shape.js";
 import {
   SURFACES as CATALOGUE,
   VIEWPORTS as CATALOGUE_VIEWPORTS,
@@ -459,7 +460,7 @@ describe("the model, profile and mode pills, by the room the row has", () => {
    *  screen) or the row leaves the pill out. */
   const profileName = (): HTMLElement | null => {
     const name = byId("profile-pill-label");
-    const phone = matchMedia("(width <= 48rem), (height <= 30rem)").matches;
+    const phone = matchMedia(PHONE_SHAPED_QUERY).matches;
     return !phone && shown(byId("profile-pill")) ? name : null;
   };
 
@@ -859,10 +860,10 @@ type Family =
       readonly name: string;
       readonly selector: string;
       readonly kind: "toolbar" | "tab-row";
-      /** A form of the family that keeps another size at one preset and tier, and where that is decided. */
+      /** A form of the family that keeps another size at some presets and tiers, and where that is decided. */
       readonly except?: {
         readonly selector: string;
-        readonly at: `${Preset} ${Pointer}`;
+        readonly at: readonly `${Preset} ${Pointer}`[];
         readonly documented: string;
       };
     }
@@ -900,9 +901,9 @@ const CENSUS: readonly Family[] = [
     kind: "toolbar",
     except: {
       selector: "[id='scroll-bottom']",
-      at: "desktop fine",
+      at: ["iPad fine", "desktop fine"],
       documented:
-        "13-messages.css, `[id=\"scroll-bottom\"]` docked at the turn map's foot for a mouse: the map's column, held by the turn map case",
+        "13-messages.css, `[id=\"scroll-bottom\"]` docked at the turn map's foot for a mouse wherever the map draws: the map's column, held by the turn map case",
     },
   },
   { name: "attachment chip", selector: ".attachment-pill .attachment-open", kind: "toolbar" },
@@ -1144,7 +1145,7 @@ function iconOnly(el: HTMLElement): boolean {
 /** Whether `el` is its family's documented exception at this preset and tier. */
 function excepted(el: HTMLElement, family: Family, at: string): boolean {
   const except = "except" in family ? family.except : undefined;
-  return except !== undefined && except.at === at && el.matches(except.selector);
+  return except !== undefined && except.at.some((a) => a === at) && el.matches(except.selector);
 }
 
 /** Wholly on screen, so a press at each of its target's edges can land. */

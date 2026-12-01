@@ -986,9 +986,9 @@ body.sidebar-resizing {
   }
 }
 
-/* THE FOOTER'S PHONE GAP. `status-dot-css.test.ts` requires exactly one rule in this block
-   and no `status-dot` selector, so the block stays and the mark has one rule at every tier. */
-@media (width <= 48rem) {
+/* THE FOOTER'S PHONE GAP, in the phone layout's drawer (`screen-shape.ts` `PHONE_LAYOUT_QUERY`).
+   `status-dot-css.test.ts` requires exactly one rule in this block and no `status-dot` selector. */
+@media (width <= 48rem), (height <= 30rem) and (not (any-pointer: fine)) {
   .sidebar-footer {
     gap: var(--sp-4);
   }

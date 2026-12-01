@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 
 import { mountAppCSS, atRuleBody, loadCSS } from "./__test-helpers__/css-rules.js";
+import { PHONE_LAYOUT_QUERY } from "./screen-shape.js";
 
 let style: HTMLStyleElement;
 
@@ -85,9 +86,9 @@ describe("the mark's size is one declaration", () => {
     }
   });
 
-  it("leaves no status-dot selector inside the width <= 48rem block", () => {
+  it("leaves no status-dot selector inside the phone layout's block", () => {
     // A SOURCE assertion about what that block CONTAINS, not an attempt to render it.
-    const body = atRuleBody(loadCSS("10-shell-app.css"), "width <= 48rem");
+    const body = atRuleBody(loadCSS("10-shell-app.css"), PHONE_LAYOUT_QUERY);
     expect(body).toContain(".sidebar-footer");
     expect(body, "the phone block names no mark selector").not.toContain("status-dot");
   });

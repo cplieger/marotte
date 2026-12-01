@@ -1037,6 +1037,13 @@ label.toggle-inline:has(> .toggle) {
      padding edge, so padding above the band showed scrolled content above it. */
   padding-block-start: 0;
 
+  /* A phone on its side reports its notch as a side inset: spent on both edges, so the resume
+     control and the body's text clear it, as the chat's scroller does. */
+  @media (height <= 30rem) {
+    padding-inline: max(var(--sp-4), env(safe-area-inset-left, 0px))
+      max(var(--sp-4), env(safe-area-inset-right, 0px));
+  }
+
   /* A sticky band of page colour, so scrolled content stops `--sp-2` under the
      toolbar as it does under a list page's sticky header (11-page-lists.css
      `.page-header`); with its margin the rest gap is `.page-shell`'s, 8 + 12 = 20px
@@ -1142,6 +1149,16 @@ label.toggle-inline:has(> .toggle) {
   flex-shrink: 0;
   inline-size: fit-content;
   margin-inline-start: auto;
+}
+
+/* The body's end gives up only what the control reaches of it, so its start stays on the
+   composer's: the control and its `--sp-2` gap, less the gutter the column leaves (`50%` is half
+   of the scroller's content box). */
+[id="run-body"] {
+  padding-inline-end: max(
+    0px,
+    calc(var(--btn-h) + var(--sp-2) - max(0px, 50% - var(--content-max-w) / 2))
+  );
 }
 
 /* ---------------------------------------------------------------------------

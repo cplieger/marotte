@@ -42,6 +42,7 @@ afterEach(() => {
   area?.remove();
   area = undefined;
   delete document.documentElement.dataset["pointer"];
+  document.documentElement.style.removeProperty("--scrollbar-w");
 });
 
 function lengthOf(host: HTMLElement, token: string): number {
@@ -73,7 +74,7 @@ function turn(n: number): TurnSummary {
 function buildMap(opts: { turns: number; width?: number; height?: number }): Map {
   area = document.createElement("div");
   area.id = "chat-area";
-  area.style.cssText = `position:fixed;top:0;left:0;width:${String(opts.width ?? WIDE_PX)}px;height:${String(opts.height ?? 600)}px;display:flex;flex-direction:column`;
+  area.style.cssText = `position:fixed;top:0;left:0;margin:0;width:${String(opts.width ?? WIDE_PX)}px;height:${String(opts.height ?? 600)}px;display:flex;flex-direction:column`;
   const toolbar = document.createElement("div");
   toolbar.className = "chat-toolbar";
   const view = document.createElement("div");
@@ -110,7 +111,9 @@ function buildMap(opts: { turns: number; width?: number; height?: number }): Map
   resume.id = "scroll-bottom";
   resume.className = "scroll-resume";
   resume.type = "button";
-  resume.textContent = "Latest";
+  const label = document.createElement("span");
+  label.textContent = "Latest";
+  resume.appendChild(label);
   outer.appendChild(resume);
 
   view.appendChild(outer);
@@ -300,18 +303,24 @@ describe("the map's foot clears the docked resume control", () => {
     near(gap, lengthOf(m.outer, "--sp-2"), "clearance");
   });
 
-  it.each([
-    ["coarse", WIDE_PX],
-    ["fine", NARROW_PX],
-  ])(
-    "leaves the foot bare on a %s pointer in a %ipx chat area, where the control does not dock",
-    (tier, width) => {
-      document.documentElement.dataset["pointer"] = tier;
+  it("leaves --sp-2 above the control in a chat area that leaves no gutter", () => {
+    const m = buildMap({ turns: 5, width: NARROW_PX });
+    const gap = m.resume.getBoundingClientRect().top - m.nav.getBoundingClientRect().bottom;
+    near(gap, lengthOf(m.outer, "--sp-2"), "clearance");
+  });
+
+  // A finger's step target reaches past the step's box, so the clearance is from that target.
+  it.each([WIDE_PX, NARROW_PX])(
+    "leaves --sp-2 between the last step's 44px target and a finger's control in a %ipx chat area",
+    (width) => {
+      document.documentElement.dataset["pointer"] = "coarse";
       const m = buildMap({ turns: 5, width });
+      const step = m.buttons[1]!.getBoundingClientRect();
+      const targetEnd = step.top + step.height / 2 + TOUCH_TARGET_PX / 2;
       near(
-        m.outer.getBoundingClientRect().bottom - m.nav.getBoundingClientRect().bottom,
-        lengthOf(m.outer, "--sp-3"),
-        "map foot to the wrapper's end",
+        m.resume.getBoundingClientRect().top - targetEnd,
+        lengthOf(m.outer, "--sp-2"),
+        "clearance",
       );
     },
   );
@@ -370,24 +379,35 @@ describe("the map's visibility follows the phone-shaped screen query, never the 
     }
   });
 
+  // Where the map is not drawn the column's end strip is the resume control's, so the transcript ends before it.
   it.each([
     ["a phone in portrait", 390, 844],
     ["a phone in landscape", 844, 390],
     ["a large phone in landscape", 932, 430],
-  ])("hides the map on %s, in touch mode and in mouse mode", async (_, w, h) => {
-    const width = await device(w, h);
-    for (const tier of ["coarse", "fine"]) {
-      document.documentElement.dataset["pointer"] = tier;
-      const m = buildMap({ turns: 5, width, height: h - 100 });
-      expect(getComputedStyle(m.nav).display, tier).toBe("none");
-      const scroller = m.card.closest("#messages-wrap");
-      expect(
-        parseFloat(scroller === null ? "" : getComputedStyle(scroller).paddingInlineEnd),
-        `${tier}: no strip reserved for a map that is not drawn`,
-      ).toBeLessThan(lengthOf(m.outer, "--rail-w"));
-      area?.remove();
-    }
-  });
+  ])(
+    "hides the map on %s, in touch mode and in mouse mode, its strip the resume control's",
+    async (_, w, h) => {
+      const width = await device(w, h);
+      for (const tier of ["coarse", "fine"]) {
+        document.documentElement.dataset["pointer"] = tier;
+        const m = buildMap({ turns: 5, width, height: h - 100 });
+        expect(getComputedStyle(m.nav).display, tier).toBe("none");
+        const scroller = m.card.closest<HTMLElement>("#messages-wrap")!;
+        // As scroll-controller.ts publishes it for the chat's scroller.
+        document.documentElement.style.setProperty(
+          "--scrollbar-w",
+          `${String(scroller.offsetWidth - scroller.clientWidth)}px`,
+        );
+        const control = m.resume.getBoundingClientRect();
+        near(
+          control.left - m.card.getBoundingClientRect().right,
+          lengthOf(m.outer, "--sp-2"),
+          `${tier}: text to control`,
+        );
+        area?.remove();
+      }
+    },
+  );
 
   it("keeps the transcript column clear of the map where the chat area leaves no gutter", () => {
     for (const tier of ["fine", "coarse"]) {

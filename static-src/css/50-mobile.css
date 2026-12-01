@@ -11,7 +11,10 @@
    (01-tokens.css), because touch and width are orthogonal, and 01-tokens.css carries a
    narrow-viewport fallback for a browser running no JS at all. This file keeps only
    LAYOUT. */
-@media (width <= 48rem) {
+/* THE PHONE LAYOUT, upright or on its side (`screen-shape.ts` `PHONE_LAYOUT_QUERY`, which this
+   prelude copies): the sidebar is an off-canvas drawer behind the header's menu button. A phone on
+   its side is wide, so the narrow-content rules below stay on width alone. */
+@media (width <= 48rem), (height <= 30rem) and (not (any-pointer: fine)) {
   [id="chat-area"] {
     margin-inline-start: 0;
   }
@@ -74,7 +77,9 @@
   .chat-toolbar .mobile-only {
     display: flex;
   }
+}
 
+@media (width <= 48rem) {
   /* Modals: full-width on small screens */
   .uip-modal-dialog {
     width: calc(100vw - 2 * var(--sp-4));
