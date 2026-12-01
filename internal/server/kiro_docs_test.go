@@ -730,3 +730,35 @@ func TestScanKiroRoots_HookRowsCarryTheirFileAndIndex(t *testing.T) {
 		t.Errorf("hook rows = %v, want %v", got, want)
 	}
 }
+
+// GET /api/hooks names a workspace hook by filepath.Rel(workDir, <its absolute path>) and its
+// row name by steering.HookRowName; the client joins a hook row on both, so each row of a real
+// scan must spell them the same way, for the workspace's own .kiro and a repository's.
+func TestKiroDocHook_JoinsAsTheHooksEndpointNamesIt(t *testing.T) {
+	dir := t.TempDir()
+	body := `{"version":"v1","hooks":[{"trigger":"Manual","action":{"type":"command","command":"x"}},` +
+		`{"name":"Run\tchecks","trigger":"Manual","action":{"type":"command","command":"y"}}]}`
+	abs := []string{filepath.Join(dir, ".kiro", "hooks", "a.json"), filepath.Join(dir, "repo", ".kiro", "hooks", "a.json")}
+	writeFile(t, dir, ".kiro/hooks/a.json", body)
+	writeFile(t, dir, "repo/.kiro/hooks/a.json", body)
+	srv := &Server{workDir: dir}
+
+	want := map[string]bool{}
+	for _, a := range abs {
+		rel, err := filepath.Rel(dir, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[fmt.Sprintf("%s#0 %s", filepath.ToSlash(rel), steering.HookRowName("", a))] = true
+		want[fmt.Sprintf("%s#1 %s", filepath.ToSlash(rel), steering.HookRowName("Run\tchecks", a))] = true
+	}
+	docs := docsByCategory(srv.collectKiroDocs(t.Context()).Docs, catHook)
+	if len(docs) != len(want) {
+		t.Fatalf("hook rows = %+v, want %d", docs, len(want))
+	}
+	for _, d := range docs {
+		if got := fmt.Sprintf("%s#%d %s", d.HookFile, d.HookIndex, d.Name); !want[got] {
+			t.Errorf("row %q matches no hook the endpoint names (%v)", got, want)
+		}
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cplieger/marotte/internal/logsafe"
 )
@@ -218,6 +219,11 @@ func (st *porcelainStatus) appendPath(x, y byte, path, orig string) {
 	// A trailing "/" is a collapsed untracked tree, which -uall already prevents;
 	// this guards a git that does not honour it.
 	if path == "" || strings.HasSuffix(path, "/") {
+		return
+	}
+	// A path that is not valid UTF-8 reaches the client as the U+FFFD spelling a valid sibling
+	// can hold, so an action on its row would reach that sibling (filebrowse's listEntries).
+	if !utf8.ValidString(path) || !utf8.ValidString(orig) {
 		return
 	}
 	st.Files = appendStatusEntries(st.Files, x, y, path, orig)

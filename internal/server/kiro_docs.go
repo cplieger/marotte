@@ -612,7 +612,7 @@ func hookRows(data []byte, prefix, file string, deleteProtected bool) []KiroDoc 
 	parsed := steering.ParseHooks(data)
 	out := make([]KiroDoc, 0, len(parsed))
 	for i, h := range parsed {
-		name := cmp.Or(h.Name, strings.TrimSuffix(file, ".json"))
+		name := steering.HookRowName(h.Name, file)
 		out = append(out, KiroDoc{
 			HookIndex:       i,
 			Category:        catHook,

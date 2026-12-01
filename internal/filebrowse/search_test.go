@@ -1480,3 +1480,31 @@ func TestSearch_ANameJSONCannotCarryIsNotAMatch(t *testing.T) {
 		}
 	}
 }
+
+// A view under the outer folder applies that folder's repository rules below the nested folder
+// too, so granting the nested folder never makes a path the outer walk hides match.
+func TestSearch_ANestedMountsOuterViewKeepsTheOuterIgnoreRules(t *testing.T) {
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "pkg")
+	writeTree(t, outer, map[string]string{
+		".git/HEAD": "ref: refs/heads/main\n", ".gitignore": "dist/\n*.log\n",
+		"pkg/dist/needle.ts": "needle\n", "pkg/keep/needle.ts": "needle\n", "pkg/a.log": "needle\n",
+	})
+	h, err := New(Sensitive{}, []string{outer, inner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, params := range map[string]map[string]string{
+		"ignored dir by path":   {"path": "/", "q": "pkg/dist/needle"},
+		"ignored file by path":  {"path": "/", "q": "pkg/a.log"},
+		"ignored dir by filter": {"path": "/", "q": "needle", "files": "pkg/dist/**"},
+	} {
+		if got := matchPaths(decodeSearch(t, searchReq(t, h, params))); len(got) != 0 {
+			t.Errorf("%s: matches = %v, want none: the outer walk hides them", name, got)
+		}
+	}
+	got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "mode": "contents", "q": "needle", "files": "pkg/**"})))
+	if want := []string{filepath.Join(inner, "keep", "needle.ts")}; !slices.Equal(got, want) {
+		t.Errorf("contents under pkg/** = %v, want %v", got, want)
+	}
+}

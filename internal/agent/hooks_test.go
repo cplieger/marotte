@@ -260,3 +260,17 @@ func TestHookIndexOf(t *testing.T) {
 		}
 	}
 }
+
+// The scan name is the one the docs row shows: defused, or the file's stem for an unnamed hook.
+func TestToHookInfo_CarriesTheScanName(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	h := &Settings{lifecycle: &lifetime{workDir: work}}
+	fp := filepath.Join(work, ".kiro", "hooks", "greet.json")
+	for name, want := range map[string]string{"Run\tchecks": "Run checks", "": "greet"} {
+		got := h.toHookInfo(&kasHook{ID: fp + "#hook-0", Name: name, Meta: kasHookMeta{FilePath: fp}})
+		if got.ScanName != want {
+			t.Errorf("name %q: ScanName = %q, want %q", name, got.ScanName, want)
+		}
+	}
+}

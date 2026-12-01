@@ -313,6 +313,14 @@ func parseHookDoc(data []byte) []HookEntry {
 	return out
 }
 
+// HookRowName is the name the docs scan shows for a hook named name in hook file file: its
+// defused name, or the file's stem when it has none. GET /api/hooks sends it too, so a client
+// can tell a hook its scan row shows from one at the same place in a file that changed between
+// the two reads.
+func HookRowName(name, file string) string {
+	return cmp.Or(defuse(name), strings.TrimSuffix(filepath.Base(file), ".json"))
+}
+
 // capPreview keeps at most 80 bytes of s, marking a cut with "...".
 func capPreview(s string) string {
 	if len(s) > 80 {

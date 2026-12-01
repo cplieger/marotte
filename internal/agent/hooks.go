@@ -22,6 +22,7 @@ import (
 	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/steering"
 )
 
 // hookCallTimeout bounds a list or setEnabled round-trip, the wait for the engine included, extended through an
@@ -82,6 +83,8 @@ type hookInfo struct {
 	MatcherWarning string `json:"matcher_warning,omitempty"`
 	FilePath       string `json:"file_path,omitempty"`
 	DisabledReason string `json:"disabled_reason,omitempty"`
+	// ScanName is the name the docs scan shows for this hook (steering.HookRowName).
+	ScanName string `json:"scan_name"`
 	// Index is the hook's place in its file's hooks array, from KAS's `#hook-<index>` id; -1
 	// when the id carries none. With FilePath it names the hook the docs scan's row shows.
 	Index   int  `json:"index"`
@@ -162,6 +165,7 @@ func (st *Settings) toHookInfo(k *kasHook) hookInfo {
 		MatcherWarning: string(marotte.ClassifyHookMatcher(k.Meta.Trigger, k.Meta.Matcher)),
 		FilePath:       path,
 		DisabledReason: k.Meta.DisabledReason,
+		ScanName:       steering.HookRowName(k.Name, k.Meta.FilePath),
 		Index:          hookIndexOf(k.ID),
 		Enabled:        k.Meta.Enabled,
 	}

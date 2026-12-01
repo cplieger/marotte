@@ -750,11 +750,13 @@ describe("a hook row narrowed by the filter", () => {
     expect(toggle).not.toBeNull();
 
     type("echo two");
-    expect(rows()).toEqual([second]);
-    expect(second?.querySelector(".hook-toggle")).toBe(toggle);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toBe(second);
+    expect(rows()[0]?.querySelector(".hook-toggle")).toBe(toggle);
 
     type("");
+    expect(rows()).toHaveLength(2);
     expect(rows()[1]).toBe(second);
-    expect(second?.querySelector(".hook-toggle")).toBe(toggle);
+    expect(rows()[1]?.querySelector(".hook-toggle")).toBe(toggle);
   });
 });

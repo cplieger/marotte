@@ -443,3 +443,27 @@ func FuzzParsePorcelainV2(f *testing.F) {
 		}
 	})
 }
+
+// A path that is not valid UTF-8 reaches the client as the U+FFFD spelling a valid sibling can
+// hold, so a Discard on its row would delete that sibling: it is not listed.
+func TestReadStatus_APathJSONCannotCarryIsLeftOut(t *testing.T) {
+	skipNoGit(t)
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	for _, name := range []string{"x\xff", "x\uFFFD"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x\n"), 0o600); err != nil {
+			t.Skipf("filesystem refuses %q: %v", name, err)
+		}
+	}
+	st, err := readStatus(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("readStatus: %v", err)
+	}
+	var paths []string
+	for _, f := range st.Files {
+		paths = append(paths, f.Path)
+	}
+	if !slices.Equal(paths, []string{"x\uFFFD"}) {
+		t.Errorf("paths = %q, want only x\\uFFFD", paths)
+	}
+}

@@ -484,6 +484,7 @@ interface HookLike {
   disabled_reason?: string;
   file_path?: string;
   index?: number;
+  scan_name?: string;
   trigger?: string;
   command?: string;
   prompt?: string;
@@ -1173,6 +1174,13 @@ describe("the Hooks tab: staying current", () => {
     ]);
     _renderActiveForTest();
     expect(ids()).toEqual(["id-tab", "id-space"]);
+  });
+
+  // The two reads can disagree while a file changes; a hook at the row's place under another name is not the row's.
+  it("gives a row no toggle when the hook at its place carries another name", () => {
+    _setHooksForTest([wsHook({ id: "id-next", name: "wave", scan_name: "wave", index: 0 })]);
+    const row = _renderRowForTest(wsHookDoc({ name: "greet", hook_index: 0 }));
+    expect(row.querySelector(".hook-toggle")).toBeNull();
   });
 
   it("keeps two repositories' same-named hook files apart", async () => {

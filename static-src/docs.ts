@@ -80,6 +80,8 @@ interface HookState {
   file_path?: string;
   /** The hook's place in its file's hooks array; -1 when KAS's id names none. */
   index?: number;
+  /** The name the docs scan shows for this hook, so a row joins only the hook it shows. */
+  scan_name?: string;
   trigger?: string;
   command?: string;
   prompt?: string;
@@ -110,6 +112,7 @@ const decodeHook: Decoder<HookState> = (v) => {
     "prompt",
     "matcher",
     "matcher_warning",
+    "scan_name",
   ] as const) {
     const val = optStr(o, key, HP);
     if (val !== undefined) {
@@ -850,13 +853,20 @@ function synthesizedHookDoc(h: HookState): KiroDoc {
   return out;
 }
 
-/** The hook state a row joins to, or undefined for a row the endpoint did not
- *  report (its own fetch failed, or the file changed under the inventory). */
+/** The hook state a row joins to: the hook at the row's file and place, carrying the name the row
+ *  shows. Undefined for a row the endpoint did not report (its own fetch failed, or the file
+ *  changed under the inventory). */
 function hookFor(doc: KiroDoc): HookState | undefined {
   if (doc.category !== TAB_CATEGORY.hooks) {
     return undefined;
   }
-  return hooks.get(docHookKey(doc));
+  const hook = hooks.get(docHookKey(doc));
+  // The two reads can disagree while the file changes: the hook now at the row's place under
+  // another name is not the one the row shows.
+  if (hook?.scan_name !== undefined && hook.scan_name !== doc.name) {
+    return undefined;
+  }
+  return hook;
 }
 
 /** One row, from the shared builder, which owns the row's shape and its height;
