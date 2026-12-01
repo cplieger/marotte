@@ -781,13 +781,14 @@ choices (hidden models and their order) to the Model select it serves in configO
 marotte withholds the sharedModelPicker capability, so KAS would also hide those models.
 marotte's Model select reads whatever list KAS serves.`,
 	"env.KIRO_FEATURE_SANDBOX_ORG_SETTINGS_ENABLED": `Withheld because no marotte setting owns KAS's sandbox. KAS reads this arm from the
-environment alone at startup (sandbox_org_settings, default on from kiro-cli 3.8.0). On, the
-first stdio MCP spawn and the first command wait up to 10 s for the organization's sandbox
-settings, and client sandbox writes an org layer locks are refused. On a governed account, an
-organization sandbox requirement, a failed read or a read still pending at 10 s turns the
-sandbox on, which marotte's container cannot run, so KAS refuses every command and stdio MCP
-server with its own text on the card. marotte sends no sandbox config option, so unset keeps
-KAS's own default.`,
+environment alone at startup (sandbox_org_settings, default on from kiro-cli 3.8.0). On, client
+sandbox writes an org layer locks are refused, and on a governed account (IAM Identity Center)
+the first stdio MCP spawn and the first command wait up to 10 s for the organization's sandbox
+settings; a Builder ID token reads as ungoverned (organizationMembershipOf), so firstRead
+resolves at once and nothing waits. On a governed account, an organization sandbox
+requirement, a failed read or a read still pending at 10 s turns the sandbox on, which
+marotte's container cannot run, so KAS refuses every command and stdio MCP server with its own
+text on the card. marotte sends no sandbox config option, so unset keeps KAS's own default.`,
 	"env.KIRO_FEATURE_SANDBOX_UNIFIED_RULES_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The sandbox_unified_rules experiment (default on from kiro-cli 3.8.0), which picks the unified
