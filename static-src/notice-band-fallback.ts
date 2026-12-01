@@ -17,13 +17,19 @@ export function publishNoticeBand(): void {
   }
   const toolbar = queryEl<HTMLElement>(".chat-toolbar");
   const band = maybeEl<HTMLElement>("banner-stack");
-  const area = band?.offsetParent;
-  if (toolbar == null || band == null || !(area instanceof HTMLElement)) {
+  if (toolbar == null || band == null) {
     return;
   }
   wired = true;
   const root = document.documentElement;
   const measure = (): void => {
+    // A band in a hidden view measures all zeros: the CSS fallbacks place things until it renders again.
+    const area = band.offsetParent;
+    if (!(area instanceof HTMLElement)) {
+      root.style.removeProperty("--chat-toolbar-bottom");
+      root.style.removeProperty("--notice-band-bottom");
+      return;
+    }
     const top = area.getBoundingClientRect().top + area.clientTop;
     root.style.setProperty(
       "--chat-toolbar-bottom",

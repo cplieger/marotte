@@ -53,7 +53,7 @@ describe("a toast and the phone drawer", () => {
       const stack = await toastsUp(3, true);
       await drawer(true);
       toastOnBand(stack, "open");
-      lastActionReachable(stack, height);
+      await lastActionReachable(stack, height);
     });
   }
 });
@@ -64,7 +64,7 @@ describe("a stack taller than the screen", () => {
     await bannersUp(2);
     const stack = await toastsUp(3, true);
     toastOnBand(stack, "docked");
-    lastActionReachable(stack, 390);
+    await lastActionReachable(stack, 390);
   });
 });
 

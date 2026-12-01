@@ -2,7 +2,7 @@
 // resume control make about it, for the touch and the mouse projects alike.
 
 import { expect } from "vitest";
-import { page as browser } from "vitest/browser";
+import { page as browser, userEvent } from "vitest/browser";
 import indexHtml from "../../static/index.html?raw";
 import { mountAppCSS } from "./css-rules.js";
 
@@ -311,13 +311,18 @@ export function toastOnBand(stack: HTMLElement, what: string): void {
   ).toBeLessThanOrEqual(0.5);
 }
 
-/** Every toast's action reachable: the stack ends inside the visible viewport `visibleH` px tall, and scrolled to its
- *  end the last action shows whole and takes a tap at its centre. */
-export function lastActionReachable(stack: HTMLElement, visibleH: number): void {
+/** Every toast's action reachable: the stack ends inside the visible viewport `visibleH` px tall, a wheel over its
+ *  first toast scrolls it to its end, and there the last action shows whole and takes a tap at its centre. */
+export async function lastActionReachable(stack: HTMLElement, visibleH: number): Promise<void> {
   expect(stack.getBoundingClientRect().bottom, "the stack ends on screen").toBeLessThanOrEqual(
     visibleH + 0.5,
   );
-  stack.scrollTop = stack.scrollHeight;
+  const end = stack.scrollHeight - stack.clientHeight;
+  expect(end, "the toasts overflow the stack").toBeGreaterThan(0);
+  await userEvent.wheel(stack.querySelector(".uip-toast")!, { delta: { y: stack.scrollHeight } });
+  await expect
+    .poll(() => stack.scrollTop, { message: "a wheel over a toast scrolls the stack to its end" })
+    .toBeGreaterThanOrEqual(end - 1);
   const actions = stack.querySelectorAll<HTMLElement>(".uip-toast-retry");
   const last = actions[actions.length - 1]!;
   const r = last.getBoundingClientRect();

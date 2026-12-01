@@ -77,23 +77,13 @@
    ========================================================================== */
 
 .uip-toast-stack {
-  /* BELOW any banner rather than at a fixed offset, because the two share one
-     band and the count of banners is unknowable in CSS. `.banner-stack`
-     (13-messages.css) carries the `anchor-name` and keeps a zero-height box while
-     empty, so the no-banner case needs no separate fallback and the band's own
-     wrapped-toolbar correction is inherited rather than restated. An engine with
-     no anchor positioning (Firefox before 147) reads the band's bottom as
-     `notice-band-fallback.ts` measures it; the `anchor()` declaration is behind
-     `@supports`, because one holding `var()` would win the cascade there and then
-     resolve invalid.
-
-     THE STACK SCROLLS rather than running off the screen: its end is held
-     `--sp-2` above the visual viewport's (`--dock-viewport-h`, `dock-ask.ts`, so a
-     raised keyboard or a zoom shortens it), and a toast never shrinks, so a third
-     wrapped toast under two banners on a phone on its side scrolls into reach
-     before the first expires. The scroller clips, so `--toast-stack-pad` of
-     padding, taken back out of every inset, keeps a toast's focus ring and its
-     enter and leave shift inside it. */
+  /* BELOW any banner rather than at a fixed offset: the band (`.banner-stack`,
+     13-messages.css) carries the `anchor-name` and keeps a zero-height box while
+     empty. Without anchor positioning (Firefox before 147) the start reads
+     `notice-band-fallback.ts`'s measure; `anchor()` is behind `@supports` because
+     one holding `var()` would win the cascade there and resolve invalid.
+     The stack scrolls, its end held above `--dock-viewport-h`; the padding keeps
+     focus rings and the enter/leave shift inside the clip. */
   --toast-stack-pad: var(--sp-2);
 
   inset-block: calc(var(--notice-band-bottom, var(--below-chat-toolbar)) - var(--toast-stack-pad))

@@ -186,7 +186,7 @@ describe("a touch screen", () => {
     const stack = await toastsUp(3, true);
     await drawer(true);
     toastOnBand(stack, "open");
-    lastActionReachable(stack, 390);
+    await lastActionReachable(stack, 390);
   });
 
   it("keeps a toast on the band and its actions above the keyboard on its side", async () => {
@@ -196,7 +196,7 @@ describe("a touch screen", () => {
     const stack = await toastsUp(3, true);
     await drawer(true);
     toastOnBand(stack, "open");
-    lastActionReachable(stack, 200);
+    await lastActionReachable(stack, 200);
   });
 
   for (const [w, h] of [

@@ -56,8 +56,7 @@ let bound = false;
 
 /**
  * Mount and bind the banner stack, and place the band in an engine with no anchor positioning
- * (`publishNoticeBand`); idempotent (`bound`), called by `showBanner` and from chat.ts's
- * chat-switch site.
+ * (`publishNoticeBand`); idempotent (`bound`).
  */
 export function ensureBound(): void {
   if (bound) {

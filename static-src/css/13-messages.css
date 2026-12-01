@@ -795,15 +795,12 @@
 .banner-stack {
   position: absolute;
 
-  /* `--sp-2` under the toolbar's RENDERED bottom edge, not `--below-chat-toolbar`, which
-   * describes a ONE-ROW bar: the toolbar reaches two below 344px of chat area on touch,
-   * where the seven buttons and their gaps no longer fit a row and wrap (12-chat.css).
-   * `anchor()` reads that edge, its fallback the one-row edge; `.chat-toolbar` carries the
-   * `anchor-name` and is a SIBLING of the views rather than inside one, so it is rendered
-   * on every route. An engine with no anchor positioning (Firefox before 147) reads the
-   * edge as `notice-band-fallback.ts` measures it, and the `anchor()` declaration is behind
-   * `@supports` because one holding `var()` would win the cascade there and then resolve
-   * invalid. */
+  /* `--sp-2` under the toolbar's RENDERED bottom edge, not the one-row
+   * `--below-chat-toolbar`, because the bar wraps on a narrow touch screen (12-chat.css).
+   * `.chat-toolbar` carries the `anchor-name` and sits outside the views, so it renders on
+   * every route. Without anchor positioning (Firefox before 147) the edge is
+   * `notice-band-fallback.ts`'s measure; `anchor()` is behind `@supports` because one
+   * holding `var()` would win the cascade there and resolve invalid. */
   inset-block-start: calc(
     var(--chat-toolbar-bottom, calc(var(--titlebar-h) + env(safe-area-inset-top, 0))) + var(--sp-2)
   );
