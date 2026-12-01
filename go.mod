@@ -4,7 +4,6 @@ go 1.27.4
 
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
-	github.com/coder/websocket v1.8.15 // indirect
 	github.com/cplieger/go/httpcache v1.1.0 // indirect
 	github.com/cplieger/go/httpclient v1.2.0 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.10 // indirect
@@ -19,6 +18,7 @@ require (
 )
 
 require (
+	github.com/coder/websocket v1.8.15
 	github.com/cplieger/forgeapi/v3 v3.0.0-dev.5
 	github.com/cplieger/go/envx/v2 v2.0.0-dev.1
 	github.com/cplieger/go/filesafe v1.2.0-dev.2
