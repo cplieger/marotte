@@ -72,12 +72,12 @@ const TOOLBARS: readonly { name: string; toolbar: string; bar: string | null }[]
     toolbar: '[data-git-panel="prs"] .page-toolbar',
     bar: "#git-tab-bar",
   },
-  {
-    name: "git sources",
-    toolbar: '[data-git-panel="sources"] .page-toolbar',
-    bar: "#git-tab-bar",
-  },
   { name: "settings tools", toolbar: '[data-settings-panel="tools"] .page-toolbar', bar: null },
+  {
+    name: "settings integrations",
+    toolbar: '[data-settings-panel="integrations"] .page-toolbar',
+    bar: null,
+  },
 ];
 
 describe("the page toolbar markup", () => {
@@ -141,6 +141,15 @@ describe.each(TIERS)("the page toolbar at the %s tier", (tier) => {
     for (const bar of ["#docs-tab-bar", "#git-tab-bar", "#settings-tab-bar"]) {
       expect(rect(el(bar)).height, bar).toBe(BAR_H[tier]);
     }
+  });
+});
+
+describe.each(TIERS)("the Git Sources tab's empty toolbar at the %s tier", (tier) => {
+  it("is as tall as a filled one, so switching sub-tabs moves nothing", () => {
+    document.documentElement.dataset["pointer"] = tier;
+    const empty = el('[data-git-panel="sources"] .page-toolbar');
+    expect(empty.querySelector("button")).toBeNull();
+    expect(rect(empty).height).toBe(rect(el('[data-git-panel="changes"] .page-toolbar')).height);
   });
 });
 

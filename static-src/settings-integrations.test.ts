@@ -20,8 +20,9 @@ vi.mock("./actions/forge-list.js", async (importOriginal) => {
 });
 
 import { resetActionFramework } from "@cplieger/reactive/actions/testing";
+import indexHtml from "../static/index.html?raw";
 import { apiGetTyped } from "./api-client.js";
-import { initSourcesTab } from "./git-sources-tab.js";
+import { initIntegrationsPanel, loadIntegrationsPanel } from "./settings-integrations.js";
 import { _resetForTest as resetForgeStore } from "./forge-store.js";
 
 const mockedApiGet = vi.mocked(apiGetTyped);
@@ -61,24 +62,46 @@ function repoReads(): string[] {
   return mockedApiGet.mock.calls.map(([url]) => url).filter((url) => url.startsWith(REPOS));
 }
 
-describe("the Sources tab's refresh", () => {
+describe("the Integrations tab's forge accounts", () => {
   beforeEach(() => {
     resetForgeStore();
     resetActionFramework();
     document.body.innerHTML = `
       <div class="page-toolbar">
-        <button type="button" id="git-refresh-sources-btn" class="action-pill" aria-label="Refresh accounts and repositories"></button>
+        <button type="button" id="integrations-refresh-forges-btn" class="action-pill" aria-label="Refresh accounts and repositories"></button>
       </div>
-      <div id="git-sources-mount"></div>`;
+      <div id="integrations-forges-mount"></div>`;
   });
 
   function refresh(): HTMLButtonElement {
-    return document.getElementById("git-refresh-sources-btn") as HTMLButtonElement;
+    return document.getElementById("integrations-refresh-forges-btn") as HTMLButtonElement;
   }
+
+  it("reads nothing until the panel opens", async () => {
+    answer({ repos: [] });
+    initIntegrationsPanel();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mockedApiGet).not.toHaveBeenCalled();
+    expect(document.getElementById("forges-panel")).toBeNull();
+  });
+
+  it("mounts the accounts in the Integrations panel when it opens", async () => {
+    answer({ repos: [] });
+    initIntegrationsPanel();
+
+    loadIntegrationsPanel();
+
+    const panel = document.getElementById("forges-panel");
+    expect(panel?.parentElement?.id).toBe("integrations-forges-mount");
+    expect(panel?.getAttribute("role")).toBe("region");
+    await vi.waitFor(() => expect(repoReads()).toEqual([REPOS]));
+  });
 
   it("reads every repository list past the server's cache, where opening the tab reads through it", async () => {
     answer({ repos: [] });
-    initSourcesTab();
+    initIntegrationsPanel();
+    loadIntegrationsPanel();
     await vi.waitFor(() => expect(repoReads()).toEqual([REPOS]));
 
     refresh().click();
@@ -89,7 +112,8 @@ describe("the Sources tab's refresh", () => {
 
   it("reports a repository list it could not read as a failed refresh", async () => {
     answer({ repos: [] });
-    initSourcesTab();
+    initIntegrationsPanel();
+    loadIntegrationsPanel();
     await vi.waitFor(() => expect(repoReads()).toHaveLength(1));
     answer(null);
 
@@ -123,7 +147,8 @@ describe("the Sources tab's refresh", () => {
         ?.querySelector("[aria-label]")
         ?.getAttribute("aria-label");
     answer(page, { repos: ["alpha"] });
-    initSourcesTab();
+    initIntegrationsPanel();
+    loadIntegrationsPanel();
     await vi.waitFor(() => expect(state()).toBe("Cloned"));
     answer(page, null);
 
@@ -131,5 +156,36 @@ describe("the Sources tab's refresh", () => {
 
     await vi.waitFor(() => expect(refresh().dataset["asyncStatus"]).toBe("error"));
     expect(state()).toBe("Cloned");
+  });
+});
+
+describe("the shipped page", () => {
+  const doc = new DOMParser().parseFromString(indexHtml, "text/html");
+
+  it("holds the forge accounts in Settings → Integrations, with their refresh in the panel's toolbar", () => {
+    const panel = doc.querySelector('#settings-view [data-settings-panel="integrations"]');
+    expect(panel).not.toBeNull();
+    expect(panel?.querySelector("#integrations-forges-mount")).not.toBeNull();
+    expect(
+      panel
+        ?.querySelector(".page-toolbar #integrations-refresh-forges-btn")
+        ?.getAttribute("aria-label"),
+    ).toBe("Refresh accounts and repositories");
+    expect(
+      doc
+        .querySelector('#settings-tab-bar [data-settings-tab="integrations"]')
+        ?.textContent?.trim(),
+    ).toBe("Integrations");
+  });
+
+  it("leaves the Git view's Sources tab one line linking to Integrations", () => {
+    const sources = doc.querySelector('#git-view [data-git-panel="sources"]');
+    expect(sources?.querySelector("#forges-panel, [id$='-mount'], button")).toBeNull();
+    expect(sources?.querySelector(".page-toolbar")).not.toBeNull();
+    const link = sources?.querySelector<HTMLAnchorElement>("a#git-sources-link");
+    expect(link?.getAttribute("href")).toBe("/settings/integrations");
+    expect(link?.closest("p")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      "Forge accounts and their repositories moved to Settings → Integrations.",
+    );
   });
 });

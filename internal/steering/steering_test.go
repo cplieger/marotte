@@ -353,7 +353,7 @@ func TestChatDocs_CarriesTheChatSections(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Git panel", "## UI guide", "## Images and attachments", "## Chat capabilities",
-		"the account the Sources tab holds",
+		"the account Settings → Integrations holds",
 	} {
 		if !strings.Contains(doc.Content, want) {
 			t.Errorf("ChatDocs content missing %q", want)
@@ -417,6 +417,25 @@ func TestGenerate_EmptyMCPSnapshotOmitsSection(t *testing.T) {
 	}
 }
 
+// A wired SSH snapshot reaches the written file.
+func TestGenerate_RendersSSHHostsSection(t *testing.T) {
+	steeringPath := setupKiroHome(t)
+	g := New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()})
+	g.SetSSHSnapshot(func() SSHSnapshot {
+		return SSHSnapshot{Hosts: []SSHHost{{Alias: "web1", User: "deploy", HostName: "10.0.0.5", Port: 22}}}
+	})
+	if err := g.Generate(t.Context()); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	out, err := os.ReadFile(steeringPath)
+	if err != nil {
+		t.Fatalf("steering file not written: %v", err)
+	}
+	if !strings.Contains(string(out), "## SSH hosts\n") || !strings.Contains(string(out), "\n- `web1`: deploy@10.0.0.5\n") {
+		t.Errorf("Generate with an SSH snapshot omitted the host:\n%s", out)
+	}
+}
+
 // TestGenerate_RendersForgeSection verifies a wired forge snapshot renders
 // the "## Connected forges" section with the provider host and user.
 func TestGenerate_RendersForgeSection(t *testing.T) {
@@ -445,9 +464,9 @@ func TestGenerate_RendersForgeSection(t *testing.T) {
 }
 
 // TestChatDocs_GitPanelFollowsTheForgeSnapshot pins the git panel's closing paragraph: the
-// connected-account one with a provider, the Sources pointer without.
+// connected-account one with a provider, the Settings → Integrations pointer without.
 func TestChatDocs_GitPanelFollowsTheForgeSnapshot(t *testing.T) {
-	const connected, none = "the account the Sources tab holds", "No forge account is connected"
+	const connected, none = "the account Settings → Integrations holds", "No forge account is connected"
 	for _, tc := range []struct {
 		name      string
 		providers []ForgeProvider
@@ -785,7 +804,7 @@ func TestWriteForges_RepoListTruncatesAtTwenty(t *testing.T) {
 			Kind: "github", Host: "github.com", User: "alice", Repos: mkRepos(21),
 		}}})
 		out := b.String()
-		if !strings.Contains(out, "\n  - … and at least 1 more (the Sources tab lists them)\n") {
+		if !strings.Contains(out, "\n  - … and at least 1 more (Settings → Integrations lists them)\n") {
 			t.Errorf("21 repos: want an \"… and at least 1 more\" overflow line:\n%s", out)
 		}
 		if strings.Contains(out, "acme/repo-20") {
@@ -830,6 +849,14 @@ func TestWriteForges_StatesSSHIsNotCovered(t *testing.T) {
 	if !strings.Contains(out, "SSH remotes are not covered") {
 		t.Errorf("writeForges(every kind) does not state that SSH remotes are not covered:\n%s", out)
 	}
+	for _, want := range []string{
+		"connecting the account in Settings → Integrations registers in `$HOME/.gitconfig`",
+		"authenticates with whatever key in `$HOME/.ssh` the user set up for that forge, if any",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("writeForges(every kind) output missing %q:\n%s", want, out)
+		}
+	}
 }
 
 // TestWriteForges_ARefusalIsTheConnectedCredentialsLimit pins the remedy the
@@ -842,8 +869,8 @@ func TestWriteForges_ARefusalIsTheConnectedCredentialsLimit(t *testing.T) {
 			var b strings.Builder
 			writeForges(&b, ForgeSnapshot{Providers: []ForgeProvider{p}})
 			out := b.String()
-			if !strings.Contains(out, "reconnecting the account in Sources") {
-				t.Errorf("writeForges(%s) does not name reconnecting in Sources as the remedy:\n%s", p.Kind, out)
+			if !strings.Contains(out, "reconnecting the account in Settings → Integrations") {
+				t.Errorf("writeForges(%s) does not name reconnecting in Settings → Integrations as the remedy:\n%s", p.Kind, out)
 			}
 			if strings.Contains(out, retired) {
 				t.Errorf("writeForges(%s) brought back %q:\n%s", p.Kind, retired, out)

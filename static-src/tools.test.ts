@@ -75,7 +75,7 @@ vi.mock("./actions/tools.js", () => ({
 // Mocking the opener keeps the editor graph out of the link: a partial mock deeper in it (toast.js)
 // fails collection.
 vi.mock("./editor-openers.js", () => ({ openConfigFile: mocks.openConfigFile }));
-// The rate-limit notice's door into Git -> Sources.
+// The rate-limit notice's door into Settings -> Integrations.
 vi.mock("./tabs.js", async () => ({
   ...(await import("./__test-helpers__/tabs-mock.js")).tabsMock(),
   openGitView: mocks.openGitView,
@@ -917,7 +917,7 @@ describe("GitHub's rate limit", () => {
     },
   });
 
-  it("tells a job without an account to connect one, with a door to Git -> Sources", async () => {
+  it("tells a job without an account to connect one, with a door to Settings -> Integrations", async () => {
     initWith(listWith([tool({ name: "gh" })]));
     mocks.sseHandlers.get("tool_job_changed")?.("", limited(false, "tj-rl-anon"));
 
@@ -931,11 +931,12 @@ describe("GitHub's rate limit", () => {
     ];
     expect(message).toBe(text);
     expect(action.label).toBe("Connect GitHub");
-    expect(mocks.openGitView).not.toHaveBeenCalled();
+    expect(vi.mocked(openSettingsView)).not.toHaveBeenCalled();
     action.onClick();
     await vi.waitFor(() => {
-      expect(mocks.openGitView).toHaveBeenCalledWith("sources");
+      expect(vi.mocked(openSettingsView)).toHaveBeenCalledExactlyOnceWith("integrations");
     });
+    expect(mocks.openGitView).not.toHaveBeenCalled();
   });
 
   it("tells a job with an account when the limit resets, on the local clock", () => {
@@ -1008,7 +1009,7 @@ describe("GitHub's rate limit", () => {
   });
 
   // An account does not raise GitHub's secondary limit, so no notice offers one.
-  it("tells a job a secondary limit refused when to retry, with no door to Sources", () => {
+  it("tells a job a secondary limit refused when to retry, with no door to Integrations", () => {
     initWith(listWith([tool({ name: "gh" })]));
     const { job } = limited(false, "tj-rl-secondary");
     mocks.sseHandlers.get("tool_job_changed")?.("", {
@@ -1022,7 +1023,7 @@ describe("GitHub's rate limit", () => {
     expect(mocks.toastWithAction).not.toHaveBeenCalled();
   });
 
-  it("tells an Add a secondary limit refused when to retry, with no door to Sources", async () => {
+  it("tells an Add a secondary limit refused when to retry, with no door to Integrations", async () => {
     initWith(listWith([]));
     mocks.searchDispatch.mockResolvedValue({
       results: [{ name: "ripgrep", source: "aqua:BurntSushi/ripgrep" }],

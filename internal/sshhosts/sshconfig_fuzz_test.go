@@ -1,0 +1,50 @@
+package sshhosts
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+const fuzzDir = "/home/u/.ssh"
+
+// FuzzParseManaged_roundtrip: whatever marotte.conf holds, the hosts it parses re-render to a file that parses
+// back to the same hosts with nothing skipped, so a rewrite can never smuggle a line ssh would read differently.
+func FuzzParseManaged_roundtrip(f *testing.F) {
+	f.Add("Host web1\n  # marotte-note: Staging box\n  HostName 10.0.0.5\n  User deploy\n  Port 22\n  IdentityFile " + fuzzDir + "/k\n  ProxyJump borgcube\n")
+	f.Add("Host a\n  HostName=a.example\n  User=root\n  Port=2222\n  IdentityFile " + fuzzDir + "/k\n  ProxyCommand nc %h %p\n")
+	f.Add("Host a b\nHostName x\nHost c\n  HostName c\n  User u\n  Port 1\n  IdentityFile " + fuzzDir + "/c.pub\n")
+	f.Add("Host n\n  # marotte-note: x\u202ey\n  HostName n\n  User u\n  Port 22\n  IdentityFile " + fuzzDir + "/k\n")
+	f.Fuzz(func(t *testing.T, data string) {
+		hosts, _ := parseManaged([]byte(data), fuzzDir)
+		out := renderManaged(hosts)
+		again, skipped := parseManaged(out, fuzzDir)
+		if len(skipped) > 0 || !slices.Equal(hosts, again) {
+			t.Fatalf("round trip changed hosts:\n%+v\n%+v\nskipped %v\nrendered:\n%s", hosts, again, skipped, out)
+		}
+		for line := range strings.SplitSeq(string(out), "\n") {
+			kw, _ := splitLine(line)
+			switch kw {
+			case "", "host", "hostname", "user", "port", "identityfile", "identitiesonly", "proxyjump":
+			default:
+				t.Fatalf("rendered keyword %q outside the managed grammar:\n%s", kw, out)
+			}
+		}
+	})
+}
+
+// FuzzParseHandWritten_tokens: every listed alias is one plain token of a Host line.
+func FuzzParseHandWritten_tokens(f *testing.F) {
+	f.Add("Host borgcube\n  HostName 192.168.1.77\n  User root\nHost *\nMatch all\n  HostName x\n")
+	f.Add("Host a b* !c \"d e\"\n  Port=22\n")
+	f.Fuzz(func(t *testing.T, data string) {
+		for _, h := range parseHandWritten([]byte(data)) {
+			if h.Alias == "" || !plainHostToken(h.Alias) || strings.ContainsAny(h.Alias, " \t\r\n") {
+				t.Fatalf("alias %q is not a plain token", h.Alias)
+			}
+			if h.HostName == "" {
+				t.Fatalf("alias %q has no hostname", h.Alias)
+			}
+		}
+	})
+}

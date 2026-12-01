@@ -1,4 +1,4 @@
-// The one client owner of the forge connection rows (GET /api/forges) and of Sources' repository listings. Every
+// The one client owner of the forge connection rows (GET /api/forges) and of each account's repository listing. Every
 // surface renders from it. It starts on the first call of any accessor below, so a subscriber that reads one through
 // an effect starts it too; it never polls: the server's forges_changed, a page resume and a stream reconnect re-read.
 

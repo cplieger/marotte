@@ -21,7 +21,7 @@ func (m *Manager) CheckEventRule(ctx context.Context, ev *launchrule.EventSpec) 
 	host := connectionHost(ev.Connection)
 	h, err := m.reader(ev.Connection)
 	if err != nil {
-		return &launchrule.ForgeCheckError{Text: fmt.Sprintf("Connect %s in Sources first", host)}
+		return &launchrule.ForgeCheckError{Text: fmt.Sprintf("Connect %s in Settings → Integrations first", host)}
 	}
 	ctx, cancel := context.WithTimeout(ctx, ruleCheckTimeout)
 	defer cancel()
@@ -57,7 +57,7 @@ func checkRefusal(host, repo string, err error, affordances bool) error {
 	case !ok:
 		return &launchrule.ForgeCheckError{Text: host + " did not answer; try again", Unavailable: true}
 	case fe.Code == forgeapi.CodeReconnectRequired || fe.Kind == forgeapi.KindUnauthorized:
-		return &launchrule.ForgeCheckError{Text: host + " asks you to reconnect in Sources"}
+		return &launchrule.ForgeCheckError{Text: host + " asks you to reconnect in Settings → Integrations"}
 	case fe.Code == forgeapi.CodeRunUndated:
 		return &launchrule.ForgeCheckError{
 			Text: "This Gitea lists runs with no creation time, so marotte cannot watch them for a finished run",

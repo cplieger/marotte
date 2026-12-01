@@ -1,0 +1,796 @@
+// Settings → Integrations → SSH hosts: key rows, host rows, their forms and each host's test line. The server
+// validates every field; the forms only hold their button until the required fields are filled.
+
+import { el } from "@cplieger/reactive";
+import { join } from "@cplieger/keyenc";
+
+import { wireAddForm } from "./add-form.js";
+import type { AddForm } from "./add-form.js";
+import { apiGetTyped } from "./api-client.js";
+import { BUS_PAGE_RESUMED, onBus, onSSE } from "./bus.js";
+import { confirm } from "./confirm.js";
+import { maybeEl } from "./dom.js";
+import { reconcile } from "./reconcile.js";
+import { spinnerEl } from "./spinner.js";
+import { copyClipboard } from "./actions/messages.js";
+import { serverSentence } from "./actions/server-sentence.js";
+import {
+  checkHost,
+  createKey,
+  deleteKey,
+  removeHost,
+  saveHost,
+  scanHost,
+  sshFailureOf,
+  trustHost,
+} from "./actions/ssh.js";
+import type { SSHFailure } from "./actions/ssh.js";
+import { decodeSSHView } from "./wire/decoders.gen.js";
+import type {
+  SSHCheck,
+  SSHHost,
+  SSHKey,
+  SSHProblem,
+  SSHRefusal,
+  SSHScan,
+  SSHView,
+} from "./wire/types.gen.js";
+
+type Line = string | readonly (Node | string)[];
+
+/** One host's test line: a step in flight, a new host's keys awaiting the person's confirm, or an outcome. */
+type TestState =
+  | { readonly kind: "busy"; readonly text: string }
+  | { readonly kind: "new"; readonly scan: SSHScan }
+  | { readonly kind: "said"; readonly line: Line };
+
+let view: SSHView | null = null;
+/** Only the newest-issued read paints, so a read issued before a change cannot paint over one issued after it. */
+let issued = 0;
+let unsubscribe: (() => void)[] = [];
+const tests = new Map<string, TestState>();
+/** The alias the host form edits, or null while it adds. */
+let editing: string | null = null;
+let generateForm: AddForm | null = null;
+let importForm: AddForm | null = null;
+let hostForm: AddForm | null = null;
+
+const FIELD_LABELS: ReadonlyMap<string, string> = new Map([
+  ["alias", "Alias"],
+  ["hostname", "Host"],
+  ["user", "User"],
+  ["port", "Port"],
+  ["key", "Key"],
+  ["proxy_jump", "Jump host"],
+  ["note", "Note"],
+  ["name", "Name"],
+  ["private_key", "Private key"],
+]);
+
+const NO_KEY = "Generate or import a key first.";
+
+function names(list: readonly string[]): string {
+  return list.join(", ");
+}
+
+/** The words for a coded refusal. */
+function refusalText(r: SSHRefusal): string {
+  const users = r.used_by ?? [];
+  switch (r.code) {
+    case "alias_taken":
+      return "Another host already uses this alias.";
+    case "hand_written":
+      return "This host is managed in ~/.ssh/config; edit it there.";
+    case "unknown_alias":
+      return "This host is no longer listed.";
+    case "jump_in_use":
+      return users.length === 1
+        ? `${names(users)} jumps through this host; change it first.`
+        : `${names(users)} jump through this host; change them first.`;
+    case "key_exists":
+      return "A key with this name exists.";
+    case "unknown_key":
+      return "This key is no longer listed.";
+    case "key_in_use":
+      return `Used by ${names(users)}; change or remove those hosts first.`;
+    case "config_unreadable":
+      return "~/.ssh/config or config.d/marotte.conf could not be read; fix it in the shell first.";
+    case "ssh_unavailable":
+      return "The OpenSSH client is not installed in this container.";
+    case "resolve_failed":
+      return "ssh could not resolve this alias to a valid host name and port.";
+    case "key_moved":
+      return "The host presented other keys than the ones shown; test again.";
+    case "state_moved":
+      return "The host's keys changed since the test; test again.";
+  }
+}
+
+function problemText(p: SSHProblem): string {
+  switch (p.code) {
+    case "config_unreadable":
+      return `~/.ssh/${p.subject} could not be read (a symlink, not a regular file, or too large), so its hosts are not listed.`;
+    case "managed_block_skipped":
+      return `The host ${p.subject} in config.d/marotte.conf is not valid and is left out; the next change rewrites the file without it.`;
+  }
+}
+
+/** A failure's sentence, and the field it names when one does. */
+function failureLine(
+  f: SSHFailure,
+  err: { readonly message: string; readonly status?: number },
+  fallback: string,
+): { text: string; field: string | null } {
+  const first = f.fields[0];
+  if (first !== undefined) {
+    const text = f.fields
+      .map((x) => `${FIELD_LABELS.get(x.field) ?? x.field}: ${x.error}`)
+      .join("; ");
+    return { text, field: first.field };
+  }
+  if (f.refusal !== null) {
+    const field =
+      f.refusal.code === "key_exists"
+        ? "name"
+        : f.refusal.code === "alias_taken" || f.refusal.code === "hand_written"
+          ? "alias"
+          : f.refusal.code === "unknown_key"
+            ? "key"
+            : null;
+    return { text: refusalText(f.refusal), field };
+  }
+  return { text: serverSentence(err) ?? fallback, field: null };
+}
+
+function target(h: SSHHost): string {
+  const name = h.hostname === "" ? h.alias : h.hostname;
+  const at = h.user === "" ? "" : `${h.user}@`;
+  if (h.port === 0 || h.port === 22) {
+    return at + name;
+  }
+  return name.includes(":") ? `${at}[${name}]:${String(h.port)}` : `${at}${name}:${String(h.port)}`;
+}
+
+function smallButton(label: string, onClick: () => void): HTMLButtonElement {
+  const b = el("button", { type: "button", className: "btn-small" }, label) as HTMLButtonElement;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function withDetail(text: string, detail: string): Line {
+  return detail === "" ? text : [text, " ", el("span", { className: "ssh-test-detail" }, detail)];
+}
+
+// --- Reading ---
+
+function subscribe(): void {
+  if (unsubscribe.length > 0) {
+    return;
+  }
+  unsubscribe = [
+    onSSE("ssh_hosts_changed", () => {
+      void refreshSSH();
+    }),
+    onBus(BUS_PAGE_RESUMED, () => {
+      void refreshSSH();
+    }),
+  ];
+}
+
+function paintReadError(failed: boolean): void {
+  const status = maybeEl("ssh-read-error");
+  if (status === null) {
+    return;
+  }
+  status.hidden = !failed;
+  status.replaceChildren(
+    ...(failed
+      ? [
+          "Could not read the SSH hosts. ",
+          smallButton("Retry", () => {
+            void refreshSSH();
+          }),
+        ]
+      : []),
+  );
+}
+
+/** Read the view and paint it. False when the read failed; the rows shown stay. The first call subscribes the
+ *  section to ssh_hosts_changed and page resumes. */
+export async function refreshSSH(): Promise<boolean> {
+  if (maybeEl("integrations-ssh-section") === null) {
+    return true;
+  }
+  subscribe();
+  const mine = ++issued;
+  const next = await apiGetTyped("/api/ssh", decodeSSHView);
+  if (mine !== issued) {
+    return next !== null;
+  }
+  paintReadError(next === null);
+  if (next !== null) {
+    apply(next);
+  }
+  return next !== null;
+}
+
+function apply(next: SSHView): void {
+  issued++;
+  view = next;
+  paintReadError(false);
+  render();
+}
+
+// --- Rendering ---
+
+function render(): void {
+  if (view === null) {
+    return;
+  }
+  const v = view;
+  const problems = maybeEl("ssh-problems");
+  if (problems !== null) {
+    problems.replaceChildren(...v.problems.map((p) => el("li", {}, problemText(p))));
+    problems.hidden = v.problems.length === 0;
+  }
+  const keys = maybeEl("ssh-keys-list");
+  if (keys !== null) {
+    reconcile(keys, v.keys, {
+      key: (k) => join(k.name, k.type, k.fingerprint, k.public_key, ...k.used_by),
+      mount: keyRow,
+    });
+  }
+  const hosts = maybeEl("ssh-hosts-list");
+  if (hosts !== null) {
+    reconcile(hosts, v.hosts, { key: hostKeyOf, mount: hostRow });
+  }
+  pruneTests(v);
+  paintHostFormOptions(v);
+}
+
+/** Every shown field is in the key, so an edited host remounts with its new values. */
+function hostKeyOf(h: SSHHost): string {
+  return join(
+    h.alias,
+    h.hostname,
+    h.user,
+    String(h.port),
+    h.key,
+    h.proxy_jump,
+    h.note,
+    h.hand_written ? "hand" : "managed",
+  );
+}
+
+function pruneTests(v: SSHView): void {
+  for (const alias of tests.keys()) {
+    if (!v.hosts.some((h) => h.alias === alias)) {
+      tests.delete(alias);
+    }
+  }
+}
+
+function keyRow(k: SSHKey): HTMLElement {
+  const status = el("p", { className: "ssh-row-status", role: "status" });
+  const del = smallButton("Delete", () => {
+    if (del.getAttribute("aria-disabled") === "true") {
+      return;
+    }
+    void removeKey(k, status);
+  });
+  if (k.used_by.length > 0) {
+    del.setAttribute("aria-disabled", "true");
+    del.dataset["tooltip"] = `Used by ${names(k.used_by)}`;
+  }
+  const copy = smallButton("Copy public key", () => {
+    void copyClipboard.dispatch(k.public_key);
+  });
+  return el(
+    "div",
+    { className: "ssh-row", "data-key-name": k.name },
+    el(
+      "div",
+      { className: "ssh-row-head" },
+      el("strong", { className: "ssh-row-name" }, k.name),
+      el("span", { className: "ssh-row-chip" }, k.type),
+      el("code", { className: "ssh-row-fp" }, k.fingerprint),
+    ),
+    ...(k.used_by.length > 0
+      ? [el("p", { className: "ssh-row-meta" }, `Used by ${names(k.used_by)}`)]
+      : []),
+    el("code", { className: "ssh-row-pubkey", title: k.public_key }, k.public_key),
+    el("div", { className: "ssh-row-actions" }, copy, del),
+    status,
+  );
+}
+
+async function removeKey(k: SSHKey, status: HTMLElement): Promise<void> {
+  const yes = await confirm({
+    title: `Delete ${k.name}?`,
+    body: `This removes ${k.name} and ${k.name}.pub from ~/.ssh. A machine that only knows this key can no longer be reached, and anything else using it, such as git commit signing, stops working too.`,
+    confirmLabel: "Delete",
+    variant: "destructive",
+  });
+  if (!yes) {
+    return;
+  }
+  const o = await deleteKey.dispatch({ name: k.name }).outcome;
+  if (o.status === "success") {
+    await refreshSSH();
+  } else if (o.status === "error") {
+    status.textContent = failureLine(
+      sshFailureOf(o.error),
+      o.error,
+      "Could not delete the key.",
+    ).text;
+  }
+}
+
+function hostRow(h: SSHHost): HTMLElement {
+  const line = el("div", { className: "ssh-test-line", role: "status" });
+  const test = smallButton("Test connection", () => {
+    void runTest(h);
+  });
+  test.classList.add("ssh-test-btn");
+  const actions = el("div", { className: "ssh-row-actions" }, test);
+  if (!h.hand_written) {
+    actions.append(
+      smallButton("Edit", () => {
+        editHost(h);
+      }),
+      smallButton("Remove", () => {
+        void dropHost(h);
+      }),
+    );
+  }
+  const meta: HTMLElement[] = [];
+  if (h.proxy_jump !== "") {
+    meta.push(el("span", { className: "ssh-row-meta" }, `via ${h.proxy_jump}`));
+  }
+  if (h.key !== "") {
+    meta.push(el("span", { className: "ssh-row-meta" }, h.key));
+  }
+  if (h.hand_written) {
+    meta.push(el("span", { className: "ssh-row-tag" }, "managed in ~/.ssh/config"));
+  }
+  const row = el(
+    "div",
+    { className: "ssh-row", "data-alias": h.alias },
+    el(
+      "div",
+      { className: "ssh-row-head" },
+      el("strong", { className: "ssh-row-name" }, h.alias),
+      el("code", { className: "ssh-row-target" }, target(h)),
+      ...meta,
+    ),
+    ...(h.note === "" ? [] : [el("p", { className: "ssh-row-note" }, h.note)]),
+    actions,
+    line,
+  );
+  paintTest(h.alias, row);
+  return row;
+}
+
+function rowOf(alias: string): HTMLElement | null {
+  const list = maybeEl("ssh-hosts-list");
+  for (const child of list?.children ?? []) {
+    if (child instanceof HTMLElement && child.dataset["alias"] === alias) {
+      return child;
+    }
+  }
+  return null;
+}
+
+function setTest(alias: string, state: TestState | null): void {
+  if (state === null) {
+    tests.delete(alias);
+  } else {
+    tests.set(alias, state);
+  }
+  const row = rowOf(alias);
+  if (row !== null) {
+    paintTest(alias, row);
+  }
+}
+
+function paintTest(alias: string, row: HTMLElement): void {
+  const line = row.querySelector<HTMLElement>(".ssh-test-line");
+  const btn = row.querySelector<HTMLButtonElement>(".ssh-test-btn");
+  if (line === null) {
+    return;
+  }
+  const state = tests.get(alias);
+  if (btn !== null) {
+    btn.disabled = state?.kind === "busy";
+  }
+  if (state === undefined) {
+    line.replaceChildren();
+    return;
+  }
+  switch (state.kind) {
+    case "busy":
+      line.replaceChildren(spinnerEl("spinner-sm"), " ", state.text);
+      return;
+    case "new":
+      line.replaceChildren(...newHostLine(alias, state.scan));
+      return;
+    case "said":
+      if (typeof state.line === "string") {
+        line.replaceChildren(state.line);
+      } else {
+        line.replaceChildren(...state.line);
+      }
+      return;
+  }
+}
+
+function newHostLine(alias: string, scan: SSHScan): Node[] {
+  return [
+    el(
+      "p",
+      {},
+      `First connection to ${scan.host_pattern}. Check these host keys against the ones the host itself shows:`,
+    ),
+    el(
+      "ul",
+      { className: "ssh-test-keys" },
+      ...scan.keys.map((k) =>
+        el("li", {}, el("span", {}, k.type), " ", el("code", {}, k.fingerprint)),
+      ),
+    ),
+    el(
+      "div",
+      { className: "ssh-row-actions" },
+      smallButton("Trust and connect", () => {
+        void trust(alias, scan);
+      }),
+      smallButton("Cancel", () => {
+        setTest(alias, null);
+      }),
+    ),
+  ];
+}
+
+function changedLine(pattern: string): Line {
+  return [
+    `The host at ${pattern} presented a different key than the one pinned in known_hosts, so marotte will not connect or replace it. If the host was reinstalled, remove the old key with `,
+    el("code", {}, `ssh-keygen -R '${pattern}'`),
+    " in the shell, then test again.",
+  ];
+}
+
+function hostOf(alias: string): SSHHost | undefined {
+  return view?.hosts.find((h) => h.alias === alias);
+}
+
+/** Paint a scan, and connect when the host is already pinned. */
+async function afterScan(alias: string, scan: SSHScan): Promise<void> {
+  switch (scan.state) {
+    case "pinned":
+      await check(alias, scan.host_pattern);
+      return;
+    case "new":
+      setTest(alias, { kind: "new", scan });
+      return;
+    case "changed":
+      setTest(alias, { kind: "said", line: changedLine(scan.host_pattern) });
+      return;
+    case "revoked":
+      setTest(alias, {
+        kind: "said",
+        line: `The host at ${scan.host_pattern} presented a key that known_hosts marks as revoked, so marotte will not connect.`,
+      });
+      return;
+    case "unreachable":
+      setTest(alias, {
+        kind: "said",
+        line: withDetail(`No answer from ${scan.host_pattern}.`, scan.detail),
+      });
+      return;
+  }
+}
+
+function failed(
+  alias: string,
+  err: { readonly message: string; readonly status?: number; readonly cause?: unknown },
+): void {
+  setTest(alias, {
+    kind: "said",
+    line: failureLine(sshFailureOf(err), err, "Could not test the connection.").text,
+  });
+}
+
+async function runTest(h: SSHHost): Promise<void> {
+  setTest(h.alias, { kind: "busy", text: "Reading the host key…" });
+  const o = await scanHost.dispatch({ alias: h.alias }).outcome;
+  if (o.status === "success") {
+    await afterScan(h.alias, o.value);
+  } else if (o.status === "error") {
+    failed(h.alias, o.error);
+  } else {
+    setTest(h.alias, null);
+  }
+}
+
+async function trust(alias: string, scan: SSHScan): Promise<void> {
+  setTest(alias, { kind: "busy", text: "Connecting…" });
+  const o = await trustHost.dispatch({ alias, fingerprints: scan.keys.map((k) => k.fingerprint) })
+    .outcome;
+  if (o.status === "success") {
+    await check(alias, o.value.host_pattern);
+    return;
+  }
+  if (o.status !== "error") {
+    setTest(alias, null);
+    return;
+  }
+  const fresh = sshFailureOf(o.error).refusal?.scan;
+  if (fresh === undefined) {
+    failed(alias, o.error);
+  } else {
+    await afterScan(alias, fresh);
+  }
+}
+
+function checkLine(alias: string, pattern: string, c: SSHCheck): Line {
+  switch (c.code) {
+    case "ok": {
+      const user = hostOf(alias)?.user ?? "";
+      return user === "" ? "Connected." : `Connected as ${user}.`;
+    }
+    case "auth_refused":
+      return withDetail(
+        "The host refused the key. Add the public key to the user's authorized_keys.",
+        c.detail,
+      );
+    case "host_key_unknown":
+      return withDetail("known_hosts holds no key for this host; test again to read it.", c.detail);
+    case "host_key_changed":
+      return changedLine(pattern);
+    case "unreachable":
+      return withDetail(`No answer from ${pattern}.`, c.detail);
+    case "failed":
+      return withDetail("The connection failed.", c.detail);
+  }
+}
+
+async function check(alias: string, pattern: string): Promise<void> {
+  setTest(alias, { kind: "busy", text: "Connecting…" });
+  const o = await checkHost.dispatch({ alias }).outcome;
+  if (o.status === "success") {
+    setTest(alias, { kind: "said", line: checkLine(alias, pattern, o.value) });
+  } else if (o.status === "error") {
+    failed(alias, o.error);
+  } else {
+    setTest(alias, null);
+  }
+}
+
+async function dropHost(h: SSHHost): Promise<void> {
+  const yes = await confirm({
+    title: `Remove ${h.alias}?`,
+    body: "Its entry leaves marotte.conf; known_hosts keeps its key.",
+    confirmLabel: "Remove",
+    variant: "destructive",
+  });
+  if (!yes) {
+    return;
+  }
+  const o = await removeHost.dispatch({ alias: h.alias }).outcome;
+  if (o.status === "success") {
+    if (editing === h.alias) {
+      resetHostForm();
+    }
+    await refreshSSH();
+  } else if (o.status === "error") {
+    failed(h.alias, o.error);
+  }
+}
+
+// --- The forms ---
+
+function input(id: string): HTMLInputElement | null {
+  return maybeEl<HTMLInputElement>(id);
+}
+
+function select(id: string): HTMLSelectElement | null {
+  return maybeEl<HTMLSelectElement>(id);
+}
+
+function fieldFor(
+  form: HTMLFormElement,
+  field: string | null,
+): HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | undefined {
+  if (field === null) {
+    return undefined;
+  }
+  return (
+    form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      `[data-field="${field}"]`,
+    ) ?? undefined
+  );
+}
+
+function fillOptions(sel: HTMLSelectElement, options: readonly [string, string][]): void {
+  const keep = sel.value;
+  sel.replaceChildren(...options.map(([value, label]) => el("option", { value }, label)));
+  if (options.some(([value]) => value === keep)) {
+    sel.value = keep;
+  }
+}
+
+function paintHostFormOptions(v: SSHView): void {
+  const key = select("ssh-host-key");
+  const jump = select("ssh-host-jump");
+  if (key !== null) {
+    fillOptions(
+      key,
+      v.keys.map((k) => [k.name, k.name]),
+    );
+  }
+  if (jump !== null) {
+    fillOptions(jump, [
+      ["", "None"],
+      ...v.hosts
+        .filter((h) => h.alias !== editing)
+        .map((h): [string, string] => [h.alias, h.alias]),
+    ]);
+  }
+  const error = maybeEl("ssh-host-error");
+  if (v.keys.length === 0) {
+    hostForm?.setError(NO_KEY, key ?? undefined);
+  } else if (error?.textContent === NO_KEY) {
+    hostForm?.setError(null);
+  }
+  hostForm?.sync();
+}
+
+function setHostMode(alias: string | null): void {
+  editing = alias;
+  const a = input("ssh-host-alias");
+  const cancel = maybeEl<HTMLButtonElement>("ssh-host-cancel");
+  if (a !== null) {
+    a.readOnly = alias !== null;
+  }
+  if (cancel !== null) {
+    cancel.hidden = alias === null;
+  }
+  if (hostForm !== null) {
+    hostForm.button.textContent = alias === null ? "Add host" : "Save host";
+  }
+  if (view !== null) {
+    paintHostFormOptions(view);
+  }
+}
+
+function resetHostForm(): void {
+  for (const id of ["ssh-host-alias", "ssh-host-hostname", "ssh-host-user", "ssh-host-note"]) {
+    const f = input(id);
+    if (f !== null) {
+      f.value = "";
+    }
+  }
+  const port = input("ssh-host-port");
+  if (port !== null) {
+    port.value = "22";
+  }
+  const jump = select("ssh-host-jump");
+  if (jump !== null) {
+    jump.value = "";
+  }
+  hostForm?.setError(null);
+  setHostMode(null);
+}
+
+function editHost(h: SSHHost): void {
+  setHostMode(h.alias);
+  const set = (id: string, value: string): void => {
+    const f = input(id) ?? select(id);
+    if (f !== null) {
+      f.value = value;
+    }
+  };
+  set("ssh-host-alias", h.alias);
+  set("ssh-host-hostname", h.hostname);
+  set("ssh-host-user", h.user);
+  set("ssh-host-port", String(h.port));
+  set("ssh-host-key", h.key);
+  set("ssh-host-jump", h.proxy_jump);
+  set("ssh-host-note", h.note);
+  hostForm?.setError(null);
+  hostForm?.sync();
+  input("ssh-host-hostname")?.focus();
+}
+
+async function submitHost(form: HTMLFormElement): Promise<void> {
+  const value = (id: string): string => (input(id) ?? select(id))?.value ?? "";
+  const o = await saveHost.dispatch({
+    alias: value("ssh-host-alias").trim(),
+    hostname: value("ssh-host-hostname").trim(),
+    user: value("ssh-host-user").trim(),
+    port: Number(value("ssh-host-port")),
+    key: value("ssh-host-key"),
+    proxy_jump: value("ssh-host-jump"),
+    note: value("ssh-host-note"),
+    replace: editing !== null,
+  }).outcome;
+  if (o.status === "success") {
+    resetHostForm();
+    apply(o.value);
+  } else if (o.status === "error") {
+    const f = failureLine(sshFailureOf(o.error), o.error, "Could not save the host.");
+    hostForm?.setError(f.text, fieldFor(form, f.field));
+  }
+}
+
+async function submitKey(
+  form: HTMLFormElement,
+  control: AddForm | null,
+  name: HTMLInputElement,
+  privateKey: HTMLTextAreaElement | null,
+): Promise<void> {
+  const o = await createKey.dispatch({
+    name: name.value.trim(),
+    ...(privateKey === null ? {} : { privateKey: privateKey.value }),
+  }).outcome;
+  if (o.status === "success") {
+    name.value = "";
+    if (privateKey !== null) {
+      privateKey.value = "";
+    }
+    control?.setError(null);
+    await refreshSSH();
+  } else if (o.status === "error") {
+    const fallback =
+      privateKey === null ? "Could not generate the key." : "Could not import the key.";
+    const f = failureLine(sshFailureOf(o.error), o.error, fallback);
+    control?.setError(f.text, fieldFor(form, f.field));
+  }
+}
+
+/** Wire the section's forms, once per page. Reads nothing: the panel's loader does. */
+export function initSSHSection(): void {
+  const genName = input("ssh-generate-name");
+  if (genName?.form != null) {
+    const form = genName.form;
+    generateForm = wireAddForm(form, {
+      onSubmit: () => submitKey(form, generateForm, genName, null),
+    });
+  }
+  const impName = input("ssh-import-name");
+  const impKey = maybeEl<HTMLTextAreaElement>("ssh-import-key");
+  if (impName?.form != null && impKey !== null) {
+    const form = impName.form;
+    importForm = wireAddForm(form, {
+      onSubmit: () => submitKey(form, importForm, impName, impKey),
+    });
+  }
+  const alias = input("ssh-host-alias");
+  if (alias?.form != null) {
+    const form = alias.form;
+    const key = select("ssh-host-key");
+    hostForm = wireAddForm(form, {
+      refuse: () => (view !== null && view.keys.length === 0 ? NO_KEY : null),
+      ...(key === null ? {} : { refuses: key }),
+      onSubmit: () => submitHost(form),
+    });
+    maybeEl("ssh-host-cancel")?.addEventListener("click", () => {
+      resetHostForm();
+    });
+  }
+}
+
+// deadset:ignore DS1004 -- test seam: the module's view, read counter, subscriptions, test lines and form state
+export function _resetForTest(): void {
+  for (const off of unsubscribe) {
+    off();
+  }
+  unsubscribe = [];
+  view = null;
+  issued = 0;
+  tests.clear();
+  editing = null;
+  generateForm = null;
+  importForm = null;
+  hostForm = null;
+}

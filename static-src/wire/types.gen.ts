@@ -132,6 +132,14 @@ export type RunWaitAfter = "running" | "starting" | "next" | "turns" | "held" | 
 
 export type RunWant = "either" | "prompt";
 
+export type SSHCheckCode = "ok" | "auth_refused" | "host_key_unknown" | "host_key_changed" | "unreachable" | "failed";
+
+export type SSHProblemCode = "config_unreadable" | "managed_block_skipped";
+
+export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "key_exists" | "unknown_key" | "key_in_use" | "config_unreadable" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved";
+
+export type SSHScanState = "new" | "pinned" | "changed" | "revoked" | "unreachable";
+
 export type SafetyStatus = "idle" | "formalizing" | "evaluating" | "blocked" | "error";
 
 export type SegmentKind = "content" | "reasoning" | "tool_title" | "tool_diff" | "tool_denial" | "tool_input" | "tool_output" | "steer" | "prompt" | "plan" | "attachment" | "turn_failure" | "wake";
@@ -818,7 +826,7 @@ export interface ConfigTemplateResponse {
 }
 
 /**
- * ConfiguredForge is one connection as Sources lists it. Error is present
+ * ConfiguredForge is one connection as Settings → Integrations lists it. Error is present
  * exactly when Status is not connected.
  */
 export interface ConfiguredForge {
@@ -4422,6 +4430,89 @@ export interface RunsHealthResponse {
   summary: string;
   lines: string[];
   runs: RunHealthRow[];
+}
+
+/** CheckResult is the result of a test login; Detail is ssh's last stderr line. */
+export interface SSHCheck {
+  code: SSHCheckCode;
+  detail: string;
+}
+
+/**
+ * Host is one alias ssh resolves. A managed host has Key set and IdentityFile is that key's path; a hand-written
+ * one has Key "" and IdentityFile as its config line spells it.
+ */
+export interface SSHHost {
+  alias: string;
+  hostname: string;
+  user: string;
+  key: string;
+  identity_file: string;
+  proxy_jump: string;
+  note: string;
+  port: number;
+  hand_written: boolean;
+}
+
+/** HostInput is a request to add a managed host, or with Replace to change an existing one. */
+export interface SSHHostInput {
+  alias: string;
+  hostname: string;
+  user: string;
+  key: string;
+  proxy_jump: string;
+  note: string;
+  port: number;
+  replace: boolean;
+}
+
+/** HostKey is one host key, by type and SHA256 fingerprint. */
+export interface SSHHostKey {
+  type: string;
+  fingerprint: string;
+}
+
+/** Key is one key pair in the SSH directory, described by its public half only. */
+export interface SSHKey {
+  name: string;
+  type: string;
+  fingerprint: string;
+  /** PublicKey is the .pub file's line. */
+  public_key: string;
+  used_by: string[];
+}
+
+/** Problem is one part of the SSH directory a View leaves out. */
+export interface SSHProblem {
+  code: SSHProblemCode;
+  subject: string;
+}
+
+/**
+ * Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a removal (jump_in_use,
+ * key_in_use); Scan is the fresh scan behind a state_moved trust.
+ */
+export interface SSHRefusal {
+  scan?: SSHScan;
+  error: string;
+  code: SSHRefusalCode;
+  used_by?: string[];
+}
+
+/** Scan is the host keys one alias presented. HostPattern is the name ssh looks the host up by in known_hosts. */
+export interface SSHScan {
+  state: SSHScanState;
+  host_pattern: string;
+  /** Detail is ssh's last stderr line when no key was read. */
+  detail: string;
+  keys: SSHHostKey[];
+}
+
+/** View is everything Settings → Integrations → SSH hosts shows. No field carries private key bytes. */
+export interface SSHView {
+  keys: SSHKey[];
+  hosts: SSHHost[];
+  problems: SSHProblem[];
 }
 
 /**

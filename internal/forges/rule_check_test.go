@@ -132,7 +132,7 @@ func TestSaveRefusesUnreadableRepo(t *testing.T) {
 	t.Run("a credential that needs a reconnect", func(t *testing.T) {
 		core := &ruleCheckCore{affErr: &forgeapi.Error{Kind: forgeapi.KindUnauthorized, Code: forgeapi.CodeReconnectRequired}}
 		fe := refusal(t, recordManager(t, core).CheckEventRule(t.Context(), eventSpec(launchrule.KindPROpened)))
-		if fe.Unavailable || fe.Text != "github.com asks you to reconnect in Sources" {
+		if fe.Unavailable || fe.Text != "github.com asks you to reconnect in Settings → Integrations" {
 			t.Errorf("refusal = %+v, want the reconnect sentence", fe)
 		}
 	})
@@ -178,16 +178,16 @@ func TestSaveRefusesSignedOutConnection(t *testing.T) {
 		ev := eventSpec(launchrule.KindRunConcluded)
 		ev.Connection = MakeID(KindGitHub, "ghe.example.test")
 		fe := refusal(t, recordManager(t, &ruleCheckCore{}).CheckEventRule(t.Context(), ev))
-		if fe.Unavailable || fe.Text != "Connect ghe.example.test in Sources first" {
-			t.Errorf("refusal = %+v, want Connect ghe.example.test in Sources first", fe)
+		if fe.Unavailable || fe.Text != "Connect ghe.example.test in Settings → Integrations first" {
+			t.Errorf("refusal = %+v, want Connect ghe.example.test in Settings → Integrations first", fe)
 		}
 	})
 	t.Run("persistence unusable", func(t *testing.T) {
 		m := recordManager(t, &ruleCheckCore{})
 		widenStore(t, m)
 		fe := refusal(t, m.CheckEventRule(t.Context(), eventSpec(launchrule.KindRunConcluded)))
-		if fe.Unavailable || fe.Text != "Connect github.com in Sources first" {
-			t.Errorf("refusal = %+v, want Connect github.com in Sources first", fe)
+		if fe.Unavailable || fe.Text != "Connect github.com in Settings → Integrations first" {
+			t.Errorf("refusal = %+v, want Connect github.com in Settings → Integrations first", fe)
 		}
 	})
 }

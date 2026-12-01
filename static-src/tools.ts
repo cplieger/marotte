@@ -36,7 +36,7 @@ import { sigChanged, wireSignature } from "./paint-sig.js";
 import { relativeTime } from "./relative-time.js";
 import { classify, emptyNote, type Nouns } from "./textsearch/copy.js";
 import { error as toastError, errorWithAction } from "./toast.js";
-import { openGitView, openSettingsView } from "./tabs.js";
+import { openSettingsView } from "./tabs.js";
 import {
   accountRaisesLimit,
   bodyRateLimit,
@@ -1265,7 +1265,7 @@ function jobHeadline(job: Job): string {
 }
 
 /** Tell the reader GitHub's rate limit stopped a tools request. When an account
- *  is the fix, the notice opens Git -> Sources in-app. */
+ *  is the fix, the notice opens Settings -> Integrations in-app. */
 function reportRateLimit(limit: GitHubRateLimit): void {
   const text = rateLimitText(limit);
   if (!accountRaisesLimit(limit)) {
@@ -1275,7 +1275,7 @@ function reportRateLimit(limit: GitHubRateLimit): void {
   errorWithAction(text, {
     label: "Connect GitHub",
     onClick: () => {
-      void openGitView("sources");
+      void openSettingsView("integrations");
     },
   });
 }

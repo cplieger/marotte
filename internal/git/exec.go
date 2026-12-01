@@ -77,7 +77,7 @@ var authHeaderPattern = regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|toke
 const maxClientOutputBytes = 64 * 1024
 
 // maxRemoteURLBytes bounds a single-line value a human makes a decision from —
-// the remote URL in the Sources row. Short, because anything longer is not a
+// a repository's remote URL. Short, because anything longer is not a
 // remote URL.
 const maxRemoteURLBytes = 512
 
