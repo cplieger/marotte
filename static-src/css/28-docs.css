@@ -163,9 +163,8 @@
 
 /* --- Workflows tab -------------------------------------------------------- */
 
-/* Cancel is a stop and an orphaned schedule's Delete removes it: both read as
-   destructive, same as every other danger control. */
-.recipe-run-btn.danger,
+/* An orphaned schedule's Delete removes it, so it reads as destructive, same as
+   every other danger control. */
 .recipe-sched-delete-btn {
   color: var(--c-red);
   border-color: color-mix(in oklch, var(--c-red) 40%, transparent);
@@ -176,41 +175,7 @@
   }
 }
 
-/* The inline input form: the `.entry-detail` region under its row, deliberately
-   not a modal. One labelled field per declared input, the run's picks, its
-   plan, then Launch. The region is
-   the box, so the form carries only its inset, on the row's own inline inset so
-   the fields align with the title above them. */
-.recipe-input-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-  align-items: end;
-  padding: var(--sp-3) var(--sp-4);
-}
-
-/* The read-only plan, on a line of its own in front of Launch. Capped at about
-   eight tree rows and scrolled past that, so a long recipe cannot push Launch
-   off-screen. */
-.recipe-plan {
-  flex: 1 0 100%;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-  min-inline-size: 0;
-}
-
-.recipe-plan-head {
-  font-size: var(--fs-form-label);
-  color: var(--c-text-secondary);
-}
-
-.recipe-plan-steps {
-  max-block-size: calc(8 * var(--row-tap));
-  overflow-y: auto;
-}
-
-.recipe-input-label {
+.memories-label {
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
@@ -219,9 +184,7 @@
   font-family: var(--font-mono);
 }
 
-/* `--btn-h`: the field shares its row with the form's own full-size Launch
-   button, and every control in one row takes one height. */
-.recipe-input {
+.memories-input {
   min-width: 14rem;
   min-block-size: var(--field-h);
   padding: var(--sp-1) var(--sp-2);
@@ -238,8 +201,7 @@
   }
 }
 
-/* The run's Model and Effort selects, on the input form and the schedule form.
-   Labelled like the form's input fields; `hidden` needs its own rule, since
+/* A launch rule's Model and Effort selects. `hidden` needs its own rule, since
    the field sets `display`. */
 .run-picks {
   display: flex;
@@ -304,7 +266,7 @@
   display: none;
 }
 
-/* The Run when… and agent Run panels; anchored-popover.ts sets --popover-room. */
+/* The Run when… panel; anchored-popover.ts sets --popover-room. */
 .sched-popup {
   min-width: min(17rem, 100vw - 4 * var(--sp-4));
   max-inline-size: min(32rem, 100vw - 4 * var(--sp-4));
@@ -318,23 +280,6 @@
   box-shadow:
     var(--shadow-ambient),
     0 0.5rem 1.5rem oklch(0% 0 none / 30%);
-}
-
-.agent-run-form {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--sp-2);
-  /* The width lives on the form so the panel's cap can shrink it: a min-size on the
-     field would push it out of a narrower panel. */
-  inline-size: 20rem;
-  max-inline-size: 100%;
-}
-
-.agent-run-prompt {
-  inline-size: 100%;
-  resize: vertical;
-  font-family: inherit;
 }
 
 .sched-picker {
@@ -720,7 +665,7 @@
   font-family: var(--font-sans);
 }
 
-.memories-field > .recipe-input {
+.memories-field > .memories-input {
   min-width: 0;
   width: 100%;
 }

@@ -16,7 +16,6 @@ const {
   setSupervisedDispatch,
   setMessagingDispatch,
   compactDispatch,
-  launchDispatch,
   recipesDispatch,
   submitPrompt,
   sendPromptTo,
@@ -39,7 +38,6 @@ const {
   setSupervisedDispatch: vi.fn(),
   setMessagingDispatch: vi.fn(),
   compactDispatch: vi.fn(),
-  launchDispatch: vi.fn(),
   recipesDispatch: vi.fn(),
   submitPrompt: vi.fn(),
   sendPromptTo: vi.fn(),
@@ -125,7 +123,6 @@ vi.mock("./actions/chat.js", () => ({
 vi.mock("./actions/messages.js", () => ({ copyClipboard: { dispatch: copyDispatch } }));
 vi.mock("./chat-export.js", () => ({ downloadChatExport }));
 vi.mock("./actions/runs.js", () => ({
-  launchRun: { dispatch: launchDispatch },
   loadRecipes: { dispatch: recipesDispatch },
 }));
 // submit.ts alone decides prompt-versus-steer, so the goal row goes through it; the lower
@@ -591,11 +588,10 @@ describe("set a goal", () => {
   });
 
   // No recipe route: a launch by source ran to 200 iterations whatever was asked.
-  it("launches no run and fetches no recipe", async () => {
+  it("fetches no recipe and opens no run", async () => {
     const { card } = await mountMenu();
     setGoal(card, "ship it", "5");
     expect(recipesDispatch).not.toHaveBeenCalled();
-    expect(launchDispatch).not.toHaveBeenCalled();
     expect(openRunView).not.toHaveBeenCalled();
   });
 

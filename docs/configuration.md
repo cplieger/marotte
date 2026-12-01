@@ -90,7 +90,7 @@ A workflow can also start itself on a schedule or when something happens on a fo
 
 ## Starting a workflow run from a script
 
-A script can start a run with `POST /api/runs`, the same request the **Run** button on the **Workflows** panel sends. With no `chat_id`, the run belongs to no chat and shows under **Runs** in the sidebar. With `chat_id`, it starts as a run that chat's agent started: it shows in that chat, its notifications name the chat, and kiro-cli wakes the chat's agent when the run ends, which starts a reply in that chat. kiro-cli also passes the agent a note when a loop in the run stops at its pass limit. Take the chat's id from its address, `/chat/<id>`, or from the `ref` of its `chat` tab in `GET /api/tabs`; it is not the session ID the agent's shell carries as `KIRO_SESSION_ID`. Take `source` from `GET /api/recipes`.
+A script can start a run with `POST /api/runs`. With no `chat_id`, the run belongs to no chat and shows under **Runs** in the sidebar. With `chat_id`, it starts as a run that chat's agent started: it shows in that chat, its notifications name the chat, and kiro-cli wakes the chat's agent when the run ends, which starts a reply in that chat. kiro-cli also passes the agent a note when a loop in the run stops at its pass limit. Take the chat's id from its address, `/chat/<id>`, or from the `ref` of its `chat` tab in `GET /api/tabs`; it is not the session ID the agent's shell carries as `KIRO_SESSION_ID`. Take `source` from `GET /api/recipes`.
 
 ```sh
 curl -X POST http://127.0.0.1:9847/api/runs \

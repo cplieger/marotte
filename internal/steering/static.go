@@ -279,7 +279,7 @@ func writeUIGuide(b *strings.Builder, workDir, configDir string) {
 	b.WriteString("- Settings → Custom instructions: \"Global instructions\" (the textarea IS `custom.md`, ")
 	b.WriteString("autosaved) and \"Knowledge bases\"\n")
 	b.WriteString("- \"Kiro docs\" (`/docs`): Steering, Skills, Prompts, Agents, Specs, Hooks (enable/disable toggle, ")
-	b.WriteString("open, delete), Workflows (\"Run\" ⇄ \"Cancel\" a recipe with its inputs, \"Schedule\" it), Memories ")
+	b.WriteString("open, delete), Workflows (\"Run when…\" schedules a recipe or starts it on a forge event; nothing launches a run here), Memories ")
 	b.WriteString("(review and delete; hidden while the Memory setting is Off, and `/memories` then says so), Powers\n")
 	b.WriteString("- \"History\" (`/history`, the sidebar's foot row; it opens in the main area, not as a tab): previous chats and workflow runs from kiro-cli's own inventory, ")
 	b.WriteString("a \"Search conversations…\" box that searches every chat file, open to resume, \"Delete\"\n")
