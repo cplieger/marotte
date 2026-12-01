@@ -161,8 +161,8 @@ func (c *idempotencyCache) begin(key string) (*idempotencyEntry, bool) {
 	return nil, false
 }
 
-// complete replaces the in-flight marker with a cached response (status < 500, within the
-// body cap). The body is copied so the handler's buffer cannot alias it.
+// complete replaces the in-flight marker with a cached response. The body is copied so the
+// handler's buffer cannot alias it.
 func (c *idempotencyCache) complete(key string, status int, ct string, body []byte) {
 	cp := slices.Clone(body)
 	c.mu.Lock()
@@ -171,9 +171,9 @@ func (c *idempotencyCache) complete(key string, status int, ct string, body []by
 }
 
 // abort clears an in-flight marker without storing a completed entry,
-// so a retry can re-execute. Used for 5xx and over-cap responses, and
-// as the defer-driven safety net if the handler panics. Never clobbers
-// a completed entry (in case complete already ran).
+// so a retry can re-execute. It is also the defer-driven safety net if
+// the handler panics. Never clobbers a completed entry (in case complete
+// already ran).
 func (c *idempotencyCache) abort(key string) {
 	c.mu.Lock()
 	if e, ok := c.entries[key]; ok && e.inflight {
@@ -238,9 +238,9 @@ func (c *idempotencyCache) middleware(next http.Handler) http.Handler {
 		next.ServeHTTP(cw, r)
 		settled = true
 
-		// Cache only deterministic outcomes (<500) within the cap; a 5xx stays retryable.
-		if cw.rec.Status() < 500 && !cw.overflow {
-			c.complete(ck, cw.rec.Status(), cw.Header().Get("Content-Type"), cw.buf.Bytes())
+		// Cache only deterministic outcomes (<500) within the cap; a 5xx stays retryable, and so does a 429, which asks for the retry.
+		if st := cw.rec.Status(); st < 500 && st != http.StatusTooManyRequests && !cw.overflow {
+			c.complete(ck, st, cw.Header().Get("Content-Type"), cw.buf.Bytes())
 		} else {
 			c.abort(ck)
 		}

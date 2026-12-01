@@ -83,9 +83,6 @@ func TestHandleKiroRescanReportsTheResultingReadiness(t *testing.T) {
 			if got := strings.TrimSpace(rec.Body.String()); got != tc.wantBody {
 				t.Errorf("body = %q, want %q", got, tc.wantBody)
 			}
-			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
-				t.Errorf("Cache-Control = %q, want no-store: a rescan verdict is never valid a moment later", got)
-			}
 		})
 	}
 }

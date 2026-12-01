@@ -23,6 +23,7 @@ import type {
 
 import { RATE_LIMITED } from "../tool-rate-limit.js";
 import { decodeJobResponse } from "../wire/decoders.gen.js";
+import { seg } from "../path-segment.js";
 
 /** POST /api/tools fields. Only the name is required; the server fills the rest from the catalog. */
 export interface CreateToolRequest {
@@ -75,7 +76,7 @@ export const installTool = apiAction<{ name: string }, JobResponse>({
   idempotencyKey: true,
   request: ({ name }) => ({
     method: "POST",
-    path: `/api/tools/${encodeURIComponent(name)}/install`,
+    path: `/api/tools/${seg(name)}/install`,
     body: {},
   }),
   decode: (data) => decodeJobResponse(data),
@@ -122,7 +123,7 @@ export const patchTool = apiAction<
   retry: RETRY_STANDARD,
   request: ({ name, ...body }) => ({
     method: "PATCH",
-    path: `/api/tools/${encodeURIComponent(name)}`,
+    path: `/api/tools/${seg(name)}`,
     body,
   }),
   decode: (data) => data ?? {},
@@ -147,7 +148,7 @@ export const deleteTool = apiAction<{ name: string; force?: boolean }, DeleteToo
   idempotencyKey: true,
   request: ({ name, force }) => ({
     method: "DELETE",
-    path: `/api/tools/${encodeURIComponent(name)}${force === true ? "?force=1" : ""}`,
+    path: `/api/tools/${seg(name)}${force === true ? "?force=1" : ""}`,
   }),
   // Callers never see undefined on an empty-body 2xx.
   decode: (data) => data ?? {},
@@ -163,6 +164,8 @@ async function runEnsure(
   signal: AbortSignal,
   ctx?: ActionContext,
 ): Promise<JobResponse> {
+  // Before the create POST, so a name the fallback paths would refuse sends nothing.
+  const toolSeg = seg(args.name);
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (ctx?.idempotencyKey !== undefined) {
     headers[IDEMPOTENCY_HEADER] = ctx.idempotencyKey;
@@ -182,10 +185,10 @@ async function runEnsure(
   // An already-manifested name 400s -> plain install; a disabled template 409s -> enable (PATCH).
   let res = await send("POST", "/api/tools", { name: args.name });
   if (res.status === 400) {
-    res = await send("POST", `/api/tools/${encodeURIComponent(args.name)}/install`, {});
+    res = await send("POST", `/api/tools/${toolSeg}/install`, {});
   }
   if (res.status === 409) {
-    res = await send("PATCH", `/api/tools/${encodeURIComponent(args.name)}`, { disabled: false });
+    res = await send("PATCH", `/api/tools/${toolSeg}`, { disabled: false });
   }
   let parsed: unknown;
   try {
@@ -302,7 +305,7 @@ export const cancelToolJob = apiAction<{ id: string }>({
   idempotencyKey: true,
   request: ({ id }) => ({
     method: "POST",
-    path: `/api/tools/jobs/${encodeURIComponent(id)}/cancel`,
+    path: `/api/tools/jobs/${seg(id)}/cancel`,
     body: {},
   }),
   error: "Could not cancel job",

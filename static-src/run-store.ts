@@ -38,6 +38,7 @@ import {
   type ClassifiedRunNodeStatus,
   type ClassifiedRunStatus,
 } from "./run-status.js";
+import { isSegmentRefusal, seg } from "./path-segment.js";
 
 /** One node of KAS's execution tree, from `state.root`. */
 export interface RunNode {
@@ -1147,7 +1148,7 @@ export function rereadRun(workflowID: string): void {
 
 /** The URL of a read in `shape`; a tree read with a `since` revision asks only what changed. */
 function readURL(workflowID: string, shape: RunShape, since: number | undefined): string {
-  const url = `/api/runs/${encodeURIComponent(workflowID)}`;
+  const url = `/api/runs/${seg(workflowID)}`;
   switch (shape) {
     case "header":
       return `${url}?view=header`;
@@ -1233,6 +1234,12 @@ async function fetchRun(workflowID: string): Promise<void> {
     } else {
       failed = r.status;
     }
+  } catch (e) {
+    if (!isSegmentRefusal(e)) {
+      throw e;
+    }
+    // An id seg refuses names no run, so it settles as the 404 would, with no retry.
+    failed = RUN_GONE_STATUS;
   } finally {
     inFlight.delete(workflowID);
     dropped = forgotten.delete(workflowID);

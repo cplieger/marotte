@@ -7,6 +7,7 @@ import { apiAction, retryNetwork, RETRY_STANDARD } from "./index.js";
 import type { LaunchRulesResponse, LaunchRuleView } from "../launch-rule-types.js";
 import type { RunDefaults } from "../run-defaults-picker.js";
 import { serverSentence } from "./server-sentence.js";
+import { seg } from "../path-segment.js";
 
 export const loadLaunchRules = apiAction<
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
@@ -39,8 +40,7 @@ const saveDedupe = (a: LaunchRuleBody): string =>
 function saveRequest(a: LaunchRuleBody): RequestSpec {
   return {
     method: a.id === undefined ? "POST" : "PUT",
-    path:
-      a.id === undefined ? "/api/launch-rules" : `/api/launch-rules/${encodeURIComponent(a.id)}`,
+    path: a.id === undefined ? "/api/launch-rules" : `/api/launch-rules/${seg(a.id)}`,
     body: {
       source: a.source,
       enabled: a.enabled,
@@ -80,7 +80,7 @@ export const saveEventRule = apiAction<LaunchRuleBody, LaunchRuleView>({
 export const deleteLaunchRule = apiAction<string, { ok: boolean }>({
   name: "launch-rules.delete",
   effect: "write",
-  request: (id) => ({ method: "DELETE", path: `/api/launch-rules/${encodeURIComponent(id)}` }),
+  request: (id) => ({ method: "DELETE", path: `/api/launch-rules/${seg(id)}` }),
   error: "Could not remove the rule",
 });
 
@@ -90,7 +90,7 @@ export const dismissGap = apiAction<string, LaunchRuleView>({
   effect: "write",
   request: (id) => ({
     method: "POST",
-    path: `/api/launch-rules/${encodeURIComponent(id)}/dismiss-gap`,
+    path: `/api/launch-rules/${seg(id)}/dismiss-gap`,
   }),
   error: (_args, err) => serverSentence(err) ?? "Could not dismiss the gap",
 });

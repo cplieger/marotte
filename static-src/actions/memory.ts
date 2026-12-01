@@ -4,6 +4,7 @@
 import { API_TIMEOUT_MS, apiAction, defineAction } from "./index.js";
 import { readDownload } from "./download.js";
 import { stillOr } from "./still-applying.js";
+import { seg } from "../path-segment.js";
 
 const MEMORY_API = "/api/memory";
 
@@ -26,7 +27,7 @@ export const updateMemory = apiAction<UpdateArgs>({
   dedupe: (args) => `memory.update:${args.id}`,
   request: ({ id, edit }) => ({
     method: "PATCH",
-    path: `${MEMORY_API}/${encodeURIComponent(id)}`,
+    path: `${MEMORY_API}/${seg(id)}`,
     body: edit,
   }),
   error: stillOr("saving the memory", "Couldn't save the memory"),
@@ -42,7 +43,7 @@ export const deleteMemory = apiAction<DeleteArgs>({
   dedupe: (args) => `memory.delete:${args.id}`,
   request: ({ id }) => ({
     method: "DELETE",
-    path: `${MEMORY_API}/${encodeURIComponent(id)}`,
+    path: `${MEMORY_API}/${seg(id)}`,
   }),
   error: stillOr("deleting the memory", "Couldn't delete the memory"),
 });

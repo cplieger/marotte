@@ -45,3 +45,43 @@ describe("send's failure event", () => {
     expect(failed).toEqual([{ chatID: "c1", chatName: "Fix the parser", message: "at capacity" }]);
   });
 });
+
+describe("the command request", () => {
+  it("asks for JSON and does not follow a redirect", async () => {
+    const calls: RequestInit[] = [];
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+      calls.push(init);
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    });
+
+    await send({ type: "cancel", chat_id: "c1" });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.redirect).toBe("manual");
+    expect(new Headers(calls[0]?.headers).get("Accept")).toBe("application/json");
+  });
+
+  it("fails a redirected command with its error", async () => {
+    // fetch with redirect "manual" answers a 3xx as this opaque, status-0 response.
+    const opaque = {
+      type: "opaqueredirect",
+      ok: false,
+      status: 0,
+      json: () => Promise.reject(new SyntaxError("opaque")),
+    };
+    vi.stubGlobal("fetch", () => Promise.resolve(opaque));
+    const failed: { message: string }[] = [];
+    const off = onBus(BUS_COMMAND_FAILED, (p) => failed.push(p));
+
+    const r = await send({ type: "cancel", chat_id: "c1" });
+    off();
+
+    expect(r).toMatchObject({
+      ok: false,
+      status: 0,
+      code: "redirect",
+      error: "Request redirected",
+    });
+    expect(failed.map((p) => p.message)).toEqual(["Request redirected"]);
+  });
+});

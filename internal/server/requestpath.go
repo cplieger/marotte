@@ -17,6 +17,11 @@ import (
 // which stays unguarded because a browser legitimately follows its cleaning redirect.
 const apiPathPrefix = "/api/"
 
+// isAPIPath reports whether p is the API subtree, its bare root included.
+func isAPIPath(p string) bool {
+	return p == "/api" || strings.HasPrefix(p, apiPathPrefix)
+}
+
 // msgNonCanonicalPath is the refusal. It names the CLASS, not the caller-controlled path.
 const msgNonCanonicalPath = "non-canonical request path"
 

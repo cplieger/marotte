@@ -62,9 +62,6 @@ func TestToolsAPI_SaysWhyWhileTheEngineIsDown(t *testing.T) {
 	if body.Code != errCodeToolsUnavailable || body.Error != "tools.json is invalid: manifest version 1, want 2" {
 		t.Errorf("GET /api/tools body = %+v, want code %q and the source's reason", body, errCodeToolsUnavailable)
 	}
-	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
-		t.Errorf("Cache-Control on the refusal = %q, want no-store", got)
-	}
 }
 
 func TestToolsAPI_ServesAnEngineThatCameUpAfterTheRoutesWereMounted(t *testing.T) {

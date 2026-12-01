@@ -6,20 +6,21 @@
 import { el } from "@cplieger/reactive";
 
 import { exportFilename } from "./export-filename.js";
+import { isSegment, seg } from "./path-segment.js";
 
 function chatExportURL(chatID: string, format: "md" | "json"): string {
-  return `/api/chats/${encodeURIComponent(chatID)}/export?format=${format}`;
+  return `/api/chats/${seg(chatID)}/export?format=${format}`;
 }
 
 /** Trigger a browser download of chatID's transcript in the given format
  *  (default Markdown). Uses a transient same-origin anchor click. No-op for
- *  an empty chatID. */
+ *  a chatID seg refuses. */
 export function downloadChatExport(
   chatID: string,
   name: string,
   format: "md" | "json" = "md",
 ): void {
-  if (chatID === "") {
+  if (!isSegment(chatID)) {
     return;
   }
   const a = el("a", {

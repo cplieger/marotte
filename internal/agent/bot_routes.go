@@ -24,7 +24,7 @@ func (rt *Runtime) registerBotRoutes(mux *http.ServeMux) {
 }
 
 // handleBotSetup serves GET /api/bots/{id}: the Bot's setup from its record, with its memory file's size and last
-// write while memory is on, and the rule engine's in-memory facts on it. Never cached: it is a configuration read.
+// write while memory is on, and the rule engine's in-memory facts on it.
 func (rt *Runtime) handleBotSetup(w http.ResponseWriter, r *http.Request) {
 	c, ok := rt.botRecord(w, r)
 	if !ok {
@@ -42,7 +42,6 @@ func (rt *Runtime) handleBotSetup(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Memory = &marotte.BotMemoryStat{Bytes: read.Bytes, UpdatedAt: unixMilliOrZero(&read)}
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	httpserver.WriteJSON(w, out)
 }
 

@@ -228,6 +228,18 @@ describe("mountJobsTracker", () => {
     expect(dialog()?.querySelector("header")?.textContent).toBe("Output of sleep 8");
   });
 
+  it.each(["", ".", ".."])("reads no output for a job id of %j and says it failed", (id) => {
+    mountJobsTracker();
+    applyJobUpdate("c1", job(id));
+
+    rows()[0]?.querySelector<HTMLButtonElement>(".jobs-tracker-show")?.click();
+
+    expect(document.querySelector(".job-output-status")?.textContent).toBe(
+      "kiro-cli did not read the job's output.",
+    );
+    expect(requests.filter((r) => r.path.endsWith("/output"))).toEqual([]);
+  });
+
   it("shows a failed read in the modal", async () => {
     answer = () =>
       Response.json({ error: "kiro-cli did not read the job's output." }, { status: 502 });

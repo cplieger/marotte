@@ -91,10 +91,23 @@ export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
       action.cancel();
     },
     dispatch: (args, opts) =>
-      request(args).method === "GET"
+      buildsGet(request, args)
         ? action.dispatch(args, { ...opts, signal: readSignal(opts?.signal) })
         : action.dispatch(args, opts),
   };
+}
+
+/** Whether `request` builds a GET for `args`. A throwing `request` (a refused path segment) is not
+ *  one, so the throw reaches the library's own call, which settles the dispatch as its error. */
+function buildsGet<TArgs>(
+  request: (args: TArgs) => { readonly method?: string },
+  args: TArgs,
+): boolean {
+  try {
+    return request(args).method === "GET";
+  } catch {
+    return false;
+  }
 }
 
 type TransportDefinition<TArgs, TOp> = Parameters<typeof libTransportAction<TArgs, TOp>>[0];

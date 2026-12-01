@@ -3,6 +3,7 @@ import { join } from "@cplieger/keyenc";
 import { apiGetTypedOrError } from "./api-client.js";
 import { decodeRunStepCapture, decodeRunStepTranscript } from "./wire/decoders.gen.js";
 import { runStepCaptureURL, runStepURL } from "./actions/runs.js";
+import { isSegment, isSegmentRefusal } from "./path-segment.js";
 import {
   mergeRunOpenEntries,
   appendRunEntry,
@@ -66,7 +67,7 @@ export function stepCapture(workflowID: string, nodePath: string): string | unde
 /** Ask once for a step's whole captured output. The answer bumps `stepTranscriptVersion`. */
 export function requestStepCapture(workflowID: string, nodePath: string): void {
   const key = readKey(workflowID, nodePath);
-  if (workflowID === "" || nodePath === "" || captures.has(key)) {
+  if (!isSegment(workflowID) || !isSegment(nodePath) || captures.has(key)) {
     return;
   }
   captures.set(key, null);
@@ -144,9 +145,10 @@ async function fetchStep(key: string, workflowID: string, nodePath: string): Pro
     const r = await apiGetTypedOrError(runStepURL(workflowID, nodePath), decodeRunStepTranscript);
     data = r.ok ? r.data : null;
     verdict = data === null ? failedRead(r.status) : { state: data.state };
-  } catch {
-    // A THROW never reached the server, so it takes the transient verdict via status 0.
-    verdict = failedRead(0);
+  } catch (e) {
+    // seg's refusal settles like the server's 400 for that path; any other THROW never reached
+    // the server, so it takes the transient verdict via status 0.
+    verdict = isSegmentRefusal(e) ? { state: "unaddressable" } : failedRead(0);
   }
   // One batch for the answer's entries and the version bump, so a reader of the log repaints once
   // per answer: a write per entry repaints the run page once per entry.

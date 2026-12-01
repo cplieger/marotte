@@ -2,7 +2,6 @@ package server
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/cplieger/marotte/internal/httpreply"
 )
@@ -12,7 +11,7 @@ import (
 // origin away from side-effecting GETs and the shell WebSocket. An absent header passes.
 func fetchMetadataGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, apiPathPrefix) {
+		if isAPIPath(r.URL.Path) {
 			switch r.Header.Get("Sec-Fetch-Site") {
 			case "cross-site", "same-site":
 				logOriginRefusal(r, "fetch-metadata", "cross-site API request")

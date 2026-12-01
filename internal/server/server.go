@@ -460,8 +460,23 @@ var unknownEndpoint = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Reque
 	httpreply.NotFound(w, msgUnknownAPIEndpoint)
 })
 
+// apiNoStore marks every /api answer uncacheable; a handler that sets Cache-Control itself still
+// wins. Scoped by path so a non-API answer keeps its own policy, none included. The cleaned path
+// counts too, as in canonicalAPIPath, so that gate's 400 for /x/../api/version carries it.
+func apiNoStore(next http.Handler) http.Handler {
+	noStore := httpserver.NoStore()(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		clean, _ := httpserver.CanonicalRequestPath(r.URL.Path)
+		if isAPIPath(r.URL.Path) || isAPIPath(clean) {
+			noStore.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // middlewareStack returns the middleware wrapping the route mux, OUTERMOST FIRST: access log,
-// recovery, security (CSP + ALLOWED_HOSTS + CSRF), notify-token confinement, Fetch Metadata, the no-engine-wait read mark, canonical path, compression,
+// /api no-store, recovery, security (CSP + ALLOWED_HOSTS + CSRF), notify-token confinement, Fetch Metadata, the no-engine-wait read mark, canonical path, compression,
 // dedup. A method so the ORDER, a security property, is assertable without a port.
 func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []httpserver.Middleware {
 	return []httpserver.Middleware{
@@ -477,6 +492,8 @@ func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []htt
 			// A preview path carries a 12h bearer token, so it logs as the route template.
 			httpserver.WithTemplatePathsUnder(preview.PathPrefix),
 		),
+		// OUTSIDE every gate, so each gate's refusal carries it too.
+		apiNoStore,
 		httpserver.Recoverer(),
 		func(next http.Handler) http.Handler { return securityMiddleware(cspPolicy, s.hostPolicy, next) },
 		confineNotifyToken(s.notifyGate),

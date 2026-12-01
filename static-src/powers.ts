@@ -21,6 +21,7 @@ import { confirm as confirmDialog } from "./confirm.js";
 import { installPower, uninstallPower } from "./actions/powers.js";
 import { onSSE } from "./bus.js";
 import { engineRead, type EngineRead } from "./engine-read.js";
+import { isSegment, seg } from "./path-segment.js";
 
 export interface PowerRow {
   readonly name: string;
@@ -466,10 +467,10 @@ export function serverSentence(list: ServerList | null): string {
 }
 
 async function installOne(p: PowerRow): Promise<void> {
-  const servers = await apiGetTyped(
-    `/api/powers/${encodeURIComponent(p.name)}/servers`,
-    decodeServers,
-  );
+  // A name seg refuses reads as unknown servers; the install action then reports the refusal.
+  const servers = isSegment(p.name)
+    ? await apiGetTyped(`/api/powers/${seg(p.name)}/servers`, decodeServers)
+    : null;
   const ok = await confirmDialog({
     title: `Install the ${title(p)} Power?`,
     body: serverSentence(servers),
