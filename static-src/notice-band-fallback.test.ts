@@ -1,0 +1,69 @@
+// The notice band and the toast stack in an engine with no anchor positioning: the sheet's `@supports (… anchor(…))`
+// blocks stripped, `CSS.supports` answering no, and the edges `publishNoticeBand` measures doing the placing.
+
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { publishNoticeBand } from "./notice-band-fallback.js";
+import {
+  bannersUp,
+  frames,
+  mountShell,
+  rewriteSheet,
+  toastOnBand,
+  toastsUp,
+  unmountShell,
+} from "./__test-helpers__/phone-shell.js";
+
+/** `css` with every `@supports` block whose condition reads `anchor(` removed, braces matched. */
+function withoutAnchorSupports(css: string): string {
+  let out = css;
+  for (let at = out.search(/@supports\s*\([^{]*anchor\(/); at !== -1;) {
+    let depth = 0;
+    let end = out.indexOf("{", at);
+    for (; end < out.length; end++) {
+      if (out[end] === "{") {
+        depth++;
+      } else if (out[end] === "}" && --depth === 0) {
+        break;
+      }
+    }
+    out = out.slice(0, at) + out.slice(end + 1);
+    at = out.search(/@supports\s*\([^{]*anchor\(/);
+  }
+  return out;
+}
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const prop of ["--chat-toolbar-bottom", "--notice-band-bottom"]) {
+    document.documentElement.style.removeProperty(prop);
+  }
+  await unmountShell();
+});
+
+describe("the notice band without anchor positioning", () => {
+  it("measures nothing where the engine anchors", async () => {
+    await mountShell(390, 844, "fine");
+    publishNoticeBand();
+    expect(document.documentElement.style.getPropertyValue("--notice-band-bottom")).toBe("");
+  });
+
+  // 320px wraps the toolbar to two rows on touch (12-chat.css), the case the one-row fallback cannot place.
+  it("puts the band under a wrapped toolbar and a toast under the band, as the banners come", async () => {
+    vi.spyOn(CSS, "supports").mockReturnValue(false);
+    await mountShell(320, 700, "coarse");
+    await rewriteSheet(withoutAnchorSupports);
+    publishNoticeBand();
+    await frames();
+    const stack = await toastsUp(1);
+    const toolbar = document.querySelector(".chat-toolbar")!.getBoundingClientRect();
+    const band = document.querySelector("#banner-stack")!.getBoundingClientRect();
+    expect(toolbar.height, "the toolbar wraps to two rows").toBeGreaterThan(
+      parseFloat(getComputedStyle(document.documentElement).fontSize) * 3.25 + 1,
+    );
+    expect(band.top, "the band under the toolbar").toBeGreaterThanOrEqual(toolbar.bottom - 0.5);
+    toastOnBand(stack, "no banner");
+    await bannersUp(1);
+    await frames();
+    toastOnBand(stack, "one banner");
+  });
+});

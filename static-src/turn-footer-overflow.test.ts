@@ -332,7 +332,8 @@ describe("the footer's … menu", () => {
   }
 
   it("measures nothing on a repaint that changed no input, and refits when the outcome changes", async () => {
-    await at(336, "fine");
+    const width = 336;
+    await at(width, "fine");
     const [first] = await paint([promptTurn(1, "reply", "unknown"), promptTurn(2, "reply")]);
     const footer = footerOf(first);
     expect(footer.hasAttribute("data-actions-tight"), "premise: the word is hidden").toBe(true);
@@ -363,7 +364,7 @@ describe("the footer's … menu", () => {
       footer.hasAttribute("data-actions-tight"),
       "the shorter word fits beside the actions",
     ).toBe(false);
-    expectRowFits(footer, "380 fine after the word changed");
+    expectRowFits(footer, `${String(width)} fine after the word changed`);
   });
 
   const CHATS = {

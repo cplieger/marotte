@@ -33,12 +33,19 @@ function publishScrollbar(): void {
   );
 }
 
-/** The shipped sheet with a notched phone's side insets, `px` on both inline edges, as iOS reports them on its side. */
-export async function sideInsets(px: number): Promise<void> {
-  style!.textContent = style!.textContent.replace(
-    /env\(\s*safe-area-inset-(?:left|right)\s*(?:,[^)]*)?\)/g,
-    `${String(px)}px`,
+/** The shipped sheet with a notched phone's side insets: `left` px on the left edge and `right` px on the right, both
+ *  `left` by default, as iOS reports them on its side. */
+export async function sideInsets(left: number, right = left): Promise<void> {
+  await rewriteSheet((css) =>
+    css
+      .replace(/env\(\s*safe-area-inset-left\s*(?:,[^)]*)?\)/g, `${String(left)}px`)
+      .replace(/env\(\s*safe-area-inset-right\s*(?:,[^)]*)?\)/g, `${String(right)}px`),
   );
+}
+
+/** The mounted sheet rewritten by `edit`, laid out again. */
+export async function rewriteSheet(edit: (css: string) => string): Promise<void> {
+  style!.textContent = edit(style!.textContent);
   await frames();
   publishScrollbar();
   await frames();
@@ -246,4 +253,124 @@ export function coversNoText(btn: HTMLElement, where: ReadingArea = CHAT): void 
     covered.map((r) => `${String(Math.round(r.left))}..${String(Math.round(r.right))}`),
     "line boxes under the control",
   ).toEqual([]);
+}
+
+/** `n` banners in the shell's notice band, each one line, as `banner-stack.ts` renders them. */
+export async function bannersUp(n: number): Promise<HTMLElement> {
+  const band = document.querySelector<HTMLElement>("#banner-stack")!;
+  for (let i = 0; i < n; i++) {
+    const banner = document.createElement("div");
+    banner.className = "banner banner-error";
+    const msg = document.createElement("span");
+    msg.className = "banner-msg";
+    msg.textContent = "Reconnecting to the server.";
+    banner.append(msg);
+    band.append(banner);
+  }
+  await frames();
+  return band;
+}
+
+/** `n` shown error toasts, each with an action, in one body-level stack, where the library mounts it. `long` wraps
+ *  each message over several lines. */
+export async function toastsUp(n: number, long = false): Promise<HTMLElement> {
+  const stack = document.createElement("div");
+  stack.className = "uip-toast-stack";
+  for (let i = 0; i < n; i++) {
+    const toast = document.createElement("div");
+    toast.className = "uip-toast uip-toast--error is-shown";
+    const msg = document.createElement("span");
+    msg.className = "uip-toast-msg";
+    msg.textContent =
+      (long ? LINE.repeat(2) : "") + "Could not close that tab, so it was put back.";
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = "uip-toast-retry";
+    action.textContent = "Open";
+    toast.append(msg, action);
+    stack.append(toast);
+  }
+  document.body.append(stack);
+  await frames();
+  return stack;
+}
+
+/** The drawer opened or closed, at rest. */
+export async function drawer(open: boolean): Promise<void> {
+  document.querySelector("#sidebar")!.classList.toggle("open", open);
+  await frames();
+}
+
+/** The first toast's top sits on the notice band's bottom edge, banner-to-toast gap included. */
+export function toastOnBand(stack: HTMLElement, what: string): void {
+  const band = document.querySelector("#banner-stack")!.getBoundingClientRect();
+  const top = stack.querySelector(".uip-toast")!.getBoundingClientRect().top;
+  expect(
+    Math.abs(top - band.bottom),
+    `${what}: the toast's top ${String(top)} on the band's bottom ${String(band.bottom)}`,
+  ).toBeLessThanOrEqual(0.5);
+}
+
+/** Every toast's action reachable: the stack ends inside the visible viewport `visibleH` px tall, and scrolled to its
+ *  end the last action shows whole and takes a tap at its centre. */
+export function lastActionReachable(stack: HTMLElement, visibleH: number): void {
+  expect(stack.getBoundingClientRect().bottom, "the stack ends on screen").toBeLessThanOrEqual(
+    visibleH + 0.5,
+  );
+  stack.scrollTop = stack.scrollHeight;
+  const actions = stack.querySelectorAll<HTMLElement>(".uip-toast-retry");
+  const last = actions[actions.length - 1]!;
+  const r = last.getBoundingClientRect();
+  expect(r.height, "the last action is laid out").toBeGreaterThan(0);
+  expect([r.top >= -0.5, r.bottom <= visibleH + 0.5], "the last action on screen").toEqual([
+    true,
+    true,
+  ]);
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  expect(hit === last || last.contains(hit), "a tap lands on the last action").toBe(true);
+}
+
+/** The chat scroller at its live edge, the resume control hidden as the scroll owner leaves it there. */
+export async function atLiveEdge(): Promise<void> {
+  document.getElementById("scroll-bottom")!.classList.add("hidden");
+  const wrap = document.querySelector<HTMLElement>(CHAT.scroller)!;
+  wrap.scrollTop = wrap.scrollHeight;
+  await frames();
+}
+
+/** The chat's resume control in the reading area's end corner, `--sp-2` from its end past the scrollbar and from
+ *  its bottom. */
+export function inEndCorner(btn: HTMLElement): void {
+  const b = btn.getBoundingClientRect();
+  const outer = document.querySelector(CHAT.area)!.getBoundingClientRect();
+  const scrollbar = parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue("--scrollbar-w"),
+  );
+  expect(outer.right - b.right - scrollbar, "the end inset past the scrollbar").toBeCloseTo(8, 0);
+  expect(outer.bottom - b.bottom, "the bottom inset").toBeCloseTo(8, 0);
+}
+
+/** A tap on the floating control lands on it: where it overlaps a line of text, at the middle of the overlap, and
+ *  at its centre where it overlaps none. */
+export function takesTapOverText(btn: HTMLElement, where: ReadingArea = CHAT): void {
+  const b = btn.getBoundingClientRect();
+  const over = visibleLines(where)
+    .map((r) => ({
+      left: Math.max(r.left, b.left),
+      right: Math.min(r.right, b.right),
+      top: Math.max(r.top, b.top),
+      bottom: Math.min(r.bottom, b.bottom),
+    }))
+    .filter((r) => r.right > r.left && r.bottom > r.top);
+  const points =
+    over.length > 0
+      ? over.map((r) => [(r.left + r.right) / 2, (r.top + r.bottom) / 2] as const)
+      : [[b.left + b.width / 2, b.top + b.height / 2] as const];
+  for (const [x, y] of points) {
+    const hit = document.elementFromPoint(x, y);
+    expect(
+      hit === btn || btn.contains(hit),
+      `a tap at ${String(Math.round(x))},${String(Math.round(y))}`,
+    ).toBe(true);
+  }
 }

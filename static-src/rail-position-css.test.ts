@@ -379,35 +379,21 @@ describe("the map's visibility follows the phone-shaped screen query, never the 
     }
   });
 
-  // Where the map is not drawn the column reserves no strip: the control floats over the text's end corner.
+  // The strip the column does not reserve there, and where the control floats, are measured on the shipped shell
+  // (`phone-layout.test.ts`, `phone-layout.touch.test.ts`).
   it.each([
     ["a phone in portrait", 390, 844],
     ["a phone in landscape", 844, 390],
     ["a large phone in landscape", 932, 430],
-  ])(
-    "hides the map on %s, in touch mode and in mouse mode, and reserves no strip for the resume control",
-    async (_, w, h) => {
-      const width = await device(w, h);
-      for (const tier of ["coarse", "fine"]) {
-        document.documentElement.dataset["pointer"] = tier;
-        const m = buildMap({ turns: 5, width, height: h - 100 });
-        expect(getComputedStyle(m.nav).display, tier).toBe("none");
-        const scroller = m.card.closest<HTMLElement>("#messages-wrap")!;
-        // As scroll-controller.ts publishes it for the chat's scroller.
-        document.documentElement.style.setProperty(
-          "--scrollbar-w",
-          `${String(scroller.offsetWidth - scroller.clientWidth)}px`,
-        );
-        const column = m.card.closest<HTMLElement>(".transcript-view")!;
-        expect(getComputedStyle(column).paddingInlineEnd, `${tier}: no end strip`).toBe("0px");
-        expect(
-          m.resume.getBoundingClientRect().left,
-          `${tier}: the control floats over the text`,
-        ).toBeLessThan(m.card.getBoundingClientRect().right);
-        area?.remove();
-      }
-    },
-  );
+  ])("hides the map on %s, in touch mode and in mouse mode", async (_, w, h) => {
+    const width = await device(w, h);
+    for (const tier of ["coarse", "fine"]) {
+      document.documentElement.dataset["pointer"] = tier;
+      const m = buildMap({ turns: 5, width, height: h - 100 });
+      expect(getComputedStyle(m.nav).display, tier).toBe("none");
+      area?.remove();
+    }
+  });
 
   it("keeps the transcript column clear of the map where the chat area leaves no gutter", () => {
     for (const tier of ["fine", "coarse"]) {

@@ -11,7 +11,7 @@
    * against: the turn map (29-turns.css, which owns the reasoning) and the
    * resume control docked at its foot. `--rail-inset-end` is the distance from
    * this box's inline-END to the column; `--rail-inset-start` is the same column
-   * from the other side, so a control pinned there grows RIGHT into the gutter
+   * from the other side, so a control pinned there grows toward the end, into the gutter
    * instead of back over the cards. 2.75rem is kept because narrowing it moves
    * both insets, the resume control's dock and both measured container thresholds. */
   --rail-w: 2.75rem;
@@ -31,9 +31,7 @@
 
   /* The resume control's inset from the box's end where the map is not drawn: `--sp-2`, or the
    * safe-area inset where wider. */
-  --resume-inset-end: calc(
-    var(--scrollbar-w, 0px) + max(var(--sp-2), env(safe-area-inset-right, 0px))
-  );
+  --resume-inset-end: calc(var(--scrollbar-w, 0px) + max(var(--sp-2), var(--safe-inline-end)));
 }
 
 /* A FINGER'S DOCK, on a touch device or in touch mode, is the `--btn-h` box, and the map's last step
@@ -72,18 +70,15 @@
  * `.bottom-bar` uses (19-files.css), so the transcript and the composer share one measure. A
  * classic scrollbar takes its width out of the content box, so the end side gives `--scrollbar-w`
  * back (measured by scroll.ts) and `stable` keeps that subtraction unconditional. The safe-area
- * insets are one more `max()` term, inert where a device reports none. The cover takes the same
+ * insets, by inline edge (01-tokens.css), are one more `max()` term, inert where a device reports
+ * none. The cover takes the same
  * geometry, gutter included, so its column lands on the transcript's. */
 [id="messages-wrap"],
 .transcript-cover {
   /* Named for the column's end reserve below, which subtracts it. */
-  --wrap-pad-end: max(
-    0px,
-    calc(var(--sp-4) - var(--scrollbar-w, 0px)),
-    env(safe-area-inset-right, 0px)
-  );
+  --wrap-pad-end: max(0px, calc(var(--sp-4) - var(--scrollbar-w, 0px)), var(--safe-inline-end));
 
-  padding-inline: max(var(--sp-4), env(safe-area-inset-left, 0)) var(--wrap-pad-end);
+  padding-inline: max(var(--sp-4), var(--safe-inline-start)) var(--wrap-pad-end);
   scrollbar-gutter: stable;
 }
 
@@ -800,19 +795,26 @@
 .banner-stack {
   position: absolute;
 
-  /* Two declarations, and the second is the exact one. `--below-chat-toolbar`
-   * describes a ONE-ROW bar, and the toolbar reaches two below 344px of chat
-   * area on touch, where the seven buttons and their gaps no longer fit a row
-   * and wrap (12-chat.css) — the token would leave this band over the second row of buttons.
-   * `anchor()` reads the real bottom edge. Its own fallback is the one-row edge, so
-   * an engine with no anchor positioning drops the second declaration and keeps the
-   * first. `.chat-toolbar` carries the `anchor-name` and is a SIBLING of the views
-   * rather than inside one, so it is rendered on every route. */
-  inset-block-start: var(--below-chat-toolbar);
+  /* `--sp-2` under the toolbar's RENDERED bottom edge, not `--below-chat-toolbar`, which
+   * describes a ONE-ROW bar: the toolbar reaches two below 344px of chat area on touch,
+   * where the seven buttons and their gaps no longer fit a row and wrap (12-chat.css).
+   * `anchor()` reads that edge, its fallback the one-row edge; `.chat-toolbar` carries the
+   * `anchor-name` and is a SIBLING of the views rather than inside one, so it is rendered
+   * on every route. An engine with no anchor positioning (Firefox before 147) reads the
+   * edge as `notice-band-fallback.ts` measures it, and the `anchor()` declaration is behind
+   * `@supports` because one holding `var()` would win the cascade there and then resolve
+   * invalid. */
   inset-block-start: calc(
-    anchor(--chat-toolbar bottom, calc(var(--titlebar-h) + env(safe-area-inset-top, 0))) +
-      var(--sp-2)
+    var(--chat-toolbar-bottom, calc(var(--titlebar-h) + env(safe-area-inset-top, 0))) + var(--sp-2)
   );
+
+  @supports (top: anchor(--chat-toolbar bottom)) {
+    inset-block-start: calc(
+      anchor(--chat-toolbar bottom, calc(var(--titlebar-h) + env(safe-area-inset-top, 0))) +
+        var(--sp-2)
+    );
+  }
+
   inset-inline: var(--sp-3) calc(var(--chat-toolbar-w, 0px) + var(--sp-3) + var(--sp-2));
   z-index: 9;
   display: flex;
@@ -1039,18 +1041,17 @@ code[data-math] {
    corner, its opaque fill over the text, both insets `--sp-2`; where the map draws, at its foot. */
 [id="scroll-bottom"] {
   position: absolute;
-  right: var(--resume-inset-end);
+  inset-inline-end: var(--resume-inset-end);
   bottom: var(--sp-2);
 }
 
 /* DOCKED AT THE FOOT OF THE TURN MAP, on every pointer and chat area the map draws in: anywhere
  * else in the reading area it would sit over the last lines the reader is behind on. Pinned by its
- * inline-START edge, so a label grows RIGHT into the gutter rather than back over the cards, and
+ * inline-START edge, so a label grows toward the end, into the gutter, rather than back over the cards, and
  * `--sp-3` short of the wrapper's end because #chat-area clips. */
 @media (width > 48rem) and (height > 30rem) {
   [id="scroll-bottom"] {
-    right: auto;
-    left: var(--rail-inset-start);
+    inset-inline: var(--rail-inset-start) auto;
     bottom: var(--sp-3);
     max-inline-size: max(var(--btn-h), calc(var(--rail-inset-end) + var(--rail-w) - var(--sp-3)));
 
@@ -1063,7 +1064,7 @@ code[data-math] {
  * box above, a visible `--btn-h` target with no hover to reveal it. */
 @media (width > 48rem) and (height > 30rem) and (not (any-pointer: coarse)) {
   :where(html:not([data-pointer="coarse"])) [id="scroll-bottom"] {
-    left: calc(var(--rail-inset-start) + var(--rail-col-start));
+    inset-inline-start: calc(var(--rail-inset-start) + var(--rail-col-start));
     min-inline-size: var(--rail-col-w);
     max-inline-size: max(
       var(--rail-col-w),
@@ -1113,7 +1114,7 @@ code[data-math] {
  *
  * Growing the box is safe here in a way it would not be in the transcript: this is
  * `position: absolute` in `#messages-wrap-outer`, a sibling of the scroller, pinned by
- * its inline-START edge and bounded by `max-inline-size`, so it grows RIGHT into the
+ * its inline-START edge and bounded by `max-inline-size`, so it grows toward the end, into the
  * gutter, no other element's box moves, and `#messages`' scrollHeight is out of
  * reach. */
 @container chat-area (width >= 70rem) {

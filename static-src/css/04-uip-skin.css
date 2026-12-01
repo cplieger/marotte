@@ -81,12 +81,35 @@
      band and the count of banners is unknowable in CSS. `.banner-stack`
      (13-messages.css) carries the `anchor-name` and keeps a zero-height box while
      empty, so the no-banner case needs no separate fallback and the band's own
-     wrapped-toolbar correction is inherited rather than restated. Two
-     declarations: the first is what an engine with no anchor positioning takes.
-     Anchor positioning is Baseline as of Firefox 147 (2026-01). */
-  inset-block: var(--below-chat-toolbar) auto;
-  inset-block-start: anchor(--notice-band bottom, var(--below-chat-toolbar));
-  inset-inline: auto max(var(--sp-4), env(safe-area-inset-right, 0px));
+     wrapped-toolbar correction is inherited rather than restated. An engine with
+     no anchor positioning (Firefox before 147) reads the band's bottom as
+     `notice-band-fallback.ts` measures it; the `anchor()` declaration is behind
+     `@supports`, because one holding `var()` would win the cascade there and then
+     resolve invalid.
+
+     THE STACK SCROLLS rather than running off the screen: its end is held
+     `--sp-2` above the visual viewport's (`--dock-viewport-h`, `dock-ask.ts`, so a
+     raised keyboard or a zoom shortens it), and a toast never shrinks, so a third
+     wrapped toast under two banners on a phone on its side scrolls into reach
+     before the first expires. The scroller clips, so `--toast-stack-pad` of
+     padding, taken back out of every inset, keeps a toast's focus ring and its
+     enter and leave shift inside it. */
+  --toast-stack-pad: var(--sp-2);
+
+  inset-block: calc(var(--notice-band-bottom, var(--below-chat-toolbar)) - var(--toast-stack-pad))
+    calc(
+      max(
+          var(--sp-2),
+          env(safe-area-inset-bottom, 0px),
+          100% - var(--dock-viewport-h, 100%) + var(--sp-2)
+        ) -
+        var(--toast-stack-pad)
+    );
+  inset-inline: auto calc(max(var(--sp-4), var(--safe-inline-end)) - var(--toast-stack-pad));
+  max-inline-size: calc(var(--uip-toast-max-width) + 2 * var(--toast-stack-pad));
+  padding: var(--toast-stack-pad);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 
   /* Newest at the BOTTOM, so a second toast appears under the first and nothing
      the reader has already started reading moves. `column-reverse` is the
@@ -95,7 +118,16 @@
   flex-direction: column;
 }
 
+@supports (top: anchor(--notice-band bottom)) {
+  .uip-toast-stack {
+    inset-block-start: calc(
+      anchor(--notice-band bottom, var(--below-chat-toolbar)) - var(--toast-stack-pad)
+    );
+  }
+}
+
 .uip-toast {
+  flex-shrink: 0;
   /* ONE ROW, not the base's column: the action belongs on the message's own line,
      the way `.banner` puts its link there. Under the column the button sat on a
      line of its own, right-aligned, which on a full-width phone strip left it
@@ -227,13 +259,15 @@
   }
 }
 
-/* PHONE: the card becomes a full-width strip. Only the INLINE axis moves — the
-   block axis is the base rule's, already anchored under the band. At 390px a
+/* PHONE: the card becomes a full-width strip, `--sp-2` or a notch's inset from
+   each edge. Only the INLINE axis moves — the block axis is the base rule's,
+   already anchored under the band. At 390px a
    24rem cap is 94% of the screen anyway, so the corner card's proportions buy
    nothing and cost an asymmetric gutter. */
 @media (width <= 48rem) {
   .uip-toast-stack {
-    inset-inline: var(--sp-2);
+    inset-inline: calc(max(var(--sp-2), var(--safe-inline-start)) - var(--toast-stack-pad))
+      calc(max(var(--sp-2), var(--safe-inline-end)) - var(--toast-stack-pad));
     max-inline-size: none;
   }
 
