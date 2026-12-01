@@ -79,7 +79,8 @@ func (g *throttleRig) deliver(t *testing.T, host *attnHost) int {
 }
 
 // When marotte stops resuming a throttled run, the chat that launched it is woken with a turn naming the run and the
-// stop; no notice is steered into its session.
+// stop, and the next move the health read gives names the cause and the resume; no notice is steered into its
+// session.
 func TestHealStop_WakesTheLaunchingChat(t *testing.T) {
 	t.Parallel()
 	g := newThrottleRig(t, nil)
@@ -97,6 +98,12 @@ func TestHealStop_WakesTheLaunchingChat(t *testing.T) {
 	}
 	if n := g.stopNotices(); len(n) != 0 {
 		t.Errorf("the stop steered %d warning notices into the launching session, want none: %v", len(n), n)
+	}
+	next := healthRow(t, g.h, gateRunID).Next
+	for _, want := range []string{"for model throttling", "update_workflow update_status running"} {
+		if !strings.Contains(next, want) {
+			t.Errorf("the run's next move %q does not name %q", next, want)
+		}
 	}
 }
 

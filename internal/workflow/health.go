@@ -60,15 +60,21 @@ type OpenCall struct {
 	Kind      string
 }
 
-// StepGrade is a step's newest unfinished grade. Told: a wake that carried it settled. Superseded: a newer turn
-// opened on its path.
+// StepGrade is a step's newest unfinished grade. ToldAt: when a wake that carried it settled, zero before.
+// Superseded: a newer turn opened on its path.
 type StepGrade struct {
 	At         time.Time
+	ToldAt     time.Time
 	Kind       UnfinishedKind
 	TurnID     string
-	Told       bool
 	Superseded bool
 }
+
+// pending reports a grade the launching chat is still to hear of; no newer turn superseded it.
+func (g *StepGrade) pending() bool { return g != nil && !g.Superseded && g.ToldAt.IsZero() }
+
+// told reports a grade the launching chat heard of; no newer turn superseded it.
+func (g *StepGrade) told() bool { return g != nil && !g.Superseded && !g.ToldAt.IsZero() }
 
 // StepFacts is what marotte's run log holds of one step path's newest turn.
 type StepFacts struct {
@@ -115,6 +121,7 @@ const DefaultHungAfter = 35 * time.Minute
 type StepHealth struct {
 	Since    time.Time
 	LastAt   time.Time
+	ToldAt   time.Time
 	OpenCall *OpenCall
 	State    HealthState
 	// Why is one sentence after "step <node> "; Quote is the step's words a line may quote, raw and untrusted.
@@ -128,11 +135,14 @@ type StepHealth struct {
 	Status  string
 	Grade   UnfinishedKind
 	Path    []string
+	// Blocked: the step's ask cannot be answered while a sibling runs (marotte.RunAskBranchRunning).
+	Blocked bool
 }
 
-// RunHealth is a run's state and its steps that are not healthy or are running. Lead indexes the step whose state
-// the run reads (-1 when the run's state is its own); Owner is set for at_cap, healing and a run-level paused, whose
-// owner is someone other than the launching chat, so no step state of the run calls on the chat.
+// RunHealth is a run's state and its steps that are not healthy, are running, or carry a Why (a told unfinished
+// step). Lead indexes the step whose state the run reads (-1 when the run's state is its own); Owner is set for
+// at_cap, healing and a run-level paused, whose owner is someone other than the launching chat, so no step state of
+// the run calls on the chat.
 type RunHealth struct {
 	Since time.Time
 	State HealthState
@@ -270,7 +280,7 @@ func detailWhy(p *RunPause, f *HealthFacts) string {
 	return "kiro-cli paused it (" + p.DetailClass + ")"
 }
 
-// stepsHealth classifies every leaf, listing the ones that are not healthy or are running.
+// stepsHealth classifies every leaf, listing the ones that are not healthy, are running, or carry a Why.
 func stepsHealth(in Inspect, f *HealthFacts, now time.Time) []StepHealth {
 	c := stepClassifier{s: in.State, f: f, now: now, sole: len(f.Asks) == 1}
 	c.asks = make(map[string]*Ask, len(f.Asks))
@@ -322,7 +332,7 @@ func (c *stepClassifier) classify(st *StepHealth, n *node, facts *StepFacts, ask
 	case n.Status == statusPaused && n.parkWait() == nil && n.CompletionSignal == "" && !runPaused:
 		st.State, st.Since, st.Why = HealthEnginePaused, facts.PausedAt, enginePausedWhy(n, facts)
 		st.Key = stamp(facts.PausedAt)
-	case facts.Grade != nil && !facts.Grade.Told && !facts.Grade.Superseded:
+	case facts.Grade.pending():
 		g := facts.Grade
 		st.State, st.Since, st.Key, st.Grade, st.Why = HealthUnfinishedStep, g.At, g.TurnID, g.Kind, unfinishedWhy(g.Kind)
 	case c.hung(n, facts):
@@ -331,6 +341,10 @@ func (c *stepClassifier) classify(st *StepHealth, n *node, facts *StepFacts, ask
 		if oc := facts.OpenCall; oc != nil {
 			st.Why += "; its open call: " + oc.Title
 		}
+	case facts.Grade.told():
+		// It calls on nobody, but its work may still be unfinished.
+		g := facts.Grade
+		st.Grade, st.ToldAt, st.Why = g.Kind, g.ToldAt, unfinishedWhy(g.Kind)+"; its launching chat was told"
 	}
 }
 
@@ -370,7 +384,11 @@ func (c *stepClassifier) parkedStep(st *StepHealth, n *node, ask *Ask, runPaused
 		st.State, st.Why, st.Quote = HealthParkedSilently, "ended a turn with no signal", ask.Text
 	}
 	if ask.Wait == marotte.RunAskBranchRunning {
-		st.Why += "; it cannot be answered while a sibling runs; end it with update_workflow update_status, or wait"
+		st.Blocked = true
+		st.Why += "; it cannot be answered while a sibling runs"
+		if c.f.Launched {
+			st.Why += "; end it with update_workflow update_status completed or failed and its nodeId, or wait"
+		}
 	}
 }
 

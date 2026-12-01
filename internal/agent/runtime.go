@@ -391,6 +391,12 @@ func WithLaunchRules(st *launchrule.Store) Option {
 	return func(h *Runtime) { h.runs.launchRules = st }
 }
 
+// WithServerAddr names the host:port a process in the container reaches marotte's server at, which a run-attention
+// wake names the health read at; absent, a wake names no read.
+func WithServerAddr(addr string) Option {
+	return func(h *Runtime) { h.runs.attention.serverAddr = addr }
+}
+
 // WithRunLeases wires the durable run-lease store. Absent falls back to memory (a lease carries the run's clock);
 // this adds restart survival.
 func WithRunLeases(st *runlease.Store) Option {

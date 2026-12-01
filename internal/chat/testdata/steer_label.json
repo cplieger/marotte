@@ -53,7 +53,7 @@
       "sites": [
         "internal/agent/bridge_coord.go:1997",
         "internal/agent/entry_merge.go:612",
-        "internal/agent/runtime.go:890"
+        "internal/agent/runtime.go:896"
       ]
     },
     {
@@ -62,7 +62,7 @@
       "reason": "",
       "label": "Workflow result",
       "sites": [
-        "internal/agent/run_appender.go:233",
+        "internal/agent/run_appender.go:234",
         "internal/agent/run_bounds.go:474",
         "internal/agent/run_plan.go:138",
         "internal/translate/steering.go:130",
@@ -211,7 +211,7 @@
       "label": "Not read · the session restarted",
       "sites": [
         "internal/agent/entry_merge.go:612",
-        "internal/agent/runtime.go:884"
+        "internal/agent/runtime.go:890"
       ]
     },
     {
@@ -220,7 +220,7 @@
       "reason": "",
       "label": "Mid-turn message",
       "sites": [
-        "internal/agent/run_appender.go:385",
+        "internal/agent/run_appender.go:410",
         "internal/agent/run_message.go:524",
         "internal/translate/steering.go:130",
         "internal/translate/steering.go:272"
@@ -260,14 +260,14 @@
       "reason": "restart"
     },
     {
-      "site": "internal/agent/run_appender.go:233",
+      "site": "internal/agent/run_appender.go:234",
       "form": "literal",
       "origin": "agent",
       "state": "read",
       "reason": ""
     },
     {
-      "site": "internal/agent/run_appender.go:385",
+      "site": "internal/agent/run_appender.go:410",
       "form": "literal",
       "origin": "user",
       "state": "read",
@@ -295,14 +295,14 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/runtime.go:884",
+      "site": "internal/agent/runtime.go:890",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/runtime.go:890",
+      "site": "internal/agent/runtime.go:896",
       "form": "mutation",
       "origin": "agent",
       "state": "dropped",

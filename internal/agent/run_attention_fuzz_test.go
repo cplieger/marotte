@@ -18,7 +18,7 @@ func FuzzRunLine_isOneSafeLine(f *testing.F) {
 	f.Fuzz(func(t *testing.T, name, node, quote string) {
 		line := stepLine(name, node, "ended a turn with no signal", quote, workflow.HealthParkedSilently, 0)
 		wantSafeLine(t, line)
-		wake := wakeText([]string{line, stepLine(name, node, "x", quote, workflow.HealthHung, 0)})
+		wake := wakeText([]string{line, stepLine(name, node, "x", quote, workflow.HealthHung, 0)}, "")
 		if err := command.CheckNotifyText(wake); err != nil {
 			t.Errorf("the notify door refuses the wake %q: %v", wake, err)
 		}

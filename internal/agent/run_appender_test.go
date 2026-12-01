@@ -526,6 +526,15 @@ func TestRunNodeComplete_AnEmptyAnswerWakesTheLaunchingAgent(t *testing.T) {
 					t.Errorf("the wake %q does not name %q", wakes[0], part)
 				}
 			}
+			next := ""
+			if s, ok := stepRowOf(healthRow(t, g.h, wakeRunID), "seat-b"); ok {
+				next = s.Next
+			}
+			for _, part := range []string{nodePath, wakeSession, "update_workflow", "replace_remaining"} {
+				if !strings.Contains(next, part) {
+					t.Errorf("the step's next move %q does not name %q", next, part)
+				}
+			}
 			pushes := runOutcomePushes(g.push)
 			if len(pushes) != 1 || pushes[0].subject != marotte.RunSubject(wakeRunID) ||
 				!strings.Contains(pushes[0].body, "empty model turn") {

@@ -17,6 +17,7 @@ func (rr *runRoutes) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/runs/{id}", rr.handleRun)
 	mux.HandleFunc("GET /api/runs/{id}/controls", rr.handleControls)
 	mux.HandleFunc("GET /api/runs/live", rr.handleLiveRuns)
+	mux.HandleFunc("GET /api/runs/health", rr.handleRunsHealth)
 	// {path} is one percent-encoded workflow.PathKey: ServeMux splits the ESCAPED path, so a node id's "/"
 	// travels as %2F inside the segment.
 	mux.HandleFunc("GET /api/runs/{id}/steps/{path}", rr.handleStepTranscript)

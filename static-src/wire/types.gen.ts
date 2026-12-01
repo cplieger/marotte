@@ -2924,6 +2924,13 @@ export interface OpenExternalURLPayload {
   identity_provider?: boolean;
 }
 
+/** OpenToolCall is a step's oldest own tool call still open. */
+export interface OpenToolCall {
+  started_at: string;
+  title: string;
+  kind: string;
+}
+
 /**
  * OutputStyle is one choice of the template's outputStyle select; ID is the value
  * EffectiveSettings.OutputStyle stores.
@@ -4088,6 +4095,24 @@ export interface RunFinishedPayload {
 }
 
 /**
+ * RunHealthRow is one leased run's state: Health is workflow.HealthState's value. Steps lists every step that is not
+ * healthy or is running, or carries a why. Rev is the run read's revision, 0 before marotte read the run.
+ */
+export interface RunHealthRow {
+  since?: string;
+  workflow_id: string;
+  name?: string;
+  chat_id?: string;
+  status?: string;
+  health: string;
+  why?: string;
+  next?: string;
+  steps: StepHealthRow[];
+  rev?: number;
+  asks_reachable: boolean;
+}
+
+/**
  * RunLaunchRequest is POST /api/runs's body: launch one recipe, parentless or attached to a chat.
  *
  * Source is `_kiro/workflow/listRecipes`' own value verbatim. The server
@@ -4387,6 +4412,21 @@ export interface RunWait {
   turns?: number;
   /** This marks one turn that is the running head's. */
   this?: boolean;
+}
+
+/**
+ * RunsHealthResponse is GET /api/runs/health's reply: how each leased run of one chat, or of every chat, stands, from
+ * what marotte holds. ChatID and ChatName name the chat read, empty for all=1. Lines has one line per run that is
+ * not healthy, in a wake's words, then the ended runs' lines a wake still owes.
+ */
+export interface RunsHealthResponse {
+  /** Subject is the `runs` digest stamp with the hub epoch, paired with the set under the lease store's lock. */
+  subject?: SubjectStamp;
+  chat_id?: string;
+  chat_name?: string;
+  summary: string;
+  lines: string[];
+  runs: RunHealthRow[];
 }
 
 /**
@@ -4963,6 +5003,21 @@ export interface SteeringIssue {
  */
 export interface SteeringIssuesResponse {
   issues: { [key: string]: SteeringIssue[] };
+}
+
+/** StepHealthRow is one step's state. ToldAt is when a wake that named the step's unfinished end settled. */
+export interface StepHealthRow {
+  since?: string;
+  told_at?: string;
+  last_activity_at?: string;
+  open_tool?: OpenToolCall;
+  path: string;
+  node_id: string;
+  agent?: string;
+  health: string;
+  why?: string;
+  next?: string;
+  ask_id?: string;
 }
 
 /**

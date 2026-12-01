@@ -338,7 +338,7 @@ func TestHealPaused_AThrottleReportedAsAQuestionIsResumed(t *testing.T) {
 }
 
 // Throttled questions with no progress between them spend the heal budget like any throttle, and the stop's notice
-// says the run kept pausing on model throttling.
+// and the run's next move say the run kept pausing on model throttling.
 // The step's frames and the parent's pause frame travel on different sessions, so the last one's turn end can land
 // after its pause frame.
 func TestHealBudget_ThrottledAsksWithNoProgressStopWithTheThrottleRecord(t *testing.T) {
@@ -365,6 +365,9 @@ func TestHealBudget_ThrottledAsksWithNoProgressStopWithTheThrottleRecord(t *test
 			joinInflight(g.h)
 			if p := runOutcomePushes(fp); len(p) != 1 || !strings.Contains(p[0].body, "model throttling") {
 				t.Errorf("the stop pushed %+v, want one notice saying the run kept pausing for model throttling", p)
+			}
+			if next := healthRow(t, g.h, gateRunID).Next; !strings.Contains(next, "for model throttling") {
+				t.Errorf("the run's next move %q does not say the run kept pausing for model throttling", next)
 			}
 			if p := g.pauseParams(); len(p) != 0 {
 				t.Errorf("stopping the automatic answers wrote pauses %v", p)

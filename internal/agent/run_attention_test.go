@@ -25,6 +25,9 @@ import (
 
 const wakeOpening = "[marotte] marotte (automated, not the user): "
 
+// testServerAddr is the address the rig's wakes name the health read at.
+const testServerAddr = "127.0.0.1:9847"
+
 // attnClock is the ledger's, the model gate's and the run log's clock in a test: it moves only on advance.
 type attnClock struct {
 	t  time.Time
@@ -67,9 +70,9 @@ type attnRig struct {
 	mu      sync.Mutex
 }
 
-func newAttnRig(t *testing.T, leases *runlease.Store) *attnRig {
+func newAttnRig(t testing.TB, leases *runlease.Store) *attnRig {
 	t.Helper()
-	h, cs, br := newTestHub(withHealBaseDelay(time.Millisecond))
+	h, cs, br := newTestHub(withHealBaseDelay(time.Millisecond), WithServerAddr(testServerAddr))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if leases != nil {
 		h.runs.leases = leases
@@ -270,7 +273,7 @@ func (g *attnRig) promptCount() int {
 }
 
 // launch leases id to c1 as an agent's run_workflow does.
-func (g *attnRig) launch(t *testing.T, id, name string) {
+func (g *attnRig) launch(t testing.TB, id, name string) {
 	t.Helper()
 	g.h.runs.grantLease(t.Context(), id, name, agentLaunch(), hostSec())
 	g.h.runs.recordParentSession(t.Context(), id, parkSession)
@@ -283,7 +286,7 @@ func (g *attnRig) serve(id string, raw json.RawMessage) {
 }
 
 // read serves raw for id and reads the run at once, as a frame's kicked read would.
-func (g *attnRig) read(t *testing.T, id string, raw json.RawMessage) {
+func (g *attnRig) read(t testing.TB, id string, raw json.RawMessage) {
 	t.Helper()
 	g.serve(id, raw)
 	readNow(t, g.h, id)
@@ -383,7 +386,7 @@ func retarget(t *testing.T, name, id string) json.RawMessage {
 }
 
 // edited is raw with edit applied to its decoded document.
-func edited(t *testing.T, raw json.RawMessage, edit func(doc map[string]any)) json.RawMessage {
+func edited(t testing.TB, raw json.RawMessage, edit func(doc map[string]any)) json.RawMessage {
 	t.Helper()
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -451,7 +454,7 @@ func stepOf(f workflow.RunHealth, nodeID string) (workflow.StepHealth, bool) {
 }
 
 // runningTree is a running run with one running step per id, each on its own session, under a parallel root.
-func runningTree(t *testing.T, id string, steps ...string) json.RawMessage {
+func runningTree(t testing.TB, id string, steps ...string) json.RawMessage {
 	t.Helper()
 	nodes := make([]askStepNode, 0, len(steps))
 	for _, s := range steps {
@@ -463,7 +466,7 @@ func runningTree(t *testing.T, id string, steps ...string) json.RawMessage {
 }
 
 // openStep opens a run-log turn for step nodeID of id, as its node_start does.
-func (g *attnRig) openStep(t *testing.T, id, nodeID string) string {
+func (g *attnRig) openStep(t testing.TB, id, nodeID string) string {
 	t.Helper()
 	path := workflow.PathKey([]string{id, nodeID})
 	g.h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: id, NodePath: path, SessionID: "sess-" + nodeID}, parkChat)
@@ -660,22 +663,38 @@ func (g *attnRig) finishStep(t *testing.T, id, nodeID string) {
 
 // A step KAS counted completed though its work may be unfinished (an empty answer, a refusal, the model-call limit)
 // wakes the chat with a line of at most 300 bytes naming the kind and the short next move; the full advice is the
-// step's next move in the ledger's facts.
+// step's next move in the health read.
 func TestRunAttention_UnfinishedSteps(t *testing.T) {
 	t.Parallel()
+	refusal := &marotte.RefusalInfo{Category: "policy", Explanation: "I will not continue with this request."}
 	for _, tc := range []struct {
+		next func(nodePath string) string
 		kind workflow.UnfinishedKind
 		word string
 	}{
-		{workflow.UnfinishedEmptyAnswer, "empty"},
-		{workflow.UnfinishedRefused, "declined"},
-		{workflow.UnfinishedModelCallLimit, "model-call limit"},
+		{
+			kind: workflow.UnfinishedEmptyAnswer, word: "empty",
+			next: func(p string) string {
+				return stepEmptyAnswerNoteText("wf_00000000000000b1", "review", p, "step-session-1", false)
+			},
+		},
+		{
+			kind: workflow.UnfinishedRefused, word: "declined",
+			next: func(p string) string { return stepRefusalNoteText("review", p, refusal) },
+		},
+		{
+			kind: workflow.UnfinishedModelCallLimit, word: "model-call limit",
+			next: func(p string) string { return stepModelCallLimitNoteText("review", p) },
+		},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			g := newAttnRig(t, nil)
 			const id = "wf_00000000000000b1"
 			g.launch(t, id, "review")
-			g.gradeStep(t, id, "seat-b", tc.kind)
+			nodePath := g.gradeStep(t, id, "seat-b", tc.kind)
+			if s, _ := stepRowOf(healthRow(t, g.h, id), "seat-b"); s.Next != tc.next(nodePath) {
+				t.Errorf("the step's next move = %q, want %q", s.Next, tc.next(nodePath))
+			}
 			g.deliver()
 			wakes := g.awaitWakes(t, 1)
 			if len(wakes) != 1 {
@@ -1748,5 +1767,42 @@ func TestRunAttention_AWakeWithNoEndIsSwept(t *testing.T) {
 	g.after(attentionBackoffBase + time.Second)
 	if wakes := g.awaitWakes(t, 1); len(wakes) != 1 || !strings.Contains(wakes[0], id) {
 		t.Errorf("c1 got %q once the stray wake was swept, want one wake naming %s", wakes, id)
+	}
+}
+
+// A read handed over after a newer one is dropped, but the lease and run-log facts its observe took, which are newer
+// than the held ones, still apply.
+func TestObserve_AnOlderReadStillCarriesNewerStepFacts(t *testing.T) {
+	t.Parallel()
+	g := newAttnRig(t, nil)
+	const id = "wf_00000000000000ee"
+	g.launch(t, id, "seats")
+	in, err := workflow.DecodeInspect(id, runningTree(t, id, "probe"))
+	if err != nil {
+		t.Fatalf("Setup: decoding the run: %v", err)
+	}
+	path := workflow.PathKey([]string{id, "probe"})
+	steps := func(at time.Time) attnSteps {
+		return attnSteps{live: map[string]workflow.StepFacts{path: {LastAt: at, CountsTowardSilence: true}}}
+	}
+	now := g.clk.now()
+	a := g.h.runs.attention
+	a.mu.Lock()
+	a.observeLocked(&attentionInput{workflowID: id, reply: in, reachable: true, seq: 10},
+		&attnLease{chat: parkChat, name: "seats", steps: steps(now.Add(-time.Hour))})
+	before := a.runs[id].health.State
+	a.observeLocked(&attentionInput{workflowID: id, readFailed: true, seq: 9},
+		&attnLease{chat: parkChat, name: "renamed", steps: steps(now)})
+	r := a.runs[id]
+	seq, reachable, name, h := r.in.seq, r.in.reachable, r.name, r.health
+	a.mu.Unlock()
+	if before != workflow.HealthHung {
+		t.Fatalf("Setup: after an hour's quiet the run reads %s, want hung", before)
+	}
+	if seq != 10 || !reachable {
+		t.Errorf("held read = seq %d reachable %v, want the newer read's 10 and reachable", seq, reachable)
+	}
+	if s, ok := stepOf(h, "probe"); name != "renamed" || h.State != workflow.HealthHealthy || !ok || !s.LastAt.Equal(now) {
+		t.Errorf("run = %q %s, step %+v, want the later facts: renamed, healthy, last active at %v", name, h.State, s, now)
 	}
 }

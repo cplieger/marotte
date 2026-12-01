@@ -7,7 +7,10 @@ package marotte
 // step-NARRATION event either: KAS's nine notification kinds carry neither a
 // severity nor a message, so nothing could emit one.
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // RunProgressKind is the KAS lifecycle kind behind a run_progress event: seven of
 // KAS's nine, plus marotte's own `silence`. The other two are their own events,
@@ -501,6 +504,57 @@ type LiveRunsResponse struct {
 	// under the lease store's lock.
 	Subject *SubjectStamp `json:"subject,omitempty"`
 	Runs    []LiveRun     `json:"runs"`
+}
+
+// RunsHealthResponse is GET /api/runs/health's reply: how each leased run of one chat, or of every chat, stands, from
+// what marotte holds. ChatID and ChatName name the chat read, empty for all=1. Lines has one line per run that is
+// not healthy, in a wake's words, then the ended runs' lines a wake still owes.
+type RunsHealthResponse struct {
+	// Subject is the `runs` digest stamp with the hub epoch, paired with the set under the lease store's lock.
+	Subject  *SubjectStamp  `json:"subject,omitempty"`
+	ChatID   string         `json:"chat_id,omitempty"`
+	ChatName string         `json:"chat_name,omitempty"`
+	Summary  string         `json:"summary"`
+	Lines    []string       `json:"lines"`
+	Runs     []RunHealthRow `json:"runs"`
+}
+
+// RunHealthRow is one leased run's state: Health is workflow.HealthState's value. Steps lists every step that is not
+// healthy or is running, or carries a why. Rev is the run read's revision, 0 before marotte read the run.
+type RunHealthRow struct {
+	Since         *time.Time      `json:"since,omitempty"`
+	WorkflowID    string          `json:"workflow_id"`
+	Name          string          `json:"name,omitempty"`
+	ChatID        string          `json:"chat_id,omitempty"`
+	Status        string          `json:"status,omitempty"`
+	Health        string          `json:"health"`
+	Why           string          `json:"why,omitempty"`
+	Next          string          `json:"next,omitempty"`
+	Steps         []StepHealthRow `json:"steps"`
+	Rev           uint64          `json:"rev,omitempty"`
+	AsksReachable bool            `json:"asks_reachable"`
+}
+
+// StepHealthRow is one step's state. ToldAt is when a wake that named the step's unfinished end settled.
+type StepHealthRow struct {
+	Since          *time.Time    `json:"since,omitempty"`
+	ToldAt         *time.Time    `json:"told_at,omitempty"`
+	LastActivityAt *time.Time    `json:"last_activity_at,omitempty"`
+	OpenTool       *OpenToolCall `json:"open_tool,omitempty"`
+	Path           string        `json:"path"`
+	NodeID         string        `json:"node_id"`
+	Agent          string        `json:"agent,omitempty"`
+	Health         string        `json:"health"`
+	Why            string        `json:"why,omitempty"`
+	Next           string        `json:"next,omitempty"`
+	AskID          string        `json:"ask_id,omitempty"`
+}
+
+// OpenToolCall is a step's oldest own tool call still open.
+type OpenToolCall struct {
+	StartedAt time.Time `json:"started_at"`
+	Title     string    `json:"title"`
+	Kind      string    `json:"kind"`
 }
 
 // RunControlsResponse is what may be done to one run, and why not for the rest:
