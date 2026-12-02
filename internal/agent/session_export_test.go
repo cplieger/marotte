@@ -45,7 +45,7 @@ func writeKASExport(t *testing.T, sid string) string {
 
 // An unknown id gets KAS's in-band not-found.
 func exportAnswer(b *fakeBridge, paths map[string]string, asked *[]string, mu *sync.Mutex) {
-	b.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+	b.setOnCall(func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method != marotte.MethodSessionExport {
 			return nil, nil, false
 		}
@@ -59,7 +59,7 @@ func exportAnswer(b *fakeBridge, paths map[string]string, asked *[]string, mu *s
 		}
 		res, _ := json.Marshal(map[string]any{"success": true, "filePath": p})
 		return res, nil, true
-	}
+	})
 }
 
 func exportRequest(h *Runtime, id string) *httptest.ResponseRecorder {
