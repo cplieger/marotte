@@ -278,14 +278,14 @@ type swapRequest struct {
 
 // swapMerged runs the merge's two gates and, on passing both, makes the merged transcript the
 // log. Gate 1 is the log's own reconcile predicate (synthesized closer, empty-text steer,
-// unbound session). Gate 2 is the newest turn_revert's id, so a replay predating a rewind
+// unbound session) or an unrecorded wake in the replay. Gate 2 is the newest turn_revert's id, so a replay predating a rewind
 // cannot hand reverted turns back. A failed gate changes nothing; a revert under it Warns.
 func swapMerged(ctx context.Context, s *swapRequest) (bool, error) {
 	header, err := s.Header.Read(ctx)
 	if err != nil {
 		return false, err
 	}
-	if !s.Log.NeedsReconcile() {
+	if !s.Log.NeedsReconcile() && !replayHoldsUnrecordedWake(s.Record, s.Projected, s.SessionID) {
 		slog.Debug("entry merge: projection discarded, the record holds no evidence of loss",
 			"projected_turns", len(s.Projected))
 		return false, nil
@@ -317,6 +317,79 @@ func swapMerged(ctx context.Context, s *swapRequest) (bool, error) {
 		return true, err
 	}
 	return true, nil
+}
+
+// replayHoldsUnrecordedWake is the replay's own evidence of loss, which no record signal raises: an agent-initiated
+// turn KAS ran with no marotte attached. Positive only: a projected wake turn whose paired record turn holds no
+// turn_wake, or an unpaired one with content none of whose ids, nor its KAS turn id, the record (reverted turns
+// included) holds; an unpaired turn sharing an id is a pairing miss, and inserting it would duplicate the turn.
+func replayHoldsUnrecordedWake(record []recordTurn, projected []translate.ProjectedTurn, sid string) bool {
+	_, projPartner := pairTurns(record, projected, sid)
+	var held map[string]struct{}
+	for j := range projected {
+		if !holdsKind(projected[j].Entries, marotte.EntryKindTurnWake) {
+			continue
+		}
+		if i, paired := projPartner[j]; paired {
+			if !holdsKind(record[i].Entries, marotte.EntryKindTurnWake) {
+				return true
+			}
+			continue
+		}
+		if held == nil {
+			held = recordedIDs(record)
+		}
+		if unrecordedTurn(projected[j].Entries, held) {
+			return true
+		}
+	}
+	return false
+}
+
+// recordedIDs is every id the record holds that a replay can name: entry ids, say ids and KAS turn ids.
+func recordedIDs(record []recordTurn) map[string]struct{} {
+	held := make(map[string]struct{})
+	for i := range record {
+		for k := range record[i].Entries {
+			e := &record[i].Entries[k]
+			held[e.ID] = struct{}{}
+			held[marotte.SayIDOf(e.ID)] = struct{}{}
+		}
+		if open, ok := turnOpenOf(record[i].Entries); ok && open.KASTurnID != "" {
+			held[open.KASTurnID] = struct{}{}
+		}
+	}
+	return held
+}
+
+// unrecordedTurn reports whether a projected turn carries KAS-minted content and the record holds none of its ids.
+// Steering boxes and hook cards are skipped as in firstContentKey.
+func unrecordedTurn(entries []marotte.Entry, held map[string]struct{}) bool {
+	if open, ok := turnOpenOf(entries); ok && open.KASTurnID != "" {
+		if _, found := held[open.KASTurnID]; found {
+			return false
+		}
+	}
+	content := false
+	for i := range entries {
+		var id string
+		switch entries[i].Kind {
+		case marotte.EntryKindText, marotte.EntryKindThinking:
+			id = marotte.SayIDOf(entries[i].ID)
+		case marotte.EntryKindToolCall:
+			if marotte.IsSteeringCallID(entries[i].ID) || hookCard(&entries[i]) {
+				continue
+			}
+			id = entries[i].ID
+		default:
+			continue
+		}
+		if _, found := held[id]; found {
+			return false
+		}
+		content = true
+	}
+	return content
 }
 
 // A failure is returned: swallowing it recreates the loop.
