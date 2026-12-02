@@ -8,11 +8,9 @@ import { maybeEl, queryEl } from "./dom.js";
 
 const ANCHORS = "top: anchor(--notice-band bottom)";
 
-let wired = false;
-
-/** Measure and publish the two edges, once per document, in an engine that cannot anchor; a no-op where it can. */
+/** Measure and publish the two edges in an engine that cannot anchor; a no-op where it can. Call once: `ensureBound` owns the latch. */
 export function publishNoticeBand(): void {
-  if (wired || CSS.supports(`(${ANCHORS})`)) {
+  if (CSS.supports(`(${ANCHORS})`)) {
     return;
   }
   const toolbar = queryEl<HTMLElement>(".chat-toolbar");
@@ -20,7 +18,6 @@ export function publishNoticeBand(): void {
   if (toolbar == null || band == null) {
     return;
   }
-  wired = true;
   const root = document.documentElement;
   const measure = (): void => {
     // A band in a hidden view measures all zeros: the CSS fallbacks place things until it renders again.
