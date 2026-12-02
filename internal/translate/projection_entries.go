@@ -25,6 +25,16 @@ type ProjectedTurn struct {
 	// Tag is the userMessageTag its turn_start echoed: the marotte turn id a chat prompt sent. Never persisted.
 	Tag     string
 	Entries []marotte.Entry
+	// HooksBefore are the hook cards in Entries that KAS replayed ahead of this turn's open, after the turn before
+	// closed; HooksAfter, on the last turn only, those it replayed after this turn closed. KAS files a blocked prompt's
+	// UserPromptSubmit hooks there, so a card in either may be another attempt's.
+	HooksBefore, HooksAfter []ReplayedHook
+}
+
+// ReplayedHook is one hook card a projection filed: its entry id and the hook definition that ran (KAS hookId).
+type ReplayedHook struct {
+	CardID string
+	HookID string
 }
 
 // boundaryRecovered is a replayed bracket's boundarySource when KAS synthesized it because its
@@ -108,6 +118,8 @@ type EntryProjection struct {
 	heldSteering []heldSteering
 	// heldHooks are the hook cards replayed between turns: KAS records a UserPromptSubmit hook before the prompt's row.
 	heldHooks []heldHook
+	// hooksBefore and hooksAfter are the newest turn's ProjectedTurn fields.
+	hooksBefore, hooksAfter []ReplayedHook
 	// workDir is the workspace root a projected diff path is made relative to. A plain
 	// string keeps the projection dependency-free.
 	workDir string
@@ -200,7 +212,7 @@ func (p *EntryProjection) Turns() []ProjectedTurn {
 	if len(p.heldSteering) > 0 || len(p.heldHooks) > 0 {
 		p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
 		p.drainSteering()
-		p.drainHooks()
+		p.hooksAfter = p.drainHooks()
 	}
 	p.closeTurn()
 	p.sealCur()
@@ -625,15 +637,16 @@ func (p *EntryProjection) ingestTurnEnd(k *replayInfoKiro) {
 
 // heldHook is one replayed hook card waiting for its turn.
 type heldHook struct {
-	lane string
-	call marotte.EntryToolCall
+	lane   string
+	hookID string
+	call   marotte.EntryToolCall
 }
 
 // ingestHook files a hook's Hook fired card as the live path does (hookToolCall), in the open turn, else in the
 // next one to open.
 func (p *EntryProjection) ingestHook(h *hookUpdateBlock, lane string) {
 	wire := hookToolCall(h, p.frameTS(""), p.workDir)
-	hook := heldHook{call: marotte.EntryToolCallOf(&wire), lane: lane}
+	hook := heldHook{call: marotte.EntryToolCallOf(&wire), lane: lane, hookID: h.HookID}
 	if p.cur == nil || p.closed {
 		p.heldHooks = append(p.heldHooks, hook)
 		return
@@ -646,12 +659,15 @@ func (p *EntryProjection) appendHook(h *heldHook) {
 	p.appendEntry(marotte.EntryKindToolCall, h.call.ID, h.lane, h.call.Ts, h.call)
 }
 
-func (p *EntryProjection) drainHooks() {
+func (p *EntryProjection) drainHooks() []ReplayedHook {
 	held := p.heldHooks
 	p.heldHooks = nil
+	filed := make([]ReplayedHook, 0, len(held))
 	for i := range held {
 		p.appendHook(&held[i])
+		filed = append(filed, ReplayedHook{CardID: held[i].call.ID, HookID: held[i].hookID})
 	}
+	return filed
 }
 
 // noteDisplayError keeps d as the open turn's engine error, unless it is an MCP connection error or carries no
@@ -781,7 +797,7 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 		KASTurnID: kasTurn,
 	})
 	p.drainSteering()
-	p.drainHooks()
+	p.hooksBefore = p.drainHooks()
 }
 
 // closeTurn settles the newest turn and appends its turn_close when a turn_end reached it.
@@ -871,10 +887,11 @@ func (p *EntryProjection) sealCur() {
 	if p.cur == nil {
 		return
 	}
-	p.turns = append(p.turns, ProjectedTurn{Entries: p.cur, Tag: p.curTag})
+	p.turns = append(p.turns, ProjectedTurn{Entries: p.cur, Tag: p.curTag, HooksBefore: p.hooksBefore, HooksAfter: p.hooksAfter})
 	p.cur = nil
 	p.curID = ""
 	p.curTag = ""
+	p.hooksBefore, p.hooksAfter = nil, nil
 }
 
 // trackCall records a call as unsettled, in the order a close aborts them in.

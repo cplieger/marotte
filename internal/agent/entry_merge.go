@@ -87,37 +87,49 @@ func turnOpenOf(entries []marotte.Entry) (marotte.EntryTurnOpen, bool) {
 func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid string) (merged []mergedTurn, changed bool) {
 	recPartner, projPartner := pairTurns(record, projected, sid)
 	carried := carriedSteerKeys(record)
+	recorded := recordedHookTurns(record)
 	// An unpaired projected turn goes right after the nearest paired record turn before it in KAS
 	// order, else at the head. Only a paired turn has a KAS position, which puts a resumed
-	// session's history ahead of the prompt that opened it.
-	const head = -1
-	buckets := make(map[int][]int, len(projected))
-	anchor := head
-	for j := range projected {
-		if rec, paired := projPartner[j]; paired {
-			anchor = rec
-			continue
-		}
-		buckets[anchor] = append(buckets[anchor], j)
+	// session's history ahead of the prompt that opened it. A record turn holding one of the
+	// turn's pre-prompt hook cards ran before it too: a blocked attempt has no KAS turn.
+	buckets, anchors := projectedAnchors(projected, projPartner, recorded)
+	hooks := planReplayedHooks(&hookWindow{
+		record: record, projected: projected, recPartner: recPartner,
+		projPartner: projPartner, anchors: anchors, recorded: recorded,
+	})
+	for id := range hooks.moved {
+		carried[id] = struct{}{}
 	}
 	out := make([]mergedTurn, 0, len(record)+len(projected))
+	carrier := func(cards []marotte.Entry) {
+		if len(cards) > 0 {
+			out = append(out, hookCarrier(cards))
+			changed = true
+		}
+	}
 	insert := func(j int) {
+		carrier(hooks.before[j])
 		if turn, ok := insertedTurn(&projected[j], carried); ok {
 			out = append(out, turn)
 			changed = true
 		}
 	}
-	for _, j := range buckets[head] {
+	for _, j := range buckets[headAnchor] {
 		insert(j)
 	}
 	for i := range record {
+		var turn mergedTurn
 		if j, paired := recPartner[i]; paired {
-			turn, moved := mergeTurn(&record[i], &projected[j], carried)
-			out = append(out, turn)
+			carrier(hooks.before[j])
+			var moved bool
+			turn, moved = mergeTurn(&record[i], &projected[j], carried)
 			changed = changed || moved
 		} else {
-			out = append(out, keptTurn(&record[i]))
+			turn = keptTurn(&record[i])
 		}
+		changed = fileHooks(&turn, hooks.into[i]) || changed
+		out = append(out, turn)
+		carrier(hooks.afterRecord[i])
 		for _, j := range buckets[i] {
 			insert(j)
 		}
@@ -125,6 +137,26 @@ func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid 
 	moved := renumber(out)
 	filled := fillTimestamps(out)
 	return out, moved || filled || changed
+}
+
+// headAnchor is projectedAnchors' bucket for the turns that go ahead of every record turn.
+const headAnchor = -1
+
+// projectedAnchors buckets each unpaired projected turn under the record turn it follows, and answers each one's anchor.
+func projectedAnchors(projected []translate.ProjectedTurn, projPartner map[int]int, recorded map[string]int) (buckets map[int][]int, anchors []int) {
+	buckets = make(map[int][]int, len(projected))
+	anchors = make([]int, len(projected))
+	anchor := headAnchor
+	for j := range projected {
+		if rec, paired := projPartner[j]; paired {
+			anchor = rec
+			continue
+		}
+		anchor = max(anchor, hookAnchor(projected[j].HooksBefore, recorded))
+		anchors[j] = anchor
+		buckets[anchor] = append(buckets[anchor], j)
+	}
+	return buckets, anchors
 }
 
 // fillTimestamps gives each turn row with no timestamp one from its place in the merged log: a turn_open its own
@@ -545,14 +577,15 @@ func boundPromptID(entries []marotte.Entry, sid string) string {
 }
 
 // firstContentKey is rule two's key: the first content id with a say's `#k` suffix removed. A
-// steering box is skipped: each side mints its id.
+// steering box is skipped: each side mints its id. So is a hook card: KAS replays a blocked
+// attempt's UserPromptSubmit hook inside the next accepted turn, so its id names no one turn.
 func firstContentKey(entries []marotte.Entry) string {
 	for i := range entries {
 		switch entries[i].Kind {
 		case marotte.EntryKindText, marotte.EntryKindThinking:
 			return marotte.SayIDOf(entries[i].ID)
 		case marotte.EntryKindToolCall:
-			if marotte.IsSteeringCallID(entries[i].ID) {
+			if marotte.IsSteeringCallID(entries[i].ID) || hookCard(&entries[i]) {
 				continue
 			}
 			return entries[i].ID

@@ -882,3 +882,69 @@ func checkElicitationFacts(t *testing.T, live []kasLine, d *kasDrive) {
 			got.Mode, got.Message, gotSchema, want.Mode, want.Message, wantSchema)
 	}
 }
+
+// TestKASCorpus_ABlockedPromptsHookStaysWithItsAttempt pins recovery of the prompt_blocked capture, where KAS
+// replays the blocked attempt's hook and the accepted prompt's hook ahead of the accepted prompt: the accepted turn
+// never pairs with the blocked one, and a lost card returns to the attempt that ran it.
+func TestKASCorpus_ABlockedPromptsHookStaysWithItsAttempt(t *testing.T) {
+	t.Parallel()
+	const (
+		failed = "hook-2b712817-4b93-41e9-9dd9-72322bdd8902"
+		passed = "hook-4b8064f4-80f0-49db-99d4-1b97d3e83ae4"
+	)
+	c := loadKASCorpusFile(t, "prompt_blocked")
+	d := newKASDrive(t, c.Live)
+	d.run()
+	log := logOf(t, d.cs, kasChat)
+	projected := projectReplay(t, c.Replay, d.workDir)
+	turns := recordTurnsOf(log, nil)
+	if len(turns) != 2 {
+		t.Fatalf("the live record holds %d turns, want the blocked one and the accepted one:\n%s", len(turns), dumpEntries(log))
+	}
+	for _, tc := range []struct {
+		name   string
+		record []marotte.Entry
+	}{
+		{"the accepted turn lost", turns[0].Entries},
+		{"the attempt lost its card", slices.Concat(
+			slices.DeleteFunc(slices.Clone(turns[0].Entries), func(e marotte.Entry) bool { return e.ID == failed }),
+			turns[1].Entries,
+		)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merged, _ := mergeEntries(recordTurnsOf(tc.record, nil), projected, d.sid)
+			if len(merged) != 2 {
+				t.Fatalf("merged %d turns, want 2:\n%s", len(merged), dumpMerged(merged))
+			}
+			blocked, accepted := merged[0].Entries, merged[1].Entries
+			if open, _ := turnOpenOf(blocked); open.Prompt == nil || !strings.HasPrefix(open.Prompt.Text, "HOLD:") {
+				t.Fatalf("the first merged turn is not the blocked prompt's:\n%s", dumpMerged(merged))
+			}
+			if c := closesOf(t, blocked); len(c) != 1 || c[0].FailureKind != marotte.FailureKindPromptBlocked {
+				t.Errorf("the blocked turn's close = %+v, want its prompt_blocked close alone", c)
+			}
+			if got := idsOfKind(blocked, marotte.EntryKindToolCall); !slices.Equal(got, []string{failed}) {
+				t.Errorf("the blocked turn holds cards %q, want only its own hook %s", got, failed)
+			}
+			if got := idsOfKind(blocked, marotte.EntryKindText); len(got) != 0 {
+				t.Errorf("the blocked turn holds text %q, want none", got)
+			}
+			if got := idsOfKind(accepted, marotte.EntryKindToolCall); !slices.Equal(got, []string{passed}) {
+				t.Errorf("the accepted turn holds cards %q, want only its own hook %s", got, passed)
+			}
+			if c := closesOf(t, accepted); len(c) != 1 || c[0].Outcome != marotte.TurnOutcomeCompleted {
+				t.Errorf("the accepted turn's close = %+v, want one completed close", c)
+			}
+		})
+	}
+}
+
+func idsOfKind(entries []marotte.Entry, kind marotte.EntryKind) []string {
+	var out []string
+	for i := range entries {
+		if entries[i].Kind == kind {
+			out = append(out, entries[i].ID)
+		}
+	}
+	return out
+}
