@@ -762,6 +762,36 @@ func TestEntryProjection_ACapturedCheckInWakeIsTheCheckIns(t *testing.T) {
 	}
 }
 
+// KAS can replay a wake's first content ahead of its turn_start: the bracket that names the content's turn is that
+// turn's, so the wake keeps one header and the check-in it opened over.
+func TestEntryProjection_ALateBracketJoinsTheWakeItNames(t *testing.T) {
+	chunk := func(text string) [2]any {
+		return pair(replayFrame(t, marotte.ACPUpdateAgentChunk, text, "", map[string]any{
+			"agentInitiated": true, "agentInitiatedReason": "job-end-wake", "messageId": "wake-say", "turnId": "kas-t",
+		}))
+	}
+	bracket := pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_start", map[string]any{"turnStart": true, "turnId": "kas-t"}))
+	frames := [][2]any{pair(UserChunkKind, jobCheckIn(t)), chunk("still"), bracket, chunk(" running"), turnEndFrame(t, "end_turn")}
+	for load := range 2 {
+		p := NewEntryProjection(seqIDs(), "").WithWakes()
+		for _, f := range frames {
+			p.Ingest(f[0].(marotte.ACPUpdateKind), f[1].(json.RawMessage))
+		}
+		turns := p.Turns()
+		if len(turns) != 1 {
+			t.Fatalf("load %d: projected %d turns, want 1:\n%s", load, len(turns), dumpTurns(turns))
+		}
+		if w := wakesOf(turns[0]); len(w) != 1 || w[0].Reason != marotte.WakeReasonJobCheckIn {
+			t.Errorf("load %d: turn_wake entries = %+v, want one job_check_in:\n%s", load, w, dumpTurns(turns))
+		}
+		var open marotte.EntryTurnOpen
+		payloadOf(t, turns[0].Entries[0], &open)
+		if open.KASTurnID != "kas-t" {
+			t.Errorf("load %d: turn_open.kas_turn_id = %q, want the late bracket's", load, open.KASTurnID)
+		}
+	}
+}
+
 func hookReplayFrame(t *testing.T, op, status string, extra map[string]any) [2]any {
 	t.Helper()
 	kiro := map[string]any{"hook": map[string]any{

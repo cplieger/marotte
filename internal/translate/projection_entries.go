@@ -131,6 +131,8 @@ type EntryProjection struct {
 	curID string
 	// curTag is the newest turn's ProjectedTurn.Tag.
 	curTag string
+	// curKASTurn is the newest turn's KAS turn id, from its bracket or, for a turn its content opened, that content's.
+	curKASTurn string
 	// lane is the lane the newest text or thinking delta arrived in, which is the
 	// ISSUER's lane for a subagent invocation: the lane whose text was open when the
 	// frame arrived.
@@ -159,11 +161,13 @@ type EntryProjection struct {
 	userPending bool
 	// wakes files each agent-initiated turn's turn_wake, as the live chat path does (a step's run log holds none).
 	wakes bool
-	// checkInSeen is a job check-in row since the last turn_start; curCheckIn is that the newest turn opened over
+	// checkInSeen is a job check-in row since the last turn opened; curCheckIn is that the newest turn opened over
 	// one, which KAS wakes for next (its JobCheckIns), and woke that the newest turn's turn_wake is filed.
 	checkInSeen bool
 	curCheckIn  bool
 	woke        bool
+	// bracketed is that the newest turn's KAS turn id came from a bracket, so a turn_start naming it opens another turn.
+	bracketed bool
 }
 
 // NewEntryProjection returns an empty EntryProjection. newID mints unique ids for the bracket
@@ -332,6 +336,7 @@ func (p *EntryProjection) ingestAgentText(raw json.RawMessage, kind marotte.Entr
 	}
 	p.flushUser()
 	p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
+	p.noteFrameTurn(c.Meta.Kiro.TurnID)
 	p.fileWake(&c.Meta)
 	lane := c.Meta.Kiro.AgentSubtaskID
 	p.lane = lane
@@ -362,6 +367,13 @@ func (p *EntryProjection) ingestAgentText(raw json.RawMessage, kind marotte.Entr
 		}
 	}
 	p.extendSay(kind, sayID, lane, replayTS(c.Meta.Kiro.Timestamp), text)
+}
+
+// noteFrameTurn takes a content frame's KAS turn id as the open turn's when no bracket named one.
+func (p *EntryProjection) noteFrameTurn(turnID string) {
+	if !p.bracketed && !p.closed && p.curKASTurn == "" {
+		p.curKASTurn = turnID
+	}
 }
 
 // fileWake files the newest turn's turn_wake at its first agentInitiated frame, before the frame's content, as
@@ -484,6 +496,7 @@ func (p *EntryProjection) ingestToolCall(raw json.RawMessage) {
 	}
 	p.flushUser()
 	p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
+	p.noteFrameTurn(tc.Meta.Kiro.TurnID)
 	p.fileWake(&tc.Meta)
 	ts := p.frameTS(tc.Meta.Kiro.Timestamp)
 	// The live path's own builder, so one frame decodes one way.
@@ -650,14 +663,34 @@ func (p *EntryProjection) ingestInfo(raw json.RawMessage) {
 // ingestTurnStart opens a bracket's turn. Close, THEN flush, THEN open: flushing first would attribute an old-bracket
 // steer to the new turn. A held end that ended before the bracket is filed in the turn it ended after.
 func (p *EntryProjection) ingestTurnStart(k *replayInfoKiro) {
+	kasTurn := cmp.Or(k.TurnID, k.ExecutionID)
+	if p.adoptBracket(kasTurn, k.UserMessageTag) {
+		return
+	}
 	p.closeTurn()
 	if ts := replayTS(k.Timestamp); ts != 0 {
 		p.fileHeldEnds(ts)
 	}
 	p.flushUser()
-	p.openTurnAt(cmp.Or(k.TurnID, k.ExecutionID), replayTS(k.Timestamp))
+	p.openTurnAt(kasTurn, replayTS(k.Timestamp))
 	p.curTag = k.UserMessageTag
-	p.curCheckIn, p.checkInSeen = p.checkInSeen, false
+	p.bracketed = true
+}
+
+// adoptBracket makes a late turn_start the bracket of the open turn its content already opened under the same KAS turn
+// id, which keeps that turn's header and wake.
+func (p *EntryProjection) adoptBracket(kasTurn, tag string) bool {
+	if kasTurn == "" || p.cur == nil || p.closed || p.bracketed || p.prompt != nil || p.userPending || p.curKASTurn != kasTurn {
+		return false
+	}
+	var open marotte.EntryTurnOpen
+	if json.Unmarshal(p.cur[0].Payload, &open) != nil {
+		return false
+	}
+	open.KASTurnID = kasTurn
+	p.rewritePayload(0, open)
+	p.curTag, p.bracketed = tag, true
+	return true
 }
 
 // ingestTurnEnd notes the payload BEFORE the close, so closeTurn can stamp it; the close keys on the KIND. A
@@ -823,7 +856,12 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	p.callOrder = nil
 	p.lane = ""
 	p.closed = false
+	p.curKASTurn, p.bracketed = kasTurn, false
+	// A wake's turn binds the check-in at its first open, a bracket or its first content (KAS replays either first).
 	p.curCheckIn, p.woke = false, false
+	if source != marotte.TurnOpenNameEvent {
+		p.curCheckIn, p.checkInSeen = p.checkInSeen, false
+	}
 	p.compactAt = -1
 	p.facts = projectedFacts{}
 	p.appendEntry(marotte.EntryKindTurnOpen, p.curID, "", ts, marotte.EntryTurnOpen{

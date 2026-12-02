@@ -407,6 +407,18 @@ func TestTurnWake_AJobEndDuringACheckInWakeLeavesItACheckIn(t *testing.T) {
 	}
 }
 
+// A check-in's wake whose first content reaches marotte ahead of its turn_start is still the check-in's.
+func TestTurnWake_ACheckInWakeAheadOfItsBracketIsACheckIn(t *testing.T) {
+	h := newWakeHarness(t)
+	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.content("chunk_job_end_wake")
+	turnStartOn(t, h.tr, FrameAttribution{})
+
+	if w := h.onlyWake(); w.Reason != marotte.WakeReasonJobCheckIn {
+		t.Errorf("turn_wake = %+v, want job_check_in", w)
+	}
+}
+
 // KAS wakes the idle chat for the first message to reach it and buffers what follows behind that wake, even when
 // the first was filed before marotte closed the previous turn.
 func TestTurnWake_TheOldestMessageWaitingWhenTheTurnOpenedIsTheWaker(t *testing.T) {

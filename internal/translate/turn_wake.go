@@ -209,13 +209,16 @@ func (w *wakeMemory) jobEndNoticed(chatID marotte.ChatID) {
 	delete(w.checkIns, chatID)
 }
 
-// takeCheckIn reports, once, that the chat's job-end-wake is a check-in's: KAS sends both under that reason.
+// takeCheckIn reports, once, that the chat's job-end-wake is a check-in's: KAS sends both under that reason. A pending
+// check-in counts too, for a wake whose first content arrived ahead of its turn_start.
 func (w *wakeMemory) takeCheckIn(chatID marotte.ChatID) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	_, ok := w.checkInTurns[chatID]
+	_, bound := w.checkInTurns[chatID]
+	_, pending := w.checkIns[chatID]
 	delete(w.checkInTurns, chatID)
-	return ok
+	delete(w.checkIns, chatID)
+	return bound || pending
 }
 
 func (w *wakeMemory) runFinished(chatID marotte.ChatID, f *runFinish) {
