@@ -2,15 +2,18 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/steering"
 )
 
 func TestHookIDRoundTrip(t *testing.T) {
@@ -224,14 +227,17 @@ func TestToHookInfo_MatcherWarning(t *testing.T) {
 // browser's budget is reported as still applying, never as failed, and that the late answer refreshes the list.
 func TestHookSetEnabled_AStalledEngineAnswersStillApplying(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub(withAnswerBudget(50 * time.Millisecond))
+	work := t.TempDir()
+	file, entry := writeHookFile(t, work, "lint.json", hookDocOne)
+	h, _, br := newTestHubIn(work, withAnswerBudget(50*time.Millisecond))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroHooksSetEnabled, json.RawMessage(`{"success":true}`))
 	release := holdCall(t, br, methodKiroHooksSetEnabled)
 	before := len(eventsOfType(h, marotte.EventHooksChanged))
 
-	id := encodeHookID("/w/.kiro/hooks/lint.json")
-	req := httptest.NewRequest(http.MethodPost, "/api/hooks/"+id+"/enabled", strings.NewReader(`{"enabled":false}`))
+	id := encodeHookID(file + "#hook-0")
+	req := httptest.NewRequest(http.MethodPost, "/api/hooks/"+id+"/enabled",
+		strings.NewReader(`{"enabled":false,"entry":`+strconv.Quote(entry)+`}`))
 	req.SetPathValue("id", id)
 	rec := answeredWithin(t, func(w http.ResponseWriter) { h.config.handleHookSetEnabled(w, req) })
 
@@ -261,16 +267,96 @@ func TestHookIndexOf(t *testing.T) {
 	}
 }
 
-// The scan name is the one the docs row shows: defused, or the file's stem for an unnamed hook.
-func TestToHookInfo_CarriesTheScanName(t *testing.T) {
+const hookDocOne = `{"version":"v1","hooks":[{"name":"greet","trigger":"Manual","action":{"type":"command","command":"echo one"}}]}`
+
+// writeHookFile writes doc as work/.kiro/hooks/name and answers its path and entry 0's identity.
+func writeHookFile(t *testing.T, work, name, doc string) (file, entry0 string) {
+	t.Helper()
+	dir := filepath.Join(work, ".kiro", "hooks")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	file = filepath.Join(dir, name)
+	if err := os.WriteFile(file, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file, steering.HookEntryIDs([]byte(doc))[0]
+}
+
+// postToggle posts a toggle for entry index of file, claiming entry, and answers the recorder.
+func postToggle(t *testing.T, h *Runtime, file string, index int, entry string) *httptest.ResponseRecorder {
+	t.Helper()
+	id := encodeHookID(fmt.Sprintf("%s#hook-%d", file, index))
+	req := httptest.NewRequest(http.MethodPost, "/api/hooks/"+id+"/enabled",
+		strings.NewReader(`{"enabled":false,"entry":`+strconv.Quote(entry)+`}`))
+	req.SetPathValue("id", id)
+	rec := httptest.NewRecorder()
+	h.config.handleHookSetEnabled(rec, req)
+	return rec
+}
+
+// A toggle writes only the entry the page showed: a file changed since, a missing claim, or an id
+// naming no hook file never reaches KAS.
+func TestHookSetEnabled_WritesOnlyTheEntryThePageShowed(t *testing.T) {
 	t.Parallel()
 	work := t.TempDir()
-	h := &Settings{lifecycle: &lifetime{workDir: work}}
-	fp := filepath.Join(work, ".kiro", "hooks", "greet.json")
-	for name, want := range map[string]string{"Run\tchecks": "Run checks", "": "greet"} {
-		got := h.toHookInfo(&kasHook{ID: fp + "#hook-0", Name: name, Meta: kasHookMeta{FilePath: fp}})
-		if got.ScanName != want {
-			t.Errorf("name %q: ScanName = %q, want %q", name, got.ScanName, want)
+	file, shown := writeHookFile(t, work, "greet.json", hookDocOne)
+	h, _, br := newTestHubIn(work)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	br.setCallResult(methodKiroHooksSetEnabled, json.RawMessage(`{"success":true}`))
+
+	// Another definition now sits at index 0 (a timeout differs, which KAS's list leaves out).
+	if err := os.WriteFile(file, []byte(strings.Replace(hookDocOne, `"trigger"`, `"timeout":60,"trigger"`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, claim := range map[string]string{"changed": shown, "missing": ""} {
+		if rec := postToggle(t, h, file, 0, claim); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), codeHookChanged) {
+			t.Errorf("%s claim: %d %s, want 409 %s", name, rec.Code, rec.Body.String(), codeHookChanged)
 		}
 	}
+	if n := br.callCount(methodKiroHooksSetEnabled); n != 0 {
+		t.Errorf("KAS setEnabled called %d times, want 0", n)
+	}
+	_, current := writeHookFile(t, work, "greet.json", hookDocOne)
+	if rec := postToggle(t, h, file, 0, current); rec.Code != http.StatusOK {
+		t.Errorf("current claim: %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	outside := filepath.Join(t.TempDir(), "x.json")
+	if err := os.WriteFile(outside, []byte(hookDocOne), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rec := postToggle(t, h, outside, 0, current); rec.Code != http.StatusConflict {
+		t.Errorf("file outside the hook folders: %d, want 409", rec.Code)
+	}
+}
+
+// Both reads name an entry the same way: /api/hooks reads each listed hook's file for its identity.
+func TestHandleHooksList_CarriesEachEntrysIdentityFromItsFile(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	file, want := writeHookFile(t, work, "greet.json", hookDocOne)
+	h, _, br := newTestHubIn(work)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	br.setCallResult(methodKiroHooksList, json.RawMessage(`{"hooks":[{"id":`+strconv.Quote(file+"#hook-0")+
+		`,"name":"greet","action":{"type":"runCommand","command":"echo one"},"_meta":{"trigger":"Manual","filePath":`+strconv.Quote(file)+`,"enabled":true}}]}`))
+	rec := httptest.NewRecorder()
+	h.config.handleHooksList(rec, httptest.NewRequest(http.MethodGet, "/api/hooks", nil))
+	var body hooksListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Hooks) != 1 {
+		t.Fatalf("GET /api/hooks = %d %s", rec.Code, rec.Body.String())
+	}
+	if body.Hooks[0].Entry != want {
+		t.Errorf("entry = %q, want %q", body.Hooks[0].Entry, want)
+	}
+}
+
+// callCount is how many times method was called.
+func (b *fakeBridge) callCount(method string) int {
+	n := 0
+	for _, m := range b.callLog() {
+		if m == method {
+			n++
+		}
+	}
+	return n
 }

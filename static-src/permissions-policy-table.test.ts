@@ -509,3 +509,54 @@ describe("an effect edit a refresh overtakes", () => {
     expect(select().value).toBe("ask");
   });
 });
+
+// A confirm left open on a row a refresh removed never acts, even once the same rule is back.
+describe("a confirm whose row a refresh removed", () => {
+  const select = (): HTMLSelectElement | null =>
+    byId("native-policy-list").querySelector<HTMLSelectElement>("select");
+
+  it("sends no effect edit after the rule went and came back", async () => {
+    await mount(view([userRule("shell", { effect: "deny" })]));
+    let answer: (ok: boolean) => void = () => undefined;
+    mocks.confirm.mockImplementationOnce(() => new Promise<boolean>((r) => (answer = r)));
+    const sel = select()!;
+    sel.value = "allow";
+    sel.dispatchEvent(new Event("change"));
+    await flush();
+    await reload(view([]));
+    await reload(view([userRule("shell", { effect: "deny" })]));
+    answer(true);
+    await flush();
+    expect(mocks.editDispatch).not.toHaveBeenCalled();
+  });
+
+  it("sends no removal after the rule went and came back", async () => {
+    await mount(view([userRule("shell", { effect: "deny" })]));
+    let answer: (ok: boolean) => void = () => undefined;
+    mocks.confirm.mockImplementationOnce(() => new Promise<boolean>((r) => (answer = r)));
+    byId("native-policy-list").querySelector<HTMLButtonElement>(".native-rule-remove")!.click();
+    await flush();
+    await reload(view([]));
+    await reload(view([userRule("shell", { effect: "deny" })]));
+    answer(true);
+    await flush();
+    expect(mocks.editDispatch).not.toHaveBeenCalled();
+  });
+});
+
+// Many repeats of one rule keep their rows across a refresh, each row its own key.
+describe("a rule a file repeats many times", () => {
+  it("keeps every row across a refresh and drops none", async () => {
+    const effects = ["allow", "ask", "deny", "evaluate"] as const;
+    const rules = Array.from({ length: 200 }, (_, i) =>
+      userRule("shell", { effect: effects[i % 4] ?? "allow" }),
+    );
+    await mount(view(rules));
+    const before = [...byId("native-policy-list").querySelectorAll<HTMLElement>(".native-rule")];
+    expect(before).toHaveLength(200);
+    await reload(view(rules));
+    const after = [...byId("native-policy-list").querySelectorAll<HTMLElement>(".native-rule")];
+    expect(after).toEqual(before);
+    expect(after.every((r, i) => r === before[i])).toBe(true);
+  });
+});

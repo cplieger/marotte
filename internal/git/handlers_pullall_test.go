@@ -12,11 +12,27 @@ import (
 	"time"
 )
 
+// pullAllRepos presses Pull all as the page does: with each repository's snapshot as it reads now.
 func pullAllRepos(t *testing.T, workDir string) map[string]pullResult {
 	t.Helper()
 	h := newTestHandler(t, workDir)
+	snapshots := map[string]string{}
+	for _, e := range discoverRepos(t.Context(), workDir) {
+		if st, err := readStatus(t.Context(), e.Dir); err == nil {
+			snapshots[e.Name] = st.Snapshot
+		}
+	}
+	return pullAllWith(t, h, snapshots)
+}
+
+func pullAllWith(t *testing.T, h *Handler, snapshots map[string]string) map[string]pullResult {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"snapshots": snapshots})
+	if err != nil {
+		t.Fatal(err)
+	}
 	rec := httptest.NewRecorder()
-	h.handlePullAll(rec, httptest.NewRequest(http.MethodPost, "/api/git/pull-all", nil))
+	h.handlePullAll(rec, httptest.NewRequest(http.MethodPost, "/api/git/pull-all", strings.NewReader(string(raw))))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -185,7 +201,7 @@ func TestPullOne_CarriesAVerdictWhenTheBudgetIsAlreadySpent(t *testing.T) {
 	cancel()
 
 	h := newTestHandler(t, t.TempDir())
-	got := h.pullOne(ctx, repoEntry{Name: "work", Dir: t.TempDir()}, time.Now())
+	got := h.pullOne(ctx, repoEntry{Name: "work", Dir: t.TempDir()}, time.Now(), "")
 	if got.Verdict != verdictSkipped || got.Reason != reasonOutOfTime {
 		t.Errorf("verdict/reason = %q/%q, want skipped/out_of_time", got.Verdict, got.Reason)
 	}
@@ -332,5 +348,57 @@ func TestWorktreeState_ReportsABothAddedConflict(t *testing.T) {
 	}
 	if _, hit := dirty["added.txt"]; !hit {
 		t.Errorf("the conflicted path is missing from the dirty set: %v", dirty)
+	}
+}
+
+// A repository whose tree is not the one the page showed is never pulled: a stale or missing
+// snapshot blocks it.
+func TestPullAll_BlocksARepoWhoseTreeIsNotTheOneShown(t *testing.T) {
+	workDir, repoDir := behindClone(t)
+	h := newTestHandler(t, workDir)
+	st, err := readStatus(t.Context(), repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "unseen.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, snaps := range map[string]map[string]string{"stale": {"work": st.Snapshot}, "missing": {}} {
+		got := pullAllWith(t, h, snaps)["work"]
+		if got.Verdict != verdictBlocked || got.Reason != reasonStatusChanged {
+			t.Errorf("%s: verdict/reason = %q/%q, want blocked/status_changed", name, got.Verdict, got.Reason)
+		}
+	}
+	if head := runGitOut(t, repoDir, "log", "-1", "--format=%s"); strings.Contains(head, "upstream") {
+		t.Error("the repository was pulled")
+	}
+}
+
+// An incoming rename moves a file away from under a local edit: the edit's path is the rename's
+// source, which a rename-detecting name list leaves out, so the pre-flight reads both sides.
+func TestPullAll_BlocksWhenAnIncomingRenameTakesALocallyEditedFile(t *testing.T) {
+	workDir, repoDir := behindClone(t)
+	base := filepath.Dir(workDir)
+	seed, bare := filepath.Join(base, "src"), filepath.Join(base, "srv.git")
+	runGit(t, seed, "mv", "README.md", "moved.md")
+	runGit(t, seed, "commit", "-q", "-m", "move readme")
+	runGit(t, seed, "push", "-q", bare, "HEAD:main")
+	runGit(t, bare, "update-server-info")
+	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := pullAllRepos(t, workDir)["work"]
+	if got.Verdict != verdictBlocked || got.Reason != reasonLocalChanges || !strings.Contains(got.Detail, "README.md") {
+		t.Fatalf("verdict/reason/detail = %q/%q/%q, want blocked/local_changes naming README.md", got.Verdict, got.Reason, got.Detail)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repoDir, "README.md")); string(b) != "mine\n" {
+		t.Errorf("README.md = %q, want the edit kept", b)
+	}
+}
+
+// A path that is not valid UTF-8 is named in the refusal escaped, not as U+FFFD.
+func TestNameSome_EscapesAPathJSONCannotCarry(t *testing.T) {
+	if got := nameSome([]string{"bad\xff"}); !strings.Contains(got, `\xff`) {
+		t.Errorf("nameSome = %q, want the byte escaped", got)
 	}
 }

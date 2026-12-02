@@ -80,10 +80,9 @@ interface HookState {
   file_path?: string;
   /** The hook's place in its file's hooks array; -1 when KAS's id names none. */
   index?: number;
-  /** The name the docs scan shows for this hook, so a row joins only the hook it shows. */
-  scan_name: string;
-  /** The hook definition's fingerprint, which a scanned row carries as `hook_print`. */
-  print?: string;
+  /** The identity of the hook entry as its file holds it now, which a scanned row carries as `hook_entry` and a
+   *  toggle presents (internal/agent/hook_entries.go). Absent when the file could not be read: no toggle then. */
+  entry?: string;
   trigger?: string;
   command?: string;
   prompt?: string;
@@ -104,7 +103,6 @@ const decodeHook: Decoder<HookState> = (v) => {
     id: reqStr(o, "id", HP),
     name: reqStr(o, "name", HP),
     enabled: reqBool(o, "enabled", HP),
-    scan_name: reqStr(o, "scan_name", HP),
   };
   for (const key of [
     "scope",
@@ -115,7 +113,7 @@ const decodeHook: Decoder<HookState> = (v) => {
     "prompt",
     "matcher",
     "matcher_warning",
-    "print",
+    "entry",
   ] as const) {
     const val = optStr(o, key, HP);
     if (val !== undefined) {
@@ -491,11 +489,14 @@ function initDocsView(): void {
     if (!target.classList.contains("hook-toggle")) {
       return;
     }
-    const id = target.closest<HTMLElement>("[data-hook-id]")?.getAttribute("data-hook-id") ?? "";
+    const holder = target.closest<HTMLElement>("[data-hook-id]");
+    const id = holder?.getAttribute("data-hook-id") ?? "";
+    const entry = holder?.getAttribute("data-hook-entry") ?? "";
     if (id !== "") {
-      // Server-canonical: refetch after the write so the checkbox reconciles, including on failure.
+      // Server-canonical: refetch after the write so the checkbox reconciles, including on failure. The entry the row
+      // showed rides along, so the server writes it or refuses.
       void setHookEnabled
-        .dispatch({ id, enabled: (target as HTMLInputElement).checked })
+        .dispatch({ id, entry, enabled: (target as HTMLInputElement).checked })
         .then(() => {
           loadHookState();
         });
@@ -737,6 +738,7 @@ function fillSection(node: HTMLElement, s: Section): void {
 function sectionsFor(rows: KiroDoc[]): Section[] {
   const out: Section[] = [];
   const seen = new Map<string, number>();
+  const hookSections = new Map<string, Section>();
   let lastID: string | undefined;
   for (const doc of rows) {
     const group = doc.group ?? "";
@@ -750,7 +752,16 @@ function sectionsFor(rows: KiroDoc[]): Section[] {
     }
     lastID = id;
     if (hookID !== undefined) {
-      out.push({ key: hookID, label, docs: [doc] });
+      // One section per hook file wherever its rows fall, so the key is never given twice: the list endpoint orders
+      // hooks by scope only, and a file's entries can arrive split by another file's.
+      const open = hookSections.get(hookID);
+      if (open !== undefined) {
+        open.docs.push(doc);
+        continue;
+      }
+      const section = { key: hookID, label, docs: [doc] };
+      hookSections.set(hookID, section);
+      out.push(section);
       continue;
     }
     const n: number = seen.get(label) ?? 0;
@@ -854,14 +865,15 @@ function synthesizedHookDoc(h: HookState): KiroDoc {
   const path = h.file_path ?? "";
   const out: KiroDoc = {
     category: TAB_CATEGORY.hooks,
-    // The name the scan would show, which is what the join compares (hookFor).
-    name: h.scan_name,
+    name: h.name,
     path,
     group: path.slice(path.lastIndexOf("/") + 1),
     // Stamped so the row keys back to its own state, not a same-named workspace hook's.
     hook_scope: "global",
     hook_file: path,
     hook_index: h.index ?? -1,
+    // Built from the hook itself, so it shows the entry the hook names.
+    ...(h.entry === undefined ? {} : { hook_entry: h.entry }),
   };
   if (h.trigger !== undefined && h.trigger !== "") {
     out.trigger = h.trigger;
@@ -873,22 +885,17 @@ function synthesizedHookDoc(h: HookState): KiroDoc {
   return out;
 }
 
-/** The hook state a row joins to: the hook at the row's file and place, carrying the name the row
- *  shows. Undefined for a row the endpoint did not report (its own fetch failed, or the file
- *  changed under the inventory). */
+/** The hook state a row joins to: the hook at the row's file and place whose entry is the one the row shows. Undefined
+ *  for a row the endpoint did not report (its own fetch failed), whose file changed between the two reads, or whose
+ *  entry the server could not read. */
 function hookFor(doc: KiroDoc): HookState | undefined {
   if (doc.category !== TAB_CATEGORY.hooks) {
     return undefined;
   }
   const hook = hooks.get(docHookKey(doc));
-  // The two reads can disagree while the file changes: the hook now at the row's place under
-  // another name is not the one the row shows.
-  if (hook?.scan_name !== doc.name) {
-    return undefined;
-  }
-  // Same name, other definition: two same-named hooks traded places, so the row's toggle would
-  // act on a command it does not show.
-  if (doc.hook_print !== undefined && hook.print !== doc.hook_print) {
+  // The same file and place can hold another entry once the file changed: the toggle would act on what the row does
+  // not show. The server checks the same identity again when it writes.
+  if (hook?.entry === undefined || hook.entry !== doc.hook_entry) {
     return undefined;
   }
   return hook;
@@ -1181,6 +1188,7 @@ function hookToggle(h: HookState): HTMLElement {
   );
   // On the wrapper, since the delegated handler walks up from whatever the event hit.
   label.setAttribute("data-hook-id", h.id);
+  label.setAttribute("data-hook-entry", h.entry ?? "");
   return label;
 }
 

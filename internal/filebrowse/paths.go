@@ -211,6 +211,20 @@ func openMounts(rootDirs []string) ([]mount, []error) {
 			errs = append(errs, fmt.Errorf("browse root %q: must be valid UTF-8", dir))
 			continue
 		}
+		// A grant is the folder its path names, a link's target included: requests resolve their
+		// paths before matching a mount, and the deny list is checked on resolved paths, so a mount
+		// kept under a link's spelling would be reachable only through the "/" search, with the
+		// deny list missing its target.
+		resolved, err := filepath.EvalSymlinks(clean)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("browse root %q: %w", dir, err))
+			continue
+		}
+		if resolved == "/" || !utf8.ValidString(resolved) {
+			errs = append(errs, fmt.Errorf("browse root %q: resolves to %q, which cannot be a root", dir, resolved))
+			continue
+		}
+		clean = resolved
 		if seen[clean] {
 			continue
 		}

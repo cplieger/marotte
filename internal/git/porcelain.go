@@ -5,7 +5,10 @@
 package git
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"log/slog"
 	"os"
@@ -26,6 +29,8 @@ var statusArgs = []string{
 // omits the header), deliberately indistinguishable from being in sync. Conflicted comes from v2's
 // unmerged RECORD TYPE, not from reading XY letters.
 type porcelainStatus struct {
+	// Snapshot names the tree this status read saw (statusSnapshotID); empty for a failed read.
+	Snapshot   string
 	Branch     string
 	Files      []gitFile
 	Ahead      int
@@ -50,7 +55,31 @@ func readStatus(ctx context.Context, dir string) (porcelainStatus, error) {
 			"error", logsafe.Field(err.Error()), "out", logField(string(raw)))
 		return porcelainStatus{Branch: headBranch(dir)}, err
 	}
-	return parsePorcelainV2(raw), nil
+	st := parsePorcelainV2(raw)
+	st.Snapshot = statusSnapshotID(raw)
+	return st, nil
+}
+
+// statusSnapshotID names the tree one `git status` saw, from its raw bytes: HEAD's commit
+// (`# branch.oid`) and branch, and every entry with its HEAD and index object names, so the
+// index content, the changed and untracked paths and their kinds all move it, a path JSON cannot
+// carry included. The upstream, ahead/behind and stash headers are left out, so a background fetch
+// or a stash count never invalidates a claim. Every whole-tree action presents the one its page
+// rendered (claimStatus).
+func statusSnapshotID(raw []byte) string {
+	sum := sha256.New()
+	var prefix [24]byte
+	for rec := range bytes.SplitSeq(raw, []byte{0}) {
+		if bytes.HasPrefix(rec, []byte("# branch.ab ")) || bytes.HasPrefix(rec, []byte("# branch.upstream ")) ||
+			bytes.HasPrefix(rec, []byte("# stash ")) {
+			continue
+		}
+		// Length-prefixed, so no two record lists hash alike.
+		_, _ = sum.Write(append(strconv.AppendInt(prefix[:0], int64(len(rec)), 10), ':'))
+		_, _ = sum.Write(rec)
+	}
+	var out [sha256.Size]byte
+	return hex.EncodeToString(sum.Sum(out[:0])[:16])
 }
 
 // headRefPrefix is what .git/HEAD holds for a checked-out branch. Anything else

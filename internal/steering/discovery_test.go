@@ -643,33 +643,30 @@ func TestWriteRepoSteeringInstructions_NestedAgentsAndHooksAreInert(t *testing.T
 	}
 }
 
-// The docs scan and GET /api/hooks fingerprint one hook alike: the file's action kind and KAS's
-// name for it agree, and the full command counts, not the capped preview.
-func TestHookFingerprint_TheScanAndTheHooksEndpointAgree(t *testing.T) {
-	long := strings.Repeat("x", 200)
-	doc := `{"version":"v1","hooks":[{"name":"greet","trigger":"PreToolUse","matcher":"fsWrite",` +
-		`"action":{"type":"command","command":"` + long + `"}}]}`
-	got := ParseHooks([]byte(doc))
-	if len(got) != 1 {
-		t.Fatalf("ParseHooks = %+v", got)
+// An entry's identity covers every field the file holds but enabled, so a toggle never changes it
+// and a timeout change does, whatever the key order or spacing.
+func TestHookEntryIDs_CoverEveryFieldButEnabled(t *testing.T) {
+	ids := func(doc string) []string {
+		t.Helper()
+		got := HookEntryIDs([]byte(doc))
+		if len(got) == 0 || got[0] == "" {
+			t.Fatalf("HookEntryIDs(%s) = %q", doc, got)
+		}
+		return got
 	}
-	if want := HookFingerprint("greet", "PreToolUse", "fsWrite", "runCommand", long); got[0].Print != want {
-		t.Errorf("scan print %q, KAS-side print %q", got[0].Print, want)
+	base := ids(`{"hooks":[{"name":"g","trigger":"Manual","timeout":1,"action":{"type":"command","command":"x"}}]}`)[0]
+	same := ids(`{"hooks":[ {"action":{"command":"x","type":"command"},"enabled":false,"timeout":1,"trigger":"Manual","name":"g"} ]}`)[0]
+	if same != base {
+		t.Error("reordered keys or a different enabled flag changed the identity")
 	}
-	if HookFingerprint("greet", "PreToolUse", "fsWrite", "command", long+"y") == got[0].Print {
-		t.Error("a different full command gives the same print")
+	if other := ids(`{"hooks":[{"name":"g","trigger":"Manual","timeout":60,"action":{"type":"command","command":"x"}}]}`)[0]; other == base {
+		t.Error("a different timeout kept the identity")
 	}
-}
-
-// KAS lists a hook's trigger by its canonical name, whatever alias the file spells, so both sides
-// fingerprint the canonical one.
-func TestHookFingerprint_ATriggerAliasMatchesItsCanonicalName(t *testing.T) {
-	doc := `{"version":"v1","hooks":[{"name":"boot","trigger":"agentSpawn","action":{"type":"command","command":"x"}}]}`
-	got := ParseHooks([]byte(doc))
-	if len(got) != 1 {
-		t.Fatalf("ParseHooks = %+v", got)
+	if got := HookEntryIDs([]byte(`not json`)); got != nil {
+		t.Errorf("HookEntryIDs(not json) = %q, want nil", got)
 	}
-	if want := HookFingerprint("boot", "SessionStart", "", "runCommand", "x"); got[0].Print != want {
-		t.Errorf("scan print %q for agentSpawn, KAS-side print %q for SessionStart", got[0].Print, want)
+	parsed := ParseHooks([]byte(`{"version":"v1","hooks":[{"name":"g","trigger":"Manual","timeout":1,"action":{"type":"command","command":"x"}}]}`))
+	if len(parsed) != 1 || parsed[0].ID != base {
+		t.Errorf("ParseHooks ID = %+v, want %q", parsed, base)
 	}
 }

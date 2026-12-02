@@ -110,6 +110,7 @@ describe("the Changes tab", () => {
     seq += 1;
     return {
       repo: `web${String(seq)}`,
+      snapshot: `snap-${String(seq)}`,
       is_repo: true,
       branch: "main",
       ahead: 1,
@@ -364,7 +365,10 @@ describe("the Changes tab", () => {
 
     await vi.waitFor(() => expect(calls).toHaveLength(2));
     expect(calls.map((c) => c.body)).toEqual(
-      expect.arrayContaining([{ repo: mine.repo }, { repo: other.repo }]),
+      expect.arrayContaining([
+        { repo: mine.repo, snapshot: mine.snapshot },
+        { repo: other.repo, snapshot: other.snapshot },
+      ]),
     );
     expectBusy(byLabel(other.repo, "Pull ↓2"));
     calls[0]!.answer(json({ output: "" }));
@@ -384,7 +388,11 @@ describe("the Changes tab", () => {
 
     byLabel(mine.repo, "Commit 1 file")!.click();
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0]!.body).toEqual({ repo: mine.repo, message: "feat: typed" });
+    expect(calls[0]!.body).toEqual({
+      repo: mine.repo,
+      message: "feat: typed",
+      snapshot: mine.snapshot,
+    });
     await refreshChanges();
     expect(commitBox(mine.repo).value).toBe("feat: typed");
     calls[0]!.answer(json({ output: "[main abc1234] feat: typed" }));
@@ -546,5 +554,36 @@ describe("the Changes tab", () => {
     );
     await vi.waitFor(() => expect(outcomes).toContain("error"));
     expect(outcomes).not.toContain("success");
+  });
+  it("keeps the typing and moves the button's count and claim to the newer status", async () => {
+    const mine = {
+      repo: "focus1",
+      snapshot: "snap-old",
+      is_repo: true,
+      branch: "main",
+      ahead: 0,
+      behind: 0,
+      has_dirty: true,
+      stashes: 0,
+      files: [{ path: "b.ts", status: "M", staged: true, display: "Modified" }],
+    } satisfies GitRepoStatus;
+    repos = [mine];
+    await refreshChanges();
+    const box = commitBox(mine.repo);
+    box.focus();
+    box.value = "feat: typing";
+    repos = [{ ...mine, snapshot: "snap-new", unlisted: { paths: 1, staged: 1, tracked: 1 } }];
+    await refreshChanges();
+    expect(commitBox(mine.repo)).toBe(box);
+    expect(box.value).toBe("feat: typing");
+    const calls = heldFetch();
+    byLabel(mine.repo, "Commit 2 files")!.click();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.body).toEqual({
+      repo: mine.repo,
+      message: "feat: typing",
+      snapshot: "snap-new",
+    });
+    calls[0]!.answer(json({ output: "" }));
   });
 });

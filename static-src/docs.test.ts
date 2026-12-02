@@ -484,8 +484,7 @@ interface HookLike {
   disabled_reason?: string;
   file_path?: string;
   index?: number;
-  scan_name: string;
-  print?: string;
+  entry?: string;
   trigger?: string;
   command?: string;
   prompt?: string;
@@ -493,13 +492,13 @@ interface HookLike {
   matcher_warning?: string;
 }
 
-/** `scan_name` follows `name` unless a case sets it: the server sends both on every hook. */
+/** `entry` matches `wsHookDoc`'s default `hook_entry`, as the server sends one identity for one entry. */
 function wsHook(over: Partial<HookLike> = {}): HookLike {
   const name = over.name ?? "greet";
   return {
     id: "id-greet",
     name,
-    scan_name: name,
+    entry: "e0",
     enabled: true,
     scope: "workspace",
     file_path: ".kiro/hooks/greet.json",
@@ -531,6 +530,7 @@ function wsHookDoc(over: Partial<Parameters<typeof _renderRowForTest>[0]> = {}) 
     path: "workspace/.kiro/hooks/greet.json",
     hook_file: ".kiro/hooks/greet.json",
     hook_index: 0,
+    hook_entry: "e0",
     group: "greet.json",
     trigger: "Manual",
     action: "echo hello",
@@ -1156,9 +1156,8 @@ describe("the Hooks tab: staying current", () => {
     expect(titles()).toEqual(["wave"]);
   });
 
-  // A synthesized row shows its hook's scan name, so a name the scan rewrites (a backtick reads as a quote) keeps
-  // the toggle.
-  it("keeps the toggle on a global hook whose name the scan rewrites", async () => {
+  // A synthesized row is built from its hook, entry identity included, so any name keeps the toggle.
+  it("keeps the toggle on a global hook whose name holds a backtick", async () => {
     const { _renderActiveForTest } = await import("./docs.js");
     const panel = document.querySelector('[data-docs-panel="hooks"]');
     docsRoute.value = "hooks";
@@ -1169,7 +1168,6 @@ describe("the Hooks tab: staying current", () => {
         scope: "global",
         file_path: "~/.kiro/hooks/g.json",
         name: "Run `lint`",
-        scan_name: "Run 'lint'",
       }),
       wsHook({
         id: "id-h",
@@ -1185,7 +1183,7 @@ describe("the Hooks tab: staying current", () => {
     );
     expect(ids).toEqual(["id-g", "id-h"]);
     expect([...(panel?.querySelectorAll(".entry-title") ?? [])].map((t) => t.textContent)).toEqual([
-      "Run 'lint'",
+      "Run `lint`",
       "plain",
     ]);
   });
@@ -1210,7 +1208,6 @@ describe("the Hooks tab: staying current", () => {
       wsHook({
         id: "id-tab",
         name: "Run\tchecks",
-        scan_name: "Run checks",
         command: "make check",
         index: 0,
       }),
@@ -1222,7 +1219,7 @@ describe("the Hooks tab: staying current", () => {
 
   // The two reads can disagree while a file changes; a hook at the row's place under another name is not the row's.
   it("gives a row no toggle when the hook at its place carries another name", () => {
-    _setHooksForTest([wsHook({ id: "id-next", name: "wave", scan_name: "wave", index: 0 })]);
+    _setHooksForTest([wsHook({ id: "id-next", name: "wave", entry: "e-wave", index: 0 })]);
     const row = _renderRowForTest(wsHookDoc({ name: "greet", hook_index: 0 }));
     expect(row.querySelector(".hook-toggle")).toBeNull();
   });
@@ -1234,12 +1231,12 @@ describe("the Hooks tab: staying current", () => {
     const panel = document.querySelector('[data-docs-panel="hooks"]');
     docsRoute.value = "hooks";
     _setDocsForTest([
-      wsHookDoc({ action: "echo one", hook_index: 0, hook_print: "p-one" }),
-      wsHookDoc({ action: "echo two", hook_index: 1, hook_print: "p-two" }),
+      wsHookDoc({ action: "echo one", hook_index: 0, hook_entry: "p-one" }),
+      wsHookDoc({ action: "echo two", hook_index: 1, hook_entry: "p-two" }),
     ]);
     _setHooksForTest([
-      wsHook({ id: "id-0", command: "echo two", index: 0, print: "p-two" }),
-      wsHook({ id: "id-1", command: "echo one", index: 1, print: "p-one" }),
+      wsHook({ id: "id-0", command: "echo two", index: 0, entry: "p-two" }),
+      wsHook({ id: "id-1", command: "echo one", index: 1, entry: "p-one" }),
     ]);
     _renderActiveForTest();
     expect(panel?.querySelectorAll(".entry-title")).toHaveLength(2);
@@ -1424,6 +1421,7 @@ describe("the Hooks tab: staying current", () => {
 
     expect(vi.mocked(setHookEnabled.dispatch)).toHaveBeenCalledWith({
       id: "id-greet",
+      entry: "e0",
       enabled: false,
     });
   });

@@ -75,9 +75,10 @@ func appendStatusEntries(files []gitFile, x, y byte, path, orig string) []gitFil
 	return files
 }
 
-// splitTrackedUntracked partitions the given file list into tracked (checkout --) and
-// untracked (clean -fd) buckets based on the current git status. A failed status call
-// yields two empty buckets, which makes the caller's discard a no-op rather than a guess.
+// splitTrackedUntracked partitions the given file list by its unstaged change in the current git
+// status: tracked (checkout --, from the index) and untracked (clean -fd). A path with no unstaged
+// change is in neither, so its staged change stays. A failed status call yields two empty
+// buckets, which makes the caller's discard a no-op rather than a guess.
 func splitTrackedUntracked(ctx context.Context, dir string, files []string) (tracked, untracked []string) {
 	st, err := readStatus(ctx, dir)
 	if err != nil {
@@ -89,7 +90,7 @@ func splitTrackedUntracked(ctx context.Context, dir string, files []string) (tra
 	}
 	seen := make(map[string]bool, len(files))
 	for _, f := range st.Files {
-		if !wanted[f.Path] || seen[f.Path] {
+		if f.Staged || !wanted[f.Path] || seen[f.Path] {
 			continue
 		}
 		seen[f.Path] = true

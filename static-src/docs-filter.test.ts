@@ -377,7 +377,7 @@ describe("what it says", () => {
       {
         id: "g1",
         name: "quokka",
-        scan_name: "quokka",
+        entry: "e0",
         enabled: true,
         scope: "global",
         file_path: "~/.kiro/hooks/quokka.json",
@@ -629,6 +629,7 @@ describe("the census: every string a row renders is matchable", () => {
         name: "guard",
         path: "workspace/.kiro/hooks/guard.json",
         hook_file: ".kiro/hooks/guard.json",
+        hook_entry: "e0",
         group: "guard.json",
         trigger: "PreToolUse",
         action: "python3 scripts/scan.py",
@@ -638,6 +639,7 @@ describe("the census: every string a row renders is matchable", () => {
         name: "alias",
         path: "workspace/.kiro/hooks/alias.json",
         hook_file: ".kiro/hooks/alias.json",
+        hook_entry: "e0",
         group: "alias.json",
         trigger: "SessionStart",
         action: "echo hi",
@@ -648,6 +650,7 @@ describe("the census: every string a row renders is matchable", () => {
         name: "sleepy",
         path: "workspace/.kiro/hooks/sleepy.json",
         hook_file: ".kiro/hooks/sleepy.json",
+        hook_entry: "e0",
         group: "sleepy.json",
         trigger: "SessionStart",
         action: "sleep 1",
@@ -657,7 +660,7 @@ describe("the census: every string a row renders is matchable", () => {
       {
         id: "h-guard",
         name: "guard",
-        scan_name: "guard",
+        entry: "e0",
         enabled: true,
         scope: "workspace",
         file_path: ".kiro/hooks/guard.json",
@@ -670,7 +673,7 @@ describe("the census: every string a row renders is matchable", () => {
       {
         id: "h-sleepy",
         name: "sleepy",
-        scan_name: "sleepy",
+        entry: "e0",
         enabled: false,
         scope: "workspace",
         file_path: ".kiro/hooks/sleepy.json",
@@ -682,7 +685,7 @@ describe("the census: every string a row renders is matchable", () => {
       {
         id: "h-global",
         name: "quokka",
-        scan_name: "quokka",
+        entry: "e0",
         enabled: true,
         scope: "global",
         file_path: "~/.kiro/hooks/quokka.json",
@@ -727,6 +730,7 @@ describe("a hook row narrowed by the filter", () => {
     name: "greet",
     path: "workspace/.kiro/hooks/greet.json",
     hook_file: ".kiro/hooks/greet.json",
+    hook_entry: "e0",
     hook_index: index,
     group: "greet.json",
     trigger: "Manual",
@@ -735,7 +739,7 @@ describe("a hook row narrowed by the filter", () => {
   const hook = (id: string, command: string, index: number): HookRecord => ({
     id,
     name: "greet",
-    scan_name: "greet",
+    entry: "e0",
     enabled: true,
     scope: "workspace",
     file_path: ".kiro/hooks/greet.json",
@@ -774,6 +778,7 @@ describe("a hook section narrowed by the filter", () => {
     name: "greet",
     path: "workspace/" + file,
     hook_file: file,
+    hook_entry: "e0",
     hook_index: 0,
     group: file.slice(file.lastIndexOf("/") + 1),
     trigger: "Manual",
@@ -782,7 +787,7 @@ describe("a hook section narrowed by the filter", () => {
   const hook = (id: string, file: string, command: string): HookRecord => ({
     id,
     name: "greet",
-    scan_name: "greet",
+    entry: "e0",
     enabled: true,
     scope: "workspace",
     file_path: file,
@@ -829,5 +834,35 @@ describe("a hook section narrowed by the filter", () => {
     forceTab("hooks");
     render();
     expect(panel("hooks").querySelectorAll(":scope > .docs-section")).toHaveLength(2);
+  });
+});
+
+// Global hooks arrive ordered by scope only, so one file's entries can be split by another's; each
+// file is still one section, its key given once.
+describe("global hooks of two files interleaved", () => {
+  it("gives each file one section holding all its hooks", () => {
+    const g = (id: string, file: string, index: number, name: string): HookRecord => ({
+      id,
+      name,
+      entry: id,
+      enabled: true,
+      scope: "global",
+      file_path: file,
+      index,
+      trigger: "Manual",
+      command: name,
+    });
+    setDocs([]);
+    setHooks([
+      g("a0", "~/.kiro/hooks/a.json", 0, "alpha"),
+      g("b0", "~/.kiro/hooks/b.json", 0, "beta"),
+      g("a1", "~/.kiro/hooks/a.json", 1, "gamma"),
+    ]);
+    forceTab("hooks");
+    render();
+    const sections = [
+      ...panel("hooks").querySelectorAll<HTMLElement>(":scope > .docs-section"),
+    ].map((sec) => [...sec.querySelectorAll(".entry-title")].map((t) => t.textContent));
+    expect(sections).toEqual([["alpha", "gamma"], ["beta"]]);
   });
 });

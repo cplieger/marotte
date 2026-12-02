@@ -1731,7 +1731,7 @@ func TestHandleDiscard_ClearsTrackedAndUntracked(t *testing.T) {
 	runGit(t, dir, "add", "staged-new.txt")
 
 	h := newTestHandler(t, dir)
-	body := `{"files":["README.md","untracked.txt","staged-new.txt"]}`
+	body := `{"files":["README.md","untracked.txt","staged-new.txt"],"snapshot":` + strconv.Quote(snapshotOf(t, dir)) + `}`
 	req := httptest.NewRequest(http.MethodPost, "/api/git/discard", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	h.handleDiscard(rec, req)
@@ -1748,10 +1748,12 @@ func TestHandleDiscard_ClearsTrackedAndUntracked(t *testing.T) {
 	} else if string(got) != "hi\n" {
 		t.Errorf("README.md = %q, want the committed %q restored", got, "hi\n")
 	}
-	for _, name := range []string{"untracked.txt", "staged-new.txt"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
-			t.Errorf("%s still present after discard (stat err = %v), want removed", name, err)
-		}
+	if _, err := os.Stat(filepath.Join(dir, "untracked.txt")); !os.IsNotExist(err) {
+		t.Errorf("untracked.txt still present after discard (stat err = %v), want removed", err)
+	}
+	// A staged new file has no unstaged change, so discard leaves it staged.
+	if staged := runGitOut(t, dir, "diff", "--cached", "--name-only"); !strings.Contains(staged, "staged-new.txt") {
+		t.Errorf("staged changes = %q, want staged-new.txt kept staged", staged)
 	}
 }
 
@@ -3207,9 +3209,14 @@ func TestHandleStatus_APathJSONCannotCarryIsCountedButNotListed(t *testing.T) {
 	for _, f := range resp.Files {
 		paths = append(paths, f.Path)
 	}
-	if !slices.Equal(paths, []string{"ok.txt"}) || resp.UnlistedStaged != 1 || resp.UnlistedUnstaged != 0 || !resp.HasDirty {
-		t.Errorf("status = files %q, unlisted staged %d unstaged %d, dirty %v; want ok.txt, 1, 0, true",
-			paths, resp.UnlistedStaged, resp.UnlistedUnstaged, resp.HasDirty)
+	if !slices.Equal(paths, []string{"ok.txt"}) || resp.Unlisted == nil || *resp.Unlisted != (unlistedCounts{Paths: 1, Staged: 1, Tracked: 1}) || !resp.HasDirty {
+		t.Errorf("status = files %q, unlisted %+v, dirty %v; want ok.txt, one staged tracked path, dirty",
+			paths, resp.Unlisted, resp.HasDirty)
+	}
+	// Staged, then changed again: one path, counted once.
+	writeFileT(t, workDir, "bad\xff", "again\n")
+	if resp := read(); resp.Unlisted == nil || resp.Unlisted.Paths != 1 {
+		t.Errorf("a path changed on both sides: unlisted %+v, want one path", resp.Unlisted)
 	}
 
 	runGit(t, workDir, "rm", "-q", "--cached", "--", "ok.txt")
@@ -3275,5 +3282,236 @@ func TestHandleBranches_ALocalBranchNamedLikeARemoteOneIsTold(t *testing.T) {
 	}
 	if l, r := names["refs/heads/origin/main"], names["refs/remotes/origin/main"]; l == r || l == "" || r == "" {
 		t.Errorf("local %q and remote %q, want two different names", l, r)
+	}
+}
+
+// snapshotOf is dir's status snapshot now, which a whole-tree action presents.
+func snapshotOf(t *testing.T, dir string) string {
+	t.Helper()
+	st, err := readStatus(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("readStatus: %v", err)
+	}
+	return st.Snapshot
+}
+
+// postClaim posts body to handler and answers the reply body.
+func postClaim(t *testing.T, handle func(http.ResponseWriter, *http.Request), path string, body map[string]any) string {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	handle(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(raw))))
+	return rec.Body.String()
+}
+
+// A commit writes only the tree the page showed: a path staged since, even one the page cannot
+// list, refuses the commit and leaves HEAD where it was.
+func TestHandleCommit_RefusesATreeStagedSinceItWasShown(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "ok.txt", "x\n")
+	runGit(t, dir, "add", "ok.txt")
+	shown := snapshotOf(t, dir)
+	writeFileT(t, dir, "bad\xff", "x\n")
+	runGit(t, dir, "add", "--", "bad\xff")
+	h := newTestHandler(t, dir)
+	head := runGitOut(t, dir, "rev-parse", "HEAD")
+	for name, snap := range map[string]string{"stale": shown, "missing": ""} {
+		got := postClaim(t, h.handleCommit, "/api/git/commit", map[string]any{"message": "m", "snapshot": snap})
+		if !strings.Contains(got, codeStatusChanged) {
+			t.Errorf("%s claim: %s, want %s", name, got, codeStatusChanged)
+		}
+	}
+	if runGitOut(t, dir, "rev-parse", "HEAD") != head {
+		t.Fatal("HEAD moved on a refused commit")
+	}
+	if got := postClaim(t, h.handleCommit, "/api/git/commit", map[string]any{"message": "m", "snapshot": snapshotOf(t, dir)}); strings.Contains(got, `"error"`) {
+		t.Errorf("current claim: %s, want the commit", got)
+	}
+}
+
+// Discard and stash present the snapshot too; a tree changed since it was shown is left alone.
+func TestHandleDiscardAndStash_RefuseATreeChangedSinceItWasShown(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "mine\n")
+	shown := snapshotOf(t, dir)
+	writeFileT(t, dir, "later.txt", "x\n")
+	h := newTestHandler(t, dir)
+	if got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"README.md"}, "snapshot": shown}); !strings.Contains(got, codeStatusChanged) {
+		t.Errorf("discard: %s, want %s", got, codeStatusChanged)
+	}
+	if got := postClaim(t, h.handleStash, "/api/git/stash", map[string]any{"snapshot": shown}); !strings.Contains(got, codeStatusChanged) {
+		t.Errorf("stash: %s, want %s", got, codeStatusChanged)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "mine\n" {
+		t.Errorf("README.md = %q, want the edit kept", b)
+	}
+}
+
+// A status that cannot be read never reads as a clean tree and offers no snapshot to claim.
+func TestCollectStatus_AnUnreadableStatusIsNotClean(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "mine\n")
+	if err := os.WriteFile(filepath.Join(dir, ".git", "index"), []byte("not an index"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandler(t, dir)
+	st := collectStatus(t.Context(), dir, h.timeouts, &h.fetchFlight, false)
+	if !st.Unreadable || st.Snapshot != "" {
+		t.Errorf("status = unreadable %v snapshot %q, want unreadable with no snapshot", st.Unreadable, st.Snapshot)
+	}
+}
+
+func writeFileT(t *testing.T, dir, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+		t.Skipf("write %q: %v", name, err)
+	}
+}
+
+// Discard throws away a path's unstaged change only, as its confirm says: the staged half, a
+// staged rename hidden from the page included, keeps its index entry and its bytes.
+func TestHandleDiscard_LeavesTheStagedHalfAlone(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	runGit(t, dir, "mv", "README.md", "plain")
+	writeFileT(t, dir, "plain", "staged\n")
+	runGit(t, dir, "add", "plain")
+	writeFileT(t, dir, "plain", "staged\nthen edited\n")
+	h := newTestHandler(t, dir)
+	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"plain"}, "snapshot": snapshotOf(t, dir)})
+	if strings.Contains(got, `"error"`) {
+		t.Fatalf("discard: %s", got)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "plain")); err != nil || string(b) != "staged\n" {
+		t.Errorf("plain = %q (%v), want the staged bytes", b, err)
+	}
+	if staged := runGitOut(t, dir, "diff", "--cached", "--name-status", "-M"); !strings.Contains(staged, "plain") {
+		t.Errorf("staged changes = %q, want the rename to plain kept", staged)
+	}
+}
+
+func postCheckout(t *testing.T, h *Handler, branch string) string {
+	t.Helper()
+	return postClaim(t, h.handleCheckout, "/api/git/checkout", map[string]any{"branch": branch})
+}
+
+// A switch never overwrites an ignored local file the target branch tracks.
+func TestHandleCheckout_KeepsAnIgnoredLocalFile(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	runGit(t, dir, "switch", "-q", "-c", "target")
+	writeCommit(t, dir, "local.env", "tracked\n", "track local.env")
+	runGit(t, dir, "switch", "-q", "main")
+	writeCommit(t, dir, ".gitignore", "local.env\n", "ignore local.env")
+	writeFileT(t, dir, "local.env", "mine\n")
+	h := newTestHandler(t, dir)
+	for _, ref := range []string{"refs/heads/target"} {
+		if got := postCheckout(t, h, ref); !strings.Contains(got, `"error"`) {
+			t.Errorf("switch to %s: %s, want a refusal", ref, got)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "local.env")); string(b) != "mine\n" {
+		t.Errorf("local.env = %q, want it kept", b)
+	}
+	if head := strings.TrimSpace(runGitOut(t, dir, "symbolic-ref", "--short", "HEAD")); head != "main" {
+		t.Errorf("HEAD = %q, want main", head)
+	}
+}
+
+// A listed remote ref detaches at exactly that ref; once it is gone the switch fails, even when a
+// tag spells the same name.
+func TestHandleCheckout_AVanishedRemoteRefFailsDespiteASameNamedTag(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	remoteAt := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "HEAD"))
+	runGit(t, dir, "update-ref", "refs/remotes/origin/topic", "HEAD")
+	writeCommit(t, dir, "x.txt", "x\n", "later")
+	tagAt := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "HEAD"))
+	runGit(t, dir, "tag", "refs/remotes/origin/topic", tagAt)
+	h := newTestHandler(t, dir)
+	if got := postCheckout(t, h, "refs/remotes/origin/topic"); strings.Contains(got, `"error"`) {
+		t.Fatalf("switch: %s", got)
+	}
+	if at := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "HEAD")); at != remoteAt {
+		t.Errorf("HEAD = %s, want the remote ref's %s", at, remoteAt)
+	}
+	runGit(t, dir, "switch", "-q", "main")
+	runGit(t, dir, "update-ref", "-d", "refs/remotes/origin/topic")
+	if got := postCheckout(t, h, "refs/remotes/origin/topic"); !strings.Contains(got, `"error"`) {
+		t.Errorf("switch to a vanished remote ref: %s, want a refusal", got)
+	}
+	if head := strings.TrimSpace(runGitOut(t, dir, "symbolic-ref", "--short", "HEAD")); head != "main" {
+		t.Errorf("HEAD = %q, want main", head)
+	}
+}
+
+// A client that sends the short name a branch list showed before full refs still switches: a
+// local branch first, else the remote-tracking one, detached.
+func TestHandleCheckout_AShortNameResolvesLocalThenRemote(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	runGit(t, dir, "update-ref", "refs/remotes/origin/topic", "HEAD")
+	h := newTestHandler(t, dir)
+	if got := postCheckout(t, h, "origin/topic"); strings.Contains(got, `"error"`) {
+		t.Fatalf("switch to origin/topic: %s", got)
+	}
+	if _, err := exec.Command("git", "-C", dir, "symbolic-ref", "-q", "HEAD").Output(); err == nil {
+		t.Error("HEAD is on a branch, want it detached at origin/topic")
+	}
+	runGit(t, dir, "branch", "topic", "HEAD")
+	if got := postCheckout(t, h, "topic"); strings.Contains(got, `"error"`) {
+		t.Fatalf("switch to topic: %s", got)
+	}
+	if head := strings.TrimSpace(runGitOut(t, dir, "symbolic-ref", "--short", "HEAD")); head != "topic" {
+		t.Errorf("HEAD = %q, want topic", head)
+	}
+}
+
+// The branch list keeps its top-level current field, the checked-out branch's name.
+func TestHandleBranches_KeepsTheTopLevelCurrent(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	rec := httptest.NewRecorder()
+	newTestHandler(t, dir).handleBranches(rec, httptest.NewRequest(http.MethodGet, "/api/git/branches", nil))
+	var resp struct {
+		Current string `json:"current"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.Current != "main" {
+		t.Errorf("current = %q (%v), want main", resp.Current, err)
+	}
+}
+
+// Two long refs whose names agree at both ends still show two different names.
+func TestHandleBranches_LongRefsDifferingInTheMiddleAreTold(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	head := strings.Repeat("a", 200) + "/" + strings.Repeat("b", 200) + "/" + strings.Repeat("e", 150) + "/"
+	tail := "/" + strings.Repeat("c", 200) + "/" + strings.Repeat("d", 200)
+	runGit(t, dir, "branch", head+"one"+tail)
+	runGit(t, dir, "branch", head+"two"+tail)
+	rec := httptest.NewRecorder()
+	newTestHandler(t, dir).handleBranches(rec, httptest.NewRequest(http.MethodGet, "/api/git/branches", nil))
+	var resp struct {
+		Branches []struct {
+			Name string `json:"name"`
+			Ref  string `json:"ref"`
+		} `json:"branches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	for _, b := range resp.Branches {
+		names[b.Ref] = b.Name
+	}
+	one, two := names["refs/heads/"+head+"one"+tail], names["refs/heads/"+head+"two"+tail]
+	if one == "" || one == two || !strings.Contains(one, "one") || !strings.Contains(two, "two") {
+		t.Errorf("names do not tell the refs apart:\n%q\n%q", one, two)
 	}
 }

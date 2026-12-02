@@ -732,7 +732,7 @@ func TestScanKiroRoots_HookRowsCarryTheirFileAndIndex(t *testing.T) {
 }
 
 // GET /api/hooks names a workspace hook by filepath.Rel(workDir, <its absolute path>) and its
-// row name by steering.HookRowName; the client joins a hook row on both, so each row of a real
+// row name by steering.HookRowName; the client keys a hook row on its file and place, so each row of a real
 // scan must spell them the same way, for the workspace's own .kiro and a repository's.
 func TestKiroDocHook_JoinsAsTheHooksEndpointNamesIt(t *testing.T) {
 	dir := t.TempDir()

@@ -1525,20 +1525,18 @@ func TestSearch_AScopeResolvingToANameJSONCannotCarryIsRefused(t *testing.T) {
 	if err := os.Symlink("d\xff", filepath.Join(dir, "alias")); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range bothModes {
-		rec := searchReq(t, h, map[string]string{"mode": mode, "path": prefix + "/alias", "q": "note"})
-		if rec.Code == http.StatusOK {
-			if got := matchPaths(decodeSearch(t, rec)); len(got) != 0 {
-				t.Errorf("mode=%s matches = %q, want the search refused", mode, got)
-			}
+	for name, params := range map[string]map[string]string{
+		"names":     {"mode": "names", "path": prefix + "/alias", "q": "note"},
+		"contents":  {"mode": "contents", "path": prefix + "/alias", "q": "needle"},
+		"root file": {"mode": "contents", "path": prefix + "/alias/note.txt", "q": "needle"},
+	} {
+		if rec := searchReq(t, h, params); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d %s, want 400", name, rec.Code, rec.Body.String())
 		}
 	}
-	// The root file case: the scope names the file itself.
-	rec := searchReq(t, h, map[string]string{"mode": "contents", "path": prefix + "/alias/note.txt", "q": "needle"})
-	if rec.Code == http.StatusOK {
-		if got := matchPaths(decodeSearch(t, rec)); len(got) != 0 {
-			t.Errorf("root file matches = %q, want the search refused", got)
-		}
+	// The valid sibling still searches.
+	if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"mode": "contents", "path": prefix + "/d\uFFFD", "q": "needle"}))); len(got) != 1 {
+		t.Errorf("valid sibling: matches = %q, want its note", got)
 	}
 }
 
@@ -1643,5 +1641,93 @@ func TestSearch_ANestedMountKeepsItsOuterViewBesideASiblingGrant(t *testing.T) {
 	want := []string{filepath.Join(inner, "needle.ts")}
 	if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "q": "pkg/needle.ts"}))); !slices.Equal(got, want) {
 		t.Errorf("matches = %v, want %v", got, want)
+	}
+}
+
+// A row ranks by the view it matched in: a nested grant's file the Files filter admits only under
+// the outer folder takes that folder's depth, so it never outranks a shallower match there.
+func TestSearch_ANestedMatchRanksByTheViewThatAdmittedIt(t *testing.T) {
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "pkg", "deep")
+	writeTree(t, outer, map[string]string{"pkg/needle.ts": "x\n", "pkg/deep/needle.ts": "x\n"})
+	h, err := New(Sensitive{}, []string{outer, inner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "q": "needle", "files": "pkg/**"})))
+	want := []string{filepath.Join(outer, "pkg", "needle.ts"), filepath.Join(inner, "needle.ts")}
+	if !slices.Equal(got, want) {
+		t.Errorf("matches = %v, want the shallower one first: %v", got, want)
+	}
+}
+
+// A grant configured through a link is the folder the link names: the deny list applies to that
+// folder in the "/" search, as a scoped request would apply it.
+func TestSearch_AGrantThroughALinkKeepsTheDenyListOfItsTarget(t *testing.T) {
+	base := t.TempDir()
+	secret := filepath.Join(base, "secret")
+	writeTree(t, base, map[string]string{"secret/needle.txt": "needle\n"})
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(secret, alias); err != nil {
+		t.Fatal(err)
+	}
+	sens := Sensitive{}.with(sensitivePath{Path: secret + "/", IsDir: true})
+	h, err := New(sens, []string{alias})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range bothModes {
+		if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"mode": mode, "path": "/", "q": "needle"}))); len(got) != 0 {
+			t.Errorf("mode=%s matches = %q, want none: the target is denied", mode, got)
+		}
+	}
+	if h.mounts[0].dir != secret {
+		t.Errorf("mount dir = %q, want the link's target %q", h.mounts[0].dir, secret)
+	}
+}
+
+// The outer folder's view of a nested grant stops where the outer walk stops: past the depth cap
+// it matches nothing, while the grant's own search still finds the file.
+func TestSearch_AnOuterViewStopsAtTheDepthCap(t *testing.T) {
+	outer := t.TempDir()
+	segs := make([]string, maxSearchDepth+1)
+	for i := range segs {
+		segs[i] = "d"
+	}
+	innerRel := strings.Join(segs, "/")
+	inner := filepath.Join(outer, innerRel)
+	writeTree(t, outer, map[string]string{innerRel + "/needle.ts": "x\n"})
+	h, err := New(Sensitive{}, []string{outer, inner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "q": innerRel + "/needle.ts"}))); len(got) != 0 {
+		t.Errorf("outer-path query past the depth cap: matches = %v, want none", got)
+	}
+	if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "q": "needle.ts"}))); len(got) != 1 {
+		t.Errorf("own-path query: matches = %v, want the file", got)
+	}
+}
+
+// Sibling grants share the folders above them: each is opened once, and its .gitignore read once
+// whatever the number of views passing through it.
+func TestSearch_NestedViewSetupReadsASharedFolderOnce(t *testing.T) {
+	outer := t.TempDir()
+	writeTree(t, outer, map[string]string{
+		".git/HEAD":        "ref: refs/heads/main\n",
+		"x/gap/.gitignore": "*.log\n", "x/gap/a/k.txt": "x\n", "x/gap/b/k.txt": "x\n",
+	})
+	h, err := New(Sensitive{}, []string{outer, filepath.Join(outer, "x"), filepath.Join(outer, "x", "gap", "a"), filepath.Join(outer, "x", "gap", "b")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	locs, ok := h.searchRoots(httptest.NewRecorder(), "/")
+	if !ok {
+		t.Fatal("searchRoots refused /")
+	}
+	w := &searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}
+	w.walkRoots(locs)
+	if w.setupOpens != 1 || w.setupReads != 1 {
+		t.Errorf("setup opened %d folders and read %d rule files, want 1 and 1", w.setupOpens, w.setupReads)
 	}
 }

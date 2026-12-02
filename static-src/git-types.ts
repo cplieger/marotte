@@ -24,10 +24,15 @@ export interface GitRepoStatus {
   ahead: number;
   behind: number;
   files: GitFileEntry[];
-  /** Changed paths on each side of the index the server left out of `files`, because their names
-   *  are not valid UTF-8; absent when none. */
-  unlisted_staged?: number;
-  unlisted_unstaged?: number;
+  /** Names the tree this status describes; every whole-tree action sends it, and the server refuses one whose tree
+   *  moved. Absent when the status could not be read. */
+  snapshot?: string;
+  /** The status read failed, so the empty `files` says nothing about the tree. */
+  unreadable?: boolean;
+  /** The changed paths the server left out of `files`, because their names are not valid UTF-8, counted once each:
+   *  all of them, those with a staged change (a commit writes them) and those changing a tracked file (Stash saves
+   *  them). Absent when none. */
+  unlisted?: { paths: number; staged: number; tracked: number };
   has_dirty: boolean;
   stashes: number;
 }

@@ -130,15 +130,11 @@ export function openBranchSwitcher(repo: string, anchorEl: HTMLElement): void {
       return;
     }
     const render = (q: string): void => {
-      // The whole ref, not only the capped name, so typing the part a long name hides finds it.
+      // The whole ref, namespace included, not only the capped name, so typing the part a long name hides or pasting
+      // a full refs/heads/… finds it.
       const needle = q.toLowerCase();
       const filtered = data.branches.filter(
-        (b) =>
-          b.name.toLowerCase().includes(needle) ||
-          b.ref
-            .replace(/^refs\/(heads|remotes)\//, "")
-            .toLowerCase()
-            .includes(needle),
+        (b) => b.name.toLowerCase().includes(needle) || b.ref.toLowerCase().includes(needle),
       );
       const onRemoveRow = (_: HTMLElement, key: string): void => {
         const u = rowUnbinds.get(key);
@@ -270,8 +266,10 @@ async function doCheckout(
     { repo, branch, create },
     {
       onSuccess: () => {
+        // Scoped to the repository, so the read waits for a fresh scan instead of answering from the snapshot taken
+        // before the switch, which would repaint the old HEAD.
         void import("./git-changes-tab.js")
-          .then((m) => m.refreshChanges())
+          .then((m) => m.refreshChanges(false, [repo]))
           .catch((e: unknown) => {
             console.error("[git-branch] refresh import failed", e);
           });

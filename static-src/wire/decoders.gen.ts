@@ -2821,8 +2821,8 @@ export const decodeKiroDoc: Decoder<KiroDoc> = (v) => {
     if ($v !== undefined && $v !== null) out.hook_file = reqStr(o, "hook_file", "$.kiro_doc");
   }
   {
-    const $v = own(o, "hook_print");
-    if ($v !== undefined && $v !== null) out.hook_print = reqStr(o, "hook_print", "$.kiro_doc");
+    const $v = own(o, "hook_entry");
+    if ($v !== undefined && $v !== null) out.hook_entry = reqStr(o, "hook_entry", "$.kiro_doc");
   }
   {
     const $v = own(o, "tools");

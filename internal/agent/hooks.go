@@ -6,7 +6,6 @@ package agent
 // Chat sessions enable the same engine, and KAS runs runCommand hooks itself.
 
 import (
-	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -23,7 +22,6 @@ import (
 	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/steering"
 )
 
 // hookCallTimeout bounds a list or setEnabled round-trip, the wait for the engine included, extended through an
@@ -84,10 +82,9 @@ type hookInfo struct {
 	MatcherWarning string `json:"matcher_warning,omitempty"`
 	FilePath       string `json:"file_path,omitempty"`
 	DisabledReason string `json:"disabled_reason,omitempty"`
-	// ScanName is the name the docs scan shows for this hook (steering.HookRowName).
-	ScanName string `json:"scan_name"`
-	// Print is the hook's steering.HookFingerprint, which the docs scan's row carries as hook_print.
-	Print string `json:"print"`
+	// Entry is the hook entry's steering.HookEntryIDs identity, read from its file, which the docs
+	// scan's row carries as hook_entry and a toggle presents. Absent when the file could not be read.
+	Entry string `json:"entry,omitempty"`
 	// Index is the hook's place in its file's hooks array, from KAS's `#hook-<index>` id; -1
 	// when the id carries none. With FilePath it names the hook the docs scan's row shows.
 	Index   int  `json:"index"`
@@ -168,11 +165,8 @@ func (st *Settings) toHookInfo(k *kasHook) hookInfo {
 		MatcherWarning: string(marotte.ClassifyHookMatcher(k.Meta.Trigger, k.Meta.Matcher)),
 		FilePath:       path,
 		DisabledReason: k.Meta.DisabledReason,
-		ScanName:       steering.HookRowName(k.Name, k.Meta.FilePath),
-		Print: steering.HookFingerprint(k.Name, k.Meta.Trigger, k.Meta.Matcher, k.Action.Type,
-			cmp.Or(k.Action.Command, k.Action.Prompt)),
-		Index:   hookIndexOf(k.ID),
-		Enabled: k.Meta.Enabled,
+		Index:          hookIndexOf(k.ID),
+		Enabled:        k.Meta.Enabled,
 	}
 	switch k.Action.Type {
 	case actionRunCommand:
@@ -203,8 +197,19 @@ func (st *Settings) handleHooksList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]hookInfo, 0, len(hooks))
+	files := map[string][]string{}
 	for i := range hooks {
-		out = append(out, st.toHookInfo(&hooks[i]))
+		info := st.toHookInfo(&hooks[i])
+		// One read per file: each entry's identity as the file holds it now.
+		if file, index, ok := hookFileOf(hooks[i].ID); ok {
+			ids, seen := files[file]
+			if !seen {
+				ids, _ = readHookEntries(st.lifecycle.workDir, file)
+				files[file] = ids
+			}
+			info.Entry = hookEntryAt(ids, index)
+		}
+		out = append(out, info)
 	}
 	// Workspace hooks first, stable within each group.
 	slices.SortStableFunc(out, func(a, b hookInfo) int {
@@ -222,8 +227,16 @@ func hookScopeRank(scope string) int {
 }
 
 type hookEnabledReq struct {
-	Enabled bool `json:"enabled"`
+	// Entry is the identity of the entry the page showed (hookInfo.Entry).
+	Entry   string `json:"entry"`
+	Enabled bool   `json:"enabled"`
 }
+
+// codeHookChanged answers a toggle whose entry is not the one the page showed.
+const codeHookChanged = "hook_changed"
+
+// hookChangedText is what the page shows beside the toggle.
+const hookChangedText = "This hook changed since it was shown. Check the new list, then try again."
 
 // KAS persists the flag and hooks_changed is broadcast.
 func (st *Settings) handleHookSetEnabled(w http.ResponseWriter, r *http.Request) {
@@ -235,10 +248,19 @@ func (st *Settings) handleHookSetEnabled(w http.ResponseWriter, r *http.Request)
 	if !httpreply.DecodeJSON(w, r, &body) {
 		return
 	}
+	file, index, fileBacked := hookFileOf(hookID)
+	if !fileBacked {
+		httpreply.BadRequest(w, "this hook is not backed by a hook file")
+		return
+	}
 	st.lifecycle.answerEngineMutation(w, r, engineMutation{
 		verb:    "hook set enabled",
 		changed: st.broadcastHooksChanged,
 		call: func(ctx context.Context) engineReply {
+			defer st.hookLocks.lock(file)()
+			if !st.hookEntryIs(file, index, body.Entry) {
+				return engineReply{write: writeHookChanged}
+			}
 			cctx, cancel := st.engine.stallAware(ctx, hookCallTimeout)
 			defer cancel()
 			raw, err := st.engine.hooksRaw(cctx, methodKiroHooksSetEnabled, map[string]any{
@@ -252,9 +274,27 @@ func (st *Settings) handleHookSetEnabled(w http.ResponseWriter, r *http.Request)
 			if !res.Success {
 				return engineReply{write: func(w http.ResponseWriter) { writeHookResultErr(w, res) }}
 			}
+			// A write outside marotte between the check and KAS's read could have put another
+			// entry at the index: the page is told, so it reads the list again.
+			if !st.hookEntryIs(file, index, body.Entry) {
+				return engineReply{write: writeHookChanged, applied: true}
+			}
 			return engineReply{write: httpserver.OK, applied: true}
 		},
 	})
+}
+
+// hookEntryIs reports whether entry index of file has the identity claim, an empty claim never.
+func (st *Settings) hookEntryIs(file string, index int, claim string) bool {
+	if claim == "" {
+		return false
+	}
+	ids, err := readHookEntries(st.lifecycle.workDir, file)
+	return err == nil && hookEntryAt(ids, index) == claim
+}
+
+func writeHookChanged(w http.ResponseWriter) {
+	httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(hookChangedText, codeHookChanged))
 }
 
 // broadcastHooksChanged fans out hooks_changed after a create or toggle and on

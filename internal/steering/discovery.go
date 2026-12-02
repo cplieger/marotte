@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/pathinside"
-	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/sanitize"
 )
 
@@ -242,29 +241,45 @@ type HookEntry struct {
 	Name     string // hook name from the v1 envelope
 	Trigger  string // PascalCase trigger: "SessionStart", "PreToolUse", "PostFileSave", …
 	Command  string // truncated action preview (command, or prompt for agent hooks)
-	Print    string // HookFingerprint of the hook as the file defines it
+	ID       string // HookEntryIDs of the entry, empty when it is not a JSON value
 }
 
-// HookFingerprint names one hook definition: its raw name, trigger, matcher, action kind and full
-// command or prompt. The docs scan and GET /api/hooks both send it, so a client attaches a hook's
-// state only to the row that shows that same hook, never to one whose file changed between the
-// two reads. kind is the file's "command" or "agent", or KAS's "runCommand" or "askAgent".
-func HookFingerprint(name, trigger, matcher, kind, action string) string {
-	// KAS lists the canonical trigger for any alias a file spells (agentSpawn is SessionStart).
-	if canonical, ok := marotte.CanonicalHookTrigger(trigger); ok {
-		trigger = canonical
+// HookEntryIDs names each entry of a v1 hook document's hooks array, by index, from the file's
+// bytes: the hex SHA-256 of the entry with `enabled` removed and its keys sorted at every level,
+// values compacted. Every field the file holds counts, timeout and any field KAS does not list
+// included; enabled is left out because it is the field a toggle writes. The docs scan and GET
+// /api/hooks both send it, and a toggle presents it so the write reaches the entry the page showed.
+// Nil when the document is not a JSON object with a hooks array.
+func HookEntryIDs(data []byte) []string {
+	var doc struct {
+		Hooks []json.RawMessage `json:"hooks"`
 	}
-	switch kind {
-	case "runCommand":
-		kind = "command"
-	case "askAgent":
-		kind = "agent"
+	if json.Unmarshal(data, &doc) != nil {
+		return nil
 	}
-	sum := sha256.New()
-	for _, part := range []string{name, trigger, matcher, kind, action} {
-		_, _ = fmt.Fprintf(sum, "%d:%s", len(part), part)
+	out := make([]string, len(doc.Hooks))
+	for i, raw := range doc.Hooks {
+		out[i] = hookEntryID(raw)
 	}
-	return hex.EncodeToString(sum.Sum(nil)[:12])
+	return out
+}
+
+// hookEntryID is one raw hooks-array entry's identity (HookEntryIDs), "" when it is not JSON.
+func hookEntryID(raw json.RawMessage) string {
+	var entry any
+	if json.Unmarshal(raw, &entry) != nil {
+		return ""
+	}
+	if m, ok := entry.(map[string]any); ok {
+		delete(m, "enabled")
+	}
+	// encoding/json writes map keys sorted, so equal entries encode to equal bytes.
+	canon, err := json.Marshal(entry)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(canon)
+	return hex.EncodeToString(sum[:16])
 }
 
 // findRepoHooks scans `.kiro/hooks/` for JSON hook documents. Each file
@@ -311,22 +326,24 @@ func ParseHooks(data []byte) []HookEntry {
 // the format Kiro's createHook tool writes. Malformed JSON or an empty hooks array yields nil.
 func parseHookDoc(data []byte) []HookEntry {
 	var doc struct {
-		Hooks []struct {
-			Name    string `json:"name"`
-			Trigger string `json:"trigger"`
-			Matcher string `json:"matcher"`
-			Action  struct {
-				Type    string `json:"type"`
-				Command string `json:"command"`
-				Prompt  string `json:"prompt"`
-			} `json:"action"`
-		} `json:"hooks"`
+		Hooks []json.RawMessage `json:"hooks"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil
 	}
 	out := make([]HookEntry, 0, len(doc.Hooks))
-	for _, h := range doc.Hooks {
+	for _, raw := range doc.Hooks {
+		var h struct {
+			Name    string `json:"name"`
+			Trigger string `json:"trigger"`
+			Action  struct {
+				Type    string `json:"type"`
+				Command string `json:"command"`
+				Prompt  string `json:"prompt"`
+			} `json:"action"`
+		}
+		// An entry of another shape decodes to its zero fields, as one decode of the document did.
+		_ = json.Unmarshal(raw, &h)
 		preview := h.Action.Command
 		if h.Action.Type == "agent" {
 			preview = h.Action.Prompt
@@ -335,16 +352,14 @@ func parseHookDoc(data []byte) []HookEntry {
 			Name:    defuse(h.Name),
 			Trigger: defuse(h.Trigger),
 			Command: capPreview(defuse(preview)),
-			Print:   HookFingerprint(h.Name, h.Trigger, h.Matcher, h.Action.Type, preview),
+			ID:      hookEntryID(raw),
 		})
 	}
 	return out
 }
 
 // HookRowName is the name the docs scan shows for a hook named name in hook file file: its
-// defused name, or the file's stem when it has none. GET /api/hooks sends it too, so a client
-// can tell a hook its scan row shows from one at the same place in a file that changed between
-// the two reads.
+// defused name, or the file's stem when it has none.
 func HookRowName(name, file string) string {
 	return cmp.Or(defuse(name), strings.TrimSuffix(filepath.Base(file), ".json"))
 }

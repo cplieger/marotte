@@ -28,9 +28,11 @@ type Handler struct {
 	lifetime    context.Context
 	end         context.CancelFunc
 	statusCache statusCache
-	workDir     string
-	scans       sync.WaitGroup
-	timeouts    gitTimeouts
+	// locks orders marotte's own writes to one repository (claims.go).
+	locks    repoLocks
+	workDir  string
+	scans    sync.WaitGroup
+	timeouts gitTimeouts
 	// showMax caps the blob /api/git/show serves.
 	showMax int64
 	scanMu  sync.Mutex
@@ -126,20 +128,32 @@ type repoBody struct {
 	Repo string `json:"repo"`
 }
 
+// claimBody is a whole-tree action's request: the repository and the snapshot of the status the
+// page rendered (claimStatus).
+type claimBody struct {
+	repoBody
+
+	Snapshot string `json:"snapshot"`
+}
+
 type gitStatusResp struct {
-	Branch  string    `json:"branch"`
-	Remote  string    `json:"remote"`
-	Files   []gitFile `json:"files"`
-	Ahead   int       `json:"ahead"`
-	Behind  int       `json:"behind"`
-	Stashes int       `json:"stashes"`
-	// UnlistedStaged and UnlistedUnstaged count the changed paths Files leaves out (clientFiles),
-	// on each side of the index, so a commit's count and the dirty state still name them.
-	// Absent when zero, which is every repository without such a path.
-	UnlistedStaged   int  `json:"unlisted_staged,omitempty"`
-	UnlistedUnstaged int  `json:"unlisted_unstaged,omitempty"`
-	IsRepo           bool `json:"is_repo"`
-	HasDirty         bool `json:"has_dirty"`
+	// Unlisted counts what Files leaves out (clientFiles), so a commit's count, the dirty state,
+	// Stash and the page's note still name it. Absent when there is none, which is every
+	// repository without such a path.
+	Unlisted *unlistedCounts `json:"unlisted,omitempty"`
+	// Snapshot names the tree this answer describes; every whole-tree action presents it
+	// (claimStatus). Absent when the status could not be read.
+	Snapshot string    `json:"snapshot,omitempty"`
+	Branch   string    `json:"branch"`
+	Remote   string    `json:"remote"`
+	Files    []gitFile `json:"files"`
+	Ahead    int       `json:"ahead"`
+	Behind   int       `json:"behind"`
+	Stashes  int       `json:"stashes"`
+	// Unreadable says the status read failed, so the empty Files claims nothing about the tree.
+	Unreadable bool `json:"unreadable,omitempty"`
+	IsRepo     bool `json:"is_repo"`
+	HasDirty   bool `json:"has_dirty"`
 }
 
 // handlePRFetch fetches a pull request's head ref into a local branch named

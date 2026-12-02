@@ -1885,7 +1885,7 @@ const arbModel = fc.letrec<{
       trigger: fc.string(),
       action: fc.string(),
       hook_file: fc.string(),
-      hook_print: fc.string(),
+      hook_entry: fc.string(),
       tools: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       steering_override: fc.boolean(),
       read_only: fc.boolean(),

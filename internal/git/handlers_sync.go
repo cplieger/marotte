@@ -14,7 +14,7 @@ func (h *Handler) handleCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		repoBody
+		claimBody
 
 		Message string `json:"message"`
 	}
@@ -26,6 +26,11 @@ func (h *Handler) handleCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
+	defer h.locks.lock(dir)()
+	if !claimStatus(r.Context(), dir, body.Snapshot) {
+		writeStatusChanged(w)
+		return
+	}
 	slog.Info("git commit", "repo", body.Repo)
 	out, err := gitCmd(r.Context(), dir, "commit", "-m", body.Message)
 	writeCmdResult(w, out, err)
@@ -52,11 +57,16 @@ func (h *Handler) handlePull(w http.ResponseWriter, r *http.Request) {
 	if !requirePOST(w, r) {
 		return
 	}
-	var body repoBody
+	var body claimBody
 	if !decodePostBodyOptional(w, r, &body) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
+	defer h.locks.lock(dir)()
+	if !claimStatus(r.Context(), dir, body.Snapshot) {
+		writeStatusChanged(w)
+		return
+	}
 	slog.Info("git pull", "repo", logsafe.Field(body.Repo))
 	out, err := gitCmdWithCreds(r.Context(), h.timeouts.Push, dir, "", "pull", "--ff-only")
 	writeCmdResult(w, out, err)
@@ -66,11 +76,16 @@ func (h *Handler) handleStash(w http.ResponseWriter, r *http.Request) {
 	if !requirePOST(w, r) {
 		return
 	}
-	var body repoBody
+	var body claimBody
 	if !decodePostBodyOptional(w, r, &body) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
+	defer h.locks.lock(dir)()
+	if !claimStatus(r.Context(), dir, body.Snapshot) {
+		writeStatusChanged(w)
+		return
+	}
 	slog.Info("git stash", "repo", body.Repo)
 	out, err := gitCmd(r.Context(), dir, "stash", "push", "-m", "marotte auto-stash")
 	writeCmdResult(w, out, err)
@@ -85,6 +100,7 @@ func (h *Handler) handleStashPop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
+	defer h.locks.lock(dir)()
 	slog.Info("git stash-pop", "repo", body.Repo)
 	out, err := gitCmd(r.Context(), dir, "stash", "pop")
 	writeCmdResult(w, out, err)

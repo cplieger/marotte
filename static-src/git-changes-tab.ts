@@ -39,6 +39,7 @@ import { escAttr as escapeHTML } from "./strings.js";
 import {
   renderRecentCommits,
   renderCommitArea,
+  updateCommitArea,
   refusalOf,
   type CommitDeps,
   type PressOpts,
@@ -268,7 +269,12 @@ function gitChangesSkeleton(): () => void {
  * Answers the repositories whose status it moved.
  */
 async function runPullAll(status: HTMLElement): Promise<string[]> {
-  const o = await pullAll.dispatch().outcome;
+  // Each repository's snapshot as painted: the server pulls only a repository whose tree is still that one.
+  const snapshots: Record<string, string> = {};
+  for (const r of lastStatusAll) {
+    snapshots[r.repo] = r.snapshot ?? "";
+  }
+  const o = await pullAll.dispatch({ snapshots }).outcome;
   if (o.status !== "success") {
     const why = o.status === "error" ? o.error.message : "it was cancelled";
     status.textContent = `Could not pull every repository. ${why}`;
@@ -281,6 +287,47 @@ async function runPullAll(status: HTMLElement): Promise<string[]> {
     }
   }
   return o.value.filter((r) => r.verdict !== "skipped").map((r) => r.repo);
+}
+
+/**
+ * Beside Pull all, which acts on every repository whatever the filter or a folded section hides: the repositories
+ * holding changes the page cannot list, so a reader pressing it knows they are there.
+ */
+function paintUnlistedSummary(): void {
+  const btn = maybeEl<HTMLButtonElement>("git-pull-all-btn");
+  if (btn === null) {
+    return;
+  }
+  let note = maybeEl("git-unlisted-summary");
+  if (note === null) {
+    note = el("span", {
+      id: "git-unlisted-summary",
+      className: "page-toolbar-error",
+      role: "status",
+    });
+    btn.before(note);
+  }
+  const names = lastStatusAll.filter((r) => (r.unlisted?.paths ?? 0) > 0).map((r) => r.repo);
+  note.textContent =
+    names.length === 0
+      ? ""
+      : `${names.join(", ")} ${names.length === 1 ? "has" : "have"} changes this page cannot list.`;
+}
+
+/** The staged changed paths a commit writes, the ones the page cannot list included. */
+function stagedCountOf(r: RepoStatus): number {
+  return changedPathCount(r.files.filter((f) => f.staged)) + (r.unlisted?.staged ?? 0);
+}
+
+/** The line naming `r`'s changed paths the server could not list, or null when there are none. */
+function unlistedNote(r: RepoStatus): string | null {
+  const unlisted = r.unlisted?.paths ?? 0;
+  if (unlisted === 0) {
+    return null;
+  }
+  return unlisted === 1
+    ? "1 changed file is not listed because its name is not valid UTF-8. Use the shell to see it."
+    : `${String(unlisted)} changed files are not listed because their names are not valid UTF-8. Use the shell to see them.`;
 }
 
 function files(n: number): string {
@@ -400,11 +447,21 @@ function paintInner(): void {
   if (root === null) {
     return;
   }
+  paintUnlistedSummary();
 
-  // A repaint while a commit box is focused would destroy the user's typing.
+  // A repaint while a commit box is focused would destroy the user's typing, so it waits for the blur; the box's
+  // commit button and its repository's note still follow the newer status.
   const focused = document.activeElement;
   if (focused instanceof HTMLTextAreaElement && focused.classList.contains("git-commit-input")) {
     paintDeferred = true;
+    const r = lastStatusAll.find((s) => s.repo === focused.dataset["repo"]);
+    if (r !== undefined) {
+      updateCommitArea(r.repo, stagedCountOf(r), r.snapshot ?? "");
+      const shown = pressedSection(r.repo)?.querySelector(".git-unlisted-note");
+      if (shown !== null && shown !== undefined) {
+        shown.textContent = unlistedNote(r) ?? "";
+      }
+    }
     return;
   }
   paintDeferred = false;
@@ -606,6 +663,15 @@ function renderRepoSection(r: RepoStatus): HTMLElement | null {
     return section;
   }
 
+  // A failed read says nothing about the tree, so it is neither called clean nor offered any action.
+  if (r.unreadable === true) {
+    inner.append(
+      el("div", { className: "git-repo-row-error" }, "Could not read this repository's status."),
+    );
+    section.appendChild(body);
+    return section;
+  }
+
   // Omitted when no action applies: an empty bar still takes the column's gap.
   const actionBar = renderActionBar(r);
   if (actionBar.childElementCount > 0) {
@@ -632,28 +698,21 @@ function renderRepoSection(r: RepoStatus): HTMLElement | null {
 
   // Empty here means nothing is uncommitted, never filtered out (paint drops that section). The sentence names the
   // working tree, since Pull, Push or Pop may sit right above it.
-  const unlisted = (r.unlisted_staged ?? 0) + (r.unlisted_unstaged ?? 0);
+  const unlisted = r.unlisted?.paths ?? 0;
   if (filteredFiles.length === 0 && unlisted === 0) {
     inner.appendChild(el("div", { className: "git-repo-row-clean" }, "No uncommitted changes."));
   } else if (filteredFiles.length > 0) {
     inner.appendChild(renderFileList(r, filteredFiles));
   }
   // Paths the server cannot name to the page still change what a commit writes, so the tab says they exist.
-  if (unlisted > 0) {
-    inner.appendChild(
-      el(
-        "div",
-        { className: "git-repo-row-clean" },
-        unlisted === 1
-          ? "1 changed file is not listed because its name is not valid UTF-8. Use the shell to see it."
-          : `${String(unlisted)} changed files are not listed because their names are not valid UTF-8. Use the shell to see them.`,
-      ),
-    );
+  const note = unlistedNote(r);
+  if (note !== null) {
+    inner.appendChild(el("div", { className: "git-repo-row-clean git-unlisted-note" }, note));
   }
 
   // Only when something is staged: the index is the selection. Gets the staged file count, unlisted paths included,
   // so the button names what the commit writes.
-  const stagedCount = changedPathCount(r.files.filter((f) => f.staged)) + (r.unlisted_staged ?? 0);
+  const stagedCount = stagedCountOf(r);
   if (stagedCount > 0) {
     inner.appendChild(renderCommitArea(r, commitDeps(), stagedCount));
   }
@@ -737,7 +796,10 @@ function renderActionBar(r: RepoStatus): HTMLElement {
     const pullBtn = btn(`Pull ↓${r.behind}`, "git pull --ff-only");
     bar.appendChild(
       pressControl(pullBtn, r.repo, "pull", async () =>
-        refusalOf(await pull.dispatch({ repo: r.repo }).outcome, "pull"),
+        refusalOf(
+          await pull.dispatch({ repo: r.repo, snapshot: r.snapshot ?? "" }).outcome,
+          "pull",
+        ),
       ),
     );
   }
@@ -766,13 +828,16 @@ function renderActionBar(r: RepoStatus): HTMLElement {
 
   // `git stash push` runs without `-u`, so untracked files are not stashable; `stashableCount` (git-types.ts) owns the
   // rule. Gating on `dirtyCount` would offer a Stash that answers "No local changes to save".
-  const stashable = stashableCount(r.files);
+  const stashable = stashableCount(r.files) + (r.unlisted?.tracked ?? 0);
 
   if (stashable > 0) {
     const stashBtn = btn("Stash", "Stash uncommitted changes to tracked files");
     bar.appendChild(
       pressControl(stashBtn, r.repo, "stash", async () =>
-        refusalOf(await stash.dispatch({ repo: r.repo }).outcome, "stash the changes"),
+        refusalOf(
+          await stash.dispatch({ repo: r.repo, snapshot: r.snapshot ?? "" }).outcome,
+          "stash the changes",
+        ),
       ),
     );
   }
@@ -894,13 +959,13 @@ function unstagedGroupActions(r: RepoStatus, entries: FileEntry[]): HTMLButtonEl
     "discard-all",
     async () =>
       refusalOf(
-        await discard.dispatch({ repo: r.repo, files: paths }).outcome,
+        await discard.dispatch({ repo: r.repo, files: paths, snapshot: r.snapshot ?? "" }).outcome,
         `discard ${files(count)}`,
       ),
     {
       // The scope is stated: the index is untouched, and this is the last moment to say so.
       confirm: () => {
-        const stagedCount = changedPathCount(r.files.filter((f) => f.staged));
+        const stagedCount = stagedCountOf(r);
         const keeps =
           stagedCount > 0
             ? ` Your ${String(stagedCount)} staged file${stagedCount === 1 ? "" : "s"} stay${stagedCount === 1 ? "s" : ""} untouched.`
@@ -1034,7 +1099,8 @@ function renderFileRow(r: RepoStatus, f: FileEntry, partiallyStaged: boolean): H
         "Throw away this change",
         async () =>
           refusalOf(
-            await discard.dispatch({ repo: r.repo, files: [f.path] }).outcome,
+            await discard.dispatch({ repo: r.repo, files: [f.path], snapshot: r.snapshot ?? "" })
+              .outcome,
             `discard ${f.path}`,
           ),
         {

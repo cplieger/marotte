@@ -13,6 +13,12 @@ interface GitRepoFilesArgs extends GitRepoArgs {
   files: string[];
 }
 
+/** A whole-tree action's args: the snapshot of the status the page rendered, which the server checks against the
+ *  tree before it acts (internal/git/claims.go). */
+interface GitClaimArgs extends GitRepoArgs {
+  snapshot: string;
+}
+
 /** Result envelope of every /api/git mutation. decodeGitResult throws on the error arm, so a
  *  RESOLVED dispatch is a genuine success. */
 interface GitCmdResult {
@@ -58,7 +64,7 @@ export const stage = apiAction<GitRepoFilesArgs, GitCmdResult>({
 });
 
 /** Discard files (used for both "discard all" and single-file discard). */
-export const discard = apiAction<GitRepoFilesArgs, GitCmdResult>({
+export const discard = apiAction<GitRepoFilesArgs & GitClaimArgs, GitCmdResult>({
   name: "git.discard",
   effect: "write",
   scope: (args) => "git:" + args.repo,
@@ -79,7 +85,7 @@ export const unstage = apiAction<GitRepoFilesArgs, GitCmdResult>({
   retry: RETRY_STANDARD,
 });
 
-export const pull = apiAction<GitRepoArgs, GitCmdResult>({
+export const pull = apiAction<GitClaimArgs, GitCmdResult>({
   name: "git.pull",
   effect: "write",
   scope: (args) => "git:" + args.repo,
@@ -121,12 +127,11 @@ function decodePullAll(data: unknown): GitPullResult[] {
 
 /** Fast-forwards every repo where safe and reports the rest, in one request: the safety judgement
  *  must be atomic with the pull. `dedupe` collapses a second press; no retry, Refresh recovers. */
-// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no args
-export const pullAll = apiAction<void, GitPullResult[]>({
+export const pullAll = apiAction<{ snapshots: Record<string, string> }, GitPullResult[]>({
   name: "git.pull_all",
   effect: "write",
   dedupe: true,
-  request: () => ({ method: "POST", path: "/api/git/pull-all" }),
+  request: (args) => ({ method: "POST", path: "/api/git/pull-all", body: args }),
   decode: decodePullAll,
   success: (_args, result) => summarizePullAll(result),
   error: false,
@@ -143,7 +148,7 @@ export const push = apiAction<GitRepoArgs, GitCmdResult>({
   // Not retryable: a timed-out push may have succeeded server-side.
 });
 
-export const stash = apiAction<GitRepoArgs, GitCmdResult>({
+export const stash = apiAction<GitClaimArgs, GitCmdResult>({
   name: "git.stash",
   effect: "write",
   scope: (args) => "git:" + args.repo,
@@ -165,7 +170,7 @@ export const stashPop = apiAction<GitRepoArgs, GitCmdResult>({
   // Idempotent server-side via Idempotency-Key; left non-retryable.
 });
 
-export const commit = apiAction<{ repo: string; message: string }, GitCmdResult>({
+export const commit = apiAction<GitClaimArgs & { message: string }, GitCmdResult>({
   name: "git.commit",
   effect: "write",
   scope: (args) => "git:" + args.repo,

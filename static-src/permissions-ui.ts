@@ -749,21 +749,55 @@ class NativePolicyController {
     const byIdentity = new Map<string, { e: PolicyEntry; key: string }[]>();
     for (const k of keyed) {
       const id = policyEntryKey(k.e);
-      byIdentity.set(id, [...(byIdentity.get(id) ?? []), k]);
+      const group = byIdentity.get(id);
+      if (group === undefined) {
+        byIdentity.set(id, [k]);
+      } else {
+        group.push(k);
+      }
     }
     const next = new Map<string, { key: string; effect: string }[]>();
     for (const [id, group] of byIdentity) {
-      const free = [...(this.rowKeys.get(id) ?? [])];
-      const take = (pick: (f: { effect: string }) => boolean): string => {
-        const j = free.findIndex(pick);
-        return j < 0 ? "" : (free.splice(j, 1)[0]?.key ?? "");
-      };
-      for (const k of group) {
-        k.key = take((f) => f.effect === effectOf(k.e));
+      // Last render's keys for this identity, queued per effect and once more in order for the leftovers; each is
+      // taken at most once, so a refresh costs one pass over the rows whatever a hand-edited file repeats.
+      const prior = this.rowKeys.get(id) ?? [];
+      const byEffect = new Map<string, string[]>();
+      for (const p of prior) {
+        const queue = byEffect.get(p.effect);
+        if (queue === undefined) {
+          byEffect.set(p.effect, [p.key]);
+        } else {
+          queue.push(p.key);
+        }
       }
+      const heads = new Map<string, number>();
+      const used = new Set<string>();
       for (const k of group) {
-        if (k.key === "") {
-          k.key = take(() => true) || join(id, String(++this.keySerial));
+        const effect = effectOf(k.e);
+        const queue = byEffect.get(effect) ?? [];
+        const at = heads.get(effect) ?? 0;
+        const key = queue[at];
+        if (key !== undefined) {
+          heads.set(effect, at + 1);
+          used.add(key);
+          k.key = key;
+        }
+      }
+      let left = 0;
+      for (const k of group) {
+        if (k.key !== "") {
+          continue;
+        }
+        while (left < prior.length && used.has(prior[left]?.key ?? "")) {
+          left++;
+        }
+        const leftover = prior[left]?.key;
+        if (leftover !== undefined) {
+          left++;
+          used.add(leftover);
+          k.key = leftover;
+        } else {
+          k.key = join(id, String(++this.keySerial));
         }
       }
       next.set(
@@ -824,7 +858,7 @@ class NativePolicyController {
       rm.setAttribute("aria-label", "Remove rule");
       rm.setAttribute("data-tooltip", "Remove rule");
       rm.addEventListener("click", () => {
-        void this.removeRule(current());
+        void this.removeRule(current, rm);
       });
       row.append(rm);
     }
@@ -867,7 +901,9 @@ class NativePolicyController {
         body: "That WIDENS what the agent is allowed to do.",
         confirmLabel: "Widen rule",
       });
-      if (!ok || current() !== r) {
+      // A refresh that replaced the rule, or removed the row, overtook this edit: the select may be gone, and a same
+      // rule added back since is not the one the confirm named.
+      if (!ok || current() !== r || !sel.isConnected) {
         sel.value = current().effect;
         return;
       }
@@ -923,7 +959,10 @@ class NativePolicyController {
     }
   }
 
-  private async removeRule(r: PolicyRule): Promise<void> {
+  /** Removes the row's rule. A refresh landing while the confirm is open, one that moved the rule or removed the row,
+   *  drops the removal: the rule the confirm named is no longer the one shown. */
+  private async removeRule(current: () => PolicyRule, rm: HTMLElement): Promise<void> {
+    const r = current();
     const scope = r.scope as "user" | "workspace";
     let confirmFlag = false;
     if (r.effect === "deny") {
@@ -932,7 +971,7 @@ class NativePolicyController {
         body: "That WIDENS what the agent is allowed to do.",
         confirmLabel: "Remove deny rule",
       });
-      if (!ok) {
+      if (!ok || current() !== r || !rm.isConnected) {
         return;
       }
       confirmFlag = true;

@@ -437,20 +437,34 @@ func (h *Handler) handleBranches(w http.ResponseWriter, r *http.Request) {
 	// Read byte for byte, never trimmed: a refname may end in a no-break space.
 	raw, err := gitExec(r.Context(), dir, "branch", "-a", branchFormat).Output()
 	if err = gitWaitErr(err); err != nil {
-		httpserver.WriteJSON(w, map[string]any{"branches": []any{}})
+		httpserver.WriteJSON(w, map[string]any{"branches": []any{}, "current": ""})
 		return
 	}
-	type branchEntry struct {
-		Name    string `json:"name"`
-		Ref     string `json:"ref"`
-		short   string
-		Current bool `json:"current"`
+	branches := parseBranches(raw)
+	labelCollisions(branches)
+	// current names the checked-out branch, as each row's own flag does.
+	current := ""
+	for _, b := range branches {
+		if b.Current {
+			current = b.Name
+		}
 	}
+	httpserver.WriteJSON(w, map[string]any{"branches": branches, "current": current})
+}
+
+type branchEntry struct {
+	Name    string `json:"name"`
+	Ref     string `json:"ref"`
+	short   string
+	Current bool `json:"current"`
+}
+
+// parseBranches reads branchFormat's records. A detached HEAD lists as "(HEAD detached at …)",
+// no ref; a ref a switch would refuse, or that JSON cannot carry byte for byte, is left out too.
+func parseBranches(raw []byte) []branchEntry {
 	branches := []branchEntry{}
 	for line := range strings.SplitSeq(string(raw), "\n") {
 		fields := strings.Split(line, "\x00")
-		// A detached HEAD lists as "(HEAD detached at …)", no ref; a ref a switch would refuse,
-		// or that JSON cannot carry byte for byte, is left out too.
 		if len(fields) != 3 || !switchable(fields[0]) || !utf8.ValidString(fields[2]) {
 			continue
 		}
@@ -462,23 +476,57 @@ func (h *Handler) handleBranches(w http.ResponseWriter, r *http.Request) {
 			Name: clientLine(fields[2]), Ref: fields[0], short: fields[2], Current: fields[1] == "*",
 		})
 	}
-	// Two long refs can cap to one name; each of those shows its own tail, so the person choosing
-	// can tell them apart.
-	seen := make(map[string]int, len(branches))
-	for _, b := range branches {
-		seen[b.Name]++
-	}
-	for i := range branches {
-		if b := &branches[i]; seen[b.Name] > 1 {
-			b.Name = clientLine(textsafe.CapBytes(b.short, branchHalfBytes)) + " … " +
-				clientLine(textsafe.CapBytesTail(b.short, branchHalfBytes))
-		}
-	}
-	httpserver.WriteJSON(w, map[string]any{"branches": branches})
+	return branches
 }
 
-// branchHalfBytes is each end a colliding branch name keeps, so head and tail fit the one cap.
-const branchHalfBytes = maxRemoteURLBytes / 2
+// labelCollisions gives the branches whose capped names collide labels that tell them apart
+// (distinctLabel).
+func labelCollisions(branches []branchEntry) {
+	groups := map[string][]int{}
+	for i := range branches {
+		groups[branches[i].Name] = append(groups[branches[i].Name], i)
+	}
+	for _, group := range groups {
+		if len(group) < 2 {
+			continue
+		}
+		shorts := make([]string, len(group))
+		for k, i := range group {
+			shorts[k] = branches[i].short
+		}
+		for k, i := range group {
+			branches[i].Name = distinctLabel(shorts, k)
+		}
+	}
+}
+
+// branchPartBytes is each of the three parts a colliding branch name keeps (its head, the part
+// where it first differs from the names it collides with, and its tail), so the three fit the cap.
+const branchPartBytes = maxRemoteURLBytes / 3
+
+// distinctLabel is shorts[k] shown so the person choosing can tell it from the other names it caps
+// to: its head, the part from where it first differs from the closest of them, and its tail.
+func distinctLabel(shorts []string, k int) string {
+	s := shorts[k]
+	differ := 0
+	for j, other := range shorts {
+		if j == k {
+			continue
+		}
+		n := 0
+		for n < len(s) && n < len(other) && s[n] == other[n] {
+			n++
+		}
+		differ = max(differ, n)
+	}
+	from := max(0, differ-branchPartBytes/4)
+	for from > 0 && !utf8.RuneStart(s[from]) {
+		from--
+	}
+	mid := textsafe.CapBytes(s[from:], branchPartBytes)
+	return clientLine(textsafe.CapBytes(s, branchPartBytes)) + " … " + clientLine(mid) + " … " +
+		clientLine(textsafe.CapBytesTail(s, branchPartBytes))
+}
 
 // switchable reports whether ref is a full branch ref a switch accepts: valid UTF-8, a valid ref,
 // under refs/, and with the name switchArgs hands git valid too, so a ref such as refs/heads/-Cx
@@ -490,21 +538,53 @@ func switchable(ref string) bool {
 	return validSwitchTarget(ref)
 }
 
-// switchArgs is the `git switch` that moves HEAD to ref, which names a branch and never a path,
-// so a branch deleted since it was listed fails rather than restoring a same-named file: a remote
-// ref detaches at it, as checking one out does, and any other name must be a local branch
-// (--no-guess, so a missing one is never created from a remote).
-func switchArgs(ref string) []string {
+// switchName is the name a switch hands git for a listed ref: a remote-tracking ref itself (it
+// detaches at the commit that ref names, resolveSwitch), a local branch without refs/heads/.
+func switchName(ref string) string {
 	if strings.HasPrefix(ref, "refs/remotes/") {
-		return []string{subSwitch, "--detach", ref}
+		return ref
 	}
-	return []string{subSwitch, "--no-guess", strings.TrimPrefix(ref, "refs/heads/")}
+	return strings.TrimPrefix(ref, "refs/heads/")
 }
 
-// validSwitchTarget reports whether the name switchArgs hands git for branch is a valid ref.
+// validSwitchTarget reports whether the name a switch hands git for branch is a valid ref, so a
+// ref such as refs/heads/-Cx never reaches git as an option.
 func validSwitchTarget(branch string) bool {
-	args := switchArgs(branch)
-	return isValidGitRef(args[len(args)-1])
+	return isValidGitRef(switchName(branch))
+}
+
+// flagNoOverwriteIgnore keeps an ignored local file a switch's target tracks.
+const flagNoOverwriteIgnore = "--no-overwrite-ignore"
+
+// errNoSuchBranch is a switch to a branch the repository no longer has.
+var errNoSuchBranch = errors.New("that branch no longer exists; reopen the list to see the branches now")
+
+// resolveSwitch is the `git switch` that moves HEAD to branch, resolved against the refs as they
+// are now: a remote-tracking ref detaches at the commit `show-ref --verify` names for exactly
+// that ref, so a tag spelling the same name never stands in; a local branch switches by name with
+// --no-guess, so a missing one is never created; a short name a client sends without refs/ is a
+// local branch when one exists, else the remote-tracking ref of that name. No arm takes a path,
+// so a branch gone since the list was shown fails rather than restoring a same-named file, and
+// --no-overwrite-ignore keeps an ignored local file the target tracks.
+func resolveSwitch(ctx context.Context, dir, branch string) ([]string, error) {
+	detach := func(ref string) ([]string, error) {
+		sha, err := gitCmd(ctx, dir, "show-ref", "--verify", "--hash", ref)
+		if err != nil || sha == "" {
+			return nil, errNoSuchBranch
+		}
+		return []string{subSwitch, flagNoOverwriteIgnore, "--detach", sha}, nil
+	}
+	if strings.HasPrefix(branch, "refs/remotes/") {
+		return detach(branch)
+	}
+	name := strings.TrimPrefix(branch, "refs/heads/")
+	if _, err := gitCmd(ctx, dir, "show-ref", "--verify", "--quiet", "refs/heads/"+name); err == nil {
+		return []string{subSwitch, flagNoOverwriteIgnore, "--no-guess", name}, nil
+	}
+	if !strings.HasPrefix(branch, "refs/") {
+		return detach("refs/remotes/" + branch)
+	}
+	return nil, errNoSuchBranch
 }
 
 func (h *Handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
@@ -532,9 +612,14 @@ func (h *Handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	args := switchArgs(body.Branch)
-	if body.Create {
-		args = []string{subSwitch, "--create", body.Branch}
+	defer h.locks.lock(dir)()
+	args := []string{subSwitch, flagNoOverwriteIgnore, "--create", body.Branch}
+	if !body.Create {
+		var err error
+		if args, err = resolveSwitch(r.Context(), dir, body.Branch); err != nil {
+			httpserver.WriteJSON(w, httpreply.ErrorJSON(err.Error()))
+			return
+		}
 	}
 	slog.Info("git checkout", "repo", body.Repo, "branch", body.Branch, "create", body.Create)
 	out, err := gitCmd(r.Context(), dir, args...)

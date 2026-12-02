@@ -93,15 +93,21 @@ func (v *nameVisitor) dir(_ *walkDir, e *walkEntry) bool {
 }
 
 func (v *nameVisitor) consider(e *walkEntry, kind FileMatchKind) {
-	// Only a view the Files includes admit, so the query and the filter hold in one view.
+	// Only a view the Files includes admit, so the query and the filter hold in one view, and the row
+	// ranks by that view's tier and depth together: the best view the entry matched in.
 	var (
-		tier   int
-		ranges []MatchRange
-		ok     bool
+		tier, depth int
+		ranges      []MatchRange
+		ok          bool
 	)
 	for _, sub := range e.eligible {
-		if t, r, subOK := v.query.match(sub); subOK && (!ok || t < tier) {
-			tier, ranges, ok = t, r, true
+		t, r, subOK := v.query.match(sub)
+		if !subOK {
+			continue
+		}
+		d := strings.Count(sub.srel, "/") + 1
+		if !ok || t < tier || (t == tier && d < depth) {
+			tier, depth, ranges, ok = t, d, r, true
 		}
 	}
 	if !ok {
@@ -111,7 +117,7 @@ func (v *nameVisitor) consider(e *walkEntry, kind FileMatchKind) {
 	row := nameRow{
 		match: FileMatch{Path: e.abs, Kind: kind, Ranges: rangesOrEmpty(ranges)},
 		tier:  tier,
-		depth: strings.Count(e.srel, "/") + 1,
+		depth: depth,
 	}
 	if !v.query.empty() {
 		row.length = utf8.RuneCountInString(e.name)

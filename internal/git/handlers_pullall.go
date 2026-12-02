@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/logsafe"
@@ -41,6 +42,8 @@ const (
 	reasonUnreadable   = "unreadable"    // the working tree could not be read
 	reasonDiverged     = "diverged"      // local commits are not on the upstream
 	reasonLocalChanges = "local_changes" // a locally-changed path the incoming commits rewrite
+	// reasonStatusChanged: the tree is not the one the page showed (claimStatus).
+	reasonStatusChanged = codeStatusChanged
 
 	reasonNotARepo     = "not_a_repo"
 	reasonDetachedHead = "detached_head"
@@ -74,6 +77,14 @@ func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 	if !requirePOST(w, r) {
 		return
 	}
+	// Each repository's snapshot, as the page rendered it: a repository is pulled only when its
+	// tree is still that one (claimStatus), so a change the page did not show is never pulled over.
+	var body struct {
+		Snapshots map[string]string `json:"snapshots"`
+	}
+	if !decodePostBodyOptional(w, r, &body) {
+		return
+	}
 	v, _, _ := h.pullFlight.Do("pull-all", func() (any, error) {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), pullAllBudget)
 		defer cancel()
@@ -86,7 +97,7 @@ func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 			g.Go(func() error {
 				rctx, rcancel := context.WithTimeout(gctx, perRepoPullBudget)
 				defer rcancel()
-				results[i] = h.pullOne(rctx, e, deadline)
+				results[i] = h.pullOne(rctx, e, deadline, body.Snapshots[e.Name])
 				return nil
 			})
 		}
@@ -99,7 +110,7 @@ func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 }
 
 // Every exit carries a verdict, so the zero value is out_of_time rather than empty.
-func (h *Handler) pullOne(ctx context.Context, e repoEntry, deadline time.Time) pullResult {
+func (h *Handler) pullOne(ctx context.Context, e repoEntry, deadline time.Time, snapshot string) pullResult {
 	res := pullResult{Repo: e.Name, Verdict: verdictSkipped, Reason: reasonOutOfTime}
 	if ctx.Err() != nil {
 		return res
@@ -132,6 +143,10 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, deadline time.Time) 
 	if ctx.Err() != nil {
 		res.Reason = reasonOutOfTime
 		return res
+	}
+	defer h.locks.lock(e.Dir)()
+	if !claimStatus(ctx, e.Dir, snapshot) {
+		return pullResult{Repo: e.Name, Verdict: verdictBlocked, Reason: reasonStatusChanged, Detail: statusChangedText}
 	}
 	if blocker := preflight(ctx, e.Dir, branch, ahead); blocker != nil {
 		blocker.Repo = e.Name
@@ -251,12 +266,14 @@ func worktreeState(ctx context.Context, dir string) (dirty map[string]struct{}, 
 // Only meaningful when HEAD is strictly behind. --no-textconv stops a repo-supplied textconv
 // PROGRAM being run, which --name-only alone does not.
 func incomingFiles(ctx context.Context, dir string) (map[string]struct{}, bool) {
-	out, err := gitCmd(ctx, dir, "diff", "--no-textconv", "--name-only", "-z", "HEAD..@{upstream}")
-	if err != nil {
+	// Raw stdout, never trimmed, since a path may start or end with a space; --no-renames, so a
+	// rename names its source too, which is the path a local edit sits on.
+	raw, err := gitExec(ctx, dir, "diff", "--no-textconv", "--no-renames", "--name-only", "-z", "HEAD..@{upstream}").Output()
+	if err = gitWaitErr(err); err != nil {
 		return nil, false
 	}
 	files := make(map[string]struct{})
-	for p := range strings.SplitSeq(out, "\x00") {
+	for p := range strings.SplitSeq(string(raw), "\x00") {
 		if p != "" {
 			files[p] = struct{}{}
 		}
@@ -282,11 +299,18 @@ func overlap(dirty, incoming map[string]struct{}) []string {
 const maxNamedPaths = 3
 
 func nameSome(paths []string) string {
-	if len(paths) <= maxNamedPaths {
-		return strings.Join(paths, ", ")
+	shown := make([]string, 0, min(len(paths), maxNamedPaths))
+	for _, p := range paths[:min(len(paths), maxNamedPaths)] {
+		// A path JSON cannot carry is shown escaped, so the reader sees which bytes it holds.
+		if !utf8.ValidString(p) {
+			p = strconv.Quote(p)
+		}
+		shown = append(shown, p)
 	}
-	rest := len(paths) - maxNamedPaths
-	return fmt.Sprintf("%s and %d more", strings.Join(paths[:maxNamedPaths], ", "), rest)
+	if len(paths) <= maxNamedPaths {
+		return strings.Join(shown, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(shown, ", "), len(paths)-maxNamedPaths)
 }
 
 func plural(n int, one, many string) string {

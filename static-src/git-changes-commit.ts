@@ -84,6 +84,25 @@ export function refusalOf(o: ActionOutcome<unknown>, could: string): Refusal | n
   };
 }
 
+function commitLabel(stagedCount: number): string {
+  return `Commit ${String(stagedCount)} file${stagedCount === 1 ? "" : "s"}`;
+}
+
+/**
+ * Brings `repo`'s commit button to a newer status while its box keeps focus, which defers the repaint: the label and
+ * the snapshot the press claims move together, so the button always says what the commit writes.
+ */
+export function updateCommitArea(repo: string, stagedCount: number, snapshot: string): void {
+  const btn = liveBox(repo)
+    ?.closest(".git-commit-area")
+    ?.querySelector<HTMLButtonElement>(".git-commit-btn");
+  if (btn === null || btn === undefined) {
+    return;
+  }
+  btn.textContent = commitLabel(stagedCount);
+  btn.dataset["snapshot"] = snapshot;
+}
+
 /** The box on screen for `repo`: a repaint during a press replaces the one the press was built with. */
 function liveBox(repo: string): HTMLTextAreaElement | null {
   return queryEl<HTMLTextAreaElement>(`.git-commit-input[data-repo="${CSS.escape(repo)}"]`);
@@ -189,9 +208,11 @@ export function renderCommitArea(
 
   const commit = el(
     "button",
-    { type: "button", className: "btn-small btn-primary" },
-    `Commit ${String(stagedCount)} file${stagedCount === 1 ? "" : "s"}`,
+    { type: "button", className: "btn-small btn-primary git-commit-btn" },
+    commitLabel(stagedCount),
   ) as HTMLButtonElement;
+  // The snapshot the label describes; refreshed with it while the box keeps focus (updateCommitArea).
+  commit.dataset["snapshot"] = r.snapshot ?? "";
   row.appendChild(
     deps.press(commit, r.repo, "commit", async () => {
       const box = liveBox(r.repo) ?? ta;
@@ -200,7 +221,12 @@ export function renderCommitArea(
         return { lead: "Could not commit.", detail: "Write a commit message first." };
       }
       // A refused commit (a hook, an identity) keeps the typed message; only a landed commit clears it.
-      const o = await commitAction.dispatch({ repo: r.repo, message }).outcome;
+      // The snapshot of the status this box was rendered from: the server refuses a tree that moved since.
+      const o = await commitAction.dispatch({
+        repo: r.repo,
+        message,
+        snapshot: commit.dataset["snapshot"] ?? "",
+      }).outcome;
       const refused = refusalOf(o, "commit");
       if (refused !== null) {
         return refused;

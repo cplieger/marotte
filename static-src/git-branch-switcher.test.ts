@@ -268,3 +268,22 @@ describe("two long refs that share a capped display name", () => {
     });
   });
 });
+
+describe("finding a branch by its whole ref", () => {
+  it("matches a pasted refs/heads/ ref, and a switch refreshes only its repository", async () => {
+    const pop = open();
+    m.loads[0]!.answer({
+      branches: [
+        { name: "main", ref: "refs/heads/main", current: true },
+        { name: "dev", ref: "refs/heads/dev", current: false },
+        { name: "origin/dev", ref: "refs/remotes/origin/dev", current: false },
+      ],
+    });
+    await settle();
+    const filter = pop.querySelector<HTMLInputElement>("input")!;
+    filter.value = "refs/remotes/origin/dev";
+    filter.dispatchEvent(new Event("input"));
+    const rows = [...pop.querySelectorAll<HTMLButtonElement>(".git-branch-popover-row")];
+    expect(rows.map((r) => r.textContent)).toEqual(["origin/dev"]);
+  });
+});

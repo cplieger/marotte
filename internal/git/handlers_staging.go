@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,32 +41,61 @@ func collectStatus(ctx context.Context, dir string, timeouts gitTimeouts, fetchF
 	}
 	// A failed status leaves the zero counts, so one wedged repository cannot blank
 	// the dashboard; readStatus still reports the branch, read off .git/HEAD.
-	ps, _ := readStatus(ctx, dir)
+	ps, err := readStatus(ctx, dir)
+	st.Unreadable = err != nil
+	st.Snapshot = ps.Snapshot
 	st.Branch = ps.Branch
 	st.Ahead = ps.Ahead
 	st.Behind = ps.Behind
 	st.Stashes = ps.Stashes
-	st.Files, st.UnlistedStaged, st.UnlistedUnstaged = clientFiles(ps.Files)
+	st.Files, st.Unlisted = clientFiles(ps.Files)
 	st.HasDirty = len(ps.Files) > 0
 	return st
 }
 
-// clientFiles is files without the rows whose path is not valid UTF-8, with how many distinct
-// paths it left out on each side of the index. JSON would carry such a path as the U+FFFD
-// spelling a valid sibling can hold, so an action on its row would reach that sibling. Never nil:
-// the wire contract is a non-nullable array, and the Changes tab's `for (const f of r.files)`
-// throws on `null`.
-func clientFiles(files []gitFile) (listed []gitFile, staged, unstaged int) {
+// unlisted reports whether f's path, or its rename origin, is not valid UTF-8, which JSON cannot carry.
+func unlisted(f gitFile) bool {
+	return !utf8.ValidString(f.Path) || !utf8.ValidString(f.OrigPath)
+}
+
+// unlistedCounts are the changed paths a status leaves out of Files, counted as distinct paths.
+type unlistedCounts struct {
+	// Paths is every left-out path once, whichever sides of the index it changed on.
+	Paths int `json:"paths"`
+	// Staged is those with a staged change, which a commit writes.
+	Staged int `json:"staged"`
+	// Tracked is those with a change to a tracked file, which Stash saves.
+	Tracked int `json:"tracked"`
+}
+
+// clientFiles is files without the rows whose path is not valid UTF-8, with counts of the paths it
+// left out, nil when none. JSON would carry such a path as the U+FFFD spelling a valid sibling can
+// hold, so an action on its row would reach that sibling. listed is never nil: the wire contract
+// is a non-nullable array, and the Changes tab's `for (const f of r.files)` throws on `null`.
+func clientFiles(files []gitFile) (listed []gitFile, left *unlistedCounts) {
+	if !slices.ContainsFunc(files, unlisted) {
+		// Every path is listable, which is every repository but a rare one: no copy, no counts.
+		if files == nil {
+			files = []gitFile{}
+		}
+		return files, nil
+	}
 	listed = make([]gitFile, 0, len(files))
-	left := map[bool]map[string]struct{}{true: {}, false: {}}
+	paths, staged, tracked := map[string]struct{}{}, map[string]struct{}{}, map[string]struct{}{}
 	for _, f := range files {
-		if utf8.ValidString(f.Path) && utf8.ValidString(f.OrigPath) {
+		if !unlisted(f) {
 			listed = append(listed, f)
 			continue
 		}
-		left[f.Staged][f.Path] = struct{}{}
+		paths[f.Path] = struct{}{}
+		if f.Staged {
+			staged[f.Path] = struct{}{}
+		}
+		if f.Status != "?" {
+			tracked[f.Path] = struct{}{}
+		}
 	}
-	return listed, len(left[true]), len(left[false])
+	return listed, &unlistedCounts{Paths: len(paths), Staged: len(staged), Tracked: len(tracked)}
 }
 
 // fetchStatus runs a best-effort `git fetch --quiet`, deduped per-dir. A failure is
@@ -99,6 +129,7 @@ func (h *Handler) handleStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
+	defer h.locks.lock(dir)()
 	slog.Info("git stage", "repo", body.Repo, "files", len(files))
 	args := append([]string{subAdd, "--"}, files...)
 	if out, err := gitCmd(r.Context(), dir, args...); err != nil {
@@ -126,6 +157,7 @@ func (h *Handler) handleUnstage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
+	defer h.locks.lock(dir)()
 	slog.Info("git unstage", "repo", body.Repo, "files", len(files))
 	args := append([]string{subReset, refHEAD, "--"}, files...)
 	if out, err := gitCmd(r.Context(), dir, args...); err != nil {
@@ -140,7 +172,7 @@ func (h *Handler) handleDiscard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		repoBody
+		claimBody
 
 		Files []string `json:"files"`
 	}
@@ -158,12 +190,13 @@ func (h *Handler) handleDiscard(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	dir := h.repoDir(body.Repo)
-	// Unstage first: `checkout --` restores the worktree FROM THE INDEX, so a staged
-	// modification survives the discard and a staged NEW file makes checkout error.
-	if out, err := gitCmd(ctx, dir, append([]string{subReset, "-q", refHEAD, "--"}, files...)...); err != nil {
-		slog.Debug("git discard: reset before discard failed (continuing)",
-			"repo", body.Repo, "error", err, "out", logField(out))
+	defer h.locks.lock(dir)()
+	if !claimStatus(ctx, dir, body.Snapshot) {
+		writeStatusChanged(w)
+		return
 	}
+	// Only the unstaged side goes, as the page's confirm says: `checkout --` restores the worktree
+	// from the index, so a staged change, a staged rename the page cannot list included, stays.
 	tracked, untracked := splitTrackedUntracked(ctx, dir, files)
 	slog.Info("git discard", "repo", body.Repo, "tracked_count", len(tracked), "untracked_count", len(untracked))
 	var errs []string
