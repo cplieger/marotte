@@ -38,7 +38,7 @@ func rawParams(t *testing.T, v any) json.RawMessage {
 func TestSecretGetMissIsExplicitNull(t *testing.T) {
 	t.Parallel()
 	store := newSecretStore(t)
-	got := secretGetResult(store, rawParams(t, map[string]string{"key": probeKey}))
+	got := secretGetResult(store, 0, rawParams(t, map[string]string{"key": probeKey}))
 	if got.Value != nil {
 		t.Errorf("Value = %q, want nil for a miss", *got.Value)
 	}
@@ -59,7 +59,7 @@ func TestSecretStoreThenGet(t *testing.T) {
 	ctx := t.Context()
 	blob := `{"client_id":"probe-client-1","client_secret":"s3cret"}`
 
-	result, err := secretStoreResult(ctx, store, rawParams(t, map[string]string{"key": probeKey, "value": blob}))
+	result, err := secretStoreResult(ctx, store, 0, rawParams(t, map[string]string{"key": probeKey, "value": blob}))
 	if err != nil {
 		t.Fatalf("secretStoreResult() error = %v, want nil", err)
 	}
@@ -67,7 +67,7 @@ func TestSecretStoreThenGet(t *testing.T) {
 		t.Errorf("store result = %v, want an empty object", result)
 	}
 
-	got := secretGetResult(store, rawParams(t, map[string]string{"key": probeKey}))
+	got := secretGetResult(store, 0, rawParams(t, map[string]string{"key": probeKey}))
 	if got.Value == nil || *got.Value != blob {
 		t.Errorf("Value = %v, want %q", got.Value, blob)
 	}
@@ -78,16 +78,16 @@ func TestSecretDelete(t *testing.T) {
 	t.Parallel()
 	store := newSecretStore(t)
 	ctx := t.Context()
-	if err := store.Set(ctx, probeKey, "v"); err != nil {
+	if err := store.Set(ctx, 0, probeKey, "v"); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if _, err := secretDeleteResult(ctx, store, rawParams(t, map[string]string{"key": probeKey})); err != nil {
+	if _, err := secretDeleteResult(ctx, store, 0, rawParams(t, map[string]string{"key": probeKey})); err != nil {
 		t.Fatalf("secretDeleteResult() error = %v, want nil", err)
 	}
-	if got := secretGetResult(store, rawParams(t, map[string]string{"key": probeKey})); got.Value != nil {
+	if got := secretGetResult(store, 0, rawParams(t, map[string]string{"key": probeKey})); got.Value != nil {
 		t.Errorf("Value = %q after delete, want nil", *got.Value)
 	}
-	if _, err := secretDeleteResult(ctx, store, rawParams(t, map[string]string{"key": probeKey})); err != nil {
+	if _, err := secretDeleteResult(ctx, store, 0, rawParams(t, map[string]string{"key": probeKey})); err != nil {
 		t.Errorf("secretDeleteResult(absent) error = %v, want nil", err)
 	}
 }
@@ -110,7 +110,7 @@ func TestSecretStoreRejectsBadParams(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := secretStoreResult(ctx, store, tc.params)
+			_, err := secretStoreResult(ctx, store, 0, tc.params)
 			if err == nil {
 				t.Error("secretStoreResult() error = nil, want an error")
 			}
@@ -122,7 +122,7 @@ func TestSecretStoreRejectsBadParams(t *testing.T) {
 				t.Errorf("secretStoreResult(%s) error code = %d, want %d", tc.name, rpcErr.Code, tc.wantCode)
 			}
 			// Asserted through the read path: "not there" is what KAS sees.
-			if got := secretGetResult(store, rawParams(t, map[string]string{"key": probeKey})); got.Value != nil {
+			if got := secretGetResult(store, 0, rawParams(t, map[string]string{"key": probeKey})); got.Value != nil {
 				t.Errorf("a rejected store left a value: %q", *got.Value)
 			}
 		})
@@ -132,15 +132,15 @@ func TestSecretStoreRejectsBadParams(t *testing.T) {
 // TestSecretNilStoreDegradesRatherThanFails pins that with no store a get reports absent so MCP OAuth re-registers per spawn.
 func TestSecretNilStoreDegradesRatherThanFails(t *testing.T) {
 	t.Parallel()
-	if got := secretGetResult(nil, rawParams(t, map[string]string{"key": probeKey})); got.Value != nil {
+	if got := secretGetResult(nil, 0, rawParams(t, map[string]string{"key": probeKey})); got.Value != nil {
 		t.Errorf("Value = %q, want nil", *got.Value)
 	}
 	// A delete against no store succeeds.
-	if _, err := secretDeleteResult(t.Context(), nil, rawParams(t, map[string]string{"key": probeKey})); err != nil {
+	if _, err := secretDeleteResult(t.Context(), nil, 0, rawParams(t, map[string]string{"key": probeKey})); err != nil {
 		t.Errorf("secretDeleteResult(nil store) error = %v, want nil", err)
 	}
 	// A store against no store must not claim success.
-	_, err := secretStoreResult(t.Context(), nil, rawParams(t, map[string]string{"key": probeKey, "value": "v"}))
+	_, err := secretStoreResult(t.Context(), nil, 0, rawParams(t, map[string]string{"key": probeKey, "value": "v"}))
 	if err == nil {
 		t.Error("secretStoreResult(nil store) error = nil, want an error")
 	}
@@ -171,7 +171,7 @@ func TestSecretDeleteRejectsMissingKey(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := secretDeleteResult(ctx, store, tc.params)
+			result, err := secretDeleteResult(ctx, store, 0, tc.params)
 			if err == nil {
 				t.Error("secretDeleteResult() error = nil, want an error")
 			}
@@ -223,11 +223,11 @@ func TestSecretStoreIsSharedAcrossSessions(t *testing.T) {
 	store := newSecretStore(t)
 	ctx := t.Context()
 
-	if _, err := secretStoreResult(ctx, store, rawParams(t, map[string]string{"key": probeKey, "value": "reg"})); err != nil {
+	if _, err := secretStoreResult(ctx, store, 0, rawParams(t, map[string]string{"key": probeKey, "value": "reg"})); err != nil {
 		t.Fatalf("bridge A store: %v", err)
 	}
 	// Same process, same store pointer.
-	if got := secretGetResult(store, rawParams(t, map[string]string{"key": probeKey})); got.Value == nil || *got.Value != "reg" {
+	if got := secretGetResult(store, 0, rawParams(t, map[string]string{"key": probeKey})); got.Value == nil || *got.Value != "reg" {
 		t.Errorf("bridge B Value = %v, want %q", got.Value, "reg")
 	}
 }
@@ -239,7 +239,7 @@ func TestSecretRequestReportsOnlyUndecodableParams(t *testing.T) {
 
 	t.Run("undecodable_params", func(t *testing.T) {
 		logs := captureLogs(t)
-		secretGetResult(nil, json.RawMessage(`["probe"]`))
+		secretGetResult(nil, 0, json.RawMessage(`["probe"]`))
 		if got := logs.String(); !strings.Contains(got, wantLine) {
 			t.Errorf("secretGetResult(`[\"probe\"]`) logged %q, want a line containing %q", got, wantLine)
 		}
@@ -247,7 +247,7 @@ func TestSecretRequestReportsOnlyUndecodableParams(t *testing.T) {
 
 	t.Run("well_formed_params", func(t *testing.T) {
 		logs := captureLogs(t)
-		secretGetResult(nil, rawParams(t, map[string]string{"key": probeKey}))
+		secretGetResult(nil, 0, rawParams(t, map[string]string{"key": probeKey}))
 		if got := logs.String(); strings.Contains(got, wantLine) {
 			t.Errorf("secretGetResult(well-formed params) logged %q, want no %q line", got, wantLine)
 		}
@@ -369,5 +369,63 @@ func TestSecretSignInStateDiesWithTheEngineGeneration(t *testing.T) {
 	}
 	if v := gotSecret(t, src, 5); v == nil || *v != "grant" {
 		t.Errorf("the grant after a restart = %v, want %q", v, "grant")
+	}
+}
+
+// TestSecretRequestFromAnEndedGenerationTouchesNothing pins that a request an ended generation answers after the next
+// one began neither reads nor writes the store: the next generation's verifier and the client secret it stored stay
+// its own.
+func TestSecretRequestFromAnEndedGenerationTouchesNothing(t *testing.T) {
+	t.Parallel()
+	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+	cs := newTestChatStore()
+	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()))
+	cs.wire(h)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	awaitBoot(h)
+
+	const (
+		verifierKey     = "kiro.mcp.2a0a3d1d4672ffaff77fcbe95f21be210e2e444f1b152fb537773dd72a3ddf3a.verifier"
+		clientSecretKey = "kiro.mcp.client-secret.2a0a3d1d4672ffaff77fcbe95f21be210e2e444f1b152fb537773dd72a3ddf3a"
+	)
+	ended := src.current()
+	rec := httptest.NewRecorder()
+	h.handleEngineRestart(rec, httptest.NewRequest(http.MethodPost, "/api/engine/restart", nil))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("restart = %d, want 202", rec.Code)
+	}
+	waitGenerations(t, src, 2)
+	waitReady(t, h.engine, 2)
+	next := src.current()
+
+	before := len(src.lane.answeredIDs())
+	h.engineFrame(next, secretRequest(t, 1, methodKiroSecretStore, map[string]string{"key": verifierKey, "value": "pkce-next"}))
+	h.engineFrame(next, secretRequest(t, 2, methodKiroSecretStore, map[string]string{"key": clientSecretKey, "value": "rotated"}))
+	awaitAnswers(t, src, before, 1, 2)
+
+	before = len(src.lane.answeredIDs())
+	h.engineFrame(ended, secretRequest(t, 3, methodKiroSecretGet, map[string]string{"key": verifierKey}))
+	h.engineFrame(ended, secretRequest(t, 4, methodKiroSecretStore, map[string]string{"key": verifierKey, "value": "pkce-ended"}))
+	h.engineFrame(ended, secretRequest(t, 5, methodKiroSecretStore, map[string]string{"key": clientSecretKey, "value": "stale"}))
+	h.engineFrame(ended, secretRequest(t, 6, methodKiroSecretDelete, map[string]string{"key": clientSecretKey}))
+	awaitAnswers(t, src, before, 3, 4, 5, 6)
+	if v := gotSecret(t, src, 3); v != nil {
+		t.Errorf("the ended generation read the next one's verifier %q, want null", *v)
+	}
+	for _, id := range []int64{4, 5, 6} {
+		if r, _ := src.lane.responseTo(id); r.err == nil {
+			t.Errorf("the ended generation's write %d answered {}, want an error", id)
+		}
+	}
+
+	before = len(src.lane.answeredIDs())
+	h.engineFrame(next, secretRequest(t, 7, methodKiroSecretGet, map[string]string{"key": verifierKey}))
+	h.engineFrame(next, secretRequest(t, 8, methodKiroSecretGet, map[string]string{"key": clientSecretKey}))
+	awaitAnswers(t, src, before, 7, 8)
+	if v := gotSecret(t, src, 7); v == nil || *v != "pkce-next" {
+		t.Errorf("the next generation's verifier = %v, want %q", v, "pkce-next")
+	}
+	if v := gotSecret(t, src, 8); v == nil || *v != "rotated" {
+		t.Errorf("the next generation's client secret = %v, want %q", v, "rotated")
 	}
 }

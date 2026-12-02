@@ -336,6 +336,8 @@ func (e *fakeEngine) Notify(ctx context.Context, method string, params any) erro
 	return e.src.lane.Notify(ctx, method, params)
 }
 
+func (e *fakeEngine) Generation() uint64 { return e.gen }
+
 func (e *fakeEngine) Respond(ctx context.Context, id int64, result any, err error) error {
 	return e.src.lane.Respond(ctx, id, result, err)
 }

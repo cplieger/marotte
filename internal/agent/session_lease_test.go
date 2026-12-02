@@ -33,7 +33,7 @@ const (
 var leaseKinds = map[string]string{
 	"use": "use", "lease": "use", "Call": "use", "CallAt": "use", "PromptAt": "use", "Notify": "use",
 	"useRun":    "useRun",
-	"responder": "responder", "Respond": "responder",
+	"responder": "responder", "Respond": "responder", "Generation": "responder",
 	"closeOwned": "closer",
 	"attach":     "attach",
 	"holds":      "fact", "hasSession": "fact", "open": "fact", "endedOnItsOwn": "fact",

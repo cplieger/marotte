@@ -244,6 +244,14 @@ func (sb *sharedBridge) Notify(ctx context.Context, method string, params any) e
 	})
 }
 
+// Generation is the leased session's engine generation, 0 with none leased.
+func (sb *sharedBridge) Generation() uint64 {
+	if g, ok := sb.responder().(generationOrigin); ok {
+		return g.Generation()
+	}
+	return 0
+}
+
 // Respond answers a request kiro-cli sent on the entry's session.
 func (sb *sharedBridge) Respond(ctx context.Context, requestID int64, result any, err error) error {
 	r := sb.responder()

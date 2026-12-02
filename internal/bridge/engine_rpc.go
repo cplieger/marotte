@@ -510,6 +510,9 @@ func (e *Engine) Notify(ctx context.Context, method string, params any) error {
 // path) that KAS feeds back into the model's tool result. A *marotte.RPCError's app-authored message is exempt.
 const maxRespondErrorBytes = 256
 
+// Generation is the engine generation WithGeneration named, 0 without it.
+func (e *Engine) Generation() uint64 { return e.generation }
+
 // Respond writes a JSON-RPC response to a request from kiro-cli. Set exactly one of result or err. Errors use -32603
 // unless err unwraps to a *marotte.RPCError with its own code. Once the read loop has exited it writes nothing and
 // returns an error wrapping marotte.ErrBridgeExited: no agent is left to read it.

@@ -51,7 +51,7 @@ func TestRoundTripAcrossProcesses(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 	blob := `{"client_id":"probe-client-1","client_secret":"s3cret"}`
-	if err := first.Set(ctx, realKey, blob); err != nil {
+	if err := first.Set(ctx, 0, realKey, blob); err != nil {
 		t.Fatalf("Set() error = %v, want nil", err)
 	}
 
@@ -60,7 +60,7 @@ func TestRoundTripAcrossProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() (second) error = %v", err)
 	}
-	got, ok := second.Get(realKey)
+	got, ok := second.Get(0, realKey)
 	if !ok {
 		t.Fatal("Get() ok = false after a Set in a previous process, want true")
 	}
@@ -77,7 +77,7 @@ func TestFileIs0600(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	if err := s.Set(t.Context(), realKey, "v"); err != nil {
+	if err := s.Set(t.Context(), 0, realKey, "v"); err != nil {
 		t.Fatalf("Set() error = %v", err)
 	}
 	info, err := os.Stat(s.path)
@@ -109,7 +109,7 @@ func TestLoadTightensLoosePerms(t *testing.T) {
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Errorf("store perms = %#o after load, want 0600 (load must tighten)", perm)
 	}
-	if v, ok := s.Get(realKey); !ok || v != "v" {
+	if v, ok := s.Get(0, realKey); !ok || v != "v" {
 		t.Errorf("Get() = (%q, %v), want (\"v\", true): tightening must not lose the contents", v, ok)
 	}
 }
@@ -118,7 +118,7 @@ func TestLoadTightensLoosePerms(t *testing.T) {
 // credential is "not registered yet", which is the first-run answer.
 func TestGetMissIsNotAnError(t *testing.T) {
 	s := newStore(t)
-	if v, ok := s.Get("kiro.mcp.deadbeef.tokens"); ok || v != "" {
+	if v, ok := s.Get(0, "kiro.mcp.deadbeef.tokens"); ok || v != "" {
 		t.Errorf("Get(absent) = (%q, %v), want (\"\", false)", v, ok)
 	}
 }
@@ -126,17 +126,17 @@ func TestGetMissIsNotAnError(t *testing.T) {
 func TestDelete(t *testing.T) {
 	s := newStore(t)
 	ctx := t.Context()
-	if err := s.Set(ctx, realKey, "v"); err != nil {
+	if err := s.Set(ctx, 0, realKey, "v"); err != nil {
 		t.Fatalf("Set() error = %v", err)
 	}
-	if err := s.Delete(ctx, realKey); err != nil {
+	if err := s.Delete(ctx, 0, realKey); err != nil {
 		t.Fatalf("Delete() error = %v, want nil", err)
 	}
-	if _, ok := s.Get(realKey); ok {
+	if _, ok := s.Get(0, realKey); ok {
 		t.Error("Get() ok = true after Delete, want false")
 	}
 	// Absent-key delete succeeds: the requested post-state already holds.
-	if err := s.Delete(ctx, realKey); err != nil {
+	if err := s.Delete(ctx, 0, realKey); err != nil {
 		t.Errorf("Delete(absent) error = %v, want nil", err)
 	}
 }
@@ -144,7 +144,7 @@ func TestDelete(t *testing.T) {
 // TestDeleteAbsentDoesNotWrite pins that a no-op delete leaves the file alone.
 func TestDeleteAbsentDoesNotWrite(t *testing.T) {
 	s := newStore(t)
-	if err := s.Delete(t.Context(), realKey); err != nil {
+	if err := s.Delete(t.Context(), 0, realKey); err != nil {
 		t.Fatalf("Delete(absent) error = %v", err)
 	}
 	if _, err := os.Stat(s.path); !errors.Is(err, os.ErrNotExist) {
@@ -157,18 +157,18 @@ func TestBounds(t *testing.T) {
 
 	t.Run("value over limit", func(t *testing.T) {
 		s := newStore(t)
-		err := s.Set(ctx, realKey, strings.Repeat("x", maxValueBytes+1))
+		err := s.Set(ctx, 0, realKey, strings.Repeat("x", maxValueBytes+1))
 		if !errors.Is(err, errTooLarge) {
 			t.Errorf("Set(oversize value) error = %v, want ErrTooLarge", err)
 		}
-		if _, ok := s.Get(realKey); ok {
+		if _, ok := s.Get(0, realKey); ok {
 			t.Error("a rejected Set left the key present")
 		}
 	})
 
 	t.Run("key over limit", func(t *testing.T) {
 		s := newStore(t)
-		if err := s.Set(ctx, strings.Repeat("k", maxKeyBytes+1), "v"); !errors.Is(err, errTooLarge) {
+		if err := s.Set(ctx, 0, strings.Repeat("k", maxKeyBytes+1), "v"); !errors.Is(err, errTooLarge) {
 			t.Errorf("Set(oversize key) error = %v, want ErrTooLarge", err)
 		}
 	})
@@ -177,10 +177,10 @@ func TestBounds(t *testing.T) {
 	t.Run("value exactly at the limit is stored", func(t *testing.T) {
 		s := newStore(t)
 		value := strings.Repeat("x", maxValueBytes)
-		if err := s.Set(ctx, realKey, value); err != nil {
+		if err := s.Set(ctx, 0, realKey, value); err != nil {
 			t.Fatalf("Set(value of exactly %d bytes) error = %v, want nil", maxValueBytes, err)
 		}
-		got, ok := s.Get(realKey)
+		got, ok := s.Get(0, realKey)
 		if !ok {
 			t.Fatalf("Get(%q) missing after a Set at the value limit", realKey)
 		}
@@ -192,17 +192,17 @@ func TestBounds(t *testing.T) {
 	t.Run("key exactly at the limit is stored", func(t *testing.T) {
 		s := newStore(t)
 		key := strings.Repeat("k", maxKeyBytes)
-		if err := s.Set(ctx, key, "v"); err != nil {
+		if err := s.Set(ctx, 0, key, "v"); err != nil {
 			t.Fatalf("Set(key of exactly %d bytes) error = %v, want nil", maxKeyBytes, err)
 		}
-		if got, ok := s.Get(key); !ok || got != "v" {
+		if got, ok := s.Get(0, key); !ok || got != "v" {
 			t.Errorf("Get(key of exactly %d bytes) = %q, %v, want %q, true", maxKeyBytes, got, ok, "v")
 		}
 	})
 
 	t.Run("empty key", func(t *testing.T) {
 		s := newStore(t)
-		if err := s.Set(ctx, "", "v"); err == nil {
+		if err := s.Set(ctx, 0, "", "v"); err == nil {
 			t.Error("Set(\"\") error = nil, want an error")
 		}
 	})
@@ -210,19 +210,19 @@ func TestBounds(t *testing.T) {
 	t.Run("entry count", func(t *testing.T) {
 		s := newStore(t)
 		for i := range maxEntries {
-			if err := s.Set(ctx, grantKey(i), "v"); err != nil {
+			if err := s.Set(ctx, 0, grantKey(i), "v"); err != nil {
 				t.Fatalf("Set(#%d) error = %v", i, err)
 			}
 		}
 		if got := s.count(); got != maxEntries {
 			t.Fatalf("count = %d, want %d", got, maxEntries)
 		}
-		if err := s.Set(ctx, grantKey(maxEntries), "v"); !errors.Is(err, errTooLarge) {
+		if err := s.Set(ctx, 0, grantKey(maxEntries), "v"); !errors.Is(err, errTooLarge) {
 			t.Errorf("Set() past the entry cap error = %v, want ErrTooLarge", err)
 		}
 		// An OVERWRITE at the cap is still allowed: KAS refreshes a token set in place.
 		existing := firstKey(s)
-		if err := s.Set(ctx, existing, "refreshed"); err != nil {
+		if err := s.Set(ctx, 0, existing, "refreshed"); err != nil {
 			t.Errorf("Set(existing key) at the cap error = %v, want nil", err)
 		}
 	})
@@ -265,7 +265,7 @@ func TestCorruptStoreMovedAside(t *testing.T) {
 	if got := corruptSiblings(t, dir); len(got) != 1 {
 		t.Errorf("quarantine siblings = %v, want exactly one %s.corrupt.<ts>.<pid>", got, fileName)
 	}
-	if err := s.Set(t.Context(), realKey, "v"); err != nil {
+	if err := s.Set(t.Context(), 0, realKey, "v"); err != nil {
 		t.Errorf("Set() after corrupt recovery error = %v, want nil", err)
 	}
 }
@@ -371,7 +371,7 @@ func TestPersistFailureRollsBack(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 	ctx := t.Context()
-	if err := s.Set(ctx, realKey, "original"); err != nil {
+	if err := s.Set(ctx, 0, realKey, "original"); err != nil {
 		t.Fatalf("Set() error = %v", err)
 	}
 	// Replace the store file with a directory so the atomic rename cannot land.
@@ -382,17 +382,17 @@ func TestPersistFailureRollsBack(t *testing.T) {
 		t.Fatalf("mkdir in place of the store file: %v", err)
 	}
 
-	if err := s.Set(ctx, realKey, "replacement"); err == nil {
+	if err := s.Set(ctx, 0, realKey, "replacement"); err == nil {
 		t.Fatal("Set() error = nil with a directory at the store path, want an error")
 	}
-	if v, _ := s.Get(realKey); v != "original" {
+	if v, _ := s.Get(0, realKey); v != "original" {
 		t.Errorf("Get() = %q after a failed Set, want %q (the failed write must roll back)", v, "original")
 	}
 
-	if err := s.Delete(ctx, realKey); err == nil {
+	if err := s.Delete(ctx, 0, realKey); err == nil {
 		t.Fatal("Delete() error = nil with a directory at the store path, want an error")
 	}
-	if v, ok := s.Get(realKey); !ok || v != "original" {
+	if v, ok := s.Get(0, realKey); !ok || v != "original" {
 		t.Errorf("Get() = (%q, %v) after a failed Delete, want (%q, true)", v, ok, "original")
 	}
 }
@@ -404,7 +404,7 @@ func TestOnDiskShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	if err := s.Set(t.Context(), realKey, "blob"); err != nil {
+	if err := s.Set(t.Context(), 0, realKey, "blob"); err != nil {
 		t.Fatalf("Set() error = %v", err)
 	}
 	data, err := os.ReadFile(s.path)
@@ -443,10 +443,10 @@ func TestUndecodableEntryDropped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v, want nil", err)
 	}
-	if v, ok := s.Get(keyOf("client")); !ok || v != "keepme" {
+	if v, ok := s.Get(0, keyOf("client")); !ok || v != "keepme" {
 		t.Errorf("Get(good) = (%q, %v), want (\"keepme\", true)", v, ok)
 	}
-	if _, ok := s.Get(keyOf("tokens")); ok {
+	if _, ok := s.Get(0, keyOf("tokens")); ok {
 		t.Error("Get(bad) ok = true, want false: an undecodable entry must be dropped")
 	}
 }
@@ -475,13 +475,13 @@ func FuzzKeysAndValues(f *testing.F) {
 			t.Fatalf("New() error = %v", err)
 		}
 		ctx := t.Context()
-		setErr := s.Set(ctx, key, value)
+		setErr := s.Set(ctx, 0, key, value)
 		if setErr != nil {
-			if _, ok := s.Get(key); ok {
+			if _, ok := s.Get(0, key); ok {
 				t.Errorf("Set(%q) failed but the key is present", key)
 			}
 		} else {
-			got, ok := s.Get(key)
+			got, ok := s.Get(0, key)
 			if !ok {
 				t.Fatalf("Set(%q) succeeded but Get missed", key)
 			}
@@ -494,7 +494,7 @@ func FuzzKeysAndValues(f *testing.F) {
 			if rErr != nil {
 				t.Fatalf("New() (reopen) error = %v", rErr)
 			}
-			v, ok2 := reopened.Get(key)
+			v, ok2 := reopened.Get(0, key)
 			if durableKey.MatchString(key) && (!ok2 || v != value) {
 				t.Errorf("reopen lost the pair: got (%q, %v), want (%q, true)", v, ok2, value)
 			}
@@ -548,7 +548,7 @@ func TestOnlyTheGrantPersists(t *testing.T) {
 		"kiro.mcp.idp." + strings.TrimPrefix(keyOf("tokens"), "kiro.mcp."),
 	}
 	for _, k := range keys {
-		if err := s.Set(ctx, k, "v-"+k); err != nil {
+		if err := s.Set(ctx, 0, k, "v-"+k); err != nil {
 			t.Fatalf("Set(%q) error = %v", k, err)
 		}
 	}
@@ -563,7 +563,7 @@ func TestOnlyTheGrantPersists(t *testing.T) {
 		t.Fatalf("New() (reopen) error = %v", err)
 	}
 	for _, k := range keys {
-		_, ok := reopened.Get(k)
+		_, ok := reopened.Get(0, k)
 		if want := slices.Contains(grant, k); ok != want {
 			t.Errorf("after a reopen Get(%q) ok = %v, want %v", k, ok, want)
 		}
@@ -596,7 +596,7 @@ func TestClientSecretSurvivesAnEngineGeneration(t *testing.T) {
 		"kiro.mcp.client-secret." + target + ".tokens",
 	}
 	for _, k := range append([]string{secretKey, issuerKey}, transient...) {
-		if err := s.Set(ctx, k, "v-"+k); err != nil {
+		if err := s.Set(ctx, 0, k, "v-"+k); err != nil {
 			t.Fatalf("Set(%q) error = %v", k, err)
 		}
 	}
@@ -606,15 +606,15 @@ func TestClientSecretSurvivesAnEngineGeneration(t *testing.T) {
 	if got := storedKeys(t, dir); !slices.Equal(got, durable) {
 		t.Errorf("file keys = %v, want only %v", got, durable)
 	}
-	s.ForgetSignInState()
+	s.BeginGeneration(0)
 	for _, k := range durable {
-		if v, ok := s.Get(k); !ok || v != "v-"+k {
-			t.Errorf("Get(%q) after ForgetSignInState = (%q, %v), want it kept", k, v, ok)
+		if v, ok := s.Get(0, k); !ok || v != "v-"+k {
+			t.Errorf("Get(%q) after BeginGeneration = (%q, %v), want it kept", k, v, ok)
 		}
 	}
 	for _, k := range transient {
-		if _, ok := s.Get(k); ok {
-			t.Errorf("Get(%q) ok = true after ForgetSignInState, want it gone", k)
+		if _, ok := s.Get(0, k); ok {
+			t.Errorf("Get(%q) ok = true after BeginGeneration, want it gone", k)
 		}
 	}
 	reopened, err := New(dir)
@@ -622,12 +622,12 @@ func TestClientSecretSurvivesAnEngineGeneration(t *testing.T) {
 		t.Fatalf("New() (reopen) error = %v", err)
 	}
 	for _, k := range durable {
-		if v, ok := reopened.Get(k); !ok || v != "v-"+k {
+		if v, ok := reopened.Get(0, k); !ok || v != "v-"+k {
 			t.Errorf("Get(%q) after a reopen = (%q, %v), want it kept", k, v, ok)
 		}
 	}
 	for _, k := range durable {
-		if err := reopened.Delete(ctx, k); err != nil {
+		if err := reopened.Delete(ctx, 0, k); err != nil {
 			t.Fatalf("Delete(%q) error = %v", k, err)
 		}
 	}
@@ -642,45 +642,45 @@ func TestSignInStateServesWithinTheStore(t *testing.T) {
 	s := newStore(t)
 	ctx := t.Context()
 	for _, k := range []string{keyOf("verifier"), keyOf("discovery")} {
-		if err := s.Set(ctx, k, "state"); err != nil {
+		if err := s.Set(ctx, 0, k, "state"); err != nil {
 			t.Fatalf("Set(%q) error = %v", k, err)
 		}
-		if v, ok := s.Get(k); !ok || v != "state" {
+		if v, ok := s.Get(0, k); !ok || v != "state" {
 			t.Errorf("Get(%q) = (%q, %v), want (\"state\", true)", k, v, ok)
 		}
 	}
-	if err := s.Delete(ctx, keyOf("verifier")); err != nil {
+	if err := s.Delete(ctx, 0, keyOf("verifier")); err != nil {
 		t.Fatalf("Delete(verifier) error = %v", err)
 	}
-	if _, ok := s.Get(keyOf("verifier")); ok {
+	if _, ok := s.Get(0, keyOf("verifier")); ok {
 		t.Error("Get(verifier) ok = true after its Delete, want false")
 	}
 }
 
-// TestForgetSignInStateKeepsTheGrant pins the per-generation reset: the memory half goes, the grant stays.
-func TestForgetSignInStateKeepsTheGrant(t *testing.T) {
+// TestBeginGenerationKeepsTheGrant pins the per-generation reset: the memory half goes, the grant stays.
+func TestBeginGenerationKeepsTheGrant(t *testing.T) {
 	s := newStore(t)
 	ctx := t.Context()
 	for _, k := range []string{keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens"), keyOf("verifier"), keyOf("discovery")} {
-		if err := s.Set(ctx, k, "v"); err != nil {
+		if err := s.Set(ctx, 0, k, "v"); err != nil {
 			t.Fatalf("Set(%q) error = %v", k, err)
 		}
 	}
 
-	s.ForgetSignInState()
+	s.BeginGeneration(0)
 
 	for _, k := range []string{keyOf("verifier"), keyOf("discovery")} {
-		if _, ok := s.Get(k); ok {
-			t.Errorf("Get(%q) ok = true after ForgetSignInState, want false", k)
+		if _, ok := s.Get(0, k); ok {
+			t.Errorf("Get(%q) ok = true after BeginGeneration, want false", k)
 		}
 	}
 	for _, k := range []string{keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens")} {
-		if _, ok := s.Get(k); !ok {
-			t.Errorf("Get(%q) ok = false after ForgetSignInState, want the grant kept", k)
+		if _, ok := s.Get(0, k); !ok {
+			t.Errorf("Get(%q) ok = false after BeginGeneration, want the grant kept", k)
 		}
 	}
 	var none *Store
-	none.ForgetSignInState()
+	none.BeginGeneration(0)
 }
 
 // TestIdentityProviderSessionSurvivesAnEngineGeneration pins that the organization session outlives its engine as a
@@ -691,21 +691,21 @@ func TestIdentityProviderSessionSurvivesAnEngineGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	if err := s.Set(t.Context(), idpKey, "session"); err != nil {
+	if err := s.Set(t.Context(), 0, idpKey, "session"); err != nil {
 		t.Fatalf("Set(idp session) error = %v", err)
 	}
-	s.ForgetSignInState()
-	if v, ok := s.Get(idpKey); !ok || v != "session" {
-		t.Errorf("Get(idp session) after ForgetSignInState = (%q, %v), want (\"session\", true)", v, ok)
+	s.BeginGeneration(0)
+	if v, ok := s.Get(0, idpKey); !ok || v != "session" {
+		t.Errorf("Get(idp session) after BeginGeneration = (%q, %v), want (\"session\", true)", v, ok)
 	}
 	reopened, err := New(dir)
 	if err != nil {
 		t.Fatalf("New() (reopen) error = %v", err)
 	}
-	if v, ok := reopened.Get(idpKey); !ok || v != "session" {
+	if v, ok := reopened.Get(0, idpKey); !ok || v != "session" {
 		t.Errorf("Get(idp session) after a reopen = (%q, %v), want (\"session\", true)", v, ok)
 	}
-	if err := reopened.Delete(t.Context(), idpKey); err != nil {
+	if err := reopened.Delete(t.Context(), 0, idpKey); err != nil {
 		t.Fatalf("Delete(idp session) error = %v", err)
 	}
 	if got := storedKeys(t, dir); len(got) != 0 {
@@ -727,16 +727,16 @@ func TestLoadDropsNonDurableEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	if v, ok := s.Get(keyOf("client")); !ok || v != "grant" {
+	if v, ok := s.Get(0, keyOf("client")); !ok || v != "grant" {
 		t.Errorf("Get(client) = (%q, %v), want (\"grant\", true)", v, ok)
 	}
 	for _, k := range []string{keyOf("discovery"), keyOf("verifier")} {
-		if v, ok := s.Get(k); ok {
+		if v, ok := s.Get(0, k); ok {
 			t.Errorf("Get(%q) = %q from the file, want a miss", k, v)
 		}
 	}
 
-	if err := s.Set(t.Context(), keyOf("tokens"), "t"); err != nil {
+	if err := s.Set(t.Context(), 0, keyOf("tokens"), "t"); err != nil {
 		t.Fatalf("Set(tokens) error = %v", err)
 	}
 	if got, want := storedKeys(t, dir), []string{keyOf("client"), keyOf("tokens")}; !slices.Equal(got, want) {
@@ -751,28 +751,28 @@ func TestMemoryHalfIsBounded(t *testing.T) {
 	t.Run("entry count", func(t *testing.T) {
 		s := newStore(t)
 		for i := range maxSignInEntries {
-			if err := s.Set(ctx, fmt.Sprintf("kiro.mcp.%064x.verifier", i), "v"); err != nil {
+			if err := s.Set(ctx, 0, fmt.Sprintf("kiro.mcp.%064x.verifier", i), "v"); err != nil {
 				t.Fatalf("Set(#%d) error = %v", i, err)
 			}
 		}
 		over := fmt.Sprintf("kiro.mcp.%064x.verifier", maxSignInEntries)
-		if err := s.Set(ctx, over, "v"); !errors.Is(err, errTooLarge) {
+		if err := s.Set(ctx, 0, over, "v"); !errors.Is(err, errTooLarge) {
 			t.Errorf("Set() past the memory cap error = %v, want errTooLarge", err)
 		}
-		if err := s.Set(ctx, fmt.Sprintf("kiro.mcp.%064x.verifier", 0), "replaced"); err != nil {
+		if err := s.Set(ctx, 0, fmt.Sprintf("kiro.mcp.%064x.verifier", 0), "replaced"); err != nil {
 			t.Errorf("Set(existing key) at the memory cap error = %v, want nil", err)
 		}
-		if err := s.Set(ctx, realKey, "grant"); err != nil {
+		if err := s.Set(ctx, 0, realKey, "grant"); err != nil {
 			t.Errorf("Set(grant) with the memory half full error = %v, want nil: the halves cap apart", err)
 		}
 	})
 
 	t.Run("value over limit", func(t *testing.T) {
 		s := newStore(t)
-		if err := s.Set(ctx, keyOf("discovery"), strings.Repeat("x", maxValueBytes+1)); !errors.Is(err, errTooLarge) {
+		if err := s.Set(ctx, 0, keyOf("discovery"), strings.Repeat("x", maxValueBytes+1)); !errors.Is(err, errTooLarge) {
 			t.Errorf("Set(oversize discovery) error = %v, want errTooLarge", err)
 		}
-		if _, ok := s.Get(keyOf("discovery")); ok {
+		if _, ok := s.Get(0, keyOf("discovery")); ok {
 			t.Error("a rejected Set left the key present")
 		}
 	})
@@ -790,7 +790,7 @@ func TestForgetIdentityProviderSessionsDeletesOnlyThem(t *testing.T) {
 	idpVerifier := strings.TrimSuffix(idpKey, "session") + "verifier"
 	kept := []string{keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens")}
 	for _, k := range append(slices.Clone(kept), idpKey, otherIDP, idpVerifier, keyOf("verifier")) {
-		if err := s.Set(t.Context(), k, "v-"+k); err != nil {
+		if err := s.Set(t.Context(), 0, k, "v-"+k); err != nil {
 			t.Fatalf("Set(%q) error = %v", k, err)
 		}
 	}
@@ -804,18 +804,18 @@ func TestForgetIdentityProviderSessionsDeletesOnlyThem(t *testing.T) {
 		t.Errorf("file keys = %v, want only the server grants %v", got, kept)
 	}
 	for _, k := range []string{idpKey, otherIDP, idpVerifier} {
-		if _, ok := s.Get(k); ok {
+		if _, ok := s.Get(0, k); ok {
 			t.Errorf("Get(%q) found it, want every organization key gone", k)
 		}
 	}
-	if _, ok := s.Get(keyOf("verifier")); !ok {
+	if _, ok := s.Get(0, keyOf("verifier")); !ok {
 		t.Error("a server's in-memory verifier was dropped, want only organization keys deleted")
 	}
 	reopened, err := New(dir)
 	if err != nil {
 		t.Fatalf("New() reopen error = %v", err)
 	}
-	if _, ok := reopened.Get(idpKey); ok {
+	if _, ok := reopened.Get(0, idpKey); ok {
 		t.Error("the organization session came back from disk")
 	}
 }

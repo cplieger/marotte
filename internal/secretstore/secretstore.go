@@ -5,8 +5,9 @@
 // The grants durableKey names (a server's client, refused-document record and tokens, the
 // organization session, a confidential client's secret and its issuer) persist; every other key
 // (the PKCE verifier, the discovery state, any kind KAS adds later) is held in memory until
-// ForgetSignInState, the lifetime KAS gives it with no client storage, so a spent verifier or a
-// stale authorization server never outlives its engine.
+// BeginGeneration, the lifetime KAS gives it with no client storage, so a spent verifier or a
+// stale authorization server never outlives its engine. Every request names the engine generation
+// it came from, and one from an ended generation reads and writes nothing.
 //
 // The grant lives in one file, <configDir>/mcp-secrets.json, mode 0600, written atomically:
 // `{"secrets": {"<key>": "<base64 value>"}}`. Base64 round-trips values byte-exactly; it is an
@@ -58,6 +59,9 @@ const (
 // store is full.
 var errTooLarge = errors.New("secretstore: value rejected (over limit)")
 
+// ErrEndedGeneration refuses a write from an engine generation BeginGeneration has since replaced.
+var ErrEndedGeneration = errors.New("secretstore: the engine generation that asked has ended")
+
 // durableKey matches the keys that persist: a server's client registration, its record that the server refused
 // Kiro's client metadata document (KAS reads it while no client is stored, so losing it costs a sign-in), its token
 // set, the organization provider's session, and a confidential client's secret and the issuer it was entered for.
@@ -79,7 +83,9 @@ type Store struct {
 	// signIn holds every other key, never written.
 	signIn map[string]string
 	path   string
-	mu     sync.RWMutex
+	// gen is the engine generation BeginGeneration last admitted, 0 before it.
+	gen uint64
+	mu  sync.RWMutex
 }
 
 // New opens (or creates) the store under configDir. A missing file is the first-run state;
@@ -164,11 +170,14 @@ func (s *Store) moveCorruptAside(cause error) {
 		"from", s.path, "to", corrupt, "parse_error", cause)
 }
 
-// Get returns the value for key and whether it was present. A miss is not an error: KAS
-// treats it as "not registered yet".
-func (s *Store) Get(key string) (string, bool) {
+// Get returns the value for key and whether it was present, a miss for an ended generation. A miss
+// is not an error: KAS treats it as "not registered yet".
+func (s *Store) Get(gen uint64, key string) (string, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if gen != s.gen {
+		return "", false
+	}
 	if durableKey.MatchString(key) {
 		v, ok := s.secrets[key]
 		return v, ok
@@ -179,8 +188,8 @@ func (s *Store) Get(key string) (string, bool) {
 
 // Set stores value under key. A grant key persists the whole store, and a persist error is
 // RETURNED: KAS rethrows it, where a swallowed one would read back empty on the next spawn.
-// Any other key is held in memory only.
-func (s *Store) Set(ctx context.Context, key, value string) error {
+// Any other key is held in memory only. An ended generation's write is ErrEndedGeneration.
+func (s *Store) Set(ctx context.Context, gen uint64, key, value string) error {
 	if err := validateKey(key); err != nil {
 		return err
 	}
@@ -189,6 +198,9 @@ func (s *Store) Set(ctx context.Context, key, value string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if gen != s.gen {
+		return ErrEndedGeneration
+	}
 	if !durableKey.MatchString(key) {
 		if _, exists := s.signIn[key]; !exists && len(s.signIn) >= maxSignInEntries {
 			return fmt.Errorf("%w: sign-in state holds %d entries, limit %d", errTooLarge, len(s.signIn), maxSignInEntries)
@@ -214,10 +226,14 @@ func (s *Store) Set(ctx context.Context, key, value string) error {
 }
 
 // Delete removes key. Deleting an absent key is a no-op and not an error (the
-// post-state the caller asked for already holds), and it does not write.
-func (s *Store) Delete(ctx context.Context, key string) error {
+// post-state the caller asked for already holds), and it does not write. An ended generation's
+// delete is ErrEndedGeneration.
+func (s *Store) Delete(ctx context.Context, gen uint64, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if gen != s.gen {
+		return ErrEndedGeneration
+	}
 	if !durableKey.MatchString(key) {
 		delete(s.signIn, key)
 		return nil
@@ -234,14 +250,16 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
-// ForgetSignInState drops every key held in memory and keeps the persisted grant. The caller
-// runs it once per engine generation, before the engine can ask. Safe on a nil Store.
-func (s *Store) ForgetSignInState() {
+// BeginGeneration admits engine generation gen, ending every earlier one, and drops every key held
+// in memory, keeping the persisted grant. The caller runs it once per generation, before that
+// engine can ask. Safe on a nil Store.
+func (s *Store) BeginGeneration(gen uint64) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.gen = gen
 	clear(s.signIn)
 }
 

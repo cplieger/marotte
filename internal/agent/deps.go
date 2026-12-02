@@ -150,6 +150,13 @@ type acpResponder interface {
 	Respond(ctx context.Context, id int64, result any, err error) error
 }
 
+// generationOrigin is an origin that knows its engine generation: every production origin (the engine, its sessions,
+// a chat's shared bridge).
+type generationOrigin interface {
+	// Generation is the engine generation the answer reaches.
+	Generation() uint64
+}
+
 // acpSessionCaller is one call on a session, used outside the session mutex.
 type acpSessionCaller interface {
 	acpCaller

@@ -21,7 +21,7 @@ import (
 // Shutdown stops before it joins the lanes.
 func (rt *Runtime) attachEngineLane(h engineHandle, gen uint64) {
 	// Before the engine can ask: its sign-in state in memory dies with the previous engine, as KAS's own does.
-	rt.inbound.secrets.ForgetSignInState()
+	rt.inbound.secrets.BeginGeneration(gen)
 	rt.lifecycle.goLaneUnlessDraining(func() {
 		lane := laneRef{gen: gen}
 		for n := range h.EngineNotifCh() {
