@@ -68,7 +68,7 @@ var (
 	gateSettingReadRe = regexp.MustCompile(`for\(let (` + jsIdent + `) of (` + jsIdent + `)\)\{let ` + jsIdent + `=` + jsIdent +
 		`\(` + jsIdent + `\.settings,(` + jsIdent + `)\.settingKey\)`)
 	gateKeyMemberRe = regexp.MustCompile(`[{,]settingKey:"(` + jsIdent + `)"`)
-	identLiteralRe  = regexp.MustCompile(`^["'](` + jsIdent + `)["']$`)
+	jsIdentOnlyRe   = regexp.MustCompile(`^` + jsIdent + `$`)
 	// gateFactoryRe names defineExperimentGate, whose calls declare each gate's settingKey.
 	gateFactoryRe = regexp.MustCompile(identStart + jsIdent + `\((` + jsIdent + `),"defineExperimentGate"\)`)
 
@@ -456,7 +456,7 @@ func readCapabilityKeys(t *testing.T, src string) []string {
 	resolved := requireNonEmpty(t, "resolveCapabilities body", resolvedBlockKeys(t, src))
 	stored := requireNonEmpty(t, "clientMeta reads", keysAround(clientMetaReadRe, "clientMeta", src))
 	adhoc := requireNonEmpty(t, "initialize-scope reads", initScopeKeys(t, src))
-	flagged := requireNonEmpty(t, "flag-helper reads", flagHelperKeys(src))
+	flagged := requireNonEmpty(t, "flag-helper reads", flagHelperKeys(t, src))
 	aliased := requireNonEmpty(t, "destructured clientMeta reads", aliasedMetaKeys(src))
 
 	all := slices.Concat(resolved, stored, adhoc, flagged, aliased)
@@ -514,7 +514,8 @@ func initScopeKeys(t *testing.T, src string) []string {
 
 // flagHelperKeys returns the literal keys passed to each helper that reads one flag off the client's
 // _meta.kiro block by a key parameter.
-func flagHelperKeys(src string) []string {
+func flagHelperKeys(t *testing.T, src string) []string {
+	t.Helper()
 	var keys []string
 	for _, m := range findAround(flagHelperRe, initBindLit+";return ", src) {
 		g := submatches(src, [][]int{m})
@@ -522,7 +523,7 @@ func flagHelperKeys(src string) []string {
 		if g[5] != g[2] || g[6] != local || g[7] != local || g[8] != local || g[9] != key {
 			continue
 		}
-		keys = append(keys, literalArgKeys(src, g[1], 1)...)
+		keys = append(keys, literalArgKeys(t, src, g[1], 1)...)
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
@@ -696,40 +697,70 @@ func bodyEnd(src string, start int) int {
 	return len(src)
 }
 
-// literalArgKeys returns the identifier-shaped string literal passed as argument n at each call of fn.
-func literalArgKeys(src, fn string, n int) []string {
+// literalArgKeys returns the identifier-shaped static string passed as argument n at each call of fn, read from
+// src's JavaScript tokens; it fails when src does not lex as a whole script, which would leave strings and comments
+// read as code.
+func literalArgKeys(t *testing.T, src, fn string, n int) []string {
+	t.Helper()
 	seen := make(map[string]bool)
-	for _, at := range literalSites(src, fn+"(", true) {
-		if args := callArgs(src, at+len(fn)); n < len(args) {
-			if m := identLiteralRe.FindStringSubmatch(strings.TrimSpace(args[n])); m != nil {
-				seen[m[1]] = true
+	var calls []*literalCall
+	callee := 0 // 1 after fn, 2 after fn?.
+	err := lexJS(src, func(tok jsToken) {
+		for _, c := range calls {
+			if key, ok := c.feed(tok, n); ok {
+				seen[key] = true
 			}
 		}
+		for len(calls) > 0 && calls[len(calls)-1].depth == 0 {
+			calls = calls[:len(calls)-1]
+		}
+		switch {
+		case callee > 0 && tok.is("("):
+			calls, callee = append(calls, &literalCall{depth: 1}), 0
+		case callee == 1 && tok.is("?."):
+			callee = 2
+		case tok.kind == jsName && tok.text == fn:
+			callee = 1
+		default:
+			callee = 0
+		}
+	})
+	if err != nil {
+		t.Fatalf("calls of %s: the bundle does not lex as JavaScript (%v); fix lexJS, the census reads its keys", fn, err)
 	}
 	return slices.Sorted(maps.Keys(seen))
 }
 
-// callArgs returns the top-level arguments of the call whose `(` is at open, nil when it does not close.
-func callArgs(src string, open int) []string {
-	var args []string
-	depth, start := 0, open+1
-	for i := open; i < len(src); i++ {
-		switch src[i] {
-		case '"', '\'', '`':
-			i = jsStringEnd(src, i)
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			if depth--; depth == 0 {
-				return append(args, src[start:i])
-			}
-		case ',':
-			if depth == 1 {
-				args, start = append(args, src[start:i]), i+1
-			}
+// literalCall tracks one open call's arguments for literalArgKeys.
+type literalCall struct {
+	key       string
+	depth     int
+	arg, toks int
+	static    bool
+}
+
+// feed takes the call's next token and returns the key argument n held when tok ends it.
+func (c *literalCall) feed(tok jsToken, n int) (string, bool) {
+	closes := tok.is(")") || tok.is("]") || tok.is("}") || tok.kind == jsTemplateTail
+	if c.depth == 1 && (closes || tok.is(",")) {
+		key, ok := c.key, c.arg == n && c.toks == 1 && c.static && jsIdentOnlyRe.MatchString(c.key)
+		c.arg, c.toks = c.arg+1, 0
+		if closes {
+			c.depth = 0
 		}
+		return key, ok
 	}
-	return nil
+	switch {
+	case closes:
+		c.depth--
+	case tok.is("(") || tok.is("[") || tok.is("{") || tok.kind == jsTemplateHead:
+		c.depth++
+		c.toks++
+	case c.depth == 1:
+		c.toks++
+		c.key, c.static = jsStaticString(tok)
+	}
+	return "", false
 }
 
 // enclosingBrace returns the index of the innermost `{` whose balanced block holds pos, or -1.
@@ -762,10 +793,10 @@ func readSettingKeys(t *testing.T, src string) []string {
 	featureFn := discoverOne(t, "the isFeatureEnabled wrapper", featureEnabledFnRe, src)
 
 	direct := requireNonEmpty(t, "isSettingEnabled calls", slices.Concat(
-		literalArgKeys(src, "isSettingEnabled", 1), literalArgKeys(src, settingFn, 1),
+		literalArgKeys(t, src, "isSettingEnabled", 1), literalArgKeys(t, src, settingFn, 1),
 	))
 	features := requireNonEmpty(t, "isFeatureEnabled calls", slices.Concat(
-		literalArgKeys(src, "isFeatureEnabled", 0), literalArgKeys(src, featureFn, 0),
+		literalArgKeys(t, src, "isFeatureEnabled", 0), literalArgKeys(t, src, featureFn, 0),
 	))
 	resolved := requireNonEmpty(t, "settings resolvers", keysAround(settingResolverRe, ".data.", src))
 	destructured := requireNonEmpty(t, "destructuring resolvers", keysAround(settingDestructureRe, ".data.", src))
@@ -820,7 +851,7 @@ func wireFactoryKeys(t *testing.T, src string) []string {
 	t.Helper()
 	var keys []string
 	for _, fn := range requireNonEmpty(t, "wire-reader factories", wireFactories(src)) {
-		keys = append(keys, literalArgKeys(src, fn, 0)...)
+		keys = append(keys, literalArgKeys(t, src, fn, 0)...)
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
@@ -841,7 +872,7 @@ func wireFactories(src string) []string {
 func computedResolverKeys(t *testing.T, src string) []string {
 	t.Helper()
 	fn := discoverOne(t, "the computed-member settings resolver", settingComputedFnRe, src)
-	return literalArgKeys(src, fn, 1)
+	return literalArgKeys(t, src, fn, 1)
 }
 
 // A withheld row counts as declared: recording a deliberate omission is the table's job.

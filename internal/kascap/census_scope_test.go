@@ -45,8 +45,45 @@ func TestFlagHelperKeys_ReadsTheLiteralKeyAtEachCallSite(t *testing.T) {
 		`function Ixr(t){return Pxr(t,"configurationState")}function Its(t){return Pxr(t,"environmentChanges")}` +
 		`function Q(t,e){let n=t.clientCapabilities?._meta?.kiro;return n!==null&&typeof n=="object"&&Reflect.get(o,e)===!0}` +
 		`function R(t){return Q(t,"decoy")}function S(){return Pxr(getRequest(),"newFlag")}`
-	if got, want := flagHelperKeys(src), []string{"configurationState", "environmentChanges", "newFlag"}; !slices.Equal(got, want) {
+	if got, want := flagHelperKeys(t, src), []string{"configurationState", "environmentChanges", "newFlag"}; !slices.Equal(got, want) {
 		t.Errorf("flagHelperKeys = %v, want %v", got, want)
+	}
+}
+
+// The literal-call reader reads JavaScript tokens: a comma in a regex or a paren in a comment splits nothing, an
+// optional call, a template key, an escaped key and a call inside a template expression are read, and a call spelled
+// inside a string or a comment is none.
+func TestLiteralArgKeys_ReadsTheCallsTheCodeMakes(t *testing.T) {
+	src := "function flag(t,e){}" +
+		`flag(/,/.test(s),"regexComma");flag(r/* ) */,"commentParen");flag?.(r,"optionalCall");` +
+		"flag(r,`template`);flag(r,\"\\u0065scaped\");o.flag(r,'method');x=`${flag(r,\"inTemplate\")}`;" +
+		`y='flag(r,"ghost")';notflag(r,"other");flag(r,"not-ident");flag(r,"a"+b);` + "flag(r,`a${b}`);" +
+		"// flag(r,\"lineComment\")\n" + `z=a/b/flag(r,"afterDivision")`
+	want := []string{"afterDivision", "commentParen", "escaped", "inTemplate", "method", "optionalCall", "regexComma", "template"}
+	if got := literalArgKeys(t, src, "flag", 1); !slices.Equal(got, want) {
+		t.Errorf("literalArgKeys(%q) = %v, want %v", src, got, want)
+	}
+}
+
+// A source the lexer cannot end is an error, since a lost place reads strings and comments as code; a regex holding
+// a slash in its class, a template expression and a keyword-headed regex lex whole.
+func TestLexJS_ReportsASourceItCannotEnd(t *testing.T) {
+	for _, src := range []string{"f(`a${b", "a={", `x="open`, "/* open", "a)", "x=/open", "f(a]"} {
+		if err := lexJS(src, func(jsToken) {}); err == nil {
+			t.Errorf("lexJS(%q) = nil, want an error", src)
+		}
+	}
+	src := "a=/[/]/.test(`${b}`);if(x)/}/.test(y);return/(/g"
+	var regexes []string
+	if err := lexJS(src, func(tok jsToken) {
+		if tok.kind == jsRegex {
+			regexes = append(regexes, tok.text)
+		}
+	}); err != nil {
+		t.Fatalf("lexJS(%q) = %v, want nil", src, err)
+	}
+	if want := []string{"/[/]/", "/}/", "/(/g"}; !slices.Equal(regexes, want) {
+		t.Errorf("lexJS(%q) regexes = %v, want %v", src, regexes, want)
 	}
 }
 
