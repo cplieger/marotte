@@ -19,7 +19,8 @@ import type {
 } from "./route-path.js";
 // The kinds' one definition is the Go const block (internal/marotte/domain_tabs.go), emitted as a
 // registered enum, so per-kind handling is TOTAL.
-import type { Session, TabKind, TabSubject, TabsChangedPayload } from "./types.js";
+import type { TabKind, TabSubject, TabsChangedPayload } from "./types.js";
+import { handshakeBusy } from "./handshake-busy.js";
 // The DOM-free per-kind tables live in tab-view.ts; this file owns the STORE and the DOM.
 import {
   TAB_ICONS,
@@ -2274,15 +2275,7 @@ function paintRowLabel(node: HTMLElement, row: TabRow): void {
     return;
   }
   const s = get(row.subject.ref);
-  paintBotRow(node, row, s?.bot, s !== undefined && botTurnLive(s));
-}
-
-/** Whether a Bot's own turn is in flight. A device holding only the Bot's header (no turn) learns
- *  of a running turn from the handshake's `busy_chats` alone, which only `thinking` records, so
- *  `thinking` counts there and never against a resident log; a turn close, a newer handshake and
- *  a window read stating no live turn clear it. */
-function botTurnLive(s: Session): boolean {
-  return turnLive(s) || (s.thinking && s.turns.size === 0);
+  paintBotRow(node, row, s?.bot, s !== undefined && (turnLive(s) || handshakeBusy(s.id)));
 }
 
 function paintBotRow(
@@ -2315,7 +2308,7 @@ function paintBotRows(): void {
 let releaseBotTick: (() => void) | null = null;
 
 /** Hold the minute tick while a Bot row is open, and repaint the Bot rows when a Bot's session
- *  (its header or its `thinking`), its transcript version (which every entry moves, a turn
+ *  (its header), what the handshake says of its turn (`handshake-busy.ts`), its transcript version (which every entry moves, a turn
  *  opening, closing or repaired in place among them) or the Clock choice moves. */
 function watchBotRows(s: State): void {
   watchClock();
@@ -2326,6 +2319,7 @@ function watchBotRows(s: State): void {
       watchSession(row.subject.ref);
       // Opening or closing a turn changes the turn map in place and bumps only this version.
       touch(messagesVersionOf(row.subject.ref));
+      handshakeBusy(row.subject.ref);
     }
   }
   paintBotRows();

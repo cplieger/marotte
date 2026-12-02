@@ -431,6 +431,7 @@ export const decodeBotSetup: Decoder<BotSetup> = (v) => {
     model: reqStr(o, "model", "$.bot_setup"),
     effort: reqStr(o, "effort", "$.bot_setup"),
     engine: decodeBotEngine(reqRaw(o, "engine", "$.bot_setup")),
+    created_at: reqNum(o, "created_at", "$.bot_setup"),
     supervised: reqBool(o, "supervised", "$.bot_setup"),
   };
   {

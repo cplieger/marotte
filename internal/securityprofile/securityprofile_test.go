@@ -14,12 +14,13 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func storeOver(t *testing.T, live []marotte.PolicyRule) (*Store, string) {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	s := &Store{
 		List:      func(context.Context, string) ([]marotte.PolicyRule, error) { return live, nil },
 		ConfigDir: t.TempDir(),

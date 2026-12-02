@@ -23,7 +23,7 @@ import { openSetting } from "../settings-highlight.js";
 import { respondPermission, respondElicitation, respondUserInput } from "../actions/chat.js";
 import { ERROR_ROUTES, type ErrorAction } from "./error-routing.js";
 import { clearTurnState } from "../turn-teardown.js";
-import { forgetHandshakeBusy } from "../handshake-busy.js";
+import { settleHandshakeBusy } from "../handshake-busy.js";
 import { refreshTurnRail } from "../turn-rail.js";
 
 onSSE("working_label", (chatID, p) => {
@@ -76,7 +76,7 @@ onSSE("turn_closed", (chatID, p) => {
   if (p.workflow_id !== undefined && p.workflow_id !== "") {
     return;
   }
-  forgetHandshakeBusy(chatID);
+  settleHandshakeBusy(chatID);
   // An APPEND like any other, so the store's `seq` check applies and a close that does not
   // fit asks for the turn's range read rather than settling off a frame in the wrong place.
   appendEntry(chatID, p.entry);

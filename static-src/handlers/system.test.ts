@@ -29,7 +29,7 @@ import {
 } from "../workspace.js";
 import { settingsPayload } from "../__test-helpers__/settings.js";
 import { IDLE_RUN } from "../run-order.js";
-import { takeHandshakeBusy } from "../handshake-busy.js";
+import { handshakeBusy } from "../handshake-busy.js";
 import { liveRunsForChat, registerLiveRunObserver, runChatID } from "../run-store.js";
 import { nextRunsVersion } from "../__test-helpers__/live-runs.js";
 import type { Session } from "../types.js";
@@ -457,8 +457,8 @@ describe("the connect handshake adopts a thinking the server DOES confirm", () =
   });
 });
 
-describe("a handshake that lands before the chat list", () => {
-  it("hands a busy chat the store does not hold its turn when the chat is added", () => {
+describe("what the handshake says of a chat's own turn", () => {
+  it("holds a busy chat the store does not hold yet, for the row it gets later", () => {
     setSessions([]);
     fireConnected({ busy_chats: ["b1"] });
     upsertHeader({
@@ -470,30 +470,33 @@ describe("a handshake that lands before the chat list", () => {
       created_at: 0,
       updated_at: 0,
     });
-    expect(get("b1")?.thinking, "the handshake's own-turn fact").toBe(true);
+    expect(handshakeBusy("b1")).toBe(true);
   });
 
-  it("holds nothing for a busy chat the store already holds, which adopts the turn at once", () => {
-    setSessions([makeSession("a")]);
-    fireConnected({ busy_chats: ["a"] });
-    expect(get("a")?.thinking).toBe(true);
-    expect(takeHandshakeBusy("a"), "nothing left for a later row of it").toBe(false);
-  });
-
-  it("drops what it held when a newer handshake no longer names the chat", () => {
-    setSessions([]);
+  it("replaces every fact on a newer stated handshake", () => {
     fireConnected({ busy_chats: ["b1"] });
-    fireConnected({ busy_chats: [] });
-    upsertHeader({
-      id: "b1",
-      name: "b1",
-      run: IDLE_RUN,
-      usage: defaultUsage(),
-      turn_count: 1,
-      created_at: 0,
-      updated_at: 0,
-    });
-    expect(get("b1")?.thinking).toBe(false);
+    fireConnected({ busy_chats: ["b2"] });
+    expect(handshakeBusy("b1")).toBe(false);
+    expect(handshakeBusy("b2")).toBe(true);
+  });
+
+  it("keeps the facts through an unstated handshake, which is no evidence", () => {
+    fireConnected({ busy_chats: ["b1"] });
+    fireConnected({ busy_stated: false, busy_chats: [] });
+    expect(handshakeBusy("b1")).toBe(true);
+  });
+
+  it("drops an earlier connection's facts on a reconcile after an unstated handshake", () => {
+    fireConnected({ busy_chats: ["b1"] });
+    fireConnected({ busy_stated: false, busy_chats: [] });
+    fireReconcile("full:epoch");
+    expect(handshakeBusy("b1")).toBe(false);
+  });
+
+  it("keeps this connection's stated facts through its reconcile", () => {
+    fireConnected({ busy_chats: ["b1"] });
+    fireReconcile("full:epoch");
+    expect(handshakeBusy("b1")).toBe(true);
   });
 });
 

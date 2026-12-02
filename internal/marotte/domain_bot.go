@@ -132,7 +132,7 @@ func BotWriter(mutate func(c *Chat, exists bool) bool) func(c *Chat, exists bool
 // ErrBotDraft refuses a session, prompt or fork for a Bot not yet started: a draft has no role to run on.
 var ErrBotDraft = errors.New("this Bot has not been created yet; create it to send it a message")
 
-// BotSetup is GET /api/bots/{id}: what the Bot's setup shows, read from its record. Field order is fieldalignment's.
+// BotSetup is GET /api/bots/{id}/setup: what the Bot's setup shows, read from its record. Field order is fieldalignment's.
 type BotSetup struct {
 	Bot *Bot `json:"bot"`
 	// MemoryFile is the memory file's size and last write whenever the file exists, an empty one included, whatever
@@ -143,8 +143,11 @@ type BotSetup struct {
 	Model  string `json:"model"`
 	Effort string `json:"effort"`
 	// Engine is what the rule engine holds on the Bot only in memory; {} when it holds nothing.
-	Engine     BotEngine `json:"engine"`
-	Supervised bool      `json:"supervised"`
+	Engine BotEngine `json:"engine"`
+	// CreatedAt is the record's creation time in unix ms, which no write moves: a record made later at the same id
+	// has another, so a delete names the record its confirm read (CloseTabCommand.CreatedAt).
+	CreatedAt  int64 `json:"created_at"`
+	Supervised bool  `json:"supervised"`
 }
 
 // BotEngineState is the rule engine's state as the Bot's setup shows it.

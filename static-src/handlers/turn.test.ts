@@ -20,7 +20,7 @@ import {
   appendEntry,
 } from "../store.js";
 import { composerDraft, dropComposerState } from "../composer-state.js";
-import { holdHandshakeBusy, takeHandshakeBusy } from "../handshake-busy.js";
+import { handshakeBusy, noteHandshake } from "../handshake-busy.js";
 import type { Session } from "../types.js";
 import type { Entry, EntryTurnClose } from "../wire/types.gen.js";
 import type * as ApiClient from "../api-client.js";
@@ -415,12 +415,12 @@ describe("turn_closed side effects", () => {
     expect(mockDropTurnDecisions).toHaveBeenCalledWith("chat-1");
   });
 
-  // A chat the handshake named busy before the list added it has no turn in flight once one closes.
+  // A chat the handshake named busy has no turn in flight once its own turn closes.
   it("forgets a handshake's busy fact for the chat", () => {
-    holdHandshakeBusy(["chat-1"]);
+    noteHandshake(true, ["chat-1"]);
     seedLive();
     fireClose("chat-1");
-    expect(takeHandshakeBusy("chat-1")).toBe(false);
+    expect(handshakeBusy("chat-1")).toBe(false);
   });
 
   // The set of turns changed, so the rail re-reads its session-wide index — including

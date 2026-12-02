@@ -14,13 +14,14 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func withKiroTelemetry(t *testing.T, body string) string {
 	t.Helper()
 	home := t.TempDir()
 	// No resolver is installed under test, so KiroHome reads $HOME live.
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	path := filepath.Join(home, ".kiro", "settings", "cli.json")
 	if body != "" {
 		writeKiroCLISettings(t, path, body)

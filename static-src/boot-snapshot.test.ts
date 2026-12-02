@@ -515,9 +515,67 @@ describe("the capture", () => {
     const snap = await readBootSnapshot();
     // `null` decodes as the VALUE it is, so the rows and the strip still paint.
     expect(snap?.window).toBeNull();
+    setSessions([]);
     expect(paintBootSnapshot(snap)).toBe(true);
     expect(row("c1").turns.size).toBe(0);
     expect(row("c1").turn_order).toEqual([]);
+  });
+});
+
+// A frame can build a chat's row from the server before the snapshot paints; the hint never replaces it.
+describe("painting over rows a frame already built", () => {
+  it("keeps a held row and adds a hint only for a chat the store lacks", () => {
+    const held = {
+      ...session("c1", "Held"),
+      bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 1 },
+    };
+    setSessions([held as Session]);
+    expect(
+      paintBootSnapshot({
+        tabs: [chatTab("t1", "c1"), chatTab("t2", "c2")],
+        chats: [
+          {
+            id: "c1",
+            name: "Old",
+            model: "",
+            current_mode_id: "",
+            turn_count: 0,
+            usage: defaultUsage(),
+          },
+          {
+            id: "c2",
+            name: "Two",
+            model: "",
+            current_mode_id: "",
+            turn_count: 0,
+            usage: defaultUsage(),
+          },
+        ],
+        window: null,
+      }),
+    ).toBe(true);
+    expect(get("c1"), "the header's row, untouched").toBe(held);
+    expect(row("c2").provisional, "a hint for the chat the store lacked").toBe(true);
+  });
+
+  it("keeps a held row the snapshot does not name", () => {
+    const held = session("c9", "Elsewhere");
+    setSessions([held]);
+    paintBootSnapshot({
+      tabs: [chatTab("t1", "c1")],
+      chats: [
+        {
+          id: "c1",
+          name: "One",
+          model: "",
+          current_mode_id: "",
+          turn_count: 0,
+          usage: defaultUsage(),
+        },
+      ],
+      window: null,
+    });
+    expect(get("c9")).toBe(held);
   });
 });
 

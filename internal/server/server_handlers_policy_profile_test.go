@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // fakeEngine records what was broadcast, so a test can assert the client was told. Its profile choice is
@@ -93,7 +94,7 @@ func (f *fakeReload) SecurityProfileChanged(context.Context) { f.profileChanges+
 func profileFixture(t *testing.T, live []marotte.PolicyRule) (*Server, *fakeReload, string, string) {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	work := t.TempDir()
 	configDir := t.TempDir()
 	eng := &fakeEngine{configDir: configDir}

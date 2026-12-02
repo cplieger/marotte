@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // TestBuild_StartsTheRecentlyClosedExpiry boots the real Build over a tabs.json whose one entry's
@@ -25,8 +26,8 @@ func TestBuild_StartsTheRecentlyClosedExpiry(t *testing.T) {
 
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	t.Setenv("HOME", home)
-	t.Setenv("KIRO_HOME", filepath.Join(home, ".kiro"))
+	testhome.SetVar(t, "HOME", home)
+	testhome.SetVar(t, "KIRO_HOME", filepath.Join(home, ".kiro"))
 	cfg := &Config{
 		ConfigDir:       mkdir(t, root, "config"),
 		WorkDir:         mkdir(t, root, "work"),

@@ -1,19 +1,39 @@
-// The handshake's busy chats the store did not hold yet. A cold page's `connected` can land before the first chat
-// list, so a chat that list or a header frame adds adopts the in-flight turn the handshake named.
+// What the latest stated handshake said about each chat's own turn, kept off the chat's row: the list rebuild, the
+// boot snapshot and a reconcile replace or clear rows, and none of them is evidence about a turn. Only the evidence
+// below moves a fact.
 
-let pending = new Set<string>();
+import { signal, touch } from "@cplieger/reactive";
 
-/** Hold `ids`, the stated busy chats the store does not hold; a newer stated handshake replaces them. */
-export function holdHandshakeBusy(ids: Iterable<string>): void {
-  pending = new Set(ids);
+const busy = signal<ReadonlySet<string>>(new Set());
+/** Whether the current connection's handshake stated its busy set; a reconcile keeps only a stated set. */
+let statedOnThisConnection = false;
+
+/** A `connected` frame: a stated busy set replaces every fact, an unstated one marks them as another connection's. */
+export function noteHandshake(stated: boolean, ids: Iterable<string>): void {
+  statedOnThisConnection = stated;
+  if (stated) {
+    busy.value = new Set(ids);
+  }
 }
 
-/** Whether the latest handshake named `id` busy before the store held it. Consumed, so it seeds one row. */
-export function takeHandshakeBusy(id: string): boolean {
-  return pending.delete(id);
+/** A full reconcile: the facts go unless this connection's handshake stated them. */
+export function reconcileHandshakeBusy(): void {
+  if (!statedOnThisConnection && busy.peek().size > 0) {
+    busy.value = new Set();
+  }
 }
 
-/** `id`'s turn closed, so what the handshake said about it is over. */
-export function forgetHandshakeBusy(id: string): void {
-  pending.delete(id);
+/** `id`'s own turn closed, a newest-page read stated its liveness, or the chat was deleted: its fact is over. */
+export function settleHandshakeBusy(id: string): void {
+  if (busy.peek().has(id)) {
+    const next = new Set(busy.peek());
+    next.delete(id);
+    busy.value = next;
+  }
+}
+
+/** Whether the handshake named `id` busy and nothing has settled it since; a tracked read. */
+export function handshakeBusy(id: string): boolean {
+  touch(busy);
+  return busy.peek().has(id);
 }

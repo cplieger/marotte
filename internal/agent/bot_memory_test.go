@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // botMemoryMessage is the warning a Bot whose memory file did not load shows.
@@ -228,7 +229,7 @@ func TestBotDoor_AMemoryFileOutsideItsFolderIsNeverSent(t *testing.T) {
 	br := reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID)
 	h, cs := botRuntime(t, br)
 	seedModeChat(t, cs, "c1", true, false)
-	t.Setenv("HOME", "relative-home")
+	testhome.SetVar(t, "HOME", "relative-home")
 	since := h.bus.fanout.Position().Head
 
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
@@ -251,7 +252,7 @@ func TestBotDoor_MemoryOffWithNoPathToRemoveWarns(t *testing.T) {
 	h, cs := botRuntime(t, br)
 	seedModeChat(t, cs, "c1", true, true)
 	setBotMemory(t, cs, "c1", false)
-	t.Setenv("HOME", "relative-home")
+	testhome.SetVar(t, "HOME", "relative-home")
 	since := h.bus.fanout.Position().Head
 
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
@@ -526,17 +527,15 @@ var testHomes sync.Map
 
 // tempHome points HOME and USERPROFILE at a new t.TempDir() before the test builds its runtime, with KIRO_HOME made
 // below it as kiro-cli and marotte's boot steering leave it, so no fixture or route writes under the real home.
-func tempHome(t *testing.T) string {
+func tempHome(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	testhome.Set(t, home)
 	if err := os.Mkdir(filepath.Join(home, ".kiro"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	testHomes.Store(t, home)
 	t.Cleanup(func() { testHomes.Delete(t) })
-	return home
 }
 
 // homeOf is t's temp HOME. It fails a test that set none, or whose home or the runtime's KIRO_HOME resolves

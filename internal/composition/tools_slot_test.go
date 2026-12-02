@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
 )
@@ -304,7 +305,7 @@ func TestToolsSlot_InstalledToolsAnswersOnlyWhileTheEngineIsUp(t *testing.T) {
 // The boot regenerates environment.md once the engine is up, listing the commands of what its
 // probe reports installed.
 func TestWireToolsSteering_ListsTheEnginesInstalledTools(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetVar(t, "HOME", t.TempDir())
 	configDir, toolsDir := fitTree(t)
 	manifest := filepath.Join(configDir, toolsManifestName)
 	doc := fmt.Sprintf(`{"version":%d,"tools":{"hello":{"source":"manual","install":"true","version":"1.0","pin":true}}}`,

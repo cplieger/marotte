@@ -112,10 +112,10 @@ func TestBotSetupRoute_CarriesTheRulesAndTheEngine(t *testing.T) {
 	seedRulesBot(t, cs, "c1", r)
 	seedRulesBot(t, cs, "c2", everyRule("R2", "T2", 30))
 
-	rec := getRoute(t, h, "/api/bots/c1")
+	rec := getRoute(t, h, "/api/bots/c1/setup")
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/bots/c1 = %d %s, want 200", rec.Code, rec.Body)
+		t.Fatalf("GET /api/bots/c1/setup = %d %s, want 200", rec.Code, rec.Body)
 	}
 	got := decodeBody[marotte.BotSetup](t, rec)
 	if got.Bot == nil || len(got.Bot.Rules) != 1 {
@@ -130,7 +130,7 @@ func TestBotSetupRoute_CarriesTheRulesAndTheEngine(t *testing.T) {
 	}
 
 	t.Run("a Bot the engine has nothing on", func(t *testing.T) {
-		rec := getRoute(t, h, "/api/bots/c2")
+		rec := getRoute(t, h, "/api/bots/c2/setup")
 		body := decodeBody[map[string]json.RawMessage](t, rec)
 		if string(body["engine"]) != "{}" {
 			t.Errorf("engine = %s, want {}", body["engine"])

@@ -132,7 +132,7 @@ function chatFromReply(r: SendResult, signal: AbortSignal, what: string): Create
 // on the server keeps the chat until the purge window expires.
 
 export const deleteChat = defineAction<
-  { id: string; impact: CloseImpact; specVersion?: number },
+  { id: string; impact: CloseImpact; specVersion?: number; createdAt?: number },
   undefined,
   { session: Session; atIndex: number; wasActive: boolean }
 >({
@@ -143,12 +143,17 @@ export const deleteChat = defineAction<
   dedupe: ({ id }) => joinKey("chat.delete", id),
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
-  run: async ({ id, impact, specVersion }, signal) => {
+  run: async ({ id, impact, specVersion, createdAt }, signal) => {
     const r = await transportSend(
       {
         type: "delete_chat",
         chat_id: id,
-        payload: { impact, ...(specVersion === undefined ? {} : { spec_version: specVersion }) },
+        payload: {
+          impact,
+          ...(specVersion === undefined || createdAt === undefined
+            ? {}
+            : { spec_version: specVersion, created_at: createdAt }),
+        },
       },
       { signal, reportSendState: false },
     );

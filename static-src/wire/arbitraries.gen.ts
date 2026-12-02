@@ -642,9 +642,10 @@ const arbModel = fc.letrec<{
       model: fc.string(),
       effort: fc.string(),
       engine: tie("BotEngine"),
+      created_at: fc.double({ noNaN: true, noDefaultInfinity: true }),
       supervised: fc.boolean(),
     },
-    { requiredKeys: ["bot", "name", "model", "effort", "engine", "supervised"] },
+    { requiredKeys: ["bot", "name", "model", "effort", "engine", "created_at", "supervised"] },
   ),
   BotSummary: fc.record(
     {

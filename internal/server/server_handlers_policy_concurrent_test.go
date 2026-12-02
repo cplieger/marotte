@@ -8,12 +8,13 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/policyfile"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func TestPolicyRuleAdd_ConcurrentAddsKeepEveryRule(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	s := &Server{workDir: work}
 	const adds = 32
 

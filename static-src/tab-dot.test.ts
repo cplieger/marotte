@@ -2808,6 +2808,7 @@ describe("a Bot row's meta follows its own turn", () => {
     await resetProjection();
     setSessions([]);
     mockApiGetTyped.mockReset();
+    (await import("./handshake-busy.js")).noteHandshake(true, []);
   });
 
   async function openBot(id: string): Promise<HTMLElement> {
@@ -2858,9 +2859,9 @@ describe("a Bot row's meta follows its own turn", () => {
   });
 
   it("drops the time on a cold connect whose handshake names the background Bot busy", async () => {
-    // A fresh device: the list GET is the Bot's only record, with no turn resident. The handshake's
-    // `busy_chats` reaches the store as `thinking` (`handlers/system.test.ts` owns that mapping).
+    // A fresh device: the list GET is the Bot's only record, with no turn resident.
     const { loadList } = await import("./store-load.js");
+    const { noteHandshake } = await import("./handshake-busy.js");
     const bot = idleOnlyBot("b1").bot;
     mockApiGetTyped.mockResolvedValue({
       chats: [{ ...headerWithOutcome("b1", "completed"), bot }],
@@ -2869,7 +2870,7 @@ describe("a Bot row's meta follows its own turn", () => {
     const row = await openBot("b1");
     expect(metaOf(row)).toBe("Due");
 
-    setThinking("b1", true);
+    noteHandshake(true, ["b1"]);
     await paint();
     expect(metaOf(row), "the handshake's own-turn fact").toBe("");
 
@@ -2877,28 +2878,24 @@ describe("a Bot row's meta follows its own turn", () => {
     await paint();
     expect(metaOf(row), "kept across a later list hydration").toBe("");
 
-    setThinking("b1", false);
+    noteHandshake(true, []);
     await paint();
     expect(metaOf(row), "a newer handshake that no longer names it").toBe("Due");
   });
 
-  it("keeps a running Bot live across a reload that paints the boot snapshot first", async () => {
-    // The handshake lands on an empty store, then the snapshot paints a provisional row, then the list.
-    const { loadList } = await import("./store-load.js");
-    const { holdHandshakeBusy } = await import("./handshake-busy.js");
-    const bot = idleOnlyBot("b1").bot;
-    holdHandshakeBusy(["b1"]);
-    setSessions([session({ id: "b1", provisional: true, ...(bot === undefined ? {} : { bot }) })]);
-    mockApiGetTyped.mockResolvedValue({
-      chats: [{ ...headerWithOutcome("b1", "completed"), bot }],
-    });
-    await loadList();
+  it("reads a newer handshake's busy fact over an old closed turn", async () => {
+    const { noteHandshake } = await import("./handshake-busy.js");
+    setSessions([idleOnlyBot("b1")]);
+    openTurnIn("b1", "t1");
+    closeTurnIn("b1", "t1", 1, "completed");
     const row = await openBot("b1");
-    expect(get("b1")?.provisional, "the list replaced the snapshot row").toBeUndefined();
-    expect(metaOf(row), "the handshake's own-turn fact").toBe("");
+    expect(metaOf(row)).toBe("Due");
+    noteHandshake(true, ["b1"]);
+    await paint();
+    expect(metaOf(row)).toBe("");
   });
 
-  it("never lets the handshake's latch outrank a resident log that holds no open turn", async () => {
+  it("never reads the stream's thinking latch as the Bot's turn", async () => {
     setSessions([idleOnlyBot("b1")]);
     openTurnIn("b1", "t1");
     closeTurnIn("b1", "t1", 1, "completed");

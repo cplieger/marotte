@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // forgeCLIName matches a forge CLI named as a word, so a section that offers
@@ -29,6 +31,6 @@ func mustWriteFile(t *testing.T, path, content string) {
 func setupKiroHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	return filepath.Join(home, ".kiro", "steering", "environment.md")
 }

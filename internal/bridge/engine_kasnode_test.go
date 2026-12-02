@@ -13,6 +13,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/kasnode"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 const fakeLauncher = "/app/marotte"
@@ -23,7 +24,7 @@ const fakeLauncher = "/app/marotte"
 func kasNodeFixture(t *testing.T, version string) (cli, node string) {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("KIRO_RUNTIME_DIR", "")
 	for _, name := range []string{kasnode.NodePathVar, kasnode.LaunchVar} {

@@ -88,8 +88,15 @@ func openedResponse(opened *ChatOpened, extra map[string]any) any {
 func cmdDeleteChat(ctx context.Context, mem *Membership, cmd *marotte.ClientCommand) (any, error) {
 	var p marotte.CloseTabCommand
 	if len(cmd.Payload) > 0 && json.Unmarshal(cmd.Payload, &p) != nil {
-		// Optional; an unreadable one is ignored rather than refused, since the subject is the envelope's chat id.
+		// Optional; an unreadable one is ignored rather than refused, since the subject is the envelope's chat id,
+		// unless it names a Bot precondition, which a delete must never drop.
+		if namesBotCheck(cmd.Payload) {
+			return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
+		}
 		p = marotte.CloseTabCommand{}
+	}
+	if (p.SpecVersion == nil) != (p.CreatedAt == nil) {
+		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
 	if !validCloseImpact(p.Impact) {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
@@ -97,10 +104,25 @@ func cmdDeleteChat(ctx context.Context, mem *Membership, cmd *marotte.ClientComm
 	if !validIdent(p.OpID) {
 		p.OpID = ""
 	}
-	if err := mem.DeleteChatAndCloseTabs(ctx, cmd.ChatID, p.OpID, p.Impact, p.SpecVersion); err != nil {
+	var bot *BotDeleteCheck
+	if p.SpecVersion != nil {
+		bot = &BotDeleteCheck{CreatedAt: *p.CreatedAt, Version: *p.SpecVersion}
+	}
+	if err := mem.DeleteChatAndCloseTabs(ctx, cmd.ChatID, p.OpID, p.Impact, bot); err != nil {
 		return nil, err
 	}
 	return responseOK, nil
+}
+
+// namesBotCheck reports whether a delete_chat payload that did not decode still names a Bot precondition key.
+func namesBotCheck(payload json.RawMessage) bool {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(payload, &keys) != nil {
+		return false
+	}
+	_, version := keys["spec_version"]
+	_, created := keys["created_at"]
+	return version || created
 }
 
 // cmdCancel stops the run entry its target names (RunView.Cancel when absent): a live turn starting or running,

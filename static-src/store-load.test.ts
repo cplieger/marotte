@@ -14,7 +14,7 @@ import type * as StoreLoad from "./store-load.js";
 import type * as Store from "./store.js";
 import type { ChatHeader, Entry, OpenEntry, SubjectStamp, Usage } from "./wire/types.gen.js";
 import { orErrorOver } from "./__test-helpers__/api-result.js";
-import { forgetHandshakeBusy, holdHandshakeBusy, takeHandshakeBusy } from "./handshake-busy.js";
+import { handshakeBusy, noteHandshake } from "./handshake-busy.js";
 
 const {
   sessions,
@@ -509,32 +509,10 @@ describe("loadList rebuilds each row from the header", () => {
     expect(row.steers).toEqual([{ id: "s1", text: "wait", origin: "user" }]);
   });
 
-  it("adopts the turn a handshake named busy before the list added the chat, once", async () => {
-    holdHandshakeBusy(["c-new"]);
-    expect((await rebuild(header("c-new"))).thinking, "the cold handshake's own-turn fact").toBe(
-      true,
-    );
-    expect(takeHandshakeBusy("c-new"), "consumed by the row it seeded").toBe(false);
-    holdHandshakeBusy(["c-new"]);
-    forgetHandshakeBusy("c-new");
-    expect((await rebuild(header("c-new"))).thinking, "a turn close since the handshake").toBe(
-      false,
-    );
-  });
-
-  // A reload paints the boot snapshot, whose rows say `thinking: false` by default, not as an answer.
-  it("adopts the handshake's turn over a boot snapshot row's default", async () => {
-    seedSession("c-snap", { provisional: true, thinking: false });
-    holdHandshakeBusy(["c-snap"]);
-    expect((await rebuild(header("c-snap"))).thinking).toBe(true);
-    expect(takeHandshakeBusy("c-snap"), "consumed by the row it seeded").toBe(false);
-  });
-
-  it("consumes the handshake's fact for a row already thinking, so a later list cannot revive it", async () => {
-    seedSession("c-live", { thinking: true });
-    holdHandshakeBusy(["c-live"]);
-    expect((await rebuild(header("c-live"))).thinking).toBe(true);
-    expect(takeHandshakeBusy("c-live"), "consumed by the row it was for").toBe(false);
+  // A header states no liveness, so the newest page's statement outlives a list rebuild.
+  it("keeps the newest page's turn_open across a header rebuild", async () => {
+    seedSession("c1", { turn_open: true });
+    expect((await rebuild(header("c1"))).turn_open).toBe(true);
   });
 
   it("keeps the client's effort catalog when the header carries none", async () => {
@@ -1380,6 +1358,17 @@ describe("loadMessages turn_open", () => {
     answerPage("c1", { live: false });
     await loadMessages("c1");
     expect(mockSetTurnOpen).toHaveBeenCalledWith("c1", false);
+  });
+
+  it("settles the handshake's busy fact for the chat, a newer statement either way", async () => {
+    for (const live of [true, false]) {
+      seedSession("c1");
+      noteHandshake(true, ["c1", "c2"]);
+      answerPage("c1", { live });
+      await loadMessages("c1");
+      expect(handshakeBusy("c1"), `live ${String(live)}`).toBe(false);
+      expect(handshakeBusy("c2"), "another chat's fact stays").toBe(true);
+    }
   });
 
   it("FORGETS it when the answer carries no statement", async () => {

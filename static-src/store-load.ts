@@ -36,7 +36,7 @@ import { clearTurnState } from "./turn-teardown.js";
 import { newerRun } from "./run-order.js";
 import { framedSince, headerFrameMark } from "./header-frames.js";
 import { observeStamp } from "./subject-versions.js";
-import { takeHandshakeBusy } from "./handshake-busy.js";
+import { settleHandshakeBusy } from "./handshake-busy.js";
 import { mergeOpenTails } from "./open-tails.js";
 import { settleWorkflowMessages, turnsInOrder } from "./workflow-delivery.js";
 import type { Entry, OpenEntry, SubjectStamp } from "./wire/types.gen.js";
@@ -542,8 +542,6 @@ async function readChatList(signal?: AbortSignal): Promise<boolean> {
   const next: Session[] = [];
   for (const h of d.chats) {
     const existing = get(h.id);
-    // Taken whatever the carried row says, so a fact for a row already thinking never outlives it.
-    const handshakeBusy = takeHandshakeBusy(h.id);
     const session: Session = {
       id: h.id,
       name: h.name,
@@ -575,7 +573,7 @@ async function readChatList(signal?: AbortSignal): Promise<boolean> {
       // `store.ts` `derivedHasMore`, over the count the server just sent and whatever window is
       // carried over above.
       has_more: derivedHasMore(h.turn_count, existing?.turn_order.length ?? 0),
-      thinking: existing?.thinking === true || handshakeBusy,
+      thinking: existing?.thinking ?? false,
       working_label: existing?.working_label ?? "Thinking",
       ...(existing?.steers !== undefined && { steers: existing.steers }),
       // Every OTHER client-only projection is a pure carry-over: the server sends none of them, so
@@ -584,6 +582,8 @@ async function readChatList(signal?: AbortSignal): Promise<boolean> {
       // network recovery reaches this rebuild.
       ...(existing?.agent_status !== undefined && { agent_status: existing.agent_status }),
       ...(existing?.turn_dropped !== undefined && { turn_dropped: existing.turn_dropped }),
+      // The newest page's liveness statement: a header states none, so the rebuild keeps it.
+      ...(existing?.turn_open !== undefined && { turn_open: existing.turn_open }),
       // Residency describes the carried-over window of turns, so it travels with it: dropping it
       // here would make every reconnect read a loaded chat as never-loaded (or an evicted one as
       // fresh).
@@ -845,6 +845,7 @@ async function fetchPage(
       delete session.turn_open;
     } else {
       setTurnOpen(chatID, d.live);
+      settleHandshakeBusy(chatID);
     }
     // A successful newest-page load is the ONE writer of `loaded`: the window is now the server's
     // answer, so an activation may trust it. An older-page prepend extends an already-trusted

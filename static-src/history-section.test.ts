@@ -1331,21 +1331,22 @@ describe("the touch hold on a closed row", () => {
 });
 
 /** What `/api/sessions` answers, at the network seam: the runs each chat launched, which its
- *  delete deletes too; null answers 503. `bots` is what `GET /api/bots/{id}` answers per Bot,
+ *  delete deletes too; null answers 503. `bots` is what `GET /api/bots/{id}/setup` answers per Bot,
  *  404 for any other, each after its `holds` promise settles. */
-/** The Bot ids `GET /api/bots/{id}` was asked for since the last `stubSessions`. */
+/** The Bot ids `GET /api/bots/{id}/setup` was asked for since the last `stubSessions`. */
 const botReads: string[] = [];
 
 function stubSessions(
   runs: { chat: string; id: string }[] | null,
   bots: Readonly<Record<string, BotSetup>> = {},
   holds: Readonly<Record<string, Promise<void>>> = {},
+  runsState: "ready" | "unavailable" = "ready",
 ): void {
   botReads.length = 0;
   configureApi({
     fetchFn: async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      const bot = /\/api\/bots\/([^/?]+)$/.exec(new URL(url, location.href).pathname);
+      const bot = /\/api\/bots\/([^/?]+)\/setup$/.exec(new URL(url, location.href).pathname);
       if (bot !== null) {
         const id = decodeURIComponent(bot[1] ?? "");
         botReads.push(id);
@@ -1361,7 +1362,7 @@ function stubSessions(
       }
       const body = {
         sessions_state: "ready",
-        runs_state: "ready",
+        runs_state: runsState,
         sessions: [],
         runs: runs.map((r) => ({
           workflow_id: r.id,
@@ -1737,11 +1738,13 @@ describe("deleting a closed Bot from the History section", () => {
     const d = await askShown();
     expect(d.querySelector(".uip-ask-title")?.textContent).toBe("Delete this Bot?");
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 3 rules and its memory file, 12.5 KB. It also deletes the workflow run it started.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 3 rules and anything in its memory folder, including a 12.5 KB memory file. It also deletes the workflow run it started.',
     );
     expect(opens(), "the press reopens nothing").toHaveLength(0);
     await answer("Delete");
-    expect(deletes().map((c) => c.payload)).toEqual([{ impact: { chats: [] }, spec_version: 1 }]);
+    expect(deletes().map((c) => c.payload)).toEqual([
+      { impact: { chats: [] }, spec_version: 1, created_at: 1_700_000_000_000 },
+    ]);
     expect(rowNames()).toEqual(["Alpha"]);
   });
 
@@ -1752,21 +1755,24 @@ describe("deleting a closed Bot from the History section", () => {
     deleteFor("Inbox").click();
     await askShown();
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder.',
     );
     const changed = botSetup(2, null);
-    bots["c-bot"] = { ...changed, bot: { ...changed.bot!, spec_version: 2 } };
+    bots["c-bot"] = {
+      ...changed,
+      bot: { ...changed.bot!, spec_version: 2 },
+    };
     tabServer.failNext("delete_chat", 409, "this Bot was changed elsewhere", "bot_changed");
     await answer("Delete");
     await askShown();
     expect(body()).toBe(
-      "This Bot changed since you were asked. Deleting removes this Bot's 2 rules.",
+      "This Bot changed since you were asked. Deleting removes this Bot's 2 rules and anything in its memory folder.",
     );
     expect(rowNames(), "nothing deleted yet").toEqual(["Inbox", "Alpha"]);
     await answer("Delete");
     expect(deletes().map((c) => c.payload)).toEqual([
-      { impact: { chats: [] }, spec_version: 1 },
-      { impact: { chats: [] }, spec_version: 2 },
+      { impact: { chats: [] }, spec_version: 1, created_at: 1_700_000_000_000 },
+      { impact: { chats: [] }, spec_version: 2, created_at: 1_700_000_000_000 },
     ]);
     expect(rowNames()).toEqual(["Alpha"]);
   });
@@ -1775,19 +1781,23 @@ describe("deleting a closed Bot from the History section", () => {
     [
       1,
       null,
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder.',
     ],
     [
       0,
       2048,
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s memory file, 2.0 KB.',
+      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder, including a 2.0 KB memory file.',
     ],
     [
       2,
       0,
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and its memory file, 0 B.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a 0 B memory file.',
     ],
-    [0, null, '"Inbox" and its stored history are removed for good.'],
+    [
+      0,
+      null,
+      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder.',
+    ],
   ])("with %i rules and memory %s, asks %j", async (rules, memory, want) => {
     stubSessions([], { "c-bot": botSetup(rules, memory) });
     await listed({ ...entry("c-bot", "Inbox"), bot: true });
@@ -1807,7 +1817,7 @@ describe("deleting a closed Bot from the History section", () => {
     deleteFor("Inbox").click();
     await askShown();
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and its memory file, 4.0 KB.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder, including a 4.0 KB memory file.',
     );
     await answer("Cancel");
     expect(deletes()).toHaveLength(0);
@@ -1834,19 +1844,31 @@ describe("deleting a closed Bot from the History section", () => {
     releaseDigest();
     await askShown();
     expect(body()).toBe(
-      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules.',
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder.',
     );
     releaseInbox();
     await settle();
     await settle();
     expect(body(), "Inbox's late read leaves Digest's question").toBe(
-      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules.',
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder.',
     );
     await answer("Delete");
     await settle();
     expect(ask(), "no second question").toBeNull();
     expect(deletes()).toHaveLength(1);
     expect(rowNames()).toEqual(["Inbox"]);
+  });
+
+  it("says the runs it deletes could not be listed when the run inventory was unavailable", async () => {
+    stubSessions([], { "c-bot": botSetup(1, null) }, {}, "unavailable");
+    await closedBot("c-bot", "Inbox");
+    deleteFor("Inbox").click();
+    await askShown();
+    expect(body()).toBe(
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started, which marotte could not list.',
+    );
+    await answer("Cancel");
+    expect(deletes()).toHaveLength(0);
   });
 
   it("still asks when the Bot cannot be read, naming what goes without numbers, then deletes it", async () => {
@@ -1860,7 +1882,7 @@ describe("deleting a closed Bot from the History section", () => {
       "the failed read says so once",
     ).toEqual([true]);
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting also removes this Bot\'s rules and its memory file.',
+      '"Inbox" and its stored history are removed for good. Deleting also removes this Bot\'s rules and anything in its memory folder.',
     );
     await answer("Delete");
     expect(deletes().map((c) => c.payload)).toEqual([{ impact: { chats: [] } }]);

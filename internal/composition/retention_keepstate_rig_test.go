@@ -23,6 +23,8 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
+	"github.com/cplieger/marotte/internal/workspace"
 )
 
 // seamEngine is a kiro-cli-chat fake answering every request from files under dir, so a cell can change KAS's
@@ -461,7 +463,13 @@ type seamOpts struct {
 func seamRoot(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	t.Setenv("KIRO_HOME", filepath.Join(root, "kiro"))
+	testhome.Set(t, root)
+	if err := os.Mkdir(filepath.Join(root, ".kiro"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := workspace.KiroHome(); got != filepath.Join(root, ".kiro") {
+		t.Fatalf("KIRO_HOME resolves to %q, want the fixture's %q", got, filepath.Join(root, ".kiro"))
+	}
 	writeConfig(t, filepath.Join(root, "config.json"), fmt.Sprintf(`{"chat_retention_days":%d}`, seamRetentionDays))
 	return root
 }
@@ -471,7 +479,7 @@ func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs, o seam
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &seamBoot{
 		eng: eng, logs: logs, root: root, cancel: cancel,
-		workDir: filepath.Join(root, "work"), sessionsDir: filepath.Join(root, "kiro", "sessions"),
+		workDir: filepath.Join(root, "work"), sessionsDir: filepath.Join(root, ".kiro", "sessions"),
 	}
 	if err := os.MkdirAll(b.workDir, 0o700); err != nil {
 		t.Fatalf("Setup: %v", err)

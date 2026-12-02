@@ -1,5 +1,5 @@
 // The rule facts at the client's decoders: the Bot's setup reads each rule's spec and status and the engine's
-// in-memory facts from `GET /api/bots/{id}`, Test this rule its answer, and the editor the catalogue.
+// in-memory facts from `GET /api/bots/{id}/setup`, Test this rule its answer, and the editor the catalogue.
 
 import { describe, it, expect } from "vitest";
 
@@ -54,6 +54,7 @@ const setup = {
   name: "Tidier",
   model: "auto",
   effort: "high",
+  created_at: 1_700_000_000_000,
   supervised: false,
 };
 
@@ -62,6 +63,7 @@ describe("Bot rule wire facts", () => {
     const got = decodeBotSetup(structuredClone(setup));
     expect(got.bot?.rules?.[0]).toEqual(rule);
     expect(got.engine).toEqual({ state: "write_failing", since: 1_700_000_600_000 });
+    expect(got.created_at).toBe(1_700_000_000_000);
   });
 
   it("refuses an engine state outside the vocabulary", () => {

@@ -1181,11 +1181,11 @@ func (m *Membership) reparent(ctx context.Context, id, parent, opID string) (mar
 // record held, and every chat whose tab sat under one of its tabs is closed as closing that tab would. The record is
 // the admission barrier: once it is gone every later open is refused and a bridge opening on it settles
 // ErrChatGone, and the teardown closes any bridge that opened before. A failed delete tears nothing down, so the
-// chat keeps working. A set specVersion is the Bot spec version the confirm named: the record goes only while its Bot
-// is still at it, checked under the record's lock that every Bot view write takes, else 409 bot_changed.
-func (m *Membership) DeleteChatAndCloseTabs(ctx context.Context, chatID marotte.ChatID, opID string, impact *marotte.CloseImpact, specVersion *int) error {
-	children, after, err := m.deleteRecordAndCloseTabs(ctx, chatID, opID, impact, specVersion)
-	if errors.Is(err, errDeleteImpactChanged) || errors.Is(err, errDeleteBotChanged) {
+// chat keeps working. A non-nil bot is the Bot setup the confirm read: the record goes only while it is still that
+// record at that spec version, checked under the record's lock that every Bot view write takes.
+func (m *Membership) DeleteChatAndCloseTabs(ctx context.Context, chatID marotte.ChatID, opID string, impact *marotte.CloseImpact, bot *BotDeleteCheck) error {
+	children, after, err := m.deleteRecordAndCloseTabs(ctx, chatID, opID, impact, bot)
+	if errors.Is(err, errDeleteImpactChanged) || errors.Is(err, errDeleteBotChanged) || errors.Is(err, errDeleteChatReplaced) {
 		return err
 	}
 	if err != nil {
@@ -1198,7 +1198,7 @@ func (m *Membership) DeleteChatAndCloseTabs(ctx context.Context, chatID marotte.
 	return nil
 }
 
-func (m *Membership) deleteRecordAndCloseTabs(ctx context.Context, chatID marotte.ChatID, opID string, impact *marotte.CloseImpact, specVersion *int) (children bool, after []func(), err error) {
+func (m *Membership) deleteRecordAndCloseTabs(ctx context.Context, chatID marotte.ChatID, opID string, impact *marotte.CloseImpact, bot *BotDeleteCheck) (children bool, after []func(), err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	held := m.holdDescendants(chatID)
@@ -1210,10 +1210,7 @@ func (m *Membership) deleteRecordAndCloseTabs(ctx context.Context, chatID marott
 		releaseAll(held)
 		return false, nil, check.refusal(errDeleteImpactChanged, "chat_id", chatID)
 	}
-	sessionChain, deleted, err := m.deleteRecord(ctx, chatID, specVersion)
-	if err == nil && !deleted {
-		err = StatusErrorReason(http.StatusConflict, reasonBotChanged, errDeleteBotChanged)
-	}
+	sessionChain, err := m.deleteRecord(ctx, chatID, bot)
 	if err != nil {
 		own.Release()
 		releaseAll(held)
@@ -1228,16 +1225,35 @@ func (m *Membership) deleteRecordAndCloseTabs(ctx context.Context, chatID marott
 	return len(closed) > 0, m.enqueueAll(jobs), nil
 }
 
-// deleteRecord removes chatID's record, only while its Bot is at specVersion when that is set (deleted false when
-// not), so a Bot edit that lands before the delete is never removed under a confirm that did not name it.
-func (m *Membership) deleteRecord(ctx context.Context, chatID marotte.ChatID, specVersion *int) (sessionChain []string, deleted bool, err error) {
-	if specVersion == nil {
-		sessionChain, err = m.chats.Delete(ctx, chatID)
-		return sessionChain, err == nil, err
+// BotDeleteCheck is the Bot setup a delete's confirm read: the record (its CreatedAt) and its Bot.SpecVersion.
+type BotDeleteCheck struct {
+	CreatedAt int64
+	Version   int
+}
+
+// deleteRecord removes chatID's record, only while it is still bot's record at bot's spec version when bot is set: a
+// later record at the same id answers 409 chat_replaced, and a Bot edited since answers 409 bot_changed.
+func (m *Membership) deleteRecord(ctx context.Context, chatID marotte.ChatID, bot *BotDeleteCheck) ([]string, error) {
+	if bot == nil {
+		return m.chats.Delete(ctx, chatID)
 	}
-	return m.chats.DeleteIf(ctx, chatID, func(c *marotte.Chat) bool {
-		return c.Bot != nil && c.Bot.SpecVersion == *specVersion
+	var refused error
+	chain, deleted, err := m.chats.DeleteIf(ctx, chatID, func(c *marotte.Chat) bool {
+		switch {
+		case c.Bot == nil || c.CreatedAt != bot.CreatedAt:
+			refused = StatusErrorReason(http.StatusConflict, reasonChatReplaced, errDeleteChatReplaced)
+		case c.Bot.SpecVersion != bot.Version:
+			refused = StatusErrorReason(http.StatusConflict, reasonBotChanged, errDeleteBotChanged)
+		}
+		return refused == nil
 	})
+	switch {
+	case err != nil:
+		return nil, err
+	case !deleted:
+		return nil, refused
+	}
+	return chain, nil
 }
 
 // RetentionClose tears down the work of a chat the retention purge already removed, then closes its tabs. It waits

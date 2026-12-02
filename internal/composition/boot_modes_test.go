@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/filemode"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 const (
@@ -330,7 +331,7 @@ func TestHealBootModes_SkipsMissingFoldersAndEmptyPaths(t *testing.T) {
 
 func TestClaimAndHealRoots_SetsModesOnceClaimed(t *testing.T) {
 	l := newBootLayout(t, 0o777)
-	t.Setenv("HOME", l.home)
+	testhome.SetVar(t, "HOME", l.home)
 	captureDefaultLogger(t)
 
 	roots, err := claimAndHealRoots(&Config{ConfigDir: l.config, Tools: toolsRoot{dir: l.tools}})

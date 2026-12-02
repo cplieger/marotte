@@ -486,9 +486,11 @@ type CloseTabCommand struct {
 	// Impact is what the page's confirmation named; when present the close commits only if it covers what the
 	// close stops, else it answers 409 close_impact_changed with the server's impact. Absent is unchecked.
 	Impact *CloseImpact `json:"impact,omitempty"`
-	// SpecVersion, on delete_chat only, is the Bot spec version the confirm named; when present the Bot is deleted
-	// only while it is still at it, else 409 bot_changed. Absent is unchecked.
+	// SpecVersion and CreatedAt, on delete_chat only and sent together, are the Bot setup the confirm read
+	// (BotSetup.CreatedAt names the record): the Bot is deleted only while it is that record at that version, else
+	// 409 chat_replaced or bot_changed. Absent is unchecked.
 	SpecVersion *int   `json:"spec_version,omitempty"`
+	CreatedAt   *int64 `json:"created_at,omitempty"`
 	ID          string `json:"id"`
 	OpID        string `json:"op_id,omitempty"`
 }

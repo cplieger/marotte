@@ -33,6 +33,7 @@ import { openRunView } from "./run-view.js";
 import { runChatID } from "./run-store.js";
 import { runPendingAsks } from "./decision-dock.js";
 import { deleteRun } from "./actions/runs.js";
+import { beginHistoryDelete } from "./history-delete.js";
 import { confirm } from "./confirm.js";
 import { labelForMode } from "./roles.js";
 import { applyOutcome } from "./tool-card.js";
@@ -67,9 +68,9 @@ interface HistoryRow {
   outcome: RunVerdict | null;
   /** The workflow mark for a moving run, `""` otherwise. `input` is an ask the dock holds (`runPendingAsks`). */
   mark: TabRunDotStatus | "";
-  /** The listed runs this chat launched, which deleting it deletes too; 0 on a
-   *  run row. */
-  runCount: number;
+  /** The listed runs this chat launched, which deleting it deletes too; null when the run list
+   *  could not be read, 0 on a run row. */
+  runCount: number | null;
   session?: ResumableSession;
   run?: WorkflowRun;
 }
@@ -262,7 +263,11 @@ function runOpenHere(r: WorkflowRun): boolean {
   return parent !== "" && hasTab("chat", parent);
 }
 
-function toRows(sessions: ResumableSession[], runs: WorkflowRun[]): HistoryRow[] {
+function toRows(
+  sessions: ResumableSession[],
+  runs: WorkflowRun[],
+  runsRead: boolean,
+): HistoryRow[] {
   const rows: HistoryRow[] = [];
   // Over every run, hidden or not: deleting a chat also deletes a run hidden by its own open tab.
   const launched = runsLaunched(runs);
@@ -286,7 +291,7 @@ function toRows(sessions: ResumableSession[], runs: WorkflowRun[]): HistoryRow[]
             : description,
       outcome: null,
       mark: "",
-      runCount: launched.get(s.chat_id ?? "") ?? 0,
+      runCount: runsRead ? (launched.get(s.chat_id ?? "") ?? 0) : null,
       session: s,
     });
   }
@@ -445,7 +450,7 @@ class HistoryController {
         return undefined;
       }
       tabSetVersion();
-      this.rows = toRows(d.sessions, d.runs);
+      this.rows = toRows(d.sessions, d.runs, d.runs_state !== "unavailable");
       this.paintChats(d);
       this.paintRuns();
       return undefined;
@@ -697,14 +702,18 @@ function openRow(row: HistoryRow, onGone: () => void): void {
 }
 
 /** A run runs `_kiro/workflow/delete` (cancels if moving, then the run directory, lease, timer, end
- *  reason); a chat goes through `confirmDeleteChat`. Neither is recoverable. True when gone. */
-async function deleteRow(row: HistoryRow): Promise<boolean> {
+ *  reason); a chat goes through `confirmDeleteChat`. Neither is recoverable. True when gone; `refresh`
+ *  also runs when a later Retry deletes the chat. Every press begins a History delete, so a late read
+ *  of an earlier press never takes this one's confirm. */
+async function deleteRow(row: HistoryRow, refresh: () => void): Promise<boolean> {
   if (row.kind === "chat") {
     const chatID = row.session?.chat_id ?? "";
     return (
-      chatID !== "" && confirmDeleteChat(chatID, row.title, row.runCount, row.session?.bot === true)
+      chatID !== "" &&
+      confirmDeleteChat(chatID, row.title, row.runCount, row.session?.bot === true, refresh)
     );
   }
+  const intent = beginHistoryDelete();
   if (row.run === undefined) {
     return false;
   }
@@ -714,7 +723,7 @@ async function deleteRow(row: HistoryRow): Promise<boolean> {
     confirmLabel: "Delete",
     variant: "destructive",
   });
-  return ok && (await deleteRun.dispatch(row.run.workflow_id)) !== null;
+  return ok && intent.current() && (await deleteRun.dispatch(row.run.workflow_id)) !== null;
 }
 
 function buildRow(row: HistoryRow, refresh: () => void): HTMLElement {
@@ -812,7 +821,7 @@ function buildDeleteButton(row: HistoryRow, refresh: () => void): HTMLElement | 
       "aria-label": `Delete ${row.title}`,
       "data-tooltip": "Delete",
       onclick: () => {
-        void deleteRow(row).then((gone) => {
+        void deleteRow(row, refresh).then((gone) => {
           if (gone) {
             refresh();
           }

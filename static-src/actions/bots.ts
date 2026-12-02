@@ -9,7 +9,7 @@ export const loadBotSetup = apiAction<string, BotSetup>({
   effect: "read",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
-  request: (id) => ({ method: "GET", path: `/api/bots/${seg(id)}` }),
+  request: (id) => ({ method: "GET", path: `/api/bots/${seg(id)}/setup` }),
   decode: decodeBotSetup,
   error: "Could not read this Bot",
 });

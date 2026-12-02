@@ -12,6 +12,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // botDoorOpts opens chat c1, written by write, through the chat door on a fresh or a resumed session, and returns
@@ -19,7 +20,7 @@ import (
 func botDoorOpts(t *testing.T, resumed bool, write func(c *marotte.Chat), opts ...Option) (*marotte.SessionOpts, string) {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.Set(t, home)
 	cs := newTestChatStore()
 	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, opts...)
 	cs.wire(h)
@@ -116,7 +117,7 @@ func TestChatSessionOpts_ARegularChatCarriesNoRole(t *testing.T) {
 func TestBotDoor_ADraftOpensNoSession(t *testing.T) {
 	for _, door := range doors {
 		t.Run(door.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			testhome.SetVar(t, "HOME", t.TempDir())
 			cs := newTestChatStore()
 			var spawned atomic.Int32
 			h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession {
@@ -151,7 +152,7 @@ func TestBotDoor_ADraftOpensNoSession(t *testing.T) {
 // draftDoorRuntime is a runtime over a store holding c1, written by write, whose engine counts the sessions asked for.
 func draftDoorRuntime(t *testing.T, write func(c *marotte.Chat)) (*Runtime, *testChatStore, *atomic.Int32) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetVar(t, "HOME", t.TempDir())
 	cs := newTestChatStore()
 	spawned := &atomic.Int32{}
 	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession {

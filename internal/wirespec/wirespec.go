@@ -84,7 +84,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.RunEntryView](),
 	wiregen.TypeRef[marotte.RunView](),
 	wiregen.TypeRef[marotte.BotSummary](),
-	// GET /api/bots/{id} and /memory. No `Payload` suffix, so the SSE-binding test exempts them.
+	// GET /api/bots/{id}/setup and /memory. No `Payload` suffix, so the SSE-binding test exempts them.
 	wiregen.TypeRef[marotte.Bot](),
 	wiregen.TypeRef[marotte.BotSaveAnswer](),
 	wiregen.TypeRef[marotte.BotMemoryStat](),

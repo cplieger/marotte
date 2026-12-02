@@ -18,12 +18,12 @@ const (
 
 func (rt *Runtime) registerBotRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/bots/rule-catalog", handleRuleCatalog)
-	mux.HandleFunc("GET /api/bots/{id}", rt.handleBotSetup)
+	mux.HandleFunc("GET /api/bots/{id}/setup", rt.handleBotSetup)
 	mux.HandleFunc("GET /api/bots/{id}/memory", rt.handleBotMemory)
 	mux.HandleFunc("POST /api/bots/{id}/rules/test", rt.handleRuleTest)
 }
 
-// handleBotSetup serves GET /api/bots/{id}: the Bot's setup from its record, with its memory file's size and last
+// handleBotSetup serves GET /api/bots/{id}/setup: the Bot's setup from its record, with its memory file's size and last
 // write whenever the file exists, memory on or off, since a delete removes it either way, and the rule engine's
 // in-memory facts on it. It stats the file and reads none of it.
 func (rt *Runtime) handleBotSetup(w http.ResponseWriter, r *http.Request) {
@@ -33,7 +33,7 @@ func (rt *Runtime) handleBotSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	out := marotte.BotSetup{
 		Bot: c.Bot, Name: c.Name, Model: c.NextModel(), Effort: c.NextEffort(), Supervised: c.SupervisedMode,
-		Engine: rt.botEngine(marotte.ChatID(c.ID)),
+		Engine: rt.botEngine(marotte.ChatID(c.ID)), CreatedAt: c.CreatedAt,
 	}
 	stat, found, err := bot.StatMemory(c, botPaths())
 	if err != nil {

@@ -113,17 +113,21 @@ export async function clearBootSnapshot(): Promise<void> {
 
 /**
  * Paint a snapshot and report whether it painted anything. Chat rows go first: a tab's
- * label is read from the store while its row is built. `setSessions` REPLACES the store, so
- * this runs only before the boot's own chat list lands (`restoreWorkspace` owns that).
+ * label is read from the store while its row is built. It adds a hint only for a chat the store
+ * lacks, and runs only before the boot's own chat list lands (`restoreWorkspace` owns that).
  */
 export function paintBootSnapshot(snap: BootSnapshot | null): boolean {
   if (snap === null || snap.tabs.length === 0) {
     return false;
   }
   const win = snap.window;
-  setSessions(
-    snap.chats.map((c) => toProvisionalSession(c, win?.chat_id === c.id ? win : undefined)),
+  // A row a frame already built from the server is newer than the snapshot's hint for it.
+  const held = new Map(getSessions().map((s) => [s.id, s]));
+  const hinted = snap.chats.map(
+    (c) => held.get(c.id) ?? toProvisionalSession(c, win?.chat_id === c.id ? win : undefined),
   );
+  const named = new Set(snap.chats.map((c) => c.id));
+  setSessions([...hinted, ...[...held.values()].filter((s) => !named.has(s.id))]);
   paintProvisionalTabs(snap.tabs);
   return true;
 }

@@ -1,5 +1,6 @@
 // SSE handlers for chat lifecycle: create, update, delete.
 
+import { settleHandshakeBusy } from "../handshake-busy.js";
 import { onSSE } from "../bus.js";
 import { upsertHeader, removeChat, getActiveId, setAgentStatus } from "../store.js";
 import { noteHeaderFrame } from "../header-frames.js";
@@ -67,6 +68,7 @@ onSSE("chat_deleted", (_chatID, p) => {
   dropDecisions(p.id);
   dropComposerState(p.id);
   forgetDeletedChat(p.id);
+  settleHandshakeBusy(p.id);
   removeChat(p.id);
   // Drop the chat's in-memory banner entries; persisted dismissals are not
   // pruned here since only the BannerEntry DOM objects need dropping.

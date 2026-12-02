@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // TestInitialize_SecretStorageTracksTheStore pins that `_meta.kiro.secretStorage` follows EngineOpts.SecretStorage.
@@ -37,7 +38,7 @@ done
 	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake script: %v", err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetVar(t, "HOME", t.TempDir())
 
 	run := func(t *testing.T, secretStorage bool) string {
 		t.Helper()

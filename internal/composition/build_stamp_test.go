@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/go/sse/v2/ssetest"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // The served tree's build.json is the stamp every connect states: without it a page of another
@@ -53,8 +54,8 @@ func stampConfig(t *testing.T) *Config {
 	capture.SwapDefault(t, slog.Default())
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	t.Setenv("HOME", home)
-	t.Setenv("KIRO_HOME", filepath.Join(home, ".kiro"))
+	testhome.SetVar(t, "HOME", home)
+	testhome.SetVar(t, "KIRO_HOME", filepath.Join(home, ".kiro"))
 	cfg := &Config{
 		ConfigDir:       mkdir(t, root, "config"),
 		WorkDir:         mkdir(t, root, "work"),

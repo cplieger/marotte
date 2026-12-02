@@ -65,10 +65,10 @@ func TestBotSetupRoute_AnswersTheBotsSetup(t *testing.T) {
 	at := time.UnixMilli(1_700_000_456_000)
 	writeBotNotes(t, "- seven open\n", at)
 
-	rec := getRoute(t, h, "/api/bots/c1")
+	rec := getRoute(t, h, "/api/bots/c1/setup")
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/bots/c1 = %d %s, want 200", rec.Code, rec.Body)
+		t.Fatalf("GET /api/bots/c1/setup = %d %s, want 200", rec.Code, rec.Body)
 	}
 	got := decodeBody[marotte.BotSetup](t, rec)
 	if got.Bot == nil || got.Bot.Goal != "Keep CI green." || got.Bot.Steering != "Be brief." || got.Bot.SpecVersion != 3 || !got.Bot.Memory {
@@ -79,6 +79,31 @@ func TestBotSetupRoute_AnswersTheBotsSetup(t *testing.T) {
 	}
 	if got.MemoryFile == nil || got.MemoryFile.Bytes != int64(len("- seven open\n")) || got.MemoryFile.UpdatedAt != at.UnixMilli() {
 		t.Errorf("memory_file = %+v, want %d bytes at %d", got.MemoryFile, len("- seven open\n"), at.UnixMilli())
+	}
+}
+
+// A Bot whose id is the literal of another route's segment still reads its own setup, and its record's creation time
+// rides the answer, since a delete names the record by it.
+func TestBotSetupRoute_AnswersABotNamedAfterAnotherRoute(t *testing.T) {
+	tempHome(t)
+	h, cs, _ := newTestHub()
+	if _, err := cs.Mutate(t.Context(), "rule-catalog", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.CurrentModeID = "Catalog", marotte.BotRoleID
+		c.Bot = &marotte.Bot{Goal: "Keep CI green.", SpecVersion: 2}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := getRoute(t, h, "/api/bots/rule-catalog/setup")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/bots/rule-catalog/setup = %d %s, want 200", rec.Code, rec.Body)
+	}
+	stored, _ := cs.Get(t.Context(), "rule-catalog")
+	got := decodeBody[marotte.BotSetup](t, rec)
+	if got.Name != "Catalog" || got.Bot == nil || got.Bot.SpecVersion != 2 || got.CreatedAt == 0 || got.CreatedAt != stored.CreatedAt {
+		t.Errorf("setup = name %q bot %+v created %d, want the record's (created %d)", got.Name, got.Bot, got.CreatedAt, stored.CreatedAt)
 	}
 }
 
@@ -93,7 +118,7 @@ func TestBotSetupRoute_AnswersThePickTheNextTurnRunsOn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := decodeBody[marotte.BotSetup](t, getRoute(t, h, "/api/bots/c1"))
+	got := decodeBody[marotte.BotSetup](t, getRoute(t, h, "/api/bots/c1/setup"))
 
 	if got.Model != "model-b" || got.Effort != "max" {
 		t.Errorf("setup = model %q effort %q, want the parked model-b at max", got.Model, got.Effort)
@@ -111,7 +136,7 @@ func TestBotSetupRoute_AnswersThinkingOffAsTheSwitchsOffStop(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := decodeBody[marotte.BotSetup](t, getRoute(t, h, "/api/bots/c1"))
+	got := decodeBody[marotte.BotSetup](t, getRoute(t, h, "/api/bots/c1/setup"))
 
 	if got.Effort != string(marotte.SwitchEffortOff) {
 		t.Errorf("setup effort = %q, want %q", got.Effort, marotte.SwitchEffortOff)
@@ -127,10 +152,10 @@ func TestBotSetupRoute_StatesNoMemoryBeforeTheFileExists(t *testing.T) {
 		t.Fatalf("Setup: %s exists (%v), want no memory file", file, err)
 	}
 
-	rec := getRoute(t, h, "/api/bots/c1")
+	rec := getRoute(t, h, "/api/bots/c1/setup")
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/bots/c1 = %d %s, want 200", rec.Code, rec.Body)
+		t.Fatalf("GET /api/bots/c1/setup = %d %s, want 200", rec.Code, rec.Body)
 	}
 	if got := decodeBody[map[string]json.RawMessage](t, rec); got["memory_file"] != nil {
 		t.Errorf("memory_file = %s, want absent before the file exists", got["memory_file"])
@@ -146,10 +171,10 @@ func TestBotSetupRoute_StatesTheMemoryFileWhileMemoryIsOff(t *testing.T) {
 	at := time.UnixMilli(1_700_000_789_000)
 	writeBotNotes(t, "- left from before\n", at)
 
-	rec := getRoute(t, h, "/api/bots/c1")
+	rec := getRoute(t, h, "/api/bots/c1/setup")
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/bots/c1 = %d %s, want 200", rec.Code, rec.Body)
+		t.Fatalf("GET /api/bots/c1/setup = %d %s, want 200", rec.Code, rec.Body)
 	}
 	got := decodeBody[marotte.BotSetup](t, rec)
 	if got.Bot == nil || got.Bot.Memory {
@@ -168,7 +193,7 @@ func TestBotSetupRoute_StatesAnEmptyMemoryFile(t *testing.T) {
 	at := time.UnixMilli(1_700_000_321_000)
 	writeBotNotes(t, "", at)
 
-	got := decodeBody[marotte.BotSetup](t, getRoute(t, h, "/api/bots/c1"))
+	got := decodeBody[marotte.BotSetup](t, getRoute(t, h, "/api/bots/c1/setup"))
 
 	if got.MemoryFile == nil || got.MemoryFile.Bytes != 0 || got.MemoryFile.UpdatedAt != at.UnixMilli() {
 		t.Errorf("memory_file = %+v, want 0 bytes at %d", got.MemoryFile, at.UnixMilli())
@@ -194,10 +219,10 @@ func TestBotSetupRoute_StatesAMemoryFileItCannotRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec := getRoute(t, h, "/api/bots/c1")
+	rec := getRoute(t, h, "/api/bots/c1/setup")
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/bots/c1 over an unreadable memory file = %d %s, want 200", rec.Code, rec.Body)
+		t.Fatalf("GET /api/bots/c1/setup over an unreadable memory file = %d %s, want 200", rec.Code, rec.Body)
 	}
 	got := decodeBody[marotte.BotSetup](t, rec)
 	if got.MemoryFile == nil || got.MemoryFile.Bytes != int64(len("- private\n")) {
@@ -209,7 +234,7 @@ func TestBotRoutes_RefuseAChatThatIsNoBot(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
 	seedChain(t, cs, "c-plain", "sess_a")
-	for _, path := range []string{"/api/bots/c-plain", "/api/bots/c-plain/memory", "/api/bots/c-gone", "/api/bots/c-gone/memory"} {
+	for _, path := range []string{"/api/bots/c-plain/setup", "/api/bots/c-plain/memory", "/api/bots/c-gone/setup", "/api/bots/c-gone/memory"} {
 		t.Run(path, func(t *testing.T) {
 			rec := getRoute(t, h, path)
 			if rec.Code != http.StatusNotFound {
@@ -225,7 +250,7 @@ func TestBotRoutes_RefuseAChatThatIsNoBot(t *testing.T) {
 func TestBotRoutes_RefuseAnIDThatIsNoChatID(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub()
-	for _, path := range []string{"/api/bots/C%20BAD", "/api/bots/C%20BAD/memory"} {
+	for _, path := range []string{"/api/bots/C%20BAD/setup", "/api/bots/C%20BAD/memory"} {
 		if rec := getRoute(t, h, path); rec.Code != http.StatusBadRequest {
 			t.Errorf("GET %s = %d, want 400", path, rec.Code)
 		}
@@ -304,10 +329,10 @@ func TestBotSetupRoute_RefusesALinkedMemoryFile(t *testing.T) {
 	seedSetupBot(t, cs, false)
 	linkBotNotes(t)
 
-	rec := getRoute(t, h, "/api/bots/c1")
+	rec := getRoute(t, h, "/api/bots/c1/setup")
 
 	if rec.Code != http.StatusInternalServerError {
-		t.Errorf("GET /api/bots/c1 with a linked memory file = %d %s, want 500", rec.Code, rec.Body)
+		t.Errorf("GET /api/bots/c1/setup with a linked memory file = %d %s, want 500", rec.Code, rec.Body)
 	}
 }
 

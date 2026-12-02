@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func setKiroSettings(t *testing.T, body string) {
@@ -21,9 +22,9 @@ func setKiroSettings(t *testing.T, body string) {
 			t.Fatalf("write: %v", err)
 		}
 	}
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	// Some CI shells let USERPROFILE shadow HOME.
-	t.Setenv("USERPROFILE", home)
+	testhome.SetVar(t, "USERPROFILE", home)
 }
 
 // Show hook status is applied when the transcript draws, so every hook is recorded whatever it says.

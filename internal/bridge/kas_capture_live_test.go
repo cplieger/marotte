@@ -27,6 +27,7 @@ import (
 	"github.com/cplieger/marotte/internal/kascap"
 	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -151,13 +152,16 @@ func newCapture(t *testing.T, env *captureEnv) *capture {
 		t:       t,
 		env:     env,
 		work:    t.TempDir(),
-		home:    t.TempDir(),
+		home:    filepath.Join(t.TempDir(), ".kiro"),
 		reached: map[int]uint64{},
 		cutoff:  map[int]uint64{},
 		grants:  map[marotte.SessionID][]string{},
 	}
 	c.cond = sync.NewCond(&c.mu)
-	t.Setenv("KIRO_HOME", c.home)
+	testhome.Set(t, filepath.Dir(c.home))
+	if err := os.Mkdir(c.home, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	// Unset, the pinned binary replaces itself with the newest release during a capture, so the next run on the same
 	// path is refused by checkBinaryVersion.
 	gate := exec.CommandContext(t.Context(), env.cli, kirorelease.AutoUpdateGate().Args...)

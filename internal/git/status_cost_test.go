@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/testsupport"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // statusCosts is what the git status summary costs the server per scan of tests/perf/synth's repositories, 3 at x1
@@ -69,7 +70,7 @@ func TestStatusCost_StatusSummaryHoldsItsBudget(t *testing.T) {
 	home := testsupport.FixedLengthDir(t)
 	testsupport.EmptyEnv(t)
 	t.Setenv("PATH", "/usr/local/bin:/usr/bin:/bin")
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	for _, scale := range []int{1, 10} {
 		op := fmt.Sprintf("git status summary x%d", scale)
 		t.Run(op, func(t *testing.T) {

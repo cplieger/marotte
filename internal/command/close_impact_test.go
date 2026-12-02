@@ -461,30 +461,29 @@ func TestCmdDeleteChat_IgnoresAnUnreadablePayload(t *testing.T) {
 	}
 }
 
-// botAt makes c a Bot at spec version v, as a Bot view write leaves it.
+// botCreatedAt is the creation time botAt gives a Bot's record.
+const botCreatedAt = 1_700_000_000_000
+
+// botAt makes c a Bot at spec version v, made at botCreatedAt, as a Bot view write leaves it.
 func botAt(t *testing.T, h *closeHost, c marotte.ChatID, v int) {
 	t.Helper()
 	if _, err := h.store.Mutate(t.Context(), c, func(rec *marotte.Chat, _ bool) bool {
 		rec.Bot = &marotte.Bot{Goal: "Keep CI green.", SpecVersion: v}
+		rec.CreatedAt = botCreatedAt
 		return true
 	}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestDeleteChatAndCloseTabs_ABotChangedSinceTheConfirmDeletesNothing(t *testing.T) {
-	h, c, _ := newDeleteHost(t)
-	botAt(t, h, c, 4)
-	named := 3
-	framesBefore := len(h.bus.frames(t))
-
-	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, &named)
-
-	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonBotChanged {
-		t.Fatalf("delete at a stale version = %d %q (%v), want 409 %s", statusOf(err), reasonOf(err), err, reasonBotChanged)
+// refusedDelete fails t unless err is a 409 with reason and the Bot c survived with no frame, hold or job.
+func refusedDelete(t *testing.T, h *closeHost, c marotte.ChatID, framesBefore int, err error, reason string) {
+	t.Helper()
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != reason {
+		t.Fatalf("delete = %d %q (%v), want 409 %s", statusOf(err), reasonOf(err), err, reason)
 	}
 	if _, ok := h.store.Get(t.Context(), c); !ok {
-		t.Error("the Bot was deleted under a confirm that named an older version")
+		t.Error("the Bot was deleted under a confirm that named another record or version")
 	}
 	if got := len(h.bus.frames(t)); got != framesBefore {
 		t.Errorf("a refused delete emitted %d tabs_changed frames, want none", got-framesBefore)
@@ -497,49 +496,100 @@ func TestDeleteChatAndCloseTabs_ABotChangedSinceTheConfirmDeletesNothing(t *test
 	}
 }
 
+func TestDeleteChatAndCloseTabs_ABotChangedSinceTheConfirmDeletesNothing(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
+	botAt(t, h, c, 4)
+	frames := len(h.bus.frames(t))
+
+	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, &BotDeleteCheck{CreatedAt: botCreatedAt, Version: 3})
+
+	refusedDelete(t, h, c, frames, err, reasonBotChanged)
+}
+
 // A version the Bot never reached names no confirm the page could have shown, so it deletes nothing either.
 func TestDeleteChatAndCloseTabs_AVersionAheadOfTheBotDeletesNothing(t *testing.T) {
 	h, c, _ := newDeleteHost(t)
 	botAt(t, h, c, 4)
-	named := 5
+	frames := len(h.bus.frames(t))
 
-	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, &named)
+	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, &BotDeleteCheck{CreatedAt: botCreatedAt, Version: 5})
 
-	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonBotChanged {
-		t.Fatalf("delete at a version ahead = %d %q (%v), want 409 %s", statusOf(err), reasonOf(err), err, reasonBotChanged)
-	}
-	if _, ok := h.store.Get(t.Context(), c); !ok {
-		t.Error("the Bot was deleted under a version it never had")
-	}
+	refusedDelete(t, h, c, frames, err, reasonBotChanged)
 }
 
-func TestDeleteChatAndCloseTabs_ABotAtTheNamedVersionDeletes(t *testing.T) {
+// A record made later at the same id, at the same spec version, is not the Bot the confirm read.
+func TestDeleteChatAndCloseTabs_AnotherRecordAtTheSameIDAndVersionDeletesNothing(t *testing.T) {
 	h, c, _ := newDeleteHost(t)
 	botAt(t, h, c, 4)
-	named := 4
+	frames := len(h.bus.frames(t))
 
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, &named); err != nil {
-		t.Fatalf("delete at the current version = %v, want it deleted", err)
+	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, &BotDeleteCheck{CreatedAt: botCreatedAt - 1, Version: 4})
+
+	refusedDelete(t, h, c, frames, err, reasonChatReplaced)
+}
+
+func TestDeleteChatAndCloseTabs_ABotAtTheNamedRecordAndVersionDeletes(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
+	botAt(t, h, c, 4)
+
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, &BotDeleteCheck{CreatedAt: botCreatedAt, Version: 4}); err != nil {
+		t.Fatalf("delete at the current record and version = %v, want it deleted", err)
 	}
 	if _, ok := h.store.Get(t.Context(), c); ok {
-		t.Error("the Bot survived a delete at its own version")
+		t.Error("the Bot survived a delete naming its own record and version")
 	}
 }
 
-// The page sends the version it read; cmdDeleteChat carries it to the check.
-func TestCmdDeleteChat_CarriesTheNamedSpecVersion(t *testing.T) {
+// The page sends the record and version it read; cmdDeleteChat carries both to the check.
+func TestCmdDeleteChat_CarriesTheNamedRecordAndVersion(t *testing.T) {
 	h, c, _ := newDeleteHost(t)
 	botAt(t, h, c, 2)
 
-	_, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"spec_version":1}`))
-
+	_, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"spec_version":1,"created_at":1700000000000}`))
 	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonBotChanged {
 		t.Errorf("cmdDeleteChat at a stale version = %d %q, want 409 %s", statusOf(err), reasonOf(err), reasonBotChanged)
 	}
-	if _, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"spec_version":2}`)); err != nil {
-		t.Fatalf("cmdDeleteChat at the current version = %v", err)
+	_, err = cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"spec_version":2,"created_at":1}`))
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonChatReplaced {
+		t.Errorf("cmdDeleteChat naming another record = %d %q, want 409 %s", statusOf(err), reasonOf(err), reasonChatReplaced)
+	}
+	if _, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"spec_version":2,"created_at":1700000000000}`)); err != nil {
+		t.Fatalf("cmdDeleteChat at the current record and version = %v", err)
 	}
 	if _, ok := h.store.Get(t.Context(), c); ok {
 		t.Error("the Bot survived")
+	}
+}
+
+// A payload that names a Bot precondition is never dropped: one that does not decode, or names only half the
+// check, is refused before anything is held, and the Bot and its tab stay.
+func TestCmdDeleteChat_RefusesAPreconditionItCannotRead(t *testing.T) {
+	for name, payload := range map[string]string{
+		"a bad impact beside it":      `{"spec_version":3,"created_at":1700000000000,"impact":"invalid"}`,
+		"a mistyped version":          `{"spec_version":"3","created_at":1700000000000}`,
+		"a version with no record":    `{"spec_version":4}`,
+		"a record with no version":    `{"created_at":1700000000000}`,
+		"a mistyped record beside it": `{"spec_version":4,"created_at":"x"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, c, _ := newDeleteHost(t)
+			botAt(t, h, c, 4)
+			frames := len(h.bus.frames(t))
+
+			_, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, payload))
+
+			if statusOf(err) != http.StatusBadRequest {
+				t.Fatalf("status = %d (%v), want 400", statusOf(err), err)
+			}
+			if _, ok := h.store.Get(t.Context(), c); !ok {
+				t.Error("the Bot was deleted")
+			}
+			if got := len(h.bus.frames(t)); got != frames {
+				t.Errorf("a refused delete emitted %d tabs_changed frames, want none", got-frames)
+			}
+			if got := h.holds.chatsWith("commit"); len(got) != 0 {
+				t.Errorf("a refused delete committed holds %v, want none", got)
+			}
+		})
 	}
 }

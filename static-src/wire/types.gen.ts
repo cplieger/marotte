@@ -452,7 +452,7 @@ export interface BotSaveAnswer {
   version: number;
 }
 
-/** BotSetup is GET /api/bots/{id}: what the Bot's setup shows, read from its record. Field order is fieldalignment's. */
+/** BotSetup is GET /api/bots/{id}/setup: what the Bot's setup shows, read from its record. Field order is fieldalignment's. */
 export interface BotSetup {
   bot: Bot | null;
   /**
@@ -466,6 +466,11 @@ export interface BotSetup {
   effort: string;
   /** Engine is what the rule engine holds on the Bot only in memory; {} when it holds nothing. */
   engine: BotEngine;
+  /**
+   * CreatedAt is the record's creation time in unix ms, which no write moves: a record made later at the same id
+   * has another, so a delete names the record its confirm read (CloseTabCommand.CreatedAt).
+   */
+  created_at: number;
   supervised: boolean;
 }
 

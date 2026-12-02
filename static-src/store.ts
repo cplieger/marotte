@@ -2,7 +2,6 @@
 // are not, because a turn's entries carry per-entry and per-lane streaming signals
 // (store-signals.ts) that are finer-grained than a per-chat version signal.
 
-import { takeHandshakeBusy } from "./handshake-busy.js";
 import type {
   Session,
   ChatHeader,
@@ -916,7 +915,7 @@ export function upsertHeader(h: ChatHeader): void {
     turn_order: [],
     // A header carries no window, so this is the DERIVATION and not an answer.
     has_more: derivedHasMore(h.turn_count, 0),
-    thinking: takeHandshakeBusy(h.id),
+    thinking: false,
     working_label: "Thinking",
     // The row is REBUILT from the header rather than spread from `s`, so a conditional spread IS a
     // replace here: nothing carries over because nothing is there.

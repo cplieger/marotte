@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/envx/v2"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3/pin"
 )
@@ -316,10 +317,10 @@ func TestRunPaths_ShellsReadBackTheServersFolders(t *testing.T) {
 	odd := ` it's "here" $(false) \ é *`
 	configDir, toolsDir := base+"/c"+odd, base+"/t"+odd
 	kiroHome := base + "/k\n x"
-	t.Setenv("HOME", base+"/home")
+	testhome.SetVar(t, "HOME", base+"/home")
 	t.Setenv("KIRO_CONFIG_DIR", configDir)
 	t.Setenv("MAROTTE_TOOLS_DIR", toolsDir)
-	t.Setenv("KIRO_HOME", kiroHome)
+	testhome.SetVar(t, "KIRO_HOME", kiroHome)
 	t.Setenv("PATH", "/config/tools/bin:/config/tools/go/bin:/usr/bin")
 	t.Setenv("GOPATH", "")
 	t.Setenv("GOBIN", "/config/tools/bin")
@@ -347,10 +348,10 @@ func TestRunPaths_ShellsReadBackTheServersFolders(t *testing.T) {
 // PATH, GOPATH or GOBIN, even where the environment already held it.
 func TestRunPaths_KeepsARejectedToolsFolderOffTheEnvironment(t *testing.T) {
 	base := t.TempDir()
-	t.Setenv("HOME", base+"/home")
+	testhome.SetVar(t, "HOME", base+"/home")
 	t.Setenv("KIRO_CONFIG_DIR", base+"/c")
 	t.Setenv("MAROTTE_TOOLS_DIR", base+"/a:b")
-	t.Setenv("KIRO_HOME", "")
+	testhome.SetVar(t, "KIRO_HOME", "")
 	t.Setenv("PATH", base+"/a:b/bin:/config/tools/bin:/config/tools/go/bin:/usr/bin")
 	t.Setenv("GOPATH", base+"/a:b/go")
 	t.Setenv("GOBIN", "/config/tools/bin")
@@ -386,10 +387,10 @@ func TestRunPaths_RemovesARejectedToolsFolderInEitherSpelling(t *testing.T) {
 			base := t.TempDir()
 			t.Chdir(base)
 			cleaned := base + "/" + tc.cleaned
-			t.Setenv("HOME", base+"/home")
+			testhome.SetVar(t, "HOME", base+"/home")
 			t.Setenv("KIRO_CONFIG_DIR", cmp.Or(tc.configDir, base+"/c"))
 			t.Setenv("MAROTTE_TOOLS_DIR", tc.toolsDir)
-			t.Setenv("KIRO_HOME", "")
+			testhome.SetVar(t, "KIRO_HOME", "")
 			t.Setenv("PATH", tc.spelled+"/bin:/usr/bin:"+tc.spelled+"/go/bin:"+cleaned+"/bin")
 			t.Setenv("GOPATH", tc.spelled+"/go")
 			t.Setenv("GOBIN", tc.spelled+"/bin")
@@ -418,10 +419,10 @@ func TestRunPaths_KeepsTheOtherGoRootsBesideARejectedToolsFolder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := t.TempDir()
-			t.Setenv("HOME", base+"/home")
+			testhome.SetVar(t, "HOME", base+"/home")
 			t.Setenv("KIRO_CONFIG_DIR", base+"/c")
 			t.Setenv("MAROTTE_TOOLS_DIR", base+tc.toolsDir)
-			t.Setenv("KIRO_HOME", "")
+			testhome.SetVar(t, "KIRO_HOME", "")
 			t.Setenv("PATH", "/usr/bin")
 			t.Setenv("GOPATH", base+tc.toolsDir+"/go:/operator/go")
 			t.Setenv("GOBIN", "")
@@ -454,9 +455,9 @@ func TestRunPaths_RefusesAConfigFolderTheServerRefuses(t *testing.T) {
 // kiro-cli ignores such a KIRO_HOME, so the boot says so once, in a line a value cannot forge.
 func TestRunPaths_WarnsOnceAboutAnIgnoredKiroHome(t *testing.T) {
 	base := t.TempDir()
-	t.Setenv("HOME", base)
+	testhome.SetVar(t, "HOME", base)
 	t.Setenv("KIRO_CONFIG_DIR", base+"/c")
-	t.Setenv("KIRO_HOME", "state\nlevel=ERROR msg=forged")
+	testhome.SetVar(t, "KIRO_HOME", "state\nlevel=ERROR msg=forged")
 	var out, errOut bytes.Buffer
 	if rc := RunPaths(&out, &errOut); rc != 0 {
 		t.Fatalf("RunPaths = %d, want 0; stderr: %s", rc, errOut.String())
@@ -486,8 +487,8 @@ func TestToolsRoot_ARejectedFolderIsOffAtEveryConsumer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := t.TempDir()
-			t.Setenv("HOME", filepath.Join(base, "home"))
-			t.Setenv("KIRO_HOME", "")
+			testhome.SetVar(t, "HOME", filepath.Join(base, "home"))
+			testhome.SetVar(t, "KIRO_HOME", "")
 			configDir, rejected := filepath.Join(base, "config"), filepath.Join(t.TempDir(), "t"+tc.char+"x")
 			env := map[string]string{
 				"KIRO_CONFIG_DIR": configDir, "MAROTTE_TOOLS_DIR": rejected, "HOME": filepath.Join(base, "home"),

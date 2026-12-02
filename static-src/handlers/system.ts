@@ -35,7 +35,7 @@ import { askTarget, chatTarget, pushTargetTag, runAskTarget } from "../push-subj
 import { dropAllRunAsks, runAskPosition } from "../run-asks.js";
 import { loadList, scheduleListRetry } from "../store-load.js";
 import { clearTurnState } from "../turn-teardown.js";
-import { holdHandshakeBusy } from "../handshake-busy.js";
+import { noteHandshake, reconcileHandshakeBusy } from "../handshake-busy.js";
 import { adoptRetention } from "../retention.js";
 import { adoptConnectRuns, rereadUnansweredRuns } from "../run-store.js";
 import { forgetAllStepSteers } from "../run-step-steers.js";
@@ -64,19 +64,18 @@ onSSE("connected", (_chatID, p) => {
 /** Reconcile every chat's `thinking` against the handshake's busy set, in BOTH directions while
  *  `busy_stated`: clear a latch the server does not confirm, adopt one no stream will re-announce
  *  (a reload replays no frames). Never writes `setTurnOpen` (one writer: the newest-page window
- *  GET). Order-independent against `loadList`: a busy chat the store does not hold yet is held for it. */
+ *  GET). Order-independent against `loadList`: the busy set itself is kept off the rows (`handshake-busy.ts`). */
 function reconcileThinking(p: ConnectedPayload): void {
+  noteHandshake(p.busy_stated, p.busy_chats ?? []);
   // A scoped or over-cap list states nothing about omitted chats, and a withheld one names none, so
   // the flag gates both arms.
   if (!p.busy_stated) {
     return;
   }
   const busy = new Set(p.busy_chats ?? []);
-  const unheld = new Set(busy);
   let cleared = 0;
   let adopted = 0;
   for (const s of getSessions()) {
-    unheld.delete(s.id);
     if (busy.has(s.id)) {
       // On the TRANSITION only, like `markTurnLive`: `setThinking(true)` clears the previous
       // turn's verdicts, which is what a `done` chat that is working again needs, and running
@@ -95,8 +94,6 @@ function reconcileThinking(p: ConnectedPayload): void {
     clearTurnState(s.id);
     cleared++;
   }
-  // A chat the first list has not added yet adopts its turn when it is added (`handshake-busy.ts`).
-  holdHandshakeBusy(unheld);
   if (cleared > 0) {
     console.warn(
       `[connect] cleared ${String(cleared)} stale thinking latches the server does not confirm`,
@@ -156,6 +153,7 @@ onBus(BUS_RECONCILE, ({ cause, signal }) => {
   for (const s of sessions) {
     clearTurnState(s.id);
   }
+  reconcileHandshakeBusy();
   console.warn(`[reconcile:${cause}] tore down`, sessions.length, "sessions");
   // No tab reconcile: app.ts re-reads the tab collection on this event. A failed list load leaves
   // rows the reconcile licensed dropping; `scheduleListRetry` decides whether the server failed.
