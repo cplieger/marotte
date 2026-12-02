@@ -14,6 +14,7 @@ import type * as StoreLoad from "./store-load.js";
 import type * as Store from "./store.js";
 import type { ChatHeader, Entry, OpenEntry, SubjectStamp, Usage } from "./wire/types.gen.js";
 import { orErrorOver } from "./__test-helpers__/api-result.js";
+import { forgetHandshakeBusy, holdHandshakeBusy } from "./handshake-busy.js";
 
 const {
   sessions,
@@ -506,6 +507,19 @@ describe("loadList rebuilds each row from the header", () => {
     expect(row.effort_levels).toEqual([{ id: "max", name: "Max" }]);
     expect(row.effort_active).toBe("max");
     expect(row.steers).toEqual([{ id: "s1", text: "wait", origin: "user" }]);
+  });
+
+  it("adopts the turn a handshake named busy before the list added the chat, once", async () => {
+    holdHandshakeBusy(["c-new"]);
+    expect((await rebuild(header("c-new"))).thinking, "the cold handshake's own-turn fact").toBe(
+      true,
+    );
+    holdHandshakeBusy([]);
+    holdHandshakeBusy(["c-new"]);
+    forgetHandshakeBusy("c-new");
+    expect((await rebuild(header("c-new"))).thinking, "a turn close since the handshake").toBe(
+      false,
+    );
   });
 
   it("keeps the client's effort catalog when the header carries none", async () => {

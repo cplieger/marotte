@@ -10,6 +10,7 @@ import {
   setSessions,
   setActive,
   get,
+  upsertHeader,
   appendEntry,
   defaultUsage,
   isThinking,
@@ -27,6 +28,8 @@ import {
   setWorkspaceRoot,
 } from "../workspace.js";
 import { settingsPayload } from "../__test-helpers__/settings.js";
+import { IDLE_RUN } from "../run-order.js";
+import { takeHandshakeBusy } from "../handshake-busy.js";
 import { liveRunsForChat, registerLiveRunObserver, runChatID } from "../run-store.js";
 import { nextRunsVersion } from "../__test-helpers__/live-runs.js";
 import type { Session } from "../types.js";
@@ -451,6 +454,46 @@ describe("the connect handshake adopts a thinking the server DOES confirm", () =
     expect(get("a")?.agent_status, "somebody still owes this agent an answer").toBe(
       "waiting_on_user",
     );
+  });
+});
+
+describe("a handshake that lands before the chat list", () => {
+  it("hands a busy chat the store does not hold its turn when the chat is added", () => {
+    setSessions([]);
+    fireConnected({ busy_chats: ["b1"] });
+    upsertHeader({
+      id: "b1",
+      name: "b1",
+      run: IDLE_RUN,
+      usage: defaultUsage(),
+      turn_count: 1,
+      created_at: 0,
+      updated_at: 0,
+    });
+    expect(get("b1")?.thinking, "the handshake's own-turn fact").toBe(true);
+  });
+
+  it("holds nothing for a busy chat the store already holds, which adopts the turn at once", () => {
+    setSessions([makeSession("a")]);
+    fireConnected({ busy_chats: ["a"] });
+    expect(get("a")?.thinking).toBe(true);
+    expect(takeHandshakeBusy("a"), "nothing left for a later row of it").toBe(false);
+  });
+
+  it("drops what it held when a newer handshake no longer names the chat", () => {
+    setSessions([]);
+    fireConnected({ busy_chats: ["b1"] });
+    fireConnected({ busy_chats: [] });
+    upsertHeader({
+      id: "b1",
+      name: "b1",
+      run: IDLE_RUN,
+      usage: defaultUsage(),
+      turn_count: 1,
+      created_at: 0,
+      updated_at: 0,
+    });
+    expect(get("b1")?.thinking).toBe(false);
   });
 });
 

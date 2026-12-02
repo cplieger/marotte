@@ -36,6 +36,7 @@ import { clearTurnState } from "./turn-teardown.js";
 import { newerRun } from "./run-order.js";
 import { framedSince, headerFrameMark } from "./header-frames.js";
 import { observeStamp } from "./subject-versions.js";
+import { takeHandshakeBusy } from "./handshake-busy.js";
 import { mergeOpenTails } from "./open-tails.js";
 import { settleWorkflowMessages, turnsInOrder } from "./workflow-delivery.js";
 import type { Entry, OpenEntry, SubjectStamp } from "./wire/types.gen.js";
@@ -572,7 +573,7 @@ async function readChatList(signal?: AbortSignal): Promise<boolean> {
       // `store.ts` `derivedHasMore`, over the count the server just sent and whatever window is
       // carried over above.
       has_more: derivedHasMore(h.turn_count, existing?.turn_order.length ?? 0),
-      thinking: existing?.thinking ?? false,
+      thinking: existing?.thinking ?? takeHandshakeBusy(h.id),
       working_label: existing?.working_label ?? "Thinking",
       ...(existing?.steers !== undefined && { steers: existing.steers }),
       // Every OTHER client-only projection is a pure carry-over: the server sends none of them, so

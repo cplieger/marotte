@@ -904,6 +904,134 @@ describe("history: a Bot's row", () => {
     ]);
   });
 
+  /** A delete dispatch whose outcome waits for its `answer`. */
+  function heldDelete(): {
+    handle: ReturnType<typeof deleteHandle>;
+    answer: (o: DeleteOutcome) => void;
+  } {
+    let answer = (_o: DeleteOutcome): void => undefined;
+    const outcome = new Promise<DeleteOutcome>((r) => (answer = r));
+    const handle = Object.assign(Promise.resolve(null), { outcome });
+    return { handle, answer };
+  }
+  const digest = { ...botRecord, chat_id: "c-bot-d", title: "Digest", updated_at: 2300 };
+  const pressDelete = (key: string): void => {
+    rowOf(key).querySelector<HTMLElement>("[data-history-delete]")!.click();
+  };
+  const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+  it.each([
+    ["bot_changed", { message: "changed", status: 409, code: "bot_changed" }],
+    [
+      "close_impact_changed",
+      { message: "changed", status: 409, code: "close_impact_changed", cause: { chats: [] } },
+    ],
+  ])(
+    "asks nothing for an earlier Bot whose %s answer lands while a later Delete asks",
+    async (_name, error) => {
+      const held = heldDelete();
+      deleteChatDispatch.mockImplementationOnce(() => held.handle);
+      let answerDigest = (_yes: boolean): void => undefined;
+      confirmMock
+        .mockImplementationOnce(() => Promise.resolve(true))
+        .mockImplementationOnce(() => new Promise<boolean>((r) => (answerDigest = r)));
+      await render({ sessions: [botRecord, digest], runs: [] });
+      pressDelete("b:c-bot-r");
+      await vi.waitFor(() => {
+        expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+      });
+      pressDelete("b:c-bot-d");
+      await vi.waitFor(() => {
+        expect(confirmMock).toHaveBeenCalledTimes(2);
+      });
+      held.answer({ status: "error", error });
+      await tick();
+      await tick();
+      expect(
+        confirmMock,
+        "Weekly report's conflict asks nothing over Digest",
+      ).toHaveBeenCalledTimes(2);
+      expect(loadBotDispatch.mock.calls.map((c) => c[0])).toEqual(["c-bot-r", "c-bot-d"]);
+      answerDigest(true);
+      await vi.waitFor(() => {
+        expect(deleteChatDispatch).toHaveBeenCalledTimes(2);
+      });
+      expect(deleteChatDispatch.mock.calls.map((c) => c[0].id)).toEqual(["c-bot-r", "c-bot-d"]);
+    },
+  );
+
+  it("asks nothing for an earlier Bot whose re-read after a conflict lands while a later Delete asks", async () => {
+    deleteChatDispatch.mockImplementationOnce(() =>
+      deleteHandle({
+        status: "error",
+        error: { message: "changed", status: 409, code: "bot_changed" },
+      }),
+    );
+    let rereadWeekly = (_s: BotSetup | null): void => undefined;
+    loadBotDispatch
+      .mockImplementationOnce(() => Promise.resolve(botSetup(1, null)))
+      .mockImplementationOnce(() => new Promise<BotSetup | null>((r) => (rereadWeekly = r)))
+      .mockImplementationOnce(() => Promise.resolve(botSetup(2, null)));
+    let answerDigest = (_yes: boolean): void => undefined;
+    confirmMock
+      .mockImplementationOnce(() => Promise.resolve(true))
+      .mockImplementationOnce(() => new Promise<boolean>((r) => (answerDigest = r)));
+    await render({ sessions: [botRecord, digest], runs: [] });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(loadBotDispatch).toHaveBeenCalledTimes(2);
+    });
+    pressDelete("b:c-bot-d");
+    await vi.waitFor(() => {
+      expect(confirmMock).toHaveBeenCalledTimes(2);
+    });
+    rereadWeekly(botSetup(3, null));
+    await tick();
+    await tick();
+    expect(confirmMock.mock.calls.map((c) => c[0].body)).toEqual([
+      '"Weekly report" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule.',
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules.',
+    ]);
+    answerDigest(false);
+    await tick();
+    expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again when the toast's Retry meets a Bot changed since the confirm", async () => {
+    deleteChatDispatch
+      .mockImplementationOnce(() =>
+        deleteHandle({ status: "error", error: { message: "offline", code: "network" } }),
+      )
+      .mockImplementationOnce(() =>
+        deleteHandle({
+          status: "error",
+          error: { message: "changed", status: 409, code: "bot_changed" },
+        }),
+      )
+      .mockImplementationOnce(() => deleteHandle(deleted));
+    const changed = botSetup(3, null);
+    loadBotDispatch
+      .mockImplementationOnce(() => Promise.resolve(botSetup(1, null)))
+      .mockImplementationOnce(() =>
+        Promise.resolve({ ...changed, bot: { ...changed.bot!, spec_version: 2 } }),
+      );
+    await render({ sessions: [botRecord], runs: [] });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(actionNotice).toHaveBeenCalledTimes(1);
+    });
+    const retry = actionNotice.mock.calls[0]?.[3] as { onClick: () => void } | undefined;
+    expect(retry, "a network failure offers Retry").toBeDefined();
+    retry?.onClick();
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(3);
+    });
+    expect(confirmMock.mock.calls.map((c) => c[0].body).at(-1)).toBe(
+      "This Bot changed since you were asked. Deleting removes this Bot's 3 rules.",
+    );
+    expect(deleteChatDispatch.mock.calls.map((c) => c[0].specVersion)).toEqual([1, 1, 2]);
+  });
+
   it("asks a chat's question for a chat, reading no Bot", async () => {
     await render({ sessions: [ownedRow], runs: [] });
     rowOf("s:sess_owned").querySelector<HTMLElement>("[data-history-delete]")!.click();

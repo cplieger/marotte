@@ -2315,8 +2315,8 @@ function paintBotRows(): void {
 let releaseBotTick: (() => void) | null = null;
 
 /** Hold the minute tick while a Bot row is open, and repaint the Bot rows when a Bot's session
- *  (its header or its `thinking`), its transcript version (a turn opening or closing) or the Clock
- *  choice moves. */
+ *  (its header or its `thinking`), its transcript version (which every entry moves, a turn
+ *  opening, closing or repaired in place among them) or the Clock choice moves. */
 function watchBotRows(s: State): void {
   watchClock();
   let open = false;

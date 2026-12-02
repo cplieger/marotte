@@ -89,7 +89,7 @@ async function askDelete(
     confirmLabel: "Delete",
     variant: "destructive",
   });
-  return ok && deleteChatAsked(chatID, title, stops.impact, setup?.bot?.spec_version);
+  return ok && deleteChatAsked(intent, chatID, title, stops.impact, setup?.bot?.spec_version);
 }
 
 /** `confirmDeleteChat` for a caller holding no run list: reads `/api/sessions` for the runs the
@@ -109,9 +109,10 @@ export async function deleteClosedChat(
 
 /** Send the delete with what the confirm named: the work it stops in the chats under its tabs and, for a Bot whose
  *  setup was read, the spec version its rule count came from. A stale confirm (another device changed either) asks
- *  again, and each answer is a person's, so the loop needs no cap. The tab is not closed here: the membership
- *  coordinator closes tabs for a deleted chat under the same lock. */
+ *  again unless a later press (`intent`) has asked since, and each answer is a person's, so the loop needs no cap.
+ *  The tab is not closed here: the membership coordinator closes tabs for a deleted chat under the same lock. */
 async function deleteChatAsked(
+  intent: number,
   chatID: string,
   title: string,
   named: CloseImpact,
@@ -126,7 +127,13 @@ async function deleteChatAsked(
       return outcome.status === "success";
     }
     if (outcome.error.code === BOT_CHANGED) {
+      if (intent !== latestIntent) {
+        return false;
+      }
       const setup = await loadBotSetup.dispatch(chatID);
+      if (intent !== latestIntent) {
+        return false;
+      }
       const yes = await confirm({
         title: `Delete "${title}" anyway?`,
         body: `This Bot changed since you were asked.${botHoldings(setup)}`,
@@ -142,15 +149,20 @@ async function deleteChatAsked(
     const server = serverImpactOf(outcome.error);
     if (server === undefined) {
       if (outcome.error.code !== "cancelled") {
+        // The Retry is a press of its own, so it goes through the same re-asks as the first send.
+        const sent = { impact, specVersion };
         const retry = retryNetwork(outcome.error)
           ? {
               onClick: () => {
-                void deleteChatAction.dispatch(args);
+                void deleteChatAsked(++latestIntent, chatID, title, sent.impact, sent.specVersion);
               },
             }
           : undefined;
         actionNotice(chatID, `Could not delete chat: ${outcome.error.message}`, "error", retry);
       }
+      return false;
+    }
+    if (intent !== latestIntent) {
       return false;
     }
     const again = deleteStopsWork(descendantChatsOf(chatID), { sent: impact, server });
