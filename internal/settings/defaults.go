@@ -1,5 +1,5 @@
-// Defaults and the known-keys set for marotte's `<configDir>/config.json`. Unknown keys are
-// warned about, never rejected, because a preference file gains keys per release.
+// Defaults and the known-keys set for marotte's `<configDir>/config.json`. A PATCH refuses a key
+// outside KnownKeys; an editor save keeps it and warns.
 
 package settings
 
