@@ -84,11 +84,8 @@ var allowedKiroSettings = map[string]settingMeta{
 	// cleanup.periodDays is NOT here: marotte owns chat retention and pins kiro-cli's purge off.
 	"chat.disableInheritingDefaultResources": {Kind: settingBool, Seed: kiroFalse},
 	// No Seed: unset is KAS's own default, which a new chat then opens on.
-	kiroDefaultModelKey: {Kind: settingModel},
+	marotte.KiroDefaultModelKey: {Kind: settingModel},
 }
-
-// kiroDefaultModelKey is kiro-cli's saved default model, the one a new chat opens on (agent.Settings.DefaultModel).
-const kiroDefaultModelKey = "chat.defaultModel"
 
 func safeKiroSetting(k string) string {
 	if _, ok := allowedKiroSettings[k]; ok {

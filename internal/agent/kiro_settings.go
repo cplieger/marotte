@@ -28,9 +28,6 @@ func kiroSettingsPath() string {
 // kiro-cli resolves over the global file's.
 const workspaceKiroSettingsFile = ".kiro/settings/cli.json"
 
-// kiroDefaultModelKey is kiro-cli's saved default model for a new chat.
-const kiroDefaultModelKey = "chat.defaultModel"
-
 // cachedField reads one JSON value, costing one os.Stat once warm. Staleness checks mtime, inode
 // and size: kiro-cli publishes cli.json by rename, so no single signal catches every rewrite.
 type cachedField[T any] struct {
@@ -104,8 +101,8 @@ func newDefaultModelFields(workDir string) defaultModelFields {
 		ws = filepath.Join(workDir, filepath.FromSlash(workspaceKiroSettingsFile))
 	}
 	return defaultModelFields{
-		workspace: newCachedField(ws, kiroDefaultModelKey, ""),
-		global:    newCachedField(kiroSettingsPath(), kiroDefaultModelKey, ""),
+		workspace: newCachedField(ws, marotte.KiroDefaultModelKey, ""),
+		global:    newCachedField(kiroSettingsPath(), marotte.KiroDefaultModelKey, ""),
 	}
 }
 

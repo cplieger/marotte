@@ -222,3 +222,6 @@ type EffectiveSettings struct {
 
 // KiroHookStatusKey is kiro-cli's Show hook status setting, the key EffectiveSettings.HookStatusShown mirrors.
 const KiroHookStatusKey = "hooks.showStatus"
+
+// KiroDefaultModelKey is kiro-cli's saved default model, the one a new chat opens on; unset is KAS's own default.
+const KiroDefaultModelKey = "chat.defaultModel"

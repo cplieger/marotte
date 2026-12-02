@@ -3,6 +3,7 @@
 import { describe, it, expect } from "vitest";
 import indexHtml from "../static/index.html?raw";
 import settingsSrc from "./settings.ts?raw";
+import settingsActionsSrc from "./actions/settings.ts?raw";
 import { settingsPayload } from "./__test-helpers__/settings.js";
 
 /** Every field of the settings payload the client reads. */
@@ -126,14 +127,16 @@ describe("per-setting save slots (static/index.html)", () => {
     }
   });
 
-  it("names a kiro-cli setting settings.ts writes for every dotted key", () => {
+  it("names a kiro-cli setting the client writes for every dotted key", () => {
     for (const key of EXPECTED_KEYS) {
       if (!key.includes(".")) {
         continue;
       }
-      // An experimentalFlags row, or the Default model row's key constant.
-      const named = [`key: "${key}"`, `_KEY = "${key}"`].some((s) => settingsSrc.includes(s));
-      expect(named, `${key} must be a kiro-cli setting settings.ts writes`).toBe(true);
+      // An experimentalFlags row in settings.ts, or the Default model row's key constant, which the
+      // action that writes it (actions/settings.ts) declares.
+      const named =
+        settingsSrc.includes(`key: "${key}"`) || settingsActionsSrc.includes(`_KEY = "${key}"`);
+      expect(named, `${key} must be a kiro-cli setting the client writes`).toBe(true);
     }
   });
 

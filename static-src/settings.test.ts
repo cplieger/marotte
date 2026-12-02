@@ -41,6 +41,7 @@ vi.mock("./actions/index.js", () => ({
   retryNetwork: vi.fn(),
 }));
 vi.mock("./actions/settings.js", () => ({
+  DEFAULT_MODEL_KEY: "chat.defaultModel",
   saveSteering: {},
   logout: {},
   setKiroSetting: { dispatch: (...a: unknown[]) => H.mockKiroDispatch(...a) },

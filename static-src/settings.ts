@@ -44,7 +44,13 @@ import type { SignInState } from "./wire/types.gen.js";
 import { initNotificationToggles } from "./settings-notifications.js";
 
 import { showSaving, showSaved, showError } from "./save-indicator.js";
-import { logout, setDefaultModel, setEngineHeap, setKiroSetting } from "./actions/settings.js";
+import {
+  DEFAULT_MODEL_KEY,
+  logout,
+  setDefaultModel,
+  setEngineHeap,
+  setKiroSetting,
+} from "./actions/settings.js";
 import { runDiagnostics } from "./actions/tools.js";
 import { bindLoadingState, registerCleanup } from "./actions/index.js";
 import { initSteeringEditor, loadSteeringDoc } from "./settings-steering.js";
@@ -752,9 +758,6 @@ interface KiroSettingsPayload {
   settings?: Record<string, string>;
   pinned?: Record<string, string>;
 }
-
-/** kiro-cli's saved default model, the one a new chat opens on; unset is Kiro's own default. */
-const DEFAULT_MODEL_KEY = "chat.defaultModel";
 
 /** What the Default model row shows: the saved model ("" for Kiro default) and the workspace file
  *  pinning it ("" when none does). */

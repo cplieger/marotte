@@ -105,15 +105,15 @@ func (s *Server) readKiroSettings(w http.ResponseWriter, r *http.Request) {
 // overlayDefaultModelPin reports the workspace's chat.defaultModel when the workspace pins it, since the global
 // value kiro-cli lists is not the one this workspace's chats open on, and answers the pin's file by key.
 func (s *Server) overlayDefaultModelPin(out map[string]string) map[string]string {
-	if _, asked := out[kiroDefaultModelKey]; !asked || s.defaultModels == nil {
+	if _, asked := out[marotte.KiroDefaultModelKey]; !asked || s.defaultModels == nil {
 		return nil
 	}
 	model, file := s.defaultModels.DefaultModelPin()
 	if file == "" {
 		return nil
 	}
-	out[kiroDefaultModelKey] = model
-	return map[string]string{kiroDefaultModelKey: file}
+	out[marotte.KiroDefaultModelKey] = model
+	return map[string]string{marotte.KiroDefaultModelKey: file}
 }
 
 // overlayHeldKiroPrefs reports the user's own value for each setting a lock

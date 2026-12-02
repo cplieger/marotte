@@ -60,6 +60,9 @@ export const logout = apiAction<
   error: (_args, err) => serverSentence(err) ?? "Could not sign out",
 });
 
+/** kiro-cli's saved default model, the one a new chat opens on; unset is Kiro's own default. */
+export const DEFAULT_MODEL_KEY = "chat.defaultModel";
+
 /** Write kiro-cli's chat.defaultModel, the model a new chat opens on; "" deletes it, so Kiro's own default applies.
  *  The server's sentence says why it refused: a model the account is not offered (400) or a workspace pin (409). */
 export const setDefaultModel = apiAction<{ model: string }>({
@@ -69,7 +72,7 @@ export const setDefaultModel = apiAction<{ model: string }>({
   request: ({ model }) => ({
     method: "PUT",
     path: "/api/kiro-settings",
-    body: { key: "chat.defaultModel", value: model },
+    body: { key: DEFAULT_MODEL_KEY, value: model },
   }),
   error: (_args, err) => serverSentence(err) ?? "Could not save the default model",
 });
