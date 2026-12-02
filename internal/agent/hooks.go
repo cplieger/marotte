@@ -22,6 +22,7 @@ import (
 	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/steering"
 )
 
 // hookCallTimeout bounds a list or setEnabled round-trip, the wait for the engine included, extended through an
@@ -275,8 +276,8 @@ func (st *Settings) handleHookSetEnabled(w http.ResponseWriter, r *http.Request)
 				return engineReply{write: func(w http.ResponseWriter) { writeHookResultErr(w, res) }}
 			}
 			// A write outside marotte between the check and KAS's read could have put another
-			// entry at the index: the page is told, so it reads the list again.
-			if !st.hookEntryIs(file, index, body.Entry) {
+			// entry at the index, or set the flag back: the page is told, so it reads the list again.
+			if !st.hookWritten(file, index, body.Entry, body.Enabled) {
 				return engineReply{write: writeHookChanged, applied: true}
 			}
 			return engineReply{write: httpserver.OK, applied: true}
@@ -291,6 +292,16 @@ func (st *Settings) hookEntryIs(file string, index int, claim string) bool {
 	}
 	ids, err := readHookEntries(st.lifecycle.workDir, file)
 	return err == nil && hookEntryAt(ids, index) == claim
+}
+
+// hookWritten reports whether entry index of file is still the claimed one with enabled set.
+func (st *Settings) hookWritten(file string, index int, claim string, enabled bool) bool {
+	data, err := readHookFile(st.lifecycle.workDir, file)
+	if err != nil || hookEntryAt(steering.HookEntryIDs(data), index) != claim {
+		return false
+	}
+	got, ok := hookEnabledAt(data, index)
+	return ok && got == enabled
 }
 
 func writeHookChanged(w http.ResponseWriter) {

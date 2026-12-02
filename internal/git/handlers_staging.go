@@ -197,9 +197,17 @@ func (h *Handler) handleDiscard(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only the unstaged side goes, as the page's confirm says: `checkout --` restores the worktree
 	// from the index, so a staged change, a staged rename the page cannot list included, stays.
-	tracked, untracked := splitTrackedUntracked(ctx, dir, files)
-	slog.Info("git discard", "repo", body.Repo, "tracked_count", len(tracked), "untracked_count", len(untracked))
+	tracked, untracked, conflicted := splitTrackedUntracked(ctx, dir, files)
+	slog.Info("git discard", "repo", body.Repo, "tracked_count", len(tracked), "untracked_count", len(untracked),
+		"conflicted_count", len(conflicted))
 	var errs []string
+	if len(conflicted) > 0 {
+		args := append([]string{subCheckout, refHEAD, "--"}, conflicted...)
+		if out, err := gitCmd(ctx, dir, args...); err != nil {
+			slog.Warn("git discard conflicted checkout failed", "repo", body.Repo, "count", len(conflicted), "error", err, "out", logField(out))
+			errs = append(errs, subCheckout+": "+cmdFailure(out, err))
+		}
+	}
 	if len(tracked) > 0 {
 		args := append([]string{subCheckout, "--"}, tracked...)
 		if out, err := gitCmd(ctx, dir, args...); err != nil {

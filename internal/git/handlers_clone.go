@@ -291,6 +291,7 @@ func (h *Handler) handleReclone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
+	defer h.locks.lock(dir)()
 	if dir == h.workDir {
 		httpreply.BadRequest(w, "cannot re-clone workspace root")
 		return

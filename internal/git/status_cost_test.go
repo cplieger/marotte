@@ -13,8 +13,8 @@ import (
 // statusCosts is what the git status summary costs the server per scan of tests/perf/synth's repositories, 3 at x1
 // with 20 changed files each. A change that moves one by design rewrites its entry in the same diff.
 var statusCosts = map[string]testsupport.Cost{
-	"git status summary x1":  {Allocs: 597, Bytes: 126453},
-	"git status summary x10": {Allocs: 5723, Bytes: 1248147},
+	"git status summary x1":  {Allocs: 771, Bytes: 162768},
+	"git status summary x10": {Allocs: 7428, Bytes: 1606343},
 }
 
 // writeSynthRepos writes fixtures.py's repositories under work: each 40 tracked files, then 20 changes, a quarter

@@ -1858,7 +1858,7 @@ func TestSplitTrackedUntracked_ParsesFixture(t *testing.T) {
 	}
 	ctx := t.Context()
 
-	tracked, untracked := splitTrackedUntracked(ctx, workDir, []string{"README.md", "new.txt"})
+	tracked, untracked, _ := splitTrackedUntracked(ctx, workDir, []string{"README.md", "new.txt"})
 	if len(tracked) != 1 || tracked[0] != "README.md" {
 		t.Errorf("tracked = %v, want [README.md]", tracked)
 	}
@@ -1866,12 +1866,12 @@ func TestSplitTrackedUntracked_ParsesFixture(t *testing.T) {
 		t.Errorf("untracked = %v, want [new.txt]", untracked)
 	}
 
-	tracked, untracked = splitTrackedUntracked(ctx, workDir, []string{"ghost.go"})
+	tracked, untracked, _ = splitTrackedUntracked(ctx, workDir, []string{"ghost.go"})
 	if len(tracked) != 0 || len(untracked) != 0 {
 		t.Errorf("unknown-file: tracked=%v untracked=%v, want both empty", tracked, untracked)
 	}
 
-	tracked, untracked = splitTrackedUntracked(ctx, t.TempDir(), []string{"anything"})
+	tracked, untracked, _ = splitTrackedUntracked(ctx, t.TempDir(), []string{"anything"})
 	if tracked != nil || untracked != nil {
 		t.Errorf("non-repo: tracked=%v untracked=%v, want nil,nil", tracked, untracked)
 	}
@@ -3410,17 +3410,18 @@ func TestHandleCheckout_KeepsAnIgnoredLocalFile(t *testing.T) {
 	runGit(t, dir, "switch", "-q", "main")
 	writeCommit(t, dir, ".gitignore", "local.env\n", "ignore local.env")
 	writeFileT(t, dir, "local.env", "mine\n")
+	runGit(t, dir, "update-ref", "refs/remotes/origin/target", "target")
 	h := newTestHandler(t, dir)
-	for _, ref := range []string{"refs/heads/target"} {
+	for _, ref := range []string{"refs/heads/target", "refs/remotes/origin/target", "origin/target"} {
 		if got := postCheckout(t, h, ref); !strings.Contains(got, `"error"`) {
 			t.Errorf("switch to %s: %s, want a refusal", ref, got)
 		}
-	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "local.env")); string(b) != "mine\n" {
-		t.Errorf("local.env = %q, want it kept", b)
-	}
-	if head := strings.TrimSpace(runGitOut(t, dir, "symbolic-ref", "--short", "HEAD")); head != "main" {
-		t.Errorf("HEAD = %q, want main", head)
+		if b, _ := os.ReadFile(filepath.Join(dir, "local.env")); string(b) != "mine\n" {
+			t.Errorf("after %s local.env = %q, want it kept", ref, b)
+		}
+		if head := strings.TrimSpace(runGitOut(t, dir, "symbolic-ref", "--short", "HEAD")); head != "main" {
+			t.Errorf("after %s HEAD = %q, want main", ref, head)
+		}
 	}
 }
 
@@ -3513,5 +3514,52 @@ func TestHandleBranches_LongRefsDifferingInTheMiddleAreTold(t *testing.T) {
 	one, two := names["refs/heads/"+head+"one"+tail], names["refs/heads/"+head+"two"+tail]
 	if one == "" || one == two || !strings.Contains(one, "one") || !strings.Contains(two, "two") {
 		t.Errorf("names do not tell the refs apart:\n%q\n%q", one, two)
+	}
+}
+
+// A conflicted path has no clean index side to restore from, so Discard takes it back to HEAD.
+func TestHandleDiscard_RestoresAConflictedPathToHEAD(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	runGit(t, dir, "switch", "-q", "-c", "other")
+	writeCommit(t, dir, "README.md", "other\n", "other side")
+	runGit(t, dir, "switch", "-q", "main")
+	writeCommit(t, dir, "README.md", "main\n", "main side")
+	cmd := exec.Command("git", "-c", "user.email=t@x", "-c", "user.name=t", "merge", "other")
+	cmd.Dir = dir
+	_ = cmd.Run()
+	h := newTestHandler(t, dir)
+	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"README.md"}, "snapshot": snapshotOf(t, dir)})
+	if strings.Contains(got, `"error"`) {
+		t.Fatalf("discard: %s", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "main\n" {
+		t.Errorf("README.md = %q, want HEAD's", b)
+	}
+}
+
+// The snapshot covers what the worktree holds: a file edited again after the page showed it moves
+// the snapshot, so a Discard claiming the old one refuses and the later edit survives.
+func TestHandleDiscard_RefusesAFileEditedSinceItWasShown(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "first edit\n")
+	writeFileT(t, dir, "new.txt", "a\n")
+	shown := snapshotOf(t, dir)
+	time.Sleep(10 * time.Millisecond)
+	writeFileT(t, dir, "README.md", "first edit\nsecond edit\n")
+	h := newTestHandler(t, dir)
+	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"README.md"}, "snapshot": shown})
+	if !strings.Contains(got, codeStatusChanged) {
+		t.Errorf("discard: %s, want %s", got, codeStatusChanged)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "first edit\nsecond edit\n" {
+		t.Errorf("README.md = %q, want the later edit kept", b)
+	}
+	shown = snapshotOf(t, dir)
+	time.Sleep(10 * time.Millisecond)
+	writeFileT(t, dir, "new.txt", "a\nb\n")
+	if snapshotOf(t, dir) == shown {
+		t.Error("appending to an untracked file kept the snapshot")
 	}
 }

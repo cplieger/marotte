@@ -7,6 +7,7 @@ package agent
 // entry toggled.
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -23,8 +24,8 @@ const maxHookFileBytes = 1 << 20
 // errHookFileOutOfReach is a hook id naming a file outside the two hook folders.
 var errHookFileOutOfReach = errors.New("hook file is outside the hook folders")
 
-// hookFileLocks orders marotte's own reads and toggles of one hook file, so a check and the write
-// it guards are never split by another toggle.
+// hookFileLocks orders marotte's toggles of one hook file, so a check and the write it guards are
+// never split by another toggle. The list read takes no lock: it only reports.
 type hookFileLocks struct {
 	m sync.Map // abs path -> *sync.Mutex
 }
@@ -47,9 +48,32 @@ func hookFileOf(kasID string) (file string, index int, ok bool) {
 	return file, index, true
 }
 
-// readHookEntries reads abs and answers its entries' identities. abs must be a .json file directly
-// in workDir's or HOME's .kiro/hooks folder, read through that folder's root so no link leads out.
+// readHookEntries reads abs and answers its entries' identities (readHookFile).
 func readHookEntries(workDir, abs string) ([]string, error) {
+	data, err := readHookFile(workDir, abs)
+	if err != nil {
+		return nil, err
+	}
+	return steering.HookEntryIDs(data), nil
+}
+
+// hookEnabledAt is entry index's enabled flag in a hook document, true when the entry sets none
+// (KAS's default); ok is false when there is no such entry.
+func hookEnabledAt(data []byte, index int) (enabled, ok bool) {
+	var doc struct {
+		Hooks []struct {
+			Enabled *bool `json:"enabled"`
+		} `json:"hooks"`
+	}
+	if json.Unmarshal(data, &doc) != nil || index < 0 || index >= len(doc.Hooks) {
+		return false, false
+	}
+	return doc.Hooks[index].Enabled == nil || *doc.Hooks[index].Enabled, true
+}
+
+// readHookFile reads abs, which must be a .json file directly in workDir's or HOME's .kiro/hooks
+// folder, through that folder's root so no link leads out.
+func readHookFile(workDir, abs string) ([]byte, error) {
 	dir, name := filepath.Split(filepath.Clean(abs))
 	if !strings.HasSuffix(name, ".json") || !hookFolder(workDir, filepath.Clean(dir)) {
 		return nil, errHookFileOutOfReach
@@ -64,11 +88,7 @@ func readHookEntries(workDir, abs string) ([]string, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxHookFileBytes))
-	if err != nil {
-		return nil, err
-	}
-	return steering.HookEntryIDs(data), nil
+	return io.ReadAll(io.LimitReader(f, maxHookFileBytes))
 }
 
 // hookFolder reports whether dir is workDir's or HOME's .kiro/hooks folder.

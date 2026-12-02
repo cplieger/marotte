@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/cplieger/marotte/internal/logsafe"
 )
@@ -56,17 +57,46 @@ func readStatus(ctx context.Context, dir string) (porcelainStatus, error) {
 		return porcelainStatus{Branch: headBranch(dir)}, err
 	}
 	st := parsePorcelainV2(raw)
-	st.Snapshot = statusSnapshotID(raw)
+	st.Snapshot = statusSnapshotID(raw, worktreeFacts(dir, st.Files))
 	return st, nil
+}
+
+// worktreeFacts is what the worktree holds for each path with an unstaged change, which the status
+// records do not carry: its size, modification time and inode, or that it is gone. A file edited
+// again after a status read moves them, so the snapshot names the bytes the page showed.
+func worktreeFacts(dir string, files []gitFile) []byte {
+	var out []byte
+	for i := range files {
+		f := &files[i]
+		if f.Staged {
+			continue
+		}
+		out = append(out, f.Path...)
+		out = append(out, 0)
+		info, err := os.Lstat(filepath.Join(dir, f.Path)) // #nosec G703 -- a path git status listed under dir, only stat'ed
+		if err != nil {
+			out = append(out, '-')
+			continue
+		}
+		out = strconv.AppendInt(out, info.Size(), 10)
+		out = append(out, ':')
+		out = strconv.AppendInt(out, info.ModTime().UnixNano(), 10)
+		if sys, ok := info.Sys().(*syscall.Stat_t); ok {
+			out = append(out, ':')
+			out = strconv.AppendUint(out, sys.Ino, 10)
+		}
+		out = append(out, 0)
+	}
+	return out
 }
 
 // statusSnapshotID names the tree one `git status` saw, from its raw bytes: HEAD's commit
 // (`# branch.oid`) and branch, and every entry with its HEAD and index object names, so the
 // index content, the changed and untracked paths and their kinds all move it, a path JSON cannot
-// carry included. The upstream, ahead/behind and stash headers are left out, so a background fetch
+// carry included; worktree holds worktreeFacts, so a further edit to a changed file moves it too. The upstream, ahead/behind and stash headers are left out, so a background fetch
 // or a stash count never invalidates a claim. Every whole-tree action presents the one its page
 // rendered (claimStatus).
-func statusSnapshotID(raw []byte) string {
+func statusSnapshotID(raw, worktree []byte) string {
 	sum := sha256.New()
 	var prefix [24]byte
 	for rec := range bytes.SplitSeq(raw, []byte{0}) {
@@ -78,6 +108,7 @@ func statusSnapshotID(raw []byte) string {
 		_, _ = sum.Write(append(strconv.AppendInt(prefix[:0], int64(len(rec)), 10), ':'))
 		_, _ = sum.Write(rec)
 	}
+	_, _ = sum.Write(worktree)
 	var out [sha256.Size]byte
 	return hex.EncodeToString(sum.Sum(out[:0])[:16])
 }

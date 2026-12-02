@@ -76,13 +76,14 @@ func appendStatusEntries(files []gitFile, x, y byte, path, orig string) []gitFil
 }
 
 // splitTrackedUntracked partitions the given file list by its unstaged change in the current git
-// status: tracked (checkout --, from the index) and untracked (clean -fd). A path with no unstaged
-// change is in neither, so its staged change stays. A failed status call yields two empty
-// buckets, which makes the caller's discard a no-op rather than a guess.
-func splitTrackedUntracked(ctx context.Context, dir string, files []string) (tracked, untracked []string) {
+// status: tracked (checkout --, from the index), untracked (clean -fd) and conflicted (an unmerged
+// path, which has no clean index side, so it goes back to HEAD). A path with no unstaged change is
+// in none, so its staged change stays. A failed status call yields empty buckets, which makes the
+// caller's discard a no-op rather than a guess.
+func splitTrackedUntracked(ctx context.Context, dir string, files []string) (tracked, untracked, conflicted []string) {
 	st, err := readStatus(ctx, dir)
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	wanted := make(map[string]bool, len(files))
 	for _, f := range files {
@@ -94,11 +95,14 @@ func splitTrackedUntracked(ctx context.Context, dir string, files []string) (tra
 			continue
 		}
 		seen[f.Path] = true
-		if f.Status == "?" {
+		switch f.Status {
+		case "?":
 			untracked = append(untracked, f.Path)
-		} else {
+		case "U":
+			conflicted = append(conflicted, f.Path)
+		default:
 			tracked = append(tracked, f.Path)
 		}
 	}
-	return tracked, untracked
+	return tracked, untracked, conflicted
 }

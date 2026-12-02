@@ -89,10 +89,11 @@ function commitLabel(stagedCount: number): string {
 }
 
 /**
- * Brings `repo`'s commit button to a newer status while its box keeps focus, which defers the repaint: the label and
- * the snapshot the press claims move together, so the button always says what the commit writes.
+ * Brings `repo`'s commit button's count to a newer status while its box keeps focus, which defers the repaint. The
+ * snapshot the press claims stays the one the list above it was rendered from, so a press before the repaint is
+ * refused when the tree moved, and the page reads it again.
  */
-export function updateCommitArea(repo: string, stagedCount: number, snapshot: string): void {
+export function updateCommitArea(repo: string, stagedCount: number): void {
   const btn = liveBox(repo)
     ?.closest(".git-commit-area")
     ?.querySelector<HTMLButtonElement>(".git-commit-btn");
@@ -100,7 +101,6 @@ export function updateCommitArea(repo: string, stagedCount: number, snapshot: st
     return;
   }
   btn.textContent = commitLabel(stagedCount);
-  btn.dataset["snapshot"] = snapshot;
 }
 
 /** The box on screen for `repo`: a repaint during a press replaces the one the press was built with. */
@@ -211,7 +211,7 @@ export function renderCommitArea(
     { type: "button", className: "btn-small btn-primary git-commit-btn" },
     commitLabel(stagedCount),
   ) as HTMLButtonElement;
-  // The snapshot the label describes; refreshed with it while the box keeps focus (updateCommitArea).
+  // The snapshot of the status this area was rendered from, which the press claims (updateCommitArea leaves it).
   commit.dataset["snapshot"] = r.snapshot ?? "";
   row.appendChild(
     deps.press(commit, r.repo, "commit", async () => {

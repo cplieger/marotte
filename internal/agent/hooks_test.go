@@ -303,7 +303,7 @@ func TestHookSetEnabled_WritesOnlyTheEntryThePageShowed(t *testing.T) {
 	file, shown := writeHookFile(t, work, "greet.json", hookDocOne)
 	h, _, br := newTestHubIn(work)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	br.setCallResult(methodKiroHooksSetEnabled, json.RawMessage(`{"success":true}`))
+	kasWritesTheFlag(t, br, func([]byte) {})
 
 	// Another definition now sits at index 0 (a timeout differs, which KAS's list leaves out).
 	if err := os.WriteFile(file, []byte(strings.Replace(hookDocOne, `"trigger"`, `"timeout":60,"trigger"`, 1)), 0o600); err != nil {
@@ -359,4 +359,59 @@ func (b *fakeBridge) callCount(method string) int {
 		}
 	}
 	return n
+}
+
+// kasWritesTheFlag has the fake engine answer setEnabled as KAS does: it sets hooks[N].enabled in
+// the file the id names, after before has run on the file's bytes as another writer would.
+func kasWritesTheFlag(t *testing.T, br *fakeBridge, before func(data []byte)) {
+	t.Helper()
+	br.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method != methodKiroHooksSetEnabled {
+			return nil, nil, false
+		}
+		id, _ := params["hookId"].(string)
+		file, index, ok := hookFileOf(id)
+		data, err := os.ReadFile(file)
+		if !ok || err != nil {
+			return json.RawMessage(`{"success":false,"code":"write_error"}`), nil, true
+		}
+		before(data)
+		data, _ = os.ReadFile(file)
+		var doc map[string]any
+		if json.Unmarshal(data, &doc) != nil {
+			return json.RawMessage(`{"success":false,"code":"write_error"}`), nil, true
+		}
+		hooks, _ := doc["hooks"].([]any)
+		entry, _ := hooks[index].(map[string]any)
+		entry["enabled"] = params["enabled"]
+		out, _ := json.Marshal(doc)
+		if err := os.WriteFile(file, out, 0o600); err != nil {
+			t.Error(err)
+		}
+		return json.RawMessage(`{"success":true}`), nil, true
+	}
+}
+
+// A writer outside marotte that swaps the entries between the check and KAS's write leaves the
+// toggled flag on another entry: the server reads the file again and says the hook changed.
+func TestHookSetEnabled_ReportsASwapBetweenTheCheckAndTheWrite(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	two := `{"version":"v1","hooks":[` +
+		`{"name":"a","trigger":"Manual","action":{"type":"command","command":"x"}},` +
+		`{"name":"b","trigger":"Manual","action":{"type":"command","command":"y"}}]}`
+	file, shown := writeHookFile(t, work, "two.json", two)
+	h, _, br := newTestHubIn(work)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	swapped := `{"version":"v1","hooks":[` +
+		`{"name":"b","trigger":"Manual","action":{"type":"command","command":"y"}},` +
+		`{"name":"a","trigger":"Manual","action":{"type":"command","command":"x"}}]}`
+	kasWritesTheFlag(t, br, func([]byte) {
+		if err := os.WriteFile(file, []byte(swapped), 0o600); err != nil {
+			t.Error(err)
+		}
+	})
+	if rec := postToggle(t, h, file, 0, shown); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), codeHookChanged) {
+		t.Errorf("swap during the write: %d %s, want 409 %s", rec.Code, rec.Body.String(), codeHookChanged)
+	}
 }

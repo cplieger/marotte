@@ -48,6 +48,7 @@ func (h *Handler) handlePush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
+	defer h.locks.lock(dir)()
 	slog.Info("git push", "repo", logsafe.Field(body.Repo))
 	out, err := gitCmdWithCreds(r.Context(), h.timeouts.Push, dir, "", "push")
 	writeCmdResult(w, out, err)

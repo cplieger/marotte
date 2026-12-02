@@ -639,6 +639,7 @@ func (h *Handler) handleRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
+	defer h.locks.lock(dir)()
 	// The lexical resolver answers workDir for every input it will not vouch for, so
 	// this one comparison is both the escape refusal and the remove-the-workspace one.
 	if dir == h.workDir {

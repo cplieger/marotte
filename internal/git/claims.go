@@ -18,9 +18,11 @@ const codeStatusChanged = "status_changed"
 // statusChangedText is what the page shows beside the pressed control.
 const statusChangedText = "This repository changed since it was shown. Check the new status, then try again."
 
-// repoLocks holds one mutex per repository directory. Every marotte write to a repository holds
-// it from its claim check through its git command, so two of marotte's own writes never
-// interleave between a check and the command it guards.
+// repoLocks holds one mutex per repository directory. Every marotte route that writes to a
+// repository holds it through its git command, and a whole-tree action from its claim check on,
+// so two of marotte's own writes never interleave between a check and the command it guards.
+// Removing a local copy or switching branches checks no claim: they act on the repository, not on
+// a status the page showed.
 type repoLocks struct {
 	m sync.Map // dir -> *sync.Mutex
 }
@@ -43,7 +45,7 @@ func claimStatus(ctx context.Context, dir, snapshot string) bool {
 }
 
 // writeStatusChanged answers a refused claim in the git envelope (HTTP 200 with an error), with a
-// code the page reads to refresh the repository.
+// code naming the refusal; the page reads the repository again after every press.
 func writeStatusChanged(w http.ResponseWriter) {
 	httpserver.WriteJSON(w, httpreply.ErrorJSONWithCode(statusChangedText, codeStatusChanged))
 }

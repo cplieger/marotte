@@ -555,7 +555,7 @@ describe("the Changes tab", () => {
     await vi.waitFor(() => expect(outcomes).toContain("error"));
     expect(outcomes).not.toContain("success");
   });
-  it("keeps the typing and moves the button's count and claim to the newer status", async () => {
+  it("keeps the typing, moves the button's count, and claims the status the list shows", async () => {
     const mine = {
       repo: "focus1",
       snapshot: "snap-old",
@@ -582,7 +582,7 @@ describe("the Changes tab", () => {
     expect(calls[0]!.body).toEqual({
       repo: mine.repo,
       message: "feat: typing",
-      snapshot: "snap-new",
+      snapshot: "snap-old",
     });
     calls[0]!.answer(json({ output: "" }));
   });

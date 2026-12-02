@@ -456,7 +456,7 @@ function paintInner(): void {
     paintDeferred = true;
     const r = lastStatusAll.find((s) => s.repo === focused.dataset["repo"]);
     if (r !== undefined) {
-      updateCommitArea(r.repo, stagedCountOf(r), r.snapshot ?? "");
+      updateCommitArea(r.repo, stagedCountOf(r));
       const shown = pressedSection(r.repo)?.querySelector(".git-unlisted-note");
       if (shown !== null && shown !== undefined) {
         shown.textContent = unlistedNote(r) ?? "";
