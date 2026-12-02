@@ -734,12 +734,30 @@ function buildRow(row: HistoryRow, refresh: () => void): HTMLElement {
       },
     },
   });
+  if (row.session?.bot === true) {
+    describeBotOpen(node);
+  }
   if (row.outcome !== null) {
     // One writer for the vocabulary (tool-card.ts), so a run row and a tool card cannot spell a verdict differently.
     const openBtn = node.querySelector<HTMLElement>("button.entry-open") ?? node;
     applyOutcome(node, row.outcome, `Open ${row.title}`, ROW_RENDER_INFO, openBtn);
   }
   return node;
+}
+
+/** Each Bot row's facts line gets its own id. */
+let botSubIDs = 0;
+
+/** Point a Bot row's Open button at its facts line, which starts with "Bot": the button's name is the title alone
+ *  and its glyph and tag are hidden, so the facts are how a reader hears that the row is a Bot. */
+function describeBotOpen(node: HTMLElement): void {
+  const sub = node.querySelector<HTMLElement>(".entry-sub");
+  const open = node.querySelector<HTMLElement>("button.entry-open");
+  if (sub === null || open === null) {
+    return;
+  }
+  sub.id = `history-bot-sub-${String(++botSubIDs)}`;
+  open.setAttribute("aria-describedby", sub.id);
 }
 
 /** The name's "Bot" tag; hidden from a reader, whose row says Bot in its facts. */

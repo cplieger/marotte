@@ -35,9 +35,8 @@ function shortWhen(at: number, now: number): string {
   if (at <= now) {
     return "Due";
   }
-  const minutes = Math.ceil((at - now) / MINUTE_MS);
-  if (minutes < 60) {
-    return `in ${minutes} min`;
+  if (at - now < 60 * MINUTE_MS) {
+    return `in ${Math.ceil((at - now) / MINUTE_MS)} min`;
   }
   if (at < dayStart(now, 1)) {
     return formatClock(at);

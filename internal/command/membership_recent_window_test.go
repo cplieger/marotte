@@ -185,7 +185,7 @@ func TestRunRecentExpiry_AWiderWindowBringsBackWhatTheStoreHolds(t *testing.T) {
 			t.Fatalf("the 6h frame recent = %v (carried %v), want an empty list carried", refs, ok)
 		}
 		time.Sleep(2 * time.Hour)
-		if err := mem.DeleteChatAndCloseTabs(t.Context(), "c-gone", "op-del", nil); err != nil {
+		if err := mem.DeleteChatAndCloseTabs(t.Context(), "c-gone", "op-del", nil, nil); err != nil {
 			t.Fatalf("DeleteChatAndCloseTabs(c-gone) = %v", err)
 		}
 		synctest.Wait()
@@ -319,7 +319,7 @@ func TestForgetRecent_AHiddenEntryLeavesTheFileAndAnnouncesItsVersion(t *testing
 		_, before := st.List()
 		mark := len(bus.frames(t))
 
-		if err := mem.DeleteChatAndCloseTabs(t.Context(), "c-a", "op-del", nil); err != nil {
+		if err := mem.DeleteChatAndCloseTabs(t.Context(), "c-a", "op-del", nil, nil); err != nil {
 			t.Fatalf("DeleteChatAndCloseTabs(c-a) = %v", err)
 		}
 		synctest.Wait()

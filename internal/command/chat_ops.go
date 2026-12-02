@@ -97,7 +97,7 @@ func cmdDeleteChat(ctx context.Context, mem *Membership, cmd *marotte.ClientComm
 	if !validIdent(p.OpID) {
 		p.OpID = ""
 	}
-	if err := mem.DeleteChatAndCloseTabs(ctx, cmd.ChatID, p.OpID, p.Impact); err != nil {
+	if err := mem.DeleteChatAndCloseTabs(ctx, cmd.ChatID, p.OpID, p.Impact, p.SpecVersion); err != nil {
 		return nil, err
 	}
 	return responseOK, nil

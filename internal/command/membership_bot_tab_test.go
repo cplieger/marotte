@@ -153,7 +153,7 @@ func TestDeleteChatAndCloseTabs_ARegularChatsDeleteLeavesEveryBotOpen(t *testing
 			h := newBotHost(t, retention)
 			_, botTab := botBeside(t, h)
 
-			if err := h.mem.DeleteChatAndCloseTabs(t.Context(), "c-chat", "op-del", nil); err != nil {
+			if err := h.mem.DeleteChatAndCloseTabs(t.Context(), "c-chat", "op-del", nil, nil); err != nil {
 				t.Fatalf("DeleteChatAndCloseTabs(c-chat) = %v", err)
 			}
 

@@ -270,7 +270,7 @@ func TestDeleteChatAndCloseTabs_ReleasesTheFactsOfTheTabsItClosesUnderTheChat(t 
 	}
 	forkID := marotte.ChatID(fork.Chat.ID)
 
-	if err := f.mem.DeleteChatAndCloseTabs(t.Context(), parentID, "op-del", nil); err != nil {
+	if err := f.mem.DeleteChatAndCloseTabs(t.Context(), parentID, "op-del", nil, nil); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs: %v", err)
 	}
 	if _, held := f.fact(t, forkID, marotte.KeyTab); held {

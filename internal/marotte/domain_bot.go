@@ -135,9 +135,10 @@ var ErrBotDraft = errors.New("this Bot has not been created yet; create it to se
 // BotSetup is GET /api/bots/{id}: what the Bot's setup shows, read from its record. Field order is fieldalignment's.
 type BotSetup struct {
 	Bot *Bot `json:"bot"`
-	// Memory describes the memory file whenever it exists, whatever Bot.Memory says; nil before it is written.
-	Memory *BotMemoryStat `json:"memory,omitempty"`
-	Name   string         `json:"name"`
+	// MemoryFile is the memory file's size and last write whenever the file exists, an empty one included, whatever
+	// Bot.Memory (the switch) says; absent when there is no file.
+	MemoryFile *BotMemoryStat `json:"memory_file,omitempty"`
+	Name       string         `json:"name"`
 	// Model and Effort are Chat.NextModel and Chat.NextEffort, the pick a bot_save sending them back leaves as it is.
 	Model  string `json:"model"`
 	Effort string `json:"effort"`

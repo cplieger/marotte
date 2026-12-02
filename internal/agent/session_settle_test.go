@@ -887,7 +887,7 @@ func TestTangentMerge_AParentDeletedWhileItsSessionLoadsFailsTheMergeOnce(t *tes
 
 			deleted := make(chan error, 1)
 			go func() {
-				deleted <- h.membership.DeleteChatAndCloseTabs(context.Background(), "c-parent", "op-del", nil)
+				deleted <- h.membership.DeleteChatAndCloseTabs(context.Background(), "c-parent", "op-del", nil, nil)
 			}()
 			for deadline := time.Now().Add(5 * time.Second); cs.Presence("c-parent") != chat.PresenceAbsent; time.Sleep(5 * time.Millisecond) {
 				if time.Now().After(deadline) {

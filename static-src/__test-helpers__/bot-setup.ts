@@ -1,7 +1,7 @@
 // A Bot's setup as `GET /api/bots/{id}` answers it, for the cases that read what a Bot holds.
 import type { BotSetup } from "../wire/types.gen.js";
 
-/** `rules` rules and, with `memoryBytes` set, a memory file of that size; null, no file. Memory is on
+/** `rules` rules and, with `memoryBytes` set, a memory file of that size (0 an empty one); null, no file. Memory is on
  *  when `memoryOn`, by default exactly when a file exists. */
 export function botSetup(
   rules: number,
@@ -19,7 +19,7 @@ export function botSetup(
         status: {},
       })),
     },
-    ...(memoryBytes === null ? {} : { memory: { bytes: memoryBytes, updated_at: 1 } }),
+    ...(memoryBytes === null ? {} : { memory_file: { bytes: memoryBytes, updated_at: 1 } }),
     name: "Bot",
     model: "auto",
     effort: "",

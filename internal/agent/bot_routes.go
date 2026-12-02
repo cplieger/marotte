@@ -25,7 +25,7 @@ func (rt *Runtime) registerBotRoutes(mux *http.ServeMux) {
 
 // handleBotSetup serves GET /api/bots/{id}: the Bot's setup from its record, with its memory file's size and last
 // write whenever the file exists, memory on or off, since a delete removes it either way, and the rule engine's
-// in-memory facts on it.
+// in-memory facts on it. It stats the file and reads none of it.
 func (rt *Runtime) handleBotSetup(w http.ResponseWriter, r *http.Request) {
 	c, ok := rt.botRecord(w, r)
 	if !ok {
@@ -35,13 +35,13 @@ func (rt *Runtime) handleBotSetup(w http.ResponseWriter, r *http.Request) {
 		Bot: c.Bot, Name: c.Name, Model: c.NextModel(), Effort: c.NextEffort(), Supervised: c.SupervisedMode,
 		Engine: rt.botEngine(marotte.ChatID(c.ID)),
 	}
-	read, found, err := bot.ReadMemory(c, botPaths())
+	stat, found, err := bot.StatMemory(c, botPaths())
 	if err != nil {
 		httpreply.ServerError(w, msgNoMemory, err)
 		return
 	}
 	if found {
-		out.Memory = &marotte.BotMemoryStat{Bytes: read.Bytes, UpdatedAt: read.UpdatedAt.UnixMilli()}
+		out.MemoryFile = &marotte.BotMemoryStat{Bytes: stat.Bytes, UpdatedAt: stat.UpdatedAt.UnixMilli()}
 	}
 	httpserver.WriteJSON(w, out)
 }

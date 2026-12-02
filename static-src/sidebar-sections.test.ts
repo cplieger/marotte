@@ -1764,6 +1764,18 @@ describe("the Bots section", () => {
       expect(refsIn("bot-list")).toEqual(["x", "y"]);
     });
 
+    it("announces Move cancelled for a release over the Pinned header that never moved the preview", async () => {
+      await arrange();
+      const y = midY(header("pinned"));
+      const r = await lift("x", y);
+      expect(refsIn("bot-list"), "the first Bot stays first").toEqual(["x", "y"]);
+      pointerAt("pointerup", r, r.getBoundingClientRect().left + 10, y);
+      await paint();
+      expect(tabServer.sentOfType("reorder_tabs")).toHaveLength(0);
+      expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Move cancelled");
+      expect(refsIn("bot-list")).toEqual(["x", "y"]);
+    });
+
     it("lands last among the Bots on a release below the sections, every other section kept", async () => {
       await arrange();
       const tailY = el("tab-sections").getBoundingClientRect().bottom - 4;

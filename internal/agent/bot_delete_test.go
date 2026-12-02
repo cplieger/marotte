@@ -14,7 +14,7 @@ import (
 
 const warnBotDirLeft = "bots: a deleted Bot's directory could not be removed; marotte's next start removes it"
 
-// botDirOf writes chat id's memory file under the test HOME's KIRO_HOME and answers the Bot's directory.
+// botDirOf writes chat id's memory file under the test's temp KIRO_HOME and answers the Bot's directory.
 func botDirOf(t *testing.T, id string) string {
 	t.Helper()
 	kiroHome, _ := botMemoryHome(t)
@@ -25,11 +25,11 @@ func botDirOf(t *testing.T, id string) string {
 	if err := os.WriteFile(filepath.Join(dir, "memory.md"), []byte("- notes\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
 }
 
 func TestDeleteChatStateByChain_RemovesTheBotsDirectoryAfterItsSessions(t *testing.T) {
+	tempHome(t)
 	h, _, rig := newDeleteRig(t, noRuns(t))
 	dir := botDirOf(t, "c-bot-del")
 	var mu sync.Mutex
@@ -58,6 +58,7 @@ func TestDeleteChatStateByChain_RemovesTheBotsDirectoryAfterItsSessions(t *testi
 
 func TestDeleteChatStateByChain_AFailedDirectoryRemovalIsLeftForTheSweep(t *testing.T) {
 	logs := capture.Default(t)
+	tempHome(t)
 	h, _, _ := newDeleteRig(t, noRuns(t))
 	kiroHome, _ := botMemoryHome(t)
 	elsewhere := filepath.Join(kiroHome, "steering-bots")
@@ -75,10 +76,6 @@ func TestDeleteChatStateByChain_AFailedDirectoryRemovalIsLeftForTheSweep(t *test
 	if err := os.Symlink("steering-bots", bots); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = os.Remove(bots)
-		_ = os.RemoveAll(elsewhere)
-	})
 
 	h.DeleteChatStateByChain(t.Context(), "c-bot-del", []string{"sess_cur"}, command.RunStopChatDeleted)
 

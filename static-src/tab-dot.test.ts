@@ -2784,3 +2784,111 @@ describe("the dot's motion uses the app's own easing vocabulary", () => {
     expect(loadCSS("01-tokens.css")).toContain("--ease-standard:");
   });
 });
+
+// 9. A Bot row's meta reads its own turn's liveness off the REAL store: opening, repairing and closing
+// a turn change the turn map in place and bump only the transcript version, and a device that holds
+// only the Bot's header learns of a running turn from the handshake's `busy_chats` alone.
+
+describe("a Bot row's meta follows its own turn", () => {
+  const MIN = 60_000;
+  /** An idle-only Bot past due: "Due" while idle, no time while its turn is live. */
+  const idleOnlyBot = (id: string): Session =>
+    session({
+      id,
+      bot: {
+        state: "active",
+        idle_minutes: 30,
+        rules: 1,
+        rules_version: 1,
+        next_at: Date.now() - 10 * MIN,
+      },
+    });
+
+  beforeEach(async () => {
+    await resetProjection();
+    setSessions([]);
+    mockApiGetTyped.mockReset();
+  });
+
+  async function openBot(id: string): Promise<HTMLElement> {
+    const { tabServer } = await import("./__test-helpers__/tabs-server.js");
+    tabServer.markBots(id);
+    const tabID = await openSubject("chat", id);
+    await paint();
+    const row = document.querySelector<HTMLElement>(`[data-tab-id="${tabID}"]`);
+    if (row === null) {
+      throw new Error("the Bot's tab did not render");
+    }
+    return row;
+  }
+  const metaOf = (row: HTMLElement): string => row.querySelector(".tab-meta")?.textContent ?? "";
+
+  it("drops the time when a turn opens and shows Due again when it closes, with no clock tick", async () => {
+    setSessions([idleOnlyBot("b1")]);
+    const row = await openBot("b1");
+    expect(metaOf(row)).toBe("Due");
+
+    openTurnIn("b1", "t1");
+    await paint();
+    expect(metaOf(row), "a real openTurn repaints the row").toBe("");
+    expect(row.dataset["tooltip"]).toContain("end of this turn");
+
+    closeTurnIn("b1", "t1", 1, "completed");
+    await paint();
+    expect(metaOf(row), "the close repaints it too").toBe("Due");
+  });
+
+  it("drops the time when a turn repair seats an open turn the window did not hold", async () => {
+    const { requestTurnRange } = await import("./store-load.js");
+    setSessions([idleOnlyBot("b1")]);
+    const row = await openBot("b1");
+    expect(metaOf(row)).toBe("Due");
+    mockApiGetTyped.mockResolvedValue({
+      entries: [turnOpenEntry("t1")],
+      open_entries: [],
+      subject: [],
+    });
+
+    requestTurnRange("b1", "t1");
+    await vi.waitFor(() => {
+      expect(get("b1")?.turns.has("t1"), "the repair seated the turn").toBe(true);
+    });
+    await paint();
+    expect(metaOf(row)).toBe("");
+  });
+
+  it("drops the time on a cold connect whose handshake names the background Bot busy", async () => {
+    // A fresh device: the list GET is the Bot's only record, with no turn resident. The handshake's
+    // `busy_chats` reaches the store as `thinking` (`handlers/system.test.ts` owns that mapping).
+    const { loadList } = await import("./store-load.js");
+    const bot = idleOnlyBot("b1").bot;
+    mockApiGetTyped.mockResolvedValue({
+      chats: [{ ...headerWithOutcome("b1", "completed"), bot }],
+    });
+    await loadList();
+    const row = await openBot("b1");
+    expect(metaOf(row)).toBe("Due");
+
+    setThinking("b1", true);
+    await paint();
+    expect(metaOf(row), "the handshake's own-turn fact").toBe("");
+
+    await loadList();
+    await paint();
+    expect(metaOf(row), "kept across a later list hydration").toBe("");
+
+    setThinking("b1", false);
+    await paint();
+    expect(metaOf(row), "a newer handshake that no longer names it").toBe("Due");
+  });
+
+  it("never lets the handshake's latch outrank a resident log that holds no open turn", async () => {
+    setSessions([idleOnlyBot("b1")]);
+    openTurnIn("b1", "t1");
+    closeTurnIn("b1", "t1", 1, "completed");
+    const row = await openBot("b1");
+    setThinking("b1", true);
+    await paint();
+    expect(metaOf(row)).toBe("Due");
+  });
+});

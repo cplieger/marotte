@@ -79,7 +79,7 @@ func TestDeleteChatAndCloseTabs_AnswersBeforeItsTeardown(t *testing.T) {
 	chatID, _ := h.chatUnder(t, "op-a", "")
 	h.gates.park(chatID)
 
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); err != nil {
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -156,7 +156,7 @@ func TestDeleteChatAndCloseTabs_TearsDownADescendantChat(t *testing.T) {
 	var frameAfterCommit bool
 	h.bus.onBroadcast = func() { frameAfterCommit = h.log.count("commit "+string(d)) == 1 }
 
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil); err != nil {
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -202,7 +202,7 @@ func TestCloseTabsFor_AFailedCloseReleasesTheDescendantHoldsUncommitted(t *testi
 	d, _ := h.chatUnder(t, "op-d", cTab)
 	lt.failCloses = 2
 
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil); err != nil {
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -223,7 +223,7 @@ func TestCloseTabsFor_AHoldWithNoClosedTabIsReleased(t *testing.T) {
 	d, _ := h.chatUnder(t, "op-d", cTab)
 	lt.gone[cTab] = true
 
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil); err != nil {
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -254,7 +254,7 @@ func TestCloseTab_EnqueuesBeforeItUnlocks(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "DeleteChatAndCloseTabs":
-				if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil); err != nil {
+				if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, nil); err != nil {
 					t.Fatal(err)
 				}
 			case "RetentionClose":
@@ -382,7 +382,7 @@ func TestTeardownJobs_CarryTheirStopCause(t *testing.T) {
 	t.Run("a History delete", func(t *testing.T) {
 		h := newRunnerHost(t, runnerOpts{})
 		c, _ := h.chatUnder(t, "op-c", "")
-		if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil); err != nil {
+		if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		h.log.awaitEvent(t, "end delete "+string(c))

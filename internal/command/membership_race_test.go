@@ -35,7 +35,7 @@ func TestMembership_ConcurrentCreateAndDeleteOfOneChat(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			_ = mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil)
+			_ = mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, nil)
 		}()
 		wg.Wait()
 
@@ -102,7 +102,7 @@ func TestMembership_ADeleteWhoseTabCloseFailsRetriesUnderRace(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_ = mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil)
+			_ = mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, nil)
 		}()
 		go func() {
 			defer wg.Done()
@@ -172,7 +172,7 @@ func TestMembership_ADeleteCannotInterleaveWithACreate(t *testing.T) {
 	chats.hook = func() {
 		go func() {
 			defer close(deleted)
-			_ = mem.DeleteChatAndCloseTabs(context.Background(), chatID, "op-del", nil)
+			_ = mem.DeleteChatAndCloseTabs(context.Background(), chatID, "op-del", nil, nil)
 		}()
 		select {
 		case <-deleted:

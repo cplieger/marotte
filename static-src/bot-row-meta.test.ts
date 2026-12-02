@@ -63,11 +63,14 @@ describe("the Bot row's meta", () => {
     expect(text(bot({ next_at: NOW + 4 * MIN + 1_000 }))).toBe("in 5 min");
     expect(text(bot({ next_at: NOW + 5 * MIN }))).toBe("in 5 min");
     expect(text(bot({ next_at: NOW + 59 * MIN }))).toBe("in 59 min");
+    // 15:00:00 from 14:00:30 is 59 min 30 s away: inside the hour, rounded up.
+    expect(text(bot({ next_at: new Date(2026, 10, 16, 15, 0).getTime() }))).toBe("in 60 min");
+    expect(text(bot({ next_at: NOW + 60 * MIN - 1 }))).toBe("in 60 min");
   });
 
   it("reads the clock from the hour on, the same day", () => {
-    // 14:59:30.001: the clock reads the due minute, as formatClock does everywhere.
-    expect(text(bot({ next_at: NOW + 59 * MIN + 1 }))).toBe("14:59");
+    // 15:00:30, exactly an hour on: the clock reads the due minute, as formatClock does everywhere.
+    expect(text(bot({ next_at: NOW + 60 * MIN }))).toBe("15:00");
     expect(text(bot({ next_at: new Date(2026, 10, 16, 16, 30).getTime() }))).toBe("16:30");
     expect(text(bot({ next_at: new Date(2026, 10, 16, 23, 59).getTime() }))).toBe("23:59");
   });

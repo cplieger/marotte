@@ -434,8 +434,8 @@ export const decodeBotSetup: Decoder<BotSetup> = (v) => {
     supervised: reqBool(o, "supervised", "$.bot_setup"),
   };
   {
-    const $v = own(o, "memory");
-    if ($v !== undefined && $v !== null) out.memory = decodeBotMemoryStat(own(o, "memory"));
+    const $v = own(o, "memory_file");
+    if ($v !== undefined && $v !== null) out.memory_file = decodeBotMemoryStat(own(o, "memory_file"));
   }
   return out;
 };

@@ -455,8 +455,11 @@ export interface BotSaveAnswer {
 /** BotSetup is GET /api/bots/{id}: what the Bot's setup shows, read from its record. Field order is fieldalignment's. */
 export interface BotSetup {
   bot: Bot | null;
-  /** Memory describes the memory file whenever it exists, whatever Bot.Memory says; nil before it is written. */
-  memory?: BotMemoryStat;
+  /**
+   * MemoryFile is the memory file's size and last write whenever the file exists, an empty one included, whatever
+   * Bot.Memory (the switch) says; absent when there is no file.
+   */
+  memory_file?: BotMemoryStat;
   name: string;
   /** Model and Effort are Chat.NextModel and Chat.NextEffort, the pick a bot_save sending them back leaves as it is. */
   model: string;

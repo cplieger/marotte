@@ -363,7 +363,7 @@ func TestDeleteChatAndCloseTabs_AnUncoveredDescendantDeletesNothing(t *testing.T
 	h.impact.work[d] = CloseWork{Turns: []CloseTurn{{ID: "t-d"}}}
 	framesBefore := len(h.bus.frames(t))
 
-	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page)
+	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page, nil)
 
 	impact := refusedImpact(t, err)
 	if w, ok := chatWork(impact, d); !ok || !slices.Equal(w.Turns, []string{"t-d"}) {
@@ -394,7 +394,7 @@ func TestDeleteChatAndCloseTabs_ACoveredDescendantDeletes(t *testing.T) {
 	h.impact.work[d] = CloseWork{Turns: []CloseTurn{{ID: "t-d"}}}
 	page := &marotte.CloseImpact{Chats: []marotte.ChatWork{{Ref: string(d), Turns: []string{"t-d"}}}}
 
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page); err != nil {
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page, nil); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v, want the covered delete to proceed", err)
 	}
 	if _, ok := h.store.Get(t.Context(), c); ok {
@@ -414,7 +414,7 @@ func TestDeleteChatAndCloseTabs_TheDeletedChatsOwnWorkIsNotCompared(t *testing.T
 	h.impact.work[c] = CloseWork{Turns: []CloseTurn{{ID: "t-c"}}, Runs: []string{"wf-c"}}
 	page := &marotte.CloseImpact{Chats: []marotte.ChatWork{{Ref: string(d)}, {Ref: string(c)}}}
 
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page); err != nil {
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page, nil); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v, want the delete to ignore the deleted chat's own reply", err)
 	}
 	if _, ok := h.store.Get(t.Context(), c); ok {
@@ -458,5 +458,88 @@ func TestCmdDeleteChat_IgnoresAnUnreadablePayload(t *testing.T) {
 	}
 	if _, ok := h.store.Get(t.Context(), c); ok {
 		t.Error("the record survived")
+	}
+}
+
+// botAt makes c a Bot at spec version v, as a Bot view write leaves it.
+func botAt(t *testing.T, h *closeHost, c marotte.ChatID, v int) {
+	t.Helper()
+	if _, err := h.store.Mutate(t.Context(), c, func(rec *marotte.Chat, _ bool) bool {
+		rec.Bot = &marotte.Bot{Goal: "Keep CI green.", SpecVersion: v}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeleteChatAndCloseTabs_ABotChangedSinceTheConfirmDeletesNothing(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
+	botAt(t, h, c, 4)
+	named := 3
+	framesBefore := len(h.bus.frames(t))
+
+	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, &named)
+
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonBotChanged {
+		t.Fatalf("delete at a stale version = %d %q (%v), want 409 %s", statusOf(err), reasonOf(err), err, reasonBotChanged)
+	}
+	if _, ok := h.store.Get(t.Context(), c); !ok {
+		t.Error("the Bot was deleted under a confirm that named an older version")
+	}
+	if got := len(h.bus.frames(t)); got != framesBefore {
+		t.Errorf("a refused delete emitted %d tabs_changed frames, want none", got-framesBefore)
+	}
+	if got := h.holds.chatsWith("commit"); len(got) != 0 {
+		t.Errorf("a refused delete committed holds %v, want none", got)
+	}
+	if jobs := h.queue.snapshot(); len(jobs) != 0 {
+		t.Errorf("a refused delete enqueued %d jobs, want none", len(jobs))
+	}
+}
+
+// A version the Bot never reached names no confirm the page could have shown, so it deletes nothing either.
+func TestDeleteChatAndCloseTabs_AVersionAheadOfTheBotDeletesNothing(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
+	botAt(t, h, c, 4)
+	named := 5
+
+	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, &named)
+
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonBotChanged {
+		t.Fatalf("delete at a version ahead = %d %q (%v), want 409 %s", statusOf(err), reasonOf(err), err, reasonBotChanged)
+	}
+	if _, ok := h.store.Get(t.Context(), c); !ok {
+		t.Error("the Bot was deleted under a version it never had")
+	}
+}
+
+func TestDeleteChatAndCloseTabs_ABotAtTheNamedVersionDeletes(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
+	botAt(t, h, c, 4)
+	named := 4
+
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, &named); err != nil {
+		t.Fatalf("delete at the current version = %v, want it deleted", err)
+	}
+	if _, ok := h.store.Get(t.Context(), c); ok {
+		t.Error("the Bot survived a delete at its own version")
+	}
+}
+
+// The page sends the version it read; cmdDeleteChat carries it to the check.
+func TestCmdDeleteChat_CarriesTheNamedSpecVersion(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
+	botAt(t, h, c, 2)
+
+	_, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"spec_version":1}`))
+
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonBotChanged {
+		t.Errorf("cmdDeleteChat at a stale version = %d %q, want 409 %s", statusOf(err), reasonOf(err), reasonBotChanged)
+	}
+	if _, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"spec_version":2}`)); err != nil {
+		t.Fatalf("cmdDeleteChat at the current version = %v", err)
+	}
+	if _, ok := h.store.Get(t.Context(), c); ok {
+		t.Error("the Bot survived")
 	}
 }

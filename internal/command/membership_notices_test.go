@@ -119,7 +119,7 @@ func TestCloseTab_TellsTheNoticesWhichTabsClosed(t *testing.T) {
 		r, led := newNoticeRig(t)
 		id := r.chatTab(t)
 		ref := r.subjectOf(t, id).Ref
-		if err := r.mem.DeleteChatAndCloseTabs(t.Context(), marotte.ChatID(ref), "op-del", nil); err != nil {
+		if err := r.mem.DeleteChatAndCloseTabs(t.Context(), marotte.ChatID(ref), "op-del", nil, nil); err != nil {
 			t.Fatalf("DeleteChatAndCloseTabs: %v", err)
 		}
 		if _, closed := led.snapshot(); !slices.Equal(closed, []marotte.TabRef{{Kind: marotte.TabKindChat, Ref: ref}}) {

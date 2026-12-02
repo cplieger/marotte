@@ -178,7 +178,7 @@ func TestDeleteChatAndCloseTabs_TheCascadeListsTheChatsUnderTheDeletedChatByName
 	openChatTab(t, mem, "c-tangent", root.ID)
 	mark := len(bus.frames(t))
 
-	if err := mem.DeleteChatAndCloseTabs(t.Context(), "c-root", "op-del", nil); err != nil {
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), "c-root", "op-del", nil, nil); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs(c-root) = %v", err)
 	}
 
@@ -321,7 +321,7 @@ func TestDeleteChatAndCloseTabs_TheCascadeListsDescendantsOnlyWithRetentionOn(t 
 			root := openChatTab(t, h.mem, "c-root", "")
 			openChatTab(t, h.mem, "c-tangent", root.ID)
 
-			if err := h.mem.DeleteChatAndCloseTabs(t.Context(), "c-root", "op-del", nil); err != nil {
+			if err := h.mem.DeleteChatAndCloseTabs(t.Context(), "c-root", "op-del", nil, nil); err != nil {
 				t.Fatalf("DeleteChatAndCloseTabs(c-root) = %v", err)
 			}
 
@@ -342,7 +342,7 @@ func TestDeleteChatAndCloseTabs_ATablessListedChatLeavesTheListInOneFrame(t *tes
 	_, before := st.List()
 	mark := len(bus.frames(t))
 
-	if err := mem.DeleteChatAndCloseTabs(t.Context(), "c-doomed", "op-del", nil); err != nil {
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), "c-doomed", "op-del", nil, nil); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs(c-doomed) = %v", err)
 	}
 

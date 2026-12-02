@@ -637,7 +637,7 @@ const arbModel = fc.letrec<{
   BotSetup: fc.record(
     {
       bot: fc.option(tie("Bot"), { nil: null }),
-      memory: tie("BotMemoryStat"),
+      memory_file: tie("BotMemoryStat"),
       name: fc.string(),
       model: fc.string(),
       effort: fc.string(),

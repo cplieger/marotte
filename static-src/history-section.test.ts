@@ -1332,29 +1332,29 @@ describe("the touch hold on a closed row", () => {
 
 /** What `/api/sessions` answers, at the network seam: the runs each chat launched, which its
  *  delete deletes too; null answers 503. `bots` is what `GET /api/bots/{id}` answers per Bot,
- *  503 for any other. */
+ *  404 for any other, each after its `holds` promise settles. */
 /** The Bot ids `GET /api/bots/{id}` was asked for since the last `stubSessions`. */
 const botReads: string[] = [];
 
 function stubSessions(
   runs: { chat: string; id: string }[] | null,
   bots: Readonly<Record<string, BotSetup>> = {},
+  holds: Readonly<Record<string, Promise<void>>> = {},
 ): void {
   botReads.length = 0;
   configureApi({
-    fetchFn: (input: RequestInfo | URL) => {
+    fetchFn: async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const bot = /\/api\/bots\/([^/?]+)$/.exec(new URL(url, location.href).pathname);
       if (bot !== null) {
         const id = decodeURIComponent(bot[1] ?? "");
         botReads.push(id);
-        return Promise.resolve(
-          Object.hasOwn(bots, id)
-            ? new Response(JSON.stringify(bots[id]), {
-                headers: { "content-type": "application/json" },
-              })
-            : new Response("{}", { status: 404 }),
-        );
+        await holds[id];
+        return Object.hasOwn(bots, id)
+          ? new Response(JSON.stringify(bots[id]), {
+              headers: { "content-type": "application/json" },
+            })
+          : new Response("{}", { status: 404 });
       }
       if (!url.includes("/api/sessions") || runs === null) {
         return Promise.resolve(new Response("{}", { status: 503 }));
@@ -1741,7 +1741,33 @@ describe("deleting a closed Bot from the History section", () => {
     );
     expect(opens(), "the press reopens nothing").toHaveLength(0);
     await answer("Delete");
-    expect(deletes().map((c) => c.payload)).toEqual([{ impact: { chats: [] } }]);
+    expect(deletes().map((c) => c.payload)).toEqual([{ impact: { chats: [] }, spec_version: 1 }]);
+    expect(rowNames()).toEqual(["Alpha"]);
+  });
+
+  it("asks again when another device changed the Bot before this delete landed", async () => {
+    const bots: Record<string, BotSetup> = { "c-bot": botSetup(1, null) };
+    stubSessions([], bots);
+    await closedBot("c-bot", "Inbox");
+    deleteFor("Inbox").click();
+    await askShown();
+    expect(body()).toBe(
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule.',
+    );
+    const changed = botSetup(2, null);
+    bots["c-bot"] = { ...changed, bot: { ...changed.bot!, spec_version: 2 } };
+    tabServer.failNext("delete_chat", 409, "this Bot was changed elsewhere", "bot_changed");
+    await answer("Delete");
+    await askShown();
+    expect(body()).toBe(
+      "This Bot changed since you were asked. Deleting removes this Bot's 2 rules.",
+    );
+    expect(rowNames(), "nothing deleted yet").toEqual(["Inbox", "Alpha"]);
+    await answer("Delete");
+    expect(deletes().map((c) => c.payload)).toEqual([
+      { impact: { chats: [] }, spec_version: 1 },
+      { impact: { chats: [] }, spec_version: 2 },
+    ]);
     expect(rowNames()).toEqual(["Alpha"]);
   });
 
@@ -1759,7 +1785,7 @@ describe("deleting a closed Bot from the History section", () => {
     [
       2,
       0,
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and its memory file, 0 B.',
     ],
     [0, null, '"Inbox" and its stored history are removed for good.'],
   ])("with %i rules and memory %s, asks %j", async (rules, memory, want) => {
@@ -1785,6 +1811,42 @@ describe("deleting a closed Bot from the History section", () => {
     );
     await answer("Cancel");
     expect(deletes()).toHaveLength(0);
+  });
+
+  it("asks only for the last Delete pressed when an earlier Bot's read answers after it", async () => {
+    let releaseInbox = (): void => undefined;
+    let releaseDigest = (): void => undefined;
+    const holds = {
+      "c-bot": new Promise<void>((r) => (releaseInbox = r)),
+      "c-dig": new Promise<void>((r) => (releaseDigest = r)),
+    };
+    stubSessions([], { "c-bot": botSetup(1, null), "c-dig": botSetup(2, null) }, holds);
+    tabServer.markBots("c-bot", "c-dig");
+    tabServer.trackRecent({ "c-bot": "Inbox", "c-dig": "Digest" });
+    await tabServer.seed({ kind: "chat", ref: "c-bot" }, { kind: "chat", ref: "c-dig" });
+    tabServer.closeRemotely(tabServer.idFor("chat", "c-bot"));
+    tabServer.closeRemotely(tabServer.idFor("chat", "c-dig"));
+    await settle();
+    unfold();
+    deleteFor("Inbox").click();
+    deleteFor("Digest").click();
+    await until(() => botReads.includes("c-dig"), "Digest's read to start");
+    releaseDigest();
+    await askShown();
+    expect(body()).toBe(
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules.',
+    );
+    releaseInbox();
+    await settle();
+    await settle();
+    expect(body(), "Inbox's late read leaves Digest's question").toBe(
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules.',
+    );
+    await answer("Delete");
+    await settle();
+    expect(ask(), "no second question").toBeNull();
+    expect(deletes()).toHaveLength(1);
+    expect(rowNames()).toEqual(["Inbox"]);
   });
 
   it("still asks when the Bot cannot be read, naming what goes without numbers, then deletes it", async () => {

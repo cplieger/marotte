@@ -25,23 +25,29 @@ export function runsLaunched(runs: readonly WorkflowRun[]): Map<string, number> 
   return launched;
 }
 
-/** What deleting a Bot removes beyond a chat's history: every rule, on or off, and a written memory file; with
- *  no setup read, both without numbers. */
+/** The delete's refusal when the Bot's setup moved past the spec version its confirm named. */
+const BOT_CHANGED = "bot_changed";
+
+/** What deleting a Bot removes beyond a chat's history: every rule, on or off, and its memory file whenever one
+ *  exists, an empty one included; with no setup read, both without numbers. */
 function botHoldings(setup: BotSetup | null): string {
   if (setup === null) {
     return " Deleting also removes this Bot's rules and its memory file.";
   }
   const rules = setup.bot?.rules?.length ?? 0;
-  const bytes = setup.memory?.bytes ?? 0;
   const parts: string[] = [];
   if (rules > 0) {
     parts.push(`${String(rules)} ${rules === 1 ? "rule" : "rules"}`);
   }
-  if (bytes > 0) {
-    parts.push(`memory file, ${formatSize(bytes)}`);
+  if (setup.memory_file !== undefined) {
+    parts.push(`memory file, ${formatSize(setup.memory_file.bytes)}`);
   }
   return parts.length === 0 ? "" : ` Deleting removes this Bot's ${parts.join(" and its ")}.`;
 }
+
+/** The latest Delete pressed on either History surface. A press whose reads answer after a later
+ *  press asks nothing, so a late read never retitles or rebinds the later press's confirm. */
+let latestIntent = 0;
 
 /**
  * Ask, then run `delete_chat`: the chat file, its `runCount` runs, its KAS session chain, and the
@@ -49,13 +55,27 @@ function botHoldings(setup: BotSetup | null): string {
  * its rules and memory file from `GET /api/bots/{id}`, without numbers when that read fails, since
  * History's Delete is the only way to remove a Bot. Not recoverable. True when gone.
  */
-export async function confirmDeleteChat(
+export function confirmDeleteChat(
   chatID: string,
   title: string,
   runCount: number,
   bot: boolean,
 ): Promise<boolean> {
-  const holdings = bot ? botHoldings(await loadBotSetup.dispatch(chatID)) : "";
+  return askDelete(++latestIntent, chatID, title, runCount, bot);
+}
+
+async function askDelete(
+  intent: number,
+  chatID: string,
+  title: string,
+  runCount: number,
+  bot: boolean,
+): Promise<boolean> {
+  const setup = bot ? await loadBotSetup.dispatch(chatID) : null;
+  if (intent !== latestIntent) {
+    return false;
+  }
+  const holdings = bot ? botHoldings(setup) : "";
   const runs =
     runCount === 0
       ? ""
@@ -69,7 +89,7 @@ export async function confirmDeleteChat(
     confirmLabel: "Delete",
     variant: "destructive",
   });
-  return ok && deleteChatAsked(chatID, title, stops.impact);
+  return ok && deleteChatAsked(chatID, title, stops.impact, setup?.bot?.spec_version);
 }
 
 /** `confirmDeleteChat` for a caller holding no run list: reads `/api/sessions` for the runs the
@@ -79,27 +99,45 @@ export async function deleteClosedChat(
   title: string,
   bot: boolean,
 ): Promise<boolean> {
+  const intent = ++latestIntent;
   const listed = await loadSessions.dispatch(undefined);
-  if (listed === null) {
+  if (listed === null || intent !== latestIntent) {
     return false;
   }
-  return confirmDeleteChat(chatID, title, runsLaunched(listed.runs).get(chatID) ?? 0, bot);
+  return askDelete(intent, chatID, title, runsLaunched(listed.runs).get(chatID) ?? 0, bot);
 }
 
-/** Send the delete with what the confirm named; a stale confirm (another device changed what the delete stops in
- *  the chats under its tabs) asks again on the merge, and each answer is a person's, so the loop needs no cap.
- *  The tab is not closed here: the membership coordinator closes tabs for a deleted chat under the same lock. */
+/** Send the delete with what the confirm named: the work it stops in the chats under its tabs and, for a Bot whose
+ *  setup was read, the spec version its rule count came from. A stale confirm (another device changed either) asks
+ *  again, and each answer is a person's, so the loop needs no cap. The tab is not closed here: the membership
+ *  coordinator closes tabs for a deleted chat under the same lock. */
 async function deleteChatAsked(
   chatID: string,
   title: string,
   named: CloseImpact,
+  version: number | undefined,
 ): Promise<boolean> {
   let impact = named;
+  let specVersion = version;
   for (;;) {
-    const args = { id: chatID, impact };
+    const args = { id: chatID, impact, ...(specVersion === undefined ? {} : { specVersion }) };
     const outcome = await deleteChatAction.dispatch(args).outcome;
     if (outcome.status !== "error") {
       return outcome.status === "success";
+    }
+    if (outcome.error.code === BOT_CHANGED) {
+      const setup = await loadBotSetup.dispatch(chatID);
+      const yes = await confirm({
+        title: `Delete "${title}" anyway?`,
+        body: `This Bot changed since you were asked.${botHoldings(setup)}`,
+        confirmLabel: "Delete",
+        variant: "destructive",
+      });
+      if (!yes) {
+        return false;
+      }
+      specVersion = setup?.bot?.spec_version;
+      continue;
     }
     const server = serverImpactOf(outcome.error);
     if (server === undefined) {

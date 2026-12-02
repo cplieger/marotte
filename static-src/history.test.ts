@@ -51,7 +51,9 @@ function deleteHandle(outcome: DeleteOutcome): Promise<null | undefined> & {
   });
 }
 const deleted: DeleteOutcome = { status: "success", value: undefined };
-const deleteChatDispatch = vi.fn((_args: { id: string; impact: unknown }) => deleteHandle(deleted));
+const deleteChatDispatch = vi.fn((_args: { id: string; impact: unknown; specVersion?: number }) =>
+  deleteHandle(deleted),
+);
 const { actionNotice, deleteStopsWork, descendantChatsOf } = vi.hoisted(() => ({
   actionNotice: vi.fn(),
   deleteStopsWork: vi.fn(
@@ -792,6 +794,20 @@ describe("history: a Bot's row", () => {
     expect(tagOf("s:sess_owned"), "nor a tag").toBeNull();
   });
 
+  it("describes a Bot's Open button with the row's facts, which say it is a Bot", async () => {
+    await render({ sessions: [botSession, botRecord], runs: [] });
+    const describedBy = (key: string): string =>
+      (openBtn(rowOf(key)).getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .filter((id) => id !== "")
+        .map((id) => document.getElementById(id)?.textContent ?? `<missing ${id}>`)
+        .join(" ");
+    expect(openName(rowOf("s:sess_bot"))).toBe("Open Release watcher");
+    expect(describedBy("s:sess_bot")).toBe("Bot · model-a-5 · 128 turns · 3.00 cr");
+    expect(openName(rowOf("b:c-bot-r"))).toBe("Open Weekly report");
+    expect(describedBy("b:c-bot-r")).toBe("Bot");
+  });
+
   it("asks before deleting, naming the Bot's rules and its memory file, then deletes it", async () => {
     await render({ sessions: [botRecord], runs: [{ ...runRow, parent_chat_id: "c-bot-r" }] });
     rowOf("b:c-bot-r").querySelector<HTMLElement>("[data-history-delete]")!.click();
@@ -805,7 +821,38 @@ describe("history: a Bot's row", () => {
       confirmLabel: "Delete",
       variant: "destructive",
     });
-    expect(deleteChatDispatch.mock.calls[0]?.[0]).toEqual({ id: "c-bot-r", impact: { chats: [] } });
+    expect(deleteChatDispatch.mock.calls[0]?.[0]).toEqual({
+      id: "c-bot-r",
+      impact: { chats: [] },
+      specVersion: 1,
+    });
+  });
+
+  it("asks again with the new count when the Bot changed before the delete, then deletes at its new version", async () => {
+    const changed = botSetup(3, null);
+    loadBotDispatch
+      .mockImplementationOnce(() => Promise.resolve(botSetup(1, null)))
+      .mockImplementationOnce(() =>
+        Promise.resolve({ ...changed, bot: { ...changed.bot!, spec_version: 2 } }),
+      );
+    deleteChatDispatch
+      .mockImplementationOnce(() =>
+        deleteHandle({
+          status: "error",
+          error: { message: "changed", status: 409, code: "bot_changed" },
+        }),
+      )
+      .mockImplementationOnce(() => deleteHandle(deleted));
+    await render({ sessions: [botRecord], runs: [] });
+    rowOf("b:c-bot-r").querySelector<HTMLElement>("[data-history-delete]")!.click();
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(2);
+    });
+    expect(confirmMock.mock.calls.map((c) => c[0].body)).toEqual([
+      '"Weekly report" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule.',
+      "This Bot changed since you were asked. Deleting removes this Bot's 3 rules.",
+    ]);
+    expect(deleteChatDispatch.mock.calls.map((c) => c[0].specVersion)).toEqual([1, 2]);
   });
 
   it("still asks when the Bot cannot be read, naming what goes without numbers, then deletes it", async () => {
@@ -823,6 +870,38 @@ describe("history: a Bot's row", () => {
       variant: "destructive",
     });
     expect(deleteChatDispatch.mock.calls[0]?.[0]).toEqual({ id: "c-bot", impact: { chats: [] } });
+  });
+
+  it("asks only for the last Delete pressed when an earlier Bot's read answers after it", async () => {
+    const digest = { ...botRecord, chat_id: "c-bot-d", title: "Digest", updated_at: 2300 };
+    const reads = new Map<string, (s: BotSetup) => void>();
+    loadBotDispatch.mockImplementation(
+      (id: string) => new Promise<BotSetup | null>((r) => reads.set(id, r)),
+    );
+    let answerDigest = (_yes: boolean): void => undefined;
+    confirmMock.mockImplementation(() => new Promise<boolean>((r) => (answerDigest = r)));
+    await render({ sessions: [botRecord, digest], runs: [] });
+    rowOf("b:c-bot-r").querySelector<HTMLElement>("[data-history-delete]")!.click();
+    rowOf("b:c-bot-d").querySelector<HTMLElement>("[data-history-delete]")!.click();
+    expect([...reads.keys()]).toEqual(["c-bot-r", "c-bot-d"]);
+    reads.get("c-bot-d")?.(botSetup(1, null));
+    await vi.waitFor(() => {
+      expect(confirmMock).toHaveBeenCalledTimes(1);
+    });
+    reads.get("c-bot-r")?.(botSetup(2, 12_800));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(confirmMock, "Weekly report's late read asks nothing").toHaveBeenCalledTimes(1);
+    expect(confirmMock.mock.calls[0]?.[0].body).toBe(
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule.',
+    );
+    answerDigest(true);
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(deleteChatDispatch.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual([
+      "c-bot-d",
+    ]);
   });
 
   it("asks a chat's question for a chat, reading no Bot", async () => {

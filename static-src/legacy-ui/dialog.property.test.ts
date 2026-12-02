@@ -60,7 +60,7 @@ type Ev =
   | { readonly t: "rollback"; readonly movable: number }
   | { readonly t: "guard-start" | "guard-throw" }
   | { readonly t: "guard-end"; readonly answer: boolean; readonly shown: boolean }
-  /** A closeDialog callback ran: the close of its cycle has completed. */
+  /** A closeDialog callback ran: for an unshown leave, the close of its cycle has completed. */
   | { readonly t: "delivered"; readonly cb: number }
   /** The world cancelled the `beforetoggle` of a showModal() the page did not make. */
   | { readonly t: "refused"; readonly open: boolean }
@@ -268,10 +268,16 @@ class Model {
         this.uncut = null;
         return;
       case "delivered": {
-        // The engine delivers a callback only once its close has been realized, so code
-        // the callback reaches finds the dialog closed, an unshown leave included.
+        // An unshown leave has no fade, so the engine closes it at once and its callback is
+        // the first sign of that close. A shown leave closes only on its own close edge or
+        // settle, so a callback there establishes nothing.
         const cb = this.cbs.find((x) => x.id === ev.cb);
-        if (cb?.cycle === this.cycle && !cb.closedInCycle && this.phase !== "closed") {
+        if (
+          cb?.cycle === this.cycle &&
+          !cb.closedInCycle &&
+          this.phase === "leaving" &&
+          this.unshown
+        ) {
           this.set("closed", false);
         }
         return;
