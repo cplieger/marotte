@@ -1,6 +1,7 @@
 package kascap
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"testing"
@@ -82,6 +83,81 @@ func (s *jsScope) memberAt(j int) (string, bool) {
 		return jsStaticString(toks[j+1])
 	}
 	return "", false
+}
+
+// encloses reports whether the bracket opening at open holds token i; open -1 is the whole source.
+func (s *jsScope) encloses(open, i int) bool {
+	p := s.parent[i]
+	for p > open {
+		p = s.parent[p]
+	}
+	return p == open
+}
+
+// visibleFunction returns the parameter list's `(` of the one declaration `function name(` that a reference at use
+// sees: the innermost block holding both.
+func (s *jsScope) visibleFunction(name string, use int) (int, error) {
+	var at []int
+	block := -2
+	for i := 0; i+2 < len(s.toks); i++ {
+		if s.toks[i].text != "function" || s.toks[i+1].kind != jsName || s.toks[i+1].text != name ||
+			!s.toks[i+2].is("(") || !s.encloses(s.parent[i], use) {
+			continue
+		}
+		switch p := s.parent[i]; {
+		case p > block:
+			at, block = []int{i + 2}, p
+		case p == block:
+			at = append(at, i+2)
+		}
+	}
+	if len(at) != 1 {
+		return 0, fmt.Errorf("found %d declarations of function %s in scope, want exactly 1", len(at), name)
+	}
+	return at[0], nil
+}
+
+// onlyAssignment returns the value's first token of the one `name=` assignment, declaration or bare, that binds the
+// variable a reference at ref reads: one under the same innermost nested binding of name as ref.
+func (s *jsScope) onlyAssignment(name string, ref int) (int, error) {
+	hidden := s.shadows(name)
+	binding := innermostSpan(hidden, ref)
+	var at []int
+	for i, tok := range s.toks {
+		if tok.kind == jsName && tok.text == name && !s.isMember(i) && i+2 < len(s.toks) && s.toks[i+1].is("=") &&
+			!s.toks[i+2].is("=") && innermostSpan(hidden, i) == binding {
+			at = append(at, i+2)
+		}
+	}
+	if len(at) != 1 {
+		return 0, fmt.Errorf("%s: found %d assignments in scope, want exactly 1", name, len(at))
+	}
+	return at[0], nil
+}
+
+// stringAssignment returns the string name's one assignment in scope at ref holds, failing on any other value.
+func (s *jsScope) stringAssignment(name string, ref int) (string, error) {
+	v, err := s.onlyAssignment(name, ref)
+	if err != nil {
+		return "", err
+	}
+	val, ok := jsStaticString(s.toks[v])
+	if end := v + 1; !ok || end < len(s.toks) && !s.toks[end].is(",") && !s.toks[end].is(";") &&
+		!s.toks[end].is(")") && !s.toks[end].is("}") {
+		return "", fmt.Errorf("%s: assigned %q, not a string", name, s.toks[v].text)
+	}
+	return val, nil
+}
+
+// innermostSpan returns the start of the innermost span holding i, -1 when none does.
+func innermostSpan(spans [][2]int, i int) int {
+	start := -1
+	for _, r := range spans {
+		if i >= r[0] && i <= r[1] && r[0] > start {
+			start = r[0]
+		}
+	}
+	return start
 }
 
 // shadows returns the inclusive token spans over which a nested binding of name hides the outer one.
