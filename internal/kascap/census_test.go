@@ -67,8 +67,7 @@ var (
 	// the one loop variable.
 	gateSettingReadRe = regexp.MustCompile(`for\(let (` + jsIdent + `) of (` + jsIdent + `)\)\{let ` + jsIdent + `=` + jsIdent +
 		`\(` + jsIdent + `\.settings,(` + jsIdent + `)\.settingKey\)`)
-	gateKeyMemberRe = regexp.MustCompile(`[{,]settingKey:"(` + jsIdent + `)"`)
-	jsIdentOnlyRe   = regexp.MustCompile(`^` + jsIdent + `$`)
+	jsIdentOnlyRe = regexp.MustCompile(`^` + jsIdent + `$`)
 	// gateFactoryRe names defineExperimentGate, whose calls declare each gate's settingKey.
 	gateFactoryRe = regexp.MustCompile(identStart + jsIdent + `\((` + jsIdent + `),"defineExperimentGate"\)`)
 
@@ -690,15 +689,71 @@ func gateSettingKeys(t *testing.T, src string) []string {
 		if identAt(gate, 0) != gate || len(decls) != 1 {
 			t.Fatalf("gate %q in %s: found %d `%s=%s(` declarations, want one gate built by the factory", gate, arrays[0], len(decls), gate, factory)
 		}
-		obj := jsBracketed(src, decls[0]+len(gate)+1+len(factory)+1)
-		m := gateKeyMemberRe.FindAllStringSubmatch(obj, -1)
-		if len(m) != 1 {
-			t.Fatalf("gate %s: found %d settingKey members in %q, want 1", gate, len(m), obj)
-		}
-		keys = append(keys, m[0][1])
+		keys = append(keys, gateOwnSettingKey(t, gate, jsBracketed(src, decls[0]+len(gate)+1+len(factory)+1)))
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
+}
+
+// gateOwnSettingKey returns the static value of obj's own settingKey property, named plainly, quoted or as a static
+// computed key; a nested object's member is another object's. It fails unless there is exactly one such property
+// holding a static identifier, or when a spread could supply one.
+func gateOwnSettingKey(t *testing.T, gate, obj string) string {
+	t.Helper()
+	s, err := lexScope(obj)
+	if err != nil || len(s.toks) == 0 || !s.toks[0].is("{") {
+		t.Fatalf("gate %s: the factory argument %q does not lex as an object literal (%v)", gate, obj, err)
+	}
+	var values []string
+	for i := 1; i < len(s.toks); i++ {
+		if s.parent[i] != 0 || !s.toks[i-1].is("{") && !s.toks[i-1].is(",") {
+			continue
+		}
+		if s.toks[i].is(".") {
+			t.Fatalf("gate %s: a spread in %q can supply settingKey; re-read the gate", gate, obj)
+		}
+		name, colon := gatePropertyName(s, i)
+		if name != "settingKey" {
+			continue
+		}
+		v := colon + 1
+		val, ok := "", v+1 < len(s.toks) && (s.toks[v+1].is(",") || s.toks[v+1].is("}"))
+		if ok {
+			val, ok = jsStaticString(s.toks[v])
+		}
+		if !ok || !jsIdentOnlyRe.MatchString(val) {
+			t.Fatalf("gate %s: settingKey in %q is not a static identifier string; re-read the gate", gate, obj)
+		}
+		values = append(values, val)
+	}
+	if len(values) != 1 {
+		t.Fatalf("gate %s: found %d own settingKey properties in %q, want 1", gate, len(values), obj)
+	}
+	return values[0]
+}
+
+// gatePropertyName returns the static name of the property whose key starts at token i and the index of its `:`,
+// "" for a method, a shorthand or a computed key that is no static string.
+func gatePropertyName(s *jsScope, i int) (string, int) {
+	toks := s.toks
+	switch {
+	case toks[i].is("["):
+		end := s.match[i]
+		if end != i+2 || end+1 >= len(toks) || !toks[end+1].is(":") {
+			return "", -1
+		}
+		name, _ := jsStaticString(toks[i+1])
+		return name, end + 1
+	case i+1 < len(toks) && toks[i+1].is(":"):
+		if toks[i].kind == jsName {
+			return toks[i].text, i + 1
+		}
+		if toks[i].kind == jsString {
+			name, _ := jsStaticString(toks[i])
+			return name, i + 1
+		}
+	}
+	return "", -1
 }
 
 // wireFactoryKeys returns the literal keys passed to the settings registry's reader factories.
@@ -859,23 +914,23 @@ inverts how send reads on this row.`, key, activeKASVersion(t), key)
 
 // featureEnvRe matches every KIRO_FEATURE_*_ENABLED, KIRO_FEATURE_*_CONFIG (a JSON
 // config arm) and KIRO_DISABLE_* literal in the bundle, and KIRO_TRUST_CLASSIFIER_MODE, the one
-// named switch KAS reads outside its env provider. derivedGateRe matches the
-// experiment-gate helper's settingKey, whose env name the bundle builds at runtime
-// (camelCase to SCREAMING_SNAKE, KIRO_FEATURE_ prefix, _ENABLED suffix), so it never
-// appears as a literal.
+// named switch KAS reads outside its env provider.
 var (
 	featureEnvRe  = regexp.MustCompile(`\bKIRO_(?:FEATURE_[A-Z0-9_]+_(?:ENABLED|CONFIG)|DISABLE_[A-Z0-9_]+|TRUST_CLASSIFIER_MODE)\b`)
-	derivedGateRe = regexp.MustCompile(`settingKey:"([A-Za-z][A-Za-z0-9]*)"`)
 	camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 )
 
-func bundleEnvArms(src string) []string {
+// bundleEnvArms returns the env arms the bundle reads. An experiment gate's arm is built at runtime from the settingKey
+// of a gate the resolver reads (camelCase to SCREAMING_SNAKE, KIRO_FEATURE_ prefix, _ENABLED suffix), so it never
+// appears as a literal.
+func bundleEnvArms(t *testing.T, src string) []string {
+	t.Helper()
 	seen := make(map[string]bool)
 	for _, m := range findAround(featureEnvRe, "KIRO_", src) {
 		seen[src[m[0]:m[1]]] = true
 	}
-	for _, m := range derivedGateRe.FindAllStringSubmatch(src, -1) {
-		upper := strings.ToUpper(camelBoundary.ReplaceAllString(m[1], "${1}_${2}"))
+	for _, key := range gateSettingKeys(t, src) {
+		upper := strings.ToUpper(camelBoundary.ReplaceAllString(key, "${1}_${2}"))
 		seen["KIRO_FEATURE_"+upper+"_ENABLED"] = true
 	}
 	return slices.Sorted(maps.Keys(seen))
@@ -887,7 +942,7 @@ func bundleEnvArms(src string) []string {
 func TestEnvironmentArmCensus(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		src := b.src
-		arms := bundleEnvArms(src)
+		arms := bundleEnvArms(t, src)
 		if len(arms) < 10 {
 			t.Fatalf("only %d env arms extracted (%v); the extraction patterns no longer match the bundle", len(arms), arms)
 		}
@@ -935,8 +990,9 @@ func TestTrustClassifierGateMatchesBundle(t *testing.T) {
 }
 
 func TestBundleEnvArms_DerivesTheGateHelperName(t *testing.T) {
-	got := bundleEnvArms(`x="KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED";lkr({settingKey:"vibeToDefaultV2Routing"});"KIRO_DISABLE_RECAP";` +
-		`y=process.env.KIRO_FEATURE_X_CONFIG;N="KIRO_TRUST_CLASSIFIER_MODE";` + "`KIRO_FEATURE_${n}`")
+	got := bundleEnvArms(t, `x="KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED";a(lkr,"defineExperimentGate");g=lkr({settingKey:"vibeToDefaultV2Routing"}),`+
+		`u=lkr({settingKey:"unusedGate"}),G=[g];function R(t){for(let n of G){let r=f(t.settings,n.settingKey)}}"KIRO_DISABLE_RECAP";`+
+		`y=process.env.KIRO_FEATURE_X_CONFIG;N="KIRO_TRUST_CLASSIFIER_MODE";`+"`KIRO_FEATURE_${n}`")
 	want := []string{
 		"KIRO_DISABLE_RECAP", "KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED", "KIRO_FEATURE_VIBE_TO_DEFAULT_V2_ROUTING_ENABLED", "KIRO_FEATURE_X_CONFIG",
 		"KIRO_TRUST_CLASSIFIER_MODE",

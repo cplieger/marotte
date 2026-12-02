@@ -88,12 +88,14 @@ func TestLexJS_ReportsASourceItCannotEnd(t *testing.T) {
 }
 
 // The 3.8.0 experiment-gate shape: the resolver reads the settingKey of each gate in the array it loops over, so a
-// gate the factory builds outside that array is read by nothing, and the key may sit beside other members.
+// gate the factory builds outside that array is read by nothing, and the key may sit beside other members. Only the
+// gate object's own property counts, under a quoted name too, never a nested object's.
 func TestGateSettingKeys_ReadsEachGateTheResolverLoopsOver(t *testing.T) {
 	src := `a(Ryr,"defineExperimentGate");iel=Ryr({settingKey:"vibeToDefaultV2Routing"}),kel=Ryr({wireKey:"w",settingKey:"extraMember"}),` +
-		`uel=Ryr({settingKey:"unusedGate"}),Iyr=[iel,kel];` +
+		`nel=Ryr({meta:{settingKey:"decoy"},"settingKey":"real"}),qel=Ryr({["setting\x4bey"]:'computed',f(){return{settingKey:"inner"}}}),` +
+		`uel=Ryr({settingKey:"unusedGate"}),Iyr=[iel,kel,nel,qel];` +
 		`Q({settingKey:"decoy"});function D8t(t){let e={};for(let n of Iyr){let r=AH(t.settings,n.settingKey),i=r??n.resolve()}}`
-	if got, want := gateSettingKeys(t, src), []string{"extraMember", "vibeToDefaultV2Routing"}; !slices.Equal(got, want) {
+	if got, want := gateSettingKeys(t, src), []string{"computed", "extraMember", "real", "vibeToDefaultV2Routing"}; !slices.Equal(got, want) {
 		t.Errorf("gateSettingKeys = %v, want %v", got, want)
 	}
 }
