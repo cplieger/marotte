@@ -629,17 +629,21 @@
     --dur-spring: 0.5s;
   }
 
-  /* THE SIDE SAFE-AREA INSETS BY INLINE EDGE. `env()` reports them by physical side, and a box laid
-     out by `padding-inline` or `inset-inline` spends its start and end, which a right-to-left page
-     swaps; read these where an inline edge takes a notch. */
+  /* THE SIDE SAFE-AREA INSETS BY INLINE EDGE, and the visible viewport's (`--viewport-inset-*`,
+     viewport-frame.ts). Both are reported by physical side, and a box laid out by `padding-inline` or
+     `inset-inline` spends its start and end, which a right-to-left page swaps. */
   :root {
     --safe-inline-start: env(safe-area-inset-left, 0px);
     --safe-inline-end: env(safe-area-inset-right, 0px);
+    --viewport-inset-inline-start: var(--viewport-inset-left, 0px);
+    --viewport-inset-inline-end: var(--viewport-inset-right, 0px);
   }
 
   :root:dir(rtl) {
     --safe-inline-start: env(safe-area-inset-right, 0px);
     --safe-inline-end: env(safe-area-inset-left, 0px);
+    --viewport-inset-inline-start: var(--viewport-inset-right, 0px);
+    --viewport-inset-inline-end: var(--viewport-inset-left, 0px);
   }
 
   /* LIGHT: SEEDS ONLY. Every interaction and selection state is absent by

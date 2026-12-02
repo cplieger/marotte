@@ -5,6 +5,7 @@
 
 import { describe, it, expect, afterEach } from "vitest";
 import { paintViewportHeight } from "./dock-ask.js";
+import { paintViewportInsets } from "./viewport-frame.js";
 import {
   atLiveEdge,
   bannersUp,
@@ -25,6 +26,7 @@ import {
   toastOnBand,
   toastsUp,
   unmountShell,
+  visibleBox,
 } from "./__test-helpers__/phone-shell.js";
 import { phoneLayout } from "./screen-shape.js";
 
@@ -32,7 +34,12 @@ afterEach(async () => {
   for (const attr of ["data-short-band", "data-tight-band", "data-keyboard", "dir"]) {
     document.documentElement.removeAttribute(attr);
   }
-  document.documentElement.style.removeProperty("--dock-viewport-h");
+  for (const prop of [
+    "--dock-viewport-h",
+    ...["top", "right", "bottom", "left"].map((e) => `--viewport-inset-${e}`),
+  ]) {
+    document.documentElement.style.removeProperty(prop);
+  }
   await unmountShell();
 });
 
@@ -186,17 +193,27 @@ describe("a touch screen", () => {
     const stack = await toastsUp(3, true);
     await drawer(true);
     toastOnBand(stack, "open");
-    await lastActionReachable(stack, 390);
+    await lastActionReachable(stack, visibleBox(844, 390));
   });
 
   it("keeps a toast on the band and its actions above the keyboard on its side", async () => {
     await mountShell(844, 390, "coarse");
-    paintViewportHeight(200, 1);
+    paintViewportInsets(visibleBox(844, 200));
     await bannersUp(1);
     const stack = await toastsUp(3, true);
     await drawer(true);
     toastOnBand(stack, "open");
-    await lastActionReachable(stack, 200);
+    await lastActionReachable(stack, visibleBox(844, 200));
+  });
+
+  // Three banners end about 228px down, past a 200px band above the keyboard.
+  it("keeps the last action above the keyboard on its side under three banners", async () => {
+    await mountShell(844, 390, "coarse");
+    paintViewportInsets(visibleBox(844, 200));
+    await bannersUp(3);
+    const stack = await toastsUp(3, true);
+    await drawer(true);
+    await lastActionReachable(stack, visibleBox(844, 200));
   });
 
   for (const [w, h] of [
@@ -212,7 +229,8 @@ describe("a touch screen", () => {
       const btn = await showResume();
       endsOnComposer();
       inEndCorner(btn);
-      takesTapOverText(btn);
+      // At 932px the capped column can end before the control, so only the narrow cases demand an overlap.
+      takesTapOverText(btn, undefined, w === 390);
     });
   }
 });

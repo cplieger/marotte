@@ -1,6 +1,6 @@
 [id="sidebar"] {
   background: var(--c-bg-secondary);
-  border-inline-end: 1px solid var(--c-border);
+  border-right: 1px solid var(--c-border);
   display: flex;
   flex-direction: column;
 
@@ -34,7 +34,7 @@
 .sidebar-resize {
   position: absolute;
   inset-block: 0;
-  inset-inline-start: 100%;
+  left: 100%;
   inline-size: 0.1875rem;
   cursor: col-resize;
   touch-action: none;
@@ -53,7 +53,7 @@
     content: "";
     position: absolute;
     inset-block: calc(var(--sidebar-band-h) + env(safe-area-inset-top, 0px)) 0;
-    inset-inline-start: 0;
+    left: 0;
     inline-size: var(--sidebar-reach);
   }
 

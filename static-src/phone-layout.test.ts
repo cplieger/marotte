@@ -6,6 +6,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import {
   atLiveEdge,
+  frames,
   coversNoText,
   dockedLayout,
   drawerLayout,
@@ -22,6 +23,7 @@ import {
 import { phoneLayout } from "./screen-shape.js";
 
 afterEach(async () => {
+  document.documentElement.removeAttribute("dir");
   await unmountShell();
 });
 
@@ -75,6 +77,15 @@ describe("a mouse's screen", () => {
       takesTapOverText(btn);
     });
   }
+
+  // The sidebar docks on the left in either direction, so a right-to-left chat's end corner is beside it.
+  it("keeps the chat's control clear of the docked sidebar in a right-to-left page at 844x390", async () => {
+    await mountShell(844, 390, "fine");
+    document.documentElement.dir = "rtl";
+    await frames();
+    dockedLayout();
+    takesTapOverText(await showResume());
+  });
 
   // A desktop, a phone-sized short window, a laptop whose chat area leaves no gutter, one whose gutter is narrower
   // than the map's strip, and a short wide window.

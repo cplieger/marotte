@@ -861,6 +861,23 @@
   }
 }
 
+/* WHILE A TOAST SHOWS, the band ends a toast row above `--toast-floor` (04-uip-skin.css) and its
+ * banners scroll, so no count of banners pushes every toast's action off the visible screen. The
+ * overlay starts `--below-chat-toolbar` down its containing block, the in-flow phone band at the
+ * top of its view. */
+body:has(> .uip-toast-stack > .uip-toast) .banner-stack {
+  max-block-size: calc(
+    100% - var(--below-chat-toolbar) - var(--toast-floor) - var(--row-tap-dense)
+  );
+  overflow-y: auto;
+}
+
+@media (width <= 48rem) {
+  body:has(> .uip-toast-stack > .uip-toast) .banner-stack:not(:empty) {
+    max-block-size: calc(100% - var(--toast-floor) - var(--row-tap-dense));
+  }
+}
+
 /* Severity is the wash plus the ink, and the non-colour channel is the
  * `.banner-glyph` banner-stack.ts emits — which is what let the severity-coloured
  * left edge go. The glyph had to land FIRST: without it the level lived in

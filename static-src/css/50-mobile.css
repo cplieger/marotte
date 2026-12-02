@@ -16,7 +16,7 @@
    its side is wide, so the narrow-content rules below stay on width alone. */
 @media (width <= 48rem), (height <= 30rem) and (not (any-pointer: fine)) {
   [id="chat-area"] {
-    margin-inline-start: 0;
+    margin-left: 0;
   }
 
   /* The sidebar is an off-canvas drawer here, so the desktop two-tone canvas

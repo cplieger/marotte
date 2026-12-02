@@ -3,24 +3,30 @@
 // either inline edge, and placed in an engine with no anchor positioning.
 
 import { describe, it, expect, afterEach } from "vitest";
-import { paintViewportHeight } from "./dock-ask.js";
+import { paintViewportInsets } from "./viewport-frame.js";
 import { manifestSheets } from "./__test-helpers__/css-rules.js";
 import {
   bannersUp,
   drawer,
   lastActionReachable,
   mountShell,
+  onFilesRoute,
   sideInsets,
   toastOnBand,
   toastsUp,
   unmountShell,
+  visibleBox,
 } from "./__test-helpers__/phone-shell.js";
+
+const VIEWPORT_INSETS = ["top", "right", "bottom", "left"].map((e) => `--viewport-inset-${e}`);
 
 afterEach(async () => {
   for (const attr of ["data-short-band", "data-tight-band", "data-keyboard", "dir"]) {
     document.documentElement.removeAttribute(attr);
   }
-  document.documentElement.style.removeProperty("--dock-viewport-h");
+  for (const prop of VIEWPORT_INSETS) {
+    document.documentElement.style.removeProperty(prop);
+  }
   await unmountShell();
 });
 
@@ -42,18 +48,42 @@ describe("a toast and the phone drawer", () => {
     });
   }
 
-  for (const [what, height, scale] of [
-    ["a keyboard up", 420, 1],
-    ["zoomed in", 422, 2],
+  // A 390x844 phone with a keyboard up, then zoomed to 2x at its upper-start quarter and panned to its lower-end one.
+  for (const [what, box, onBand] of [
+    ["a keyboard up", visibleBox(390, 420), true],
+    ["zoomed in at the top", visibleBox(195, 422), true],
+    ["zoomed in and panned down and across", visibleBox(195, 422, 195, 422), false],
   ] as const) {
-    it(`stays on the band with ${what} and keeps every action on screen, the drawer open`, async () => {
+    it(`keeps every action inside the visible viewport with ${what}, the drawer open`, async () => {
       await mountShell(390, 844, "fine");
-      paintViewportHeight(height, scale);
+      paintViewportInsets(box);
       await bannersUp(1);
       const stack = await toastsUp(3, true);
       await drawer(true);
-      toastOnBand(stack, "open");
-      await lastActionReachable(stack, height);
+      if (onBand) {
+        toastOnBand(stack, "open");
+      }
+      await lastActionReachable(stack, box);
+    });
+  }
+});
+
+describe("a toast on another route", () => {
+  // 320px wraps the toolbar to two rows on touch (12-chat.css), which the one-row clearance cannot place.
+  for (const from of ["booted there", "navigated from the chat"] as const) {
+    it(`stands under a wrapped toolbar on the files page, ${from}`, async () => {
+      await mountShell(320, 700, "coarse");
+      if (from === "booted there") {
+        await onFilesRoute();
+      }
+      const stack = await toastsUp(1);
+      await onFilesRoute();
+      const toolbar = document.querySelector(".chat-toolbar")!.getBoundingClientRect();
+      expect(toolbar.height, "the toolbar wraps to two rows").toBeGreaterThan(
+        parseFloat(getComputedStyle(document.documentElement).fontSize) * 3.25 + 1,
+      );
+      const top = stack.querySelector(".uip-toast")!.getBoundingClientRect().top;
+      expect(top - toolbar.bottom, "the toast `--sp-2` under the toolbar").toBeCloseTo(8, 0);
     });
   }
 });
@@ -64,7 +94,7 @@ describe("a stack taller than the screen", () => {
     await bannersUp(2);
     const stack = await toastsUp(3, true);
     toastOnBand(stack, "docked");
-    await lastActionReachable(stack, 390);
+    await lastActionReachable(stack, visibleBox(844, 390));
   });
 });
 

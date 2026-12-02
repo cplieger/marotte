@@ -2,11 +2,14 @@
 // blocks stripped, `CSS.supports` answering no, and the edges `publishNoticeBand` measures doing the placing.
 
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { page as browser } from "vitest/browser";
+import appSrc from "./app.ts?raw";
 import { publishNoticeBand } from "./notice-band-fallback.js";
 import {
   bannersUp,
   frames,
   mountShell,
+  onFilesRoute,
   rewriteSheet,
   toastOnBand,
   toastsUp,
@@ -45,7 +48,26 @@ function withoutAnchorSupports(css: string): string {
   return out;
 }
 
+let stop: (() => void) | undefined;
+
+/** `publishNoticeBand`, its stop kept for teardown. */
+function publish(): void {
+  stop = publishNoticeBand();
+}
+
+/** The first toast `--sp-2` under the toolbar's rendered bottom edge. */
+function toastUnderToolbar(stack: HTMLElement): void {
+  const toolbar = document.querySelector(".chat-toolbar")!.getBoundingClientRect();
+  expect(toolbar.height, "the toolbar wraps to two rows").toBeGreaterThan(
+    parseFloat(getComputedStyle(document.documentElement).fontSize) * 3.25 + 1,
+  );
+  const top = stack.querySelector(".uip-toast")!.getBoundingClientRect().top;
+  expect(top - toolbar.bottom, "the toast `--sp-2` under the toolbar").toBeCloseTo(8, 0);
+}
+
 afterEach(async () => {
+  stop?.();
+  stop = undefined;
   vi.restoreAllMocks();
   for (const prop of ["--chat-toolbar-bottom", "--notice-band-bottom"]) {
     document.documentElement.style.removeProperty(prop);
@@ -56,14 +78,14 @@ afterEach(async () => {
 describe("the notice band without anchor positioning", () => {
   it("measures nothing where the engine anchors", async () => {
     await mountShell(390, 844, "fine");
-    publishNoticeBand();
+    publish();
     expect(document.documentElement.style.getPropertyValue("--notice-band-bottom")).toBe("");
   });
 
   // 320px wraps the toolbar to two rows on touch (12-chat.css), the case the one-row fallback cannot place.
   it("puts the band under a wrapped toolbar and a toast under the band, as the banners come", async () => {
     await mountWithoutAnchors(320, 700);
-    publishNoticeBand();
+    publish();
     await frames();
     const stack = await toastsUp(1);
     const toolbar = document.querySelector(".chat-toolbar")!.getBoundingClientRect();
@@ -78,28 +100,49 @@ describe("the notice band without anchor positioning", () => {
     toastOnBand(stack, "one banner");
   });
 
-  it("keeps a toast under the toolbar on a route that hides the chat view", async () => {
-    await mountWithoutAnchors(390, 844);
-    publishNoticeBand();
+  it("keeps a toast under a wrapped toolbar on a route that hides the chat view", async () => {
+    await mountWithoutAnchors(320, 700);
+    publish();
     await frames();
-    await chatView(false);
-    const stack = await toastsUp(1);
-    const toolbar = document.querySelector(".chat-toolbar")!.getBoundingClientRect();
-    const top = stack.querySelector(".uip-toast")!.getBoundingClientRect().top;
-    expect(top, "the toast's top under the toolbar's bottom").toBeGreaterThanOrEqual(
-      toolbar.bottom - 0.5,
-    );
+    await onFilesRoute();
+    toastUnderToolbar(await toastsUp(1));
+  });
+
+  it("keeps a toast under a wrapped toolbar when the page booted on another route", async () => {
+    await mountWithoutAnchors(320, 700);
+    await onFilesRoute();
+    publish();
+    await frames();
+    toastUnderToolbar(await toastsUp(1));
   });
 
   it("places the band once the chat view shows, when the page booted on another route", async () => {
     await mountWithoutAnchors(390, 844);
     await chatView(false);
-    publishNoticeBand();
+    publish();
     await frames();
     await chatView(true);
     const stack = await toastsUp(1);
     await bannersUp(1);
     await frames();
     toastOnBand(stack, "one banner");
+  });
+
+  it("measures nothing more once stopped", async () => {
+    await mountWithoutAnchors(390, 844);
+    publish();
+    await frames();
+    const before = document.documentElement.style.getPropertyValue("--notice-band-bottom");
+    stop?.();
+    await bannersUp(2);
+    await browser.viewport(400, 800);
+    await frames();
+    expect(document.documentElement.style.getPropertyValue("--notice-band-bottom")).toBe(before);
+  });
+
+  // A toast can show on any route before a chat or a banner first binds the band.
+  it("is started by the shell's startup", () => {
+    const body = appSrc.slice(appSrc.indexOf("function init(): void {"));
+    expect(body.replace(/\/\/.*$/gm, "")).toMatch(/\bpublishNoticeBand\(\);/);
   });
 });

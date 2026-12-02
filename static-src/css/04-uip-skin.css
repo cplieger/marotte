@@ -76,27 +76,45 @@
    where that corner is where the reader is typing.
    ========================================================================== */
 
-.uip-toast-stack {
-  /* BELOW any banner rather than at a fixed offset: the band (`.banner-stack`,
-     13-messages.css) carries the `anchor-name` and keeps a zero-height box while
-     empty. Without anchor positioning (Firefox before 147) the start reads
-     `notice-band-fallback.ts`'s measure; `anchor()` is behind `@supports` because
-     one holding `var()` would win the cascade there and resolve invalid.
-     The stack scrolls, its end held above `--dock-viewport-h`; the padding keeps
-     focus rings and the enter/leave shift inside the clip. */
-  --toast-stack-pad: var(--sp-2);
+/* The stack's bottom edge above the screen's, the visible viewport's (viewport-frame.ts) and the home
+   indicator's; the notice band (13-messages.css) leaves a toast row above it. */
+:root {
+  --toast-floor: max(
+    var(--sp-2),
+    env(safe-area-inset-bottom, 0px),
+    var(--viewport-inset-bottom, 0px) + var(--sp-2)
+  );
+}
 
-  inset-block: calc(var(--notice-band-bottom, var(--below-chat-toolbar)) - var(--toast-stack-pad))
-    calc(
-      max(
-          var(--sp-2),
-          env(safe-area-inset-bottom, 0px),
-          100% - var(--dock-viewport-h, 100%) + var(--sp-2)
-        ) -
+.uip-toast-stack {
+  /* BELOW any banner, or the toolbar while the band's view is hidden: the band
+     (`.banner-stack`, 13-messages.css) carries the `anchor-name` and keeps a
+     zero-height box while empty. Without anchor positioning (Firefox before 147)
+     the start reads `notice-band-fallback.ts`'s measure; `anchor()` is behind
+     `@supports` because one holding `var()` would win the cascade there and
+     resolve invalid. Every edge stays inside the visible viewport, and the stack
+     scrolls; the padding keeps focus rings and the enter/leave shift inside the clip. */
+  --toast-stack-pad: var(--sp-2);
+  --toast-stack-top: calc(var(--viewport-inset-top, 0px) + var(--sp-2));
+  --toast-stack-end: max(
+    var(--sp-4),
+    var(--safe-inline-end),
+    var(--viewport-inset-inline-end) + var(--sp-4)
+  );
+
+  inset-block: calc(
+      max(var(--notice-band-bottom, var(--below-chat-toolbar)), var(--toast-stack-top)) -
         var(--toast-stack-pad)
-    );
-  inset-inline: auto calc(max(var(--sp-4), var(--safe-inline-end)) - var(--toast-stack-pad));
-  max-inline-size: calc(var(--uip-toast-max-width) + 2 * var(--toast-stack-pad));
+    )
+    calc(var(--toast-floor) - var(--toast-stack-pad));
+  inset-inline: auto calc(var(--toast-stack-end) - var(--toast-stack-pad));
+  max-inline-size: min(
+    calc(var(--uip-toast-max-width) + 2 * var(--toast-stack-pad)),
+    calc(
+      100% - var(--toast-stack-end) - var(--viewport-inset-inline-start) - var(--sp-4) + 2 *
+        var(--toast-stack-pad)
+    )
+  );
   padding: var(--toast-stack-pad);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -111,7 +129,13 @@
 @supports (top: anchor(--notice-band bottom)) {
   .uip-toast-stack {
     inset-block-start: calc(
-      anchor(--notice-band bottom, var(--below-chat-toolbar)) - var(--toast-stack-pad)
+      max(
+          anchor(--notice-band bottom, 0px),
+          anchor(--chat-toolbar bottom, calc(var(--titlebar-h) + env(safe-area-inset-top, 0px))) +
+            var(--sp-2),
+          var(--toast-stack-top)
+        ) -
+        var(--toast-stack-pad)
     );
   }
 }
@@ -250,14 +274,24 @@
 }
 
 /* PHONE: the card becomes a full-width strip, `--sp-2` or a notch's inset from
-   each edge. Only the INLINE axis moves — the block axis is the base rule's,
+   each edge of the visible viewport. Only the INLINE axis moves — the block axis is the base rule's,
    already anchored under the band. At 390px a
    24rem cap is 94% of the screen anyway, so the corner card's proportions buy
    nothing and cost an asymmetric gutter. */
 @media (width <= 48rem) {
   .uip-toast-stack {
-    inset-inline: calc(max(var(--sp-2), var(--safe-inline-start)) - var(--toast-stack-pad))
-      calc(max(var(--sp-2), var(--safe-inline-end)) - var(--toast-stack-pad));
+    inset-inline: calc(
+        max(
+            var(--sp-2),
+            var(--safe-inline-start),
+            var(--viewport-inset-inline-start) + var(--sp-2)
+          ) -
+          var(--toast-stack-pad)
+      )
+      calc(
+        max(var(--sp-2), var(--safe-inline-end), var(--viewport-inset-inline-end) + var(--sp-2)) -
+          var(--toast-stack-pad)
+      );
     max-inline-size: none;
   }
 

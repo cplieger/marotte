@@ -11,7 +11,6 @@ import { readPerChat, updatePerChat } from "./per-chat-store.js";
 import { isHttpURL } from "./url-safety.js";
 import { ICON_CLOSE } from "./icons.js";
 import { iconEl } from "./icon-el.js";
-import { publishNoticeBand } from "./notice-band-fallback.js";
 import { el, createCollection, bindList, computed } from "@cplieger/reactive";
 import { join } from "@cplieger/keyenc";
 import type { BannerLevel } from "./types.js";
@@ -54,16 +53,12 @@ const visibleIds = computed<readonly string[]>(
 
 let bound = false;
 
-/**
- * Mount and bind the banner stack, and place the band in an engine with no anchor positioning
- * (`publishNoticeBand`); idempotent (`bound`).
- */
+/** Mount and bind the banner stack; idempotent (`bound`). */
 export function ensureBound(): void {
   if (bound) {
     return;
   }
   bound = true;
-  publishNoticeBand();
   const container = $.bannerStack;
   container.setAttribute("aria-label", "Notifications");
   // The container is the SINGLE live region; banner nodes carry no role/aria-live, so each
