@@ -56,14 +56,15 @@ export function onViewportChange(fn: () => void): () => void {
  *  soft keyboard. */
 export function paintViewportInsets(box: ViewportBox): void {
   const root = document.documentElement;
+  // Whole names, never built from the edge: css-tokens.node.test.ts finds script-written properties by literal.
   const insets = {
-    top: box.offsetTop,
-    right: root.clientWidth - box.offsetLeft - box.width,
-    bottom: root.clientHeight - box.offsetTop - box.height,
-    left: box.offsetLeft,
+    "--viewport-inset-top": box.offsetTop,
+    "--viewport-inset-right": root.clientWidth - box.offsetLeft - box.width,
+    "--viewport-inset-bottom": root.clientHeight - box.offsetTop - box.height,
+    "--viewport-inset-left": box.offsetLeft,
   };
-  for (const [edge, px] of Object.entries(insets)) {
-    root.style.setProperty(`--viewport-inset-${edge}`, `${String(Math.max(0, px))}px`);
+  for (const [name, px] of Object.entries(insets)) {
+    root.style.setProperty(name, `${String(Math.max(0, px))}px`);
   }
 }
 
