@@ -71,6 +71,18 @@ func jobNotice(t *testing.T, status string) json.RawMessage {
 	})
 }
 
+// bufferedJobNotice is jobNotice as KAS files it when the end wakes nothing (notification.bufferOnly): the session
+// was busy, closing or a workflow step's.
+func bufferedJobNotice(t *testing.T, status string) json.RawMessage {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(jobNotice(t, status), &m); err != nil {
+		t.Fatal(err)
+	}
+	m["_meta"].(map[string]any)["kiro"].(map[string]any)["notification"].(map[string]any)["bufferOnly"] = true
+	return mustJSON(t, m)
+}
+
 // jobCheckIn is KAS's row asking about job 7 while it still runs (kiro-cli 3.8.0 JobCheckIns: jobCheckInNotice's
 // id and text, a notification block with no jobId).
 func jobCheckIn(t *testing.T) json.RawMessage {

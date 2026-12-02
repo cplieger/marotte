@@ -407,6 +407,27 @@ func TestTurnWake_AJobEndDuringACheckInWakeLeavesItACheckIn(t *testing.T) {
 	}
 }
 
+// An end KAS only buffered starts no wake of its own, so the check-in's wake stays the check-in's on either side of
+// its turn_start.
+func TestTurnWake_ABufferedJobEndLeavesACheckInsWakeACheckIn(t *testing.T) {
+	for _, beforeBracket := range []bool{true, false} {
+		h := newWakeHarness(t)
+		h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+		if beforeBracket {
+			h.tr.HandleJobNotice(t.Context(), testChat, bufferedJobNotice(t, "completed"), FrameAttribution{})
+		}
+		turnStartOn(t, h.tr, FrameAttribution{})
+		if !beforeBracket {
+			h.tr.HandleJobNotice(t.Context(), testChat, bufferedJobNotice(t, "completed"), FrameAttribution{})
+		}
+		h.content("chunk_job_end_wake")
+
+		if w := h.onlyWake(); w.Reason != marotte.WakeReasonJobCheckIn {
+			t.Errorf("end before turn_start %v: turn_wake = %+v, want job_check_in", beforeBracket, w)
+		}
+	}
+}
+
 // A check-in's wake whose first content reaches marotte ahead of its turn_start is still the check-in's.
 func TestTurnWake_ACheckInWakeAheadOfItsBracketIsACheckIn(t *testing.T) {
 	h := newWakeHarness(t)

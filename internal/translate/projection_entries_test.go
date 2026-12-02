@@ -721,6 +721,7 @@ func TestEntryProjection_AnAgentInitiatedTurnIsWoken(t *testing.T) {
 		{"a check-in", [][2]any{pair(UserChunkKind, jobCheckIn(t))}, marotte.WakeReasonJobCheckIn},
 		{"a job end", nil, marotte.WakeReasonJobEnded},
 		{"a check-in then a job end", [][2]any{pair(UserChunkKind, jobCheckIn(t)), pair(UserChunkKind, jobNotice(t, "completed"))}, marotte.WakeReasonJobEnded},
+		{"a check-in then a buffered job end", [][2]any{pair(UserChunkKind, jobCheckIn(t)), pair(UserChunkKind, bufferedJobNotice(t, "completed"))}, marotte.WakeReasonJobCheckIn},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -743,6 +744,23 @@ func TestEntryProjection_AnAgentInitiatedTurnIsWoken(t *testing.T) {
 				t.Errorf("entry 1 is %s, want the turn_wake ahead of the content:\n%s", e.Kind, dumpTurns(turns))
 			}
 		})
+	}
+}
+
+// A buffered job end replayed after the check-in wake's turn_start leaves that wake the check-in's.
+func TestEntryProjection_ABufferedEndInsideACheckInWakeLeavesItACheckIn(t *testing.T) {
+	frames := [][2]any{
+		turnStartFrame(t), agentChunkFrame(t, "started"), turnEndFrame(t, "end_turn"), pair(UserChunkKind, jobCheckIn(t)),
+		turnStartFrame(t), pair(UserChunkKind, bufferedJobNotice(t, "completed")), wakeChunkFrame(t, "job-end-wake", "still running"),
+		turnEndFrame(t, "end_turn"),
+	}
+	p := NewEntryProjection(seqIDs(), "").WithWakes()
+	for _, f := range frames {
+		p.Ingest(f[0].(marotte.ACPUpdateKind), f[1].(json.RawMessage))
+	}
+	turns := p.Turns()
+	if w := wakesOf(turns[len(turns)-1]); len(w) != 1 || w[0].Reason != marotte.WakeReasonJobCheckIn {
+		t.Fatalf("turn_wake entries = %+v, want one job_check_in:\n%s", w, dumpTurns(turns))
 	}
 }
 

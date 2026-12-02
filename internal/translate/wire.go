@@ -109,6 +109,8 @@ type acpKiroBlock struct {
 		// Sender is "parent" or "step" on a workflow message's row (send_message).
 		Sender string `json:"sender"`
 		JobID  string `json:"jobId"`
+		// BufferOnly marks a row KAS filed without waking for it (busy, closing or a step's session).
+		BufferOnly bool `json:"bufferOnly"`
 	} `json:"notification"`
 	// Workflow is on every frame of a workflow STEP's session and is the only mark of one.
 	// Nested at `params.update._meta.kiro.workflow`, not `params._meta`.

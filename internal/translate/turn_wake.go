@@ -201,8 +201,8 @@ func (w *wakeMemory) jobCheckedIn(chatID marotte.ChatID) {
 	w.checkIns[chatID] = struct{}{}
 }
 
-// jobEndNoticed is a job end's row, which KAS appends before its own wake: a check-in whose wake never
-// came names nothing after it.
+// jobEndNoticed is a waking job end's row, which KAS appends before its own wake: a check-in whose wake
+// never came names nothing after it. A buffered end (bufferOnly) wakes nothing, so it supersedes nothing.
 func (w *wakeMemory) jobEndNoticed(chatID marotte.ChatID) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

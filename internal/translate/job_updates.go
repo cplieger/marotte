@@ -290,7 +290,9 @@ func (t *Translator) HandleJobNotice(ctx context.Context, chatID marotte.ChatID,
 		return
 	}
 	if end, ok := jobNoticeOf(&c.Meta, c.Content.Text); ok {
-		t.wakeMem.jobEndNoticed(chatID)
+		if !c.Meta.Kiro.Notification.BufferOnly {
+			t.wakeMem.jobEndNoticed(chatID)
+		}
 		t.fileJobEnd(ctx, chatID, &end)
 	}
 }

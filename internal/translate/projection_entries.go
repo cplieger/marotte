@@ -246,8 +246,11 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 		return
 	}
 	if end, ok := jobNoticeOf(&c.Meta, c.Content.Text); ok {
-		// KAS appends a job's end row before its own wake: a check-in before it was never woken for.
-		p.checkInSeen = false
+		// KAS appends a waking job end's row before its own wake: a check-in before it was never woken for.
+		// A buffered end (bufferOnly) wakes nothing.
+		if !c.Meta.Kiro.Notification.BufferOnly {
+			p.checkInSeen = false
+		}
 		if p.endsFiled[end.JobID] {
 			return
 		}
