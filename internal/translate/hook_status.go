@@ -59,10 +59,7 @@ func (t *Translator) handleHookUpdate(ctx context.Context, chatID marotte.ChatID
 	if h.Status == hookStatusRunning {
 		return
 	}
-	call := hookToolCall(h, time.Now().UnixMilli(), t.workDir)
-	if trigger, ok := t.hookTriggers.HookTrigger(h.HookID); ok {
-		call.HookTrigger = trigger
-	}
+	call := hookToolCall(h, time.Now().UnixMilli(), t.workDir, t.hookTriggers)
 	entry := marotte.EntryToolCallOf(&call)
 	turn, sc, ok := t.foldTarget(ctx, chatID, attr)
 	if !ok {
@@ -88,20 +85,26 @@ func (t *Translator) lateStepHook(ctx context.Context, attr FrameAttribution, su
 	}
 }
 
-func hookToolCall(h *hookUpdateBlock, ts int64, workDir string) marotte.ToolCall {
+// hookToolCall is a hook frame's Hook fired card, its trigger named by triggers (nil names none).
+func hookToolCall(h *hookUpdateBlock, ts int64, workDir string, triggers hookTriggers) marotte.ToolCall {
 	printed, exitFailed := h.hookResult()
 	status := hookToolStatus(h.Status)
 	if exitFailed {
 		status = marotte.ToolFailed
 	}
+	var trigger string
+	if triggers != nil {
+		trigger, _ = triggers.HookTrigger(h.HookID)
+	}
 	return marotte.ToolCall{
-		ID:         "hook-" + h.OperationID,
-		Title:      "Hook fired: " + displayText(h.Name),
-		Kind:       marotte.ToolKindHook,
-		Status:     status,
-		Output:     printed,
-		SourcePath: hookSourcePath(workDir, h.HookID),
-		Ts:         ts,
+		ID:          "hook-" + h.OperationID,
+		Title:       "Hook fired: " + displayText(h.Name),
+		Kind:        marotte.ToolKindHook,
+		Status:      status,
+		Output:      printed,
+		SourcePath:  hookSourcePath(workDir, h.HookID),
+		HookTrigger: trigger,
+		Ts:          ts,
 	}
 }
 

@@ -84,6 +84,8 @@ type projectedFacts struct {
 // concurrent use; one belongs to one in-flight `session/load`.
 type EntryProjection struct {
 	newID func() string
+	// hookTriggers names a replayed hook card's trigger as the live card's (handleHookUpdate); nil names none.
+	hookTriggers hookTriggers
 	// prompt is the user row the next turn opens with, and its ID is the merge's
 	// rule-one key.
 	prompt *marotte.EntryPrompt
@@ -177,6 +179,12 @@ func NewEntryProjection(newID func() string, workDir string) *EntryProjection {
 		newID: newID, workDir: workDir, compactAt: -1,
 		jobCards: map[string]string{}, jobEnds: map[string]*marotte.EntryJobEnded{}, endsFiled: map[string]bool{},
 	}
+}
+
+// WithHookTriggers names each replayed hook card's trigger from triggers, as the live translator does.
+func (p *EntryProjection) WithHookTriggers(triggers hookTriggers) *EntryProjection {
+	p.hookTriggers = triggers
+	return p
 }
 
 // WithWakes makes the projection file a turn_wake for each agent-initiated turn: a chat's, never a step's.
@@ -716,7 +724,7 @@ type heldHook struct {
 // ingestHook files a hook's Hook fired card as the live path does (hookToolCall), in the open turn, else in the
 // next one to open.
 func (p *EntryProjection) ingestHook(h *hookUpdateBlock, lane string) {
-	wire := hookToolCall(h, p.frameTS(""), p.workDir)
+	wire := hookToolCall(h, p.frameTS(""), p.workDir, p.hookTriggers)
 	hook := heldHook{call: marotte.EntryToolCallOf(&wire), lane: lane, hookID: h.HookID}
 	if p.cur == nil || p.closed {
 		p.heldHooks = append(p.heldHooks, hook)

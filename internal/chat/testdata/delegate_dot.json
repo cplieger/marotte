@@ -44,7 +44,7 @@
       "terminal": true,
       "sites": [
         "internal/chat/entrylog.go:1136",
-        "internal/translate/projection_entries.go:979",
+        "internal/translate/projection_entries.go:987",
         "internal/translate/streaming_tools.go:512",
         "internal/translate/wire_enums.go:36",
         "internal/turnlog/turnlog.go:936"
@@ -58,9 +58,9 @@
       "page_word": "succeeded",
       "terminal": true,
       "sites": [
-        "internal/translate/hook_status.go:140",
-        "internal/translate/projection_entries.go:942",
-        "internal/translate/projection_entries.go:981",
+        "internal/translate/hook_status.go:143",
+        "internal/translate/projection_entries.go:950",
+        "internal/translate/projection_entries.go:989",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34",
         "internal/turnlog/turnlog.go:940"
@@ -74,8 +74,8 @@
       "page_word": "failed",
       "terminal": true,
       "sites": [
-        "internal/translate/hook_status.go:142",
-        "internal/translate/hook_status.go:95",
+        "internal/translate/hook_status.go:145",
+        "internal/translate/hook_status.go:93",
         "internal/translate/wire_enums.go:35"
       ]
     },
@@ -162,17 +162,17 @@
       "status": "failed"
     },
     {
-      "site": "internal/translate/hook_status.go:140",
+      "site": "internal/translate/hook_status.go:143",
       "form": "return",
       "status": "completed"
     },
     {
-      "site": "internal/translate/hook_status.go:142",
+      "site": "internal/translate/hook_status.go:145",
       "form": "return",
       "status": "failed"
     },
     {
-      "site": "internal/translate/hook_status.go:95",
+      "site": "internal/translate/hook_status.go:93",
       "form": "status_assign",
       "status": "failed"
     },
@@ -187,17 +187,17 @@
       "status": "failed"
     },
     {
-      "site": "internal/translate/projection_entries.go:942",
+      "site": "internal/translate/projection_entries.go:950",
       "form": "status_field",
       "status": "completed"
     },
     {
-      "site": "internal/translate/projection_entries.go:979",
+      "site": "internal/translate/projection_entries.go:987",
       "form": "status_field",
       "status": "aborted"
     },
     {
-      "site": "internal/translate/projection_entries.go:981",
+      "site": "internal/translate/projection_entries.go:989",
       "form": "status_field",
       "status": "completed"
     },

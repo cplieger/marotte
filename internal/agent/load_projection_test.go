@@ -809,3 +809,53 @@ func revertedEntriesAfterSwap(t *testing.T, cs *testChatStore, chatID marotte.Ch
 	}
 	return held, reverted
 }
+
+// A chat's reload names a hook card's trigger from the workspace's hook list, as the live card does: with
+// hooks.showStatus off the transcript keeps a quiet hook only when its trigger gates a tool call.
+func TestReplayProjection_AReplayedHookCardNamesItsTrigger(t *testing.T) {
+	t.Parallel()
+	const chatID marotte.ChatID = "c1"
+	triggers := newInlineHookTriggers(&fakeHookList{hooks: []kasHook{listedHook("h1", "preToolUse")}})
+	// A lookup answers from the cache only: this first miss lists the workspace's hooks, as a live card before the reload did.
+	triggers.HookTrigger("h1")
+	rp := &replay{chats: noChats{}, projections: map[marotte.ChatID]*loadProjection{}, hookTriggers: triggers}
+	rp.OpenReplayProjection(t.Context(), chatID, "acp-1", nil)
+	hook, err := json.Marshal(map[string]any{
+		"sessionUpdate": string(marotte.ACPUpdateSessionInfo),
+		"_meta": map[string]any{"kiro": map[string]any{"replay": true, "kind": "hook_update", "hook": map[string]any{
+			"hookId": "h1", "operationId": "op-1", "name": "gate", "status": "completed", "actionType": "runCommand",
+		}}},
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, f := range []struct {
+		kind marotte.ACPUpdateKind
+		raw  json.RawMessage
+	}{
+		{"user_message_chunk", replayUpdate(t, "user_message_chunk", "ONE", "")},
+		{marotte.ACPUpdateSessionInfo, replayUpdate(t, marotte.ACPUpdateSessionInfo, "", "turn_start")},
+		{marotte.ACPUpdateSessionInfo, hook},
+		{marotte.ACPUpdateSessionInfo, replayUpdate(t, marotte.ACPUpdateSessionInfo, "", "turn_end")},
+	} {
+		if !rp.ingestReplayFrame(chatID, f.kind, f.raw) {
+			t.Fatalf("frame %v was not consumed by a projection", f.kind)
+		}
+	}
+	rp.projMu.Lock()
+	turns := rp.projections[chatID].proj.Turns()
+	rp.projMu.Unlock()
+	var cards []marotte.EntryToolCall
+	for _, turn := range turns {
+		for _, e := range turn.Entries {
+			if e.Kind == marotte.EntryKindToolCall {
+				var call marotte.EntryToolCall
+				decodePayload(t, e, &call)
+				cards = append(cards, call)
+			}
+		}
+	}
+	if len(cards) != 1 || cards[0].HookTrigger != "PreToolUse" {
+		t.Errorf("replayed hook cards = %+v, want one card with hook_trigger PreToolUse", cards)
+	}
+}

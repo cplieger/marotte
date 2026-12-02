@@ -41,9 +41,16 @@ type replay struct {
 	underLifecycle func(ctx context.Context, chatID marotte.ChatID, fn func() error) error
 	// broadcast publishes the replacement announcement.
 	broadcast func(context.Context, marotte.ServerEvent)
+	// hookTriggers names a replayed hook card's trigger (Runtime.hookTriggers).
+	hookTriggers hookTriggerNamer
 	// workDir is the root projected diff paths are relative to; a value because projection tests carry no lifetime.
 	workDir string
 	projMu  sync.Mutex
+}
+
+// hookTriggerNamer names a hook's canonical trigger by its KAS hook id without blocking (hookTriggers).
+type hookTriggerNamer interface {
+	HookTrigger(hookID string) (trigger string, ok bool)
 }
 
 // loadProjection is one in-flight session/load transcript. Guarded by Runtime.projMu.
@@ -84,7 +91,7 @@ func (rp *replay) OpenReplayProjection(ctx context.Context, chatID marotte.ChatI
 		}
 	}
 	rp.projections[chatID] = &loadProjection{
-		proj:      translate.NewEntryProjection(newMessageID, rp.workDir).WithWakes(),
+		proj:      translate.NewEntryProjection(newMessageID, rp.workDir).WithWakes().WithHookTriggers(rp.hookTriggers),
 		sessionID: sessionID,
 		snapshot:  snapshot,
 		settled:   settled,

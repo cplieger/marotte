@@ -856,6 +856,44 @@ func TestEntryProjection_AReplayedHookIsItsCard(t *testing.T) {
 	}
 }
 
+type triggerMap map[string]string
+
+func (m triggerMap) HookTrigger(hookID string) (string, bool) {
+	trigger, ok := m[hookID]
+	return trigger, ok
+}
+
+// A replayed hook card names its trigger as the live card does, in the turn and between turns: with
+// hooks.showStatus off the transcript keeps a quiet hook only when its trigger gates a tool call.
+func TestEntryProjection_AReplayedHookCardNamesItsTrigger(t *testing.T) {
+	p := NewEntryProjection(seqIDs(), "").WithHookTriggers(triggerMap{"h1": "PreToolUse"})
+	for _, f := range [][2]any{
+		turnStartFrame(t),
+		hookReplayFrame(t, "op-1", "completed", nil),
+		turnEndFrame(t, "end_turn"),
+		hookReplayFrame(t, "op-2", "completed", nil),
+		replayUserRow{id: "kas-rec-2", ts: "2026-09-15T09:00:00.000Z", text: "next"}.frame(t),
+		turnStartFrame(t),
+		turnEndFrame(t, "end_turn"),
+	} {
+		p.Ingest(f[0].(marotte.ACPUpdateKind), f[1].(json.RawMessage))
+	}
+	turns := p.Turns()
+	var triggers []string
+	for i := range turns {
+		for _, e := range turns[i].Entries {
+			if e.Kind == marotte.EntryKindToolCall {
+				var call marotte.EntryToolCall
+				payloadOf(t, e, &call)
+				triggers = append(triggers, call.HookTrigger)
+			}
+		}
+	}
+	if !slices.Equal(triggers, []string{"PreToolUse", "PreToolUse"}) {
+		t.Errorf("hook card triggers = %q, want PreToolUse on both:\n%s", triggers, dumpTurns(turns))
+	}
+}
+
 // KAS rewrites a moved call's stored result when its job ends, so the replay carries that end inside the call's turn.
 // A job that outlived its turn is sealed as the live close sealed it: completed, the job running, its end filed apart.
 // One that ended inside its turn keeps its result, and its end row follows the result as the live settle files it.
