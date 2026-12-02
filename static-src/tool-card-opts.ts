@@ -4,7 +4,12 @@
 
 import type { ToolStatus, ToolDiff, TextSpan, ToolCall } from "./types.js";
 import type { ToolDenial, ToolDisclosed, ToolInteraction, ToolOffload } from "./types.js";
-import type { BackgroundJob, LoadedResource, MCPToolIdentity } from "./wire/types.gen.js";
+import type {
+  BackgroundJob,
+  HookRefusal,
+  LoadedResource,
+  MCPToolIdentity,
+} from "./wire/types.gen.js";
 import { jobPaintStatus } from "./job-state.js";
 
 export interface BuildToolCardOpts {
@@ -41,6 +46,8 @@ export interface BuildToolCardOpts {
   /** The tool RAN CORRECTLY AND REFUSED; `status` stays `completed` and the reason is
    *  the tool's own `output`. */
   declined?: boolean;
+  /** The hook that refused the call, read off its result by the server. */
+  hookRefusal?: HookRefusal | undefined;
   /** Kiro's safety check let the call run with no ask. */
   classifierApproved?: boolean;
   /** Why Kiro's safety check handed the call to a person. */
@@ -140,6 +147,9 @@ export function toolCardOptsFor(tc: ToolCall, live: boolean, chatID = ""): Build
   }
   if (tc.declined === true) {
     opts.declined = true;
+  }
+  if (tc.hook_refusal !== undefined) {
+    opts.hookRefusal = tc.hook_refusal;
   }
   if (tc.classifier_approved === true) {
     opts.classifierApproved = true;

@@ -226,6 +226,8 @@ type EntryToolResult struct {
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is ToolCall's. A result whose job has no End sealed the call while the job ran on.
 	Job *BackgroundJob `json:"job,omitempty"`
+	// HookRefusal is set on a failed call a hook refused, from its Output (StampToolResult).
+	HookRefusal *HookRefusal `json:"hook_refusal,omitempty"`
 	// Truncated is what the STORE dropped to bound this result on disk, nil when it
 	// fit; OutputBytes and HasFull mark the served PREVIEW, as on EntryToolCall.
 	Truncated *ToolTruncation `json:"truncated,omitempty"`

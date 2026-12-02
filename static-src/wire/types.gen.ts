@@ -1764,6 +1764,8 @@ export interface EntryToolResult {
   interaction?: ToolInteraction;
   /** Job is ToolCall's. A result whose job has no End sealed the call while the job ran on. */
   job?: BackgroundJob;
+  /** HookRefusal is set on a failed call a hook refused, from its Output (StampToolResult). */
+  hook_refusal?: HookRefusal;
   /**
    * Truncated is what the STORE dropped to bound this result on disk, nil when it
    * fit; OutputBytes and HasFull mark the served PREVIEW, as on EntryToolCall.
@@ -2255,6 +2257,16 @@ export interface Hit {
   segments: SegmentKind[];
   /** Turn is the 1-based session-absolute ordinal (turn_open's n), for marking the rail beyond the window. */
   turn: number;
+}
+
+/**
+ * HookRefusal is a tool call a hook refused, read off kiro-cli's intercept text: the wire names no hook
+ * (kirodotdev/Kiro#11369, #12284), so Hook is what the hook's own message says it is. The refusal's full text is
+ * the call's own output, which the card shows as it shows any output.
+ */
+export interface HookRefusal {
+  /** Hook names the refusing hook from its message's first line, empty when the hook gave no reason. */
+  hook?: string;
 }
 
 /**
@@ -5357,6 +5369,8 @@ export interface ToolCall {
   interaction?: ToolInteraction;
   /** Job is set once kiro-cli moved the call into a background job; one-way. */
   job?: BackgroundJob;
+  /** HookRefusal is the result's: a hook refused this call. */
+  hook_refusal?: HookRefusal;
   /** Truncated is what the STORE dropped to bound this call on disk, nil when it fit. */
   truncated?: ToolTruncation;
   input?: unknown;

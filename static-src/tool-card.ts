@@ -35,7 +35,8 @@ import {
   type ToolRenderInfo,
 } from "./tool-schema.js";
 import type { ToolDenial, ToolInteraction, ToolOffload } from "./types.js";
-import type { BackgroundJob, DenialBasis } from "./wire/types.gen.js";
+import type { BackgroundJob, DenialBasis, HookRefusal } from "./wire/types.gen.js";
+import { hookRefusalLine } from "./hook-fold.js";
 import { buildPath } from "./route-path.js";
 import { askBucket, interactionFact } from "./interaction.js";
 import { el } from "@cplieger/reactive";
@@ -154,6 +155,7 @@ export function buildToolCard(opts: BuildToolCardOpts): HTMLDivElement {
   wireFileLink(node, info.filePath, depth1 === "diff");
   syncOffloadLink(node, opts.offload);
   syncInteractionFact(node, opts.interaction);
+  syncHookRefusal(node, opts.hookRefusal);
   syncClassifierMarks(node, opts.classifierApproved === true, opts.classifierNote ?? "");
 
   // An edit's diff IS its depth 1, so it is inserted here, not deferred.
@@ -221,6 +223,19 @@ export function syncInteractionFact(
   if (line.textContent !== text) {
     line.textContent = text;
   }
+}
+
+/** Put the refusing hook's line on a refused card's claim row; its full text is the card's output. One-way, like the
+ *  field. */
+export function syncHookRefusal(card: HTMLElement, refusal: HookRefusal | undefined): void {
+  const summary = card.querySelector(".tool-summary");
+  if (refusal === undefined || summary?.querySelector(":scope > .tool-hook-refusal") !== null) {
+    return;
+  }
+  summary.insertBefore(
+    el("div", { className: "tool-fact tool-hook-refusal" }, hookRefusalLine(refusal)),
+    summary.querySelector(":scope > .tool-fact"),
+  );
 }
 
 /** Kiro's safety check on a card: a header badge once it let the call run with no ask, and its reason

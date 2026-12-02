@@ -29,6 +29,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.LoadedResource](),
 	wiregen.TypeRef[marotte.ToolDenialRule](),
 	wiregen.TypeRef[marotte.ToolDenial](),
+	wiregen.TypeRef[marotte.HookRefusal](),
 	wiregen.TypeRef[marotte.ToolOffload](),
 	wiregen.TypeRef[marotte.ToolInteraction](),
 	wiregen.TypeRef[marotte.TextSpan](),

@@ -1598,6 +1598,7 @@ export function settledToolCall(
     ...(result.job !== undefined && { job: result.job }),
     ...(result.interaction !== undefined && { interaction: result.interaction }),
     ...(result.declined === true && { declined: true }),
+    ...(result.hook_refusal !== undefined && { hook_refusal: result.hook_refusal }),
     ...(result.classifier_approved === true && { classifier_approved: true }),
     ...(result.classifier_note !== undefined && { classifier_note: result.classifier_note }),
     ...(result.delegate_stop !== undefined && { delegate_stop: result.delegate_stop }),

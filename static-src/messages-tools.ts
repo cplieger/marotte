@@ -10,6 +10,7 @@ import { effect, el } from "@cplieger/reactive";
 import { isToolDone, renderInfoFor, type ToolKind } from "./tool-schema.js";
 import {
   adoptDenial,
+  syncHookRefusal,
   syncClassifierMarks,
   buildToolCard,
   insertDiffPreview,
@@ -637,6 +638,7 @@ export function applyToolCallUpdate(el: HTMLDivElement, tc: ToolCall, chatID: st
   syncRestingDiff(el, toolCardOptsFor(tc, true, chatID));
   syncOffloadLink(el, tc.offload);
   syncInteractionFact(el, tc.interaction);
+  syncHookRefusal(el, tc.hook_refusal);
   syncClassifierMarks(el, tc.classifier_approved === true, tc.classifier_note ?? "");
   if (tc.job !== undefined) {
     applyStatusUpdate(el, jobPaintStatus(tc.job.end?.status));

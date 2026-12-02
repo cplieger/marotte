@@ -94,7 +94,7 @@ import {
 export { refreshGroupHeader };
 import { delegateDetail, iconForSubagent, subagentLabel, subagentName } from "./roles.js";
 import { delegateStopWord } from "./delegate-stop.js";
-import { callRefused, hookCallSeat } from "./hook-fold.js";
+import { hookCallSeat, hookRefusalLine } from "./hook-fold.js";
 import { buildRunCard, type RunCardView, type RunDisclosure } from "./fundamentals/run-card.js";
 import {
   drawRun,
@@ -1775,7 +1775,7 @@ function runCardFor(st: TurnRender, workflowID: string, name: string, owner = fa
   drawRun(workflowID);
   armRunCard(st, workflowID, card);
   if (launch !== undefined) {
-    card.setLaunch(launch.status, launch.output);
+    setLaunchOf(card, launch);
   }
   return card;
 }
@@ -1853,8 +1853,17 @@ function adoptRunCard(
  */
 function bindRunCard(st: TurnRender, workflowID: string, tc: ToolCall): HTMLElement {
   const card = runCardFor(st, workflowID, recipeNameOf(tc), true);
-  card.setLaunch(tc.status, tc.output);
+  setLaunchOf(card, tc);
   return card.root;
+}
+
+/** Report the launch on its card: its output, and the refusing hook's line when a hook refused it. */
+function setLaunchOf(card: RunCardView, tc: ToolCall): void {
+  card.setLaunch(
+    tc.status,
+    tc.output,
+    tc.hook_refusal === undefined ? undefined : hookRefusalLine(tc.hook_refusal),
+  );
 }
 
 /** The recipe a launch names, from its input; a placeholder, since renders prefer the server's `displayName`. */
@@ -2645,10 +2654,20 @@ function paintSubagent(
 ): void {
   sa.setName(subagentLabel(tc));
   sa.setDetail(delegateDetail(tc));
+  setSubagentRefusal(sa, tc);
   sa.setIcon(iconForSubagent(subagentName(tc)));
   sa.setStatus(delegateStatusFor(tc.status, live));
   sa.setStop(delegateStopWord(tc.delegate_stop));
   sa.setSummary(subagentSummary(st, subtask, tc));
+}
+
+/** A delegate card's refusal notice: the refusing hook's line over the call's whole output, none when no hook
+ *  refused it. */
+function setSubagentRefusal(sa: SubagentCard, tc: ToolCall): void {
+  sa.setRefusal(
+    tc.hook_refusal === undefined ? "" : hookRefusalLine(tc.hook_refusal),
+    tc.output ?? "",
+  );
 }
 
 /**
@@ -2718,6 +2737,9 @@ function bindSubagent(
     const detail = delegateDetail(next);
     if (detail !== delegateDetail(last)) {
       sa.setDetail(detail);
+    }
+    if (next.hook_refusal !== last.hook_refusal || next.output !== last.output) {
+      setSubagentRefusal(sa, next);
     }
     if (next.delegate_stop !== last.delegate_stop) {
       sa.setStop(delegateStopWord(next.delegate_stop));
@@ -2979,10 +3001,9 @@ interface GroupIndex {
   readonly lastPost: ReadonlyMap<string, number>;
 }
 
-/** A delegate's or run's card that hosts hooks, by container key, and whether the call that opened it was refused. */
+/** A delegate's or run's card that hosts hooks, by container key. */
 interface HookBox {
   readonly id: string;
-  readonly refused: boolean;
 }
 
 function indexGroups(st: TurnRender): GroupIndex {
@@ -3007,9 +3028,9 @@ function indexGroups(st: TurnRender): GroupIndex {
   };
   let work = false;
   // A box owns the after-seat hooks right after it, and the before-seat hooks right before it in a run of hooks only,
-  // each set a run of its own so it mounts apart from a neighbour's group (Go `toolRunScan.endRun`, `block-heights.ts`
-  // `toolRun`). kiro-cli files a write's guards after the write and no hook names its call (kirodotdev/Kiro#12284),
-  // so guards after another call stay that call's.
+  // each set a run of its own so it mounts apart from a neighbour's group (`block-heights.ts` `toolRun`). kiro-cli
+  // files a write's guards after the write and no hook names its call (kirodotdev/Kiro#12284), so guards after
+  // another call stay that call's.
   const hookBoxes = new Map<number, HookBox>();
   let run: { seq: number; hook: boolean; trigger: string | undefined }[] = [];
   let prevBox: HookBox | null = null;
@@ -3045,8 +3066,8 @@ function indexGroups(st: TurnRender): GroupIndex {
     prevBox = next;
   };
   // Priced and recorded at the store's index for `placeContainer`: the run break and the box's seat are one fact.
-  // A repeat mounts nothing where it sits, so it posts nothing (Go `seatOf`'s `seatNone`).
-  const openBox = (id: string, at: number, call: ToolCall): void => {
+  // A repeat mounts nothing where it sits, so it posts nothing.
+  const openBox = (id: string, at: number): void => {
     if (built.has(id)) {
       return;
     }
@@ -3054,7 +3075,7 @@ function indexGroups(st: TurnRender): GroupIndex {
     st.containerAt.set(id, at);
     boxes.set(id, at);
     post(st.lane, at, true);
-    endRun({ id, refused: callRefused(call) });
+    endRun({ id });
     work = true;
   };
   // Every entry this view draws at its own position posts into the root lane at its `seq` and closes the tool-card
@@ -3077,10 +3098,10 @@ function indexGroups(st: TurnRender): GroupIndex {
     // In `placeEntry`'s order: a delegate's page stamps its own nested calls, which mount as tool cards.
     if (subtask === "" && held.runID !== "" && ownsRunCard(st, held.runID, e.id)) {
       // Gated on the owner, as `placeEntry` is: a later mention mounts a tool row and must not post a break.
-      openBox(`run:${held.runID}`, e.seq, tc);
+      openBox(`run:${held.runID}`, e.seq);
     } else if (isDelegateInvocation(st, e)) {
       // The delegate's card, priced at its invocation.
-      openBox(`sub:${subtask}`, e.seq, tc);
+      openBox(`sub:${subtask}`, e.seq);
     } else {
       post(st.lane, e.seq, false);
       work ||= tc.kind !== "hook";
@@ -3182,7 +3203,7 @@ function syncHookHosts(st: TurnRender): void {
   for (const [seq, box] of st.hookBoxes) {
     const hook = st.entryEls.get(seq);
     if (hook !== undefined) {
-      hosts.set(hook, { card: boxCard(st, box.id), refused: box.refused });
+      hosts.set(hook, { card: boxCard(st, box.id) });
     }
   }
   setHookHosts(st.bodyEl, hosts);

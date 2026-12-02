@@ -128,6 +128,8 @@ type ToolCall struct {
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is set once kiro-cli moved the call into a background job; one-way.
 	Job *BackgroundJob `json:"job,omitempty"`
+	// HookRefusal is the result's: a hook refused this call.
+	HookRefusal *HookRefusal `json:"hook_refusal,omitempty"`
 	// Truncated is what the STORE dropped to bound this call on disk, nil when it fit.
 	Truncated *ToolTruncation  `json:"truncated,omitempty"`
 	Input     json.RawMessage  `json:"input,omitempty"`

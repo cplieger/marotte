@@ -1,5 +1,6 @@
 // The delegated-work card: a LEAF with no body (its output is on the delegate's own page),
-// so its HEAD opens that page and its tail is pushed in through `setTail`. The state word is an
+// so its HEAD opens that page and its tail is pushed in through `setTail`. A delegate a hook
+// refused never ran and has no page to say why, so the card holds that refusal (`setRefusal`). The state word is an
 // `.sr-only` span only on an INERT head: a screen reader ignores `aria-label` on a plain div,
 // while an anchor head carries both in its own label.
 
@@ -10,6 +11,7 @@ import { iconEl } from "../icon-el.js";
 import { chevronEl } from "../chevron.js";
 import { ICON_TAB_AGENT, outcomeIcon } from "../icons.js";
 import { CHROME_ATTR } from "../chrome-attr.js";
+import { buildRefusalNotice } from "./refusal-notice.js";
 import {
   buildTurnFooter,
   updateTurnFooter,
@@ -30,6 +32,9 @@ interface SubagentBox {
   /** Secondary identity beside the name (the requested model category); empty removes
    *  it. */
   setDetail(detail: string): void;
+  /** Show a hook's refusal of the launch above the foot: `head` is the short line, `text` the
+   *  refusal's full text. An empty `head` removes it. */
+  setRefusal(head: string, text: string): void;
   /** Swap the identity glyph (SVG string; roles.ts iconForSubagent). The
    *  spinner still owns the slot while the delegate is active. */
   setIcon(svg: string): void;
@@ -125,6 +130,7 @@ function buildShell(name: string, status: ToolStatus, opener?: SubagentOpener): 
   root.append(header, foot);
 
   let footer: HTMLDivElement | null = null;
+  let refusal: HTMLDivElement | null = null;
   let lastSummary: TurnSummaryData = {};
   let iconSvg = ICON_TAB_AGENT;
   let lastStatus = status;
@@ -188,6 +194,13 @@ function buildShell(name: string, status: ToolStatus, opener?: SubagentOpener): 
         displayDetail = d;
         detailEl.textContent = d;
         refreshName(lastStatus);
+      },
+      setRefusal(head: string, text: string): void {
+        refusal?.remove();
+        refusal = head === "" ? null : buildRefusalNotice(head, text);
+        if (refusal !== null) {
+          root.insertBefore(refusal, foot);
+        }
       },
       setIcon(svg: string): void {
         if (svg === iconSvg) {

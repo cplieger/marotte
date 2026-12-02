@@ -136,24 +136,9 @@
       "status": "aborted"
     },
     {
-      "site": "internal/chat/hook_visibility.go:333",
+      "site": "internal/chat/hook_visibility.go:133",
       "form": "compare",
       "status": "completed"
-    },
-    {
-      "site": "internal/chat/hook_visibility.go:348",
-      "form": "compare",
-      "status": "failed"
-    },
-    {
-      "site": "internal/chat/hook_visibility.go:350",
-      "form": "compare",
-      "status": "failed"
-    },
-    {
-      "site": "internal/chat/hook_visibility.go:351",
-      "form": "compare",
-      "status": "aborted"
     },
     {
       "site": "internal/translate/engine_refusal.go:29",

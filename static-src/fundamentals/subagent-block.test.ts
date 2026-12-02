@@ -480,3 +480,34 @@ describe("a delegate that stopped early says why", () => {
     );
   });
 });
+
+describe("a delegate a hook refused", () => {
+  const REFUSAL_TEXT = `Tool "execute_bash" was intercepted by PreToolUse hooks before execution.\n\n<b>destructive-guard</b>: blocked [git-commit] ${"a commit needs a landing marker. ".repeat(20)}`;
+
+  it("holds one danger notice: the short line, then the full text untruncated and as text", () => {
+    const sa = buildSubagentCard("Subagent", "failed");
+    sa.setRefusal("Blocked by a hook: destructive-guard [git-commit]", REFUSAL_TEXT);
+    const notices = sa.root.querySelectorAll<HTMLElement>(".cp-notice");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.dataset["tone"]).toBe("danger");
+    expect(notices[0]?.querySelector("strong")?.textContent).toBe(
+      "Blocked by a hook: destructive-guard [git-commit]",
+    );
+    expect(notices[0]?.querySelector("b")).toBeNull();
+    expect(
+      [...(notices[0]?.querySelectorAll("p") ?? [])].map((p) => p.textContent).join("\n\n"),
+    ).toBe(REFUSAL_TEXT.trim());
+    // Above the foot, so the ledger stays the card's last row.
+    expect(notices[0]?.nextElementSibling?.classList.contains("subagent-foot")).toBe(true);
+  });
+
+  it("replaces its notice on a second write and drops it on an empty head", () => {
+    const sa = buildSubagentCard("Subagent", "failed");
+    sa.setRefusal("Blocked by a hook", "one");
+    sa.setRefusal("Blocked by a hook", "two");
+    expect(sa.root.querySelectorAll(".cp-notice")).toHaveLength(1);
+    expect(sa.root.querySelector(".cp-notice p")?.textContent).toBe("two");
+    sa.setRefusal("", "");
+    expect(sa.root.querySelector(".cp-notice")).toBeNull();
+  });
+});

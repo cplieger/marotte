@@ -13,16 +13,9 @@ import {
   type EntryRange,
   type RunResults,
 } from "./block-window.js";
-import { toolResultID } from "./entry-ids.js";
-import {
-  callRefused,
-  hookCallSeat,
-  hookQuiet,
-  hookStatusShown,
-  isToolTriggerHook,
-} from "./hook-fold.js";
+import { hookCallSeat, hookQuiet, hookStatusShown, isToolTriggerHook } from "./hook-fold.js";
 import { isInternalToolTitle, isSubagentInvocation } from "./tool-schema.js";
-import type { Entry, EntryToolCall, EntryToolResult } from "./types.js";
+import type { Entry, EntryToolCall } from "./types.js";
 import { payloadOf, type Turn } from "./turns.js";
 // Type-only, so this costs no import edge at runtime: `tierNow` below reads the
 // attribute rather than calling `pointer-tier.ts`, and this is only the vocabulary.
@@ -332,16 +325,6 @@ function opensBox(e: Entry, call: EntryToolCall, results: RunResults): boolean {
     : isSubagentInvocation(call);
 }
 
-/** `callRefused` with the result merged over the call as `store.ts` `settledToolCall` merges them. */
-function refusedCall(call: EntryToolCall, result: EntryToolResult | undefined): boolean {
-  return callRefused({
-    status: result?.status ?? call.status,
-    denial: result?.denial ?? call.denial,
-    declined: result?.declined === true || call.declined === true,
-    interaction: result?.interaction,
-  });
-}
-
 /** The tool run holding member `seq`, its members in order over the turn's `span`, and the box owning it. A box owns
  *  the after-seat hooks right after it, and the before-seat hooks right before it in a run of hooks only, each set a
  *  run of its own (`messages-blocks.ts` `indexGroups`). */
@@ -442,32 +425,10 @@ function* spacerBoxes(
     const r = roleAt(seq);
     laneWork = r === "box" || (r === "member" && hookAt(seq) === undefined);
   }
-  let settled: Map<string, EntryToolResult> | undefined;
-  const refusedAt = (m: number): boolean => {
-    const e = entryAt(t, m);
-    const call = e === undefined ? undefined : payloadOf(e, "tool_call");
-    if (e === undefined || call === undefined) {
-      return false;
-    }
-    settled ??= new Map(
-      t.body.flatMap((r) => {
-        const result = payloadOf(r, "tool_result");
-        return result === undefined ? [] : [[r.id, result] as const];
-      }),
-    );
-    return refusedCall(call, settled.get(toolResultID(e.id)));
-  };
-  // An unmeasured hook member is priced by the fate `hook-fold.ts` `hookFate` gives it. A row when it failed or
-  // printed; when its run's tool box was refused and it is a tool-trigger hook, or an untriggered one while status
-  // shows; when its run belongs to a refused box (`toolRun`); or, while status shows, when its run has no tool box
-  // and belongs to no box and it is a tool-trigger hook or its lane holds no tool box to fold into. Otherwise it
-  // folds into a badge or hides, and costs nothing.
-  const priceMember = (
-    m: number,
-    runWork: boolean,
-    refused: boolean,
-    box: number | undefined,
-  ): number => {
+  // An unmeasured hook member is priced by the fate `hook-fold.ts` `hookFate` gives it: a row when it failed or
+  // printed, or, while status shows, when its run has no tool box and belongs to no box and it is a tool-trigger hook
+  // or its lane holds no tool box to fold into. Otherwise it folds into a badge or hides, and costs nothing.
+  const priceMember = (m: number, runWork: boolean, box: number | undefined): number => {
     const known = per?.get(m);
     const call = hookAt(m);
     if (known !== undefined || call === undefined) {
@@ -480,11 +441,7 @@ function* spacerBoxes(
     });
     const shown = hookStatusShown();
     const row =
-      !quiet ||
-      (refused && (isToolTriggerHook(call) || (shown && call.hook_trigger === undefined))) ||
-      (box === undefined
-        ? shown && !runWork && (isToolTriggerHook(call) || !laneWork)
-        : refusedAt(box));
+      !quiet || (box === undefined && shown && !runWork && (isToolTriggerHook(call) || !laneWork));
     return row ? est.toolCard : 0;
   };
   const mounted = range.to > range.from;
@@ -510,8 +467,7 @@ function* spacerBoxes(
       runTo = last + 1;
       const inside = members.filter((m) => m >= stood.from && m < stood.to);
       const work = members.filter((m) => hookAt(m) === undefined);
-      const refused = work.some(refusedAt);
-      const px = new Map(members.map((m) => [m, priceMember(m, work.length > 0, refused, box)]));
+      const px = new Map(members.map((m) => [m, priceMember(m, work.length > 0, box)]));
       const member = (m: number): number => px.get(m) ?? 0;
       // Only non-hook cards form a group; hook rows alone form one only in a lane with none (`tool-group.ts`
       // `paintGroup`).

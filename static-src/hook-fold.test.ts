@@ -5,7 +5,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { userEvent } from "vitest/browser";
 import type { Turn } from "./turns.js";
-import type { Entry, EntryToolCall } from "./wire/types.gen.js";
+import type { Entry, EntryToolCall, EntryToolResult } from "./wire/types.gen.js";
+import { toolResultID } from "./entry-ids.js";
 
 for (const id of [
   "messages",
@@ -285,22 +286,42 @@ describe("passing turn hooks fold into the group they sit in", () => {
     await expect.poll(() => popoverTriggers()).toEqual(["at turn end (agent stops)"]);
   });
 
-  it("folds a turn hook in a refused group, where the tool-trigger and unresolved-trigger hooks unfold", () => {
+  it("folds every quiet hook beside a refused card, whatever its trigger", () => {
     const r = render((t) => [
       hook(t, 1, "prompt check", { hook_trigger: "UserPromptSubmit" }),
       call(t, 2, { id: "cmd-x", title: "rm -rf /", status: "failed" }),
       hook(t, 3, GUARDS[0].name),
       untriggered(hook(t, 4, "mystery")),
     ]);
-    const shown = shownHookRows(r.body).map((c) => c.dataset["title"]);
-    expect(shown).toEqual([`Hook fired: ${GUARDS[0].name}`, "Hook fired: mystery"]);
-    // A lone card's badge lists its hook rows as well as the folded one.
+    expect(shownHookRows(r.body)).toHaveLength(0);
     expect(hooksButton(r.body).getAttribute("aria-label")).toBe("3 hooks ran");
+  });
+
+  it("folds the quiet guards of a run of commands with failures into one badge", async () => {
+    const r = render((t) => [
+      ...guardedCommands(t, 3),
+      call(t, 10, { id: "cmd-f1", title: "git commit", status: "failed" }),
+      hook(t, 11, GUARDS[1].name, { source_path: GUARDS[1].file }),
+      call(t, 12, { id: "cmd-f2", title: "go test", status: "failed" }),
+      hook(t, 13, GUARDS[1].name, { source_path: GUARDS[1].file }),
+    ]);
+    expect(shownHookRows(r.body)).toHaveLength(0);
+    const badges = [...r.body.querySelectorAll<HTMLElement>(".tool-group-hooks")].filter(
+      (b) => !b.hidden,
+    );
+    expect(badges.map((b) => b.getAttribute("aria-label"))).toEqual(["8 hooks ran"]);
+    await userEvent.click(hooksButton(r.body));
+    await expect
+      .poll(() => popoverEntries())
+      .toEqual([
+        ["3×", GUARDS[0].name],
+        ["5×", GUARDS[1].name],
+      ]);
   });
 });
 
 describe("a hook that does something keeps its row", () => {
-  it("unfolds every hook of a group whose command is refused, live", () => {
+  it("keeps every quiet hook of a group folded once its command is refused, live", () => {
     const r = render((t) => guardedCommands(t, 4));
     expect(shownHookRows(r.body)).toHaveLength(0);
     // The first command, refused by its guard: KAS fails the call with the hook's intercept text, and the store
@@ -312,11 +333,11 @@ describe("a hook that does something keeps its row", () => {
       status: "failed",
       output: "blocked",
     };
-    expect(shownHookRows(r.body)).toHaveLength(8);
-    expect(badge(r.body)).toBeNull();
+    expect(shownHookRows(r.body)).toHaveLength(0);
+    expect(hooksButton(r.body).getAttribute("aria-label")).toBe("8 hooks ran");
   });
 
-  it("unfolds the hooks of a policy-denied command, which its badge still lists", () => {
+  it("folds the quiet hooks of a policy-denied command into its badge", () => {
     const r = render((t) => [
       call(t, 1, {
         id: "cmd-d",
@@ -327,7 +348,7 @@ describe("a hook that does something keeps its row", () => {
       hook(t, 2, GUARDS[0].name),
       hook(t, 3, GUARDS[1].name),
     ]);
-    expect(shownHookRows(r.body)).toHaveLength(2);
+    expect(shownHookRows(r.body)).toHaveLength(0);
     expect(hooksButton(r.body).getAttribute("aria-label")).toBe("2 hooks ran");
   });
 
@@ -636,7 +657,7 @@ describe("Show hook status gates the badge and its popover", () => {
 });
 
 describe("Show hook status off", () => {
-  it("hides the badge and every quiet hook, and keeps the refused group's hooks, the failed hook and the refused card", () => {
+  it("hides the badge and every quiet hook beside a refused card, keeping the failed hook and the refused card", () => {
     setHookStatusShown(false);
     const r = render((t) => [
       ...guardedCommands(t, 1),
@@ -651,12 +672,7 @@ describe("Show hook status off", () => {
       (g) => !g.hidden,
     );
     expect(groups.map((g) => badge(g))).toEqual([null, null]);
-    expect(shownHookRows(r.body).map((c) => c.dataset["title"])).toEqual([
-      `Hook fired: ${GUARDS[0].name}`,
-      `Hook fired: ${GUARDS[1].name}`,
-      `Hook fired: ${GUARDS[0].name}`,
-      "Hook fired: broken",
-    ]);
+    expect(shownHookRows(r.body).map((c) => c.dataset["title"])).toEqual(["Hook fired: broken"]);
     expect(shownRows(r.body).some((c) => c.dataset["title"] === "rm -rf /")).toBe(true);
   });
 
@@ -675,13 +691,13 @@ describe("Show hook status off", () => {
     expect(r.body.querySelector(".tool-group-hooks")).toBeNull();
   });
 
-  it("hides an unresolved-trigger hook a refused group kept as a row once the switch turns off", () => {
+  it("folds an unresolved-trigger hook beside a refused card, and hides it once the switch turns off", () => {
     const r = render((t) => [
       hook(t, 1, "prompt check", { hook_trigger: "UserPromptSubmit" }),
       call(t, 2, { id: "cmd-x", title: "rm -rf /", status: "failed" }),
       untriggered(hook(t, 3, "mystery")),
     ]);
-    expect(shownHookRows(r.body).map((c) => c.dataset["title"])).toEqual(["Hook fired: mystery"]);
+    expect(shownHookRows(r.body)).toHaveLength(0);
     expect(hooksButton(r.body).getAttribute("aria-label")).toBe("2 hooks ran");
     setHookStatusShown(false);
     expect(shownHookRows(r.body)).toHaveLength(0);
@@ -700,12 +716,15 @@ describe("Show hook status off", () => {
     expect(rendersNothing(turn)).toBe(false);
   });
 
-  it("brings the badge back when the switch turns on again", () => {
+  // A quiet hook draws no card with the switch off (`hookRenders`); the views rebuild every mounted body on a flip.
+  it("brings the badge back on the rebuild that follows the switch turning on again", () => {
     setHookStatusShown(false);
-    const r = render((t) => guardedCommands(t, 2));
-    expect(badge(r.body)).toBeNull();
+    const off = render((t) => guardedCommands(t, 2));
+    expect(badge(off.body)).toBeNull();
+    expect(off.body.querySelectorAll('.tool-call[data-kind="hook"]')).toHaveLength(0);
     setHookStatusShown(true);
-    expect(badge(r.body)?.textContent).toContain("4");
+    const on = render((t) => guardedCommands(t, 2));
+    expect(badge(on.body)?.textContent).toContain("4");
   });
 });
 
@@ -797,5 +816,62 @@ describe("a group the window drops", () => {
     expect(first.querySelector(".tool-call:not([hidden])")?.closest("[inert]")).toBeNull();
     await userEvent.click(hooksButton(first));
     await expect.poll(() => popoverEntries().map(([n]) => n)).toEqual(["1\u00d7", "1\u00d7"]);
+  });
+});
+
+describe("a hook's refusal shows on the call it refused", () => {
+  const INTERCEPT =
+    'Tool "execute_bash" was intercepted by PreToolUse hooks before execution.\n\n' +
+    "Each <HOOK_INSTRUCTION> block below is a separate request that you must address:\n\n" +
+    "destructive-guard: blocked [git-commit] a commit needs a landing marker\n\n" +
+    "The tool was NOT executed. Address each hook instruction, then decide whether to proceed.";
+
+  function settled(t: string, seq: number, of: Entry, result: EntryToolResult): Entry {
+    return entry(t, seq, "tool_result", result, toolResultID(of.id));
+  }
+
+  function refusalLine(card: HTMLElement | undefined): string | null {
+    return card?.querySelector(".tool-summary .tool-hook-refusal")?.textContent ?? null;
+  }
+
+  it("names the refusing hook on the refused card's claim row, its full text in the body", async () => {
+    let refused: Entry | undefined;
+    const r = render((t) => {
+      refused = call(t, 2, { id: "cmd-x", title: "git commit", status: "in_progress" });
+      return [
+        call(t, 1, { id: "cmd-a", title: "git status" }),
+        hook(t, 2, GUARDS[1].name, { source_path: GUARDS[1].file }),
+        refused,
+        settled(t, 4, refused, {
+          status: "failed",
+          output: INTERCEPT,
+          hook_refusal: { hook: "destructive-guard [git-commit]" },
+        }),
+      ];
+    });
+    const card = shownRows(r.body).find((c) => c.dataset["title"] === "git commit");
+    expect(refusalLine(card)).toBe("Blocked by a hook: destructive-guard [git-commit]");
+    // The details body is built on first open.
+    await userEvent.click(card!.querySelector<HTMLElement>(".tool-summary")!);
+    expect(card?.querySelector(".tool-details")?.textContent).toContain(
+      "destructive-guard: blocked [git-commit] a commit needs a landing marker",
+    );
+    expect(shownHookRows(r.body)).toHaveLength(0);
+  });
+
+  it("marks no refusal on a command that exited non-zero", () => {
+    let failed: Entry | undefined;
+    const r = render((t) => {
+      failed = call(t, 1, { id: "cmd-f", title: "go test", status: "in_progress" });
+      return [
+        failed,
+        hook(t, 2, GUARDS[1].name, { source_path: GUARDS[1].file }),
+        settled(t, 3, failed, { status: "failed", output: "Output:\n\n\nExit Code: 1\n" }),
+      ];
+    });
+    const card = shownRows(r.body).find((c) => c.dataset["title"] === "go test");
+    expect(card?.dataset["outcome"]).toBe("fail");
+    expect(refusalLine(card)).toBeNull();
+    expect(shownHookRows(r.body)).toHaveLength(0);
   });
 });

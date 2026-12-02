@@ -486,8 +486,8 @@ describe("a hook seated after its call's card", () => {
     );
 
   // kiro-cli runs a PermissionRequest hook inside the call's permission check, after the call's card exists, so a
-  // refused delegate's card owns it and keeps it as a row with hook status off, as it does a hook that failed.
-  it("prices a refused delegate's quiet PermissionRequest hook as its row with hook status off", () => {
+  // refused delegate's card owns it; a quiet one hides with hook status off, and only a hook that failed stays a row.
+  it("prices a refused delegate's quiet PermissionRequest hook at nothing with hook status off", () => {
     setHookStatusShown(false);
     const quiet = stood(
       turn("seat-quiet", [text(1), delegate(2, "failed"), permissionHook(3, "completed"), text(4)]),
@@ -495,6 +495,6 @@ describe("a hook seated after its call's card", () => {
     const loud = stood(
       turn("seat-loud", [text(1), delegate(2, "failed"), permissionHook(3, "failed"), text(4)]),
     );
-    expect(quiet).toBe(loud);
+    expect(quiet).toBeLessThan(loud);
   });
 });
