@@ -110,38 +110,28 @@ func loadKASCorpusFile(t *testing.T, name string) kasCorpusFile {
 	return c
 }
 
-// projectReplay projects the capture's replayed session/update frames as the load path does: only a replay-tagged
-// frame reaches the projection, so a live frame KAS sends during the load is left out.
+// projectReplay projects the capture's replayed session/update frames as a chat's load does: the frames
+// translate.DecodeSessionUpdate tags as replay reach the chat's projection, and a live frame KAS sends during the
+// load is left out.
 func projectReplay(t *testing.T, lines []kasLine, workDir string) []translate.ProjectedTurn {
 	t.Helper()
 	n := 0
 	p := translate.NewEntryProjection(func() string {
 		n++
 		return fmt.Sprintf("P%d", n)
-	}, workDir)
+	}, workDir).WithWakes()
 	for _, l := range lines {
 		f := l.frame(t)
 		if l.Dir != "in" || f.Method != marotte.MethodSessionUpdate {
 			continue
 		}
-		var params struct {
-			Update json.RawMessage `json:"update"`
-		}
-		var kind struct {
-			SessionUpdate marotte.ACPUpdateKind `json:"sessionUpdate"`
-			Meta          struct {
-				Kiro struct {
-					Replay bool `json:"replay"`
-				} `json:"kiro"`
-			} `json:"_meta"`
-		}
-		if json.Unmarshal(f.Params, &params) != nil || json.Unmarshal(params.Update, &kind) != nil {
+		env, base, ok := translate.DecodeSessionUpdate(f.Params)
+		if !ok {
 			t.Fatalf("decode replayed update %s", l.Frame)
 		}
-		if !kind.Meta.Kiro.Replay {
-			continue
+		if base.Meta.Kiro.Replay {
+			p.Ingest(base.Kind, rewriteWorkDir(env.Update, workDir))
 		}
-		p.Ingest(kind.SessionUpdate, rewriteWorkDir(params.Update, workDir))
 	}
 	return p.Turns()
 }
@@ -526,13 +516,15 @@ func TestKASCorpus_LiveAndReplayAgree(t *testing.T) {
 				}
 				rest := slices.Delete(slices.Clone(log), i, i+1)
 				merged, _ := mergeEntries(recordTurnsOf(rest, nil), projected, d.sid)
-				back, ok := restoredEntry(merged, lost)
+				back, ok := restoredInPlace(t, log, projected, merged, lost)
 				if !ok {
-					t.Errorf("lost %s %q: the replay did not restore it:\n%s", lost.Kind, lost.ID, dumpMerged(merged))
 					continue
 				}
 				back = storedAs(t, d.cs, back)
-				if want, got := rendered(t, lost), rendered(t, back); want != got {
+				settled := slices.ContainsFunc(log, func(e marotte.Entry) bool {
+					return e.Kind == marotte.EntryKindToolResult && e.ID == lost.ID+":result"
+				})
+				if want, got := rendered(t, lost, settled), rendered(t, back, settled); want != got {
 					t.Errorf("lost %s %q came back as\n  %s\nwant the live\n  %s", lost.Kind, lost.ID, got, want)
 				}
 			}
@@ -565,27 +557,98 @@ func storedAs(t *testing.T, cs *testChatStore, e marotte.Entry) marotte.Entry {
 func restorable(k marotte.EntryKind) bool {
 	switch k {
 	case marotte.EntryKindText, marotte.EntryKindToolCall, marotte.EntryKindToolResult,
-		marotte.EntryKindCompaction, marotte.EntryKindSteer:
+		marotte.EntryKindCompaction, marotte.EntryKindSteer, marotte.EntryKindTurnWake, marotte.EntryKindJobEnded:
 		return true
 	}
 	return false
 }
 
-func restoredEntry(merged []mergedTurn, lost marotte.Entry) (marotte.Entry, bool) {
-	for _, turn := range merged {
+// restoredInPlace is lost as the merge gave it back: once, in the turn that held it live, after the turn's head
+// (its open and marotte's entries recorded before the first one the replay holds), and ordered against each entry
+// KAS replayed as KAS replayed them. marotte's own entries later in the turn are not compared: the replay carries
+// nothing that places them. A wake's id is minted by whichever reader filed it, so a wake matches by turn and kind.
+func restoredInPlace(t *testing.T, live []marotte.Entry, projected []translate.ProjectedTurn, merged []mergedTurn, lost marotte.Entry) (marotte.Entry, bool) {
+	t.Helper()
+	var back marotte.Entry
+	var owners []int
+	for i, turn := range merged {
 		for _, e := range turn.Entries {
-			if e.Kind == lost.Kind && e.ID == lost.ID {
-				return e, true
+			if entryKey(e) == entryKey(lost) && (lost.Kind == marotte.EntryKindTurnWake || e.ID == lost.ID) {
+				back = e
+				owners = append(owners, i)
 			}
 		}
 	}
-	return marotte.Entry{}, false
+	if len(owners) != 1 || back.Turn != lost.Turn {
+		t.Errorf("lost %s %q: the merge holds it in turns %v, want once in its live turn %s:\n%s",
+			lost.Kind, lost.ID, owners, lost.Turn, dumpMerged(merged))
+		return back, false
+	}
+	kasOrder := projectedKeysHolding(projected, entryKey(lost))
+	if kasOrder == nil {
+		t.Errorf("lost %s %q: no replayed turn holds it", lost.Kind, lost.ID)
+		return back, false
+	}
+	liveTurn := entryKeys(slices.DeleteFunc(slices.Clone(live), func(e marotte.Entry) bool { return e.Turn != lost.Turn }))
+	head := liveTurn[:1+slices.IndexFunc(liveTurn[1:], func(k string) bool { return slices.Contains(kasOrder, k) })]
+	got := entryKeys(merged[owners[0]].Entries)
+	ok := true
+	for _, other := range got {
+		var want []string
+		switch {
+		case other == entryKey(lost):
+			continue
+		case slices.Contains(kasOrder, other):
+			want = kasOrder
+		case slices.Contains(head, other):
+			want = liveTurn
+		default:
+			continue
+		}
+		if before(got, other, entryKey(lost)) != before(want, other, entryKey(lost)) {
+			t.Errorf("lost %s %q: came back on the wrong side of %s:\n  %q\nwant the order of\n  %q", lost.Kind, lost.ID, other, got, want)
+			ok = false
+		}
+	}
+	return back, ok
+}
+
+// projectedKeysHolding is the entry keys of the replayed turn holding key, in KAS order.
+func projectedKeysHolding(projected []translate.ProjectedTurn, key string) []string {
+	for _, turn := range projected {
+		if keys := entryKeys(turn.Entries); slices.Contains(keys, key) {
+			return keys
+		}
+	}
+	return nil
+}
+
+func before(keys []string, a, b string) bool {
+	return slices.Index(keys, a) < slices.Index(keys, b)
+}
+
+// entryKey names an entry within its turn: kind, lane and id, the id left out for a turn's one open, close and wake,
+// whose ids each reader mints.
+func entryKey(e marotte.Entry) string {
+	switch e.Kind {
+	case marotte.EntryKindTurnOpen, marotte.EntryKindTurnClose, marotte.EntryKindTurnWake:
+		return fmt.Sprintf("%s[%s]", e.Kind, e.Lane)
+	}
+	return fmt.Sprintf("%s[%s] %s", e.Kind, e.Lane, e.ID)
+}
+
+func entryKeys(entries []marotte.Entry) []string {
+	out := make([]string, len(entries))
+	for i := range entries {
+		out[i] = entryKey(entries[i])
+	}
+	return out
 }
 
 // rendered is what the chat shows of an entry. Left out: a result's title, since the card keeps its
-// call's title unless the result settles one (static-src settledToolCall); a steer's state, since the
-// replay cannot say whether the model read it.
-func rendered(t *testing.T, e marotte.Entry) string {
+// call's title unless the result settles one, and a settled call's status, since its result's wins (static-src
+// settledToolCall); a steer's state, since the replay cannot say whether the model read it.
+func rendered(t *testing.T, e marotte.Entry, settled bool) string {
 	t.Helper()
 	var v any
 	switch e.Kind {
@@ -596,7 +659,10 @@ func rendered(t *testing.T, e marotte.Entry) string {
 	case marotte.EntryKindToolCall:
 		var p marotte.EntryToolCall
 		decodePayload(t, e, &p)
-		v = p.Title
+		if settled {
+			p.Status = ""
+		}
+		v = []any{p.Title, p.Kind, p.Status, p.Output}
 	case marotte.EntryKindToolResult:
 		var p marotte.EntryToolResult
 		decodePayload(t, e, &p)
@@ -609,6 +675,14 @@ func rendered(t *testing.T, e marotte.Entry) string {
 		var p marotte.EntrySteer
 		decodePayload(t, e, &p)
 		v = []any{p.Text, p.Origin}
+	case marotte.EntryKindTurnWake:
+		var p marotte.EntryTurnWake
+		decodePayload(t, e, &p)
+		v = p
+	case marotte.EntryKindJobEnded:
+		var p marotte.EntryJobEnded
+		decodePayload(t, e, &p)
+		v = p
 	}
 	raw, _ := json.Marshal(map[string]any{"lane": e.Lane, "fields": v})
 	return string(raw)
@@ -800,7 +874,7 @@ func checkInTurnCompactionFacts(t *testing.T, log []marotte.Entry, d *kasDrive) 
 	}
 }
 
-// checkHookCard pins that a workspace hook's run is one Hook fired card whose result has status.
+// checkHookCard pins that a workspace hook's one run is one Hook fired card whose result has status.
 func checkHookCard(t *testing.T, log []marotte.Entry, name string, status marotte.ToolStatus) {
 	t.Helper()
 	var cards []marotte.Entry
@@ -811,15 +885,13 @@ func checkHookCard(t *testing.T, log []marotte.Entry, name string, status marott
 			cards = append(cards, e)
 		}
 	}
-	if len(cards) == 0 {
-		t.Fatalf("no Hook fired card for %s:\n%s", name, dumpEntries(log))
+	if len(cards) != 1 {
+		t.Fatalf("%d Hook fired cards for %s, want the one run:\n%s", len(cards), name, dumpEntries(log))
 	}
-	for _, card := range cards {
-		var p marotte.EntryToolCall
-		decodePayload(t, card, &p)
-		if p.Status != status {
-			t.Errorf("hook card %q status = %q, want %q", card.ID, p.Status, status)
-		}
+	var p marotte.EntryToolCall
+	decodePayload(t, cards[0], &p)
+	if p.Status != status {
+		t.Errorf("hook card %q status = %q, want %q", cards[0].ID, p.Status, status)
 	}
 }
 

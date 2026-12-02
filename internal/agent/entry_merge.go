@@ -2,7 +2,7 @@ package agent
 
 // The replay merge: KAS's account of a chat folded into the record. The record's order is
 // the spine; nothing is sorted and no timestamp read. A projected entry the record lacks
-// hangs off its nearest paired KAS-order predecessor, so a mid-turn steer stays put.
+// lands after the record twins of what KAS replayed before it, so a mid-turn steer stays put.
 // swapMerged owns the two gates.
 
 import (
@@ -899,18 +899,20 @@ func mergeTurn(rec *recordTurn, proj *translate.ProjectedTurn, carried map[strin
 	idx := indexRecordEntries(rec.Entries)
 	pairing := pairEntries(rec.Entries, proj.Entries, &idx)
 
-	// Consecutive projected-only entries off one predecessor are emitted in KAS order.
-	head := max(idx.turnOpen, 0)
-	queued := make(map[int][]int, len(proj.Entries))
 	unioned := make(map[int]int, len(rec.Entries))
-	after := head
+	for j := range pairing {
+		for _, i := range pairing[j].group {
+			unioned[i] = j
+		}
+	}
+	// Consecutive projected-only entries off one slot are emitted in KAS order.
+	queued := make(map[int][]int, len(proj.Entries))
+	after := turnHead(rec.Entries, idx.turnOpen, unioned)
 	for j := range proj.Entries {
 		if g := pairing[j].group; len(g) > 0 {
-			for _, i := range g {
-				unioned[i] = j
-			}
-			// A say's position is its last segment, so a following entry lands after all of it.
-			after = g[len(g)-1]
+			// The latest twin, not the nearest: the record can hold two of KAS's entries in the other order. A say's
+			// position is its last segment, so a following entry lands after all of it.
+			after = max(after, g[len(g)-1])
 			continue
 		}
 		if carriedSteer(&proj.Entries[j], carried) {
@@ -940,6 +942,19 @@ func mergeTurn(rec *recordTurn, proj *translate.ProjectedTurn, carried map[strin
 		changed = true
 	}
 	return mergedTurn{Entries: out, Reverted: rec.Reverted}, changed
+}
+
+// turnHead is the slot for what KAS replayed ahead of every entry the record shares with it: after turn_open and
+// the record's own entries before its first shared one (its bind, a model switch), written as the turn opened.
+func turnHead(entries []marotte.Entry, open int, unioned map[int]int) int {
+	head := max(open, 0)
+	for head+1 < len(entries) && entries[head+1].Kind != marotte.EntryKindTurnClose {
+		if _, shared := unioned[head+1]; shared {
+			break
+		}
+		head++
+	}
+	return head
 }
 
 // watchedEnd reports whether the record's closer is the live process's own, not the store's
