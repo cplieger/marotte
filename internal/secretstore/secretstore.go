@@ -2,13 +2,11 @@
 // `_kiro/secret/*` requests. KAS runs MCP OAuth but keeps it only in memory, so without this
 // store every engine start re-runs Dynamic Client Registration.
 //
-// KAS keys a server's state `kiro.mcp.<sha256 of the server config>.<kind>`, the organization
-// sign-in's `kiro.mcp.idp.<sha256 of issuer|client id>.session` and a confidential client's
-// secret `kiro.mcp.client-secret[-issuer].<sha256>`. The grants (a server's client, its
-// first-party-document-refused record and tokens, the organization session, a client secret and
-// its issuer) persist; every other key (the PKCE verifier, the discovery state, any kind KAS adds
-// later) is held in memory until ForgetSignInState, the lifetime KAS gives it with no client
-// storage, so a spent verifier or a stale authorization server never outlives its engine.
+// The grants durableKey names (a server's client, refused-document record and tokens, the
+// organization session, a confidential client's secret and its issuer) persist; every other key
+// (the PKCE verifier, the discovery state, any kind KAS adds later) is held in memory until
+// ForgetSignInState, the lifetime KAS gives it with no client storage, so a spent verifier or a
+// stale authorization server never outlives its engine.
 //
 // The grant lives in one file, <configDir>/mcp-secrets.json, mode 0600, written atomically:
 // `{"secrets": {"<key>": "<base64 value>"}}`. Base64 round-trips values byte-exactly; it is an

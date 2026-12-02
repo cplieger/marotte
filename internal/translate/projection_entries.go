@@ -588,13 +588,7 @@ func (p *EntryProjection) ingestInfo(raw json.RawMessage) {
 	case infoKindDisplayError:
 		p.noteDisplayError(u.Meta.Kiro.DisplayError)
 	case infoKindTurnEnd:
-		// The payload BEFORE the close, so closeTurn can stamp it; the close keys on the KIND. A recovered
-		// end concludes nothing, so the turn keeps the record's own unterminated closer (merge rule 4).
-		if u.Meta.Kiro.BoundarySource != boundaryRecovered {
-			p.noteTurnEnd(u.Meta.Kiro.TurnEnd)
-			p.facts.endTs = replayTS(u.Meta.Kiro.Timestamp)
-		}
-		p.closeTurn()
+		p.ingestTurnEnd(&u.Meta.Kiro)
 	case infoKindSeparator:
 		// No close: a separator inside a bracket lands the compaction inside the open turn. The seal
 		// runs here, where the compaction lands, so a released carry's say precedes it.
@@ -619,10 +613,20 @@ func (p *EntryProjection) ingestInfo(raw json.RawMessage) {
 	}
 }
 
+// ingestTurnEnd notes the payload BEFORE the close, so closeTurn can stamp it; the close keys on the KIND. A
+// recovered end concludes nothing, so the turn keeps the record's own unterminated closer (merge rule 4).
+func (p *EntryProjection) ingestTurnEnd(k *replayInfoKiro) {
+	if k.BoundarySource != boundaryRecovered {
+		p.noteTurnEnd(k.TurnEnd)
+		p.facts.endTs = replayTS(k.Timestamp)
+	}
+	p.closeTurn()
+}
+
 // heldHook is one replayed hook card waiting for its turn.
 type heldHook struct {
-	call marotte.EntryToolCall
 	lane string
+	call marotte.EntryToolCall
 }
 
 // ingestHook files a hook's Hook fired card as the live path does (hookToolCall), in the open turn, else in the
@@ -634,10 +638,10 @@ func (p *EntryProjection) ingestHook(h *hookUpdateBlock, lane string) {
 		p.heldHooks = append(p.heldHooks, hook)
 		return
 	}
-	p.appendHook(hook)
+	p.appendHook(&hook)
 }
 
-func (p *EntryProjection) appendHook(h heldHook) {
+func (p *EntryProjection) appendHook(h *heldHook) {
 	p.sealLane(h.lane)
 	p.appendEntry(marotte.EntryKindToolCall, h.call.ID, h.lane, h.call.Ts, h.call)
 }
@@ -645,8 +649,8 @@ func (p *EntryProjection) appendHook(h heldHook) {
 func (p *EntryProjection) drainHooks() {
 	held := p.heldHooks
 	p.heldHooks = nil
-	for _, h := range held {
-		p.appendHook(h)
+	for i := range held {
+		p.appendHook(&held[i])
 	}
 }
 

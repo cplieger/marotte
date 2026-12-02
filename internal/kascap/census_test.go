@@ -365,14 +365,6 @@ new expectation.`, what, len(names), names)
 	return names[0]
 }
 
-func keysIn(re *regexp.Regexp, src string) []string {
-	seen := make(map[string]bool)
-	for _, m := range re.FindAllStringSubmatch(src, -1) {
-		seen[m[1]] = true
-	}
-	return slices.Sorted(maps.Keys(seen))
-}
-
 // indexesOf returns every non-overlapping index of lit in src.
 func indexesOf(src, lit string) []int {
 	var out []int
@@ -435,7 +427,7 @@ func submatches(src string, ms [][]int) []string {
 	return out
 }
 
-// keysAround is keysIn over the whole bundle, through findAround.
+// keysAround returns the sorted distinct first captures of re's matches around lit, through findAround.
 func keysAround(re *regexp.Regexp, lit, src string) []string {
 	seen := make(map[string]bool)
 	for _, m := range findAround(re, lit, src) {
@@ -770,9 +762,11 @@ func readSettingKeys(t *testing.T, src string) []string {
 	featureFn := discoverOne(t, "the isFeatureEnabled wrapper", featureEnabledFnRe, src)
 
 	direct := requireNonEmpty(t, "isSettingEnabled calls", slices.Concat(
-		literalArgKeys(src, "isSettingEnabled", 1), literalArgKeys(src, settingFn, 1)))
+		literalArgKeys(src, "isSettingEnabled", 1), literalArgKeys(src, settingFn, 1),
+	))
 	features := requireNonEmpty(t, "isFeatureEnabled calls", slices.Concat(
-		literalArgKeys(src, "isFeatureEnabled", 0), literalArgKeys(src, featureFn, 0)))
+		literalArgKeys(src, "isFeatureEnabled", 0), literalArgKeys(src, featureFn, 0),
+	))
 	resolved := requireNonEmpty(t, "settings resolvers", keysAround(settingResolverRe, ".data.", src))
 	destructured := requireNonEmpty(t, "destructuring resolvers", keysAround(settingDestructureRe, ".data.", src))
 	computed := requireNonEmpty(t, "computed-member resolver calls", computedResolverKeys(t, src))

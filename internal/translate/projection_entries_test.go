@@ -820,10 +820,14 @@ func TestEntryProjection_AJobThatOutlivedItsTurnIsSealedAsLive(t *testing.T) {
 		name, endedAt string
 		want          marotte.EntryToolResult
 	}{
-		{"ended after the turn", "2026-09-15T12:05:00.000Z",
-			marotte.EntryToolResult{Status: marotte.ToolCompleted, Job: &marotte.BackgroundJob{ID: "j1"}}},
-		{"ended inside the turn", "2026-09-15T12:00:05.000Z",
-			marotte.EntryToolResult{Status: marotte.ToolFailed, Output: "cancelled"}},
+		{
+			"ended after the turn", "2026-09-15T12:05:00.000Z",
+			marotte.EntryToolResult{Status: marotte.ToolCompleted, Job: &marotte.BackgroundJob{ID: "j1"}},
+		},
+		{
+			"ended inside the turn", "2026-09-15T12:00:05.000Z",
+			marotte.EntryToolResult{Status: marotte.ToolFailed, Output: "cancelled"},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

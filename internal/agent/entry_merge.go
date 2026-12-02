@@ -791,7 +791,7 @@ type entryPairing struct {
 func mergeTurn(rec *recordTurn, proj *translate.ProjectedTurn, carried map[string]struct{}) (mergedTurn, bool) {
 	turn := rec.Entries[0].Turn
 	idx := indexRecordEntries(rec.Entries)
-	pairing := pairEntries(rec.Entries, proj.Entries, idx)
+	pairing := pairEntries(rec.Entries, proj.Entries, &idx)
 
 	// Consecutive projected-only entries off one predecessor are emitted in KAS order.
 	head := max(idx.turnOpen, 0)
@@ -848,7 +848,7 @@ func watchedEnd(entries []marotte.Entry, at int) bool {
 }
 
 // pairEntries answers each projected entry's record twin, claiming each record entry once.
-func pairEntries(rec, proj []marotte.Entry, idx recordEntryIndex) []entryPairing {
+func pairEntries(rec, proj []marotte.Entry, idx *recordEntryIndex) []entryPairing {
 	c := entryClaims{
 		claimed: make(map[int]bool, len(rec)),
 		pairing: make([]entryPairing, len(proj)),
