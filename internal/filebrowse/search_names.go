@@ -93,9 +93,14 @@ func (v *nameVisitor) dir(_ *walkDir, e *walkEntry) bool {
 }
 
 func (v *nameVisitor) consider(e *walkEntry, kind FileMatchKind) {
-	tier, ranges, ok := v.query.match(e.sub)
-	for _, alt := range e.more {
-		if t, r, altOK := v.query.match(alt); altOK && (!ok || t < tier) {
+	// Only a view the Files includes admit, so the query and the filter hold in one view.
+	var (
+		tier   int
+		ranges []MatchRange
+		ok     bool
+	)
+	for _, sub := range e.eligible {
+		if t, r, subOK := v.query.match(sub); subOK && (!ok || t < tier) {
 			tier, ranges, ok = t, r, true
 		}
 	}

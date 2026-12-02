@@ -2821,6 +2821,10 @@ export const decodeKiroDoc: Decoder<KiroDoc> = (v) => {
     if ($v !== undefined && $v !== null) out.hook_file = reqStr(o, "hook_file", "$.kiro_doc");
   }
   {
+    const $v = own(o, "hook_print");
+    if ($v !== undefined && $v !== null) out.hook_print = reqStr(o, "hook_print", "$.kiro_doc");
+  }
+  {
     const $v = own(o, "tools");
     if ($v !== undefined && $v !== null) out.tools = own(o, "tools") === null ? [] : decodeArray(own(o, "tools"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.kiro_doc.tools");
   }

@@ -717,21 +717,22 @@ class NativePolicyController {
         }
         const row = this.ruleRow(e.rule);
         // Recorded at mount, or the first update repaints a row that has not moved.
-        sigChanged(row, [e.rule.effect]);
+        sigChanged(row, [e.rule.effect, String(e.rule.editable)]);
         return row;
       },
-      // The EFFECT is the only field not in the key, so it is the only one a kept row can be stale
-      // about. It is moved in place, so a focused select stays the one focused.
+      // The effect and whether the rule is writable are the fields not in the key, so they are the
+      // ones a kept row can be stale about. An effect change on a writable rule moves in place, so a
+      // focused select stays the one focused; a change of writability rebuilds the row's controls,
+      // since a read-only rule keeps neither the select nor Remove.
       update: (row: HTMLElement, { e }) => {
-        if (e.kind !== "rule" || !sigChanged(row, [e.rule.effect])) {
+        if (e.kind !== "rule" || !sigChanged(row, [e.rule.effect, String(e.rule.editable)])) {
           return;
         }
         const moveTo = this.effectMovers.get(row);
-        if (moveTo !== undefined) {
+        if (moveTo !== undefined && e.rule.editable) {
           moveTo(e.rule);
         } else {
-          row.className = `native-rule native-rule-${e.rule.effect}`;
-          row.replaceChildren(...Array.from(this.ruleRow(e.rule).childNodes));
+          this.ruleRow(e.rule, row);
         }
       },
     });
@@ -774,10 +775,13 @@ class NativePolicyController {
     return keyed;
   }
 
-  private ruleRow(rule: PolicyRule): HTMLElement {
+  /** Fills `row` (a new one by default) with `rule`'s controls, replacing any it held. */
+  private ruleRow(rule: PolicyRule, row: HTMLElement = el("div")): HTMLElement {
     let r = rule;
     const current = (): PolicyRule => r;
-    const row = el("div", { className: `native-rule native-rule-${r.effect}` });
+    row.className = `native-rule native-rule-${r.effect}`;
+    row.replaceChildren();
+    this.effectMovers.delete(row);
     if (r.editable) {
       const sel = this.effectSelect(current);
       row.append(sel);
@@ -839,12 +843,15 @@ class NativePolicyController {
     sel.setAttribute("aria-label", `Effect for the ${r.capability} rule`);
     sel.setAttribute("data-tooltip", "Change this rule's effect");
     sel.addEventListener("change", () => {
-      void this.updateEffect(current(), sel);
+      void this.updateEffect(current, sel);
     });
     return sel;
   }
 
-  private async updateEffect(r: PolicyRule, sel: HTMLSelectElement): Promise<void> {
+  /** Sends the effect `sel` now shows for the row's rule. A refresh can land while the confirm or
+   *  the write waits; the row then shows the rule it brought, and an edit it overtook is dropped. */
+  private async updateEffect(current: () => PolicyRule, sel: HTMLSelectElement): Promise<void> {
+    const r = current();
     const next = sel.value;
     if (next === r.effect) {
       return;
@@ -857,8 +864,8 @@ class NativePolicyController {
         body: "That WIDENS what the agent is allowed to do.",
         confirmLabel: "Widen rule",
       });
-      if (!ok) {
-        sel.value = r.effect;
+      if (!ok || current() !== r) {
+        sel.value = current().effect;
         return;
       }
       confirmFlag = true;
@@ -876,7 +883,7 @@ class NativePolicyController {
     if (res !== null && res.error === undefined) {
       void this.load();
     } else {
-      sel.value = r.effect;
+      sel.value = current().effect;
     }
   }
 

@@ -82,6 +82,8 @@ interface HookState {
   index?: number;
   /** The name the docs scan shows for this hook, so a row joins only the hook it shows. */
   scan_name: string;
+  /** The hook definition's fingerprint, which a scanned row carries as `hook_print`. */
+  print?: string;
   trigger?: string;
   command?: string;
   prompt?: string;
@@ -113,6 +115,7 @@ const decodeHook: Decoder<HookState> = (v) => {
     "prompt",
     "matcher",
     "matcher_warning",
+    "print",
   ] as const) {
     const val = optStr(o, key, HP);
     if (val !== undefined) {
@@ -727,18 +730,27 @@ function fillSection(node: HTMLElement, s: Section): void {
 }
 
 /**
- * Cut at every label change; the server already orders each category. "." marks the category root. The key carries
- * the section's ordinal among same-labelled sections.
+ * Cut at every section change; the server already orders each category. "." marks the category root. A hook section
+ * is its hook file (`hookSection`), so its key is that file and never moves when a filter drops a section before it;
+ * any other section's key carries its ordinal among same-labelled sections.
  */
 function sectionsFor(rows: KiroDoc[]): Section[] {
   const out: Section[] = [];
   const seen = new Map<string, number>();
+  let lastID: string | undefined;
   for (const doc of rows) {
     const group = doc.group ?? "";
     const label = group === "." ? "" : group;
+    const hookID = hookSection(doc);
+    const id = hookID ?? joinKey("g", label);
     const last = out.at(-1);
-    if (last?.label === label) {
+    if (last !== undefined && id === lastID) {
       last.docs.push(doc);
+      continue;
+    }
+    lastID = id;
+    if (hookID !== undefined) {
+      out.push({ key: hookID, label, docs: [doc] });
       continue;
     }
     const n: number = seen.get(label) ?? 0;
@@ -746,6 +758,13 @@ function sectionsFor(rows: KiroDoc[]): Section[] {
     out.push({ key: joinKey("g", label, String(n)), label, docs: [doc] });
   }
   return out;
+}
+
+/** A hook row's section key: its scope and hook file, one section per file. Undefined for any other row. */
+function hookSection(doc: KiroDoc): string | undefined {
+  return doc.category === TAB_CATEGORY.hooks
+    ? joinKey("hf", rowScope(doc), doc.hook_file ?? doc.path)
+    : undefined;
 }
 
 /** A spec group's door onto its tab, parentless: the page's Run controls become a
@@ -864,7 +883,12 @@ function hookFor(doc: KiroDoc): HookState | undefined {
   const hook = hooks.get(docHookKey(doc));
   // The two reads can disagree while the file changes: the hook now at the row's place under
   // another name is not the one the row shows.
-  if (hook !== undefined && hook.scan_name !== doc.name) {
+  if (hook?.scan_name !== doc.name) {
+    return undefined;
+  }
+  // Same name, other definition: two same-named hooks traded places, so the row's toggle would
+  // act on a command it does not show.
+  if (doc.hook_print !== undefined && hook.print !== doc.hook_print) {
     return undefined;
   }
   return hook;

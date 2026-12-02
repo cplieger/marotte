@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/cplieger/marotte/internal/logsafe"
 )
@@ -221,11 +220,8 @@ func (st *porcelainStatus) appendPath(x, y byte, path, orig string) {
 	if path == "" || strings.HasSuffix(path, "/") {
 		return
 	}
-	// A path that is not valid UTF-8 reaches the client as the U+FFFD spelling a valid sibling
-	// can hold, so an action on its row would reach that sibling (filebrowse's listEntries).
-	if !utf8.ValidString(path) || !utf8.ValidString(orig) {
-		return
-	}
+	// Kept byte for byte, so the pull pre-flight and the dirty state see every path; the client
+	// listing drops the rows JSON cannot carry (clientFiles).
 	st.Files = appendStatusEntries(st.Files, x, y, path, orig)
 }
 

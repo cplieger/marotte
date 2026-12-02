@@ -146,6 +146,7 @@ const (
 	subFetch    = "fetch"
 	subRemote   = "remote"
 	subReset    = "reset"
+	subSwitch   = "switch"
 )
 
 var allowedSubcommands = map[string]struct{}{
@@ -174,7 +175,7 @@ var allowedSubcommands = map[string]struct{}{
 	"stash":        {},
 	"status":       {},
 	"submodule":    {},
-	"switch":       {},
+	subSwitch:      {},
 	"symbolic-ref": {},
 	"tag":          {},
 	"update-ref":   {},

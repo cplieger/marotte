@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -44,14 +45,27 @@ func collectStatus(ctx context.Context, dir string, timeouts gitTimeouts, fetchF
 	st.Ahead = ps.Ahead
 	st.Behind = ps.Behind
 	st.Stashes = ps.Stashes
-	// The wire contract is a non-nullable array: a nil slice marshals to `null`, and
-	// the Changes tab's `for (const f of r.files)` then throws and blanks the page.
-	st.Files = ps.Files
-	if st.Files == nil {
-		st.Files = []gitFile{}
-	}
-	st.HasDirty = len(st.Files) > 0
+	st.Files, st.UnlistedStaged, st.UnlistedUnstaged = clientFiles(ps.Files)
+	st.HasDirty = len(ps.Files) > 0
 	return st
+}
+
+// clientFiles is files without the rows whose path is not valid UTF-8, with how many distinct
+// paths it left out on each side of the index. JSON would carry such a path as the U+FFFD
+// spelling a valid sibling can hold, so an action on its row would reach that sibling. Never nil:
+// the wire contract is a non-nullable array, and the Changes tab's `for (const f of r.files)`
+// throws on `null`.
+func clientFiles(files []gitFile) (listed []gitFile, staged, unstaged int) {
+	listed = make([]gitFile, 0, len(files))
+	left := map[bool]map[string]struct{}{true: {}, false: {}}
+	for _, f := range files {
+		if utf8.ValidString(f.Path) && utf8.ValidString(f.OrigPath) {
+			listed = append(listed, f)
+			continue
+		}
+		left[f.Staged][f.Path] = struct{}{}
+	}
+	return listed, len(left[true]), len(left[false])
 }
 
 // fetchStatus runs a best-effort `git fetch --quiet`, deduped per-dir. A failure is

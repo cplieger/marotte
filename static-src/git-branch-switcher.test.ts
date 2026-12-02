@@ -209,9 +209,13 @@ describe("focus when the branch switcher closes", () => {
 
 describe("two long refs that share a capped display name", () => {
   const LONG = "a".repeat(200) + "/" + "b".repeat(200) + "/" + "c".repeat(200) + "/";
-  const SHOWN = LONG.slice(0, 511) + "…";
+  const branch = (tail: string) => ({
+    name: LONG.slice(0, 255) + " … " + tail,
+    ref: "refs/heads/" + LONG + tail,
+    current: false,
+  });
 
-  it("lists both, and each row checks out its own whole ref", async () => {
+  it("lists both, filters by the hidden part, and each row checks out its own whole ref", async () => {
     const sent: unknown[] = [];
     vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
       sent.push(JSON.parse(String(init?.body)));
@@ -225,17 +229,42 @@ describe("two long refs that share a capped display name", () => {
     const pop = open();
     m.loads[0]!.answer({
       branches: [
-        { name: "main", ref: "main", current: true },
-        { name: SHOWN, ref: LONG + "one", current: false },
-        { name: SHOWN, ref: LONG + "two", current: false },
+        { name: "main", ref: "refs/heads/main", current: true },
+        branch("one"),
+        branch("two"),
       ],
     });
     await settle();
-    const rows = [...pop.querySelectorAll<HTMLButtonElement>(".git-branch-popover-row")];
-    expect(rows.map((r) => r.textContent)).toEqual(["main", SHOWN, SHOWN]);
-    rows[2]!.click();
+    const rows = (): HTMLButtonElement[] => [
+      ...pop.querySelectorAll<HTMLButtonElement>(".git-branch-popover-row"),
+    ];
+    const [, one, two] = rows();
+    expect(rows().map((r) => r.textContent)).toEqual([
+      "main",
+      branch("one").name,
+      branch("two").name,
+    ]);
+
+    const filter = pop.querySelector<HTMLInputElement>("input")!;
+    filter.value = "c/two";
+    filter.dispatchEvent(new Event("input"));
+    expect(rows()).toEqual([two]);
+    filter.value = "";
+    filter.dispatchEvent(new Event("input"));
+    // The row the filter kept is the same node; the one it dropped mounts again.
+    expect(rows()[2]).toBe(two);
+    expect(rows()[1]?.textContent).toBe(one?.textContent);
+
+    rows()[1]!.click();
     await vi.waitFor(() => {
-      expect(sent).toEqual([{ repo: "repo", branch: LONG + "two", create: false }]);
+      expect(sent).toHaveLength(1);
+    });
+    rows()[2]!.click();
+    await vi.waitFor(() => {
+      expect(sent).toEqual([
+        { repo: "repo", branch: "refs/heads/" + LONG + "one", create: false },
+        { repo: "repo", branch: "refs/heads/" + LONG + "two", create: false },
+      ]);
     });
   });
 });

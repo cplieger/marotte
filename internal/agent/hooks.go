@@ -6,6 +6,7 @@ package agent
 // Chat sessions enable the same engine, and KAS runs runCommand hooks itself.
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -85,6 +86,8 @@ type hookInfo struct {
 	DisabledReason string `json:"disabled_reason,omitempty"`
 	// ScanName is the name the docs scan shows for this hook (steering.HookRowName).
 	ScanName string `json:"scan_name"`
+	// Print is the hook's steering.HookFingerprint, which the docs scan's row carries as hook_print.
+	Print string `json:"print"`
 	// Index is the hook's place in its file's hooks array, from KAS's `#hook-<index>` id; -1
 	// when the id carries none. With FilePath it names the hook the docs scan's row shows.
 	Index   int  `json:"index"`
@@ -166,8 +169,10 @@ func (st *Settings) toHookInfo(k *kasHook) hookInfo {
 		FilePath:       path,
 		DisabledReason: k.Meta.DisabledReason,
 		ScanName:       steering.HookRowName(k.Name, k.Meta.FilePath),
-		Index:          hookIndexOf(k.ID),
-		Enabled:        k.Meta.Enabled,
+		Print: steering.HookFingerprint(k.Name, k.Meta.Trigger, k.Meta.Matcher, k.Action.Type,
+			cmp.Or(k.Action.Command, k.Action.Prompt)),
+		Index:   hookIndexOf(k.ID),
+		Enabled: k.Meta.Enabled,
 	}
 	switch k.Action.Type {
 	case actionRunCommand:

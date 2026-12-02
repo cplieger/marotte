@@ -127,14 +127,19 @@ type repoBody struct {
 }
 
 type gitStatusResp struct {
-	Branch   string    `json:"branch"`
-	Remote   string    `json:"remote"`
-	Files    []gitFile `json:"files"`
-	Ahead    int       `json:"ahead"`
-	Behind   int       `json:"behind"`
-	Stashes  int       `json:"stashes"`
-	IsRepo   bool      `json:"is_repo"`
-	HasDirty bool      `json:"has_dirty"`
+	Branch  string    `json:"branch"`
+	Remote  string    `json:"remote"`
+	Files   []gitFile `json:"files"`
+	Ahead   int       `json:"ahead"`
+	Behind  int       `json:"behind"`
+	Stashes int       `json:"stashes"`
+	// UnlistedStaged and UnlistedUnstaged count the changed paths Files leaves out (clientFiles),
+	// on each side of the index, so a commit's count and the dirty state still name them.
+	// Absent when zero, which is every repository without such a path.
+	UnlistedStaged   int  `json:"unlisted_staged,omitempty"`
+	UnlistedUnstaged int  `json:"unlisted_unstaged,omitempty"`
+	IsRepo           bool `json:"is_repo"`
+	HasDirty         bool `json:"has_dirty"`
 }
 
 // handlePRFetch fetches a pull request's head ref into a local branch named

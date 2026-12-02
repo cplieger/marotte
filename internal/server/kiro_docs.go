@@ -79,6 +79,8 @@ type KiroDoc struct {
 	// workspace-relative path and the hook's place in its hooks array, which KAS's hook id
 	// carries as `#hook-<index>`. Absent HookIndex is 0.
 	HookFile string `json:"hook_file,omitempty"`
+	// HookPrint is the hook's steering.HookFingerprint, which GET /api/hooks sends as print.
+	HookPrint string `json:"hook_print,omitempty"`
 
 	Tools            []string `json:"tools,omitempty"`
 	SteeringOverride bool     `json:"steering_override,omitempty"`
@@ -615,6 +617,7 @@ func hookRows(data []byte, prefix, file string, deleteProtected bool) []KiroDoc 
 		name := steering.HookRowName(h.Name, file)
 		out = append(out, KiroDoc{
 			HookIndex:       i,
+			HookPrint:       h.Print,
 			Category:        catHook,
 			Name:            name,
 			Path:            prefix + "/hooks/" + file,

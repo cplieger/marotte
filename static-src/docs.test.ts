@@ -485,6 +485,7 @@ interface HookLike {
   file_path?: string;
   index?: number;
   scan_name: string;
+  print?: string;
   trigger?: string;
   command?: string;
   prompt?: string;
@@ -1224,6 +1225,25 @@ describe("the Hooks tab: staying current", () => {
     _setHooksForTest([wsHook({ id: "id-next", name: "wave", scan_name: "wave", index: 0 })]);
     const row = _renderRowForTest(wsHookDoc({ name: "greet", hook_index: 0 }));
     expect(row.querySelector(".hook-toggle")).toBeNull();
+  });
+
+  // Two hooks of one name traded places between the two reads: each row's place now holds the
+  // other's definition, so neither row may toggle it.
+  it("gives no toggle to a row whose place now holds another definition of the same name", async () => {
+    const { _renderActiveForTest } = await import("./docs.js");
+    const panel = document.querySelector('[data-docs-panel="hooks"]');
+    docsRoute.value = "hooks";
+    _setDocsForTest([
+      wsHookDoc({ action: "echo one", hook_index: 0, hook_print: "p-one" }),
+      wsHookDoc({ action: "echo two", hook_index: 1, hook_print: "p-two" }),
+    ]);
+    _setHooksForTest([
+      wsHook({ id: "id-0", command: "echo two", index: 0, print: "p-two" }),
+      wsHook({ id: "id-1", command: "echo one", index: 1, print: "p-one" }),
+    ]);
+    _renderActiveForTest();
+    expect(panel?.querySelectorAll(".entry-title")).toHaveLength(2);
+    expect(panel?.querySelectorAll(".hook-toggle")).toHaveLength(0);
   });
 
   it("keeps two repositories' same-named hook files apart", async () => {

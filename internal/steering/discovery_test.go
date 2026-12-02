@@ -642,3 +642,21 @@ func TestWriteRepoSteeringInstructions_NestedAgentsAndHooksAreInert(t *testing.T
 		}
 	}
 }
+
+// The docs scan and GET /api/hooks fingerprint one hook alike: the file's action kind and KAS's
+// name for it agree, and the full command counts, not the capped preview.
+func TestHookFingerprint_TheScanAndTheHooksEndpointAgree(t *testing.T) {
+	long := strings.Repeat("x", 200)
+	doc := `{"version":"v1","hooks":[{"name":"greet","trigger":"PreToolUse","matcher":"fsWrite",` +
+		`"action":{"type":"command","command":"` + long + `"}}]}`
+	got := ParseHooks([]byte(doc))
+	if len(got) != 1 {
+		t.Fatalf("ParseHooks = %+v", got)
+	}
+	if want := HookFingerprint("greet", "PreToolUse", "fsWrite", "runCommand", long); got[0].Print != want {
+		t.Errorf("scan print %q, KAS-side print %q", got[0].Print, want)
+	}
+	if HookFingerprint("greet", "PreToolUse", "fsWrite", "command", long+"y") == got[0].Print {
+		t.Error("a different full command gives the same print")
+	}
+}

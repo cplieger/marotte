@@ -632,14 +632,28 @@ function renderRepoSection(r: RepoStatus): HTMLElement | null {
 
   // Empty here means nothing is uncommitted, never filtered out (paint drops that section). The sentence names the
   // working tree, since Pull, Push or Pop may sit right above it.
-  if (filteredFiles.length === 0) {
+  const unlisted = (r.unlisted_staged ?? 0) + (r.unlisted_unstaged ?? 0);
+  if (filteredFiles.length === 0 && unlisted === 0) {
     inner.appendChild(el("div", { className: "git-repo-row-clean" }, "No uncommitted changes."));
-  } else {
+  } else if (filteredFiles.length > 0) {
     inner.appendChild(renderFileList(r, filteredFiles));
   }
+  // Paths the server cannot name to the page still change what a commit writes, so the tab says they exist.
+  if (unlisted > 0) {
+    inner.appendChild(
+      el(
+        "div",
+        { className: "git-repo-row-clean" },
+        unlisted === 1
+          ? "1 changed file is not listed because its name is not valid UTF-8. Use the shell to see it."
+          : `${String(unlisted)} changed files are not listed because their names are not valid UTF-8. Use the shell to see them.`,
+      ),
+    );
+  }
 
-  // Only when something is staged: the index is the selection. Gets the staged file count so the button names it.
-  const stagedCount = changedPathCount(r.files.filter((f) => f.staged));
+  // Only when something is staged: the index is the selection. Gets the staged file count, unlisted paths included,
+  // so the button names what the commit writes.
+  const stagedCount = changedPathCount(r.files.filter((f) => f.staged)) + (r.unlisted_staged ?? 0);
   if (stagedCount > 0) {
     inner.appendChild(renderCommitArea(r, commitDeps(), stagedCount));
   }

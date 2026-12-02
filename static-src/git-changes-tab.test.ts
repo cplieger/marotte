@@ -1017,3 +1017,22 @@ describe("the loading placeholder", () => {
     await second;
   });
 });
+
+// The server leaves out a path JSON cannot carry and counts it, so the commit still says what it
+// writes and the repository never reads as clean.
+describe("changed paths the server could not list", () => {
+  it("counts an unlisted staged path in the commit button", async () => {
+    const mount = await paintRepos([repo([file("ok.txt", "M", true)], { unlisted_staged: 1 })]);
+    const commit = [...mount.querySelectorAll("button")].find((b) =>
+      b.textContent?.startsWith("Commit"),
+    );
+    expect(commit?.textContent).toBe("Commit 2 files");
+    expect(mount.textContent).toContain("1 changed file is not listed");
+  });
+
+  it("does not call a repository clean when only unlisted paths changed", async () => {
+    const mount = await paintRepos([repo([], { has_dirty: true, unlisted_unstaged: 2 })]);
+    expect(mount.textContent).not.toContain("No uncommitted changes.");
+    expect(mount.textContent).toContain("2 changed files are not listed");
+  });
+});

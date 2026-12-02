@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/workspace"
@@ -425,10 +426,15 @@ func pullRequestRef(ctx context.Context, dir, ref string) string {
 	return ref
 }
 
+// branchFormat lists each branch as its full refname and HEAD marker, NUL-separated. git forbids
+// control characters in a refname, so a newline ends a record and a NUL ends a field.
+const branchFormat = "--format=%(refname)%00%(HEAD)"
+
 func (h *Handler) handleBranches(w http.ResponseWriter, r *http.Request) {
 	dir := h.repoDir(repoFromQuery(r))
-	out, err := gitCmd(r.Context(), dir, "branch", "-a", "--format=%(refname:short)\t%(HEAD)")
-	if err != nil {
+	// Read byte for byte, never trimmed: a refname may end in a no-break space.
+	raw, err := gitExec(r.Context(), dir, "branch", "-a", branchFormat).Output()
+	if err = gitWaitErr(err); err != nil {
 		httpserver.WriteJSON(w, map[string]any{"branches": []any{}, "current": ""})
 		return
 	}
@@ -439,28 +445,60 @@ func (h *Handler) handleBranches(w http.ResponseWriter, r *http.Request) {
 	}
 	branches := []branchEntry{}
 	var current string
-	for line := range strings.SplitSeq(out, "\n") {
-		if line == "" {
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		ref, head, ok := strings.Cut(line, "\x00")
+		// A detached HEAD lists as "(HEAD detached at …)", no ref; a ref checkout would refuse,
+		// or that JSON cannot carry byte for byte, is left out too.
+		if !ok || !strings.HasPrefix(ref, "refs/") || !utf8.ValidString(ref) || !isValidGitRef(ref) {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 2)
 		// A refname comes back FROM git, so it is upstream text: git forbids ASCII controls in
 		// refnames but not Unicode format characters such as bidi controls. name is for display
 		// and capped, so two long refs can share it; ref is the whole refname, which the picker
-		// keys its rows by and checks out. A ref checkout would refuse, or that JSON cannot carry
-		// byte for byte, is left out.
-		ref := parts[0]
-		if !utf8.ValidString(ref) || !isValidGitRef(ref) {
-			continue
-		}
-		name := clientLine(ref)
-		isCurrent := len(parts) > 1 && strings.TrimSpace(parts[1]) == "*"
+		// keys its rows by and switches to.
+		name := clientLine(shortRef(ref))
+		isCurrent := head == "*"
 		branches = append(branches, branchEntry{Name: name, Ref: ref, Current: isCurrent})
 		if isCurrent {
 			current = name
 		}
 	}
+	// Two long refs can cap to one name; each of those shows its own tail, so the person choosing
+	// can tell them apart.
+	seen := make(map[string]int, len(branches))
+	for _, b := range branches {
+		seen[b.Name]++
+	}
+	for i := range branches {
+		if b := &branches[i]; seen[b.Name] > 1 {
+			b.Name = clientLine(textsafe.CapBytes(shortRef(b.Ref), branchHalfBytes)) + " … " +
+				clientLine(textsafe.CapBytesTail(shortRef(b.Ref), branchHalfBytes))
+		}
+	}
 	httpserver.WriteJSON(w, map[string]any{"branches": branches, "current": current})
+}
+
+// branchHalfBytes is each end a colliding branch name keeps, so head and tail fit the one cap.
+const branchHalfBytes = maxRemoteURLBytes / 2
+
+// shortRef is ref as `git branch` shows it: a local branch without refs/heads/, a remote one
+// without refs/remotes/.
+func shortRef(ref string) string {
+	if short, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		return short
+	}
+	return strings.TrimPrefix(ref, "refs/remotes/")
+}
+
+// switchArgs is the `git switch` that moves HEAD to ref, which names a branch and never a path,
+// so a branch deleted since it was listed fails rather than restoring a same-named file: a remote
+// ref detaches at it, as checking one out does, and any other name must be a local branch
+// (--no-guess, so a missing one is never created from a remote).
+func switchArgs(ref string) []string {
+	if strings.HasPrefix(ref, "refs/remotes/") {
+		return []string{subSwitch, "--detach", ref}
+	}
+	return []string{subSwitch, "--no-guess", strings.TrimPrefix(ref, "refs/heads/")}
 }
 
 func (h *Handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
@@ -480,19 +518,18 @@ func (h *Handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "branch required")
 		return
 	}
-	// The `--` barrier is unavailable here: `git checkout -- <name>` means restore file,
-	// not switch branch, so the name itself must be validated.
+	// `git switch` takes a branch, never a path, but a leading dash would still read as an
+	// option, so the name itself must be validated.
 	if !isValidGitRef(body.Branch) {
 		slog.Warn("git checkout: invalid branch rejected", "repo", body.Repo, "branch", body.Branch)
 		httpreply.BadRequest(w, "invalid branch name")
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	args := []string{subCheckout}
+	args := switchArgs(body.Branch)
 	if body.Create {
-		args = append(args, "-b")
+		args = []string{subSwitch, "--create", body.Branch}
 	}
-	args = append(args, body.Branch)
 	slog.Info("git checkout", "repo", body.Repo, "branch", body.Branch, "create", body.Create)
 	out, err := gitCmd(r.Context(), dir, args...)
 	writeCmdResult(w, out, err)

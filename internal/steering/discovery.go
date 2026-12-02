@@ -2,6 +2,8 @@ package steering
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -239,6 +241,25 @@ type HookEntry struct {
 	Name     string // hook name from the v1 envelope
 	Trigger  string // PascalCase trigger: "SessionStart", "PreToolUse", "PostFileSave", …
 	Command  string // truncated action preview (command, or prompt for agent hooks)
+	Print    string // HookFingerprint of the hook as the file defines it
+}
+
+// HookFingerprint names one hook definition: its raw name, trigger, matcher, action kind and full
+// command or prompt. The docs scan and GET /api/hooks both send it, so a client attaches a hook's
+// state only to the row that shows that same hook, never to one whose file changed between the
+// two reads. kind is the file's "command" or "agent", or KAS's "runCommand" or "askAgent".
+func HookFingerprint(name, trigger, matcher, kind, action string) string {
+	switch kind {
+	case "runCommand":
+		kind = "command"
+	case "askAgent":
+		kind = "agent"
+	}
+	sum := sha256.New()
+	for _, part := range []string{name, trigger, matcher, kind, action} {
+		_, _ = fmt.Fprintf(sum, "%d:%s", len(part), part)
+	}
+	return hex.EncodeToString(sum.Sum(nil)[:12])
 }
 
 // findRepoHooks scans `.kiro/hooks/` for JSON hook documents. Each file
@@ -288,6 +309,7 @@ func parseHookDoc(data []byte) []HookEntry {
 		Hooks []struct {
 			Name    string `json:"name"`
 			Trigger string `json:"trigger"`
+			Matcher string `json:"matcher"`
 			Action  struct {
 				Type    string `json:"type"`
 				Command string `json:"command"`
@@ -308,6 +330,7 @@ func parseHookDoc(data []byte) []HookEntry {
 			Name:    defuse(h.Name),
 			Trigger: defuse(h.Trigger),
 			Command: capPreview(defuse(preview)),
+			Print:   HookFingerprint(h.Name, h.Trigger, h.Matcher, h.Action.Type, preview),
 		})
 	}
 	return out

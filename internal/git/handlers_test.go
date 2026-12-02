@@ -3044,13 +3044,18 @@ func TestHandleBranches_LongRefsSharingADisplayPrefixKeepTheirFullRef(t *testing
 	for _, b := range resp.Branches {
 		refs[b.Ref] = b.Name
 	}
-	for _, want := range []string{prefix + "one", prefix + "two", "main"} {
+	for _, want := range []string{"refs/heads/" + prefix + "one", "refs/heads/" + prefix + "two", "refs/heads/main"} {
 		if _, ok := refs[want]; !ok {
 			t.Errorf("no branch carries ref %.20q…%q; got %d branches", want, want[len(want)-4:], len(resp.Branches))
 		}
 	}
-	if name := refs[prefix+"one"]; len(name) > 512+len("…") {
-		t.Errorf("display name is %d bytes, want it capped", len(name))
+	one, two := refs["refs/heads/"+prefix+"one"], refs["refs/heads/"+prefix+"two"]
+	if len(one) > 2*512 {
+		t.Errorf("display name is %d bytes, want it capped", len(one))
+	}
+	// The person choosing sees which is which: each name ends in its own branch's tail.
+	if one == two || !strings.HasSuffix(one, "one") || !strings.HasSuffix(two, "two") {
+		t.Errorf("names %q and %q do not tell the two branches apart", one, two)
 	}
 }
 
@@ -3071,5 +3076,147 @@ func TestDiscoverRepos_ANameJSONCannotCarryIsLeftOut(t *testing.T) {
 	}
 	if !slices.Equal(names, []string{"r\uFFFD"}) {
 		t.Errorf("repos = %q, want only r\\uFFFD", names)
+	}
+}
+
+func branchRefs(t *testing.T, h *Handler) []string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.handleBranches(rec, httptest.NewRequest(http.MethodGet, "/api/git/branches", nil))
+	var resp struct {
+		Branches []struct {
+			Ref string `json:"ref"`
+		} `json:"branches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	refs := make([]string, 0, len(resp.Branches))
+	for _, b := range resp.Branches {
+		refs = append(refs, b.Ref)
+	}
+	return refs
+}
+
+// git's output is read byte for byte: a trailing no-break space on the last listed branch is part
+// of its name, so two branches never share a ref.
+func TestHandleBranches_ALastBranchEndingInWhitespaceKeepsItsName(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	runGit(t, workDir, "branch", "topic")
+	runGit(t, workDir, "branch", "topic\u00a0")
+	got := branchRefs(t, newTestHandler(t, workDir))
+	want := []string{"refs/heads/main", "refs/heads/topic", "refs/heads/topic\u00a0"}
+	if !slices.Equal(got, want) {
+		t.Errorf("refs = %q, want %q", got, want)
+	}
+}
+
+// A branch row names a branch, never a path: a branch deleted after the picker listed it fails to
+// switch, and a modified file of the same name keeps its bytes.
+func TestHandleCheckout_AVanishedBranchFailsAndLeavesTheSameNamedFile(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	writeCommit(t, workDir, "notes", "committed\n", "add notes")
+	runGit(t, workDir, "branch", "notes")
+	if err := os.WriteFile(filepath.Join(workDir, "notes"), []byte("my edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, workDir, "branch", "-D", "notes")
+	h := newTestHandler(t, workDir)
+	for _, branch := range []string{"notes", "refs/heads/notes"} {
+		rec := httptest.NewRecorder()
+		h.handleCheckout(rec, httptest.NewRequest(http.MethodPost, "/api/git/checkout",
+			strings.NewReader(`{"branch":`+strconv.Quote(branch)+`}`)))
+		if !strings.Contains(rec.Body.String(), "error") {
+			t.Errorf("checkout of vanished %q = %d %s, want an error", branch, rec.Code, rec.Body.String())
+		}
+		if b, _ := os.ReadFile(filepath.Join(workDir, "notes")); string(b) != "my edit\n" {
+			t.Fatalf("after %q notes = %q, want the edit kept", branch, b)
+		}
+	}
+}
+
+// A listed branch switches by its full ref: a local one checks it out, a remote one detaches at it.
+func TestHandleCheckout_SwitchesByTheListedRef(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	runGit(t, workDir, "branch", "topic")
+	runGit(t, workDir, "update-ref", "refs/remotes/origin/feature", "HEAD")
+	h := newTestHandler(t, workDir)
+	post := func(ref string) string {
+		rec := httptest.NewRecorder()
+		h.handleCheckout(rec, httptest.NewRequest(http.MethodPost, "/api/git/checkout",
+			strings.NewReader(`{"branch":`+strconv.Quote(ref)+`}`)))
+		return rec.Body.String()
+	}
+	if body := post("refs/heads/topic"); strings.Contains(body, `"error"`) {
+		t.Fatalf("local switch: %s", body)
+	}
+	if got := strings.TrimSpace(runGitOut(t, workDir, "symbolic-ref", "--short", "HEAD")); got != "topic" {
+		t.Errorf("HEAD = %q, want topic", got)
+	}
+	if body := post("refs/remotes/origin/feature"); strings.Contains(body, `"error"`) {
+		t.Fatalf("remote switch: %s", body)
+	}
+	if _, err := exec.Command("git", "-C", workDir, "symbolic-ref", "-q", "HEAD").Output(); err == nil {
+		t.Error("HEAD is on a branch after switching to a remote ref, want it detached")
+	}
+}
+
+func runGitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return string(out)
+}
+
+// A path that is not valid UTF-8 reaches the client as the U+FFFD spelling a valid sibling can
+// hold, so its row is not listed; it still counts: the repository reads dirty, the commit counts
+// it as staged, and the pull pre-flight sees it.
+func TestHandleStatus_APathJSONCannotCarryIsCountedButNotListed(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	for _, name := range []string{"bad\xff", "ok.txt"} {
+		if err := os.WriteFile(filepath.Join(workDir, name), []byte("x\n"), 0o644); err != nil {
+			t.Skipf("filesystem refuses %q: %v", name, err)
+		}
+	}
+	runGit(t, workDir, "add", "--", "bad\xff", "ok.txt")
+	h := newTestHandler(t, workDir)
+	read := func() gitStatusResp {
+		rec := httptest.NewRecorder()
+		h.handleStatus(rec, httptest.NewRequest(http.MethodGet, "/api/git/status?quick=1", nil))
+		var resp gitStatusResp
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		return resp
+	}
+	resp := read()
+	var paths []string
+	for _, f := range resp.Files {
+		paths = append(paths, f.Path)
+	}
+	if !slices.Equal(paths, []string{"ok.txt"}) || resp.UnlistedStaged != 1 || resp.UnlistedUnstaged != 0 || !resp.HasDirty {
+		t.Errorf("status = files %q, unlisted staged %d unstaged %d, dirty %v; want ok.txt, 1, 0, true",
+			paths, resp.UnlistedStaged, resp.UnlistedUnstaged, resp.HasDirty)
+	}
+
+	runGit(t, workDir, "rm", "-q", "--cached", "--", "ok.txt")
+	if err := os.Remove(filepath.Join(workDir, "ok.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if resp := read(); len(resp.Files) != 0 || !resp.HasDirty {
+		t.Errorf("only the unlisted path dirty: files %+v dirty %v, want none listed and dirty", resp.Files, resp.HasDirty)
+	}
+
+	dirty, _, ok := worktreeState(t.Context(), workDir)
+	if _, seen := dirty["bad\xff"]; !ok || !seen {
+		t.Errorf("pull pre-flight dirty set = %q, want it to hold the unlisted path", dirty)
 	}
 }

@@ -765,3 +765,69 @@ describe("a hook row narrowed by the filter", () => {
     expect(rows()[1]?.querySelector(".hook-toggle")).toBe(toggle);
   });
 });
+
+// A hook section is its hook file, so narrowing to one repository's file keeps its section, and two
+// repositories' same-named files are two sections.
+describe("a hook section narrowed by the filter", () => {
+  const doc = (file: string, action: string): DocRecord => ({
+    category: "hook",
+    name: "greet",
+    path: "workspace/" + file,
+    hook_file: file,
+    hook_index: 0,
+    group: file.slice(file.lastIndexOf("/") + 1),
+    trigger: "Manual",
+    action,
+  });
+  const hook = (id: string, file: string, command: string): HookRecord => ({
+    id,
+    name: "greet",
+    scan_name: "greet",
+    enabled: true,
+    scope: "workspace",
+    file_path: file,
+    index: 0,
+    trigger: "Manual",
+    command,
+  });
+
+  it("keeps the last file's section and toggle through narrowing and clearing", () => {
+    setDocs([
+      doc("a/.kiro/hooks/greet.json", "echo a"),
+      doc("a/.kiro/hooks/z.json", "echo z"),
+      doc("b/.kiro/hooks/greet.json", "echo b"),
+    ]);
+    setHooks([
+      hook("id-a", "a/.kiro/hooks/greet.json", "echo a"),
+      hook("id-z", "a/.kiro/hooks/z.json", "echo z"),
+      hook("id-b", "b/.kiro/hooks/greet.json", "echo b"),
+    ]);
+    forceTab("hooks");
+    render();
+    const sections = (): HTMLElement[] => [
+      ...panel("hooks").querySelectorAll<HTMLElement>(":scope > .docs-section"),
+    ];
+    expect(sections()).toHaveLength(3);
+    const last = sections()[2];
+    const toggle = last?.querySelector<HTMLInputElement>(".hook-toggle");
+    expect(toggle).not.toBeNull();
+
+    type("echo b");
+    expect(sections()).toHaveLength(1);
+    expect(sections()[0]).toBe(last);
+    expect(sections()[0]?.querySelector(".hook-toggle")).toBe(toggle);
+
+    type("");
+    expect(sections()).toHaveLength(3);
+    expect(sections()[2]).toBe(last);
+    expect(sections()[2]?.querySelector(".hook-toggle")).toBe(toggle);
+  });
+
+  it("gives two repositories' same-named hook files a section each", () => {
+    setDocs([doc("a/.kiro/hooks/greet.json", "echo a"), doc("b/.kiro/hooks/greet.json", "echo b")]);
+    setHooks([]);
+    forceTab("hooks");
+    render();
+    expect(panel("hooks").querySelectorAll(":scope > .docs-section")).toHaveLength(2);
+  });
+});

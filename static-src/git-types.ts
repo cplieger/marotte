@@ -24,6 +24,10 @@ export interface GitRepoStatus {
   ahead: number;
   behind: number;
   files: GitFileEntry[];
+  /** Changed paths on each side of the index the server left out of `files`, because their names
+   *  are not valid UTF-8; absent when none. */
+  unlisted_staged?: number;
+  unlisted_unstaged?: number;
   has_dirty: boolean;
   stashes: number;
 }

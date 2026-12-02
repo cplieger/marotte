@@ -2494,6 +2494,8 @@ export interface KiroDoc {
    * carries as `#hook-<index>`. Absent HookIndex is 0.
    */
   hook_file?: string;
+  /** HookPrint is the hook's steering.HookFingerprint, which GET /api/hooks sends as print. */
+  hook_print?: string;
   tools?: string[];
   steering_override?: boolean;
   /**

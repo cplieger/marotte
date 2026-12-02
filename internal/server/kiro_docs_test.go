@@ -762,3 +762,25 @@ func TestKiroDocHook_JoinsAsTheHooksEndpointNamesIt(t *testing.T) {
 		}
 	}
 }
+
+// An agent file whose name is not valid UTF-8 reaches the client as the U+FFFD spelling a valid
+// sibling can hold, so its row's Delete would name that sibling: only the valid file is listed.
+func TestCollectKiroDocs_AnAgentNameJSONCannotCarryIsLeftOut(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"x\xff.md", "x\uFFFD.md"} {
+		if err := os.MkdirAll(filepath.Join(dir, ".kiro", "agents"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".kiro", "agents", name), []byte("hi\n"), 0o600); err != nil {
+			t.Skipf("filesystem refuses %q: %v", name, err)
+		}
+	}
+	srv := &Server{workDir: dir}
+	var paths []string
+	for _, d := range docsByCategory(srv.collectKiroDocs(t.Context()).Docs, catAgent) {
+		paths = append(paths, d.Path)
+	}
+	if want := []string{strings.TrimPrefix(dir, "/") + "/.kiro/agents/x\uFFFD.md"}; !slices.Equal(paths, want) {
+		t.Errorf("agent rows = %q, want %q", paths, want)
+	}
+}

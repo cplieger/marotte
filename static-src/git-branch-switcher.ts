@@ -130,7 +130,16 @@ export function openBranchSwitcher(repo: string, anchorEl: HTMLElement): void {
       return;
     }
     const render = (q: string): void => {
-      const filtered = data.branches.filter((b) => b.name.toLowerCase().includes(q.toLowerCase()));
+      // The whole ref, not only the capped name, so typing the part a long name hides finds it.
+      const needle = q.toLowerCase();
+      const filtered = data.branches.filter(
+        (b) =>
+          b.name.toLowerCase().includes(needle) ||
+          b.ref
+            .replace(/^refs\/(heads|remotes)\//, "")
+            .toLowerCase()
+            .includes(needle),
+      );
       const onRemoveRow = (_: HTMLElement, key: string): void => {
         const u = rowUnbinds.get(key);
         if (u !== undefined) {

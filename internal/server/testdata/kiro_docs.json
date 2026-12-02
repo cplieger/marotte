@@ -76,7 +76,8 @@
         "group": "two.json",
         "trigger": "PostFileSave",
         "action": "echo one",
-        "hook_file": ".kiro/hooks/two.json"
+        "hook_file": ".kiro/hooks/two.json",
+        "hook_print": "200b088dced6746ac5aa744e"
       },
       {
         "category": "hook",
@@ -86,6 +87,7 @@
         "trigger": "SessionStart",
         "action": "do a thing",
         "hook_file": ".kiro/hooks/two.json",
+        "hook_print": "6d7edc5cdb720573ac0981d2",
         "hook_index": 1
       }
     ],

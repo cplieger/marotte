@@ -400,3 +400,100 @@ describe("a kept rule row across refetches", () => {
     );
   });
 });
+
+// A refresh can make a rule read-only (the server marks a `prompt` rule so) or writable again; the
+// row then carries exactly the controls the rule allows.
+describe("a rule row whose editability moves", () => {
+  const ruleRows = (): HTMLElement[] => [
+    ...byId("native-policy-list").querySelectorAll<HTMLElement>(".native-rule"),
+  ];
+
+  it("drops its select and Remove when the rule turns read-only, and gets them back", async () => {
+    await mount(view([userRule("shell")]));
+    expect(ruleRows()[0]?.querySelector("select")).not.toBeNull();
+
+    await reload(view([userRule("shell", { effect: "prompt", editable: false })]));
+    expect(ruleRows()).toHaveLength(1);
+    expect(ruleRows()[0]?.querySelector("select")).toBeNull();
+    expect(ruleRows()[0]?.querySelector(".native-rule-remove")).toBeNull();
+    expect(ruleRows()[0]?.textContent).toContain("prompt");
+
+    await reload(view([userRule("shell", { effect: "ask" })]));
+    const sel = ruleRows()[0]?.querySelector<HTMLSelectElement>("select");
+    expect(sel?.value).toBe("ask");
+    mocks.editDispatch.mockResolvedValue({ ok: true });
+    sel!.value = "deny";
+    sel!.dispatchEvent(new Event("change"));
+    await flush();
+    expect(mocks.editDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ op: "update", effect: "ask", new_effect: "deny" }),
+    );
+  });
+});
+
+// An edit waits on its confirm and its write; a refresh landing meanwhile is what the row shows
+// after, whether the edit is cancelled, refused or superseded.
+describe("an effect edit a refresh overtakes", () => {
+  const select = (): HTMLSelectElement => {
+    const sel = byId("native-policy-list").querySelector<HTMLSelectElement>("select");
+    if (sel === null) {
+      throw new Error("no effect select");
+    }
+    return sel;
+  };
+  const heldConfirm = (): ((ok: boolean) => void) => {
+    let answer: (ok: boolean) => void = () => undefined;
+    mocks.confirm.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    return (ok) => {
+      answer(ok);
+    };
+  };
+
+  it("shows the newer effect after a cancelled confirm", async () => {
+    await mount(view([userRule("shell", { effect: "deny" })]));
+    const answer = heldConfirm();
+    select().value = "allow";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+    await reload(view([userRule("shell", { effect: "ask" })]));
+    answer(false);
+    await flush();
+    expect(select().value).toBe("ask");
+  });
+
+  it("sends nothing for an edit the refresh superseded", async () => {
+    await mount(view([userRule("shell", { effect: "deny" })]));
+    const answer = heldConfirm();
+    select().value = "allow";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+    await reload(view([userRule("shell", { effect: "ask" })]));
+    answer(true);
+    await flush();
+    expect(mocks.editDispatch).not.toHaveBeenCalled();
+    expect(select().value).toBe("ask");
+  });
+
+  it("shows the newer effect after a refused write", async () => {
+    await mount(view([userRule("shell", { effect: "allow" })]));
+    let refuse: (v: { error: string }) => void = () => undefined;
+    mocks.editDispatch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          refuse = resolve;
+        }),
+    );
+    select().value = "deny";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+    await reload(view([userRule("shell", { effect: "ask" })]));
+    refuse({ error: "nope" });
+    await flush();
+    expect(select().value).toBe("ask");
+  });
+});
