@@ -248,7 +248,11 @@ func (h *Handler) searchRoots(w http.ResponseWriter, reqPath string) (roots []lo
 			m := &h.mounts[i]
 			roots = append(roots, loc{m: m, abs: m.dir})
 		}
-		slices.SortFunc(roots, func(a, b loc) int { return strings.Compare(a.abs, b.abs) })
+		// By path segment, not byte: a folder then comes right before everything inside it, which
+		// nestRoot relies on, where bytes would sort w.bak between w and w/pkg.
+		slices.SortFunc(roots, func(a, b loc) int {
+			return slices.Compare(strings.Split(a.abs, "/"), strings.Split(b.abs, "/"))
+		})
 		return roots, true
 	}
 	l, resolved := h.resolveOrForbid(w, reqPath)

@@ -660,3 +660,16 @@ func TestHookFingerprint_TheScanAndTheHooksEndpointAgree(t *testing.T) {
 		t.Error("a different full command gives the same print")
 	}
 }
+
+// KAS lists a hook's trigger by its canonical name, whatever alias the file spells, so both sides
+// fingerprint the canonical one.
+func TestHookFingerprint_ATriggerAliasMatchesItsCanonicalName(t *testing.T) {
+	doc := `{"version":"v1","hooks":[{"name":"boot","trigger":"agentSpawn","action":{"type":"command","command":"x"}}]}`
+	got := ParseHooks([]byte(doc))
+	if len(got) != 1 {
+		t.Fatalf("ParseHooks = %+v", got)
+	}
+	if want := HookFingerprint("boot", "SessionStart", "", "runCommand", "x"); got[0].Print != want {
+		t.Errorf("scan print %q for agentSpawn, KAS-side print %q for SessionStart", got[0].Print, want)
+	}
+}

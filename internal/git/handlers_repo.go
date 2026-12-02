@@ -426,42 +426,41 @@ func pullRequestRef(ctx context.Context, dir, ref string) string {
 	return ref
 }
 
-// branchFormat lists each branch as its full refname and HEAD marker, NUL-separated. git forbids
-// control characters in a refname, so a newline ends a record and a NUL ends a field.
-const branchFormat = "--format=%(refname)%00%(HEAD)"
+// branchFormat lists each branch as its full refname, HEAD marker and git's own short name,
+// NUL-separated. git forbids control characters in a refname, so a newline ends a record and a NUL
+// ends a field. The short name is git's, which tells a local origin/main (heads/origin/main) from
+// the remote-tracking one.
+const branchFormat = "--format=%(refname)%00%(HEAD)%00%(refname:short)"
 
 func (h *Handler) handleBranches(w http.ResponseWriter, r *http.Request) {
 	dir := h.repoDir(repoFromQuery(r))
 	// Read byte for byte, never trimmed: a refname may end in a no-break space.
 	raw, err := gitExec(r.Context(), dir, "branch", "-a", branchFormat).Output()
 	if err = gitWaitErr(err); err != nil {
-		httpserver.WriteJSON(w, map[string]any{"branches": []any{}, "current": ""})
+		httpserver.WriteJSON(w, map[string]any{"branches": []any{}})
 		return
 	}
 	type branchEntry struct {
 		Name    string `json:"name"`
 		Ref     string `json:"ref"`
-		Current bool   `json:"current"`
+		short   string
+		Current bool `json:"current"`
 	}
 	branches := []branchEntry{}
-	var current string
 	for line := range strings.SplitSeq(string(raw), "\n") {
-		ref, head, ok := strings.Cut(line, "\x00")
-		// A detached HEAD lists as "(HEAD detached at …)", no ref; a ref checkout would refuse,
+		fields := strings.Split(line, "\x00")
+		// A detached HEAD lists as "(HEAD detached at …)", no ref; a ref a switch would refuse,
 		// or that JSON cannot carry byte for byte, is left out too.
-		if !ok || !strings.HasPrefix(ref, "refs/") || !utf8.ValidString(ref) || !isValidGitRef(ref) {
+		if len(fields) != 3 || !switchable(fields[0]) || !utf8.ValidString(fields[2]) {
 			continue
 		}
 		// A refname comes back FROM git, so it is upstream text: git forbids ASCII controls in
 		// refnames but not Unicode format characters such as bidi controls. name is for display
 		// and capped, so two long refs can share it; ref is the whole refname, which the picker
 		// keys its rows by and switches to.
-		name := clientLine(shortRef(ref))
-		isCurrent := head == "*"
-		branches = append(branches, branchEntry{Name: name, Ref: ref, Current: isCurrent})
-		if isCurrent {
-			current = name
-		}
+		branches = append(branches, branchEntry{
+			Name: clientLine(fields[2]), Ref: fields[0], short: fields[2], Current: fields[1] == "*",
+		})
 	}
 	// Two long refs can cap to one name; each of those shows its own tail, so the person choosing
 	// can tell them apart.
@@ -471,23 +470,24 @@ func (h *Handler) handleBranches(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range branches {
 		if b := &branches[i]; seen[b.Name] > 1 {
-			b.Name = clientLine(textsafe.CapBytes(shortRef(b.Ref), branchHalfBytes)) + " … " +
-				clientLine(textsafe.CapBytesTail(shortRef(b.Ref), branchHalfBytes))
+			b.Name = clientLine(textsafe.CapBytes(b.short, branchHalfBytes)) + " … " +
+				clientLine(textsafe.CapBytesTail(b.short, branchHalfBytes))
 		}
 	}
-	httpserver.WriteJSON(w, map[string]any{"branches": branches, "current": current})
+	httpserver.WriteJSON(w, map[string]any{"branches": branches})
 }
 
 // branchHalfBytes is each end a colliding branch name keeps, so head and tail fit the one cap.
 const branchHalfBytes = maxRemoteURLBytes / 2
 
-// shortRef is ref as `git branch` shows it: a local branch without refs/heads/, a remote one
-// without refs/remotes/.
-func shortRef(ref string) string {
-	if short, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
-		return short
+// switchable reports whether ref is a full branch ref a switch accepts: valid UTF-8, a valid ref,
+// under refs/, and with the name switchArgs hands git valid too, so a ref such as refs/heads/-Cx
+// never reaches git as an option.
+func switchable(ref string) bool {
+	if !strings.HasPrefix(ref, "refs/") || !utf8.ValidString(ref) || !isValidGitRef(ref) {
+		return false
 	}
-	return strings.TrimPrefix(ref, "refs/remotes/")
+	return validSwitchTarget(ref)
 }
 
 // switchArgs is the `git switch` that moves HEAD to ref, which names a branch and never a path,
@@ -499,6 +499,12 @@ func switchArgs(ref string) []string {
 		return []string{subSwitch, "--detach", ref}
 	}
 	return []string{subSwitch, "--no-guess", strings.TrimPrefix(ref, "refs/heads/")}
+}
+
+// validSwitchTarget reports whether the name switchArgs hands git for branch is a valid ref.
+func validSwitchTarget(branch string) bool {
+	args := switchArgs(branch)
+	return isValidGitRef(args[len(args)-1])
 }
 
 func (h *Handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
@@ -519,8 +525,8 @@ func (h *Handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// `git switch` takes a branch, never a path, but a leading dash would still read as an
-	// option, so the name itself must be validated.
-	if !isValidGitRef(body.Branch) {
+	// option, so the name git receives must be validated, not only the ref.
+	if !isValidGitRef(body.Branch) || (!body.Create && !validSwitchTarget(body.Branch)) {
 		slog.Warn("git checkout: invalid branch rejected", "repo", body.Repo, "branch", body.Branch)
 		httpreply.BadRequest(w, "invalid branch name")
 		return

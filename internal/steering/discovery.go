@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/sanitize"
 )
 
@@ -249,6 +250,10 @@ type HookEntry struct {
 // state only to the row that shows that same hook, never to one whose file changed between the
 // two reads. kind is the file's "command" or "agent", or KAS's "runCommand" or "askAgent".
 func HookFingerprint(name, trigger, matcher, kind, action string) string {
+	// KAS lists the canonical trigger for any alias a file spells (agentSpawn is SessionStart).
+	if canonical, ok := marotte.CanonicalHookTrigger(trigger); ok {
+		trigger = canonical
+	}
 	switch kind {
 	case "runCommand":
 		kind = "command"

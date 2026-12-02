@@ -691,7 +691,7 @@ describe("the Fallback row", () => {
       { ...model("m1"), model_name: "One again" },
     ]);
     cachedModels = real.getCachedModels();
-    shownSettingsSignal.value = shown(true, "m1");
+    shownSettingsSignal.value = shown(true, "model-a");
     openCard();
     const main = [
       ...document.querySelectorAll<HTMLElement>('#model-switch-list [data-model="m1"]'),

@@ -479,6 +479,18 @@ describe("an effect edit a refresh overtakes", () => {
     expect(select().value).toBe("ask");
   });
 
+  it("sends nothing for an edit whose rule turned read-only while the confirm was open", async () => {
+    await mount(view([userRule("shell", { effect: "deny" })]));
+    const answer = heldConfirm();
+    select().value = "allow";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+    await reload(view([userRule("shell", { effect: "deny", editable: false })]));
+    answer(true);
+    await flush();
+    expect(mocks.editDispatch).not.toHaveBeenCalled();
+  });
+
   it("shows the newer effect after a refused write", async () => {
     await mount(view([userRule("shell", { effect: "allow" })]));
     let refuse: (v: { error: string }) => void = () => undefined;

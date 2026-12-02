@@ -1628,3 +1628,20 @@ func TestSearch_NestedViewSetupReadsEachFolderOnceAndStopsWhenCancelled(t *testi
 		t.Error("a cancelled setup is not reported as cut short")
 	}
 }
+
+// A sibling grant whose name continues the outer one's (w.bak beside w) sorts between w and w/pkg
+// by bytes; the nested grant still gets its view under w.
+func TestSearch_ANestedMountKeepsItsOuterViewBesideASiblingGrant(t *testing.T) {
+	base := t.TempDir()
+	outer := filepath.Join(base, "w")
+	inner := filepath.Join(outer, "pkg")
+	writeTree(t, base, map[string]string{"w/pkg/needle.ts": "needle\n", "w.bak/other.ts": "x\n"})
+	h, err := New(Sensitive{}, []string{outer, filepath.Join(base, "w.bak"), inner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(inner, "needle.ts")}
+	if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "q": "pkg/needle.ts"}))); !slices.Equal(got, want) {
+		t.Errorf("matches = %v, want %v", got, want)
+	}
+}

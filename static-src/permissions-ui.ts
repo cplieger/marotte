@@ -781,6 +781,9 @@ class NativePolicyController {
     const current = (): PolicyRule => r;
     row.className = `native-rule native-rule-${r.effect}`;
     row.replaceChildren();
+    // The outgoing controls' rule becomes this one, so an edit they still have pending sees it
+    // overtaken and is dropped (updateEffect).
+    this.effectMovers.get(row)?.(rule);
     this.effectMovers.delete(row);
     if (r.editable) {
       const sel = this.effectSelect(current);

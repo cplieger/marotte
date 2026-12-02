@@ -1804,7 +1804,6 @@ func TestHandleBranches_RepoReturnsCurrentBranch(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.handleBranches(rec, req)
 	var resp struct {
-		Current  string `json:"current"`
 		Branches []struct {
 			Name    string `json:"name"`
 			Current bool   `json:"current"`
@@ -1813,8 +1812,14 @@ func TestHandleBranches_RepoReturnsCurrentBranch(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if resp.Current != "main" {
-		t.Errorf("current = %q, want main", resp.Current)
+	var current []string
+	for _, b := range resp.Branches {
+		if b.Current {
+			current = append(current, b.Name)
+		}
+	}
+	if !slices.Equal(current, []string{"main"}) {
+		t.Errorf("current rows = %q, want main", current)
 	}
 }
 
@@ -3218,5 +3223,57 @@ func TestHandleStatus_APathJSONCannotCarryIsCountedButNotListed(t *testing.T) {
 	dirty, _, ok := worktreeState(t.Context(), workDir)
 	if _, seen := dirty["bad\xff"]; !ok || !seen {
 		t.Errorf("pull pre-flight dirty set = %q, want it to hold the unlisted path", dirty)
+	}
+}
+
+// A ref whose short form reads as an option is refused, and never listed: the name git receives
+// is checked, not only the full ref.
+func TestHandleCheckout_ARefWhoseShortNameIsAnOptionIsRefused(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	runGit(t, workDir, "branch", "topic")
+	writeCommit(t, workDir, "a.txt", "a\n", "ahead")
+	runGit(t, workDir, "branch", "-f", "topic", "HEAD")
+	runGit(t, workDir, "checkout", "-q", "HEAD~1")
+	before := runGitOut(t, workDir, "rev-parse", "topic")
+	runGit(t, workDir, "update-ref", "refs/heads/-Ctopic", "HEAD")
+	h := newTestHandler(t, workDir)
+	rec := httptest.NewRecorder()
+	h.handleCheckout(rec, httptest.NewRequest(http.MethodPost, "/api/git/checkout",
+		strings.NewReader(`{"branch":"refs/heads/-Ctopic"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("checkout of refs/heads/-Ctopic = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	if after := runGitOut(t, workDir, "rev-parse", "topic"); after != before {
+		t.Errorf("topic moved from %s to %s", before, after)
+	}
+	if refs := branchRefs(t, h); slices.Contains(refs, "refs/heads/-Ctopic") {
+		t.Errorf("refs = %q, want refs/heads/-Ctopic left out", refs)
+	}
+}
+
+// A local branch named like a remote-tracking one keeps git's own unambiguous short name.
+func TestHandleBranches_ALocalBranchNamedLikeARemoteOneIsTold(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	runGit(t, workDir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	runGit(t, workDir, "branch", "origin/main")
+	rec := httptest.NewRecorder()
+	newTestHandler(t, workDir).handleBranches(rec, httptest.NewRequest(http.MethodGet, "/api/git/branches", nil))
+	var resp struct {
+		Branches []struct {
+			Name string `json:"name"`
+			Ref  string `json:"ref"`
+		} `json:"branches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	for _, b := range resp.Branches {
+		names[b.Ref] = b.Name
+	}
+	if l, r := names["refs/heads/origin/main"], names["refs/remotes/origin/main"]; l == r || l == "" || r == "" {
+		t.Errorf("local %q and remote %q, want two different names", l, r)
 	}
 }
