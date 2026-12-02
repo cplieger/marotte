@@ -93,7 +93,7 @@ describe("the run tab's resume control", () => {
 });
 
 describe("the chat's resume control", () => {
-  it("sits in its strip's corner on a phone, --sp-2 from the end and the foot", async () => {
+  it("sits in the reading area's corner on a phone, --sp-2 from the end and the foot", async () => {
     await page.viewport(390, 844);
     const btn = chat();
     const outer = btn.parentElement!.getBoundingClientRect();
