@@ -530,6 +530,13 @@ describe("loadList rebuilds each row from the header", () => {
     expect(takeHandshakeBusy("c-snap"), "consumed by the row it seeded").toBe(false);
   });
 
+  it("consumes the handshake's fact for a row already thinking, so a later list cannot revive it", async () => {
+    seedSession("c-live", { thinking: true });
+    holdHandshakeBusy(["c-live"]);
+    expect((await rebuild(header("c-live"))).thinking).toBe(true);
+    expect(takeHandshakeBusy("c-live"), "consumed by the row it was for").toBe(false);
+  });
+
   it("keeps the client's effort catalog when the header carries none", async () => {
     seedSession("c1", { effort_levels: [{ id: "high", name: "High" }] });
     const row = await rebuild(header("c1"));

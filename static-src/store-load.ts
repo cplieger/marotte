@@ -542,6 +542,8 @@ async function readChatList(signal?: AbortSignal): Promise<boolean> {
   const next: Session[] = [];
   for (const h of d.chats) {
     const existing = get(h.id);
+    // Taken whatever the carried row says, so a fact for a row already thinking never outlives it.
+    const handshakeBusy = takeHandshakeBusy(h.id);
     const session: Session = {
       id: h.id,
       name: h.name,
@@ -573,7 +575,7 @@ async function readChatList(signal?: AbortSignal): Promise<boolean> {
       // `store.ts` `derivedHasMore`, over the count the server just sent and whatever window is
       // carried over above.
       has_more: derivedHasMore(h.turn_count, existing?.turn_order.length ?? 0),
-      thinking: existing?.thinking === true || takeHandshakeBusy(h.id),
+      thinking: existing?.thinking === true || handshakeBusy,
       working_label: existing?.working_label ?? "Thinking",
       ...(existing?.steers !== undefined && { steers: existing.steers }),
       // Every OTHER client-only projection is a pure carry-over: the server sends none of them, so
