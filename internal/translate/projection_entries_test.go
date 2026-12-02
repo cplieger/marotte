@@ -810,6 +810,8 @@ func TestEntryProjection_AReplayedHookIsItsCard(t *testing.T) {
 
 // KAS rewrites a moved call's stored result when its job ends, so the replay carries that end inside the call's turn.
 // A job that outlived its turn is sealed as the live close sealed it: completed, the job running, its end filed apart.
+// One that ended inside its turn keeps its result, and its end row follows the result as the live settle files it.
+// Either row keeps the result's output.
 func TestEntryProjection_AJobThatOutlivedItsTurnIsSealedAsLive(t *testing.T) {
 	job := func(endedAt string) map[string]any {
 		return map[string]any{"job": map[string]any{"id": "j1", "kind": "shell", "end": map[string]any{
@@ -819,14 +821,18 @@ func TestEntryProjection_AJobThatOutlivedItsTurnIsSealedAsLive(t *testing.T) {
 	cases := []struct {
 		name, endedAt string
 		want          marotte.EntryToolResult
+		// endAfter is the entry kind the job's end row follows.
+		endAfter marotte.EntryKind
 	}{
 		{
 			"ended after the turn", "2026-09-15T12:05:00.000Z",
 			marotte.EntryToolResult{Status: marotte.ToolCompleted, Job: &marotte.BackgroundJob{ID: "j1"}},
+			marotte.EntryKindTurnClose,
 		},
 		{
 			"ended inside the turn", "2026-09-15T12:00:05.000Z",
 			marotte.EntryToolResult{Status: marotte.ToolFailed, Output: "cancelled"},
+			marotte.EntryKindToolResult,
 		},
 	}
 	for _, c := range cases {
@@ -848,6 +854,61 @@ func TestEntryProjection_AJobThatOutlivedItsTurnIsSealedAsLive(t *testing.T) {
 			payloadOf(t, entryOfKind(t, turns[0], marotte.EntryKindToolResult), &got)
 			if got.Status != c.want.Status || got.Output != c.want.Output || (c.want.Job != nil && (got.Job == nil || got.Job.End != nil)) {
 				t.Errorf("result = %+v (job %+v), want %+v", got, got.Job, c.want)
+			}
+			kinds := kindsOf(turns[0])
+			at := slices.Index(kinds, c.endAfter)
+			if at < 0 || at+1 >= len(kinds) || kinds[at+1] != marotte.EntryKindJobEnded || slices.Index(kinds, marotte.EntryKindJobEnded) != at+1 {
+				t.Fatalf("entries = %v, want the job's one end right after its %s:\n%s", kinds, c.endAfter, dumpTurns(turns))
+			}
+			var end marotte.EntryJobEnded
+			payloadOf(t, turns[0].Entries[at+1], &end)
+			if end.JobID != "j1" || end.ToolCallID != "call-1" || end.Output != "cancelled" || end.End.EndedAt != c.endedAt {
+				t.Errorf("job_ended = %+v, want j1's end with the result's output", end)
+			}
+		})
+	}
+}
+
+// The captured job outlived its turn and was cancelled at session close. KAS rewrote its result with the output
+// and end, and replays the end's notice without the output; the reload keeps both, as the live end row did, and
+// files the end from the result when the notice is missing.
+func TestEntryProjection_AnOutlivedJobsEndKeepsItsOutput(t *testing.T) {
+	const job = "toolu_bdrk_011J1k8H9Yfs7dJ3aeK1Tg8m"
+	for _, withNotice := range []bool{true, false} {
+		t.Run(fmt.Sprintf("notice %v", withNotice), func(t *testing.T) {
+			p := NewEntryProjection(seqIDs(), "").WithWakes()
+			for _, u := range loadKASCapture(t, "job_check_in").Replay {
+				meta := kasMeta(t, u)
+				if meta["replay"] != true {
+					continue
+				}
+				if n, _ := meta["notification"].(map[string]any); !withNotice && n["jobId"] == job {
+					continue
+				}
+				p.Ingest(u.Kind, u.Update)
+			}
+			turns := p.Turns()
+			var res marotte.EntryToolResult
+			payloadOf(t, entryOfKind(t, turns[0], marotte.EntryKindToolResult), &res)
+			if res.Status != marotte.ToolCompleted || res.Job == nil || res.Job.ID != job || res.Job.End != nil {
+				t.Errorf("card result = %+v (job %+v), want completed with its job running", res, res.Job)
+			}
+			var ends []marotte.Entry
+			for _, turn := range turns {
+				for _, e := range turn.Entries {
+					if e.Kind == marotte.EntryKindJobEnded {
+						ends = append(ends, e)
+					}
+				}
+			}
+			if len(ends) != 1 || ends[0].ID != marotte.JobEndedID(job) || ends[0].Turn != turns[len(turns)-1].Entries[0].Turn {
+				t.Fatalf("job_ended entries = %+v, want one in the last turn:\n%s", ends, dumpTurns(turns))
+			}
+			var end marotte.EntryJobEnded
+			payloadOf(t, ends[0], &end)
+			if !strings.Contains(end.Output, "Command was cancelled") || end.End.Status != marotte.BackgroundJobCancelled ||
+				end.End.EndedAt != "2026-12-01T19:14:40.948Z" || end.ToolCallID != "run_command_"+job {
+				t.Errorf("job_ended = %+v, want the cancelled end with its output and card", end)
 			}
 		})
 	}

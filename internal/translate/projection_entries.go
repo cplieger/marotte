@@ -105,6 +105,10 @@ type EntryProjection struct {
 	jobCalls map[string]*marotte.BackgroundJob
 	// jobCards maps every job the replay saw to its tool call, across turns, so a notice names its card.
 	jobCards map[string]string
+	// jobEnds are the ends replayed results carried and no row has filed yet, by job ID, each with the result's
+	// output tail; endsFiled is every job whose row was filed, so a job gets one row (Translator.fileJobEnd).
+	jobEnds   map[string]*marotte.EntryJobEnded
+	endsFiled map[string]bool
 	// laneOpen is the say each lane is accumulating, so an id-less delta extends it; cleared when
 	// another kind seals the lane.
 	laneOpen map[string]laneSay
@@ -165,7 +169,10 @@ type EntryProjection struct {
 // NewEntryProjection returns an empty EntryProjection. newID mints unique ids for the bracket
 // entries and id-less deltas (injected for determinism); workDir relativizes diff paths.
 func NewEntryProjection(newID func() string, workDir string) *EntryProjection {
-	return &EntryProjection{newID: newID, workDir: workDir, compactAt: -1, jobCards: map[string]string{}}
+	return &EntryProjection{
+		newID: newID, workDir: workDir, compactAt: -1,
+		jobCards: map[string]string{}, jobEnds: map[string]*marotte.EntryJobEnded{}, endsFiled: map[string]bool{},
+	}
 }
 
 // WithWakes makes the projection file a turn_wake for each agent-initiated turn: a chat's, never a step's.
@@ -203,6 +210,7 @@ func (p *EntryProjection) Ingest(kind marotte.ACPUpdateKind, raw json.RawMessage
 // a caller appending cannot write into the projection's backing array. Idempotent:
 // every step below is a no-op once it has run.
 func (p *EntryProjection) Turns() []ProjectedTurn {
+	p.fileHeldEnds(0)
 	p.flushUser()
 	// A trailing prompt with no bracket is a turn the process never ran; it is kept because it
 	// carries rule one's key.
@@ -236,11 +244,20 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 	if end, ok := jobNoticeOf(&c.Meta, c.Content.Text); ok {
 		// KAS appends a job's end row before its own wake: a check-in before it was never woken for.
 		p.checkInSeen = false
+		if p.endsFiled[end.JobID] {
+			return
+		}
 		end.ToolCallID = p.jobCards[end.JobID]
+		// Live, the result's end reaches marotte first, as a late update carrying the output the notice lacks.
+		if held := p.jobEnds[end.JobID]; held != nil {
+			end = marotte.EntryJobEnded{
+				JobID: held.JobID, ToolCallID: held.ToolCallID, Description: end.Description, Output: held.Output, End: held.End,
+			}
+		}
 		p.flushUser()
 		p.ensureTurn(marotte.TurnOpenNameEvent)
 		p.sealLanes()
-		p.appendEntry(marotte.EntryKindJobEnded, marotte.JobEndedID(end.JobID), "", replayTS(c.Meta.Kiro.Timestamp), end)
+		p.fileJobEnd(len(p.cur), &end, replayTS(c.Meta.Kiro.Timestamp))
 		return
 	}
 	// Without this, an empty steering-boundary row would hijack the following prompt's identity
@@ -536,13 +553,24 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 		res.Input = tu.RawInput
 	}
 	res.Status, res.DelegateStop = delegateGrade(res.Status, tu.Meta.Kiro.StopReason, "")
-	if res.Job != nil {
-		p.jobCards[res.Job.ID] = tu.ToolCallID
-	}
+	p.noteResultJob(tu.ToolCallID, &res)
 	p.sealLane(lane)
 	p.settleCall(tu.ToolCallID)
 	p.appendEntry(marotte.EntryKindToolResult, marotte.ToolResultID(tu.ToolCallID), lane,
 		p.frameTS(tu.Meta.Kiro.Timestamp), *p.facts.footer.WithInteraction(tu.ToolCallID, &res))
+}
+
+// noteResultJob maps a settled call's job to its card and holds the end the result carries for the job's row.
+func (p *EntryProjection) noteResultJob(callID string, res *marotte.EntryToolResult) {
+	if res.Job == nil {
+		return
+	}
+	p.jobCards[res.Job.ID] = callID
+	if res.Job.End != nil && !p.endsFiled[res.Job.ID] {
+		p.jobEnds[res.Job.ID] = &marotte.EntryJobEnded{
+			JobID: res.Job.ID, ToolCallID: callID, Output: outputTail(res.Output), End: *res.Job.End,
+		}
+	}
 }
 
 // checkpointFrom maps KAS's checkpoint block onto the domain type, nil for the tool
@@ -576,13 +604,7 @@ func (p *EntryProjection) ingestInfo(raw json.RawMessage) {
 	}
 	switch u.Meta.Kiro.Kind {
 	case infoKindTurnStart:
-		// Close, THEN flush, THEN open: flushing first would attribute an old-bracket steer to the new turn.
-		p.closeTurn()
-		p.flushUser()
-		k := &u.Meta.Kiro
-		p.openTurnAt(cmp.Or(k.TurnID, k.ExecutionID), replayTS(k.Timestamp))
-		p.curTag = k.UserMessageTag
-		p.curCheckIn, p.checkInSeen = p.checkInSeen, false
+		p.ingestTurnStart(&u.Meta.Kiro)
 	case infoKindTurnCompletion:
 		p.noteTurnMetering(u.Meta.Kiro.PromptTurnSummaries, u.Meta.Kiro.ElapsedTime)
 		k := &u.Meta.Kiro
@@ -623,6 +645,19 @@ func (p *EntryProjection) ingestInfo(raw json.RawMessage) {
 			p.ingestHook(h, u.Meta.Kiro.subtask())
 		}
 	}
+}
+
+// ingestTurnStart opens a bracket's turn. Close, THEN flush, THEN open: flushing first would attribute an old-bracket
+// steer to the new turn. A held end that ended before the bracket is filed in the turn it ended after.
+func (p *EntryProjection) ingestTurnStart(k *replayInfoKiro) {
+	p.closeTurn()
+	if ts := replayTS(k.Timestamp); ts != 0 {
+		p.fileHeldEnds(ts)
+	}
+	p.flushUser()
+	p.openTurnAt(cmp.Or(k.TurnID, k.ExecutionID), replayTS(k.Timestamp))
+	p.curTag = k.UserMessageTag
+	p.curCheckIn, p.checkInSeen = p.checkInSeen, false
 }
 
 // ingestTurnEnd notes the payload BEFORE the close, so closeTurn can stamp it; the close keys on the KIND. A
@@ -812,7 +847,7 @@ func (p *EntryProjection) closeTurn() {
 		return
 	}
 	p.closed = true
-	p.sealOutlivedJobs()
+	p.sealJobEnds()
 	reason, kind := c.Reason, c.FailureKind
 	e := p.facts.engine
 	switch {
@@ -843,20 +878,23 @@ func (p *EntryProjection) closeTurn() {
 	p.appendEntry(marotte.EntryKindTurnClose, p.newID(), "", p.facts.endTs, footer)
 }
 
-// sealOutlivedJobs gives a call whose job ended after the turn's end the live close's result (turnlog.closedResult):
-// KAS rewrites the stored result when the job ends, and live that end is a job_ended entry of its own.
-func (p *EntryProjection) sealOutlivedJobs() {
-	if p.facts.endTs == 0 {
-		return
-	}
-	for i := range p.cur {
+// sealJobEnds files the end of a job that ended inside the turn right after its result, as the live settle does
+// (jobEndOfCall). A call whose job ended after the turn's end gets the live close's result (turnlog.closedResult):
+// KAS rewrites the stored result when the job ends, and live that end is a row of its own, which the end's notice or
+// fileHeldEnds files here.
+func (p *EntryProjection) sealJobEnds() {
+	for i := 0; i < len(p.cur); i++ {
 		e := &p.cur[i]
 		if e.Kind != marotte.EntryKindToolResult {
 			continue
 		}
 		var res marotte.EntryToolResult
-		if json.Unmarshal(e.Payload, &res) != nil || res.Job == nil || res.Job.End == nil ||
-			replayTS(res.Job.End.EndedAt) <= p.facts.endTs {
+		if json.Unmarshal(e.Payload, &res) != nil || res.Job == nil || p.jobEnds[res.Job.ID] == nil {
+			continue
+		}
+		if p.facts.endTs == 0 || replayTS(res.Job.End.EndedAt) <= p.facts.endTs {
+			p.fileJobEnd(i+1, p.jobEnds[res.Job.ID], e.Ts)
+			i++
 			continue
 		}
 		p.rewritePayload(i, marotte.EntryToolResult{
@@ -864,6 +902,30 @@ func (p *EntryProjection) sealOutlivedJobs() {
 			Interaction: res.Interaction, Job: &marotte.BackgroundJob{ID: res.Job.ID},
 		})
 	}
+}
+
+// fileHeldEnds files, after the newest turn's content, each held end that ended by `by` (every one when by is 0):
+// the jobs whose notice KAS did not replay before the next turn started, or at all.
+func (p *EntryProjection) fileHeldEnds(by int64) {
+	if p.cur == nil || len(p.jobEnds) == 0 {
+		return
+	}
+	held := slices.SortedFunc(maps.Values(p.jobEnds), func(a, b *marotte.EntryJobEnded) int {
+		return cmp.Or(cmp.Compare(replayTS(a.End.EndedAt), replayTS(b.End.EndedAt)), cmp.Compare(a.JobID, b.JobID))
+	})
+	for _, e := range held {
+		if ts := replayTS(e.End.EndedAt); by == 0 || ts <= by {
+			p.sealLanes()
+			p.fileJobEnd(len(p.cur), e, p.frameTS(e.End.EndedAt))
+		}
+	}
+}
+
+// fileJobEnd files a job's end row at `at` in the newest turn, its job's one row.
+func (p *EntryProjection) fileJobEnd(at int, e *marotte.EntryJobEnded, ts int64) {
+	p.endsFiled[e.JobID] = true
+	delete(p.jobEnds, e.JobID)
+	p.insertEntry(at, marotte.EntryKindJobEnded, marotte.JobEndedID(e.JobID), "", ts, *e)
 }
 
 // settle seals every lane's carry and aborts every tool call the replay never settled,
