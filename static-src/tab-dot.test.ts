@@ -2882,6 +2882,22 @@ describe("a Bot row's meta follows its own turn", () => {
     expect(metaOf(row), "a newer handshake that no longer names it").toBe("Due");
   });
 
+  it("keeps a running Bot live across a reload that paints the boot snapshot first", async () => {
+    // The handshake lands on an empty store, then the snapshot paints a provisional row, then the list.
+    const { loadList } = await import("./store-load.js");
+    const { holdHandshakeBusy } = await import("./handshake-busy.js");
+    const bot = idleOnlyBot("b1").bot;
+    holdHandshakeBusy(["b1"]);
+    setSessions([session({ id: "b1", provisional: true, ...(bot === undefined ? {} : { bot }) })]);
+    mockApiGetTyped.mockResolvedValue({
+      chats: [{ ...headerWithOutcome("b1", "completed"), bot }],
+    });
+    await loadList();
+    const row = await openBot("b1");
+    expect(get("b1")?.provisional, "the list replaced the snapshot row").toBeUndefined();
+    expect(metaOf(row), "the handshake's own-turn fact").toBe("");
+  });
+
   it("never lets the handshake's latch outrank a resident log that holds no open turn", async () => {
     setSessions([idleOnlyBot("b1")]);
     openTurnIn("b1", "t1");

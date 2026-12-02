@@ -573,7 +573,7 @@ async function readChatList(signal?: AbortSignal): Promise<boolean> {
       // `store.ts` `derivedHasMore`, over the count the server just sent and whatever window is
       // carried over above.
       has_more: derivedHasMore(h.turn_count, existing?.turn_order.length ?? 0),
-      thinking: existing?.thinking ?? takeHandshakeBusy(h.id),
+      thinking: existing?.thinking === true || takeHandshakeBusy(h.id),
       working_label: existing?.working_label ?? "Thinking",
       ...(existing?.steers !== undefined && { steers: existing.steers }),
       // Every OTHER client-only projection is a pure carry-over: the server sends none of them, so

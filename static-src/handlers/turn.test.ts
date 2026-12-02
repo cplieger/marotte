@@ -415,9 +415,6 @@ describe("turn_closed side effects", () => {
     expect(mockDropTurnDecisions).toHaveBeenCalledWith("chat-1");
   });
 
-  // The set of turns changed, so the rail re-reads its session-wide index — including
-  // for the FIRST turn of a chat that was empty when it was activated, whose marker
-  // exists nowhere until this fires. The id has to be the frame's.
   // A chat the handshake named busy before the list added it has no turn in flight once one closes.
   it("forgets a handshake's busy fact for the chat", () => {
     holdHandshakeBusy(["chat-1"]);
@@ -426,6 +423,9 @@ describe("turn_closed side effects", () => {
     expect(takeHandshakeBusy("chat-1")).toBe(false);
   });
 
+  // The set of turns changed, so the rail re-reads its session-wide index — including
+  // for the FIRST turn of a chat that was empty when it was activated, whose marker
+  // exists nowhere until this fires. The id has to be the frame's.
   it("re-reads the rail's index for the chat the frame names", () => {
     setSessions([makeSession("chat-1"), makeSession("chat-2")]);
     setActive("chat-2");
