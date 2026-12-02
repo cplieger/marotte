@@ -106,7 +106,20 @@ func TestAliasedMetaKeys_ReadsTheDestructuredLocal(t *testing.T) {
 		`try{}catch(x){x.decoy3}for(let x of y){x.decoy4}function g(b,x){return x.decoy5}k={m(x){x.decoy6}};{let x=1;x.decoy7}` +
 		`return f({checksAutoApprovals:x?.checksAutoApprovals===!0,h:x.hooks})}` +
 		`function B(t){return g({clientMeta:x,y:x.decoy})}function C(x){return x.outside}`
-	if got, want := aliasedMetaKeys(src), []string{"checksAutoApprovals", "hooks", "mcpApps"}; !slices.Equal(got, want) {
+	if got, want := aliasedMetaKeys(t, src), []string{"checksAutoApprovals", "hooks", "mcpApps"}; !slices.Equal(got, want) {
 		t.Errorf("aliasedMetaKeys = %v, want %v", got, want)
+	}
+}
+
+// A read resolves its receiver to the binding it names: a parameter default or a renamed destructuring member
+// references the outer local without binding it, a member or a string spelled like a read is none, a static computed
+// member is a read, and a block's let hides the local in the whole block.
+func TestAliasedMetaKeys_ResolvesTheReceiverToItsBinding(t *testing.T) {
+	src := `function A(t){let{clientMeta:x}=t;items.map((y=x)=>x.real);obj.x.decoy;s="x.ghost";x?.["actual"];x[` + "`templ`" + `];` +
+		`items.map(({k:x})=>x.decoy2);items.map(({x:k})=>x.kept);items.map(([,x=1])=>x.decoy3);items.map((a,b=x.init)=>a);` +
+		`for(const[a=x.loopInit]of y){}{x.decoy4;let x=1}}`
+	want := []string{"actual", "init", "kept", "loopInit", "real", "templ"}
+	if got := aliasedMetaKeys(t, src); !slices.Equal(got, want) {
+		t.Errorf("aliasedMetaKeys(%q) = %v, want %v", src, got, want)
 	}
 }

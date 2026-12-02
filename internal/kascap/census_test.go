@@ -457,7 +457,7 @@ func readCapabilityKeys(t *testing.T, src string) []string {
 	stored := requireNonEmpty(t, "clientMeta reads", keysAround(clientMetaReadRe, "clientMeta", src))
 	adhoc := requireNonEmpty(t, "initialize-scope reads", initScopeKeys(t, src))
 	flagged := requireNonEmpty(t, "flag-helper reads", flagHelperKeys(t, src))
-	aliased := requireNonEmpty(t, "destructured clientMeta reads", aliasedMetaKeys(src))
+	aliased := requireNonEmpty(t, "destructured clientMeta reads", aliasedMetaKeys(t, src))
 
 	all := slices.Concat(resolved, stored, adhoc, flagged, aliased)
 	slices.Sort(all)
@@ -491,7 +491,7 @@ of parameters. Re-read the pattern rather than regenerating the fixture.`,
 		regexp.QuoteMeta(param) + `\??\._meta\?\.kiro`)
 	local := discoverOne(t, "the top-level _meta.kiro local in "+name, bindRe, body)
 	at := bindRe.FindStringSubmatchIndex(body)
-	return scopedReads(body[at[2]:], local)
+	return scopedReads(t, body[at[2]:], local)
 }
 
 // initScopeKeys returns the keys read off every local the agent server binds to
@@ -506,7 +506,7 @@ func initScopeKeys(t *testing.T, src string) []string {
 		if scope == "" {
 			t.Fatalf("the _meta.kiro binding at byte %d has no enclosing block within %d bytes", m[0], bindingScopeReach)
 		}
-		keys = append(keys, scopedReads(scope, local)...)
+		keys = append(keys, scopedReads(t, scope, local)...)
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
@@ -532,7 +532,8 @@ func flagHelperKeys(t *testing.T, src string) []string {
 // aliasedMetaKeys returns the keys read off each local a destructuring binding takes from a clientMeta
 // member, `let{...,clientMeta:x,...}=t`, within the block that scopes the binding; an object literal
 // passing clientMeta on is no binding.
-func aliasedMetaKeys(src string) []string {
+func aliasedMetaKeys(t *testing.T, src string) []string {
+	t.Helper()
 	var keys []string
 	for _, m := range findAround(clientMetaAliasRe, "clientMeta:", src) {
 		open := enclosingBrace(src, m[2])
@@ -545,156 +546,10 @@ func aliasedMetaKeys(src string) []string {
 		if !declared || end >= len(src) || src[end] != '=' {
 			continue
 		}
-		keys = append(keys, scopedReads(bindingScope(src, end), src[m[2]:m[3]])...)
+		keys = append(keys, scopedReads(t, bindingScope(src, end), src[m[2]:m[3]])...)
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
-}
-
-// scopedReads returns the members read off local in scope, which opens where local is bound. A read inside a nested
-// function, catch clause, loop head or block declaration binding the same name is another variable's.
-func scopedReads(scope, local string) []string {
-	shadows := shadowedRanges(scope, local)
-	seen := make(map[string]bool)
-	for _, m := range regexp.MustCompile(identStart+regexp.QuoteMeta(local)+`\??\.(`+jsIdent+`)`).FindAllStringSubmatchIndex(scope, -1) {
-		if !slices.ContainsFunc(shadows, func(r [2]int) bool { return m[2] >= r[0] && m[2] < r[1] }) {
-			seen[scope[m[2]:m[3]]] = true
-		}
-	}
-	return slices.Sorted(maps.Keys(seen))
-}
-
-// shadowedRanges returns the spans of src where a nested binding of name hides the outer one.
-func shadowedRanges(src, name string) [][2]int {
-	// A member access or an object key is no binding.
-	binds := regexp.MustCompile(`(?:^|[^A-Za-z0-9_$.])` + regexp.QuoteMeta(name) + `(?:[^A-Za-z0-9_$:]|$)`)
-	var out [][2]int
-	for _, at := range literalSites(src, name+"=>", false) {
-		out = append(out, [2]int{at, bodyEnd(src, at+len(name)+2)})
-	}
-	for c := strings.IndexByte(src, ')'); c >= 0; c = nextByte(src, c+1, ')') {
-		start := c + 1
-		switch {
-		case strings.HasPrefix(src[c+1:], "=>"):
-			start = c + 3
-		case !strings.HasPrefix(src[c+1:], "{"):
-			continue
-		}
-		open := matchingParen(src, c)
-		if open < 0 {
-			continue
-		}
-		head := src[open+1 : c]
-		switch word, _ := identBefore(src, open); word {
-		case "if", "while", "switch", "with":
-			continue
-		case "for":
-			if !declarationHead(head) {
-				continue
-			}
-			head, _, _ = strings.Cut(strings.NewReplacer(" of ", ";", " in ", ";").Replace(head), ";")
-		}
-		if binds.MatchString(head) {
-			out = append(out, [2]int{open, bodyEnd(src, start)})
-		}
-	}
-	for _, at := range literalSites(src, name, false) {
-		if end := at + len(name); end < len(src) && isIdentByte(src[end], true) || inParens(src, at) || !declaredHere(src, at, name) {
-			continue
-		}
-		if open := enclosingBrace(src, at); open >= 0 {
-			out = append(out, [2]int{at, open + len(jsBracketed(src, open))})
-		}
-	}
-	return out
-}
-
-func nextByte(src string, from int, b byte) int {
-	if i := strings.IndexByte(src[from:], b); i >= 0 {
-		return from + i
-	}
-	return -1
-}
-
-func declarationHead(head string) bool {
-	return slices.ContainsFunc([]string{"let", "const", "var"}, func(kw string) bool {
-		rest, ok := strings.CutPrefix(head, kw)
-		return ok && rest != "" && !isIdentByte(rest[0], true)
-	})
-}
-
-// declaredHere reports whether name at at is declared by let, const or var, alone (`let x;`) or in a chain.
-func declaredHere(src string, at int, name string) bool {
-	if at > 0 && src[at-1] == ' ' && declarationKeywordBefore(src, at-1) {
-		return true
-	}
-	rest := src[at+len(name):]
-	return strings.HasPrefix(rest, "=") && !strings.HasPrefix(rest, "==") && !bareAssignment(src, at)
-}
-
-// inParens reports whether at sits inside an unclosed `(` of its block, such as a for head.
-func inParens(src string, at int) bool {
-	depth := 0
-	for i := at - 1; i >= 0; i-- {
-		switch src[i] {
-		case '"', '\'', '`':
-			i = jsStringStart(src, i)
-		case ')', ']', '}':
-			depth++
-		case '(', '[', '{':
-			if depth--; depth < 0 {
-				return src[i] == '('
-			}
-		}
-	}
-	return false
-}
-
-// matchingParen returns the index of the `(` the `)` at close closes, or -1.
-func matchingParen(src string, close int) int {
-	depth := 0
-	for i := close; i >= 0; i-- {
-		switch src[i] {
-		case '"', '\'', '`':
-			i = jsStringStart(src, i)
-		case ')', ']', '}':
-			depth++
-		case '(', '[', '{':
-			if depth--; depth == 0 {
-				if src[i] == '(' {
-					return i
-				}
-				return -1
-			}
-		}
-	}
-	return -1
-}
-
-// bodyEnd returns where the function body starting at start ends: its block, or an arrow's expression, which runs
-// to the first `,`, `;` or unmatched closer.
-func bodyEnd(src string, start int) int {
-	if start < len(src) && src[start] == '{' {
-		return start + len(jsBracketed(src, start))
-	}
-	depth := 0
-	for i := start; i < len(src); i++ {
-		switch src[i] {
-		case '"', '\'', '`':
-			i = jsStringEnd(src, i)
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			if depth--; depth < 0 {
-				return i
-			}
-		case ',', ';':
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return len(src)
 }
 
 // literalArgKeys returns the identifier-shaped static string passed as argument n at each call of fn, read from
