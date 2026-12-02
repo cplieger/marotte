@@ -643,7 +643,7 @@ func (bc *bridgeCoordinator) openGeneration(
 			bc.failGeneration(chatID, sb, err)
 			return
 		}
-		bc.replaceFailedLoad(ctx, rec, &ask)
+		bc.replaceFailedLoad(rec, &ask)
 	}
 
 	// The forward attaches before the door writes: KAS's requests during session/new must be answered for it to
@@ -815,7 +815,7 @@ func (bc *bridgeCoordinator) sessionChoices(
 		ask.effort = bc.capForThinking(rec, target, rec.Effort)
 	case rec.ACPSessionID == "":
 		var pref string
-		pref, ask.effort = bc.levelRanOrFirst(ctx, rec)
+		pref, ask.effort = bc.levelRanOrFirst(rec)
 		ask.first = firstLevel{model: rec.Model, level: pref}
 	default:
 		// The load sends none so KAS restores the session's own level.
@@ -842,12 +842,12 @@ func (bc *bridgeCoordinator) workspaceModelIDs(ctx context.Context) []string {
 // replaceFailedLoad turns ask, a failed load of rec's session, into the session/new replacing it:
 // a load that sent no level opens at levelRanOrFirst's level, resolved only now so a load that
 // succeeds never reads the seed.
-func (bc *bridgeCoordinator) replaceFailedLoad(ctx context.Context, rec *marotte.Chat, ask *sessionAsk) {
+func (bc *bridgeCoordinator) replaceFailedLoad(rec *marotte.Chat, ask *sessionAsk) {
 	if !ask.loadKeepsLevel {
 		return
 	}
 	var pref string
-	pref, ask.effort = bc.levelRanOrFirst(ctx, rec)
+	pref, ask.effort = bc.levelRanOrFirst(rec)
 	ask.loadKeepsLevel = false
 	ask.first = firstLevel{model: rec.Model, level: pref}
 }
@@ -855,7 +855,7 @@ func (bc *bridgeCoordinator) replaceFailedLoad(ctx context.Context, rec *marotte
 // levelRanOrFirst is the level rec, holding none, takes for a new session on its model: the one
 // its last session reported running, else resolveEffort's first level for the model. It returns
 // the uncapped preference and the level sent, capped for thinking off.
-func (bc *bridgeCoordinator) levelRanOrFirst(ctx context.Context, rec *marotte.Chat) (pref, sent string) {
+func (bc *bridgeCoordinator) levelRanOrFirst(rec *marotte.Chat) (pref, sent string) {
 	if marotte.EffortLevel(rec.EffortActive).Valid() {
 		return rec.EffortActive, bc.capForThinking(rec, rec.Model, rec.EffortActive)
 	}

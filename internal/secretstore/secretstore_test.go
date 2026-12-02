@@ -836,8 +836,10 @@ func TestSignInReportIgnoresOtherKinds(t *testing.T) {
 	s := newStore(t)
 	ctx := t.Context()
 	logs := captureLogs(t)
-	for _, k := range []string{keyOf("client"), keyOf("kiro-path-client"), keyOf("verifier"), keyOf("discovery"), idpKey,
-		"kiro.mcp.deadbeef.tokens"} {
+	for _, k := range []string{
+		keyOf("client"), keyOf("kiro-path-client"), keyOf("verifier"), keyOf("discovery"), idpKey,
+		"kiro.mcp.deadbeef.tokens",
+	} {
 		s.Get(k)
 		if err := s.Set(ctx, k, "v"); err != nil {
 			t.Fatalf("Set(%q) error = %v", k, err)

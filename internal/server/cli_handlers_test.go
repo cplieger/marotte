@@ -275,8 +275,10 @@ func TestWriteKiroSetting_DefaultModel(t *testing.T) {
 // A workspace pin is what a new chat opens on, so the read reports its value and the file holding it.
 func TestReadKiroSettings_AWorkspacePinIsReported(t *testing.T) {
 	cli := &modelSettingCLI{list: `{"chat.defaultModel":"m-global"}`}
-	s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(),
-		defaultModels: fakeDefaultModels{pinModel: "m-ws", pinFile: ".kiro/settings/cli.json"}}
+	s := &Server{
+		cliRunner: cli, cliTimeouts: defaultCLITimeouts(),
+		defaultModels: fakeDefaultModels{pinModel: "m-ws", pinFile: ".kiro/settings/cli.json"},
+	}
 	rec := httptest.NewRecorder()
 	s.handleKiroSettings(rec, httptest.NewRequest(http.MethodGet, "/api/kiro-settings?keys=chat.defaultModel", nil))
 

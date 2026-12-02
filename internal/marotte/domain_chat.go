@@ -330,12 +330,12 @@ type PlanEntry struct {
 
 // Usage is a chat's last-known context and billing snapshot.
 type Usage struct {
-	MeteringItems []MeteringItem `json:"metering_items,omitempty"`
 	// ContextPct is nil until the first reading, and again after a model switch.
-	ContextPct  *float64 `json:"context_pct,omitempty"`
-	ContextSize int      `json:"context_size"`
-	Credits     float64  `json:"credits"`
-	LastTurnMs  float64  `json:"last_turn_ms"`
+	ContextPct    *float64       `json:"context_pct,omitempty"`
+	MeteringItems []MeteringItem `json:"metering_items,omitempty"`
+	ContextSize   int            `json:"context_size"`
+	Credits       float64        `json:"credits"`
+	LastTurnMs    float64        `json:"last_turn_ms"`
 }
 
 // MeteringItem is one usage dimension from kiro-cli's meteringUsage array.

@@ -2872,12 +2872,12 @@ export const decodeKiroDoc: Decoder<KiroDoc> = (v) => {
     if ($v !== undefined && $v !== null) out.kas_refusal = reqStr(o, "kas_refusal", "$.kiro_doc");
   }
   {
-    const $v = own(o, "tools");
-    if ($v !== undefined && $v !== null) out.tools = own(o, "tools") === null ? [] : decodeArray(own(o, "tools"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.kiro_doc.tools");
-  }
-  {
     const $v = own(o, "modified_at");
     if ($v !== undefined && $v !== null) out.modified_at = reqStr(o, "modified_at", "$.kiro_doc");
+  }
+  {
+    const $v = own(o, "tools");
+    if ($v !== undefined && $v !== null) out.tools = own(o, "tools") === null ? [] : decodeArray(own(o, "tools"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.kiro_doc.tools");
   }
   {
     const $v = own(o, "steering_override");
@@ -6720,12 +6720,12 @@ export const decodeUsage: Decoder<Usage> = (v) => {
     last_turn_ms: reqNum(o, "last_turn_ms", "$.usage"),
   };
   {
-    const $v = own(o, "metering_items");
-    if ($v !== undefined && $v !== null) out.metering_items = own(o, "metering_items") === null ? [] : decodeArray(own(o, "metering_items"), decodeMeteringItem, "$.usage.metering_items");
-  }
-  {
     const $v = own(o, "context_pct");
     if ($v !== undefined && $v !== null) out.context_pct = reqNum(o, "context_pct", "$.usage");
+  }
+  {
+    const $v = own(o, "metering_items");
+    if ($v !== undefined && $v !== null) out.metering_items = own(o, "metering_items") === null ? [] : decodeArray(own(o, "metering_items"), decodeMeteringItem, "$.usage.metering_items");
   }
   return out;
 };

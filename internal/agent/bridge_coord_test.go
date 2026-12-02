@@ -312,7 +312,7 @@ func TestLevelRanOrFirst_ReadsTheSeedForItsOwnModel(t *testing.T) {
 			}
 			h, _, _ := newTestHub(WithConfigDir(dir))
 
-			if got, _ := h.coord.levelRanOrFirst(t.Context(), &marotte.Chat{Model: test.model}); got != test.want {
+			if got, _ := h.coord.levelRanOrFirst(&marotte.Chat{Model: test.model}); got != test.want {
 				t.Errorf("levelRanOrFirst(%q, chat.modelDefaults=%v) = %q, want %q",
 					test.model, test.seed, got, test.want)
 			}
@@ -394,7 +394,7 @@ func TestLevelRanOrFirst_SeedThenModelDefault(t *testing.T) {
 			h, _, _ := newTestHub(WithConfigDir(dir))
 			h.coord.catalog.SetModels(catalog)
 
-			if got, _ := h.coord.levelRanOrFirst(t.Context(), &marotte.Chat{Model: test.target}); got != test.want {
+			if got, _ := h.coord.levelRanOrFirst(&marotte.Chat{Model: test.target}); got != test.want {
 				t.Errorf("levelRanOrFirst(target=%q, chat.modelDefaults=%v) = %q, want %q",
 					test.target, test.seed, got, test.want)
 			}

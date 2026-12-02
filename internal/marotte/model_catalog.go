@@ -23,11 +23,11 @@ func ApplyServedModels(c *Chat, unfiltered []SessionModel) bool {
 		return false
 	}
 	served := make([]string, 0, len(unfiltered))
-	for _, model := range unfiltered {
-		if model.ID == "" {
+	for i := range unfiltered {
+		if unfiltered[i].ID == "" {
 			continue
 		}
-		served = append(served, model.ID)
+		served = append(served, unfiltered[i].ID)
 	}
 	if slices.Equal(c.ServedModelIDs, served) {
 		return false

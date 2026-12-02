@@ -1916,8 +1916,8 @@ const arbModel = fc.letrec<{
       trigger: fc.string(),
       action: fc.string(),
       kas_refusal: fc.string(),
-      tools: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       modified_at: fc.string(),
+      tools: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       steering_override: fc.boolean(),
       read_only: fc.boolean(),
       delete_protected: fc.boolean(),
@@ -3987,8 +3987,8 @@ const arbModel = fc.letrec<{
   ),
   Usage: fc.record(
     {
-      metering_items: fc.array(tie("MeteringItem"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       context_pct: fc.double({ noNaN: true, noDefaultInfinity: true }),
+      metering_items: fc.array(tie("MeteringItem"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       context_size: fc.double({ noNaN: true, noDefaultInfinity: true }),
       credits: fc.double({ noNaN: true, noDefaultInfinity: true }),
       last_turn_ms: fc.double({ noNaN: true, noDefaultInfinity: true }),

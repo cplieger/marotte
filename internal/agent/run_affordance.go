@@ -77,11 +77,11 @@ type runAffordance struct {
 	// PauseNodeID is the repeat a maxIterations pause stopped at, "" otherwise; the
 	// extend and finish_loop verbs address it.
 	PauseNodeID string
+	// Verbs are the offered controls, in the order a row presents them.
+	Verbs []string
 	// head is the gate's read of the run: Retry records its status as the ending of a run whose end marotte missed,
 	// and hosts the run from its origin.
 	head runHead
-	// Verbs are the offered controls, in the order a row presents them.
-	Verbs []string
 }
 
 func (a *runAffordance) permits(verb string) bool {

@@ -381,17 +381,7 @@ func (bc *bridgeCoordinator) steerEntry(lc *chatLifecycle, e *runEntry) {
 		}
 		if refuse == "" {
 			if accepted && s.Caller == nil {
-				lc.mu.Lock()
-				// kiro-cli queued a person's steer into the turn: the asks open when it was sent are declined for them,
-				// so the steer is read, and later asks wait for them. A steer it dropped, one never sent and a failed
-				// call reached nobody.
-				if t := lc.own; t != nil && t.ID == offeredTo {
-					t.unattended = false
-				}
-				lc.mu.Unlock()
-				if bc.supersedeAsks != nil && len(open) > 0 {
-					bc.supersedeAsks(context.Background(), lc.chatID, open)
-				}
+				bc.settleQueuedSteer(lc, offeredTo, open)
 			}
 			return
 		}
@@ -400,6 +390,20 @@ func (bc *bridgeCoordinator) steerEntry(lc *chatLifecycle, e *runEntry) {
 		lc.wakeLocked()
 		lc.mu.Unlock()
 	})
+}
+
+// settleQueuedSteer settles a person's steer kiro-cli queued into the turn: the asks open when it was sent are declined
+// for them, so the steer is read, and later asks wait for them. A steer it dropped, one never sent and a failed call
+// reached nobody, so only this case runs. Caller does not hold lc.mu.
+func (bc *bridgeCoordinator) settleQueuedSteer(lc *chatLifecycle, offeredTo string, open []askRef) {
+	lc.mu.Lock()
+	if t := lc.own; t != nil && t.ID == offeredTo {
+		t.unattended = false
+	}
+	lc.mu.Unlock()
+	if bc.supersedeAsks != nil && len(open) > 0 {
+		bc.supersedeAsks(context.Background(), lc.chatID, open)
+	}
 }
 
 // spawnRun runs fn on the process's in-flight count, or on a bare goroutine with no lifetime (tests).

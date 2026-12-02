@@ -90,6 +90,10 @@ type ExitInfo struct {
 	// SidecarExit is the kiro-cli acp process's own status ("exit_code=N" or "signal=NAME"). A node child's exit code
 	// passes through; a node child killed by a signal shows as exit_code=1, the code the relay's own errors exit with.
 	SidecarExit string
+	// StderrCause is the cause kiro-cli's last stderrWindow stderr lines name, "" for none (stderrCausePriority).
+	StderrCause stderrCause
+	// StderrLast is kiro-cli's last non-empty stderr line, sanitized to one line and capped (logsafe.Field).
+	StderrLast string
 	// SidecarSignal is the signal that ended the kiro-cli process before marotte signalled it, from a signalled wait
 	// status or the 128+N exit kiro-cli makes of a signal it catches (SIGTERM is 143); 0 when none did.
 	SidecarSignal syscall.Signal
@@ -98,10 +102,6 @@ type ExitInfo struct {
 	RSSPeakMiB int
 	// HeapLimitMiB is the engine's effective JavaScript heap limit, 0 when unknown.
 	HeapLimitMiB int
-	// StderrCause is the cause kiro-cli's last stderrWindow stderr lines name, "" for none (stderrCausePriority).
-	StderrCause stderrCause
-	// StderrLast is kiro-cli's last non-empty stderr line, sanitized to one line and capped (logsafe.Field).
-	StderrLast string
 }
 
 // DetachedSession is a session lane the engine cut loose because its consumer stopped reading: Requests are the
@@ -139,11 +139,15 @@ type Engine struct {
 	envAllow map[string]struct{}
 	// done closes once the engine has ended: lanes closed, pending failed, process reaped. stopping closes at the
 	// first teardown; exited closes when the exit path finished.
-	done        chan struct{}
-	stopping    chan struct{}
-	exited      chan struct{}
-	onExit      func(ExitInfo)
-	sidecarExit string
+	done     chan struct{}
+	stopping chan struct{}
+	exited   chan struct{}
+	// stderrDrained closes when forwardStderr returns, so the reap can wait for the pipe's last lines.
+	stderrDrained chan struct{}
+	onExit        func(ExitInfo)
+	sidecarExit   string
+	// stderrTail is the record ExitInfo's stderr fields come from. Guarded by mu.
+	stderrTail stderrTail
 	// exitReason is the first engine-scoped evidence recorded. Guarded by mu.
 	exitReason exitReason
 	workDir    string
@@ -170,11 +174,7 @@ type Engine struct {
 	rssPeakMiB   int
 	heapLimitMiB int
 	// sidecarSignal is ExitInfo.SidecarSignal. Guarded by mu.
-	sidecarSignal syscall.Signal
-	// stderrTail is the record ExitInfo's stderr fields come from. Guarded by mu.
-	stderrTail stderrTail
-	// stderrDrained closes when forwardStderr returns, so the reap can wait for the pipe's last lines.
-	stderrDrained       chan struct{}
+	sidecarSignal       syscall.Signal
 	generation          uint64
 	stopOnce            sync.Once
 	exitOnce            sync.Once

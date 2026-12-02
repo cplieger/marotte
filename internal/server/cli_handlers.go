@@ -201,7 +201,7 @@ func (s *Server) writeKiroSetting(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), s.cliTimeouts.Settings)
 	defer cancel()
-	out, err := s.runKiroSettingsWrite(ctx, "settings", key, value)
+	out, err := s.runKiroSettingsWrite(ctx, kiroSettingsCommand, key, value)
 	if err != nil {
 		// 502, not 200: the client classifies by STATUS, so a 200 read every refusal as success.
 		slog.Warn("kiro-cli settings write refused", "key", logsafe.Field(key), "error", logsafe.Field(err.Error()))
@@ -246,7 +246,7 @@ func (s *Server) writeKiroModelSetting(w http.ResponseWriter, r *http.Request, k
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), s.cliTimeouts.Settings)
 	defer cancel()
-	args := []string{"settings", key, value}
+	args := []string{kiroSettingsCommand, key, value}
 	if value == "" {
 		// kiro-cli refuses to delete a key it holds no value for.
 		if listed := s.readKiroSettingsList(ctx); listed != nil {
@@ -255,9 +255,9 @@ func (s *Server) writeKiroModelSetting(w http.ResponseWriter, r *http.Request, k
 				return
 			}
 		}
-		args = []string{"settings", "--delete", key}
+		args = []string{kiroSettingsCommand, "--delete", key}
 	}
-	out, err := s.cliRunner.Run(ctx, args...)
+	out, err := s.runKiroSettingsWrite(ctx, args...)
 	if err != nil {
 		slog.Warn("kiro-cli settings write refused", "key", logsafe.Field(key), "error", logsafe.Field(err.Error()))
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
@@ -453,14 +453,14 @@ func (s *Server) restoreKiroSetting(ctx context.Context, setting, pref string) e
 	}
 	cctx, cancel := context.WithTimeout(ctx, s.cliTimeouts.Settings)
 	defer cancel()
-	_, err := s.runKiroSettingsWrite(cctx, "settings", "--delete", setting)
+	_, err := s.runKiroSettingsWrite(cctx, kiroSettingsCommand, "--delete", setting)
 	return err
 }
 
 func (s *Server) runKiroSetting(ctx context.Context, setting, value string) error {
 	cctx, cancel := context.WithTimeout(ctx, s.cliTimeouts.Settings)
 	defer cancel()
-	_, err := s.runKiroSettingsWrite(cctx, "settings", setting, value)
+	_, err := s.runKiroSettingsWrite(cctx, kiroSettingsCommand, setting, value)
 	return err
 }
 

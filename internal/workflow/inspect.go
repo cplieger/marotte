@@ -104,6 +104,7 @@ const (
 	RetryableUnknown Retryable = iota
 	// RetryableNone is a tree with no failed or aborted node, whose retry KAS refuses.
 	RetryableNone
+	// RetryableSome is a tree with a failed or aborted node, which KAS's retry resets.
 	RetryableSome
 )
 

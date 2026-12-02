@@ -105,15 +105,7 @@ func safeKiroSettingValueFor(v string, kind settingKind) string {
 		}
 		return ""
 	case settingInt:
-		for _, c := range v {
-			if c < '0' || c > '9' {
-				return ""
-			}
-		}
-		if v != "" && len(v) <= 4 {
-			return v
-		}
-		return ""
+		return safeKiroIntValue(v)
 	case settingModel:
 		if v != "" && ids.ValidIdent(v) {
 			return v
@@ -123,8 +115,24 @@ func safeKiroSettingValueFor(v string, kind settingKind) string {
 	return ""
 }
 
+// safeKiroIntValue is v when it is 1 to 4 decimal digits, else "".
+func safeKiroIntValue(v string) string {
+	if v == "" || len(v) > 4 {
+		return ""
+	}
+	for _, c := range v {
+		if c < '0' || c > '9' {
+			return ""
+		}
+	}
+	return v
+}
+
+// kiroSettingsCommand is kiro-cli's subcommand that lists, writes and deletes its settings.
+const kiroSettingsCommand = "settings"
+
 // settingsListArgs reads every kiro-cli setting in ONE invocation (one flat JSON object).
-var settingsListArgs = []string{"settings", "list", "--format", "json"}
+var settingsListArgs = []string{kiroSettingsCommand, "list", "--format", "json"}
 
 // parseKiroSettingsList maps the settings-list document to string values, keeping only
 // allowlisted keys.

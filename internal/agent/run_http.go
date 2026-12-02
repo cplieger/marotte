@@ -982,24 +982,10 @@ func launchRefusalText(verb string, err error) string {
 // writeControlErr answers a verb that reached KAS and failed: a refusal forwards KAS's actionable sentence;
 // InternalError is for faults that are not the reader's.
 func (*runRoutes) writeControlErr(w http.ResponseWriter, verb, id string, err error) {
-	busy, isBusy := errors.AsType[*schedule.BusyError](err)
+	if writeStatusErr(w, err) || writeUnsentControlErr(w, verb, id, err) {
+		return
+	}
 	switch {
-	case writeStatusErr(w, err):
-	case isBusy:
-		httpreply.Conflict(w, busy.Error())
-	case errors.Is(err, errRunHostSlow), errors.Is(err, errRunUnread):
-		slog.Warn("run control timed out waiting for the run, so nothing was sent",
-			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(gaveUpText(err)))
-	case engineHoldsSession(err):
-		slog.Warn("run control refused: kiro-cli has not released the run's launching session",
-			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(marotte.ErrSessionClosing.Error()))
-	case errors.Is(err, errRunHostStart):
-		// Before the arms below: a host load KAS refused wraps an *RPCError under this sentinel.
-		slog.Warn("run control failed",
-			"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))
-		httpreply.InternalError(w, errors.New(verb+" failed"))
 	case errors.Is(err, errRunNotListed):
 		httpreply.NotFound(w, errRunNotListed.Error())
 	case workflowNotFound(err):
@@ -1046,6 +1032,32 @@ func (*runRoutes) writeControlErr(w http.ResponseWriter, verb, id string, err er
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))
 		httpreply.InternalError(w, errors.New(verb+" failed"))
 	}
+}
+
+// writeUnsentControlErr answers a verb that never reached the run (a busy schedule, a run host that timed out or
+// failed to start, a launching session kiro-cli still holds) and reports whether err was one. It runs before
+// writeControlErr's own arms: a host load KAS refused wraps an *RPCError under errRunHostStart.
+func writeUnsentControlErr(w http.ResponseWriter, verb, id string, err error) bool {
+	busy, isBusy := errors.AsType[*schedule.BusyError](err)
+	switch {
+	case isBusy:
+		httpreply.Conflict(w, busy.Error())
+	case errors.Is(err, errRunHostSlow), errors.Is(err, errRunUnread):
+		slog.Warn("run control timed out waiting for the run, so nothing was sent",
+			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
+		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(gaveUpText(err)))
+	case engineHoldsSession(err):
+		slog.Warn("run control refused: kiro-cli has not released the run's launching session",
+			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
+		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(marotte.ErrSessionClosing.Error()))
+	case errors.Is(err, errRunHostStart):
+		slog.Warn("run control failed",
+			"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))
+		httpreply.InternalError(w, errors.New(verb+" failed"))
+	default:
+		return false
+	}
+	return true
 }
 
 // engineHoldsSession reports a session kiro-cli has not let go of, whose remedy is an engine restart; a chat's close

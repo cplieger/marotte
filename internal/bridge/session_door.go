@@ -764,7 +764,8 @@ func (s *Session) applyModelOptionLocked(opt *sessionConfigOption) {
 		return
 	}
 	catalog := make([]marotte.SessionModel, 0, len(opt.Options))
-	for _, c := range opt.Options {
+	for i := range opt.Options {
+		c := &opt.Options[i]
 		if c.Value == "" {
 			continue
 		}

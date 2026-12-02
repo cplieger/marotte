@@ -26,6 +26,8 @@ type Config struct {
 	WorkDir   string
 	ConfigDir string
 	VapidSub  string
+	// TelemetryOffVar names the first kiro-cli telemetry opt-out variable set (bridge.TelemetryOffVar), "" for none.
+	TelemetryOffVar string
 	// KiroCLIVersion and the two digests are the Renovate-pinned literals
 	// entrypoint.sh declares and exports. They are the manager's whole input:
 	// no version means no managed install (bare `go run`), and a malformed
@@ -85,8 +87,6 @@ type Config struct {
 	// bridge.ParseACPArgs and appended to the agent engine's argv. An escape hatch for a flag
 	// upstream adds, not a capability switch.
 	ACPArgs []string
-	// TelemetryOffVar names the first kiro-cli telemetry opt-out variable set (bridge.TelemetryOffVar), "" for none.
-	TelemetryOffVar string
 	// ToolCatalogRefresh is the engine refresh cadence (toolbelt's 24h default), with no env override.
 	ToolCatalogRefresh time.Duration
 	// NotifyGate admits the notify route's bearer token from notify.TokenEnv; the zero Gate is

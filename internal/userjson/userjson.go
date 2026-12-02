@@ -13,14 +13,20 @@ var bom = []byte{0xEF, 0xBB, 0xBF}
 // wideMarks lists the wide-encoding byte order marks. UTF-32LE comes before UTF-16LE because
 // FF FE 00 00 begins with FF FE.
 var wideMarks = []struct {
-	mark   []byte
 	family string
+	mark   []byte
 }{
-	{[]byte{0xFF, 0xFE, 0x00, 0x00}, "UTF-32"},
-	{[]byte{0x00, 0x00, 0xFE, 0xFF}, "UTF-32"},
-	{[]byte{0xFF, 0xFE}, "UTF-16"},
-	{[]byte{0xFE, 0xFF}, "UTF-16"},
+	{familyUTF32, []byte{0xFF, 0xFE, 0x00, 0x00}},
+	{familyUTF32, []byte{0x00, 0x00, 0xFE, 0xFF}},
+	{familyUTF16, []byte{0xFF, 0xFE}},
+	{familyUTF16, []byte{0xFE, 0xFF}},
 }
+
+// The wide encoding families an EncodingError names.
+const (
+	familyUTF16 = "UTF-16"
+	familyUTF32 = "UTF-32"
+)
 
 // EncodingError reports a file saved in a wide encoding. Family is "UTF-16" or "UTF-32".
 type EncodingError struct {
@@ -42,7 +48,7 @@ func Body(data []byte) ([]byte, error) {
 		}
 	}
 	if unmarkedUTF16(data) {
-		return nil, &EncodingError{Family: "UTF-16"}
+		return nil, &EncodingError{Family: familyUTF16}
 	}
 	return bytes.TrimPrefix(data, bom), nil
 }

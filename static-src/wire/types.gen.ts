@@ -2524,12 +2524,12 @@ export interface KiroDoc {
    * break, a hint the client shows only once kiro-cli's own read left the file unloaded.
    */
   kas_refusal?: string;
-  tools?: string[];
   /**
    * ModifiedAt is a skill or agent row's file mtime (a manifest-less skill's directory), absent when unknown. The
    * client judges a row against a kiro-cli read only when the file predates that read.
    */
   modified_at?: string;
+  tools?: string[];
   steering_override?: boolean;
   /**
    * ReadOnly says this row is not writable, so it renders without edit or delete. omitempty, so
@@ -5752,9 +5752,9 @@ export interface TurnOpenedPayload {
 
 /** Usage is a chat's last-known context and billing snapshot. */
 export interface Usage {
-  metering_items?: MeteringItem[];
   /** ContextPct is nil until the first reading, and again after a model switch. */
   context_pct?: number;
+  metering_items?: MeteringItem[];
   context_size: number;
   credits: number;
   last_turn_ms: number;

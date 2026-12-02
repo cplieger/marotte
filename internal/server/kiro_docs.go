@@ -82,11 +82,11 @@ type KiroDoc struct {
 	// break, a hint the client shows only once kiro-cli's own read left the file unloaded.
 	KASRefusal string `json:"kas_refusal,omitempty"`
 
-	Tools []string `json:"tools,omitempty"`
-
 	// ModifiedAt is a skill or agent row's file mtime (a manifest-less skill's directory), absent when unknown. The
 	// client judges a row against a kiro-cli read only when the file predates that read.
 	ModifiedAt *time.Time `json:"modified_at,omitempty"`
+
+	Tools []string `json:"tools,omitempty"`
 
 	SteeringOverride bool `json:"steering_override,omitempty"`
 
@@ -490,7 +490,7 @@ func scanDocsAgents(ctx context.Context, root fs.FS, prefix string, guard pathGu
 
 // agentFields reads an agent file's row fields and its refusal code: a markdown agent's front matter, or a .json
 // agent's top-level name, description, model and tools. A .json that is no object yields no fields and no code.
-func agentFields(file string, data []byte) (steering.FrontMatter, string) {
+func agentFields(file string, data []byte) (fm steering.FrontMatter, refusal string) {
 	if !strings.HasSuffix(file, ".json") {
 		return steering.Parse(data), ""
 	}
@@ -498,7 +498,6 @@ func agentFields(file string, data []byte) (steering.FrontMatter, string) {
 	if json.Unmarshal(data, &doc) != nil || doc == nil {
 		return steering.FrontMatter{}, ""
 	}
-	var fm steering.FrontMatter
 	var tools []string
 	if json.Unmarshal(doc["tools"], &tools) == nil {
 		fm.Tools = tools

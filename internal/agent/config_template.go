@@ -131,9 +131,9 @@ func (rt *Runtime) ServedModelIDs(ctx context.Context) ([]string, bool) {
 // sessionModelIDs is the non-empty ids of models, in order.
 func sessionModelIDs(models []marotte.SessionModel) []string {
 	out := make([]string, 0, len(models))
-	for _, m := range models {
-		if m.ID != "" {
-			out = append(out, m.ID)
+	for i := range models {
+		if id := models[i].ID; id != "" {
+			out = append(out, id)
 		}
 	}
 	return out

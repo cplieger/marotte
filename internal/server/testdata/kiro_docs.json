@@ -53,11 +53,11 @@
         "path": "ws/.kiro/agents/twin.md",
         "description": "Even-cycle twin of the other reviewer.",
         "model": "model-a-5",
+        "modified_at": "2026-01-02T03:04:05Z",
         "tools": [
           "read",
           "write"
-        ],
-        "modified_at": "2026-01-02T03:04:05Z"
+        ]
       },
       {
         "category": "spec",

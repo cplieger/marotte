@@ -905,8 +905,10 @@ func TestRetry_ARetryOvertakenWhileItWaitedChangesNothing(t *testing.T) {
 	br.mu.Lock()
 	br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
 		if method == methodKiroWorkflowRetry && retries.Add(1) > 1 {
-			_, err := refusedCall(&marotte.RPCError{Code: -32603,
-				Message: "Workflow wf_1 is currently running. Cannot retry while running."})
+			_, err := refusedCall(&marotte.RPCError{
+				Code:    -32603,
+				Message: "Workflow wf_1 is currently running. Cannot retry while running.",
+			})
 			return nil, nil, false, err
 		}
 		return nil, nil, false, nil

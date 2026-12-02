@@ -295,9 +295,9 @@ func (s *Session) Models() []marotte.SessionModel {
 		return nil
 	}
 	models := make([]marotte.SessionModel, 0, len(catalog))
-	for _, model := range catalog {
-		if !modeltext.Hidden(model.Description) {
-			models = append(models, model)
+	for i := range catalog {
+		if !modeltext.Hidden(catalog[i].Description) {
+			models = append(models, catalog[i])
 		}
 	}
 	return models

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -129,21 +130,47 @@ func (p *effortPick) leafPath(entry json.RawMessage) string {
 // effort leaf deleted with an emptied parent, every other key kept, and thinking.type turned adaptive when an
 // xhigh or max level would otherwise run with thinking off. changed is false when the result equals global.
 func mergeEffortDefault(global map[string]json.RawMessage, pick *effortPick, path string) (map[string]json.RawMessage, bool) {
-	entry := map[string]any{}
-	if old, ok := global[pick.model]; ok {
-		dec := json.NewDecoder(bytes.NewReader(old))
-		dec.UseNumber()
-		if dec.Decode(&entry) != nil || entry == nil {
-			entry = map[string]any{}
-		}
+	entry := decodeEffortEntry(global[pick.model])
+	setEffortLeaf(entry, path, pick.level)
+	if pick.toggleable && (pick.level == effortXHigh || pick.level == string(marotte.EffortMax)) {
+		keepThinkingOn(entry, pick.defaultOff)
 	}
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		return global, false
+	}
+	if old, ok := global[pick.model]; ok && sameJSON(old, raw) {
+		return global, false
+	}
+	out := make(map[string]json.RawMessage, len(global)+1)
+	maps.Copy(out, global)
+	out[pick.model] = raw
+	return out, true
+}
+
+// decodeEffortEntry is a model's saved entry as a map, numbers kept exact; an absent or unreadable entry is empty.
+func decodeEffortEntry(old json.RawMessage) map[string]any {
+	entry := map[string]any{}
+	if old == nil {
+		return entry
+	}
+	dec := json.NewDecoder(bytes.NewReader(old))
+	dec.UseNumber()
+	if dec.Decode(&entry) != nil || entry == nil {
+		return map[string]any{}
+	}
+	return entry
+}
+
+// setEffortLeaf sets level at path's effort and deletes the other path's effort, dropping a parent it empties.
+func setEffortLeaf(entry map[string]any, path, level string) {
 	for _, p := range effortEntryPaths {
 		block, _ := entry[p].(map[string]any)
 		if p == path {
 			if block == nil {
 				block = map[string]any{}
 			}
-			block["effort"] = pick.level
+			block["effort"] = level
 			entry[p] = block
 			continue
 		}
@@ -155,30 +182,20 @@ func mergeEffortDefault(global map[string]json.RawMessage, pick *effortPick, pat
 			delete(entry, p)
 		}
 	}
-	if pick.toggleable && (pick.level == effortXHigh || pick.level == string(marotte.EffortMax)) {
-		thinking, _ := entry["thinking"].(map[string]any)
-		saved, _ := thinking["type"].(string)
-		if saved == thinkingDisabled || (saved == "" && pick.defaultOff) {
-			if thinking == nil {
-				thinking = map[string]any{}
-			}
-			thinking["type"] = thinkingAdaptive
-			entry["thinking"] = thinking
-		}
+}
+
+// keepThinkingOn turns thinking.type adaptive when it is saved disabled, or unset on a model whose default is off.
+func keepThinkingOn(entry map[string]any, defaultOff bool) {
+	thinking, _ := entry["thinking"].(map[string]any)
+	saved, _ := thinking["type"].(string)
+	if saved != thinkingDisabled && (saved != "" || !defaultOff) {
+		return
 	}
-	raw, err := json.Marshal(entry)
-	if err != nil {
-		return global, false
+	if thinking == nil {
+		thinking = map[string]any{}
 	}
-	if old, ok := global[pick.model]; ok && sameJSON(old, raw) {
-		return global, false
-	}
-	out := make(map[string]json.RawMessage, len(global)+1)
-	for k, v := range global {
-		out[k] = v
-	}
-	out[pick.model] = raw
-	return out, true
+	thinking["type"] = thinkingAdaptive
+	entry["thinking"] = thinking
 }
 
 // sameJSON compares two documents by value, so a key order kiro-cli wrote differently is no change.
