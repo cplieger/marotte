@@ -221,7 +221,8 @@
     bottom: calc(-1 * var(--shell-shortfall, 0px));
   }
 
+  /* Physical, like the sidebar's `left: 0` (10-shell-app.css): it docks on the left in either direction. */
   [id="chat-area"] {
-    margin-inline-start: var(--sidebar-w);
+    margin-left: var(--sidebar-w);
   }
 } /* @layer reset */

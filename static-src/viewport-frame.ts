@@ -50,3 +50,39 @@ export function onViewportChange(fn: () => void): () => void {
     window.removeEventListener("resize", fn);
   };
 }
+
+/** Paint the visible box's distance from each edge of the layout viewport on the root, as `--viewport-inset-top`,
+ *  `-right`, `-bottom` and `-left` in px: a fixed box keeps itself on screen with them while zoomed, panned or under a
+ *  soft keyboard. */
+export function paintViewportInsets(box: ViewportBox): void {
+  const root = document.documentElement;
+  // Whole names, never built from the edge: css-tokens.node.test.ts finds script-written properties by literal.
+  const insets = {
+    "--viewport-inset-top": box.offsetTop,
+    "--viewport-inset-right": root.clientWidth - box.offsetLeft - box.width,
+    "--viewport-inset-bottom": root.clientHeight - box.offsetTop - box.height,
+    "--viewport-inset-left": box.offsetLeft,
+  };
+  for (const [name, px] of Object.entries(insets)) {
+    root.style.setProperty(name, `${String(Math.max(0, px))}px`);
+  }
+}
+
+/** Keep the four insets painted, a frame after each move, until the returned function is called. */
+export function publishViewportInsets(): () => void {
+  let frame = 0;
+  const paint = (): void => {
+    frame = 0;
+    paintViewportInsets(viewportBox());
+  };
+  const detach = onViewportChange(() => {
+    if (frame === 0) {
+      frame = requestAnimationFrame(paint);
+    }
+  });
+  paint();
+  return () => {
+    cancelAnimationFrame(frame);
+    detach();
+  };
+}

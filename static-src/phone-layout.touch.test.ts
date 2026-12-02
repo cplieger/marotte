@@ -1,28 +1,45 @@
 // A touch screen's layout by its shape: narrow (a phone upright) or short (a phone on its side) gets the phone
-// layout, the sidebar a drawer behind the header's menu button, and the resume control covers no transcript text.
+// layout, the sidebar a drawer behind the header's menu button. There the turn map is not drawn, the chat's text runs
+// to the composer's end and its resume control floats in the end corner over it; the run page's control and a
+// tablet's, at the map's foot, cover no text.
 
 import { describe, it, expect, afterEach } from "vitest";
 import { paintViewportHeight } from "./dock-ask.js";
+import { paintViewportInsets } from "./viewport-frame.js";
 import {
+  atLiveEdge,
+  bannersUp,
   coversNoText,
+  drawer,
   drawerLayout,
   endsOnComposer,
   frames,
+  inEndCorner,
+  lastActionReachable,
   mountShell,
   RUN_PAGE,
   showResume,
   showRunTab,
   sideInsets,
   startsOnComposer,
+  takesTapOverText,
+  toastOnBand,
+  toastsUp,
   unmountShell,
+  visibleBox,
 } from "./__test-helpers__/phone-shell.js";
 import { phoneLayout } from "./screen-shape.js";
 
 afterEach(async () => {
-  for (const attr of ["data-short-band", "data-tight-band", "data-keyboard"]) {
+  for (const attr of ["data-short-band", "data-tight-band", "data-keyboard", "dir"]) {
     document.documentElement.removeAttribute(attr);
   }
-  document.documentElement.style.removeProperty("--dock-viewport-h");
+  for (const prop of [
+    "--dock-viewport-h",
+    ...["top", "right", "bottom", "left"].map((e) => `--viewport-inset-${e}`),
+  ]) {
+    document.documentElement.style.removeProperty(prop);
+  }
   await unmountShell();
 });
 
@@ -58,6 +75,12 @@ describe("a touch screen", () => {
     expect(phoneLayout()).toBe(false);
   });
 
+  // Only where the turn map draws: on a phone-shaped screen the chat's control floats over the text.
+  it("keeps the resume control off the transcript's text at 1180x820", async () => {
+    await mountShell(1180, 820, "coarse");
+    coversNoText(await showResume());
+  });
+
   // A phone on its side, a small one, a phone upright, and a tablet whose chat area sits beside the sidebar.
   for (const [w, h] of [
     [844, 390],
@@ -65,11 +88,6 @@ describe("a touch screen", () => {
     [390, 844],
     [1180, 820],
   ] as const) {
-    it(`keeps the resume control off the transcript's text at ${String(w)}x${String(h)}`, async () => {
-      await mountShell(w, h, "coarse");
-      coversNoText(await showResume());
-    });
-
     it(`keeps the run tab's resume control off the run page's text at ${String(w)}x${String(h)}`, async () => {
       await mountShell(w, h, "coarse");
       await showRunTab();
@@ -93,19 +111,8 @@ describe("a touch screen", () => {
     endsOnComposer();
   });
 
-  it("keeps the upright phone's resume control centred in its strip, both insets --sp-2", async () => {
-    await mountShell(390, 844, "coarse");
-    const b = (await showResume()).getBoundingClientRect();
-    const outer = document.querySelector("#messages-wrap-outer")!.getBoundingClientRect();
-    const scrollbar = parseFloat(
-      getComputedStyle(document.documentElement).getPropertyValue("--scrollbar-w"),
-    );
-    expect(outer.right - b.right - scrollbar, "the end inset past the scrollbar").toBeCloseTo(8, 0);
-    expect(outer.bottom - b.bottom, "the bottom inset").toBeCloseTo(8, 0);
-  });
-
   // An iPhone on its side reports its notch on both inline edges (`safe-area-inset.test.ts` INSET_SIDE).
-  it("keeps both resume controls and the text clear of a 59px notch inset at 844x390", async () => {
+  it("keeps both resume controls clear of a 59px notch inset, and the run page's text clear of its control, at 844x390", async () => {
     await mountShell(844, 390, "coarse");
     await sideInsets(59);
     const chat = await showResume();
@@ -113,7 +120,6 @@ describe("a touch screen", () => {
       innerWidth - chat.getBoundingClientRect().right,
       "the chat's control",
     ).toBeGreaterThanOrEqual(59 - 0.5);
-    coversNoText(chat);
     await showRunTab();
     const run = await showResume("run-scroll-bottom", RUN_PAGE);
     expect(
@@ -126,4 +132,105 @@ describe("a touch screen", () => {
     ).toBeGreaterThanOrEqual(59 - 0.5);
     coversNoText(run, RUN_PAGE);
   });
+
+  // The insets are physical and the control, the transcript and the run page lay out by inline edge, so each edge takes
+  // its own side's inset in either direction: one notch, the other edge bare.
+  for (const dir of ["ltr", "rtl"] as const) {
+    for (const notch of ["left", "right"] as const) {
+      it(`spends a ${notch} notch on the ${notch} edge in a ${dir} page at 844x390`, async () => {
+        await mountShell(844, 390, "coarse");
+        document.documentElement.dir = dir;
+        await sideInsets(notch === "left" ? 59 : 0, notch === "right" ? 59 : 0);
+        const bare = notch === "left" ? "right" : "left";
+        const chat = (await showResume()).getBoundingClientRect();
+        const fromEdge = { left: chat.left, right: innerWidth - chat.right };
+        const end = dir === "ltr" ? "right" : "left";
+        expect(fromEdge[end], "the chat's control at the inline end").toBeLessThan(innerWidth / 2);
+        if (end === notch) {
+          expect(fromEdge[end], "the chat's control clear of the notch").toBeGreaterThanOrEqual(
+            59 - 0.5,
+          );
+        }
+        for (const [what, sel] of [
+          ["the transcript", "#messages-wrap"],
+          ["the run page", "#run-view > .page-content"],
+        ] as const) {
+          if (what === "the run page") {
+            await showRunTab();
+          }
+          const pad = getComputedStyle(document.querySelector(sel)!);
+          const padOf = { left: parseFloat(pad.paddingLeft), right: parseFloat(pad.paddingRight) };
+          expect(
+            padOf[notch],
+            `${what}'s ${notch} padding clears the notch`,
+          ).toBeGreaterThanOrEqual(59 - 0.5);
+          expect(padOf[bare], `${what}'s ${bare} padding takes no notch`).toBeLessThanOrEqual(16.5);
+        }
+      });
+    }
+  }
+
+  for (const banners of [0, 1]) {
+    it(`keeps a toast on the notice band before and after the drawer opens on its side, ${String(banners)} banner(s) up`, async () => {
+      await mountShell(844, 390, "coarse");
+      await bannersUp(banners);
+      const stack = await toastsUp(1);
+      toastOnBand(stack, "closed");
+      const closed = stack.querySelector(".uip-toast")!.getBoundingClientRect();
+      await drawer(true);
+      toastOnBand(stack, "open");
+      const open = stack.querySelector(".uip-toast")!.getBoundingClientRect();
+      expect([open.top, open.right], "the same toast, the same place").toEqual([
+        closed.top,
+        closed.right,
+      ]);
+    });
+  }
+
+  it("scrolls a stack of three wrapped toasts under two banners to its last action, the drawer open on its side", async () => {
+    await mountShell(844, 390, "coarse");
+    await bannersUp(2);
+    const stack = await toastsUp(3, true);
+    await drawer(true);
+    toastOnBand(stack, "open");
+    await lastActionReachable(stack, visibleBox(844, 390));
+  });
+
+  it("keeps a toast on the band and its actions above the keyboard on its side", async () => {
+    await mountShell(844, 390, "coarse");
+    paintViewportInsets(visibleBox(844, 200));
+    await bannersUp(1);
+    const stack = await toastsUp(3, true);
+    await drawer(true);
+    toastOnBand(stack, "open");
+    await lastActionReachable(stack, visibleBox(844, 200));
+  });
+
+  // Three banners end about 228px down, past a 200px band above the keyboard.
+  it("keeps the last action above the keyboard on its side under three banners", async () => {
+    await mountShell(844, 390, "coarse");
+    paintViewportInsets(visibleBox(844, 200));
+    await bannersUp(3);
+    const stack = await toastsUp(3, true);
+    await drawer(true);
+    await lastActionReachable(stack, visibleBox(844, 200));
+  });
+
+  for (const [w, h] of [
+    [390, 844],
+    [844, 390],
+    [932, 430],
+  ] as const) {
+    it(`runs the transcript to the composer's end at the live edge and scrolled up, its control in the corner, at ${String(w)}x${String(h)}`, async () => {
+      await mountShell(w, h, "coarse");
+      drawerLayout(w);
+      await atLiveEdge();
+      endsOnComposer();
+      const btn = await showResume();
+      endsOnComposer();
+      inEndCorner(btn);
+      // At 932px the capped column can end before the control, so only the narrow cases demand an overlap.
+      takesTapOverText(btn, undefined, w === 390);
+    });
+  }
 });

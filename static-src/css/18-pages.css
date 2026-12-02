@@ -1040,8 +1040,8 @@ label.toggle-inline:has(> .toggle) {
   /* A phone on its side reports its notch as a side inset: spent on both edges, so the resume
      control and the body's text clear it, as the chat's scroller does. */
   @media (height <= 30rem) {
-    padding-inline: max(var(--sp-4), env(safe-area-inset-left, 0px))
-      max(var(--sp-4), env(safe-area-inset-right, 0px));
+    padding-inline: max(var(--sp-4), var(--safe-inline-start))
+      max(var(--sp-4), var(--safe-inline-end));
   }
 
   /* A sticky band of page colour, so scrolled content stops `--sp-2` under the

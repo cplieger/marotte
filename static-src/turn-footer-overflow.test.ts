@@ -250,9 +250,8 @@ describe("the footer's … menu", () => {
   }
 
   it("holds only what does not fit, at least two, when two or more do not fit", async () => {
-    // A coarse 406px window's row beside "Outcome unknown" has room for two of the five 44px slots: Rewind and the `…`
-    // (the phone layout's column ends before the resume control's strip, 13-messages.css).
-    await at(406, "coarse");
+    // A coarse 352px row beside "Outcome unknown" has room for two of the five 44px slots: Rewind and the `…`.
+    await at(352, "coarse");
     const [first] = await paint([promptTurn(1, "reply", "unknown"), promptTurn(2, "reply")]);
     const footer = footerOf(first);
     const row = readRow(footer);
@@ -266,7 +265,7 @@ describe("the footer's … menu", () => {
       BUTTON_REFERENCE.coarse.glyph,
     ]);
     expect(row.inline.length + row.held.length, "every action is reachable").toBe(row.total);
-    expectRowFits(footer, "406 coarse five actions");
+    expectRowFits(footer, "352 coarse five actions");
     // Nothing that fits is held: the row has no room left for one more action and its gap.
     const slot = footer.querySelector<HTMLElement>(":scope > .turn-actions-buttons") as HTMLElement;
     const gap = Number.parseFloat(getComputedStyle(slot).columnGap);
@@ -288,7 +287,7 @@ describe("the footer's … menu", () => {
       return Math.round((c.getBoundingClientRect().left - prev.right) * 100) / 100;
     });
     console.log(
-      `[gap] 406 coarse menu row: ${painted.map((c) => c.getAttribute("aria-label")).join(" | ")} gaps=${JSON.stringify(spacing)} container=${String(gap)}`,
+      `[gap] 352 coarse menu row: ${painted.map((c) => c.getAttribute("aria-label")).join(" | ")} gaps=${JSON.stringify(spacing)} container=${String(gap)}`,
     );
     expect(painted.at(-1)?.getAttribute("aria-label"), "Rewind keeps the far edge").toBe("Rewind");
     for (const g of spacing) {
@@ -296,11 +295,11 @@ describe("the footer's … menu", () => {
     }
   });
 
-  // Measured in 4px steps: beside "Outcome unknown" five actions are one slot short in a window from 368 to 392px fine
-  // and from 456 to 500px coarse, and fit once the word is hidden.
+  // Measured: beside "Outcome unknown" five actions are one slot short from 322 to 346px fine and from 402 to
+  // 446px coarse, and fit once the word is hidden.
   for (const [tier, width] of [
-    ["fine", 380],
-    ["coarse", 478],
+    ["fine", 336],
+    ["coarse", 424],
   ] as const) {
     it(`hides the outcome word rather than hold one action, at ${String(width)}px on the ${tier} tier`, async () => {
       await at(1280, tier);
@@ -333,7 +332,8 @@ describe("the footer's … menu", () => {
   }
 
   it("measures nothing on a repaint that changed no input, and refits when the outcome changes", async () => {
-    await at(380, "fine");
+    const width = 336;
+    await at(width, "fine");
     const [first] = await paint([promptTurn(1, "reply", "unknown"), promptTurn(2, "reply")]);
     const footer = footerOf(first);
     expect(footer.hasAttribute("data-actions-tight"), "premise: the word is hidden").toBe(true);
@@ -364,7 +364,7 @@ describe("the footer's … menu", () => {
       footer.hasAttribute("data-actions-tight"),
       "the shorter word fits beside the actions",
     ).toBe(false);
-    expectRowFits(footer, "380 fine after the word changed");
+    expectRowFits(footer, `${String(width)} fine after the word changed`);
   });
 
   const CHATS = {

@@ -53,10 +53,7 @@ const visibleIds = computed<readonly string[]>(
 
 let bound = false;
 
-/**
- * Mount and bind the banner stack; idempotent (`bound`), called by `showBanner` and from
- * chat.ts's chat-switch site.
- */
+/** Mount and bind the banner stack; idempotent (`bound`). */
 export function ensureBound(): void {
   if (bound) {
     return;
