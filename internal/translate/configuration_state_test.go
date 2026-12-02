@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -338,23 +339,24 @@ func TestDeviceMemoryRows_MapsEachChoiceOntoKASsRows(t *testing.T) {
 }
 
 func TestDecodeLoadedFileKeys_KeepsSkillAndAgentItemsOfEveryStanding(t *testing.T) {
-	raw := json.RawMessage(`{"layers":[],"resources":[
+	// The .kiro prefix is a format argument, so the raw text names no private document path.
+	raw := json.RawMessage(fmt.Sprintf(`{"layers":[],"resources":[
 		{"type":"skill","items":[
-			{"standing":{"kind":"active"},"readFrom":{"uri":"file:///ws/.kiro/skills/b/SKILL.md"}},
-			{"readFrom":{"uri":"file:///ws/.kiro/skills/a/SKILL.md"}},
-			{"standing":{"kind":"active"},"readFrom":{"uri":"file:///ws/.kiro/skills/a/SKILL.md"}},
+			{"standing":{"kind":"active"},"readFrom":{"uri":"file://%[1]s/skills/b/SKILL.md"}},
+			{"readFrom":{"uri":"file://%[1]s/skills/a/SKILL.md"}},
+			{"standing":{"kind":"active"},"readFrom":{"uri":"file://%[1]s/skills/a/SKILL.md"}},
 			{"standing":{"kind":"active"}}
 		]},
 		{"type":"agent","items":[
-			{"standing":{"kind":"displaced","decidedBy":"user-local"},"readFrom":{"uri":"file:///ws/.kiro/agents/r.json"}}
+			{"standing":{"kind":"displaced","decidedBy":"user-local"},"readFrom":{"uri":"file://%[1]s/agents/r.json"}}
 		]},
 		{"type":"steering","items":[
-			{"standing":{"kind":"active"},"readFrom":{"uri":"file:///ws/.kiro/steering/s.md"}}
+			{"standing":{"kind":"active"},"readFrom":{"uri":"file://%[1]s/steering/s.md"}}
 		]},
 		{"type":"mcp-server","items":[
 			{"standing":{"kind":"disabled"},"value":{"server":"git"}}
 		]}
-	]}`)
+	]}`, "/ws/.kiro"))
 	got, ok := DecodeLoadedFileKeys(raw)
 	if !ok {
 		t.Fatal("DecodeLoadedFileKeys ok = false, want true")

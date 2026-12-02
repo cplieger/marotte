@@ -56,16 +56,6 @@ func (b *recordingBus) Broadcast(_ context.Context, evt marotte.ServerEvent) {
 	b.events = append(b.events, evt)
 }
 
-func (b *recordingBus) countOf(kind marotte.EventType) int {
-	n := 0
-	for _, e := range b.events {
-		if e.Type == kind {
-			n++
-		}
-	}
-	return n
-}
-
 func seedChatOnModel(t *testing.T, store chatStore, id marotte.ChatID, model string) {
 	t.Helper()
 	if _, err := store.Mutate(t.Context(), id, func(c *marotte.Chat, _ bool) bool {

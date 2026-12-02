@@ -17,9 +17,9 @@ const (
 	// stderrCap bounds stderr capture in RunStdoutCapped (logged, never returned).
 	stderrCap = 32 * 1024
 
-	// WaitDelay bounds Wait after a deadline kill. Short: the calls carry 2 to 20 s deadlines
+	// waitDelay bounds Wait after a deadline kill. Short: the calls carry 2 to 20 s deadlines
 	// and the settings writes hold a mutex across theirs.
-	WaitDelay = 2 * time.Second
+	waitDelay = 2 * time.Second
 )
 
 // Runner runs one-shot kiro-cli commands in their own process session. Path is a function because the
@@ -35,7 +35,7 @@ type Runner struct {
 
 func (r *Runner) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, r.Path(), args...) //nolint:gosec // G204: binary path from the install manager, never user input
-	procgroup.OwnSession(cmd, WaitDelay)
+	procgroup.OwnSession(cmd, waitDelay)
 	if r.Dir != nil {
 		if d := r.Dir(); filepath.IsAbs(d) {
 			cmd.Dir = d

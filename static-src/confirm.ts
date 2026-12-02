@@ -48,7 +48,7 @@ export async function confirm(q: Confirmation): Promise<boolean> {
 }
 
 /** The optional note a confirmWithReason collects. */
-export interface ReasonField {
+interface ReasonField {
   /** The most UTF-16 code units the note may hold (the native `maxlength`). */
   readonly maxLength: number;
   readonly placeholder?: string;

@@ -46,18 +46,18 @@ func TestRetryableOf(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.root), &root); err != nil {
 				t.Fatalf("Setup: decoding the tree: %v", err)
 			}
-			if got := RetryableOf(&State{Status: "failed", Root: &root}); got != tc.want {
-				t.Errorf("RetryableOf = %d, want %d", got, tc.want)
+			if got := retryableOf(&State{Status: "failed", Root: &root}); got != tc.want {
+				t.Errorf("retryableOf = %d, want %d", got, tc.want)
 			}
 		})
 	}
 	t.Run("no state or no tree is unknown", func(t *testing.T) {
 		t.Parallel()
-		if got := RetryableOf(nil); got != RetryableUnknown {
-			t.Errorf("RetryableOf(nil) = %d, want RetryableUnknown", got)
+		if got := retryableOf(nil); got != RetryableUnknown {
+			t.Errorf("retryableOf(nil) = %d, want RetryableUnknown", got)
 		}
-		if got := RetryableOf(&State{Status: "failed"}); got != RetryableUnknown {
-			t.Errorf("RetryableOf(a state with no root) = %d, want RetryableUnknown", got)
+		if got := retryableOf(&State{Status: "failed"}); got != RetryableUnknown {
+			t.Errorf("retryableOf(a state with no root) = %d, want RetryableUnknown", got)
 		}
 	})
 }

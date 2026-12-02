@@ -132,7 +132,7 @@ sleep 30`)
 			if err == nil {
 				t.Error("a call past its deadline returned nil")
 			}
-			if limit := deadline + WaitDelay + time.Second; elapsed > limit {
+			if limit := deadline + waitDelay + time.Second; elapsed > limit {
 				t.Errorf("the call returned after %s, want under %s: the forked child held the pipe", elapsed, limit)
 			}
 			gone := time.Now().Add(2 * time.Second)

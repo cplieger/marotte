@@ -330,7 +330,7 @@ var kiroCLIWrites = []struct {
 	{key: "chat.enableSubagent", value: "true", reach: reachNoChat},
 	{key: "chat.enablePromptHints", value: "true", reach: reachNoChat},
 	{key: "chat.disableInheritingDefaultResources", value: "true", reach: reachNoChat},
-	// Read by each create that names no model (Settings.DefaultModel), never at a session door.
+	// Read by each create that names no model (Settings.defaultModel), never at a session door.
 	{key: kiroDefaultModelKey, value: `"model-b-4"`, reach: reachNewChat},
 	// Read when a chat's first session on a model opens (effortInputFor), never at a reload.
 	{key: kiroModelDefaultsKey, value: `{"model-b-4":{"output_config":{"effort":"high"}}}`, reach: reachNewChat},

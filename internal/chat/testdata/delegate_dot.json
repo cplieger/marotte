@@ -45,7 +45,7 @@
       "sites": [
         "internal/chat/entrylog.go:1136",
         "internal/translate/projection_entries.go:759",
-        "internal/translate/streaming_tools.go:512",
+        "internal/translate/streaming_tools.go:509",
         "internal/translate/wire_enums.go:36",
         "internal/turnlog/turnlog.go:936"
       ]
@@ -211,32 +211,32 @@
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:511",
+      "site": "internal/translate/streaming_tools.go:508",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:512",
+      "site": "internal/translate/streaming_tools.go:509",
       "form": "status_assign",
       "status": "aborted"
     },
     {
-      "site": "internal/translate/streaming_tools.go:534",
+      "site": "internal/translate/streaming_tools.go:531",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:548",
+      "site": "internal/translate/streaming_tools.go:545",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:548",
+      "site": "internal/translate/streaming_tools.go:545",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:570",
+      "site": "internal/translate/streaming_tools.go:567",
       "form": "compare",
       "status": "completed"
     },

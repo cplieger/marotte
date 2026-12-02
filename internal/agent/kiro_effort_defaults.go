@@ -41,7 +41,7 @@ type modelDefaultsFields struct {
 func newModelDefaultsFields(workDir string) modelDefaultsFields {
 	ws := ""
 	if workDir != "" {
-		ws = filepath.Join(workDir, filepath.FromSlash(WorkspaceKiroSettingsFile))
+		ws = filepath.Join(workDir, filepath.FromSlash(workspaceKiroSettingsFile))
 	}
 	return modelDefaultsFields{
 		workspace: newCachedField[json.RawMessage](ws, kiroModelDefaultsKey, nil),

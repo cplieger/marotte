@@ -35,7 +35,7 @@ type bridgeCoordinator struct {
 	// servedModels is the workspace's model list, live or from the template (Runtime.servedModels), that a record
 	// no session has served yet is judged against.
 	servedModels func(context.Context) ([]marotte.SessionModel, bool)
-	// defaultModel is kiro-cli's saved default model (Settings.DefaultModel).
+	// defaultModel is kiro-cli's saved default model (Settings.defaultModel).
 	defaultModel func() string
 	// turns is the per-chat turn lifecycle (turn.go).
 	turns *turnRegistry
@@ -173,7 +173,7 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 		chatStore:      h.chatStore,
 		catalog:        h.catalog,
 		servedModels:   h.servedModels,
-		defaultModel:   h.config.DefaultModel,
+		defaultModel:   h.config.defaultModel,
 		turns:          turns,
 		switchLocks:    keylock.New(cmp.Compare[marotte.ChatID]),
 		messagingLocks: keylock.New(cmp.Compare[marotte.ChatID]),

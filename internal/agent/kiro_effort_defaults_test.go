@@ -157,7 +157,7 @@ func TestModelDefaultsEffort(t *testing.T) {
 			work, home := t.TempDir(), t.TempDir()
 			global := filepath.Join(home, "cli.json")
 			if tc.workspace != "" {
-				writeKiroCLISettings(t, filepath.Join(work, filepath.FromSlash(WorkspaceKiroSettingsFile)), tc.workspace)
+				writeKiroCLISettings(t, filepath.Join(work, filepath.FromSlash(workspaceKiroSettingsFile)), tc.workspace)
 			}
 			if tc.global != "" {
 				writeKiroCLISettings(t, global, tc.global)
@@ -279,7 +279,7 @@ func TestMergeEffortDefault(t *testing.T) {
 func rememberFixture(t *testing.T) (h *Runtime, configDir, workspaceFile string) {
 	t.Helper()
 	configDir, work := t.TempDir(), t.TempDir()
-	workspaceFile = filepath.Join(work, filepath.FromSlash(WorkspaceKiroSettingsFile))
+	workspaceFile = filepath.Join(work, filepath.FromSlash(workspaceKiroSettingsFile))
 	writeKiroCLISettings(t, workspaceFile, `{"chat.modelDefaults":{"m1":{"output_config":{"effort":"low"}}}}`)
 	writeKiroCLISettings(t, fixtureKiroSettings(configDir),
 		`{"chat.defaultModel":"m2","chat.modelDefaults":{"m2":{"reasoning":{"effort":"low"}}}}`)

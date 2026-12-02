@@ -24,9 +24,9 @@ func kiroSettingsPath() string {
 	return workspace.KiroSettingsPath("cli.json")
 }
 
-// WorkspaceKiroSettingsFile is the workspace's own kiro-cli settings file, relative to the workspace, whose keys
+// workspaceKiroSettingsFile is the workspace's own kiro-cli settings file, relative to the workspace, whose keys
 // kiro-cli resolves over the global file's.
-const WorkspaceKiroSettingsFile = ".kiro/settings/cli.json"
+const workspaceKiroSettingsFile = ".kiro/settings/cli.json"
 
 // kiroDefaultModelKey is kiro-cli's saved default model for a new chat.
 const kiroDefaultModelKey = "chat.defaultModel"
@@ -101,7 +101,7 @@ type defaultModelFields struct {
 func newDefaultModelFields(workDir string) defaultModelFields {
 	ws := ""
 	if workDir != "" {
-		ws = filepath.Join(workDir, filepath.FromSlash(WorkspaceKiroSettingsFile))
+		ws = filepath.Join(workDir, filepath.FromSlash(workspaceKiroSettingsFile))
 	}
 	return defaultModelFields{
 		workspace: newCachedField(ws, kiroDefaultModelKey, ""),
@@ -130,9 +130,9 @@ func (st *Settings) HookStatusShown() bool {
 	return st.lifecycle.kiroHookStatus.get()
 }
 
-// DefaultModel is kiro-cli's chat.defaultModel, workspace over global, that a new chat opens on; "" is KAS's own
+// defaultModel is kiro-cli's chat.defaultModel, workspace over global, that a new chat opens on; "" is KAS's own
 // default.
-func (st *Settings) DefaultModel() string {
+func (st *Settings) defaultModel() string {
 	model, _ := st.lifecycle.kiroDefaultModel.resolve()
 	return model
 }
@@ -144,5 +144,5 @@ func (rt *Runtime) DefaultModelPin() (model, file string) {
 	if !pinned {
 		return "", ""
 	}
-	return model, WorkspaceKiroSettingsFile
+	return model, workspaceKiroSettingsFile
 }

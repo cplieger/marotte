@@ -136,8 +136,8 @@ func TestRetryRefusalExtractor(t *testing.T) {
 }
 
 // TestRetryRefusalMatchesBundle fails when KAS changes which node statuses its whole-run retry resets, or stops
-// refusing a retry that resets nothing: workflow.RetryableOf withholds Retry on exactly that refusal, and the client
-// reports every successful retry as resetting at least one step.
+// refusing a retry that resets nothing: the workflow package's retryableOf withholds Retry on exactly that refusal,
+// and the client reports every successful retry as resetting at least one step.
 func TestRetryRefusalMatchesBundle(t *testing.T) {
 	want := declaredRetryStatuses(t)
 	forEachBundle(t, func(t *testing.T, b bundle) {

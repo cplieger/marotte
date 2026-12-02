@@ -125,7 +125,7 @@ export function standingBadge(s: ConfigStanding): HTMLElement {
 }
 
 /** The line a row shows under its badges for an agent file kiro-cli could not load. */
-export function loadErrorText(e: AgentLoadError): string {
+function loadErrorText(e: AgentLoadError): string {
   return `kiro-cli could not load this agent: ${e.error}`;
 }
 

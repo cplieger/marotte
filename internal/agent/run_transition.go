@@ -344,13 +344,13 @@ func transitionRefusal(workflowID string, req *runRequest, r *pauseRead) error {
 
 // pauseRead is one read of a run, classified, and its tree as workflow.DecodeInspect reads it.
 type pauseRead struct {
-	err  error
-	res  inspectRunState
-	tree workflow.Inspect
+	err error
+	res inspectRunState
 	// transientCode is the first asking step's error class of a seenThrottledAsk read, and throttled the asking
 	// steps' paths; both are kept when seenAutoStopped overrides it.
 	transientCode string
 	throttled     []string
+	tree          workflow.Inspect
 	seen          runSeen
 }
 

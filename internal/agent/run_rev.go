@@ -556,8 +556,8 @@ func (rs *Runs) heldExtras(c *askCell, rv *runRevision) *runExtras {
 	x.silentSince = rs.silentSince(id)
 	head, err := headOf(rv.headDocLocked(id))
 	if in.OK {
-		// The head doc leaves the tree out (headBulk), so the held read's tree decides Retry.
-		head.Retry = workflow.RetryableOf(in.State)
+		// The head doc leaves the tree out (headBulk), so the held read's tree, judged at decode, decides Retry.
+		head.Retry = in.Retry
 	}
 	if err == nil && head.Status != "" {
 		ctl := rs.controls(id, &head)

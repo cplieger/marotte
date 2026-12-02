@@ -55,7 +55,7 @@ func (rt *Runtime) registerCommandHandlers() {
 		SpecApprovals:  specApprovalsOrNil(rt.specApprovals),
 		Tangents:       rt,
 		Conversations:  rt,
-		DefaultModel:   rt.config.DefaultModel,
+		DefaultModel:   rt.config.defaultModel,
 	})
 
 	rt.dispatcher.RegisterBotWriteChange(marotte.CmdSwitchModel, rt.cmdSwitchModel)

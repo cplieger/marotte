@@ -139,8 +139,8 @@ func TestKiroDefaultModel(t *testing.T) {
 			write(filepath.Join(work, ".kiro", "settings", "cli.json"), tc.workspace)
 
 			st := &Settings{lifecycle: &lifetime{kiroDefaultModel: newDefaultModelFields(work)}}
-			if got := st.DefaultModel(); got != tc.wantModel {
-				t.Errorf("DefaultModel() = %q, want %q", got, tc.wantModel)
+			if got := st.defaultModel(); got != tc.wantModel {
+				t.Errorf("defaultModel() = %q, want %q", got, tc.wantModel)
 			}
 			rt := &Runtime{lifecycle: st.lifecycle}
 			_, file := rt.DefaultModelPin()
