@@ -259,15 +259,15 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 		if !c.Meta.Kiro.Notification.BufferOnly {
 			p.checkInSeen = false
 		}
+		end.ToolCallID = p.jobCards[end.JobID]
 		if p.endsFiled[end.JobID] {
+			p.fillFiledEnd(&end)
 			return
 		}
-		end.ToolCallID = p.jobCards[end.JobID]
 		// Live, the result's end reaches marotte first, as a late update carrying the output the notice lacks.
 		if held := p.jobEnds[end.JobID]; held != nil {
-			end = marotte.EntryJobEnded{
-				JobID: held.JobID, ToolCallID: held.ToolCallID, Description: end.Description, Output: held.Output, End: held.End,
-			}
+			held.FillFrom(&end)
+			end = *held
 		}
 		p.flushUser()
 		p.ensureTurn(marotte.TurnOpenNameEvent)
@@ -597,9 +597,45 @@ func (p *EntryProjection) noteResultJob(callID string, res *marotte.EntryToolRes
 		return
 	}
 	p.jobCards[res.Job.ID] = callID
-	if res.Job.End != nil && !p.endsFiled[res.Job.ID] {
-		p.jobEnds[res.Job.ID] = &marotte.EntryJobEnded{
-			JobID: res.Job.ID, ToolCallID: callID, Output: outputTail(res.Output), End: *res.Job.End,
+	if res.Job.End == nil {
+		return
+	}
+	end := &marotte.EntryJobEnded{JobID: res.Job.ID, ToolCallID: callID, Output: outputTail(res.Output), End: *res.Job.End}
+	if p.endsFiled[res.Job.ID] {
+		p.fillFiledEnd(end)
+		return
+	}
+	p.jobEnds[res.Job.ID] = end
+}
+
+// fillFiledEnd fills a job's filed end row, in whichever turn holds it, with what a later source knows: the notice
+// and the result each carry facts the other lacks, in either order.
+func (p *EntryProjection) fillFiledEnd(src *marotte.EntryJobEnded) {
+	id := marotte.JobEndedID(src.JobID)
+	fill := func(entries []marotte.Entry) bool {
+		at := slices.IndexFunc(entries, func(e marotte.Entry) bool { return e.Kind == marotte.EntryKindJobEnded && e.ID == id })
+		if at < 0 {
+			return false
+		}
+		var end marotte.EntryJobEnded
+		if json.Unmarshal(entries[at].Payload, &end) != nil {
+			return true
+		}
+		end.FillFrom(src)
+		raw, err := json.Marshal(end)
+		if err != nil {
+			slog.Warn("entry projection: could not marshal a filled job end", "job", src.JobID, "error", err)
+			return true
+		}
+		entries[at].Payload = raw
+		return true
+	}
+	if fill(p.cur) {
+		return
+	}
+	for _, turn := range slices.Backward(p.turns) {
+		if fill(turn.Entries) {
+			return
 		}
 	}
 }

@@ -878,3 +878,45 @@ func mustOrdinal(t *testing.T, entries []marotte.Entry, turn string) uint64 {
 	}
 	return n
 }
+
+// A recorded job_ended filed from the notice alone raises no reconcile signal, so the replay's fuller row for the same
+// job opens the merge itself, and the reopened log shows the output.
+func TestSwapMerged_AReplayedJobEndFillsAPartialRecordedEnd(t *testing.T) {
+	t.Parallel()
+	f := newSwapFixture(t)
+	turn := f.promptTurn("go")
+	f.append(turn, marotte.EntryKindText, "S", marotte.EntryText{Text: "half an answer"})
+	f.append(turn, marotte.EntryKindJobEnded, marotte.JobEndedID("7"), marotte.EntryJobEnded{
+		JobID: "7", Description: "sleep 1", End: marotte.BackgroundJobEnd{Status: marotte.BackgroundJobCompleted},
+	})
+	f.closeTurn(turn, marotte.TurnOutcomeCompleted, "end_turn")
+	projected := []translate.ProjectedTurn{projTurn(t, "P0", openRow("P0", 0, nil), textRow("S", "", "half an answer"),
+		entryRow{kind: marotte.EntryKindJobEnded, id: marotte.JobEndedID("7"), payload: marotte.EntryJobEnded{
+			JobID: "7", ToolCallID: "c1", Output: "slept", End: marotte.BackgroundJobEnd{Status: marotte.BackgroundJobCompleted},
+		}},
+		closeRow("P:close", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}))}
+
+	if _, err := swapMerged(t.Context(), &swapRequest{
+		Log: f.log, Header: f.header, Record: f.record(),
+		Projected: projected, SessionID: "sid-1", Snapshot: f.snapshot(),
+	}); err != nil {
+		t.Fatalf("swapMerged: %v", err)
+	}
+
+	f.reopen()
+	entries, err := f.log.All()
+	if err != nil {
+		t.Fatalf("All(): %v", err)
+	}
+	var ends []marotte.EntryJobEnded
+	for i := range entries {
+		if entries[i].Kind == marotte.EntryKindJobEnded {
+			var end marotte.EntryJobEnded
+			decodePayload(t, entries[i], &end)
+			ends = append(ends, end)
+		}
+	}
+	if len(ends) != 1 || ends[0].Output != "slept" || ends[0].ToolCallID != "c1" || ends[0].Description != "sleep 1" {
+		t.Errorf("job_ended rows = %+v, want the recorded one with the replay's output and card", ends)
+	}
+}

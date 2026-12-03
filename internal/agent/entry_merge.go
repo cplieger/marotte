@@ -136,9 +136,69 @@ func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid 
 			insert(j)
 		}
 	}
+	ends := fillJobEnds(out, projectedJobEnds(projected, dropped))
 	moved := renumber(out)
 	filled := fillTimestamps(out)
-	return out, moved || filled || changed
+	return out, moved || filled || ends || changed
+}
+
+// projectedJobEnds is each replayed job_ended row of the projected turns not dropped, by entry id.
+func projectedJobEnds(projected []translate.ProjectedTurn, dropped map[int]bool) map[string]*marotte.EntryJobEnded {
+	ends := make(map[string]*marotte.EntryJobEnded)
+	for j := range projected {
+		if dropped[j] {
+			continue
+		}
+		for k := range projected[j].Entries {
+			e := &projected[j].Entries[k]
+			var end marotte.EntryJobEnded
+			if e.Kind == marotte.EntryKindJobEnded && json.Unmarshal(e.Payload, &end) == nil {
+				ends[e.ID] = &end
+			}
+		}
+	}
+	return ends
+}
+
+// fillJobEnds fills each surviving job_ended from the replay's row for the same job, whichever turns the two were filed
+// in: the live end lands in the turn it arrived in, KAS's where it persisted the notice. Reports whether one changed.
+func fillJobEnds(turns []mergedTurn, ends map[string]*marotte.EntryJobEnded) bool {
+	changed := false
+	for i := range turns {
+		if turns[i].Reverted {
+			continue
+		}
+		for k := range turns[i].Entries {
+			e := &turns[i].Entries[k]
+			src := ends[e.ID]
+			var end marotte.EntryJobEnded
+			if e.Kind != marotte.EntryKindJobEnded || src == nil || json.Unmarshal(e.Payload, &end) != nil {
+				continue
+			}
+			before := end
+			end.FillFrom(src)
+			if end != before {
+				setPayload(e, end)
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+// replayFillsJobEnd reports whether the replay knows a fact a surviving recorded job_ended lacks, which no record
+// signal raises: a live end filed from the notice alone has no output or card.
+func replayFillsJobEnd(record []recordTurn, projected []translate.ProjectedTurn, sid string) bool {
+	_, projPartner := pairTurns(record, projected, sid)
+	ends := projectedJobEnds(projected, ownedElsewhere(record, projected, projPartner, sid))
+	if len(ends) == 0 {
+		return false
+	}
+	turns := make([]mergedTurn, 0, len(record))
+	for i := range record {
+		turns = append(turns, keptTurn(&record[i]))
+	}
+	return fillJobEnds(turns, ends)
 }
 
 // headAnchor is projectedAnchors' bucket for the turns that go ahead of every record turn.
@@ -284,14 +344,15 @@ type swapRequest struct {
 
 // swapMerged runs the merge's two gates and, on passing both, makes the merged transcript the
 // log. Gate 1 is the log's own reconcile predicate (synthesized closer, empty-text steer,
-// unbound session) or an unrecorded wake in the replay. Gate 2 is the newest turn_revert's id, so a replay predating a rewind
+// unbound session), an unrecorded wake in the replay, or a job end fact the replay holds and the record lacks. Gate 2 is the newest turn_revert's id, so a replay predating a rewind
 // cannot hand reverted turns back. A failed gate changes nothing; a revert under it Warns.
 func swapMerged(ctx context.Context, s *swapRequest) (bool, error) {
 	header, err := s.Header.Read(ctx)
 	if err != nil {
 		return false, err
 	}
-	if !s.Log.NeedsReconcile() && !replayHoldsUnrecordedWake(s.Record, s.Projected, s.SessionID) {
+	if !s.Log.NeedsReconcile() && !replayHoldsUnrecordedWake(s.Record, s.Projected, s.SessionID) &&
+		!replayFillsJobEnd(s.Record, s.Projected, s.SessionID) {
 		slog.Debug("entry merge: projection discarded, the record holds no evidence of loss",
 			"projected_turns", len(s.Projected))
 		return false, nil

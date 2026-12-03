@@ -1815,3 +1815,71 @@ func TestJobNoticeIsNotASteer(t *testing.T) {
 		t.Errorf("job_ended = %+v, want completed card %s with the notice's description", got, jobCallID)
 	}
 }
+
+// replayedJobNotice is KAS's replayed notice for job j1, ended at endedAt: the end and its description, no output.
+func replayedJobNotice(t *testing.T, endedAt string) [2]any {
+	t.Helper()
+	text := `[JOB NOTIFICATION]` + "\n\n" + `<notification id="notification-j1" jobId="j1" tool="execute_bash" kind="shell" ` +
+		`status="completed" description="sleep 1">` + "\n</notification>"
+	end := map[string]any{"status": "completed", "startedAt": "2026-09-15T12:00:02.000Z", "endedAt": endedAt}
+	return pair(replayFrame(t, UserChunkKind, text, "", map[string]any{
+		"source": "steer", "messageId": "notification-j1", "timestamp": endedAt,
+		"notification": map[string]any{"kind": "system-notification", "status": "success", "jobId": "j1", "jobEnd": end},
+	}))
+}
+
+// replayedJobResult is call c1's settled result naming job j1 with its end and output, as KAS rewrites it.
+func replayedJobResult(t *testing.T, endedAt string) [2]any {
+	t.Helper()
+	return pair(marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
+		"sessionUpdate": string(marotte.ACPUpdateToolUpdate), "toolCallId": "c1", "status": "completed",
+		"rawOutput": "slept",
+		"content":   []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "slept"}}},
+		"_meta": map[string]any{"kiro": map[string]any{
+			"replay": true, "messageId": "c1-result", "timestamp": "2026-09-15T12:00:03.000Z",
+			"job": map[string]any{"id": "j1", "kind": "shell", "end": map[string]any{
+				"status": "completed", "startedAt": "2026-09-15T12:00:02.000Z", "endedAt": endedAt,
+			}},
+		}},
+	}))
+}
+
+// A job's one end row takes what each of its sources knows, whichever reached the replay first: the notice's
+// description and the result's output and card.
+func TestEntryProjection_AJobEndTakesBothSourcesInEitherOrder(t *testing.T) {
+	const endedAt = "2026-09-15T12:00:05.000Z"
+	closer := pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_end", map[string]any{
+		"turnEnd": map[string]any{"stopReason": "end_turn"}, "timestamp": "2026-09-15T12:00:10.000Z",
+	}))
+	for name, frames := range map[string][][2]any{
+		"notice first": {
+			turnStartFrame(t), toolCallFrame(t, "c1", nil), replayedJobNotice(t, endedAt),
+			replayedJobResult(t, endedAt), closer,
+		},
+		"result first": {
+			turnStartFrame(t), toolCallFrame(t, "c1", nil), replayedJobResult(t, endedAt), closer,
+			turnStartFrame(t), replayedJobNotice(t, endedAt), closer,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			turns := entryProject(frames)
+			var ends []marotte.Entry
+			for _, turn := range turns {
+				for _, e := range turn.Entries {
+					if e.Kind == marotte.EntryKindJobEnded {
+						ends = append(ends, e)
+					}
+				}
+			}
+			if len(ends) != 1 {
+				t.Fatalf("want j1's one end row:\n%s", dumpTurns(turns))
+			}
+			var end marotte.EntryJobEnded
+			payloadOf(t, ends[0], &end)
+			if strings.TrimSpace(end.Output) != "slept" || end.ToolCallID != "c1" || end.Description != "sleep 1" ||
+				end.End.Status != marotte.BackgroundJobCompleted || end.End.EndedAt != endedAt {
+				t.Errorf("job_ended = %+v, want the result's output and card with the notice's description", end)
+			}
+		})
+	}
+}
