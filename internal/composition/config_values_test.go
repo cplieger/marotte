@@ -29,7 +29,7 @@ func TestBrowseRoots_ReportsRejectedEntriesByPosition(t *testing.T) {
 	if len(roots) != 5 {
 		t.Errorf("browseRoots() = %v, want the three mounts and two grants", roots)
 	}
-	assertValueFree(t, "logs", logs.String(), "MAROTTE_BROWSE_ROOTS", "2 (not absolute)", "4 (root grant defeats the allow-list)")
+	assertValueFree(t, "logs", logs.String(), "MAROTTE_BROWSE_ROOTS", `"rejected":"2 (not absolute), 4 (root grant defeats the allow-list)"`)
 }
 
 func TestAbsDir_DoesNotLogTheValue(t *testing.T) {
@@ -58,6 +58,7 @@ func TestListenAddrFromEnv_RefusalOmitsTheValue(t *testing.T) {
 	for _, tc := range []struct{ name, env, want string }{
 		{"no port", marker, "missing port"},
 		{"a port that is not a number", "localhost:" + marker, "port"},
+		{"a port with more than five digits", ":000080", "the port is not a number from 1 to 65535"},
 		{"a host that makes no URL", "a " + marker + ":9847", "URL"},
 		{"a host that is not loopback", marker + ".example:9847", "loopback"},
 	} {

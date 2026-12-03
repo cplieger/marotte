@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/marotte/internal/pathless"
 )
 
 // validateConfig performs fail-fast checks so a misconfiguration is a clear startup error naming
@@ -37,7 +38,7 @@ func validateConfig(ctx context.Context, cfg *Config) error {
 	}
 
 	if info, err := os.Stat(cfg.WorkDir); err != nil {
-		errs = append(errs, fmt.Errorf("KIRO_WORK_DIR: %w", pathlessCause(err)))
+		errs = append(errs, fmt.Errorf("KIRO_WORK_DIR: %w", pathless.Cause(err)))
 	} else if !info.IsDir() {
 		errs = append(errs, errors.New("KIRO_WORK_DIR: not a directory"))
 	}
@@ -80,7 +81,7 @@ func spellings(dir string) []string {
 func checkDirWritable(ctx context.Context, dir, envVar string) error {
 	info, err := os.Stat(dir)
 	if err != nil {
-		return fmt.Errorf("%s: %w", envVar, pathlessCause(err))
+		return fmt.Errorf("%s: %w", envVar, pathless.Cause(err))
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("%s: not a directory", envVar)
@@ -91,10 +92,10 @@ func checkDirWritable(ctx context.Context, dir, envVar string) error {
 	if err != nil {
 		// Not a verdict on the directory: the probe was never attempted, so
 		// writability is unproven and this stays fatal.
-		return fmt.Errorf("%s: writability probe not attempted: %w", envVar, pathlessCause(err))
+		return fmt.Errorf("%s: writability probe not attempted: %w", envVar, pathless.Cause(err))
 	}
 	if !res.Writable() {
-		return fmt.Errorf("%s: not writable: %w", envVar, pathlessCause(res.Err))
+		return fmt.Errorf("%s: not writable: %w", envVar, pathless.Cause(res.Err))
 	}
 	if !res.OK() {
 		slog.Warn("directory accepts writes but refused probe cleanup",

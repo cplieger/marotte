@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 
 	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/marotte/internal/pathless"
 )
 
 // errAdditionalDirectory is the class of every refusal AgentDirs.checkEntry returns; each wraps it
@@ -67,26 +67,18 @@ func (d AgentDirs) checkEntry(entry string) error {
 	case errors.Is(err, os.ErrNotExist):
 		return dirRefusal("no such directory")
 	case err != nil:
-		return dirRefusal("%v", pathlessCause(err))
+		return dirRefusal("%v", pathless.Cause(err))
 	case !info.IsDir():
 		return dirRefusal("not a directory")
 	}
 	resolved, err := filepath.EvalSymlinks(entry)
 	if err != nil {
-		return dirRefusal("%v", pathlessCause(err))
+		return dirRefusal("%v", pathless.Cause(err))
 	}
 	if resolved != entry {
 		return dirRefusal("it is reached through a symbolic link; add the folder it points to instead")
 	}
 	return nil
-}
-
-// pathlessCause is err without the path a *fs.PathError embeds.
-func pathlessCause(err error) error {
-	if pe, ok := errors.AsType[*fs.PathError](err); ok {
-		return fmt.Errorf("%s: %w", pe.Op, pe.Err)
-	}
-	return err
 }
 
 // checkOverlap compares entry with both protected trees as written and as resolved, so a
@@ -124,7 +116,7 @@ func spellings(dir string) []string {
 }
 
 // Assess splits entries into the ones granted today, in order and deduplicated, and the reason
-// for each other one, keyed by the entry and naming it by its one-based position (entryError). An
+// for each other one, keyed by the entry and worded without it (the UI shows it beside the entry). An
 // entry is granted when checkEntry accepts it and it neither lies inside nor contains an entry
 // granted before it, so granted entries never overlap. refused is never nil. A stored entry is
 // assessed again on every read: config.json is hand-editable, and a directory can change after it
@@ -141,7 +133,7 @@ func (d AgentDirs) Assess(entries []string) (granted []string, refused map[strin
 			err = overlapping(entry, granted, grantedAt)
 		}
 		if err != nil {
-			refused[entry] = entryError(KeyAdditionalDirectories, i+1, err).Error()
+			refused[entry] = err.Error()
 			continue
 		}
 		granted = append(granted, entry)
@@ -178,7 +170,7 @@ func (d AgentDirs) Granted(ctx context.Context) (granted []string, refused map[s
 // validatePatch judges patch against stored, the document it is merged into. A patch without
 // the key passes. Otherwise its additional_directories must be a list of strings naming no
 // entry twice, and Assess over that list may refuse only entries it already refuses over the
-// stored list; the first other refusal is returned with Assess's reason. So a write never
+// stored list; the first other refusal is returned with Assess's reason and the entry's position. So a write never
 // adds a refused entry or takes the grant from a kept one, and one refused today never blocks
 // removing or adding another. Run it under settings.Update's lock, so stored is what the patch
 // replaces.
@@ -202,10 +194,11 @@ func (d AgentDirs) validatePatch(stored, patch map[string]json.RawMessage) error
 	}
 	_, refusedBefore := d.Assess(before)
 	_, refused := d.Assess(entries)
-	for _, entry := range entries {
+	for i, entry := range entries {
 		reason, isRefused := refused[entry]
 		if _, already := refusedBefore[entry]; isRefused && !already {
-			return errors.New(reason)
+			return entryError(KeyAdditionalDirectories, i+1,
+				entryRefusalError{class: errAdditionalDirectory, reason: reason})
 		}
 	}
 	return nil

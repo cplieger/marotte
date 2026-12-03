@@ -35,6 +35,10 @@ func Read(ctx context.Context, configDir string) (doc Document, gen uint64, err 
 	return Document{raw: raw}, g.gen, nil
 }
 
+// errStoredMismatch is why a stored key did not decode, worded without encoding/json's text, which quotes the
+// stored value.
+const errStoredMismatch = "the stored value does not fit its type"
+
 // Lookup decodes key from d: found reports the key was present and decoded; err wraps errKeyParse for a present key
 // that does not decode into T.
 func Lookup[T any](d Document, key string) (value T, found bool, err error) {
@@ -44,8 +48,8 @@ func Lookup[T any](d Document, key string) (value T, found bool, err error) {
 		return zero, false, nil
 	}
 	var out T
-	if uErr := json.Unmarshal(v, &out); uErr != nil {
-		return zero, false, fmt.Errorf("%w %s: %w", errKeyParse, key, uErr)
+	if json.Unmarshal(v, &out) != nil {
+		return zero, false, fmt.Errorf("%w %s: %s", errKeyParse, key, errStoredMismatch)
 	}
 	return out, true, nil
 }
@@ -69,8 +73,8 @@ func (d Document) Into(key string, out any) bool {
 	if !ok {
 		return false
 	}
-	if err := json.Unmarshal(v, out); err != nil {
-		slog.Warn("settings: parse "+key, "error", err)
+	if json.Unmarshal(v, out) != nil {
+		slog.Warn("settings: parse "+key, "error", errStoredMismatch)
 		return false
 	}
 	return true

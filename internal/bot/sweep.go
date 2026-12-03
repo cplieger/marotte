@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/pathless"
 )
 
 // ErrIncompleteScan is SweepDirs refusing to remove anything: a record the chat scan could not read may own a
@@ -33,7 +34,7 @@ func SweepDirs(ctx context.Context, paths Paths, records func(context.Context) R
 	}
 	root, err := os.OpenRoot(paths.KiroHome)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("KIRO_HOME: %w", pathless.Cause(err))
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(botsDir)

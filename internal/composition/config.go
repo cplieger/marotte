@@ -3,8 +3,6 @@ package composition
 import (
 	"cmp"
 	"errors"
-	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -19,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notify"
+	"github.com/cplieger/marotte/internal/pathless"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
 	"github.com/cplieger/toolbelt/v3/pin"
@@ -185,7 +184,7 @@ var defaultBundledTools = "/opt/marotte/bundled-tools.json"
 func bundledToolsFiles(explicit string) []string {
 	path := filepath.Clean(cmp.Or(explicit, defaultBundledTools))
 	if _, err := os.Stat(path); err != nil { // #nosec G703 -- operator-supplied env var, cleaned above; an existence probe that reads no content
-		attrs := []any{"env", "MAROTTE_BUNDLED_TOOLS", "explicit", explicit != "", "error", pathlessCause(err)}
+		attrs := []any{"env", "MAROTTE_BUNDLED_TOOLS", "explicit", explicit != "", "error", pathless.Cause(err)}
 		if explicit == "" {
 			attrs = append(attrs, "path", path)
 		}
@@ -196,15 +195,6 @@ func bundledToolsFiles(explicit string) []string {
 	return []string{path}
 }
 
-// pathlessCause is err without the path a *fs.PathError embeds, for an error about an operator's
-// path that must not echo it.
-func pathlessCause(err error) error {
-	if pe, ok := errors.AsType[*fs.PathError](err); ok {
-		return fmt.Errorf("%s: %w", pe.Op, pe.Err)
-	}
-	return err
-}
-
 // browseRoots assembles the file browser's allow-list: the three standard mounts plus
 // MAROTTE_BROWSE_ROOTS grants, malformed entries logged and skipped so a typo cannot take the UI
 // down. The uploads directory is a standard mount because an upload with no "dir" targets it, and
@@ -213,7 +203,7 @@ func browseRoots(workDir, configDir, raw string) []string {
 	extra, invalid := filebrowse.ParseBrowseRoots(raw)
 	if len(invalid) > 0 {
 		slog.Warn("config: ignoring malformed MAROTTE_BROWSE_ROOTS entries (want absolute paths, colon-separated)",
-			"positions", strings.Join(invalid, ", "))
+			"rejected", strings.Join(invalid, ", "))
 	}
 	roots := make([]string, 0, 3+len(extra))
 	roots = append(roots, workDir, configDir, marotte.DefaultUploadDir)

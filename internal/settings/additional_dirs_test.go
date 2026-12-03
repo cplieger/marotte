@@ -334,8 +334,8 @@ func TestAgentDirsAssess_TheLaterOfAnOverlappingPairIsRefused(t *testing.T) {
 		granted, refused string
 		reason           string
 	}{
-		{name: "the outer one first", entries: []string{f.extra, inner}, granted: f.extra, refused: inner, reason: "entry 2: it lies inside entry 1"},
-		{name: "the inner one first", entries: []string{inner, f.extra}, granted: inner, refused: f.extra, reason: "entry 2: it contains entry 1"},
+		{name: "the outer one first", entries: []string{f.extra, inner}, granted: f.extra, refused: inner, reason: "it lies inside entry 1"},
+		{name: "the inner one first", entries: []string{inner, f.extra}, granted: inner, refused: f.extra, reason: "it contains entry 1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			granted, refused := f.dirs.Assess(tt.entries)

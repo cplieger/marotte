@@ -93,7 +93,7 @@ afterEach(() => {
   resetWorkspace();
 });
 
-const GONE_REASON = "additional_directories entry 2: no such directory";
+const GONE_REASON = "no such directory";
 
 function withRefusedGone(): void {
   applyAgentDirs(
@@ -133,8 +133,7 @@ describe("additional directories", () => {
   });
 
   it("shows the server's reason beside the field and keeps the list and the typed text on a refusal", async () => {
-    const reason =
-      "additional_directories entry 1: it is or lies inside marotte's config directory, which holds its secrets";
+    const reason = "it is or lies inside marotte's config directory, which holds its secrets";
     refuse(reason);
     add("/config");
     await flush();

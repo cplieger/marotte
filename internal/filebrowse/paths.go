@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/marotte/internal/pathless"
 )
 
 // mount is one granted browse root: a cleaned absolute directory plus
@@ -195,16 +196,17 @@ func ParseBrowseRoots(raw string) (roots, invalid []string) {
 	return roots, invalid
 }
 
-// A directory that cannot be opened is skipped with its error recorded, so a typo'd grant cannot
-// brick the UI; the caller fails if none survive.
+// A directory that cannot be opened is skipped with its error recorded, naming it by its one-based
+// position in rootDirs and never by its path, so a typo'd grant cannot brick the UI or reach the
+// log; the caller fails if none survive.
 func openMounts(rootDirs []string) ([]mount, []error) {
 	var errs []error
 	seen := make(map[string]bool)
 	mounts := make([]mount, 0, len(rootDirs))
-	for _, dir := range rootDirs {
+	for i, dir := range rootDirs {
 		clean := filepath.Clean(dir)
 		if !filepath.IsAbs(clean) || clean == "/" {
-			errs = append(errs, fmt.Errorf("browse root %q: must be an absolute path other than /", dir))
+			errs = append(errs, fmt.Errorf("browse root %d: must be an absolute path other than /", i+1))
 			continue
 		}
 		// Paths reach the client as JSON strings, which carry only valid UTF-8.
@@ -233,7 +235,7 @@ func openMounts(rootDirs []string) ([]mount, []error) {
 		mountResolved(clean)
 		root, err := openResolvedRoot(clean)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("browse root %q: %w", dir, err))
+			errs = append(errs, fmt.Errorf("browse root %d: %w", i+1, pathless.Cause(err)))
 			continue
 		}
 		mounts = append(mounts, mount{

@@ -45,7 +45,7 @@ func unreachableReason(addr string, err error) string {
 		return ae.Err
 	}
 	_, port, _ := net.SplitHostPort(addr)
-	if n, convErr := strconv.Atoi(port); convErr != nil || strings.Trim(port, "0123456789") != "" || n < 1 || n > 65535 {
+	if n, convErr := strconv.Atoi(port); convErr != nil || len(port) > 5 || strings.Trim(port, "0123456789") != "" || n < 1 || n > 65535 {
 		return "the port is not a number from 1 to 65535"
 	}
 	return "the host gives no valid URL"

@@ -39,13 +39,14 @@ func TestAssess_ReasonsNameEntriesByPosition(t *testing.T) {
 	_, refused := f.dirs.Assess(entries)
 	forbidden := []string{marker, f.extra, filepath.Dir(f.extra)}
 	for entry, want := range map[string]string{
-		entries[1]: "additional_directories entry 2: give an absolute path",
-		entries[2]: "additional_directories entry 3: it lies inside entry 1, which is already granted",
-		entries[3]: "additional_directories entry 4: it is reached through a symbolic link",
-		entries[4]: "additional_directories entry 5: write it",
-		entries[5]: "additional_directories entry 6: write it",
+		entries[1]: "give an absolute path",
+		entries[2]: "it lies inside entry 1, which is already granted",
+		entries[3]: "it is reached through a symbolic link",
+		entries[4]: "write it",
+		entries[5]: "write it",
 	} {
-		assertNoEntryText(t, "reason", refused[entry], forbidden, want)
+		// The map is keyed by the entry, so the reason the UI shows beside it names no key or position.
+		assertNoEntryText(t, "reason", refused[entry], append(forbidden, KeyAdditionalDirectories), want)
 	}
 }
 
@@ -65,6 +66,12 @@ func TestValidatePatch_RefusalNamesThePosition(t *testing.T) {
 		t.Fatal("validatePatch(missing) = nil, want a refusal")
 	}
 	assertNoEntryText(t, "error", err.Error(), forbidden, "additional_directories entry 2: no such directory")
+
+	err = f.dirs.validatePatch(none, patchOf(t, []string{f.extra, "rel-" + marker}))
+	if !errors.Is(err, errAdditionalDirectory) {
+		t.Fatalf("validatePatch(relative) = %v, want errAdditionalDirectory", err)
+	}
+	assertNoEntryText(t, "error", err.Error(), forbidden, "additional_directories entry 2: give an absolute path")
 }
 
 func TestValidateAgentIgnorePatch_RefusalNamesThePosition(t *testing.T) {

@@ -172,7 +172,7 @@ func New(sensitive Sensitive, rootDirs []string, opts ...Option) (*Handler, erro
 		slog.Warn("filebrowse: skipping browse root", "error", err)
 	}
 	if len(mounts) == 0 {
-		return nil, fmt.Errorf("filebrowse: no usable browse roots in %q", rootDirs)
+		return nil, fmt.Errorf("filebrowse: none of the %d browse roots could be opened", len(rootDirs))
 	}
 	h := &Handler{mounts: mounts, sensitive: sensitive}
 	for _, opt := range opts {
