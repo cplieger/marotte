@@ -368,7 +368,7 @@ func TestMergeEntries_AReplayedInvocationPairsWithItsLiveCard(t *testing.T) {
 	c := loadKASCorpusFile(t, "delegate")
 	d := newKASDrive(t, c.Live)
 	d.run()
-	projected := projectReplay(t, c.Replay, d.workDir)
+	projected := d.projectReplay(c.Replay)
 	log := logOf(t, d.cs, kasChat)
 	var actionID, delegateID string
 	for _, e := range entriesOfKind(t, log, marotte.EntryKindToolCall) {
