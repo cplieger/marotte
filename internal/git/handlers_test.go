@@ -899,8 +899,8 @@ func TestClone_ExistingRepoIsReportedByName(t *testing.T) {
 	if err == nil {
 		t.Fatalf("clone into an existing repo: err = nil, want a refusal (out %q)", out)
 	}
-	if !strings.Contains(err.Error(), "marotte") || !strings.Contains(err.Error(), "re-clone") {
-		t.Errorf("err = %q, want it to name the repo and point at re-clone", err)
+	if !strings.Contains(err.Error(), "marotte") || !strings.Contains(err.Error(), "Delete it") {
+		t.Errorf("err = %q, want it to name the repo and say to delete it", err)
 	}
 }
 
@@ -935,7 +935,7 @@ func stageFakeGitExiting(t *testing.T, script string, exit int) {
 // A clone that failed after creating its destination must remove it whole:
 // a leftover commitless .git skeleton reads as a cloned repository to
 // discovery, so the UI shows "downloaded", offers delete-local, and refuses
-// a re-clone — all over a corpse. The live instance hit exactly this on a
+// a second clone — all over a corpse. The live instance hit exactly this on a
 // 511 MB clone the client's timeout killed mid-transfer.
 func TestClone_FailedCloneRemovesTheDestinationItCreated(t *testing.T) {
 	work := t.TempDir()
@@ -1371,43 +1371,6 @@ func TestHandleRemove_RealSubdirRemoved(t *testing.T) {
 	}
 	if _, err := os.Stat(workDir); err != nil {
 		t.Errorf("workDir vanished: %v", err)
-	}
-}
-
-func TestHandleReclone_WorkspaceRootRejected(t *testing.T) {
-	for _, repo := range []string{"", "."} {
-		t.Run("repo="+repo, func(t *testing.T) {
-			h := newTestHandler(t, t.TempDir())
-			body := `{"repo":` + strconv.Quote(repo) + `}`
-			req := httptest.NewRequest(http.MethodPost, "/api/git/reclone", strings.NewReader(body))
-			rec := httptest.NewRecorder()
-			h.handleReclone(rec, req)
-			if rec.Code != http.StatusBadRequest {
-				t.Errorf("repo=%q: code = %d, want 400", repo, rec.Code)
-			}
-		})
-	}
-}
-
-func TestHandleReclone_NonGitRepoRejected(t *testing.T) {
-	workDir := t.TempDir()
-	sub := filepath.Join(workDir, "not-a-repo")
-	if err := os.Mkdir(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	h := newTestHandler(t, workDir)
-	body := `{"repo":"not-a-repo"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/git/reclone", strings.NewReader(body))
-	rec := httptest.NewRecorder()
-	h.handleReclone(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("code = %d, want 400", rec.Code)
-	}
-	if !strings.Contains(rec.Body.String(), "not a git repo") {
-		t.Errorf("body %q missing 'not a git repo'", rec.Body.String())
-	}
-	if _, err := os.Stat(sub); err != nil {
-		t.Errorf("subdir vanished on rejection: %v", err)
 	}
 }
 
@@ -1955,99 +1918,6 @@ func TestRedactCredentials_DeeplyChainedUserinfo(t *testing.T) {
 	}
 }
 
-func TestHandleReclone_RejectsNonStandardScheme(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available in PATH")
-	}
-	workDir := t.TempDir()
-	repoDir := filepath.Join(workDir, "evil")
-	if err := os.MkdirAll(repoDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repoDir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	run("init", "-q")
-	run("remote", "add", "origin", "file:///tmp/attacker")
-
-	h := newTestHandler(t, workDir)
-	body := strings.NewReader(`{"repo":"evil"}`)
-	req := httptest.NewRequest(http.MethodPost, "/api/git/reclone", body)
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.handleReclone(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("code = %d, want 200 (json error envelope)", rec.Code)
-	}
-	var resp struct {
-		Error string `json:"error"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if !strings.Contains(resp.Error, "unsupported scheme") {
-		t.Errorf("error = %q, want substring 'unsupported scheme'", resp.Error)
-	}
-	if _, err := os.Stat(filepath.Join(repoDir, ".git")); err != nil {
-		t.Errorf("repo dir destroyed by rejected reclone: %v", err)
-	}
-}
-
-// TestHandleReclone_RefusesAnIntermediateSymlinkEscape: {"repo":"link/victim"} passes every lexical
-// guard, so only the pinned parent stops the delete escaping.
-func TestHandleReclone_RefusesAnIntermediateSymlinkEscape(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available in PATH")
-	}
-	outside := t.TempDir()
-	workDir := t.TempDir()
-
-	victim := filepath.Join(outside, "victim")
-	if err := os.MkdirAll(victim, 0o750); err != nil {
-		t.Fatalf("mkdir victim: %v", err)
-	}
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = victim
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	run("init", "-q")
-	run("remote", "add", "origin", "https://example.invalid/victim.git")
-
-	if err := os.Symlink(outside, filepath.Join(workDir, "link")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
-
-	h := newTestHandler(t, workDir)
-	req := httptest.NewRequest(http.MethodPost, "/api/git/reclone",
-		strings.NewReader(`{"repo":"link/victim"}`))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.handleReclone(rec, req)
-
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("handleReclone({\"repo\":\"link/victim\"}) status = %d, want %d",
-			rec.Code, http.StatusBadRequest)
-	}
-	if body := rec.Body.String(); !strings.Contains(body, "not inside the workspace") {
-		t.Errorf("handleReclone({\"repo\":\"link/victim\"}) body = %q, want it to name the refusal",
-			body)
-	}
-	if _, err := os.Stat(filepath.Join(victim, ".git")); err != nil {
-		t.Errorf("reclone deleted a repo outside the workspace: os.Stat(%q) = %v, want nil",
-			filepath.Join(victim, ".git"), err)
-	}
-}
-
 func TestStagingHandlers_InputValidation(t *testing.T) {
 	type testCase struct {
 		name     string
@@ -2101,7 +1971,6 @@ func TestSimpleHandlers_NonPostRejected(t *testing.T) {
 		{func(h *Handler) http.HandlerFunc { return h.handleRemove }, "remove"},
 		{func(h *Handler) http.HandlerFunc { return h.handleCommit }, "commit"},
 		{func(h *Handler) http.HandlerFunc { return h.handlePRFetch }, "pr-fetch"},
-		{func(h *Handler) http.HandlerFunc { return h.handleReclone }, "reclone"},
 		{func(h *Handler) http.HandlerFunc { return h.handleStage }, "stage"},
 		{func(h *Handler) http.HandlerFunc { return h.handleUnstage }, "unstage"},
 		{func(h *Handler) http.HandlerFunc { return h.handleDiscard }, "discard"},

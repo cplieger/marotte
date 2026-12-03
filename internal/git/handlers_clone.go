@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/workspace"
 )
@@ -103,7 +102,7 @@ func (h *Handler) clone(ctx context.Context, remote string, onProgress func(stri
 	}
 	switch inspectCloneDest(ctx, dir) {
 	case destRepo:
-		return "", fmt.Errorf("%s already exists and is a git repository. Delete it or use re-clone to replace it", name)
+		return "", fmt.Errorf("%s already exists and is a git repository. Delete it to clone it again", name)
 	case destOccupied:
 		slog.Info("git clone: adopting an existing directory", "dir", name)
 		out, err := adoptDestination(ctx, dir, remote, onProgress)
@@ -275,70 +274,10 @@ func adoptDestination(ctx context.Context, dir, remote string, onProgress func(s
 	return report(), nil
 }
 
-// handleReclone deletes the local copy of `repo` and re-clones it from its configured origin,
-// one-click recovery from local-only mess. Rejects an empty or "." repo: the workspace root is not
-// necessarily a repo.
-func (h *Handler) handleReclone(w http.ResponseWriter, r *http.Request) {
-	if !requirePOST(w, r) {
-		return
-	}
-	var body repoBody
-	if !decodePostBody(w, r, &body, "repo required") {
-		return
-	}
-	if body.Repo == "" || body.Repo == "." {
-		httpreply.BadRequest(w, "re-clone requires a named repo (cannot target workspace root)")
-		return
-	}
-	dir := h.repoDir(body.Repo)
-	defer h.locks.lock(dir)()
-	if dir == h.workDir {
-		httpreply.BadRequest(w, "cannot re-clone workspace root")
-		return
-	}
-	if !IsRepo(r.Context(), dir) {
-		httpreply.BadRequest(w, msgNotAGitRepo)
-		return
-	}
-	remote, err := gitCmd(r.Context(), dir, subRemote, "get-url", remoteOrigin)
-	if err != nil || remote == "" {
-		slog.Warn("git reclone: origin lookup failed", "repo", body.Repo, "error", err)
-		httpserver.WriteJSON(w, httpreply.ErrorJSON("no origin remote"))
-		return
-	}
-	// The origin URL came from git config and may name another transport, so handleClone's scheme
-	// allowlist is re-applied BEFORE the delete.
-	if !isAllowedRemoteScheme(remote) {
-		httpserver.WriteJSON(w, httpreply.ErrorJSON("origin has unsupported scheme for re-clone"))
-		return
-	}
-	slog.Info("git reclone starting", "repo", body.Repo)
-	// Delete after resolving the URL, through the pinned parent (see removeRepoDir).
-	if rmErr := h.removeRepoDir(dir); rmErr != nil {
-		if errors.Is(rmErr, errUnsafeRepoPath) {
-			slog.Warn("git reclone: refused", "repo", body.Repo, "error", rmErr)
-			httpreply.BadRequest(w, "that repo path is not inside the workspace")
-			return
-		}
-		slog.Error("git reclone: remove failed", "repo", body.Repo, "error", rmErr)
-		httpserver.WriteJSON(w, httpreply.ErrorJSON("remove failed"))
-		return
-	}
-	// `--`: a prior malicious clone could have stored a `-flag` origin.
-	cmd := gitExec(r.Context(), h.workDir, "clone", "--", remote, filepath.Base(dir))
-	out, cErr := cmd.CombinedOutput()
-	if cErr = gitWaitErr(cErr); cErr != nil {
-		slog.Error("git reclone: clone failed", "repo", body.Repo, "error", cErr, "out", logField(strings.TrimSpace(string(out))))
-	} else {
-		slog.Info("git reclone completed", "repo", body.Repo)
-	}
-	writeCmdResult(w, strings.TrimSpace(string(out)), cErr)
-}
-
 // isAllowedRemoteScheme reports whether url uses a transport scheme
-// permitted for clone and re-clone operations: https:// or scp-style
-// (git@). Restricted to those two to prevent the UI from accidentally
-// driving insecure transports (http://) or remote helpers (ext::).
+// permitted for clone: https:// or scp-style (git@). Restricted to those
+// two to prevent the UI from accidentally driving insecure transports
+// (http://) or remote helpers (ext::).
 func isAllowedRemoteScheme(url string) bool {
 	return strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "git@")
 }
