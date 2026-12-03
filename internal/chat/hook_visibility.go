@@ -42,9 +42,8 @@ type toolRunKey struct {
 	lane string
 }
 
-// hiddenHookIDs are the hook tool_call ids the transcript draws nothing for while hooks.showStatus is off, the twin
-// of static-src/hook-fold.ts hookFate: every quiet hook folds into a badge or hides, beside a refused card too, since a
-// hook's refusal shows on the call it refused (marotte.HookRefusal).
+// hiddenHookIDs are the quiet hooks' tool_call ids, which the transcript mounts no card for while hooks.showStatus is
+// off: the twin of static-src/hook-fold.ts hookRenders.
 func hiddenHookIDs(entries []marotte.Entry) map[string]struct{} {
 	results := settledResults(entries)
 	hidden := make(map[string]struct{})

@@ -142,7 +142,7 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	}
 	open, ok := turn.OpenCallFor(tu.ToolCallID)
 	if !ok {
-		t.lateJobEnd(ctx, chatID, attr, &tu, content)
+		t.unannouncedUpdate(ctx, chatID, sc, turn, &tu, content, attr)
 		return
 	}
 	// Folded on a COPY and written back: the fold reaches the terminal registry, the line
@@ -172,6 +172,57 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	if sc.runID == "" {
 		t.jobEndOfCall(ctx, chatID, &tc)
 	}
+}
+
+// unannouncedUpdate handles an update for a call the open turn holds no create for: a hook refusal kiro-cli never
+// announced, else a background job's late end.
+func (t *Translator) unannouncedUpdate(ctx context.Context, chatID marotte.ChatID, sc entryScope, turn *turnlog.Turn, tu *acpToolCallUpdateWire, content toolUpdateContent, attr FrameAttribution) {
+	if !t.fileUnannouncedRefusal(ctx, sc, turn, tu, content) {
+		t.lateJobEnd(ctx, chatID, attr, tu, content)
+	}
+}
+
+// fileUnannouncedRefusal files a call a PreToolUse hook refused before kiro-cli announced it: for a refused
+// invoke_sub_agent or run_workflow, kiro-cli 3.8.0 sends only the failed tool_call_update, while its session record
+// replays a create and that update. It is filed as the replay files it, an ordinary call in the issuer's lane and its
+// result, so the live card is the reloaded one. A sub-agent invocation's frame stamps the call's own id as its subtask,
+// which names no delegate, so the call takes no subtask. Only a hook's refusal not yet settled in this turn is filed:
+// KAS can repeat a settled call's terminal frame.
+func (t *Translator) fileUnannouncedRefusal(ctx context.Context, sc entryScope, turn *turnlog.Turn, tu *acpToolCallUpdateWire, content toolUpdateContent) bool {
+	if tu.Status != marotte.ToolFailed || turn.Settled(tu.ToolCallID) {
+		return false
+	}
+	output := toolUpdateOutput("", tu.Status, tu, content)
+	if marotte.HookRefusalOf(output) == nil {
+		return false
+	}
+	lane := tu.Meta.Kiro.AgentSubtaskID
+	meta := tu.Meta
+	if meta.Kiro.Kind == subagentInvocationKind {
+		lane = turn.IssuerLane()
+		meta.Kiro.Kind, meta.Kiro.AgentSubtaskID = "", ""
+	}
+	create := acpToolCallWire{
+		ToolCallID: tu.ToolCallID, Title: tu.Title, Kind: tu.Kind, Status: tu.Status,
+		RawInput: tu.RawInput, Locations: tu.Locations, Meta: meta,
+	}
+	call := toolCallFromWire(&create, "", toolUpdateContent{}, time.Now().UnixMilli())
+	entry := marotte.EntryToolCallOf(&call)
+	sealed, err := turn.ToolCall(ctx, lane, &entry)
+	t.publishSealed(ctx, sc, sealed)
+	if err != nil {
+		appendFailed(sc, "tool_call", err)
+		return true
+	}
+	call.Output = output
+	mergeToolMeta(&call, tu)
+	res := marotte.EntryToolResultOf(&call)
+	sealed, err = turn.ToolResult(ctx, lane, tu.ToolCallID, &res)
+	t.publishSealed(ctx, sc, sealed)
+	if err != nil {
+		appendFailed(sc, "tool_result", err)
+	}
+	return true
 }
 
 // updateTarget is the turn an update folds into: the run's turn for the step path,

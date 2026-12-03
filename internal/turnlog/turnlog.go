@@ -121,6 +121,8 @@ type Turn struct {
 	// callOrder keeps arrival order for a close's aborted results.
 	calls     map[string]*OpenCall
 	callOrder []string
+	// settled is every call id this turn has settled, so a repeated terminal frame is known as one.
+	settled map[string]struct{}
 	// plan is the newest plan entry's payload bytes, for the byte-equal dedupe.
 	plan []byte
 	id   string
@@ -145,11 +147,12 @@ type Turn struct {
 // appended before this call.
 func Open(id string, sink Sink) *Turn {
 	return &Turn{
-		sink:  sink,
-		lanes: make(map[string]*lane),
-		calls: make(map[string]*OpenCall),
-		bound: make(chan struct{}),
-		id:    id,
+		sink:    sink,
+		lanes:   make(map[string]*lane),
+		calls:   make(map[string]*OpenCall),
+		settled: make(map[string]struct{}),
+		bound:   make(chan struct{}),
+		id:      id,
 	}
 }
 
@@ -195,6 +198,14 @@ func (t *Turn) OpenCallFor(callID string) (OpenCall, bool) {
 		return OpenCall{}, false
 	}
 	return *c, true
+}
+
+// Settled reports whether this turn already settled the tool call callID.
+func (t *Turn) Settled(callID string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, ok := t.settled[callID]
+	return ok
 }
 
 // HasCallSince reports an unsettled tool call whose tool_call entry was stamped at
@@ -948,6 +959,7 @@ func closedResult(open *OpenCall) *marotte.EntryToolResult {
 
 func (t *Turn) settleCall(id string) {
 	delete(t.calls, id)
+	t.settled[id] = struct{}{}
 	t.callOrder = slices.DeleteFunc(t.callOrder, func(s string) bool { return s == id })
 }
 

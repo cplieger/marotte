@@ -2108,3 +2108,72 @@ func TestLateStepResult_ADelegatesStopGradesTheLateResult(t *testing.T) {
 		t.Errorf("late tool_result status, delegate_stop = %q, %q; want failed, refusal", res.Status, res.DelegateStop)
 	}
 }
+
+// refusedDelegateUpdate is the one frame kiro-cli 3.8.0 sends live for an invoke_sub_agent a PreToolUse hook refused,
+// recorded over ACP: no tool_call create comes before it, and its subtask stamp is the call's own id.
+func refusedDelegateUpdate(t *testing.T) []byte {
+	t.Helper()
+	return mustJSON(t, map[string]any{
+		"toolCallId": "toolu_refused",
+		"title":      "Sub-agent execution",
+		"status":     "failed",
+		"rawInput":   map[string]any{"name": "semantic_reviewer", "prompt": "Reply with the single word: pong"},
+		"rawOutput": "Tool \"invoke_sub_agent\" was intercepted by PreToolUse hooks before execution.\n\n" +
+			"Each <HOOK_INSTRUCTION> block below is a separate request that you must address:\n\n" +
+			"PROBE-REFUSE-6T: scratch hook refused this call on purpose\n\n\nThe tool was NOT executed.",
+		"_meta": map[string]any{"kiro": map[string]any{"kind": "agent-subtask", "agentSubtaskId": "toolu_refused"}},
+	})
+}
+
+// TestToolCallUpdate_FilesAnUnannouncedHookRefusal pins that a hook-refused call kiro-cli never announced is filed
+// as the session replay files it: an ordinary call in the issuer's lane, with no subtask, and its failed result
+// carrying the hook refusal. A repeat of the frame files nothing more.
+func TestToolCallUpdate_FilesAnUnannouncedHookRefusal(t *testing.T) {
+	tr, _, _, events, chatID := primeToolCall(t)
+	tr.HandleToolCallUpdate(t.Context(), chatID, refusedDelegateUpdate(t), FrameAttribution{})
+	tr.HandleToolCallUpdate(t.Context(), chatID, refusedDelegateUpdate(t), FrameAttribution{})
+	var calls []marotte.EntryToolCall
+	var results []marotte.EntryToolResult
+	for _, e := range *events {
+		p, ok := e.Payload.(marotte.EntryAppendedPayload)
+		if !ok {
+			continue
+		}
+		switch p.Entry.Kind {
+		case marotte.EntryKindToolCall:
+			if p.Entry.Lane != "" {
+				t.Errorf("tool_call lane = %q, want the issuer's lane %q", p.Entry.Lane, "")
+			}
+			calls = append(calls, decodePayload[marotte.EntryToolCall](t, &p.Entry))
+		case marotte.EntryKindToolResult:
+			results = append(results, decodePayload[marotte.EntryToolResult](t, &p.Entry))
+		}
+	}
+	if len(calls) != 1 || len(results) != 1 {
+		t.Fatalf("filed %d tool_call and %d tool_result entries, want 1 of each", len(calls), len(results))
+	}
+	if c := calls[0]; c.ID != "toolu_refused" || c.AgentSubtaskID != "" {
+		t.Errorf("tool_call id %q subtask %q, want toolu_refused with no subtask", c.ID, c.AgentSubtaskID)
+	}
+	r := results[0]
+	if r.Status != marotte.ToolFailed || r.HookRefusal == nil ||
+		r.HookRefusal.Hook != "PROBE-REFUSE-6T: scratch hook refused this call on purpose" {
+		t.Errorf("tool_result status %q hook refusal %+v, want failed with the probe hook's line", r.Status, r.HookRefusal)
+	}
+}
+
+// TestToolCallUpdate_DropsAnUnannouncedFailure pins that an update for a call this turn never saw, which no hook
+// refused, still files nothing.
+func TestToolCallUpdate_DropsAnUnannouncedFailure(t *testing.T) {
+	tr, _, _, events, chatID := primeToolCall(t)
+	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "toolu_unknown",
+		"status":     "failed",
+		"rawOutput":  "Sub-agent execution failed: Too many requests, client has been throttled.",
+	}), FrameAttribution{})
+	for _, e := range *events {
+		if p, ok := e.Payload.(marotte.EntryAppendedPayload); ok {
+			t.Errorf("filed a %s entry for an unannounced failure no hook refused", p.Entry.Kind)
+		}
+	}
+}

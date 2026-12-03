@@ -135,6 +135,20 @@ describe("republishWindowToolCalls leaves a card the fetch agrees with alone", (
     });
   }
 
+  it("publishes when the only new fact on a failed call is its hook refusal", () => {
+    // The window holds the result, and the card still shows the failed call without the refusal.
+    const out = 'Tool "run_workflow" was intercepted by PreToolUse hooks before execution.';
+    const failed = { status: "failed", output: out } as const;
+    resetStore("a");
+    const turn = openTurnIn("a", "t1");
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), "c1"));
+    const result = toolResult({ ...failed, hook_refusal: { hook: "seat guard" } });
+    appendEntry("a", sealed(turn, 2, "tool_result", result, "c1:result"));
+    ensureToolCallSig("a", "c1", toolCall("c1", failed));
+    expect(republished("a", turn, "c1")).toBe(true);
+    expect(peekToolCallSig("a", "c1")?.hook_refusal).toEqual({ hook: "seat guard" });
+  });
+
   it("publishes nothing for a field the card cannot paint from", () => {
     // `kind`, `locations`, `checkpoint` and the subtask and workflow ids are not read by the update
     // path, so a difference there is not a reason to repaint a card.
@@ -471,6 +485,15 @@ describe("paintsTheSame reads every field the card's update reads", () => {
       source: "permissions.yaml",
     };
     expect(paintsTheSame(toolCall("c1"), toolCall("c1", { denial }))).toBe(false);
+  });
+
+  it("is false when only the hook refusal differs", () => {
+    expect(
+      paintsTheSame(toolCall("c1"), {
+        ...toolCall("c1"),
+        hook_refusal: { hook: "destructive-guard [git-commit]" },
+      }),
+    ).toBe(false);
   });
 
   it("is false when only the stop differs, since the card's state word reads it", () => {

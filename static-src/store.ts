@@ -1609,7 +1609,7 @@ export function settledToolCall(
  *  `applyToolCallUpdate` READS, which is a narrower set than a `ToolCall`'s own — the titles and
  *  loaded ids, the output and the spans that style it, the diffs and the input a resting diff is drawn from, the
  *  status with its duration, a delegate's stop, the terminal id `linkTerminal` claims, the offload link, the
- *  refusal marks (declined, and whether a denial is held: the card adopts the first one only), the
+ *  refusal marks (declined, and whether a denial or a hook refusal is held: the card adopts the first one only), the
  *  answered fact and the safety check's marks. */
 export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
   return (
@@ -1627,6 +1627,7 @@ export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
     (shown.job?.end === undefined) === (next.job?.end === undefined) &&
     (shown.declined === true) === (next.declined === true) &&
     (shown.denial === undefined) === (next.denial === undefined) &&
+    (shown.hook_refusal === undefined) === (next.hook_refusal === undefined) &&
     factOf(shown) === factOf(next) &&
     (shown.classifier_approved === true) === (next.classifier_approved === true) &&
     (shown.classifier_note ?? "") === (next.classifier_note ?? "") &&

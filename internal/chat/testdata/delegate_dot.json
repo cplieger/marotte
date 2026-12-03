@@ -45,9 +45,9 @@
       "sites": [
         "internal/chat/entrylog.go:1136",
         "internal/translate/projection_entries.go:759",
-        "internal/translate/streaming_tools.go:512",
+        "internal/translate/streaming_tools.go:563",
         "internal/translate/wire_enums.go:36",
-        "internal/turnlog/turnlog.go:936"
+        "internal/turnlog/turnlog.go:947"
       ]
     },
     {
@@ -62,7 +62,7 @@
         "internal/translate/projection_entries.go:761",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34",
-        "internal/turnlog/turnlog.go:940"
+        "internal/turnlog/turnlog.go:951"
       ]
     },
     {
@@ -136,7 +136,7 @@
       "status": "aborted"
     },
     {
-      "site": "internal/chat/hook_visibility.go:133",
+      "site": "internal/chat/hook_visibility.go:132",
       "form": "compare",
       "status": "completed"
     },
@@ -186,42 +186,47 @@
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:379",
+      "site": "internal/translate/streaming_tools.go:192",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:487",
+      "site": "internal/translate/streaming_tools.go:430",
+      "form": "compare",
+      "status": "failed"
+    },
+    {
+      "site": "internal/translate/streaming_tools.go:538",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:511",
+      "site": "internal/translate/streaming_tools.go:562",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:512",
+      "site": "internal/translate/streaming_tools.go:563",
       "form": "status_assign",
       "status": "aborted"
     },
     {
-      "site": "internal/translate/streaming_tools.go:534",
+      "site": "internal/translate/streaming_tools.go:585",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:548",
+      "site": "internal/translate/streaming_tools.go:599",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:548",
+      "site": "internal/translate/streaming_tools.go:599",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:570",
+      "site": "internal/translate/streaming_tools.go:621",
       "form": "compare",
       "status": "completed"
     },
@@ -266,12 +271,12 @@
       "status": "pending"
     },
     {
-      "site": "internal/turnlog/turnlog.go:936",
+      "site": "internal/turnlog/turnlog.go:947",
       "form": "status_field",
       "status": "aborted"
     },
     {
-      "site": "internal/turnlog/turnlog.go:940",
+      "site": "internal/turnlog/turnlog.go:951",
       "form": "status_assign",
       "status": "completed"
     }

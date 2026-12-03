@@ -41,7 +41,6 @@ import { formatElapsed, truncate } from "../strings.js";
 import type { ToolStatus } from "../types.js";
 import { watchResult, watchSummary } from "../watch-result.js";
 import { nodesOfType, runIsLive, type RunState } from "../run-store.js";
-import { buildRefusalNotice } from "./refusal-notice.js";
 
 const NO_ASKS: RunAsks = { count: 0, asked: [], label: "" };
 
@@ -86,9 +85,8 @@ export interface RunCardView {
   /** Advance the clocks only, on a 1s tick while the run is live. */
   tick(): void;
   /** Fold in the LAUNCH tool call's status and output: a failed launch created no run, so the tool
-   *  call is the only witness. Silent on success. `refusal` is the short line of a hook's refusal of
-   *  the launch, which turns the alert into the refusal's notice holding the whole output. */
-  setLaunch(status: ToolStatus, output: string | undefined, refusal?: string): void;
+   *  call is the only witness. Silent on success. */
+  setLaunch(status: ToolStatus, output: string | undefined): void;
   /** Whether another element has been posted after this card in the store. Pushed in
    *  because only the dispatcher holds the block index that answers it. True FOLDS
    *  the card subject to the four refusals; false never opens one. */
@@ -257,8 +255,6 @@ export function buildRunCard(
   /** Set when the LAUNCH itself failed, so the alert stays on the tool call's
    *  reason instead of being overwritten by a state that will never arrive. */
   let launchError = "";
-  /** A hook's refusal of the launch: its short line and the whole output, shown untruncated. */
-  let launchRefusal: { head: string; text: string } | undefined;
   /** The last state, asks and detail rendered, so `setLaunch` can re-render
    *  without re-fetching and without restating what it does not know. */
   let lastState: RunState | undefined;
@@ -420,17 +416,6 @@ export function buildRunCard(
   /** The alert: a failed launch, which no run state can carry, else the run's own
    *  (`run-exec-source.ts` owns its precedence and its words). */
   function renderAlert(runAlert: ExecRun["alert"]): void {
-    alert.classList.toggle("cp-notice", launchRefusal !== undefined);
-    if (launchRefusal !== undefined) {
-      // The notice's own tone wash replaces the alert's: `data-kind` would paint a second one.
-      const notice = buildRefusalNotice(launchRefusal.head, launchRefusal.text);
-      delete alert.dataset["kind"];
-      alert.dataset["tone"] = "danger";
-      alert.classList.remove("hidden");
-      alert.replaceChildren(...notice.childNodes);
-      return;
-    }
-    delete alert.dataset["tone"];
     const alertOf = launchError !== "" ? { kind: "failed", text: launchError } : runAlert;
     if (alertOf === undefined) {
       alert.classList.add("hidden");
@@ -629,13 +614,12 @@ export function buildRunCard(
     root,
     render,
     tick,
-    setLaunch(status: ToolStatus, output: string | undefined, refusal?: string): void {
+    setLaunch(status: ToolStatus, output: string | undefined): void {
       if (status !== "failed") {
         return;
       }
       const text = (output ?? "").trim();
       launchError = text === "" ? "The workflow could not be started" : truncate(text, 200);
-      launchRefusal = refusal === undefined ? undefined : { head: refusal, text };
       liveClock = false;
       // `render` ends in `applyAutoCollapse`, so a launch failing after a fold
       // re-opens the card through the same door a failed state does.

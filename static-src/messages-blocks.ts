@@ -94,7 +94,7 @@ import {
 export { refreshGroupHeader };
 import { delegateDetail, iconForSubagent, subagentLabel, subagentName } from "./roles.js";
 import { delegateStopWord } from "./delegate-stop.js";
-import { hookCallSeat, hookRefusalLine } from "./hook-fold.js";
+import { hookCallSeat } from "./hook-fold.js";
 import { buildRunCard, type RunCardView, type RunDisclosure } from "./fundamentals/run-card.js";
 import {
   drawRun,
@@ -1775,7 +1775,7 @@ function runCardFor(st: TurnRender, workflowID: string, name: string, owner = fa
   drawRun(workflowID);
   armRunCard(st, workflowID, card);
   if (launch !== undefined) {
-    setLaunchOf(card, launch);
+    card.setLaunch(launch.status, launch.output);
   }
   return card;
 }
@@ -1853,17 +1853,8 @@ function adoptRunCard(
  */
 function bindRunCard(st: TurnRender, workflowID: string, tc: ToolCall): HTMLElement {
   const card = runCardFor(st, workflowID, recipeNameOf(tc), true);
-  setLaunchOf(card, tc);
+  card.setLaunch(tc.status, tc.output);
   return card.root;
-}
-
-/** Report the launch on its card: its output, and the refusing hook's line when a hook refused it. */
-function setLaunchOf(card: RunCardView, tc: ToolCall): void {
-  card.setLaunch(
-    tc.status,
-    tc.output,
-    tc.hook_refusal === undefined ? undefined : hookRefusalLine(tc.hook_refusal),
-  );
 }
 
 /** The recipe a launch names, from its input; a placeholder, since renders prefer the server's `displayName`. */
@@ -2654,20 +2645,10 @@ function paintSubagent(
 ): void {
   sa.setName(subagentLabel(tc));
   sa.setDetail(delegateDetail(tc));
-  setSubagentRefusal(sa, tc);
   sa.setIcon(iconForSubagent(subagentName(tc)));
   sa.setStatus(delegateStatusFor(tc.status, live));
   sa.setStop(delegateStopWord(tc.delegate_stop));
   sa.setSummary(subagentSummary(st, subtask, tc));
-}
-
-/** A delegate card's refusal notice: the refusing hook's line over the call's whole output, none when no hook
- *  refused it. */
-function setSubagentRefusal(sa: SubagentCard, tc: ToolCall): void {
-  sa.setRefusal(
-    tc.hook_refusal === undefined ? "" : hookRefusalLine(tc.hook_refusal),
-    tc.output ?? "",
-  );
 }
 
 /**
@@ -2737,9 +2718,6 @@ function bindSubagent(
     const detail = delegateDetail(next);
     if (detail !== delegateDetail(last)) {
       sa.setDetail(detail);
-    }
-    if (next.hook_refusal !== last.hook_refusal || next.output !== last.output) {
-      setSubagentRefusal(sa, next);
     }
     if (next.delegate_stop !== last.delegate_stop) {
       sa.setStop(delegateStopWord(next.delegate_stop));

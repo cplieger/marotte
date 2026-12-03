@@ -1321,34 +1321,3 @@ describe("a click that ends a selection in a run card", () => {
     done();
   });
 });
-
-describe("a launch a hook refused", () => {
-  const REFUSAL_TEXT = `Tool "execute_bash" was intercepted by PreToolUse hooks before execution.\n\n<b>destructive-guard</b>: blocked [git-commit] ${"a commit needs a landing marker. ".repeat(20)}`;
-
-  it("turns the alert into one danger notice: the short line, then the full text untruncated and as text", () => {
-    const c = card();
-    c.setLaunch("failed", REFUSAL_TEXT, "Blocked by a hook: destructive-guard [git-commit]");
-    const notices = c.root.querySelectorAll<HTMLElement>(".cp-notice");
-    expect(notices).toHaveLength(1);
-    const n = notices[0]!;
-    expect(n.classList.contains("run-alert")).toBe(true);
-    expect(n.dataset["tone"]).toBe("danger");
-    expect(n.querySelector("strong")?.textContent).toBe(
-      "Blocked by a hook: destructive-guard [git-commit]",
-    );
-    expect(n.querySelector("b")).toBeNull();
-    expect([...n.querySelectorAll("p")].map((p) => p.textContent).join("\n\n")).toBe(
-      REFUSAL_TEXT.trim(),
-    );
-  });
-
-  it("keeps a plain failed launch's alert as its output, bounded", () => {
-    const c = card();
-    c.setLaunch("failed", "x".repeat(300));
-    const a = c.root.querySelector<HTMLElement>(".run-alert")!;
-    expect(a.classList.contains("cp-notice")).toBe(false);
-    expect(a.dataset["tone"]).toBeUndefined();
-    expect(a.dataset["kind"]).toBe("failed");
-    expect((a.textContent ?? "").length).toBeLessThan(300);
-  });
-});

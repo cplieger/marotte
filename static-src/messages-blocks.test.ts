@@ -357,26 +357,6 @@ describe("a workflow run's card is its launch", () => {
     expect(shape(r.body)).toEqual(["group(1)", "run(wf-1)", "group(1)"]);
   });
 
-  it("shows a hook's refusal of the launch as the card's notice, its full text included", () => {
-    const out =
-      'Tool "run_workflow" was intercepted by PreToolUse hooks before execution.\n\n' +
-      "seat guard: no seat is free for this recipe";
-    const r = render([
-      callEntry("t", 1, toolCall("tool-wf-r", { title: "Run Workflow" })),
-      resultEntry("t", 2, 1, {
-        workflow_id: "wf-r",
-        status: "failed",
-        output: out,
-        hook_refusal: { hook: "seat guard: no seat is free for this recipe" },
-      }),
-    ]);
-    const n = r.body.querySelector<HTMLElement>(".run-card .cp-notice");
-    expect(n?.querySelector("strong")?.textContent).toBe(
-      "Blocked by a hook: seat guard: no seat is free for this recipe",
-    );
-    expect([...(n?.querySelectorAll("p") ?? [])].map((p) => p.textContent).join("\n\n")).toBe(out);
-  });
-
   it("makes the launch entry's element the card it opened", () => {
     const r = render(launch("t", 1, "wf-1"));
     const el = blockElement(r.turnID, 1);
@@ -1269,83 +1249,6 @@ describe("a delegate card's status follows its invocation CALL", () => {
     const sig = ensureToolCallSig(CHAT_ID, "tool-sub-A", call);
     sig.value = { ...call, status: "failed", delegate_stop: "max_turn_requests" };
     expect(head.getAttribute("aria-label")).toMatch(/failed, stopped at its turn limit$/);
-  });
-
-  const REFUSAL_OUT =
-    'Tool "subagent" was intercepted by PreToolUse hooks before execution.\n\n' +
-    "destructive-guard: blocked [git-commit] a commit needs a landing marker";
-  const noticeOf = (r: Render): { head: string; text: string } | null => {
-    const n = cardOf(r).querySelector(".cp-notice");
-    return n === null
-      ? null
-      : {
-          head: n.querySelector("strong")?.textContent ?? "",
-          text: [...n.querySelectorAll("p")].map((p) => p.textContent).join("\n\n"),
-        };
-  };
-
-  it("shows a replayed hook refusal as its card's notice, the model category left as its detail", () => {
-    const r = render([
-      callEntry(
-        "t",
-        1,
-        toolCall("tool-sub-A", {
-          title: "Sub-agent: sub-A",
-          agent_subtask_id: "sub-A",
-          status: "in_progress",
-          input: { name: "sub-A", modelCategory: "auto-balanced" },
-        }),
-      ),
-      resultEntry("t", 2, 1, {
-        status: "failed",
-        output: REFUSAL_OUT,
-        hook_refusal: { hook: "destructive-guard [git-commit]" },
-      }),
-    ]);
-    expect(noticeOf(r)).toEqual({
-      head: "Blocked by a hook: destructive-guard [git-commit]",
-      text: REFUSAL_OUT,
-    });
-    expect(cardOf(r).querySelector(".subagent-detail")?.textContent).toBe(
-      "Category: auto-balanced",
-    );
-  });
-
-  it("shows the refusal when a live settle carries a hook refusal", () => {
-    const call = toolCall("tool-sub-A", {
-      title: "Sub-agent: sub-A",
-      agent_subtask_id: "sub-A",
-      status: "in_progress",
-    });
-    const r = render([callEntry("t", 1, call)]);
-    expect(noticeOf(r)).toBeNull();
-    const sig = ensureToolCallSig(CHAT_ID, "tool-sub-A", call);
-    sig.value = {
-      ...call,
-      status: "failed",
-      output: REFUSAL_OUT,
-      hook_refusal: { hook: "destructive-guard [git-commit]" },
-    };
-    expect(noticeOf(r)).toEqual({
-      head: "Blocked by a hook: destructive-guard [git-commit]",
-      text: REFUSAL_OUT,
-    });
-  });
-
-  it("shows no notice on a delegate that failed with no hook involved", () => {
-    const r = render([
-      callEntry(
-        "t",
-        1,
-        toolCall("tool-sub-A", {
-          title: "Sub-agent: sub-A",
-          agent_subtask_id: "sub-A",
-          status: "failed",
-          output: "the delegate hit its turn limit",
-        }),
-      ),
-    ]);
-    expect(noticeOf(r)).toBeNull();
   });
 
   // kiro-cli no longer reads `inlineAgent`, so its input marks nothing on the card.
