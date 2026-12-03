@@ -128,7 +128,7 @@ func TestValidateConfig_RefusesAFolderTheSteeringDocsCannotCarry(t *testing.T) {
 				}
 			}
 			err := validateConfig(t.Context(), &Config{ConfigDir: tc.config, WorkDir: tc.work})
-			if err == nil || !strings.Contains(err.Error(), tc.env+"=") {
+			if err == nil || !strings.Contains(err.Error(), tc.env+":") {
 				t.Errorf("validateConfig = %v, want an error naming %s", err, tc.env)
 			}
 		})

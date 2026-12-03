@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/envx/v2"
-	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/steering"
 	"github.com/cplieger/marotte/internal/workspace"
 )
@@ -66,13 +65,14 @@ func resolveBootPaths(src envx.Source) bootPaths {
 	return bootPaths{configDir: absDir("KIRO_CONFIG_DIR", configVar), tools: checkToolsRoot(toolsVar, tools)}
 }
 
-// dirProblem reports why dir, set by envVar, cannot be one of the server's folders, or nil.
+// dirProblem reports why dir, set by envVar, cannot be one of the server's folders, or nil. The
+// error names envVar, never dir.
 func dirProblem(envVar, dir string) error {
 	if !filepath.IsAbs(dir) {
-		return fmt.Errorf("%s=%q: not an absolute path", envVar, dir)
+		return fmt.Errorf("%s: not an absolute path", envVar)
 	}
 	if err := steering.CheckPath(dir); err != nil {
-		return fmt.Errorf("%s=%q: %w", envVar, dir, err)
+		return fmt.Errorf("%s: the path %w", envVar, err)
 	}
 	return nil
 }
@@ -212,13 +212,12 @@ func runPaths(stdout, stderr io.Writer, lookup func(string) (string, bool)) int 
 	getenv := func(k string) string { v, _ := lookup(k); return v }
 	paths := resolveBootPaths(envx.Source{Get: getenv})
 	if err := dirProblem("KIRO_CONFIG_DIR", paths.configDir); err != nil {
-		log.Error("marotte cannot use its config folder", "error", logsafe.Field(err.Error()))
+		log.Error("marotte cannot use its config folder", "error", err)
 		return 1
 	}
 	kiroHome, ignored := workspace.ResolveKiroHome(getenv("KIRO_HOME"), getenv("HOME"))
 	if ignored != "" {
-		log.Warn("ignoring KIRO_HOME, as kiro-cli does", "value", logsafe.Field(getenv("KIRO_HOME")),
-			"reason", ignored, "using", kiroHome)
+		log.Warn("ignoring KIRO_HOME, as kiro-cli does", "reason", ignored, "using", kiroHome)
 	}
 	path, gopath, gobin := toolsEnv(paths.tools, lookup)
 	toolsDir, _ := paths.tools.use()

@@ -154,7 +154,7 @@ func decodeChecked[T any](dst *T, raw json.RawMessage, key string, valid func(T)
 		return err
 	}
 	if !valid(v) {
-		return fmt.Errorf("settings: %s %v is not a value the setting accepts", key, v)
+		return fmt.Errorf("settings: %s holds a value the setting does not accept", key)
 	}
 	*dst = v
 	return nil

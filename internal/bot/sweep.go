@@ -29,7 +29,7 @@ type Records struct {
 // anything else under bots/ is left alone. With no Bot directory to judge, records is not called.
 func SweepDirs(ctx context.Context, paths Paths, records func(context.Context) Records) ([]string, error) {
 	if !filepath.IsAbs(paths.KiroHome) {
-		return nil, fmt.Errorf("KIRO_HOME %q is not absolute", paths.KiroHome)
+		return nil, errors.New("KIRO_HOME is not absolute")
 	}
 	root, err := os.OpenRoot(paths.KiroHome)
 	if err != nil {

@@ -166,24 +166,24 @@ func resolveRealPath(clean string) (string, error) {
 	}
 }
 
-// ParseBrowseRoots normalises a colon-separated root list (the
-// MAROTTE_BROWSE_ROOTS format, PATH-style) into cleaned absolute
-// directories. Relative entries and "/" are rejected with an error
-// listing so the caller can log them; duplicates collapse.
+// ParseBrowseRoots normalises a colon-separated root list (the MAROTTE_BROWSE_ROOTS format,
+// PATH-style) into cleaned absolute directories; duplicates collapse. Each relative entry and "/"
+// is reported in invalid by its one-based position and reason, never its text, so a caller can log
+// it without echoing an operator value.
 func ParseBrowseRoots(raw string) (roots, invalid []string) {
 	seen := make(map[string]bool)
-	for entry := range strings.SplitSeq(raw, ":") {
+	for i, entry := range strings.Split(raw, ":") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
 		}
 		if !filepath.IsAbs(entry) {
-			invalid = append(invalid, entry+" (not absolute)")
+			invalid = append(invalid, fmt.Sprintf("%d (not absolute)", i+1))
 			continue
 		}
 		clean := filepath.Clean(entry)
 		if clean == "/" {
-			invalid = append(invalid, entry+" (root grant defeats the allow-list)")
+			invalid = append(invalid, fmt.Sprintf("%d (root grant defeats the allow-list)", i+1))
 			continue
 		}
 		if seen[clean] {

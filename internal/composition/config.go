@@ -3,10 +3,13 @@ package composition
 import (
 	"cmp"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -140,11 +143,11 @@ func DropListenerEnv() error {
 // absDir makes a configured directory absolute against the startup cwd: the browse roots, the file
 // API and the config-file doors treat the config dir as an absolute identity, and a relative tools
 // dir would give toolbelt's bin/ symlinks targets resolved against bin/ itself. A failed Getwd
-// leaves the value cleaned and relative, with a warning.
+// leaves the value cleaned and relative, with a warning that names envVar but not the value.
 func absDir(envVar, dir string) string {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
-		slog.Warn("config: cannot make the directory absolute", "env", envVar, "dir", dir, "error", err)
+		slog.Warn("config: cannot make the directory absolute", "env", envVar, "error", err)
 		return filepath.Clean(dir)
 	}
 	return abs
@@ -182,13 +185,24 @@ var defaultBundledTools = "/opt/marotte/bundled-tools.json"
 func bundledToolsFiles(explicit string) []string {
 	path := filepath.Clean(cmp.Or(explicit, defaultBundledTools))
 	if _, err := os.Stat(path); err != nil { // #nosec G703 -- operator-supplied env var, cleaned above; an existence probe that reads no content
+		attrs := []any{"env", "MAROTTE_BUNDLED_TOOLS", "explicit", explicit != "", "error", pathlessCause(err)}
+		if explicit == "" {
+			attrs = append(attrs, "path", path)
+		}
 		slog.Warn("config: bundled tools file does not resolve; the seeded language servers "+
-			"will not resolve at enable time",
-			"path", path, "explicit", explicit != "",
-			"env", "MAROTTE_BUNDLED_TOOLS", "error", err)
+			"will not resolve at enable time", attrs...)
 		return nil
 	}
 	return []string{path}
+}
+
+// pathlessCause is err without the path a *fs.PathError embeds, for an error about an operator's
+// path that must not echo it.
+func pathlessCause(err error) error {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		return fmt.Errorf("%s: %w", pe.Op, pe.Err)
+	}
+	return err
 }
 
 // browseRoots assembles the file browser's allow-list: the three standard mounts plus
@@ -199,22 +213,41 @@ func browseRoots(workDir, configDir, raw string) []string {
 	extra, invalid := filebrowse.ParseBrowseRoots(raw)
 	if len(invalid) > 0 {
 		slog.Warn("config: ignoring malformed MAROTTE_BROWSE_ROOTS entries (want absolute paths, colon-separated)",
-			"entries", invalid)
+			"positions", strings.Join(invalid, ", "))
 	}
 	roots := make([]string, 0, 3+len(extra))
 	roots = append(roots, workDir, configDir, marotte.DefaultUploadDir)
 	return append(roots, extra...)
 }
 
-// Unset yields nil. LENIENT and fail-SAFE: a malformed entry is logged and skipped, falling back to
-// the socket peer, never trusting a forwarded header.
+// Unset yields nil. LENIENT and fail-SAFE: a malformed entry is logged by its position and skipped,
+// falling back to the socket peer, never trusting a forwarded header.
 func parseTrustedProxies(raw string) []netip.Prefix {
-	prefixes, invalid := httpserver.ParseCIDRs(strings.Split(raw, ","))
-	if len(invalid) > 0 {
+	var prefixes []netip.Prefix
+	var rejected []int
+	for i, entry := range strings.Split(raw, ",") {
+		parsed, invalid := httpserver.ParseCIDRs([]string{entry})
+		prefixes = append(prefixes, parsed...)
+		if len(invalid) > 0 {
+			rejected = append(rejected, i+1)
+		}
+	}
+	if len(rejected) > 0 {
 		slog.Warn("config: ignoring malformed TRUSTED_PROXIES entries (want CIDR or IP)",
-			"entries", invalid)
+			"positions", listPositions(rejected))
 	}
 	return prefixes
+}
+
+// listPositions renders one-based list positions for a warning about rejected entries. A rejected
+// entry is reported by where it sits, never by its text: an operator who pastes a credential into
+// the wrong setting must not find it in the log, and they can read the value in their own config.
+func listPositions(positions []int) string {
+	parts := make([]string, len(positions))
+	for i, p := range positions {
+		parts[i] = strconv.Itoa(p)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Unset yields nil, fully enforcing. Each entry ASSERTS the uid is already as privileged as this
@@ -231,21 +264,29 @@ func parseTrustedInstallUIDs(raw string) []int {
 
 // parseAllowedHosts parses ALLOWED_HOSTS into a httpserver.HostPolicy, the exact-Host gate that closes
 // the DNS-rebinding hole CSRF alone leaves open (CWE-346). The loopback carve-out is enabled and
-// the 403 names ALLOWED_HOSTS; malformed entries are dropped. Unset or blank is an INACTIVE policy;
-// an all-invalid list is an active EMPTY one that fails closed, warned by name.
+// the 403 names ALLOWED_HOSTS; malformed entries are dropped and warned by position. Unset or blank
+// is an INACTIVE policy; an all-invalid list is an active EMPTY one that fails closed, warned by name.
 func parseAllowedHosts(raw string) *httpserver.HostPolicy {
-	policy, invalid := httpserver.ParseHostList(strings.Split(raw, ","),
+	entries := strings.Split(raw, ",")
+	policy, invalid := httpserver.ParseHostList(entries,
 		httpserver.WithLoopbackExempt(true),
 		httpserver.WithHostAllowlistError("",
 			"host not allowed. Add it to ALLOWED_HOSTS to serve this hostname"))
 	if len(invalid) > 0 {
+		// ParseHostList drops an entry exactly when its trimmed, non-blank text has no CanonicalHost.
+		var rejected []int
+		for i, entry := range entries {
+			if s := strings.TrimSpace(entry); s != "" && httpserver.CanonicalHost(s) == "" {
+				rejected = append(rejected, i+1)
+			}
+		}
 		slog.Warn("config: dropping malformed ALLOWED_HOSTS entries; they cannot match any browser-sent Host",
-			"entries", invalid,
+			"positions", listPositions(rejected),
 			"hint", "use bare hostnames or IPs only (no scheme, path, or CIDR), e.g. localhost,192.0.2.5,marotte.example.com")
 	}
 	if policy.Active() && policy.Size() == 0 {
 		slog.Warn("config: ALLOWED_HOSTS has no usable entries; rejecting every non-loopback request (fail closed)",
-			"hint", "fix the entries listed in the preceding warning to restore browser access")
+			"hint", "fix the entries at the positions the preceding warning lists to restore browser access")
 	}
 	return policy
 }

@@ -14,7 +14,7 @@ import (
 )
 
 // validateConfig performs fail-fast checks so a misconfiguration is a clear startup error naming
-// the env var and value. kiro-cli is not checked: the manager installs it after this runs and
+// the env var, never its value. kiro-cli is not checked: the manager installs it after this runs and
 // reports through /healthz.
 func validateConfig(ctx context.Context, cfg *Config) error {
 	var errs []error
@@ -37,9 +37,9 @@ func validateConfig(ctx context.Context, cfg *Config) error {
 	}
 
 	if info, err := os.Stat(cfg.WorkDir); err != nil {
-		errs = append(errs, fmt.Errorf("KIRO_WORK_DIR=%q: %w", cfg.WorkDir, err))
+		errs = append(errs, fmt.Errorf("KIRO_WORK_DIR: %w", pathlessCause(err)))
 	} else if !info.IsDir() {
-		errs = append(errs, fmt.Errorf("KIRO_WORK_DIR=%q: not a directory", cfg.WorkDir))
+		errs = append(errs, errors.New("KIRO_WORK_DIR: not a directory"))
 	}
 	if err := checkWorkDirOutsideConfig(cfg.WorkDir, cfg.ConfigDir); err != nil {
 		errs = append(errs, err)
@@ -54,7 +54,7 @@ func validateConfig(ctx context.Context, cfg *Config) error {
 func checkWorkDirOutsideConfig(workDir, configDir string) error {
 	for _, work := range spellings(workDir) {
 		if slices.ContainsFunc(spellings(configDir), pathinside.Root(work).Contains) {
-			return fmt.Errorf("KIRO_WORK_DIR=%q is or contains KIRO_CONFIG_DIR=%q, so agents could edit their own permission settings and the Kiro sign-in", workDir, configDir)
+			return errors.New("KIRO_WORK_DIR is or contains KIRO_CONFIG_DIR, so agents could edit their own permission settings and the Kiro sign-in")
 		}
 	}
 	return nil
@@ -80,10 +80,10 @@ func spellings(dir string) []string {
 func checkDirWritable(ctx context.Context, dir, envVar string) error {
 	info, err := os.Stat(dir)
 	if err != nil {
-		return fmt.Errorf("%s=%q: %w", envVar, dir, err)
+		return fmt.Errorf("%s: %w", envVar, pathlessCause(err))
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("%s=%q: not a directory", envVar, dir)
+		return fmt.Errorf("%s: not a directory", envVar)
 	}
 	// Stat mode bits can lie (NFS, FUSE, volume permissions), so only a real write proves it.
 	// WithMode matches the private writes this directory holds.
@@ -91,10 +91,10 @@ func checkDirWritable(ctx context.Context, dir, envVar string) error {
 	if err != nil {
 		// Not a verdict on the directory: the probe was never attempted, so
 		// writability is unproven and this stays fatal.
-		return fmt.Errorf("%s=%q: writability probe not attempted: %w", envVar, dir, err)
+		return fmt.Errorf("%s: writability probe not attempted: %w", envVar, pathlessCause(err))
 	}
 	if !res.Writable() {
-		return fmt.Errorf("%s=%q: not writable: %w", envVar, dir, res.Err)
+		return fmt.Errorf("%s: not writable: %w", envVar, pathlessCause(res.Err))
 	}
 	if !res.OK() {
 		slog.Warn("directory accepts writes but refused probe cleanup",

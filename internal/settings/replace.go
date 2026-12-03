@@ -49,15 +49,13 @@ func validateAgentIgnorePatch(patch map[string]json.RawMessage) error {
 	if json.Unmarshal(raw, &entries) != nil {
 		return fmt.Errorf("%s must be a list of ignore file names", KeyAgentIgnoreFiles)
 	}
-	seen := make(map[string]struct{}, len(entries))
-	for _, entry := range entries {
+	for i, entry := range entries {
 		if err := validAgentIgnoreEntry(entry); err != nil {
-			return err
+			return entryError(KeyAgentIgnoreFiles, i+1, err)
 		}
-		if _, dup := seen[entry]; dup {
-			return fmt.Errorf("%w %q: it is listed twice", errAgentIgnoreEntry, entry)
+		if first := slices.Index(entries[:i], entry); first >= 0 {
+			return entryError(KeyAgentIgnoreFiles, i+1, ignoreRefusal(fmt.Sprintf("it repeats entry %d", first+1)))
 		}
-		seen[entry] = struct{}{}
 	}
 	return nil
 }

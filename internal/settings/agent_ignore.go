@@ -2,7 +2,6 @@ package settings
 
 import (
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"unicode"
@@ -36,19 +35,21 @@ func jsTrimmed(s string) string {
 func validAgentIgnoreEntry(entry string) error {
 	switch {
 	case entry == "":
-		return fmt.Errorf("%w: an entry cannot be empty", errAgentIgnoreEntry)
+		return ignoreRefusal("an entry cannot be empty")
 	case entry != jsTrimmed(entry):
-		return fmt.Errorf("%w %q: leading or trailing whitespace", errAgentIgnoreEntry, entry)
+		return ignoreRefusal("leading or trailing whitespace")
 	case entry == ".":
-		return fmt.Errorf("%w: %q is not a filename", errAgentIgnoreEntry, entry)
-	case strings.ContainsAny(entry, `/\`):
-		return fmt.Errorf("%w %q: name a file at the workspace root, not a path", errAgentIgnoreEntry, entry)
-	case strings.Contains(entry, ".."):
-		return fmt.Errorf("%w %q: name a file at the workspace root, not a path", errAgentIgnoreEntry, entry)
+		return ignoreRefusal("it is not a filename")
+	case strings.ContainsAny(entry, `/\`), strings.Contains(entry, ".."):
+		return ignoreRefusal("name a file at the workspace root, not a path")
 	case strings.ContainsAny(entry, "*?[]{}"):
-		return fmt.Errorf("%w %q: put a glob pattern inside an ignore file, not in this list", errAgentIgnoreEntry, entry)
+		return ignoreRefusal("put a glob pattern inside an ignore file, not in this list")
 	}
 	return nil
+}
+
+func ignoreRefusal(reason string) error {
+	return entryRefusalError{class: errAgentIgnoreEntry, reason: reason}
 }
 
 // AgentIgnoreList is the list marotte sends KAS: AgentIgnoreFloor first, then the user's

@@ -441,7 +441,7 @@ func TestBrowseRoots(t *testing.T) {
 			t.Errorf("browseRoots() = %v, want %v", got, want)
 		}
 		if !strings.Contains(logs.String(), "MAROTTE_BROWSE_ROOTS") {
-			t.Errorf("logs = %q, want a warning naming the dropped entry", logs.String())
+			t.Errorf("logs = %q, want a warning naming the variable", logs.String())
 		}
 	})
 }
@@ -458,13 +458,13 @@ func TestParseTrustedProxies_ReportsOnlyRealRejections(t *testing.T) {
 		}
 	})
 
-	t.Run("a malformed entry is named and the valid subset survives", func(t *testing.T) {
+	t.Run("a malformed entry is reported and the valid subset survives", func(t *testing.T) {
 		logs := captureDefaultLogger(t)
 		if got := parseTrustedProxies("10.0.0.0/8, not-an-ip"); len(got) != 1 {
 			t.Errorf("parseTrustedProxies() = %v, want the one valid network", got)
 		}
 		if !strings.Contains(logs.String(), "TRUSTED_PROXIES") {
-			t.Errorf("logs = %q, want a warning naming the dropped entry", logs.String())
+			t.Errorf("logs = %q, want a warning naming the variable", logs.String())
 		}
 	})
 }
@@ -513,7 +513,7 @@ func TestParseAllowedHosts_WarnsOnlyWhenBrowserAccessIsAtRisk(t *testing.T) {
 		}
 	})
 
-	t.Run("a dropped entry is named while the valid subset still serves", func(t *testing.T) {
+	t.Run("a dropped entry is reported while the valid subset still serves", func(t *testing.T) {
 		logs := captureDefaultLogger(t)
 		policy := parseAllowedHosts("http://marotte.example.com, localhost")
 		if !policy.Active() || policy.Size() != 1 {
@@ -521,7 +521,7 @@ func TestParseAllowedHosts_WarnsOnlyWhenBrowserAccessIsAtRisk(t *testing.T) {
 		}
 		out := logs.String()
 		if !strings.Contains(out, "ALLOWED_HOSTS") {
-			t.Errorf("logs = %q, want a warning naming the dropped entry", out)
+			t.Errorf("logs = %q, want a warning naming the variable", out)
 		}
 		if strings.Contains(out, failClosed) {
 			t.Errorf("logs = %q, must not claim a fail-closed policy while an entry still matches", out)
