@@ -36,7 +36,7 @@ import { clearTurnState } from "./turn-teardown.js";
 import { newerRun } from "./run-order.js";
 import { framedSince, headerFrameMark } from "./header-frames.js";
 import { observeStamp } from "./subject-versions.js";
-import { handshakeBusy, handshakeMark, settleHandshakeBusy } from "./handshake-busy.js";
+import { stamp } from "./handshake-busy.js";
 import { mergeOpenTails } from "./open-tails.js";
 import { settleWorkflowMessages, turnsInOrder } from "./workflow-delivery.js";
 import type { Entry, OpenEntry, SubjectStamp } from "./wire/types.gen.js";
@@ -494,15 +494,9 @@ registerCleanup(() => {
 /** The newest `loadList` read in flight, null once it settled; `loadMissingChats` waits on it. */
 let listRead: Promise<boolean> | null = null;
 
-/** A reconcile asked for a rebuild that drops every row's turn_open, and no list read has committed one since: a
- *  failed or superseded reconcile read leaves the debt to whichever read commits next. */
-let reconcileOwed = false;
-
 /** `signal`, when given, is the revalidation's: it cancels this read beside the loader's own
- *  supersede-the-previous controller. `reconcile` owes the next committed rebuild a drop of every
- *  row's turn_open (`reconcileOwed`). */
-export function loadList(signal?: AbortSignal, reconcile = false): Promise<boolean> {
-  reconcileOwed ||= reconcile;
+ *  supersede-the-previous controller. */
+export function loadList(signal?: AbortSignal): Promise<boolean> {
   const p = readChatList(signal);
   listRead = p;
   const settle = (): void => {
@@ -580,6 +574,7 @@ async function readChatList(signal: AbortSignal | undefined): Promise<boolean> {
       // carried over above.
       has_more: derivedHasMore(h.turn_count, existing?.turn_order.length ?? 0),
       thinking: existing?.thinking ?? false,
+      ...(existing?.thinking_at !== undefined && { thinking_at: existing.thinking_at }),
       working_label: existing?.working_label ?? "Thinking",
       ...(existing?.steers !== undefined && { steers: existing.steers }),
       // Every OTHER client-only projection is a pure carry-over: the server sends none of them, so
@@ -588,9 +583,10 @@ async function readChatList(signal: AbortSignal | undefined): Promise<boolean> {
       // network recovery reaches this rebuild.
       ...(existing?.agent_status !== undefined && { agent_status: existing.agent_status }),
       ...(existing?.turn_dropped !== undefined && { turn_dropped: existing.turn_dropped }),
-      // The newest page's liveness statement: a header states none, so the rebuild keeps it, except after a
-      // reconcile, whose gap may have swallowed the turn_closed that ended it.
-      ...(!reconcileOwed && existing?.turn_open !== undefined && { turn_open: existing.turn_open }),
+      // The newest page's liveness statement and its stamp: a header states none, so the rebuild keeps both,
+      // and a reconcile's void line judges the stamp (`handshake-busy.ts`).
+      ...(existing?.turn_open !== undefined && { turn_open: existing.turn_open }),
+      ...(existing?.turn_open_at !== undefined && { turn_open_at: existing.turn_open_at }),
       // Residency describes the carried-over window of turns, so it travels with it: dropping it
       // here would make every reconnect read a loaded chat as never-loaded (or an evicted one as
       // fresh).
@@ -622,7 +618,6 @@ async function readChatList(signal: AbortSignal | undefined): Promise<boolean> {
     }
   }
   setSessions(next);
-  reconcileOwed = false;
   releaseListController(controller);
   // Latched HERE and nowhere else: this is the one point at which the store holds a row for every
   // chat the server named, which is exactly the claim `chatListLoaded` makes. Every earlier return
@@ -781,7 +776,8 @@ async function fetchPage(
   const path = `/api/chats/${seg(chatID)}${query === "" ? "" : `?${query}`}`;
   const heldAtRequest = new Set(beforeTurnID === undefined ? (get(chatID)?.turn_order ?? []) : []);
   const mark = headerFrameMark();
-  const stated = handshakeMark();
+  // The page describes the server as of its GET's start, so its statement is stamped then.
+  const at = stamp();
   const r = await apiGetTypedOrError(path, decodeChatGetResponseLocal, combined);
   if (combined.aborted) {
     releaseLoad(chatID, controller);
@@ -851,11 +847,12 @@ async function fetchPage(
     // directions, and FORGOTTEN when the answer carries no statement, because a `true` left
     // standing would keep `turnLive` answering live off an answer nothing restates.
     if (d.live === undefined) {
-      delete session.turn_open;
+      if ((session.turn_open_at ?? 0) <= at) {
+        delete session.turn_open;
+        delete session.turn_open_at;
+      }
     } else {
-      // A stated handshake that landed while this page was in flight is the newer statement of the chat's own turn.
-      setTurnOpen(chatID, handshakeMark() === stated ? d.live : handshakeBusy(chatID));
-      settleHandshakeBusy(chatID, stated);
+      setTurnOpen(chatID, d.live, at);
     }
     // A successful newest-page load is the ONE writer of `loaded`: the window is now the server's
     // answer, so an activation may trust it. An older-page prepend extends an already-trusted
@@ -882,8 +879,8 @@ async function fetchPage(
       observeStamp(stamp);
     }
     // A stated `live === false` covers the chat's WHOLE liveness, so it retracts a `thinking` this
-    // client is holding for a turn that is over.
-    if (d.live === false) {
+    // client is holding for a turn that is over, unless a newer statement (a frame, a handshake) latched it.
+    if (d.live === false && (get(chatID)?.thinking_at ?? 0) < at) {
       clearTurnState(chatID);
     }
   }

@@ -7,6 +7,7 @@ import { vi, describe, it, expect, beforeEach } from "vitest";
 import { fireSSE, createBusMock } from "./__test-helpers__/sse-capture.js";
 vi.mock("../bus.js", () => createBusMock());
 import {
+  botTurnLive,
   setSessions,
   setActive,
   get,
@@ -20,7 +21,7 @@ import {
   appendEntry,
 } from "../store.js";
 import { composerDraft, dropComposerState } from "../composer-state.js";
-import { handshakeBusy, noteHandshake } from "../handshake-busy.js";
+import { noteHandshake } from "../handshake-busy.js";
 import type { Session } from "../types.js";
 import type { Entry, EntryTurnClose } from "../wire/types.gen.js";
 import type * as ApiClient from "../api-client.js";
@@ -415,12 +416,13 @@ describe("turn_closed side effects", () => {
     expect(mockDropTurnDecisions).toHaveBeenCalledWith("chat-1");
   });
 
-  // A chat the handshake named busy has no turn in flight once its own turn closes.
-  it("forgets a handshake's busy fact for the chat", () => {
+  // The close arrives after the handshake that named the chat busy, so it is the newer statement.
+  it("outranks an earlier handshake's busy fact for the Bot row", () => {
     noteHandshake(true, ["chat-1"]);
     seedLive();
     fireClose("chat-1");
-    expect(handshakeBusy("chat-1")).toBe(false);
+    const s = get("chat-1");
+    expect(s !== undefined && botTurnLive(s)).toBe(false);
   });
 
   // The set of turns changed, so the rail re-reads its session-wide index — including

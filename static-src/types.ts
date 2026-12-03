@@ -369,6 +369,10 @@ export interface Session {
    *  OPTIONAL: forgotten, not written false, when the GET omits it, so `turnLive` (store.ts, the ONE
    *  reader, with the writer table) falls back to the log. */
   turn_open?: boolean;
+  /** The `handshake-busy.ts` stamp of the statement `turn_open` holds: a page's GET start, a close's arrival. */
+  turn_open_at?: number;
+  /** The `handshake-busy.ts` stamp of the latest `thinking` write. */
+  thinking_at?: number;
   working_label: string;
   /** Agent-declared activity status from the KAS focus_update channel
    *  (chat_status SSE): "in_progress" | "waiting_on_user" | "completed" |

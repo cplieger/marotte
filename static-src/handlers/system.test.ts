@@ -42,11 +42,11 @@ import type * as RunStore from "../run-store.js";
 import type * as ApiClient from "../api-client.js";
 
 vi.mock("../store-load.js", () => ({
-  loadList: (signal?: AbortSignal, reconcile?: boolean) => mockLoadList(signal, reconcile),
+  loadList: (signal?: AbortSignal) => mockLoadList(signal),
   loadMessages: mockLoadMessages,
   scheduleListRetry: () => mockScheduleListRetry(),
 }));
-const mockLoadList = vi.fn((_signal?: AbortSignal, _reconcile?: boolean) => Promise.resolve(true));
+const mockLoadList = vi.fn((_signal?: AbortSignal) => Promise.resolve(true));
 const mockLoadMessages = vi.fn(() => Promise.resolve(true));
 // A spy, because the LADDER is store-load.test.ts's subject (it owns the reach gate, the delays and
 // the bound); what this file owns is that the door consults it and only on a failure.
@@ -630,8 +630,7 @@ describe("BUS_RECONCILE handler", () => {
   it("passes the run's signal to the list read and the catalog read", () => {
     setSessions([makeSession("a")]);
     const signal = fireReconcile();
-    // A reconcile follows a gap, so its rebuild drops the page liveness it would otherwise carry.
-    expect(mockLoadList).toHaveBeenCalledWith(signal, true);
+    expect(mockLoadList).toHaveBeenCalledWith(signal);
     expect(mockFetchCatalog).toHaveBeenCalledWith({ signal });
   });
 

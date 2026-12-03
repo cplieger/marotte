@@ -35,7 +35,7 @@ import { askTarget, chatTarget, pushTargetTag, runAskTarget } from "../push-subj
 import { dropAllRunAsks, runAskPosition } from "../run-asks.js";
 import { loadList, scheduleListRetry } from "../store-load.js";
 import { clearTurnState } from "../turn-teardown.js";
-import { noteHandshake, reconcileHandshakeBusy } from "../handshake-busy.js";
+import { noteHandshake, voidBefore } from "../handshake-busy.js";
 import { adoptRetention } from "../retention.js";
 import { adoptConnectRuns, rereadUnansweredRuns } from "../run-store.js";
 import { forgetAllStepSteers } from "../run-step-steers.js";
@@ -149,15 +149,18 @@ onBus(BUS_ENGINE_READY, () => {
 onBus(BUS_RECONCILE, ({ cause, signal }) => {
   // The hello's snapshot frames re-establish the docks, so nothing here touches them; and nothing
   // here may assert an outcome.
+  // Only what the gap can have outdated: a `thinking` this connection's own handshake latched stands.
+  const line = voidBefore();
   const sessions = getSessions();
   for (const s of sessions) {
-    clearTurnState(s.id);
+    if ((s.thinking_at ?? 0) < line) {
+      clearTurnState(s.id);
+    }
   }
-  reconcileHandshakeBusy();
   console.warn(`[reconcile:${cause}] tore down`, sessions.length, "sessions");
   // No tab reconcile: app.ts re-reads the tab collection on this event. A failed list load leaves
   // rows the reconcile licensed dropping; `scheduleListRetry` decides whether the server failed.
-  void loadList(signal, true).then((ok) => {
+  void loadList(signal).then((ok) => {
     if (!ok) {
       scheduleListRetry();
     }

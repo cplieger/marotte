@@ -134,8 +134,8 @@ import {
   isEmptyChat,
   removeChat,
   setActive,
-  turnLive,
   watchSession,
+  botTurnLive,
   messagesVersionOf,
 } from "./store.js";
 import { botRowMeta, botRowTooltip } from "./bot-row-meta.js";
@@ -2275,7 +2275,7 @@ function paintRowLabel(node: HTMLElement, row: TabRow): void {
     return;
   }
   const s = get(row.subject.ref);
-  paintBotRow(node, row, s?.bot, s !== undefined && (turnLive(s) || handshakeBusy(s.id)));
+  paintBotRow(node, row, s?.bot, s !== undefined && botTurnLive(s));
 }
 
 function paintBotRow(

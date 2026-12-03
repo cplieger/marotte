@@ -1,60 +1,81 @@
-// What stated handshakes said about each chat's own turn, kept off the chat's row: the list rebuild, the boot snapshot
-// and a reconcile replace or clear rows, and none of them is evidence about a turn. Each fact carries the epoch and
-// the statement that made it, so only evidence newer than a fact moves it.
+// The client's one clock for statements about a chat's own turn, and what stated handshakes said, kept off the rows.
+// A statement is valid when its stamp is at or after the void line a reconcile drew, and the newer valid statement
+// wins (the ordering rule in redesign note "Bot turn liveness").
 
 import { signal, touch } from "@cplieger/reactive";
 
 import { versionMap } from "./subject-versions.js";
 
-interface Fact {
-  /** The stream epoch bound when the handshake stated it. */
-  readonly epoch: string | null;
-  /** The statement number (`handshakeMark`) that made it. */
-  readonly statement: number;
+let clock = 0;
+
+/** The next stamp, taken when a statement's evidence is produced: a frame or handshake at arrival, a page read when
+ *  its GET starts. */
+export function stamp(): number {
+  return ++clock;
 }
 
-const facts = signal<ReadonlyMap<string, Fact>>(new Map());
-let statements = 0;
+interface State {
+  /** The chats the latest stated handshake named busy. */
+  readonly busy: ReadonlySet<string>;
+  /** That handshake's stamp; 0 before one. */
+  readonly statedAt: number;
+  /** Statements stamped before it are void. */
+  readonly line: number;
+}
 
-/** A `connected` frame. A stated busy set replaces every fact; an unstated one is no evidence and changes nothing. */
+const state = signal<State>({ busy: new Set(), statedAt: 0, line: 0 });
+/** The latest `connected` frame's stamp and the stream epoch bound when it came. */
+let connected: { readonly at: number; readonly epoch: string | null } = { at: 0, epoch: null };
+
+/** A `connected` frame. A stated busy set states every chat's own turn, busy or not; an unstated one states nothing. */
 export function noteHandshake(stated: boolean, ids: Iterable<string>): void {
-  if (!stated) {
-    return;
-  }
-  statements++;
-  const fact: Fact = { epoch: versionMap().epoch(), statement: statements };
-  facts.value = new Map([...ids].map((id) => [id, fact]));
-}
-
-/** A full reconcile: a fact stated under another epoch speaks for a server state that is gone, whichever comes
- *  first, the reconcile or the new connection's handshake. */
-export function reconcileHandshakeBusy(): void {
-  const epoch = versionMap().epoch();
-  const held = [...facts.peek()].filter(([, f]) => f.epoch === epoch);
-  if (held.length !== facts.peek().size) {
-    facts.value = new Map(held);
+  const at = stamp();
+  connected = { at, epoch: versionMap().epoch() };
+  if (stated) {
+    state.value = { ...state.peek(), busy: new Set(ids), statedAt: at };
   }
 }
 
-/** The latest statement's number, for a read that settles a fact only when it began after that statement. */
-export function handshakeMark(): number {
-  return statements;
-}
-
-/** `id`'s own turn closed or the chat was deleted, or, with `since`, a newest-page read begun at mark `since` stated
- *  its liveness: the fact is over unless a later handshake stated it. */
-export function settleHandshakeBusy(id: string, since = Infinity): void {
-  const fact = facts.peek().get(id);
-  if (fact === undefined || since < fact.statement) {
-    return;
+/** A reconcile: void every statement older than the latest `connected` frame when that frame came under the epoch
+ *  now bound, its connection's own handshake standing, and otherwise every statement older than now. Answers the
+ *  line. */
+export function voidBefore(): number {
+  const line =
+    connected.at > 0 && connected.epoch === versionMap().epoch() ? connected.at : stamp();
+  if (line > state.peek().line) {
+    state.value = { ...state.peek(), line };
   }
-  const next = new Map(facts.peek());
-  next.delete(id);
-  facts.value = next;
+  return state.peek().line;
 }
 
-/** Whether the handshake named `id` busy and nothing has settled it since; a tracked read. */
+/** The void line; a tracked read. */
+export function voidLine(): number {
+  touch(state);
+  return state.peek().line;
+}
+
+/** `id` was deleted, so no later row of the id inherits what the handshake said of it. */
+export function forgetHandshakeChat(id: string): void {
+  if (state.peek().busy.has(id)) {
+    const busy = new Set(state.peek().busy);
+    busy.delete(id);
+    state.value = { ...state.peek(), busy };
+  }
+}
+
+/** The latest stated handshake's word on `id`'s own turn and its stamp, or undefined when none is valid; a tracked
+ *  read. */
+export function handshakeStatement(
+  id: string,
+): { readonly busy: boolean; readonly at: number } | undefined {
+  touch(state);
+  const s = state.peek();
+  return s.statedAt === 0 || s.statedAt < s.line
+    ? undefined
+    : { busy: s.busy.has(id), at: s.statedAt };
+}
+
+/** Whether a valid stated handshake named `id` busy; a tracked read. */
 export function handshakeBusy(id: string): boolean {
-  touch(facts);
-  return facts.peek().has(id);
+  return handshakeStatement(id)?.busy === true;
 }

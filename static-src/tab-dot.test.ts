@@ -21,6 +21,7 @@ import {
   tabStatusFor,
   setSessions,
   setThinking,
+  setTurnOpen,
   setAgentStatus,
   openTurn,
   appendEntry,
@@ -2896,21 +2897,52 @@ describe("a Bot row's meta follows its own turn", () => {
   });
 
   it("reads idle after a reconnect whose stated handshake no longer names the Bot", async () => {
-    // The newest page said live; the turn closed in the gap; the reconcile's list rebuild is newer evidence.
+    // The newest page said live before the gap; the new connection's stated handshake, newer, says idle.
     const { loadList } = await import("./store-load.js");
-    const { noteHandshake } = await import("./handshake-busy.js");
+    const { noteHandshake, voidBefore } = await import("./handshake-busy.js");
     const bot = idleOnlyBot("b1").bot;
-    setSessions([{ ...idleOnlyBot("b1"), turn_open: true }]);
+    setSessions([idleOnlyBot("b1")]);
+    setTurnOpen("b1", true);
     const row = await openBot("b1");
     expect(metaOf(row), "the page said live").toBe("");
     noteHandshake(true, []);
+    voidBefore();
     mockApiGetTyped.mockResolvedValue({
       chats: [{ ...headerWithOutcome("b1", "completed"), bot }],
     });
-    await loadList(undefined, true);
+    await loadList();
     await paint();
-    expect(get("b1")?.turn_open, "the reconcile rebuild drops the page statement").toBeUndefined();
     expect(metaOf(row)).toBe("Due");
+  });
+
+  it("keeps a Bot busy when its page states live after the reconcile, across the list rebuild", async () => {
+    const { loadList } = await import("./store-load.js");
+    const { noteHandshake, voidBefore } = await import("./handshake-busy.js");
+    const bot = idleOnlyBot("b1").bot;
+    setSessions([idleOnlyBot("b1")]);
+    setTurnOpen("b1", true);
+    const row = await openBot("b1");
+    voidBefore();
+    noteHandshake(false, []);
+    setTurnOpen("b1", true);
+    mockApiGetTyped.mockResolvedValue({
+      chats: [{ ...headerWithOutcome("b1", "completed"), bot }],
+    });
+    await loadList();
+    await paint();
+    expect(metaOf(row), "the page's statement is newer than the reconcile").toBe("");
+  });
+
+  it("reads a page stated after a handshake over that handshake", async () => {
+    const { noteHandshake } = await import("./handshake-busy.js");
+    setSessions([idleOnlyBot("b1")]);
+    const row = await openBot("b1");
+    noteHandshake(true, ["b1"]);
+    await paint();
+    expect(metaOf(row)).toBe("");
+    setTurnOpen("b1", false);
+    await paint();
+    expect(metaOf(row), "the page is the newer statement").toBe("Due");
   });
 
   it("never reads the stream's thinking latch as the Bot's turn", async () => {

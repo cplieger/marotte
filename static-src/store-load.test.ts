@@ -14,7 +14,7 @@ import type * as StoreLoad from "./store-load.js";
 import type * as Store from "./store.js";
 import type { ChatHeader, Entry, OpenEntry, SubjectStamp, Usage } from "./wire/types.gen.js";
 import { orErrorOver } from "./__test-helpers__/api-result.js";
-import { handshakeBusy, noteHandshake } from "./handshake-busy.js";
+import { stamp as clockStamp, voidBefore } from "./handshake-busy.js";
 
 const {
   sessions,
@@ -515,29 +515,14 @@ describe("loadList rebuilds each row from the header", () => {
     expect((await rebuild(header("c1"))).turn_open).toBe(true);
   });
 
-  it("drops turn_open on the read that commits after a reconcile's own read failed", async () => {
-    seedSession("c1", { turn_open: true });
+  // A reconcile whose own list read failed: a page answered after it is newer, so the retry's rebuild keeps it.
+  it("keeps a page's turn_open stated after a reconcile across the next rebuild", async () => {
+    seedSession("c1", { turn_open: true, turn_open_at: clockStamp() });
+    voidBefore();
     mockApiGetTyped.mockResolvedValueOnce(null);
-    expect(await loadList(undefined, true), "the reconcile's read fails").toBe(false);
-    expect(
-      (await rebuild(header("c1"))).turn_open,
-      "the retry still owes the drop",
-    ).toBeUndefined();
-    seedSession("c2", { turn_open: true });
-    expect((await rebuild(header("c2"))).turn_open, "paid once, then carried again").toBe(true);
-  });
-
-  it("drops turn_open on a plain read that supersedes a reconcile's", async () => {
-    seedSession("c1", { turn_open: true });
-    let release = (): void => undefined;
-    mockApiGetTyped.mockImplementationOnce(
-      () => new Promise((r) => (release = () => r({ chats: [header("c1")] }))),
-    );
-    const reconciling = loadList(undefined, true);
-    const row = rebuild(header("c1"));
-    release();
-    await reconciling;
-    expect((await row).turn_open).toBeUndefined();
+    await loadList();
+    sessions.get("c1")!.turn_open_at = clockStamp();
+    expect((await rebuild(header("c1"))).turn_open).toBe(true);
   });
 
   it("keeps the client's effort catalog when the header carries none", async () => {
@@ -1378,66 +1363,61 @@ describe("loadMessages turn_open", () => {
     seedSession("c1");
     answerPage("c1", { live: true });
     await loadMessages("c1");
-    expect(mockSetTurnOpen).toHaveBeenCalledWith("c1", true);
+    expect(mockSetTurnOpen).toHaveBeenCalledWith("c1", true, expect.any(Number));
 
     answerPage("c1", { live: false });
     await loadMessages("c1");
-    expect(mockSetTurnOpen).toHaveBeenCalledWith("c1", false);
+    expect(mockSetTurnOpen).toHaveBeenCalledWith("c1", false, expect.any(Number));
   });
 
-  it("leaves a fact a handshake stated while the page was in flight", async () => {
-    seedSession("c1");
+  /** Answer the next newest page for c1 with `live` once `during` has run while it is in flight. */
+  async function heldPage(live: boolean, during: () => void): Promise<void> {
     let release = (): void => undefined;
     const held = new Promise<void>((r) => (release = r));
-    answerPage("c1", { live: false });
+    answerPage("c1", { live });
     const answered = mockApiGetTyped.getMockImplementation();
     mockApiGetTyped.mockImplementationOnce(async (...args: unknown[]) => {
       await held;
       return (answered as (...a: unknown[]) => unknown)(...args);
     });
     const page = loadMessages("c1");
-    noteHandshake(true, ["c1"]);
+    during();
     release();
     await page;
-    expect(handshakeBusy("c1"), "the handshake is newer than the read").toBe(true);
+  }
+
+  // The page describes the server as of its GET's start, so a statement made while it was in flight is newer.
+  it("stamps the page's statement when its GET started", async () => {
+    seedSession("c1");
+    let mid = 0;
+    await heldPage(true, () => (mid = clockStamp()));
+    expect(mockSetTurnOpen.mock.calls.at(-1)?.[2]).toBeLessThan(mid);
   });
 
-  it("takes the newer handshake's word for the turn when one landed while the page was in flight", async () => {
-    for (const [named, want] of [
-      [[], false],
-      [["c1"], true],
-    ] as const) {
-      seedSession("c1");
-      mockSetTurnOpen.mockClear();
-      let release = (): void => undefined;
-      const held = new Promise<void>((r) => (release = r));
-      answerPage("c1", { live: !want });
-      const answered = mockApiGetTyped.getMockImplementation();
-      mockApiGetTyped.mockImplementationOnce(async (...args: unknown[]) => {
-        await held;
-        return (answered as (...a: unknown[]) => unknown)(...args);
-      });
-      const page = loadMessages("c1");
-      noteHandshake(true, named);
-      release();
-      await page;
-      expect(mockSetTurnOpen, `handshake naming ${JSON.stringify(named)}`).toHaveBeenCalledWith(
-        "c1",
-        want,
-      );
-      expect(mockSetTurnOpen).not.toHaveBeenCalledWith("c1", !want);
-    }
+  it("leaves a thinking a newer statement latched while the page was in flight", async () => {
+    seedSession("c1", { thinking: true });
+    await heldPage(false, () => (sessions.get("c1")!.thinking_at = clockStamp()));
+    expect(mockClearTurnState).not.toHaveBeenCalled();
   });
 
-  it("settles the handshake's busy fact for the chat, a newer statement either way", async () => {
-    for (const live of [true, false]) {
-      seedSession("c1");
-      noteHandshake(true, ["c1", "c2"]);
-      answerPage("c1", { live });
-      await loadMessages("c1");
-      expect(handshakeBusy("c1"), `live ${String(live)}`).toBe(false);
-      expect(handshakeBusy("c2"), "another chat's fact stays").toBe(true);
-    }
+  it("retracts a thinking older than the page", async () => {
+    seedSession("c1", { thinking: true, thinking_at: clockStamp() });
+    answerPage("c1", { live: false });
+    await loadMessages("c1");
+    expect(mockClearTurnState).toHaveBeenCalledWith("c1");
+  });
+
+  it("forgets turn_open on an answer with no statement only when no newer one is held", async () => {
+    seedSession("c1", { turn_open: true, turn_open_at: clockStamp() });
+    answerPage("c1");
+    await loadMessages("c1");
+    expect(sessions.get("c1")?.turn_open, "an older statement goes").toBeUndefined();
+
+    seedSession("c1", { turn_open: true });
+    await heldPage(true, () => {
+      sessions.get("c1")!.turn_open_at = clockStamp();
+    });
+    expect(sessions.get("c1")?.turn_open, "a statement newer than the page stays").toBe(true);
   });
 
   it("FORGETS it when the answer carries no statement", async () => {

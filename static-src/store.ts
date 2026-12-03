@@ -2,6 +2,7 @@
 // are not, because a turn's entries carry per-entry and per-lane streaming signals
 // (store-signals.ts) that are finer-grained than a per-chat version signal.
 
+import { handshakeStatement, stamp, voidLine } from "./handshake-busy.js";
 import type {
   Session,
   ChatHeader,
@@ -515,11 +516,13 @@ export function setThinking(id: string, v: boolean): void {
     const next: Session = {
       ...s,
       thinking: v,
+      thinking_at: stamp(),
       working_label: v ? s.working_label : "Thinking",
     };
     if (v) {
       delete next.agent_status;
       delete next.turn_open;
+      delete next.turn_open_at;
       delete next.turn_dropped;
     }
     return next;
@@ -528,15 +531,23 @@ export function setThinking(id: string, v: boolean): void {
   scheduleMessages(id, "fact");
 }
 
-/** Record the server's statement about whether this chat has a turn of its OWN open. Written
- *  from the single-chat GET's `live` field (newest page only) and by the handler that settles a
- *  chat's turn; see `types.ts` `Session.turn_open`. */
-export function setTurnOpen(id: string, open: boolean): void {
+/** Record the server's statement about whether this chat has a turn of its OWN open, stamped `at`
+ *  (`handshake-busy.ts`): a statement older than the one held changes nothing. Written from the
+ *  single-chat GET's `live` field (newest page only, stamped at the GET's start) and by the handler
+ *  that settles a chat's turn; see `types.ts` `Session.turn_open`. */
+export function setTurnOpen(id: string, open: boolean, at = stamp()): void {
   const s = get(id);
-  if (s === undefined || s.turn_open === open) {
-    return; // no-op: do not churn the session signal on a repeated statement
+  if (s === undefined || (s.turn_open_at ?? 0) > at) {
+    return; // an older statement than the one held
   }
-  sessions.update(id, (prev) => ({ ...prev, turn_open: open }));
+  if (s.turn_open === open) {
+    // A repeated statement moves only its stamp, with no churn of the session signal; the transcript fact
+    // repaints what compares that stamp (the Bot row).
+    s.turn_open_at = at;
+    scheduleMessages(id, "fact");
+    return;
+  }
+  sessions.update(id, (prev) => ({ ...prev, turn_open: open, turn_open_at: at }));
   // Transcript fact: it feeds `turnLive`, which is the projection's liveness input.
   scheduleMessages(id, "fact");
 }
@@ -563,6 +574,21 @@ function hasOpenTurn(s: Session): boolean {
  *  derivation. */
 export function turnLive(s: Session): boolean {
   return hasOpenTurn(s) || s.turn_open === true || statesNoLiveness(s);
+}
+
+/** Whether a Bot's own turn is in flight, for its sidebar row: an open resident turn, else the
+ *  newer of the valid page statement (`turn_open`) and the valid handshake statement
+ *  (`handshake-busy.ts`). The chat dot keeps `turnLive`. A tracked read of the handshake. */
+export function botTurnLive(s: Session): boolean {
+  if (hasOpenTurn(s)) {
+    return true;
+  }
+  const said = handshakeStatement(s.id);
+  const at = s.turn_open_at ?? 0;
+  if (s.turn_open === undefined || at < voidLine() || (said !== undefined && said.at > at)) {
+    return said?.busy === true;
+  }
+  return s.turn_open;
 }
 
 /** Which chat's log holds this turn, or "" when no resident window does. The digest's

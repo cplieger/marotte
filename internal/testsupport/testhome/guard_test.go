@@ -84,7 +84,9 @@ func testBinaryDeps(t *testing.T) map[string][]string {
 // reachesByGraph reports whether p's test binary links workspace or bot.
 func reachesByGraph(p string, graph map[string][]string) bool {
 	return slices.Contains(homeDeps, p) || slices.ContainsFunc(graph[p], func(d string) bool {
-		return slices.Contains(homeDeps, d)
+		// go list -test names a package recompiled for the test binary "<path> [<pkg>.test]".
+		path, _, _ := strings.Cut(d, " [")
+		return slices.Contains(homeDeps, path)
 	})
 }
 
@@ -125,6 +127,9 @@ func TestEveryPackageThatReachesAHomeRunsUnderMain(t *testing.T) {
 // The walk judges a package by its test binary's whole graph: forges reaches workspace only through a package its
 // external tests import (wirespec), and nodeopts only through its own tests' imports.
 func TestTheWalkSeesAHomeReachedOnlyThroughTheTests(t *testing.T) {
+	if !reachesByGraph("x", map[string][]string{"x": {"github.com/cplieger/marotte/internal/bot [x.test]"}}) {
+		t.Error("a home package recompiled for the test binary is not seen")
+	}
 	graph := testBinaryDeps(t)
 	for _, p := range []string{"github.com/cplieger/marotte/internal/forges", "github.com/cplieger/marotte/internal/nodeopts"} {
 		if !reachesByGraph(p, graph) {
