@@ -662,6 +662,14 @@ func TestHookEntryIDs_CoverEveryFieldButEnabled(t *testing.T) {
 	if other := ids(`{"hooks":[{"name":"g","trigger":"Manual","timeout":60,"action":{"type":"command","command":"x"}}]}`)[0]; other == base {
 		t.Error("a different timeout kept the identity")
 	}
+	// Integers past float64's exact range are told apart, as their bytes are.
+	big := ids(`{"hooks":[{"name":"g","n":9007199254740992}]}`)[0]
+	if ids(`{"hooks":[{"name":"g","n":9007199254740993}]}`)[0] == big {
+		t.Error("two integers float64 rounds alike kept one identity")
+	}
+	if ids(`{"hooks":[{"name":"g","n":9007199254740992.0}]}`)[0] == big {
+		t.Error("a number written another way kept the identity")
+	}
 	if got := HookEntryIDs([]byte(`not json`)); got != nil {
 		t.Errorf("HookEntryIDs(not json) = %q, want nil", got)
 	}

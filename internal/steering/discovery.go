@@ -1,6 +1,7 @@
 package steering
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
@@ -275,8 +276,11 @@ func hookArray(data []byte) ([]json.RawMessage, bool) {
 
 // hookEntryID is one raw hooks-array entry's identity (HookEntryIDs), "" when it is not JSON.
 func hookEntryID(raw json.RawMessage) string {
+	// Numbers as written (json.Number): a float64 would round integers past 2^53 together.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 	var entry any
-	if json.Unmarshal(raw, &entry) != nil {
+	if dec.Decode(&entry) != nil {
 		return ""
 	}
 	if m, ok := entry.(map[string]any); ok {

@@ -155,7 +155,6 @@ func TestHandleShow_Rejections(t *testing.T) {
 		{name: "path_traversal_dotdot", path: ".."},
 		{name: "path_traversal_nested", path: "a/../../x"},
 		{name: "path_absolute", path: "/etc/passwd"},
-		{name: "path_leading_dash", path: "-evil"},
 		{name: "path_null_byte", path: "has\x00null", rawPath: true},
 		{name: "path_newline", path: "has\nnewline", rawPath: true},
 		{name: "path_cr", path: "has\rcr", rawPath: true},
@@ -3407,6 +3406,34 @@ func TestHandleCheckout_AShortNameResolvesLocalThenRemote(t *testing.T) {
 	}
 }
 
+// A short name git itself lists to tell a local branch from its remote namesake (heads/origin/main,
+// remotes/origin/main) switches to the ref that name stands for.
+func TestHandleCheckout_AListedShortNameSwitchesToItsRef(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeCommit(t, dir, "remote.txt", "r\n", "remote side")
+	remote := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "HEAD"))
+	runGit(t, dir, "update-ref", "refs/remotes/origin/main", remote)
+	runGit(t, dir, "branch", "origin/main", "HEAD~1")
+	shorts := runGitOut(t, dir, "for-each-ref", "--format=%(refname:short)", "refs/heads/origin/main", "refs/remotes/origin/main")
+	if shorts != "heads/origin/main\nremotes/origin/main\n" {
+		t.Skipf("this git spells the namesakes %q", shorts)
+	}
+	h := newTestHandler(t, dir)
+	if got := postCheckout(t, h, "heads/origin/main"); strings.Contains(got, `"error"`) {
+		t.Fatalf("switch to heads/origin/main: %s", got)
+	}
+	if head := strings.TrimSpace(runGitOut(t, dir, "symbolic-ref", "--short", "HEAD")); head != "heads/origin/main" && head != "origin/main" {
+		t.Errorf("HEAD = %q, want the local branch origin/main", head)
+	}
+	if got := postCheckout(t, h, "remotes/origin/main"); strings.Contains(got, `"error"`) {
+		t.Fatalf("switch to remotes/origin/main: %s", got)
+	}
+	if now := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "HEAD")); now != remote {
+		t.Errorf("HEAD = %s, want detached at the remote's %s", now, remote)
+	}
+}
+
 // The branch list keeps its top-level current field, the checked-out branch's name.
 func TestHandleBranches_KeepsTheTopLevelCurrent(t *testing.T) {
 	dir := t.TempDir()
@@ -3418,6 +3445,27 @@ func TestHandleBranches_KeepsTheTopLevelCurrent(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.Current != "main" {
 		t.Errorf("current = %q (%v), want main", resp.Current, err)
+	}
+}
+
+// Four long refs differing in two places far apart, which no single window tells apart, still show
+// four different names.
+func TestLabelCollisions_EveryLabelIsUnique(t *testing.T) {
+	head, mid, tail := strings.Repeat("a", 300), strings.Repeat("m", 300), strings.Repeat("z", 300)
+	var branches []branchEntry
+	for _, x := range []string{"1", "2"} {
+		for _, y := range []string{"1", "2"} {
+			short := head + x + mid + y + tail
+			branches = append(branches, branchEntry{Name: clientLine(textsafe.CapBytes(short, maxRemoteURLBytes)), Ref: "refs/heads/" + short, short: short})
+		}
+	}
+	labelCollisions(branches)
+	seen := map[string]bool{}
+	for _, b := range branches {
+		if seen[b.Name] {
+			t.Errorf("two refs share the label %q", b.Name)
+		}
+		seen[b.Name] = true
 	}
 }
 

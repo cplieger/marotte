@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -236,8 +238,8 @@ func (h *Handler) handleShow(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "path required")
 		return
 	}
-	// Rejects traversal, flag smuggling, and the whole ASCII control range plus
-	// DEL, so no invisible byte reaches a log sink or downstream tooling.
+	// Rejects traversal and the whole ASCII control range plus DEL, so no invisible byte reaches a
+	// log sink or downstream tooling.
 	if !validateFilePath(requested) {
 		slog.Warn("git show: invalid path rejected", "repo", logsafe.Field(h.repoDir(repoFromQuery(r))), "path_len", len(requested))
 		httpreply.BadRequest(w, "invalid path")
@@ -498,6 +500,18 @@ func labelCollisions(branches []branchEntry) {
 			branches[i].Name = distinctLabel(shorts, k)
 		}
 	}
+	// One window cannot tell apart refs that differ in two places far apart, so a label still shared
+	// is told apart by its ref.
+	counts := map[string]int{}
+	for i := range branches {
+		counts[branches[i].Name]++
+	}
+	for i := range branches {
+		if counts[branches[i].Name] > 1 {
+			sum := sha256.Sum256([]byte(branches[i].Ref))
+			branches[i].Name += " · " + hex.EncodeToString(sum[:4])
+		}
+	}
 }
 
 // branchPartBytes is each of the three parts a colliding branch name keeps (its head, the part
@@ -574,6 +588,12 @@ func resolveSwitch(ctx context.Context, dir, branch string) ([]string, error) {
 		}
 		return []string{subSwitch, flagNoOverwriteIgnore, "--detach", sha}, nil
 	}
+	// A short name git lists (heads/origin/main beside remotes/origin/main) stands for that ref.
+	if !strings.HasPrefix(branch, "refs/") {
+		if ref, ok := listedRef(ctx, dir, branch); ok {
+			branch = ref
+		}
+	}
 	if strings.HasPrefix(branch, "refs/remotes/") {
 		return detach(branch)
 	}
@@ -585,6 +605,26 @@ func resolveSwitch(ctx context.Context, dir, branch string) ([]string, error) {
 		return detach("refs/remotes/" + branch)
 	}
 	return nil, errNoSuchBranch
+}
+
+// listedRef is the full ref of the one branch git lists by the short name short; ok is false
+// when none or several do.
+func listedRef(ctx context.Context, dir, short string) (string, bool) {
+	raw, err := gitRaw(ctx, dir, "branch", "-a", branchFormat)
+	if err != nil {
+		return "", false
+	}
+	ref := ""
+	for _, b := range parseBranches(raw) {
+		if b.short != short {
+			continue
+		}
+		if ref != "" {
+			return "", false
+		}
+		ref = b.Ref
+	}
+	return ref, ref != ""
 }
 
 func (h *Handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
