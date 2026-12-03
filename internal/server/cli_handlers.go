@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -137,12 +136,11 @@ func (s *Server) readKiroSettingsList(ctx context.Context) map[string]string {
 // writeKiroSetting serves PUT /api/kiro-settings: one allowlisted key, one
 // validated value.
 func (s *Server) writeKiroSetting(w http.ResponseWriter, r *http.Request) {
-	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
 	var body struct {
 		Key   string `json:"key"`
 		Value string `json:"value"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
 		httpreply.BadRequest(w, "bad request")
 		return
 	}

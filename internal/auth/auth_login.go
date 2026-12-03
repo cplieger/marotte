@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -40,12 +39,11 @@ func validateRegion(v string) error {
 // parseLoginRequest decodes and validates the POST body, writing the error response itself and returning
 // ok=false. An empty body (the default Builder ID flow) yields zero values and ok=true.
 func parseLoginRequest(w http.ResponseWriter, r *http.Request) (provider, region string, ok bool) {
-	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
 	var body struct {
 		Provider string `json:"provider"`
 		Region   string `json:"region"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil && !errors.Is(err, io.EOF) {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			slog.Warn("login: body exceeds limit", "limit_bytes", httpserver.MaxJSONBody)
 			httpserver.WriteJSONStatus(w, http.StatusRequestEntityTooLarge, httpreply.ErrorJSON("request too large"))

@@ -336,3 +336,35 @@ func TestSettingsWrite_RefusesAnUnknownKey(t *testing.T) {
 		})
 	}
 }
+
+// A body holding a second JSON value after the patch is malformed: nothing of it is written, and
+// the 400 echoes neither value.
+func TestSettingsWrite_RefusesDataAfterThePatch(t *testing.T) {
+	config := t.TempDir()
+	s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: t.TempDir()}
+	patchSettings(t.Context(), t, s, `{"theme":"dark"}`)
+	path := filepath.Join(config, settings.Filename)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	for _, tc := range []struct{ name, body string }{
+		{"a second object", `{"theme":"light"} {"chat_awareness_mode":"consult"}`},
+		{"stray bytes", `{"theme":"light"} consult`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPatch, "/api/settings", strings.NewReader(tc.body)).WithContext(t.Context())
+			rec := httptest.NewRecorder()
+			s.handleSettingsWrite(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("PATCH %s = %d %s, want 400", tc.body, rec.Code, rec.Body)
+			}
+			if body := rec.Body.String(); strings.Contains(body, "light") || strings.Contains(body, "consult") {
+				t.Errorf("PATCH %s answered %s, want an error echoing neither value", tc.body, body)
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+				t.Errorf("config.json after the refused PATCH = %q (%v), want it unchanged %q", after, err, before)
+			}
+		})
+	}
+}

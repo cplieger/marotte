@@ -10,7 +10,6 @@ package command
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
@@ -304,9 +303,8 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httpreply.MethodNotAllowed(w, http.MethodPost)
 		return
 	}
-	httpserver.LimitBody(w, r, maxCommandBody)
 	var cmd marotte.ClientCommand
-	if err := json.NewDecoder(r.Body).Decode(&cmd); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, &cmd, maxCommandBody); err != nil {
 		if maxErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			slog.Warn("command body too large",
 				"limit", maxCommandBody, keyError, maxErr)

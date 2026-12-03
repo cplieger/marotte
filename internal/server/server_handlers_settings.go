@@ -162,11 +162,10 @@ func savedSteeringETag(r *http.Request, path string) string {
 }
 
 func handleSteeringPut(w http.ResponseWriter, r *http.Request, path string) {
-	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
 	var body struct {
 		Content string `json:"content"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
 		httpreply.BadRequest(w, "bad request")
 		return
 	}
@@ -283,9 +282,8 @@ func mergeSettingsPatch(dirs settings.AgentDirs, patch map[string]json.RawMessag
 // handleSettingsWrite merges the patch into config.json and answers the effective settings of
 // the document it committed, resolved as a GET resolves it.
 func (s *Server) handleSettingsWrite(w http.ResponseWriter, r *http.Request) {
-	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
 	var patch map[string]json.RawMessage
-	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, &patch, httpserver.MaxJSONBody); err != nil {
 		httpreply.BadRequest(w, "invalid json")
 		return
 	}
