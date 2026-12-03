@@ -1738,7 +1738,7 @@ describe("deleting a closed Bot from the History section", () => {
     const d = await askShown();
     expect(d.querySelector(".uip-ask-title")?.textContent).toBe("Delete this Bot?");
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 3 rules and anything in its memory folder, including a 12.5 KB memory file. It also deletes the workflow run it started.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 3 rules and anything in its memory folder, including a memory file of 12.5 KB when last read. It also deletes the workflow run it started.',
     );
     expect(opens(), "the press reopens nothing").toHaveLength(0);
     await answer("Delete");
@@ -1786,12 +1786,12 @@ describe("deleting a closed Bot from the History section", () => {
     [
       0,
       2048,
-      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder, including a 2.0 KB memory file.',
+      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder, including a memory file of 2.0 KB when last read.',
     ],
     [
       2,
       0,
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a 0 B memory file.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a memory file of 0 B when last read.',
     ],
     [
       0,
@@ -1817,7 +1817,7 @@ describe("deleting a closed Bot from the History section", () => {
     deleteFor("Inbox").click();
     await askShown();
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder, including a 4.0 KB memory file.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder, including a memory file of 4.0 KB when last read.',
     );
     await answer("Cancel");
     expect(deletes()).toHaveLength(0);

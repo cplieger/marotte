@@ -31,15 +31,21 @@ type pkg struct {
 	tests     []string
 }
 
-func modulePackages(t *testing.T) []pkg {
+func moduleRoot(t *testing.T) string {
 	t.Helper()
 	root, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}").Output()
 	if err != nil {
 		t.Fatalf("go list -m: %v", err)
 	}
+	return strings.TrimSpace(string(root))
+}
+
+func modulePackages(t *testing.T) []pkg {
+	t.Helper()
+
 	cmd := exec.Command("go", "list", "-f",
-		"{{.ImportPath}}\t{{.Dir}}\t{{join .Deps \" \"}}\t{{join .TestGoFiles \" \"}} {{join .XTestGoFiles \" \"}}", "./...")
-	cmd.Dir = strings.TrimSpace(string(root))
+		"{{.ImportPath}}\t{{.Dir}}\t{{join .Deps \" \"}} {{join .TestImports \" \"}} {{join .XTestImports \" \"}}\t{{join .TestGoFiles \" \"}} {{join .XTestGoFiles \" \"}}", "./...")
+	cmd.Dir = moduleRoot(t)
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("go list ./...: %v", err)
@@ -91,6 +97,31 @@ func TestEveryPackageThatReachesAHomeRunsUnderMain(t *testing.T) {
 	}
 }
 
+// The walk judges a package by what its tests import too: a test alone can reach a home through workspace or bot.
+func TestTheWalkReadsWhatTheTestsImport(t *testing.T) {
+	cmd := exec.Command("go", "list", "-f", "{{.ImportPath}}\t{{join .TestImports \" \"}} {{join .XTestImports \" \"}}", "./...")
+	cmd.Dir = moduleRoot(t)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list ./...: %v", err)
+	}
+	deps := map[string][]string{}
+	for _, p := range modulePackages(t) {
+		deps[p.path] = p.deps
+	}
+	for line := range strings.Lines(string(out)) {
+		f := strings.SplitN(strings.TrimRight(line, "\n"), "\t", 2)
+		if len(f) != 2 {
+			continue
+		}
+		for _, imp := range strings.Fields(f[1]) {
+			if !slices.Contains(deps[f[0]], imp) {
+				t.Errorf("%s: the walk misses its test import %s", f[0], imp)
+			}
+		}
+	}
+}
+
 // A test points a home variable only through Set or SetVar, which refuse a real directory outside the temporary
 // one and keep HOME, USERPROFILE and KIRO_HOME together.
 func TestNoTestSetsAHomeVariableItself(t *testing.T) {
@@ -118,6 +149,32 @@ func TestMainPointsTheHomeAtATemporaryDirectory(t *testing.T) {
 	}
 	if got, err := os.UserHomeDir(); err != nil || got != home {
 		t.Errorf("os.UserHomeDir() = %q, %v; want %q", got, err, home)
+	}
+}
+
+func TestSetRefusesAPathInTheDevelopersHomeMadeOrNot(t *testing.T) {
+	own := realHome
+	if own == "" || Under(resolve(own), resolve(os.TempDir())) {
+		t.Skip("the developer's home is unknown or under the temporary directory")
+	}
+	link := filepath.Join(t.TempDir(), "home-link")
+	if err := os.Symlink(own, link); err != nil {
+		t.Fatal(err)
+	}
+	for name, dir := range map[string]string{
+		"not made yet":                   filepath.Join(own, ".kiro", "testhome-not-made-yet"),
+		"a link from the temp dir to it": filepath.Join(link, ".kiro"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := &fatalRecorder{TB: t}
+			func() {
+				defer func() { _ = recover() }()
+				SetVar(tb, "KIRO_HOME", dir)
+			}()
+			if !tb.fataled {
+				t.Errorf("SetVar(KIRO_HOME, %q) accepted a path in the developer's home", dir)
+			}
+		})
 	}
 }
 

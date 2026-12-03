@@ -1360,6 +1360,23 @@ describe("loadMessages turn_open", () => {
     expect(mockSetTurnOpen).toHaveBeenCalledWith("c1", false);
   });
 
+  it("leaves a fact a handshake stated while the page was in flight", async () => {
+    seedSession("c1");
+    let release = (): void => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    answerPage("c1", { live: false });
+    const answered = mockApiGetTyped.getMockImplementation();
+    mockApiGetTyped.mockImplementationOnce(async (...args: unknown[]) => {
+      await held;
+      return (answered as (...a: unknown[]) => unknown)(...args);
+    });
+    const page = loadMessages("c1");
+    noteHandshake(true, ["c1"]);
+    release();
+    await page;
+    expect(handshakeBusy("c1"), "the handshake is newer than the read").toBe(true);
+  });
+
   it("settles the handshake's busy fact for the chat, a newer statement either way", async () => {
     for (const live of [true, false]) {
       seedSession("c1");

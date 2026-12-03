@@ -20,7 +20,7 @@ import {
   tabStatusFor,
   transcriptStale,
 } from "../store.js";
-import { observeStamp, _resetForTest as resetVersions } from "../subject-versions.js";
+import { observeStamp, _resetForTest as resetVersions, versionMap } from "../subject-versions.js";
 import {
   additionalDirectories,
   workspaceRoot,
@@ -42,11 +42,11 @@ import type * as RunStore from "../run-store.js";
 import type * as ApiClient from "../api-client.js";
 
 vi.mock("../store-load.js", () => ({
-  loadList: (signal?: AbortSignal) => mockLoadList(signal),
+  loadList: (signal?: AbortSignal, reconcile?: boolean) => mockLoadList(signal, reconcile),
   loadMessages: mockLoadMessages,
   scheduleListRetry: () => mockScheduleListRetry(),
 }));
-const mockLoadList = vi.fn((_signal?: AbortSignal) => Promise.resolve(true));
+const mockLoadList = vi.fn((_signal?: AbortSignal, _reconcile?: boolean) => Promise.resolve(true));
 const mockLoadMessages = vi.fn(() => Promise.resolve(true));
 // A spy, because the LADDER is store-load.test.ts's subject (it owns the reach gate, the delays and
 // the bound); what this file owns is that the door consults it and only on a failure.
@@ -486,17 +486,45 @@ describe("what the handshake says of a chat's own turn", () => {
     expect(handshakeBusy("b1")).toBe(true);
   });
 
-  it("drops an earlier connection's facts on a reconcile after an unstated handshake", () => {
-    fireConnected({ busy_chats: ["b1"] });
-    fireConnected({ busy_stated: false, busy_chats: [] });
-    fireReconcile("full:epoch");
-    expect(handshakeBusy("b1")).toBe(false);
-  });
+  // A new epoch's full reconcile can run before or after the new connection's hello: a fact stated under the old epoch
+  // goes either way, and only the new connection's stated set can stand.
+  describe("across a new epoch", () => {
+    const oldConnection = (): void => {
+      versionMap().bind("e1");
+      fireConnected({ busy_chats: ["b1"] });
+    };
 
-  it("keeps this connection's stated facts through its reconcile", () => {
-    fireConnected({ busy_chats: ["b1"] });
-    fireReconcile("full:epoch");
-    expect(handshakeBusy("b1")).toBe(true);
+    it("drops the old connection's facts on a reconcile before the new hello", () => {
+      oldConnection();
+      versionMap().bind("e2");
+      fireReconcile("full:epoch");
+      expect(handshakeBusy("b1")).toBe(false);
+      fireConnected({ busy_stated: false, busy_chats: [] });
+      expect(handshakeBusy("b1"), "an unstated hello restates nothing").toBe(false);
+    });
+
+    it("drops the old connection's facts on a reconcile after an unstated new hello", () => {
+      oldConnection();
+      versionMap().bind("e2");
+      fireConnected({ busy_stated: false, busy_chats: [] });
+      fireReconcile("full:epoch");
+      expect(handshakeBusy("b1")).toBe(false);
+    });
+
+    it("keeps the new connection's stated facts through its reconcile, whichever comes first", () => {
+      oldConnection();
+      versionMap().bind("e2");
+      fireConnected({ busy_chats: ["b2"] });
+      fireReconcile("full:epoch");
+      expect(handshakeBusy("b2")).toBe(true);
+      expect(handshakeBusy("b1")).toBe(false);
+    });
+
+    it("keeps the facts through a reconcile on the same epoch", () => {
+      oldConnection();
+      fireReconcile("must_refetch");
+      expect(handshakeBusy("b1")).toBe(true);
+    });
   });
 });
 
@@ -602,7 +630,8 @@ describe("BUS_RECONCILE handler", () => {
   it("passes the run's signal to the list read and the catalog read", () => {
     setSessions([makeSession("a")]);
     const signal = fireReconcile();
-    expect(mockLoadList).toHaveBeenCalledWith(signal);
+    // A reconcile follows a gap, so its rebuild drops the page liveness it would otherwise carry.
+    expect(mockLoadList).toHaveBeenCalledWith(signal, true);
     expect(mockFetchCatalog).toHaveBeenCalledWith({ signal });
   });
 

@@ -157,7 +157,7 @@ onBus(BUS_RECONCILE, ({ cause, signal }) => {
   console.warn(`[reconcile:${cause}] tore down`, sessions.length, "sessions");
   // No tab reconcile: app.ts re-reads the tab collection on this event. A failed list load leaves
   // rows the reconcile licensed dropping; `scheduleListRetry` decides whether the server failed.
-  void loadList(signal).then((ok) => {
+  void loadList(signal, true).then((ok) => {
     if (!ok) {
       scheduleListRetry();
     }

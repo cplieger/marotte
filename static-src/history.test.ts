@@ -817,7 +817,7 @@ describe("history: a Bot's row", () => {
     expect(loadBotDispatch).toHaveBeenCalledWith("c-bot-r");
     expect(confirmMock).toHaveBeenCalledWith({
       title: "Delete this Bot?",
-      body: '"Weekly report" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a 12.5 KB memory file. It also deletes the workflow run it started.',
+      body: '"Weekly report" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a memory file of 12.5 KB when last read. It also deletes the workflow run it started.',
       confirmLabel: "Delete",
       variant: "destructive",
     });
@@ -1125,7 +1125,7 @@ describe("history: a Bot's row", () => {
       expect(confirmMock).toHaveBeenCalledTimes(1);
     });
     expect(confirmMock.mock.calls[0]?.[0].body).toBe(
-      '"Weekly report" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a 12.5 KB memory file. It also deletes every workflow run it started, which marotte could not list.',
+      '"Weekly report" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a memory file of 12.5 KB when last read. It also deletes every workflow run it started, which marotte could not list.',
     );
   });
 
@@ -2250,6 +2250,17 @@ describe("history: the per-row delete", () => {
     await vi.waitFor(() => {
       expect(dispatch.mock.calls.length).toBeGreaterThan(before);
     });
+  });
+
+  it("re-reads the list once for a chat delete", async () => {
+    await render({ sessions: [ownedRow], runs: [] });
+    const before = dispatch.mock.calls.length;
+    document.querySelector<HTMLElement>("[data-history-delete]")!.click();
+    await vi.waitFor(() => {
+      expect(dispatch.mock.calls.length).toBeGreaterThan(before);
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(dispatch.mock.calls.length - before).toBe(1);
   });
 
   it("deletes nothing when the confirm is declined", async () => {

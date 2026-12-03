@@ -36,7 +36,7 @@ import { clearTurnState } from "./turn-teardown.js";
 import { newerRun } from "./run-order.js";
 import { framedSince, headerFrameMark } from "./header-frames.js";
 import { observeStamp } from "./subject-versions.js";
-import { settleHandshakeBusy } from "./handshake-busy.js";
+import { handshakeMark, settleHandshakeBusy } from "./handshake-busy.js";
 import { mergeOpenTails } from "./open-tails.js";
 import { settleWorkflowMessages, turnsInOrder } from "./workflow-delivery.js";
 import type { Entry, OpenEntry, SubjectStamp } from "./wire/types.gen.js";
@@ -496,8 +496,8 @@ let listRead: Promise<boolean> | null = null;
 
 /** `signal`, when given, is the revalidation's: it cancels this read beside the loader's own
  *  supersede-the-previous controller. */
-export function loadList(signal?: AbortSignal): Promise<boolean> {
-  const p = readChatList(signal);
+export function loadList(signal?: AbortSignal, reconcile = false): Promise<boolean> {
+  const p = readChatList(signal, reconcile);
   listRead = p;
   const settle = (): void => {
     // A superseded read settles after its successor stored its own promise.
@@ -509,7 +509,7 @@ export function loadList(signal?: AbortSignal): Promise<boolean> {
   return p;
 }
 
-async function readChatList(signal?: AbortSignal): Promise<boolean> {
+async function readChatList(signal: AbortSignal | undefined, reconcile: boolean): Promise<boolean> {
   listController?.abort();
   const controller = new AbortController();
   listController = controller;
@@ -582,8 +582,9 @@ async function readChatList(signal?: AbortSignal): Promise<boolean> {
       // network recovery reaches this rebuild.
       ...(existing?.agent_status !== undefined && { agent_status: existing.agent_status }),
       ...(existing?.turn_dropped !== undefined && { turn_dropped: existing.turn_dropped }),
-      // The newest page's liveness statement: a header states none, so the rebuild keeps it.
-      ...(existing?.turn_open !== undefined && { turn_open: existing.turn_open }),
+      // The newest page's liveness statement: a header states none, so the rebuild keeps it, except after a
+      // reconcile, whose gap may have swallowed the turn_closed that ended it.
+      ...(!reconcile && existing?.turn_open !== undefined && { turn_open: existing.turn_open }),
       // Residency describes the carried-over window of turns, so it travels with it: dropping it
       // here would make every reconnect read a loaded chat as never-loaded (or an evicted one as
       // fresh).
@@ -773,6 +774,7 @@ async function fetchPage(
   const path = `/api/chats/${seg(chatID)}${query === "" ? "" : `?${query}`}`;
   const heldAtRequest = new Set(beforeTurnID === undefined ? (get(chatID)?.turn_order ?? []) : []);
   const mark = headerFrameMark();
+  const stated = handshakeMark();
   const r = await apiGetTypedOrError(path, decodeChatGetResponseLocal, combined);
   if (combined.aborted) {
     releaseLoad(chatID, controller);
@@ -845,7 +847,7 @@ async function fetchPage(
       delete session.turn_open;
     } else {
       setTurnOpen(chatID, d.live);
-      settleHandshakeBusy(chatID);
+      settleHandshakeBusy(chatID, stated);
     }
     // A successful newest-page load is the ONE writer of `loaded`: the window is now the server's
     // answer, so an activation may trust it. An older-page prepend extends an already-trusted

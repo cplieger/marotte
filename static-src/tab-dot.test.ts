@@ -2895,6 +2895,24 @@ describe("a Bot row's meta follows its own turn", () => {
     expect(metaOf(row)).toBe("");
   });
 
+  it("reads idle after a reconnect whose stated handshake no longer names the Bot", async () => {
+    // The newest page said live; the turn closed in the gap; the reconcile's list rebuild is newer evidence.
+    const { loadList } = await import("./store-load.js");
+    const { noteHandshake } = await import("./handshake-busy.js");
+    const bot = idleOnlyBot("b1").bot;
+    setSessions([{ ...idleOnlyBot("b1"), turn_open: true }]);
+    const row = await openBot("b1");
+    expect(metaOf(row), "the page said live").toBe("");
+    noteHandshake(true, []);
+    mockApiGetTyped.mockResolvedValue({
+      chats: [{ ...headerWithOutcome("b1", "completed"), bot }],
+    });
+    await loadList(undefined, true);
+    await paint();
+    expect(get("b1")?.turn_open, "the reconcile rebuild drops the page statement").toBeUndefined();
+    expect(metaOf(row)).toBe("Due");
+  });
+
   it("never reads the stream's thinking latch as the Bot's turn", async () => {
     setSessions([idleOnlyBot("b1")]);
     openTurnIn("b1", "t1");

@@ -448,16 +448,17 @@ func TestCmdDeleteChat_RefusesAnInvalidImpact(t *testing.T) {
 	}
 }
 
-// A payload that does not decode is ignored, as it always was: the delete runs unchecked.
-func TestCmdDeleteChat_IgnoresAnUnreadablePayload(t *testing.T) {
-	h, c, d := newDeleteHost(t)
-	h.impact.work[d] = CloseWork{Turns: []CloseTurn{{ID: "t-d"}}}
+// A payload that does not decode is refused: a delete never runs on a request it could not read.
+func TestCmdDeleteChat_RefusesAnUnreadablePayload(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
 
-	if _, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"impact":"not an impact"}`)); err != nil {
-		t.Fatalf("cmdDeleteChat with an unreadable payload = %v, want the delete unchecked", err)
+	_, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"impact":"not an impact"}`))
+
+	if statusOf(err) != http.StatusBadRequest {
+		t.Fatalf("status = %d (%v), want 400", statusOf(err), err)
 	}
-	if _, ok := h.store.Get(t.Context(), c); ok {
-		t.Error("the record survived")
+	if _, ok := h.store.Get(t.Context(), c); !ok {
+		t.Error("an unreadable payload deleted the record")
 	}
 }
 
@@ -570,6 +571,11 @@ func TestCmdDeleteChat_RefusesAPreconditionItCannotRead(t *testing.T) {
 		"a version with no record":    `{"spec_version":4}`,
 		"a record with no version":    `{"created_at":1700000000000}`,
 		"a mistyped record beside it": `{"spec_version":4,"created_at":"x"}`,
+		"a null version":              `{"spec_version":null}`,
+		"both null":                   `{"spec_version":null,"created_at":null}`,
+		"another case, mistyped":      `{"Spec_Version":"nope"}`,
+		"another case, null":          `{"CREATED_AT":null,"spec_version":4}`,
+		"another case, both null":     `{"Spec_Version":null,"Created_At":null}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, c, _ := newDeleteHost(t)

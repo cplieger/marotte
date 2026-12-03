@@ -821,8 +821,9 @@ function buildDeleteButton(row: HistoryRow, refresh: () => void): HTMLElement | 
       "aria-label": `Delete ${row.title}`,
       "data-tooltip": "Delete",
       onclick: () => {
+        // A chat's delete refreshes through its onGone, a later Retry's included.
         void deleteRow(row, refresh).then((gone) => {
-          if (gone) {
+          if (gone && row.kind === "run") {
             refresh();
           }
         });

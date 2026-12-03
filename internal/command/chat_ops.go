@@ -87,13 +87,8 @@ func openedResponse(opened *ChatOpened, extra map[string]any) any {
 // a payload impact against the chats under the deleted chat's tabs.
 func cmdDeleteChat(ctx context.Context, mem *Membership, cmd *marotte.ClientCommand) (any, error) {
 	var p marotte.CloseTabCommand
-	if len(cmd.Payload) > 0 && json.Unmarshal(cmd.Payload, &p) != nil {
-		// Optional; an unreadable one is ignored rather than refused, since the subject is the envelope's chat id,
-		// unless it names a Bot precondition, which a delete must never drop.
-		if namesBotCheck(cmd.Payload) {
-			return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
-		}
-		p = marotte.CloseTabCommand{}
+	if len(cmd.Payload) > 0 && (json.Unmarshal(cmd.Payload, &p) != nil || namesNullCheck(cmd.Payload)) {
+		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
 	if (p.SpecVersion == nil) != (p.CreatedAt == nil) {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
@@ -114,15 +109,19 @@ func cmdDeleteChat(ctx context.Context, mem *Membership, cmd *marotte.ClientComm
 	return responseOK, nil
 }
 
-// namesBotCheck reports whether a delete_chat payload that did not decode still names a Bot precondition key.
-func namesBotCheck(payload json.RawMessage) bool {
+// namesNullCheck reports whether a delete_chat payload names a Bot precondition key as null, which decodes as absent:
+// encoding/json binds a key whatever its case, so the match ignores case as the decode does.
+func namesNullCheck(payload json.RawMessage) bool {
 	var keys map[string]json.RawMessage
 	if json.Unmarshal(payload, &keys) != nil {
 		return false
 	}
-	_, version := keys["spec_version"]
-	_, created := keys["created_at"]
-	return version || created
+	for key, value := range keys {
+		if (strings.EqualFold(key, "spec_version") || strings.EqualFold(key, "created_at")) && string(value) == "null" {
+			return true
+		}
+	}
+	return false
 }
 
 // cmdCancel stops the run entry its target names (RunView.Cancel when absent): a live turn starting or running,

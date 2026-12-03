@@ -41,7 +41,7 @@ function botHoldings(setup: BotSetup | null): string {
   const file =
     setup.memory_file === undefined
       ? ""
-      : `, including a ${formatSize(setup.memory_file.bytes)} memory file`;
+      : `, including a memory file of ${formatSize(setup.memory_file.bytes)} when last read`;
   return rules === 0
     ? ` Deleting removes anything in this Bot's memory folder${file}.`
     : ` Deleting removes this Bot's ${String(rules)} ${rules === 1 ? "rule" : "rules"} and anything in its memory folder${file}.`;

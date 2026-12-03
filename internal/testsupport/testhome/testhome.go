@@ -56,9 +56,9 @@ func Run(run func() int) int {
 	return run()
 }
 
-// Set points HOME, USERPROFILE and KIRO_HOME (home's .kiro) at home for t. A home inside the developer's own home fails
-// t, since a test could then write there; one under the temporary directory, or an empty, relative or missing one, is
-// a fake home.
+// Set points HOME, USERPROFILE and KIRO_HOME (home's .kiro) at home for t. A path inside the developer's own home that
+// is not under the temporary directory fails t, made yet or not, links resolved; an empty or relative one is allowed,
+// since a home must be absolute for marotte to write below it.
 func Set(t testing.TB, home string) {
 	t.Helper()
 	refuseReal(t, home)
@@ -85,14 +85,39 @@ func vars(home string) map[string]string {
 
 func refuseReal(t testing.TB, dir string) {
 	t.Helper()
-	if !filepath.IsAbs(dir) || Under(dir, os.TempDir()) {
+	if !filepath.IsAbs(dir) {
 		return
 	}
-	if _, err := os.Stat(dir); err != nil {
+	resolved := resolve(dir)
+	if Under(resolved, resolve(os.TempDir())) {
 		return
 	}
-	if realHome == "" || Under(dir, realHome) {
-		t.Fatalf("testhome: %q is a real directory in the developer's home %q", dir, realHome)
+	if realHome == "" {
+		if _, err := os.Stat(dir); err == nil {
+			t.Fatalf("testhome: %q is a real directory and the developer's home is unknown", dir)
+		}
+		return
+	}
+	if Under(resolved, resolve(realHome)) {
+		t.Fatalf("testhome: %q is in the developer's home %q", dir, realHome)
+	}
+}
+
+// resolve is dir with the links in its longest existing prefix resolved, so a link under the temporary directory that
+// points into the home is judged by where it points.
+func resolve(dir string) string {
+	dir = filepath.Clean(dir)
+	rest := ""
+	for {
+		if target, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(target, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return filepath.Join(dir, rest)
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
 	}
 }
 
