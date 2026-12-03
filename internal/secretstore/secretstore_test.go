@@ -683,6 +683,47 @@ func TestBeginGenerationKeepsTheGrant(t *testing.T) {
 	none.BeginGeneration(0)
 }
 
+// TestEndGenerationRefusesTheEndedEnginesLaterRequests pins that an engine that exited reads and writes nothing
+// before the next one begins, that its memory half goes with it, and that a late end leaves a newer generation alone.
+func TestEndGenerationRefusesTheEndedEnginesLaterRequests(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	s.BeginGeneration(1)
+	for _, k := range []string{realKey, keyOf("verifier")} {
+		if err := s.Set(ctx, 1, k, "v"); err != nil {
+			t.Fatalf("Set(%q) error = %v", k, err)
+		}
+	}
+
+	s.EndGeneration(1)
+
+	if _, ok := s.Get(1, realKey); ok {
+		t.Error("Get(grant) from the ended generation ok = true, want a miss")
+	}
+	if err := s.Set(ctx, 1, grantKey(7), "late"); !errors.Is(err, ErrEndedGeneration) {
+		t.Errorf("Set(grant) from the ended generation error = %v, want ErrEndedGeneration", err)
+	}
+	if err := s.Delete(ctx, 1, realKey); !errors.Is(err, ErrEndedGeneration) {
+		t.Errorf("Delete(grant) from the ended generation error = %v, want ErrEndedGeneration", err)
+	}
+	s.BeginGeneration(2)
+	if _, ok := s.Get(2, grantKey(7)); ok {
+		t.Error("the ended generation's late write reached the next generation")
+	}
+	if v, ok := s.Get(2, realKey); !ok || v != "v" {
+		t.Errorf("Get(grant) in the next generation = (%q, %v), want the grant kept", v, ok)
+	}
+	if _, ok := s.Get(2, keyOf("verifier")); ok {
+		t.Error("the ended generation's verifier reached the next generation")
+	}
+	s.EndGeneration(1)
+	if err := s.Set(ctx, 2, keyOf("verifier"), "next"); err != nil {
+		t.Errorf("Set in generation 2 after a late end of 1 error = %v, want nil", err)
+	}
+	var none *Store
+	none.EndGeneration(1)
+}
+
 // TestIdentityProviderSessionSurvivesAnEngineGeneration pins that the organization session outlives its engine as a
 // server's grant does: kiro-cli's own TUI keeps it on disk, so losing it would force a browser sign-in every restart.
 func TestIdentityProviderSessionSurvivesAnEngineGeneration(t *testing.T) {

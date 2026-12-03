@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/secretstore"
@@ -490,6 +491,83 @@ func TestSecretRequestFromAnEndedGenerationTouchesNothing(t *testing.T) {
 	}
 	if v := gotSecret(t, src, 8); v == nil || *v != "rotated" {
 		t.Errorf("the next generation's client secret = %v, want %q", v, "rotated")
+	}
+}
+
+// TestSecretRequestWhileTheEngineIsDownTouchesNothing pins that a generation's request handled after its engine
+// exited, or after its Start failed, while the supervisor backs off and no engine runs, reads and writes nothing, so
+// no durable change of an ended engine reaches the next one.
+func TestSecretRequestWhileTheEngineIsDownTouchesNothing(t *testing.T) {
+	t.Parallel()
+	for _, failedStart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "exited", true: "start failed"}[failedStart], func(t *testing.T) {
+			t.Parallel()
+			src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+			cs := newTestChatStore()
+			h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()))
+			cs.wire(h)
+			t.Cleanup(func() { shutdownHub(t, h) })
+			awaitBoot(h)
+
+			before := len(src.lane.answeredIDs())
+			h.engineFrame(ownerEngine(t, h), secretRequest(t, 1, methodKiroSecretStore, map[string]string{"key": probeKey, "value": "grant"}))
+			awaitAnswers(t, src, before, 1)
+			slept, wake := make(chan struct{}, 1), make(chan struct{})
+			h.engine.sleep = func(ctx context.Context, _ time.Duration) bool {
+				slept <- struct{}{}
+				select {
+				case <-wake:
+					return true
+				case <-ctx.Done():
+					return false
+				}
+			}
+			// The first generation's end respawns at once; the second end backs off.
+			var ended engineHandle
+			if failedStart {
+				src.mu.Lock()
+				src.startErr = errors.New("initialize failed")
+				src.mu.Unlock()
+				src.current().crash()
+				ended = guardedEngine{waitGenerations(t, src, 2)}
+			} else {
+				src.current().crash()
+				waitGenerations(t, src, 2)
+				waitReady(t, h.engine, 2)
+				ended = ownerEngine(t, h)
+				src.current().crash()
+			}
+			select {
+			case <-slept:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Setup: the supervisor never backed off")
+			}
+
+			before = len(src.lane.answeredIDs())
+			h.engineFrame(ended, secretRequest(t, 2, methodKiroSecretStore, map[string]string{"key": probeKey, "value": "stale"}))
+			h.engineFrame(ended, secretRequest(t, 3, methodKiroSecretGet, map[string]string{"key": probeKey}))
+			awaitAnswers(t, src, before, 2, 3)
+			if r, _ := src.lane.responseTo(2); r.err == nil {
+				t.Error("the down engine's store answered {}, want an error")
+			}
+			if v := gotSecret(t, src, 3); v != nil {
+				t.Errorf("the down engine read the grant %q, want null", *v)
+			}
+
+			src.mu.Lock()
+			src.startErr = nil
+			src.mu.Unlock()
+			n := src.generations()
+			close(wake)
+			waitGenerations(t, src, n+1)
+			waitReady(t, h.engine, uint64(n+1))
+			before = len(src.lane.answeredIDs())
+			h.engineFrame(ownerEngine(t, h), secretRequest(t, 4, methodKiroSecretGet, map[string]string{"key": probeKey}))
+			awaitAnswers(t, src, before, 4)
+			if v := gotSecret(t, src, 4); v == nil || *v != "grant" {
+				t.Errorf("the next generation's grant = %v, want %q", v, "grant")
+			}
+		})
 	}
 }
 

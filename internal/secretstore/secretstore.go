@@ -7,7 +7,7 @@
 // (the PKCE verifier, the discovery state, any kind KAS adds later) is held in memory until
 // BeginGeneration, the lifetime KAS gives it with no client storage, so a spent verifier or a
 // stale authorization server never outlives its engine. Every request names the engine generation
-// it came from, and one from an ended generation reads and writes nothing.
+// it came from, and one from a generation that was replaced or exited reads and writes nothing.
 //
 // The grant lives in one file, <configDir>/mcp-secrets.json, mode 0600, written atomically:
 // `{"secrets": {"<key>": "<base64 value>"}}`. Base64 round-trips values byte-exactly; it is an
@@ -59,7 +59,7 @@ const (
 // store is full.
 var errTooLarge = errors.New("secretstore: value rejected (over limit)")
 
-// ErrEndedGeneration refuses a write from an engine generation BeginGeneration has since replaced.
+// ErrEndedGeneration refuses a write from an engine generation that exited or BeginGeneration has since replaced.
 var ErrEndedGeneration = errors.New("secretstore: the engine generation that asked has ended")
 
 // durableKey matches the keys that persist: a server's client registration, its record that the server refused
@@ -83,9 +83,10 @@ type Store struct {
 	// signIn holds every other key, never written.
 	signIn map[string]string
 	path   string
-	// gen is the engine generation BeginGeneration last admitted, 0 before it.
-	gen uint64
-	mu  sync.RWMutex
+	// gen is the engine generation BeginGeneration last admitted, 0 before it; ended is set once EndGeneration ended it.
+	gen   uint64
+	mu    sync.RWMutex
+	ended bool
 }
 
 // New opens (or creates) the store under configDir. A missing file is the first-run state;
@@ -175,7 +176,7 @@ func (s *Store) moveCorruptAside(cause error) {
 func (s *Store) Get(gen uint64, key string) (string, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if gen != s.gen {
+	if !s.admitsLocked(gen) {
 		return "", false
 	}
 	if durableKey.MatchString(key) {
@@ -198,7 +199,7 @@ func (s *Store) Set(ctx context.Context, gen uint64, key, value string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if gen != s.gen {
+	if !s.admitsLocked(gen) {
 		return ErrEndedGeneration
 	}
 	if !durableKey.MatchString(key) {
@@ -231,7 +232,7 @@ func (s *Store) Set(ctx context.Context, gen uint64, key, value string) error {
 func (s *Store) Delete(ctx context.Context, gen uint64, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if gen != s.gen {
+	if !s.admitsLocked(gen) {
 		return ErrEndedGeneration
 	}
 	if !durableKey.MatchString(key) {
@@ -259,9 +260,28 @@ func (s *Store) BeginGeneration(gen uint64) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.gen = gen
+	s.gen, s.ended = gen, false
 	clear(s.signIn)
 }
+
+// EndGeneration ends engine generation gen once its engine exited or failed to start: its later requests read and
+// write nothing, and the keys held in memory go. A generation BeginGeneration already replaced is left alone. Safe
+// on a nil Store.
+func (s *Store) EndGeneration(gen uint64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if gen != s.gen {
+		return
+	}
+	s.ended = true
+	clear(s.signIn)
+}
+
+// admitsLocked reports whether generation gen may read and write. Caller holds s.mu.
+func (s *Store) admitsLocked(gen uint64) bool { return gen == s.gen && !s.ended }
 
 // identityProviderKeyPrefix opens every key KAS derives for the organization provider.
 const identityProviderKeyPrefix = "kiro.mcp.idp."
