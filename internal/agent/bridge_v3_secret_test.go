@@ -429,3 +429,59 @@ func TestSecretRequestFromAnEndedGenerationTouchesNothing(t *testing.T) {
 		t.Errorf("the next generation's client secret = %v, want %q", v, "rotated")
 	}
 }
+
+// TestSecretRequestThroughTheOwnersHandlesAnswersItsGeneration pins that the handles the owner hands out, the
+// guarded engine attach receives and a chat's guarded session, ask the store as their own generation: a grant stored
+// through them is read back.
+func TestSecretRequestThroughTheOwnersHandlesAnswersItsGeneration(t *testing.T) {
+	t.Parallel()
+	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+	cs := newTestChatStore()
+	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()))
+	cs.wire(h)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	awaitBoot(h)
+
+	eng, _ := h.engine.current()
+	if _, ok := eng.(guardedEngine); !ok {
+		t.Fatalf("the owner's engine is %T, want guardedEngine", eng)
+	}
+	before := len(src.lane.answeredIDs())
+	h.engineFrame(eng, secretRequest(t, 1, methodKiroSecretStore, map[string]string{"key": probeKey, "value": "grant"}))
+	awaitAnswers(t, src, before, 1)
+	if r, _ := src.lane.responseTo(1); r.err != nil {
+		t.Fatalf("the engine lane's store answered %v, want {}", r.err)
+	}
+	before = len(src.lane.answeredIDs())
+	h.engineFrame(eng, secretRequest(t, 2, methodKiroSecretGet, map[string]string{"key": probeKey}))
+	awaitAnswers(t, src, before, 2)
+	if v := gotSecret(t, src, 2); v == nil || *v != "grant" {
+		t.Fatalf("the engine lane read %v, want %q", v, "grant")
+	}
+
+	const chatID marotte.ChatID = "c1"
+	openChat(t, h, chatID)
+	sb := h.bridge.mgr.get(chatID)
+	if sb == nil {
+		t.Fatal("the chat has no shared bridge")
+	}
+	g, ok := sb.session().(guardedSession)
+	if !ok {
+		t.Fatalf("the chat's session is %T, want guardedSession", sb.session())
+	}
+	lane := g.engineSession.(*fakeBridge)
+	for i, origin := range []acpResponder{g, sb} {
+		id := int64(10 + i)
+		msg := secretRequest(t, id, methodKiroSecretGet, map[string]string{"key": probeKey})
+		if !h.inbound.handleKiroSecretRequest(t.Context(), chatID, origin, msg) {
+			t.Fatalf("origin %T: the get was not claimed", origin)
+		}
+		r, ok := lane.responseTo(id)
+		if !ok {
+			t.Fatalf("origin %T: the get was never answered", origin)
+		}
+		if body, _ := r.result.(secretGetBody); body.Value == nil || *body.Value != "grant" {
+			t.Errorf("origin %T: the chat lane read %v, want %q", origin, body.Value, "grant")
+		}
+	}
+}

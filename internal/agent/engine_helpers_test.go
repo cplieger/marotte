@@ -364,6 +364,9 @@ func (e *fakeEngine) open(ctx context.Context, o *marotte.SessionOpts, attach fu
 	if r, ok := s.(interface{ reopen() }); ok {
 		r.reopen()
 	}
+	if g, ok := s.(interface{ openedBy(gen uint64) }); ok {
+		g.openedBy(e.gen)
+	}
 	if attach != nil {
 		if err := attach(s); err != nil {
 			// The real door writes nothing for a refused attach and closes its handle.

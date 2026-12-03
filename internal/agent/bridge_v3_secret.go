@@ -56,8 +56,8 @@ type secretGetBody struct {
 }
 
 // Synchronous: KAS can store and immediately get on the connect path. The store answers for origin's engine
-// generation only, since a request can be handled after the next generation began; an origin naming none asks as
-// generation 0, which the engine owner never starts.
+// generation only, since a request can be handled after the next generation began; an origin naming none (a test's
+// bare responder) asks as generation 0, which the engine owner never starts.
 func (in *inbound) handleKiroSecretRequest(ctx context.Context, chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse) bool {
 	var gen uint64
 	if g, ok := origin.(generationOrigin); ok {
