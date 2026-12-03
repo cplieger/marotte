@@ -54,3 +54,41 @@ func TestMergeEntries_ATrailingLostAttemptsHookGoesToACarrierAfterTheTurn(t *tes
 		t.Errorf("a second merge changed the transcript:\nfirst:\n%s\nsecond:\n%s", dumpMerged(merged), dumpMerged(again))
 	}
 }
+
+// TestMergeEntries_AReplayedHookARevertedTurnHoldsStaysReverted pins that a hook card the record holds only in a
+// reverted turn is never restored into a surviving turn or a carrier, though KAS replays it ahead of the next prompt.
+func TestMergeEntries_AReplayedHookARevertedTurnHoldsStaysReverted(t *testing.T) {
+	t.Parallel()
+	blocked := recTurn(t, "T0",
+		openRow("T0", 1, &marotte.EntryPrompt{ID: "m-0", Text: "blocked"}),
+		hookRow("hook-0", marotte.ToolFailed),
+		closeRow("T0:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeFailed, FailureKind: marotte.FailureKindPromptBlocked}),
+	)
+	blocked.Reverted = true
+	record := []recordTurn{blocked, recTurn(t, "T1",
+		openRow("T1", 1, &marotte.EntryPrompt{ID: "m-1", Text: "go"}),
+		bindRow("T1:e1", "kas-1", "sid-1"),
+		hookRow("hook-1", marotte.ToolCompleted),
+		textRow("S", "", "answer"),
+		liveClose("T1:e2", marotte.TurnOutcomeCompleted, "end_turn"),
+	)}
+	proj := projTurn(t, "P1",
+		hookRow("hook-0", marotte.ToolFailed),
+		hookRow("hook-1", marotte.ToolCompleted),
+		openRow("P1", 0, &marotte.EntryPrompt{ID: "kas-1", Text: "go"}),
+		textRow("S", "", "answer"),
+		closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+	)
+	const gate = "/w/.kiro/hooks/gate.json#hook-0"
+	proj.HooksBefore = []translate.ReplayedHook{{CardID: "hook-0", HookID: gate}, {CardID: "hook-1", HookID: gate}}
+
+	merged, _ := mergeEntries(record, []translate.ProjectedTurn{proj}, "sid-1")
+	for i := range merged {
+		if merged[i].Reverted {
+			continue
+		}
+		if got := idsOfKind(merged[i].Entries, marotte.EntryKindToolCall); slices.Contains(got, "hook-0") {
+			t.Errorf("surviving turn %s holds the reverted turn's card:\n%s", merged[i].Entries[0].Turn, dumpMerged(merged))
+		}
+	}
+}

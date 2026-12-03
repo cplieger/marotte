@@ -86,16 +86,17 @@ func turnOpenOf(entries []marotte.Entry) (marotte.EntryTurnOpen, bool) {
 // Pure. sid scopes pairing rule one: a turn_bind naming another session falls to rule two.
 func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid string) (merged []mergedTurn, changed bool) {
 	recPartner, projPartner := pairTurns(record, projected, sid)
+	dropped := ownedElsewhere(record, projected, projPartner, sid)
 	carried := carriedSteerKeys(record)
 	recorded := recordedHookTurns(record)
 	// An unpaired projected turn goes right after the nearest paired record turn before it in KAS
 	// order, else at the head. Only a paired turn has a KAS position, which puts a resumed
 	// session's history ahead of the prompt that opened it. A record turn holding one of the
 	// turn's pre-prompt hook cards ran before it too: a blocked attempt has no KAS turn.
-	buckets, anchors := projectedAnchors(projected, projPartner, recorded)
+	buckets, anchors := projectedAnchors(projected, projPartner, dropped, recorded)
 	hooks := planReplayedHooks(&hookWindow{
 		record: record, projected: projected, recPartner: recPartner,
-		projPartner: projPartner, anchors: anchors, recorded: recorded,
+		projPartner: projPartner, anchors: anchors, recorded: recorded, dropped: dropped,
 	})
 	for id := range hooks.moved {
 		carried[id] = struct{}{}
@@ -143,14 +144,18 @@ func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid 
 // headAnchor is projectedAnchors' bucket for the turns that go ahead of every record turn.
 const headAnchor = -1
 
-// projectedAnchors buckets each unpaired projected turn under the record turn it follows, and answers each one's anchor.
-func projectedAnchors(projected []translate.ProjectedTurn, projPartner map[int]int, recorded map[string]int) (buckets map[int][]int, anchors []int) {
+// projectedAnchors buckets each unpaired projected turn not dropped under the record turn it follows, and answers each
+// one's anchor.
+func projectedAnchors(projected []translate.ProjectedTurn, projPartner map[int]int, dropped map[int]bool, recorded map[string]int) (buckets map[int][]int, anchors []int) {
 	buckets = make(map[int][]int, len(projected))
 	anchors = make([]int, len(projected))
 	anchor := headAnchor
 	for j := range projected {
 		if rec, paired := projPartner[j]; paired {
 			anchor = rec
+			continue
+		}
+		if dropped[j] {
 			continue
 		}
 		anchor = max(anchor, hookAnchor(projected[j].HooksBefore, recorded))
@@ -338,7 +343,7 @@ func replayHoldsUnrecordedWake(record []recordTurn, projected []translate.Projec
 			continue
 		}
 		if held == nil {
-			held = recordedIDs(record)
+			held = recordedIDs(record, func(*recordTurn) bool { return true })
 		}
 		if unrecordedTurn(projected[j].Entries, held) {
 			return true
@@ -347,10 +352,14 @@ func replayHoldsUnrecordedWake(record []recordTurn, projected []translate.Projec
 	return false
 }
 
-// recordedIDs is every id the record holds that a replay can name: entry ids, say ids and KAS turn ids.
-func recordedIDs(record []recordTurn) map[string]struct{} {
+// recordedIDs is every id the record turns include admits hold that a replay can name: entry ids, say ids and KAS
+// turn ids.
+func recordedIDs(record []recordTurn, include func(*recordTurn) bool) map[string]struct{} {
 	held := make(map[string]struct{})
 	for i := range record {
+		if !include(&record[i]) {
+			continue
+		}
 		for k := range record[i].Entries {
 			e := &record[i].Entries[k]
 			held[e.ID] = struct{}{}
@@ -364,14 +373,49 @@ func recordedIDs(record []recordTurn) map[string]struct{} {
 }
 
 // unrecordedTurn reports whether a projected turn carries KAS-minted content and the record holds none of its ids.
-// Steering boxes and hook cards are skipped as in firstContentKey.
 func unrecordedTurn(entries []marotte.Entry, held map[string]struct{}) bool {
-	if open, ok := turnOpenOf(entries); ok && open.KASTurnID != "" {
-		if _, found := held[open.KASTurnID]; found {
-			return false
+	shares, content := heldContent(entries, held)
+	return content && !shares
+}
+
+// ownedElsewhere is each unpaired projected turn the record already holds under another turn, never inserted: one
+// sharing a stable id with a surviving record turn is a pairing miss, and one a reverted turn owns (by tag, KAS turn
+// id, prompt id or a stable id) was rewound, which a replay taken after the rewind still holds.
+func ownedElsewhere(record []recordTurn, projected []translate.ProjectedTurn, projPartner map[int]int, sid string) map[int]bool {
+	surviving := recordedIDs(record, func(r *recordTurn) bool { return !r.Reverted })
+	reverted := recordedIDs(record, func(r *recordTurn) bool { return r.Reverted })
+	for i := range record {
+		if record[i].Reverted {
+			reverted[record[i].Entries[0].Turn] = struct{}{}
+			reverted[boundPromptID(record[i].Entries, sid)] = struct{}{}
 		}
 	}
-	content := false
+	delete(reverted, "")
+	keys := projectedTurnKeys(projected)
+	dropped := make(map[int]bool)
+	for j := range projected {
+		if _, paired := projPartner[j]; paired {
+			continue
+		}
+		_, byTag := reverted[keys[j].tag]
+		_, byPrompt := reverted[keys[j].prompt]
+		inSurviving, _ := heldContent(projected[j].Entries, surviving)
+		inReverted, _ := heldContent(projected[j].Entries, reverted)
+		if byTag || byPrompt || inSurviving || inReverted {
+			dropped[j] = true
+		}
+	}
+	return dropped
+}
+
+// heldContent reports whether held names a projected turn's KAS turn id or one of its content ids, and whether the turn
+// has content. Steering boxes and hook cards are skipped as in firstContentKey.
+func heldContent(entries []marotte.Entry, held map[string]struct{}) (shares, content bool) {
+	if open, ok := turnOpenOf(entries); ok && open.KASTurnID != "" {
+		if _, found := held[open.KASTurnID]; found {
+			return true, false
+		}
+	}
 	for i := range entries {
 		var id string
 		switch entries[i].Kind {
@@ -386,11 +430,11 @@ func unrecordedTurn(entries []marotte.Entry, held map[string]struct{}) bool {
 			continue
 		}
 		if _, found := held[id]; found {
-			return false
+			return true, true
 		}
 		content = true
 	}
-	return content
+	return false, content
 }
 
 // A failure is returned: swallowing it recreates the loop.
@@ -593,7 +637,7 @@ func projectedTurnKeys(projected []translate.ProjectedTurn) []turnKeys {
 	return keys
 }
 
-// A duplicate projected key pairs only the first; inserting is the recoverable answer.
+// A duplicate projected key pairs only the first; ownedElsewhere decides whether the repeat is inserted.
 func pairOnKey(recKeys, projKeys []turnKeys, recPartner, projPartner map[int]int, key func(turnKeys) string) {
 	byKey := firstByKey(projKeys, key)
 	for i := range recKeys {

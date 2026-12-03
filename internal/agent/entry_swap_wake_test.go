@@ -158,3 +158,62 @@ func TestSwapMerged_AReplayedWakeTheRecordLacksMakesTheMergeRun(t *testing.T) {
 		})
 	}
 }
+
+// survivingTexts is the text rows a reopened log shows, the view a client reads after the rewrite.
+func (f *swapFixture) survivingTexts() []string {
+	f.t.Helper()
+	f.reopen()
+	entries, err := f.log.All()
+	if err != nil {
+		f.t.Fatalf("All(): %v", err)
+	}
+	return textsOf(f.t, entries)
+}
+
+// A genuinely new wake opens the merge, but only that turn is inserted: a projected turn the record already holds under
+// another turn (one of its ids is recorded, or it is a reverted turn's replay) stays out of the surviving view.
+func TestSwapMerged_ANewWakeAdmitsOnlyItsOwnTurn(t *testing.T) {
+	t.Parallel()
+	wake := entryRow{kind: marotte.EntryKindTurnWake, id: "P2:wake", payload: marotte.EntryTurnWake{Reason: marotte.WakeReasonJobCheckIn}}
+	done := closeRow("P:close", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"})
+	newWake := projTurn(t, "P2", openRow("P2", 0, nil), wake, textRow("W2", "", "checked in again"), done)
+	t.Run("an unpaired turn sharing a recorded id", func(t *testing.T) {
+		t.Parallel()
+		f := newSwapFixture(t)
+		f.oneClosedTurn("S")
+		projected := []translate.ProjectedTurn{
+			projTurn(t, "P0", openRow("P0", 0, nil), textRow("S", "", "half an answer"), done),
+			projTurn(t, "P1", openRow("P1", 0, nil), textRow("W", "", "a duplicate"), textRow("S", "", "x"), done),
+			newWake,
+		}
+		if _, err := swapMerged(t.Context(), &swapRequest{
+			Log: f.log, Header: f.header, Record: f.record(),
+			Projected: projected, SessionID: "sid-1", Snapshot: f.snapshot(),
+		}); err != nil {
+			t.Fatalf("swapMerged: %v", err)
+		}
+		if got, want := f.survivingTexts(), []string{"half an answer", "checked in again"}; !slices.Equal(got, want) {
+			t.Errorf("the reopened log shows texts %q, want %q", got, want)
+		}
+	})
+	t.Run("a reverted turn's replay", func(t *testing.T) {
+		t.Parallel()
+		f := newSwapFixture(t)
+		turn := f.oneClosedTurn("S")
+		f.revert(turn)
+		projected := []translate.ProjectedTurn{
+			projTurn(t, "P0", openRow("P0", 0, &marotte.EntryPrompt{ID: "kas-go", Text: "go"}),
+				textRow("S", "", "half an answer"), done),
+			newWake,
+		}
+		if _, err := swapMerged(t.Context(), &swapRequest{
+			Log: f.log, Header: f.header, Record: f.record(),
+			Projected: projected, SessionID: "sid-1", Snapshot: f.snapshot(),
+		}); err != nil {
+			t.Fatalf("swapMerged: %v", err)
+		}
+		if got, want := f.survivingTexts(), []string{"checked in again"}; !slices.Equal(got, want) {
+			t.Errorf("the reopened log shows texts %q, want %q", got, want)
+		}
+	})
+}

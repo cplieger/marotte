@@ -30,7 +30,7 @@ type hookPlan struct {
 type hookWindow struct {
 	recPartner, projPartner map[int]int
 	recorded                map[string]int
-	claimed                 map[int]bool
+	claimed, dropped        map[int]bool
 	record                  []recordTurn
 	projected               []translate.ProjectedTurn
 	anchors                 []int
@@ -46,6 +46,9 @@ func planReplayedHooks(w *hookWindow) hookPlan {
 	}
 	w.claimed = map[int]bool{}
 	for j := range w.projected {
+		if w.dropped[j] {
+			continue
+		}
 		p := &w.projected[j]
 		self, beforeEnd, afterStart := selfOwner, w.anchors[j], w.anchors[j]+1
 		if rec, paired := w.projPartner[j]; paired {
@@ -99,7 +102,7 @@ func (w *hookWindow) blockedRun(from, step int) []int {
 func (w *hookWindow) place(p *translate.ProjectedTurn, hooks []translate.ReplayedHook, owners []int, self int, plan *hookPlan) []marotte.Entry {
 	runs, ok := hookRuns(hooks, len(owners))
 	for k := range hooks {
-		if at, held := w.recorded[hooks[k].CardID]; held && ok && owners[runs[k]] != at {
+		if at, held := w.recorded[hooks[k].CardID]; held && ok && !w.record[at].Reverted && owners[runs[k]] != at {
 			ok = false
 		}
 	}
@@ -163,13 +166,11 @@ func blockedAttempt(entries []marotte.Entry) bool {
 	})
 }
 
-// recordedHookTurns maps each hook card a surviving record turn holds to that turn.
+// recordedHookTurns maps each hook card the record holds to its turn. A reverted owner is kept: its card stays out of
+// every surviving turn.
 func recordedHookTurns(record []recordTurn) map[string]int {
 	at := make(map[string]int)
 	for i := range record {
-		if record[i].Reverted {
-			continue
-		}
 		for j := range record[i].Entries {
 			if hookCard(&record[i].Entries[j]) {
 				at[record[i].Entries[j].ID] = i
