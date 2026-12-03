@@ -1449,6 +1449,31 @@ func TestEntryProjection_FilesAHookRefusedCallAsTheLiveChatDoes(t *testing.T) {
 	}
 }
 
+// TestEntryProjection_FilesARepeatedHookRefusalOnce pins that a hook refusal whose terminal update KAS repeats is
+// filed once, as the live path files only a refusal not yet settled in the turn.
+func TestEntryProjection_FilesARepeatedHookRefusalOnce(t *testing.T) {
+	var live map[string]any
+	if err := json.Unmarshal(refusedDelegateUpdate(t), &live); err != nil {
+		t.Fatal(err)
+	}
+	frames := replayedRefusalFrames(t, live["rawOutput"].(string))
+	turns := entryProject(append(frames, frames[1]))
+	var calls, results int
+	for i := range turns {
+		for _, e := range turns[i].Entries {
+			switch e.Kind {
+			case marotte.EntryKindToolCall:
+				calls++
+			case marotte.EntryKindToolResult:
+				results++
+			}
+		}
+	}
+	if calls != 1 || results != 1 {
+		t.Fatalf("projected %d tool_call and %d tool_result entries for a repeated refusal, want 1 of each:\n%s", calls, results, dumpTurns(turns))
+	}
+}
+
 // TestEntryProjection_DropsASettledCallNoHookRefused pins that a replayed create already settled, whose update no
 // hook refused, still files nothing.
 func TestEntryProjection_DropsASettledCallNoHookRefused(t *testing.T) {

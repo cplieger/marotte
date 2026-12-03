@@ -92,6 +92,8 @@ type EntryProjection struct {
 	calls map[string]string
 	// heldCreates are the turn's settled, never-asked creates, held for a hook refusal's update to file.
 	heldCreates map[string]*acpToolCallWire
+	// refused are the turn's hook-refused calls already filed, so a repeated terminal update files no second card.
+	refused map[string]bool
 	// jobCalls are the unsettled calls KAS moved into a background job, which the close seals as
 	// the live closer does (turnlog.closedResult).
 	jobCalls map[string]*marotte.BackgroundJob
@@ -148,7 +150,7 @@ type EntryProjection struct {
 func NewEntryProjection(newID func() string, workDir string) *EntryProjection {
 	return &EntryProjection{
 		newID: newID, workDir: workDir, compactAt: -1,
-		jobCards: map[string]string{}, heldCreates: map[string]*acpToolCallWire{},
+		jobCards: map[string]string{}, heldCreates: map[string]*acpToolCallWire{}, refused: map[string]bool{},
 	}
 }
 
@@ -452,9 +454,11 @@ func (p *EntryProjection) fileCall(tc *acpToolCallWire, lane, subtask string) {
 
 // fileHookRefusal files the call of a failed update a PreToolUse hook refused, from its held create when the replay
 // sent one, as the live fileUnannouncedRefusal does: an ordinary call with no subtask, in its stamp's lane or, for an
-// invocation, the issuer's. It reports the call's lane, or false for an update no hook refused.
+// invocation, the issuer's. Only a refusal not yet filed in this turn is filed, as the live path files only one not yet
+// settled: KAS can repeat a settled call's terminal frame. It reports the call's lane, or false for an update no hook
+// refused or one already filed.
 func (p *EntryProjection) fileHookRefusal(tu *acpToolCallUpdateWire, held *acpToolCallWire, output string) (string, bool) {
-	if tu.Status != marotte.ToolFailed || marotte.HookRefusalOf(output) == nil {
+	if tu.Status != marotte.ToolFailed || p.refused[tu.ToolCallID] || marotte.HookRefusalOf(output) == nil {
 		return "", false
 	}
 	create := held
@@ -470,6 +474,8 @@ func (p *EntryProjection) fileHookRefusal(tu *acpToolCallUpdateWire, held *acpTo
 		lane = p.lane
 	}
 	p.fileCall(create, lane, "")
+	// Marked after fileCall: its ensureTurn can open the turn, whose startTurn resets refused.
+	p.refused[tu.ToolCallID] = true
 	return lane, true
 }
 
@@ -734,6 +740,7 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	p.laneOpen = map[string]laneSay{}
 	p.calls = map[string]string{}
 	p.heldCreates = map[string]*acpToolCallWire{}
+	p.refused = map[string]bool{}
 	p.jobCalls = map[string]*marotte.BackgroundJob{}
 	p.callOrder = nil
 	p.lane = ""
