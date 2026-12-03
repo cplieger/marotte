@@ -415,3 +415,46 @@ func TestHookSetEnabled_ReportsASwapBetweenTheCheckAndTheWrite(t *testing.T) {
 		t.Errorf("swap during the write: %d %s, want 409 %s", rec.Code, rec.Body.String(), codeHookChanged)
 	}
 }
+
+// After the engine answers, the entry must carry the flag asked for: a writer that sets it back
+// right after the engine's write leaves the page's toggle wrong, so the server says the hook changed.
+func TestHookSetEnabled_ReportsAFlagSetBackAfterTheWrite(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	file, shown := writeHookFile(t, work, "greet.json", hookDocOne)
+	h, _, br := newTestHubIn(work)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	inner := func([]byte) {}
+	kasWritesTheFlag(t, br, inner)
+	hook := br.onCall
+	br.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		res, frames, ok := hook(method, params)
+		if ok && method == methodKiroHooksSetEnabled {
+			// Another writer puts the file back as it was, enabled.
+			if err := os.WriteFile(file, []byte(hookDocOne), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		return res, frames, ok
+	}
+	if rec := postToggle(t, h, file, 0, shown); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), codeHookChanged) {
+		t.Errorf("flag set back: %d %s, want 409 %s", rec.Code, rec.Body.String(), codeHookChanged)
+	}
+}
+
+func TestHookEnabledAt_ReadsTheExactKey(t *testing.T) {
+	t.Parallel()
+	for doc, want := range map[string]bool{
+		`{"hooks":[{"name":"a"}]}`:                 true,
+		`{"hooks":[{"name":"a","enabled":false}]}`: false,
+		`{"hooks":[{"name":"a","Enabled":false}]}`: true,
+		`{"hooks":[{"name":"a","enabled":true}]}`:  true,
+	} {
+		if got, ok := hookEnabledAt([]byte(doc), 0); !ok || got != want {
+			t.Errorf("hookEnabledAt(%s) = %v %v, want %v", doc, got, ok, want)
+		}
+	}
+	if _, ok := hookEnabledAt([]byte(`{"hooks":[]}`), 0); ok {
+		t.Error("an index past the end answered ok")
+	}
+}

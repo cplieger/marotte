@@ -62,7 +62,7 @@ func readStatus(ctx context.Context, dir string) (porcelainStatus, error) {
 }
 
 // worktreeFacts is what the worktree holds for each path with an unstaged change, which the status
-// records do not carry: its size, modification time and inode, or that it is gone. A file edited
+// records do not carry: its size, modification and change times and inode, or that it is gone. A file edited
 // again after a status read moves them, so the snapshot names the bytes the page showed.
 func worktreeFacts(dir string, files []gitFile) []byte {
 	var out []byte
@@ -84,6 +84,9 @@ func worktreeFacts(dir string, files []gitFile) []byte {
 		if sys, ok := info.Sys().(*syscall.Stat_t); ok {
 			out = append(out, ':')
 			out = strconv.AppendUint(out, sys.Ino, 10)
+			// The change time moves on every write, even one that restores the mtime.
+			out = append(out, ':')
+			out = strconv.AppendInt(out, sys.Ctim.Nano(), 10)
 		}
 		out = append(out, 0)
 	}
@@ -225,7 +228,11 @@ func parsePorcelainV2(raw []byte) porcelainStatus {
 			st.appendEntry(rec, renamedFields, orig)
 		case 'u':
 			st.Conflicted = true
+			from := len(st.Files)
 			st.appendEntry(rec, unmergedFields, "")
+			for j := from; j < len(st.Files); j++ {
+				st.Files[j].unmerged = true
+			}
 		case '?':
 			// `? <path>` has no XY pair, so it carries v1's spelling of untracked.
 			st.appendPath('?', '?', rec[2:], "")

@@ -15,6 +15,8 @@ type gitFile struct {
 	Status   string `json:"status"`
 	OrigPath string `json:"orig_path,omitempty"`
 	Staged   bool   `json:"staged"`
+	// unmerged says the row comes from an unmerged record, whatever its status letters.
+	unmerged bool
 }
 
 // statusLabels covers every status character a porcelain status entry emits, 'T'
@@ -76,9 +78,10 @@ func appendStatusEntries(files []gitFile, x, y byte, path, orig string) []gitFil
 }
 
 // splitTrackedUntracked partitions the given file list by its unstaged change in the current git
-// status: tracked (checkout --, from the index), untracked (clean -fd) and conflicted (an unmerged
-// path, which has no clean index side, so it goes back to HEAD). A path with no unstaged change is
-// in none, so its staged change stays. A failed status call yields empty buckets, which makes the
+// status: tracked (checkout --, from the index), untracked (clean -fd) and conflicted (any
+// unmerged path, whatever its letters, which has no clean index side: discardConflicted takes it
+// back to HEAD, or removes it when HEAD has none). A path with no unstaged change is in none, so
+// its staged change stays. A failed status call yields empty buckets, which makes the
 // caller's discard a no-op rather than a guess.
 func splitTrackedUntracked(ctx context.Context, dir string, files []string) (tracked, untracked, conflicted []string) {
 	st, err := readStatus(ctx, dir)
@@ -95,10 +98,10 @@ func splitTrackedUntracked(ctx context.Context, dir string, files []string) (tra
 			continue
 		}
 		seen[f.Path] = true
-		switch f.Status {
-		case "?":
+		switch {
+		case f.Status == "?":
 			untracked = append(untracked, f.Path)
-		case "U":
+		case f.unmerged:
 			conflicted = append(conflicted, f.Path)
 		default:
 			tracked = append(tracked, f.Path)

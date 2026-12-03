@@ -60,15 +60,23 @@ func readHookEntries(workDir, abs string) ([]string, error) {
 // hookEnabledAt is entry index's enabled flag in a hook document, true when the entry sets none
 // (KAS's default); ok is false when there is no such entry.
 func hookEnabledAt(data []byte, index int) (enabled, ok bool) {
+	// Exact keys, as KAS reads them: encoding/json's struct tags match any case, so an "Enabled"
+	// key would pass for the flag KAS ignores.
 	var doc struct {
-		Hooks []struct {
-			Enabled *bool `json:"enabled"`
-		} `json:"hooks"`
+		Hooks []map[string]json.RawMessage `json:"hooks"`
 	}
 	if json.Unmarshal(data, &doc) != nil || index < 0 || index >= len(doc.Hooks) {
 		return false, false
 	}
-	return doc.Hooks[index].Enabled == nil || *doc.Hooks[index].Enabled, true
+	raw, set := doc.Hooks[index]["enabled"]
+	if !set {
+		return true, true
+	}
+	var flag bool
+	if json.Unmarshal(raw, &flag) != nil {
+		return false, false
+	}
+	return flag, true
 }
 
 // readHookFile reads abs, which must be a .json file directly in workDir's or HOME's .kiro/hooks

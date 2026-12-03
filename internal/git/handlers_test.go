@@ -3563,3 +3563,60 @@ func TestHandleDiscard_RefusesAFileEditedSinceItWasShown(t *testing.T) {
 		t.Error("appending to an untracked file kept the snapshot")
 	}
 }
+
+// Every kind of conflict discards: a path both sides added, one deleted on either side, or both
+// modified. One that HEAD has goes back to HEAD's bytes; one HEAD lacks is removed.
+func TestHandleDiscard_DiscardsEveryKindOfConflict(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ours, theirs func(t *testing.T, dir string)
+		wantHEAD     bool
+	}{
+		"both added": {
+			ours:     func(t *testing.T, dir string) { writeCommit(t, dir, "new.txt", "ours\n", "ours") },
+			theirs:   func(t *testing.T, dir string) { writeCommit(t, dir, "new.txt", "theirs\n", "theirs") },
+			wantHEAD: true,
+		},
+		"deleted by them": {
+			ours: func(t *testing.T, dir string) { writeCommit(t, dir, "new.txt", "ours\n", "ours") },
+			theirs: func(t *testing.T, dir string) {
+				runGit(t, dir, "rm", "-q", "new.txt")
+				runGit(t, dir, "commit", "-q", "-m", "rm")
+			},
+			wantHEAD: true,
+		},
+		"deleted by us": {
+			ours: func(t *testing.T, dir string) {
+				runGit(t, dir, "rm", "-q", "new.txt")
+				runGit(t, dir, "commit", "-q", "-m", "rm")
+			},
+			theirs: func(t *testing.T, dir string) { writeCommit(t, dir, "new.txt", "theirs\n", "theirs") },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			initFixtureRepo(t, dir)
+			if name != "both added" {
+				writeCommit(t, dir, "new.txt", "base\n", "base")
+			}
+			runGit(t, dir, "switch", "-q", "-c", "other")
+			tc.theirs(t, dir)
+			runGit(t, dir, "switch", "-q", "main")
+			tc.ours(t, dir)
+			cmd := exec.Command("git", "-c", "user.email=t@x", "-c", "user.name=t", "merge", "other")
+			cmd.Dir = dir
+			_ = cmd.Run()
+			h := newTestHandler(t, dir)
+			got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"new.txt"}, "snapshot": snapshotOf(t, dir)})
+			if strings.Contains(got, `"error"`) {
+				t.Fatalf("discard: %s", got)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "new.txt"))
+			switch {
+			case tc.wantHEAD && string(b) != "ours\n":
+				t.Errorf("new.txt = %q (%v), want HEAD's", b, err)
+			case !tc.wantHEAD && err == nil:
+				t.Errorf("new.txt = %q, want it removed: HEAD has no such file", b)
+			}
+		})
+	}
+}

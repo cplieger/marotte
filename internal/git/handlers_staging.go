@@ -53,6 +53,36 @@ func collectStatus(ctx context.Context, dir string, timeouts gitTimeouts, fetchF
 	return st
 }
 
+// discardConflicted takes unmerged paths back to HEAD: one HEAD has is checked out from HEAD,
+// which also clears its unmerged index entries; one HEAD lacks (added on one side, or deleted by
+// us) is dropped from the index, then removed from the worktree. It answers each failure.
+func discardConflicted(ctx context.Context, dir string, paths []string) []string {
+	var inHEAD, notInHEAD []string
+	for _, p := range paths {
+		if _, err := gitCmd(ctx, dir, "rev-parse", "--verify", "--quiet", refHEAD+":"+p); err == nil {
+			inHEAD = append(inHEAD, p)
+		} else {
+			notInHEAD = append(notInHEAD, p)
+		}
+	}
+	var errs []string
+	run := func(what string, args ...string) bool {
+		out, err := gitCmd(ctx, dir, args...)
+		if err != nil {
+			slog.Warn("git discard conflicted path failed", "step", what, "count", len(paths), "error", err, "out", logField(out))
+			errs = append(errs, what+": "+cmdFailure(out, err))
+		}
+		return err == nil
+	}
+	if len(inHEAD) > 0 {
+		run(subCheckout, append([]string{subCheckout, refHEAD, "--"}, inHEAD...)...)
+	}
+	if len(notInHEAD) > 0 && run(subReset, append([]string{subReset, "-q", refHEAD, "--"}, notInHEAD...)...) {
+		run(subClean, append([]string{subClean, "-f", "--"}, notInHEAD...)...)
+	}
+	return errs
+}
+
 // unlisted reports whether f's path, or its rename origin, is not valid UTF-8, which JSON cannot carry.
 func unlisted(f gitFile) bool {
 	return !utf8.ValidString(f.Path) || !utf8.ValidString(f.OrigPath)
@@ -202,11 +232,7 @@ func (h *Handler) handleDiscard(w http.ResponseWriter, r *http.Request) {
 		"conflicted_count", len(conflicted))
 	var errs []string
 	if len(conflicted) > 0 {
-		args := append([]string{subCheckout, refHEAD, "--"}, conflicted...)
-		if out, err := gitCmd(ctx, dir, args...); err != nil {
-			slog.Warn("git discard conflicted checkout failed", "repo", body.Repo, "count", len(conflicted), "error", err, "out", logField(out))
-			errs = append(errs, subCheckout+": "+cmdFailure(out, err))
-		}
+		errs = append(errs, discardConflicted(ctx, dir, conflicted)...)
 	}
 	if len(tracked) > 0 {
 		args := append([]string{subCheckout, "--"}, tracked...)
