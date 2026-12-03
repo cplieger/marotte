@@ -46,6 +46,7 @@ import (
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/specapproval"
+	"github.com/cplieger/marotte/internal/sshhosts"
 	"github.com/cplieger/marotte/internal/steering"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/tabs"
@@ -112,6 +113,8 @@ type App struct {
 	waitSignIn func()
 	// roots is never closed: the claims last until the process exits (heldRoots).
 	roots *heldRoots
+	// sshDir is never closed: its lock is the one-writer claim on ~/.ssh for the process lifetime.
+	sshDir *sshhosts.Dir
 }
 
 // Build constructs all services and wires them together. staticFS is the embedded
@@ -309,7 +312,11 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	gitHandler := git.NewHandler(cfg.WorkDir, git.WithShowMax(filebrowse.WholeFileMax))
 	ensureUploadDir()
-	sensitive := filebrowse.NewSensitive(cfg.ConfigDir)
+	// Before the deny list: the SSH directory it protects is the one the gate opened.
+	home := os.Getenv("HOME")
+	sshDir := openSSHDir(appCtx, home, os.Getuid(), nil, sshhosts.DirSeams{})
+	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
+	sensitive := filebrowse.NewSensitive(cfg.ConfigDir).WithProtectedDirs(sshDirs...).WithProtectedFiles(sshFiles...)
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
 	configWatch := newConfigWatch(cfg.ConfigDir, h)
 	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, standing: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome()}
@@ -370,7 +377,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithMCPStatus(h.MCPRegistry()),
 		server.WithMCPRegistry(mcpRegistry),
 		server.WithForges(forgesHTTP),
-		wireSSHHosts(appCtx, h, steer),
+		wireSSHHosts(appCtx, sshDir, h, steer),
 		server.WithPreview(preview.New(cfg.WorkDir, sensitive, previewSigner, slog.Default())),
 		server.WithMetrics(obs.Handler()),
 		server.WithTools(tools),
@@ -442,6 +449,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopApp:               stopApp,
 		waitSignIn:            vault.Wait,
 		roots:                 roots,
+		sshDir:                sshDir,
 	}, nil
 }
 
@@ -520,6 +528,7 @@ func (a *App) Shutdown() {
 		a.tools.Close()
 	}
 	runtime.KeepAlive(a.roots)
+	runtime.KeepAlive(a.sshDir)
 }
 
 // hubStopGrace bounds the runtime teardown App.Shutdown owns: the signal context is already

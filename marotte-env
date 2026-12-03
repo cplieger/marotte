@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs a command with the PATH and identity a login shell gets (login-path.sh owns both).
+# shellcheck source=login-path.sh
+. /etc/profile.d/10-marotte-path.sh
+exec "$@"

@@ -3,24 +3,59 @@ package composition
 import (
 	"context"
 	"log/slog"
-	"os"
 	"path/filepath"
 
+	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/server"
 	"github.com/cplieger/marotte/internal/sshhosts"
 	"github.com/cplieger/marotte/internal/steering"
 )
 
-// wireSSHHosts mounts /api/ssh over the home directory's .ssh, the directory ssh itself reads. Without a usable
-// home the routes stay unmounted.
-func wireSSHHosts(appCtx context.Context, hub eventHub, steer *steering.Generator) server.Option {
-	home, err := os.UserHomeDir()
+// openSSHDir is the directory ssh reads for this uid, opened and locked, or nil with the reason logged; it is the
+// only source of the SSH directory.
+func openSSHDir(ctx context.Context, home string, uid int, runner sshhosts.Runner, seams sshhosts.DirSeams) *sshhosts.Dir {
+	dir, err := sshhosts.OpenDir(ctx, runner, home, uid, seams)
 	if err != nil {
-		slog.Warn("ssh hosts disabled: no home directory", "error", err)
+		slog.Warn("ssh hosts disabled", "reason", err.Error())
+		return nil
+	}
+	return dir
+}
+
+// sshProtected is what the file browser must never show for SSH: the SSH directory (home's .ssh when the gate
+// failed, so a disabled service still hides the keys), its private directory and marotte's cache, and the whole of
+// home unless a browse root lies inside it, when only home's credential paths are.
+func sshProtected(home string, dir *sshhosts.Dir, browseRoots []filebrowse.Root) (dirs, files []string) {
+	ssh := filepath.Join(home, ".ssh")
+	if dir != nil {
+		ssh = dir.Path
+	}
+	dirs = []string{ssh, filepath.Join(ssh, ".marotte"), filepath.Join(home, ".cache", "marotte")}
+	var inside string
+	for _, r := range browseRoots {
+		if pathinside.Root(home).Contains(filepath.Clean(r.Dir)) {
+			inside = r.Label
+			break
+		}
+	}
+	if inside == "" {
+		return append(dirs, home), nil
+	}
+	slog.Info("browse root inside HOME; protecting its credential paths only", "home", home, "browse_root", inside)
+	for _, d := range []string{".ssh", ".aws", ".config", kiroDirName, ".local", ".docker"} {
+		dirs = append(dirs, filepath.Join(home, d))
+	}
+	return dirs, []string{filepath.Join(home, ".gitconfig"), filepath.Join(home, ".git-credentials")}
+}
+
+// wireSSHHosts mounts /api/ssh over dir; with no dir the routes stay unmounted.
+func wireSSHHosts(appCtx context.Context, dir *sshhosts.Dir, hub eventHub, steer *steering.Generator) server.Option {
+	if dir == nil {
 		return server.WithSSH(nil)
 	}
-	svc, err := newSSHHosts(appCtx, filepath.Join(home, ".ssh"), hub, steer)
+	svc, err := newSSHHosts(appCtx, dir.Path, hub, steer)
 	if err != nil {
 		slog.Warn("ssh hosts disabled", "error", err)
 		return server.WithSSH(nil)

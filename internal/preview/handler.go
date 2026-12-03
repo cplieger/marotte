@@ -183,7 +183,21 @@ func (h *Handler) openFolder(folder string) (int, error) {
 	if err != nil {
 		return -1, h.resolveError(err, "no such folder")
 	}
+	if err := h.refuseProtectedObject(fd); err != nil {
+		_ = unix.Close(fd)
+		return -1, err
+	}
 	return fd, nil
+}
+
+// refuseProtectedObject refuses the open directory dirfd when it lies under a directory the deny
+// list protects by object, which a moved directory escapes by name. A walk that fails refuses too.
+func (h *Handler) refuseProtectedObject(dirfd int) error {
+	if protected, err := h.sensitive.UnderProtectedObject(dirfd); err != nil || protected {
+		return refuse(http.StatusForbidden,
+			"This folder would expose marotte's own configuration or credentials, so it cannot be previewed.")
+	}
+	return nil
 }
 
 func (h *Handler) resolveError(err error, notFound string) error {

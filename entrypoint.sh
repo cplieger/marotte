@@ -111,6 +111,10 @@ refuse_held_roots() {
 
 refuse_held_roots KIRO_CONFIG_DIR "$CONFIG_DIR" KIRO_HOME "$KIRO_HOME" ${TOOLS:+MAROTTE_TOOLS_DIR "$TOOLS"} || exit 1
 
+# ssh and ssh-keygen read the passwd home of this uid, which must be $HOME (identity.sh).
+# shellcheck source=identity.sh
+. /opt/marotte/identity.sh && ensure_identity
+
 # One-time migration from the legacy KIRO_HOME (/config/kiro) to the current one;
 # only the settings and custom steering doc carry over.
 if [ -d /config/kiro ] && [ "$KIRO_HOME" != /config/kiro ]; then
