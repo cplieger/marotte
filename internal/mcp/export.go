@@ -145,30 +145,59 @@ func sortedPairNames(pairs []keyPair, fold bool) []string {
 	return out
 }
 
-// guardOriginChange refuses to re-attach a preserved secret to a new origin: mergeSecrets keys
-// masked headers by NAME, so a PUT changing `url` would hand the old origin's bearer to the new
-// one. It refuses rather than silently dropping the value; scheme+host is the comparison, so a
-// same-origin path edit passes.
+// guardOriginChange refuses to re-attach a preserved secret to a new recipient: mergeSecrets keys
+// masked rows by NAME, so a PUT changing who receives them would hand the old recipient's
+// credential to the new one. The recipient is the transport plus, for a remote server, its origin
+// (scheme+host, so a same-origin path edit passes), for a stdio server its command and arguments,
+// and for a registry server its catalog name. It refuses rather than silently dropping the value.
 func guardOriginChange(in, existing *Server) error {
-	if !changesOrigin(existing.URL, in.URL) {
+	if !changesRecipient(existing, in) {
 		return nil
 	}
-	for _, kv := range in.Headers {
-		if kv.Value != secretMask {
-			continue
-		}
-		// Exact-name lookup mirrors mergeSecrets: a name it would not match
-		// preserves nothing, so there is nothing to refuse.
-		if idx := slices.IndexFunc(existing.Headers, func(p keyPair) bool {
-			return p.Name == kv.Name && p.Value != ""
-		}); idx >= 0 {
-			return fmt.Errorf(
-				"url points at a new origin, so the stored %q header was not carried over: re-enter its value for %s",
-				kv.Name, originLabel(in.URL),
-			)
+	for _, rows := range []struct {
+		kind          string
+		patch, stored []keyPair
+	}{{"header", in.Headers, existing.Headers}, {"variable", in.Env, existing.Env}} {
+		for _, kv := range rows.patch {
+			if kv.Value != secretMask {
+				continue
+			}
+			// Exact-name lookup mirrors mergeSecrets: a name it would not match
+			// preserves nothing, so there is nothing to refuse.
+			if slices.ContainsFunc(rows.stored, func(p keyPair) bool { return p.Name == kv.Name && p.Value != "" }) {
+				return fmt.Errorf(
+					"the server now points at %s, so the stored %q %s was not carried over: re-enter its value",
+					recipientLabel(in), kv.Name, rows.kind,
+				)
+			}
 		}
 	}
 	return nil
+}
+
+// changesRecipient reports whether next sends its secrets somewhere prev did not.
+func changesRecipient(prev, next *Server) bool {
+	if prev.Transport != next.Transport {
+		return true
+	}
+	switch next.Transport {
+	case TransportStdio:
+		return strings.TrimSpace(prev.Command) != strings.TrimSpace(next.Command) || !slices.Equal(prev.Args, next.Args)
+	case transportRegistry:
+		return strings.TrimSpace(prev.Name) != strings.TrimSpace(next.Name)
+	}
+	return changesOrigin(prev.URL, next.URL)
+}
+
+// recipientLabel names next's recipient for the refusal.
+func recipientLabel(next *Server) string {
+	switch next.Transport {
+	case TransportStdio:
+		return "a new command"
+	case transportRegistry:
+		return "another registry server"
+	}
+	return originLabel(next.URL)
 }
 
 // An unparseable or empty value counts as different: the conservative answer is the one that

@@ -757,14 +757,20 @@ function setAuthLine(text: string): void {
 interface KiroSettingsPayload {
   settings?: Record<string, string>;
   pinned?: Record<string, string>;
+  /** Keys whose saved model the account's full model list lacks, so a new chat opens on Kiro's default. */
+  unavailable?: string[];
 }
 
 /** What the Default model row shows: the saved model ("" for Kiro default) and the workspace file
  *  pinning it ("" when none does). */
-let defaultModelShown = { model: "", pin: "" };
+let defaultModelShown = { model: "", pin: "", unavailable: false };
 
 /** Discards a superseded read, as togglesGen does for the switches. */
 let defaultModelGen = 0;
+/** The pick a write in flight carries, painted over every read and catalog repaint until it settles; null when none. */
+let defaultModelPending: string | null = null;
+/** Numbers writes apart from reads, so a reread during a write never strands the write's indicator. */
+let defaultModelWrites = 0;
 
 /** Kiro default, then every model the catalog lists, then the saved model when the catalog does not
  *  list it, so the row never shows a value it has no option for. */
@@ -774,13 +780,21 @@ function paintDefaultModel(): void {
   if (select === null || pin === null) {
     return;
   }
-  const { model, pin: file } = defaultModelShown;
+  const { pin: file } = defaultModelShown;
+  const model = defaultModelPending ?? defaultModelShown.model;
+  const unavailable = defaultModelPending === null && defaultModelShown.unavailable;
   const models = getCachedModels();
   const options = [
     el("option", { value: "" }, "Kiro default"),
-    ...models.map((m) => el("option", { value: m.model_id }, m.model_name || m.model_id)),
+    ...models
+      .filter((m) => !(unavailable && m.model_id === model))
+      .map((m) => el("option", { value: m.model_id }, m.model_name || m.model_id)),
   ];
-  if (model !== "" && !models.some((m) => m.model_id === model)) {
+  if (unavailable) {
+    options.push(
+      el("option", { value: model }, `${model} (not offered, so new chats use Kiro default)`),
+    );
+  } else if (model !== "" && !models.some((m) => m.model_id === model)) {
     options.push(el("option", { value: model }, model));
   }
   select.replaceChildren(...options);
@@ -792,18 +806,20 @@ function paintDefaultModel(): void {
 
 /** Adopt a read's saved default and the workspace's pin, unless a newer read or write superseded it. */
 function adoptDefaultModel(gen: number, payload: KiroSettingsPayload | null): void {
-  if (gen !== defaultModelGen || payload === null) {
+  if (gen !== defaultModelGen || payload === null || defaultModelPending !== null) {
     return;
   }
   defaultModelShown = {
     model: payload.settings?.[DEFAULT_MODEL_KEY] ?? "",
     pin: payload.pinned?.[DEFAULT_MODEL_KEY] ?? "",
+    unavailable: payload.unavailable?.includes(DEFAULT_MODEL_KEY) === true,
   };
   paintDefaultModel();
 }
 
-/** Read the saved default and the workspace's pin alone, then repaint the row. */
-function loadDefaultModel(): void {
+/** Read the saved default and the workspace's pin alone, then repaint the row: after a refused write, and on
+ *  settings_updated or a stream gap, so another tab's change reaches an open page. */
+export function loadDefaultModel(): void {
   const gen = ++defaultModelGen;
   void apiGet<KiroSettingsPayload>(`/api/kiro-settings?keys=${DEFAULT_MODEL_KEY}`).then(
     (payload) => {
@@ -821,20 +837,36 @@ function initDefaultModelControl(): void {
   select.addEventListener("change", () => {
     const model = select.value;
     showSaving(DEFAULT_MODEL_KEY);
-    const gen = ++defaultModelGen;
-    void setDefaultModel.dispatch({ model }, { silent: true }).then((r) => {
-      if (gen !== defaultModelGen) {
-        return;
-      }
-      if (r === null) {
-        showError(DEFAULT_MODEL_KEY);
-        // A refusal leaves kiro-cli's value, and a workspace pin found meanwhile disables the row.
-        loadDefaultModel();
-        return;
-      }
-      defaultModelShown = { model, pin: "" };
-      showSaved(DEFAULT_MODEL_KEY);
-    });
+    const write = ++defaultModelWrites;
+    defaultModelPending = model;
+    // A read already in flight answers from before this write.
+    defaultModelGen++;
+    let reason = "";
+    void setDefaultModel
+      .dispatch(
+        { model },
+        {
+          silent: true,
+          onError: (err) => {
+            reason = err.message;
+          },
+        },
+      )
+      .then((r) => {
+        if (write !== defaultModelWrites) {
+          return;
+        }
+        defaultModelPending = null;
+        if (r === null) {
+          showError(DEFAULT_MODEL_KEY, reason);
+          // A refusal leaves kiro-cli's value, and a workspace pin found meanwhile disables the row.
+          loadDefaultModel();
+          return;
+        }
+        defaultModelShown = { model, pin: "", unavailable: false };
+        paintDefaultModel();
+        showSaved(DEFAULT_MODEL_KEY);
+      });
   });
 }
 

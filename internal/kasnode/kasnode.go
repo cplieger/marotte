@@ -99,8 +99,8 @@ const (
 )
 
 // compileCacheFolder returns <TMPDIR, else /tmp>/kiro-agent-compile-cache-<euid>, created 0700 when missing, and
-// whether node may use it: a real directory, not a symlink, owned by euid and writable by no one else, since node
-// runs whatever compiled code it finds there.
+// whether node may use it: a real directory, not a symlink, owned by euid and writable by no one else, under
+// ancestors no other account can replace (trustedAncestry), since node runs whatever compiled code it finds there.
 func compileCacheFolder(environ []string, euid int) (string, bool) {
 	tmp := "/tmp"
 	for _, kv := range environ {
@@ -116,7 +116,34 @@ func compileCacheFolder(environ []string, euid int) (string, bool) {
 		return dir, false
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
-	return dir, ok && int(st.Uid) == euid
+	return dir, ok && int(st.Uid) == euid && trustedAncestry(tmp, euid)
+}
+
+// trustedAncestry reports whether every directory from dir's real path up to the root is owned by root or euid and,
+// when another account may write it, sticky: otherwise that account can rename a path component between the check
+// and node's open.
+func trustedAncestry(dir string, euid int) bool {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	resolved, err = filepath.Abs(resolved)
+	if err != nil {
+		return false
+	}
+	for p := resolved; ; p = filepath.Dir(p) {
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.IsDir() {
+			return false
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok || st.Uid != 0 && int(st.Uid) != euid || fi.Mode().Perm()&0o022 != 0 && fi.Mode()&os.ModeSticky == 0 {
+			return false
+		}
+		if p == filepath.Dir(p) {
+			return true
+		}
+	}
 }
 
 // compileCachePreload is the `--import` module that turns on Node's compile cache in dir, or records the refusal.

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -33,11 +34,14 @@ func recordContext(b *fakeBridge) func() []map[string]any {
 	}
 }
 
-// contextStore answers _kiro/session/context as KAS's handleContext does: paths kept as the exact strings added,
-// removed only by that same string.
-func contextStore(b *fakeBridge) {
+// contextStore answers _kiro/session/context as KAS's handleContext does: paths kept as the exact strings added
+// (seed is what the session already holds), removed only by that same string, listed by show.
+func contextStore(b *fakeBridge, seed ...string) {
 	var mu sync.Mutex
 	held := map[string]bool{}
+	for _, p := range seed {
+		held[p] = true
+	}
 	b.setOnCall(func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		if method != marotte.MethodSessionContext {
 			return nil, nil, false
@@ -58,6 +62,11 @@ func contextStore(b *fakeBridge) {
 			if held[path] {
 				r.Message = "Removed '" + path + "' from context"
 				delete(held, path)
+			}
+		case marotte.SessionContextShow:
+			r.Success = true
+			for p := range held {
+				r.Entries = append(r.Entries, marotte.ContextFileEntry{Path: p, Category: "file"})
 			}
 		}
 		raw, _ := json.Marshal(r)
@@ -111,6 +120,72 @@ func TestEditContext_RemoveMatchesARelativeAdd(t *testing.T) {
 				t.Errorf("lines = %+v, want %+v", res.Lines, want)
 			}
 		})
+	}
+}
+
+// A pin the session already holds is removed by the string it stored: as typed for one added before marotte resolved
+// paths, and a literal wildcard name whose file is gone.
+func TestEditContext_RemoveSendsTheStoredPath(t *testing.T) {
+	for _, tc := range []struct{ name, stored, remove string }{
+		{"a relative pin", "docs/a.md", "docs/a.md"},
+		{"a relative pin named by its absolute path", "docs/a.md", "/tmp/work/docs/a.md"},
+		{"a deleted file named with a bracket", "/tmp/work/[id].ts", "[id].ts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			br := newFakeBridge()
+			contextStore(br, tc.stored)
+			h, cs := botRuntime(t, br)
+			seedModeChat(t, cs, "c1", false, true)
+
+			res := editContext(t, h, marotte.EditContextCommand{Subcommand: "remove", Paths: []string{tc.remove}})
+
+			if len(res.Lines) != 1 || !res.Lines[0].Success || res.Lines[0].Message != "Removed '"+tc.stored+"' from context" {
+				t.Errorf("lines = %+v, want %q removed", res.Lines, tc.stored)
+			}
+		})
+	}
+}
+
+// A draft has no role to open a session on, and the start that would make it a Bot cannot overtake an edit refused here.
+func TestEditContext_RefusesADraftBot(t *testing.T) {
+	br := newFakeBridge()
+	contextParams := recordContext(br)
+	h, cs := botRuntime(t, br)
+	seedModeChat(t, cs, "c1", true, false)
+	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Bot.StartedAt = 0
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := h.EditContext(t.Context(), "c1", marotte.EditContextCommand{Subcommand: "clear"})
+
+	if _, reason, _ := command.StatusOf(err); !errors.Is(err, marotte.ErrBotDraft) || reason != "bot_draft" {
+		t.Errorf("err = %v (reason %q), want 409 bot_draft", err, reason)
+	}
+	if n := br.startCount(); n != 0 {
+		t.Errorf("%d doors ran for a draft, want none", n)
+	}
+	if sent := contextParams(); len(sent) != 0 {
+		t.Errorf("sent %v, want nothing", sent)
+	}
+}
+
+// A record that could not be read may still exist, so it is no 404.
+func TestEditContext_AnUnreadableRecordIsNotNotFound(t *testing.T) {
+	cs := newTestChatStore()
+	store := &unreadableOnce{testChatStore: cs, chatID: "c1"}
+	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), store)
+	cs.wire(h)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	cs.seed(t, "c1", func(c *marotte.Chat) { c.Name = "A" })
+	store.failing.Store(true)
+
+	_, err := h.EditContext(t.Context(), "c1", marotte.EditContextCommand{Subcommand: "show"})
+
+	if err == nil || errors.Is(err, command.ErrChatNotFound) || !errors.Is(err, errChatUnreadable) {
+		t.Errorf("err = %v, want errChatUnreadable", err)
 	}
 }
 

@@ -460,7 +460,9 @@ func (s *Store) readKASDoc() (doc *kasDoc, fresh bool, err error) {
 	if info.Size() > kasFileMaxBytes {
 		return nil, false, s.refuseKAS(info, fmt.Errorf("%d bytes is over the %d-byte merge cap", info.Size(), kasFileMaxBytes))
 	}
-	data, err := os.ReadFile(s.kasPath)
+	// The stat above only names the refusal's file state; the bounded read refuses a FIFO without blocking and a
+	// file grown or swapped past the cap since.
+	data, err := filesafe.ReadBounded(context.Background(), s.kasPath, kasFileMaxBytes)
 	if err != nil {
 		return nil, false, s.refuseKAS(info, err)
 	}

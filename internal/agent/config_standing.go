@@ -38,6 +38,9 @@ type configStanding struct {
 	mu        sync.Mutex
 	running   bool
 	again     bool
+	// scanned is a KAS rescan announced since the last read began: that read publishes even when nothing moved,
+	// because its newer read_at is what judges a file edited since the previous read.
+	scanned bool
 	// loadedKnown is false until a read decoded, so an empty loaded set is never mistaken for "nothing loaded".
 	loadedKnown bool
 }
@@ -56,6 +59,14 @@ func newConfigStanding(lt *lifetime, scope string, fetch func(ctx context.Contex
 		fetch: fetch, broadcast: broadcast, lifetime: lt, scope: scope,
 		lstat: os.Lstat, now: time.Now, errors: map[string]agentLoadError{},
 	}
+}
+
+// scanMoved is refetchSoon for KAS's announcement that it rescanned the workspace's files.
+func (c *configStanding) scanMoved() {
+	c.mu.Lock()
+	c.scanned = true
+	c.mu.Unlock()
+	c.refetchSoon()
 }
 
 // refetchSoon coalesces standing reads: one in flight, at most one more queued.
@@ -95,6 +106,10 @@ func (c *configStanding) refetch(ctx context.Context) {
 	defer cancel()
 	// Stamped before the call: a file written while it runs may be missing from its answer.
 	start := c.now().UTC()
+	c.mu.Lock()
+	scanned := c.scanned
+	c.scanned = false
+	c.mu.Unlock()
 	raw, err := c.fetch(ctx)
 	if err != nil {
 		slog.Warn("configuration standing: the workspace read failed; the previous standing stands", "error", err)
@@ -107,7 +122,7 @@ func (c *configStanding) refetch(ctx context.Context) {
 		return
 	}
 	c.mu.Lock()
-	changed := !slices.Equal(c.standing, next) || !c.loadedKnown || !slices.Equal(c.loaded, loaded)
+	changed := scanned || !slices.Equal(c.standing, next) || !c.loadedKnown || !slices.Equal(c.loaded, loaded)
 	c.standing = next
 	c.loaded, c.loadedAt, c.loadedKnown = loaded, start, true
 	c.mu.Unlock()

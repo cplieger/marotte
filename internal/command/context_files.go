@@ -15,8 +15,8 @@ import (
 // contextEditor edits a chat session's context files, the paths KAS re-reads before every prompt.
 type contextEditor interface {
 	// EditContext runs edit on the chat's session, opening one when none is resident. It answers ErrChatNotFound for
-	// a chat with no record, ErrBotContextOwned for an add, remove or clear on a started Bot, and any other error
-	// when the session could not be opened. A path KAS or marotte refused is a line of the result, not an error.
+	// a chat with no record, ErrBotContextOwned for an add, remove or clear on a started Bot, BotDraftRefusal's
+	// error for a draft, and any other error when the record could not be read or the session could not be opened. A path KAS or marotte refused is a line of the result, not an error.
 	EditContext(ctx context.Context, chatID marotte.ChatID, edit marotte.EditContextCommand) (marotte.EditContextResult, error)
 }
 
@@ -49,6 +49,8 @@ func cmdEditContext(ctx context.Context, editor contextEditor, cmd *marotte.Clie
 		return nil, StatusError(http.StatusNotFound, ErrChatNotFound)
 	case errors.Is(err, ErrBotContextOwned):
 		return nil, StatusErrorReason(http.StatusConflict, "bot_context", ErrBotContextOwned)
+	case errors.Is(err, marotte.ErrBotDraft):
+		return nil, err
 	default:
 		// The door's own error names marotte's internals; the client shows the reason verbatim.
 		slog.Warn("context edit: no session to edit", "chat", cmd.ChatID, keyError, err)

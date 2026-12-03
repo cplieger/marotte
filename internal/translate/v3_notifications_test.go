@@ -213,6 +213,8 @@ func TestHandleMCPStatus_CurableRefreshFailureStaysFailed(t *testing.T) {
 		{name: "an unreachable token endpoint", msg: "Sign-in for notes could not be refreshed (token endpoint could not be reached). The sign-in is kept; retry the server when the token endpoint answers again.", authType: "oauth"},
 		{name: "a bare server_error", msg: "server_error", authType: "oauth"},
 		{name: "a bare temporarily_unavailable", msg: "temporarily_unavailable", authType: "oauth"},
+		{name: "a stored client refused as invalid_client", msg: "invalid_client", authType: "oauth"},
+		{name: "a client refused as unauthorized_client", msg: "unauthorized_client", authType: "oauth"},
 		{name: "a spawn failure", msg: "spawn ENOENT", authType: "oauth"},
 		{name: "a refusal on a server with no authType", msg: refreshRefusal("answered 401")},
 		{name: "a bare code on a server with no authType", msg: "invalid_token"},

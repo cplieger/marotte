@@ -404,6 +404,13 @@ export function hasPendingDecision(chatID: string): boolean {
   return (queues.get(chatID)?.length ?? 0) > 0;
 }
 
+/** Whether the chat's own session holds an unanswered decision: a run it launched may file one under the chat while
+ *  the chat's own turn goes on. Subscribes the calling effect to the queue. */
+export function hasOwnPendingDecision(chatID: string): boolean {
+  touch(queueVersion);
+  return (queues.get(chatID) ?? []).some((d) => d.runID === undefined || d.runID === "");
+}
+
 /** The server ask ids of this chat's unanswered decisions, as a close names them. Subscribes the
  *  calling effect to the queue. */
 export function pendingDecisionIDs(chatID: string): string[] {

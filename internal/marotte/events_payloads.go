@@ -122,6 +122,9 @@ type PermissionNeededPayload struct {
 	// the ask of a run it is watching even though the ask is keyed to the launching chat.
 	RunID  string `json:"run_id,omitempty"`
 	NodeID string `json:"node_id,omitempty"`
+	// SessionID is the ACP session that asked: a step execution's own, which tells two executions sharing a node id
+	// apart. Server-side only.
+	SessionID string `json:"-"`
 	// Consent names what this ask is about, present when KAS sent it; an always answer
 	// saves a rule for this capability.
 	Consent *PermissionConsent `json:"consent,omitempty"`
@@ -152,6 +155,8 @@ type PermissionNeededPayload struct {
 	// AdminRequired marks an ask raised by the administrator's rules, which a
 	// person must answer: the card says so, and unattended runs refuse it.
 	AdminRequired bool `json:"admin_required,omitempty"`
+	// TurnApproval is KAS's askKind turn_approval, which a turn approval carries whatever its file list. Server-side only.
+	TurnApproval bool `json:"-"`
 }
 
 // PermissionConsent is what one permission ask is about. A compound command asks once per
@@ -297,6 +302,20 @@ func DecisionNodeID(payload any) string {
 		return p.NodeID
 	case UserInputNeededPayload:
 		return p.NodeID
+	default:
+		return ""
+	}
+}
+
+// DecisionSessionID is the ACP session a *_needed payload's ask came from, "" for any other payload or one unnamed.
+func DecisionSessionID(payload any) string {
+	switch p := payload.(type) {
+	case PermissionNeededPayload:
+		return p.SessionID
+	case ElicitationNeededPayload:
+		return p.SessionID
+	case UserInputNeededPayload:
+		return p.SessionID
 	default:
 		return ""
 	}

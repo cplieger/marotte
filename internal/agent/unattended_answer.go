@@ -42,8 +42,8 @@ func decideUnattended(chatID marotte.ChatID, params json.RawMessage, approve, de
 }
 
 // refusedAskNext ends both floors' deny notes: what the agent does after an automatic refusal.
-const refusedAskNext = "Take another allowed path that does not reach the same effect; if none is left, " +
-	"name the exact step a person would run and finish what you can without it."
+const refusedAskNext = "Do not reach the refused effect by another route. If the task needs it, " +
+	"name the exact step a person would run; then find another allowed way and continue."
 
 // steerRejectionReason is the deny note on a permission a person's steer superseded.
 const steerRejectionReason = "The user sent a message instead of answering this approval. " +

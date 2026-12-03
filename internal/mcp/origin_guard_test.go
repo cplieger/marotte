@@ -170,3 +170,36 @@ func TestHandleOne_PUT_URLOriginChangeIs400(t *testing.T) {
 		t.Errorf("the error body carries the secret: %s", rec.Body.String())
 	}
 }
+
+// A stdio command or a registry entry that changes is a new recipient too: a masked variable or header is not handed
+// to it.
+func TestUpdate_ARecipientChangeRefusesAPreservedSecret(t *testing.T) {
+	cases := map[string]struct {
+		stored, edit Server
+	}{
+		"stdio command": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "old-tool", Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "new-tool", Env: []keyPair{{Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"stdio args": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"a"}, Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"b"}, Env: []keyPair{{Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"registry entry": {
+			stored: Server{Transport: transportRegistry, Name: "a", Headers: []keyPair{{Name: "Authorization", Value: "Bearer s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: transportRegistry, Name: "b", Headers: []keyPair{{Name: "Authorization", Value: secretMask}}, Enabled: true},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			got, err := s.Create(t.Context(), &tc.stored)
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if _, err := s.update(t.Context(), got.ID, &tc.edit); err == nil {
+				t.Fatal("update = nil, want the preserved secret refused for the new recipient")
+			}
+		})
+	}
+}

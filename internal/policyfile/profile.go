@@ -94,7 +94,8 @@ var profiles = []Profile{
 		// .kiro/settings, ~/.kiro/workspace-roots) and asks before ones to .git, .vscode, *.code-workspace
 		// and the agents, hooks, powers and workflows dirs under ~/.kiro and .kiro: deny and ask beat allow.
 		// KAS never checks a shell redirect against it, so a shell command writes them all unprompted,
-		// except the permission files RefusedShellCommand guards.
+		// except the permission files RefusedShellCommand guards on marotte's terminal (not KAS's own, under
+		// Background jobs).
 		ID:      ProfileUnrestricted,
 		Presets: []string{PresetAllowAll},
 	},

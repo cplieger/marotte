@@ -49,6 +49,7 @@ func (bc *bridgeCoordinator) openTurn(ctx context.Context, chatID marotte.ChatID
 		return "", err
 	}
 	bc.announceTurnOpened(ctx, chatID, t)
+	bc.flushParkedSwitch(ctx, chatID, t)
 	if err := bc.chatStore.WriteCounters(ctx, chatID); err != nil {
 		slog.Warn("turn opened but the header's counters did not follow", "chat_id", chatID, "turn", t.ID, "error", err)
 	}
@@ -125,6 +126,7 @@ func (bc *bridgeCoordinator) openWireTurn(ctx context.Context, chatID marotte.Ch
 		bc.steerTurnBound(chatID, t.ID)
 	}
 	bc.announceTurnOpened(ctx, chatID, t)
+	bc.flushParkedSwitch(ctx, chatID, t)
 	if err := bc.chatStore.WriteCounters(ctx, chatID); err != nil {
 		slog.Warn("turn opened but the header's counters did not follow", "chat_id", chatID, "turn", t.ID, "error", err)
 	}

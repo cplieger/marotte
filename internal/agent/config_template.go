@@ -62,6 +62,8 @@ type kasConfigChoice struct {
 }
 
 type configTemplateAssembly struct {
+	// servedIDs is every model id the template offers, hidden ones included, which Models drops.
+	servedIDs          []string
 	response           marotte.ConfigTemplateResponse
 	modelOptionPresent bool
 }
@@ -76,6 +78,7 @@ func (rt *Runtime) handleConfigTemplate(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	// No early return: a template outage still serves the live catalog.
 	out := readTemplate(cctx, u)
+	rt.catalog.setTemplate(out.response.Models)
 	modes, models, stamp := rt.catalog.modesModelsStamped()
 	if len(modes) > 0 {
 		out.response.Modes = modes
@@ -116,16 +119,23 @@ func (rt *Runtime) servedModels(ctx context.Context) ([]marotte.SessionModel, bo
 	cctx, cancel := context.WithTimeout(ctx, configTemplateTimeout)
 	defer cancel()
 	out := withCatalogVerdict(readTemplate(cctx, rt.engine))
+	rt.catalog.setTemplate(out.Models)
 	return out.Models, out.Catalog == marotte.CatalogReady
 }
 
-// ServedModelIDs is the ids of the model list GET /api/config-template serves, false when that read has none.
+// ServedModelIDs is every model id the account is advertised, the ones the picker hides included, from the live
+// catalog, else the template; false when neither has a catalog to read.
 func (rt *Runtime) ServedModelIDs(ctx context.Context) ([]string, bool) {
-	models, ok := rt.servedModels(ctx)
-	if !ok {
+	if ids := rt.catalog.servedIDs(); len(ids) > 0 {
+		return ids, true
+	}
+	cctx, cancel := context.WithTimeout(ctx, configTemplateTimeout)
+	defer cancel()
+	out := readTemplate(cctx, rt.engine)
+	if withCatalogVerdict(out).Catalog != marotte.CatalogReady {
 		return nil, false
 	}
-	return sessionModelIDs(models), true
+	return out.servedIDs, true
 }
 
 // sessionModelIDs is the non-empty ids of models, in order.
@@ -231,6 +241,7 @@ func templateToResponse(tpl *kasConfigTemplate) *configTemplateAssembly {
 			out.modelOptionPresent = true
 			_ = json.Unmarshal(opt.CurrentValue, &out.response.DefaultModel) // string; ignore non-string
 			out.response.Models = flattenTemplateModels(opt.Options)
+			out.servedIDs = templateModelIDs(opt.Options)
 		case marotte.ConfigOptionOutputStyle:
 			out.response.OutputStyles = templateOutputStyles(opt.Options)
 		}
@@ -246,6 +257,19 @@ func templateOutputStyles(choices []kasConfigChoice) []marotte.OutputStyle {
 			continue
 		}
 		out = append(out, marotte.OutputStyle{ID: c.Value, Name: c.Name, Description: c.Description})
+	}
+	return out
+}
+
+// templateModelIDs is every model id the select's choices offer, flat or grouped, hidden ones included.
+func templateModelIDs(choices []kasConfigChoice) []string {
+	var out []string
+	for i := range choices {
+		if c := &choices[i]; len(c.Options) > 0 {
+			out = append(out, templateModelIDs(c.Options)...)
+		} else if c.Value != "" {
+			out = append(out, c.Value)
+		}
 	}
 	return out
 }

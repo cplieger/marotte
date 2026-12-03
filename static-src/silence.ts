@@ -20,6 +20,8 @@ const lastActivity = new Map<string, number>();
 
 /** Keyed by chat id: a chat has at most one own turn open, and `turn_opened` restamps it. */
 const lastTurnActivity = new Map<string, number>();
+/** The turn each turn clock was seeded for, so a replacement turn never inherits its predecessor's stamp. */
+const turnOfClock = new Map<string, string>();
 
 /** Bumped by the ticker below. A reader inside an effect subscribes by reading
  *  it, which is what makes the marker APPEAR on a call that has gone quiet with
@@ -105,10 +107,20 @@ export function noteTurnActivity(chatID: string, now = Date.now()): void {
 
 /** Start the chat's turn clock at a view's build of a running turn it did not watch open (a reload, a second device),
  *  so the figure is a lower bound. Never moves a held stamp, or every repaint would reset the count. */
-export function seedTurnActivity(chatID: string, now = Date.now()): void {
-  if (!lastTurnActivity.has(chatID)) {
+export function seedTurnActivity(chatID: string, turnID: string, now = Date.now()): void {
+  const held = turnOfClock.get(chatID);
+  if (!lastTurnActivity.has(chatID) || (held !== undefined && held !== turnID)) {
     startTurnSilence(chatID, now);
   }
+  turnOfClock.set(chatID, turnID);
+}
+
+/** Drop every turn clock: across a stream gap the server may have produced output this client never applied, so a
+ *  held stamp would overstate the silence. The reconciled view's build seeds a fresh one. */
+export function forgetAllTurnSilence(): void {
+  lastTurnActivity.clear();
+  turnOfClock.clear();
+  stopTickerIfIdle();
 }
 
 /** How long the chat's own turn has been silent, or undefined when it holds no stamp. TRACKED, as `silenceMsFor`, and
@@ -143,6 +155,7 @@ export function forgetToolSilence(chatID: string, toolID: string): void {
 /** Stop tracking the chat's turn: its settling close, or the chat's delete. */
 export function forgetTurnSilence(chatID: string): void {
   lastTurnActivity.delete(chatID);
+  turnOfClock.delete(chatID);
   stopTickerIfIdle();
 }
 
@@ -151,5 +164,6 @@ export function forgetTurnSilence(chatID: string): void {
 export function clearSilence(): void {
   lastActivity.clear();
   lastTurnActivity.clear();
+  turnOfClock.clear();
   stopTicker();
 }

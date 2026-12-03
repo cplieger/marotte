@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func readKAS(t *testing.T, path string) map[string]json.RawMessage {
@@ -411,7 +413,7 @@ func TestReadKASConfig_SizeCapIsInclusive(t *testing.T) {
 	seed := func(t *testing.T, size int) string {
 		t.Helper()
 		dir := t.TempDir()
-		kas := filepath.Join(dir, "mcp.json")
+		kas := filepath.Join(dir, "kas-mcp.json")
 		doc := `{"powers":{"mcpServers":{"kept":{"command":"keepme"}}}}`
 		if len(doc) > size {
 			t.Fatalf("seed document is %d bytes, over the %d target", len(doc), size)
@@ -600,6 +602,36 @@ func TestNew_BootOverAnUnreadableKASFileKeepsItAndStarts(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "initial kas config write failed") {
 		t.Errorf("boot logged the refusal a second time:\n%s", logs.String())
+	}
+}
+
+// A FIFO at either config name boots without blocking: the record is moved aside, KAS's file is refused and kept.
+func TestNew_BootsOverAFIFOAtEitherConfigName(t *testing.T) {
+	dir := t.TempDir()
+	kas := filepath.Join(dir, "kas-mcp.json")
+	for _, p := range []string{kas, filepath.Join(dir, "mcp.json")} {
+		if err := syscall.Mkfifo(p, 0o600); err != nil {
+			t.Fatalf("mkfifo %s: %v", p, err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := New(t.Context(), dir, nil, withKASConfigPath(kas))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("New over FIFOs = %v, want the store to start", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("New blocked on a FIFO")
+	}
+	if fi, err := os.Lstat(kas); err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
+		t.Errorf("KAS's FIFO = %v, %v; want it left in place", fi, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "mcp.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("record FIFO stat = %v, want it moved aside", err)
 	}
 }
 

@@ -542,19 +542,29 @@ func TestSteerEntry_SupersedeAnswersEachKind(t *testing.T) {
 // A turn approval's reject restores every staged write, so a steer never answers one.
 func TestSteerEntry_ATurnApprovalStaysOpen(t *testing.T) {
 	t.Parallel()
-	h, sess, _, superseded := steerFixture(t)
-	review := steerToolAsk
-	review.RejectionNote = ""
-	review.Files = []marotte.ApprovalFile{{Path: "main.go", ActionID: "a1"}}
-	askID := addPermissionAsk(t, h, sess, 7, review)
+	for name, files := range map[string][]marotte.ApprovalFile{
+		"with files": {{Path: "main.go", ActionID: "a1"}},
+		"empty list": {},
+		"no list":    nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, sess, _, superseded := steerFixture(t)
+			review := steerToolAsk
+			review.RejectionNote = ""
+			review.TurnApproval = true
+			review.Files = files
+			askID := addPermissionAsk(t, h, sess, 7, review)
 
-	steerAndSettle(t, h, superseded)
+			steerAndSettle(t, h, superseded)
 
-	if got := sess.written(); slices.Contains(got, "respond:7") {
-		t.Errorf("frames written = %v, want no answer to the turn approval", got)
-	}
-	if ids := pendingAskIDs(t, h); !slices.Equal(ids, []int64{askID}) {
-		t.Errorf("asks pending = %v, want the turn approval [%d]", ids, askID)
+			if got := sess.written(); slices.Contains(got, "respond:7") {
+				t.Errorf("frames written = %v, want no answer to the turn approval", got)
+			}
+			if ids := pendingAskIDs(t, h); !slices.Equal(ids, []int64{askID}) {
+				t.Errorf("asks pending = %v, want the turn approval [%d]", ids, askID)
+			}
+		})
 	}
 }
 

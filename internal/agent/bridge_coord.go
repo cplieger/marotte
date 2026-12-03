@@ -32,9 +32,9 @@ type bridgeCoordinator struct {
 	chatStore bridgeChatRecords
 	// catalog is the workspace mode and model vocabulary.
 	catalog *catalog
-	// servedModels is the workspace's model list, live or from the template (Runtime.servedModels), that a record
-	// no session has served yet is judged against.
-	servedModels func(context.Context) ([]marotte.SessionModel, bool)
+	// servedModelIDs is every model id the workspace advertises, hidden ones included (Runtime.ServedModelIDs), that a
+	// record no session has served yet is judged against.
+	servedModelIDs func(context.Context) ([]string, bool)
 	// defaultModel is kiro-cli's saved default model (Settings.defaultModel).
 	defaultModel func() string
 	// turns is the per-chat turn lifecycle (turn.go).
@@ -143,6 +143,9 @@ type bridgeCoordinator struct {
 	// finishes holds per chat the newest close's notice, parked while the chat has an open turn or a pending ask
 	// (releaseFinish). In memory only: a restart forgets a parked finish.
 	finishes map[marotte.ChatID]marotte.NotificationPayload
+	// parkedSwitches holds per chat a model switch made before its first turn, written into that turn when it opens
+	// (flushParkedSwitch). In memory only, like finishes.
+	parkedSwitches map[marotte.ChatID]marotte.EntryModelSwitched
 	// readBound is the read bound of the tab a notice names, 0 when unread (newReadBound). Nil reads 0.
 	readBound func(ctx context.Context, kind marotte.TabKind, ref string) uint64 `wiring:"optional"`
 	// runLabel is a run's display name, for a notification titled by it. Nil names none.
@@ -153,6 +156,8 @@ type bridgeCoordinator struct {
 	signin signinLink
 	// finishMu guards finishes.
 	finishMu sync.Mutex
+	// parkedMu guards parkedSwitches.
+	parkedMu sync.Mutex
 	// noSubscribers latches the no-subscriber report once per episode (reportNoSubscribers).
 	noSubscribers atomic.Bool
 	// idleEndGrace is WireTurnActivity's wait, zero meaning defaultIdleEndGrace; a field so a test shortens it.
@@ -172,7 +177,7 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 		bridge:         h.bridge,
 		chatStore:      h.chatStore,
 		catalog:        h.catalog,
-		servedModels:   h.servedModels,
+		servedModelIDs: h.ServedModelIDs,
 		defaultModel:   h.config.defaultModel,
 		turns:          turns,
 		switchLocks:    keylock.New(cmp.Compare[marotte.ChatID]),
@@ -798,6 +803,8 @@ func (bc *bridgeCoordinator) sessionChoices(
 		if fresh && ask.withheld == bc.defaultModel() {
 			ask.withheldReason = marotte.ModelSwitchReasonDefaultUnavailable
 		}
+		// The level and thinking were the withheld model's: KAS picks the replacement's, which the record adopts.
+		return ask
 	}
 
 	target := cmp.Or(ask.model, rec.Model)
@@ -832,11 +839,8 @@ const doorCatalogWait = 5 * time.Second
 func (bc *bridgeCoordinator) workspaceModelIDs(ctx context.Context) []string {
 	ctx, cancel := context.WithTimeout(ctx, doorCatalogWait)
 	defer cancel()
-	models, ok := bc.servedModels(ctx)
-	if !ok {
-		return nil
-	}
-	return sessionModelIDs(models)
+	ids, _ := bc.servedModelIDs(ctx)
+	return ids
 }
 
 // replaceFailedLoad turns ask, a failed load of rec's session, into the session/new replacing it:
@@ -996,6 +1000,7 @@ func (bc *bridgeCoordinator) tryLoadSession(
 	title := session.SessionTitle()
 	bc.catalog.setModes(session.Modes())
 	bc.catalog.SetModels(session.Models())
+	bc.catalog.setServed(session.Catalog())
 	var renameTo string
 	var dropped unservedSelection
 	if _, mErr := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
@@ -1245,6 +1250,7 @@ func (bc *bridgeCoordinator) persistNewSessionMetadata(ctx context.Context, chat
 	// A workspace fact, set outside the Mutate so the chat lock is not ordered against the catalog's.
 	bc.catalog.setModes(bridge.Modes())
 	bc.catalog.SetModels(bridge.Models())
+	bc.catalog.setServed(catalog)
 	// Read before the next line overwrites it with what landed.
 	var requestedMode string
 	var bot bool
@@ -1832,6 +1838,12 @@ func (bc *bridgeCoordinator) appendModelSwitched(ctx context.Context, chatID mar
 		return
 	}
 	if !bc.conversationStarted(ctx, chatID) {
+		bc.parkedMu.Lock()
+		if bc.parkedSwitches == nil {
+			bc.parkedSwitches = map[marotte.ChatID]marotte.EntryModelSwitched{}
+		}
+		bc.parkedSwitches[chatID] = *sw
+		bc.parkedMu.Unlock()
 		return
 	}
 	if err := translate.AppendBetweenTurns(ctx, broadcastFunc(bc.broadcast), bc.chatStore, chatID,
@@ -1840,8 +1852,24 @@ func (bc *bridgeCoordinator) appendModelSwitched(ctx context.Context, chatID mar
 	}
 }
 
+// flushParkedSwitch writes the switch parked before the chat's first turn into t, which just opened.
+func (bc *bridgeCoordinator) flushParkedSwitch(ctx context.Context, chatID marotte.ChatID, t *activeTurn) {
+	bc.parkedMu.Lock()
+	sw, ok := bc.parkedSwitches[chatID]
+	delete(bc.parkedSwitches, chatID)
+	bc.parkedMu.Unlock()
+	if !ok || t == nil || t.Log == nil {
+		return
+	}
+	sealed, err := t.Log.ModelSwitched(ctx, &sw)
+	translate.PublishSealed(ctx, broadcastFunc(bc.broadcast), chatID, "", sealed)
+	if err != nil {
+		slog.Error("record the model_switched entry parked before the first turn", "chat_id", chatID, "error", err)
+	}
+}
+
 // A between-turns append before the first prompt mints an event turn, which makes the empty chat
-// render as a conversation; the header alone carries a switch made before then.
+// render as a conversation, so a switch made before then is parked for the first turn (flushParkedSwitch).
 func (bc *bridgeCoordinator) conversationStarted(ctx context.Context, chatID marotte.ChatID) bool {
 	c, ok := bc.chatStore.Get(ctx, chatID)
 	return ok && c.TurnCount > 0

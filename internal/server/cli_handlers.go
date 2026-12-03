@@ -96,24 +96,38 @@ func (s *Server) readKiroSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.overlayHeldKiroPrefs(r.Context(), out)
 	body := map[string]any{"settings": out}
-	if pinned := s.overlayDefaultModelPin(out); pinned != nil {
+	if pinned := s.overlayDefaultModel(out); pinned != nil {
 		body["pinned"] = pinned
+	}
+	if s.defaultModelUnavailable(r.Context(), out) {
+		body["unavailable"] = []string{marotte.KiroDefaultModelKey}
 	}
 	httpserver.WriteJSON(w, body)
 }
 
-// overlayDefaultModelPin reports the workspace's chat.defaultModel when the workspace pins it, since the global
-// value kiro-cli lists is not the one this workspace's chats open on, and answers the pin's file by key.
-func (s *Server) overlayDefaultModelPin(out map[string]string) map[string]string {
+// overlayDefaultModel reports chat.defaultModel as a new chat's session door reads it, since kiro-cli lists the raw
+// global value (a non-string, or a model a workspace pin overrides), and answers the pin's file by key.
+func (s *Server) overlayDefaultModel(out map[string]string) map[string]string {
 	if _, asked := out[marotte.KiroDefaultModelKey]; !asked || s.defaultModels == nil {
 		return nil
 	}
-	model, file := s.defaultModels.DefaultModelPin()
+	model, file := s.defaultModels.DefaultModel()
+	out[marotte.KiroDefaultModelKey] = model
 	if file == "" {
 		return nil
 	}
-	out[marotte.KiroDefaultModelKey] = model
 	return map[string]string{marotte.KiroDefaultModelKey: file}
+}
+
+// defaultModelUnavailable reports a saved chat.defaultModel the account's advertised models lack, which a new chat's
+// door withholds for Kiro's own default; false while no model list is known.
+func (s *Server) defaultModelUnavailable(ctx context.Context, out map[string]string) bool {
+	model := out[marotte.KiroDefaultModelKey]
+	if model == "" || s.defaultModels == nil {
+		return false
+	}
+	served, known := s.defaultModels.ServedModelIDs(ctx)
+	return known && !slices.Contains(served, model)
 }
 
 // overlayHeldKiroPrefs reports the user's own value for each setting a lock
@@ -161,10 +175,11 @@ func (s *Server) readKiroSettingsList(ctx context.Context) map[string]string {
 func (s *Server) writeKiroSetting(w http.ResponseWriter, r *http.Request) {
 	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
 	var body struct {
-		Key   string `json:"key"`
-		Value string `json:"value"`
+		// Value is a pointer so an omitted or null value, which would read as "" and delete a model key, is refused.
+		Value *string `json:"value"`
+		Key   string  `json:"key"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Value == nil {
 		httpreply.BadRequest(w, "bad request")
 		return
 	}
@@ -175,10 +190,10 @@ func (s *Server) writeKiroSetting(w http.ResponseWriter, r *http.Request) {
 	}
 	meta := allowedKiroSettings[body.Key]
 	if meta.Kind == settingModel {
-		s.writeKiroModelSetting(w, r, key, body.Value)
+		s.writeKiroModelSetting(w, r, key, *body.Value)
 		return
 	}
-	value := safeKiroSettingValueFor(body.Value, meta.Kind)
+	value := safeKiroSettingValueFor(*body.Value, meta.Kind)
 	if value == "" {
 		httpreply.BadRequest(w, "invalid setting value")
 		return
@@ -204,9 +219,7 @@ func (s *Server) writeKiroSetting(w http.ResponseWriter, r *http.Request) {
 	out, err := s.runKiroSettingsWrite(ctx, kiroSettingsCommand, key, value)
 	if err != nil {
 		// 502, not 200: the client classifies by STATUS, so a 200 read every refusal as success.
-		slog.Warn("kiro-cli settings write refused", "key", logsafe.Field(key), "error", logsafe.Field(err.Error()))
-		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
-			httpreply.ErrorJSON(strings.TrimSpace(string(out))))
+		refuseKiroSettingsWrite(w, key, out, err)
 		return
 	}
 	// The user's write is kiro-cli's value now, so a restore still pending from
@@ -234,15 +247,8 @@ func (s *Server) writeKiroModelSetting(w http.ResponseWriter, r *http.Request, k
 		httpreply.BadRequest(w, "invalid setting value")
 		return
 	}
-	if s.defaultModels != nil {
-		if _, file := s.defaultModels.DefaultModelPin(); file != "" {
-			httpreply.Conflict(w, "This workspace sets its default model in "+file+". Change it there.")
-			return
-		}
-		if served, known := s.defaultModels.ServedModelIDs(r.Context()); value != "" && known && !slices.Contains(served, value) {
-			httpreply.BadRequest(w, "This account is not offered the model "+value+".")
-			return
-		}
+	if s.refusedModelWrite(r.Context(), w, value) {
+		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), s.cliTimeouts.Settings)
 	defer cancel()
@@ -259,12 +265,39 @@ func (s *Server) writeKiroModelSetting(w http.ResponseWriter, r *http.Request, k
 	}
 	out, err := s.runKiroSettingsWrite(ctx, args...)
 	if err != nil {
-		slog.Warn("kiro-cli settings write refused", "key", logsafe.Field(key), "error", logsafe.Field(err.Error()))
-		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
-			httpreply.ErrorJSON(strings.TrimSpace(string(out))))
+		refuseKiroSettingsWrite(w, key, out, err)
 		return
 	}
 	httpserver.OK(w)
+	if s.agent != nil {
+		// Every open Settings page rereads the row (settings_updated).
+		settings.Announce(durable.Context(r.Context()), s.configDir, s.agent.Broadcast)
+	}
+}
+
+// refusedModelWrite answers a model write a workspace pin decides instead (409) or naming a model the account is not
+// offered (400), and reports whether it answered.
+func (s *Server) refusedModelWrite(ctx context.Context, w http.ResponseWriter, value string) bool {
+	if s.defaultModels == nil {
+		return false
+	}
+	if _, file := s.defaultModels.DefaultModel(); file != "" {
+		httpreply.Conflict(w, "This workspace sets its default model in "+file+". Change it there.")
+		return true
+	}
+	if served, known := s.defaultModels.ServedModelIDs(ctx); value != "" && known && !slices.Contains(served, value) {
+		httpreply.BadRequest(w, "This account is not offered the model "+value+".")
+		return true
+	}
+	return false
+}
+
+// refuseKiroSettingsWrite answers a failed kiro-cli settings write with a fixed sentence naming key. kiro-cli's own
+// output stays in the log, bounded: a subprocess's text is not the browser's to read.
+func refuseKiroSettingsWrite(w http.ResponseWriter, key string, out []byte, err error) {
+	slog.Warn("kiro-cli settings write refused", "key", logsafe.Field(key), "error", logsafe.Field(err.Error()),
+		"output", logsafe.Field(strings.TrimSpace(string(out))))
+	httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("kiro-cli could not save "+key+"."))
 }
 
 var kiroSettingLocks = map[string]string{

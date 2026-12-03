@@ -17,7 +17,13 @@ type catalog struct {
 	versions *subject.Versions
 	modes    []marotte.SessionMode
 	models   []marotte.SessionModel
-	mu       sync.Mutex
+	// template is the config template's list, the metadata lookups' source until a session reports a live list, so
+	// they agree with what the picker serves before one does.
+	template []marotte.SessionModel
+	// served is every model id the last session advertised, hidden ones included: an entitlement is judged on it,
+	// never on models, which drops what the picker hides.
+	served []string
+	mu     sync.Mutex
 }
 
 // Callers hold mu.
@@ -62,6 +68,42 @@ func (c *catalog) SetModels(models []marotte.SessionModel) bool {
 	return true
 }
 
+// setTemplate holds the template's model list for the lookups while no live list is known.
+func (c *catalog) setTemplate(models []marotte.SessionModel) {
+	if len(models) == 0 {
+		return
+	}
+	c.mu.Lock()
+	c.template = slices.Clone(models)
+	c.mu.Unlock()
+}
+
+// lookupLocked is the list a metadata lookup reads: the live one, else the template's. Caller holds mu.
+func (c *catalog) lookupLocked() []marotte.SessionModel {
+	if len(c.models) > 0 {
+		return c.models
+	}
+	return c.template
+}
+
+// setServed replaces the advertised ids models was filtered from; empty is ignored as in SetModels.
+func (c *catalog) setServed(catalog []marotte.SessionModel) {
+	ids := sessionModelIDs(catalog)
+	if len(ids) == 0 {
+		return
+	}
+	c.mu.Lock()
+	c.served = ids
+	c.mu.Unlock()
+}
+
+// servedIDs is every model id the last session advertised, nil before one has.
+func (c *catalog) servedIDs() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.served)
+}
+
 // modesModelsStamped returns both lists with the `catalog` stamp (counter read first) under one lock.
 func (c *catalog) modesModelsStamped() (modes []marotte.SessionMode, models []marotte.SessionModel, stamp *marotte.SubjectStamp) {
 	c.mu.Lock()
@@ -93,7 +135,7 @@ type modelTiers struct {
 func (c *catalog) tiersOf(model string) modelTiers {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return tiersIn(c.models, model)
+	return tiersIn(c.lookupLocked(), model)
 }
 
 // tiersIn is models' account of model's effort tiers.
@@ -115,9 +157,10 @@ func tiersIn(models []marotte.SessionModel, model string) modelTiers {
 func (c *catalog) thinkingToggleable(model string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for i := range c.models {
-		if c.models[i].ID == model {
-			return c.models[i].ThinkingToggleable
+	models := c.lookupLocked()
+	for i := range models {
+		if models[i].ID == model {
+			return models[i].ThinkingToggleable
 		}
 	}
 	return false
@@ -128,9 +171,10 @@ func (c *catalog) thinkingToggleable(model string) bool {
 func (c *catalog) thinkingOffCap(model string) []marotte.SessionEffortLevel {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for i := range c.models {
-		if c.models[i].ID == model && c.models[i].ThinkingOffEffortCap != "" {
-			return []marotte.SessionEffortLevel{{ID: c.models[i].ThinkingOffEffortCap}}
+	models := c.lookupLocked()
+	for i := range models {
+		if models[i].ID == model && models[i].ThinkingOffEffortCap != "" {
+			return []marotte.SessionEffortLevel{{ID: models[i].ThinkingOffEffortCap}}
 		}
 	}
 	return nil
@@ -140,9 +184,10 @@ func (c *catalog) thinkingOffCap(model string) []marotte.SessionEffortLevel {
 func (c *catalog) effortSchemaPathOf(model string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for i := range c.models {
-		if c.models[i].ID == model {
-			return c.models[i].EffortSchemaPath
+	models := c.lookupLocked()
+	for i := range models {
+		if models[i].ID == model {
+			return models[i].EffortSchemaPath
 		}
 	}
 	return ""
@@ -152,9 +197,10 @@ func (c *catalog) effortSchemaPathOf(model string) string {
 func (c *catalog) thinkingDefaultOff(model string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for i := range c.models {
-		if c.models[i].ID == model {
-			return c.models[i].ThinkingDefaultOff
+	models := c.lookupLocked()
+	for i := range models {
+		if models[i].ID == model {
+			return models[i].ThinkingDefaultOff
 		}
 	}
 	return false

@@ -493,7 +493,7 @@ func validateRemoteURL(raw string) error {
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return &fieldError{
 			Field: fieldURL,
-			Msg:   fmt.Sprintf("url must be an absolute http(s) URL: %q", raw),
+			Msg:   "url must be an absolute http(s) URL",
 		}
 	}
 	if u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS {
@@ -515,7 +515,7 @@ func validateRemoteURL(raw string) error {
 	if u.Scheme == schemeHTTP && !kasLoopbackHost(u.Hostname()) {
 		return &fieldError{
 			Field: fieldURL,
-			Msg:   fmt.Sprintf("url must use https, or http to localhost, 127.0.0.1 or [::1]: %q", raw),
+			Msg:   "url must use https, or http to localhost, 127.0.0.1 or [::1]",
 		}
 	}
 	return nil
@@ -535,7 +535,7 @@ func validateOAuthMetadataURL(raw string) error {
 	if err != nil || u.Scheme != schemeHTTPS || u.Host == "" || u.Path == "" || u.Path == "/" {
 		return &fieldError{
 			Field: fieldOAuthClientMetadataURL,
-			Msg:   fmt.Sprintf("oauth_client_metadata_url must be an https URL with a path: %q", raw),
+			Msg:   "oauth_client_metadata_url must be an https URL with a path",
 		}
 	}
 	return nil
@@ -573,7 +573,7 @@ func validateOAuthRedirectURI(raw string) error {
 	if err := validateOAuthField(fieldOAuthRedirectURI, raw, urlMax); err != nil {
 		return err
 	}
-	host, port, msg := splitOAuthRedirectURI(strings.TrimSpace(raw), raw)
+	host, port, msg := splitOAuthRedirectURI(strings.TrimSpace(raw))
 	switch {
 	case msg != "":
 	case !slices.Contains(oauthRedirectHosts, host):
@@ -593,8 +593,8 @@ func validateOAuthRedirectURI(raw string) error {
 }
 
 // A non-empty msg is the refusal. A ":port" form keeps the loopback default host.
-func splitOAuthRedirectURI(v, raw string) (host, port, msg string) {
-	shape := fmt.Sprintf(`must be "host:port", ":port", or an http URL: %q`, raw)
+func splitOAuthRedirectURI(v string) (host, port, msg string) {
+	const shape = `must be "host:port", ":port", or an http URL`
 	switch {
 	case strings.Contains(v, "://"):
 		u, err := url.Parse(v)
@@ -751,11 +751,11 @@ func validateIDPURL(field, label, raw string) error {
 	u, err := url.Parse(raw)
 	switch {
 	case err != nil || u.Host == "":
-		return &fieldError{Field: field, Msg: fmt.Sprintf("%s must be an absolute https URL: %q", label, raw)}
+		return &fieldError{Field: field, Msg: label + " must be an absolute https URL"}
 	case u.Scheme == schemeHTTPS:
 		return nil
 	case u.Scheme == schemeHTTP && kasLoopbackHost(u.Hostname()):
 		return nil
 	}
-	return &fieldError{Field: field, Msg: fmt.Sprintf("%s must use https, or http on localhost: %q", label, raw)}
+	return &fieldError{Field: field, Msg: label + " must use https, or http on localhost"}
 }

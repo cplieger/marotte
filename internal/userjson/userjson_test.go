@@ -49,6 +49,8 @@ func TestBody_NamesWideEncodings(t *testing.T) {
 		{name: "UTF-32BE mark", in: "\x00\x00\xFE\xFF\x00\x00\x00{", family: "UTF-32"},
 		{name: "unmarked UTF-16LE", in: "{\x00\"\x00a\x00\"\x00", family: "UTF-16"},
 		{name: "unmarked UTF-16BE", in: "\x00{\x00\"\x00a\x00\"", family: "UTF-16"},
+		{name: "unmarked UTF-32LE", in: "{\x00\x00\x00\"\x00\x00\x00", family: "UTF-32"},
+		{name: "unmarked UTF-32BE", in: "\x00\x00\x00{\x00\x00\x00\"", family: "UTF-32"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

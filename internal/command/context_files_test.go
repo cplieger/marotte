@@ -101,6 +101,7 @@ func TestCmdEditContext_MapsTheEditorsRefusals(t *testing.T) {
 	}{
 		{"a chat with no record", ErrChatNotFound, http.StatusNotFound, "", ErrChatNotFound},
 		{"a started Bot", ErrBotContextOwned, http.StatusConflict, "bot_context", ErrBotContextOwned},
+		{"a draft Bot", BotDraftRefusal(&marotte.Chat{Bot: &marotte.Bot{}}), http.StatusConflict, reasonBotDraft, marotte.ErrBotDraft},
 		{"a session that would not open", errors.New("door: load refused by kiro-cli internals"), http.StatusBadGateway, "", errContextNoSession},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

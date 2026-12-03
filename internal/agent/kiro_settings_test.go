@@ -143,7 +143,7 @@ func TestKiroDefaultModel(t *testing.T) {
 				t.Errorf("defaultModel() = %q, want %q", got, tc.wantModel)
 			}
 			rt := &Runtime{lifecycle: st.lifecycle}
-			_, file := rt.DefaultModelPin()
+			_, file := rt.DefaultModel()
 			if pinned := file != ""; pinned != tc.wantPinned {
 				t.Errorf("DefaultModelPin() file = %q, want pinned %v", file, tc.wantPinned)
 			}

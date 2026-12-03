@@ -32,8 +32,10 @@ type UserInputNeededPayload struct {
 	ToolCallID string `json:"tool_call_id,omitempty"`
 	// RunID/NodeID: as on PermissionNeededPayload — a workflow step's ask,
 	// attributed to its run and node from the step-session registry.
-	RunID     string            `json:"run_id,omitempty"`
-	NodeID    string            `json:"node_id,omitempty"`
+	RunID  string `json:"run_id,omitempty"`
+	NodeID string `json:"node_id,omitempty"`
+	// SessionID: as on PermissionNeededPayload. Server-side only.
+	SessionID string            `json:"-"`
 	Options   []UserInputOption `json:"options,omitempty"`
 	RequestID int64             `json:"request_id"`
 }

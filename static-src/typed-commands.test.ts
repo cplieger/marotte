@@ -774,18 +774,40 @@ describe("handleTypedCommand /context forms", () => {
     ]);
   });
 
-  it("shows a refused line as an error and a landed one as info, in order", async () => {
+  it("shows a batch as one notice in order, an error when any line was refused", async () => {
     answer({
       lines: [
         { path: "/w/a", message: "Path not found: /w/a", success: false },
         { path: "/w/b", message: "Added '/w/b' to context", success: true },
+        { path: "/w/*.md", message: "Not sent: name each file.", success: false },
       ],
     });
-    expect(handleTypedCommand("c1", "/context add a b")).toBe(true);
+    expect(handleTypedCommand("c1", "/context add a b *.md")).toBe(true);
     await vi.waitFor(() => {
-      expect(toasts).toEqual(["Path not found: /w/a", "Added '/w/b' to context"]);
+      expect(toasts).toEqual([
+        "Path not found: /w/a; Added '/w/b' to context; /w/*.md: Not sent: name each file.",
+      ]);
     });
-    expect(toastLevels).toEqual(["error", "info"]);
+    expect(toastLevels).toEqual(["error"]);
+  });
+
+  // The toast stack holds 3 visible and 20 queued, so a notice per path would drop most of a 40-path batch.
+  it("keeps every result of a full 40-path batch", async () => {
+    const lines = Array.from({ length: 40 }, (_, i) => ({
+      path: `/w/f${String(i)}`,
+      message: `Added '/w/f${String(i)}' to context`,
+      success: true,
+    }));
+    answer({ lines });
+    expect(
+      handleTypedCommand("c1", `/context add ${lines.map((_, i) => `f${String(i)}`).join(" ")}`),
+    ).toBe(true);
+    await vi.waitFor(() => {
+      expect(toasts).toHaveLength(1);
+    });
+    for (const l of lines) {
+      expect(toasts[0]).toContain(l.message);
+    }
   });
 
   it("lists the pinned files on /context show, a missing one marked", async () => {

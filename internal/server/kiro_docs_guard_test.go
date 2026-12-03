@@ -199,6 +199,30 @@ func TestKiroDocsGuard_RefusesASymlinkedFileOutOfTheTree(t *testing.T) {
 	}
 }
 
+// A refused agent file keeps its row, but its modification time is the refused target's metadata, so none is sent.
+func TestKiroDocsGuard_ARefusedAgentRowCarriesNoModifiedTime(t *testing.T) {
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, "secret.md"), []byte("---\nname: leaked\n---\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(base, "work")
+	kiro := filepath.Join(work, ".kiro")
+	if err := os.MkdirAll(filepath.Join(kiro, "agents"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOr(t, filepath.Join(base, "secret.md"), filepath.Join(kiro, "agents", "reviewer.md"))
+
+	srv := &Server{workDir: work, kiroDocs: &docsCache{}}
+	for _, d := range srv.collectKiroDocs(t.Context()).Docs {
+		if d.Category == catAgent && d.ModifiedAt != nil {
+			t.Errorf("refused agent row %+v carries a modified time", d)
+		}
+		if d.Name == "leaked" {
+			t.Errorf("refused agent row %+v carries the target's fields", d)
+		}
+	}
+}
+
 // TestKiroDocsGuard_AdmitsALinkThatStaysInsideTheTree pins that an in-tree link is admitted.
 func TestKiroDocsGuard_AdmitsALinkThatStaysInsideTheTree(t *testing.T) {
 	base := t.TempDir()

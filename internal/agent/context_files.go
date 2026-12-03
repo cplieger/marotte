@@ -26,9 +26,16 @@ const contextWildcardRefused = "Not sent: kiro-cli reads one exact path per cont
 func (rt *Runtime) EditContext(
 	ctx context.Context, chatID marotte.ChatID, edit marotte.EditContextCommand,
 ) (marotte.EditContextResult, error) {
-	rec, ok := rt.chatStore.Get(ctx, chatID)
-	if !ok {
+	rec, found, err := rt.chatStore.Lookup(ctx, chatID)
+	switch {
+	case err != nil:
+		return marotte.EditContextResult{}, fmt.Errorf("%w: %w", errChatUnreadable, err)
+	case !found:
 		return marotte.EditContextResult{}, command.ErrChatNotFound
+	}
+	// Only a draft becomes a started Bot, so refusing it here leaves no start for the edit to race.
+	if refusal := command.BotDraftRefusal(rec); refusal != nil {
+		return marotte.EditContextResult{}, refusal
 	}
 	// A started Bot's door keeps its memory file as the session's context (holdBotMemory).
 	if rec.IsStartedBot() && edit.Subcommand != marotte.SessionContextShow {
@@ -48,6 +55,9 @@ func (rt *Runtime) EditContext(
 		return marotte.EditContextResult{}, marotte.ErrSessionClosed
 	}
 	sessionID := sb.SessionID()
+	if edit.Subcommand == marotte.SessionContextRemove {
+		matchStoredPaths(ctx, sb, sessionID, rt.lifecycle.workDir, calls)
+	}
 	for _, c := range calls {
 		c.params.SessionID = sessionID
 		r, err := sessionContext(ctx, sb, &c.params)
@@ -79,9 +89,27 @@ type contextCall struct {
 	line   int
 }
 
+// matchStoredPaths points each remove call at the string the session stored for its path, read from one show: KAS
+// removes by that exact string, and a pin added before marotte resolved paths is stored as typed. A path with no
+// stored match, or a failed show, keeps its resolved path.
+func matchStoredPaths(ctx context.Context, sb acpCaller, sessionID marotte.SessionID, workDir string, calls []contextCall) {
+	r, err := sessionContext(ctx, sb, &marotte.SessionContextParams{SessionID: sessionID, Subcommand: marotte.SessionContextShow})
+	if err != nil || !r.Success {
+		return
+	}
+	for i := range calls {
+		for _, e := range r.Entries {
+			if workspacePath(workDir, e.Path) == calls[i].params.Path {
+				calls[i].params.Path = e.Path
+				break
+			}
+		}
+	}
+}
+
 // contextEditCalls is edit's result lines, a refused path's already written, and the calls that answer the rest. Add and
-// remove send the resolved path: KAS removes by the exact string it stored, so a relative add and an absolute remove
-// of one file would otherwise miss.
+// remove send the resolved path, which a remove then matches to the stored one (matchStoredPaths). Only an add is
+// screened for wildcards: a remove names a stored string, whatever is on disk now.
 func contextEditCalls(workDir string, edit marotte.EditContextCommand) ([]marotte.ContextFileLine, []contextCall) {
 	if edit.Subcommand == marotte.SessionContextShow || edit.Subcommand == marotte.SessionContextClear {
 		return []marotte.ContextFileLine{{}}, []contextCall{{params: marotte.SessionContextParams{Subcommand: edit.Subcommand}}}
@@ -91,7 +119,7 @@ func contextEditCalls(workDir string, edit marotte.EditContextCommand) ([]marott
 	for _, typed := range edit.Paths {
 		path := workspacePath(workDir, strings.TrimSpace(typed))
 		lines = append(lines, marotte.ContextFileLine{Path: path})
-		if namesNoFile(path) {
+		if edit.Subcommand == marotte.SessionContextAdd && namesNoFile(path) {
 			lines[len(lines)-1].Message = contextWildcardRefused
 			continue
 		}

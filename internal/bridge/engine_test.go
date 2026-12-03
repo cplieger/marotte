@@ -226,6 +226,18 @@ func TestStart_ARequestBeforeTheInitializeResultReachesTheEngineLane(t *testing.
 	}
 }
 
+// The exit record reaches the browser, so a credential on kiro-cli's last stderr line is redacted first.
+func TestStderrTail_RedactsACredentialOnTheLastLine(t *testing.T) {
+	t.Parallel()
+	var tail stderrTail
+	tail.record("fetch failed: https://user:s3cr3t@host/x?token=t0k3n Authorization: Bearer b34r3r")
+	for _, secret := range []string{"s3cr3t", "t0k3n", "b34r3r"} {
+		if strings.Contains(tail.last, secret) {
+			t.Errorf("last line = %q, want %q redacted", tail.last, secret)
+		}
+	}
+}
+
 func TestEngine_StderrNamesTheDeathCause(t *testing.T) {
 	_ = capture.Default(t)
 	filler := strings.Repeat("info: still running\n", stderrWindow)

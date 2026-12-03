@@ -86,6 +86,7 @@ type EngineExit struct {
 	// Cause is what kiro-cli's last stderr lines prove ended it: no_space, task_limit, js_heap_oom or
 	// relay_write_timeout; "" when they prove none.
 	Cause string `json:"cause,omitempty"`
-	// LastLine is kiro-cli's last non-empty stderr line, sanitized to one line and capped; "" when it wrote none.
+	// LastLine is kiro-cli's last non-empty stderr line, credentials redacted, sanitized to one line and capped; ""
+	// when it wrote none.
 	LastLine string `json:"last_line,omitempty"`
 }

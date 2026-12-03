@@ -197,8 +197,9 @@ var (
 // retryableRefreshStatuses are the 4xx answers a later retry can clear.
 var retryableRefreshStatuses = []string{"408", "425", "429"}
 
-// passingOAuthErrors are the OAuth error codes KAS keeps the saved sign-in through.
-var passingOAuthErrors = []string{"server_error", "temporarily_unavailable"}
+// passingOAuthErrors are the OAuth error codes KAS keeps the saved sign-in through, and the ones naming the configured
+// client rather than the sign-in (RFC 6749 section 5.2), which signing in again does not cure.
+var passingOAuthErrors = []string{"server_error", "temporarily_unavailable", "invalid_client", "unauthorized_client"}
 
 // waitsForSignIn reports whether KAS wants this failed server signed in again: it sent an authorization URL, or it
 // refused the saved sign-in of a server it signs in through OAuth, which no retry cures.

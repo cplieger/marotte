@@ -21,6 +21,7 @@ import (
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/marotte/internal/logsafe"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -675,8 +676,8 @@ func TestRedactCredentials_Idempotent(t *testing.T) {
 		"Authorization: Bearer abc",
 	}
 	for _, in := range inputs {
-		once := redactCredentials(in)
-		twice := redactCredentials(once)
+		once := logsafe.Credentials(in)
+		twice := logsafe.Credentials(once)
 		if once != twice {
 			t.Errorf("redactCredentials not idempotent: f(%q)=%q, f(f(x))=%q", in, once, twice)
 		}
@@ -1932,10 +1933,10 @@ func TestIsValidGitRef(t *testing.T) {
 func TestRedactCredentials_LongUserInfoChain(t *testing.T) {
 	in := "http://a@b@c@d@e@f@g@h@i@j@k@l@m@n@o@p@host/path"
 	want := "http://host/path"
-	if got := redactCredentials(in); got != want {
-		t.Errorf("redactCredentials(long chain) = %q, want %q", got, want)
+	if got := logsafe.Credentials(in); got != want {
+		t.Errorf("logsafe.Credentials(long chain) = %q, want %q", got, want)
 	}
-	if got := redactCredentials(redactCredentials(in)); got != want {
+	if got := logsafe.Credentials(logsafe.Credentials(in)); got != want {
 		t.Errorf("redactCredentials idempotent = %q, want %q", got, want)
 	}
 }
@@ -1943,8 +1944,8 @@ func TestRedactCredentials_LongUserInfoChain(t *testing.T) {
 func TestRedactCredentials_DeeplyChainedUserinfo(t *testing.T) {
 	in := "http://a@b@c@d@e@host/path"
 	want := "http://host/path"
-	if got := redactCredentials(in); got != want {
-		t.Errorf("redactCredentials(%q) = %q, want %q", in, got, want)
+	if got := logsafe.Credentials(in); got != want {
+		t.Errorf("logsafe.Credentials(%q) = %q, want %q", in, got, want)
 	}
 }
 
@@ -2190,14 +2191,14 @@ func FuzzRedactCredentials(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, data string) {
-		result := redactCredentials(data)
-		if twice := redactCredentials(result); twice != result {
+		result := logsafe.Credentials(data)
+		if twice := logsafe.Credentials(result); twice != result {
 			t.Errorf("redactCredentials not idempotent: f(%q)=%q, f(f(x))=%q", data, result, twice)
 		}
 		if _, rest, ok := strings.Cut(result, "://"); ok {
 			if hostPart, _, hasSlash := strings.Cut(rest, "/"); hasSlash {
 				if strings.Contains(hostPart, "@") {
-					t.Errorf("redactCredentials(%q) = %q: userinfo '@' remains between :// and /", data, result)
+					t.Errorf("logsafe.Credentials(%q) = %q: userinfo '@' remains between :// and /", data, result)
 				}
 			}
 		}
@@ -2262,7 +2263,7 @@ func BenchmarkScrubAuth(b *testing.B) {
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			for b.Loop() {
-				_ = redactCredentials(tc.input)
+				_ = logsafe.Credentials(tc.input)
 			}
 		})
 	}

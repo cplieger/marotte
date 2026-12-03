@@ -1498,12 +1498,17 @@ func TestSessionChoices_WithholdsAnUnservedModelOnAFreshChat(t *testing.T) {
 		"a record with its own served set keeps it": {
 			rec: marotte.Chat{Model: "m-gone", ServedModelIDs: []string{"m-gone"}}, wantSent: "m-gone",
 		},
+		"advertised but hidden from the picker: sent": {
+			rec: marotte.Chat{Model: "m-legacy"}, wantSent: "m-legacy",
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h, _, _ := newTestHub()
-			h.catalog.SetModels([]marotte.SessionModel{{ID: "m-served"}})
+			advertised := []marotte.SessionModel{{ID: "m-served"}, {ID: "m-legacy", Description: "[Legacy]"}}
+			h.catalog.SetModels(advertised[:1])
+			h.catalog.setServed(advertised)
 
 			ask := h.coord.sessionChoices(t.Context(), "c1", &tc.rec, "")
 
@@ -1515,12 +1520,58 @@ func TestSessionChoices_WithholdsAnUnservedModelOnAFreshChat(t *testing.T) {
 	}
 }
 
+// A session opened before the first prompt (a /context show) keeps the fallback's row for the first turn, which
+// would otherwise reuse the session and never say the default was not served.
+func TestCommitUnservedModel_ParksTheRowUntilTheFirstTurn(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newRecordingStartHub(t)
+	h.catalog.SetModels([]marotte.SessionModel{{ID: "fake-model"}})
+	h.catalog.setServed([]marotte.SessionModel{{ID: "fake-model"}})
+	h.coord.defaultModel = func() string { return "m-default" }
+	ctx := t.Context()
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.Model = "A", "m-default"
+		return true
+	})
+
+	if _, err := h.coord.openReleased(ctx, "c1", ""); err != nil {
+		t.Fatalf("OpenBridge: %v", err)
+	}
+	if got := switchesOf(t, logOf(t, cs, "c1")); len(got) != 0 {
+		t.Fatalf("model_switched entries before any turn = %+v, want none", got)
+	}
+	if _, err := h.coord.openTurnNow(ctx, "c1", command.TurnOpen{Source: marotte.TurnSourcePrompt, Prompt: &marotte.EntryPrompt{ID: "m-1", Text: "hi"}}); err != nil {
+		t.Fatalf("openTurn: %v", err)
+	}
+
+	want := []marotte.EntryModelSwitched{{From: "m-default", To: "fake-model", Reason: marotte.ModelSwitchReasonDefaultUnavailable}}
+	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, want) {
+		t.Errorf("model_switched entries after the first turn opened = %+v, want %+v", got, want)
+	}
+}
+
+// A withheld model's level and thinking are its own, so the replacement KAS picks is sent neither.
+func TestSessionChoices_AWithheldModelSendsNoLevel(t *testing.T) {
+	t.Parallel()
+	h, _, _ := newTestHub()
+	h.catalog.SetModels([]marotte.SessionModel{{ID: "m-served"}})
+	h.catalog.setServed([]marotte.SessionModel{{ID: "m-served"}})
+	rec := marotte.Chat{Model: "m-gone", Effort: "max", Thinking: marotte.ThinkingOn}
+
+	ask := h.coord.sessionChoices(t.Context(), "c1", &rec, "")
+
+	if ask.withheld != "m-gone" || ask.model != "" || ask.effort != "" || ask.thinking != "" || ask.first != (firstLevel{}) {
+		t.Errorf("sessionChoices = %+v, want m-gone withheld with no model, level or thinking sent", ask)
+	}
+}
+
 // A new chat whose saved default the account does not serve opens on the running model, and its switch row says
 // it was the default, which Settings changes.
 func TestCommitUnservedModel_NamesAnUnservedDefault(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newRecordingStartHub(t)
 	h.catalog.SetModels([]marotte.SessionModel{{ID: "fake-model"}})
+	h.catalog.setServed([]marotte.SessionModel{{ID: "fake-model"}})
 	h.coord.defaultModel = func() string { return "m-default" }
 	ctx := t.Context()
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {

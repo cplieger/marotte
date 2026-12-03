@@ -352,7 +352,7 @@ func (h *Handler) handleLog(w http.ResponseWriter, r *http.Request) {
 	}
 	// Two values from one string: the commit prefix is PARSED, so it takes redaction alone; the
 	// "remote" field is read by a human and takes the single-line bound too.
-	parsedRemote := redactCredentials(remote)
+	parsedRemote := logsafe.Credentials(remote)
 	remote = clientLine(remote)
 	behind := 0
 	if ab, err := gitCmd(ctx, dir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}"); err == nil {

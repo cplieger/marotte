@@ -2065,7 +2065,7 @@
         },
         "GET /api/kiro-settings?keys": {
           "count": 1,
-          "maxBytes": 103
+          "maxBytes": 126
         },
         "GET /api/tools": {
           "count": 1,
@@ -2145,7 +2145,7 @@
         },
         "GET /api/kiro-settings?keys": {
           "count": 1,
-          "maxBytes": 103
+          "maxBytes": 126
         },
         "GET /api/tools": {
           "count": 1,

@@ -524,7 +524,7 @@ func (s *Store) putIdentityProvider(ctx context.Context, in *IdentityProvider) (
 	}
 	s.mu.Unlock()
 	slog.Info("mcp: organization identity provider saved", "issuer", logsafe.Field(rec.Issuer))
-	if prevHeld != nil || (prev != nil && (prev.Issuer != rec.Issuer || prev.ClientID != rec.ClientID)) {
+	if prev == nil || prevHeld != nil || !sameGrantRecipient(prev, rec) {
 		s.forgetSessions(ctx)
 	}
 	s.notifyChange()
@@ -532,7 +532,15 @@ func (s *Store) putIdentityProvider(ctx context.Context, in *IdentityProvider) (
 	return &cp, nil
 }
 
-// deleteIdentityProvider removes the organization provider, configured or held. No-op when there is none.
+// sameGrantRecipient reports whether a grant issued under prev may still be presented under next: the same
+// client at the same issuer, sending it to the same endpoints.
+func sameGrantRecipient(prev, next *IdentityProvider) bool {
+	return prev.Issuer == next.Issuer && prev.ClientID == next.ClientID &&
+		prev.AuthorizationEndpoint == next.AuthorizationEndpoint && prev.TokenEndpoint == next.TokenEndpoint
+}
+
+// deleteIdentityProvider removes the organization provider, configured or held. With none it still deletes the
+// stored organization sign-ins, retrying a cleanup an earlier removal failed.
 func (s *Store) deleteIdentityProvider(ctx context.Context) error {
 	if err := s.acquireWrite(ctx); err != nil {
 		return err
@@ -542,6 +550,7 @@ func (s *Store) deleteIdentityProvider(ctx context.Context) error {
 	prev, prevHeld := s.identityProvider, s.heldIdentityProvider
 	if prev == nil && prevHeld == nil {
 		s.mu.Unlock()
+		s.forgetSessions(ctx)
 		return nil
 	}
 	s.identityProvider, s.heldIdentityProvider = nil, nil
@@ -558,7 +567,8 @@ func (s *Store) deleteIdentityProvider(ctx context.Context) error {
 }
 
 // forgetSessions runs the installed session reset once KAS's file no longer names the old provider, so a renewal
-// under the old config has the shortest window to store one again. A failure leaves an orphan KAS never reads.
+// under the old config has the shortest window to store one again. A failure is retried by the next provider save
+// from none or the next removal.
 func (s *Store) forgetSessions(ctx context.Context) {
 	s.mu.RLock()
 	fn := s.forgetIdentityProviderSessions

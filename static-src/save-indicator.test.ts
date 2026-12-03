@@ -101,6 +101,21 @@ describe("save-indicator", () => {
     expect(slot("work_validation").children.length).toBe(0);
   });
 
+  it("announces each face in words, and a refusal's reason", () => {
+    const slot = mountSlots("chat.defaultModel");
+
+    showSaving("chat.defaultModel");
+    expect(slot("chat.defaultModel").textContent).toBe("Saving");
+    showError("chat.defaultModel", "This account is not offered the model m-x.");
+    expect(slot("chat.defaultModel").textContent).toBe(
+      "This account is not offered the model m-x.",
+    );
+    showSaving("chat.defaultModel");
+    showSaved("chat.defaultModel");
+    vi.advanceTimersByTime(2_000);
+    expect(slot("chat.defaultModel").textContent).toBe("Saved");
+  });
+
   it("shows the failure face on the slot that failed", () => {
     const slot = mountSlots("debug_logs");
 

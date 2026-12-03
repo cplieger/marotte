@@ -7,7 +7,11 @@
 // internal/sanitize's.
 package logsafe
 
-import "github.com/cplieger/go/textsafe"
+import (
+	"regexp"
+
+	"github.com/cplieger/go/textsafe"
+)
 
 // MaxFieldBytes bounds one sanitized attribute. Long enough for a workspace
 // path or an upstream error sentence, short enough that a hostile value cannot
@@ -19,4 +23,41 @@ const MaxFieldBytes = 256
 // has to prove which ones are safe.
 func Field(s string) string {
 	return textsafe.SanitizeSingleLineBounded(s, MaxFieldBytes)
+}
+
+// urlCredPattern matches `scheme://user:pwd@host` or `scheme://token@host`
+// embedded in error strings. Applies to any RFC 3986 scheme (not
+// just http(s)), so ssh and git:// URLs with credential-helper
+// rewrites are also scrubbed.
+var urlCredPattern = regexp.MustCompile(`(://)[^/]*@`)
+
+// urlQueryTokenPattern matches secret-bearing query parameters (?token=, ?access_token=,
+// ?private_token=, ?api_key=, ?apikey=) that self-hosted Gitea/Forgejo and GitHub's legacy OAuth
+// app flow sometimes emit. The replacement keeps the key name so debug context survives.
+var urlQueryTokenPattern = regexp.MustCompile(`([?&](?:token|access_token|private_token|api_key|apikey)=)[^&\s]+`)
+
+// authHeaderPattern matches Authorization: Bearer/Token/Basic
+// headers echoed back in error bodies that reflect request
+// headers. Case-insensitive on the header name only.
+var authHeaderPattern = regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|token|basic)\s+)\S+`)
+
+// Credentials strips credentials from subprocess output (a URL's userinfo, a token query parameter, an
+// Authorization header), repeating until chained userinfo (`http://a@b@c@host`) stabilises; each match
+// shrinks the string, so the loop is bounded. Every pattern matches within one LINE, so a caller that
+// truncates must cut on a line boundary, or redact first. It is unbounded and keeps newlines: Field
+// follows it for a log attribute.
+func Credentials(s string) string {
+	if s == "" {
+		return ""
+	}
+	for {
+		out := urlCredPattern.ReplaceAllString(s, "${1}")
+		if out == s {
+			break
+		}
+		s = out
+	}
+	s = urlQueryTokenPattern.ReplaceAllString(s, "${1}[REDACTED]")
+	s = authHeaderPattern.ReplaceAllString(s, "${1}[REDACTED]")
+	return s
 }

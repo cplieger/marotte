@@ -321,29 +321,36 @@ func TestUpdateIdentityProvider_IssuerChangeForgetsSessions(t *testing.T) {
 		apply func(*Store) error
 		want  int
 	}{
-		{"first_set", func(s *Store) error { _, err := s.putIdentityProvider(context.Background(), acme()); return err }, 0},
+		{"first_set", func(s *Store) error { _, err := s.putIdentityProvider(context.Background(), acme()); return err }, 1},
 		{"name_only", func(s *Store) error {
 			p := acme()
 			p.Name = "Acme Corp"
 			_, err := s.putIdentityProvider(context.Background(), p)
 			return err
-		}, 0},
+		}, 1},
 		{"endpoint_only", func(s *Store) error {
 			p := acme()
 			p.Name, p.TokenEndpoint = "Acme Corp", ""
 			_, err := s.putIdentityProvider(context.Background(), p)
 			return err
-		}, 0},
+		}, 2},
+		{"authorization_endpoint_only", func(s *Store) error {
+			p := acme()
+			p.Name, p.TokenEndpoint, p.AuthorizationEndpoint = "Acme Corp", "", ""
+			_, err := s.putIdentityProvider(context.Background(), p)
+			return err
+		}, 3},
 		{"issuer", func(s *Store) error {
 			_, err := s.putIdentityProvider(context.Background(), &IdentityProvider{Issuer: "https://new.example", ClientID: "kiro-client"})
 			return err
-		}, 1},
+		}, 4},
 		{"client_id", func(s *Store) error {
 			_, err := s.putIdentityProvider(context.Background(), &IdentityProvider{Issuer: "https://new.example", ClientID: "other"})
 			return err
-		}, 2},
-		{"removal", func(s *Store) error { return s.deleteIdentityProvider(context.Background()) }, 3},
-		{"removal_of_none", func(s *Store) error { return s.deleteIdentityProvider(context.Background()) }, 3},
+		}, 5},
+		{"removal", func(s *Store) error { return s.deleteIdentityProvider(context.Background()) }, 6},
+		{"removal_of_none_retries_the_cleanup", func(s *Store) error { return s.deleteIdentityProvider(context.Background()) }, 7},
+		{"first_set_after_a_removal", func(s *Store) error { _, err := s.putIdentityProvider(context.Background(), acme()); return err }, 8},
 	}
 	s := newTestStore(t)
 	r := &recordingReset{}

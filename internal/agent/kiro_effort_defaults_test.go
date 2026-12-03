@@ -371,6 +371,21 @@ func TestRememberEffort_SkipsWhatKiroCLIWouldNotSave(t *testing.T) {
 			t.Errorf("kiro-cli calls = %q, want none: kiro-cli applies such a level to the session only", calls)
 		}
 	})
+	// A whole-key write built from a map it could not read would erase the other models' saved levels.
+	for name, global := range map[string]string{
+		"an unparseable global file":     `{"chat.modelDefaults":`,
+		"a global key that is no object": `{"chat.modelDefaults":["m2"]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, configDir, _ := rememberFixture(t)
+			writeKiroCLISettings(t, fixtureKiroSettings(configDir), global)
+			h.coord.RememberEffort(t.Context(), "m1", "high")
+			if calls := fakeKiroSettingsOf(t, h).recorded(); len(calls) != 0 {
+				t.Errorf("kiro-cli calls = %q, want none over an unread map", calls)
+			}
+		})
+	}
 	t.Run("no kiro-cli installed", func(t *testing.T) {
 		t.Parallel()
 		h, _, _ := rememberFixture(t)

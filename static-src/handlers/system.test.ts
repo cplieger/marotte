@@ -88,6 +88,7 @@ vi.mock("../settings.js", () => ({
   // …and re-seeds the General panel's own controls, which is the same thing for
   // retention, the agent capabilities and the debug level.
   applyGeneralPanel: vi.fn(),
+  loadDefaultModel: vi.fn(),
 }));
 vi.mock("../permissions-ui.js", () => ({ applyPermissionsPanel: vi.fn() }));
 vi.mock("../session-context.js", () => ({

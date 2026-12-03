@@ -28,7 +28,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 
 	"github.com/cplieger/go/filesafe"
@@ -108,6 +107,7 @@ func New(configDir string) (*Store, error) {
 }
 
 func (s *Store) load() error {
+	s.removeCorruptCopies()
 	// The verdict on the NAME comes before any read: reading first would parse a planted
 	// symlink's target and block forever in open(2) on a FIFO, on the boot path.
 	if _, chErr := filemode.EnforceFile(s.path, fileMode); chErr != nil {
@@ -138,7 +138,7 @@ func (s *Store) load() error {
 	}
 	var stored file
 	if uErr := json.Unmarshal(data, &stored); uErr != nil {
-		s.moveCorruptAside(uErr)
+		s.discardCorrupt(len(data), uErr)
 		return nil
 	}
 	for k, encoded := range stored.Secrets {
@@ -159,20 +159,39 @@ func (s *Store) load() error {
 	return nil
 }
 
-// moveCorruptAside renames an unparseable store aside; best-effort. The name carries a UTC
-// timestamp and the PID so a second corruption cannot destroy the first forensic copy.
-func (s *Store) moveCorruptAside(cause error) {
-	corrupt := fmt.Sprintf("%s.corrupt.%s.%d",
-		s.path,
-		time.Now().UTC().Format("20060102-150405"),
-		os.Getpid())
-	if rErr := os.Rename(s.path, corrupt); rErr != nil {
-		slog.Error("secretstore: preserve corrupt store failed",
-			"path", s.path, "error", rErr, "parse_error", cause)
-		return
+// discardCorrupt removes an unparseable store: a truncated file still holds the complete grants before its damage,
+// and a copy no delete reaches would keep them. The log keeps only the size and the parse error.
+func (s *Store) discardCorrupt(size int, cause error) {
+	if rErr := os.Remove(s.path); rErr != nil && !errors.Is(rErr, os.ErrNotExist) {
+		slog.Error("secretstore: removing the unparseable store failed", "path", s.path, "error", rErr, "parse_error", cause)
+	} else {
+		slog.Warn("secretstore: store unparseable, removed; MCP credentials will be re-derived",
+			"path", s.path, "bytes", size, "parse_error", cause)
 	}
-	slog.Warn("secretstore: store unparseable, moved aside; MCP credentials will be re-derived",
-		"from", s.path, "to", corrupt, "parse_error", cause)
+}
+
+// removeCorruptCopies deletes the <store>.corrupt* copies earlier builds moved aside, for the same reason.
+func (s *Store) removeCorruptCopies() {
+	copies, _ := filepath.Glob(globEscape(s.path) + ".corrupt*")
+	for _, c := range copies {
+		if err := os.Remove(c); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Error("secretstore: removing a moved-aside copy failed", "path", c, "error", err)
+			continue
+		}
+		slog.Info("secretstore: moved-aside copy removed", "path", c)
+	}
+}
+
+// globEscape quotes path's glob metacharacters so filepath.Glob matches it literally.
+func globEscape(path string) string {
+	var b strings.Builder
+	for _, r := range path {
+		if strings.ContainsRune(`*?[\`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // Get returns the value for key and whether it was present. A miss is not an error: KAS

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/userjson"
@@ -25,13 +27,29 @@ type entryError struct {
 // entry is unreadable, is moved aside and the store starts empty. Otherwise each unreadable entry
 // is logged by its 1-based position and kept for persist, the file is copied aside, and the KAS
 // keys the entries may own are held (held, orphanCheck).
-func (s *Store) load() error {
-	raw, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+// recordMaxBytes caps the read of mcp.json, marotte's own record, at KAS's file's cap: both hold the same servers.
+const recordMaxBytes = kasFileMaxBytes
+
+// readRecord reads mcp.json, bounded; ok is false when there is no record to load: none, or one that is no regular
+// file or is over the cap, moved aside like a corrupt record, so a FIFO planted at the name never blocks boot.
+func (s *Store) readRecord() (raw []byte, ok bool, err error) {
+	raw, err = filesafe.ReadBounded(context.Background(), s.path, recordMaxBytes)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil, false, nil
+	case errors.Is(err, filesafe.ErrNotRegular) || errors.Is(err, filesafe.ErrFileTooLarge):
+		s.moveAside(err)
+		return nil, false, nil
+	case err != nil:
+		return nil, false, fmt.Errorf("read mcp.json: %w", err)
 	}
-	if err != nil {
-		return fmt.Errorf("read mcp.json: %w", err)
+	return raw, true, nil
+}
+
+func (s *Store) load() error {
+	raw, ok, err := s.readRecord()
+	if err != nil || !ok {
+		return err
 	}
 	// mcp.json holds plaintext API keys, so its 0600 is the whole protection; EnforceFile reports a
 	// filesystem that stores wider and refuses a symlink. Warn-and-continue, so a reshaped /config

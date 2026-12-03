@@ -165,13 +165,26 @@ async function editContextNotices(chatID: string, form: ContextForm): Promise<vo
     }
     return;
   }
-  for (const line of out.value.lines) {
+  const lines = out.value.lines;
+  if (lines.length > 1) {
+    // One notice for the batch: one per path would overrun the toast stack, which drops the overflow.
+    const failed = lines.some((l) => !l.success);
+    chatNotice(chatID, lines.map(lineText).join("; "), failed ? "error" : "info");
+    return;
+  }
+  for (const line of lines) {
     if (form.subcommand === "show" && line.success) {
       chatNotice(chatID, pinnedFiles(out.value));
     } else {
       chatNotice(chatID, line.message, line.success ? "info" : "error");
     }
   }
+}
+
+/** A batch line, naming its path when the message does not (marotte's own refusals name none). */
+function lineText(line: { path?: string; message: string }): string {
+  const path = line.path ?? "";
+  return path === "" || line.message.includes(path) ? line.message : `${path}: ${line.message}`;
 }
 
 /** `/context show`'s answer: the pinned paths as they were added, a missing one marked, past SHOWN_PINS counted. */

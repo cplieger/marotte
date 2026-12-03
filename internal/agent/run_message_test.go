@@ -150,16 +150,19 @@ func TestMessageStep_APersonsSteerDeclinesTheStepsOwnPermission(t *testing.T) {
 	t.Parallel()
 	h, br := messageHub(t, marotte.RunStatusRunning, marotte.RunNodeStatusRunning)
 	host := marotte.RunHostChatID("wf_1")
-	file := func(acpID int64, runID, nodeID string) int64 {
+	file := func(acpID int64, runID, nodeID, session string) int64 {
 		p := marotte.PermissionNeededPayload{
 			Options:       []marotte.PermissionOption{{OptionID: "once", Kind: "allow_once"}, {OptionID: "reject", Kind: "reject_once"}},
-			RejectionNote: marotte.RejectionNoteReason, RunID: runID, NodeID: nodeID,
+			RejectionNote: marotte.RejectionNoteReason, RunID: runID, NodeID: nodeID, SessionID: session,
 		}
 		return requestIDOf(t, h.bus.pendingPerms.add(acpID, "", marotte.NewEvent(marotte.EventPermissionNeeded, host, p), br))
 	}
-	own := file(7, "wf_1", "review")
-	other := file(8, "wf_1", "publish")
-	chats := file(9, "", "")
+	own := file(7, "wf_1", "review", "sess_step")
+	other := file(8, "wf_1", "publish", "sess_publish")
+	chats := file(9, "", "", "")
+	// Another execution of the same node, a parallel branch's, and an ask that names no session.
+	sibling := file(10, "wf_1", "review", "sess_branch")
+	unnamed := file(11, "wf_1", "review", "")
 	head := h.bus.fanout.Position().Head
 
 	if _, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath,
@@ -171,7 +174,7 @@ func TestMessageStep_APersonsSteerDeclinesTheStepsOwnPermission(t *testing.T) {
 	if got, ok := br.responseTo(7); !ok || !reflect.DeepEqual(got.result, want) {
 		t.Errorf("answer to the step's request = %+v (sent %v), want the one-shot reject carrying the steer's note", got, ok)
 	}
-	for _, id := range []int64{8, 9} {
+	for _, id := range []int64{8, 9, 10, 11} {
 		if _, ok := br.responseTo(id); ok {
 			t.Errorf("request %d was answered, want it left for the person", id)
 		}
@@ -180,8 +183,9 @@ func TestMessageStep_APersonsSteerDeclinesTheStepsOwnPermission(t *testing.T) {
 	for _, evt := range h.bus.pendingPerms.list(host) {
 		pending = append(pending, requestIDOf(t, evt))
 	}
-	if !slices.Equal(pending, []int64{other, chats}) {
-		t.Errorf("asks pending = %v, want another step's and the chat's own [%d %d]", pending, other, chats)
+	if !slices.Equal(pending, []int64{other, chats, sibling, unnamed}) {
+		t.Errorf("asks pending = %v, want another step's, the chat's own, another execution's and an unnamed one [%d %d %d %d]",
+			pending, other, chats, sibling, unnamed)
 	}
 	var settled []marotte.DecisionSettledPayload
 	for _, e := range bufferedSince(h, head) {

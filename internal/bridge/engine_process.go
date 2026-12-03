@@ -531,7 +531,7 @@ func (t *stderrTail) record(line string) {
 	t.causes[t.next] = classifyStderrCause(line)
 	t.next = (t.next + 1) % stderrWindow
 	if strings.TrimSpace(line) != "" {
-		t.last = logsafe.Field(line)
+		t.last = logsafe.Field(logsafe.Credentials(line))
 	}
 }
 
@@ -560,7 +560,7 @@ func (e *Engine) forwardStderr(r io.Reader) {
 		e.mu.Unlock()
 		slog.Log(e.lifecycleCtx, classifyStderrLevel(line), "kiro-cli stderr",
 			"source", "kiro_cli_stderr",
-			"line", line)
+			"line", logsafe.Credentials(line))
 	}
 }
 

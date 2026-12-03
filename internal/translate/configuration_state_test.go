@@ -365,7 +365,12 @@ func TestDecodeLoadedFileKeys_KeepsSkillAndAgentItemsOfEveryStanding(t *testing.
 	if !slices.Equal(got, want) {
 		t.Errorf("keys = %v, want %v: every skill and agent item, displaced included, sorted and unique", got, want)
 	}
-	if got, ok := DecodeLoadedFileKeys(json.RawMessage(`["not a configuration"]`)); ok || got != nil {
-		t.Errorf("DecodeLoadedFileKeys(array) = %v, %v; want nil, false", got, ok)
+	for _, bad := range []string{`["not a configuration"]`, `null`, `{}`, `{"resources":null}`} {
+		if got, ok := DecodeLoadedFileKeys(json.RawMessage(bad)); ok || got != nil {
+			t.Errorf("DecodeLoadedFileKeys(%s) = %v, %v; want nil, false", bad, got, ok)
+		}
+	}
+	if got, ok := DecodeLoadedFileKeys(json.RawMessage(`{"resources":[]}`)); !ok || got == nil || len(got) != 0 {
+		t.Errorf("DecodeLoadedFileKeys(empty array) = %v, %v; want an empty known set", got, ok)
 	}
 }

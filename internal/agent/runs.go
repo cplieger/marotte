@@ -241,7 +241,7 @@ type runBroadcaster interface {
 type runPermClaimer interface {
 	TakePendingPermOn(origin acpResponder, acpID int64, settledBy marotte.SettledBy) (command.AskReply, bool)
 	ClearPendingPermsForRun(ctx context.Context, workflowID string)
-	stepAskRefs(chatID marotte.ChatID, workflowID, nodeID string) []askRef
+	stepAskRefs(chatID marotte.ChatID, workflowID, nodeID, session string) []askRef
 	SupersedeAsks(ctx context.Context, chatID marotte.ChatID, refs []askRef)
 }
 

@@ -58,6 +58,10 @@ func TestTemplateToResponse(t *testing.T) {
 	if len(got.Models) != 3 || ids[0] != "m-default" || ids[1] != "m-big" || ids[2] != "m-grouped" {
 		t.Fatalf("models: %v", ids)
 	}
+	// The entitlement set keeps what the picker hides.
+	if served := templateToResponse(&tpl).servedIDs; !slices.Equal(served, []string{"m-default", "m-big", "m-old", "m-grouped"}) {
+		t.Errorf("served ids = %v, want every offered id, the deprecated one included", served)
+	}
 	if got.Models[1].RateMultiplier != 2.5 || !slices.Equal(got.Models[1].EffortTiers, []string{"low", "high"}) {
 		t.Errorf("model meta mapping: %+v", got.Models[1])
 	}
@@ -392,6 +396,28 @@ func serveConfigTemplate(t *testing.T, h *Runtime) marotte.ConfigTemplateRespons
 		t.Fatalf("decode reply %q: %v", rec.Body.String(), err)
 	}
 	return got
+}
+
+// Before any session reports a live list, Go reads a model's effort metadata from the template the picker serves.
+func TestConfigTemplate_FeedsTheLookupsBeforeALiveList(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	br.callResults = map[string]json.RawMessage{methodKiroConfigTemplate: json.RawMessage(`{"configOptions":[
+		{"id":"model","currentValue":"m1","options":[
+			{"value":"m1","name":"M1","_meta":{"kiro":{"effortLevels":["low","high"],"effortSchemaPath":"output_config"}}}]}]}`)}
+
+	serveConfigTemplate(t, h)
+
+	if got := h.catalog.tiersOf("m1"); got.known != tiersListed || !slices.Equal(got.levels, []string{"low", "high"}) {
+		t.Errorf("tiersOf(m1) = %+v, want the template's low and high", got)
+	}
+	if got := h.catalog.effortSchemaPathOf("m1"); got != "output_config" {
+		t.Errorf("effortSchemaPathOf(m1) = %q, want output_config", got)
+	}
+	h.catalog.SetModels([]marotte.SessionModel{{ID: "m1"}})
+	if got := h.catalog.tiersOf("m1"); got.known != tiersNone {
+		t.Errorf("tiersOf(m1) after a live list = %+v, want the live list's none", got)
+	}
 }
 
 func TestConfigTemplate_CarriesWorkspaceAgentsBeforeAnySession(t *testing.T) {

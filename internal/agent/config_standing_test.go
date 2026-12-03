@@ -111,6 +111,28 @@ func TestConfigStanding_RefetchesOnPushAndBroadcastsOnChange(t *testing.T) {
 	}
 }
 
+// A rescan KAS announced publishes its read even when the loaded set is equal: a file edited and refused again is
+// judged by the newer read_at, which an open page only fetches on the event.
+func TestConfigStanding_AnAnnouncedRescanBroadcastsAnEqualRead(t *testing.T) {
+	t.Parallel()
+	f := newStandingFixture(t)
+	f.answer(standingReply())
+	f.refetch()
+	before := f.c.response().Loaded.ReadAt
+	f.c.scanMoved()
+	f.lt.inflight.Wait()
+	if n := f.broadcasts.Load(); n != 2 {
+		t.Errorf("broadcasts after an announced rescan with equal keys = %d, want 2", n)
+	}
+	if got := f.c.response().Loaded.ReadAt; got.Before(before) {
+		t.Errorf("read_at = %v after the rescan, want no earlier than %v", got, before)
+	}
+	f.refetch()
+	if n := f.broadcasts.Load(); n != 2 {
+		t.Errorf("broadcasts after an unannounced equal read = %d, want still 2", n)
+	}
+}
+
 func TestConfigStanding_RootsAreWorkDirOnly(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()

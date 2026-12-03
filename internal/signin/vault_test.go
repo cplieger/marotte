@@ -132,6 +132,33 @@ func TestSignOutDuringRefreshDiscardsTheRefresh(t *testing.T) {
 	}
 }
 
+// A sign-out that lands while the backend builds the first answer wins: the asker gets no credential, and the
+// account it would have answered from never becomes the engine's basis.
+func TestSignOut_DuringTheFirstAnswerRefusesIt(t *testing.T) {
+	fb := newFake(nil, "cb", "_test/auth/token")
+	h := newHarness(t, fb)
+	h.signIn(fb, approval{cred: credOf(t, h.account("alice"))})
+	var once sync.Once
+	fb.mu.Lock()
+	fb.resultHook = func() {
+		once.Do(func() {
+			if err := h.v.SignOut("cb"); err != nil {
+				t.Errorf("SignOut = %v", err)
+			}
+		})
+	}
+	fb.mu.Unlock()
+
+	rep := h.v.Answer(t.Context(), "cb")
+
+	if rep.Err == nil || rep.Refusal != RefusedSignedOut {
+		t.Errorf("Answer = %+v, want the signed-out refusal", rep)
+	}
+	if h.v.SignOutPending("cb") {
+		t.Error("SignOutPending = true: the refused answer set the basis")
+	}
+}
+
 func TestStartSignIn_ThePollOutlivesTheRequest(t *testing.T) {
 	fb := newFake(nil, "cb", "_test/auth/token")
 	h := newHarness(t, fb)

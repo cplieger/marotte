@@ -467,6 +467,11 @@ func scanDocsAgents(ctx context.Context, root fs.FS, prefix string, guard pathGu
 			data = nil
 		}
 		fm, refusal := agentFields(file, data)
+		// A target the guard refuses is not stat'd either: its time is metadata of the refused file.
+		var modified *time.Time
+		if verdict.allowed {
+			modified = modTime(root, "agents/"+file)
+		}
 		kept := sc.add(&KiroDoc{
 			Category:    catAgent,
 			Name:        cmp.Or(fm.Name, base),
@@ -475,7 +480,7 @@ func scanDocsAgents(ctx context.Context, root fs.FS, prefix string, guard pathGu
 			Model:       fm.Model,
 			Tools:       fm.Tools,
 			KASRefusal:  refusal,
-			ModifiedAt:  modTime(root, "agents/"+file),
+			ModifiedAt:  modified,
 			// Withheld for each shape presentDocTargets refuses: a refused or linked own file, a linked
 			// twin, a regular twin the guard refuses.
 			DeleteProtected: !verdict.allowed || verdict.deleteProtected || linked[file] || linked[twin] ||

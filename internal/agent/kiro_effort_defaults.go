@@ -230,7 +230,17 @@ func (w *effortDefaultsWriter) remember(ctx context.Context, fields modelDefault
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	global := entriesOf(fields.global.get())
+	// A whole-key write built from an unread or unparsed map would erase every other model's saved level.
+	raw, err := fields.global.read()
+	var global map[string]json.RawMessage
+	if err == nil && raw != nil {
+		err = json.Unmarshal(raw, &global)
+	}
+	if err != nil {
+		slog.Warn("effort default not saved: kiro-cli's saved defaults could not be read", "model", pick.model,
+			"level", pick.level, "error", logsafe.Field(err.Error()))
+		return false
+	}
 	path := pick.leafPath(global[pick.model])
 	if path == "" {
 		slog.Debug("effort default not saved: the model names no effort path", "model", pick.model, "level", pick.level)

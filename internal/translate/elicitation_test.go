@@ -54,8 +54,9 @@ func (h *elicitationHarness) needed(t *testing.T) (marotte.ElicitationNeededPayl
 }
 
 // MCP 2025-11-25 "Safe URL Handling": a client opens only a web link. KAS's own gate admits
-// any scheme on a loopback host, so the refusal is marotte's, answered as KAS answers its own.
-func TestHandleElicitationCreate_DeclinesALinkThatIsNotAWebAddress(t *testing.T) {
+// any scheme on a loopback host, so marotte shows the card with the link withheld and the
+// person answers Decline or Skip.
+func TestHandleElicitationCreate_WithholdsALinkThatIsNotAWebAddress(t *testing.T) {
 	refused := []string{
 		"vscode://localhost/open",
 		"javascript://localhost/%0Aalert(1)",
@@ -68,18 +69,11 @@ func TestHandleElicitationCreate_DeclinesALinkThatIsNotAWebAddress(t *testing.T)
 		t.Run("refused "+url, func(t *testing.T) {
 			h := runElicitation(t, map[string]any{"mode": "url", "message": "Connect", "url": url})
 
-			if len(h.deps.asked) != 1 {
-				t.Fatalf("got %d answers, want 1", len(h.deps.asked))
+			if len(h.deps.asked) != 0 {
+				t.Errorf("answered %d times, want none: the person answers", len(h.deps.asked))
 			}
-			got := h.deps.asked[0]
-			if got.rpcErr != nil {
-				t.Errorf("answered with rpcErr %v, want a result", got.rpcErr)
-			}
-			if gotJSON, wantJSON := string(mustJSON(t, got.result)), `{"action":"decline"}`; gotJSON != wantJSON {
-				t.Errorf("answer = %s, want %s", gotJSON, wantJSON)
-			}
-			if _, shown := h.needed(t); shown || len(h.deps.pendingAdds) != 0 {
-				t.Errorf("shown = %v, pending adds = %v, want neither", shown, h.deps.pendingAdds)
+			if p, shown := h.needed(t); !shown || p.URL != "" {
+				t.Errorf("elicitation_needed = %+v, %v, want it shown with the link withheld", p, shown)
 			}
 		})
 	}

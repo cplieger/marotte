@@ -591,17 +591,6 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 		at.failCreate(ctx, chatID, origin, msg, params.Command, "command is required")
 		return
 	}
-	if home := at.kiroHome(); policyfile.RefusedShellCommand(policyfile.ShellCommand{
-		KiroHome: home, Line: params.Command, Args: params.Args,
-	}) {
-		at.failCreate(ctx, chatID, origin, msg, params.Command, permissionFilesRefusal(home))
-		return
-	}
-	limit := outputBufferLimit
-	if params.OutputByteLimit > 0 && params.OutputByteLimit < limit {
-		limit = params.OutputByteLimit
-	}
-
 	dir := at.lifecycle.workDir
 	if params.Cwd != "" {
 		abs, err := at.lifecycle.resolveCwd(ctx, params.Cwd)
@@ -611,6 +600,16 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 			return
 		}
 		dir = abs
+	}
+	if home := at.kiroHome(); policyfile.RefusedShellCommand(policyfile.ShellCommand{
+		KiroHome: home, Cwd: dir, Line: params.Command, Args: params.Args,
+	}) {
+		at.failCreate(ctx, chatID, origin, msg, params.Command, permissionFilesRefusal(home))
+		return
+	}
+	limit := outputBufferLimit
+	if params.OutputByteLimit > 0 && params.OutputByteLimit < limit {
+		limit = params.OutputByteLimit
 	}
 
 	// The command must outlive the per-event ctx, which translateACPEvent cancels on return;

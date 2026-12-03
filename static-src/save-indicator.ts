@@ -76,15 +76,25 @@ function clearTimers(s: SlotState): void {
   s.pendingSuccessTimer = undefined;
 }
 
-function paint(target: HTMLElement, face: Node): void {
-  target.replaceChildren(face);
+/** face with the words a screen reader announces for it, in the slot's live region. */
+function paint(target: HTMLElement, face: Node, words: string): void {
+  const said = document.createElement("span");
+  said.className = "sr-only";
+  said.textContent = words;
+  target.replaceChildren(face, said);
   target.classList.remove("hidden", "fade-out");
 }
 
 /** Paint a settled face, then fade it out after `holdMs`. */
-function settle(target: HTMLElement, s: SlotState, face: Node, holdMs: number): void {
+function settle(
+  target: HTMLElement,
+  s: SlotState,
+  face: Node,
+  words: string,
+  holdMs: number,
+): void {
   clearTimers(s);
-  paint(target, face);
+  paint(target, face, words);
   s.fadeTimer = setTimeout(() => {
     s.fadeTimer = undefined;
     target.classList.add("fade-out");
@@ -97,7 +107,7 @@ function settle(target: HTMLElement, s: SlotState, face: Node, holdMs: number): 
 
 function paintSaved(target: HTMLElement, s: SlotState): void {
   s.lastErrorAt = 0;
-  settle(target, s, iconEl(ICON_SAVE_OK), SAVED_HOLD_MS);
+  settle(target, s, iconEl(ICON_SAVE_OK), "Saved", SAVED_HOLD_MS);
 }
 
 export function showSaving(keys: SaveKeys): void {
@@ -107,7 +117,7 @@ export function showSaving(keys: SaveKeys): void {
     // A new write for this setting supersedes the last error, so it no longer holds the next
     // success back: the spinner already says something changed.
     s.lastErrorAt = 0;
-    paint(target, spinnerEl());
+    paint(target, spinnerEl(), "Saving");
   }
 }
 
@@ -127,10 +137,11 @@ export function showSaved(keys: SaveKeys): void {
   }
 }
 
-export function showError(keys: SaveKeys): void {
+/** reason is the server's refusal, announced in the slot's live region; "Not saved" when none is known. */
+export function showError(keys: SaveKeys, reason = ""): void {
   for (const target of slotsFor(keys)) {
     const s = stateOf(target);
-    settle(target, s, iconEl(ICON_SAVE_FAIL), ERROR_HOLD_MS);
+    settle(target, s, iconEl(ICON_SAVE_FAIL), reason === "" ? "Not saved" : reason, ERROR_HOLD_MS);
     s.lastErrorAt = Date.now();
   }
 }

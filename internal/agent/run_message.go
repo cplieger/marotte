@@ -371,7 +371,7 @@ func (rs *Runs) steerStep(
 	}
 	defer unlock()
 	t := rs.steers.steerTarget(lease, a, at.session)
-	open := rs.perms.stepAskRefs(hostChat, at.workflowID, now.nodeID)
+	open := rs.perms.stepAskRefs(hostChat, at.workflowID, now.nodeID, at.session)
 	refuse, accepted, sendErr := command.SteerInto(ctx, t, command.SteerHolder{Held: true, Live: true}, steerID, text, from)
 	if accepted && from == nil && len(open) > 0 {
 		rs.perms.SupersedeAsks(durable.Context(ctx), hostChat, open)

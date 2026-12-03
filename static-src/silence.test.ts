@@ -11,6 +11,7 @@ import {
   noteToolActivity,
   noteTurnActivity,
   seedTurnActivity,
+  forgetAllTurnSilence,
   startTurnSilence,
   silenceLabel,
   silenceMsFor,
@@ -138,11 +139,11 @@ describe("a chat's own turn", () => {
   it("answers undefined until stamped, counts from its seed, and a frame restamps it", () => {
     expect(turnSilenceMsFor(CHAT, 10_000)).toBeUndefined();
 
-    seedTurnActivity(CHAT, 1_000);
+    seedTurnActivity(CHAT, "t1", 1_000);
     expect(turnSilenceMsFor(CHAT, 4_000)).toBe(3_000);
 
     // A second seed is a repaint of the same running turn: the count must not restart.
-    seedTurnActivity(CHAT, 3_000);
+    seedTurnActivity(CHAT, "t1", 3_000);
     expect(turnSilenceMsFor(CHAT, 4_000)).toBe(3_000);
 
     noteTurnActivity(CHAT, 3_500);
@@ -151,6 +152,17 @@ describe("a chat's own turn", () => {
 
     forgetTurnSilence(CHAT);
     expect(turnSilenceMsFor(CHAT, 4_000)).toBeUndefined();
+  });
+
+  it("a replacement turn's seed restarts the clock, and a stream gap drops every clock", () => {
+    seedTurnActivity(CHAT, "t1", 1_000);
+    seedTurnActivity(CHAT, "t2", 3_000);
+    expect(turnSilenceMsFor(CHAT, 4_000)).toBe(1_000);
+
+    forgetAllTurnSilence();
+    expect(turnSilenceMsFor(CHAT, 4_000)).toBeUndefined();
+    seedTurnActivity(CHAT, "t2", 5_000);
+    expect(turnSilenceMsFor(CHAT, 6_000)).toBe(1_000);
   });
 
   it("a frame after the settling close starts no clock, and an open restamps a held one", () => {

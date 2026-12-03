@@ -288,10 +288,11 @@ func (t *pendingPermsTracker) askRefs(chatID marotte.ChatID, scope command.Cance
 	return refs
 }
 
-// stepAskRefs lists the unclaimed asks workflowID's step nodeID raised, filed under chatID, in ask order. A watch
+// stepAskRefs lists the unclaimed asks the step execution of workflowID's node nodeID on session raised, filed under
+// chatID, in ask order. Two executions can share a node id, so an ask naming no session is no execution's. A watch
 // ask is raised on the launching session, so it is not the step's.
-func (t *pendingPermsTracker) stepAskRefs(chatID marotte.ChatID, workflowID, nodeID string) []askRef {
-	if workflowID == "" || nodeID == "" {
+func (t *pendingPermsTracker) stepAskRefs(chatID marotte.ChatID, workflowID, nodeID, session string) []askRef {
+	if workflowID == "" || nodeID == "" || session == "" {
 		return nil
 	}
 	t.mu.Lock()
@@ -300,7 +301,7 @@ func (t *pendingPermsTracker) stepAskRefs(chatID marotte.ChatID, workflowID, nod
 	for id, e := range t.asks {
 		kind, known := marotte.DecisionKindForEvent(e.ask.evt.Type)
 		if !known || e.claimed || e.ask.evt.ChatID != chatID || marotte.DecisionRunID(e.ask.evt.Payload) != workflowID ||
-			marotte.DecisionNodeID(e.ask.evt.Payload) != nodeID {
+			marotte.DecisionNodeID(e.ask.evt.Payload) != nodeID || marotte.DecisionSessionID(e.ask.evt.Payload) != session {
 			continue
 		}
 		if p, ok := e.ask.evt.Payload.(marotte.PermissionNeededPayload); ok && p.Watch != nil {
@@ -326,11 +327,11 @@ func cancelAnswer(kind marotte.DecisionKind) any {
 
 // steerAnswer is the answer a person's steer gives an ask that was open when it was sent: a permission refused with
 // steerRejectionReason (refusalOutcome), a form cancelled, a question skipped. False for a turn approval, whose
-// reject restores every staged write.
+// reject restores every staged write; its kind, not its file list, says so, since an empty list is still one.
 func steerAnswer(payload any) (any, bool) {
 	switch p := payload.(type) {
 	case marotte.PermissionNeededPayload:
-		if len(p.Files) > 0 {
+		if p.TurnApproval || len(p.Files) > 0 {
 			return nil, false
 		}
 		var rejectOnce string
@@ -458,8 +459,8 @@ func (b *bus) SupersedeAsks(ctx context.Context, chatID marotte.ChatID, refs []a
 }
 
 // stepAskRefs is pendingPermsTracker.stepAskRefs.
-func (b *bus) stepAskRefs(chatID marotte.ChatID, workflowID, nodeID string) []askRef {
-	return b.pendingPerms.stepAskRefs(chatID, workflowID, nodeID)
+func (b *bus) stepAskRefs(chatID marotte.ChatID, workflowID, nodeID, session string) []askRef {
+	return b.pendingPerms.stepAskRefs(chatID, workflowID, nodeID, session)
 }
 
 // answerAsk claims ref and writes answer for it, settled by settledBy, retrying a write that fails on a session that

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -186,15 +187,17 @@ func TestHandleVersion_NamesTheConfigDir(t *testing.T) {
 
 // modelSettingCLI records each kiro-cli write and answers the settings list from list ("" fails it).
 type modelSettingCLI struct {
-	list string
-	runs [][]string
+	runErr error
+	list   string
+	runOut string
+	runs   [][]string
 }
 
 var _ cliRunner = (*modelSettingCLI)(nil)
 
 func (f *modelSettingCLI) Run(_ context.Context, args ...string) ([]byte, error) {
 	f.runs = append(f.runs, args)
-	return nil, nil
+	return []byte(f.runOut), f.runErr
 }
 
 func (f *modelSettingCLI) RunStdoutCapped(context.Context, int, ...string) ([]byte, bool, error) {
@@ -211,7 +214,7 @@ type fakeDefaultModels struct {
 	known             bool
 }
 
-func (f fakeDefaultModels) DefaultModelPin() (model, file string) { return f.pinModel, f.pinFile }
+func (f fakeDefaultModels) DefaultModel() (model, file string) { return f.pinModel, f.pinFile }
 
 func (f fakeDefaultModels) ServedModelIDs(context.Context) ([]string, bool) { return f.served, f.known }
 
@@ -272,7 +275,75 @@ func TestWriteKiroSetting_DefaultModel(t *testing.T) {
 	}
 }
 
+// An omitted or null value is no "Kiro default": it is refused, and nothing is deleted.
+func TestWriteKiroSetting_AMissingValueIsRefused(t *testing.T) {
+	for name, body := range map[string]string{
+		"omitted": `{"key":"chat.defaultModel"}`,
+		"null":    `{"key":"chat.defaultModel","value":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			cli := &modelSettingCLI{list: `{"chat.defaultModel":"m-served"}`}
+			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts()}
+			rec := httptest.NewRecorder()
+			s.handleKiroSettings(rec, httptest.NewRequest(http.MethodPut, "/api/kiro-settings", strings.NewReader(body)))
+			if rec.Code != http.StatusBadRequest || len(cli.runs) != 0 {
+				t.Errorf("PUT %s = %d with writes %v, want 400 and none", body, rec.Code, cli.runs)
+			}
+		})
+	}
+}
+
+// A refused write answers a fixed sentence: kiro-cli's output, which can hold anything, never reaches the page.
+func TestWriteKiroSetting_ARefusalKeepsKiroCLIsOutput(t *testing.T) {
+	const marker = "SECRET-MARKER-7f3a"
+	for name, body := range map[string]string{
+		"model":  `{"key":"chat.defaultModel","value":"m-any"}`,
+		"switch": `{"key":"telemetry.enabled","value":"false"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			cli := &modelSettingCLI{runOut: marker, runErr: errors.New("exit status 1")}
+			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts()}
+			rec := httptest.NewRecorder()
+			s.handleKiroSettings(rec, httptest.NewRequest(http.MethodPut, "/api/kiro-settings", strings.NewReader(body)))
+			if rec.Code != http.StatusBadGateway {
+				t.Fatalf("PUT = %d, want 502; body %s", rec.Code, rec.Body)
+			}
+			if strings.Contains(rec.Body.String(), marker) {
+				t.Errorf("502 body = %s, want no kiro-cli output", rec.Body)
+			}
+		})
+	}
+}
+
 // A workspace pin is what a new chat opens on, so the read reports its value and the file holding it.
+// A saved default the account's advertised list lacks is reported, so Settings says new chats use Kiro's default.
+func TestReadKiroSettings_AnUnofferedDefaultIsReported(t *testing.T) {
+	for name, tc := range map[string]struct {
+		models fakeDefaultModels
+		want   bool
+	}{
+		"not offered":   {fakeDefaultModels{pinModel: "m-gone", served: []string{"m-served"}, known: true}, true},
+		"offered":       {fakeDefaultModels{pinModel: "m-served", served: []string{"m-served"}, known: true}, false},
+		"no list known": {fakeDefaultModels{pinModel: "m-gone"}, false},
+		"Kiro default":  {fakeDefaultModels{served: []string{"m-served"}, known: true}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &Server{cliRunner: &modelSettingCLI{list: `{}`}, cliTimeouts: defaultCLITimeouts(), defaultModels: tc.models}
+			rec := httptest.NewRecorder()
+			s.handleKiroSettings(rec, httptest.NewRequest(http.MethodGet, "/api/kiro-settings?keys=chat.defaultModel", nil))
+			var body struct {
+				Unavailable []string `json:"unavailable"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("unmarshal %q: %v", rec.Body.String(), err)
+			}
+			if got := slices.Contains(body.Unavailable, "chat.defaultModel"); got != tc.want {
+				t.Errorf("unavailable = %v, want chat.defaultModel listed %v", body.Unavailable, tc.want)
+			}
+		})
+	}
+}
+
 func TestReadKiroSettings_AWorkspacePinIsReported(t *testing.T) {
 	cli := &modelSettingCLI{list: `{"chat.defaultModel":"m-global"}`}
 	s := &Server{

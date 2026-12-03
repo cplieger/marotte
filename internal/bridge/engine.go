@@ -92,7 +92,7 @@ type ExitInfo struct {
 	SidecarExit string
 	// StderrCause is the cause kiro-cli's last stderrWindow stderr lines name, "" for none (stderrCausePriority).
 	StderrCause stderrCause
-	// StderrLast is kiro-cli's last non-empty stderr line, sanitized to one line and capped (logsafe.Field).
+	// StderrLast is kiro-cli's last non-empty stderr line, credentials redacted, sanitized to one line and capped.
 	StderrLast string
 	// SidecarSignal is the signal that ended the kiro-cli process before marotte signalled it, from a signalled wait
 	// status or the 128+N exit kiro-cli makes of a signal it catches (SIGTERM is 143); 0 when none did.

@@ -29,7 +29,7 @@ import {
   silenceMinutes,
   turnSilenceMsFor,
 } from "./silence.js";
-import { hasPendingDecision } from "./decision-dock.js";
+import { hasOwnPendingDecision, hasPendingDecision } from "./decision-dock.js";
 import { IDLE_RUN, liveTurnState } from "./run-order.js";
 import { isToolActive } from "./tool-schema.js";
 import { callIDOfToolResult } from "./entry-ids.js";
@@ -2447,7 +2447,7 @@ function quietTurnSilence(session: Session, t: Turn, ms: number | undefined): nu
   if (!sessionBusy(session) || liveTurnState(session.run ?? IDLE_RUN) !== "running") {
     return undefined;
   }
-  if (hasPendingDecision(session.id) || session.compacting === true) {
+  if (hasOwnPendingDecision(session.id) || session.compacting === true) {
     return undefined;
   }
   return holdsCallInFlight(session.id, t) ? undefined : ms;
@@ -2669,7 +2669,7 @@ function updateTurn(card: HTMLElement, t: Turn): void {
 /** A running turn this view did not watch open (a reload, a second device) counts its silence from the build. */
 function seedRunningTurn(t: Turn): void {
   if (t.outcome === "running") {
-    seedTurnActivity(getPaintedId());
+    seedTurnActivity(getPaintedId(), t.id);
   }
 }
 

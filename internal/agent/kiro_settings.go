@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,48 +47,59 @@ func newCachedField[T any](path, key string, defaultVal T) *cachedField[T] {
 
 // get answers the key's value, or the default when the file, the key or a value of type T is absent.
 func (c *cachedField[T]) get() T {
+	v, _ := c.read()
+	return v
+}
+
+// read is get with the cause when the default stands in for a file that exists but could not be read or parsed, or a
+// key holding no value of type T; an absent file or key is the default with a nil error.
+func (c *cachedField[T]) read() (T, error) {
 	if c.path == "" {
-		return c.defaultVal
+		return c.defaultVal, nil
 	}
 
 	// No lock across the read: this runs per tool call. Two concurrent misses both reading is benign.
 	info, err := os.Stat(c.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return c.defaultVal, nil
+	}
 	if err != nil {
-		return c.defaultVal
+		return c.defaultVal, err
 	}
 
 	c.mu.Lock()
 	id, size, cached := c.id, c.size, c.value
 	c.mu.Unlock()
 	if id.Matches(info) && info.Size() == size {
-		return cached
+		return cached, nil
 	}
 
 	data, err := os.ReadFile(c.path) // #nosec G304 -- fixed path
 	if err != nil {
-		return c.defaultVal
+		return c.defaultVal, err
 	}
 	body, err := userjson.Body(data)
 	if err != nil {
-		return c.defaultVal
+		return c.defaultVal, err
 	}
 	var raw map[string]json.RawMessage
-	if json.Unmarshal(body, &raw) != nil {
-		return c.defaultVal
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return c.defaultVal, err
 	}
 	parsed := c.defaultVal
 	if v, ok := raw[c.key]; ok {
 		var typed T
-		if json.Unmarshal(v, &typed) == nil {
-			parsed = typed
+		if err := json.Unmarshal(v, &typed); err != nil {
+			return c.defaultVal, err
 		}
+		parsed = typed
 	}
 
 	// A file that changed again is stale in the safe direction: the next call re-reads.
 	c.mu.Lock()
 	c.value, c.id, c.size = parsed, filesafe.Identify(info), info.Size()
 	c.mu.Unlock()
-	return parsed
+	return parsed, nil
 }
 
 // defaultModelFields is chat.defaultModel in the workspace file, then the global one: kiro-cli's precedence.
@@ -134,12 +146,13 @@ func (st *Settings) defaultModel() string {
 	return model
 }
 
-// DefaultModelPin is the workspace's own chat.defaultModel and the file holding it, relative to the workspace; file
-// is "" when the workspace pins none, so the global key decides.
-func (rt *Runtime) DefaultModelPin() (model, file string) {
+// DefaultModel is the model a new chat opens on as its session door reads it ("" for Kiro's own default, a value that
+// is no model id included) and the workspace file pinning it, relative to the workspace; file is "" when the global
+// key decides.
+func (rt *Runtime) DefaultModel() (model, file string) {
 	model, pinned := rt.lifecycle.kiroDefaultModel.resolve()
 	if !pinned {
-		return "", ""
+		return model, ""
 	}
 	return model, workspaceKiroSettingsFile
 }

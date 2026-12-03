@@ -242,14 +242,16 @@ func firstKey(s *Store) string {
 	return ""
 }
 
-// TestCorruptStoreMovedAside covers the recovery posture: these credentials are
-// re-derivable, so an unparseable file must not stop the store from opening.
-func TestCorruptStoreMovedAside(t *testing.T) {
+// TestCorruptStoreRemoved covers the recovery posture: these credentials are re-derivable, so an unparseable file
+// must not stop the store from opening, and no copy of its grants is kept.
+func TestCorruptStoreRemoved(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, fileName)
-	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+	const truncated = `{"secrets":{"kiro.mcp.first.tokens":"c2VudGluZWw=","kiro.mcp.second.client":`
+	if err := os.WriteFile(path, []byte(truncated), 0o600); err != nil {
 		t.Fatalf("seed corrupt store: %v", err)
 	}
+	logs := captureLogs(t)
 	s, err := New(dir)
 	if err != nil {
 		t.Fatalf("New() over a corrupt store error = %v, want nil (credentials are re-derivable)", err)
@@ -258,33 +260,39 @@ func TestCorruptStoreMovedAside(t *testing.T) {
 		t.Errorf("count = %d, want 0", got)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("stat %s = %v, want it renamed aside", path, err)
+		t.Errorf("stat %s = %v, want it removed", path, err)
 	}
-	if got := corruptSiblings(t, dir); len(got) != 1 {
-		t.Errorf("quarantine siblings = %v, want exactly one %s.corrupt.<ts>.<pid>", got, fileName)
+	if got := corruptSiblings(t, dir); len(got) != 0 {
+		t.Errorf("quarantine siblings = %v, want none", got)
+	}
+	if got := logs.String(); !strings.Contains(got, "secretstore: store unparseable, removed") || strings.Contains(got, "c2VudGluZWw") {
+		t.Errorf("logs = %q, want the removal recorded without the stored value", got)
 	}
 	if err := s.Set(t.Context(), realKey, "v"); err != nil {
 		t.Errorf("Set() after corrupt recovery error = %v, want nil", err)
 	}
 }
 
-// TestCorruptStoreReportsTheQuarantineNotAFailure pins the log line of a SUCCESSFUL
-// quarantine: the log is the only record of whether the forensic copy exists.
-func TestCorruptStoreReportsTheQuarantineNotAFailure(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, fileName), []byte("{not json"), 0o600); err != nil {
-		t.Fatalf("seed corrupt store: %v", err)
-	}
-	logs := captureLogs(t)
-	if _, err := New(dir); err != nil {
-		t.Fatalf("New() over a corrupt store error = %v, want nil", err)
-	}
-	got := logs.String()
-	if !strings.Contains(got, "secretstore: store unparseable, moved aside") {
-		t.Errorf("logs = %q, want the moved-aside record naming where the evidence went", got)
-	}
-	if strings.Contains(got, "secretstore: preserve corrupt store failed") {
-		t.Errorf("logs = %q, must not report a preservation failure for a rename that succeeded", got)
+// Copies an earlier build moved aside hold grants no delete reaches, so opening the store removes them.
+func TestOpenRemovesMovedAsideCopies(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		dir := t.TempDir()
+		for _, name := range []string{fileName + ".corrupt", fileName + ".corrupt.20260101-000000.12"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(`{"secrets":{"kiro.mcp.a.tokens":"eA==`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if live {
+			if err := os.WriteFile(filepath.Join(dir, fileName), []byte(`{"secrets":{}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := New(dir); err != nil {
+			t.Fatalf("New(): %v", err)
+		}
+		if got := corruptSiblings(t, dir); len(got) != 0 {
+			t.Errorf("live store %v: siblings = %v after open, want none", live, got)
+		}
 	}
 }
 
@@ -296,8 +304,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return buf
 }
 
-// corruptSiblings returns the quarantine files in dir, by PREFIX (the name carries a
-// timestamp and PID).
+// corruptSiblings returns the moved-aside copies in dir, by prefix.
 func corruptSiblings(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -306,57 +313,11 @@ func corruptSiblings(t *testing.T, dir string) []string {
 	}
 	var found []string
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), fileName+".corrupt.") {
+		if strings.HasPrefix(e.Name(), fileName+".corrupt") {
 			found = append(found, e.Name())
 		}
 	}
 	return found
-}
-
-// TestCorruptStoreKeepsTheFirstForensicCopy pins that the first corrupt store survives a
-// later one. The earlier copy is staged directly: two real corruptions in one second and
-// one PID would race for the same name.
-func TestCorruptStoreKeepsTheFirstForensicCopy(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, fileName)
-
-	const firstCopy = `{"secrets":{"kiro.mcp.first.client":"dHJ1bmNhdGVk`
-	first := path + ".corrupt"
-	if err := os.WriteFile(first, []byte(firstCopy), 0o600); err != nil {
-		t.Fatalf("stage the already-quarantined copy: %v", err)
-	}
-	const secondCorruption = `{"secrets":{"kiro.mcp.second.client":`
-	if err := os.WriteFile(path, []byte(secondCorruption), 0o600); err != nil {
-		t.Fatalf("seed corrupt store: %v", err)
-	}
-
-	if _, err := New(dir); err != nil {
-		t.Fatalf("New() over a corrupt store error = %v, want nil", err)
-	}
-
-	got, err := os.ReadFile(first)
-	if err != nil {
-		t.Fatalf("the first forensic copy is gone: %v", err)
-	}
-	if string(got) != firstCopy {
-		t.Errorf("the first forensic copy was overwritten: content = %q, want %q", got, firstCopy)
-	}
-	// The quarantine still has to happen: the store must be off the live path
-	// and its bytes preserved under a distinct name.
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("stat %s = %v, want it renamed aside", path, err)
-	}
-	siblings := corruptSiblings(t, dir)
-	if len(siblings) != 1 {
-		t.Fatalf("quarantine siblings = %v, want exactly one %s.corrupt.<ts>.<pid>", siblings, fileName)
-	}
-	quarantined, err := os.ReadFile(filepath.Join(dir, siblings[0]))
-	if err != nil {
-		t.Fatalf("read %s: %v", siblings[0], err)
-	}
-	if string(quarantined) != secondCorruption {
-		t.Errorf("quarantined content = %q, want the corrupt store's own bytes %q", quarantined, secondCorruption)
-	}
 }
 
 // TestPersistFailureRollsBack pins that the in-memory map never claims a durability the disk

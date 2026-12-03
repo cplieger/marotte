@@ -186,6 +186,26 @@ func TestCompileCacheFolder_RefusesAFolderAnotherUserOwns(t *testing.T) {
 	}
 }
 
+// A parent another account may write without the sticky bit lets it swap the folder after the check.
+func TestCompileCacheFolder_RefusesASharedNonStickyParent(t *testing.T) {
+	shared := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if dir, ok := compileCacheFolder([]string{"TMPDIR=" + shared}, os.Geteuid()); ok {
+		t.Errorf("compileCacheFolder accepted %s under a world-writable, non-sticky parent", dir)
+	}
+	if err := os.Chmod(shared, 0o777|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	if dir, ok := compileCacheFolder([]string{"TMPDIR=" + shared}, os.Geteuid()); !ok {
+		t.Errorf("compileCacheFolder refused %s under a sticky parent", dir)
+	}
+}
+
 func TestCompileCacheFolder_DefaultsToTmp(t *testing.T) {
 	for _, environ := range [][]string{nil, {"TMPDIR="}} {
 		if dir, _ := compileCacheFolder(environ, os.Geteuid()); dir != cacheFolder("/tmp") {

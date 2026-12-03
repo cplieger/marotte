@@ -58,9 +58,9 @@ type kiroDefaultsReader interface {
 
 // defaultModelSource answers what a chat.defaultModel write is checked against. *agent.Runtime satisfies it.
 type defaultModelSource interface {
-	// DefaultModelPin is the workspace's own chat.defaultModel and the file holding it, relative to the workspace;
-	// file is "" when the workspace pins none.
-	DefaultModelPin() (model, file string)
+	// DefaultModel is the model a new chat opens on ("" for Kiro's own default) and the workspace file pinning it,
+	// relative to the workspace; file is "" when the workspace pins none.
+	DefaultModel() (model, file string)
 	// ServedModelIDs is the model ids GET /api/config-template lists, false when no list is known.
 	ServedModelIDs(ctx context.Context) ([]string, bool)
 }
