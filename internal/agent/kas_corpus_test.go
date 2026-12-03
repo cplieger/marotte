@@ -499,7 +499,7 @@ func waitForWithin(t *testing.T, budget time.Duration, cond func() bool) {
 // adds nothing, and an entry the record lost comes back looking as it did live.
 func TestKASCorpus_LiveAndReplayAgree(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"steer", "compact", "compact_inturn", "delegate", "job_check_in", "prompt_blocked"} {
+	for _, name := range []string{"steer", "compact", "compact_inturn", "delegate", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook"} {
 		t.Run(name, func(t *testing.T) {
 			c := loadKASCorpusFile(t, name)
 			d := newKASDrive(t, c.Live)
@@ -611,6 +611,11 @@ func restoredInPlace(t *testing.T, live []marotte.Entry, projected []translate.P
 		switch {
 		case other == entryKey(lost):
 			continue
+		case slices.Contains(kasOrder, other) && slices.Contains(liveTurn, other) &&
+			before(kasOrder, other, entryKey(lost)) != before(liveTurn, other, entryKey(lost)):
+			// Live and KAS order the pair differently (a turn's close seals a moved job's result after its text), so
+			// either side is right.
+			continue
 		case slices.Contains(kasOrder, other):
 			want = kasOrder
 		case slices.Contains(head, other):
@@ -696,6 +701,10 @@ func rendered(t *testing.T, e marotte.Entry, settled bool) string {
 	case marotte.EntryKindToolResult:
 		var p marotte.EntryToolResult
 		decodePayload(t, e, &p)
+		if p.Job != nil && p.Job.End == nil {
+			// Sealed while its job ran on: what had streamed by then, which KAS replays only as the job's final output.
+			p.Output = ""
+		}
 		v = []any{p.Status, p.Output}
 	case marotte.EntryKindCompaction:
 		var p marotte.EntryCompaction
@@ -767,7 +776,7 @@ func entriesOfKind(t *testing.T, log []marotte.Entry, kind marotte.EntryKind) []
 // TestKASCorpus_DecodesWithoutRefusalOrUnknownKind pins that marotte consumes every frame KAS sent
 // it live, refuses none of KAS's requests, and reads each scenario's facts at the level KAS put them.
 func TestKASCorpus_DecodesWithoutRefusalOrUnknownKind(t *testing.T) {
-	for _, name := range []string{"steer", "compact", "compact_inturn", "delegate", "elicit", "job_check_in", "prompt_blocked"} {
+	for _, name := range []string{"steer", "compact", "compact_inturn", "delegate", "elicit", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook"} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
 			c := loadKASCorpusFile(t, name)

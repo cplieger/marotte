@@ -47,6 +47,7 @@ const (
 	holdWord        = "HOLD"
 	holdHook        = "hold-gate"
 	subagentHook    = "subagent-stop-note"
+	toolHook        = "read-note"
 	// checkInBudget is past KAS's check-in rule (3.8.0 jobCheckIns policy: a running shell job silent for 5 min
 	// while the chat is idle, polled every 5 s).
 	checkInBudget = 8 * time.Minute
@@ -76,6 +77,8 @@ func TestCaptureKASCorpus(t *testing.T) {
 		{name: "delegate", about: "A workspace SubagentStop command hook; a prompt that delegates to a sub-agent with AutoDelegation on, whose stop fires the hook; then session/close and a same-id session/load on the same engine.", run: runDelegate},
 		{name: "job_check_in", about: "A chat with Background jobs on starts a silent background shell job (tail -f /dev/null) and ends its turn; KAS's check-in row and the turn it wakes for the still-running job; then session/close and a same-id session/load on the same engine.", run: runJobCheckIn},
 		{name: "prompt_blocked", about: "A workspace UserPromptSubmit command hook that exits 2 on a prompt holding " + holdWord + ": a prompt it blocks, then one it lets through; then session/close and a same-id session/load on the same engine.", run: runPromptBlocked},
+		{name: "two_wakes", about: "A chat with Background jobs on starts two background shell jobs that print a line and end about a minute apart, and ends its turn; each job's end wakes the chat for a turn; then session/close and a same-id session/load on the same engine.", run: runTwoWakes},
+		{name: "tool_hook", about: "A workspace PreToolUse command hook that prints nothing and exits 0; a prompt that reads notes.txt, whose read fires the hook; then session/close and a same-id session/load on the same engine.", run: runToolHook},
 		{name: "elicit", about: "An MCP tool that sends elicitation/create, answered accept with marotte.ElicitationResult, and the tool's completion.", run: runElicit},
 		{name: "bot_role", about: "A regular chat's session/new; a Bot's session/new on its role and a prompt; reopens through the Bot door with the same role, with an edited role (goal changed, memory on as a context file, a prompt), with memory off (the file removed), and with no role, then session/set_mode to the role.", run: runBotRole},
 		{name: "bot_policy", about: "Under each Permission profile, _kiro/policy/check on a Default chat and on a Bot for the same probes, then the Bot's memory write; under Trusted, each session lists its own tools with sub-agents on.", run: runBotPolicy},
@@ -1341,6 +1344,77 @@ func runPromptBlocked(ctx context.Context, c *capture) error {
 			return f.Params.Update.SessionUpdate == "user_message_chunk" && strings.Contains(f.text(), "ready")
 		}) < 0 {
 			return errors.New("replay holds no user_message_chunk of the prompt the hook let through")
+		}
+		return nil
+	})
+}
+
+func runTwoWakes(ctx context.Context, c *capture) error {
+	e, err := c.startEngine(ctx, marotte.EngineFeatures{})
+	if err != nil {
+		return err
+	}
+	s, lane, err := c.newSessionWith(ctx, e, &marotte.SessionOpts{
+		Role: marotte.SessionRoleChat, Features: marotte.SessionFeatures{BackgroundJobs: true},
+	})
+	if err != nil {
+		return err
+	}
+	// Each command opens with echo: KAS never moves a command that starts with sleep to the background.
+	if err := c.prompt(ctx, s, lane, "Start two shell commands, each with start_in_background set so it keeps running after your reply: "+
+		"`echo first; sleep 30; echo first done` and `echo second; sleep 100; echo second done`. Do not wait for them or check on them. "+
+		"Then reply with the one word: started. When a job ends, reply with one short sentence naming it."); err != nil {
+		return err
+	}
+	from := len(c.inFrames(lane))
+	wakes := map[string]bool{}
+	for len(wakes) < 2 {
+		i, err := c.awaitFrame(lane, from, 2*turnBudget, func(f *frameView) bool {
+			return f.metaString("agentInitiatedReason") == "job-end-wake" && !wakes[f.metaString("turnId")]
+		})
+		if err != nil {
+			return fmt.Errorf("wake %d: %w", len(wakes)+1, err)
+		}
+		wakes[c.inFrames(lane)[i].metaString("turnId")] = true
+		if from, err = c.awaitFrame(lane, i, turnBudget, infoKind("turn_end")); err != nil {
+			return fmt.Errorf("wake %d's turn_end: %w", len(wakes), err)
+		}
+	}
+	return c.reopenAndCheck(ctx, e, s, lane, func(replay []frameView) error {
+		seen := map[string]bool{}
+		for i := range replay {
+			if replay[i].meta("agentInitiated") == true {
+				seen[replay[i].metaString("turnId")] = true
+			}
+		}
+		if len(seen) < 2 {
+			return fmt.Errorf("replay holds agentInitiated content of %d turns, want both wakes'", len(seen))
+		}
+		return nil
+	})
+}
+
+func runToolHook(ctx context.Context, c *capture) error {
+	if err := c.writeHook(toolHook, "PreToolUse", "*", "cat > /dev/null"); err != nil {
+		return err
+	}
+	e, err := c.startEngine(ctx, marotte.EngineFeatures{})
+	if err != nil {
+		return err
+	}
+	s, lane, err := c.newSession(ctx, e)
+	if err != nil {
+		return err
+	}
+	if err := c.prompt(ctx, s, lane, "Read notes.txt in the workspace and tell me its first line."); err != nil {
+		return err
+	}
+	if indexOf(c.inFrames(lane), 0, hookFrame(toolHook)) < 0 {
+		return fmt.Errorf("no hook_update for the %s PreToolUse hook", toolHook)
+	}
+	return c.reopenAndCheck(ctx, e, s, lane, func(replay []frameView) error {
+		if indexOf(replay, 0, hookFrame(toolHook)) < 0 {
+			return fmt.Errorf("replay holds no hook_update for %s", toolHook)
 		}
 		return nil
 	})
