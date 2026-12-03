@@ -42,6 +42,7 @@ var (
 	ErrMountInside          = errors.New("another filesystem is mounted inside the folder")
 	ErrNotDurable           = errors.New("the disk did not confirm a change")
 	ErrLost                 = errors.New("the name no longer holds this file")
+	ErrUnproven             = errors.New("the folder is not proven to be on a local filesystem")
 )
 
 // fsync is a seam so a test can fail or record a sync; mountOf is one so a test can place a folder on another
@@ -78,6 +79,7 @@ const (
 	kindHome
 	kindBeats
 	kindTrash
+	kindWork
 )
 
 // Dir is an open directory and the mount it lies on. Its kind says which private names the helpers accept in it.
@@ -90,7 +92,8 @@ type Dir struct {
 
 func (d *Dir) close() { _ = unix.Close(d.fd) }
 
-// openRoot opens a locked root (the config folder or KIRO_HOME), the one handle trusted by path.
+// openRoot opens an authorized root by path: the config folder, KIRO_HOME (both locked) or a configured legacy
+// work dir, which may be its own bind mount, so every descent into its .kiro starts at its own handle.
 func openRoot(path string, kind dirKind) (*Dir, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -145,7 +148,7 @@ func openDirAt(parent *Dir, name string) (*Dir, error) {
 // openTrash makes and opens parent's marotte-trash, answering ErrTrashRedirected unless it is a directory of
 // marotte's uid with no group or other bit, on source's mount.
 func openTrash(parent, source *Dir) (*Dir, error) {
-	if err := mkdirDurable(parent, trashRootName, 0o700); err != nil {
+	if err := mkdirDurable(parent, trashRootName); err != nil {
 		return nil, err
 	}
 	d, err := openDirAt(parent, trashRootName)
@@ -173,11 +176,12 @@ func ownedPrivately(st *unix.Stat_t) bool {
 	return int64(st.Uid) == int64(os.Getuid()) && st.Mode&0o077 == 0
 }
 
-func mkdirDurable(parent *Dir, name string, mode uint32) error {
+// mkdirDurable makes a folder only marotte's uid can enter (EEXIST is fine) and syncs its parent.
+func mkdirDurable(parent *Dir, name string) error {
 	if err := validName(name); err != nil {
 		return err
 	}
-	if err := unix.Mkdirat(parent.fd, name, mode); err != nil && !errors.Is(err, unix.EEXIST) {
+	if err := unix.Mkdirat(parent.fd, name, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
 		return &fs.PathError{Op: "mkdirat", Path: parent.path + "/" + name, Err: err}
 	}
 	return syncFd(parent.fd)
@@ -336,21 +340,65 @@ func refuse(dir *Dir, name string) error {
 
 // replacePrivate replaces the ledger or the journal whole through name.next and one rename.
 func replacePrivate(dir *Dir, name string, b []byte) error {
+	r, err := replaceKept(dir, name, b)
+	if err != nil {
+		return err
+	}
+	r.close()
+	return nil
+}
+
+// replaceJournal replaces the journal whole and answers the new file, against which the compaction's reopen is
+// verified.
+func replaceJournal(dir *Dir, b []byte) (*Replaced, error) {
+	return replaceKept(dir, journalName, b)
+}
+
+func replaceKept(dir *Dir, name string, b []byte) (*Replaced, error) {
 	if dir.kind != kindConfig || (name != ledgerName && name != journalName) {
-		return refuse(dir, name)
+		return nil, refuse(dir, name)
 	}
 	next := name + nextSuffix
 	// A .next left by a crash before the rename is never read, and would make every later O_EXCL fail.
 	if err := unix.Unlinkat(dir.fd, next, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-		return &fs.PathError{Op: opUnlinkat, Path: dir.path + "/" + next, Err: err}
+		return nil, &fs.PathError{Op: opUnlinkat, Path: dir.path + "/" + next, Err: err}
 	}
-	if err := writeStaged(dir, next, b); err != nil {
-		return err
+	s, err := stage(dir, next, b)
+	if err != nil {
+		return nil, err
 	}
 	if err := unix.Renameat(dir.fd, next, dir.fd, name); err != nil {
-		return &fs.PathError{Op: "renameat", Path: dir.path + "/" + name, Err: err}
+		s.close()
+		return nil, &fs.PathError{Op: "renameat", Path: dir.path + "/" + name, Err: err}
 	}
-	return syncFd(dir.fd)
+	if err := syncFd(dir.fd); err != nil {
+		s.close()
+		return nil, err
+	}
+	return &Replaced{f: s.f}, nil
+}
+
+// Replaced is the file a replace published, kept open so a later open of its name can be proven to be it.
+type Replaced struct {
+	f *os.File
+}
+
+func (r *Replaced) close() { _ = r.f.Close() }
+
+// verify answers ErrLost unless a was opened onto the replaced file itself, then closes r.
+func (r *Replaced) verify(a Appender) error {
+	defer r.close()
+	var want, got unix.Stat_t
+	if err := unix.Fstat(int(r.f.Fd()), &want); err != nil {
+		return &fs.PathError{Op: opFstat, Path: r.f.Name(), Err: err}
+	}
+	if err := unix.Fstat(int(a.f.Fd()), &got); err != nil {
+		return &fs.PathError{Op: opFstat, Path: a.f.Name(), Err: err}
+	}
+	if got.Dev != want.Dev || got.Ino != want.Ino {
+		return fmt.Errorf("%w: %s", ErrLost, a.f.Name())
+	}
+	return nil
 }
 
 // setAside moves an unreadable end ledger to a name no reader opens, and answers that name.

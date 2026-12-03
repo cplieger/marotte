@@ -2,7 +2,11 @@
 
 package kirosession
 
-import "golang.org/x/sys/unix"
+import (
+	"fmt"
+
+	"golang.org/x/sys/unix"
+)
 
 func openDirFd(parentFd int, name string) (int, error) {
 	return unix.Openat(parentFd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -19,3 +23,6 @@ func mountID(fd int) (uint64, error) {
 
 // renameNoReplace answers ENOSYS: without RENAME_NOREPLACE no rename here is safe against KAS re-creating a name.
 func renameNoReplace(int, string, int, string) error { return unix.ENOSYS }
+
+// lockScope answers ErrUnproven: without statx mount ids and mountinfo no mount here is proven local.
+func lockScope(int) error { return fmt.Errorf("%w: no mount evidence on this platform", ErrUnproven) }

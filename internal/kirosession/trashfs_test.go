@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -93,6 +95,21 @@ func onOtherMount(t *testing.T, path string) {
 		var st unix.Stat_t
 		if err := unix.Fstat(fd, &st); err == nil && st.Dev == want.Dev && st.Ino == want.Ino {
 			return 1<<63 + 1, nil
+		}
+		return prev(fd)
+	}
+	t.Cleanup(func() { mountOf = prev })
+}
+
+// treeOnOtherMount makes root and every folder under it answer one other mount id, the unprivileged witness of
+// root being a bind mount of its own.
+func treeOnOtherMount(t *testing.T, root string) {
+	t.Helper()
+	prev := mountOf
+	mountOf = func(fd int) (uint64, error) {
+		p, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+		if err == nil && (p == root || strings.HasPrefix(p, root+"/")) {
+			return 1<<63 + 2, nil
 		}
 		return prev(fd)
 	}
@@ -219,7 +236,7 @@ func TestTrashfs_PrivateHelpersRefuseOtherNames(t *testing.T) {
 		if b, _ := os.ReadFile(filepath.Join(dir, aside)); string(b) != "one" {
 			t.Errorf("set-aside ledger = %q", b)
 		}
-		if err := mkdirDurable(root, beatsDirName, 0o700); err != nil {
+		if err := mkdirDurable(root, beatsDirName); err != nil {
 			t.Fatal(err)
 		}
 		beats := openTestDir(t, root, beatsDirName)
@@ -506,7 +523,7 @@ func TestTrashfs_PowerLossModel(t *testing.T) {
 		},
 		{
 			"mkdirDurable syncs the parent", func(e env) []int { return []int{e.home.fd} },
-			func(e env) error { return mkdirDurable(e.home, "made", 0o700) },
+			func(e env) error { return mkdirDurable(e.home, "made") },
 		},
 		{
 			"writeStaged syncs its directory", func(e env) []int { return []int{e.home.fd} },
@@ -613,5 +630,241 @@ func TestTrashfs_CrashSeamKillsTheChild(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "dst", "f")); string(b) != "x" {
 		t.Errorf("the move before the crash is missing: %q", b)
+	}
+}
+
+// fakeMount makes lockScope see fd's mount as typ with statfs magic magic.
+func fakeMount(t *testing.T, fd int, typ string, magic int64) {
+	t.Helper()
+	mnt, err := mountID(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := filepath.Join(t.TempDir(), "mountinfo")
+	line := "1 0 0:1 / / rw - ext4 /dev/other rw\n" +
+		strconv.FormatUint(mnt, 10) + " 1 0:2 / /data rw,relatime shared:1 - " + typ + " /dev/x rw\n"
+	mustWrite(t, info, line)
+	prevInfo, prevStatfs := mountinfoPath, fstatfs
+	mountinfoPath = info
+	fstatfs = func(fd int, st *unix.Statfs_t) error {
+		if err := prevStatfs(fd, st); err != nil {
+			return err
+		}
+		st.Type = magic
+		return nil
+	}
+	t.Cleanup(func() { mountinfoPath, fstatfs = prevInfo, prevStatfs })
+}
+
+func dropMountIDBit(t *testing.T) {
+	t.Helper()
+	prev := statx
+	statx = func(fd int, path string, flags, mask int, st *unix.Statx_t) error {
+		err := prev(fd, path, flags, mask, st)
+		st.Mask &^= unix.STATX_MNT_ID
+		st.Mnt_id = 0
+		return err
+	}
+	t.Cleanup(func() { statx = prev })
+}
+
+func TestTrashfs_MountEvidenceNeedsMagicAndType(t *testing.T) {
+	cases := []struct {
+		name  string
+		typ   string
+		magic int64
+		local bool
+	}{
+		{"ext4 magic and ext4 type", "ext4", unix.EXT4_SUPER_MAGIC, true},
+		{"tmpfs magic and tmpfs type", "tmpfs", unix.TMPFS_MAGIC, true},
+		{"ext4 magic passed through a 9p mount", "9p", unix.EXT4_SUPER_MAGIC, false},
+		{"ext4 magic on a fuse mount", "fuse.sshfs", unix.EXT4_SUPER_MAGIC, false},
+		{"tmpfs magic on an ext4 mount", "ext4", unix.TMPFS_MAGIC, false},
+		{"nfs magic and nfs type", "nfs", unix.NFS_SUPER_MAGIC, false},
+		{"ext4 magic on ext3", "ext3", unix.EXT4_SUPER_MAGIC, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := openTestRoot(t, t.TempDir(), kindHome)
+			fakeMount(t, d.fd, c.typ, c.magic)
+			err := lockScope(d.fd)
+			if c.local && err != nil {
+				t.Errorf("lockScope = %v, want local", err)
+			}
+			if !c.local && !errors.Is(err, ErrUnproven) {
+				t.Errorf("lockScope = %v, want ErrUnproven", err)
+			}
+		})
+	}
+	t.Run("mount id absent from mountinfo", func(t *testing.T) {
+		d := openTestRoot(t, t.TempDir(), kindHome)
+		info := filepath.Join(t.TempDir(), "mountinfo")
+		mustWrite(t, info, "1 0 0:1 / / rw - ext4 /dev/other rw\n")
+		prev := mountinfoPath
+		mountinfoPath = info
+		t.Cleanup(func() { mountinfoPath = prev })
+		if err := lockScope(d.fd); !errors.Is(err, ErrUnproven) {
+			t.Errorf("lockScope = %v, want ErrUnproven", err)
+		}
+	})
+	t.Run("mountinfo unreadable", func(t *testing.T) {
+		d := openTestRoot(t, t.TempDir(), kindHome)
+		prev := mountinfoPath
+		mountinfoPath = filepath.Join(t.TempDir(), "absent")
+		t.Cleanup(func() { mountinfoPath = prev })
+		if err := lockScope(d.fd); !errors.Is(err, ErrUnproven) {
+			t.Errorf("lockScope = %v, want ErrUnproven", err)
+		}
+	})
+	t.Run("fstatfs fails", func(t *testing.T) {
+		d := openTestRoot(t, t.TempDir(), kindHome)
+		prev := fstatfs
+		fstatfs = func(int, *unix.Statfs_t) error { return unix.EIO }
+		t.Cleanup(func() { fstatfs = prev })
+		if err := lockScope(d.fd); !errors.Is(err, ErrUnproven) {
+			t.Errorf("lockScope = %v, want ErrUnproven", err)
+		}
+	})
+	t.Run("the real mount of a temp folder", func(t *testing.T) {
+		d := openTestRoot(t, t.TempDir(), kindHome)
+		mnt, err := mountID(d.fd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		typ, err := mountType(mnt)
+		if err != nil {
+			t.Fatalf("mountType of a real mount: %v", err)
+		}
+		_, allowed := localTypes[typ]
+		if err := lockScope(d.fd); allowed != (err == nil) {
+			t.Errorf("lockScope on %s = %v, allow-listed %v", typ, err, allowed)
+		}
+	})
+}
+
+func TestTrashfs_MissingMountIDRefusesOnBothDescriptors(t *testing.T) {
+	base := t.TempDir()
+	mustWrite(t, filepath.Join(base, "sessions", "f"), "x")
+	root := openTestRoot(t, base, kindHome)
+	dropMountIDBit(t)
+	if d, err := openRoot(base, kindHome); !errors.Is(err, ErrUnproven) {
+		if err == nil {
+			d.close()
+		}
+		t.Errorf("openRoot without a mount id: err = %v, want ErrUnproven", err)
+	}
+	if d, err := openDirAt(root, "sessions"); !errors.Is(err, ErrUnproven) {
+		if err == nil {
+			d.close()
+		}
+		t.Errorf("openDirAt without a mount id: err = %v, want ErrUnproven", err)
+	}
+	if err := lockScope(root.fd); !errors.Is(err, ErrUnproven) {
+		t.Errorf("lockScope without a mount id: err = %v, want ErrUnproven", err)
+	}
+}
+
+func TestTrashfs_AWorkDirOnItsOwnMountIsItsOwnRoot(t *testing.T) {
+	check := func(t *testing.T, base string) {
+		t.Helper()
+		parent := openTestRoot(t, base, kindConfig)
+		if d, err := openDirAt(parent, "work"); !errors.Is(err, ErrCrossMount) {
+			if err == nil {
+				d.close()
+			}
+			t.Fatalf("descent into the work dir from another root: err = %v, want ErrCrossMount", err)
+		}
+		work := openTestRoot(t, filepath.Join(base, "work"), kindWork)
+		kiro := openTestDir(t, work, ".kiro")
+		workflows := openTestDir(t, kiro, "workflows")
+		trash, err := openTrash(kiro, workflows)
+		if err != nil {
+			t.Fatalf("openTrash under the work dir's own root: %v", err)
+		}
+		t.Cleanup(trash.close)
+		if trash.mnt != work.mnt {
+			t.Errorf("trash mount %d, want the work dir's %d", trash.mnt, work.mnt)
+		}
+		if err := moveNoReplace(workflows, "wf_1", trash, "wf_1-1-aa.0"); err != nil {
+			t.Fatalf("move inside the work dir's mount: %v", err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(base, "work", ".kiro", "marotte-trash", "wf_1-1-aa.0", "f")); string(b) != "x" {
+			t.Errorf("moved run dir content = %q", b)
+		}
+	}
+	t.Run("mount id witness", func(t *testing.T) {
+		base := t.TempDir()
+		mustWrite(t, filepath.Join(base, "work", ".kiro", "workflows", "wf_1", "f"), "x")
+		treeOnOtherMount(t, filepath.Join(base, "work"))
+		check(t, base)
+	})
+	t.Run("real bind mount", func(t *testing.T) {
+		base, src := t.TempDir(), t.TempDir()
+		mustWrite(t, filepath.Join(src, ".kiro", "workflows", "wf_1", "f"), "x")
+		if err := os.Mkdir(filepath.Join(base, "work"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		tryBindMount(t, src, filepath.Join(base, "work"))
+		check(t, base)
+	})
+}
+
+func TestTrashfs_ReplacedVerifiesTheReopen(t *testing.T) {
+	cfgPath := t.TempDir()
+	cfg := openTestRoot(t, cfgPath, kindConfig)
+	r, err := replaceJournal(cfg, []byte("a\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := openAppendPrivate(cfg, journalName, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	if err := r.verify(a); err != nil {
+		t.Errorf("reopen onto the replaced file: %v", err)
+	}
+	r, err = replaceJournal(cfg, []byte("b\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replacePrivate(cfg, journalName, []byte("c\n")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := openAppendPrivate(cfg, journalName, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.close()
+	if err := r.verify(b); !errors.Is(err, ErrLost) {
+		t.Errorf("reopen onto another inode: err = %v, want ErrLost", err)
+	}
+	if _, err := replaceJournal(openTestRoot(t, t.TempDir(), kindHome), nil); !errors.Is(err, ErrNotPrivate) {
+		t.Errorf("replaceJournal outside the config root: err = %v, want ErrNotPrivate", err)
+	}
+}
+
+func TestTrashfs_BeatRenewalDetectsAReplacedName(t *testing.T) {
+	homePath := t.TempDir()
+	home := openTestRoot(t, homePath, kindHome)
+	if err := mkdirDurable(home, beatsDirName); err != nil {
+		t.Fatal(err)
+	}
+	beats := openTestDir(t, home, beatsDirName)
+	const name = "i-h-8-1.beat"
+	h, err := stage(beats, name, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.close()
+	if err := h.renew(beats, name); err != nil {
+		t.Fatalf("renew under its name: %v", err)
+	}
+	mustWrite(t, filepath.Join(homePath, beatsDirName, "other"), "")
+	if err := os.Rename(filepath.Join(homePath, beatsDirName, "other"), filepath.Join(homePath, beatsDirName, name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.renew(beats, name); !errors.Is(err, ErrLost) {
+		t.Errorf("renew after a rename replaced the beat: err = %v, want ErrLost", err)
 	}
 }
