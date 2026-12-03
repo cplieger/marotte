@@ -45,7 +45,7 @@ type Handler struct {
 	owners      []pathOwner // registration order, so the first match is deterministic
 	toolOutputs string      // AllowToolOutputs; "" grants nothing
 	mounts      []mount     // sorted longest-dir-first (see sortMounts)
-	liveRoots   func(ctx context.Context) []string
+	liveRoots   func(ctx context.Context) []Root
 	notify      func(ctx context.Context, ch Change)
 	inEditor    func(path string) bool
 	sensitive   Sensitive
@@ -162,17 +162,25 @@ func (h *Handler) ownedAtOrAbove(abs string) string {
 	return ""
 }
 
-// New creates a file handler whose browsable surface is exactly rootDirs,
+// Root is one directory the file browser mounts. Label names it in a message about it, in place
+// of Dir, which is operator-supplied and must not reach the log: "KIRO_WORK_DIR" or
+// "MAROTTE_BROWSE_ROOTS entry 3", naming the setting and its position.
+type Root struct {
+	Dir   string
+	Label string
+}
+
+// New creates a file handler whose browsable surface is exactly roots,
 // minus what sensitive blocks inside them. Each granted directory gets its
 // own os.Root (TOCTOU-free). A grant that cannot be opened is skipped with a
 // warning; zero usable mounts is a hard error.
-func New(sensitive Sensitive, rootDirs []string, opts ...Option) (*Handler, error) {
-	mounts, errs := openMounts(rootDirs)
+func New(sensitive Sensitive, roots []Root, opts ...Option) (*Handler, error) {
+	mounts, errs := openMounts(roots)
 	for _, err := range errs {
 		slog.Warn("filebrowse: skipping browse root", "error", err)
 	}
 	if len(mounts) == 0 {
-		return nil, fmt.Errorf("filebrowse: none of the %d browse roots could be opened", len(rootDirs))
+		return nil, fmt.Errorf("filebrowse: none of the %d browse roots could be opened", len(roots))
 	}
 	h := &Handler{mounts: mounts, sensitive: sensitive}
 	for _, opt := range opts {

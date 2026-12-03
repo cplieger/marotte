@@ -780,7 +780,7 @@ func TestSearch_SearchRootIsNotItsOwnNameMatch(t *testing.T) {
 			}
 			writeTree(t, root, map[string]string{"inner.txt": "no match inside\n"})
 		}
-		h, err := New(Sensitive{}, []string{a, b})
+		h, err := New(Sensitive{}, testRoots(a, b))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -910,7 +910,7 @@ func TestSearch_RootFansOutOverMounts(t *testing.T) {
 	b := t.TempDir()
 	writeTree(t, a, map[string]string{"needle-a.txt": "needle\n"})
 	writeTree(t, b, map[string]string{"needle-b.txt": "needle\n"})
-	h, err := New(Sensitive{}, []string{a, b})
+	h, err := New(Sensitive{}, testRoots(a, b))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -167,11 +167,11 @@ func resolveRealPath(clean string) (string, error) {
 	}
 }
 
-// ParseBrowseRoots normalises a colon-separated root list (the MAROTTE_BROWSE_ROOTS format,
-// PATH-style) into cleaned absolute directories; duplicates collapse. Each relative entry and "/"
-// is reported in invalid by its one-based position and reason, never its text, so a caller can log
-// it without echoing an operator value.
-func ParseBrowseRoots(raw string) (roots, invalid []string) {
+// ParseBrowseRoots normalises a colon-separated MAROTTE_BROWSE_ROOTS list (PATH-style) into
+// cleaned absolute directories, each labelled by its one-based position in raw; a duplicate
+// collapses into its first entry. Each relative entry and "/" is reported in invalid by its
+// position and reason, never its text, so a caller can log it without echoing an operator value.
+func ParseBrowseRoots(raw string) (roots []Root, invalid []string) {
 	seen := make(map[string]bool)
 	for i, entry := range strings.Split(raw, ":") {
 		entry = strings.TrimSpace(entry)
@@ -191,22 +191,22 @@ func ParseBrowseRoots(raw string) (roots, invalid []string) {
 			continue
 		}
 		seen[clean] = true
-		roots = append(roots, clean)
+		roots = append(roots, Root{Dir: clean, Label: fmt.Sprintf("MAROTTE_BROWSE_ROOTS entry %d", i+1)})
 	}
 	return roots, invalid
 }
 
-// A directory that cannot be opened is skipped with its error recorded, naming it by its one-based
-// position in rootDirs and never by its path, so a typo'd grant cannot brick the UI or reach the
-// log; the caller fails if none survive.
-func openMounts(rootDirs []string) ([]mount, []error) {
+// A directory that cannot be opened is skipped with its error recorded, naming it by its Label and
+// never by its path, so a typo'd grant cannot brick the UI or reach the log; the caller fails if
+// none survive.
+func openMounts(roots []Root) ([]mount, []error) {
 	var errs []error
 	seen := make(map[string]bool)
-	mounts := make([]mount, 0, len(rootDirs))
-	for i, dir := range rootDirs {
-		clean := filepath.Clean(dir)
+	mounts := make([]mount, 0, len(roots))
+	for _, r := range roots {
+		clean := filepath.Clean(r.Dir)
 		if !filepath.IsAbs(clean) || clean == "/" {
-			errs = append(errs, fmt.Errorf("browse root %d: must be an absolute path other than /", i+1))
+			errs = append(errs, fmt.Errorf("%s: must be an absolute path other than /", r.Label))
 			continue
 		}
 		// Paths reach the client as JSON strings, which carry only valid UTF-8.
@@ -235,7 +235,7 @@ func openMounts(rootDirs []string) ([]mount, []error) {
 		mountResolved(clean)
 		root, err := openResolvedRoot(clean)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("browse root %d: %w", i+1, pathless.Cause(err)))
+			errs = append(errs, fmt.Errorf("%s: %w", r.Label, pathless.Cause(err)))
 			continue
 		}
 		mounts = append(mounts, mount{

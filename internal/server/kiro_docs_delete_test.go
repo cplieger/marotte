@@ -40,7 +40,7 @@ func docsDeleteServerWithConfig(t *testing.T, configRel string) (http.Handler, s
 		config = filepath.Join(work, configRel)
 	}
 	sensitive := filebrowse.NewSensitive(config)
-	files, err := filebrowse.New(sensitive, []string{work})
+	files, err := filebrowse.New(sensitive, []filebrowse.Root{{Dir: work, Label: "KIRO_WORK_DIR"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +425,7 @@ func TestKiroDocsDelete_ReportsTheRemovedFiles(t *testing.T) {
 	work := filepath.Join(base, "work")
 	writeFile(t, filepath.Join(work, ".kiro"), "skills/gone/SKILL.md", "---\nname: gone\n---\n")
 	sensitive := filebrowse.NewSensitive(filepath.Join(base, "config"))
-	files, err := filebrowse.New(sensitive, []string{work})
+	files, err := filebrowse.New(sensitive, []filebrowse.Root{{Dir: work, Label: "KIRO_WORK_DIR"}})
 	if err != nil {
 		t.Fatal(err)
 	}

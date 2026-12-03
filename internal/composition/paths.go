@@ -57,12 +57,12 @@ func (r toolsRoot) use() (string, error) {
 // resolveBootPaths derives both dirs: an empty variable is its default, a relative one is absolute
 // against the cwd, and symlinks stay unresolved.
 func resolveBootPaths(src envx.Source) bootPaths {
-	configVar := cmp.Or(src.String("KIRO_CONFIG_DIR"), "/config")
+	configVar := cmp.Or(src.String(configDirVar), "/config")
 	toolsVar, tools := "MAROTTE_TOOLS_DIR", src.String("MAROTTE_TOOLS_DIR")
 	if tools == "" {
-		toolsVar, tools = "KIRO_CONFIG_DIR", configVar+"/tools"
+		toolsVar, tools = configDirVar, configVar+"/tools"
 	}
-	return bootPaths{configDir: absDir("KIRO_CONFIG_DIR", configVar), tools: checkToolsRoot(toolsVar, tools)}
+	return bootPaths{configDir: absDir(configDirVar, configVar), tools: checkToolsRoot(toolsVar, tools)}
 }
 
 // dirProblem reports why dir, set by envVar, cannot be one of the server's folders, or nil. The
@@ -211,7 +211,7 @@ func runPaths(stdout, stderr io.Writer, lookup func(string) (string, bool)) int 
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	getenv := func(k string) string { v, _ := lookup(k); return v }
 	paths := resolveBootPaths(envx.Source{Get: getenv})
-	if err := dirProblem("KIRO_CONFIG_DIR", paths.configDir); err != nil {
+	if err := dirProblem(configDirVar, paths.configDir); err != nil {
 		log.Error("marotte cannot use its config folder", "error", err)
 		return 1
 	}

@@ -151,7 +151,7 @@ func newOwnedFilesFixtureWith(t *testing.T, ts toolsSetup) *ownedFilesFixture {
 	}
 	t.Cleanup(fx.tools.Close)
 	fx.watch = newConfigWatch(dir, fx.reactor)
-	files, err := filebrowse.New(filebrowse.NewSensitive(dir), []string{dir}, ownedFileOptions(ownedFileDeps{
+	files, err := filebrowse.New(filebrowse.NewSensitive(dir), []filebrowse.Root{{Dir: dir, Label: "KIRO_WORK_DIR"}}, ownedFileOptions(ownedFileDeps{
 		Config: fx.watch,
 		Tools:  fx.tools,
 		Dirs:   settings.AgentDirs{Workspace: t.TempDir(), Config: dir},

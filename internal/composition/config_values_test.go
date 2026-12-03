@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/filebrowse"
 )
 
 // marker is the operator value each case plants; no rejection may echo it.
@@ -130,5 +132,28 @@ func TestValidateConfig_RefusalsOmitTheValues(t *testing.T) {
 			}
 			assertValueFree(t, "error", err.Error(), tc.wants...)
 		})
+	}
+}
+
+func TestBrowseRoots_UnopenableEntryIsNamedByItsPosition(t *testing.T) {
+	logs := captureDefaultLogger(t)
+	roots := browseRoots(t.TempDir(), t.TempDir(), ":rel:/missing-"+marker)
+	if _, err := filebrowse.New(filebrowse.Sensitive{}, roots); err != nil {
+		t.Fatalf("filebrowse.New() error = %v, want the standard mounts opened", err)
+	}
+	assertValueFree(t, "logs", logs.String(), "MAROTTE_BROWSE_ROOTS entry 3: open: no such file or directory")
+}
+
+func TestAdditionalDirRoots_LabelsEachByItsStoredPosition(t *testing.T) {
+	roots := additionalDirRoots([]string{"/srv/" + marker, "/srv/b"}, []int{2, 4}, nil)
+	want := []filebrowse.Root{
+		{Dir: "/srv/" + marker, Label: "additional_directories entry 2"},
+		{Dir: "/srv/b", Label: "additional_directories entry 4"},
+	}
+	if len(roots) != len(want) || roots[0] != want[0] || roots[1] != want[1] {
+		t.Errorf("additionalDirRoots() = %v, want %v", roots, want)
+	}
+	if got := additionalDirRoots([]string{"/srv/b"}, []int{1}, os.ErrPermission); got != nil {
+		t.Errorf("additionalDirRoots() with a read error = %v, want nil", got)
 	}
 }

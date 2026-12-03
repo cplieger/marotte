@@ -122,8 +122,13 @@ func spellings(dir string) []string {
 // assessed again on every read: config.json is hand-editable, and a directory can change after it
 // was added.
 func (d AgentDirs) Assess(entries []string) (granted []string, refused map[string]string) {
+	granted, _, refused = d.assess(entries)
+	return granted, refused
+}
+
+// assess is Assess that also answers each granted entry's one-based position in entries.
+func (d AgentDirs) assess(entries []string) (granted []string, grantedAt []int, refused map[string]string) {
 	refused = map[string]string{}
-	var grantedAt []int
 	for i, entry := range entries {
 		if _, done := refused[entry]; done || slices.Contains(granted, entry) {
 			continue
@@ -139,7 +144,7 @@ func (d AgentDirs) Assess(entries []string) (granted []string, refused map[strin
 		granted = append(granted, entry)
 		grantedAt = append(grantedAt, i+1)
 	}
-	return granted, refused
+	return granted, grantedAt, refused
 }
 
 // overlapping refuses entry when it lies inside or contains granted[j], named by its position
@@ -165,6 +170,17 @@ func (d AgentDirs) Granted(ctx context.Context) (granted []string, refused map[s
 	}
 	granted, refused = d.Assess(entries)
 	return granted, refused, nil
+}
+
+// GrantedAt is Granted's granted entries, each with its one-based position in the stored list, so
+// a message about one can name it by position instead of its path.
+func (d AgentDirs) GrantedAt(ctx context.Context) (granted []string, positions []int, err error) {
+	entries, _, err := FieldStrict[[]string](ctx, d.Config, KeyAdditionalDirectories)
+	if err != nil {
+		return nil, nil, err
+	}
+	granted, positions, _ = d.assess(entries)
+	return granted, positions, nil
 }
 
 // validatePatch judges patch against stored, the document it is merged into. A patch without

@@ -309,9 +309,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	configWatch := newConfigWatch(cfg.ConfigDir, h)
 	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome()}
 	fileOpts := append(ownedFileOptions(ownedFileDeps{Config: configWatch, Tools: tools, Dirs: agentDirs}),
-		filebrowse.WithLiveRoots(func(ctx context.Context) []string {
-			granted, _, _ := agentDirs.Granted(ctx)
-			return granted
+		filebrowse.WithLiveRoots(func(ctx context.Context) []filebrowse.Root {
+			return additionalDirRoots(agentDirs.GrantedAt(ctx))
 		}),
 		filebrowse.WithChangeNotify(fileChange.changed),
 		filebrowse.WithOpenInEditor(h.Membership().EditorTabAt))

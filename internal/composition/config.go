@@ -3,6 +3,7 @@ package composition
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notify"
 	"github.com/cplieger/marotte/internal/pathless"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
 	"github.com/cplieger/toolbelt/v3/pin"
@@ -74,7 +76,7 @@ type Config struct {
 	BridgeEnvAllow map[string]struct{}
 	// BrowseRoots is the file browser's allow-list: WorkDir, ConfigDir, marotte.DefaultUploadDir,
 	// plus MAROTTE_BROWSE_ROOTS grants (colon-separated absolute paths). Everything else is denied.
-	BrowseRoots []string
+	BrowseRoots []filebrowse.Root
 	// notifyErr is a configured but unusable notify token, which validateConfig makes fatal.
 	notifyErr error
 	// listenErr is an unusable LISTEN_ADDR, which validateConfig makes fatal.
@@ -102,7 +104,7 @@ type Config struct {
 func ConfigFromEnv() Config {
 	paths := resolveBootPaths(envx.Source{})
 	configDir := paths.configDir
-	workDir := absDir("KIRO_WORK_DIR", cmp.Or(envx.String("KIRO_WORK_DIR"), "/workspace"))
+	workDir := absDir(workDirVar, cmp.Or(envx.String(workDirVar), "/workspace"))
 	notifyGate, notifyErr := notifyGateFromEnv()
 	listenAddr, localAddr, listenErr := listenAddrFromEnv()
 	return Config{
@@ -199,15 +201,37 @@ func bundledToolsFiles(explicit string) []string {
 // MAROTTE_BROWSE_ROOTS grants, malformed entries logged and skipped so a typo cannot take the UI
 // down. The uploads directory is a standard mount because an upload with no "dir" targets it, and
 // an ungranted target is a 403.
-func browseRoots(workDir, configDir, raw string) []string {
+func browseRoots(workDir, configDir, raw string) []filebrowse.Root {
 	extra, invalid := filebrowse.ParseBrowseRoots(raw)
 	if len(invalid) > 0 {
 		slog.Warn("config: ignoring malformed MAROTTE_BROWSE_ROOTS entries (want absolute paths, colon-separated)",
 			"rejected", strings.Join(invalid, ", "))
 	}
-	roots := make([]string, 0, 3+len(extra))
-	roots = append(roots, workDir, configDir, marotte.DefaultUploadDir)
+	roots := make([]filebrowse.Root, 0, 3+len(extra))
+	roots = append(roots,
+		filebrowse.Root{Dir: workDir, Label: workDirVar},
+		filebrowse.Root{Dir: configDir, Label: configDirVar},
+		filebrowse.Root{Dir: marotte.DefaultUploadDir, Label: "the uploads directory"})
 	return append(roots, extra...)
+}
+
+// The environment variables naming the config directory and the workspace.
+const (
+	configDirVar = "KIRO_CONFIG_DIR"
+	workDirVar   = "KIRO_WORK_DIR"
+)
+
+// additionalDirRoots labels each granted additional directory by its position in the stored list;
+// an unreadable config.json mounts none.
+func additionalDirRoots(granted []string, positions []int, err error) []filebrowse.Root {
+	if err != nil {
+		return nil
+	}
+	roots := make([]filebrowse.Root, len(granted))
+	for i, dir := range granted {
+		roots[i] = filebrowse.Root{Dir: dir, Label: fmt.Sprintf("%s entry %d", settings.KeyAdditionalDirectories, positions[i])}
+	}
+	return roots
 }
 
 // Unset yields nil. LENIENT and fail-SAFE: a malformed entry is logged by its position and skipped,

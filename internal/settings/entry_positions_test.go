@@ -96,3 +96,20 @@ func TestDecodeChecked_RefusalOmitsTheValue(t *testing.T) {
 	}
 	assertNoEntryText(t, "error", err.Error(), []string{marker}, KeySpecPlanning)
 }
+
+func TestGrantedAt_AnswersEachGrantedEntrysPosition(t *testing.T) {
+	f := newAgentDirsFixture(t)
+	second := filepath.Join(filepath.Dir(f.extra), "second")
+	mkdirs(t, second)
+	storeDirs(t, f.dirs.Config, "rel", f.extra, f.extra, second)
+	granted, positions, err := f.dirs.GrantedAt(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(granted) != 2 || granted[0] != f.extra || granted[1] != second {
+		t.Errorf("granted = %v, want %v then %v", granted, f.extra, second)
+	}
+	if len(positions) != 2 || positions[0] != 2 || positions[1] != 4 {
+		t.Errorf("positions = %v, want [2 4]", positions)
+	}
+}
