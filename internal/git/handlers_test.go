@@ -1777,18 +1777,31 @@ func TestHandleDiscard_ClearsTrackedAndUntracked(t *testing.T) {
 func TestHandleDiscard_FailureNamesACause(t *testing.T) {
 	dir := t.TempDir()
 	initFixtureRepo(t, dir)
-
+	writeFileT(t, dir, "README.md", "edited\n")
+	real, ok := resolveGitBinary()
+	if !ok {
+		t.Skip("no git")
+	}
+	// A git whose checkout fails as a real one can (a file it cannot write); every other command
+	// is the real git's.
+	fake := filepath.Join(t.TempDir(), "git")
+	script := "#!/bin/sh\nfor a; do [ \"$a\" = checkout ] && { echo 'error: unable to write README.md' >&2; exit 1; }; done\nexec " + real + " \"$@\"\n"
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(fake, []byte(script), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := resolveGitBinary
+	resolveGitBinary = func() (string, bool) { return fake, true }
+	t.Cleanup(func() { resolveGitBinary = prev })
 	h := newTestHandler(t, dir)
-	body := `{"files":["no-such-file.txt"]}`
-	req := httptest.NewRequest(http.MethodPost, "/api/git/discard", strings.NewReader(body))
-	rec := httptest.NewRecorder()
-	h.handleDiscard(rec, req)
-
-	got := rec.Body.String()
-	for _, sub := range []string{subCheckout, subClean} {
-		if strings.Contains(got, sub+`: "`) || strings.Contains(got, sub+`:\n`) {
-			t.Errorf("body = %q, want a cause after %q, not an empty one", got, sub+":")
-		}
+	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"README.md"}, "snapshot": snapshotOf(t, dir)})
+	if !strings.Contains(got, subCheckout+": error: unable to write README.md") {
+		t.Errorf("discard = %s, want the failure named with git's cause", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "edited\n" {
+		t.Errorf("README.md = %q, want the edit kept", b)
 	}
 }
 
@@ -2407,38 +2420,31 @@ func FuzzCloneURLValidation(f *testing.F) {
 	})
 }
 
-func TestHandlePull_ValidationMatrix(t *testing.T) {
-	tests := []struct {
-		name     string
-		body     string
-		wantCode int
-	}{
-		{"empty_body_proceeds", "", http.StatusOK},
-		{"malformed_json_proceeds", "{not-json", http.StatusOK},
-		{"valid_repo_proceeds", `{"repo":"myrepo"}`, http.StatusOK},
-		{"traversal_repo_clamped_to_workdir", `{"repo":"../escape"}`, http.StatusOK},
+// Pull acts only on the tree its claim names: with no claim or a stale one it refuses and HEAD stays,
+// whatever the body; with the current claim it fast-forwards.
+func TestHandlePull_PullsOnlyOnTheCurrentClaim(t *testing.T) {
+	workDir, repoDir := behindClone(t)
+	h := newTestHandler(t, workDir)
+	head := runGitOut(t, repoDir, "rev-parse", "HEAD")
+	stale := snapshotOf(t, repoDir)
+	writeFileT(t, repoDir, "later.txt", "x\n")
+	for name, body := range map[string]map[string]any{
+		"no body field":  {"repo": "work"},
+		"an empty claim": {"repo": "work", "snapshot": ""},
+		"a stale claim":  {"repo": "work", "snapshot": stale},
+	} {
+		if got := postClaim(t, h.handlePull, "/api/git/pull", body); !strings.Contains(got, codeStatusChanged) {
+			t.Errorf("pull with %s: %s, want %s", name, got, codeStatusChanged)
+		}
+		if now := runGitOut(t, repoDir, "rev-parse", "HEAD"); now != head {
+			t.Fatalf("pull with %s moved HEAD to %s", name, now)
+		}
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			workDir := t.TempDir()
-			initFixtureRepo(t, workDir)
-			h := newTestHandler(t, workDir)
-			var req *http.Request
-			if tt.body == "" {
-				req = httptest.NewRequest(http.MethodPost, "/api/git/pull", nil)
-			} else {
-				req = httptest.NewRequest(http.MethodPost, "/api/git/pull", strings.NewReader(tt.body))
-			}
-			rec := httptest.NewRecorder()
-			h.handlePull(rec, req)
-			if rec.Code != tt.wantCode {
-				t.Errorf("code = %d, want %d, body = %s", rec.Code, tt.wantCode, rec.Body.String())
-			}
-			var resp map[string]any
-			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-				t.Errorf("response is not valid JSON: %v, body = %s", err, rec.Body.String())
-			}
-		})
+	if got := postClaim(t, h.handlePull, "/api/git/pull", map[string]any{"repo": "work", "snapshot": snapshotOf(t, repoDir)}); strings.Contains(got, `"error"`) {
+		t.Fatalf("pull with the current claim: %s", got)
+	}
+	if _, err := os.Stat(filepath.Join(repoDir, "upstream.txt")); err != nil {
+		t.Errorf("the upstream commit was not pulled: %v", err)
 	}
 }
 
@@ -3311,20 +3317,22 @@ func writeFileT(t *testing.T, dir, name, content string) {
 func TestHandleDiscard_LeavesTheStagedHalfAlone(t *testing.T) {
 	dir := t.TempDir()
 	initFixtureRepo(t, dir)
-	runGit(t, dir, "mv", "README.md", "plain")
-	writeFileT(t, dir, "plain", "staged\n")
-	runGit(t, dir, "add", "plain")
-	writeFileT(t, dir, "plain", "staged\nthen edited\n")
+	// The origin's name is not valid UTF-8, so the page cannot list the rename's staged side.
+	origin := "caf\xe9.txt"
+	writeCommit(t, dir, origin, "same bytes\n", "add")
+	runGit(t, dir, "mv", "--", origin, "plain")
+	tree := runGitOut(t, dir, "write-tree")
+	writeFileT(t, dir, "plain", "same bytes\nthen edited\n")
 	h := newTestHandler(t, dir)
 	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"plain"}, "snapshot": snapshotOf(t, dir)})
 	if strings.Contains(got, `"error"`) {
 		t.Fatalf("discard: %s", got)
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "plain")); err != nil || string(b) != "staged\n" {
+	if b, err := os.ReadFile(filepath.Join(dir, "plain")); err != nil || string(b) != "same bytes\n" {
 		t.Errorf("plain = %q (%v), want the staged bytes", b, err)
 	}
-	if staged := runGitOut(t, dir, "diff", "--cached", "--name-status", "-M"); !strings.Contains(staged, "plain") {
-		t.Errorf("staged changes = %q, want the rename to plain kept", staged)
+	if now := runGitOut(t, dir, "write-tree"); now != tree {
+		t.Errorf("index tree = %s after the discard, want the staged rename's %s", now, tree)
 	}
 }
 
