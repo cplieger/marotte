@@ -3,6 +3,7 @@ package kirosession
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"strconv"
@@ -23,6 +24,9 @@ const (
 	journalName   = "run-removals.jsonl"
 	nextSuffix    = ".next"
 	beatSuffix    = ".beat"
+	installName   = "marotte-install"
+	typeTmpfs     = "tmpfs"
+	ownerName     = "marotte-owner"
 	privateMode   = 0o600
 
 	opOpenat   = "openat"
@@ -46,10 +50,11 @@ var (
 )
 
 // fsync is a seam so a test can fail or record a sync; mountOf is one so a test can place a folder on another
-// mount where mount(2) is refused.
+// mount where mount(2) is refused; bootNow is one so a test can advance CLOCK_BOOTTIME.
 var (
 	fsync   = unix.Fsync
 	mountOf = mountID
+	bootNow = bootTime
 )
 
 // crashAt names the operation after which a crash test's child process ends by SIGKILL; empty outside those tests.
@@ -318,8 +323,9 @@ func (s *Staged) holds(dir *Dir, name string) error {
 	return nil
 }
 
-// private reports whether the replace, set-aside and unlink helpers accept name in dir: the end ledger and the
-// journal (and their .next) in the config root, a beat in a marotte-beats folder.
+// private reports whether the unlink helper accepts name in dir: the end ledger and the journal (and their
+// .next) and the install record's stage in the config root, the owner record's stage in KIRO_HOME, a beat in a
+// marotte-beats folder.
 func private(dir *Dir, name string) bool {
 	if validName(name) != nil {
 		return false
@@ -327,7 +333,9 @@ func private(dir *Dir, name string) bool {
 	switch dir.kind {
 	case kindConfig:
 		base := strings.TrimSuffix(name, nextSuffix)
-		return base == ledgerName || base == journalName
+		return base == ledgerName || base == journalName || name == installName+nextSuffix
+	case kindHome:
+		return name == ownerName+nextSuffix
 	case kindBeats:
 		return strings.HasSuffix(name, beatSuffix) && name != beatSuffix
 	}
@@ -413,9 +421,9 @@ func setAside(dir *Dir, name string) (string, error) {
 	return aside, syncFd(dir.fd)
 }
 
-// unlinkPrivate unlinks a beat or a .next leftover.
+// unlinkPrivate unlinks a beat or a .next stage.
 func unlinkPrivate(dir *Dir, name string) error {
-	if !private(dir, name) || (dir.kind == kindConfig && !strings.HasSuffix(name, nextSuffix)) {
+	if !private(dir, name) || (dir.kind != kindBeats && !strings.HasSuffix(name, nextSuffix)) {
 		return refuse(dir, name)
 	}
 	if err := unix.Unlinkat(dir.fd, name, 0); err != nil {
@@ -544,13 +552,7 @@ func freeChildren(parent *Dir, name string) error {
 		return err
 	}
 	defer d.close()
-	dup, err := unix.Dup(d.fd)
-	if err != nil {
-		return &fs.PathError{Op: "dup", Path: d.path, Err: err}
-	}
-	list := os.NewFile(uintptr(dup), d.path)
-	names, err := list.Readdirnames(-1)
-	_ = list.Close()
+	names, err := listNames(d)
 	if err != nil {
 		return err
 	}
@@ -560,4 +562,46 @@ func freeChildren(parent *Dir, name string) error {
 		}
 	}
 	return nil
+}
+
+// listNames reads d's entries through a fresh open of ".": a dup(2) shares d's directory offset, so a second
+// listing through one would start at the end and see nothing.
+func listNames(d *Dir) ([]string, error) {
+	fd, err := unix.Openat(d.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &fs.PathError{Op: opOpenat, Path: d.path, Err: err}
+	}
+	list := os.NewFile(uintptr(fd), d.path)
+	defer func() { _ = list.Close() }()
+	return list.Readdirnames(-1)
+}
+
+// readSmall reads dir/name whole when it is a regular file of at most limit bytes, following no symlink.
+func readSmall(dir *Dir, name string, limit int) ([]byte, error) {
+	if err := validName(name); err != nil {
+		return nil, err
+	}
+	path := dir.path + "/" + name
+	fd, err := unix.Openat(dir.fd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &fs.PathError{Op: opOpenat, Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer func() { _ = f.Close() }()
+	var st unix.Stat_t
+	if serr := unix.Fstat(fd, &st); serr != nil {
+		return nil, &fs.PathError{Op: opFstat, Path: path, Err: serr}
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size > int64(limit) {
+		return nil, fmt.Errorf("%w: %s is not a regular file of at most %d bytes", ErrNotPrivate, path, limit)
+	}
+	b := make([]byte, limit+1)
+	n, err := io.ReadFull(f, b)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return nil, &fs.PathError{Op: "read", Path: path, Err: err}
+	}
+	if n > limit {
+		return nil, fmt.Errorf("%w: %s grew past %d bytes", ErrNotPrivate, path, limit)
+	}
+	return b[:n], nil
 }

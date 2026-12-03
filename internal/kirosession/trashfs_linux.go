@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -21,38 +22,44 @@ var (
 
 // localTypes maps each allow-listed mountinfo filesystem type to its statfs(2) magic (ZFS has no unix constant).
 var localTypes = map[string]int64{
-	"ext4":  unix.EXT4_SUPER_MAGIC,
-	"xfs":   unix.XFS_SUPER_MAGIC,
-	"btrfs": unix.BTRFS_SUPER_MAGIC,
-	"zfs":   0x2fc12fc1,
-	"tmpfs": unix.TMPFS_MAGIC,
-	"f2fs":  unix.F2FS_SUPER_MAGIC,
+	"ext4":    unix.EXT4_SUPER_MAGIC,
+	"xfs":     unix.XFS_SUPER_MAGIC,
+	"btrfs":   unix.BTRFS_SUPER_MAGIC,
+	"zfs":     0x2fc12fc1,
+	typeTmpfs: unix.TMPFS_MAGIC,
+	"f2fs":    unix.F2FS_SUPER_MAGIC,
 }
 
 // lockScope answers nil only when fd's statfs magic and its mount's mountinfo type are both allow-listed and
 // agree. A 9P export can pass the underlying ext4 magic through (diod.conf(5) statfs_passthru), so the magic
 // alone proves nothing; mountinfo (proc_pid_mountinfo(5)) names the mount's own type.
 func lockScope(fd int) error {
+	_, err := localType(fd)
+	return err
+}
+
+// localType answers the mountinfo type of fd's mount once lockScope's two facts prove it local.
+func localType(fd int) (string, error) {
 	var sf unix.Statfs_t
 	if err := fstatfs(fd, &sf); err != nil {
-		return fmt.Errorf("%w: fstatfs: %w", ErrUnproven, err)
+		return "", fmt.Errorf("%w: fstatfs: %w", ErrUnproven, err)
 	}
 	mnt, err := mountID(fd)
 	if err != nil {
-		return err
+		return "", err
 	}
 	typ, err := mountType(mnt)
 	if err != nil {
-		return err
+		return "", err
 	}
 	magic, ok := localTypes[typ]
 	if !ok {
-		return fmt.Errorf("%w: filesystem type %q", ErrUnproven, typ)
+		return "", fmt.Errorf("%w: filesystem type %q", ErrUnproven, typ)
 	}
 	if int64(sf.Type) != magic { //nolint:unconvert // Statfs_t.Type's width differs between architectures.
-		return fmt.Errorf("%w: mount type %q with statfs magic %#x", ErrUnproven, typ, sf.Type)
+		return "", fmt.Errorf("%w: mount type %q with statfs magic %#x", ErrUnproven, typ, sf.Type)
 	}
-	return nil
+	return typ, nil
 }
 
 // mountType reads mnt's filesystem type, the first field after the " - " separator of its mountinfo line.
@@ -112,4 +119,13 @@ func mountID(fd int) (uint64, error) {
 
 func renameNoReplace(fromFd int, fromName string, toFd int, toName string) error {
 	return unix.Renameat2(fromFd, fromName, toFd, toName, unix.RENAME_NOREPLACE)
+}
+
+// bootTime is CLOCK_BOOTTIME, which counts suspend and never steps with the wall.
+func bootTime() time.Duration {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts); err != nil {
+		panic(fmt.Sprintf("clock_gettime(CLOCK_BOOTTIME): %v", err))
+	}
+	return time.Duration(ts.Nano())
 }

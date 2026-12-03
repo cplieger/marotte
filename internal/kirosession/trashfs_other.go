@@ -4,6 +4,7 @@ package kirosession
 
 import (
 	"fmt"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -25,4 +26,16 @@ func mountID(fd int) (uint64, error) {
 func renameNoReplace(int, string, int, string) error { return unix.ENOSYS }
 
 // lockScope answers ErrUnproven: without statx mount ids and mountinfo no mount here is proven local.
-func lockScope(int) error { return fmt.Errorf("%w: no mount evidence on this platform", ErrUnproven) }
+func lockScope(fd int) error {
+	_, err := localType(fd)
+	return err
+}
+
+func localType(int) (string, error) {
+	return "", fmt.Errorf("%w: no mount evidence on this platform", ErrUnproven)
+}
+
+var processStart = time.Now()
+
+// bootTime is the monotonic time since process start; nothing is removed here, so only its order matters.
+func bootTime() time.Duration { return time.Since(processStart) }

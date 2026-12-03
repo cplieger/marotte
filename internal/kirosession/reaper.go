@@ -71,6 +71,8 @@ type Reaper struct {
 	// and mtime are unchanged: every removal reads every other run's parents, so a pass that removes many runs would
 	// otherwise read every state once per removal.
 	parents map[string]stateParents
+	// auth answers whether this process may remove anything; nil refuses everything.
+	auth *Authority
 	// hook, when set by a test, runs at each removalStage.
 	hook        func(removalStage)
 	sessionsDir string
@@ -92,6 +94,15 @@ func New(sessionsDir, workspaceRoot string) *Reaper {
 		root = filepath.Clean(root)
 	}
 	return &Reaper{sessionsDir: sessionsDir, workspaceRoot: root, guard: defaultGuard, inFlight: map[string]struct{}{}}
+}
+
+// authority answers nil only while this process holds its storage alone (design section 3, "Storage
+// authority"); every destructive entry point calls it before any write.
+func (r *Reaper) authority(work ...*Dir) error {
+	if r.auth == nil {
+		return &NotExclusiveError{Reason: "no storage authority opened"}
+	}
+	return r.auth.check(work...)
 }
 
 // A mismatch is a skip and so is DOUBT (unreadable record, empty list): a wrong skip costs disk, a
