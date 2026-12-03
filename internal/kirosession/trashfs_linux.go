@@ -30,16 +30,17 @@ var localTypes = map[string]int64{
 	"f2fs":    unix.F2FS_SUPER_MAGIC,
 }
 
-// lockScope answers nil only when fd's statfs magic and its mount's mountinfo type are both allow-listed and
+// lockScope answers nil only when d's statfs magic and its mount's mountinfo type are both allow-listed and
 // agree. A 9P export can pass the underlying ext4 magic through (diod.conf(5) statfs_passthru), so the magic
 // alone proves nothing; mountinfo (proc_pid_mountinfo(5)) names the mount's own type.
-func lockScope(fd int) error {
-	_, err := localType(fd)
+func lockScope(d *Dir) error {
+	_, err := localType(d)
 	return err
 }
 
-// localType answers the mountinfo type of fd's mount once lockScope's two facts prove it local.
-func localType(fd int) (string, error) {
+// localType answers the mountinfo type of d's mount once lockScope's two facts prove it local.
+func localType(d *Dir) (string, error) {
+	fd := d.fd
 	var sf unix.Statfs_t
 	if err := fstatfs(fd, &sf); err != nil {
 		return "", fmt.Errorf("%w: fstatfs: %w", ErrUnproven, err)

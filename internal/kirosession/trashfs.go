@@ -97,6 +97,45 @@ type Dir struct {
 
 func (d *Dir) close() { _ = unix.Close(d.fd) }
 
+// String answers the path d was opened at, for messages; no helper reopens it.
+func (d *Dir) String() string { return d.path }
+
+func (d *Dir) join(name string) string { return d.path + "/" + name }
+
+// statAt answers dir/name's own status, never a symlink's target.
+func statAt(dir *Dir, name string) (unix.Stat_t, error) {
+	var st unix.Stat_t
+	err := unix.Fstatat(dir.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	return st, err
+}
+
+// Flock is a descriptor opened read-only so flock(2) can lock it; the lock lives until close.
+type Flock struct {
+	fd int
+}
+
+func openFlock(dir *Dir, name string) (*Flock, error) {
+	if err := validName(name); err != nil {
+		return nil, err
+	}
+	fd, err := unix.Openat(dir.fd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &fs.PathError{Op: opOpenat, Path: dir.join(name), Err: err}
+	}
+	return &Flock{fd: fd}, nil
+}
+
+// try takes how (LOCK_SH or LOCK_EX) without blocking, and answers false while another holder keeps it.
+func (l *Flock) try(how int) (bool, error) {
+	err := unix.Flock(l.fd, how|unix.LOCK_NB)
+	if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EINTR) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (l *Flock) close() { _ = unix.Close(l.fd) }
+
 // openRoot opens an authorized root by path: the config folder, KIRO_HOME (both locked) or a configured legacy
 // work dir, which may be its own bind mount, so every descent into its .kiro starts at its own handle.
 func openRoot(path string, kind dirKind) (*Dir, error) {

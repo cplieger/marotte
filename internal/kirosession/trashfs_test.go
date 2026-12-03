@@ -687,7 +687,7 @@ func TestTrashfs_MountEvidenceNeedsMagicAndType(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			d := openTestRoot(t, t.TempDir(), kindHome)
 			fakeMount(t, d.fd, c.typ, c.magic)
-			err := lockScope(d.fd)
+			err := lockScope(d)
 			if c.local && err != nil {
 				t.Errorf("lockScope = %v, want local", err)
 			}
@@ -703,7 +703,7 @@ func TestTrashfs_MountEvidenceNeedsMagicAndType(t *testing.T) {
 		prev := mountinfoPath
 		mountinfoPath = info
 		t.Cleanup(func() { mountinfoPath = prev })
-		if err := lockScope(d.fd); !errors.Is(err, ErrUnproven) {
+		if err := lockScope(d); !errors.Is(err, ErrUnproven) {
 			t.Errorf("lockScope = %v, want ErrUnproven", err)
 		}
 	})
@@ -712,7 +712,7 @@ func TestTrashfs_MountEvidenceNeedsMagicAndType(t *testing.T) {
 		prev := mountinfoPath
 		mountinfoPath = filepath.Join(t.TempDir(), "absent")
 		t.Cleanup(func() { mountinfoPath = prev })
-		if err := lockScope(d.fd); !errors.Is(err, ErrUnproven) {
+		if err := lockScope(d); !errors.Is(err, ErrUnproven) {
 			t.Errorf("lockScope = %v, want ErrUnproven", err)
 		}
 	})
@@ -721,7 +721,7 @@ func TestTrashfs_MountEvidenceNeedsMagicAndType(t *testing.T) {
 		prev := fstatfs
 		fstatfs = func(int, *unix.Statfs_t) error { return unix.EIO }
 		t.Cleanup(func() { fstatfs = prev })
-		if err := lockScope(d.fd); !errors.Is(err, ErrUnproven) {
+		if err := lockScope(d); !errors.Is(err, ErrUnproven) {
 			t.Errorf("lockScope = %v, want ErrUnproven", err)
 		}
 	})
@@ -736,7 +736,7 @@ func TestTrashfs_MountEvidenceNeedsMagicAndType(t *testing.T) {
 			t.Fatalf("mountType of a real mount: %v", err)
 		}
 		_, allowed := localTypes[typ]
-		if err := lockScope(d.fd); allowed != (err == nil) {
+		if err := lockScope(d); allowed != (err == nil) {
 			t.Errorf("lockScope on %s = %v, allow-listed %v", typ, err, allowed)
 		}
 	})
@@ -759,7 +759,7 @@ func TestTrashfs_MissingMountIDRefusesOnBothDescriptors(t *testing.T) {
 		}
 		t.Errorf("openDirAt without a mount id: err = %v, want ErrUnproven", err)
 	}
-	if err := lockScope(root.fd); !errors.Is(err, ErrUnproven) {
+	if err := lockScope(root); !errors.Is(err, ErrUnproven) {
 		t.Errorf("lockScope without a mount id: err = %v, want ErrUnproven", err)
 	}
 }

@@ -151,7 +151,7 @@ func (b *Beats) close() {
 	defer b.mu.Unlock()
 	for _, o := range b.own {
 		if err := unlinkPrivate(o.dir, b.name); err != nil && !errors.Is(err, unix.ENOENT) {
-			slog.Warn("run retention: could not remove this marotte's beat", "path", o.dir.path+"/"+b.name, "error", err)
+			slog.Warn("run retention: could not remove this marotte's beat", "path", o.dir.join(b.name), "error", err)
 		}
 		o.s.close()
 		o.dir.close()
@@ -183,7 +183,7 @@ func (b *Beats) foreign(a *Authority) error {
 func (b *Beats) watchDir(a *Authority, dir *Dir, now time.Duration, seen map[string]beatSeen, live **NotExclusiveError) error {
 	names, err := listNames(dir)
 	if err != nil {
-		return &NotExclusiveError{Reason: reasonLiveBeat, Root: dir.path, Err: err}
+		return &NotExclusiveError{Reason: reasonLiveBeat, Root: dir.String(), Err: err}
 	}
 	for _, name := range names {
 		if name == b.name || !strings.HasSuffix(name, beatSuffix) {
@@ -194,7 +194,7 @@ func (b *Beats) watchDir(a *Authority, dir *Dir, now time.Duration, seen map[str
 			return err
 		}
 		if left > 0 && (*live == nil || left < (*live).RetryIn) {
-			*live = &NotExclusiveError{Reason: reasonLiveBeat, Root: dir.path + "/" + name, RetryIn: left}
+			*live = &NotExclusiveError{Reason: reasonLiveBeat, Root: dir.join(name), RetryIn: left}
 		}
 	}
 	return nil
@@ -203,9 +203,8 @@ func (b *Beats) watchDir(a *Authority, dir *Dir, now time.Duration, seen map[str
 // watchOne records dir/name's sighting in seen and answers how long the beat stays live, zero once dead. A
 // claimed process unlinks a dead beat whose mtime is beatStaleAfter behind the wall.
 func (b *Beats) watchOne(a *Authority, dir *Dir, name string, now time.Duration, seen map[string]beatSeen) (time.Duration, error) {
-	key := dir.path + "/" + name
-	var st unix.Stat_t
-	err := unix.Fstatat(dir.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	key := dir.join(name)
+	st, err := statAt(dir, name)
 	if errors.Is(err, unix.ENOENT) {
 		return 0, nil
 	}

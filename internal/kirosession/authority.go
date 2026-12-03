@@ -139,7 +139,7 @@ func (a *Authority) check(work ...*Dir) error {
 	}
 	if ne, ok := errors.AsType[*NotExclusiveError](err); ok {
 		a.warnOnce("not-exclusive", "run retention: this marotte does not hold its config folder and kiro-cli home alone, so it removes nothing",
-			"roots", a.cfg.path+", "+a.home.path, "reason", ne.Reason)
+			"roots", a.cfg.String()+", "+a.home.String(), "reason", ne.Reason)
 	}
 	return err
 }
@@ -160,19 +160,19 @@ func (a *Authority) decide(work []*Dir) error {
 // local proves every root local and refuses a tmpfs config root, whose journal a reboot would drop, beside a
 // root that outlives one.
 func (a *Authority) local(work []*Dir) error {
-	cfgType, err := localType(a.cfg.fd)
+	cfgType, err := localType(a.cfg)
 	if err != nil {
-		return &NotExclusiveError{Reason: reasonUnproven, Root: a.cfg.path, Err: err}
+		return &NotExclusiveError{Reason: reasonUnproven, Root: a.cfg.String(), Err: err}
 	}
 	for _, d := range append([]*Dir{a.home}, work...) {
-		typ, err := localType(d.fd)
+		typ, err := localType(d)
 		if err != nil {
-			return &NotExclusiveError{Reason: reasonUnproven, Root: d.path, Err: err}
+			return &NotExclusiveError{Reason: reasonUnproven, Root: d.String(), Err: err}
 		}
 		if cfgType == typeTmpfs && typ != typeTmpfs {
 			a.warnOnce("volatile", "run retention: the config folder does not survive a reboot but the kiro-cli home or a work folder does; removing nothing",
-				"config", a.cfg.path, "root", d.path)
-			return &NotExclusiveError{Reason: reasonVolatile, Root: d.path}
+				"config", a.cfg.String(), "root", d.String())
+			return &NotExclusiveError{Reason: reasonVolatile, Root: d.String()}
 		}
 	}
 	return nil
@@ -184,19 +184,19 @@ func (a *Authority) bound() error {
 	got, err := publishOnce(a.home, ownerName, ownerRecord(a.install))
 	if err != nil {
 		a.warnOnce("owner", "run retention: the kiro-cli home's owner record cannot be read; removing nothing",
-			"path", a.home.path+"/"+ownerName, "error", err)
-		return &NotExclusiveError{Reason: reasonBadOwner, Root: a.home.path, Err: err}
+			"path", a.home.join(ownerName), "error", err)
+		return &NotExclusiveError{Reason: reasonBadOwner, Root: a.home.String(), Err: err}
 	}
 	owner, err := decodeOwner(got)
 	if err != nil {
 		a.warnOnce("owner", "run retention: the kiro-cli home's owner record cannot be read; removing nothing",
-			"path", a.home.path+"/"+ownerName, "error", err)
-		return &NotExclusiveError{Reason: reasonBadOwner, Root: a.home.path, Err: err}
+			"path", a.home.join(ownerName), "error", err)
+		return &NotExclusiveError{Reason: reasonBadOwner, Root: a.home.String(), Err: err}
 	}
 	if owner != a.install {
 		a.warnOnce("owner", "run retention: this kiro-cli home belongs to another marotte installation; removing nothing (remove KIRO_HOME/marotte-owner to hand it to this one)",
 			"home", owner, "this", a.install)
-		return &NotExclusiveError{Reason: reasonForeignHome, Root: a.home.path}
+		return &NotExclusiveError{Reason: reasonForeignHome, Root: a.home.String()}
 	}
 	return nil
 }
@@ -255,7 +255,7 @@ func installID(cfg *Dir) (string, error) {
 	if id := string(got); validInstall(id) {
 		return id, nil
 	}
-	return "", fmt.Errorf("%w: %s/%s does not hold an install id", ErrNotPrivate, cfg.path, installName)
+	return "", fmt.Errorf("%w: %s/%s does not hold an install id", ErrNotPrivate, cfg.String(), installName)
 }
 
 // publishOnce answers dir/name's bytes, first publishing body there when the name is absent. The record is
@@ -299,7 +299,7 @@ type RetentionLock struct {
 // OpenRetentionLock makes the lock file once and answers the lock; an unproven config root answers
 // ErrRetentionLock, so no write is acknowledged on a filesystem whose flock proves nothing.
 func OpenRetentionLock(cfg *Dir) (*RetentionLock, error) {
-	if err := lockScope(cfg.fd); err != nil {
+	if err := lockScope(cfg); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrRetentionLock, err)
 	}
 	if err := writeStaged(cfg, retentionLockName, nil); err != nil && !errors.Is(err, ErrExists) {
@@ -318,24 +318,24 @@ func (l *RetentionLock) Exclusive(ctx context.Context) (func(), error) {
 
 // take polls with LOCK_NB, since a blocking flock cannot be cancelled with ctx.
 func (l *RetentionLock) take(ctx context.Context, how int) (func(), error) {
-	fd, err := unix.Openat(l.cfg.fd, retentionLockName, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	f, err := openFlock(l.cfg, retentionLockName)
 	if err != nil {
-		return nil, fmt.Errorf("%w: open %s/%s: %w", ErrRetentionLock, l.cfg.path, retentionLockName, err)
+		return nil, fmt.Errorf("%w: %w", ErrRetentionLock, err)
 	}
 	tick := time.NewTicker(lockPoll)
 	defer tick.Stop()
 	for {
-		err := unix.Flock(fd, how|unix.LOCK_NB)
-		if err == nil {
-			return func() { _ = unix.Close(fd) }, nil
+		taken, err := f.try(how)
+		if taken {
+			return f.close, nil
 		}
-		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
-			_ = unix.Close(fd)
+		if err != nil {
+			f.close()
 			return nil, fmt.Errorf("%w: flock: %w", ErrRetentionLock, err)
 		}
 		select {
 		case <-ctx.Done():
-			_ = unix.Close(fd)
+			f.close()
 			return nil, fmt.Errorf("%w: %w", ErrRetentionLock, ctx.Err())
 		case <-tick.C:
 		}

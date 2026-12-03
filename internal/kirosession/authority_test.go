@@ -153,7 +153,7 @@ func TestLockScope_ClassifiesEveryFilesystem(t *testing.T) {
 			dir := t.TempDir()
 			fakeMounts(t, map[uint64]string{mountOfPath(t, dir): c.typ}, map[string]int64{c.typ: c.magic})
 			d := openTestRoot(t, dir, kindHome)
-			err := lockScope(d.fd)
+			err := lockScope(d)
 			if c.local && err != nil {
 				t.Errorf("lockScope = %v, want local", err)
 			}

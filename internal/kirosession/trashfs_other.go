@@ -26,12 +26,12 @@ func mountID(fd int) (uint64, error) {
 func renameNoReplace(int, string, int, string) error { return unix.ENOSYS }
 
 // lockScope answers ErrUnproven: without statx mount ids and mountinfo no mount here is proven local.
-func lockScope(fd int) error {
-	_, err := localType(fd)
+func lockScope(d *Dir) error {
+	_, err := localType(d)
 	return err
 }
 
-func localType(int) (string, error) {
+func localType(*Dir) (string, error) {
 	return "", fmt.Errorf("%w: no mount evidence on this platform", ErrUnproven)
 }
 
