@@ -311,7 +311,8 @@ func jsStaticString(tok jsToken) (string, bool) {
 				i++
 			}
 		case 'x', 'u':
-			hex, width := "", 2
+			var hex string
+			width := 2
 			switch {
 			case e == 'u' && strings.HasPrefix(body[i+1:], "{"):
 				end := strings.IndexByte(body[i:], '}')
