@@ -442,7 +442,7 @@ func safetyCheckUncleared(params json.RawMessage, delegated bool) bool {
 		return delegated
 	}
 	k := p.Meta.Kiro
-	if len(k.TrustClassifier) > 0 && string(k.TrustClassifier) != "null" {
+	if len(k.TrustClassifier) > 0 && string(k.TrustClassifier) != jsonNull {
 		return true
 	}
 	return delegated && k.ToolID != "" &&

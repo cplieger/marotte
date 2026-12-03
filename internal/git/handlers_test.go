@@ -3431,6 +3431,35 @@ func TestHandleDiscard_RefusesAFileEditedSinceItWasShown(t *testing.T) {
 	if snapshotOf(t, dir) == shown {
 		t.Error("appending to an untracked file kept the snapshot")
 	}
+	// A rewrite in place that keeps the size and puts the mtime back still moves the snapshot.
+	readme := filepath.Join(dir, "README.md")
+	fi, err := os.Stat(readme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown = snapshotOf(t, dir)
+	time.Sleep(20 * time.Millisecond)
+	f, err := os.OpenFile(readme, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteAt([]byte("FIRST EDIT\nSECOND EDIT\n"), 0)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chtimes(readme, fi.ModTime(), fi.ModTime())
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"README.md"}, "snapshot": shown})
+	if !strings.Contains(got, codeStatusChanged) {
+		t.Errorf("discard after a same-size rewrite with its mtime restored: %s, want %s", got, codeStatusChanged)
+	}
+	if b, _ := os.ReadFile(readme); string(b) != "FIRST EDIT\nSECOND EDIT\n" {
+		t.Errorf("README.md = %q, want the rewrite kept", b)
+	}
 }
 
 // Every kind of conflict discards: a path both sides added, one deleted on either side, or both
@@ -3460,6 +3489,14 @@ func TestHandleDiscard_DiscardsEveryKindOfConflict(t *testing.T) {
 			},
 			theirs: func(t *testing.T, dir string) { writeCommit(t, dir, "new.txt", "theirs\n", "theirs") },
 		},
+		// Once out of the index, the path is one our ignore rules cover.
+		"deleted by us and now ignored": {
+			ours: func(t *testing.T, dir string) {
+				runGit(t, dir, "rm", "-q", "new.txt")
+				writeCommit(t, dir, ".gitignore", "new.txt\n", "ignore")
+			},
+			theirs: func(t *testing.T, dir string) { writeCommit(t, dir, "new.txt", "theirs\n", "theirs") },
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -3486,6 +3523,106 @@ func TestHandleDiscard_DiscardsEveryKindOfConflict(t *testing.T) {
 			case !tc.wantHEAD && err == nil:
 				t.Errorf("new.txt = %q, want it removed: HEAD has no such file", b)
 			}
+			if st := runGitOut(t, dir, "status", "--porcelain=v2", "--ignored"); strings.Contains(st, "new.txt") {
+				t.Errorf("status still lists new.txt:\n%s", st)
+			}
 		})
 	}
+}
+
+// One Discard of a both-modified, a both-added and a deleted-by-us path takes each back to HEAD
+// and leaves no unmerged entry behind.
+func TestHandleDiscard_DiscardsMixedConflictsInOneBatch(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeCommit(t, dir, "du.txt", "base\n", "base")
+	runGit(t, dir, "switch", "-q", "-c", "other")
+	writeCommit(t, dir, "README.md", "theirs\n", "theirs readme")
+	writeCommit(t, dir, "aa.txt", "theirs\n", "theirs aa")
+	writeCommit(t, dir, "du.txt", "theirs\n", "theirs du")
+	runGit(t, dir, "switch", "-q", "main")
+	writeCommit(t, dir, "README.md", "ours\n", "ours readme")
+	writeCommit(t, dir, "aa.txt", "ours\n", "ours aa")
+	runGit(t, dir, "rm", "-q", "du.txt")
+	runGit(t, dir, "commit", "-q", "-m", "rm du")
+	cmd := exec.Command("git", "-c", "user.email=t@x", "-c", "user.name=t", "merge", "other")
+	cmd.Dir = dir
+	_ = cmd.Run()
+	h := newTestHandler(t, dir)
+	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{
+		"files": []string{"README.md", "aa.txt", "du.txt"}, "snapshot": snapshotOf(t, dir),
+	})
+	if strings.Contains(got, `"error"`) {
+		t.Fatalf("discard: %s", got)
+	}
+	for name, want := range map[string]string{"README.md": "ours\n", "aa.txt": "ours\n"} {
+		if b, _ := os.ReadFile(filepath.Join(dir, name)); string(b) != want {
+			t.Errorf("%s = %q, want HEAD's %q", name, b, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "du.txt")); err == nil {
+		t.Error("du.txt survived: HEAD has no such file")
+	}
+	if st := runGitOut(t, dir, "status", "--porcelain=v2", "--ignored"); st != "" {
+		t.Errorf("status after the discard:\n%s\nwant a clean tree", st)
+	}
+}
+
+// A path is matched as itself, never as a pattern: discarding or staging a file named '*.txt'
+// leaves other.txt beside it alone.
+func TestStagingHandlers_MatchEachPathAsItself(t *testing.T) {
+	setup := func(t *testing.T) string {
+		t.Helper()
+		dir := t.TempDir()
+		initFixtureRepo(t, dir)
+		writeFileT(t, dir, "*.txt", "glob\n")
+		writeFileT(t, dir, "other.txt", "keep\n")
+		return dir
+	}
+	t.Run("discard untracked", func(t *testing.T) {
+		dir := setup(t)
+		got := postClaim(t, newTestHandler(t, dir).handleDiscard, "/api/git/discard",
+			map[string]any{"files": []string{"*.txt"}, "snapshot": snapshotOf(t, dir)})
+		if strings.Contains(got, `"error"`) {
+			t.Fatalf("discard: %s", got)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "*.txt")); err == nil {
+			t.Error("*.txt survived its discard")
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "other.txt")); string(b) != "keep\n" {
+			t.Errorf("other.txt = %q, want it kept", b)
+		}
+	})
+	t.Run("discard deleted by us", func(t *testing.T) {
+		dir := t.TempDir()
+		initFixtureRepo(t, dir)
+		writeCommit(t, dir, "*.txt", "base\n", "base")
+		runGit(t, dir, "switch", "-q", "-c", "other")
+		writeCommit(t, dir, "*.txt", "theirs\n", "theirs")
+		runGit(t, dir, "switch", "-q", "main")
+		runGit(t, dir, "rm", "-q", "--", "*.txt")
+		runGit(t, dir, "commit", "-q", "-m", "rm")
+		cmd := exec.Command("git", "-c", "user.email=t@x", "-c", "user.name=t", "merge", "other")
+		cmd.Dir = dir
+		_ = cmd.Run()
+		writeFileT(t, dir, "other.txt", "keep\n")
+		got := postClaim(t, newTestHandler(t, dir).handleDiscard, "/api/git/discard",
+			map[string]any{"files": []string{"*.txt"}, "snapshot": snapshotOf(t, dir)})
+		if strings.Contains(got, `"error"`) {
+			t.Fatalf("discard: %s", got)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "other.txt")); string(b) != "keep\n" {
+			t.Errorf("other.txt = %q, want it kept", b)
+		}
+	})
+	t.Run("stage", func(t *testing.T) {
+		dir := setup(t)
+		got := postClaim(t, newTestHandler(t, dir).handleStage, "/api/git/stage", map[string]any{"files": []string{"*.txt"}})
+		if strings.Contains(got, `"error"`) {
+			t.Fatalf("stage: %s", got)
+		}
+		if staged := runGitOut(t, dir, "diff", "--cached", "--name-only"); staged != "*.txt\n" {
+			t.Errorf("staged %q, want only *.txt", staged)
+		}
+	})
 }

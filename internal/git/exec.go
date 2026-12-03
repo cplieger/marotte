@@ -254,6 +254,9 @@ func gitExec(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		// files on disk still load.
 		"GIT_CONFIG_COUNT=",
 		"GIT_CONFIG_PARAMETERS=",
+		// Every pathspec here is a path from a status or a request, never a pattern: without
+		// this, a file named '*.txt' would make clean or checkout act on every .txt beside it.
+		"GIT_LITERAL_PATHSPECS=1",
 	)
 	// A repo's hooks and git-remote-https run as git's children: their own session keeps an id a
 	// hook reads off the server's, and a cancel kills them too, not git alone.

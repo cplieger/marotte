@@ -251,17 +251,26 @@ type HookEntry struct {
 // /api/hooks both send it, and a toggle presents it so the write reaches the entry the page showed.
 // Nil when the document is not a JSON object with a hooks array.
 func HookEntryIDs(data []byte) []string {
-	var doc struct {
-		Hooks []json.RawMessage `json:"hooks"`
-	}
-	if json.Unmarshal(data, &doc) != nil {
+	hooks, ok := hookArray(data)
+	if !ok {
 		return nil
 	}
-	out := make([]string, len(doc.Hooks))
-	for i, raw := range doc.Hooks {
+	out := make([]string, len(hooks))
+	for i, raw := range hooks {
 		out[i] = hookEntryID(raw)
 	}
 	return out
+}
+
+// hookArray is a hook document's "hooks" array, read by its exact key as KAS reads it: an
+// encoding/json struct tag matches any case, so a "Hooks" key would pass for an array KAS ignores.
+func hookArray(data []byte) ([]json.RawMessage, bool) {
+	var doc map[string]json.RawMessage
+	var hooks []json.RawMessage
+	if json.Unmarshal(data, &doc) != nil || json.Unmarshal(doc["hooks"], &hooks) != nil {
+		return nil, false
+	}
+	return hooks, true
 }
 
 // hookEntryID is one raw hooks-array entry's identity (HookEntryIDs), "" when it is not JSON.
@@ -325,14 +334,12 @@ func ParseHooks(data []byte) []HookEntry {
 //
 // the format Kiro's createHook tool writes. Malformed JSON or an empty hooks array yields nil.
 func parseHookDoc(data []byte) []HookEntry {
-	var doc struct {
-		Hooks []json.RawMessage `json:"hooks"`
-	}
-	if err := json.Unmarshal(data, &doc); err != nil {
+	hooks, ok := hookArray(data)
+	if !ok {
 		return nil
 	}
-	out := make([]HookEntry, 0, len(doc.Hooks))
-	for _, raw := range doc.Hooks {
+	out := make([]HookEntry, 0, len(hooks))
+	for _, raw := range hooks {
 		var h struct {
 			Name    string `json:"name"`
 			Trigger string `json:"trigger"`

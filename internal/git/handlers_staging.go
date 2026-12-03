@@ -55,7 +55,8 @@ func collectStatus(ctx context.Context, dir string, timeouts gitTimeouts, fetchF
 
 // discardConflicted takes unmerged paths back to HEAD: one HEAD has is checked out from HEAD,
 // which also clears its unmerged index entries; one HEAD lacks (added on one side, or deleted by
-// us) is dropped from the index, then removed from the worktree. It answers each failure.
+// us) is dropped from the index, then removed from the worktree, with -x since our ignore rules may
+// cover it once it is out of the index. It answers each failure.
 func discardConflicted(ctx context.Context, dir string, paths []string) []string {
 	var inHEAD, notInHEAD []string
 	for _, p := range paths {
@@ -78,7 +79,7 @@ func discardConflicted(ctx context.Context, dir string, paths []string) []string
 		run(subCheckout, append([]string{subCheckout, refHEAD, "--"}, inHEAD...)...)
 	}
 	if len(notInHEAD) > 0 && run(subReset, append([]string{subReset, "-q", refHEAD, "--"}, notInHEAD...)...) {
-		run(subClean, append([]string{subClean, "-f", "--"}, notInHEAD...)...)
+		run(subClean, append([]string{subClean, "-f", "-x", "--"}, notInHEAD...)...)
 	}
 	return errs
 }

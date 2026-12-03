@@ -21,6 +21,9 @@ import (
 // maxHookFileBytes bounds one hook file read; KAS's own hook documents are a few KiB.
 const maxHookFileBytes = 1 << 20
 
+// jsonNull is JSON's null literal, as a raw value spells it.
+const jsonNull = "null"
+
 // errHookFileOutOfReach is a hook id naming a file outside the two hook folders.
 var errHookFileOutOfReach = errors.New("hook file is outside the hook folders")
 
@@ -61,15 +64,15 @@ func readHookEntries(workDir, abs string) ([]string, error) {
 // (KAS's default); ok is false when there is no such entry.
 func hookEnabledAt(data []byte, index int) (enabled, ok bool) {
 	// Exact keys, as KAS reads them: encoding/json's struct tags match any case, so an "Enabled"
-	// key would pass for the flag KAS ignores.
-	var doc struct {
-		Hooks []map[string]json.RawMessage `json:"hooks"`
-	}
-	if json.Unmarshal(data, &doc) != nil || index < 0 || index >= len(doc.Hooks) {
+	// key would pass for the flag KAS ignores. KAS reads `enabled ?? true`, so null is unset too.
+	var doc map[string]json.RawMessage
+	var hooks []map[string]json.RawMessage
+	if json.Unmarshal(data, &doc) != nil || json.Unmarshal(doc["hooks"], &hooks) != nil ||
+		index < 0 || index >= len(hooks) {
 		return false, false
 	}
-	raw, set := doc.Hooks[index]["enabled"]
-	if !set {
+	raw, set := hooks[index]["enabled"]
+	if !set || string(raw) == jsonNull {
 		return true, true
 	}
 	var flag bool

@@ -445,10 +445,12 @@ func TestHookSetEnabled_ReportsAFlagSetBackAfterTheWrite(t *testing.T) {
 func TestHookEnabledAt_ReadsTheExactKey(t *testing.T) {
 	t.Parallel()
 	for doc, want := range map[string]bool{
-		`{"hooks":[{"name":"a"}]}`:                 true,
-		`{"hooks":[{"name":"a","enabled":false}]}`: false,
-		`{"hooks":[{"name":"a","Enabled":false}]}`: true,
-		`{"hooks":[{"name":"a","enabled":true}]}`:  true,
+		`{"hooks":[{"name":"a"}]}`:                                        true,
+		`{"hooks":[{"name":"a","enabled":false}]}`:                        false,
+		`{"hooks":[{"name":"a","Enabled":false}]}`:                        true,
+		`{"hooks":[{"name":"a","enabled":true}]}`:                         true,
+		`{"hooks":[{"name":"a","enabled":null}]}`:                         true,
+		`{"hooks":[{"name":"a"}],"Hooks":[{"name":"a","enabled":false}]}`: true,
 	} {
 		if got, ok := hookEnabledAt([]byte(doc), 0); !ok || got != want {
 			t.Errorf("hookEnabledAt(%s) = %v %v, want %v", doc, got, ok, want)
@@ -456,5 +458,8 @@ func TestHookEnabledAt_ReadsTheExactKey(t *testing.T) {
 	}
 	if _, ok := hookEnabledAt([]byte(`{"hooks":[]}`), 0); ok {
 		t.Error("an index past the end answered ok")
+	}
+	if _, ok := hookEnabledAt([]byte(`{"Hooks":[{"name":"a"}]}`), 0); ok {
+		t.Error("a document with no exact hooks key answered ok")
 	}
 }

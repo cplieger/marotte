@@ -665,6 +665,17 @@ func TestHookEntryIDs_CoverEveryFieldButEnabled(t *testing.T) {
 	if got := HookEntryIDs([]byte(`not json`)); got != nil {
 		t.Errorf("HookEntryIDs(not json) = %q, want nil", got)
 	}
+	// Exact keys, as KAS reads the document: a "Hooks" array is not the hooks.
+	if got := HookEntryIDs([]byte(`{"Hooks":[{"name":"g","trigger":"Manual","timeout":1,"action":{"type":"command","command":"x"}}]}`)); got != nil {
+		t.Errorf("HookEntryIDs(Hooks only) = %q, want nil", got)
+	}
+	if got := ParseHooks([]byte(`{"Hooks":[{"name":"g","trigger":"Manual","action":{"type":"command","command":"x"}}]}`)); len(got) != 0 {
+		t.Errorf("ParseHooks(Hooks only) = %+v, want none", got)
+	}
+	mixed := ids(`{"hooks":[{"name":"g","trigger":"Manual","timeout":1,"action":{"type":"command","command":"x"}}],"Hooks":[{"name":"h"}]}`)
+	if len(mixed) != 1 || mixed[0] != base {
+		t.Errorf("HookEntryIDs(hooks then Hooks) = %q, want the hooks entry %q", mixed, base)
+	}
 	parsed := ParseHooks([]byte(`{"version":"v1","hooks":[{"name":"g","trigger":"Manual","timeout":1,"action":{"type":"command","command":"x"}}]}`))
 	if len(parsed) != 1 || parsed[0].ID != base {
 		t.Errorf("ParseHooks ID = %+v, want %q", parsed, base)
