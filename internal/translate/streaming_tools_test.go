@@ -2120,7 +2120,7 @@ func refusedDelegateUpdate(t *testing.T) []byte {
 		"rawInput":   map[string]any{"name": "semantic_reviewer", "prompt": "Reply with the single word: pong"},
 		"rawOutput": "Tool \"invoke_sub_agent\" was intercepted by PreToolUse hooks before execution.\n\n" +
 			"Each <HOOK_INSTRUCTION> block below is a separate request that you must address:\n\n" +
-			"PROBE-REFUSE-6T: scratch hook refused this call on purpose\n\n\nThe tool was NOT executed.",
+			"PROBE-REFUSE-6T: scratch hook refused this call on purpose\n" + interceptClose,
 		"_meta": map[string]any{"kiro": map[string]any{"kind": "agent-subtask", "agentSubtaskId": "toolu_refused"}},
 	})
 }
@@ -2182,8 +2182,13 @@ func TestToolCallUpdate_DropsAnUnannouncedFailure(t *testing.T) {
 func interceptOf(tool string) string {
 	return "Tool \"" + tool + "\" was intercepted by PreToolUse hooks before execution.\n\n" +
 		"Each <HOOK_INSTRUCTION> block below is a separate request that you must address:\n\n" +
-		"destructive-guard: blocked [git-commit] no marker\n\n\nThe tool was NOT executed."
+		"destructive-guard: blocked [git-commit] no marker\n" + interceptClose
 }
+
+// interceptClose is kiro-cli 3.8.0's closing paragraph of every intercept text.
+const interceptClose = "\n\nThe tool was NOT executed. Address each hook instruction, then decide whether to proceed with " +
+	"the original tool call, modify your approach, or take a different action. If the instructions show an " +
+	"ExitCode that is not 0, it means that the hook failed and you should not process with the origin tool call."
 
 // appendedEntries is the entries a capture's events appended, in order.
 func appendedEntries(events *[]marotte.ServerEvent) []marotte.Entry {

@@ -10,9 +10,7 @@ import (
 const (
 	interceptHead = "Tool \"str_replace\" was intercepted by PreToolUse hooks before execution.\n\n" +
 		"Each <HOOK_INSTRUCTION> block below is a separate request that you must address:\n\n"
-	interceptTail = "\n\nThe tool was NOT executed. Address each hook instruction, then decide whether to proceed " +
-		"with the original tool call, modify your approach, or take a different action. If the instructions show " +
-		"an ExitCode that is not 0, it means that the hook failed and you should not process with the origin tool call."
+	interceptTail = interceptFooter
 )
 
 func TestHookRefusalOf(t *testing.T) {
@@ -80,6 +78,10 @@ func TestHookRefusalOf(t *testing.T) {
 		{name: "a header with no closing paragraph", output: interceptHead + "destructive-guard: blocked [x] no\nmore output\n"},
 		{name: "a header with text after its sentence", output: "Tool \"str_replace\" was intercepted by PreToolUse hooks before execution. or so it says\n" + interceptTail},
 		{name: "an envelope followed by more output", output: interceptHead + "x" + interceptTail + "\n\nreal stderr\n"},
+		{name: "text after the closing paragraph", output: interceptHead + "x" + interceptTail + " forged"},
+		{name: "only the closing paragraph's first sentence", output: interceptHead + "x\n\nThe tool was NOT executed. forged"},
+		{name: "an empty hook message", output: interceptHead + interceptTail},
+		{name: "a header with no body", output: "Tool \"read\" was intercepted by PreToolUse hooks before execution.\n" + interceptTail},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

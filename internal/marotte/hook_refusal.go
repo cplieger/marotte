@@ -24,28 +24,30 @@ var (
 
 const (
 	interceptPreamble = "Each <HOOK_INSTRUCTION> block below is a separate request that you must address:"
-	// interceptFooter opens kiro-cli's closing paragraph, which always ends the intercept text.
-	interceptFooter = "\n\nThe tool was NOT executed."
-	hookBlockOpen   = "<HOOK_INSTRUCTION>"
-	hookBlockClose  = "</HOOK_INSTRUCTION>"
+	// interceptFooter is kiro-cli's closing paragraph, verbatim, which always ends the intercept text.
+	interceptFooter = "\n\nThe tool was NOT executed. Address each hook instruction, then decide whether to proceed with " +
+		"the original tool call, modify your approach, or take a different action. If the instructions show an " +
+		"ExitCode that is not 0, it means that the hook failed and you should not process with the origin tool call."
+	hookBlockOpen  = "<HOOK_INSTRUCTION>"
+	hookBlockClose = "</HOOK_INSTRUCTION>"
 	// hookNameMax bounds every hook label, in runes.
 	hookNameMax = 80
 )
 
 // HookRefusalOf reads a hook refusal off one engine result field, with the tool its header names; nil unless the
-// field is kiro-cli's whole intercept envelope: the header sentence alone on the first line and the closing paragraph
-// last. The caller owns the failed-status, terminal and tool-identity checks.
+// field is kiro-cli's whole intercept envelope: the header sentence alone on the first line, a non-empty hook
+// message, and the closing paragraph verbatim at the end. The caller owns the failed-status, terminal and
+// tool-identity checks.
 func HookRefusalOf(text string) (refusal *HookRefusal, tool string) {
 	m := interceptHeadRE.FindStringSubmatch(text)
-	if m == nil {
+	if m == nil || !strings.HasSuffix(text, interceptFooter) || len(text)-len(interceptFooter) < len(m[0])-1 {
 		return nil, ""
 	}
-	cut := strings.LastIndex(text, interceptFooter)
-	if cut < len(m[0])-1 || strings.Contains(text[cut+len(interceptFooter):], "\n\n") {
-		return nil, ""
-	}
-	body := strings.TrimSpace(text[len(m[0]):cut])
+	body := strings.TrimSpace(text[len(m[0])-1 : len(text)-len(interceptFooter)])
 	body = strings.TrimSpace(strings.TrimPrefix(body, interceptPreamble))
+	if body == "" {
+		return nil, ""
+	}
 	if inner, ok := strings.CutPrefix(body, hookBlockOpen); ok {
 		if block, _, closed := strings.Cut(inner, hookBlockClose); closed {
 			body = strings.TrimSpace(block)

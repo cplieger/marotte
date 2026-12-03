@@ -835,16 +835,18 @@ func (r *runLog) appendAfterClosed(ctx context.Context, workflowID, nodePath str
 	return true, late.cards[marotte.ToolCallIDOfResult(e.ID)], nil
 }
 
-// closedStepTurn is a path's newest closed turn, whose settled calls already hold their cards, and the hook refusals filed
-// after its close by call id.
+// closedStepTurn is a path's newest closed turn, whose settled calls already hold their cards, with the cards and the
+// results of hook-refused calls filed after its close by call id.
 type closedStepTurn struct {
 	turn    *turnlog.Turn
-	refused map[string]bool
+	calls   map[string]*marotte.EntryToolCall
+	results map[string]bool
 }
 
 // appendRefusalAfterClosed files a hook-refused call's result after the path's newest closed turn, with the call when
-// that turn's close aborted no card for it; a call the turn settled itself, or one already filed here, files nothing.
-// ok is false when the path has no closed turn.
+// neither that turn's close nor an earlier frame filed a card for it; a call the turn settled itself, or one whose
+// result is already filed here, files nothing; a card that reached a terminal files its result without the refusal
+// (dropRefusalIfRan). ok is false when the path has no closed turn.
 func (r *runLog) appendRefusalAfterClosed(ctx context.Context, workflowID, nodePath string, call, res *marotte.Entry) (sealed []turnlog.Sealed, ok bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -861,24 +863,22 @@ func (r *runLog) appendRefusalAfterClosed(ctx context.Context, workflowID, nodeP
 		return nil, false, nil
 	}
 	late := rec.late[nodePath]
-	card := late.card(call.ID)
-	if ct.refused[call.ID] || (card == nil && ct.turn.Settled(call.ID)) {
+	card, filed := ct.card(call.ID, late)
+	if ct.results[call.ID] || (!filed && card == nil && ct.turn.Settled(call.ID)) {
 		return nil, true, nil
 	}
-	if card == nil {
-		if card, err = appendRefusedCall(ctx, rec.log, turn, call); err != nil {
+	if !filed && card == nil {
+		if card, err = ct.fileCall(ctx, rec.log, turn, call); err != nil {
 			return nil, true, err
 		}
 		sealed = append(sealed, turnlog.Sealed{Entry: call})
 	}
+	dropRefusalIfRan(res, card)
 	res.Turn = turn
 	if err := rec.log.Append(ctx, res); err != nil {
 		return sealed, true, err
 	}
-	if ct.refused == nil {
-		ct.refused = make(map[string]bool)
-	}
-	ct.refused[call.ID] = true
+	ct.noteResult(call.ID)
 	noteLateLine(rec, nodePath, late, res)
 	return append(sealed, turnlog.Sealed{Entry: res, Call: card}), true, nil
 }
@@ -890,6 +890,48 @@ func noteLateLine(rec *runRecord, nodePath string, late *lateCalls, res *marotte
 	}
 	if line := printedLine(res, late.dock); line != "" {
 		noteAttemptLine(rec.starts, nodePath, line)
+	}
+}
+
+// card is the call's card: the one filed here after the close, else the one the close aborted; filed reports the first.
+func (ct *closedStepTurn) card(id string, late *lateCalls) (card *marotte.EntryToolCall, filed bool) {
+	if card, filed = ct.calls[id]; filed {
+		return card, true
+	}
+	return late.card(id), false
+}
+
+// fileCall files a refused call's entry in turn and keeps its card, so a repeated frame files only the result.
+func (ct *closedStepTurn) fileCall(ctx context.Context, log *chat.EntryLog, turn string, call *marotte.Entry) (*marotte.EntryToolCall, error) {
+	card, err := appendRefusedCall(ctx, log, turn, call)
+	if err != nil {
+		return nil, err
+	}
+	if ct.calls == nil {
+		ct.calls = make(map[string]*marotte.EntryToolCall)
+	}
+	ct.calls[call.ID] = card
+	return card, nil
+}
+
+// noteResult records that the call's result is filed, so a repeated frame files nothing.
+func (ct *closedStepTurn) noteResult(id string) {
+	if ct.results == nil {
+		ct.results = make(map[string]bool)
+	}
+	ct.results[id] = true
+}
+
+// dropRefusalIfRan clears the hook refusal on a tool_result entry's payload when its card reached a terminal: that
+// call ran, so no hook refused it.
+func dropRefusalIfRan(res *marotte.Entry, card *marotte.EntryToolCall) {
+	if card == nil || card.TerminalID == "" {
+		return
+	}
+	var r marotte.EntryToolResult
+	if json.Unmarshal(res.Payload, &r) == nil && r.HookRefusal != nil {
+		r.HookRefusal = nil
+		setPayload(res, r)
 	}
 }
 

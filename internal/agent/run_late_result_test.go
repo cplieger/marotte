@@ -198,3 +198,93 @@ func TestRunAppendRefusalAfterClosed_FilesTheMissingHalfOnce(t *testing.T) {
 		})
 	}
 }
+
+// A late hook-refusal frame for a call whose closed card reached a terminal files its result without the refusal: the
+// call ran, so no hook refused it.
+func TestRunAppendRefusalAfterClosed_ACallThatRanIsNotRefused(t *testing.T) {
+	t.Parallel()
+	step := workflow.PathKey([]string{"wf1", "build"})
+	r := newRunLog(t.TempDir())
+	if _, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1"); err != nil {
+		t.Fatal(err)
+	}
+	ran := marotte.EntryToolCall{ID: "call-1", Title: "Run Command", Kind: marotte.ToolKindExecute, Status: marotte.ToolInProgress, TerminalID: "term-1"}
+	if _, err := r.turn("wf1", step).ToolCall(t.Context(), "", &ran); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.closeNode(t.Context(), "wf1", step, "cancelled", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	ce := marotte.Entry{Kind: marotte.EntryKindToolCall, ID: ran.ID}
+	re := marotte.Entry{Kind: marotte.EntryKindToolResult, ID: marotte.ToolResultID(ran.ID)}
+	var err error
+	if ce.Payload, err = json.Marshal(ran); err != nil {
+		t.Fatal(err)
+	}
+	refused := marotte.EntryToolResult{Status: marotte.ToolFailed, Output: "refused", HookRefusal: &marotte.HookRefusal{Hook: "g [r]"}}
+	if re.Payload, err = json.Marshal(refused); err != nil {
+		t.Fatal(err)
+	}
+	rs := &Runs{log: r, bus: &frameLog{}}
+	if err := rs.RunAppendRefusalAfterClosed(t.Context(), "wf1", step, &ce, &re); err != nil {
+		t.Fatal(err)
+	}
+	entries := runLogEntries(t, r, "wf1")
+	last := entries[len(entries)-1]
+	if last.Kind != marotte.EntryKindToolResult {
+		t.Fatalf("last entry is %s, want the late tool_result", last.Kind)
+	}
+	var got marotte.EntryToolResult
+	if err := json.Unmarshal(last.Payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.HookRefusal != nil || got.Output != "refused" {
+		t.Errorf("late result refusal %+v output %q, want no refusal and the call's output", got.HookRefusal, got.Output)
+	}
+}
+
+// A late hook refusal whose result append fails keeps the call it filed, so the repeated frame files only the result.
+func TestRunAppendRefusalAfterClosed_AFailedResultAppendFilesTheCallOnce(t *testing.T) {
+	t.Parallel()
+	step := workflow.PathKey([]string{"wf1", "build"})
+	r := newRunLog(t.TempDir())
+	if _, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.closeNode(t.Context(), "wf1", step, "cancelled", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	before := len(runLogEntries(t, r, "wf1"))
+	call := marotte.EntryToolCall{ID: "call-1", Title: "Run Workflow", Kind: marotte.ToolKindOther, Status: marotte.ToolFailed}
+	res := marotte.EntryToolResult{Status: marotte.ToolFailed, Output: "refused", HookRefusal: &marotte.HookRefusal{Hook: "g [r]"}}
+	rs := &Runs{log: r, bus: &frameLog{}}
+	for i := range 2 {
+		ce := marotte.Entry{Kind: marotte.EntryKindToolCall, ID: call.ID}
+		re := marotte.Entry{Kind: marotte.EntryKindToolResult, ID: marotte.ToolResultID(call.ID)}
+		var err error
+		if ce.Payload, err = json.Marshal(call); err != nil {
+			t.Fatal(err)
+		}
+		if re.Payload, err = json.Marshal(res); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			// A payload that is not JSON fails the result's write and nothing else.
+			re.Payload = json.RawMessage("{")
+			if err := rs.RunAppendRefusalAfterClosed(t.Context(), "wf1", step, &ce, &re); err == nil {
+				t.Fatal("first append err = nil, want the result's write error")
+			}
+			continue
+		}
+		if err := rs.RunAppendRefusalAfterClosed(t.Context(), "wf1", step, &ce, &re); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var kinds []marotte.EntryKind
+	for _, e := range runLogEntries(t, r, "wf1")[before:] {
+		kinds = append(kinds, e.Kind)
+	}
+	if want := []marotte.EntryKind{marotte.EntryKindToolCall, marotte.EntryKindToolResult}; !reflect.DeepEqual(kinds, want) {
+		t.Errorf("filed after the close %v, want %v", kinds, want)
+	}
+}

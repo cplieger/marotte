@@ -80,7 +80,7 @@ func TestStoreBound_OversizeOutputIsCutWithItsOriginalSizeRecorded(t *testing.T)
 func TestStoreBound_AnOversizeRefusalKeepsItsHook(t *testing.T) {
 	full := "Tool \"execute_bash\" was intercepted by PreToolUse hooks before execution.\n\n" +
 		strings.Repeat("\n", 100) + "destructive-guard: blocked [git-commit] no marker\n" +
-		strings.Repeat("x\n", persistBudget.outputBytes) + "\n\nThe tool was NOT executed."
+		strings.Repeat("x\n", persistBudget.outputBytes) + "\n\nThe tool was NOT executed. Address each hook instruction."
 	refusal := &marotte.HookRefusal{Hook: "destructive-guard [git-commit]"}
 	_, got := persistedTool(t,
 		marotte.EntryToolCall{ID: "tc1", Title: "Run Command", Kind: marotte.ToolKindExecute, Status: marotte.ToolInProgress},

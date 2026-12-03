@@ -90,7 +90,8 @@ type EntryProjection struct {
 	// fixed at the create frame; callOrder is the order the turn's close aborts them
 	// in.
 	calls map[string]string
-	// callTools is each unsettled call's tool, which its hook refusal's intercept must name.
+	// callTools is each unsettled call's tool, which its hook refusal's intercept must name, and whether any frame
+	// showed it reached a terminal.
 	callTools map[string]callTool
 	// heldCreates are the turn's settled, never-asked creates, held until their terminal update for a hook refusal
 	// to file.
@@ -454,7 +455,7 @@ func (p *EntryProjection) fileCall(tc *acpToolCallWire, lane, subtask string) {
 	// A laned entry seals its own lane first.
 	p.sealLane(lane)
 	p.trackCall(tc.ToolCallID, lane)
-	p.callTools[tc.ToolCallID] = callTool{name: wire.ToolName, kind: wire.Kind, ran: wire.TerminalID != ""}
+	p.callTools[tc.ToolCallID] = callTool{name: wire.ToolName, kind: wire.Kind, ran: wire.TerminalID != "" || p.callTools[tc.ToolCallID].ran}
 	p.appendEntry(marotte.EntryKindToolCall, tc.ToolCallID, lane, ts, call)
 }
 
@@ -469,9 +470,11 @@ func (p *EntryProjection) enterTurn() {
 
 // fileHookRefusal files the call of a failed update a PreToolUse hook refused, from its held create merged with the
 // update, as the live fileUnannouncedRefusal does. A call this turn already settled files nothing: KAS can repeat a
-// settled call's terminal frame. It reports the call's lane, the refusal and its text, or false for any other update.
+// settled call's terminal frame. A call any earlier frame or its held create showed reaching a terminal ran, so no
+// hook refused it. It reports the call's lane, the refusal and its text, or false for any other update.
 func (p *EntryProjection) fileHookRefusal(tu *acpToolCallUpdateWire, held *acpToolCallWire, content toolUpdateContent) (lane string, refusal *marotte.HookRefusal, text string, ok bool) {
-	if p.settled[tu.ToolCallID] {
+	if p.settled[tu.ToolCallID] || p.callTools[tu.ToolCallID].ran ||
+		(held != nil && parseToolContent(p.relPath, held.ToolCallID, held.Content).terminalID != "") {
 		return "", nil, "", false
 	}
 	create := refusedCreate(held, tu)
@@ -508,6 +511,12 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 	tu.gate()
 	tu.ToolCallID = strings.TrimSuffix(tu.ToolCallID, replayInvocationSuffix)
 	p.enterTurn()
+	content := updateContent(p.relPath, &tu)
+	if content.terminalID != "" {
+		ct := p.callTools[tu.ToolCallID]
+		ct.ran = true
+		p.callTools[tu.ToolCallID] = ct
+	}
 	if !tu.Status.Terminal() {
 		if job := jobFrom(tu.Meta.Kiro.Job); job != nil {
 			if _, known := p.calls[tu.ToolCallID]; known {
@@ -517,7 +526,10 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 		}
 		return
 	}
-	content := updateContent(p.relPath, &tu)
+	// The live chat drops a frame after its turn closed, and turn_close stays the turn's last entry.
+	if p.closed {
+		return
+	}
 	lane, refusal, output, known := p.settledCall(&tu, content)
 	if !known {
 		return
@@ -827,8 +839,11 @@ func (p *EntryProjection) settle() {
 		p.appendEntry(marotte.EntryKindToolResult, marotte.ToolResultID(id), lane, 0,
 			*p.facts.footer.WithInteraction(id, &res))
 	}
+	for _, id := range p.callOrder {
+		p.settled[id] = true
+	}
 	p.calls, p.callOrder, p.jobCalls = map[string]string{}, nil, map[string]*marotte.BackgroundJob{}
-	p.callTools = map[string]callTool{}
+	p.callTools, p.heldCreates = map[string]callTool{}, map[string]*acpToolCallWire{}
 }
 
 func (p *EntryProjection) sealCur() {

@@ -1604,3 +1604,69 @@ func TestEntryProjection_AHeldCreateOutlivesProgressAndMergesTheUpdate(t *testin
 		t.Errorf("lanes = %q, %q; want the update's issuer lane sub-9", got[0].Lane, got[1].Lane)
 	}
 }
+
+// TestEntryProjection_ACallThatReachedATerminalIsNotRefused pins that a call any replayed frame showed reaching a
+// terminal ran, so a later failed update quoting the intercept text files no hook refusal, as the live path rules.
+func TestEntryProjection_ACallThatReachedATerminalIsNotRefused(t *testing.T) {
+	meta := map[string]any{"kiro": map[string]any{"replay": true}}
+	terminal := []map[string]any{{"type": "terminal", "terminalId": "term-1"}}
+	running := pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "title": "Run Command", "kind": "execute", "status": "in_progress", "_meta": meta,
+	}))
+	progress := pair(marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "status": "in_progress", "content": terminal, "_meta": meta,
+	}))
+	heldRan := pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "title": "Run Command", "kind": "execute", "status": "failed", "content": terminal, "_meta": meta,
+	}))
+	refused := refusalUpdate(t, "call-1", "execute_bash", nil)
+	cases := []struct {
+		name      string
+		frames    [][2]any
+		wantCards int
+	}{
+		{name: "a terminal id on an earlier update", frames: [][2]any{turnStartFrame(t), running, progress, refused}, wantCards: 1},
+		{name: "a terminal id on the held create", frames: [][2]any{turnStartFrame(t), heldRan, refused}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			turns := entryProject(c.frames)
+			calls := 0
+			for _, e := range toolEntriesOf(turns) {
+				switch e.Kind {
+				case marotte.EntryKindToolCall:
+					calls++
+				case marotte.EntryKindToolResult:
+					if res := decodePayload[marotte.EntryToolResult](t, &e); res.HookRefusal != nil {
+						t.Errorf("tool_result hook_refusal = %+v, want none for a call that ran", res.HookRefusal)
+					}
+				}
+			}
+			if calls != c.wantCards {
+				t.Errorf("projected %d tool_call entries, want %d:\n%s", calls, c.wantCards, dumpTurns(turns))
+			}
+		})
+	}
+}
+
+// TestEntryProjection_ARefusalAfterTheTurnEndFilesNothing pins that a call the close aborted is settled, so a failed
+// intercept update after turn_end files no second pair and turn_close stays the turn's last entry.
+func TestEntryProjection_ARefusalAfterTheTurnEndFilesNothing(t *testing.T) {
+	running := pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "title": "Run Command", "kind": "execute", "status": "in_progress",
+		"_meta": map[string]any{"kiro": map[string]any{"replay": true}},
+	}))
+	turns := entryProject([][2]any{
+		turnStartFrame(t), running, turnEndFrame(t, "end_turn"), refusalUpdate(t, "call-1", "execute_bash", nil),
+	})
+	if len(turns) != 1 {
+		t.Fatalf("turns = %d, want 1:\n%s", len(turns), dumpTurns(turns))
+	}
+	if got := toolEntriesOf(turns); len(got) != 2 {
+		t.Errorf("projected %d tool entries, want the call and its aborted result:\n%s", len(got), dumpTurns(turns))
+	}
+	entries := turns[0].Entries
+	if last := entries[len(entries)-1]; last.Kind != marotte.EntryKindTurnClose {
+		t.Errorf("last entry is %s, want turn_close:\n%s", last.Kind, dumpTurns(turns))
+	}
+}
