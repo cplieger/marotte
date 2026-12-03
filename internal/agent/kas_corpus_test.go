@@ -1011,6 +1011,58 @@ func TestKASCorpus_ABlockedPromptsHookStaysWithItsAttempt(t *testing.T) {
 	}
 }
 
+// TestKASCorpus_ALostAttemptsHookGoesToACarrier pins the prompt_blocked capture against a record that lost the
+// blocked attempt: its failed hook card never lands under the accepted prompt, and an unprovable card goes into a
+// closed carrier ahead of it. A second merge changes nothing.
+func TestKASCorpus_ALostAttemptsHookGoesToACarrier(t *testing.T) {
+	t.Parallel()
+	const (
+		failed = "hook-2b712817-4b93-41e9-9dd9-72322bdd8902"
+		passed = "hook-4b8064f4-80f0-49db-99d4-1b97d3e83ae4"
+	)
+	c := loadKASCorpusFile(t, "prompt_blocked")
+	d := newKASDrive(t, c.Live)
+	d.run()
+	log := logOf(t, d.cs, kasChat)
+	projected := projectReplay(t, c.Replay, d.workDir)
+	turns := recordTurnsOf(log, nil)
+	if len(turns) != 2 {
+		t.Fatalf("the live record holds %d turns, want the blocked one and the accepted one:\n%s", len(turns), dumpEntries(log))
+	}
+	for _, tc := range []struct {
+		name          string
+		record        []marotte.Entry
+		carried, kept []string
+	}{
+		{"only the accepted turn kept", turns[1].Entries, []string{failed}, []string{passed}},
+		{"an empty record", nil, []string{failed, passed}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merged, _ := mergeEntries(recordTurnsOf(tc.record, nil), projected, d.sid)
+			if len(merged) != 2 {
+				t.Fatalf("merged %d turns, want a carrier and the accepted turn:\n%s", len(merged), dumpMerged(merged))
+			}
+			carrier, accepted := merged[0].Entries, merged[1].Entries
+			if c := closesOf(t, carrier); len(c) != 1 || !c[0].Carrier {
+				t.Errorf("the first turn's close = %+v, want one carrier close", c)
+			}
+			if got := idsOfKind(carrier, marotte.EntryKindToolCall); !slices.Equal(got, tc.carried) {
+				t.Errorf("the carrier holds cards %q, want %q", got, tc.carried)
+			}
+			if open, _ := turnOpenOf(accepted); open.Prompt == nil || open.Prompt.Text != "Reply with the one word: ready." {
+				t.Fatalf("the second merged turn is not the accepted prompt's:\n%s", dumpMerged(merged))
+			}
+			if got := idsOfKind(accepted, marotte.EntryKindToolCall); !slices.Equal(got, tc.kept) {
+				t.Errorf("the accepted turn holds cards %q, want %q", got, tc.kept)
+			}
+			again, changed := mergeEntries(mergedAsRecord(merged), projected, d.sid)
+			if changed {
+				t.Errorf("a second merge changed the transcript:\nfirst:\n%s\nsecond:\n%s", dumpMerged(merged), dumpMerged(again))
+			}
+		})
+	}
+}
+
 func idsOfKind(entries []marotte.Entry, kind marotte.EntryKind) []string {
 	var out []string
 	for i := range entries {

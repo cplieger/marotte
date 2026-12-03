@@ -113,6 +113,7 @@ func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid 
 			out = append(out, turn)
 			changed = true
 		}
+		carrier(hooks.after[j])
 	}
 	for _, j := range buckets[headAnchor] {
 		insert(j)

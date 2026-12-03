@@ -8,20 +8,20 @@ import (
 	"github.com/cplieger/marotte/internal/translate"
 )
 
-// The owner of a hook card KAS replayed between turns. KAS runs every UserPromptSubmit hook on each prompt attempt
-// and replays a blocked attempt's run (it has no KAS turn) ahead of the next accepted prompt, or after the last
-// turn. The blocked attempts the record holds there, plus the accepted turn for a pre-prompt run, are the owners;
-// the cards split among them only when they form one identical hook-ID run per owner that agrees with every card
-// the record still holds. A lost card that splits no other way is filed in its own carrier turn, never guessed.
+// KAS replays a blocked attempt's UserPromptSubmit run (it has no KAS turn) ahead of the next accepted prompt, or
+// after the last turn. The recorded blocked attempts there, plus the accepted turn for a pre-prompt run, own the
+// cards only when they form one run per owner, a repeated hook ID starting the next, that agrees with every card the
+// record holds. Any other lost card goes into its own closed carrier, never under a neighbouring turn.
 
 // hookCarrierSuffix derives a carrier's turn id from its first card, so a second merge of the same replay is a no-op.
 const hookCarrierSuffix = ":hooks"
 
-// hookPlan is where planReplayedHooks files the lost cards it moves: into a record turn, in a carrier ahead of a
-// projected turn, or in a carrier after a record turn. moved names each, so its projected turn skips it.
+// hookPlan is where planReplayedHooks files the lost cards it moves: into a record turn, in a carrier ahead of or
+// after a projected turn, or in a carrier after a record turn. moved names each, so its projected turn skips it.
 type hookPlan struct {
 	into        map[int][]marotte.Entry
 	before      map[int][]marotte.Entry
+	after       map[int][]marotte.Entry
 	afterRecord map[int][]marotte.Entry
 	moved       map[string]struct{}
 }
@@ -41,7 +41,7 @@ const selfOwner = -2
 
 func planReplayedHooks(w *hookWindow) hookPlan {
 	plan := hookPlan{
-		into: map[int][]marotte.Entry{}, before: map[int][]marotte.Entry{},
+		into: map[int][]marotte.Entry{}, before: map[int][]marotte.Entry{}, after: map[int][]marotte.Entry{},
 		afterRecord: map[int][]marotte.Entry{}, moved: map[string]struct{}{},
 	}
 	w.claimed = map[int]bool{}
@@ -56,12 +56,19 @@ func planReplayedHooks(w *hookWindow) hookPlan {
 			cards := w.place(p, p.HooksBefore, owners, self, &plan)
 			plan.before[j] = append(plan.before[j], cards...)
 		}
-		if len(p.HooksAfter) > 0 {
-			if owners := w.blockedRun(afterStart, 1); len(owners) > 0 {
-				cards := w.place(p, p.HooksAfter, owners, self, &plan)
-				last := owners[len(owners)-1]
-				plan.afterRecord[last] = append(plan.afterRecord[last], cards...)
-			}
+		if len(p.HooksAfter) == 0 {
+			continue
+		}
+		owners := w.blockedRun(afterStart, 1)
+		cards := w.place(p, p.HooksAfter, owners, self, &plan)
+		switch {
+		case len(owners) > 0:
+			last := owners[len(owners)-1]
+			plan.afterRecord[last] = append(plan.afterRecord[last], cards...)
+		case self == selfOwner:
+			plan.after[j] = append(plan.after[j], cards...)
+		default:
+			plan.afterRecord[self] = append(plan.afterRecord[self], cards...)
 		}
 	}
 	return plan
@@ -122,12 +129,19 @@ func (w *hookWindow) place(p *translate.ProjectedTurn, hooks []translate.Replaye
 	return unowned
 }
 
-// hookRuns splits hooks into n runs of one identical hook-ID sequence and answers each card's run.
+// hookRuns answers each card's run when hooks form exactly n runs of one identical hook-ID sequence, a run ending
+// where a hook ID repeats.
 func hookRuns(hooks []translate.ReplayedHook, n int) ([]int, bool) {
-	if n == 0 || len(hooks)%n != 0 {
+	size := len(hooks)
+	for k := 1; k < len(hooks); k++ {
+		if slices.ContainsFunc(hooks[:k], func(h translate.ReplayedHook) bool { return h.HookID == hooks[k].HookID }) {
+			size = k
+			break
+		}
+	}
+	if n == 0 || size == 0 || len(hooks) != n*size {
 		return nil, false
 	}
-	size := len(hooks) / n
 	runs := make([]int, len(hooks))
 	for k := range hooks {
 		if hooks[k].HookID == "" || hooks[k].HookID != hooks[k%size].HookID {
