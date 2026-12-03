@@ -2623,6 +2623,21 @@ export interface LoadedResource {
   server: string;
 }
 
+/** LocalWork is GET /api/git/local-work's reply. */
+export interface LocalWork {
+  /** Token names this inventory; POST /api/git/remove presents it. */
+  token: string;
+  /** IgnoredNames is up to maxNamedPaths of the ignored paths, for the confirm to name. */
+  ignored_names?: string[];
+  /** Uncommitted counts the changed paths, staged or not. */
+  uncommitted: number;
+  stashes: number;
+  /** Unpushed counts the commits on local branches that no remote-tracking ref holds. */
+  unpushed: number;
+  /** Ignored counts the paths the ignore rules cover, a collapsed folder as one. */
+  ignored: number;
+}
+
 /**
  * LoginOptions is GET /api/login/options: which of marotte's two sign-in doors the administrator permits and the
  * start URL to pre-fill.

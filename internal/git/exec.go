@@ -159,6 +159,7 @@ var allowedSubcommands = map[string]struct{}{
 	"config":       {},
 	"diff":         {},
 	subFetch:       {},
+	"for-each-ref": {},
 	"init":         {},
 	"log":          {},
 	"ls-remote":    {},

@@ -1394,7 +1394,7 @@ func TestHandleRemove_TraversalResolvesToWorkDirAndRejected(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("code = %d, want 400", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "cannot remove workspace root") {
+	if !strings.Contains(rec.Body.String(), "not a repository") {
 		t.Errorf("body %q missing guard message", rec.Body.String())
 	}
 	if _, err := os.Stat(workDir); err != nil {
@@ -1402,25 +1402,28 @@ func TestHandleRemove_TraversalResolvesToWorkDirAndRejected(t *testing.T) {
 	}
 }
 
-func TestHandleRemove_RealSubdirRemoved(t *testing.T) {
+// Remove deletes only a repository the workspace lists: a folder that is no repository, or one
+// below the top level, is refused and stays.
+func TestHandleRemove_RefusesAFolderThatIsNoListedRepository(t *testing.T) {
 	workDir := t.TempDir()
-	sub := filepath.Join(workDir, "to-delete")
-	if err := os.Mkdir(sub, 0o755); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{"plain", "outer/inner/.git"} {
+		if err := os.MkdirAll(filepath.Join(workDir, p), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	h := newTestHandler(t, workDir)
-	body := `{"repo":"to-delete"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/git/remove", strings.NewReader(body))
-	rec := httptest.NewRecorder()
-	h.handleRemove(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("code = %d, want 200, body = %s", rec.Code, rec.Body.String())
+	for _, repo := range []string{"plain", "outer/inner", ".git"} {
+		rec := httptest.NewRecorder()
+		h.handleRemove(rec, httptest.NewRequest(http.MethodPost, "/api/git/remove",
+			strings.NewReader(`{"repo":`+strconv.Quote(repo)+`,"token":"x"}`)))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("remove %q: code = %d, want 400 (%s)", repo, rec.Code, rec.Body.String())
+		}
 	}
-	if _, err := os.Stat(sub); !os.IsNotExist(err) {
-		t.Errorf("subdir still exists: err=%v", err)
-	}
-	if _, err := os.Stat(workDir); err != nil {
-		t.Errorf("workDir vanished: %v", err)
+	for _, p := range []string{"plain", "outer/inner/.git"} {
+		if _, err := os.Stat(filepath.Join(workDir, p)); err != nil {
+			t.Errorf("%s was removed: %v", p, err)
+		}
 	}
 }
 
@@ -2549,30 +2552,6 @@ func TestHandleLog_RemoteErrorLog(t *testing.T) {
 	})
 }
 
-// handleRemove returns {"ok":true} (not an error body) after removing an
-// existing subdirectory.
-func TestHandleRemove_SuccessBody(t *testing.T) {
-	workDir := t.TempDir()
-	sub := filepath.Join(workDir, "to-remove")
-	if err := os.Mkdir(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	h := newTestHandler(t, workDir)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/git/remove", strings.NewReader(`{"repo":"to-remove"}`))
-	h.handleRemove(rec, req)
-	body := rec.Body.String()
-	if !strings.Contains(body, `"ok":true`) {
-		t.Errorf("body = %q, want ok:true on successful remove", body)
-	}
-	if strings.Contains(body, "remove failed") {
-		t.Errorf("body = %q contains 'remove failed' on a successful remove", body)
-	}
-	if _, err := os.Stat(sub); !os.IsNotExist(err) {
-		t.Errorf("subdir still exists after remove: %v", err)
-	}
-}
-
 // handleStatus fetches from the remote only when ?quick is absent: the
 // default path attempts a fetch (logging its failure for a bogus remote);
 // ?quick=1 skips it.
@@ -2825,7 +2804,7 @@ func TestHandleRemove_RefusesASwappedAncestor(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("handleRemove status = %d, want %d", rec.Code, http.StatusBadRequest)
 	}
-	if body := rec.Body.String(); !strings.Contains(body, "not inside the workspace") {
+	if body := rec.Body.String(); !strings.Contains(body, "not a repository") {
 		t.Errorf("handleRemove body = %q, want it to name the refusal", body)
 	}
 	if _, err := os.Lstat(filepath.Join(victim, "chats.json")); err != nil {
@@ -2858,7 +2837,7 @@ func TestHandleRemove_RefusesAnEscapingAncestor(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("handleRemove status = %d, want %d", rec.Code, http.StatusBadRequest)
 	}
-	if body := rec.Body.String(); !strings.Contains(body, "not inside the workspace") {
+	if body := rec.Body.String(); !strings.Contains(body, "not a repository") {
 		t.Errorf("handleRemove body = %q, want it to name the refusal", body)
 	}
 	if _, err := os.Stat(victim); err != nil {

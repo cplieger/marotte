@@ -116,8 +116,23 @@ describe("the Sources tab", () => {
     };
   }
 
+  let localWork = (name: string): Record<string, unknown> => ({
+    token: `tok-${name}`,
+    uncommitted: 0,
+    stashes: 0,
+    unpushed: 0,
+    ignored: 0,
+  });
+
   beforeEach(() => {
     resetActionFramework();
+    localWork = (name: string): Record<string, unknown> => ({
+      token: `tok-${name}`,
+      uncommitted: 0,
+      stashes: 0,
+      unpushed: 0,
+      ignored: 0,
+    });
     host = document.createElement("div");
     host.id = "forges-panel";
     document.body.appendChild(host);
@@ -129,6 +144,10 @@ describe("the Sources tab", () => {
           return Promise.resolve(decode({ repos: [...clones] }));
         case FIRST_PAGE:
           return Promise.resolve(decode({ account: "acct-1", repos: listed.map(repo) }));
+        case "/api/git/local-work?repo=two":
+          return Promise.resolve(decode(localWork("two")));
+        case "/api/git/local-work?repo=four":
+          return Promise.resolve(decode(localWork("four")));
         default:
           return Promise.resolve(null);
       }
@@ -222,13 +241,51 @@ describe("the Sources tab", () => {
 
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0]!.url).toBe("/api/git/remove");
-    expect(calls[0]!.body).toEqual({ repo: "two" });
+    expect(calls[0]!.body).toEqual({ repo: "two", token: "tok-two" });
     expectBusy(control("two", "Remove local copy"));
     expect(control("two", "Clone into workspace")).toBeUndefined();
     clones.delete("two");
     calls[0]!.answer(json({ status: "ok" }));
     await vi.waitFor(() => expectIdle(control("two", "Clone into workspace")));
     expect(row("two").querySelector(".git-sources-cloned-dot")).toBeNull();
+  });
+
+  it("Remove local copy's confirm names what only the local copy holds", async () => {
+    localWork = (name: string): Record<string, unknown> => ({
+      token: `tok-${name}`,
+      uncommitted: 2,
+      stashes: 1,
+      unpushed: 3,
+      ignored: 1,
+      ignored_names: [".env"],
+    });
+    await show(["two"], ["two"]);
+    heldFetch();
+    H.confirm.mockImplementation(async () => false);
+
+    control("two", "Remove local copy")!.click();
+
+    await vi.waitFor(() => expect(H.confirm).toHaveBeenCalledTimes(1));
+    const asked = JSON.stringify(H.confirm.mock.calls[0]?.[0]);
+    for (const part of ["3 commits", "1 stash", "2 uncommitted", ".env"]) {
+      expect(asked).toContain(part);
+    }
+    expect(asked).not.toContain("re-clone");
+  });
+
+  it("Remove local copy asks nothing and says so when what the copy holds cannot be read", async () => {
+    await show(["three"], ["three"]);
+    const calls = heldFetch();
+
+    control("three", "Remove local copy")!.click();
+
+    await vi.waitFor(() =>
+      expect(note("three")).toBe(
+        "Could not remove the local copy. Could not read what the local copy holds.",
+      ),
+    );
+    expect(H.confirm).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
   });
 
   it("Remove local copy sends nothing and reports no outcome when its confirm is cancelled", async () => {
@@ -346,7 +403,7 @@ describe("the Sources tab", () => {
 
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     expectBusy(del);
-    expect(calls[0]!.body).toEqual({ repo: "two" });
+    expect(calls[0]!.body).toEqual({ repo: "two", token: "tok-two" });
     calls[0]!.answer(json({ error: "remove failed" }));
     await vi.waitFor(() => expect(calls).toHaveLength(2));
     clones.delete("four");

@@ -103,6 +103,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/git/stash", h.handleStash)
 	mux.HandleFunc("/api/git/stash-pop", h.handleStashPop)
 	mux.HandleFunc("/api/git/remove", h.handleRemove)
+	mux.HandleFunc("/api/git/local-work", h.handleLocalWork)
 	mux.HandleFunc("/api/git/pr-fetch", h.handlePRFetch)
 }
 

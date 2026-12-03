@@ -64,6 +64,8 @@ interface CloneArgs {
 
 interface DeleteLocalArgs {
   repoName: string;
+  /** The token of the local-work inventory the confirm showed; the server refuses another. */
+  token: string;
 }
 
 interface ConnectionArgs {
@@ -284,10 +286,10 @@ export const cloneRepo = defineAction<CloneArgs, { output?: string; error?: stri
 export const deleteLocal = apiAction<DeleteLocalArgs, { status?: string; error?: string }>({
   name: "forge.delete_local",
   effect: "write",
-  request: ({ repoName }) => ({
+  request: ({ repoName, token }) => ({
     method: "POST",
     path: "/api/git/remove",
-    body: { repo: repoName },
+    body: { repo: repoName, token },
   }),
   error: false,
   // Not retryable: a timed-out delete may have succeeded server-side.

@@ -626,27 +626,32 @@ func (h *Handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
 	writeCmdResult(w, out, err)
 }
 
+// handleRemove deletes a listed repository's local copy, and only the one whose local work its
+// confirm showed (handleLocalWork): a token naming another inventory refuses with status_changed.
 func (h *Handler) handleRemove(w http.ResponseWriter, r *http.Request) {
 	if !requirePOST(w, r) {
 		return
 	}
-	var body repoBody
+	var body struct {
+		repoBody
+
+		Token string `json:"token"`
+	}
 	if !decodePostBody(w, r, &body, "repo name required (cannot remove workspace root)") {
 		return
 	}
-	if body.Repo == "" || body.Repo == "." {
-		httpreply.BadRequest(w, "repo name required (cannot remove workspace root)")
+	ctx := r.Context()
+	e, ok := h.listedRepo(ctx, body.Repo)
+	if !ok {
+		httpreply.BadRequest(w, errNotListedRepo.Error()+"; that path is not a repository it can remove")
 		return
 	}
-	dir := h.repoDir(body.Repo)
-	defer h.locks.lock(dir)()
-	// The lexical resolver answers workDir for every input it will not vouch for, so
-	// this one comparison is both the escape refusal and the remove-the-workspace one.
-	if dir == h.workDir {
-		httpreply.BadRequest(w, "cannot remove workspace root")
+	defer h.locks.lock(e.Dir)()
+	if lw, err := readLocalWork(ctx, e.Dir); err != nil || body.Token == "" || lw.Token != body.Token {
+		writeStatusChanged(w)
 		return
 	}
-	if err := h.removeRepoDir(dir); err != nil {
+	if err := h.removeRepoDir(e.Dir); err != nil {
 		if errors.Is(err, errUnsafeRepoPath) {
 			slog.Warn("git remove: refused", "repo", body.Repo, "error", err)
 			httpreply.BadRequest(w, "that repo path is not inside the workspace")

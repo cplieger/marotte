@@ -14,6 +14,8 @@ import { reconcile, type ReconcileSpec } from "./reconcile.js";
 import {
   cloneAllForAccount,
   deleteAllForAccount,
+  localWorkLoss,
+  readLocalWork,
   listedRepos,
   type RepoDeps,
   type RepoListing,
@@ -336,14 +338,34 @@ function makeDeleteAllButton(
   btn.addEventListener("click", () => {
     void (async () => {
       const n = clonedRepos.length;
+      const read = await Promise.all(
+        clonedRepos.map(async (repo) => ({ repo, lw: await readLocalWork(repo) })),
+      );
+      const unread = read.filter((r) => r.lw === null).map((r) => r.repo.full_name);
+      if (unread.length > 0) {
+        await runBatch(a, btn, deps, () =>
+          Promise.resolve(
+            `Could not read what the local copy of ${unread.join(", ")} holds, so nothing was deleted.`,
+          ),
+        );
+        return;
+      }
+      const losses = read.flatMap((r) => {
+        const loss = r.lw === null ? "" : localWorkLoss(r.lw);
+        return loss === "" ? [] : [`${r.repo.name}: ${loss}`];
+      });
       const ok = await confirmDialog({
         title: `Delete the local copy of ${String(n)} repo${n === 1 ? "" : "s"}?`,
-        body: "The remotes stay intact. You can re-clone any of them later.",
+        body:
+          losses.length === 0
+            ? "None holds anything its remote lacks. This cannot be undone."
+            : `${losses.join(" ")} This cannot be undone.`,
         confirmLabel: "Delete all",
         variant: "destructive",
       });
       if (ok) {
-        await runBatch(a, btn, deps, () => deleteAllForAccount(clonedRepos, btn, deps.repoDeps));
+        const candidates = read.map((r) => ({ repo: r.repo, token: r.lw?.token ?? "" }));
+        await runBatch(a, btn, deps, () => deleteAllForAccount(candidates, btn, deps.repoDeps));
       }
     })();
   });
