@@ -160,3 +160,53 @@ func TestHandleUpload_DefaultDirRequiresUploadsGrant(t *testing.T) {
 		t.Errorf("status = %d, want 403 (no %s grant)", rec.Code, marotte.DefaultUploadDir)
 	}
 }
+
+// A component replaced by a link after the grant's path was resolved is refused, never mounted
+// as the tree the link points at.
+func TestOpenMounts_RefusesAComponentReplacedDuringAcquisition(t *testing.T) {
+	base := t.TempDir()
+	grant := filepath.Join(base, "a", "grant")
+	if err := os.MkdirAll(grant, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "secret"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(other, "grant"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prev := mountResolved
+	mountResolved = func(string) {
+		if err := os.Rename(filepath.Join(base, "a"), filepath.Join(base, "a.old")); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink(other, filepath.Join(base, "a")); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { mountResolved = prev })
+	mounts, errs := openMounts([]string{grant})
+	for _, m := range mounts {
+		_ = m.root.Close()
+	}
+	if len(mounts) != 0 || len(errs) != 1 {
+		t.Errorf("openMounts after a swap = %d mounts, errors %v; want the grant refused", len(mounts), errs)
+	}
+}
+
+// An ordinary grant still mounts the directory its path names.
+func TestOpenMounts_MountsTheNamedDirectory(t *testing.T) {
+	grant := t.TempDir()
+	if err := os.WriteFile(filepath.Join(grant, "f"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mounts, errs := openMounts([]string{grant})
+	if len(errs) != 0 || len(mounts) != 1 {
+		t.Fatalf("openMounts = %d mounts, %v", len(mounts), errs)
+	}
+	defer func() { _ = mounts[0].root.Close() }()
+	if _, err := mounts[0].root.Stat("f"); err != nil {
+		t.Errorf("the mount does not hold the grant's file: %v", err)
+	}
+}

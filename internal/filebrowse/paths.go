@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -229,7 +230,8 @@ func openMounts(rootDirs []string) ([]mount, []error) {
 			continue
 		}
 		seen[clean] = true
-		root, err := os.OpenRoot(clean)
+		mountResolved(clean)
+		root, err := openResolvedRoot(clean)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("browse root %q: %w", dir, err))
 			continue
@@ -242,6 +244,31 @@ func openMounts(rootDirs []string) ([]mount, []error) {
 	}
 	sortMounts(mounts)
 	return mounts, errs
+}
+
+// mountResolved runs between a grant's resolution and its open. A var for tests, which swap a
+// component there as another writer could.
+var mountResolved = func(string) {}
+
+// openResolvedRoot opens dir, a path EvalSymlinks answered, without following any link on the
+// way, then roots on exactly that directory: a component replaced by a link since the
+// resolution fails the walk, so the deny list's view of the path is the tree the mount holds.
+func openResolvedRoot(dir string) (*os.Root, error) {
+	cur, err := os.OpenFile("/", pinnedDirFlags, 0)
+	if err != nil {
+		return nil, err
+	}
+	for seg := range strings.SplitSeq(strings.TrimPrefix(dir, "/"), "/") {
+		next, err := openChild(cur, seg, dir, pinnedDirFlags)
+		_ = cur.Close()
+		if err != nil {
+			return nil, err
+		}
+		cur = next
+	}
+	defer func() { _ = cur.Close() }()
+	// The descriptor's own /proc entry names the directory it holds, whatever the path does now.
+	return os.OpenRoot("/proc/self/fd/" + strconv.Itoa(int(cur.Fd())))
 }
 
 // sortMounts puts the longest dir first so nested grants win prefix matching.
