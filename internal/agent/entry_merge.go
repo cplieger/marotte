@@ -129,7 +129,7 @@ func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid 
 		} else {
 			turn = keptTurn(&record[i])
 		}
-		changed = fileHooks(&turn, hooks.into[i]) || changed
+		changed = fileHooks(&turn, hooks.into[i], hooks.runs[i]) || changed
 		out = append(out, turn)
 		carrier(hooks.afterRecord[i])
 		for _, j := range buckets[i] {
@@ -1011,21 +1011,7 @@ func mergeTurn(rec *recordTurn, proj *translate.ProjectedTurn, carried map[strin
 			unioned[i] = j
 		}
 	}
-	// Consecutive projected-only entries off one slot are emitted in KAS order.
-	queued := make(map[int][]int, len(proj.Entries))
-	after := turnHead(rec.Entries, idx.turnOpen, unioned)
-	for j := range proj.Entries {
-		if g := pairing[j].group; len(g) > 0 {
-			// The latest twin, not the nearest: the record can hold two of KAS's entries in the other order. A say's
-			// position is its last segment, so a following entry lands after all of it.
-			after = max(after, g[len(g)-1])
-			continue
-		}
-		if carriedSteer(&proj.Entries[j], carried) {
-			continue
-		}
-		queued[after] = append(queued[after], j)
-	}
+	queued := queueUnpaired(rec.Entries, proj.Entries, &idx, pairing, unioned, carried)
 	warnUnpairedCompactions(turn, rec.Entries, proj.Entries, unioned, pairing)
 
 	changed := false
@@ -1050,17 +1036,56 @@ func mergeTurn(rec *recordTurn, proj *translate.ProjectedTurn, carried map[strin
 	return mergedTurn{Entries: out, Reverted: rec.Reverted}, changed
 }
 
+// queueUnpaired answers, per record slot, the unpaired projected entries emitted after it, in KAS order.
+func queueUnpaired(rec, proj []marotte.Entry, idx *recordEntryIndex, pairing []entryPairing, unioned map[int]int,
+	carried map[string]struct{},
+) map[int][]int {
+	queued := make(map[int][]int, len(proj))
+	after := turnHead(rec, idx.turnOpen, unioned)
+	closed := false
+	for j := range proj {
+		closed = closed || proj[j].Kind == marotte.EntryKindTurnClose
+		if g := pairing[j].group; len(g) > 0 {
+			// The latest twin, not the nearest: the record can hold two of KAS's entries in the other order. A say's
+			// position is its last segment, so a following entry lands after all of it.
+			after = max(after, g[len(g)-1])
+			continue
+		}
+		if carriedSteer(&proj[j], carried) {
+			continue
+		}
+		slot := after
+		// A twin the record filed after its closer (a job end that outlived the turn) never carries an entry KAS
+		// held inside the turn past that closer.
+		if !closed && idx.turnClose > 0 {
+			slot = min(slot, idx.turnClose-1)
+		}
+		queued[slot] = append(queued[slot], j)
+	}
+	return queued
+}
+
 // turnHead is the slot for what KAS replayed ahead of every entry the record shares with it: after turn_open and
-// the record's own entries before its first shared one (its bind, a model switch), written as the turn opened.
+// the unshared opening metadata the live path writes as the turn opens, never past a row the turn's work wrote (a
+// wake's settlement follows its wake).
 func turnHead(entries []marotte.Entry, open int, unioned map[int]int) int {
 	head := max(open, 0)
-	for head+1 < len(entries) && entries[head+1].Kind != marotte.EntryKindTurnClose {
+	for head+1 < len(entries) && openingMetadata(entries[head+1].Kind) {
 		if _, shared := unioned[head+1]; shared {
 			break
 		}
 		head++
 	}
 	return head
+}
+
+func openingMetadata(kind marotte.EntryKind) bool {
+	switch kind {
+	case marotte.EntryKindTurnBind, marotte.EntryKindTurnWake, marotte.EntryKindModelSwitched,
+		marotte.EntryKindModeSwitched, marotte.EntryKindProfileSwitched:
+		return true
+	}
+	return false
 }
 
 // watchedEnd reports whether the record's closer is the live process's own, not the store's

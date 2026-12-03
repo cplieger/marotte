@@ -17,13 +17,15 @@ import (
 const hookCarrierSuffix = ":hooks"
 
 // hookPlan is where planReplayedHooks files the lost cards it moves: into a record turn, in a carrier ahead of or
-// after a projected turn, or in a carrier after a record turn. moved names each, so its projected turn skips it.
+// after a projected turn, or in a carrier after a record turn. moved names each, so its projected turn skips it;
+// runs is each record owner's replayed card ids in KAS order, held ones included.
 type hookPlan struct {
 	into        map[int][]marotte.Entry
 	before      map[int][]marotte.Entry
 	after       map[int][]marotte.Entry
 	afterRecord map[int][]marotte.Entry
 	moved       map[string]struct{}
+	runs        map[int][]string
 }
 
 // hookWindow is planReplayedHooks' input: the pairing and each unpaired projected turn's anchor (mergeEntries).
@@ -42,7 +44,7 @@ const selfOwner = -2
 func planReplayedHooks(w *hookWindow) hookPlan {
 	plan := hookPlan{
 		into: map[int][]marotte.Entry{}, before: map[int][]marotte.Entry{}, after: map[int][]marotte.Entry{},
-		afterRecord: map[int][]marotte.Entry{}, moved: map[string]struct{}{},
+		afterRecord: map[int][]marotte.Entry{}, moved: map[string]struct{}{}, runs: map[int][]string{},
 	}
 	w.claimed = map[int]bool{}
 	for j := range w.projected {
@@ -101,10 +103,9 @@ func (w *hookWindow) blockedRun(from, step int) []int {
 // place files p's lost cards among owners and answers those no split can own, which the caller puts in a carrier.
 func (w *hookWindow) place(p *translate.ProjectedTurn, hooks []translate.ReplayedHook, owners []int, self int, plan *hookPlan) []marotte.Entry {
 	runs, ok := hookRuns(hooks, len(owners))
-	for k := range hooks {
-		if at, held := w.recorded[hooks[k].CardID]; held && ok && !w.record[at].Reverted && owners[runs[k]] != at {
-			ok = false
-		}
+	ok = ok && w.agrees(hooks, runs, owners)
+	if ok {
+		plan.noteRuns(hooks, runs, owners, self)
 	}
 	var unowned []marotte.Entry
 	for k := range hooks {
@@ -130,6 +131,24 @@ func (w *hookWindow) place(p *translate.ProjectedTurn, hooks []translate.Replaye
 		plan.into[owner] = append(plan.into[owner], card)
 	}
 	return unowned
+}
+
+// agrees reports whether every card the record holds outside a reverted turn sits in the owner its run names.
+func (w *hookWindow) agrees(hooks []translate.ReplayedHook, runs, owners []int) bool {
+	for k := range hooks {
+		if at, held := w.recorded[hooks[k].CardID]; held && !w.record[at].Reverted && owners[runs[k]] != at {
+			return false
+		}
+	}
+	return true
+}
+
+func (plan *hookPlan) noteRuns(hooks []translate.ReplayedHook, runs, owners []int, self int) {
+	for k := range hooks {
+		if owner := owners[runs[k]]; owner != self {
+			plan.runs[owner] = append(plan.runs[owner], hooks[k].CardID)
+		}
+	}
 }
 
 // hookRuns answers each card's run when hooks form exactly n runs of one identical hook-ID sequence, a run ending
@@ -200,23 +219,32 @@ func cardIn(entries []marotte.Entry, id string) (marotte.Entry, bool) {
 	return marotte.Entry{}, false
 }
 
-// fileHooks puts cards in turn ahead of its turn_close, where the live path files an attempt's hook card, and
-// reports whether it filed any.
-func fileHooks(turn *mergedTurn, cards []marotte.Entry) bool {
+// fileHooks puts each card in turn ahead of the first surviving card that follows it in run (KAS order), else
+// ahead of its turn_close, where the live path files an attempt's hook card, and reports whether it filed any.
+func fileHooks(turn *mergedTurn, cards []marotte.Entry, run []string) bool {
 	if len(cards) == 0 {
 		return false
 	}
 	id := turn.Entries[0].Turn
-	at := slices.IndexFunc(turn.Entries, func(e marotte.Entry) bool { return e.Kind == marotte.EntryKindTurnClose })
-	if at < 0 {
-		at = len(turn.Entries)
-	}
-	filed := make([]marotte.Entry, 0, len(cards))
 	for i := range cards {
-		filed = append(filed, insertedEntry(&cards[i], id))
+		at := hookSlot(turn.Entries, cards[i].ID, run)
+		turn.Entries = slices.Insert(turn.Entries, at, insertedEntry(&cards[i], id))
 	}
-	turn.Entries = slices.Insert(turn.Entries, at, filed...)
 	return true
+}
+
+func hookSlot(entries []marotte.Entry, card string, run []string) int {
+	if k := slices.Index(run, card); k >= 0 {
+		for _, next := range run[k+1:] {
+			if at := slices.IndexFunc(entries, func(e marotte.Entry) bool { return e.ID == next && hookCard(&e) }); at >= 0 {
+				return at
+			}
+		}
+	}
+	if at := slices.IndexFunc(entries, func(e marotte.Entry) bool { return e.Kind == marotte.EntryKindTurnClose }); at >= 0 {
+		return at
+	}
+	return len(entries)
 }
 
 // hookCarrier is a closed event turn holding cards, shaped as the log's own carrier (chat.EntryLog mintCarrierLocked).
