@@ -66,15 +66,45 @@ export function isPullHeld(r: GitPullResult): boolean {
   return r.verdict === "blocked" || r.verdict === "failed";
 }
 
+/** A Pull-all pass's outcome: complete when nothing was left undone, partial when some repositories were held or the
+ *  pass ran out of time, refused when the only thing that stopped it was every claim being stale. */
+export interface PullAllSummary {
+  kind: "complete" | "partial" | "refused";
+  text: string;
+}
+
+function repos(n: number): string {
+  return n === 1 ? "1 repo" : `${String(n)} repos`;
+}
+
 /** The one-line outcome of a Pull-all pass. Held repos are counted here and named on their own blocks. */
-export function summarizePullAll(results: readonly GitPullResult[]): string {
+export function summarizePullAll(results: readonly GitPullResult[]): PullAllSummary {
   const pulled = results.filter((r) => r.verdict === "pulled").length;
   const held = results.filter(isPullHeld).length;
-  if (pulled === 0 && held === 0) {
-    return "Nothing to pull";
+  const changed = results.filter(
+    (r) => r.verdict === "blocked" && r.reason === "status_changed",
+  ).length;
+  const late = results.filter((r) => r.verdict === "skipped" && r.reason === "out_of_time").length;
+  if (pulled === 0 && held === 0 && late === 0) {
+    return { kind: "complete", text: "Nothing to pull" };
   }
-  const first = pulled === 1 ? "Pulled 1 repo" : `Pulled ${String(pulled)} repos`;
-  return held === 0 ? first : `${first}, ${String(held)} left alone`;
+  if (pulled === 0 && late === 0 && held === changed) {
+    return {
+      kind: "refused",
+      text: `Nothing was pulled: ${repos(changed)} changed since it was shown. Check the new status, then try again.`,
+    };
+  }
+  const parts: string[] = [];
+  if (pulled > 0) {
+    parts.push(`Pulled ${repos(pulled)}`);
+  }
+  if (held > 0) {
+    parts.push(`${String(held)} left alone`);
+  }
+  if (late > 0) {
+    parts.push(`${parts.length === 0 ? "Ran" : "ran"} out of time before ${repos(late)}`);
+  }
+  return { kind: held === 0 && late === 0 ? "complete" : "partial", text: parts.join(", ") };
 }
 
 /** Short enough for a collapsed row, specific enough to name the hazard. An unknown reason falls back to the plain fact. */

@@ -965,6 +965,49 @@ describe("Pull all", () => {
     expect(mountEl().querySelector(".git-repo-pull-flag")?.textContent).toContain("mid-merge");
   });
 
+  it("claims the status the lists show while a commit box holds a newer one back", async () => {
+    const btn = await bootToolbar([
+      repo([file("a.ts", "M", true)], { repo: "demo", behind: 1, snapshot: "painted" }),
+    ]);
+    const box = mountEl().querySelector<HTMLTextAreaElement>(".git-commit-input");
+    box?.focus();
+    apiGet.mockResolvedValue({
+      repos: [repo([file("a.ts", "M", true)], { repo: "demo", behind: 1, snapshot: "newer" })],
+    });
+    document.getElementById("git-refresh-all-btn")?.click();
+    await vi.waitFor(() => {
+      expect(apiGet.mock.calls.length).toBeGreaterThan(1);
+    });
+    await pressPullAll(btn, [repo([], { repo: "demo", has_dirty: false })]);
+    expect(dispatches.find((d) => d.name === "pullAll")?.args).toEqual({
+      snapshots: { demo: "painted" },
+    });
+  });
+
+  it("keeps the claim of a repository named __proto__", async () => {
+    const btn = await bootToolbar([
+      repo([], { repo: "__proto__", behind: 1, has_dirty: false, snapshot: "s" }),
+    ]);
+    await pressPullAll(btn, [repo([], { repo: "__proto__", has_dirty: false })]);
+    const args = dispatches.find((d) => d.name === "pullAll")?.args as {
+      snapshots: Record<string, string>;
+    };
+    expect(Object.hasOwn(args.snapshots, "__proto__")).toBe(true);
+    expect(args.snapshots["__proto__"]).toBe("s");
+  });
+
+  it("says a refused pass beside the button and succeeds nothing", async () => {
+    const btn = await bootToolbar([repo([], { repo: "demo", behind: 1, has_dirty: false })]);
+    pullAllResult = [
+      { repo: "demo", verdict: "blocked", reason: "status_changed", detail: "changed" },
+    ];
+    await pressPullAll(btn, [repo([], { repo: "demo", behind: 1, has_dirty: false })]);
+    await vi.waitFor(() => {
+      expect(btn.parentElement?.textContent).toContain("Nothing was pulled");
+    });
+    expect(btn.dataset["asyncStatus"]).not.toBe("success");
+  });
+
   it("marks a repo the server describes with a reason this build does not know", async () => {
     // An unrecognised reason still earns a mark: the repo was not pulled.
     const btn = await bootToolbar([repo([], { repo: "demo", behind: 1, has_dirty: false })]);

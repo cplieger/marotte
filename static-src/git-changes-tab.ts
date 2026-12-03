@@ -2,6 +2,7 @@
 // filter input, after every press, and on tab activate.
 
 import { apiGet } from "./api-client.js";
+import * as toast from "./toast.js";
 import { onSSE } from "./bus.js";
 import { usablePairs } from "./forge-store.js";
 import {
@@ -61,6 +62,7 @@ import {
   unstagePaths,
   partiallyStagedPaths,
   isPullHeld,
+  summarizePullAll,
   pullHeldWord,
 } from "./git-types.js";
 import { maybeEl, queryEl } from "./dom.js";
@@ -72,6 +74,9 @@ interface StatusAllResponse {
 
 let inited = false;
 let lastStatusAll: RepoStatus[] = [];
+/** The status the lists were last painted from, which Pull all claims: a newer read held back behind a focused commit
+ *  box is not what the reader sees. */
+let paintedStatusAll: RepoStatus[] = [];
 /**
  * Whether `status-all` has answered: the empty-state row is unkeyed, so nothing else tells a clean worktree from an
  * unread one.
@@ -270,11 +275,11 @@ function gitChangesSkeleton(): () => void {
  * Answers the repositories whose status it moved.
  */
 async function runPullAll(status: HTMLElement): Promise<string[]> {
-  // Each repository's snapshot as painted: the server pulls only a repository whose tree is still that one.
-  const snapshots: Record<string, string> = {};
-  for (const r of lastStatusAll) {
-    snapshots[r.repo] = r.snapshot ?? "";
-  }
+  // Each repository's snapshot as painted: the server pulls only a repository whose tree is still that one. Own
+  // properties, so a repository named __proto__ keeps its claim.
+  const snapshots: Record<string, string> = Object.fromEntries(
+    paintedStatusAll.map((r) => [r.repo, r.snapshot ?? ""]),
+  );
   const o = await pullAll.dispatch({ snapshots }).outcome;
   if (o.status !== "success") {
     const why = o.status === "error" ? o.error.message : "it was cancelled";
@@ -287,6 +292,12 @@ async function runPullAll(status: HTMLElement): Promise<string[]> {
       pullFlags.set(r.repo, r);
     }
   }
+  const summary = summarizePullAll(o.value);
+  if (summary.kind === "refused") {
+    status.textContent = summary.text;
+    throw new Error(summary.text);
+  }
+  toast.success(summary.text);
   return o.value.filter((r) => r.verdict !== "skipped").map((r) => r.repo);
 }
 
@@ -466,6 +477,7 @@ function paintInner(): void {
     return;
   }
   paintDeferred = false;
+  paintedStatusAll = lastStatusAll;
 
   // Prune module-level state to repos still present.
   const activeRepos = new Set(lastStatusAll.map((r) => r.repo));

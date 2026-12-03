@@ -3,7 +3,7 @@
 
 import { apiAction, ActionError, hasErrorString, retryNetwork, RETRY_STANDARD } from "./index.js";
 
-import { summarizePullAll, type GitPullResult } from "../git-types.js";
+import type { GitPullResult } from "../git-types.js";
 
 interface GitRepoArgs {
   repo: string;
@@ -133,7 +133,8 @@ export const pullAll = apiAction<{ snapshots: Record<string, string> }, GitPullR
   dedupe: true,
   request: (args) => ({ method: "POST", path: "/api/git/pull-all", body: args }),
   decode: decodePullAll,
-  success: (_args, result) => summarizePullAll(result),
+  // The caller says the outcome: a pass every stale claim refused is no success.
+  success: false,
   error: false,
 });
 
