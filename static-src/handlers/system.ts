@@ -149,7 +149,8 @@ onBus(BUS_ENGINE_READY, () => {
 onBus(BUS_RECONCILE, ({ cause, signal, keepsConnection }) => {
   // The hello's snapshot frames re-establish the docks, so nothing here touches them; and nothing
   // here may assert an outcome.
-  // Only what the gap can have outdated: a `thinking` this connection's own handshake latched stands.
+  // Only what the gap can have outdated. With `keepsConnection` the line is the connection's `connected`
+  // frame, so a `thinking` its handshake latched stands; otherwise the line is now.
   const line = voidBefore(keepsConnection === true);
   const sessions = getSessions();
   for (const s of sessions) {

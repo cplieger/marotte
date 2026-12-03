@@ -18,6 +18,7 @@ import {
   setPageScope,
   _resetForTest,
   _revalidateForTest,
+  _lifecycleForTest,
   _spawnWorkerForTest,
   _tabRevalidateForTest,
 } from "./sse-adapter.js";
@@ -416,13 +417,13 @@ describe("which reconcile keeps the latest connection's handshake", () => {
     conn?.frame(connectedFrame);
     await until(() => seen.some((e) => e.type === "connected"), "the connected frame");
   }
-  async function keeps(): Promise<boolean | undefined> {
+  async function keeps(over: Partial<TabRevalidateContext> = {}): Promise<boolean | undefined> {
     let kept: boolean | undefined;
     const unsub = onBus(BUS_RECONCILE, ({ keepsConnection }) => {
       kept = keepsConnection;
     });
     try {
-      await _tabRevalidateForTest(tabCtx({ cause: "hello", generation: 1, full: true }));
+      await _tabRevalidateForTest(tabCtx({ cause: "hello", generation: 1, full: true, ...over }));
     } finally {
       unsub();
     }
@@ -439,6 +440,36 @@ describe("which reconcile keeps the latest connection's handshake", () => {
     await keeps();
     expect(await keeps()).toBe(false);
   });
+
+  it("keeps nothing for a hello run of a connection whose hello resumed: that run is a repair or a retry", async () => {
+    init(
+      (evt) => {
+        seen.push(evt);
+      },
+      () => undefined,
+    );
+    await until(() => scripted.connections.length === 1, "the first connection");
+    const conn = scripted.connections[0];
+    conn?.hello({ resumed: true, verdict: "resumed" });
+    markHydrated();
+    conn?.frame(connectedFrame);
+    await until(() => seen.some((e) => e.type === "connected"), "the connected frame");
+    expect(await keeps()).toBe(false);
+  });
+
+  it("keeps nothing for the host's must_refetch, a full run carrying the digest's verdict", async () => {
+    await connected();
+    expect(await keeps({ changed: [], removed: [] })).toBe(false);
+  });
+
+  it.each(["worker_spawned", "worker_recovered", "worker_unavailable"] as const)(
+    "forgets what a connected frame owed when the seat changes (%s): the new seat counts its own generations",
+    async (kind) => {
+      await connected();
+      _lifecycleForTest(kind === "worker_unavailable" ? { kind, cause: "silent" } : { kind });
+      expect(await keeps()).toBe(false);
+    },
+  );
 
   it("keeps nothing for a hello run that reached the tab before its connected frame", async () => {
     const conn = await connect();

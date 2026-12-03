@@ -26,6 +26,11 @@ const DIGEST_TIMEOUT_MS = 10_000;
 /** No subject moved: a verdict the tabs apply as nothing. */
 const NOTHING_MOVED: DigestVerdict = { changed: [], removed: [] };
 
+/** The verdict a must_refetch fans with its full run. A transport-full run carries none, so a full run
+ *  carrying one tells the tab the digest refused the map, and the tab keeps no handshake over it
+ *  (`sse-adapter.ts` `tabRevalidate`): the run keeps the profile's cause, which cannot name the verdict. */
+const REFETCH_ALL: DigestVerdict = { changed: [], removed: [] };
+
 /** Whether a subject's set reaches a client only through a hello's connect hook. */
 function hookCarried(subject: Changed): boolean {
   return subject.kind === "pending" || subject.kind === "status";
@@ -54,7 +59,7 @@ export async function profileRevalidate(
   const result = await digest.check(snapshot, ctx.signal);
   if (result.kind === "must_refetch") {
     versions.bind(result.epoch);
-    await tabs.run({ ...ctx, epoch: result.epoch, full: true });
+    await tabs.run({ ...ctx, epoch: result.epoch, full: true }, REFETCH_ALL);
     return;
   }
   await tabs.run(ctx, { changed: result.changed, removed: result.removed });

@@ -87,13 +87,29 @@ let hydrated = false;
 /** Frames that arrived before hydration, in arrival order. */
 let pending: { readonly evt: ServerEvent; readonly at: number }[] = [];
 
+/** Whether the latest `hello` record was not resumed, so its connection scheduled a hello run; read at that
+ *  connection's `state` open record, which follows it. */
+let helloFresh = false;
 /** The open connection's generation, from the stream's `state` record, which precedes that connection's frames. */
 let openGeneration = -1;
+/** Whether the open connection scheduled a hello run of its own (its hello was not resumed). */
+let openRunOwed = false;
 /** The generation whose SharedWorker hello run the latest `connected` frame awaits: that run, reaching this tab
- *  after the frame, keeps the frame's void line (`tabRevalidate`). Null once it ran, or when it ran first. */
+ *  after the frame, keeps the frame's void line (`tabRevalidate`). Null once it ran, when it ran first, or when
+ *  the connection resumed and owes none. */
 let helloRunOwed: number | null = null;
 /** The generation of the latest hello run this tab saw. */
 let helloRunSeen = -1;
+
+/** Generations count per stream, so a new seat (a spawned or recovered worker, the fallback stream) starts
+ *  over: what the old seat's connection owed or ran says nothing about the new one's. */
+function forgetConnection(): void {
+  helloFresh = false;
+  openGeneration = -1;
+  openRunOwed = false;
+  helloRunOwed = null;
+  helloRunSeen = -1;
+}
 /** Watchdog that opens the gate if hydration never reports in. */
 let hydrateTimer: ReturnType<typeof setTimeout> | null = null;
 /** Refusals whose repair, a fresh hello, was asked for, keyed by subject and chat (`refusalKey`).
@@ -117,9 +133,22 @@ function statusOf(kind: string): ConnectionStatus {
 
 function onLifecycle(ev: LifecycleEvent): void {
   switch (ev.kind) {
+    case "hello":
+      helloFresh = !ev.resumed;
+      console.debug("[sse]", JSON.stringify(ev));
+      return;
+    case "worker_spawned":
+    case "worker_recovered":
+    case "worker_unavailable":
+      // The tab ladder emits each before the new seat's first message reaches this tab.
+      forgetConnection();
+      console.debug("[sse]", JSON.stringify(ev));
+      return;
     case "state":
       if (ev.to === "open") {
         openGeneration = ev.generation;
+        openRunOwed = helloFresh;
+        helloFresh = false;
       }
       onStatus(statusOf(ev.to));
       if (ev.to === "open") {
@@ -198,10 +227,12 @@ function applyFrame(frame: Frame): void {
     salvageUndecodable(frame.data, e);
     throw e;
   }
-  // Stamped on arrival: a frame applied later still predates a page GET that started meanwhile.
+  // Stamped when the adapter receives it, so a frame applied later still predates a page GET that started
+  // meanwhile. A frame the stream held for a run is newer than that run's reads, which is safe because every
+  // later change reaches the client as a later frame.
   const at = stamp();
   if (evt.type === "connected") {
-    helloRunOwed = helloRunSeen === openGeneration ? null : openGeneration;
+    helloRunOwed = openRunOwed && helloRunSeen !== openGeneration ? openGeneration : null;
   }
   if (!hydrated) {
     pending.push({ evt, at });
@@ -570,7 +601,9 @@ async function tabRevalidate(ctx: TabRevalidateContext): Promise<void> {
     return;
   }
   rereadHeldRuns();
-  const keepsConnection = ctx.cause === "hello" && helloRunOwed === ctx.generation;
+  // A full run carrying a verdict is the host's must_refetch (`profileRevalidate`), which voids the handshake.
+  const refetched = ctx.full && ctx.changed !== undefined;
+  const keepsConnection = ctx.cause === "hello" && !refetched && helloRunOwed === ctx.generation;
   if (ctx.cause === "hello") {
     helloRunSeen = ctx.generation;
     helloRunOwed = null;
@@ -746,9 +779,7 @@ export function _resetForTest(): void {
   };
   hydrated = false;
   pending = [];
-  openGeneration = -1;
-  helloRunOwed = null;
-  helloRunSeen = -1;
+  forgetConnection();
   helloAsked.clear();
   _resetFramesForTest();
   presented = "";
@@ -764,6 +795,10 @@ export function _spawnWorkerForTest(spawn: (() => SharedWorkerLike) | null): voi
  *  worker. */
 // deadset:ignore DS1102 -- test seam: reconciles the subject-version map and the projections its digest repairs
 export { revalidate as _revalidateForTest, tabRevalidate as _tabRevalidateForTest };
+
+/** The lifecycle feed, reachable for its tests without a live stream or a live worker. */
+// deadset:ignore DS1102 -- test seam: feeds the lifecycle records that decide which reconcile keeps a handshake
+export { onLifecycle as _lifecycleForTest };
 
 registerCleanup(() => {
   attachment?.detach();
