@@ -9,7 +9,7 @@ import (
 
 // scopedReads returns the members read off local in scope, which opens where local is bound, as `local.k`,
 // `local?.k`, `local["k"]` or `local?.["k"]`. A read whose receiver a nested parameter, catch clause, loop head or
-// block declaration binds is another variable's. It fails when scope does not lex, which would read strings as code.
+// nested declaration binds is another variable's. It fails when scope does not lex, which would read strings as code.
 func scopedReads(t *testing.T, scope, local string) []string {
 	t.Helper()
 	s, err := lexScope("{" + scope)
@@ -209,8 +209,9 @@ func (s *jsScope) paramScope(close int, name string) ([2]int, bool) {
 	return [2]int{open, end}, slices.Contains(names, name)
 }
 
-// declScope returns the span over which the declaration whose keyword is at i binds name: its block, or the for
-// statement whose head holds it. A declaration in the scope's own outermost block is the binding the scope opens with.
+// declScope returns the span over which the declaration whose keyword is at i binds name: a let's or const's block
+// or the for statement whose head holds it, a var's function body or class static block. A declaration scoped to
+// the scope's own outermost block is the binding the scope opens with.
 func (s *jsScope) declScope(i int, name string) ([2]int, bool) {
 	p := s.parent[i]
 	if p <= 0 {
@@ -225,6 +226,13 @@ func (s *jsScope) declScope(i int, name string) ([2]int, bool) {
 		span, head = [2]int{p, s.bodyEnd(s.match[p]+1, false)}, true
 	default:
 		return [2]int{}, false
+	}
+	if s.toks[i].text == "var" {
+		body := s.varScope(p)
+		if body <= 0 {
+			return [2]int{}, false
+		}
+		span = [2]int{body, s.match[body]}
 	}
 	end := s.match[p]
 	var names []string
@@ -241,6 +249,36 @@ func (s *jsScope) declScope(i int, name string) ([2]int, bool) {
 		}
 	}
 	return span, slices.Contains(names, name)
+}
+
+// varScope returns the `{` of the innermost function body or class static block holding the opener p, or a value
+// at most 0 when only the scope's own outermost block does.
+func (s *jsScope) varScope(p int) int {
+	for ; p > 0; p = s.parent[p] {
+		if !s.toks[p].is("{") {
+			continue
+		}
+		before := s.toks[p-1]
+		if before.is("=>") || before.kind == jsName && before.text == "static" {
+			return p
+		}
+		if open := s.match[p-1]; before.is(")") && open >= 0 && !s.statementHead(open) {
+			return p
+		}
+	}
+	return p
+}
+
+// statementHead reports whether the `(` at open heads a statement or catch clause, not a parameter list.
+func (s *jsScope) statementHead(open int) bool {
+	if open == 0 || s.toks[open-1].kind != jsName {
+		return false
+	}
+	switch s.toks[open-1].text {
+	case "if", "while", "switch", "with", "for", "catch":
+		return true
+	}
+	return false
 }
 
 func (s *jsScope) loopKeyword(j int) bool {

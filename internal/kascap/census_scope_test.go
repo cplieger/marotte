@@ -155,6 +155,17 @@ func TestAliasedMetaKeys_ReadsTheDestructuredLocal(t *testing.T) {
 	}
 }
 
+// A nested var binds its whole function, a class static block included, so it hides the local past the block,
+// the loop head or the catch clause that holds it; a default in the parameter list still reads the outer local.
+func TestAliasedMetaKeys_ANestedVarHidesTheLocalInItsWholeFunction(t *testing.T) {
+	src := `function A(t){let{clientMeta:x}=t;function inner(){if(ok){var x={}}return x.decoy}` +
+		`items.map(()=>{for(var x of y){}return x.decoy2});class K{static{if(a){var x}x.decoy3}}` +
+		`function h(b=x.init){try{}catch(e){var x}return x.decoy4}return x.real}`
+	if got, want := aliasedMetaKeys(t, src), []string{"init", "real"}; !slices.Equal(got, want) {
+		t.Errorf("aliasedMetaKeys(%q) = %v, want %v", src, got, want)
+	}
+}
+
 // A read resolves its receiver to the binding it names: a parameter default or a renamed destructuring member
 // references the outer local without binding it, a member or a string spelled like a read is none, a static computed
 // member is a read, and a block's let hides the local in the whole block.
