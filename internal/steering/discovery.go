@@ -334,25 +334,67 @@ func ParseHooks(data []byte) []HookEntry {
 //
 // the format Kiro's createHook tool writes. Malformed JSON or an empty hooks array yields nil.
 func parseHookDoc(data []byte) []HookEntry {
+	defs := HookDefinitions(data)
+	if defs == nil {
+		return nil
+	}
+	out := make([]HookEntry, 0, len(defs))
+	for _, d := range defs {
+		preview := d.Command
+		if d.ActionType == hookActionAgent {
+			preview = d.Prompt
+		}
+		out = append(out, HookEntry{
+			Name:    defuse(d.Name),
+			Trigger: defuse(d.Trigger),
+			Command: capPreview(defuse(preview)),
+			ID:      d.ID,
+		})
+	}
+	return out
+}
+
+// hookActionAgent is the v1 action type of a hook that prompts the agent.
+const hookActionAgent = "agent"
+
+// HookDefinition is one hooks-array entry as its file holds it, every field read by its exact
+// key as KAS reads it, with no cap or defusing.
+type HookDefinition struct {
+	Name       string
+	Trigger    string
+	ActionType string // command | agent
+	Command    string
+	Prompt     string
+	ID         string // the entry's HookEntryIDs identity
+	// Enabled is the entry's flag, true when it sets none or null (KAS reads `enabled ?? true`).
+	Enabled bool
+}
+
+// HookDefinitions are a v1 hook document's entries by index; nil when it is not a JSON object
+// with a hooks array. An entry of another shape reads as empty fields.
+func HookDefinitions(data []byte) []HookDefinition {
 	hooks, ok := hookArray(data)
 	if !ok {
 		return nil
 	}
-	out := make([]HookEntry, 0, len(hooks))
+	out := make([]HookDefinition, 0, len(hooks))
 	for _, raw := range hooks {
-		// Exact keys, as KAS reads each field; an entry of another shape reads as empty fields.
 		var entry, action map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &entry)
 		_ = json.Unmarshal(entry["action"], &action)
-		preview := exactString(action, "command")
-		if exactString(action, "type") == "agent" {
-			preview = exactString(action, "prompt")
+		enabled := true
+		if v, set := entry["enabled"]; set && string(v) != "null" {
+			enabled = false
+			_ = json.Unmarshal(v, &enabled)
 		}
-		out = append(out, HookEntry{
-			Name:    defuse(exactString(entry, "name")),
-			Trigger: defuse(exactString(entry, "trigger")),
-			Command: capPreview(defuse(preview)),
-			ID:      hookEntryID(raw),
+		out = append(out, HookDefinition{
+			Name:       exactString(entry, "name"),
+			Trigger:    exactString(entry, "trigger"),
+			ActionType: exactString(action, "type"),
+			Command:    exactString(action, "command"),
+			Prompt:     exactString(action, "prompt"),
+			ID:         hookEntryID(raw),
+			Enabled:    enabled,
 		})
 	}
 	return out

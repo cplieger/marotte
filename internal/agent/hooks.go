@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -198,17 +199,21 @@ func (st *Settings) handleHooksList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]hookInfo, 0, len(hooks))
-	files := map[string][]string{}
+	files := map[string][]steering.HookDefinition{}
 	for i := range hooks {
 		info := st.toHookInfo(&hooks[i])
-		// One read per file: each entry's identity as the file holds it now.
+		// One read per file: what a row shows and the identity its toggle presents both come from it.
 		if file, index, ok := hookFileOf(hooks[i].ID); ok {
-			ids, seen := files[file]
+			defs, seen := files[file]
 			if !seen {
-				ids, _ = readHookEntries(st.lifecycle.workDir, file)
-				files[file] = ids
+				if data, err := readHookFile(st.lifecycle.workDir, file); err == nil {
+					defs = steering.HookDefinitions(data)
+				}
+				files[file] = defs
 			}
-			info.Entry = hookEntryAt(ids, index)
+			if index < len(defs) {
+				fromFile(&info, &hooks[i], &defs[index])
+			}
 		}
 		out = append(out, info)
 	}
@@ -217,6 +222,30 @@ func (st *Settings) handleHooksList(w http.ResponseWriter, r *http.Request) {
 		return hookScopeRank(a.Scope) - hookScopeRank(b.Scope)
 	})
 	httpserver.WriteJSON(w, hooksListResponse{Hooks: out})
+}
+
+// fromFile makes info show d, the entry its file holds now. It carries d's identity, so the row
+// can toggle, only while KAS's listing of the hook is that entry: otherwise the state KAS
+// reported is another entry's.
+func fromFile(info *hookInfo, k *kasHook, d *steering.HookDefinition) {
+	info.Name, info.Trigger = d.Name, d.Trigger
+	info.Command, info.Prompt = "", ""
+	kind := actionRunCommand
+	switch d.ActionType {
+	case "agent":
+		kind = actionAskAgent
+		info.Prompt = d.Prompt
+	default:
+		info.Command = d.Command
+	}
+	info.ActionType = kind
+	if k.Name != d.Name || k.Action.Type != kind || k.Action.Command != info.Command || k.Action.Prompt != info.Prompt {
+		return
+	}
+	info.Entry = d.ID
+	// The flag is the file's, which marotte writes before KAS reloads it; an untrusted workspace
+	// still runs no hook.
+	info.Enabled = d.Enabled && k.Meta.DisabledReason == ""
 }
 
 // hookScopeRank orders hook scopes for the dashboard: workspace first.
@@ -239,7 +268,8 @@ const codeHookChanged = "hook_changed"
 // hookChangedText is what the page shows beside the toggle.
 const hookChangedText = "This hook changed since it was shown. Check the new list, then try again."
 
-// KAS persists the flag and hooks_changed is broadcast.
+// marotte writes the flag itself (writeHookEnabled), and KAS picks the file up as it does a hand
+// edit; hooks_changed is broadcast.
 func (st *Settings) handleHookSetEnabled(w http.ResponseWriter, r *http.Request) {
 	hookID, ok := hookIDFromPath(w, r)
 	if !ok {
@@ -254,55 +284,26 @@ func (st *Settings) handleHookSetEnabled(w http.ResponseWriter, r *http.Request)
 		httpreply.BadRequest(w, "this hook is not backed by a hook file")
 		return
 	}
-	st.lifecycle.answerEngineMutation(w, r, engineMutation{
-		verb:    "hook set enabled",
-		changed: st.broadcastHooksChanged,
-		call: func(ctx context.Context) engineReply {
-			defer st.hookLocks.lock(file)()
-			if !st.hookEntryIs(file, index, body.Entry) {
-				return engineReply{write: writeHookChanged}
-			}
-			cctx, cancel := st.engine.stallAware(ctx, hookCallTimeout)
-			defer cancel()
-			raw, err := st.engine.hooksRaw(cctx, methodKiroHooksSetEnabled, map[string]any{
-				"hookId":  hookID,
-				"enabled": body.Enabled,
-			})
-			if err != nil {
-				return engineReply{err: err, write: func(w http.ResponseWriter) { writeHookErr(w, err) }}
-			}
-			res := parseHookResult(raw)
-			if !res.Success {
-				return engineReply{write: func(w http.ResponseWriter) { writeHookResultErr(w, res) }}
-			}
-			// A write outside marotte between the check and KAS's read could have put another
-			// entry at the index, or set the flag back: the page is told, so it reads the list again.
-			if !st.hookWritten(file, index, body.Entry, body.Enabled) {
-				return engineReply{write: writeHookChanged, applied: true}
-			}
-			return engineReply{write: httpserver.OK, applied: true}
-		},
-	})
+	err := func() error {
+		defer st.hookLocks.lock(file)()
+		return writeHookEnabled(st.lifecycle.workDir, file, index, body.Entry, body.Enabled)
+	}()
+	switch {
+	case errors.Is(err, errHookChanged):
+		writeHookChanged(w)
+	case errors.Is(err, errHookFileOutOfReach):
+		writeHookChanged(w)
+	case err != nil:
+		slog.Warn("hook set enabled: write failed", "error", err)
+		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(err.Error(), codeHookWriteFailed))
+	default:
+		st.broadcastHooksChanged()
+		httpserver.OK(w)
+	}
 }
 
-// hookEntryIs reports whether entry index of file has the identity claim, an empty claim never.
-func (st *Settings) hookEntryIs(file string, index int, claim string) bool {
-	if claim == "" {
-		return false
-	}
-	ids, err := readHookEntries(st.lifecycle.workDir, file)
-	return err == nil && hookEntryAt(ids, index) == claim
-}
-
-// hookWritten reports whether entry index of file is still the claimed one with enabled set.
-func (st *Settings) hookWritten(file string, index int, claim string, enabled bool) bool {
-	data, err := readHookFile(st.lifecycle.workDir, file)
-	if err != nil || hookEntryAt(steering.HookEntryIDs(data), index) != claim {
-		return false
-	}
-	got, ok := hookEnabledAt(data, index)
-	return ok && got == enabled
-}
+// codeHookWriteFailed answers a toggle whose file could not be written as asked.
+const codeHookWriteFailed = "hook_write_failed"
 
 func writeHookChanged(w http.ResponseWriter) {
 	httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(hookChangedText, codeHookChanged))

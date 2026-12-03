@@ -493,13 +493,18 @@ function initDocsView(): void {
     const id = holder?.getAttribute("data-hook-id") ?? "";
     const entry = holder?.getAttribute("data-hook-entry") ?? "";
     if (id !== "") {
-      // Server-canonical: refetch after the write so the checkbox reconciles, including on failure. The entry the row
-      // showed rides along, so the server writes it or refuses.
-      void setHookEnabled
-        .dispatch({ id, entry, enabled: (target as HTMLInputElement).checked })
-        .then(() => {
-          loadHookState();
-        });
+      const input = target as HTMLInputElement;
+      // Server-canonical: the entry the row showed rides along, so the server writes it or refuses. Until the refetch
+      // lands the box shows the state it was painted with, and a refused entry rereads both lists.
+      void setHookEnabled.dispatch({ id, entry, enabled: input.checked }).outcome.then((o) => {
+        if (o.status !== "success") {
+          input.checked = !input.checked;
+        }
+        if (o.status === "error" && o.error.code === "hook_changed") {
+          loadDocs();
+        }
+        loadHookState();
+      });
     }
   });
 }
@@ -840,6 +845,8 @@ function rowSig(doc: KiroDoc): string[] {
     doc.read_only === true ? "1" : "0",
     doc.delete_protected === true ? "1" : "0",
     hook?.id ?? "",
+    hook?.entry ?? "",
+    doc.hook_entry ?? "",
     hook === undefined ? "" : hook.enabled ? "1" : "0",
   ];
 }
@@ -1086,7 +1093,8 @@ interface RowGates {
 }
 
 function rowGates(doc: KiroDoc, hook: HookState | undefined): RowGates {
-  if (hook !== undefined && isGlobalHook(hook)) {
+  // The row's own scope, so a global row that joined no state (its file unread) is still unreachable.
+  if (doc.hook_scope === "global" || (hook !== undefined && isGlobalHook(hook))) {
     return { openable: false, editable: false, deletable: false, explainDelete: false };
   }
   if (doc.read_only === true) {

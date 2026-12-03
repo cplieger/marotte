@@ -734,6 +734,17 @@ describe("the Hooks tab: a global hook is unreachable, not merely read-only", ()
     expect(row.querySelector(".docs-edit")).toBeNull();
   });
 
+  it("offers no file action on a global row whose file could not be read", () => {
+    // No entry: the row joins no state, and its scope alone must still withhold the workspace actions.
+    const { entry: _entry, ...unread } = globalHook();
+    _setHooksForTest([unread]);
+    const row = _renderRowForTest(globalDoc());
+    expect(row.querySelector(".entry-open")).toBeNull();
+    expect(row.querySelector(".entry-delete")).toBeNull();
+    expect(row.querySelector(".docs-edit")).toBeNull();
+    expect(row.querySelector(".hook-toggle")).toBeNull();
+  });
+
   it("makes the body INERT, not a disabled-looking button", () => {
     // A withheld row must not open a file on click, and a disabled button still announces itself.
     _setHooksForTest([globalHook()]);
@@ -1403,7 +1414,13 @@ describe("the Hooks tab: staying current", () => {
   it("dispatches the toggle for the row it was clicked on", async () => {
     const { setHookEnabled } = await import("./actions/hooks.js");
     const { _setDocsForTest, _setHooksForTest, _renderActiveForTest } = await import("./docs.js");
-    vi.mocked(setHookEnabled.dispatch).mockClear().mockResolvedValue(undefined);
+    const ok = Object.assign(Promise.resolve(null), {
+      abort: vi.fn(),
+      outcome: Promise.resolve({ status: "success", value: undefined }),
+    });
+    vi.mocked(setHookEnabled.dispatch)
+      .mockClear()
+      .mockReturnValue(ok as never);
     // The handler chains into loadHookState, so its fetch is armed too.
     const { apiGetTyped } = await import("./api-client.js");
     vi.mocked(apiGetTyped).mockImplementation(serveDocsPage());
@@ -1424,6 +1441,58 @@ describe("the Hooks tab: staying current", () => {
       entry: "e0",
       enabled: false,
     });
+  });
+
+  it("repaints a kept row when only its entry's identity changed", async () => {
+    const { _setDocsForTest, _setHooksForTest, _renderActiveForTest } = await import("./docs.js");
+    _setDocsForTest([wsHookDoc()]);
+    _setHooksForTest([wsHook()]);
+    _renderActiveForTest();
+    const holder = (): HTMLElement | null =>
+      document
+        .querySelector('[data-docs-panel="hooks"]')
+        ?.querySelector<HTMLElement>("[data-hook-entry]") ?? null;
+    expect(holder()?.getAttribute("data-hook-entry")).toBe("e0");
+    // A timeout edit changes the identity and nothing the row shows.
+    _setDocsForTest([wsHookDoc({ hook_entry: "e1" })]);
+    _setHooksForTest([wsHook({ entry: "e1" })]);
+    _renderActiveForTest();
+    expect(holder()?.getAttribute("data-hook-entry")).toBe("e1");
+  });
+
+  it("puts a refused toggle back and reads both lists again", async () => {
+    const { setHookEnabled } = await import("./actions/hooks.js");
+    const { _setDocsForTest, _setHooksForTest, _renderActiveForTest } = await import("./docs.js");
+    const { apiGetTyped } = await import("./api-client.js");
+    const reads: string[] = [];
+    const serve = serveDocsPage();
+    vi.mocked(apiGetTyped).mockImplementation((path: string, decode: (v: unknown) => unknown) => {
+      reads.push(path);
+      return serve(path, decode);
+    });
+    const refused = Object.assign(Promise.resolve(null), {
+      abort: vi.fn(),
+      outcome: Promise.resolve({
+        status: "error",
+        error: { message: "changed", code: "hook_changed" },
+      }),
+    });
+    vi.mocked(setHookEnabled.dispatch)
+      .mockClear()
+      .mockReturnValue(refused as never);
+    _setDocsForTest([wsHookDoc()]);
+    _setHooksForTest([wsHook({ enabled: true })]);
+    _renderActiveForTest();
+    const toggle = document
+      .querySelector('[data-docs-panel="hooks"]')
+      ?.querySelector<HTMLInputElement>(".hook-toggle");
+    toggle!.checked = false;
+    toggle!.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(reads).toContain("/api/hooks");
+      expect(reads).toContain(DOCS_PATH);
+    });
+    expect(toggle!.checked).toBe(true);
   });
 
   it("ignores a change event that is not a hook toggle", async () => {
