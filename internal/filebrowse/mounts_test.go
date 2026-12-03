@@ -14,7 +14,6 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// testRoots labels dirs "browse root N" by their one-based position.
 func testRoots(dirs ...string) []Root {
 	roots := make([]Root, len(dirs))
 	for i, d := range dirs {

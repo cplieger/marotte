@@ -215,7 +215,6 @@ func browseRoots(workDir, configDir, raw string) []filebrowse.Root {
 	return append(roots, extra...)
 }
 
-// The environment variables naming the config directory and the workspace.
 const (
 	configDirVar = "KIRO_CONFIG_DIR"
 	workDirVar   = "KIRO_WORK_DIR"

@@ -310,7 +310,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome()}
 	fileOpts := append(ownedFileOptions(ownedFileDeps{Config: configWatch, Tools: tools, Dirs: agentDirs}),
 		filebrowse.WithLiveRoots(func(ctx context.Context) []filebrowse.Root {
-			return additionalDirRoots(agentDirs.GrantedAt(ctx))
+			return additionalDirRoots(agentDirs.Granted(ctx))
 		}),
 		filebrowse.WithChangeNotify(fileChange.changed),
 		filebrowse.WithOpenInEditor(h.Membership().EditorTabAt))

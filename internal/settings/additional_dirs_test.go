@@ -126,12 +126,12 @@ func TestAgentDirsGranted(t *testing.T) {
 
 	t.Run("an absent key grants nothing", func(t *testing.T) {
 		f := newAgentDirsFixture(t)
-		granted, refused, err := f.dirs.Granted(ctx)
-		if len(granted) != 0 || len(refused) != 0 || err != nil {
-			t.Errorf("Granted = %v, %v, %v; want nothing", granted, refused, err)
+		granted, positions, err := f.dirs.Granted(ctx)
+		if len(granted) != 0 || len(positions) != 0 || err != nil {
+			t.Errorf("Granted = %v, %v, %v; want nothing", granted, positions, err)
 		}
-		if refused == nil {
-			t.Error("refused = nil, want an empty map: the settings answer sends it as an object")
+		if _, refused := f.dirs.Assess(nil); refused == nil {
+			t.Error("Assess refused = nil, want an empty map: the settings answer sends it as an object")
 		}
 	})
 
@@ -141,14 +141,19 @@ func TestAgentDirsGranted(t *testing.T) {
 		if err := os.Mkdir(second, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		storeDirs(t, f.dirs.Config, second, f.dirs.Config, f.extra, second, "/")
-		granted, refused, err := f.dirs.Granted(ctx)
+		entries := []string{second, f.dirs.Config, f.extra, second, "/"}
+		storeDirs(t, f.dirs.Config, entries...)
+		granted, positions, err := f.dirs.Granted(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if want := []string{second, f.extra}; !slices.Equal(granted, want) {
 			t.Errorf("granted = %v, want %v", granted, want)
 		}
+		if want := []int{1, 3}; !slices.Equal(positions, want) {
+			t.Errorf("positions = %v, want %v", positions, want)
+		}
+		_, refused := f.dirs.Assess(entries)
 		if len(refused) != 2 {
 			t.Errorf("refused = %v, want the config directory and the filesystem root", refused)
 		}
@@ -166,11 +171,11 @@ func TestAgentDirsGranted(t *testing.T) {
 		if err := os.Remove(f.extra); err != nil {
 			t.Fatal(err)
 		}
-		granted, refused, err := f.dirs.Granted(ctx)
+		granted, _, err := f.dirs.Granted(ctx)
 		if len(granted) != 0 || err != nil {
 			t.Errorf("Granted = %v, %v; want nothing granted", granted, err)
 		}
-		if !strings.Contains(refused[f.extra], "no such directory") {
+		if _, refused := f.dirs.Assess([]string{f.extra}); !strings.Contains(refused[f.extra], "no such directory") {
 			t.Errorf("refused = %v, want %q refused as missing", refused, f.extra)
 		}
 	})

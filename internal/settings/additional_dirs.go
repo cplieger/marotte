@@ -161,20 +161,10 @@ func overlapping(entry string, granted []string, grantedAt []int) error {
 	return nil
 }
 
-// Granted is Assess over the list stored in config.json now. An unreadable config.json grants
-// nothing and returns the read error.
-func (d AgentDirs) Granted(ctx context.Context) (granted []string, refused map[string]string, err error) {
-	entries, _, err := FieldStrict[[]string](ctx, d.Config, KeyAdditionalDirectories)
-	if err != nil {
-		return nil, nil, err
-	}
-	granted, refused = d.Assess(entries)
-	return granted, refused, nil
-}
-
-// GrantedAt is Granted's granted entries, each with its one-based position in the stored list, so
-// a message about one can name it by position instead of its path.
-func (d AgentDirs) GrantedAt(ctx context.Context) (granted []string, positions []int, err error) {
+// Granted is Assess's granted entries over the list stored in config.json now, each with its
+// one-based position in that list, so a message about one can name it by position instead of its
+// path. An unreadable config.json grants nothing and returns the read error.
+func (d AgentDirs) Granted(ctx context.Context) (granted []string, positions []int, err error) {
 	entries, _, err := FieldStrict[[]string](ctx, d.Config, KeyAdditionalDirectories)
 	if err != nil {
 		return nil, nil, err
