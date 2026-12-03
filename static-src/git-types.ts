@@ -204,6 +204,19 @@ export function distinctPaths(files: readonly GitFileEntry[]): string[] {
   return out;
 }
 
+/** The index paths an Unstage of `files` must name: a rename's destination and its origin, which the rename staged as
+ *  a deletion; a copy's destination only, since its origin is unchanged. */
+export function unstagePaths(files: readonly GitFileEntry[]): string[] {
+  const out = new Set<string>();
+  for (const f of files) {
+    out.add(f.path);
+    if (f.status === "R" && f.orig_path !== undefined && f.orig_path !== "") {
+      out.add(f.orig_path);
+    }
+  }
+  return [...out];
+}
+
 /** How many FILES these entries describe. */
 export function changedPathCount(files: readonly GitFileEntry[]): number {
   return new Set(files.map((f) => f.path)).size;

@@ -58,6 +58,7 @@ import {
   stashableCount,
   changedPathCount,
   distinctPaths,
+  unstagePaths,
   partiallyStagedPaths,
   isPullHeld,
   pullHeldWord,
@@ -592,7 +593,8 @@ function renderRepoSection(r: RepoStatus): HTMLElement | null {
     return null;
   }
   // Hide clean repos by default. A Pull all mark only lands on a behind repo, so `r.behind > 0` already opens it.
-  const dataDefault = r.has_dirty || r.ahead > 0 || r.behind > 0;
+  // An unreadable status opens too: its error is the one thing to read there.
+  const dataDefault = r.has_dirty || r.ahead > 0 || r.behind > 0 || r.unreadable === true;
   // A filter outranks the reader's latch: a selected row inside a collapsed region is invisible and unannounced. The
   // latch is read again once the box is empty.
   let expandedDefault: boolean;
@@ -744,6 +746,16 @@ function renderHeaderHTML(r: RepoStatus): string {
       `${ICON_WARN}${escapeHTML(pullHeldWord(flag))}</span>`;
   }
   const branch = escapeHTML(r.branch || "(detached)");
+  // An unreadable status offers no switch: the branch is read off .git/HEAD alone, and a switch acts on a tree the
+  // page could not see.
+  if (r.unreadable === true) {
+    return `
+    <span class="git-repo-section-name">${escapeHTML(r.repo)}</span>
+    <span class="git-repo-section-meta">
+      <span class="git-repo-branch-chip">${branch}</span> <span>status unreadable</span>
+    </span>
+  `;
+  }
   // The chip is a span (no button inside a button); its own listener stops propagation so the disclosure never fires.
   return `
     <span class="git-repo-section-name">${escapeHTML(r.repo)}</span>${dirty}
@@ -926,7 +938,7 @@ function groupBtn(label: string, title: string, danger = false): HTMLButtonEleme
 }
 
 function stagedGroupActions(r: RepoStatus, entries: FileEntry[]): HTMLButtonElement[] {
-  const paths = distinctPaths(entries);
+  const paths = unstagePaths(entries);
   const b = groupBtn("Unstage all", "Move every staged change out of the index");
   return [
     pressControl(b, r.repo, "unstage-all", async () =>
@@ -1091,7 +1103,7 @@ function renderFileRow(r: RepoStatus, f: FileEntry, partiallyStaged: boolean): H
     actions.appendChild(
       action("Unstage", "Move out of staged area", async () =>
         refusalOf(
-          await unstage.dispatch({ repo: r.repo, files: [f.path] }).outcome,
+          await unstage.dispatch({ repo: r.repo, files: unstagePaths([f]) }).outcome,
           `unstage ${f.path}`,
         ),
       ),

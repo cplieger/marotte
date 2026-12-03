@@ -3860,3 +3860,17 @@ func TestStagingHandlers_MatchEachPathAsItself(t *testing.T) {
 		}
 	})
 }
+
+// Unstaging both ends of a staged rename leaves no deletion in the index for the next commit.
+func TestHandleUnstage_TakesAWholeRenameOut(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	runGit(t, dir, "mv", "README.md", "moved.md")
+	got := postClaim(t, newTestHandler(t, dir).handleUnstage, "/api/git/unstage", map[string]any{"files": []string{"moved.md", "README.md"}})
+	if strings.Contains(got, `"error"`) {
+		t.Fatalf("unstage: %s", got)
+	}
+	if staged := runGitOut(t, dir, "diff", "--cached", "--name-status"); staged != "" {
+		t.Errorf("index after unstaging the rename: %q, want nothing staged", staged)
+	}
+}

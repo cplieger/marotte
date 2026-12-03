@@ -388,6 +388,26 @@ describe("each group owns the bulk action that acts on it", () => {
   });
 });
 
+// Unstaging a rename takes both of its paths out of the index, or the next commit still deletes the origin; a copy's
+// origin was never changed, so only the copy goes.
+describe("unstaging a rename or a copy", () => {
+  it("sends both ends of a staged rename and only a copy's destination", async () => {
+    const mount = await paintRepos([
+      repo([file("b.ts", "R", true, "a.ts"), file("d.ts", "C", true, "c.ts")]),
+    ]);
+    const head = group(mount, "staged")?.querySelector<HTMLElement>(".git-file-group-head");
+
+    await clickBtn(head as HTMLElement, "Unstage all");
+    const rows = [...mount.querySelectorAll<HTMLElement>(".git-file-row")];
+    await clickBtn(rows[0] as HTMLElement, "Unstage");
+
+    expect(dispatches.filter((d) => d.name === "unstage").map((d) => d.args)).toEqual([
+      { repo: "demo", files: ["b.ts", "a.ts", "d.ts"] },
+      { repo: "demo", files: ["b.ts", "a.ts"] },
+    ]);
+  });
+});
+
 describe("Discard all", () => {
   it("discards the unstaged group only, and sends each path once", async () => {
     // Only unstaged entries, so a partially-staged path goes out once.
@@ -1080,6 +1100,14 @@ describe("a repository whose status could not be read", () => {
         .map((b) => b.textContent)
         .filter((t) => /Pull|Stash|Commit/.test(t ?? "")),
     ).toEqual([]);
+  });
+
+  it("offers no branch switch, and shows the error without opening the section", async () => {
+    const mount = await paintRepos([repo([], { unreadable: true, has_dirty: false })]);
+    const header = mount.querySelector<HTMLElement>(".git-repo-section-header");
+    expect(header?.querySelector("[data-branch-trigger]")).toBeNull();
+    expect(header?.textContent).toContain("status unreadable");
+    expect(header?.getAttribute("aria-expanded")).toBe("true");
   });
 });
 
