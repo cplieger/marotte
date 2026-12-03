@@ -79,7 +79,7 @@ func TranslateRolesContractTest(t *testing.T, newRoles func(t *testing.T) *trans
 
 	t.Run("turns_runs_and_lines_are_wired", func(t *testing.T) {
 		r := newRoles(t)
-		if r.Turns.TurnFoldTarget(t.Context(), "c1") == nil {
+		if r.Turns.TurnFoldTarget(t.Context(), "c1", "") == nil {
 			t.Error("Turns.TurnFoldTarget returned nil")
 		}
 		if _, ok := r.Turns.OwnTurn("no-such-chat"); ok {

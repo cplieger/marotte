@@ -346,8 +346,7 @@ func (p *EntryProjection) ingestAgentText(raw json.RawMessage, kind marotte.Entr
 		return
 	}
 	p.flushUser()
-	p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
-	p.noteFrameTurn(c.Meta.Kiro.TurnID)
+	p.ensureFrameTurn(c.Meta.Kiro.TurnID)
 	p.fileWake(&c.Meta)
 	lane := c.Meta.Kiro.AgentSubtaskID
 	p.lane = lane
@@ -380,8 +379,17 @@ func (p *EntryProjection) ingestAgentText(raw json.RawMessage, kind marotte.Entr
 	p.extendSay(kind, sayID, lane, replayTS(c.Meta.Kiro.Timestamp), text)
 }
 
-// noteFrameTurn takes a content frame's KAS turn id as the open turn's when no bracket named one.
-func (p *EntryProjection) noteFrameTurn(turnID string) {
+// ensureFrameTurn opens the turn a content frame of KAS turn turnID lands in. Content naming another KAS turn than
+// a closed or bracketless newest turn opens its own, so a late bracket for it is adopted (adoptBracket) and the
+// content never lands under the turn before it; an open bracket keeps its content.
+func (p *EntryProjection) ensureFrameTurn(turnID string) {
+	switch {
+	case p.prompt != nil:
+		p.openTurn()
+	case p.cur == nil || (turnID != "" && p.curKASTurn != "" && turnID != p.curKASTurn && (p.closed || !p.bracketed)):
+		p.openTurnAt(turnID, 0)
+		return
+	}
 	if !p.bracketed && !p.closed && p.curKASTurn == "" {
 		p.curKASTurn = turnID
 	}
@@ -506,8 +514,7 @@ func (p *EntryProjection) ingestToolCall(raw json.RawMessage) {
 		return
 	}
 	p.flushUser()
-	p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
-	p.noteFrameTurn(tc.Meta.Kiro.TurnID)
+	p.ensureFrameTurn(tc.Meta.Kiro.TurnID)
 	p.fileWake(&tc.Meta)
 	ts := p.frameTS(tc.Meta.Kiro.Timestamp)
 	// The live path's own builder, so one frame decodes one way.

@@ -1893,12 +1893,16 @@ func (bc *bridgeCoordinator) abandonInFlightTurn(ctx context.Context, chatID mar
 }
 
 // WireTurnStart handles the engine's turn_start bracket: it binds the sent prompt turn whose id the bracket's tag
-// echoes, closes the own turn the bracket supersedes (bindPending), or opens a wire_turn_start turn.
+// echoes, or the wire turn its content opened under the same KAS turn, closes the own turn the bracket supersedes
+// (bindPending), or opens a wire_turn_start turn.
 func (bc *bridgeCoordinator) WireTurnStart(ctx context.Context, chatID marotte.ChatID, frame translate.TurnStartFrame) {
-	bound, lost := bc.turns.bindPending(ctx, chatID, frame.Tag)
+	bound, adopted, lost := bc.turns.bindPending(ctx, chatID, frame)
 	for lost != nil {
 		bc.finalizeTurn(ctx, chatID, &turnClose{Closer: closerBracketLost, Turn: lost.ID, Claimed: lost})
-		bound, lost = bc.turns.bindPending(ctx, chatID, frame.Tag)
+		bound, adopted, lost = bc.turns.bindPending(ctx, chatID, frame)
+	}
+	if adopted {
+		return
 	}
 	if bound != "" {
 		if bc.steerTurnBound != nil {
@@ -1916,12 +1920,12 @@ func (bc *bridgeCoordinator) WireTurnEnd(ctx context.Context, chatID marotte.Cha
 }
 
 // TurnFoldTarget returns the accumulator the chat's own frames fold into, opening a
-// wire_turn_start turn when none is open; nil when refused. Never for a step frame.
-func (bc *bridgeCoordinator) TurnFoldTarget(ctx context.Context, chatID marotte.ChatID) *turnlog.Turn {
+// wire_turn_start turn under kasTurn when none is open; nil when refused. Never for a step frame.
+func (bc *bridgeCoordinator) TurnFoldTarget(ctx context.Context, chatID marotte.ChatID, kasTurn string) *turnlog.Turn {
 	if log, ok := bc.turns.foldTarget(chatID); ok {
 		return log
 	}
-	t := bc.openWireTurn(ctx, chatID, "", false)
+	t := bc.openWireTurn(ctx, chatID, kasTurn, false)
 	if t == nil {
 		return nil
 	}

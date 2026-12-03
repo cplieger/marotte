@@ -98,7 +98,7 @@ func (t *Translator) handleSteeringInclusion(ctx context.Context, chatID marotte
 	if len(docs) == 0 {
 		return
 	}
-	turn, sc, ok := t.foldTarget(ctx, chatID, attr)
+	turn, sc, ok := t.foldTarget(ctx, chatID, attr, k.TurnID)
 	if !ok {
 		return
 	}

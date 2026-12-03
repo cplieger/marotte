@@ -15,10 +15,11 @@ type turnAccess interface {
 	// that may fold into a turn but must never start one.
 	OwnTurn(chatID marotte.ChatID) (*turnlog.Turn, bool)
 	// TurnFoldTarget returns the chat's own open turn, opening a wire_turn_start
-	// turn when none is open. Nil when the open was refused (a dead ctx, a write
-	// error), and the caller drops the frame. Never called with a step frame: a
-	// step's content is the run log's.
-	TurnFoldTarget(ctx context.Context, chatID marotte.ChatID) *turnlog.Turn
+	// turn under kasTurn (the frame's KAS turn id, "" when it names none) when none
+	// is open. Nil when the open was refused (a dead ctx, a write error), and the
+	// caller drops the frame. Never called with a step frame: a step's content is
+	// the run log's.
+	TurnFoldTarget(ctx context.Context, chatID marotte.ChatID, kasTurn string) *turnlog.Turn
 	// PromptTurn returns the chat's prompt-class turn awaiting or holding its
 	// bracket, the one a turn_bind joins; false when none is open.
 	PromptTurn(chatID marotte.ChatID) (*turnlog.Turn, bool)

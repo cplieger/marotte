@@ -61,7 +61,7 @@ func (t *Translator) handleHookUpdate(ctx context.Context, chatID marotte.ChatID
 	}
 	call := hookToolCall(h, time.Now().UnixMilli(), t.workDir, t.hookTriggers)
 	entry := marotte.EntryToolCallOf(&call)
-	turn, sc, ok := t.foldTarget(ctx, chatID, attr)
+	turn, sc, ok := t.foldTarget(ctx, chatID, attr, "")
 	if !ok {
 		if attr.Step {
 			t.lateStepHook(ctx, attr, subtask, &entry)

@@ -284,7 +284,7 @@ func (d *baseDeps) OwnTurn(chatID marotte.ChatID) (*turnlog.Turn, bool) {
 	return t, t != nil && !d.turns.closed(t)
 }
 
-func (d *baseDeps) TurnFoldTarget(_ context.Context, chatID marotte.ChatID) *turnlog.Turn {
+func (d *baseDeps) TurnFoldTarget(_ context.Context, chatID marotte.ChatID, _ string) *turnlog.Turn {
 	d.folds = append(d.folds, foldRecord{chat: chatID})
 	return d.turns.chatTurn(chatID)
 }

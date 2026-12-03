@@ -34,7 +34,7 @@ func (t *Translator) HandleToolCall(ctx context.Context, chatID marotte.ChatID, 
 		t.internalCalls.add(tc.ToolCallID, chatID)
 		return
 	}
-	turn, sc, ok := t.foldTarget(ctx, chatID, attr)
+	turn, sc, ok := t.foldTarget(ctx, chatID, attr, tc.Meta.Kiro.TurnID)
 	if !ok {
 		return
 	}
