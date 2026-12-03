@@ -367,7 +367,7 @@ export interface Session {
   /** The SERVER'S LAST STATEMENT about whether this chat has its OWN turn open (the single-chat GET's
    *  `live`, from the turn registry). Not a second `thinking`, which is client memory starting false.
    *  OPTIONAL: forgotten, not written false, when the GET omits it. store.ts `turnLive` then uses the log;
-   *  `botTurnLive` uses the handshake when the log has no open turn. */
+   *  `botTurnLive` uses the newer of the valid page statement and the handshake. */
   turn_open?: boolean;
   /** The `handshake-busy.ts` stamp of the statement `turn_open` holds: a page's GET start, a close's arrival. */
   turn_open_at?: number;

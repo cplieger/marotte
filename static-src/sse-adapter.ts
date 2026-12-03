@@ -137,6 +137,11 @@ function onLifecycle(ev: LifecycleEvent): void {
       helloFresh = !ev.resumed;
       console.debug("[sse]", JSON.stringify(ev));
       return;
+    case "port_repaired":
+      // A repaired port missed frames, and the host may release its run after this record: no keep stands.
+      helloRunOwed = null;
+      console.debug("[sse]", JSON.stringify(ev));
+      return;
     case "worker_spawned":
     case "worker_recovered":
     case "worker_unavailable":
@@ -603,10 +608,15 @@ async function tabRevalidate(ctx: TabRevalidateContext): Promise<void> {
   rereadHeldRuns();
   // A full run carrying a verdict is the host's must_refetch (`profileRevalidate`), which voids the handshake.
   const refetched = ctx.full && ctx.changed !== undefined;
-  const keepsConnection = ctx.cause === "hello" && !refetched && helloRunOwed === ctx.generation;
+  // The first run of the owed generation is the connection's own run, whatever its cause: the stream's
+  // queue can hand a queued hello slot a later wake's cause. Only a hello cause keeps the line.
+  const owed = helloRunOwed === ctx.generation;
+  const keepsConnection = ctx.cause === "hello" && !refetched && owed;
+  if (owed) {
+    helloRunOwed = null;
+  }
   if (ctx.cause === "hello") {
     helloRunSeen = ctx.generation;
-    helloRunOwed = null;
   }
   const versions = versionMap();
   const dropped = ctx.epoch === null ? 0 : versions.bind(ctx.epoch);

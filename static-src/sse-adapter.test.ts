@@ -441,7 +441,7 @@ describe("which reconcile keeps the latest connection's handshake", () => {
     expect(await keeps()).toBe(false);
   });
 
-  it("keeps nothing for a hello run of a connection whose hello resumed: that run is a repair or a retry", async () => {
+  it("keeps nothing for a hello run after a resumed hello", async () => {
     init(
       (evt) => {
         seen.push(evt);
@@ -454,6 +454,19 @@ describe("which reconcile keeps the latest connection's handshake", () => {
     markHydrated();
     conn?.frame(connectedFrame);
     await until(() => seen.some((e) => e.type === "connected"), "the connected frame");
+    expect(await keeps()).toBe(false);
+  });
+
+  it("keeps nothing for a later hello run when the connection's own run reached the tab under a wake's cause", async () => {
+    // The stream's queue can hand a queued hello slot a later wake's cause.
+    await connected();
+    expect(await keeps({ cause: "online", full: false, changed: [], removed: [] })).toBe(undefined);
+    expect(await keeps()).toBe(false);
+  });
+
+  it("keeps nothing after the host repaired this tab's port: the repair forfeits the keep", async () => {
+    await connected();
+    _lifecycleForTest({ kind: "port_repaired" });
     expect(await keeps()).toBe(false);
   });
 
