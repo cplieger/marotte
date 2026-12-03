@@ -1372,3 +1372,92 @@ func TestJobNoticeIsNotASteer(t *testing.T) {
 		t.Errorf("job_ended = %+v, want completed card %s with the notice's description", got, jobCallID)
 	}
 }
+
+// replayedRefusalFrames are the create and update kiro-cli 3.8.0's session/load replays for an invoke_sub_agent a
+// PreToolUse hook refused, recorded over ACP: the create is already failed and stamps no subtask.
+func replayedRefusalFrames(t *testing.T, output string) [][2]any {
+	t.Helper()
+	input := map[string]any{"name": "semantic_reviewer", "prompt": "Reply with the single word: pong"}
+	return [][2]any{
+		{marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+			"toolCallId": "toolu_refused", "title": "Invoke Agent", "kind": "other", "status": "failed",
+			"rawInput": input,
+			"_meta":    map[string]any{"kiro": map[string]any{"timestamp": "2026-12-03T00:52:50.220Z", "replay": true}},
+		})},
+		{marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
+			"toolCallId": "toolu_refused", "status": "failed", "rawOutput": output,
+			"_meta": map[string]any{"kiro": map[string]any{"timestamp": "2026-12-03T00:52:50.220Z", "replay": true}},
+		})},
+	}
+}
+
+// TestEntryProjection_FilesAHookRefusedCallAsTheLiveChatDoes pins that a replayed hook-refused call is filed as the
+// live fold files its bare update: one ordinary call with no subtask and a failed result carrying the refusal.
+func TestEntryProjection_FilesAHookRefusedCallAsTheLiveChatDoes(t *testing.T) {
+	var live map[string]any
+	if err := json.Unmarshal(refusedDelegateUpdate(t), &live); err != nil {
+		t.Fatal(err)
+	}
+	turns := entryProject(replayedRefusalFrames(t, live["rawOutput"].(string)))
+	var calls []marotte.Entry
+	var results []marotte.EntryToolResult
+	for i := range turns {
+		for _, e := range turns[i].Entries {
+			switch e.Kind {
+			case marotte.EntryKindToolCall:
+				calls = append(calls, e)
+			case marotte.EntryKindToolResult:
+				results = append(results, decodePayload[marotte.EntryToolResult](t, &e))
+			}
+		}
+	}
+	if len(calls) != 1 || len(results) != 1 {
+		t.Fatalf("projected %d tool_call and %d tool_result entries, want 1 of each:\n%s", len(calls), len(results), dumpTurns(turns))
+	}
+	call := decodePayload[marotte.EntryToolCall](t, &calls[0])
+	res := results[0]
+	marotte.StampToolResult(&res, &call)
+
+	tr, _, _, events, chatID := primeToolCall(t)
+	tr.HandleToolCallUpdate(t.Context(), chatID, refusedDelegateUpdate(t), FrameAttribution{})
+	var liveCall marotte.Entry
+	var liveRes marotte.EntryToolResult
+	for _, e := range *events {
+		if p, ok := e.Payload.(marotte.EntryAppendedPayload); ok {
+			switch p.Entry.Kind {
+			case marotte.EntryKindToolCall:
+				liveCall = p.Entry
+			case marotte.EntryKindToolResult:
+				liveRes = decodePayload[marotte.EntryToolResult](t, &p.Entry)
+			}
+		}
+	}
+	liveTool := decodePayload[marotte.EntryToolCall](t, &liveCall)
+
+	if calls[0].ID != liveCall.ID || calls[0].Lane != liveCall.Lane {
+		t.Errorf("tool_call id, lane = %q, %q; live %q, %q", calls[0].ID, calls[0].Lane, liveCall.ID, liveCall.Lane)
+	}
+	if call.AgentSubtaskID != "" || liveTool.AgentSubtaskID != "" {
+		t.Errorf("tool_call subtask = %q, live %q; want none", call.AgentSubtaskID, liveTool.AgentSubtaskID)
+	}
+	if call.Title != "Invoke Agent" || string(call.Input) != `{"name":"semantic_reviewer","prompt":"Reply with the single word: pong"}` {
+		t.Errorf("tool_call title %q input %s, want the replayed create's", call.Title, call.Input)
+	}
+	if res.Status != marotte.ToolFailed || res.HookRefusal == nil || liveRes.HookRefusal == nil ||
+		*res.HookRefusal != *liveRes.HookRefusal {
+		t.Errorf("tool_result status %q hook refusal %+v, want failed with the live refusal %+v", res.Status, res.HookRefusal, liveRes.HookRefusal)
+	}
+}
+
+// TestEntryProjection_DropsASettledCallNoHookRefused pins that a replayed create already settled, whose update no
+// hook refused, still files nothing.
+func TestEntryProjection_DropsASettledCallNoHookRefused(t *testing.T) {
+	turns := entryProject(replayedRefusalFrames(t, "Sub-agent execution failed: Too many requests."))
+	for i := range turns {
+		for _, e := range turns[i].Entries {
+			if e.Kind == marotte.EntryKindToolCall || e.Kind == marotte.EntryKindToolResult {
+				t.Errorf("projected a %s entry for a settled call no hook refused", e.Kind)
+			}
+		}
+	}
+}

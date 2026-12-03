@@ -44,7 +44,7 @@
       "terminal": true,
       "sites": [
         "internal/chat/entrylog.go:1136",
-        "internal/translate/projection_entries.go:759",
+        "internal/translate/projection_entries.go:800",
         "internal/translate/streaming_tools.go:563",
         "internal/translate/wire_enums.go:36",
         "internal/turnlog/turnlog.go:947"
@@ -59,7 +59,7 @@
       "terminal": true,
       "sites": [
         "internal/translate/hook_status.go:120",
-        "internal/translate/projection_entries.go:761",
+        "internal/translate/projection_entries.go:802",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34",
         "internal/turnlog/turnlog.go:951"
@@ -171,12 +171,17 @@
       "status": "failed"
     },
     {
-      "site": "internal/translate/projection_entries.go:759",
+      "site": "internal/translate/projection_entries.go:457",
+      "form": "compare",
+      "status": "failed"
+    },
+    {
+      "site": "internal/translate/projection_entries.go:800",
       "form": "status_field",
       "status": "aborted"
     },
     {
-      "site": "internal/translate/projection_entries.go:761",
+      "site": "internal/translate/projection_entries.go:802",
       "form": "status_field",
       "status": "completed"
     },

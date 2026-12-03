@@ -90,6 +90,8 @@ type EntryProjection struct {
 	// fixed at the create frame; callOrder is the order the turn's close aborts them
 	// in.
 	calls map[string]string
+	// heldCreates are the turn's settled, never-asked creates, held for a hook refusal's update to file.
+	heldCreates map[string]*acpToolCallWire
 	// jobCalls are the unsettled calls KAS moved into a background job, which the close seals as
 	// the live closer does (turnlog.closedResult).
 	jobCalls map[string]*marotte.BackgroundJob
@@ -144,7 +146,10 @@ type EntryProjection struct {
 // NewEntryProjection returns an empty EntryProjection. newID mints unique ids for the bracket
 // entries and id-less deltas (injected for determinism); workDir relativizes diff paths.
 func NewEntryProjection(newID func() string, workDir string) *EntryProjection {
-	return &EntryProjection{newID: newID, workDir: workDir, compactAt: -1, jobCards: map[string]string{}}
+	return &EntryProjection{
+		newID: newID, workDir: workDir, compactAt: -1,
+		jobCards: map[string]string{}, heldCreates: map[string]*acpToolCallWire{},
+	}
 }
 
 func (p *EntryProjection) relPath(ref string) string {
@@ -414,29 +419,58 @@ func (p *EntryProjection) ingestToolCall(raw json.RawMessage) {
 	}
 	// KAS announces a call live only once it runs or awaits approval, and replays the state it recorded
 	// at that moment: one replayed already settled reached the live chat as a bare update, which the
-	// live fold drops, so its update finds no call here either. A call that asked was on the live chat
-	// with its ask, though KAS records it only once it settled.
+	// live fold drops unless a PreToolUse hook refused it, so the create is held for that refusal's
+	// update and dropped otherwise. A call that asked was on the live chat with its ask, though KAS
+	// records it only once it settled.
 	if tc.Status.Terminal() && !p.facts.footer.Asked(tc.ToolCallID) {
+		p.heldCreates[tc.ToolCallID] = &tc
 		return
 	}
-	p.flushUser()
-	p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
-	ts := p.frameTS(tc.Meta.Kiro.Timestamp)
-	// The live path's own builder, so one frame decodes one way.
-	wire := toolCallFromWire(&tc, "",
-		parseToolContent(p.relPath, tc.ToolCallID, tc.Content), ts)
-	call := marotte.EntryToolCallOf(&wire)
 	lane := tc.Meta.Kiro.AgentSubtaskID
+	subtask := ""
 	if tc.Meta.Kiro.Kind == subagentInvocationKind {
 		// An invocation is filed in the ISSUER's lane; its stamp (the DELEGATE's uuid) keys the
 		// delegate's own lane.
-		lane = p.lane
-		call.AgentSubtaskID = tc.Meta.Kiro.AgentSubtaskID
+		lane, subtask = p.lane, tc.Meta.Kiro.AgentSubtaskID
 	}
+	p.fileCall(&tc, lane, subtask)
+}
+
+// fileCall files a replayed create in lane, with the live path's own builder so one frame decodes one way.
+func (p *EntryProjection) fileCall(tc *acpToolCallWire, lane, subtask string) {
+	p.flushUser()
+	p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
+	ts := p.frameTS(tc.Meta.Kiro.Timestamp)
+	wire := toolCallFromWire(tc, "", parseToolContent(p.relPath, tc.ToolCallID, tc.Content), ts)
+	call := marotte.EntryToolCallOf(&wire)
+	call.AgentSubtaskID = subtask
 	// A laned entry seals its own lane first.
 	p.sealLane(lane)
 	p.trackCall(tc.ToolCallID, lane)
 	p.appendEntry(marotte.EntryKindToolCall, tc.ToolCallID, lane, ts, call)
+}
+
+// fileHookRefusal files the call of a failed update a PreToolUse hook refused, from its held create when the replay
+// sent one, as the live fileUnannouncedRefusal does: an ordinary call with no subtask, in its stamp's lane or, for an
+// invocation, the issuer's. It reports the call's lane, or false for an update no hook refused.
+func (p *EntryProjection) fileHookRefusal(tu *acpToolCallUpdateWire, held *acpToolCallWire, output string) (string, bool) {
+	if tu.Status != marotte.ToolFailed || marotte.HookRefusalOf(output) == nil {
+		return "", false
+	}
+	create := held
+	if create == nil {
+		create = &acpToolCallWire{
+			ToolCallID: tu.ToolCallID, Title: tu.Title, Kind: tu.Kind, Status: tu.Status,
+			RawInput: tu.RawInput, Locations: tu.Locations, Meta: tu.Meta,
+		}
+	}
+	// An invocation's stamp is the refused call's own id, which names no delegate.
+	lane := create.Meta.Kiro.AgentSubtaskID
+	if create.Meta.Kiro.Kind == subagentInvocationKind {
+		lane = p.lane
+	}
+	p.fileCall(create, lane, "")
+	return lane, true
 }
 
 // A non-terminal update leaves the call open for the close's abort rule.
@@ -447,6 +481,8 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 	}
 	tu.gate()
 	tu.ToolCallID = strings.TrimSuffix(tu.ToolCallID, replayInvocationSuffix)
+	held := p.heldCreates[tu.ToolCallID]
+	delete(p.heldCreates, tu.ToolCallID)
 	if !tu.Status.Terminal() {
 		if job := jobFrom(tu.Meta.Kiro.Job); job != nil {
 			if _, known := p.calls[tu.ToolCallID]; known {
@@ -456,22 +492,26 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 		}
 		return
 	}
+	content := updateContent(p.relPath, &tu)
+	output := toolUpdateOutput("", tu.Status, &tu, content)
 	lane, known := p.calls[tu.ToolCallID]
 	if !known {
-		// No create in this turn (dropped as internal or settled, or malformed): nothing to settle.
-		return
+		// No create in this turn (dropped as internal or settled, or malformed): nothing to settle, unless a
+		// hook refused it.
+		if lane, known = p.fileHookRefusal(&tu, held, output); !known {
+			return
+		}
 	}
 	if stamp := tu.Meta.Kiro.AgentSubtaskID; stamp != "" && stamp != lane {
 		// The call's lane is fixed at the create frame; the replayed update carries no stamp.
 		slog.Warn("entry projection: tool_call_update lane disagrees with its call's lane",
 			"turn", p.curID, "tool_call", tu.ToolCallID, "call_lane", lane, "update_lane", stamp)
 	}
-	content := updateContent(p.relPath, &tu)
 	res := marotte.EntryToolResult{
 		Title:      displayText(tu.Title),
 		Kind:       tu.Kind,
 		Status:     tu.Status,
-		Output:     toolUpdateOutput("", tu.Status, &tu, content),
+		Output:     output,
 		TerminalID: content.terminalID,
 		Diffs:      content.diffs,
 		Locations:  tu.Locations,
@@ -693,6 +733,7 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	p.minted = map[string]bool{}
 	p.laneOpen = map[string]laneSay{}
 	p.calls = map[string]string{}
+	p.heldCreates = map[string]*acpToolCallWire{}
 	p.jobCalls = map[string]*marotte.BackgroundJob{}
 	p.callOrder = nil
 	p.lane = ""
