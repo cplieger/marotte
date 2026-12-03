@@ -93,7 +93,7 @@ type ExitInfo struct {
 	// StderrCause is the cause kiro-cli's last stderrWindow stderr lines name, "" for none (stderrCausePriority).
 	StderrCause stderrCause
 	// StderrLast is the newest window line naming StderrCause, credentials redacted, sanitized to one line and capped;
-	// "" with no cause, so no unrecognised stderr text reaches the browser.
+	// "" with no cause, so only a line naming a cause, redacted, reaches the browser.
 	StderrLast string
 	// SidecarSignal is the signal that ended the kiro-cli process before marotte signalled it, from a signalled wait
 	// status or the 128+N exit kiro-cli makes of a signal it catches (SIGTERM is 143); 0 when none did.

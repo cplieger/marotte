@@ -1378,7 +1378,10 @@ export interface EngineExit {
    * relay_write_timeout; "" when they prove none.
    */
   cause?: string;
-  /** LastLine is kiro-cli's last non-empty stderr line, sanitized to one line and capped; "" when it wrote none. */
+  /**
+   * LastLine is the newest stderr line naming Cause, credentials redacted, sanitized to one line and capped; ""
+   * when Cause is.
+   */
   last_line?: string;
 }
 
