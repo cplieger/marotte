@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -3602,6 +3603,31 @@ func TestHandleDiscard_DiscardsMixedConflictsInOneBatch(t *testing.T) {
 	}
 	if st := runGitOut(t, dir, "status", "--porcelain=v2", "--ignored"); st != "" {
 		t.Errorf("status after the discard:\n%s\nwant a clean tree", st)
+	}
+}
+
+// A commit from the page runs the repository's hooks with git's ordinary pathspecs, so a hook that
+// picks files by a glob still sees them.
+func TestHandleCommit_HooksKeepGlobPathspecs(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	hook := filepath.Join(dir, ".git", "hooks", "pre-commit")
+	script := "#!/bin/sh\ngit diff --cached --name-only -- '*.go' > \"$(git rev-parse --git-dir)/hook.out\"\n"
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(hook, []byte(script), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFileT(t, dir, "a.go", "package a\n")
+	runGit(t, dir, "add", "a.go")
+	h := newTestHandler(t, dir)
+	got := postClaim(t, h.handleCommit, "/api/git/commit", map[string]any{"message": "m", "snapshot": snapshotOf(t, dir)})
+	if strings.Contains(got, `"error"`) {
+		t.Fatalf("commit: %s", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ".git", "hook.out")); string(b) != "a.go\n" {
+		t.Errorf("the pre-commit hook's glob saw %q, want a.go", b)
 	}
 }
 

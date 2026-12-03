@@ -79,12 +79,23 @@ func discardConflicted(ctx context.Context, dir string, paths []string) []string
 		return err == nil
 	}
 	if len(inHEAD) > 0 {
-		run(subCheckout, append([]string{subCheckout, refHEAD, "--"}, inHEAD...)...)
+		run(subCheckout, append([]string{subCheckout, refHEAD, "--"}, literalPaths(inHEAD)...)...)
 	}
-	if len(notInHEAD) > 0 && run(subReset, append([]string{subReset, "-q", refHEAD, "--"}, notInHEAD...)...) {
-		run(subClean, append([]string{subClean, "-f", "-x", "--"}, notInHEAD...)...)
+	if len(notInHEAD) > 0 && run(subReset, append([]string{subReset, "-q", refHEAD, "--"}, literalPaths(notInHEAD)...)...) {
+		run(subClean, append([]string{subClean, "-f", "-x", "--"}, literalPaths(notInHEAD)...)...)
 	}
 	return errs
+}
+
+// literalPaths marks each repository path as a literal pathspec, so a name such as '*.txt' matches
+// only itself. Per argument, not GIT_LITERAL_PATHSPECS: git hands its environment to the
+// repository's hooks, whose own globs would then match nothing.
+func literalPaths(paths []string) []string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = ":(literal)" + p
+	}
+	return out
 }
 
 // unlisted reports whether f's path, or its rename origin, is not valid UTF-8, which JSON cannot carry.
@@ -165,7 +176,7 @@ func (h *Handler) handleStage(w http.ResponseWriter, r *http.Request) {
 	dir := h.repoDir(body.Repo)
 	defer h.locks.lock(dir)()
 	slog.Info("git stage", "repo", body.Repo, "files", len(files))
-	args := append([]string{subAdd, "--"}, files...)
+	args := append([]string{subAdd, "--"}, literalPaths(files)...)
 	if out, err := gitCmd(r.Context(), dir, args...); err != nil {
 		httpserver.WriteJSON(w, httpreply.ErrorJSON(clientBlock(out)))
 		return
@@ -193,7 +204,7 @@ func (h *Handler) handleUnstage(w http.ResponseWriter, r *http.Request) {
 	dir := h.repoDir(body.Repo)
 	defer h.locks.lock(dir)()
 	slog.Info("git unstage", "repo", body.Repo, "files", len(files))
-	args := append([]string{subReset, refHEAD, "--"}, files...)
+	args := append([]string{subReset, refHEAD, "--"}, literalPaths(files)...)
 	if out, err := gitCmd(r.Context(), dir, args...); err != nil {
 		httpserver.WriteJSON(w, httpreply.ErrorJSON(clientBlock(out)))
 		return
@@ -239,14 +250,14 @@ func (h *Handler) handleDiscard(w http.ResponseWriter, r *http.Request) {
 		errs = append(errs, discardConflicted(ctx, dir, conflicted)...)
 	}
 	if len(tracked) > 0 {
-		args := append([]string{subCheckout, "--"}, tracked...)
+		args := append([]string{subCheckout, "--"}, literalPaths(tracked)...)
 		if out, err := gitCmd(ctx, dir, args...); err != nil {
 			slog.Warn("git discard checkout failed", "repo", body.Repo, "count", len(tracked), "error", err, "out", logField(out))
 			errs = append(errs, subCheckout+": "+cmdFailure(out, err))
 		}
 	}
 	if len(untracked) > 0 {
-		args := append([]string{subClean, "-fd", "--"}, untracked...)
+		args := append([]string{subClean, "-fd", "--"}, literalPaths(untracked)...)
 		if out, err := gitCmd(ctx, dir, args...); err != nil {
 			slog.Warn("git discard clean failed", "repo", body.Repo, "count", len(untracked), "error", err, "out", logField(out))
 			errs = append(errs, subClean+": "+cmdFailure(out, err))

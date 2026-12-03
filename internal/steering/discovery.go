@@ -340,29 +340,29 @@ func parseHookDoc(data []byte) []HookEntry {
 	}
 	out := make([]HookEntry, 0, len(hooks))
 	for _, raw := range hooks {
-		var h struct {
-			Name    string `json:"name"`
-			Trigger string `json:"trigger"`
-			Action  struct {
-				Type    string `json:"type"`
-				Command string `json:"command"`
-				Prompt  string `json:"prompt"`
-			} `json:"action"`
-		}
-		// An entry of another shape decodes to its zero fields, as one decode of the document did.
-		_ = json.Unmarshal(raw, &h)
-		preview := h.Action.Command
-		if h.Action.Type == "agent" {
-			preview = h.Action.Prompt
+		// Exact keys, as KAS reads each field; an entry of another shape reads as empty fields.
+		var entry, action map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &entry)
+		_ = json.Unmarshal(entry["action"], &action)
+		preview := exactString(action, "command")
+		if exactString(action, "type") == "agent" {
+			preview = exactString(action, "prompt")
 		}
 		out = append(out, HookEntry{
-			Name:    defuse(h.Name),
-			Trigger: defuse(h.Trigger),
+			Name:    defuse(exactString(entry, "name")),
+			Trigger: defuse(exactString(entry, "trigger")),
 			Command: capPreview(defuse(preview)),
 			ID:      hookEntryID(raw),
 		})
 	}
 	return out
+}
+
+// exactString is m's string at exactly key k, "" when it is absent or not a string.
+func exactString(m map[string]json.RawMessage, k string) string {
+	var v string
+	_ = json.Unmarshal(m[k], &v)
+	return v
 }
 
 // HookRowName is the name the docs scan shows for a hook named name in hook file file: its
