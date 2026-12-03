@@ -87,6 +87,48 @@ func TestLexJS_ReportsASourceItCannotEnd(t *testing.T) {
 	}
 }
 
+// The lexical context decides what a token is, each case beside an ordinary call: a `/` after an object literal's or
+// a function expression's `}` divides, also inside a template substitution, while one after a block opens a regex; an
+// escaped identifier names its decoded name; a CR, a line separator, a string's CRLF continuation and a no-break
+// space end what they end.
+func TestLiteralArgKeys_ReadsTheCallsTheLexicalContextMakes(t *testing.T) {
+	src := `flag(r,"plain");let q={} / flag(r,"afterObject") / 2;h=function(){} / flag(r,"afterFunction") / 2;` +
+		"s=`${ {} / flag(r,\"inSubstitution\") / 2 }`;if(a){}/flag(r,\"ghostRegex\")/.test(s);" +
+		`fl\u0061g(r,"escapedName");` + "// c\rflag(r,\"afterCR\");// c\u2028flag(r,\"afterLS\");" +
+		"v=\"a\\\r\nb\";flag(r,\"afterContinuation\");x;\u00a0flag(r,\"afterNBSP\")"
+	want := []string{
+		"afterCR", "afterContinuation", "afterFunction", "afterLS", "afterNBSP", "afterObject", "escapedName",
+		"inSubstitution", "plain",
+	}
+	if got := literalArgKeys(t, src, "flag", 1); !slices.Equal(got, want) {
+		t.Errorf("literalArgKeys(%q) = %v, want %v", src, got, want)
+	}
+}
+
+// What the lexer cannot read for certain is an error beside an ordinary call: an HTML-like comment, a comment in a
+// script and code in a module; a `/` after a `}` that may close a block or an object; an escape or a character no
+// identifier holds.
+func TestLexJS_RejectsWhatItCannotReadForCertain(t *testing.T) {
+	for _, src := range []string{
+		"flag(r,\"plain\");<!-- flag(r,\"ghost\")",
+		"flag(r,\"plain\");\n  --> flag(r,\"ghost\")",
+		`flag(r,"plain");class A{}/flag(r,"x")/2`,
+		`flag(r,"plain");l:{}/flag(r,"x")/2`,
+		`flag(r,"plain");fl\x61g(r,"x")`,
+		`flag(r,"plain");fl\u006(r,"x")`,
+		"flag(r,\"plain\");x\u2192flag(r,\"x\")",
+	} {
+		if err := lexJS(src, func(jsToken) {}); err == nil {
+			t.Errorf("lexJS(%q) = nil, want an error", src)
+		}
+	}
+	for _, src := range []string{"a-->b;flag(r,\"plain\")", "a<!b;flag(r,\"plain\")"} {
+		if err := lexJS(src, func(jsToken) {}); err != nil {
+			t.Errorf("lexJS(%q) = %v, want nil", src, err)
+		}
+	}
+}
+
 // The 3.8.0 experiment-gate shape: the resolver reads the settingKey of each gate in the array it loops over, so a
 // gate the factory builds outside that array is read by nothing, and the key may sit beside other members. Only the
 // gate object's own property counts, under a quoted name too, never a nested object's.
