@@ -382,9 +382,14 @@ export default defineConfig({
       browserProject("browser-touch", ["**/*.touch.test.ts"], sharedExclude, { hasTouch: true }),
       // A real device scale: Chromium rounds text metrics to device pixels only under one, not under
       // `setDeviceScaleFactor`'s emulation, and some rows are off only at a ratio of 2.
-      browserProject("browser-align-dpr2", ["text-alignment.test.ts"], sharedExclude, {
-        deviceScaleFactor: 2,
-      }),
+      browserProject(
+        "browser-align-dpr2",
+        ["text-alignment.test.ts", "stream-caret-css.test.ts"],
+        sharedExclude,
+        {
+          deviceScaleFactor: 2,
+        },
+      ),
       ...(process.env["SCROLL_ENGINES"] === "1"
         ? [
             {
