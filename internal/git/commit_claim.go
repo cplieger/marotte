@@ -57,18 +57,12 @@ func onClaim(ctx context.Context, dir, snapshot string, act claimAction) (out st
 // underIndexLock runs act holding git's index lock, with env pointing git at a private copy of
 // the index that is installed when act succeeds. refused is act answering errClaimRefused.
 func underIndexLock(ctx context.Context, dir string, act func(env []string) (string, error)) (out string, refused bool, err error) {
-	return underIndexLockStaged(ctx, dir, func(env []string, _ func() error) (string, error) { return act(env) })
-}
-
-// underIndexLockStaged is underIndexLock handing act stage, which copies the private index into
-// the held index.lock, so a crash from then on leaves the new index where git's recovery expects it.
-func underIndexLockStaged(ctx context.Context, dir string, act func(env []string, stage func() error) (string, error)) (out string, refused bool, err error) {
 	tx, err := beginIndexTx(ctx, dir)
 	if err != nil {
 		return "", false, err
 	}
 	defer tx.release()
-	out, err = act([]string{"GIT_INDEX_FILE=" + tx.private}, tx.stage)
+	out, err = act([]string{"GIT_INDEX_FILE=" + tx.private})
 	if errors.Is(err, errClaimRefused) {
 		return out, true, nil
 	}
@@ -113,25 +107,6 @@ func beginIndexTx(ctx context.Context, dir string) (*indexTx, error) {
 		return nil, err
 	}
 	return tx, nil
-}
-
-// stage copies the private index into the lock file.
-func (tx *indexTx) stage() error {
-	src, err := os.Open(tx.private) // #nosec G304 -- the private copy this action made
-	if err != nil {
-		return err
-	}
-	defer func() { _ = src.Close() }()
-	if _, serr := tx.lock.Seek(0, io.SeekStart); serr != nil {
-		return serr
-	}
-	if terr := tx.lock.Truncate(0); terr != nil {
-		return terr
-	}
-	if _, cerr := io.Copy(tx.lock, src); cerr != nil {
-		return cerr
-	}
-	return tx.lock.Sync()
 }
 
 // install puts the private index in place (installIndex). Once the lock file holds it, a failure
@@ -200,23 +175,20 @@ func (e lockHoldsIndexError) Unwrap() error { return e.err }
 // pre-commit hook stages is part of the commit. refused is true when the claim no longer holds,
 // before or after git ran: nothing is published then, and an outside writer's HEAD is kept.
 func commitOnClaim(ctx context.Context, dir, snapshot, message string) (out string, refused bool, err error) {
-	return underIndexLockStaged(ctx, dir, func(env []string, stage func() error) (string, error) {
+	return underIndexLock(ctx, dir, func(env []string) (string, error) {
 		st, ok := claimedStatus(ctx, dir, snapshot)
 		if !ok {
 			return "", errClaimRefused
 		}
 		commitStarting(dir)
-		out, err := gitCmdEnv(ctx, dir, env, "commit", "-m", message)
+		out, summary, err := gitCmdEnvSplit(ctx, dir, env, "commit", "-m", message)
 		if err != nil {
 			return out, err
 		}
 		// From here the private index is git's index for whatever HEAD holds, as plain git leaves
-		// it: a crash leaves it in index.lock, and every answer below installs it, but the take-back.
-		if serr := stage(); serr != nil {
-			return out, keepIndexError{serr}
-		}
+		// it: every answer below installs it, but the take-back.
 		commitFinished(dir)
-		moved, err := headMovedUnder(ctx, dir, &st, out)
+		moved, err := headMovedUnder(ctx, dir, &st, summary)
 		if err != nil {
 			// The error names what happened; git's summary would read as a success.
 			return "", keepIndexError{err}
@@ -228,7 +200,8 @@ func commitOnClaim(ctx context.Context, dir, snapshot, message string) (out stri
 	})
 }
 
-// headMovedUnder reports whether the commit git made, named in its summary line out, has other
+// headMovedUnder reports whether the commit git made, named in its summary line in out (git's
+// stdout alone, which no hook writes to), has other
 // parents than the HEAD and MERGE_HEAD the claim checked: another writer moved HEAD before the
 // commit. The commit is then taken back by an expected-old update, which keeps that writer's HEAD.
 // A HEAD that is no longer that commit (a hook or another writer moved it after) is left alone

@@ -4,15 +4,18 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"os/exec"
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cplieger/go/textsafe"
@@ -328,6 +331,43 @@ func gitCmdEnv(ctx context.Context, dir string, env []string, args ...string) (s
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), gitWaitErr(err)
 }
+
+// gitCmdEnvSplit is gitCmdEnv also answering git's stdout alone: a hook's output goes to git's
+// stderr, so stdout holds only what git itself printed.
+func gitCmdEnvSplit(ctx context.Context, dir string, env []string, args ...string) (combined, stdout string, err error) {
+	if sub, ok := allowedSubcommand(args); !ok {
+		return "", "", fmt.Errorf("git: subcommand not allowed: %s", sub)
+	}
+	cmd := gitExec(ctx, dir, args...)
+	cmd.Env = append(cmd.Env, env...)
+	both := &interleaved{}
+	cmd.Stdout, cmd.Stderr = both.writer(true), both.writer(false)
+	err = gitWaitErr(cmd.Run())
+	return strings.TrimSpace(both.all.String()), both.stdout.String(), err
+}
+
+// interleaved collects a command's stdout and stderr in the order they arrive, and stdout alone.
+// os/exec copies the two pipes on separate goroutines, so the buffers are guarded.
+type interleaved struct {
+	all, stdout bytes.Buffer
+	mu          sync.Mutex
+}
+
+func (b *interleaved) writer(isStdout bool) io.Writer {
+	return writerFunc(func(p []byte) (int, error) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.all.Write(p)
+		if isStdout {
+			b.stdout.Write(p)
+		}
+		return len(p), nil
+	})
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // splitRemote extracts the host and repository path (no surrounding slash, no ".git") from an https
 // or scp-style remote, e.g. git@github.com:foo/bar.git → github.com, foo/bar. One parse for both

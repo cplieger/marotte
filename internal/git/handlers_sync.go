@@ -195,7 +195,11 @@ func dropStash(ctx context.Context, dir string, env []string, claim string) stri
 	if err != nil {
 		return "\nThe stash was applied, and another stash stored meanwhile was dropped: " + dropped
 	}
-	if list, lerr := gitCmd(ctx, dir, "stash", "list", "--format=%H"); lerr != nil || !strings.Contains(list, claim) {
+	list, lerr := gitCmd(ctx, dir, "stash", "list", "--format=%H")
+	if lerr != nil {
+		return "\nThe stash was applied; whether it was kept could not be read: " + cmdFailure(list, lerr)
+	}
+	if !strings.Contains(list, claim) {
 		return "\nThe stash was applied; another writer dropped it meanwhile."
 	}
 	return "\nThe stash was applied and kept: a newer one was stashed meanwhile."

@@ -72,7 +72,7 @@ func readStatusHashing(ctx context.Context, dir string, hashed map[int]bool) (po
 	}
 	st := parsePorcelainV2(raw)
 	st.mergeHeads = mergeHeads(dir)
-	facts, set, err := worktreeFacts(dir, st.Files, hashed)
+	facts, set, err := worktreeFacts(ctx, dir, st.Files, hashed)
 	if err != nil {
 		slog.Warn("git status: a changed path could not be read", "repo", logsafe.Field(dir), "error", logsafe.Field(err.Error()))
 		return porcelainStatus{Branch: headBranch(dir)}, err
@@ -133,7 +133,7 @@ var racyWindow = 2 * time.Second
 // picks it (hashedSet), or that it is gone. A file edited again after a status read moves them, so
 // the snapshot names the bytes the page showed. It answers the indexes it hashed. A stat failure
 // other than the path's absence is an error.
-func worktreeFacts(dir string, files []gitFile, hashed map[int]bool) (out []byte, set []int, err error) {
+func worktreeFacts(ctx context.Context, dir string, files []gitFile, hashed map[int]bool) (out []byte, set []int, err error) {
 	var buf []byte // one read buffer for every hashed file
 	now := time.Now()
 	n := -1
@@ -145,60 +145,96 @@ func worktreeFacts(dir string, files []gitFile, hashed map[int]bool) (out []byte
 		n++
 		out = append(out, f.Path...)
 		out = append(out, 0)
-		p := filepath.Join(dir, f.Path) // #nosec G703 -- a path git status listed under dir
-		info, lerr := worktreeLstat(p)
-		if errors.Is(lerr, fs.ErrNotExist) || errors.Is(lerr, syscall.ENOTDIR) {
-			out = append(out, '-')
-			continue
+		var hashedOne bool
+		out, hashedOne, err = appendFileFact(ctx, out, filepath.Join(dir, f.Path), hashed, n, now, &buf) // #nosec G703 -- a path git status listed under dir
+		if err != nil {
+			return nil, nil, err
 		}
-		if lerr != nil {
-			return nil, nil, lerr
-		}
-		out = strconv.AppendInt(out, info.Size(), 10)
-		out = append(out, ':')
-		out = strconv.AppendInt(out, info.ModTime().UnixNano(), 10)
-		if sys, ok := info.Sys().(*syscall.Stat_t); ok {
-			out = append(out, ':')
-			out = strconv.AppendUint(out, sys.Ino, 10)
-			// The change time moves on every write, even one that restores the mtime.
-			out = append(out, ':')
-			out = strconv.AppendInt(out, sys.Ctim.Nano(), 10)
-		}
-		hash := hashed[n]
-		if hashed == nil {
-			hash = info.Mode().IsRegular() && now.Sub(info.ModTime()) <= racyWindow
-		}
-		if hash {
+		if hashedOne {
 			set = append(set, n)
-			out = append(out, ':')
-			out = append(out, contentFact(p, info, &buf)...)
 		}
-		out = append(out, 0)
 	}
 	return out, set, nil
 }
 
-// contentFact is the hash of the whole regular file at p, info's file; "-" when it is
-// no longer that file or cannot be read. The open neither follows a link nor waits on a FIFO put in
-// its place. buf is the caller's read buffer, allocated on first use.
-func contentFact(p string, info os.FileInfo, buf *[]byte) string {
+// appendFileFact appends one listed path's facts (worktreeFacts) and reports whether it hashed
+// the path's content.
+func appendFileFact(ctx context.Context, out []byte, p string, hashed map[int]bool, n int, now time.Time, buf *[]byte) (facts []byte, hashedIt bool, err error) {
+	info, err := worktreeLstat(p)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return append(out, '-'), false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	out = appendStatFacts(out, info)
+	hash := hashed[n]
+	if hashed == nil {
+		hash = info.Mode().IsRegular() && now.Sub(info.ModTime()) <= racyWindow
+	}
+	if hash {
+		fact, herr := contentFact(ctx, p, info, buf)
+		if herr != nil {
+			return nil, false, herr
+		}
+		out = append(append(out, ':'), fact...)
+	}
+	return append(out, 0), hash, nil
+}
+
+// appendStatFacts appends info's size, modification time, inode and change time.
+func appendStatFacts(out []byte, info os.FileInfo) []byte {
+	out = strconv.AppendInt(out, info.Size(), 10)
+	out = append(out, ':')
+	out = strconv.AppendInt(out, info.ModTime().UnixNano(), 10)
+	if sys, ok := info.Sys().(*syscall.Stat_t); ok {
+		out = append(out, ':')
+		out = strconv.AppendUint(out, sys.Ino, 10)
+		// The change time moves on every write, even one that restores the mtime.
+		out = append(out, ':')
+		out = strconv.AppendInt(out, sys.Ctim.Nano(), 10)
+	}
+	return out
+}
+
+// contentFact is the hash of the whole regular file at p, info's file; "-" when it is no longer
+// that file or cannot be opened. The open neither follows a link nor waits on a FIFO put in its
+// place, and the read stops with ctx's error once ctx ends, which fails the status read. buf is the
+// caller's read buffer, allocated on first use.
+func contentFact(ctx context.Context, p string, info os.FileInfo, buf *[]byte) (string, error) {
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0) // #nosec G304 -- a path git status listed
 	if err != nil {
-		return "-"
+		return "-", nil
 	}
 	defer func() { _ = f.Close() }()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() || !os.SameFile(fi, info) {
-		return "-"
+	if fi, serr := f.Stat(); serr != nil || !fi.Mode().IsRegular() || !os.SameFile(fi, info) {
+		return "-", nil
 	}
 	if *buf == nil {
 		*buf = make([]byte, 32<<10)
 	}
 	sum := sha256.New()
-	// Bare Reader: *os.File's WriteTo would copy through a fresh buffer of its own per file.
-	if _, err := io.CopyBuffer(sum, struct{ io.Reader }{f}, *buf); err != nil {
-		return "-"
+	if _, err := io.CopyBuffer(sum, ctxReader{ctx, f}, *buf); err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "-", nil
 	}
-	return hex.EncodeToString(sum.Sum(nil)[:16])
+	return hex.EncodeToString(sum.Sum(nil)[:16]), nil
+}
+
+// ctxReader stops a read once ctx ends. A bare Reader too, so io.CopyBuffer uses the caller's
+// buffer rather than *os.File's WriteTo with a fresh one per file.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // statusSnapshotID names the tree one `git status` saw, from its raw bytes: HEAD's commit

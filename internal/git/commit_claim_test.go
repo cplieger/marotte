@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -318,14 +319,14 @@ func TestContentFact_NamesARecentFilesBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := contentFact(p, fi, new([]byte))
+	a := mustFact(t, p, fi)
 	f, err := os.OpenFile(p, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, _ = f.WriteAt([]byte("bbbb\n"), 0)
 	_ = f.Close()
-	if b := contentFact(p, fi, new([]byte)); a == "-" || b == "-" || a == b {
+	if b := mustFact(t, p, fi); a == "-" || b == "-" || a == b {
 		t.Errorf("content facts %q and %q, want two different hashes", a, b)
 	}
 	if err := os.Remove(p); err != nil {
@@ -335,7 +336,7 @@ func TestContentFact_NamesARecentFilesBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan string, 1)
-	go func() { done <- contentFact(p, fi, new([]byte)) }()
+	go func() { done <- mustFact(t, p, fi) }()
 	select {
 	case got := <-done:
 		if got != "-" {
@@ -363,14 +364,25 @@ func TestClaimedStatus_RehashesThePagesSetWhateverTheClock(t *testing.T) {
 		t.Error("the claim failed once the file aged out of the window, with nothing changed")
 	}
 	p := filepath.Join(dir, "README.md")
-	fi, _ := os.Stat(p)
+	fi, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every stat fact held still, as on a coarse clock, so only the content can refuse.
+	prevLstat := worktreeLstat
+	worktreeLstat = func(q string) (os.FileInfo, error) {
+		if q == p {
+			return fi, nil
+		}
+		return prevLstat(q)
+	}
+	t.Cleanup(func() { worktreeLstat = prevLstat })
 	f, err := os.OpenFile(p, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, _ = f.WriteAt([]byte("EDITED\n"), 0)
 	_ = f.Close()
-	_ = os.Chtimes(p, fi.ModTime(), fi.ModTime())
 	if _, ok := claimedStatus(t.Context(), dir, shown); ok {
 		t.Error("a same-size rewrite of a hashed file passed the claim")
 	}
@@ -410,31 +422,6 @@ func TestCommitOnClaim_KeepsWhatAPostCommitHookStages(t *testing.T) {
 	}
 	if st := runGitOut(t, dir, "status", "--porcelain"); st != "A  z.txt\n" {
 		t.Errorf("status = %q, want z.txt staged", st)
-	}
-}
-
-// Once git commit has run, index.lock holds the new index, so a crash leaves it where git's
-// recovery expects it.
-func TestCommitOnClaim_StagesTheNewIndexInTheLock(t *testing.T) {
-	dir := t.TempDir()
-	initFixtureRepo(t, dir)
-	writeFileT(t, dir, "a.txt", "a\n")
-	runGit(t, dir, "add", "a.txt")
-	var listed string
-	prev := commitFinished
-	commitFinished = func(dir string) {
-		cmd := exec.Command("git", "ls-files")
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(dir, ".git", "index.lock"))
-		b, _ := cmd.Output()
-		listed = string(b)
-	}
-	t.Cleanup(func() { commitFinished = prev })
-	if _, _, err := commitOnClaim(t.Context(), dir, snapshotOf(t, dir), "m"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(listed, "a.txt") {
-		t.Errorf("index.lock after git commit lists %q, want the new index", listed)
 	}
 }
 
@@ -564,14 +551,88 @@ func TestContentFact_HashesTheWholeFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := contentFact(p, fi, new([]byte))
+	a := mustFact(t, p, fi)
 	f, err := os.OpenFile(p, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, _ = f.WriteAt([]byte{1}, int64(len(data)-1))
 	_ = f.Close()
-	if b := contentFact(p, fi, new([]byte)); a == b {
+	if b := mustFact(t, p, fi); a == b {
 		t.Error("a change in the last byte kept the content fact")
+	}
+}
+
+func mustFact(t *testing.T, p string, fi os.FileInfo) string {
+	t.Helper()
+	fact, err := contentFact(t.Context(), p, fi, new([]byte))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fact
+}
+
+// A hook printing with no trailing newline does not hide git's summary: the commit is taken as
+// made, and a post-commit hook's own commit stays on the branch.
+func TestCommitOnClaim_ReadsTheSummaryPastAHookWithNoNewline(t *testing.T) {
+	t.Run("pre-commit", func(t *testing.T) {
+		dir := t.TempDir()
+		initFixtureRepo(t, dir)
+		writeFileT(t, dir, "a.txt", "a\n")
+		runGit(t, dir, "add", "a.txt")
+		writeHook(t, dir, "pre-commit", "printf 'checking...'")
+		if out, refused, err := commitOnClaim(t.Context(), dir, snapshotOf(t, dir), "m"); err != nil || refused {
+			t.Errorf("commit = %q, refused %v, %v", out, refused, err)
+		}
+	})
+	t.Run("post-commit commits", func(t *testing.T) {
+		dir := t.TempDir()
+		initFixtureRepo(t, dir)
+		writeFileT(t, dir, "a.txt", "a\n")
+		runGit(t, dir, "add", "a.txt")
+		writeHook(t, dir, "post-commit", `[ -e "$(git rev-parse --git-dir)/hooked" ] && exit 0
+touch "$(git rev-parse --git-dir)/hooked"
+echo v >> a.txt && git add a.txt && git -c user.email=t@x -c user.name=t commit -m bump && printf 'bumped'`)
+		_, refused, err := commitOnClaim(t.Context(), dir, snapshotOf(t, dir), "m")
+		if refused || err == nil {
+			t.Errorf("refused %v, %v; want an error naming the moved HEAD", refused, err)
+		}
+		if subj := runGitOut(t, dir, "log", "-1", "--format=%s"); subj != "bump\n" {
+			t.Errorf("HEAD's subject = %q, want the hook's bump kept", subj)
+		}
+	})
+}
+
+// The remove token holds from the confirm to the remove however long the reader takes.
+func TestReadLocalWork_TheTokenHoldsOverTime(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "edited\n")
+	now, err := readLocalWork(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := racyWindow
+	racyWindow = 0
+	t.Cleanup(func() { racyWindow = prev })
+	later, err := readLocalWork(t.Context(), dir)
+	if err != nil || later.Token != now.Token {
+		t.Errorf("token %q then %q (%v), want it unchanged", now.Token, later.Token, err)
+	}
+}
+
+// A content read stops once its context ends, and the status read fails rather than claiming.
+func TestContentFact_StopsWhenTheContextEnds(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "f")
+	writeFileT(t, dir, "f", "x\n")
+	fi, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := contentFact(ctx, p, fi, new([]byte)); err == nil {
+		t.Error("a cancelled read answered no error")
 	}
 }

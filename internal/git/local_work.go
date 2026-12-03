@@ -69,7 +69,9 @@ func (h *Handler) handleLocalWork(w http.ResponseWriter, r *http.Request) {
 // readLocalWork inventories dir. Any read that fails is an error: an inventory that missed
 // something would let the confirm promise less than the removal takes.
 func readLocalWork(ctx context.Context, dir string) (LocalWork, error) {
-	st, err := readStatus(ctx, dir)
+	// No content hash: the token must hold from the confirm to the remove whatever the clock
+	// does, and stat facts already catch new work.
+	st, err := readStatusHashing(ctx, dir, map[int]bool{})
 	if err != nil {
 		return LocalWork{}, err
 	}
