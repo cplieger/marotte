@@ -938,12 +938,15 @@ func (p *EntryProjection) sealJobEnds() {
 			continue
 		}
 		var res marotte.EntryToolResult
-		if json.Unmarshal(e.Payload, &res) != nil || res.Job == nil || p.jobEnds[res.Job.ID] == nil {
+		if json.Unmarshal(e.Payload, &res) != nil || res.Job == nil || res.Job.End == nil || p.jobEnds[res.Job.ID] == nil {
 			continue
 		}
 		if p.facts.endTs == 0 || replayTS(res.Job.End.EndedAt) <= p.facts.endTs {
-			p.fileJobEnd(i+1, p.jobEnds[res.Job.ID], e.Ts)
-			i++
+			// Another result naming the same job may hold its end: the row follows the result that carried it.
+			if held := p.jobEnds[res.Job.ID]; e.ID == marotte.ToolResultID(held.ToolCallID) {
+				p.fileJobEnd(i+1, held, e.Ts)
+				i++
+			}
 			continue
 		}
 		p.rewritePayload(i, marotte.EntryToolResult{

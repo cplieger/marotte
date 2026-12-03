@@ -955,6 +955,48 @@ func TestEntryProjection_AJobThatOutlivedItsTurnIsSealedAsLive(t *testing.T) {
 	}
 }
 
+// Two results in one turn can name the same job, and only one carries its end: the end row files after that
+// result, and the other result is left as KAS stored it.
+func TestEntryProjection_TwoResultsNamingOneJobFileOneEnd(t *testing.T) {
+	ended := map[string]any{"job": map[string]any{"id": "j1", "kind": "shell", "end": map[string]any{
+		"status": "completed", "startedAt": "2026-09-15T12:00:02.000Z", "endedAt": "2026-09-15T12:00:05.000Z",
+	}}}
+	running := map[string]any{"job": map[string]any{"id": "j1", "kind": "shell"}}
+	for _, endFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("end first %v", endFirst), func(t *testing.T) {
+			first, second := running, ended
+			endCall := "call-2"
+			if endFirst {
+				first, second, endCall = ended, running, "call-1"
+			}
+			turns := entryProject([][2]any{
+				turnStartFrame(t),
+				toolCallFrame(t, "call-1", nil),
+				toolUpdateFrame(t, "call-1", "completed", first),
+				toolCallFrame(t, "call-2", nil),
+				toolUpdateFrame(t, "call-2", "completed", second),
+				pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_end", map[string]any{
+					"turnEnd": map[string]any{"stopReason": "end_turn"}, "timestamp": "2026-09-15T12:00:10.000Z",
+				})),
+			})
+			ids := make([]string, 0, len(turns[0].Entries))
+			for _, e := range turns[0].Entries {
+				ids = append(ids, e.ID)
+			}
+			at := slices.Index(ids, marotte.ToolResultID(endCall))
+			ends := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id != marotte.JobEndedID("j1") })
+			if at < 0 || at+1 >= len(ids) || ids[at+1] != marotte.JobEndedID("j1") || len(ends) != 1 {
+				t.Fatalf("want j1's one end right after %s's result:\n%s", endCall, dumpTurns(turns))
+			}
+			var end marotte.EntryJobEnded
+			payloadOf(t, turns[0].Entries[at+1], &end)
+			if end.ToolCallID != endCall || end.End.Status != marotte.BackgroundJobCompleted {
+				t.Errorf("job_ended = %+v, want %s's completed end", end, endCall)
+			}
+		})
+	}
+}
+
 // The captured job outlived its turn and was cancelled at session close. KAS rewrote its result with the output
 // and end, and replays the end's notice without the output; the reload keeps both, as the live end row did, and
 // files the end from the result when the notice is missing.
