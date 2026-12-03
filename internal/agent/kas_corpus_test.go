@@ -119,7 +119,7 @@ func projectReplay(t *testing.T, lines []kasLine, workDir string) []translate.Pr
 	p := translate.NewEntryProjection(func() string {
 		n++
 		return fmt.Sprintf("P%d", n)
-	}, workDir).WithWakes()
+	}, workDir).ForChat()
 	for _, l := range lines {
 		f := l.frame(t)
 		if l.Dir != "in" || f.Method != marotte.MethodSessionUpdate {

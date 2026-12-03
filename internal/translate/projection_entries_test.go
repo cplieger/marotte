@@ -13,7 +13,15 @@ import (
 )
 
 func entryProject(frames [][2]any) []ProjectedTurn {
-	p := NewEntryProjection(seqIDs(), "")
+	return projectWith(NewEntryProjection(seqIDs(), ""), frames)
+}
+
+// chatProject projects frames as a chat's session reads them, job ends and wakes filed (ForChat).
+func chatProject(frames [][2]any) []ProjectedTurn {
+	return projectWith(NewEntryProjection(seqIDs(), "").ForChat(), frames)
+}
+
+func projectWith(p *EntryProjection, frames [][2]any) []ProjectedTurn {
 	for _, f := range frames {
 		p.Ingest(f[0].(marotte.ACPUpdateKind), f[1].(json.RawMessage))
 	}
@@ -729,7 +737,7 @@ func TestEntryProjection_AnAgentInitiatedTurnIsWoken(t *testing.T) {
 			frames := [][2]any{turnStartFrame(t), agentChunkFrame(t, "started"), turnEndFrame(t, "end_turn")}
 			frames = append(frames, c.before...)
 			frames = append(frames, turnStartFrame(t), wakeChunkFrame(t, "job-end-wake", "still running"), turnEndFrame(t, "end_turn"))
-			p := NewEntryProjection(seqIDs(), "").WithWakes()
+			p := NewEntryProjection(seqIDs(), "").ForChat()
 			for _, f := range frames {
 				p.Ingest(f[0].(marotte.ACPUpdateKind), f[1].(json.RawMessage))
 			}
@@ -755,7 +763,7 @@ func TestEntryProjection_ABufferedEndInsideACheckInWakeLeavesItACheckIn(t *testi
 		turnStartFrame(t), pair(UserChunkKind, bufferedJobNotice(t, "completed")), wakeChunkFrame(t, "job-end-wake", "still running"),
 		turnEndFrame(t, "end_turn"),
 	}
-	p := NewEntryProjection(seqIDs(), "").WithWakes()
+	p := NewEntryProjection(seqIDs(), "").ForChat()
 	for _, f := range frames {
 		p.Ingest(f[0].(marotte.ACPUpdateKind), f[1].(json.RawMessage))
 	}
@@ -767,7 +775,7 @@ func TestEntryProjection_ABufferedEndInsideACheckInWakeLeavesItACheckIn(t *testi
 
 // KAS's own replay of a check-in it woke the chat for (kiro-cli 3.8.0, live capture): the woken turn is the check-in's.
 func TestEntryProjection_ACapturedCheckInWakeIsTheCheckIns(t *testing.T) {
-	p := NewEntryProjection(seqIDs(), "").WithWakes()
+	p := NewEntryProjection(seqIDs(), "").ForChat()
 	for _, u := range loadKASCapture(t, "job_check_in").Replay {
 		p.Ingest(u.Kind, u.Update)
 	}
@@ -792,7 +800,7 @@ func TestEntryProjection_ALateBracketJoinsTheWakeItNames(t *testing.T) {
 	bracket := pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_start", map[string]any{"turnStart": true, "turnId": "kas-t"}))
 	frames := [][2]any{pair(UserChunkKind, jobCheckIn(t)), chunk("still"), bracket, chunk(" running"), turnEndFrame(t, "end_turn")}
 	for load := range 2 {
-		p := NewEntryProjection(seqIDs(), "").WithWakes()
+		p := NewEntryProjection(seqIDs(), "").ForChat()
 		for _, f := range frames {
 			p.Ingest(f[0].(marotte.ACPUpdateKind), f[1].(json.RawMessage))
 		}
@@ -829,7 +837,7 @@ func TestEntryProjection_ALateBracketAfterACompletedTurnJoinsTheWakeItNames(t *t
 		chunk(marotte.ACPUpdateAgentChunk, "leaving it"),
 		turnEndFrame(t, "end_turn"),
 	}
-	p := NewEntryProjection(seqIDs(), "").WithWakes()
+	p := NewEntryProjection(seqIDs(), "").ForChat()
 	for _, f := range frames {
 		p.Ingest(f[0].(marotte.ACPUpdateKind), f[1].(json.RawMessage))
 	}
@@ -854,7 +862,7 @@ func TestEntryProjection_ALateBracketAfterACompletedTurnJoinsTheWakeItNames(t *t
 func TestEntryProjection_ACapturedWakeKeepsItsShapeWhenItsThoughtBeatsItsBracket(t *testing.T) {
 	replay := loadKASCapture(t, "job_check_in").Replay
 	project := func(us []kasUpdate) []ProjectedTurn {
-		p := NewEntryProjection(seqIDs(), "").WithWakes()
+		p := NewEntryProjection(seqIDs(), "").ForChat()
 		for _, u := range us {
 			p.Ingest(u.Kind, u.Update)
 		}
@@ -1010,7 +1018,7 @@ func TestEntryProjection_AJobThatOutlivedItsTurnIsSealedAsLive(t *testing.T) {
 			_ = json.Unmarshal(update[1].(json.RawMessage), &u)
 			u["rawOutput"] = "cancelled"
 			update[1] = mustJSON(t, u)
-			turns := entryProject([][2]any{
+			turns := chatProject([][2]any{
 				turnStartFrame(t),
 				toolCallFrame(t, "call-1", nil),
 				update,
@@ -1051,7 +1059,7 @@ func TestEntryProjection_TwoResultsNamingOneJobFileOneEnd(t *testing.T) {
 			if endFirst {
 				first, second, endCall = ended, running, "call-1"
 			}
-			turns := entryProject([][2]any{
+			turns := chatProject([][2]any{
 				turnStartFrame(t),
 				toolCallFrame(t, "call-1", nil),
 				toolUpdateFrame(t, "call-1", "completed", first),
@@ -1086,7 +1094,7 @@ func TestEntryProjection_AnOutlivedJobsEndKeepsItsOutput(t *testing.T) {
 	const job = "toolu_bdrk_011J1k8H9Yfs7dJ3aeK1Tg8m"
 	for _, withNotice := range []bool{true, false} {
 		t.Run(fmt.Sprintf("notice %v", withNotice), func(t *testing.T) {
-			p := NewEntryProjection(seqIDs(), "").WithWakes()
+			p := NewEntryProjection(seqIDs(), "").ForChat()
 			for _, u := range loadKASCapture(t, "job_check_in").Replay {
 				meta := kasMeta(t, u)
 				if meta["replay"] != true {
@@ -1786,7 +1794,7 @@ func TestJobNoticeIsNotASteer(t *testing.T) {
 		pair(UserChunkKind, jobNotice(t, "completed")),
 	}
 
-	turns := entryProject(frames)
+	turns := chatProject(frames)
 
 	var ended []marotte.Entry
 	for i := range turns {
@@ -1862,7 +1870,7 @@ func TestEntryProjection_AJobEndTakesBothSourcesInEitherOrder(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			turns := entryProject(frames)
+			turns := chatProject(frames)
 			var ends []marotte.Entry
 			for _, turn := range turns {
 				for _, e := range turn.Entries {

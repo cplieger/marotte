@@ -30,7 +30,7 @@ func checkInWakeReplay(t *testing.T, h *Runtime) *loadProjection {
 		`silentFor="5m 0s" description="sleep 600">` + "\nThe job has printed nothing for 5m 0s.\n</notification>"
 	ts := "2026-08-02T20:01:00.000Z"
 	lp := &loadProjection{
-		proj:      translate.NewEntryProjection(newMessageID, h.replay.workDir).WithWakes(),
+		proj:      translate.NewEntryProjection(newMessageID, h.replay.workDir).ForChat(),
 		sessionID: "old-acp",
 	}
 	for _, f := range []struct {
@@ -222,7 +222,7 @@ func TestSwapMerged_ANewWakeAdmitsOnlyItsOwnTurn(t *testing.T) {
 // turnID (none when empty) and carries no messageId, so each projection mints the say id afresh.
 func wakeEventReplay(t *testing.T, turnID string) []translate.ProjectedTurn {
 	t.Helper()
-	proj := translate.NewEntryProjection(newMessageID, "").WithWakes()
+	proj := translate.NewEntryProjection(newMessageID, "").ForChat()
 	wake := map[string]any{"agentInitiated": true, "agentInitiatedReason": "job-end-wake"}
 	if turnID != "" {
 		wake["turnId"] = turnID

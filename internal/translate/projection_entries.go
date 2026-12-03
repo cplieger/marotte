@@ -166,8 +166,9 @@ type EntryProjection struct {
 	closed      bool
 	userSteer   bool
 	userPending bool
-	// wakes files each agent-initiated turn's turn_wake, as the live chat path does (a step's run log holds none).
-	wakes bool
+	// chat files each agent-initiated turn's turn_wake and each job's job_ended row, as the live chat path does: a
+	// step's run log holds neither.
+	chat bool
 	// checkInSeen is a job check-in row since the last turn opened; curCheckIn is that the newest turn opened over
 	// one, which KAS wakes for next (its JobCheckIns), and woke that the newest turn's turn_wake is filed.
 	checkInSeen bool
@@ -192,9 +193,10 @@ func (p *EntryProjection) WithHookTriggers(triggers hookTriggers) *EntryProjecti
 	return p
 }
 
-// WithWakes makes the projection file a turn_wake for each agent-initiated turn: a chat's, never a step's.
-func (p *EntryProjection) WithWakes() *EntryProjection {
-	p.wakes = true
+// ForChat makes the projection read a chat's session: it files a turn_wake for each agent-initiated turn and a
+// job_ended row for each job end. A step's projection files neither.
+func (p *EntryProjection) ForChat() *EntryProjection {
+	p.chat = true
 	return p
 }
 
@@ -259,6 +261,10 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 		return
 	}
 	if end, ok := jobNoticeOf(&c.Meta, c.Content.Text); ok {
+		// Live, a step's notice files nothing (HandleJobNotice).
+		if !p.chat {
+			return
+		}
 		// KAS appends a waking job end's row before its own wake: a check-in before it was never woken for.
 		// A buffered end (bufferOnly) wakes nothing.
 		if !c.Meta.Kiro.Notification.BufferOnly {
@@ -414,7 +420,7 @@ func (p *EntryProjection) stampKASTurn(kasTurn string) {
 // fileWake files the newest turn's turn_wake at its first agentInitiated frame, before the frame's content, as
 // Translator.recordWake does live; a job-end-wake over a check-in is the check-in's.
 func (p *EntryProjection) fileWake(meta *acpKiroMeta) {
-	if !p.wakes || p.woke || !meta.Kiro.AgentInitiated {
+	if !p.chat || p.woke || !meta.Kiro.AgentInitiated {
 		return
 	}
 	p.woke = true
@@ -617,7 +623,8 @@ func (p *EntryProjection) noteResultJob(callID string, res *marotte.EntryToolRes
 		return
 	}
 	p.jobCards[res.Job.ID] = callID
-	if res.Job.End == nil {
+	// A step's result keeps its end, and live no row follows it (jobEndOfCall).
+	if res.Job.End == nil || !p.chat {
 		return
 	}
 	end := &marotte.EntryJobEnded{JobID: res.Job.ID, ToolCallID: callID, Output: outputTail(res.Output), End: *res.Job.End}
