@@ -44,10 +44,10 @@
       "terminal": true,
       "sites": [
         "internal/chat/entrylog.go:1136",
-        "internal/translate/projection_entries.go:800",
-        "internal/translate/streaming_tools.go:563",
+        "internal/translate/projection_entries.go:823",
+        "internal/translate/streaming_tools.go:688",
         "internal/translate/wire_enums.go:36",
-        "internal/turnlog/turnlog.go:947"
+        "internal/turnlog/turnlog.go:967"
       ]
     },
     {
@@ -59,10 +59,10 @@
       "terminal": true,
       "sites": [
         "internal/translate/hook_status.go:120",
-        "internal/translate/projection_entries.go:802",
+        "internal/translate/projection_entries.go:825",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34",
-        "internal/turnlog/turnlog.go:951"
+        "internal/turnlog/turnlog.go:971"
       ]
     },
     {
@@ -136,7 +136,7 @@
       "status": "aborted"
     },
     {
-      "site": "internal/chat/hook_visibility.go:132",
+      "site": "internal/chat/hook_visibility.go:139",
       "form": "compare",
       "status": "completed"
     },
@@ -171,17 +171,12 @@
       "status": "failed"
     },
     {
-      "site": "internal/translate/projection_entries.go:457",
-      "form": "compare",
-      "status": "failed"
-    },
-    {
-      "site": "internal/translate/projection_entries.go:800",
+      "site": "internal/translate/projection_entries.go:823",
       "form": "status_field",
       "status": "aborted"
     },
     {
-      "site": "internal/translate/projection_entries.go:802",
+      "site": "internal/translate/projection_entries.go:825",
       "form": "status_field",
       "status": "completed"
     },
@@ -191,54 +186,54 @@
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:192",
+      "site": "internal/translate/streaming_tools.go:267",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:430",
+      "site": "internal/translate/streaming_tools.go:550",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:538",
+      "site": "internal/translate/streaming_tools.go:66",
+      "form": "compare",
+      "status": "pending"
+    },
+    {
+      "site": "internal/translate/streaming_tools.go:663",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:562",
+      "site": "internal/translate/streaming_tools.go:687",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:563",
+      "site": "internal/translate/streaming_tools.go:688",
       "form": "status_assign",
       "status": "aborted"
     },
     {
-      "site": "internal/translate/streaming_tools.go:585",
+      "site": "internal/translate/streaming_tools.go:710",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:599",
+      "site": "internal/translate/streaming_tools.go:724",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:599",
+      "site": "internal/translate/streaming_tools.go:724",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:621",
+      "site": "internal/translate/streaming_tools.go:746",
       "form": "compare",
       "status": "completed"
-    },
-    {
-      "site": "internal/translate/streaming_tools.go:64",
-      "form": "compare",
-      "status": "pending"
     },
     {
       "site": "internal/translate/wire_enums.go:32",
@@ -276,12 +271,12 @@
       "status": "pending"
     },
     {
-      "site": "internal/turnlog/turnlog.go:947",
+      "site": "internal/turnlog/turnlog.go:967",
       "form": "status_field",
       "status": "aborted"
     },
     {
-      "site": "internal/turnlog/turnlog.go:951",
+      "site": "internal/turnlog/turnlog.go:971",
       "form": "status_assign",
       "status": "completed"
     }

@@ -102,6 +102,7 @@ describe("applyToolCallUpdate title", () => {
         card_title: "remote web search",
       } as ToolCall,
       "c1",
+      "t1",
     );
     expect([title.textContent, header.title, card.dataset["title"]]).toEqual([
       "remote web search",
@@ -113,7 +114,12 @@ describe("applyToolCallUpdate title", () => {
   // A card title the server did not send (a call cached before it served one) leaves the wire title as written.
   it("draws the wire title verbatim when the frame carries no card title", () => {
     const { card, title } = titledCard("Running");
-    applyToolCallUpdate(card, { id: "raw", title: "Running: remote_web_search" } as ToolCall, "c1");
+    applyToolCallUpdate(
+      card,
+      { id: "raw", title: "Running: remote_web_search" } as ToolCall,
+      "c1",
+      "t1",
+    );
     expect(title.textContent).toBe("Running: remote_web_search");
   });
 
@@ -147,6 +153,7 @@ describe("applyToolCallUpdate title", () => {
         kind: "execute",
       } as ToolCall,
       "c1",
+      "t1",
     );
     expect(title.textContent).toBe("make lint");
     expect(header.title).toBe("make lint");
@@ -165,6 +172,7 @@ describe("applyToolCallUpdate title", () => {
         input: { command: "go test --dry-run ./internal/foo_bar" },
       } as ToolCall,
       "c1",
+      "t1",
     );
     expect(title.textContent).toBe("Run tests in ./internal/foo_bar with --dry-run");
     expect(header.title).toBe("Run tests in ./internal/foo_bar with --dry-run");
@@ -179,7 +187,7 @@ describe("an offloaded output reaching a card already on screen", () => {
       path: "/config/.kiro/sessions/cli/sess_1/tool-outputs/shell-0a1b2c3d.txt",
       total_chars: 90000,
     };
-    applyToolCallUpdate(card, { id: "off-update", offload } as ToolCall, "c1");
+    applyToolCallUpdate(card, { id: "off-update", offload } as ToolCall, "c1", "t1");
     expect(vi.mocked(syncOffloadLink)).toHaveBeenCalledWith(card, offload);
   });
 });
@@ -188,7 +196,7 @@ describe("an answered ask reaching a card already on screen", () => {
   it("hands the update frame's interaction to the card's fact writer", () => {
     const card = simpleCard();
     const interaction = { type: "tool_approval", outcome: "selected", choice: "allow_once" };
-    applyToolCallUpdate(card, { id: "ask-update", interaction } as ToolCall, "c1");
+    applyToolCallUpdate(card, { id: "ask-update", interaction } as ToolCall, "c1", "t1");
     expect(vi.mocked(syncInteractionFact)).toHaveBeenCalledWith(card, interaction);
   });
 });

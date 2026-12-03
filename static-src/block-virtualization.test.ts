@@ -983,7 +983,7 @@ describe("scrolling moves the window", () => {
 
   it("drains a dropped entry's own effect, not just its element", async () => {
     const id = await coldLoad("dlg", delegateHeadTurn("dlg", HUGE));
-    const key = toolCallSigKey(id, "dlg-inv");
+    const key = toolCallSigKey(id, "dlg", "dlg-inv");
     // Mounted first: the head is outside the cold window, so the reader has to reach
     // it before there is anything to release.
     await dragUpAWindow("dlg");

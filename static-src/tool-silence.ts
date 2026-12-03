@@ -3,7 +3,7 @@
 // entry `ts`. No per-call cancel either: ACP's cancel verb is turn-scoped.
 
 import { signal, touch } from "@cplieger/reactive";
-import { toolCallSigKey } from "./store-signals.js";
+import { join } from "@cplieger/keyenc";
 
 /** Past this much silence a card STATES the fact. Minutes, because the reader's
  *  question is whether a call is doing slow work or will never answer, and a
@@ -14,8 +14,8 @@ export const SILENCE_THRESHOLD_MS = 120_000;
  *  nothing a reader can see. */
 const SILENCE_TICK_MS = 15_000;
 
-/** Keyed `toolCallSigKey(chat, call)`, as the card's signal is: a backend-authored tool call id is
- *  not unique across chats. */
+/** Keyed `(chat, call)`: a backend-authored tool call id is not unique across chats, and only an
+ *  in-flight call, which is its chat's live turn's, is tracked. */
 const lastActivity = new Map<string, number>();
 
 /** Bumped by the ticker below. A reader inside an effect subscribes by reading
@@ -51,7 +51,7 @@ function stopTicker(): void {
 /** Record that this client APPLIED a frame for a call: the live create, and every folded
  *  `tool_progress` (`store.ts` `applyToolProgress`). */
 export function noteToolActivity(chatID: string, toolID: string, now = Date.now()): void {
-  lastActivity.set(toolCallSigKey(chatID, toolID), now);
+  lastActivity.set(join(chatID, toolID), now);
   ensureTicker();
 }
 
@@ -63,7 +63,7 @@ export function silenceMsFor(chatID: string, toolID: string, now = Date.now()): 
   // `liveRunsForChat` spells it the same way). Without it the marker could only
   // appear on a frame, which is exactly the frame a silent call does not send.
   touch(tick);
-  const at = lastActivity.get(toolCallSigKey(chatID, toolID));
+  const at = lastActivity.get(join(chatID, toolID));
   return at === undefined ? undefined : now - at;
 }
 
@@ -78,7 +78,7 @@ export function silenceLabel(ms: number): string {
 /** Stop tracking one call: its own settle, which is the one event that says no
  *  further frame is coming. */
 export function forgetToolSilence(chatID: string, toolID: string): void {
-  lastActivity.delete(toolCallSigKey(chatID, toolID));
+  lastActivity.delete(join(chatID, toolID));
   if (lastActivity.size === 0) {
     stopTicker();
   }

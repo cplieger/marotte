@@ -408,7 +408,7 @@ function clearEntrySignals(chatID: string, turns: ReadonlyMap<string, TurnState>
     for (const e of state.entries) {
       const call = payloadOf(e, "tool_call");
       if (call !== undefined) {
-        toolCallSigs.clear(toolCallSigKey(chatID, call.id));
+        toolCallSigs.clear(toolCallSigKey(chatID, turnID, call.id));
       }
     }
   }
@@ -1460,7 +1460,8 @@ export function applyToolProgress(
   if (state === undefined) {
     return undefined;
   }
-  const prev = peekToolCallSig(chatID, p.tool_call_id) ?? heldToolCall(state, p.tool_call_id);
+  const prev =
+    peekToolCallSig(chatID, turnID, p.tool_call_id) ?? heldToolCall(state, p.tool_call_id);
   if (prev === undefined) {
     return undefined;
   }
@@ -1555,7 +1556,7 @@ export function republishWindowToolCalls(chatID: string, turnIDs: readonly strin
         continue;
       }
       const next = settledToolCall(call, settled.get(e.id));
-      const shown = peekToolCallSig(chatID, next.id);
+      const shown = peekToolCallSig(chatID, turnID, next.id);
       if (shown !== undefined && paintsTheSame(shown, next)) {
         continue;
       }
@@ -1609,7 +1610,7 @@ export function settledToolCall(
  *  `applyToolCallUpdate` READS, which is a narrower set than a `ToolCall`'s own — the titles and
  *  loaded ids, the output and the spans that style it, the diffs and the input a resting diff is drawn from, the
  *  status with its duration, a delegate's stop, the terminal id `linkTerminal` claims, the offload link, the
- *  refusal marks (declined, and whether a denial or a hook refusal is held: the card adopts the first one only), the
+ *  refusal marks (declined, whether a denial is held: the card adopts the first one only, and the hook refusal), the
  *  answered fact and the safety check's marks. */
 export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
   return (
@@ -1627,6 +1628,7 @@ export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
     (shown.job?.end === undefined) === (next.job?.end === undefined) &&
     (shown.declined === true) === (next.declined === true) &&
     (shown.denial === undefined) === (next.denial === undefined) &&
+    shown.hook_refusal?.hook === next.hook_refusal?.hook &&
     (shown.hook_refusal === undefined) === (next.hook_refusal === undefined) &&
     factOf(shown) === factOf(next) &&
     (shown.classifier_approved === true) === (next.classifier_approved === true) &&
@@ -1692,7 +1694,7 @@ function republishToolCall(chatID: string, turnID: string, call: ToolCall): void
   if (state !== undefined) {
     touchTurn(state);
   }
-  const sig = toolCallSigs.get(toolCallSigKey(chatID, call.id));
+  const sig = toolCallSigs.get(toolCallSigKey(chatID, turnID, call.id));
   if (sig !== undefined) {
     sig.value = call;
     // The card's own effect repaints it; the tool paint refreshes the owning turn's keyed state

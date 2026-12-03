@@ -68,6 +68,10 @@ type RunAppender interface {
 	// closed turn, the run log's between-turns rule, and announces it: a tool_result
 	// titled from the call it joins in that turn.
 	RunAppendAfterClosed(ctx context.Context, runID, nodePath string, e *marotte.Entry) error
+	// RunAppendRefusalAfterClosed files a hook-refused call's late result after the path's newest closed turn, with
+	// its call when that turn holds no card for it, and announces them; a call the turn or an earlier frame already
+	// filed files nothing.
+	RunAppendRefusalAfterClosed(ctx context.Context, runID, nodePath string, call, res *marotte.Entry) error
 	// RunMeter folds a step's turn_completion into its open turn's aggregate; false
 	// when the path has no open turn, which the caller logs at Debug.
 	RunMeter(runID, nodePath string, credits, elapsedMs float64) bool

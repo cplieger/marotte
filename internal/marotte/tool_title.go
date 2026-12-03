@@ -277,20 +277,10 @@ func StampToolCall(c *EntryToolCall) {
 }
 
 // StampToolResult sets a served result's CardTitle and Loaded from its join with call, which
-// is nil when the call is not at hand, and HookRefusal on a failed result a hook refused.
-// It reads the whole Output, so it runs before any preview bound.
+// is nil when the call is not at hand.
 func StampToolResult(r *EntryToolResult, call *EntryToolCall) {
 	tc := SettledToolCall(call, r)
 	r.CardTitle, r.Loaded = ToolCard(&tc)
-	r.HookRefusal = nil
-	if r.Status == ToolFailed {
-		r.HookRefusal = HookRefusalOf(r.Output)
-	}
-}
-
-// Stamped is whether StampToolResult derived anything for r.
-func (r *EntryToolResult) Stamped() bool {
-	return r.CardTitle != "" || r.Loaded != nil || r.HookRefusal != nil
 }
 
 // StampToolEntry stamps a tool_call entry from itself and a tool_result from its join with call
@@ -303,13 +293,13 @@ func StampToolEntry(e *Entry, call *EntryToolCall) {
 		var c EntryToolCall
 		if json.Unmarshal(e.Payload, &c) == nil {
 			StampToolCall(&c)
-			reencode(e, &c, c.CardTitle != "" || c.Loaded != nil)
+			reencode(e, &c, c.CardTitle, c.Loaded)
 		}
 	case EntryKindToolResult:
 		var r EntryToolResult
 		if json.Unmarshal(e.Payload, &r) == nil {
 			StampToolResult(&r, call)
-			reencode(e, &r, r.Stamped())
+			reencode(e, &r, r.CardTitle, r.Loaded)
 		}
 	}
 }
@@ -352,8 +342,8 @@ func (c ToolCalls) Of(res *Entry) *EntryToolCall {
 	return c[toolCallKey{res.Turn, ToolCallIDOfResult(res.ID)}]
 }
 
-func reencode(e *Entry, payload any, stamped bool) {
-	if !stamped {
+func reencode(e *Entry, payload any, title string, loaded []LoadedResource) {
+	if title == "" && loaded == nil {
 		return
 	}
 	if raw, err := json.Marshal(payload); err == nil {

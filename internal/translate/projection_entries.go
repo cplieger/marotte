@@ -90,10 +90,14 @@ type EntryProjection struct {
 	// fixed at the create frame; callOrder is the order the turn's close aborts them
 	// in.
 	calls map[string]string
-	// heldCreates are the turn's settled, never-asked creates, held for a hook refusal's update to file.
+	// callTools is each unsettled call's tool, which its hook refusal's intercept must name.
+	callTools map[string]callTool
+	// heldCreates are the turn's settled, never-asked creates, held until their terminal update for a hook refusal
+	// to file.
 	heldCreates map[string]*acpToolCallWire
-	// refused are the turn's hook-refused calls already filed, so a repeated terminal update files no second card.
-	refused map[string]bool
+	// settled is every call the turn settled, as the live Turn records it, so a repeated terminal update files no
+	// second card.
+	settled map[string]bool
 	// jobCalls are the unsettled calls KAS moved into a background job, which the close seals as
 	// the live closer does (turnlog.closedResult).
 	jobCalls map[string]*marotte.BackgroundJob
@@ -150,7 +154,7 @@ type EntryProjection struct {
 func NewEntryProjection(newID func() string, workDir string) *EntryProjection {
 	return &EntryProjection{
 		newID: newID, workDir: workDir, compactAt: -1,
-		jobCards: map[string]string{}, heldCreates: map[string]*acpToolCallWire{}, refused: map[string]bool{},
+		jobCards: map[string]string{}, callTools: map[string]callTool{}, heldCreates: map[string]*acpToolCallWire{}, settled: map[string]bool{},
 	}
 }
 
@@ -425,6 +429,7 @@ func (p *EntryProjection) ingestToolCall(raw json.RawMessage) {
 	// update and dropped otherwise. A call that asked was on the live chat with its ask, though KAS
 	// records it only once it settled.
 	if tc.Status.Terminal() && !p.facts.footer.Asked(tc.ToolCallID) {
+		p.enterTurn()
 		p.heldCreates[tc.ToolCallID] = &tc
 		return
 	}
@@ -449,34 +454,49 @@ func (p *EntryProjection) fileCall(tc *acpToolCallWire, lane, subtask string) {
 	// A laned entry seals its own lane first.
 	p.sealLane(lane)
 	p.trackCall(tc.ToolCallID, lane)
+	p.callTools[tc.ToolCallID] = callTool{name: wire.ToolName, kind: wire.Kind, ran: wire.TerminalID != ""}
 	p.appendEntry(marotte.EntryKindToolCall, tc.ToolCallID, lane, ts, call)
 }
 
-// fileHookRefusal files the call of a failed update a PreToolUse hook refused, from its held create when the replay
-// sent one, as the live fileUnannouncedRefusal does: an ordinary call with no subtask, in its stamp's lane or, for an
-// invocation, the issuer's. Only a refusal not yet filed in this turn is filed, as the live path files only one not yet
-// settled: KAS can repeat a settled call's terminal frame. It reports the call's lane, or false for an update no hook
-// refused or one already filed.
-func (p *EntryProjection) fileHookRefusal(tu *acpToolCallUpdateWire, held *acpToolCallWire, output string) (string, bool) {
-	if tu.Status != marotte.ToolFailed || p.refused[tu.ToolCallID] || marotte.HookRefusalOf(output) == nil {
-		return "", false
+// enterTurn opens a pending prompt's turn, so a frame after a prompt KAS bracketed with no turn_start reads that turn's
+// call maps, never the previous turn's.
+func (p *EntryProjection) enterTurn() {
+	p.flushUser()
+	if p.prompt != nil {
+		p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
 	}
-	create := held
-	if create == nil {
-		create = &acpToolCallWire{
-			ToolCallID: tu.ToolCallID, Title: tu.Title, Kind: tu.Kind, Status: tu.Status,
-			RawInput: tu.RawInput, Locations: tu.Locations, Meta: tu.Meta,
-		}
+}
+
+// fileHookRefusal files the call of a failed update a PreToolUse hook refused, from its held create merged with the
+// update, as the live fileUnannouncedRefusal does. A call this turn already settled files nothing: KAS can repeat a
+// settled call's terminal frame. It reports the call's lane, the refusal and its text, or false for any other update.
+func (p *EntryProjection) fileHookRefusal(tu *acpToolCallUpdateWire, held *acpToolCallWire, content toolUpdateContent) (lane string, refusal *marotte.HookRefusal, text string, ok bool) {
+	if p.settled[tu.ToolCallID] {
+		return "", nil, "", false
 	}
-	// An invocation's stamp is the refused call's own id, which names no delegate.
-	lane := create.Meta.Kiro.AgentSubtaskID
-	if create.Meta.Kiro.Kind == subagentInvocationKind {
-		lane = p.lane
+	create := refusedCreate(held, tu)
+	tool, _ := callIdentity(&create)
+	if refusal, text = hookRefusalOf(tu, content, tool, create.Kind); refusal == nil {
+		return "", nil, "", false
 	}
-	p.fileCall(create, lane, "")
-	// Marked after fileCall: its ensureTurn can open the turn, whose startTurn resets refused.
-	p.refused[tu.ToolCallID] = true
-	return lane, true
+	lane = refusedLane(&create, p.lane)
+	p.fileCall(&create, lane, "")
+	return lane, refusal, text, true
+}
+
+// settledCall is a terminal update's call lane, hook refusal and output; false when it settles no call this turn holds
+// or a hook refused.
+func (p *EntryProjection) settledCall(tu *acpToolCallUpdateWire, content toolUpdateContent) (lane string, refusal *marotte.HookRefusal, output string, ok bool) {
+	held := p.heldCreates[tu.ToolCallID]
+	delete(p.heldCreates, tu.ToolCallID)
+	output = toolUpdateOutput("", tu.Status, tu, content)
+	if lane, ok = p.calls[tu.ToolCallID]; ok {
+		refusal, output = refusalOver(tu, content, p.callTools[tu.ToolCallID], output)
+		return lane, refusal, output, true
+	}
+	// No create in this turn (dropped as internal or settled, or malformed): nothing to settle, unless a hook
+	// refused it.
+	return p.fileHookRefusal(tu, held, content)
 }
 
 // A non-terminal update leaves the call open for the close's abort rule.
@@ -487,8 +507,7 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 	}
 	tu.gate()
 	tu.ToolCallID = strings.TrimSuffix(tu.ToolCallID, replayInvocationSuffix)
-	held := p.heldCreates[tu.ToolCallID]
-	delete(p.heldCreates, tu.ToolCallID)
+	p.enterTurn()
 	if !tu.Status.Terminal() {
 		if job := jobFrom(tu.Meta.Kiro.Job); job != nil {
 			if _, known := p.calls[tu.ToolCallID]; known {
@@ -499,14 +518,9 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 		return
 	}
 	content := updateContent(p.relPath, &tu)
-	output := toolUpdateOutput("", tu.Status, &tu, content)
-	lane, known := p.calls[tu.ToolCallID]
+	lane, refusal, output, known := p.settledCall(&tu, content)
 	if !known {
-		// No create in this turn (dropped as internal or settled, or malformed): nothing to settle, unless a
-		// hook refused it.
-		if lane, known = p.fileHookRefusal(&tu, held, output); !known {
-			return
-		}
+		return
 	}
 	if stamp := tu.Meta.Kiro.AgentSubtaskID; stamp != "" && stamp != lane {
 		// The call's lane is fixed at the create frame; the replayed update carries no stamp.
@@ -528,6 +542,7 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 		// The meta read carries the id on a replay; rawOutput is the live path's spelling.
 		WorkflowID: cmp.Or(tu.Meta.Kiro.WorkflowID, rawOutputWorkflowID(tu.RawOutput)),
 	}
+	res.HookRefusal = refusal
 	res.Denial = cmp.Or(denialFrom(tu.Meta.Kiro.PolicyDenial), engineRefusal(tu.Status, res.TerminalID, res.Output))
 	res.ClassifierApproved = tu.Meta.Kiro.TrustClassifierApproved
 	res.ClassifierNote = classifierNote(tu.Meta.Kiro.TrustClassifier)
@@ -739,8 +754,9 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	p.minted = map[string]bool{}
 	p.laneOpen = map[string]laneSay{}
 	p.calls = map[string]string{}
+	p.callTools = map[string]callTool{}
 	p.heldCreates = map[string]*acpToolCallWire{}
-	p.refused = map[string]bool{}
+	p.settled = map[string]bool{}
 	p.jobCalls = map[string]*marotte.BackgroundJob{}
 	p.callOrder = nil
 	p.lane = ""
@@ -812,6 +828,7 @@ func (p *EntryProjection) settle() {
 			*p.facts.footer.WithInteraction(id, &res))
 	}
 	p.calls, p.callOrder, p.jobCalls = map[string]string{}, nil, map[string]*marotte.BackgroundJob{}
+	p.callTools = map[string]callTool{}
 }
 
 func (p *EntryProjection) sealCur() {
@@ -835,6 +852,8 @@ func (p *EntryProjection) trackCall(id, lane string) {
 
 func (p *EntryProjection) settleCall(id string) {
 	delete(p.calls, id)
+	delete(p.callTools, id)
+	p.settled[id] = true
 	delete(p.jobCalls, id)
 	p.callOrder = slices.DeleteFunc(p.callOrder, func(s string) bool { return s == id })
 }

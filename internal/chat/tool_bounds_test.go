@@ -75,6 +75,24 @@ func TestStoreBound_OversizeOutputIsCutWithItsOriginalSizeRecorded(t *testing.T)
 	}
 }
 
+// A hook refusal is recorded on the result before the output bound cuts its text, so the record and every page of it
+// name the hook the whole text named, whatever the cut dropped.
+func TestStoreBound_AnOversizeRefusalKeepsItsHook(t *testing.T) {
+	full := "Tool \"execute_bash\" was intercepted by PreToolUse hooks before execution.\n\n" +
+		strings.Repeat("\n", 100) + "destructive-guard: blocked [git-commit] no marker\n" +
+		strings.Repeat("x\n", persistBudget.outputBytes) + "\n\nThe tool was NOT executed."
+	refusal := &marotte.HookRefusal{Hook: "destructive-guard [git-commit]"}
+	_, got := persistedTool(t,
+		marotte.EntryToolCall{ID: "tc1", Title: "Run Command", Kind: marotte.ToolKindExecute, Status: marotte.ToolInProgress},
+		marotte.EntryToolResult{Status: marotte.ToolFailed, Output: full, HookRefusal: refusal})
+	if got.Truncated == nil {
+		t.Fatal("truncated = nil, want the fixture over the output bound")
+	}
+	if got.HookRefusal == nil || *got.HookRefusal != *refusal {
+		t.Errorf("persisted hook_refusal = %+v, want %+v", got.HookRefusal, refusal)
+	}
+}
+
 // A ToolDiff is a before/after pair the client line-diffs, so a cut pair renders hunks
 // describing an edit nobody made: a diff is kept WHOLE or dropped. The fixture holds one
 // diff that fits and one that does not, or a test could pass by dropping everything.

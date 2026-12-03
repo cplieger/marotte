@@ -39,12 +39,13 @@ import { CHROME_ATTR } from "./chrome-attr.js";
 // ---------------------------------------------------------------------------
 
 /**
- * Tool-call DOM slots, keyed on `toolCallSigKey(chatID, toolID)`: tool ids carry no cross-chat uniqueness and
+ * Tool-call DOM slots, keyed on `toolCallSigKey(chatID, turnID, toolID)`: a tool id is unique only within its turn and
  * parked views stay resident. A multimap, one slot per mounted render identified by its card, so mounting a second
  * render never evicts the first.
  */
 interface ToolSlot {
   chatID: string;
+  turnID: string;
   toolID: string;
   card: HTMLDivElement;
   /** The signal's value and the job end the card shows, kept across a suspend so a resume writes only what
@@ -65,11 +66,11 @@ function armSlot(slot: ToolSlot, sig: ReturnType<typeof ensureToolCallSig>): voi
     // Before the early return: the effect must subscribe to the silence ticker, since a quiet call sends no frame,
     // and to the Background jobs setting.
     syncSilenceMarker(slot.card, slot.chatID, slot.toolID);
-    syncMoveAction(slot.card, next, slot.chatID);
+    syncMoveAction(slot.card, next, slot.chatID, slot.turnID);
     if (next === slot.applied && ended === slot.appliedEnd) {
       return;
     }
-    applyToolCallUpdate(slot.card, withJobEnd(next, ended), slot.chatID);
+    applyToolCallUpdate(slot.card, withJobEnd(next, ended), slot.chatID, slot.turnID);
     slot.applied = next;
     slot.appliedEnd = ended;
   });
@@ -77,8 +78,8 @@ function armSlot(slot: ToolSlot, sig: ReturnType<typeof ensureToolCallSig>): voi
 const toolSlots = new Map<string, ToolSlot[]>();
 
 /** The empty array is never stored. */
-function slotsOf(chatID: string, toolID: string): ToolSlot[] {
-  return toolSlots.get(toolCallSigKey(chatID, toolID)) ?? [];
+function slotsOf(chatID: string, turnID: string, toolID: string): ToolSlot[] {
+  return toolSlots.get(toolCallSigKey(chatID, turnID, toolID)) ?? [];
 }
 
 /**
@@ -88,11 +89,12 @@ function slotsOf(chatID: string, toolID: string): ToolSlot[] {
  */
 function removeSlot(
   chatID: string,
+  turnID: string,
   toolID: string,
   card: HTMLDivElement,
   forRebuild = false,
 ): void {
-  const key = toolCallSigKey(chatID, toolID);
+  const key = toolCallSigKey(chatID, turnID, toolID);
   const slots = toolSlots.get(key);
   if (slots === undefined) {
     return;
@@ -112,7 +114,7 @@ function removeSlot(
   }
   toolCallSigs.clear(key);
   for (const [termID, link] of [...termToTool]) {
-    if (link.chatID === chatID && link.toolID === toolID) {
+    if (link.chatID === chatID && link.turnID === turnID && link.toolID === toolID) {
       termToTool.delete(termID);
       parkedTermBuffers.delete(termID);
     }
@@ -125,6 +127,7 @@ function removeSlot(
  */
 interface TermLink {
   chatID: string;
+  turnID: string;
   toolID: string;
 }
 
@@ -179,6 +182,7 @@ const parkedTermBuffers = new Map<string, ParkedTermBuffer>();
 /** The opening lines a settled call took while one of its cards was parked; the settle consumed the hold. */
 interface OwedPrefix {
   chatID: string;
+  turnID: string;
   toolID: string;
   chunks: { text: string; spans: TextSpan[]; base: number }[];
 }
@@ -212,7 +216,7 @@ export function drainParkedTerminals(chatID: string, withinEl: HTMLElement): voi
       continue;
     }
     owedPrefixes.delete(key);
-    for (const slot of slotsOf(owed.chatID, owed.toolID)) {
+    for (const slot of slotsOf(owed.chatID, owed.turnID, owed.toolID)) {
       // A card holding output has the prefix or a snapshot that supersedes it.
       if (outputText(slot.card) !== "") {
         continue;
@@ -228,7 +232,7 @@ export function drainParkedTerminals(chatID: string, withinEl: HTMLElement): voi
       continue;
     }
     parkedTermBuffers.delete(termID);
-    for (const slot of slotsOf(link.chatID, link.toolID)) {
+    for (const slot of slotsOf(link.chatID, link.turnID, link.toolID)) {
       if (!withinEl.contains(slot.card)) {
         continue;
       }
@@ -247,7 +251,7 @@ export function disposeAllToolEffects(): void {
   for (const slots of toolSlots.values()) {
     for (const slot of slots) {
       slot.cleanup?.();
-      toolCallSigs.clear(toolCallSigKey(slot.chatID, slot.toolID));
+      toolCallSigs.clear(toolCallSigKey(slot.chatID, slot.turnID, slot.toolID));
     }
   }
   toolSlots.clear();
@@ -259,8 +263,13 @@ export function disposeAllToolEffects(): void {
 }
 
 /** Dispose one render's slot for a tool call, by card identity, against that render's lifetime. */
-export function disposeToolSlot(chatID: string, toolID: string, card: HTMLDivElement): void {
-  removeSlot(chatID, toolID, card);
+export function disposeToolSlot(
+  chatID: string,
+  turnID: string,
+  toolID: string,
+  card: HTMLDivElement,
+): void {
+  removeSlot(chatID, turnID, toolID, card);
 }
 
 /**
@@ -276,7 +285,7 @@ export function disposeToolEffectsForChat(chatID: string, withinEl?: HTMLElement
       if (withinEl !== undefined && !withinEl.contains(slot.card)) {
         continue;
       }
-      removeSlot(slot.chatID, slot.toolID, slot.card);
+      removeSlot(slot.chatID, slot.turnID, slot.toolID, slot.card);
     }
   }
 }
@@ -290,32 +299,33 @@ export function detachToolEffectsForRebuild(chatID: string, withinEl: HTMLElemen
   const linked = new Set<string>();
   for (const link of termToTool.values()) {
     if (link.chatID === chatID) {
-      linked.add(link.toolID);
+      linked.add(toolCallSigKey(chatID, link.turnID, link.toolID));
     }
   }
-  const kept = new Map<string, HTMLPreElement>();
-  const swept = new Set<string>();
+  const kept = new Map<string, { turnID: string; toolID: string; pre: HTMLPreElement }>();
+  const swept = new Map<string, { turnID: string; toolID: string }>();
   for (const slots of [...toolSlots.values()]) {
     for (const slot of [...slots]) {
       if (slot.chatID !== chatID || !withinEl.contains(slot.card)) {
         continue;
       }
-      swept.add(slot.toolID);
+      const key = toolCallSigKey(chatID, slot.turnID, slot.toolID);
+      swept.set(key, { turnID: slot.turnID, toolID: slot.toolID });
       const pre = slot.card.querySelector<HTMLPreElement>(".tool-output pre");
-      if (linked.has(slot.toolID) && pre !== null && !kept.has(slot.toolID)) {
-        kept.set(slot.toolID, pre);
+      if (linked.has(key) && pre !== null && !kept.has(key)) {
+        kept.set(key, { turnID: slot.turnID, toolID: slot.toolID, pre });
       }
-      removeSlot(slot.chatID, slot.toolID, slot.card, true);
+      removeSlot(slot.chatID, slot.turnID, slot.toolID, slot.card, true);
     }
   }
   return () => {
-    for (const toolID of swept) {
-      if (slotsOf(chatID, toolID).length === 0) {
-        toolCallSigs.clear(toolCallSigKey(chatID, toolID));
+    for (const [key, { turnID, toolID }] of swept) {
+      if (slotsOf(chatID, turnID, toolID).length === 0) {
+        toolCallSigs.clear(key);
       }
     }
-    for (const [toolID, pre] of kept) {
-      const slot = slotsOf(chatID, toolID).find((s) => withinEl.contains(s.card));
+    for (const { turnID, toolID, pre } of kept.values()) {
+      const slot = slotsOf(chatID, turnID, toolID).find((s) => withinEl.contains(s.card));
       const out = slot?.card.querySelector(".tool-output") ?? null;
       if (slot === undefined || out === null || outputText(slot.card) !== "") {
         continue;
@@ -325,7 +335,7 @@ export function detachToolEffectsForRebuild(chatID: string, withinEl: HTMLElemen
       refreshToolDisclosure(slot.card);
     }
     for (const [termID, link] of [...termToTool]) {
-      if (link.chatID === chatID && slotsOf(chatID, link.toolID).length === 0) {
+      if (link.chatID === chatID && slotsOf(chatID, link.turnID, link.toolID).length === 0) {
         termToTool.delete(termID);
       }
     }
@@ -343,11 +353,12 @@ export function detachToolEffectsForRebuild(chatID: string, withinEl: HTMLElemen
  */
 export function suspendToolEffectsFor(
   chatID: string,
+  turnID: string,
   toolIDs: readonly string[],
   withinEl: HTMLElement,
 ): void {
   for (const toolID of toolIDs) {
-    for (const slot of slotsOf(chatID, toolID)) {
+    for (const slot of slotsOf(chatID, turnID, toolID)) {
       if (slot.cleanup === null || !withinEl.contains(slot.card)) {
         continue; // already suspended, or another surface's slot
       }
@@ -361,15 +372,16 @@ export function suspendToolEffectsFor(
  *  resume is idempotent. */
 export function resumeToolEffectsFor(
   chatID: string,
+  turnID: string,
   toolCalls: readonly ToolCall[],
   withinEl: HTMLElement,
 ): void {
   for (const tc of toolCalls) {
-    for (const slot of slotsOf(chatID, tc.id)) {
+    for (const slot of slotsOf(chatID, turnID, tc.id)) {
       if (slot.cleanup !== null || !withinEl.contains(slot.card)) {
         continue; // already live, or another surface's slot
       }
-      armSlot(slot, ensureToolCallSig(chatID, tc.id, tc));
+      armSlot(slot, ensureToolCallSig(chatID, turnID, tc.id, tc));
     }
   }
 }
@@ -377,24 +389,25 @@ export function resumeToolEffectsFor(
 /** Only an in-flight card becomes the live sink, never displacing another in-flight owner. A hold is
  *  flushed only when the call carries no output, since that output is the whole-stream snapshot; it
  *  is dropped either way. */
-function linkTerminal(chatID: string, tc: ToolCall): void {
+function linkTerminal(chatID: string, turnID: string, tc: ToolCall): void {
   const termID = tc.terminal_id;
   if (termID === undefined || termID === "") {
     return;
   }
   const existing = termToTool.get(termID);
-  const owns = existing?.chatID === chatID && existing.toolID === tc.id;
+  const owns =
+    existing?.chatID === chatID && existing.turnID === turnID && existing.toolID === tc.id;
   if (!toolInFlight(tc.status)) {
     if (owns) {
       termToTool.delete(termID);
     }
-    settleHold(chatID, tc, termID);
+    settleHold(chatID, turnID, tc, termID);
     return;
   }
   if (existing !== undefined) {
     return;
   }
-  termToTool.set(termID, { chatID, toolID: tc.id });
+  termToTool.set(termID, { chatID, turnID, toolID: tc.id });
   const held = pendingChunks.get(termID);
   if (held === undefined) {
     return;
@@ -413,7 +426,7 @@ function toolInFlight(status: ToolCall["status"]): boolean {
 }
 
 /** A settled card claims no sink but still takes a held prefix when it carries no snapshot. */
-function settleHold(chatID: string, tc: ToolCall, termID: string): void {
+function settleHold(chatID: string, turnID: string, tc: ToolCall, termID: string): void {
   const held = pendingChunks.get(termID);
   if (held === undefined) {
     return;
@@ -423,7 +436,7 @@ function settleHold(chatID: string, tc: ToolCall, termID: string): void {
     return;
   }
   let parked = false;
-  for (const slot of slotsOf(chatID, tc.id)) {
+  for (const slot of slotsOf(chatID, turnID, tc.id)) {
     if (_isCardParked(slot.card)) {
       parked = true;
       continue;
@@ -435,7 +448,7 @@ function settleHold(chatID: string, tc: ToolCall, termID: string): void {
   if (!parked) {
     return;
   }
-  const key = toolCallSigKey(chatID, tc.id);
+  const key = toolCallSigKey(chatID, turnID, tc.id);
   owedPrefixes.delete(key);
   while (owedPrefixes.size >= PENDING_TERMINALS_CAP) {
     const oldest = owedPrefixes.keys().next();
@@ -444,7 +457,7 @@ function settleHold(chatID: string, tc: ToolCall, termID: string): void {
     }
     owedPrefixes.delete(oldest.value);
   }
-  owedPrefixes.set(key, { chatID, toolID: tc.id, chunks: held.chunks });
+  owedPrefixes.set(key, { chatID, turnID, toolID: tc.id, chunks: held.chunks });
 }
 
 function outputText(card: HTMLDivElement): string {
@@ -477,7 +490,7 @@ export function appendTerminalChunk(
   // Fan out to every mounted render. A parked card must not move; a live one takes the chunk now. Buffer once when
   // any card was parked, since the unpark drain writes those cards directly.
   let parked = false;
-  for (const slot of slotsOf(link.chatID, link.toolID)) {
+  for (const slot of slotsOf(link.chatID, link.turnID, link.toolID)) {
     if (_isCardParked(slot.card)) {
       parked = true;
       continue;
@@ -566,11 +579,12 @@ export function initToolCallbacks(cbs: { refreshGroupHeader: (group: HTMLElement
 
 /**
  * Mount one tool call's card and register this render's slot; subagent grouping is handled in messages-blocks.ts.
- * Takes the chat because the signal is keyed on (chat, call), so mount and writer must agree or the card never
+ * Takes the chat and turn because the signal is keyed on (chat, turn, call), so mount and writer must agree or the card never
  * updates. The caller disposes the slot (`disposeToolSlot`); the view sweep is the backstop.
  */
 export function mountToolCallCard(
   chatID: string,
+  turnID: string,
   tc: ToolCall,
   detailsOpen = false,
 ): HTMLDivElement {
@@ -583,11 +597,12 @@ export function mountToolCallCard(
   }
   const card = buildToolCard(opts);
   stampHookCard(card, tc);
-  const key = toolCallSigKey(chatID, tc.id);
+  const key = toolCallSigKey(chatID, turnID, tc.id);
   const slots = toolSlots.get(key) ?? [];
   toolSlots.set(key, slots);
   const slot: ToolSlot = {
     chatID,
+    turnID,
     toolID: tc.id,
     card,
     applied: tc,
@@ -597,9 +612,9 @@ export function mountToolCallCard(
   slots.push(slot);
   // After the build and the slot registration: a held chunk is appended to the slots' cards, and whether it
   // flushes depends on the output this build rendered.
-  linkTerminal(chatID, tc);
+  linkTerminal(chatID, turnID, tc);
 
-  armSlot(slot, ensureToolCallSig(chatID, tc.id, tc));
+  armSlot(slot, ensureToolCallSig(chatID, turnID, tc.id, tc));
   return card;
 }
 
@@ -612,8 +627,13 @@ export function mountToolCallCard(
 // ---------------------------------------------------------------------------
 
 /** Apply a ToolCall snapshot's updatable fields to its DOM card. Idempotent. */
-export function applyToolCallUpdate(el: HTMLDivElement, tc: ToolCall, chatID: string): void {
-  linkTerminal(chatID, tc);
+export function applyToolCallUpdate(
+  el: HTMLDivElement,
+  tc: ToolCall,
+  chatID: string,
+  turnID: string,
+): void {
+  linkTerminal(chatID, turnID, tc);
   if (tc.card_title !== undefined || tc.title !== undefined) {
     applyTitleUpdate(el, tc);
   }
@@ -627,6 +647,8 @@ export function applyToolCallUpdate(el: HTMLDivElement, tc: ToolCall, chatID: st
   }
   // Status is applied last: the bare-disclosure predicate reads `.tool-output` back from the DOM, and a terminal
   // frame often carries both. The output check below trims, like the predicate.
+  // Before the output, which needs the details region a refused claim-only card gains here.
+  syncHookRefusal(el, tc.hook_refusal);
   if (tc.output !== undefined && tc.output.trim() !== "") {
     applyOutputUpdate(el, tc.output, tc.output_spans ?? []);
   }
@@ -638,7 +660,6 @@ export function applyToolCallUpdate(el: HTMLDivElement, tc: ToolCall, chatID: st
   syncRestingDiff(el, toolCardOptsFor(tc, true, chatID));
   syncOffloadLink(el, tc.offload);
   syncInteractionFact(el, tc.interaction);
-  syncHookRefusal(el, tc.hook_refusal);
   syncClassifierMarks(el, tc.classifier_approved === true, tc.classifier_note ?? "");
   if (tc.job !== undefined) {
     applyStatusUpdate(el, jobPaintStatus(tc.job.end?.status));

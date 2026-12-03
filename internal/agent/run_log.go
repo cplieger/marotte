@@ -225,7 +225,10 @@ type runRecord struct {
 	// late is, per path, the calls its newest closed turn's close aborted, which a late tool_result settles
 	// (appendAfterClosed); the path's next open drops them.
 	late map[string]*lateCalls
-	host marotte.ChatID
+	// closedTurns is, per path, its newest closed turn and the hook refusals filed after its close
+	// (appendRefusalAfterClosed); the path's next open drops it.
+	closedTurns map[string]*closedStepTurn
+	host        marotte.ChatID
 	// removed is the tombstone: a frame arriving after Delete opens nothing.
 	removed bool
 }
@@ -732,6 +735,7 @@ func (r *runLog) open(ctx context.Context, step *translate.RunStep, chatID marot
 	}
 	delete(rec.staged, nodePath)
 	delete(rec.late, nodePath)
+	delete(rec.closedTurns, nodePath)
 	t := &runTurn{path: nodePath, top: topStepOf(step), nodeType: step.NodeType, nodeID: nodeIDOf(step)}
 	t.stamp(r.now())
 	t.turn = turnlog.Open(e.ID, runSink{log: rec.log, turn: t, now: r.now})
@@ -829,6 +833,78 @@ func (r *runLog) appendAfterClosed(ctx context.Context, workflowID, nodePath str
 		noteAttemptLine(rec.starts, nodePath, line)
 	}
 	return true, late.cards[marotte.ToolCallIDOfResult(e.ID)], nil
+}
+
+// closedStepTurn is a path's newest closed turn, whose settled calls already hold their cards, and the hook refusals filed
+// after its close by call id.
+type closedStepTurn struct {
+	turn    *turnlog.Turn
+	refused map[string]bool
+}
+
+// appendRefusalAfterClosed files a hook-refused call's result after the path's newest closed turn, with the call when
+// that turn's close aborted no card for it; a call the turn settled itself, or one already filed here, files nothing.
+// ok is false when the path has no closed turn.
+func (r *runLog) appendRefusalAfterClosed(ctx context.Context, workflowID, nodePath string, call, res *marotte.Entry) (sealed []turnlog.Sealed, ok bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec, found := r.runs[workflowID]
+	if !found {
+		return nil, false, nil
+	}
+	if rec.removed {
+		return nil, false, errRunLogRemoved
+	}
+	turn, found := rec.closed[nodePath]
+	ct := rec.closedTurns[nodePath]
+	if !found || rec.log == nil || ct == nil {
+		return nil, false, nil
+	}
+	late := rec.late[nodePath]
+	card := late.card(call.ID)
+	if ct.refused[call.ID] || (card == nil && ct.turn.Settled(call.ID)) {
+		return nil, true, nil
+	}
+	if card == nil {
+		if card, err = appendRefusedCall(ctx, rec.log, turn, call); err != nil {
+			return nil, true, err
+		}
+		sealed = append(sealed, turnlog.Sealed{Entry: call})
+	}
+	res.Turn = turn
+	if err := rec.log.Append(ctx, res); err != nil {
+		return sealed, true, err
+	}
+	if ct.refused == nil {
+		ct.refused = make(map[string]bool)
+	}
+	ct.refused[call.ID] = true
+	noteLateLine(rec, nodePath, late, res)
+	return append(sealed, turnlog.Sealed{Entry: res, Call: card}), true, nil
+}
+
+// noteLateLine settles the path's attempt line from a late root-lane result, as appendAfterClosed does.
+func noteLateLine(rec *runRecord, nodePath string, late *lateCalls, res *marotte.Entry) {
+	if late == nil || rec.starts == nil {
+		return
+	}
+	if line := printedLine(res, late.dock); line != "" {
+		noteAttemptLine(rec.starts, nodePath, line)
+	}
+}
+
+// appendRefusedCall files a refused call's entry in turn and answers its payload, the card its result titles from.
+func appendRefusedCall(ctx context.Context, log *chat.EntryLog, turn string, call *marotte.Entry) (*marotte.EntryToolCall, error) {
+	call.Turn = turn
+	if err := log.Append(ctx, call); err != nil {
+		return nil, err
+	}
+	var c marotte.EntryToolCall
+	var card *marotte.EntryToolCall
+	if json.Unmarshal(call.Payload, &c) == nil {
+		card = &c
+	}
+	return card, nil
 }
 
 // meter folds a step's turn_completion into its open turn; false with no open turn.
@@ -1189,6 +1265,7 @@ func (r *runLog) delete(ctx context.Context, workflowID string) ([]turnlog.Seale
 	sealed, err := r.closeAllLocked(ctx, rec, marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCancelled, RawStop: marotte.StopReasonCancelled, Known: true})
 	rec.open = nil
 	rec.closed = nil
+	rec.closedTurns = nil
 	rec.staged = nil
 	rec.noteLeases = nil
 	rec.host = ""
@@ -1236,6 +1313,10 @@ func (r *runLog) closeLocked(ctx context.Context, rec *runRecord, t *runTurn, c 
 		r.steps.endStep(rec.host, t.turn.ID())
 	}
 	rec.closed[t.path] = t.turn.ID()
+	if rec.closedTurns == nil {
+		rec.closedTurns = make(map[string]*closedStepTurn)
+	}
+	rec.closedTurns[t.path] = &closedStepTurn{turn: t.turn}
 	if late := lateCallsOf(sealed, t.calls); late != nil {
 		if rec.late == nil {
 			rec.late = make(map[string]*lateCalls)
@@ -1260,6 +1341,14 @@ func (r *runLog) closeLocked(ctx context.Context, rec *runRecord, t *runTurn, c 
 type lateCalls struct {
 	cards map[string]*marotte.EntryToolCall
 	dock  stepCalls
+}
+
+// card is the call id's card the close aborted, nil for none or a nil l.
+func (l *lateCalls) card(id string) *marotte.EntryToolCall {
+	if l == nil {
+		return nil
+	}
+	return l.cards[id]
 }
 
 // lateCallsOf is the calls a close's seals aborted, with the turn's dock state; nil when it aborted none.

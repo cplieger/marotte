@@ -84,16 +84,16 @@ function mountedCall(chatID: string, entry: EntryToolCall, shown: ToolCall): str
   resetStore(chatID);
   const turn = openTurnIn(chatID, "t1");
   appendEntry(chatID, sealed(turn, 1, "tool_call", entry, entry.id));
-  ensureToolCallSig(chatID, entry.id, shown);
+  ensureToolCallSig(chatID, "t1", entry.id, shown);
   return turn;
 }
 
 /** Identity, because that is what the card's own effect compares and therefore the only thing that
  *  decides whether it repaints. */
 function republished(chatID: string, turn: string, callID: string): boolean {
-  const before = peekToolCallSig(chatID, callID);
+  const before = peekToolCallSig(chatID, "t1", callID);
   republishWindowToolCalls(chatID, [turn]);
-  return peekToolCallSig(chatID, callID) !== before;
+  return peekToolCallSig(chatID, "t1", callID) !== before;
 }
 
 beforeEach(() => {
@@ -144,9 +144,9 @@ describe("republishWindowToolCalls leaves a card the fetch agrees with alone", (
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), "c1"));
     const result = toolResult({ ...failed, hook_refusal: { hook: "seat guard" } });
     appendEntry("a", sealed(turn, 2, "tool_result", result, "c1:result"));
-    ensureToolCallSig("a", "c1", toolCall("c1", failed));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1", failed));
     expect(republished("a", turn, "c1")).toBe(true);
-    expect(peekToolCallSig("a", "c1")?.hook_refusal).toEqual({ hook: "seat guard" });
+    expect(peekToolCallSig("a", "t1", "c1")?.hook_refusal).toEqual({ hook: "seat guard" });
   });
 
   it("publishes nothing for a field the card cannot paint from", () => {
@@ -398,6 +398,27 @@ describe("two tool updates in one tick", () => {
     applyToolProgress(chatID, turnID, { turn: turnID, tool_call_id: callID, output_delta: text });
   }
 
+  it("settles each resident turn's card by its own result when a call id repeats", () => {
+    resetStore("a");
+    for (const [turnID, n] of [
+      ["t1", 1],
+      ["t2", 2],
+    ] as const) {
+      openTurn("a", turnOpenEntry(turnID, n));
+      appendEntry("a", sealed(turnID, 1, "tool_call", toolCall("c1"), "c1"));
+      ensureToolCallSig("a", turnID, "c1", toolCall("c1"));
+    }
+    const refused = toolResult({
+      status: "failed",
+      output: "x",
+      hook_refusal: { hook: "seat guard" },
+    });
+    appendEntry("a", sealed("t2", 2, "tool_result", refused, "c1:result"));
+    republishWindowToolCalls("a", ["t1", "t2"]);
+    expect(peekToolCallSig("a", "t1", "c1")?.hook_refusal).toBeUndefined();
+    expect(peekToolCallSig("a", "t2", "c1")?.hook_refusal).toEqual({ hook: "seat guard" });
+  });
+
   function twoTurnsWithCards(chatID: string): void {
     resetStore(chatID);
     for (const [turnID, callID, n] of [
@@ -406,7 +427,7 @@ describe("two tool updates in one tick", () => {
     ] as const) {
       openTurn(chatID, turnOpenEntry(turnID, n));
       appendEntry(chatID, sealed(turnID, 1, "tool_call", toolCall(callID), callID));
-      ensureToolCallSig(chatID, callID, toolCall(callID));
+      ensureToolCallSig(chatID, turnID, callID, toolCall(callID));
     }
   }
 
@@ -446,6 +467,15 @@ describe("paintsTheSame reads every field the card's update reads", () => {
       paintsTheSame(
         toolCall("c1", { input: { path: "a" } }),
         toolCall("c1", { input: { path: "a", text: "x" } }),
+      ),
+    ).toBe(false);
+  });
+
+  it("is false when only the refusing hook differs, since the card names it", () => {
+    expect(
+      paintsTheSame(
+        { ...toolCall("c1"), hook_refusal: { hook: "a" } },
+        { ...toolCall("c1"), hook_refusal: { hook: "b" } },
       ),
     ).toBe(false);
   });

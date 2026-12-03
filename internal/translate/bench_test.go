@@ -433,6 +433,13 @@ func (d *baseDeps) RunOpenTurn(runID, nodePath string) (*turnlog.Turn, bool) {
 	return t, true
 }
 
+func (d *baseDeps) RunAppendRefusalAfterClosed(_ context.Context, runID, nodePath string, call, res *marotte.Entry) error {
+	d.runCalls = append(d.runCalls, runCall{kind: "refusal_after_closed", runID: runID, nodePath: nodePath})
+	k := runPathKey(runID, nodePath)
+	d.runBetween[k] = append(d.runBetween[k], *call, *res)
+	return nil
+}
+
 func (d *baseDeps) RunAppendAfterClosed(_ context.Context, runID, nodePath string, e *marotte.Entry) error {
 	d.runCalls = append(d.runCalls, runCall{kind: "after_closed", runID: runID, nodePath: nodePath})
 	k := runPathKey(runID, nodePath)

@@ -121,3 +121,80 @@ func TestRunAppendAfterClosed_TitlesALateResultFromItsCall(t *testing.T) {
 		})
 	}
 }
+
+// A hook refusal KAS sends after its step turn closed files its call only when the closed turn holds no card for it,
+// its result only when the turn did not settle it, and either once however often the frame repeats.
+func TestRunAppendRefusalAfterClosed_FilesTheMissingHalfOnce(t *testing.T) {
+	t.Parallel()
+	step := workflow.PathKey([]string{"wf1", "build"})
+	call := marotte.EntryToolCall{ID: "call-1", Title: "Run Workflow", Kind: marotte.ToolKindOther, Status: marotte.ToolFailed}
+	res := marotte.EntryToolResult{Status: marotte.ToolFailed, Output: "refused", HookRefusal: &marotte.HookRefusal{Hook: "g [r]"}}
+	tests := []struct {
+		name string
+		// before files the closed turn's own entries for call-1.
+		before    func(t *testing.T, r *runLog, step string)
+		wantKinds []marotte.EntryKind
+	}{
+		{
+			name:      "a call the closed turn never saw",
+			before:    func(*testing.T, *runLog, string) {},
+			wantKinds: []marotte.EntryKind{marotte.EntryKindToolCall, marotte.EntryKindToolResult},
+		},
+		{
+			name: "a call the close aborted",
+			before: func(t *testing.T, r *runLog, step string) {
+				turn := r.turn("wf1", step)
+				pending := call
+				pending.Status = marotte.ToolPending
+				if _, err := turn.ToolCall(t.Context(), "", &pending); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantKinds: []marotte.EntryKind{marotte.EntryKindToolResult},
+		},
+		{
+			name: "a call the turn settled",
+			before: func(t *testing.T, r *runLog, step string) {
+				turn := r.turn("wf1", step)
+				if _, err := turn.RefusedCall(t.Context(), "", &call, &res); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRunLog(t.TempDir())
+			if _, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1"); err != nil {
+				t.Fatal(err)
+			}
+			tt.before(t, r, step)
+			if _, _, err := r.closeNode(t.Context(), "wf1", step, "cancelled", "", nil); err != nil {
+				t.Fatal(err)
+			}
+			before := len(runLogEntries(t, r, "wf1"))
+			rs := &Runs{log: r, bus: &frameLog{}}
+			for range 2 {
+				ce := marotte.Entry{Kind: marotte.EntryKindToolCall, ID: call.ID}
+				re := marotte.Entry{Kind: marotte.EntryKindToolResult, ID: marotte.ToolResultID(call.ID)}
+				var err error
+				if ce.Payload, err = json.Marshal(call); err != nil {
+					t.Fatal(err)
+				}
+				if re.Payload, err = json.Marshal(res); err != nil {
+					t.Fatal(err)
+				}
+				if err := rs.RunAppendRefusalAfterClosed(t.Context(), "wf1", step, &ce, &re); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var kinds []marotte.EntryKind
+			for _, e := range runLogEntries(t, r, "wf1")[before:] {
+				kinds = append(kinds, e.Kind)
+			}
+			if !reflect.DeepEqual(kinds, tt.wantKinds) {
+				t.Errorf("filed after the close %v, want %v", kinds, tt.wantKinds)
+			}
+		})
+	}
+}

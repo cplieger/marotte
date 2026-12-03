@@ -362,6 +362,23 @@ func (rs *Runs) RunAppendAfterClosed(ctx context.Context, runID, nodePath string
 	return nil
 }
 
+// RunAppendRefusalAfterClosed files a hook-refused call's late frame after the path's newest closed turn
+// (runLog.appendRefusalAfterClosed) and announces what it filed; no closed turn is an error.
+func (rs *Runs) RunAppendRefusalAfterClosed(ctx context.Context, runID, nodePath string, call, res *marotte.Entry) error {
+	if rs.log == nil {
+		return errRunLogRemoved
+	}
+	sealed, ok, err := rs.log.appendRefusalAfterClosed(ctx, runID, nodePath, call, res)
+	translate.PublishSealed(ctx, rs.bus, "", runID, sealed)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errRunNoClosedTurn
+	}
+	return nil
+}
+
 // RunMeter folds a step's turn_completion into its open turn's aggregate.
 func (rs *Runs) RunMeter(runID, nodePath string, credits, elapsedMs float64) bool {
 	return rs.log != nil && rs.log.meter(runID, nodePath, credits, elapsedMs)

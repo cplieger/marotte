@@ -31,9 +31,15 @@ func (s *Store) searchView(entries []marotte.Entry) []marotte.Entry {
 		default:
 			return false
 		}
-		_, gone := hidden[id]
+		_, gone := hidden[callKey{turn: e.Turn, id: id}]
 		return gone
 	})
+}
+
+// callKey is a call's turn and id: a call id is unique only within its turn.
+type callKey struct {
+	turn string
+	id   string
 }
 
 // toolRunKey is one lane of one turn, the scope a lane's plan card, rewind row and prose run live in.
@@ -42,19 +48,20 @@ type toolRunKey struct {
 	lane string
 }
 
-// hiddenHookIDs are the quiet hooks' tool_call ids, which the transcript mounts no card for while hooks.showStatus is
+// hiddenHookIDs are the quiet hooks' tool_calls, which the transcript mounts no card for while hooks.showStatus is
 // off: the twin of static-src/hook-fold.ts hookRenders.
-func hiddenHookIDs(entries []marotte.Entry) map[string]struct{} {
+func hiddenHookIDs(entries []marotte.Entry) map[callKey]struct{} {
 	results := settledResults(entries)
-	hidden := make(map[string]struct{})
+	hidden := make(map[callKey]struct{})
 	for i := range entries {
 		e := &entries[i]
 		if e.Kind != marotte.EntryKindToolCall {
 			continue
 		}
 		var call marotte.EntryToolCall
-		if json.Unmarshal(e.Payload, &call) == nil && call.Kind == marotte.ToolKindHook && hookQuiet(&call, results[e.ID]) {
-			hidden[e.ID] = struct{}{}
+		key := callKey{turn: e.Turn, id: e.ID}
+		if json.Unmarshal(e.Payload, &call) == nil && call.Kind == marotte.ToolKindHook && hookQuiet(&call, results[key]) {
+			hidden[key] = struct{}{}
 		}
 	}
 	return hidden
@@ -104,9 +111,9 @@ func newestReverts(entries []marotte.Entry) map[toolRunKey]int {
 	return out
 }
 
-// settledResults maps each tool_call id to its tool_result.
-func settledResults(entries []marotte.Entry) map[string]*marotte.EntryToolResult {
-	out := make(map[string]*marotte.EntryToolResult)
+// settledResults maps each tool_call to its tool_result.
+func settledResults(entries []marotte.Entry) map[callKey]*marotte.EntryToolResult {
+	out := make(map[callKey]*marotte.EntryToolResult)
 	for i := range entries {
 		e := &entries[i]
 		if e.Kind != marotte.EntryKindToolResult {
@@ -114,7 +121,7 @@ func settledResults(entries []marotte.Entry) map[string]*marotte.EntryToolResult
 		}
 		var res marotte.EntryToolResult
 		if json.Unmarshal(e.Payload, &res) == nil {
-			out[marotte.ToolCallIDOfResult(e.ID)] = &res
+			out[callKey{turn: e.Turn, id: marotte.ToolCallIDOfResult(e.ID)}] = &res
 		}
 	}
 	return out

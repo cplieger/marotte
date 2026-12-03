@@ -66,7 +66,7 @@ func statusOffHookRows(entries []marotte.Entry) []string {
 			call.Kind != marotte.ToolKindHook {
 			continue
 		}
-		if _, gone := hidden[e.ID]; !gone {
+		if _, gone := hidden[callKey{turn: e.Turn, id: e.ID}]; !gone {
 			rows = append(rows, e.ID)
 		}
 	}

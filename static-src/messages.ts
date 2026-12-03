@@ -451,6 +451,7 @@ function pauseTurnBody(view: ChatView, turnID: string): void {
   pauseAssistantBody(turnID);
   suspendToolEffectsFor(
     view.chatID,
+    turnID,
     mountedToolCalls(turnID).map((tc) => tc.id),
     view.el,
   );
@@ -472,7 +473,7 @@ function resumeTurnBody(
     return;
   }
   resumeAssistantBody(turnID);
-  resumeToolEffectsFor(session.id, mountedToolCalls(turnID), view.el);
+  resumeToolEffectsFor(session.id, turnID, mountedToolCalls(turnID), view.el);
 }
 
 /** Rebuild a turn's body in place, keeping the card and its window; old render state goes through unmount disposal. */

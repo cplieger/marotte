@@ -115,7 +115,7 @@ func previewEntry(e *marotte.Entry, calls marotte.ToolCalls) {
 		}
 		marotte.StampToolResult(&res, calls.Of(e))
 		out, cut := boundToolResult(&res, previewBudget)
-		if cut == (marotte.ToolTruncation{}) && !res.Stamped() {
+		if cut == (marotte.ToolTruncation{}) && res.CardTitle == "" && res.Loaded == nil {
 			return
 		}
 		if cut != (marotte.ToolTruncation{}) {

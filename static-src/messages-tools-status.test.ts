@@ -50,6 +50,7 @@ describe("a terminal frame carrying the failure AND its output", () => {
       card,
       frame("st-shut", { status: "failed", output: "exit status 2\n" }),
       "c1",
+      "t1",
     );
     expect(card.querySelector(".tool-disclosure")?.getAttribute("aria-expanded")).toBe("false");
     expect(card.querySelector(".tool-details")?.getAttribute("aria-hidden")).toBe("true");
@@ -65,6 +66,7 @@ describe("a terminal frame carrying the failure AND its output", () => {
       card,
       frame("st-chevron", { status: "failed", output: "exit status 2\n" }),
       "c1",
+      "t1",
     );
     expect(card.querySelector(".tool-disclosure")).not.toBeNull();
     card.remove();
@@ -85,6 +87,7 @@ describe("a live call that has produced nothing YET", () => {
       card,
       frame("st-inflight-out", { status: "in_progress", output: "step 1 of 3\n" }),
       "c1",
+      "t1",
     );
     expect(card.querySelector(".tool-disclosure")).not.toBeNull();
     card.remove();
@@ -99,6 +102,7 @@ describe("a terminal frame whose output is blank", () => {
       card,
       frame("st-blank-pre", { status: "completed", output: "   \n  \n" }),
       "c1",
+      "t1",
     );
     expect(card.querySelector(".tool-output pre")).toBeNull();
     card.remove();
@@ -108,17 +112,17 @@ describe("a terminal frame whose output is blank", () => {
 describe("a call that failed having produced nothing", () => {
   it("loses its chevron", () => {
     const card = liveCard("st-bare-chevron");
-    applyToolCallUpdate(card, frame("st-bare-chevron", { status: "failed" }), "c1");
+    applyToolCallUpdate(card, frame("st-bare-chevron", { status: "failed" }), "c1", "t1");
     expect(card.querySelector(".tool-disclosure")).toBeNull();
     card.remove();
   });
 
   it("gets the chevron back if output arrives on a later frame", () => {
     const card = liveCard("st-bare-late");
-    applyToolCallUpdate(card, frame("st-bare-late", { status: "failed" }), "c1");
+    applyToolCallUpdate(card, frame("st-bare-late", { status: "failed" }), "c1", "t1");
     expect(card.querySelector(".tool-disclosure")).toBeNull();
 
-    applyToolCallUpdate(card, frame("st-bare-late", { output: "late stderr\n" }), "c1");
+    applyToolCallUpdate(card, frame("st-bare-late", { output: "late stderr\n" }), "c1", "t1");
     expect(card.querySelector(".tool-disclosure")).not.toBeNull();
     card.remove();
   });
@@ -127,9 +131,9 @@ describe("a call that failed having produced nothing", () => {
     // `terminal_output` frames arrive until `terminal_exited`, after a failed status; without the refresh those bytes
     // sit in a region nothing can open.
     const tc = frame("st-bare-term", { status: "in_progress", terminal_id: "term-1" });
-    const card = mountToolCallCard("c1", tc);
+    const card = mountToolCallCard("c1", "t1", tc);
     document.body.appendChild(card);
-    applyToolCallUpdate(card, frame("st-bare-term", { status: "failed" }), "c1");
+    applyToolCallUpdate(card, frame("st-bare-term", { status: "failed" }), "c1", "t1");
     expect(card.querySelector(".tool-disclosure")).toBeNull();
 
     appendTerminalChunk("term-1", "late stderr\n", [], 0);
@@ -150,8 +154,18 @@ describe("a group whose members ran LIVE and then settled", () => {
     document.body.appendChild(group);
     refreshGroupHeader(group);
 
-    applyToolCallUpdate(a, frame("st-fold-a", { status: "completed", duration_ms: 1200 }), "c1");
-    applyToolCallUpdate(b, frame("st-fold-b", { status: "completed", duration_ms: 3400 }), "c1");
+    applyToolCallUpdate(
+      a,
+      frame("st-fold-a", { status: "completed", duration_ms: 1200 }),
+      "c1",
+      "t1",
+    );
+    applyToolCallUpdate(
+      b,
+      frame("st-fold-b", { status: "completed", duration_ms: 3400 }),
+      "c1",
+      "t1",
+    );
     expect(a.dataset["startMs"]).toBeUndefined();
     expect(b.dataset["startMs"]).toBeUndefined();
 
@@ -170,11 +184,12 @@ describe("a group whose members ran LIVE and then settled", () => {
     document.body.appendChild(group);
     refreshGroupHeader(group);
 
-    applyToolCallUpdate(a, frame("st-fold-fail-a", { status: "completed" }), "c1");
+    applyToolCallUpdate(a, frame("st-fold-fail-a", { status: "completed" }), "c1", "t1");
     applyToolCallUpdate(
       b,
       frame("st-fold-fail-b", { status: "failed", output: "exit status 1\n" }),
       "c1",
+      "t1",
     );
     autoCollapseGroup(group);
 
@@ -194,6 +209,7 @@ describe("a frame carrying a refusal", () => {
       card,
       frame("st-dec-mark", { status: "completed", declined: true, output: "plan rejected\n" }),
       "c1",
+      "t1",
     );
     expect(card.dataset["declined"]).toBe("1");
     expect(card.dataset["outcome"]).toBe("declined");
@@ -207,6 +223,7 @@ describe("a frame carrying a refusal", () => {
       card,
       frame("st-dec-open", { status: "completed", declined: true, output: "plan rejected\n" }),
       "c1",
+      "t1",
     );
     expect(card.querySelector(".tool-disclosure")?.getAttribute("aria-expanded")).toBe("true");
     card.remove();
@@ -215,7 +232,12 @@ describe("a frame carrying a refusal", () => {
   it("is not force-opened when the region is bare", () => {
     // `expandToolDetails` refuses a card with no chevron whatever the caller, so the refusal path needs no gate.
     const card = liveCard("st-dec-bare");
-    applyToolCallUpdate(card, frame("st-dec-bare", { status: "completed", declined: true }), "c1");
+    applyToolCallUpdate(
+      card,
+      frame("st-dec-bare", { status: "completed", declined: true }),
+      "c1",
+      "t1",
+    );
     expect(card.querySelector(".tool-details")?.getAttribute("aria-hidden")).toBe("true");
     card.remove();
   });
@@ -228,8 +250,9 @@ describe("a frame carrying a refusal", () => {
       card,
       frame("st-dec-latch", { status: "completed", declined: true, output: "plan rejected\n" }),
       "c1",
+      "t1",
     );
-    applyToolCallUpdate(card, frame("st-dec-latch", { status: "completed" }), "c1");
+    applyToolCallUpdate(card, frame("st-dec-latch", { status: "completed" }), "c1", "t1");
     expect(card.dataset["declined"]).toBe("1");
     expect(card.dataset["outcome"]).toBe("declined");
     card.remove();
@@ -241,12 +264,13 @@ describe("a call the user rejected at its prompt", () => {
 
   it("settles declined, not failed", () => {
     const card = liveCard("st-rej-paint");
-    applyToolCallUpdate(card, frame("st-rej-paint", { interaction: rejected }), "c1");
+    applyToolCallUpdate(card, frame("st-rej-paint", { interaction: rejected }), "c1", "t1");
     expect(card.dataset["outcome"]).toBe("running");
     applyToolCallUpdate(
       card,
       frame("st-rej-paint", { status: "failed", interaction: rejected, output: "rejected\n" }),
       "c1",
+      "t1",
     );
     expect(card.dataset["outcome"]).toBe("declined");
     expect(card.querySelector(".tool-icon.is-declined")).not.toBeNull();
@@ -262,11 +286,12 @@ describe("a call the user rejected at its prompt", () => {
     document.body.appendChild(group);
     refreshGroupHeader(group);
 
-    applyToolCallUpdate(a, frame("st-rej-group-a", { status: "completed" }), "c1");
+    applyToolCallUpdate(a, frame("st-rej-group-a", { status: "completed" }), "c1", "t1");
     applyToolCallUpdate(
       b,
       frame("st-rej-group-b", { status: "failed", interaction: rejected }),
       "c1",
+      "t1",
     );
     autoCollapseGroup(group);
 
@@ -293,6 +318,7 @@ describe("a denial on the terminal frame", () => {
       card,
       frame("st-deny-paint", { status: "failed", denial: ruleDenial, output: "Blocked\n" }),
       "c1",
+      "t1",
     );
     expect(card.dataset["outcome"]).toBe("denied");
     expect(card.querySelector(".tool-icon.is-denied")).not.toBeNull();
@@ -305,12 +331,13 @@ describe("a denial on the terminal frame", () => {
 
   it("prepends the denial to a region the reader already opened", () => {
     const card = liveCard("st-deny-open");
-    applyToolCallUpdate(card, frame("st-deny-open", { output: "working\n" }), "c1");
+    applyToolCallUpdate(card, frame("st-deny-open", { output: "working\n" }), "c1", "t1");
     card.querySelector<HTMLElement>(".tool-disclosure")?.click();
     applyToolCallUpdate(
       card,
       frame("st-deny-open", { status: "failed", denial: ruleDenial }),
       "c1",
+      "t1",
     );
     const details = card.querySelector(".tool-details");
     expect(details?.querySelectorAll(".tool-denial")).toHaveLength(1);
@@ -320,11 +347,11 @@ describe("a denial on the terminal frame", () => {
 
   it("adds the denial block once when the same settled value arrives twice", () => {
     const card = liveCard("st-deny-twice");
-    applyToolCallUpdate(card, frame("st-deny-twice", { output: "working\n" }), "c1");
+    applyToolCallUpdate(card, frame("st-deny-twice", { output: "working\n" }), "c1", "t1");
     card.querySelector<HTMLElement>(".tool-disclosure")?.click();
     const settled = frame("st-deny-twice", { status: "failed", denial: ruleDenial, output: "x\n" });
-    applyToolCallUpdate(card, settled, "c1");
-    applyToolCallUpdate(card, settled, "c1");
+    applyToolCallUpdate(card, settled, "c1", "t1");
+    applyToolCallUpdate(card, settled, "c1", "t1");
     expect(card.querySelectorAll(".tool-denial")).toHaveLength(1);
     card.remove();
   });
@@ -337,11 +364,12 @@ describe("a denial on the terminal frame", () => {
     document.body.appendChild(group);
     refreshGroupHeader(group);
 
-    applyToolCallUpdate(a, frame("st-deny-group-a", { status: "completed" }), "c1");
+    applyToolCallUpdate(a, frame("st-deny-group-a", { status: "completed" }), "c1", "t1");
     applyToolCallUpdate(
       b,
       frame("st-deny-group-b", { status: "failed", denial: ruleDenial }),
       "c1",
+      "t1",
     );
     autoCollapseGroup(group);
 
@@ -369,6 +397,7 @@ describe("an append whose text lands after the create", () => {
       card,
       { ...create, status: "pending", input: { path: "notes.txt", text: "one more line\n" } },
       "c1",
+      "t1",
     );
 
     expect(card.querySelector(".tool-diff-preview")).not.toBeNull();
@@ -382,7 +411,7 @@ describe("a call kiro-cli moved into a background job", () => {
 
   it("reads Running in background with a still mark: no spinner, nothing in flight", () => {
     const card = liveCard("job-run");
-    applyToolCallUpdate(card, moved("job-run"), "c1");
+    applyToolCallUpdate(card, moved("job-run"), "c1", "t1");
 
     expect(card.querySelector(".tool-job")?.textContent).toBe("Running in background, job 7");
     expect(card.querySelector(".tool-spinner")).toBeNull();
@@ -393,7 +422,7 @@ describe("a call kiro-cli moved into a background job", () => {
 
   it("ends with the outcome in its tone, how long it ran and when it ended", () => {
     const card = liveCard("job-end");
-    applyToolCallUpdate(card, moved("job-end"), "c1");
+    applyToolCallUpdate(card, moved("job-end"), "c1", "t1");
     const endedAt = new Date(Date.now() - 3 * 60_000).toISOString();
 
     applyToolCallUpdate(
@@ -404,6 +433,7 @@ describe("a call kiro-cli moved into a background job", () => {
         job: { id: "7", end: { status: "timed_out", duration_ms: 61000, ended_at: endedAt } },
       }),
       "c1",
+      "t1",
     );
 
     expect(card.querySelector(".tool-job")?.textContent).toBe(
@@ -414,7 +444,7 @@ describe("a call kiro-cli moved into a background job", () => {
 
   it("reads a fork's copy of a job as left running, with no times", () => {
     const card = liveCard("job-fork");
-    applyToolCallUpdate(card, moved("job-fork"), "c1");
+    applyToolCallUpdate(card, moved("job-fork"), "c1", "t1");
 
     applyToolCallUpdate(
       card,
@@ -427,6 +457,7 @@ describe("a call kiro-cli moved into a background job", () => {
         },
       }),
       "c1",
+      "t1",
     );
 
     expect(card.querySelector(".tool-job")?.textContent).toBe("Left running");
@@ -435,7 +466,7 @@ describe("a call kiro-cli moved into a background job", () => {
 
   it("paints the end the chat's log holds once its turn closed", async () => {
     const { noteJobEnded } = await import("./job-state.js");
-    const card = mountToolCallCard("c-late", moved("job-late"));
+    const card = mountToolCallCard("c-late", "t1", moved("job-late"));
     document.body.appendChild(card);
     expect(card.querySelector(".tool-job")?.textContent).toBe("Running in background, job 7");
 

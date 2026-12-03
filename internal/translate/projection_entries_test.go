@@ -1486,3 +1486,121 @@ func TestEntryProjection_DropsASettledCallNoHookRefused(t *testing.T) {
 		}
 	}
 }
+
+// toolEntriesOf is every turn's tool_call and tool_result entries, in order.
+func toolEntriesOf(turns []ProjectedTurn) []marotte.Entry {
+	var out []marotte.Entry
+	for i := range turns {
+		for _, e := range turns[i].Entries {
+			if e.Kind == marotte.EntryKindToolCall || e.Kind == marotte.EntryKindToolResult {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+// refusalUpdate is a replayed failed update whose rawOutput is tool's intercept text; kiro merges into _meta.kiro.
+func refusalUpdate(t *testing.T, id, tool string, kiro map[string]any) [2]any {
+	t.Helper()
+	meta := map[string]any{"replay": true}
+	maps.Copy(meta, kiro)
+	return pair(marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
+		"toolCallId": id, "status": "failed", "rawOutput": interceptOf(tool), "_meta": map[string]any{"kiro": meta},
+	}))
+}
+
+// TestEntryProjection_FilesARepeatedRefusalOfAKnownCallOnce pins that a refusal of a call whose create the replay
+// filed, in progress or restored for its ask, settles it once: a repeated terminal update files no second pair.
+func TestEntryProjection_FilesARepeatedRefusalOfAKnownCallOnce(t *testing.T) {
+	inProgress := pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "title": "Run Command", "kind": "execute", "status": "in_progress",
+		"_meta": map[string]any{"kiro": map[string]any{"replay": true}},
+	}))
+	asked := pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "title": "Run Command", "kind": "execute", "status": "failed",
+		"_meta": map[string]any{"kiro": map[string]any{"replay": true}},
+	}))
+	ask := pair(marotte.ACPUpdateSessionInfo, mustJSON(t, map[string]any{
+		"sessionUpdate": string(marotte.ACPUpdateSessionInfo),
+		"_meta": map[string]any{"kiro": map[string]any{
+			"kind": "pending_interaction", "replay": true,
+			"pendingInteraction": map[string]any{
+				"toolCallId": "call-1", "interactionType": "tool_approval",
+				"options": []any{map[string]any{"optionId": "accept", "name": "Allow", "kind": "allow_once"}},
+			},
+		}},
+	}))
+	refused := refusalUpdate(t, "call-1", "execute_bash", nil)
+	cases := []struct {
+		name   string
+		frames [][2]any
+	}{
+		{name: "an in-progress create", frames: [][2]any{turnStartFrame(t), inProgress, refused, refused}},
+		{name: "a create restored for its ask", frames: [][2]any{turnStartFrame(t), ask, asked, refused, refused}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			turns := entryProject(c.frames)
+			got := toolEntriesOf(turns)
+			if len(got) != 2 {
+				t.Fatalf("projected %d tool entries, want the call and one result:\n%s", len(got), dumpTurns(turns))
+			}
+			if res := decodePayload[marotte.EntryToolResult](t, &got[1]); res.HookRefusal == nil || res.Output != interceptOf("execute_bash") {
+				t.Errorf("tool_result refusal %+v output %q, want the refusal and its text", res.HookRefusal, res.Output)
+			}
+		})
+	}
+}
+
+// TestEntryProjection_AReusedIDAfterAPromptIsItsOwnRefusal pins that a prompt KAS bracketed with no turn_start opens
+// its turn before the update reads the call maps, so the previous turn's settled id does not hide the new refusal.
+func TestEntryProjection_AReusedIDAfterAPromptIsItsOwnRefusal(t *testing.T) {
+	refused := refusalUpdate(t, "toolu_wf", "run_workflow", nil)
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		refused,
+		replayUserRow{id: "u-2", ts: "2026-12-03T00:53:00.000Z", text: "again"}.frame(t),
+		refused,
+	})
+	if len(turns) != 2 {
+		t.Fatalf("turns = %d, want 2:\n%s", len(turns), dumpTurns(turns))
+	}
+	for i := range turns {
+		got := toolEntriesOf(turns[i : i+1])
+		if len(got) != 2 {
+			t.Fatalf("turn %d projected %d tool entries, want the refused call and its result:\n%s", i, len(got), dumpTurns(turns))
+		}
+		if call := decodePayload[marotte.EntryToolCall](t, &got[0]); call.Kind != marotte.ToolKindOther {
+			t.Errorf("turn %d tool_call kind = %q, want the create default %q", i, call.Kind, marotte.ToolKindOther)
+		}
+	}
+}
+
+// TestEntryProjection_AHeldCreateOutlivesProgressAndMergesTheUpdate pins that a settled create is held through a
+// progress update, so the refusal files its title and input, and that an update naming the issuer's lane places a
+// create that named none.
+func TestEntryProjection_AHeldCreateOutlivesProgressAndMergesTheUpdate(t *testing.T) {
+	create := pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+		"toolCallId": "toolu_wf", "title": "Run Workflow", "status": "failed",
+		"rawInput": map[string]any{"workflowPath": "agent://wf-coder"},
+		"_meta":    map[string]any{"kiro": map[string]any{"replay": true}},
+	}))
+	progress := pair(marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
+		"toolCallId": "toolu_wf", "status": "in_progress", "_meta": map[string]any{"kiro": map[string]any{"replay": true}},
+	}))
+	turns := entryProject([][2]any{
+		turnStartFrame(t), create, progress, refusalUpdate(t, "toolu_wf", "run_workflow", map[string]any{"agentSubtaskId": "sub-9"}),
+	})
+	got := toolEntriesOf(turns)
+	if len(got) != 2 {
+		t.Fatalf("projected %d tool entries, want the refused call and its result:\n%s", len(got), dumpTurns(turns))
+	}
+	call := decodePayload[marotte.EntryToolCall](t, &got[0])
+	if call.Title != "Run Workflow" || string(call.Input) != `{"workflowPath":"agent://wf-coder"}` {
+		t.Errorf("tool_call title %q input %s, want the held create's", call.Title, call.Input)
+	}
+	if got[0].Lane != "sub-9" || got[1].Lane != "sub-9" {
+		t.Errorf("lanes = %q, %q; want the update's issuer lane sub-9", got[0].Lane, got[1].Lane)
+	}
+}

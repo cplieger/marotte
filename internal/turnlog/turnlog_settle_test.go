@@ -2,6 +2,7 @@ package turnlog
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -132,4 +133,27 @@ func TestJobEnded_InterjectsWithoutSealing(t *testing.T) {
 	if open := turn.OpenEntries(); len(open) != 1 || open[0].Text != "still " {
 		t.Errorf("open entries = %+v, want the reply still open", open)
 	}
+}
+
+// A refused call files with its result as one settled pair: a close after it aborts nothing, a repeat files nothing,
+// and a closed turn refuses it whole.
+func TestRefusedCall_FilesOneSettledPair(t *testing.T) {
+	t.Run("then a close", func(t *testing.T) {
+		turn, rec := open(t)
+		call := marotte.EntryToolCall{ID: "c1", Status: marotte.ToolFailed}
+		res := marotte.EntryToolResult{Status: marotte.ToolFailed}
+		rec.seal(turn.RefusedCall(t.Context(), "", &call, &res))
+		rec.seal(turn.RefusedCall(t.Context(), "", &call, &res))
+		rec.seal(turn.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
+		equalShape(t, rec.shape(), []string{"/tool_call", "/tool_result", "/turn_close"}, "a refusal, its repeat and a close")
+	})
+	t.Run("after a close", func(t *testing.T) {
+		turn, rec := open(t)
+		rec.seal(turn.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
+		call := marotte.EntryToolCall{ID: "c1", Status: marotte.ToolFailed}
+		if _, err := turn.RefusedCall(t.Context(), "", &call, &marotte.EntryToolResult{Status: marotte.ToolFailed}); !errors.Is(err, ErrClosed) {
+			t.Errorf("RefusedCall after close = %v, want ErrClosed", err)
+		}
+		equalShape(t, rec.shape(), []string{"/turn_close"}, "a refusal after the close")
+	})
 }

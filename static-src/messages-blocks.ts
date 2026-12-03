@@ -566,7 +566,7 @@ function publishUnownedCalls(st: TurnRender): void {
     return;
   }
   for (const held of st.calls) {
-    const sig = toolCallSigs.get(toolCallSigKey(st.chatID, held.call.id));
+    const sig = toolCallSigs.get(toolCallSigKey(st.chatID, st.turnID, held.call.id));
     if (sig !== undefined && !paintsTheSame(sig.peek(), held.call)) {
       sig.value = held.call;
     }
@@ -614,7 +614,7 @@ function runDisposers(st: TurnRender, seq: number): void {
 /** Clear a per-tool signal unless this render shares it with the transcript. */
 function releaseToolSig(st: TurnRender, toolID: string): void {
   if (!st.detached) {
-    toolCallSigs.clear(toolCallSigKey(st.chatID, toolID));
+    toolCallSigs.clear(toolCallSigKey(st.chatID, st.turnID, toolID));
   }
 }
 
@@ -799,6 +799,35 @@ function syncFolds(st: TurnRender, live: boolean, idx: GroupIndex): void {
     cbs.disposeEntryEffects(st.turnID, [held.seq]);
     // The row was a group member; only the groups, since a held box is not this drop's to judge.
     pruneEmptyToolGroups(st, lost);
+    placeEntry(st, e, live, idx);
+  }
+  remountRefusedHosts(st, live, idx);
+}
+
+/** A hook refusal that lands after its call mounted as a run's or delegate's card re-mounts it as the ordinary card
+ *  that shows the refusal (`hostsRun`): the refused call started nothing for that card to hold. */
+function remountRefusedHosts(st: TurnRender, live: boolean, idx: GroupIndex): void {
+  for (const held of st.calls) {
+    if (
+      held.call.hook_refusal === undefined ||
+      held.seq < st.window.from ||
+      held.seq >= st.window.to
+    ) {
+      continue;
+    }
+    const el = st.entryEls.get(held.seq);
+    const e = entryAt(st.turn, held.seq);
+    if (el === undefined || e === undefined || !isContainerRoot(st, el, st.runs.get(held.runID))) {
+      continue;
+    }
+    const hosted = dropEntry(st, held.seq);
+    cbs.disposeEntryEffects(st.turnID, [held.seq]);
+    if (hosted === undefined) {
+      forgetSubagentCard(st, el);
+      el.remove();
+    } else {
+      resolveRunCardFate(st, hosted.runID, hosted.card);
+    }
     placeEntry(st, e, live, idx);
   }
 }
@@ -1961,6 +1990,22 @@ function isDelegateInvocation(st: TurnRender, e: Entry): boolean {
   );
 }
 
+/** Whether a held call mounts as its run's card: the launch's owner, unless a hook refused it, which mounts as the
+ *  ordinary card that shows the refusal. */
+function hostsRun(st: TurnRender, held: TurnToolCall): boolean {
+  return (
+    held.call.hook_refusal === undefined &&
+    (held.call.agent_subtask_id ?? "") === "" &&
+    held.runID !== "" &&
+    ownsRunCard(st, held.runID, held.entryID)
+  );
+}
+
+/** Whether a held call mounts as its delegate's card: an invocation no hook refused (`hostsRun`). */
+function hostsDelegate(st: TurnRender, e: Entry, held: TurnToolCall): boolean {
+  return held.call.hook_refusal === undefined && isDelegateInvocation(st, e);
+}
+
 function placeEntry(st: TurnRender, e: Entry, live: boolean, idx: GroupIndex): void {
   const container = st.bodyEl;
   const seq = e.seq;
@@ -2035,13 +2080,13 @@ function placeEntry(st: TurnRender, e: Entry, live: boolean, idx: GroupIndex): v
       const subtask = tc.agent_subtask_id ?? "";
       // A workflow launch becomes the run's card, ahead of the subtask checks. Only the owner: a later mention renders as
       // a tool card, or it would clobber the launch's state.
-      if (subtask === "" && held.runID !== "" && ownsRunCard(st, held.runID, e.id)) {
+      if (hostsRun(st, held)) {
         // Stamped, so a search hit on the launch resolves to its card.
         stampEntry(st, bindRunCard(st, held.runID, tc), seq);
         return;
       }
       // The invocation becomes the delegate's card, stamped ahead of the bind so a hit resolves to it.
-      if (isDelegateInvocation(st, e)) {
+      if (hostsDelegate(st, e, held)) {
         const sa = subagentCardFor(st, subtask, live);
         stampEntry(st, sa.root, seq);
         bindSubagent(st, subtask, sa, tc, seq);
@@ -2605,7 +2650,7 @@ function mountToolCard(
   // Before the refresh, the group's disclosure-creation site, so it is not animated shut.
   setGroupSuperseded(group, superseded);
   // Built open when the reader had it open, rather than opened after mount and animated.
-  const card = mountToolCallCard(st.chatID, tc, containerOpen(`tool:${tc.id}`) === true);
+  const card = mountToolCallCard(st.chatID, st.turnID, tc, containerOpen(`tool:${tc.id}`) === true);
   card.setAttribute(RECONCILE_KEY, tc.id);
   stampEntry(st, card, seq);
   // Cards live in the group's collapsible body, not beside the header.
@@ -2618,7 +2663,7 @@ function mountToolCard(
   // This render's slot, in `st.disposers` rather than `pushLifetimeEffect`: a transcript card outlives turn end, and
   // park suspends it through the registry.
   pushDisposer(st, seq, () => {
-    disposeToolSlot(st.chatID, tc.id, card);
+    disposeToolSlot(st.chatID, st.turnID, tc.id, card);
   });
 }
 
@@ -2692,7 +2737,7 @@ function bindSubagent(
           sa.setTail(lines);
         })
       : null;
-  const sig = ensureToolCallSig(st.chatID, tc.id, tc);
+  const sig = ensureToolCallSig(st.chatID, st.turnID, tc.id, tc);
   let last = tc;
   dispose = effect(() => {
     // Read first: this settles the card in the same pass as the `busy_chats` reconcile that clears the chat's latch.
@@ -3074,10 +3119,10 @@ function indexGroups(st: TurnRender): GroupIndex {
     const tc = held.call;
     const subtask = tc.agent_subtask_id ?? "";
     // In `placeEntry`'s order: a delegate's page stamps its own nested calls, which mount as tool cards.
-    if (subtask === "" && held.runID !== "" && ownsRunCard(st, held.runID, e.id)) {
+    if (hostsRun(st, held)) {
       // Gated on the owner, as `placeEntry` is: a later mention mounts a tool row and must not post a break.
       openBox(`run:${held.runID}`, e.seq);
-    } else if (isDelegateInvocation(st, e)) {
+    } else if (hostsDelegate(st, e, held)) {
       // The delegate's card, priced at its invocation.
       openBox(`sub:${subtask}`, e.seq);
     } else {

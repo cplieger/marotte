@@ -2177,3 +2177,158 @@ func TestToolCallUpdate_DropsAnUnannouncedFailure(t *testing.T) {
 		}
 	}
 }
+
+// interceptOf is kiro-cli's intercept text for tool, refused by a guard naming itself.
+func interceptOf(tool string) string {
+	return "Tool \"" + tool + "\" was intercepted by PreToolUse hooks before execution.\n\n" +
+		"Each <HOOK_INSTRUCTION> block below is a separate request that you must address:\n\n" +
+		"destructive-guard: blocked [git-commit] no marker\n\n\nThe tool was NOT executed."
+}
+
+// appendedEntries is the entries a capture's events appended, in order.
+func appendedEntries(events *[]marotte.ServerEvent) []marotte.Entry {
+	var out []marotte.Entry
+	for _, e := range *events {
+		if p, ok := e.Payload.(marotte.EntryAppendedPayload); ok {
+			out = append(out, p.Entry)
+		}
+	}
+	return out
+}
+
+// TestToolCallUpdate_ADiagnosticBlockHidesNoRawOutputRefusal pins that a refusal in rawOutput.message is read off its
+// own field when a content block carries other text, and that field is the result's output.
+func TestToolCallUpdate_ADiagnosticBlockHidesNoRawOutputRefusal(t *testing.T) {
+	tr, _, _, events, chatID := primeToolCall(t)
+	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "toolu_wf", "title": "Run Workflow", "status": "failed",
+		"rawOutput": map[string]any{"message": interceptOf("run_workflow")},
+		"content":   []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "diagnostic"}}},
+	}), FrameAttribution{})
+	got := appendedEntries(events)
+	if len(got) != 2 || got[0].Kind != marotte.EntryKindToolCall || got[1].Kind != marotte.EntryKindToolResult {
+		t.Fatalf("appended %d entries, want the refused call and its result", len(got))
+	}
+	call := decodePayload[marotte.EntryToolCall](t, &got[0])
+	if call.Kind != marotte.ToolKindOther {
+		t.Errorf("tool_call kind = %q, want the create default %q", call.Kind, marotte.ToolKindOther)
+	}
+	res := decodePayload[marotte.EntryToolResult](t, &got[1])
+	if res.HookRefusal == nil || res.HookRefusal.Hook != "destructive-guard [git-commit]" || res.Output != interceptOf("run_workflow") {
+		t.Errorf("tool_result refusal %+v output %q, want the guard and the intercept text", res.HookRefusal, res.Output)
+	}
+}
+
+// TestToolCallUpdate_AStopBeforeTheRefusalKeepsIt pins that an announced call a Stop regrades aborted keeps the refusal
+// its failed intercept stated.
+func TestToolCallUpdate_AStopBeforeTheRefusalKeepsIt(t *testing.T) {
+	deps, _, events := newLineCaptureDeps()
+	tr := New(rolesOf(deps))
+	chatID := marotte.ChatID("c1")
+	tr.HandleToolCall(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "tc-1", "title": "Run Command", "kind": "execute", "status": "pending",
+	}), FrameAttribution{})
+	turn, _ := deps.OwnTurn(chatID)
+	deps.stopped = map[string]marotte.TurnStopCause{turn.ID(): marotte.TurnStopReader}
+	*events = nil
+	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "tc-1", "status": "failed", "rawOutput": interceptOf("execute_bash"),
+	}), FrameAttribution{})
+	got := appendedEntries(events)
+	if len(got) != 1 {
+		t.Fatalf("appended %d entries, want the result", len(got))
+	}
+	res := decodePayload[marotte.EntryToolResult](t, &got[0])
+	if res.Status != marotte.ToolAborted || res.HookRefusal == nil {
+		t.Errorf("tool_result status %q refusal %+v, want aborted with the refusal", res.Status, res.HookRefusal)
+	}
+}
+
+// TestToolCallUpdate_RefusalNamesTheCallsTool pins that an intercept naming another tool, or arriving on a call that
+// reached a terminal, is no refusal of that call.
+func TestToolCallUpdate_RefusalNamesTheCallsTool(t *testing.T) {
+	cases := []struct {
+		name    string
+		content []any
+		output  string
+	}{
+		{name: "an edit intercept on a command", output: interceptOf("str_replace")},
+		{
+			name:    "a shell intercept on a command that ran",
+			output:  interceptOf("execute_bash"),
+			content: []any{map[string]any{"type": "terminal", "terminalId": "term-1"}},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			deps, _, events := newLineCaptureDeps()
+			tr := New(rolesOf(deps))
+			chatID := marotte.ChatID("c1")
+			tr.HandleToolCall(t.Context(), chatID, mustJSON(t, map[string]any{
+				"toolCallId": "tc-1", "title": "Run Command", "kind": "execute", "status": "pending",
+			}), FrameAttribution{})
+			*events = nil
+			tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+				"toolCallId": "tc-1", "status": "failed", "rawOutput": c.output, "content": c.content,
+			}), FrameAttribution{})
+			for _, e := range appendedEntries(events) {
+				if res := decodePayload[marotte.EntryToolResult](t, &e); res.HookRefusal != nil {
+					t.Errorf("tool_result refusal %+v, want none", res.HookRefusal)
+				}
+			}
+		})
+	}
+}
+
+// TestToolCallUpdate_DropsAnUnannouncedRefusalWithNoID pins that a frame with no call id files nothing.
+func TestToolCallUpdate_DropsAnUnannouncedRefusalWithNoID(t *testing.T) {
+	tr, _, _, events, chatID := primeToolCall(t)
+	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+		"status": "failed", "rawOutput": interceptOf("run_workflow"),
+	}), FrameAttribution{})
+	if got := appendedEntries(events); len(got) != 0 {
+		t.Errorf("appended %d entries for an id-less frame, want none", len(got))
+	}
+}
+
+// TestLateStepResult_FilesALateRefusalWithItsCall pins that a refused launch whose step turn closed first is filed with
+// its call after the close, once.
+func TestLateStepResult_FilesALateRefusalWithItsCall(t *testing.T) {
+	deps, _ := newEventCaptureDeps()
+	tr := New(rolesOf(deps))
+	path := []string{"wf_1", "build"}
+	attr := FrameAttribution{Step: true, RunID: "wf_1", NodePath: workflow.PathKey(path)}
+	deps.RunNodeStart(t.Context(), &RunStep{RunID: attr.RunID, NodePath: attr.NodePath}, "c1")
+	deps.RunNodeComplete(t.Context(), attr.RunID, path, "completed", "")
+	frame := mustJSON(t, map[string]any{
+		"toolCallId": "toolu_wf", "title": "Run Workflow", "status": "failed", "rawOutput": interceptOf("run_workflow"),
+	})
+	tr.HandleToolCallUpdate(t.Context(), "c1", frame, attr)
+	late := deps.runBetween[runPathKey(attr.RunID, attr.NodePath)]
+	if len(late) != 2 || late[0].Kind != marotte.EntryKindToolCall || late[1].Kind != marotte.EntryKindToolResult {
+		t.Fatalf("filed after the close: %+v, want the call and its result", late)
+	}
+	if res := decodePayload[marotte.EntryToolResult](t, &late[1]); res.HookRefusal == nil {
+		t.Errorf("late tool_result carries no refusal")
+	}
+}
+
+// TestToolCallUpdate_FilesAnUnannouncedRefusalInItsIssuersLane pins that a refusal stamped with a delegate's lane files
+// in that lane, as the replay files it.
+func TestToolCallUpdate_FilesAnUnannouncedRefusalInItsIssuersLane(t *testing.T) {
+	tr, _, _, events, chatID := primeToolCall(t)
+	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "toolu_wf", "title": "Run Workflow", "status": "failed", "rawOutput": interceptOf("run_workflow"),
+		"_meta": map[string]any{"kiro": map[string]any{"agentSubtaskId": "sub-9"}},
+	}), FrameAttribution{})
+	got := appendedEntries(events)
+	var lanes []string
+	for _, e := range got {
+		if e.Kind == marotte.EntryKindToolCall || e.Kind == marotte.EntryKindToolResult {
+			lanes = append(lanes, e.Lane)
+		}
+	}
+	if !slices.Equal(lanes, []string{"sub-9", "sub-9"}) {
+		t.Errorf("tool entry lanes = %v, want the call and result in sub-9", lanes)
+	}
+}

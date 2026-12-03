@@ -506,6 +506,26 @@ func (t *Turn) Invocation(ctx context.Context, issuerLane, delegateID string, ca
 func (t *Turn) ToolResult(ctx context.Context, updateLane, callID string, res *marotte.EntryToolResult) ([]Sealed, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.toolResult(ctx, updateLane, callID, res)
+}
+
+// RefusedCall appends a call a hook refused before any create announced it, then its result, under one lock so a
+// close cannot abort the call between them. A call this turn already settled appends nothing.
+func (t *Turn) RefusedCall(ctx context.Context, key string, call *marotte.EntryToolCall, res *marotte.EntryToolResult) ([]Sealed, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, done := t.settled[call.ID]; done {
+		return nil, nil
+	}
+	sealed, err := t.toolCall(ctx, key, call)
+	if err != nil {
+		return sealed, err
+	}
+	more, err := t.toolResult(ctx, key, call.ID, res)
+	return append(sealed, more...), err
+}
+
+func (t *Turn) toolResult(ctx context.Context, updateLane, callID string, res *marotte.EntryToolResult) ([]Sealed, error) {
 	key := updateLane
 	var call *marotte.EntryToolCall
 	if c, known := t.calls[callID]; known {

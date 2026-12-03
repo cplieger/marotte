@@ -9,9 +9,15 @@ import (
 // seedHookChat records one closed turn of calls in the chat's own lane, each with its settled result.
 func seedHookChat(t *testing.T, s *Store, id marotte.ChatID, calls []marotte.EntryToolCall, results []marotte.EntryToolResult) {
 	t.Helper()
+	seedHookTurn(t, s, id, "m-"+string(id), calls, results)
+}
+
+// seedHookTurn records one closed turn of calls, opened by prompt promptID.
+func seedHookTurn(t *testing.T, s *Store, id marotte.ChatID, promptID string, calls []marotte.EntryToolCall, results []marotte.EntryToolResult) {
+	t.Helper()
 	opened, err := s.OpenTurn(t.Context(), id, &TurnSpec{
 		Source: marotte.TurnOpenNamePrompt,
-		Prompt: &marotte.EntryPrompt{ID: "m-" + string(id), Text: "run the build"},
+		Prompt: &marotte.EntryPrompt{ID: promptID, Text: "run the build"},
 	}, func(c *marotte.Chat) { c.Name = "Hooks" })
 	if err != nil {
 		t.Fatalf("OpenTurn: %v", err)
@@ -177,5 +183,21 @@ func TestSearch_HookStatusOffSkipsTheHooksTheTranscriptHides(t *testing.T) {
 				t.Errorf("History search found %d chats, want %d", got, wantChats)
 			}
 		})
+	}
+}
+
+// TestSearch_HookStatusOffJudgesEachTurnsHookByItsOwnResult pins that a call id reused by a later turn hides only that
+// turn's quiet hook: a call id is unique only within its turn.
+func TestSearch_HookStatusOffJudgesEachTurnsHookByItsOwnResult(t *testing.T) {
+	s, _ := newTestStore(t)
+	WithHookStatusShown(func() bool { return false })(s)
+	seedHookTurn(t, s, "c1", "m-1", []marotte.EntryToolCall{guard("h1", "PostToolUse")},
+		[]marotte.EntryToolResult{{Status: marotte.ToolCompleted, Output: "run the linter next"}})
+	seedHookTurn(t, s, "c1", "m-2", []marotte.EntryToolCall{guard("h1", "PostToolUse")}, []marotte.EntryToolResult{completed()})
+	if got := searchVia(t, s, "c1", "?q=Destructive").Matched; got != 1 {
+		t.Errorf("in-chat find matched %d, want 1: the first turn's hook printed", got)
+	}
+	if got := len(s.searchAll(t.Context(), "Destructive").Matches); got != 1 {
+		t.Errorf("History search found %d chats, want 1", got)
 	}
 }

@@ -56,7 +56,8 @@ function renderInfoOf(opts: BuildToolCardOpts): ToolRenderInfo {
 export function buildToolCard(opts: BuildToolCardOpts): HTMLDivElement {
   const info = renderInfoOf(opts);
   const depth1 = cardDepth1(info);
-  const withToggle = depth1 !== "none";
+  // A hook refusal's text is its output, which a claim-only card would otherwise have nowhere to open.
+  const withToggle = depth1 !== "none" || opts.hookRefusal !== undefined;
   const displayTitle = opts.title;
 
   const node = el("div", { className: `tool-call tool-depth1-${depth1}` }) as HTMLDivElement;
@@ -214,7 +215,9 @@ export function syncInteractionFact(
   if (summary === null) {
     return;
   }
-  let line = summary.querySelector<HTMLElement>(":scope > .tool-fact:not(.tool-classifier-note)");
+  let line = summary.querySelector<HTMLElement>(
+    ":scope > .tool-fact:not(.tool-classifier-note):not(.tool-hook-refusal)",
+  );
   if (line === null) {
     line = el("div", { className: "tool-fact" });
     // Before a classifier note already mounted, so the line order matches a card built with both.
@@ -225,17 +228,48 @@ export function syncInteractionFact(
   }
 }
 
-/** Put the refusing hook's line on a refused card's claim row; its full text is the card's output. One-way, like the
- *  field. */
+/** Put the refusing hook's line on a refused card's claim row, rewritten in place, and give a claim-only card the
+ *  details its output, the refusal's full text, opens in. Call it before the output lands. An absent refusal leaves
+ *  the line standing, like the field. */
 export function syncHookRefusal(card: HTMLElement, refusal: HookRefusal | undefined): void {
   const summary = card.querySelector(".tool-summary");
-  if (refusal === undefined || summary?.querySelector(":scope > .tool-hook-refusal") !== null) {
+  if (refusal === undefined || summary === null) {
     return;
   }
-  summary.insertBefore(
-    el("div", { className: "tool-fact tool-hook-refusal" }, hookRefusalLine(refusal)),
-    summary.querySelector(":scope > .tool-fact"),
+  const text = hookRefusalLine(refusal);
+  const line = summary.querySelector<HTMLElement>(":scope > .tool-hook-refusal");
+  if (line === null) {
+    summary.insertBefore(
+      el("div", { className: "tool-fact tool-hook-refusal" }, text),
+      summary.querySelector(":scope > .tool-fact"),
+    );
+  } else if (line.textContent !== text) {
+    line.textContent = text;
+  }
+  if (card.querySelector(".tool-details") === null) {
+    giveDetails(card, summary);
+  }
+}
+
+/** Give a built claim-only card the details shell and chevron `buildToolCard` gives a card with a toggle. Its output
+ *  is written straight into the region, so the deferred body has nothing to build. */
+function giveDetails(card: HTMLElement, summary: Element): void {
+  summary.classList.add("has-disclosure");
+  card.querySelector(".tool-header")?.appendChild(
+    el(
+      "button",
+      {
+        className: "tool-disclosure",
+        "aria-expanded": "false",
+        "aria-label": "Toggle tool details",
+      },
+      chevronEl(),
+    ),
   );
+  card.insertAdjacentHTML("beforeend", detailsShell());
+  card.dataset["disclosable"] = "1";
+  wireToggle(card, () => undefined, false);
+  refreshToolDisclosure(card);
 }
 
 /** Kiro's safety check on a card: a header badge once it let the call run with no ask, and its reason

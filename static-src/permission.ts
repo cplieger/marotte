@@ -18,7 +18,7 @@ import { formatMCPToolName } from "./tool-schema.js";
 import { openChange } from "./navigate.js";
 import { openSetting } from "./settings-highlight.js";
 import { get } from "./store.js";
-import { ensureToolCallSig, peekToolCallSig } from "./store-signals.js";
+import { ensureToolCallSig } from "./store-signals.js";
 import { payloadOf } from "./turns.js";
 import { ICON_DIFF } from "./icons.js";
 import { iconEl } from "./icon-el.js";
@@ -72,10 +72,6 @@ function lookupToolCall(chatID: string, toolCallID: string): ToolCall | undefine
   if (toolCallID === "") {
     return undefined;
   }
-  const folded = peekToolCallSig(chatID, toolCallID);
-  if (folded !== undefined) {
-    return folded;
-  }
   const s = get(chatID);
   if (s === undefined) {
     return undefined;
@@ -89,8 +85,8 @@ function lookupToolCall(chatID: string, toolCallID: string): ToolCall | undefine
     for (let j = t.entries.length - 1; j >= 0; j--) {
       const e = t.entries[j];
       const call = e === undefined ? undefined : payloadOf(e, "tool_call");
-      if (call?.id === toolCallID) {
-        return ensureToolCallSig(chatID, toolCallID, call).peek();
+      if (call?.id === toolCallID && turnID !== undefined) {
+        return ensureToolCallSig(chatID, turnID, toolCallID, call).peek();
       }
     }
   }
