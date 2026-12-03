@@ -14,11 +14,11 @@ import (
 // recordWake files what started the chat's agent-initiated turn at its first agentInitiated frame,
 // before the frame's own content and before the waker's settlement (settleWaker), so the waking row
 // still reads unsettled. Later frames of the turn write nothing.
-func (t *Translator) recordWake(ctx context.Context, chatID marotte.ChatID, turn *turnlog.Turn, reason agentInitiatedReason) {
+func (t *Translator) recordWake(ctx context.Context, chatID marotte.ChatID, turn *turnlog.Turn, kasTurn string, reason agentInitiatedReason) {
 	if turn.Woken() {
 		return
 	}
-	w := t.wakeOf(ctx, chatID, reason.wakeReason())
+	w := t.wakeOf(ctx, chatID, kasTurn, reason.wakeReason())
 	t.nameWake(chatID, &w)
 	sealed, err := turn.TurnWake(ctx, &w)
 	t.publishSealed(ctx, chatScope(chatID), sealed)
@@ -35,7 +35,7 @@ func (t *Translator) recordWake(ctx context.Context, chatID marotte.ChatID, turn
 // turn opened and KAS could wake for: KAS reserves the wake for the first one reaching the idle
 // session and buffers the rest behind it. A finished run's is the run_complete this chat saw while
 // idle (wakeMemory.takeFinished). A job's end names nothing.
-func (t *Translator) wakeOf(ctx context.Context, chatID marotte.ChatID, reason marotte.WakeReason) marotte.EntryTurnWake {
+func (t *Translator) wakeOf(ctx context.Context, chatID marotte.ChatID, kasTurn string, reason marotte.WakeReason) marotte.EntryTurnWake {
 	w := marotte.EntryTurnWake{Reason: reason}
 	switch reason {
 	case marotte.WakeReasonRunFinished:
@@ -45,7 +45,7 @@ func (t *Translator) wakeOf(ctx context.Context, chatID marotte.ChatID, reason m
 		return w
 	case marotte.WakeReasonStepMessage, marotte.WakeReasonRewake:
 	case marotte.WakeReasonJobEnded:
-		if t.wakeMem.takeCheckIn(chatID) {
+		if t.wakeMem.takeCheckIn(chatID, kasTurn) {
 			w.Reason = marotte.WakeReasonJobCheckIn
 		}
 		return w
@@ -145,13 +145,9 @@ type wakeMemory struct {
 	retryWait map[string]map[string]struct{}
 	// gaveUp is each run's nodes whose retries ended in a pause: KAS sends its give-up note after the
 	// run's paused run_complete, so the next note from the node is that one.
-	gaveUp map[string]map[string]struct{}
-	notes  map[string]map[string]stepNote
-	// checkIns is each chat whose newest job row is a check-in: KAS appends the row, then wakes for it.
-	checkIns map[marotte.ChatID]struct{}
-	// checkInTurns is each chat whose newest turn opened over a check-in, bound at its turn_start so a
-	// job's end row filed before the turn's first content cannot relabel it.
-	checkInTurns map[marotte.ChatID]struct{}
+	gaveUp   map[string]map[string]struct{}
+	notes    map[string]map[string]stepNote
+	checkIns map[marotte.ChatID]*checkInState
 	// noteOrder is the classified rows oldest first, as run and row id, for the maxNotes bound.
 	noteOrder [][2]string
 	mu        sync.Mutex
@@ -162,6 +158,16 @@ type wakeMemory struct {
 type finishQueue struct {
 	pending []runFinish
 	current []runFinish
+}
+
+// checkInState is a chat's check-in rows still waiting for a wake (KAS appends each row, then wakes for it) and its
+// current KAS turn, which takes one of them at its first open, a bracket or its first wake content, and holds it
+// until that content or the turn's end. A turn of another id ends the current one.
+type checkInState struct {
+	turn    string
+	pending int
+	open    bool
+	held    bool
 }
 
 type runFinish struct {
@@ -185,20 +191,48 @@ type stepNote struct {
 
 func newWakeMemory() *wakeMemory {
 	return &wakeMemory{
-		finished:     map[marotte.ChatID]*finishQueue{},
-		caps:         map[string]repeatCap{},
-		retryWait:    map[string]map[string]struct{}{},
-		gaveUp:       map[string]map[string]struct{}{},
-		notes:        map[string]map[string]stepNote{},
-		checkIns:     map[marotte.ChatID]struct{}{},
-		checkInTurns: map[marotte.ChatID]struct{}{},
+		finished:  map[marotte.ChatID]*finishQueue{},
+		caps:      map[string]repeatCap{},
+		retryWait: map[string]map[string]struct{}{},
+		gaveUp:    map[string]map[string]struct{}{},
+		notes:     map[string]map[string]stepNote{},
+		checkIns:  map[marotte.ChatID]*checkInState{},
 	}
 }
 
 func (w *wakeMemory) jobCheckedIn(chatID marotte.ChatID) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.checkIns[chatID] = struct{}{}
+	w.checkInOf(chatID).pending++
+}
+
+// checkInOf is the chat's check-in state, created empty; the caller holds mu.
+func (w *wakeMemory) checkInOf(chatID marotte.ChatID) *checkInState {
+	s := w.checkIns[chatID]
+	if s == nil {
+		s = &checkInState{}
+		w.checkIns[chatID] = s
+	}
+	return s
+}
+
+// openCheckInTurn makes kasTurn the chat's current turn, reporting false when it already was: a later frame of the
+// open turn, or its late bracket. Content without an id is the open turn's; a bracket without one opens a turn.
+// The caller holds mu.
+func (w *wakeMemory) openCheckInTurn(chatID marotte.ChatID, kasTurn string, bracket bool) (*checkInState, bool) {
+	s := w.checkInOf(chatID)
+	if s.open && (s.turn == kasTurn && (kasTurn != "" || !bracket) || kasTurn == "" && !bracket) {
+		return s, false
+	}
+	s.turn, s.open, s.held = kasTurn, true, false
+	return s, true
+}
+
+// tidyCheckIn drops a chat's state once it holds nothing; the caller holds mu.
+func (w *wakeMemory) tidyCheckIn(chatID marotte.ChatID) {
+	if s := w.checkIns[chatID]; s != nil && s.pending == 0 && !s.open {
+		delete(w.checkIns, chatID)
+	}
 }
 
 // jobEndNoticed is a waking job end's row, which KAS appends before its own wake: a check-in whose wake
@@ -206,19 +240,52 @@ func (w *wakeMemory) jobCheckedIn(chatID marotte.ChatID) {
 func (w *wakeMemory) jobEndNoticed(chatID marotte.ChatID) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	delete(w.checkIns, chatID)
+	if s := w.checkIns[chatID]; s != nil {
+		s.pending = 0
+	}
+	w.tidyCheckIn(chatID)
 }
 
-// takeCheckIn reports, once, that the chat's job-end-wake is a check-in's: KAS sends both under that reason. A pending
-// check-in counts too, for a wake whose first content arrived ahead of its turn_start.
-func (w *wakeMemory) takeCheckIn(chatID marotte.ChatID) bool {
+// takeCheckIn reports, once, that kasTurn's job-end-wake is a check-in's: KAS sends both under that reason. The
+// turn's own check-in counts, or a waiting one when this content opens the turn ahead of its turn_start; a check-in
+// filed after the turn opened waits for the wake KAS starts for it.
+func (w *wakeMemory) takeCheckIn(chatID marotte.ChatID, kasTurn string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	_, bound := w.checkInTurns[chatID]
-	_, pending := w.checkIns[chatID]
-	delete(w.checkInTurns, chatID)
-	delete(w.checkIns, chatID)
-	return bound || pending
+	defer w.tidyCheckIn(chatID)
+	s, opened := w.openCheckInTurn(chatID, kasTurn, false)
+	if !opened {
+		held := s.held
+		s.held = false
+		return held
+	}
+	if s.pending == 0 {
+		return false
+	}
+	s.pending--
+	return true
+}
+
+// checkInTurnStarted binds a waiting check-in to the turn its turn_start opens; a late bracket of a turn already
+// open binds nothing.
+func (w *wakeMemory) checkInTurnStarted(chatID marotte.ChatID, kasTurn string) {
+	s, opened := w.openCheckInTurn(chatID, kasTurn, true)
+	if opened && s.pending > 0 {
+		s.pending--
+		s.held = true
+	}
+}
+
+// turnEnded expires the check-in the chat's turn kasTurn held; an id-less end is the current turn's.
+func (w *wakeMemory) turnEnded(chatID marotte.ChatID, kasTurn string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	s := w.checkIns[chatID]
+	if s == nil || (kasTurn != "" && s.turn != "" && s.turn != kasTurn) {
+		return
+	}
+	s.turn, s.open, s.held = "", false, false
+	w.tidyCheckIn(chatID)
 }
 
 func (w *wakeMemory) runFinished(chatID marotte.ChatID, f *runFinish) {
@@ -235,15 +302,13 @@ func (w *wakeMemory) runFinished(chatID marotte.ChatID, f *runFinish) {
 	}
 }
 
-// turnStarted makes the completions and the check-in seen since the last turn_start the new turn's candidates.
-func (w *wakeMemory) turnStarted(chatID marotte.ChatID) {
+// turnStarted makes the completions seen since the last turn_start, and the oldest waiting check-in, kasTurn's
+// candidates.
+func (w *wakeMemory) turnStarted(chatID marotte.ChatID, kasTurn string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	delete(w.checkInTurns, chatID)
-	if _, ok := w.checkIns[chatID]; ok {
-		w.checkInTurns[chatID] = struct{}{}
-		delete(w.checkIns, chatID)
-	}
+	w.checkInTurnStarted(chatID, kasTurn)
+	w.tidyCheckIn(chatID)
 	q := w.finished[chatID]
 	if q == nil {
 		return

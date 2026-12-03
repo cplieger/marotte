@@ -116,14 +116,11 @@ func (b *sessionInfoKiroBlock) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	// The live frame spreads every event field flat beside its nested block, so most flat members
-	// repeat one read from the block: display_error's and interaction_resolved's fields, turn_end's
-	// stopReason and stopDetails, focus_update's title, a summarization's conversationSummary and
-	// truncated, an interaction's consentRound (read on the permission request). A plan approval's
-	// flat `_meta` (its workflowPlan) is declined unread; a live bracket's timestamp and
-	// boundarySource add nothing, the boundary being observed at the frame's own time. A
-	// context_usage's summarizationThreshold and breakdown are declined: the chat shows the
-	// percentage alone, and turn_completion's contextBreakdown is the finer measure. A rule-decided
-	// close's rule and an ask copy's copy flag change nothing marotte does with the frame.
+	// repeat one read from the block (consentRound is read on the permission request). Declined: a
+	// plan approval's flat `_meta`; a bracket's timestamp and boundarySource (the boundary is
+	// observed at the frame's own time); context_usage's summarizationThreshold and breakdown (the
+	// chat shows the percentage, and turn_completion's contextBreakdown is finer); a rule-decided
+	// close's rule and an ask copy's copy flag, which change nothing marotte does with the frame.
 	censusMeta("session_info_update._meta.kiro", data, reflect.TypeFor[sessionInfoKiroShadow](),
 		"errorType", "retryErrorType", "toolCallId", "outcome", "selectedOption",
 		"interactionType", "question", "options", "agentSubtaskId", "status", "_meta",
@@ -167,7 +164,7 @@ const meteringUnitCredit = "credit"
 // turnStarted marks a turn_start in both wake pairings: the workflow-message waker's and the chat's run completions.
 // A row a cancel left for a re-wake the previous turn did not deliver settles cleared: KAS only logs
 // a failed re-wake.
-func (t *Translator) turnStarted(ctx context.Context, sc steerScope) {
+func (t *Translator) turnStarted(ctx context.Context, sc steerScope, kasTurn string) {
 	resume, expired := t.wakes.turnStarted(t.bufferSession(sc))
 	if len(expired) > 0 {
 		t.settleRows(ctx, sc, expired, marotte.EntrySteerDelivered{ReadTs: time.Now().UnixMilli(), Cleared: true})
@@ -176,7 +173,7 @@ func (t *Translator) turnStarted(ctx context.Context, sc steerScope) {
 		t.settleWaker(ctx, sc, wakeOpen)
 	}
 	if sc.run == "" {
-		t.wakeMem.turnStarted(sc.key)
+		t.wakeMem.turnStarted(sc.key, kasTurn)
 	}
 }
 
@@ -192,7 +189,7 @@ func (t *Translator) HandleSessionInfoUpdate(ctx context.Context, chatID marotte
 	// execution is running. A step session's buffer is the step's own, so its frames go to its run.
 	sc := frameSteerScope(chatID, attr)
 	if u.Meta.Kiro.TurnStart != nil {
-		t.turnStarted(ctx, sc)
+		t.turnStarted(ctx, sc, cmp.Or(u.Meta.Kiro.TurnID, u.Meta.Kiro.ExecutionID))
 	}
 	if t.handleSteeringUpdate(ctx, sc, &u) {
 		return
@@ -390,6 +387,7 @@ func (t *Translator) handleTurnEvent(ctx context.Context, chatID marotte.ChatID,
 		return true
 	case k.TurnEnd != nil:
 		t.endSlotWait(ctx, chatID, false)
+		t.wakeMem.turnEnded(chatID, cmp.Or(k.TurnID, k.ExecutionID))
 		return t.handleWireTurnEnd(ctx, chatID, k.TurnEnd)
 	case k.Kind == infoKindModelRouted:
 		t.handleModelRouted(ctx, chatID, k)
