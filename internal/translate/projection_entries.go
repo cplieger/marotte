@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cplieger/go/textsafe"
@@ -22,6 +23,8 @@ import (
 // unassigned (the merge assigns positions). The merge's rule-one key is the turn_open prompt
 // id: KAS's record id for the opening user row.
 type ProjectedTurn struct {
+	// Minted are the say ids the projection made up for id-less deltas: no evidence that KAS holds the turn.
+	Minted map[string]bool
 	// Tag is the userMessageTag its turn_start echoed: the marotte turn id a chat prompt sent. Never persisted.
 	Tag     string
 	Entries []marotte.Entry
@@ -96,8 +99,10 @@ type EntryProjection struct {
 	// carry is the marker filter's withheld tail per lane, carrySay the say it belongs to.
 	carry    map[string]string
 	carrySay map[string]string
-	// minted holds the say ids sayIDFor made up for id-less deltas.
+	// minted holds the say ids sayIDFor made up for id-less deltas, the newest turn's ProjectedTurn.Minted.
 	minted map[string]bool
+	// kasSays counts the say ids minted per KAS turn id across the replay, so two turns under one id never share one.
+	kasSays map[string]int
 	// calls maps an unsettled tool_call's entry id to the lane its result belongs in,
 	// fixed at the create frame; callOrder is the order the turn's close aborts them
 	// in.
@@ -177,7 +182,7 @@ type EntryProjection struct {
 func NewEntryProjection(newID func() string, workDir string) *EntryProjection {
 	return &EntryProjection{
 		newID: newID, workDir: workDir, compactAt: -1,
-		jobCards: map[string]string{}, jobEnds: map[string]*marotte.EntryJobEnded{}, endsFiled: map[string]bool{},
+		jobCards: map[string]string{}, kasSays: map[string]int{}, jobEnds: map[string]*marotte.EntryJobEnded{}, endsFiled: map[string]bool{},
 	}
 }
 
@@ -390,9 +395,20 @@ func (p *EntryProjection) ensureFrameTurn(turnID string) {
 		p.openTurnAt(turnID, 0)
 		return
 	}
-	if !p.bracketed && !p.closed && p.curKASTurn == "" {
-		p.curKASTurn = turnID
+	if !p.bracketed && !p.closed && p.curKASTurn == "" && turnID != "" {
+		p.stampKASTurn(turnID)
 	}
+}
+
+// stampKASTurn names the newest turn's KAS turn id on its turn_open, so every load of the replay pairs the turn by it.
+func (p *EntryProjection) stampKASTurn(kasTurn string) {
+	p.curKASTurn = kasTurn
+	var open marotte.EntryTurnOpen
+	if json.Unmarshal(p.cur[0].Payload, &open) != nil {
+		return
+	}
+	open.KASTurnID = kasTurn
+	p.rewritePayload(0, open)
 }
 
 // fileWake files the newest turn's turn_wake at its first agentInitiated frame, before the frame's content, as
@@ -412,7 +428,7 @@ func (p *EntryProjection) fileWake(meta *acpKiroMeta) {
 
 // sayIDFor is the say a delta belongs to (`<uuid>-say`, or `<reasoningActionId>-say` for a
 // thought). An id-less frame extends the lane's current say of that kind; only a lane with
-// none mints one.
+// none mints one, derived from the turn's KAS turn id when it has one so that a reload mints the same id.
 func (p *EntryProjection) sayIDFor(kind marotte.EntryKind, lane, sayID string) string {
 	if sayID != "" {
 		return sayID
@@ -421,6 +437,10 @@ func (p *EntryProjection) sayIDFor(kind marotte.EntryKind, lane, sayID string) s
 		return held.id
 	}
 	id := p.newID()
+	if p.curKASTurn != "" {
+		id = p.curKASTurn + ":say-" + strconv.Itoa(p.kasSays[p.curKASTurn])
+		p.kasSays[p.curKASTurn]++
+	}
 	p.minted[id] = true
 	return id
 }
@@ -737,12 +757,7 @@ func (p *EntryProjection) adoptBracket(kasTurn, tag string) bool {
 	if kasTurn == "" || p.cur == nil || p.closed || p.bracketed || p.prompt != nil || p.userPending || p.curKASTurn != kasTurn {
 		return false
 	}
-	var open marotte.EntryTurnOpen
-	if json.Unmarshal(p.cur[0].Payload, &open) != nil {
-		return false
-	}
-	open.KASTurnID = kasTurn
-	p.rewritePayload(0, open)
+	p.stampKASTurn(kasTurn)
 	p.curTag, p.bracketed = tag, true
 	return true
 }
@@ -1044,7 +1059,9 @@ func (p *EntryProjection) sealCur() {
 	if p.cur == nil {
 		return
 	}
-	p.turns = append(p.turns, ProjectedTurn{Entries: p.cur, Tag: p.curTag, HooksBefore: p.hooksBefore, HooksAfter: p.hooksAfter})
+	p.turns = append(p.turns, ProjectedTurn{
+		Entries: p.cur, Tag: p.curTag, HooksBefore: p.hooksBefore, HooksAfter: p.hooksAfter, Minted: p.minted,
+	})
 	p.cur = nil
 	p.curID = ""
 	p.curTag = ""

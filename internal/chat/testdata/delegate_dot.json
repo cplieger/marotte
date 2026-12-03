@@ -44,7 +44,7 @@
       "terminal": true,
       "sites": [
         "internal/chat/entrylog.go:1136",
-        "internal/translate/projection_entries.go:1033",
+        "internal/translate/projection_entries.go:1048",
         "internal/translate/streaming_tools.go:512",
         "internal/translate/wire_enums.go:36",
         "internal/turnlog/turnlog.go:936"
@@ -59,8 +59,8 @@
       "terminal": true,
       "sites": [
         "internal/translate/hook_status.go:143",
-        "internal/translate/projection_entries.go:1035",
-        "internal/translate/projection_entries.go:996",
+        "internal/translate/projection_entries.go:1011",
+        "internal/translate/projection_entries.go:1050",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34",
         "internal/turnlog/turnlog.go:940"
@@ -117,12 +117,12 @@
   ],
   "sites": [
     {
-      "site": "internal/agent/entry_merge.go:1282",
+      "site": "internal/agent/entry_merge.go:1329",
       "form": "compare",
       "status": "aborted"
     },
     {
-      "site": "internal/agent/entry_merge.go:1282",
+      "site": "internal/agent/entry_merge.go:1329",
       "form": "compare",
       "status": "completed"
     },
@@ -187,17 +187,17 @@
       "status": "failed"
     },
     {
-      "site": "internal/translate/projection_entries.go:1033",
-      "form": "status_field",
-      "status": "aborted"
-    },
-    {
-      "site": "internal/translate/projection_entries.go:1035",
+      "site": "internal/translate/projection_entries.go:1011",
       "form": "status_field",
       "status": "completed"
     },
     {
-      "site": "internal/translate/projection_entries.go:996",
+      "site": "internal/translate/projection_entries.go:1048",
+      "form": "status_field",
+      "status": "aborted"
+    },
+    {
+      "site": "internal/translate/projection_entries.go:1050",
       "form": "status_field",
       "status": "completed"
     },

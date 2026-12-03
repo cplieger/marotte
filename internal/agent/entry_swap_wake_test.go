@@ -217,3 +217,128 @@ func TestSwapMerged_ANewWakeAdmitsOnlyItsOwnTurn(t *testing.T) {
 		}
 	})
 }
+
+// wakeEventReplay is a projection of KAS's replay of a wake turn a steer row opened: its tagged text names KAS turn
+// turnID (none when empty) and carries no messageId, so each projection mints the say id afresh.
+func wakeEventReplay(t *testing.T, turnID string) []translate.ProjectedTurn {
+	t.Helper()
+	proj := translate.NewEntryProjection(newMessageID, "").WithWakes()
+	wake := map[string]any{"agentInitiated": true, "agentInitiatedReason": "job-end-wake"}
+	if turnID != "" {
+		wake["turnId"] = turnID
+	}
+	for _, f := range []struct {
+		kind marotte.ACPUpdateKind
+		text string
+		kiro map[string]any
+	}{
+		{marotte.ACPUpdateKind("user_message_chunk"), "hello", map[string]any{"source": "steer", "messageId": "steer-1"}},
+		{marotte.ACPUpdateAgentChunk, "woke up", wake},
+		{marotte.ACPUpdateSessionInfo, "", map[string]any{"kind": "turn_end", "turnEnd": map[string]any{"stopReason": "end_turn"}}},
+	} {
+		proj.Ingest(f.kind, replayFrameOf(t, f.kind, f.text, f.kiro))
+	}
+	return proj.Turns()
+}
+
+func (f *swapFixture) swap(projected []translate.ProjectedTurn) bool {
+	f.t.Helper()
+	changed, err := swapMerged(f.t.Context(), &swapRequest{
+		Log: f.log, Header: f.header, Record: f.record(),
+		Projected: projected, SessionID: "sid-1", Snapshot: f.snapshot(),
+	})
+	if err != nil {
+		f.t.Fatalf("swapMerged: %v", err)
+	}
+	return changed
+}
+
+// A wake turn whose say ids each load mints is inserted once, by the KAS turn id its content names; with no KAS turn id
+// its minted ids prove nothing, so a clean chat is left alone.
+func TestSwapMerged_AMintedWakeTurnIsInsertedAtMostOnce(t *testing.T) {
+	t.Parallel()
+	t.Run("named by its content's KAS turn id", func(t *testing.T) {
+		t.Parallel()
+		f := newSwapFixture(t)
+		f.oneClosedTurn("S")
+		if !f.swap(wakeEventReplay(t, "kas-W")) {
+			t.Fatalf("the first load changed nothing, want the wake turn inserted")
+		}
+		before := f.bytes()
+		if f.swap(wakeEventReplay(t, "kas-W")) || string(f.bytes()) != string(before) {
+			t.Errorf("a second load with freshly minted say ids moved the log; texts now %q", f.survivingTexts())
+		}
+	})
+	t.Run("with no KAS turn id", func(t *testing.T) {
+		t.Parallel()
+		f := newSwapFixture(t)
+		f.oneClosedTurn("S")
+		before := f.bytes()
+		if f.swap(wakeEventReplay(t, "")) || string(f.bytes()) != string(before) {
+			t.Errorf("a turn whose only ids are minted opened the merge; texts now %q", f.survivingTexts())
+		}
+	})
+}
+
+// wakeReasons is every turn_wake reason the reopened log shows.
+func (f *swapFixture) wakeReasons() []marotte.WakeReason {
+	f.t.Helper()
+	f.reopen()
+	entries, err := f.log.All()
+	if err != nil {
+		f.t.Fatalf("All(): %v", err)
+	}
+	var reasons []marotte.WakeReason
+	for i := range entries {
+		if entries[i].Kind == marotte.EntryKindTurnWake {
+			var w marotte.EntryTurnWake
+			decodePayload(f.t, entries[i], &w)
+			reasons = append(reasons, w.Reason)
+		}
+	}
+	return reasons
+}
+
+// A clean chat takes what only the replay proves: a new turn whose sole evidence is its KAS turn id (a refusal leaves
+// no say), and the check-in reason of a wake the live path recorded as a job end.
+func TestSwapMerged_ACleanChatTakesTheWakeFactsOnlyTheReplayProves(t *testing.T) {
+	t.Parallel()
+	done := closeRow("P:close", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"})
+	checkIn := entryRow{kind: marotte.EntryKindTurnWake, id: "P:wake", payload: marotte.EntryTurnWake{Reason: marotte.WakeReasonJobCheckIn}}
+	t.Run("a refusal-only turn", func(t *testing.T) {
+		t.Parallel()
+		f := newSwapFixture(t)
+		f.oneClosedTurn("S")
+		refused := closeRow("R:close", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeRefused, StopReasonRaw: "refusal"})
+		open := entryRow{kind: marotte.EntryKindTurnOpen, id: "R", payload: marotte.EntryTurnOpen{
+			Source: marotte.TurnOpenNameWireTurnStart, KASTurnID: "kas-R",
+		}}
+		projected := []translate.ProjectedTurn{
+			projTurn(t, "P0", openRow("P0", 0, nil), textRow("S", "", "half an answer"), done),
+			projTurn(t, "R", open, checkIn, refused),
+		}
+		if !f.swap(projected) {
+			t.Fatalf("the refusal-only wake turn was dropped, want it inserted")
+		}
+		if got := f.wakeReasons(); !slices.Equal(got, []marotte.WakeReason{marotte.WakeReasonJobCheckIn}) {
+			t.Errorf("the reopened log shows wakes %q, want the refused turn's one check-in", got)
+		}
+	})
+	t.Run("a live job end the replay names a check-in", func(t *testing.T) {
+		t.Parallel()
+		f := newSwapFixture(t)
+		turn := f.promptTurn("go")
+		f.append(turn, marotte.EntryKindTurnWake, turn+":wake", marotte.EntryTurnWake{Reason: marotte.WakeReasonJobEnded})
+		f.append(turn, marotte.EntryKindText, "S", marotte.EntryText{Text: "half an answer"})
+		f.closeTurn(turn, marotte.TurnOutcomeCompleted, "end_turn")
+		projected := []translate.ProjectedTurn{
+			projTurn(t, "P0", openRow("P0", 0, nil), checkIn, textRow("S", "", "half an answer"), done),
+		}
+		if !f.swap(projected) {
+			t.Fatalf("the check-in correction was discarded, want the merge to run")
+		}
+		if got := f.wakeReasons(); !slices.Equal(got, []marotte.WakeReason{marotte.WakeReasonJobCheckIn}) {
+			t.Errorf("the reopened log shows wakes %q, want the corrected check-in", got)
+		}
+	})
+}
