@@ -1,17 +1,32 @@
 // The client's one clock for statements about a chat's own turn, and what stated handshakes said, kept off the rows.
 // A statement is valid when its stamp is at or after the void line a reconcile drew, and the newer valid statement
-// wins (the ordering rule in redesign note "Bot turn liveness").
+// wins.
 
 import { signal, touch } from "@cplieger/reactive";
 
-import { versionMap } from "./subject-versions.js";
-
 let clock = 0;
+/** The arrival stamp of the frame whose handler is running (`asOf`), else null. */
+let applying: number | null = null;
 
-/** The next stamp, taken when a statement's evidence is produced: a frame or handshake at arrival, a page read when
- *  its GET starts. */
+/** A fresh stamp: a frame's when the adapter receives it, a page read's when its GET starts. */
 export function stamp(): number {
   return ++clock;
+}
+
+/** Run a frame's handler with every statement it makes stamped `at`, the frame's arrival. */
+export function asOf<T>(at: number, apply: () => T): T {
+  const outer = applying;
+  applying = at;
+  try {
+    return apply();
+  } finally {
+    applying = outer;
+  }
+}
+
+/** The stamp a statement made now carries: the running frame's arrival, else a fresh one. */
+export function statementStamp(): number {
+  return applying ?? stamp();
 }
 
 interface State {
@@ -24,24 +39,23 @@ interface State {
 }
 
 const state = signal<State>({ busy: new Set(), statedAt: 0, line: 0 });
-/** The latest `connected` frame's stamp and the stream epoch bound when it came. */
-let connected: { readonly at: number; readonly epoch: string | null } = { at: 0, epoch: null };
+/** The latest `connected` frame's stamp. */
+let connectedAt = 0;
 
 /** A `connected` frame. A stated busy set states every chat's own turn, busy or not; an unstated one states nothing. */
 export function noteHandshake(stated: boolean, ids: Iterable<string>): void {
-  const at = stamp();
-  connected = { at, epoch: versionMap().epoch() };
+  const at = statementStamp();
+  connectedAt = at;
   if (stated) {
     state.value = { ...state.peek(), busy: new Set(ids), statedAt: at };
   }
 }
 
-/** A reconcile: void every statement older than the latest `connected` frame when that frame came under the epoch
- *  now bound, its connection's own handshake standing, and otherwise every statement older than now. Answers the
- *  line. */
-export function voidBefore(): number {
-  const line =
-    connected.at > 0 && connected.epoch === versionMap().epoch() ? connected.at : stamp();
+/** A reconcile: void every statement older than the latest `connected` frame when `keepsConnection` (the
+ *  SharedWorker hello run of that frame's connection, reaching the tab after it), else every statement older than
+ *  now. Answers the line. */
+export function voidBefore(keepsConnection = false): number {
+  const line = keepsConnection && connectedAt > 0 ? connectedAt : stamp();
   if (line > state.peek().line) {
     state.value = { ...state.peek(), line };
   }

@@ -881,7 +881,7 @@ async function fetchPage(
     // A stated `live === false` covers the chat's WHOLE liveness, so it retracts a `thinking` this
     // client is holding for a turn that is over, unless a newer statement (a frame, a handshake) latched it.
     if (d.live === false && (get(chatID)?.thinking_at ?? 0) < at) {
-      clearTurnState(chatID);
+      clearTurnState(chatID, at);
     }
   }
   return LOADED;

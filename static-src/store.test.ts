@@ -1,5 +1,6 @@
 // Unit tests for store.ts, the ENTRY-LOG store: the five operations over `session.turns`, the
 // header re-sync, the dock projection, the dot vocabulary and the per-chat repaint causes.
+import { asOf, stamp } from "./handshake-busy.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fc from "fast-check";
 import {
@@ -784,6 +785,28 @@ describe("turnLive: liveness is the log", () => {
     expect(get("a")?.turn_open).toBe(false);
     setThinking("a", true);
     expect(get("a")?.turn_open).toBeUndefined();
+  });
+
+  it("lets a frame that arrived before a page lose to it, however late it is applied", () => {
+    resetStore("a");
+    const frameAt = stamp();
+    setTurnOpen("a", false, stamp());
+    setThinking("a", false, stamp());
+    asOf(frameAt, () => {
+      setThinking("a", true);
+    });
+    expect(get("a")?.thinking, "the page's clear is newer").toBe(false);
+    expect(get("a")?.turn_open, "and its statement stands").toBe(false);
+  });
+
+  it("lets a frame that arrived after a page outrank it", () => {
+    resetStore("a");
+    setTurnOpen("a", false, stamp());
+    asOf(stamp(), () => {
+      setThinking("a", true);
+    });
+    expect(get("a")?.thinking).toBe(true);
+    expect(get("a")?.turn_open, "the newer frame drops the page statement").toBeUndefined();
   });
 
   it("does not churn the session on a repeated statement", () => {

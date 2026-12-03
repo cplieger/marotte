@@ -1404,7 +1404,7 @@ describe("loadMessages turn_open", () => {
     seedSession("c1", { thinking: true, thinking_at: clockStamp() });
     answerPage("c1", { live: false });
     await loadMessages("c1");
-    expect(mockClearTurnState).toHaveBeenCalledWith("c1");
+    expect(mockClearTurnState).toHaveBeenCalledWith("c1", expect.any(Number));
   });
 
   it("forgets turn_open on an answer with no statement only when no newer one is held", async () => {
@@ -1448,7 +1448,7 @@ describe("loadMessages turn_open", () => {
     answerPage("c1", { live: false });
 
     await loadMessages("c1");
-    expect(mockClearTurnState).toHaveBeenCalledWith("c1");
+    expect(mockClearTurnState).toHaveBeenCalledWith("c1", expect.any(Number));
     const bumpAt = mockBumpMessages.mock.invocationCallOrder[0] ?? 0;
     const tearAt = mockClearTurnState.mock.invocationCallOrder[0] ?? 0;
     expect(bumpAt).toBeLessThan(tearAt);

@@ -20,6 +20,7 @@ import {
 
 import { registerCleanup } from "./actions/index.js";
 import { BUS_PAGE_RESUMED, BUS_RECONCILE, decodeEnvelope, emitBus } from "./bus.js";
+import { asOf, stamp } from "./handshake-busy.js";
 import { _resetFramesForTest, flushFrames, queueFrame } from "./frame-dispatch.js";
 import { inventoryHeld } from "./git-prs-state.js";
 import { mcpState } from "./mcp-state.js";
@@ -84,7 +85,15 @@ let spawnOverride: (() => SharedWorkerLike) | null = null;
 /** Whether the chat store has been populated, so a frame can find the chat it names. */
 let hydrated = false;
 /** Frames that arrived before hydration, in arrival order. */
-let pending: ServerEvent[] = [];
+let pending: { readonly evt: ServerEvent; readonly at: number }[] = [];
+
+/** The open connection's generation, from the stream's `state` record, which precedes that connection's frames. */
+let openGeneration = -1;
+/** The generation whose SharedWorker hello run the latest `connected` frame awaits: that run, reaching this tab
+ *  after the frame, keeps the frame's void line (`tabRevalidate`). Null once it ran, or when it ran first. */
+let helloRunOwed: number | null = null;
+/** The generation of the latest hello run this tab saw. */
+let helloRunSeen = -1;
 /** Watchdog that opens the gate if hydration never reports in. */
 let hydrateTimer: ReturnType<typeof setTimeout> | null = null;
 /** Refusals whose repair, a fresh hello, was asked for, keyed by subject and chat (`refusalKey`).
@@ -109,6 +118,9 @@ function statusOf(kind: string): ConnectionStatus {
 function onLifecycle(ev: LifecycleEvent): void {
   switch (ev.kind) {
     case "state":
+      if (ev.to === "open") {
+        openGeneration = ev.generation;
+      }
       onStatus(statusOf(ev.to));
       if (ev.to === "open") {
         rescopeOwed();
@@ -166,9 +178,11 @@ export function markHydrated(): void {
   hydrated = true;
   const held = pending;
   pending = [];
-  for (const evt of held) {
+  for (const { evt, at } of held) {
     queueFrame(() => {
-      deliver(evt);
+      asOf(at, () => {
+        deliver(evt);
+      });
     });
   }
 }
@@ -184,8 +198,13 @@ function applyFrame(frame: Frame): void {
     salvageUndecodable(frame.data, e);
     throw e;
   }
+  // Stamped on arrival: a frame applied later still predates a page GET that started meanwhile.
+  const at = stamp();
+  if (evt.type === "connected") {
+    helloRunOwed = helloRunSeen === openGeneration ? null : openGeneration;
+  }
   if (!hydrated) {
-    pending.push(evt);
+    pending.push({ evt, at });
     if (pending.length >= MAX_PENDING_FRAMES) {
       // A queue this long means hydration is not coming. Late is better than dropped, and the
       // store's own missing-session guards are the floor.
@@ -195,7 +214,9 @@ function applyFrame(frame: Frame): void {
     return;
   }
   queueFrame(() => {
-    deliver(evt);
+    asOf(at, () => {
+      deliver(evt);
+    });
   });
 }
 
@@ -549,13 +570,18 @@ async function tabRevalidate(ctx: TabRevalidateContext): Promise<void> {
     return;
   }
   rereadHeldRuns();
+  const keepsConnection = ctx.cause === "hello" && helloRunOwed === ctx.generation;
+  if (ctx.cause === "hello") {
+    helloRunSeen = ctx.generation;
+    helloRunOwed = null;
+  }
   const versions = versionMap();
   const dropped = ctx.epoch === null ? 0 : versions.bind(ctx.epoch);
   if (isWake(ctx.cause) && document.visibilityState === "visible") {
     emitBus(BUS_PAGE_RESUMED);
   }
   if (ctx.full || dropped > 0) {
-    emitBus(BUS_RECONCILE, { cause: `full:${ctx.cause}`, signal: ctx.signal });
+    emitBus(BUS_RECONCILE, { cause: `full:${ctx.cause}`, signal: ctx.signal, keepsConnection });
     return;
   }
   const changed = (ctx.changed ?? []).filter((entry) => versions.has(entry));
@@ -720,6 +746,9 @@ export function _resetForTest(): void {
   };
   hydrated = false;
   pending = [];
+  openGeneration = -1;
+  helloRunOwed = null;
+  helloRunSeen = -1;
   helloAsked.clear();
   _resetFramesForTest();
   presented = "";

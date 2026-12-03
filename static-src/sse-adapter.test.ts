@@ -7,6 +7,7 @@ import type { RevalidateContext, TabRevalidateContext, WorkerHost } from "@cplie
 
 import { BUS_PAGE_RESUMED, BUS_RECONCILE, onBus } from "./bus.js";
 import { queueFrame } from "./frame-dispatch.js";
+import { stamp, statementStamp } from "./handshake-busy.js";
 import { reopenReads, stopReads } from "./read-gate.js";
 import {
   adoptPushSubscription,
@@ -400,6 +401,74 @@ describe("following the profile's persisted tag", () => {
     expect(heard).toEqual([]);
     expect(scripted.connections).toHaveLength(1);
     off();
+  });
+});
+
+describe("which reconcile keeps the latest connection's handshake", () => {
+  const connectedFrame = {
+    type: "connected",
+    chat_id: "",
+    payload: { build: "", busy_stated: true, live_runs_stated: true, live_runs_version: "1" },
+  };
+  async function connected(): Promise<void> {
+    const conn = await connect();
+    markHydrated();
+    conn?.frame(connectedFrame);
+    await until(() => seen.some((e) => e.type === "connected"), "the connected frame");
+  }
+  async function keeps(): Promise<boolean | undefined> {
+    let kept: boolean | undefined;
+    const unsub = onBus(BUS_RECONCILE, ({ keepsConnection }) => {
+      kept = keepsConnection;
+    });
+    try {
+      await _tabRevalidateForTest(tabCtx({ cause: "hello", generation: 1, full: true }));
+    } finally {
+      unsub();
+    }
+    return kept;
+  }
+
+  it("keeps it for the connection's hello run reaching the tab after its connected frame", async () => {
+    await connected();
+    expect(await keeps()).toBe(true);
+  });
+
+  it("keeps it no longer on a second run of that connection, a port repair", async () => {
+    await connected();
+    await keeps();
+    expect(await keeps()).toBe(false);
+  });
+
+  it("keeps nothing for a hello run that reached the tab before its connected frame", async () => {
+    const conn = await connect();
+    markHydrated();
+    expect(await keeps()).toBe(false);
+    conn?.frame(connectedFrame);
+    await until(() => seen.some((e) => e.type === "connected"), "the connected frame");
+    expect(await keeps(), "the connection's run already ran").toBe(false);
+  });
+
+  it("stamps a frame on arrival, before its handler runs", async () => {
+    let applied = 0;
+    init(
+      () => {
+        applied = statementStamp();
+      },
+      () => undefined,
+    );
+    await until(() => scripted.connections.length === 1, "the first connection");
+    const conn = scripted.connections[0];
+    conn?.hello();
+    conn?.frame(connectedFrame);
+    await until(() => scripted.connections[0] !== undefined, "the frame to arrive");
+    await new Promise((r) => setTimeout(r, 0));
+    const mid = stamp();
+    markHydrated();
+    await until(() => applied > 0, "the held frame to be applied");
+    expect(applied, "the frame's arrival predates a stamp taken while it was held").toBeLessThan(
+      mid,
+    );
   });
 });
 

@@ -11,6 +11,7 @@ import {
   setActive,
   get,
   upsertHeader,
+  setThinking,
   appendEntry,
   defaultUsage,
   isThinking,
@@ -20,7 +21,7 @@ import {
   tabStatusFor,
   transcriptStale,
 } from "../store.js";
-import { observeStamp, _resetForTest as resetVersions, versionMap } from "../subject-versions.js";
+import { observeStamp, _resetForTest as resetVersions } from "../subject-versions.js";
 import {
   additionalDirectories,
   workspaceRoot,
@@ -298,9 +299,9 @@ function entryIDs(chatID: string, turnID = "t1"): string[] {
   return (get(chatID)?.turns.get(turnID)?.entries ?? []).map((e) => e.id);
 }
 
-function fireReconcile(cause = "full:hello"): AbortSignal {
+function fireReconcile(cause = "full:hello", keepsConnection = false): AbortSignal {
   const signal = new AbortController().signal;
-  busHandlers.get("transport:reconcile")?.({ cause, signal });
+  busHandlers.get("transport:reconcile")?.({ cause, signal, keepsConnection });
   return signal;
 }
 
@@ -486,44 +487,52 @@ describe("what the handshake says of a chat's own turn", () => {
     expect(handshakeBusy("b1")).toBe(true);
   });
 
-  // A new epoch's full reconcile can run before or after the new connection's hello: a fact stated under the old epoch
-  // goes either way, and only the new connection's stated set can stand.
-  describe("across a new epoch", () => {
-    const oldConnection = (): void => {
-      versionMap().bind("e1");
-      fireConnected({ busy_chats: ["b1"] });
-    };
-
+  // A reconcile voids what came before its line. Only the SharedWorker hello run of the latest connection, reaching
+  // the tab after that connection's connected frame, keeps the frame (the adapter decides `keepsConnection`).
+  describe("where a reconcile draws its void line", () => {
     it("drops the old connection's facts on a reconcile before the new hello", () => {
-      oldConnection();
-      versionMap().bind("e2");
-      fireReconcile("full:epoch");
+      fireConnected({ busy_chats: ["b1"] });
+      fireReconcile("full:hello");
       expect(handshakeBusy("b1")).toBe(false);
       fireConnected({ busy_stated: false, busy_chats: [] });
       expect(handshakeBusy("b1"), "an unstated hello restates nothing").toBe(false);
     });
 
-    it("drops the old connection's facts on a reconcile after an unstated new hello", () => {
-      oldConnection();
-      versionMap().bind("e2");
+    it("drops the old connection's facts on the new connection's run after an unstated hello", () => {
+      fireConnected({ busy_chats: ["b1"] });
       fireConnected({ busy_stated: false, busy_chats: [] });
-      fireReconcile("full:epoch");
+      fireReconcile("full:hello", true);
       expect(handshakeBusy("b1")).toBe(false);
     });
 
-    it("keeps the new connection's stated facts through its reconcile, whichever comes first", () => {
-      oldConnection();
-      versionMap().bind("e2");
+    it("keeps the new connection's stated facts through that connection's own run", () => {
+      fireConnected({ busy_chats: ["b1"] });
       fireConnected({ busy_chats: ["b2"] });
-      fireReconcile("full:epoch");
+      fireReconcile("full:hello", true);
       expect(handshakeBusy("b2")).toBe(true);
       expect(handshakeBusy("b1")).toBe(false);
     });
 
-    it("keeps the facts through a reconcile on the same epoch", () => {
-      oldConnection();
+    it("voids every fact on a must_refetch, whatever the epoch", () => {
+      fireConnected({ busy_chats: ["b1"] });
       fireReconcile("must_refetch");
+      expect(handshakeBusy("b1")).toBe(false);
+    });
+
+    it("voids the facts on a port repair, a second run of the same connection", () => {
+      fireConnected({ busy_chats: ["b1"] });
+      fireReconcile("full:hello", true);
       expect(handshakeBusy("b1")).toBe(true);
+      fireReconcile("full:hello");
+      expect(handshakeBusy("b1")).toBe(false);
+    });
+
+    it("clears a thinking latched after the connection on a port repair", () => {
+      fireConnected({ busy_chats: [] });
+      setSessions([makeSession("a")]);
+      setThinking("a", true);
+      fireReconcile("full:hello");
+      expect(get("a")?.thinking).toBe(false);
     });
   });
 });

@@ -59,13 +59,13 @@ export const storeMock = {
   isEmptyChat: vi.fn(() => false),
   setThinking: vi.fn(),
   setTurnOpen: vi.fn(),
-  // LIVENESS IS THE LOG: a resident turn with no `turn_close`, else the header's `live`, else a
-  // row stating neither. Never `thinking`, a latch that may not outrank an open turn.
   // The Bot row's read: the log, else the page statement; the mock has no handshake.
   botTurnLive: vi.fn(
     (s: Session) =>
       [...s.turns.values()].some((t) => t.closeAt === undefined) || s.turn_open === true,
   ),
+  // LIVENESS IS THE LOG: a resident turn with no `turn_close`, else the header's `live`, else a
+  // row stating neither. Never `thinking`, a latch that may not outrank an open turn.
   turnLive: vi.fn(
     (s: Session) =>
       [...s.turns.values()].some((t) => t.closeAt === undefined) ||

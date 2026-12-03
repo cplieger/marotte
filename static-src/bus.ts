@@ -316,7 +316,13 @@ export const BUS_FILES_REVEAL = "files:reveal" as const;
 
 /** Payload shape per bus event. Events with no payload use `undefined`. */
 interface BusPayloads {
-  readonly [BUS_RECONCILE]: { readonly cause: string; readonly signal: AbortSignal };
+  /** `keepsConnection`: this is the SharedWorker hello run of the latest `connected` frame's connection, so its
+   *  void line keeps that frame (`handshake-busy.ts` `voidBefore`). */
+  readonly [BUS_RECONCILE]: {
+    readonly cause: string;
+    readonly signal: AbortSignal;
+    readonly keepsConnection?: boolean;
+  };
   readonly [BUS_PAGE_RESUMED]: undefined;
   readonly [BUS_KEYS_ESCAPE]: undefined;
   readonly [BUS_RUNS_CHANGED]: undefined;

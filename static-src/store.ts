@@ -2,7 +2,7 @@
 // are not, because a turn's entries carry per-entry and per-lane streaming signals
 // (store-signals.ts) that are finer-grained than a per-chat version signal.
 
-import { handshakeStatement, stamp, voidLine } from "./handshake-busy.js";
+import { handshakeStatement, statementStamp, voidLine } from "./handshake-busy.js";
 import type {
   Session,
   ChatHeader,
@@ -507,8 +507,11 @@ export function isEmptyChat(s: Session | undefined): boolean {
   return s === undefined || (s.turn_count === 0 && s.turn_order.length === 0);
 }
 
-export function setThinking(id: string, v: boolean): void {
-  if (get(id) === undefined) {
+/** Write the chat's `thinking`, stamped `at` (`handshake-busy.ts`): an older write than the one held changes
+ *  nothing, and a `true` drops the page's liveness statement only when that statement is not newer. */
+export function setThinking(id: string, v: boolean, at = statementStamp()): void {
+  const held = get(id);
+  if (held === undefined || (held.thinking_at ?? 0) > at) {
     return;
   }
   stampActivity(id);
@@ -516,13 +519,15 @@ export function setThinking(id: string, v: boolean): void {
     const next: Session = {
       ...s,
       thinking: v,
-      thinking_at: stamp(),
+      thinking_at: at,
       working_label: v ? s.working_label : "Thinking",
     };
     if (v) {
       delete next.agent_status;
-      delete next.turn_open;
-      delete next.turn_open_at;
+      if ((s.turn_open_at ?? 0) <= at) {
+        delete next.turn_open;
+        delete next.turn_open_at;
+      }
       delete next.turn_dropped;
     }
     return next;
@@ -535,7 +540,7 @@ export function setThinking(id: string, v: boolean): void {
  *  (`handshake-busy.ts`): a statement older than the one held changes nothing. Written from the
  *  single-chat GET's `live` field (newest page only, stamped at the GET's start) and by the handler
  *  that settles a chat's turn; see `types.ts` `Session.turn_open`. */
-export function setTurnOpen(id: string, open: boolean, at = stamp()): void {
+export function setTurnOpen(id: string, open: boolean, at = statementStamp()): void {
   const s = get(id);
   if (s === undefined || (s.turn_open_at ?? 0) > at) {
     return; // an older statement than the one held
