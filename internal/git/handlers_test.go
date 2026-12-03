@@ -3669,6 +3669,7 @@ func TestStagingHandlers_MatchEachPathAsItself(t *testing.T) {
 		cmd.Dir = dir
 		_ = cmd.Run()
 		writeFileT(t, dir, "other.txt", "keep\n")
+		runGit(t, dir, "add", "other.txt")
 		got := postClaim(t, newTestHandler(t, dir).handleDiscard, "/api/git/discard",
 			map[string]any{"files": []string{"*.txt"}, "snapshot": snapshotOf(t, dir)})
 		if strings.Contains(got, `"error"`) {
@@ -3677,15 +3678,42 @@ func TestStagingHandlers_MatchEachPathAsItself(t *testing.T) {
 		if b, _ := os.ReadFile(filepath.Join(dir, "other.txt")); string(b) != "keep\n" {
 			t.Errorf("other.txt = %q, want it kept", b)
 		}
+		if staged := runGitOut(t, dir, "diff", "--cached", "--name-only"); staged != "other.txt\n" {
+			t.Errorf("staged %q after the discard, want other.txt still staged", staged)
+		}
 	})
+	// A deleted '*.txt' is matched by nothing on disk, so a glob would stage other.txt instead.
 	t.Run("stage", func(t *testing.T) {
-		dir := setup(t)
+		dir := t.TempDir()
+		initFixtureRepo(t, dir)
+		writeCommit(t, dir, "*.txt", "glob\n", "glob")
+		if err := os.Remove(filepath.Join(dir, "*.txt")); err != nil {
+			t.Fatal(err)
+		}
+		writeFileT(t, dir, "other.txt", "keep\n")
 		got := postClaim(t, newTestHandler(t, dir).handleStage, "/api/git/stage", map[string]any{"files": []string{"*.txt"}})
 		if strings.Contains(got, `"error"`) {
 			t.Fatalf("stage: %s", got)
 		}
-		if staged := runGitOut(t, dir, "diff", "--cached", "--name-only"); staged != "*.txt\n" {
-			t.Errorf("staged %q, want only *.txt", staged)
+		if staged := runGitOut(t, dir, "diff", "--cached", "--name-status"); staged != "D\t*.txt\n" {
+			t.Errorf("staged %q, want only the deletion of *.txt", staged)
+		}
+	})
+	t.Run("unstage", func(t *testing.T) {
+		dir := t.TempDir()
+		initFixtureRepo(t, dir)
+		writeCommit(t, dir, "*.txt", "glob\n", "glob")
+		writeCommit(t, dir, "other.txt", "keep\n", "other")
+		writeFileT(t, dir, "*.txt", "glob 2\n")
+		writeFileT(t, dir, "other.txt", "keep 2\n")
+		runGit(t, dir, "add", "--", "other.txt")
+		runGit(t, dir, "add", "--", ":(literal)*.txt")
+		got := postClaim(t, newTestHandler(t, dir).handleUnstage, "/api/git/unstage", map[string]any{"files": []string{"*.txt"}})
+		if strings.Contains(got, `"error"`) {
+			t.Fatalf("unstage: %s", got)
+		}
+		if staged := runGitOut(t, dir, "diff", "--cached", "--name-only"); staged != "other.txt\n" {
+			t.Errorf("staged %q, want other.txt still staged", staged)
 		}
 	})
 }
