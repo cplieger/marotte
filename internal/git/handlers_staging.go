@@ -286,6 +286,11 @@ func (h *Handler) handleStage(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, perr.Error())
 		return
 	}
+	// git given no pathspec acts on the whole index.
+	if len(files) == 0 {
+		httpreply.BadRequest(w, "files required")
+		return
+	}
 	dir := h.repoDir(body.Repo)
 	defer h.locks.lock(dir)()
 	slog.Info("git stage", "repo", body.Repo, "files", len(files))
@@ -312,6 +317,11 @@ func (h *Handler) handleUnstage(w http.ResponseWriter, r *http.Request) {
 	files, perr := sanitizeRepoPaths(body.Files)
 	if perr != nil {
 		httpreply.BadRequest(w, perr.Error())
+		return
+	}
+	// git given no pathspec resets the whole index.
+	if len(files) == 0 {
+		httpreply.BadRequest(w, "files required")
 		return
 	}
 	dir := h.repoDir(body.Repo)
@@ -344,6 +354,10 @@ func (h *Handler) handleDiscard(w http.ResponseWriter, r *http.Request) {
 	files, perr := sanitizeRepoPaths(body.Files)
 	if perr != nil {
 		httpreply.BadRequest(w, perr.Error())
+		return
+	}
+	if len(files) == 0 {
+		httpreply.BadRequest(w, "files required")
 		return
 	}
 	ctx := r.Context()

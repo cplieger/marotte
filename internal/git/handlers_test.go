@@ -3721,6 +3721,59 @@ func TestHandleCommit_HooksKeepGlobPathspecs(t *testing.T) {
 	}
 }
 
+// A pathspec setting inherited from the server's environment never widens what Discard removes:
+// with case-insensitive pathspecs on, discarding a.txt leaves A.TXT, and with literal pathspecs on
+// the path still names the file.
+func TestHandleDiscard_IgnoresInheritedPathspecSettings(t *testing.T) {
+	for _, env := range []string{"GIT_ICASE_PATHSPECS", "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS"} {
+		t.Run(env, func(t *testing.T) {
+			dir := t.TempDir()
+			initFixtureRepo(t, dir)
+			writeFileT(t, dir, "a.txt", "mine\n")
+			writeFileT(t, dir, "A.TXT", "keep\n")
+			t.Setenv(env, "1")
+			got := postClaim(t, newTestHandler(t, dir).handleDiscard, "/api/git/discard",
+				map[string]any{"files": []string{"a.txt"}, "snapshot": snapshotOf(t, dir)})
+			if strings.Contains(got, `"error"`) {
+				t.Fatalf("discard: %s", got)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "a.txt")); err == nil {
+				t.Error("a.txt survived its discard")
+			}
+			if b, _ := os.ReadFile(filepath.Join(dir, "A.TXT")); string(b) != "keep\n" {
+				t.Errorf("A.TXT = %q, want it kept", b)
+			}
+		})
+	}
+}
+
+// Stage and Unstage with no path refuse: git given no pathspec acts on the whole index.
+func TestStagingHandlers_RefuseAnEmptyPathList(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "staged\n")
+	runGit(t, dir, "add", "README.md")
+	writeFileT(t, dir, "README.md", "staged\nand more\n")
+	writeFileT(t, dir, "new.txt", "untracked\n")
+	index := runGitOut(t, dir, "ls-files", "-s")
+	h := newTestHandler(t, dir)
+	for _, route := range []struct {
+		name   string
+		handle func(http.ResponseWriter, *http.Request)
+	}{{"stage", h.handleStage}, {"unstage", h.handleUnstage}} {
+		for _, body := range []string{`{}`, `{"files":[]}`, `{"files":[""]}`} {
+			rec := httptest.NewRecorder()
+			route.handle(rec, httptest.NewRequest(http.MethodPost, "/api/git/"+route.name, strings.NewReader(body)))
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("%s %s: code = %d, want 400 (%s)", route.name, body, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	if now := runGitOut(t, dir, "ls-files", "-s"); now != index {
+		t.Errorf("index after the refusals:\n%s\nwant\n%s", now, index)
+	}
+}
+
 // A path is matched as itself, never as a pattern: discarding or staging a file named '*.txt'
 // leaves other.txt beside it alone.
 func TestStagingHandlers_MatchEachPathAsItself(t *testing.T) {
