@@ -6,8 +6,11 @@ package git
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,12 +18,24 @@ import (
 	"strings"
 )
 
-// commitStarting runs after the claim is checked and before git commit starts. A var for tests,
-// which move HEAD there as an outside writer would.
-var commitStarting = func(string) {}
+// commitStarting runs after the claim is checked and before git commit starts, commitFinished
+// after it exits. Vars for tests, which move HEAD there as an outside writer would.
+var (
+	commitStarting = func(string) {}
+	commitFinished = func(string) {}
+)
+
+// keepIndexError wraps an action's failure that changed the private index as git means it to stay
+// (a conflicting stash apply records its unmerged entries there): the index is installed, then the
+// failure answered.
+type keepIndexError struct{ err error }
+
+func (e keepIndexError) Error() string { return e.err.Error() }
+func (e keepIndexError) Unwrap() error { return e.err }
 
 // errIndexLocked is another git command holding the index, whose lock git leaves in place.
-var errIndexLocked = errors.New("another git command is using this repository's index; try again when it has finished")
+var errIndexLocked = errors.New("another git command is using this repository's index. If none is running, a crash left " +
+	"its lock: remove .git/index.lock and try again")
 
 // claimAction runs inside onClaim with st, the status the claim was checked against, and env,
 // which points git at the private index every command of the action must use.
@@ -69,39 +84,67 @@ func underIndexLock(ctx context.Context, dir string, act func(env []string) (str
 		if !installed {
 			_ = os.Remove(private)
 		}
+		// git's own lock on the private copy, left if git was killed writing it.
+		_ = os.Remove(private + ".lock")
 	}()
 	out, err = act([]string{"GIT_INDEX_FILE=" + private})
 	if errors.Is(err, errClaimRefused) {
 		return out, true, nil
 	}
-	if err != nil {
+	keep, kept := errors.AsType[keepIndexError](err)
+	if err != nil && !kept {
 		return out, false, err
 	}
-	if err := installIndex(lock, private, lockPath, indexPath); err != nil {
-		return out, false, err
+	if ierr := installIndex(lock, private, lockPath, indexPath); ierr != nil {
+		if _, held := errors.AsType[lockHoldsIndexError](ierr); held {
+			// The lock is the new index now, kept for git's recovery rather than removed.
+			installed = true
+		}
+		return out, false, ierr
 	}
 	installed = true
+	if keep.err != nil {
+		return out, false, keep.err
+	}
 	return out, false, nil
 }
 
 // errClaimRefused is an action finding, after git ran, that the claim no longer held.
 var errClaimRefused = errors.New("the repository changed during the action")
 
+// lockToIndex is os.Rename for installIndex's last step. A var for tests, which fail it.
+var lockToIndex = os.Rename
+
 // installIndex puts private in place as the index the way git does: into the lock file, then the
-// lock file over the index.
+// lock file over the index. Once private is the lock file, a failure leaves it there, as git
+// leaves a lock holding the new index for its recovery step.
 func installIndex(lock *os.File, private, lockPath, indexPath string) error {
 	if err := lock.Close(); err != nil {
 		return err
 	}
 	if _, err := os.Stat(private); errors.Is(err, fs.ErrNotExist) {
 		// The action left no index (an unborn branch with nothing staged): none is git's empty one.
-		return os.Remove(indexPath)
+		if err := os.Remove(indexPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
 	}
 	if err := os.Rename(private, lockPath); err != nil {
 		return err
 	}
-	return os.Rename(lockPath, indexPath)
+	if err := lockToIndex(lockPath, indexPath); err != nil {
+		return lockHoldsIndexError{err}
+	}
+	return nil
 }
+
+// lockHoldsIndexError is the last install step failing: the lock file holds the new index.
+type lockHoldsIndexError struct{ err error }
+
+func (e lockHoldsIndexError) Error() string {
+	return "the new index could not be put in place; .git/index.lock holds it: " + e.err.Error()
+}
+func (e lockHoldsIndexError) Unwrap() error { return e.err }
 
 // commitOnClaim commits what dir's index holds, if its status still has snapshot. What a
 // pre-commit hook stages is part of the commit. refused is true when the claim no longer holds,
@@ -113,7 +156,8 @@ func commitOnClaim(ctx context.Context, dir, snapshot, message string) (out stri
 		if err != nil {
 			return out, err
 		}
-		moved, err := headMovedUnder(ctx, dir, st)
+		commitFinished(dir)
+		moved, err := headMovedUnder(ctx, dir, env, st, out)
 		if err != nil {
 			return out, err
 		}
@@ -124,13 +168,30 @@ func commitOnClaim(ctx context.Context, dir, snapshot, message string) (out stri
 	})
 }
 
-// headMovedUnder reports whether the commit git made has other parents than the HEAD and
-// MERGE_HEAD the claim checked: another writer moved HEAD in between. The commit is then taken
-// back by an expected-old update, which keeps that writer's HEAD.
-func headMovedUnder(ctx context.Context, dir string, st *porcelainStatus) (bool, error) {
-	made, err := gitCmd(ctx, dir, "rev-parse", "--verify", "HEAD")
+// headMovedUnder reports whether the commit git made, named in its summary line out, has other
+// parents than the HEAD and MERGE_HEAD the claim checked: another writer moved HEAD before the
+// commit. The commit is then taken back by an expected-old update, which keeps that writer's HEAD.
+// A HEAD that is no longer that commit (a hook or another writer moved it after) is left alone
+// and answered as an error.
+func headMovedUnder(ctx context.Context, dir string, env []string, st *porcelainStatus, out string) (bool, error) {
+	short, ok := committedOID(out)
+	if !ok {
+		return false, errors.New("git commit named no commit; check the history")
+	}
+	made, err := gitCmd(ctx, dir, "rev-parse", "--verify", short+"^{commit}")
 	if err != nil {
 		return false, err
+	}
+	// The summary is git's only while that commit's tree is the private index's.
+	tree, err := gitCmdEnv(ctx, dir, env, "write-tree")
+	if err != nil {
+		return false, err
+	}
+	if madeTree, terr := gitCmd(ctx, dir, "rev-parse", "--verify", made+"^{tree}"); terr != nil || madeTree != tree {
+		return false, errors.New("git commit's summary names another tree; check the history")
+	}
+	if head, herr := gitCmd(ctx, dir, "rev-parse", "--verify", "HEAD"); herr != nil || head != made {
+		return false, fmt.Errorf("HEAD moved off the new commit %s while it was made; nothing was changed back, so check the history", short)
 	}
 	parentsOut, err := gitCmd(ctx, dir, "rev-parse", made+"^@")
 	if err != nil {
@@ -155,30 +216,44 @@ func headMovedUnder(ctx context.Context, dir string, st *porcelainStatus) (bool,
 	return true, nil
 }
 
-// copyIndex copies the index at indexPath to a new file beside it, answering its path. A missing
-// index copies as an empty file's absence: git reads a missing index as empty.
+// copyIndex copies the index at indexPath to a new file beside it, answering its path. The copy
+// keeps the index's mode, so other readers keep their access, and its mtime, which git's
+// racy-entry check compares entries against. A missing index copies as no file: git reads a
+// missing index as empty.
 func copyIndex(indexPath string) (string, error) {
-	f, err := os.CreateTemp(filepath.Dir(indexPath), "index.marotte-*")
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", err
+	}
+	name := filepath.Join(filepath.Dir(indexPath), "index.marotte-"+hex.EncodeToString(suffix[:]))
+	src, err := os.Open(indexPath) // #nosec G304 -- the index git named
+	if errors.Is(err, fs.ErrNotExist) {
+		return name, nil
+	}
 	if err != nil {
 		return "", err
 	}
-	name := f.Name()
-	data, err := os.ReadFile(indexPath) // #nosec G304 -- the index git named
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		_ = f.Close()
-		return name, os.Remove(name)
-	case err != nil:
-		_ = f.Close()
-		_ = os.Remove(name)
+	defer func() { _ = src.Close() }()
+	fi, err := src.Stat()
+	if err != nil {
 		return "", err
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(name)
+	dst, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fi.Mode().Perm()) // #nosec G304 -- beside the index, a name this call made
+	if err != nil {
 		return "", err
 	}
-	if err := f.Close(); err != nil {
+	_, err = io.Copy(dst, src)
+	if err == nil {
+		// fchmod is not subject to the umask that trimmed the create.
+		err = dst.Chmod(fi.Mode().Perm())
+	}
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chtimes(name, fi.ModTime(), fi.ModTime())
+	}
+	if err != nil {
 		_ = os.Remove(name)
 		return "", err
 	}
@@ -193,4 +268,22 @@ func gitPathOf(ctx context.Context, dir, name string) (string, error) {
 		return "", err
 	}
 	return p, nil
+}
+
+// committedOID is the commit git commit's summary line names: "[<branch> <oid>] <subject>", with
+// "(root-commit)" or "detached HEAD" around the branch. A branch name holds no space, so the first
+// token after it that is hex closed by ']' is the commit.
+func committedOID(out string) (string, bool) {
+	for line := range strings.SplitSeq(out, "\n") {
+		if !strings.HasPrefix(line, "[") {
+			continue
+		}
+		for _, tok := range strings.Fields(line)[1:] {
+			oid, closed := strings.CutSuffix(tok, "]")
+			if closed && len(oid) >= 4 && strings.Trim(oid, "0123456789abcdef") == "" {
+				return oid, true
+			}
+		}
+	}
+	return "", false
 }

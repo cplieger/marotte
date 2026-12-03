@@ -181,3 +181,18 @@ func TestWriteHookEnabled_RefusesWithoutAnAtomicExchange(t *testing.T) {
 		t.Errorf("hooks folder holds %d entries, want only h.json", len(ents))
 	}
 }
+
+// A toggle keeps the hook file's permission bits whatever the process umask strips.
+func TestWriteHookEnabled_KeepsTheFileMode(t *testing.T) {
+	work, file := hookFileIn(t, hookDocOne)
+	if err := os.Chmod(file, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	claim := steering.HookEntryIDs([]byte(hookDocOne))[0]
+	if err := writeHookEnabled(work, file, 0, claim, false); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(file); fi.Mode().Perm() != 0o666 {
+		t.Errorf("mode = %v after the toggle, want 0666", fi.Mode().Perm())
+	}
+}

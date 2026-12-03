@@ -952,6 +952,31 @@ esac; done`)
 	}
 }
 
+// Adoption claims the destination's .git before git init runs, so a .git another writer made in
+// that window is refused and kept, never removed as this clone's.
+func TestClone_AdoptionRefusesAGitDirMadeBeforeItsInit(t *testing.T) {
+	work := t.TempDir()
+	dest := filepath.Join(work, "loki")
+	if err := os.MkdirAll(filepath.Join(dest, "settings"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prev := adoptionStarting
+	adoptionStarting = func(dir string) {
+		if err := os.MkdirAll(filepath.Join(dir, ".git", "objects"), 0o755); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { adoptionStarting = prev })
+	stageFakeGit(t, `for a; do case $a in init) exit 0;; esac; done`)
+	h := newTestHandler(t, work)
+	if _, err := h.clone(t.Context(), "https://github.com/cplieger/loki.git", nil); err == nil {
+		t.Fatal("adoption over another writer's .git: err = nil, want a refusal")
+	}
+	if _, err := os.Stat(filepath.Join(dest, ".git", "objects")); err != nil {
+		t.Errorf("the other writer's .git was removed: %v", err)
+	}
+}
+
 // stageFakeGit stages a fake `git` that mimics a clone killed mid-transfer: it runs script (staging
 // a dead git's debris), then fails.
 func stageFakeGit(t *testing.T, script string) {

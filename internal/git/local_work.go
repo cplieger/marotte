@@ -26,7 +26,7 @@ type LocalWork struct {
 	// Uncommitted counts the changed paths, staged or not.
 	Uncommitted int `json:"uncommitted"`
 	Stashes     int `json:"stashes"`
-	// Unpushed counts the commits on local branches that no remote-tracking ref holds.
+	// Unpushed counts the commits a local ref or HEAD holds that no remote-tracking ref does.
 	Unpushed int `json:"unpushed"`
 	// Ignored counts the paths the ignore rules cover, a collapsed folder as one.
 	Ignored int `json:"ignored"`
@@ -77,7 +77,9 @@ func readLocalWork(ctx context.Context, dir string) (LocalWork, error) {
 	if err != nil {
 		return LocalWork{}, err
 	}
-	unpushed, err := gitCmd(ctx, dir, "rev-list", "--count", "--branches", "--not", "--remotes")
+	// Every local ref and HEAD (a detached HEAD, a tag, another worktree's HEAD): only stashes,
+	// counted on their own, and the remote-tracking refs are left out.
+	unpushed, err := gitCmd(ctx, dir, "rev-list", "--count", "--exclude=refs/stash", "--exclude=refs/remotes/*", "--all", "--not", "--remotes")
 	if err != nil {
 		return LocalWork{}, err
 	}

@@ -113,9 +113,9 @@ func (h *Handler) clone(ctx context.Context, remote string, onProgress func(stri
 	case destOccupied:
 		slog.Info("git clone: adopting an existing directory", "dir", name)
 		out, created, err := adoptDestination(ctx, dir, remote, onProgress)
-		if err != nil {
+		if err != nil && created != nil {
 			// The directory held the user's content before adoption; only the
-			// .git that `git init` created is ours to take back.
+			// .git this adoption created is ours to take back, and none when it made none.
 			h.discardCloneDebris(dir, name, created)
 		}
 		return out, err
@@ -251,7 +251,11 @@ func adoptDestination(ctx context.Context, dir, remote string, onProgress func(s
 	return out, initGitDir, err
 }
 
-// adoptInto runs adoptDestination's steps, calling afterInit once `git init` has run.
+// adoptionStarting runs before adoption makes the .git. A var for tests, which make one there as
+// another writer could.
+var adoptionStarting = func(string) {}
+
+// adoptInto runs adoptDestination's steps, calling afterInit once its .git exists.
 func adoptInto(ctx context.Context, dir, remote string, onProgress func(string), afterInit func()) (string, error) {
 	var combined strings.Builder
 	run := func(args ...string) (string, error) {
@@ -264,9 +268,17 @@ func adoptInto(ctx context.Context, dir, remote string, onProgress func(string),
 	}
 	report := func() string { return strings.TrimSpace(combined.String()) }
 
-	_, initErr := run("init", "--quiet")
+	// The .git is made here, exclusively, so one another writer made since the destination was
+	// inspected refuses the adoption and is never taken back as this clone's.
+	adoptionStarting(dir)
+	if err := os.Mkdir(filepath.Join(dir, gitDirName), 0o777); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return report(), fmt.Errorf("%s became a git repository while the clone started; nothing was changed", filepath.Base(dir))
+		}
+		return report(), err
+	}
 	afterInit()
-	if initErr != nil {
+	if _, initErr := run("init", "--quiet"); initErr != nil {
 		return report(), initErr
 	}
 	// `--` barrier for the same reason handleClone passes one.

@@ -66,8 +66,9 @@ export function isPullHeld(r: GitPullResult): boolean {
   return r.verdict === "blocked" || r.verdict === "failed";
 }
 
-/** A Pull-all pass's outcome: complete when nothing was left undone, partial when some repositories were held or the
- *  pass ran out of time, refused when the only thing that stopped it was every claim being stale. */
+/** A Pull-all pass's outcome: complete when nothing was left undone, partial when some repositories were pulled and
+ *  others held or the pass ran out of time, refused when nothing was pulled and every repository it could reach was
+ *  held. */
 export interface PullAllSummary {
   kind: "complete" | "partial" | "refused";
   text: string;
@@ -88,10 +89,13 @@ export function summarizePullAll(results: readonly GitPullResult[]): PullAllSumm
   if (pulled === 0 && held === 0 && late === 0) {
     return { kind: "complete", text: "Nothing to pull" };
   }
-  if (pulled === 0 && late === 0 && held === changed) {
+  if (pulled === 0 && late === 0) {
     return {
       kind: "refused",
-      text: `Nothing was pulled: ${repos(changed)} changed since it was shown. Check the new status, then try again.`,
+      text:
+        held === changed
+          ? `Nothing was pulled: ${repos(changed)} changed since it was shown. Check the new status, then try again.`
+          : `Nothing was pulled: ${repos(held)} left alone.`,
     };
   }
   const parts: string[] = [];

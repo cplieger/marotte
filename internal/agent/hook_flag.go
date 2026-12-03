@@ -174,7 +174,11 @@ func writeSibling(folder *os.File, name string, data []byte, mode os.FileMode) (
 		return "", &os.PathError{Op: "create", Path: tmp, Err: err}
 	}
 	f := os.NewFile(uintptr(fd), tmp)
-	_, werr := f.Write(data)
+	// fchmod is not subject to the umask that trimmed the create.
+	werr := f.Chmod(mode)
+	if werr == nil {
+		_, werr = f.Write(data)
+	}
 	if werr == nil {
 		werr = f.Sync()
 	}

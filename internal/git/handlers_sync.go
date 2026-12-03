@@ -157,17 +157,44 @@ func popClaimed(ctx context.Context, dir, claim string) (out string, refused boo
 		}
 		applied, err := gitCmdEnv(ctx, dir, env, "stash", "apply", claim)
 		if err != nil {
-			return applied, err
+			// A conflicting apply wrote its markers and recorded the conflict in the index, which
+			// stays; the stash is kept, as git stash pop keeps it.
+			return applied + "\nThe stash was kept.", keepIndexError{err}
 		}
-		if stashTip(ctx, dir) != claim {
-			return applied + "\nThe stash was applied and kept: a newer one was stashed meanwhile.", nil
-		}
-		dropped, err := gitCmdEnv(ctx, dir, env, "stash", "drop", "-q", "stash@{0}")
-		if err != nil {
-			return applied + "\n" + dropped, err
-		}
-		return applied, nil
+		return applied + dropStash(ctx, dir, env, claim), nil
 	})
+}
+
+// stashDropping runs before Pop drops the stash it applied. A var for tests, which store another
+// stash there as an outside writer could.
+var stashDropping = func(string) {}
+
+// dropStash drops the newest stash if it is claim, and answers a note for the page when it kept
+// one. git stash drop takes no expected stash, so the entry dropped is read off its answer and put
+// back when it was another writer's.
+func dropStash(ctx context.Context, dir string, env []string, claim string) string {
+	if stashTip(ctx, dir) != claim {
+		return "\nThe stash was applied and kept: a newer one was stashed meanwhile."
+	}
+	stashDropping(dir)
+	subject, _ := gitCmd(ctx, dir, "log", "-g", "-1", "--format=%gs", "refs/stash")
+	out, err := gitCmdEnv(ctx, dir, env, "stash", "drop", "stash@{0}")
+	if err != nil {
+		return "\nThe stash was applied, and dropping it failed: " + cmdFailure(out, err)
+	}
+	_, inParens, _ := strings.Cut(out, "(")
+	dropped := strings.TrimSuffix(strings.TrimSpace(inParens), ")")
+	if dropped == "" || strings.HasPrefix(claim, dropped) {
+		return ""
+	}
+	full, err := gitCmd(ctx, dir, "rev-parse", "--verify", dropped+"^{commit}")
+	if err == nil {
+		_, err = gitCmd(ctx, dir, "stash", "store", "-m", subject, full)
+	}
+	if err != nil {
+		return "\nThe stash was applied, and another stash stored meanwhile was dropped: " + dropped
+	}
+	return "\nThe stash was applied and kept: a newer one was stashed meanwhile."
 }
 
 // stashTip is the newest stash's commit, "" when there is none or it cannot be read.

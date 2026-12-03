@@ -9,13 +9,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/cplieger/marotte/internal/logsafe"
 )
@@ -61,7 +64,12 @@ func readStatus(ctx context.Context, dir string) (porcelainStatus, error) {
 	}
 	st := parsePorcelainV2(raw)
 	st.mergeHeads = mergeHeads(dir)
-	st.Snapshot = statusSnapshotID(raw, worktreeFacts(dir, st.Files), st.mergeHeads)
+	facts, err := worktreeFacts(dir, st.Files)
+	if err != nil {
+		slog.Warn("git status: a changed path could not be read", "repo", logsafe.Field(dir), "error", logsafe.Field(err.Error()))
+		return porcelainStatus{Branch: headBranch(dir)}, err
+	}
+	st.Snapshot = statusSnapshotID(raw, facts, st.mergeHeads)
 	return st, nil
 }
 
@@ -75,11 +83,25 @@ func mergeHeads(dir string) []string {
 	return strings.Fields(readSmallFile(filepath.Join(gd, "MERGE_HEAD")))
 }
 
+// worktreeLstat is os.Lstat. A var for tests, which answer an error no absent path gives.
+var worktreeLstat = os.Lstat
+
+// racyWindow is how close to the status read a file's mtime must be for its content to be read:
+// a rewrite inside one tick of a coarse clock keeps every stat fact, as git's racy-git rule has it.
+const racyWindow = 2 * time.Second
+
+// maxRacyBytes bounds the content read for one recent file.
+const maxRacyBytes = 16 << 20
+
 // worktreeFacts is what the worktree holds for each path with an unstaged change, which the status
-// records do not carry: its size, modification and change times and inode, or that it is gone. A file edited
-// again after a status read moves them, so the snapshot names the bytes the page showed.
-func worktreeFacts(dir string, files []gitFile) []byte {
+// records do not carry: its size, modification and change times and inode, its content when it
+// was written within racyWindow of now, or that it is gone. A file edited again after a status
+// read moves them, so the snapshot names the bytes the page showed. A stat failure other than the
+// path's absence is an error.
+func worktreeFacts(dir string, files []gitFile) ([]byte, error) {
 	var out []byte
+	var buf []byte // one read buffer for every recent file's hash
+	now := time.Now()
 	for i := range files {
 		f := &files[i]
 		if f.Staged {
@@ -87,10 +109,14 @@ func worktreeFacts(dir string, files []gitFile) []byte {
 		}
 		out = append(out, f.Path...)
 		out = append(out, 0)
-		info, err := os.Lstat(filepath.Join(dir, f.Path)) // #nosec G703 -- a path git status listed under dir, only stat'ed
-		if err != nil {
+		p := filepath.Join(dir, f.Path) // #nosec G703 -- a path git status listed under dir
+		info, err := worktreeLstat(p)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			out = append(out, '-')
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		out = strconv.AppendInt(out, info.Size(), 10)
 		out = append(out, ':')
@@ -102,9 +128,33 @@ func worktreeFacts(dir string, files []gitFile) []byte {
 			out = append(out, ':')
 			out = strconv.AppendInt(out, sys.Ctim.Nano(), 10)
 		}
+		out = append(out, ':')
+		out = append(out, contentFact(p, info, now, &buf)...)
 		out = append(out, 0)
 	}
-	return out
+	return out, nil
+}
+
+// contentFact is the hash of a regular file's first maxRacyBytes when its mtime is within
+// racyWindow of now, "" otherwise or when it cannot be read. buf is the caller's read buffer,
+// allocated on first use.
+func contentFact(p string, info os.FileInfo, now time.Time, buf *[]byte) string {
+	if !info.Mode().IsRegular() || now.Sub(info.ModTime()) > racyWindow {
+		return ""
+	}
+	f, err := os.Open(p) // #nosec G304 -- a path git status listed
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	if *buf == nil {
+		*buf = make([]byte, 32<<10)
+	}
+	sum := sha256.New()
+	if _, err := io.CopyBuffer(sum, io.LimitReader(f, maxRacyBytes), *buf); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(sum.Sum(nil)[:16])
 }
 
 // statusSnapshotID names the tree one `git status` saw, from its raw bytes: HEAD's commit

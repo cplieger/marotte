@@ -161,6 +161,15 @@ describe("summarizePullAll", () => {
     });
   });
 
+  it("calls a pass that pulled nothing because every repository failed a refusal, not a success", () => {
+    expect(
+      summarizePullAll([
+        { repo: "a", verdict: "failed", detail: "fatal: could not read remote" },
+        { repo: "b", verdict: "blocked", reason: "status_changed" },
+      ]),
+    ).toEqual({ kind: "refused", text: "Nothing was pulled: 2 repos left alone." });
+  });
+
   it("says when the pass ran out of time rather than found nothing", () => {
     expect(
       summarizePullAll([

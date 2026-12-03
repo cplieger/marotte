@@ -97,3 +97,23 @@ func TestHandleRemove_DeletesOnlyTheLocalWorkItShowed(t *testing.T) {
 		t.Errorf("the repository survived its removal: %v", err)
 	}
 }
+
+// Commits on a detached HEAD, or held only by a tag, count as history only this copy has.
+func TestReadLocalWork_CountsDetachedAndTagOnlyCommits(t *testing.T) {
+	workDir, repoDir := clonedWithLocalWork(t)
+	_ = workDir
+	runGit(t, repoDir, "stash", "drop", "-q")
+	runGit(t, repoDir, "switch", "-q", "--detach", "origin/main")
+	writeCommit(t, repoDir, "detached.txt", "d\n", "detached work")
+	runGit(t, repoDir, "tag", "keep")
+	runGit(t, repoDir, "switch", "-q", "--detach", "origin/main")
+	writeCommit(t, repoDir, "head.txt", "h\n", "head work")
+	lw, err := readLocalWork(t.Context(), repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The branch's local commit, the tag-only one and the detached HEAD's.
+	if lw.Unpushed != 3 {
+		t.Errorf("unpushed = %d, want 3", lw.Unpushed)
+	}
+}
