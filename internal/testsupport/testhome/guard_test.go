@@ -27,7 +27,6 @@ var homeDeps = []string{
 
 type pkg struct {
 	path, dir string
-	deps      []string
 	tests     []string
 }
 
@@ -44,7 +43,7 @@ func modulePackages(t *testing.T) []pkg {
 	t.Helper()
 
 	cmd := exec.Command("go", "list", "-f",
-		"{{.ImportPath}}\t{{.Dir}}\t{{join .Deps \" \"}} {{join .TestImports \" \"}} {{join .XTestImports \" \"}}\t{{join .TestGoFiles \" \"}} {{join .XTestGoFiles \" \"}}", "./...")
+		"{{.ImportPath}}\t{{.Dir}}\t{{join .TestGoFiles \" \"}} {{join .XTestGoFiles \" \"}}", "./...")
 	cmd.Dir = moduleRoot(t)
 	out, err := cmd.Output()
 	if err != nil {
@@ -54,12 +53,39 @@ func modulePackages(t *testing.T) []pkg {
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		f := strings.Split(sc.Text(), "\t")
-		if len(f) != 4 {
+		if len(f) != 3 {
 			continue
 		}
-		pkgs = append(pkgs, pkg{path: f[0], dir: f[1], deps: strings.Fields(f[2]), tests: strings.Fields(f[3])})
+		pkgs = append(pkgs, pkg{path: f[0], dir: f[1], tests: strings.Fields(f[2])})
 	}
 	return pkgs
+}
+
+// testBinaryDeps is each package's test binary graph, its own deps and its tests' together, by import path: the
+// `<pkg>.test` main go list -test names depends on everything the binary links.
+func testBinaryDeps(t *testing.T) map[string][]string {
+	t.Helper()
+	cmd := exec.Command("go", "list", "-test", "-f", "{{.ImportPath}}\t{{join .Deps \" \"}}", "./...")
+	cmd.Dir = moduleRoot(t)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list -test ./...: %v", err)
+	}
+	deps := map[string][]string{}
+	for line := range strings.Lines(string(out)) {
+		f := strings.SplitN(strings.TrimRight(line, "\n"), "\t", 2)
+		if len(f) == 2 && strings.HasSuffix(f[0], ".test") {
+			deps[strings.TrimSuffix(f[0], ".test")] = strings.Fields(f[1])
+		}
+	}
+	return deps
+}
+
+// reachesByGraph reports whether p's test binary links workspace or bot.
+func reachesByGraph(p string, graph map[string][]string) bool {
+	return slices.Contains(homeDeps, p) || slices.ContainsFunc(graph[p], func(d string) bool {
+		return slices.Contains(homeDeps, d)
+	})
 }
 
 func readTests(t *testing.T, p pkg) map[string]string {
@@ -78,14 +104,13 @@ func readTests(t *testing.T, p pkg) map[string]string {
 // Every package whose tests can reach a home path runs them under Main or Run, so a test that sets nothing still
 // resolves a temporary home.
 func TestEveryPackageThatReachesAHomeRunsUnderMain(t *testing.T) {
+	graph := testBinaryDeps(t)
 	for _, p := range modulePackages(t) {
 		if len(p.tests) == 0 || strings.HasSuffix(p.path, "/testhome") {
 			continue
 		}
 		files := readTests(t, p)
-		reaches := slices.Contains(homeDeps, p.path) || slices.ContainsFunc(p.deps, func(d string) bool {
-			return slices.Contains(homeDeps, d)
-		})
+		reaches := reachesByGraph(p.path, graph)
 		guarded := false
 		for _, src := range files {
 			reaches = reaches || homeUse.MatchString(src)
@@ -97,27 +122,13 @@ func TestEveryPackageThatReachesAHomeRunsUnderMain(t *testing.T) {
 	}
 }
 
-// The walk judges a package by what its tests import too: a test alone can reach a home through workspace or bot.
-func TestTheWalkReadsWhatTheTestsImport(t *testing.T) {
-	cmd := exec.Command("go", "list", "-f", "{{.ImportPath}}\t{{join .TestImports \" \"}} {{join .XTestImports \" \"}}", "./...")
-	cmd.Dir = moduleRoot(t)
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("go list ./...: %v", err)
-	}
-	deps := map[string][]string{}
-	for _, p := range modulePackages(t) {
-		deps[p.path] = p.deps
-	}
-	for line := range strings.Lines(string(out)) {
-		f := strings.SplitN(strings.TrimRight(line, "\n"), "\t", 2)
-		if len(f) != 2 {
-			continue
-		}
-		for _, imp := range strings.Fields(f[1]) {
-			if !slices.Contains(deps[f[0]], imp) {
-				t.Errorf("%s: the walk misses its test import %s", f[0], imp)
-			}
+// The walk judges a package by its test binary's whole graph: forges reaches workspace only through a package its
+// external tests import (wirespec), and nodeopts only through its own tests' imports.
+func TestTheWalkSeesAHomeReachedOnlyThroughTheTests(t *testing.T) {
+	graph := testBinaryDeps(t)
+	for _, p := range []string{"github.com/cplieger/marotte/internal/forges", "github.com/cplieger/marotte/internal/nodeopts"} {
+		if !reachesByGraph(p, graph) {
+			t.Errorf("%s: its test binary links workspace or bot, but the walk does not see it", p)
 		}
 	}
 }

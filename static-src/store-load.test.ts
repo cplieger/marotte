@@ -515,6 +515,31 @@ describe("loadList rebuilds each row from the header", () => {
     expect((await rebuild(header("c1"))).turn_open).toBe(true);
   });
 
+  it("drops turn_open on the read that commits after a reconcile's own read failed", async () => {
+    seedSession("c1", { turn_open: true });
+    mockApiGetTyped.mockResolvedValueOnce(null);
+    expect(await loadList(undefined, true), "the reconcile's read fails").toBe(false);
+    expect(
+      (await rebuild(header("c1"))).turn_open,
+      "the retry still owes the drop",
+    ).toBeUndefined();
+    seedSession("c2", { turn_open: true });
+    expect((await rebuild(header("c2"))).turn_open, "paid once, then carried again").toBe(true);
+  });
+
+  it("drops turn_open on a plain read that supersedes a reconcile's", async () => {
+    seedSession("c1", { turn_open: true });
+    let release = (): void => undefined;
+    mockApiGetTyped.mockImplementationOnce(
+      () => new Promise((r) => (release = () => r({ chats: [header("c1")] }))),
+    );
+    const reconciling = loadList(undefined, true);
+    const row = rebuild(header("c1"));
+    release();
+    await reconciling;
+    expect((await row).turn_open).toBeUndefined();
+  });
+
   it("keeps the client's effort catalog when the header carries none", async () => {
     seedSession("c1", { effort_levels: [{ id: "high", name: "High" }] });
     const row = await rebuild(header("c1"));
@@ -1375,6 +1400,33 @@ describe("loadMessages turn_open", () => {
     release();
     await page;
     expect(handshakeBusy("c1"), "the handshake is newer than the read").toBe(true);
+  });
+
+  it("takes the newer handshake's word for the turn when one landed while the page was in flight", async () => {
+    for (const [named, want] of [
+      [[], false],
+      [["c1"], true],
+    ] as const) {
+      seedSession("c1");
+      mockSetTurnOpen.mockClear();
+      let release = (): void => undefined;
+      const held = new Promise<void>((r) => (release = r));
+      answerPage("c1", { live: !want });
+      const answered = mockApiGetTyped.getMockImplementation();
+      mockApiGetTyped.mockImplementationOnce(async (...args: unknown[]) => {
+        await held;
+        return (answered as (...a: unknown[]) => unknown)(...args);
+      });
+      const page = loadMessages("c1");
+      noteHandshake(true, named);
+      release();
+      await page;
+      expect(mockSetTurnOpen, `handshake naming ${JSON.stringify(named)}`).toHaveBeenCalledWith(
+        "c1",
+        want,
+      );
+      expect(mockSetTurnOpen).not.toHaveBeenCalledWith("c1", !want);
+    }
   });
 
   it("settles the handshake's busy fact for the chat, a newer statement either way", async () => {

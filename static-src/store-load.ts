@@ -36,7 +36,7 @@ import { clearTurnState } from "./turn-teardown.js";
 import { newerRun } from "./run-order.js";
 import { framedSince, headerFrameMark } from "./header-frames.js";
 import { observeStamp } from "./subject-versions.js";
-import { handshakeMark, settleHandshakeBusy } from "./handshake-busy.js";
+import { handshakeBusy, handshakeMark, settleHandshakeBusy } from "./handshake-busy.js";
 import { mergeOpenTails } from "./open-tails.js";
 import { settleWorkflowMessages, turnsInOrder } from "./workflow-delivery.js";
 import type { Entry, OpenEntry, SubjectStamp } from "./wire/types.gen.js";
@@ -494,10 +494,16 @@ registerCleanup(() => {
 /** The newest `loadList` read in flight, null once it settled; `loadMissingChats` waits on it. */
 let listRead: Promise<boolean> | null = null;
 
+/** A reconcile asked for a rebuild that drops every row's turn_open, and no list read has committed one since: a
+ *  failed or superseded reconcile read leaves the debt to whichever read commits next. */
+let reconcileOwed = false;
+
 /** `signal`, when given, is the revalidation's: it cancels this read beside the loader's own
- *  supersede-the-previous controller. */
+ *  supersede-the-previous controller. `reconcile` owes the next committed rebuild a drop of every
+ *  row's turn_open (`reconcileOwed`). */
 export function loadList(signal?: AbortSignal, reconcile = false): Promise<boolean> {
-  const p = readChatList(signal, reconcile);
+  reconcileOwed ||= reconcile;
+  const p = readChatList(signal);
   listRead = p;
   const settle = (): void => {
     // A superseded read settles after its successor stored its own promise.
@@ -509,7 +515,7 @@ export function loadList(signal?: AbortSignal, reconcile = false): Promise<boole
   return p;
 }
 
-async function readChatList(signal: AbortSignal | undefined, reconcile: boolean): Promise<boolean> {
+async function readChatList(signal: AbortSignal | undefined): Promise<boolean> {
   listController?.abort();
   const controller = new AbortController();
   listController = controller;
@@ -584,7 +590,7 @@ async function readChatList(signal: AbortSignal | undefined, reconcile: boolean)
       ...(existing?.turn_dropped !== undefined && { turn_dropped: existing.turn_dropped }),
       // The newest page's liveness statement: a header states none, so the rebuild keeps it, except after a
       // reconcile, whose gap may have swallowed the turn_closed that ended it.
-      ...(!reconcile && existing?.turn_open !== undefined && { turn_open: existing.turn_open }),
+      ...(!reconcileOwed && existing?.turn_open !== undefined && { turn_open: existing.turn_open }),
       // Residency describes the carried-over window of turns, so it travels with it: dropping it
       // here would make every reconnect read a loaded chat as never-loaded (or an evicted one as
       // fresh).
@@ -616,6 +622,7 @@ async function readChatList(signal: AbortSignal | undefined, reconcile: boolean)
     }
   }
   setSessions(next);
+  reconcileOwed = false;
   releaseListController(controller);
   // Latched HERE and nowhere else: this is the one point at which the store holds a row for every
   // chat the server named, which is exactly the claim `chatListLoaded` makes. Every earlier return
@@ -846,7 +853,8 @@ async function fetchPage(
     if (d.live === undefined) {
       delete session.turn_open;
     } else {
-      setTurnOpen(chatID, d.live);
+      // A stated handshake that landed while this page was in flight is the newer statement of the chat's own turn.
+      setTurnOpen(chatID, handshakeMark() === stated ? d.live : handshakeBusy(chatID));
       settleHandshakeBusy(chatID, stated);
     }
     // A successful newest-page load is the ONE writer of `loaded`: the window is now the server's

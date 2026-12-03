@@ -2257,9 +2257,13 @@ describe("history: the per-row delete", () => {
     const before = dispatch.mock.calls.length;
     document.querySelector<HTMLElement>("[data-history-delete]")!.click();
     await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
       expect(dispatch.mock.calls.length).toBeGreaterThan(before);
     });
-    await new Promise((r) => setTimeout(r, 50));
+    // The delete's outcome and the button's then-callback run as microtasks once the dispatch answers.
+    for (let i = 0; i < 10; i++) {
+      await Promise.resolve();
+    }
     expect(dispatch.mock.calls.length - before).toBe(1);
   });
 
