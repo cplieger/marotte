@@ -1627,6 +1627,67 @@ func TestSearch_NestedViewSetupReadsEachFolderOnceAndStopsWhenCancelled(t *testi
 	}
 }
 
+// View setup reads a rule file only when the search applies the rules, reads each one once, and
+// the walk reuses what setup parsed rather than reading the nested grant's own again.
+func TestSearch_NestedViewSetupReadsEachRuleFileOnce(t *testing.T) {
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "a", "inner")
+	writeTree(t, outer, map[string]string{"a/.gitignore": "x\n", "a/inner/.gitignore": "y\n", "a/inner/f.txt": "z\n"})
+	h, err := New(Sensitive{}, []string{outer, inner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	locs, ok := h.searchRoots(httptest.NewRecorder(), "/")
+	if !ok {
+		t.Fatal("searchRoots refused /")
+	}
+	on := &searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}
+	on.walkRoots(locs)
+	if on.setupReads != 2 || on.viewReads != 0 {
+		t.Errorf("with the rules applied: setup read %d rule files and the walk %d for views, want 2 and 0", on.setupReads, on.viewReads)
+	}
+	off := &searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: false, maxDirs: 1000, maxEntries: 1000}
+	off.walkRoots(locs)
+	if off.setupReads != 0 || off.viewReads != 0 {
+		t.Errorf("with ignored files included: %d and %d rule files read, want none", off.setupReads, off.viewReads)
+	}
+}
+
+// A search cancelled once setup has opened its first folder opens no other and says it was cut
+// short.
+func TestSearch_NestedViewSetupStopsWhenCancelledPartway(t *testing.T) {
+	base := t.TempDir()
+	roots := []string{base}
+	cur := base
+	for i := range 8 {
+		cur = filepath.Join(cur, "gap", fmt.Sprintf("d%02d", i))
+		roots = append(roots, cur)
+	}
+	if err := os.MkdirAll(cur, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h, err := New(Sensitive{}, roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locs, ok := h.searchRoots(httptest.NewRecorder(), "/")
+	if !ok {
+		t.Fatal("searchRoots refused /")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	prev := setupOpened
+	setupOpened = cancel
+	t.Cleanup(func() { setupOpened = prev })
+	w := &searchWalk{ctx: ctx, v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}
+	w.walkRoots(locs)
+	if w.setupOpens != 1 {
+		t.Errorf("view setup opened %d folders, want only the one before the cancel", w.setupOpens)
+	}
+	if !w.truncated {
+		t.Error("a search cancelled during setup is not reported as cut short")
+	}
+}
+
 // A sibling grant whose name continues the outer one's (w.bak beside w) sorts between w and w/pkg
 // by bytes; the nested grant still gets its view under w.
 func TestSearch_ANestedMountKeepsItsOuterViewBesideASiblingGrant(t *testing.T) {

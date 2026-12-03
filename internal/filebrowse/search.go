@@ -417,8 +417,10 @@ type searchWalk struct {
 	hiddenRoots int
 	// setupOpens and setupReads count the folders between two roots nestRoot opened and the
 	// .gitignore files it read: each at most once, whatever the number of views through it.
-	setupOpens    int
-	setupReads    int
+	setupOpens int
+	setupReads int
+	// viewReads counts the .gitignore files the walk read again for a folder's views.
+	viewReads     int
 	dirs          int
 	entries       int
 	caseSensitive bool
@@ -566,6 +568,7 @@ func (w *searchWalk) setupDir(parent *os.File, seg, abs string) (*os.File, error
 	if err != nil {
 		return nil, err
 	}
+	setupOpened()
 	if w.setupDirs == nil {
 		w.setupDirs = map[string]*os.File{}
 	}
@@ -573,12 +576,15 @@ func (w *searchWalk) setupDir(parent *os.File, seg, abs string) (*os.File, error
 	return f, nil
 }
 
-// closeSetup closes what view setup opened.
+// setupOpened runs after view setup opens a folder. A var for tests, which cancel the search there.
+var setupOpened = func() {}
+
+// closeSetup closes what view setup opened. The rules it parsed stay for the walk (enterIgnore).
 func (w *searchWalk) closeSetup() {
 	for _, f := range w.setupDirs {
 		_ = f.Close()
 	}
-	w.setupDirs, w.setupRules = nil, nil
+	w.setupDirs = nil
 }
 
 // sameFolder reports whether seg of parent, opened as the walk would open it, is the folder grant
@@ -596,6 +602,10 @@ func sameFolder(parent *os.File, seg, abs string, grant *os.File) bool {
 
 // rulesOf reads dir's rule files, at abs, once for every view passing it.
 func (w *searchWalk) rulesOf(dir *os.File, abs string) *folderRules {
+	if !w.ignoreRules {
+		// Ignored files are included, so no rule file changes what a view admits.
+		return &folderRules{}
+	}
 	if fr, ok := w.setupRules[abs]; ok {
 		return fr
 	}
@@ -1006,15 +1016,26 @@ func (w *searchWalk) enterIgnore(d *walkDir, entries []fs.DirEntry, whole bool) 
 		d.ign = readIgnoreLevel(d.f, ".gitignore", filepath.Join(d.abs, ".gitignore"), d.rrel, d.ign, w.sensitive)
 	}
 	if len(d.views.frames) > 0 {
-		// One parse for every view of d, whatever their number.
-		fr := &folderRules{hasGit: hasGit, repo: d.ign}
-		if !hasGit && hasIgnore {
-			if lvl := readIgnoreLevel(d.f, ".gitignore", filepath.Join(d.abs, ".gitignore"), "", nil, w.sensitive); lvl != nil {
-				fr.rules = lvl.rules
-			}
-		}
-		applyFolderRules(d.views.frames, fr)
+		applyFolderRules(d.views.frames, w.viewRules(d, hasGit, hasIgnore))
 	}
+}
+
+// viewRules is d's rule files for its views, one parse for every view whatever their number. A
+// nested grant's own folder was parsed by view setup already, so that parse is reused.
+func (w *searchWalk) viewRules(d *walkDir, hasGit, hasIgnore bool) *folderRules {
+	fr := &folderRules{hasGit: hasGit, repo: d.ign}
+	if hasGit || !hasIgnore {
+		return fr
+	}
+	if set, ok := w.setupRules[d.abs]; ok {
+		fr.rules = set.rules
+		return fr
+	}
+	w.viewReads++
+	if lvl := readIgnoreLevel(d.f, ".gitignore", filepath.Join(d.abs, ".gitignore"), "", nil, w.sensitive); lvl != nil {
+		fr.rules = lvl.rules
+	}
+	return fr
 }
 
 func ruleFilesListed(entries []fs.DirEntry) (hasGit, gitIsDir, hasIgnore bool) {
