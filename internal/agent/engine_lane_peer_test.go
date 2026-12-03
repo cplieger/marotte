@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,5 +97,90 @@ func TestEngineLane_APeerMessageToAnUnknownSessionAnswersItsAsks(t *testing.T) {
 	}
 	if !h.peerHolds.empty() {
 		t.Error("the dropped message left its hold open")
+	}
+}
+
+// endedEngine is the handle of an engine generation that has ended, recording what is answered on it.
+type endedEngine struct {
+	*fakeEngine
+	gen      uint64
+	mu       sync.Mutex
+	answered map[int64]fakeResponse
+}
+
+func (e *endedEngine) Generation() uint64 { return e.gen }
+
+func (e *endedEngine) Respond(_ context.Context, id int64, result any, err error) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.answered == nil {
+		e.answered = map[int64]fakeResponse{}
+	}
+	e.answered[id] = fakeResponse{result: result, err: err}
+	return nil
+}
+
+func (e *endedEngine) responseTo(id int64) (fakeResponse, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r, ok := e.answered[id]
+	return r, ok
+}
+
+// A request an ended engine generation sent for a session a peer hold covers is answered on that engine, never by
+// the chat the hold makes resident on the next generation: its secret write cannot replace the live generation's
+// credential, and its ask cannot settle a request of the chat's session.
+func TestEngineLane_APeerHoldAnswersAnEndedGenerationsRequestsOnItsEngine(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newTestHub(WithConfigDir(t.TempDir()))
+	t.Cleanup(func() { shutdownHub(t, h) })
+	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.RecordSession(peerTarget)
+		return true
+	}); err != nil {
+		t.Fatalf("Setup: seeding the chat: %s", err)
+	}
+	src := fakeSourceOf(t, h)
+	live := src.current()
+	before := len(src.lane.answeredIDs())
+	h.engineFrame(live, secretRequest(t, 1, methodKiroSecretStore, map[string]string{"key": probeKey, "value": "grant"}))
+	awaitAnswers(t, src, before, 1)
+	ended := &endedEngine{fakeEngine: live, gen: live.Generation() - 1}
+
+	h.engineFrame(live, peerNotifyTo(peerTarget))
+	h.engineFrame(ended, secretRequest(t, 2, methodKiroSecretStore,
+		map[string]string{"sessionId": peerTarget, "key": probeKey, "value": "stale"}))
+	askID := int64(3)
+	params, _ := json.Marshal(map[string]any{"sessionId": peerTarget, "toolCall": map[string]any{"toolCallId": "t-ended"}})
+	h.engineFrame(ended, &marotte.RPCResponse{Method: marotte.MethodRequestPermission, ID: &askID, Params: params})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		_, stored := ended.responseTo(2)
+		_, asked := ended.responseTo(3)
+		if stored && asked {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if r, ok := ended.responseTo(2); !ok || r.err == nil {
+		t.Errorf("the ended generation's secret write = %+v (answered on its engine %v), want refused there", r, ok)
+	}
+	if r, ok := ended.responseTo(3); !ok || !isCancelledOutcome(r.result) {
+		t.Errorf("the ended generation's ask = %+v (answered on its engine %v), want cancelled there", r, ok)
+	}
+	for _, id := range []int64{2, 3} {
+		if _, ok := src.lane.responseTo(id); ok {
+			t.Errorf("request %d of the ended generation was answered on the live engine's connection", id)
+		}
+	}
+	if ids := h.bus.pendingPerms.idsForChat("c1"); len(ids) != 0 {
+		t.Errorf("pending asks for the chat = %v, want none: the ask was another engine's", ids)
+	}
+	before = len(src.lane.answeredIDs())
+	h.engineFrame(live, secretRequest(t, 4, methodKiroSecretGet, map[string]string{"key": probeKey}))
+	awaitAnswers(t, src, before, 4)
+	if v := gotSecret(t, src, 4); v == nil || *v != "grant" {
+		t.Errorf("the live generation's credential = %v, want %q", v, "grant")
 	}
 }
