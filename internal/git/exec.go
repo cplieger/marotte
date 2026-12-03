@@ -140,13 +140,14 @@ func redactCredentials(s string) string {
 // go/command-injection cannot see handler-layer validation. The named constants are argv tokens
 // built in more than one place.
 const (
-	subAdd      = "add"
-	subCheckout = "checkout"
-	subClean    = "clean"
-	subFetch    = "fetch"
-	subRemote   = "remote"
-	subReset    = "reset"
-	subSwitch   = "switch"
+	subAdd       = "add"
+	subCheckout  = "checkout"
+	subClean     = "clean"
+	subFetch     = "fetch"
+	subRemote    = "remote"
+	subReset     = "reset"
+	subSwitch    = "switch"
+	subUpdateRef = "update-ref"
 )
 
 var allowedSubcommands = map[string]struct{}{
@@ -179,7 +180,7 @@ var allowedSubcommands = map[string]struct{}{
 	subSwitch:      {},
 	"symbolic-ref": {},
 	"tag":          {},
-	"update-ref":   {},
+	subUpdateRef:   {},
 	"worktree":     {},
 }
 
@@ -314,7 +315,17 @@ func gitCmd(ctx context.Context, dir string, args ...string) (string, error) {
 	if _, ok := resolveGitBinary(); !ok {
 		return "", errGitUnavailable
 	}
-	out, err := gitExec(ctx, dir, args...).CombinedOutput()
+	return gitCmdEnv(ctx, dir, nil, args...)
+}
+
+// gitCmdEnv is gitCmd with env added after gitExec's own, so its keys win.
+func gitCmdEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	if sub, ok := allowedSubcommand(args); !ok {
+		return "", fmt.Errorf("git: subcommand not allowed: %s", sub)
+	}
+	cmd := gitExec(ctx, dir, args...)
+	cmd.Env = append(cmd.Env, env...)
+	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), gitWaitErr(err)
 }
 

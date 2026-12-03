@@ -6,10 +6,12 @@ package git
 import (
 	"context"
 	"net/http"
-	"sync"
+	"os"
+	"syscall"
 
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/keyedlock"
 )
 
 // codeStatusChanged answers a claim that no longer names the tree, so the page reads it again.
@@ -18,20 +20,34 @@ const codeStatusChanged = "status_changed"
 // statusChangedText is what the page shows beside the pressed control.
 const statusChangedText = "This repository changed since it was shown. Check the new status, then try again."
 
-// repoLocks holds one mutex per repository directory. Every marotte route that writes to a
+// repoLocks holds one mutex per repository worktree. Every marotte route that writes to a
 // repository holds it through its git command, and a whole-tree action from its claim check on,
 // so two of marotte's own writes never interleave between a check and the command it guards.
-// Removing a local copy or switching branches checks no claim: they act on the repository, not on
-// a status the page showed.
+// The key is the directory's device and inode, so two spellings of one worktree (a symlink, a
+// path through one) share a lock; one that cannot be stat'ed is keyed by its path.
 type repoLocks struct {
-	m sync.Map // dir -> *sync.Mutex
+	l keyedlock.Locks[repoKey]
+}
+
+type repoKey struct {
+	path     string
+	dev, ino uint64
 }
 
 func (l *repoLocks) lock(dir string) func() {
-	v, _ := l.m.LoadOrStore(dir, &sync.Mutex{})
-	mu, _ := v.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	return l.l.Lock(repoKeyOf(dir))
+}
+
+func repoKeyOf(dir string) repoKey {
+	fi, err := os.Stat(dir) // #nosec G703 -- dir is resolved through repoDir; only stat'ed for its identity
+	if err != nil {
+		return repoKey{path: dir}
+	}
+	sys, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return repoKey{path: dir}
+	}
+	return repoKey{dev: sys.Dev, ino: sys.Ino}
 }
 
 // claimStatus reports whether snapshot names dir's tree now. An empty claim, a failed read or a

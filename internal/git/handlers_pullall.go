@@ -145,9 +145,6 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, deadline time.Time, 
 		return res
 	}
 	defer h.locks.lock(e.Dir)()
-	if !claimStatus(ctx, e.Dir, snapshot) {
-		return pullResult{Repo: e.Name, Verdict: verdictBlocked, Reason: reasonStatusChanged, Detail: statusChangedText}
-	}
 	// The commit the fetch above brought, merged as itself: no second fetch moves it after the
 	// checks below.
 	oid, ok := upstreamCommit(ctx, e.Dir)
@@ -155,19 +152,28 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, deadline time.Time, 
 		res.Reason = reasonNoUpstream
 		return res
 	}
-	if blocker := preflight(ctx, e.Dir, branch, ahead, oid); blocker != nil {
-		blocker.Repo = e.Name
-		return *blocker
-	}
-	budget := min(time.Until(deadline), h.timeouts.Push)
-	if budget < minPullBudget {
-		res.Reason = reasonOutOfTime
-		return res
-	}
-	slog.Info("git pull-all: pulling", "repo", logsafe.Field(e.Name), "behind", behind)
-	out, perr := fastForwardTo(ctx, budget, e.Dir, oid)
-	if perr != nil {
-		return pullResult{Repo: e.Name, Verdict: verdictFailed, Detail: clientBlock(cmdFailure(out, perr))}
+	var verdict *pullResult
+	out, refused, err := onClaim(ctx, e.Dir, snapshot, func(_ *porcelainStatus, env []string) (string, error) {
+		if blocker := preflight(ctx, e.Dir, branch, ahead, oid); blocker != nil {
+			verdict = blocker
+			return "", nil
+		}
+		budget := min(time.Until(deadline), h.timeouts.Push)
+		if budget < minPullBudget {
+			verdict = &pullResult{Verdict: verdictSkipped, Reason: reasonOutOfTime}
+			return "", nil
+		}
+		slog.Info("git pull-all: pulling", "repo", logsafe.Field(e.Name), "behind", behind)
+		return fastForwardTo(ctx, budget, e.Dir, oid, env)
+	})
+	switch {
+	case refused:
+		return pullResult{Repo: e.Name, Verdict: verdictBlocked, Reason: reasonStatusChanged, Detail: statusChangedText}
+	case err != nil:
+		return pullResult{Repo: e.Name, Verdict: verdictFailed, Detail: clientBlock(cmdFailure(out, err))}
+	case verdict != nil:
+		verdict.Repo = e.Name
+		return *verdict
 	}
 	return pullResult{Repo: e.Name, Verdict: verdictPulled}
 }

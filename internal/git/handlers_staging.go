@@ -147,10 +147,10 @@ func isBlob(ctx context.Context, dir, oid string) bool {
 }
 
 // run carries out the plan and answers each failure.
-func (plan conflictPlan) run(ctx context.Context, dir string) []string {
+func (plan conflictPlan) run(ctx context.Context, dir string, env []string) []string {
 	var errs []string
 	run := func(what string, args ...string) bool {
-		out, err := gitCmd(ctx, dir, args...)
+		out, err := gitCmdEnv(ctx, dir, env, args...)
 		if err != nil {
 			slog.Warn("git discard conflicted path failed", "step", what, "error", err, "out", logField(out))
 			errs = append(errs, what+": "+cmdFailure(out, err))
@@ -335,6 +335,39 @@ func (h *Handler) handleUnstage(w http.ResponseWriter, r *http.Request) {
 	httpserver.OK(w)
 }
 
+// discardRun is one Discard's outcome: refused names the paths that stopped it before anything
+// changed, errs the steps that failed once it ran.
+type discardRun struct {
+	errs, refused []string
+}
+
+// run discards files' unstaged side as st lists it. Only the unstaged side goes, as the page's
+// confirm says: `checkout --` restores the worktree from the index, so a staged change, a staged
+// rename the page cannot list included, stays.
+func (d *discardRun) run(ctx context.Context, dir string, st *porcelainStatus, files, env []string) {
+	tracked, untracked, conflicted := splitTrackedUntracked(st, files)
+	slog.Info("git discard", "tracked_count", len(tracked), "untracked_count", len(untracked),
+		"conflicted_count", len(conflicted))
+	plan, why := planConflicted(ctx, dir, conflicted)
+	if len(why) > 0 {
+		d.refused = why
+		return
+	}
+	d.errs = plan.run(ctx, dir, env)
+	step := func(what string, paths []string, args ...string) {
+		if len(paths) == 0 {
+			return
+		}
+		args = append(args, literalPaths(paths)...)
+		if out, err := gitCmdEnv(ctx, dir, env, args...); err != nil {
+			slog.Warn("git discard step failed", "step", what, "count", len(paths), "error", err, "out", logField(out))
+			d.errs = append(d.errs, what+": "+cmdFailure(out, err))
+		}
+	}
+	step(subCheckout, tracked, subCheckout, "--")
+	step(subClean, untracked, subClean, "-fd", "--")
+}
+
 func (h *Handler) handleDiscard(w http.ResponseWriter, r *http.Request) {
 	if !requirePOST(w, r) {
 		return
@@ -363,39 +396,23 @@ func (h *Handler) handleDiscard(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	dir := h.repoDir(body.Repo)
 	defer h.locks.lock(dir)()
-	st, ok := claimedStatus(ctx, dir, body.Snapshot)
-	if !ok {
+	var d discardRun
+	_, refused, err := onClaim(ctx, dir, body.Snapshot, func(st *porcelainStatus, env []string) (string, error) {
+		d.run(ctx, dir, st, files, env)
+		// What did run changed the worktree, so its index is installed with the failures named.
+		return "", nil
+	})
+	errs, refusedPaths := d.errs, d.refused
+	switch {
+	case refused:
 		writeStatusChanged(w)
-		return
-	}
-	// Only the unstaged side goes, as the page's confirm says: `checkout --` restores the worktree
-	// from the index, so a staged change, a staged rename the page cannot list included, stays.
-	tracked, untracked, conflicted := splitTrackedUntracked(&st, files)
-	slog.Info("git discard", "repo", body.Repo, "tracked_count", len(tracked), "untracked_count", len(untracked),
-		"conflicted_count", len(conflicted))
-	plan, refused := planConflicted(ctx, dir, conflicted)
-	if len(refused) > 0 {
-		httpserver.WriteJSON(w, httpreply.ErrorJSON(clientBlock("Nothing was discarded. "+strings.Join(refused, "\n"))))
-		return
-	}
-	errs := plan.run(ctx, dir)
-	if len(tracked) > 0 {
-		args := append([]string{subCheckout, "--"}, literalPaths(tracked)...)
-		if out, err := gitCmd(ctx, dir, args...); err != nil {
-			slog.Warn("git discard checkout failed", "repo", body.Repo, "count", len(tracked), "error", err, "out", logField(out))
-			errs = append(errs, subCheckout+": "+cmdFailure(out, err))
-		}
-	}
-	if len(untracked) > 0 {
-		args := append([]string{subClean, "-fd", "--"}, literalPaths(untracked)...)
-		if out, err := gitCmd(ctx, dir, args...); err != nil {
-			slog.Warn("git discard clean failed", "repo", body.Repo, "count", len(untracked), "error", err, "out", logField(out))
-			errs = append(errs, subClean+": "+cmdFailure(out, err))
-		}
-	}
-	if len(errs) > 0 {
+	case err != nil:
+		writeCmdResult(w, "", err)
+	case len(refusedPaths) > 0:
+		httpserver.WriteJSON(w, httpreply.ErrorJSON(clientBlock("Nothing was discarded. "+strings.Join(refusedPaths, "\n"))))
+	case len(errs) > 0:
 		httpserver.WriteJSON(w, httpreply.ErrorJSON(clientBlock(strings.Join(errs, "\n"))))
-		return
+	default:
+		httpserver.OK(w)
 	}
-	httpserver.OK(w)
 }

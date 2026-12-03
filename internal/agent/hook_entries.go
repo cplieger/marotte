@@ -13,8 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
+	"github.com/cplieger/marotte/internal/keyedlock"
 	"github.com/cplieger/marotte/internal/steering"
 )
 
@@ -30,14 +30,11 @@ var errHookFileOutOfReach = errors.New("hook file is outside the hook folders")
 // hookFileLocks orders marotte's toggles of one hook file, so a check and the write it guards are
 // never split by another toggle. The list read takes no lock: it only reports.
 type hookFileLocks struct {
-	m sync.Map // abs path -> *sync.Mutex
+	l keyedlock.Locks[string]
 }
 
 func (l *hookFileLocks) lock(abs string) func() {
-	v, _ := l.m.LoadOrStore(abs, &sync.Mutex{})
-	mu, _ := v.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	return l.l.Lock(abs)
 }
 
 // hookFileOf splits a KAS hook id `<abs file>#hook-N` into its file and index; ok is false for an

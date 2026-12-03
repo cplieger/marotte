@@ -31,9 +31,12 @@ var statusArgs = []string{
 // unmerged RECORD TYPE, not from reading XY letters.
 type porcelainStatus struct {
 	// Snapshot names the tree this status read saw (statusSnapshotID); empty for a failed read.
-	Snapshot   string
-	Branch     string
+	Snapshot string
+	Branch   string
+	// head is HEAD's commit, "" on an unborn branch; mergeHeads are MERGE_HEAD's commits.
+	head       string
 	Files      []gitFile
+	mergeHeads []string
 	Ahead      int
 	Behind     int
 	Stashes    int
@@ -57,8 +60,19 @@ func readStatus(ctx context.Context, dir string) (porcelainStatus, error) {
 		return porcelainStatus{Branch: headBranch(dir)}, err
 	}
 	st := parsePorcelainV2(raw)
-	st.Snapshot = statusSnapshotID(raw, worktreeFacts(dir, st.Files))
+	st.mergeHeads = mergeHeads(dir)
+	st.Snapshot = statusSnapshotID(raw, worktreeFacts(dir, st.Files), st.mergeHeads)
 	return st, nil
+}
+
+// mergeHeads are the commits MERGE_HEAD names, none outside a merge. git status reports no such
+// header, so a commit's claim reads them here.
+func mergeHeads(dir string) []string {
+	gd := gitDirOf(dir)
+	if gd == "" {
+		return nil
+	}
+	return strings.Fields(readSmallFile(filepath.Join(gd, "MERGE_HEAD")))
 }
 
 // worktreeFacts is what the worktree holds for each path with an unstaged change, which the status
@@ -99,17 +113,33 @@ func worktreeFacts(dir string, files []gitFile) []byte {
 // carry included; worktree holds worktreeFacts, so a further edit to a changed file moves it too. The upstream, ahead/behind and stash headers are left out, so a background fetch
 // or a stash count never invalidates a claim. Every whole-tree action presents the one its page
 // rendered (claimStatus).
-func statusSnapshotID(raw, worktree []byte) string {
+func statusSnapshotID(raw, worktree []byte, merging []string) string {
 	sum := sha256.New()
 	var prefix [24]byte
-	for rec := range bytes.SplitSeq(raw, []byte{0}) {
+	write := func(rec []byte) {
+		// Length-prefixed, so no two record lists hash alike.
+		_, _ = sum.Write(append(strconv.AppendInt(prefix[:0], int64(len(rec)), 10), ':'))
+		_, _ = sum.Write(rec)
+	}
+	records := bytes.Split(raw, []byte{0})
+	for i := 0; i < len(records); i++ {
+		rec := records[i]
+		// A rename record's origin is the next NUL field whatever it reads, so it is hashed as
+		// part of its record and never mistaken for a header.
+		if len(rec) > 0 && rec[0] == '2' && i+1 < len(records) {
+			write(rec)
+			i++
+			write(records[i])
+			continue
+		}
 		if bytes.HasPrefix(rec, []byte("# branch.ab ")) || bytes.HasPrefix(rec, []byte("# branch.upstream ")) ||
 			bytes.HasPrefix(rec, []byte("# stash ")) {
 			continue
 		}
-		// Length-prefixed, so no two record lists hash alike.
-		_, _ = sum.Write(append(strconv.AppendInt(prefix[:0], int64(len(rec)), 10), ':'))
-		_, _ = sum.Write(rec)
+		write(rec)
+	}
+	for _, m := range merging {
+		write([]byte("merge " + m))
 	}
 	_, _ = sum.Write(worktree)
 	var out [sha256.Size]byte
@@ -126,20 +156,25 @@ const headDocMaxBytes = 4 << 10
 // headBranch reads the checked-out branch straight off .git/HEAD, with no subprocess. Empty for a
 // detached HEAD, and for anything it cannot read or recognise.
 func headBranch(dir string) string {
+	gd := gitDirOf(dir)
+	if gd == "" {
+		return ""
+	}
+	return parseHeadRef(readSmallFile(filepath.Join(gd, "HEAD")))
+}
+
+// gitDirOf is dir's git directory with no subprocess, "" when it has none it can read.
+func gitDirOf(dir string) string {
 	gitPath := filepath.Join(dir, gitDirName)
 	info, err := os.Stat(gitPath) // #nosec G703 -- dir is resolved through repoDir, which refuses ".." and absolute paths
 	if err != nil {
 		return ""
 	}
 	if !info.IsDir() {
-		// A linked worktree or submodule: .git is a FILE naming the real git
-		// directory, and HEAD lives there.
-		gitPath = resolveGitDirFile(dir, gitPath)
-		if gitPath == "" {
-			return ""
-		}
+		// A linked worktree or submodule: .git is a FILE naming the real git directory.
+		return resolveGitDirFile(dir, gitPath)
 	}
-	return parseHeadRef(readSmallFile(filepath.Join(gitPath, "HEAD")))
+	return gitPath
 }
 
 // Empty when the file is not a gitdir pointer.
@@ -256,6 +291,10 @@ func (st *porcelainStatus) applyHeader(rec string) {
 		// git spells a detached HEAD "(detached)"; the wire contract spells it empty.
 		if val != "(detached)" {
 			st.Branch = val
+		}
+	case "branch.oid":
+		if val != "(initial)" {
+			st.head = val
 		}
 	case "branch.ab":
 		st.Ahead, st.Behind = parseAheadBehind(val)

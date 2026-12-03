@@ -30,12 +30,18 @@ func (h *Handler) handleCommit(w http.ResponseWriter, r *http.Request) {
 	}
 	dir := h.repoDir(body.Repo)
 	defer h.locks.lock(dir)()
-	if !claimStatus(r.Context(), dir, body.Snapshot) {
+	slog.Info("git commit", "repo", body.Repo)
+	out, refused, err := commitOnClaim(r.Context(), dir, body.Snapshot, body.Message)
+	writeClaimResult(w, out, refused, err)
+}
+
+// writeClaimResult answers an onClaim action: a refused claim as status_changed, otherwise git's
+// result.
+func writeClaimResult(w http.ResponseWriter, out string, refused bool, err error) {
+	if refused {
 		writeStatusChanged(w)
 		return
 	}
-	slog.Info("git commit", "repo", body.Repo)
-	out, err := gitCmd(r.Context(), dir, "commit", "-m", body.Message)
 	writeCmdResult(w, out, err)
 }
 
@@ -67,12 +73,9 @@ func (h *Handler) handlePull(w http.ResponseWriter, r *http.Request) {
 	}
 	dir := h.repoDir(body.Repo)
 	defer h.locks.lock(dir)()
-	if !claimStatus(r.Context(), dir, body.Snapshot) {
-		writeStatusChanged(w)
-		return
-	}
 	slog.Info("git pull", "repo", logsafe.Field(body.Repo))
 	ctx := r.Context()
+	// The fetch touches no index or worktree, so it runs before the index lock is taken.
 	if out, err := gitCmdWithCreds(ctx, h.timeouts.Push, dir, "", subFetch, "--quiet"); err != nil {
 		writeCmdResult(w, out, err)
 		return
@@ -82,8 +85,10 @@ func (h *Handler) handlePull(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteJSON(w, httpreply.ErrorJSON("This branch tracks no upstream to pull from."))
 		return
 	}
-	out, err := fastForwardTo(ctx, h.timeouts.Push, dir, oid)
-	writeCmdResult(w, out, err)
+	out, refused, err := onClaim(ctx, dir, body.Snapshot, func(_ *porcelainStatus, env []string) (string, error) {
+		return fastForwardTo(ctx, h.timeouts.Push, dir, oid, env)
+	})
+	writeClaimResult(w, out, refused, err)
 }
 
 // upstreamCommit is the commit the branch's upstream names now; ok is false when it tracks none.
@@ -95,8 +100,10 @@ func upstreamCommit(ctx context.Context, dir string) (string, bool) {
 
 // fastForwardTo moves the branch to oid by fast-forward only. --no-overwrite-ignore refuses an
 // oid that starts tracking a file the worktree ignores, which a plain pull writes over.
-func fastForwardTo(ctx context.Context, timeout time.Duration, dir, oid string) (string, error) {
-	return gitCmdWithCreds(ctx, timeout, dir, "", "merge", "--ff-only", "--no-overwrite-ignore", oid)
+func fastForwardTo(ctx context.Context, timeout time.Duration, dir, oid string, env []string) (string, error) {
+	tctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return gitCmdEnv(tctx, dir, env, "merge", "--ff-only", "--no-overwrite-ignore", oid)
 }
 
 func (h *Handler) handleStash(w http.ResponseWriter, r *http.Request) {
@@ -109,13 +116,12 @@ func (h *Handler) handleStash(w http.ResponseWriter, r *http.Request) {
 	}
 	dir := h.repoDir(body.Repo)
 	defer h.locks.lock(dir)()
-	if !claimStatus(r.Context(), dir, body.Snapshot) {
-		writeStatusChanged(w)
-		return
-	}
 	slog.Info("git stash", "repo", body.Repo)
-	out, err := gitCmd(r.Context(), dir, "stash", "push", "-m", "marotte auto-stash")
-	writeCmdResult(w, out, err)
+	ctx := r.Context()
+	out, refused, err := onClaim(ctx, dir, body.Snapshot, func(_ *porcelainStatus, env []string) (string, error) {
+		return gitCmdEnv(ctx, dir, env, "stash", "push", "-m", "marotte auto-stash")
+	})
+	writeClaimResult(w, out, refused, err)
 }
 
 func (h *Handler) handleStashPop(w http.ResponseWriter, r *http.Request) {
@@ -132,15 +138,36 @@ func (h *Handler) handleStashPop(w http.ResponseWriter, r *http.Request) {
 	}
 	dir := h.repoDir(body.Repo)
 	defer h.locks.lock(dir)()
-	// The tree snapshot leaves the stash out, so Pop claims the stash it showed by its commit:
-	// one pushed since would otherwise be applied and dropped in its place.
-	if body.Stash == "" || stashTip(r.Context(), dir) != body.Stash {
-		writeStatusChanged(w)
-		return
-	}
 	slog.Info("git stash-pop", "repo", body.Repo)
-	out, err := gitCmd(r.Context(), dir, "stash", "pop")
-	writeCmdResult(w, out, err)
+	ctx := r.Context()
+	out, refused, err := popClaimed(ctx, dir, body.Stash)
+	writeClaimResult(w, out, refused, err)
+}
+
+// popClaimed applies the stash commit claim and drops it, holding git's index lock so no stash
+// push lands in between. The tree snapshot leaves the stash out, so Pop claims the stash it
+// showed by its commit; the stash is dropped only while it is still the newest, else kept.
+func popClaimed(ctx context.Context, dir, claim string) (out string, refused bool, err error) {
+	if claim == "" {
+		return "", true, nil
+	}
+	return underIndexLock(ctx, dir, func(env []string) (string, error) {
+		if stashTip(ctx, dir) != claim {
+			return "", errClaimRefused
+		}
+		applied, err := gitCmdEnv(ctx, dir, env, "stash", "apply", claim)
+		if err != nil {
+			return applied, err
+		}
+		if stashTip(ctx, dir) != claim {
+			return applied + "\nThe stash was applied and kept: a newer one was stashed meanwhile.", nil
+		}
+		dropped, err := gitCmdEnv(ctx, dir, env, "stash", "drop", "-q", "stash@{0}")
+		if err != nil {
+			return applied + "\n" + dropped, err
+		}
+		return applied, nil
+	})
 }
 
 // stashTip is the newest stash's commit, "" when there is none or it cannot be read.
