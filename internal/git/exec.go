@@ -182,7 +182,6 @@ var allowedSubcommands = map[string]struct{}{
 	"tag":          {},
 	subUpdateRef:   {},
 	"worktree":     {},
-	"write-tree":   {},
 }
 
 // firstSubcommand walks args looking for the first token that doesn't

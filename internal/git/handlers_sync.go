@@ -177,7 +177,6 @@ func dropStash(ctx context.Context, dir string, env []string, claim string) stri
 		return "\nThe stash was applied and kept: a newer one was stashed meanwhile."
 	}
 	stashDropping(dir)
-	subject, _ := gitCmd(ctx, dir, "log", "-g", "-1", "--format=%gs", "refs/stash")
 	out, err := gitCmdEnv(ctx, dir, env, "stash", "drop", "stash@{0}")
 	if err != nil {
 		return "\nThe stash was applied, and dropping it failed: " + cmdFailure(out, err)
@@ -189,10 +188,15 @@ func dropStash(ctx context.Context, dir string, env []string, claim string) stri
 	}
 	full, err := gitCmd(ctx, dir, "rev-parse", "--verify", dropped+"^{commit}")
 	if err == nil {
+		// The dropped stash's own description: its commit's subject, which git stash wrote.
+		subject, _ := gitCmd(ctx, dir, "log", "-1", "--format=%s", full)
 		_, err = gitCmd(ctx, dir, "stash", "store", "-m", subject, full)
 	}
 	if err != nil {
 		return "\nThe stash was applied, and another stash stored meanwhile was dropped: " + dropped
+	}
+	if list, lerr := gitCmd(ctx, dir, "stash", "list", "--format=%H"); lerr != nil || !strings.Contains(list, claim) {
+		return "\nThe stash was applied; another writer dropped it meanwhile."
 	}
 	return "\nThe stash was applied and kept: a newer one was stashed meanwhile."
 }

@@ -68,7 +68,13 @@ func claimedStatus(ctx context.Context, dir, snapshot string) (porcelainStatus, 
 	if snapshot == "" {
 		return porcelainStatus{}, false
 	}
-	st, err := readStatus(ctx, dir)
+	// The page's read hashed the recently written files; this one hashes exactly those, so the
+	// clock moving on between the two reads never changes the token.
+	set, ok := hashedSetOf(snapshot)
+	if !ok {
+		return porcelainStatus{}, false
+	}
+	st, err := readStatusHashing(ctx, dir, set)
 	return st, err == nil && st.Snapshot == snapshot
 }
 

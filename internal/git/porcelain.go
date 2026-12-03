@@ -50,6 +50,14 @@ type porcelainStatus struct {
 // refuses, pull-all treats an unreadable tree as unsafe. A failed read still answers the branch,
 // read off .git/HEAD.
 func readStatus(ctx context.Context, dir string) (porcelainStatus, error) {
+	return readStatusHashing(ctx, dir, nil)
+}
+
+// readStatusHashing is readStatus hashing the content of exactly the unstaged entries hashed
+// names by index, or, with hashed nil, of those written within racyWindow of now. The set it
+// hashed rides in the snapshot token, so a claim's read rehashes the same paths whatever the
+// clock reads by then (claimedStatus).
+func readStatusHashing(ctx context.Context, dir string, hashed map[int]bool) (porcelainStatus, error) {
 	raw, err := gitExec(ctx, dir, statusArgs...).CombinedOutput()
 	if err = gitWaitErr(err); err != nil {
 		// Cancellation SIGKILLs the subprocess: an expected partial result, so WARN
@@ -64,13 +72,42 @@ func readStatus(ctx context.Context, dir string) (porcelainStatus, error) {
 	}
 	st := parsePorcelainV2(raw)
 	st.mergeHeads = mergeHeads(dir)
-	facts, err := worktreeFacts(dir, st.Files)
+	facts, set, err := worktreeFacts(dir, st.Files, hashed)
 	if err != nil {
 		slog.Warn("git status: a changed path could not be read", "repo", logsafe.Field(dir), "error", logsafe.Field(err.Error()))
 		return porcelainStatus{Branch: headBranch(dir)}, err
 	}
-	st.Snapshot = statusSnapshotID(raw, facts, st.mergeHeads)
+	st.Snapshot = statusSnapshotID(raw, facts, st.mergeHeads) + hashedSuffix(set)
 	return st, nil
+}
+
+// hashedSuffix spells the hashed set onto a snapshot token: "" for none, else "." and the indexes.
+func hashedSuffix(set []int) string {
+	if len(set) == 0 {
+		return ""
+	}
+	parts := make([]string, len(set))
+	for i, n := range set {
+		parts[i] = strconv.Itoa(n)
+	}
+	return "." + strings.Join(parts, ",")
+}
+
+// hashedSetOf reads the hashed set back off a snapshot token; ok is false for a malformed one.
+func hashedSetOf(snapshot string) (map[int]bool, bool) {
+	_, list, found := strings.Cut(snapshot, ".")
+	set := map[int]bool{}
+	if !found {
+		return set, true
+	}
+	for part := range strings.SplitSeq(list, ",") {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return nil, false
+		}
+		set[n] = true
+	}
+	return set, true
 }
 
 // mergeHeads are the commits MERGE_HEAD names, none outside a merge. git status reports no such
@@ -88,35 +125,34 @@ var worktreeLstat = os.Lstat
 
 // racyWindow is how close to the status read a file's mtime must be for its content to be read:
 // a rewrite inside one tick of a coarse clock keeps every stat fact, as git's racy-git rule has it.
-const racyWindow = 2 * time.Second
-
-// maxRacyBytes bounds the content read for one recent file.
-const maxRacyBytes = 16 << 20
+// A var for tests, which move the clock's reach instead of sleeping.
+var racyWindow = 2 * time.Second
 
 // worktreeFacts is what the worktree holds for each path with an unstaged change, which the status
-// records do not carry: its size, modification and change times and inode, its content when it
-// was written within racyWindow of now, or that it is gone. A file edited again after a status
-// read moves them, so the snapshot names the bytes the page showed. A stat failure other than the
-// path's absence is an error.
-func worktreeFacts(dir string, files []gitFile) ([]byte, error) {
-	var out []byte
-	var buf []byte // one read buffer for every recent file's hash
+// records do not carry: its size, modification and change times and inode, its content when hashed
+// picks it (hashedSet), or that it is gone. A file edited again after a status read moves them, so
+// the snapshot names the bytes the page showed. It answers the indexes it hashed. A stat failure
+// other than the path's absence is an error.
+func worktreeFacts(dir string, files []gitFile, hashed map[int]bool) (out []byte, set []int, err error) {
+	var buf []byte // one read buffer for every hashed file
 	now := time.Now()
+	n := -1
 	for i := range files {
 		f := &files[i]
 		if f.Staged {
 			continue
 		}
+		n++
 		out = append(out, f.Path...)
 		out = append(out, 0)
 		p := filepath.Join(dir, f.Path) // #nosec G703 -- a path git status listed under dir
-		info, err := worktreeLstat(p)
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		info, lerr := worktreeLstat(p)
+		if errors.Is(lerr, fs.ErrNotExist) || errors.Is(lerr, syscall.ENOTDIR) {
 			out = append(out, '-')
 			continue
 		}
-		if err != nil {
-			return nil, err
+		if lerr != nil {
+			return nil, nil, lerr
 		}
 		out = strconv.AppendInt(out, info.Size(), 10)
 		out = append(out, ':')
@@ -128,31 +164,39 @@ func worktreeFacts(dir string, files []gitFile) ([]byte, error) {
 			out = append(out, ':')
 			out = strconv.AppendInt(out, sys.Ctim.Nano(), 10)
 		}
-		out = append(out, ':')
-		out = append(out, contentFact(p, info, now, &buf)...)
+		hash := hashed[n]
+		if hashed == nil {
+			hash = info.Mode().IsRegular() && now.Sub(info.ModTime()) <= racyWindow
+		}
+		if hash {
+			set = append(set, n)
+			out = append(out, ':')
+			out = append(out, contentFact(p, info, &buf)...)
+		}
 		out = append(out, 0)
 	}
-	return out, nil
+	return out, set, nil
 }
 
-// contentFact is the hash of a regular file's first maxRacyBytes when its mtime is within
-// racyWindow of now, "" otherwise or when it cannot be read. buf is the caller's read buffer,
-// allocated on first use.
-func contentFact(p string, info os.FileInfo, now time.Time, buf *[]byte) string {
-	if !info.Mode().IsRegular() || now.Sub(info.ModTime()) > racyWindow {
-		return ""
-	}
-	f, err := os.Open(p) // #nosec G304 -- a path git status listed
+// contentFact is the hash of the whole regular file at p, info's file; "-" when it is
+// no longer that file or cannot be read. The open neither follows a link nor waits on a FIFO put in
+// its place. buf is the caller's read buffer, allocated on first use.
+func contentFact(p string, info os.FileInfo, buf *[]byte) string {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0) // #nosec G304 -- a path git status listed
 	if err != nil {
-		return ""
+		return "-"
 	}
 	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() || !os.SameFile(fi, info) {
+		return "-"
+	}
 	if *buf == nil {
 		*buf = make([]byte, 32<<10)
 	}
 	sum := sha256.New()
-	if _, err := io.CopyBuffer(sum, io.LimitReader(f, maxRacyBytes), *buf); err != nil {
-		return ""
+	// Bare Reader: *os.File's WriteTo would copy through a fresh buffer of its own per file.
+	if _, err := io.CopyBuffer(sum, struct{ io.Reader }{f}, *buf); err != nil {
+		return "-"
 	}
 	return hex.EncodeToString(sum.Sum(nil)[:16])
 }

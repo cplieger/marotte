@@ -6,15 +6,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // statusCosts is what the git status summary costs the server per scan of tests/perf/synth's repositories, 3 at x1
-// with 20 changed files each. A change that moves one by design rewrites its entry in the same diff.
+// with 20 changed files each, every changed file hashed. A change that moves one by design rewrites its entry in the
+// same diff.
 var statusCosts = map[string]testsupport.Cost{
-	"git status summary x1":  {Allocs: 1006, Bytes: 287800},
-	"git status summary x10": {Allocs: 9790, Bytes: 2856500},
+	"git status summary x1":  {Allocs: 1064, Bytes: 296200},
+	"git status summary x10": {Allocs: 10368, Bytes: 2936300},
 }
 
 // writeSynthRepos writes fixtures.py's repositories under work: each 40 tracked files, then 20 changes, a quarter
@@ -70,6 +72,11 @@ func TestStatusCost_StatusSummaryHoldsItsBudget(t *testing.T) {
 	testsupport.EmptyEnv(t)
 	t.Setenv("PATH", "/usr/local/bin:/usr/bin:/bin")
 	t.Setenv("HOME", home)
+	// Every changed file counts as freshly written, so the scan hashes each one: the worst case,
+	// and the same whatever time the fixture's setup took.
+	prev := racyWindow
+	racyWindow = time.Duration(1 << 62)
+	t.Cleanup(func() { racyWindow = prev })
 	for _, scale := range []int{1, 10} {
 		op := fmt.Sprintf("git status summary x%d", scale)
 		t.Run(op, func(t *testing.T) {

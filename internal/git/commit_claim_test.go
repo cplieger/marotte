@@ -214,6 +214,9 @@ func TestUnderIndexLock_ARepositoryWithNoIndexYet(t *testing.T) {
 	if strings.Contains(got, `"error"`) {
 		t.Errorf("discard in a repository with no index: %s", got)
 	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "index.lock")); !os.IsNotExist(err) {
+		t.Errorf("index.lock left after the action: %v", err)
+	}
 }
 
 // The installed index keeps the real one's mode and mtime: other readers keep their access, and
@@ -305,8 +308,8 @@ func TestReadStatus_FailsOnAListedPathItCannotStat(t *testing.T) {
 	}
 }
 
-// A file written within the clock's granularity of the read is named by its content, so a
-// same-size rewrite that keeps every stat fact still moves the snapshot; an older one is not read.
+// A recent file is named by its content, so a same-size rewrite that keeps every stat fact still
+// moves the snapshot; a file swapped for a FIFO since its stat is read as gone without waiting.
 func TestContentFact_NamesARecentFilesBytes(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "f")
@@ -315,14 +318,147 @@ func TestContentFact_NamesARecentFilesBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := fi.ModTime().Add(time.Second)
-	a := contentFact(p, fi, now, new([]byte))
-	writeFileT(t, dir, "f", "bbbb\n")
-	if b := contentFact(p, fi, now, new([]byte)); a == "" || b == "" || a == b {
+	a := contentFact(p, fi, new([]byte))
+	f, err := os.OpenFile(p, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteAt([]byte("bbbb\n"), 0)
+	_ = f.Close()
+	if b := contentFact(p, fi, new([]byte)); a == "-" || b == "-" || a == b {
 		t.Errorf("content facts %q and %q, want two different hashes", a, b)
 	}
-	if old := contentFact(p, fi, fi.ModTime().Add(time.Minute), new([]byte)); old != "" {
-		t.Errorf("a file older than the window was read: %q", old)
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(p, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan string, 1)
+	go func() { done <- contentFact(p, fi, new([]byte)) }()
+	select {
+	case got := <-done:
+		if got != "-" {
+			t.Errorf("a FIFO in the file's place read as %q, want gone", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("contentFact blocked on a FIFO")
+	}
+}
+
+// A claim holds with nothing changed however long after the page's read it is checked, and a
+// same-size rewrite of a file the page's read hashed still refuses it then.
+func TestClaimedStatus_RehashesThePagesSetWhateverTheClock(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "edited\n")
+	shown := snapshotOf(t, dir)
+	if !strings.Contains(shown, ".") {
+		t.Fatalf("Setup: the fresh edit was not hashed: %q", shown)
+	}
+	prev := racyWindow
+	racyWindow = 0
+	t.Cleanup(func() { racyWindow = prev })
+	if _, ok := claimedStatus(t.Context(), dir, shown); !ok {
+		t.Error("the claim failed once the file aged out of the window, with nothing changed")
+	}
+	p := filepath.Join(dir, "README.md")
+	fi, _ := os.Stat(p)
+	f, err := os.OpenFile(p, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteAt([]byte("EDITED\n"), 0)
+	_ = f.Close()
+	_ = os.Chtimes(p, fi.ModTime(), fi.ModTime())
+	if _, ok := claimedStatus(t.Context(), dir, shown); ok {
+		t.Error("a same-size rewrite of a hashed file passed the claim")
+	}
+}
+
+// A post-commit hook that commits again leaves its commit on the branch: marotte's commit is the
+// one git names last, the moved HEAD is an error, and the index git left is kept.
+func TestCommitOnClaim_KeepsAPostCommitHooksCommit(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "a.txt", "a\n")
+	runGit(t, dir, "add", "a.txt")
+	writeHook(t, dir, "post-commit", `[ -e "$(git rev-parse --git-dir)/hooked" ] && exit 0
+touch "$(git rev-parse --git-dir)/hooked"
+echo v >> a.txt && git add a.txt && git -c user.email=t@x -c user.name=t commit -m bump`)
+	out, refused, err := commitOnClaim(t.Context(), dir, snapshotOf(t, dir), "m")
+	if err == nil || refused {
+		t.Errorf("commit = %q, refused %v, %v; want an error naming the moved HEAD", out, refused, err)
+	}
+	if subj := runGitOut(t, dir, "log", "-1", "--format=%s"); subj != "bump\n" {
+		t.Errorf("HEAD's subject = %q, want the hook's bump kept", subj)
+	}
+	if st := runGitOut(t, dir, "status", "--porcelain"); st != "" {
+		t.Errorf("status after = %q, want clean: the index git left is installed", st)
+	}
+}
+
+// What a post-commit hook stages stays staged, and the commit answers success.
+func TestCommitOnClaim_KeepsWhatAPostCommitHookStages(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "a.txt", "a\n")
+	runGit(t, dir, "add", "a.txt")
+	writeHook(t, dir, "post-commit", "echo z > z.txt && git add z.txt")
+	if out, refused, err := commitOnClaim(t.Context(), dir, snapshotOf(t, dir), "m"); err != nil || refused {
+		t.Fatalf("commit = %q, refused %v, %v", out, refused, err)
+	}
+	if st := runGitOut(t, dir, "status", "--porcelain"); st != "A  z.txt\n" {
+		t.Errorf("status = %q, want z.txt staged", st)
+	}
+}
+
+// Once git commit has run, index.lock holds the new index, so a crash leaves it where git's
+// recovery expects it.
+func TestCommitOnClaim_StagesTheNewIndexInTheLock(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "a.txt", "a\n")
+	runGit(t, dir, "add", "a.txt")
+	var listed string
+	prev := commitFinished
+	commitFinished = func(dir string) {
+		cmd := exec.Command("git", "ls-files")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(dir, ".git", "index.lock"))
+		b, _ := cmd.Output()
+		listed = string(b)
+	}
+	t.Cleanup(func() { commitFinished = prev })
+	if _, _, err := commitOnClaim(t.Context(), dir, snapshotOf(t, dir), "m"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(listed, "a.txt") {
+		t.Errorf("index.lock after git commit lists %q, want the new index", listed)
+	}
+}
+
+// A Pop whose claimed stash another writer dropped before marotte's drop says so, and keeps the
+// older stash marotte's drop took.
+func TestPopClaimed_SaysWhenAnotherWriterDroppedIt(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "older.txt", "o\n")
+	runGit(t, dir, "add", "older.txt")
+	runGit(t, dir, "stash", "push", "-q")
+	older := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "refs/stash"))
+	writeFileT(t, dir, "README.md", "stashed\n")
+	runGit(t, dir, "stash", "push", "-q")
+	claim := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "refs/stash"))
+	prev := stashDropping
+	stashDropping = func(dir string) { runGit(t, dir, "stash", "drop", "-q") }
+	t.Cleanup(func() { stashDropping = prev })
+	out, refused, err := popClaimed(t.Context(), dir, claim)
+	if refused || err != nil || !strings.Contains(out, "another writer dropped it") {
+		t.Errorf("pop = %q, refused %v, %v; want it to say another writer dropped the stash", out, refused, err)
+	}
+	if list := runGitOut(t, dir, "stash", "list", "--format=%H"); !strings.Contains(list, older) {
+		t.Errorf("stash list = %q, want the older stash %s kept", list, older)
 	}
 }
 
@@ -351,7 +487,8 @@ func TestCommittedOID(t *testing.T) {
 		"[main (root-commit) 1a2b3c4] first":           "1a2b3c4",
 		"[detached HEAD 1a2b3c4] work":                 "1a2b3c4",
 		"hook said [x\n[feat/x] 1a2b3c4] subject abc]": "1a2b3c4",
-		"[a] 9f] sub": "",
+		"[hook 1a2b3c4] x\n[main 5d6e7f8] m":           "5d6e7f8",
+		"[a] 9f] sub":                                  "",
 	} {
 		got, ok := committedOID(out)
 		if got != want || ok != (want != "") {
@@ -381,5 +518,60 @@ func TestUnderIndexLock_LeavesTheNewIndexInTheLockWhenTheLastStepFails(t *testin
 	listed, lerr := cmd.Output()
 	if lerr != nil || !strings.Contains(string(listed), "a.txt") {
 		t.Errorf("index.lock lists %q (%v), want the new index with a.txt", listed, lerr)
+	}
+}
+
+// A pre-commit hook printing a line shaped like git's summary does not hide git's own, so the
+// commit and the hook's staging are taken as made.
+func TestCommitOnClaim_ReadsGitsSummaryPastAHooksBracketLine(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "a.txt", "a\n")
+	runGit(t, dir, "add", "a.txt")
+	writeHook(t, dir, "pre-commit", "echo '[notice abcd1234] lint' && echo f > fmt.txt && git add fmt.txt")
+	if out, refused, err := commitOnClaim(t.Context(), dir, snapshotOf(t, dir), "m"); err != nil || refused {
+		t.Fatalf("commit = %q, refused %v, %v", out, refused, err)
+	}
+	if st := runGitOut(t, dir, "status", "--porcelain"); st != "" {
+		t.Errorf("status after = %q, want clean", st)
+	}
+}
+
+// A commit whose HEAD a hook moved off answers that sentence, not git's success summary.
+func TestHandleCommit_NamesAHEADMovedOffTheCommit(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "a.txt", "a\n")
+	runGit(t, dir, "add", "a.txt")
+	tree := strings.TrimSpace(runGitOut(t, dir, "write-tree"))
+	sibling := strings.TrimSpace(runGitOut(t, dir, "-c", "user.email=t@x", "-c", "user.name=t", "commit-tree", tree, "-p", "HEAD", "-m", "sibling"))
+	writeHook(t, dir, "post-commit", "git update-ref HEAD "+sibling)
+	got := postClaim(t, newTestHandler(t, dir).handleCommit, "/api/git/commit", map[string]any{"message": "m", "snapshot": snapshotOf(t, dir)})
+	if !strings.Contains(got, "HEAD moved off the new commit") {
+		t.Errorf("commit = %s, want the moved HEAD named", got)
+	}
+}
+
+// A file's whole content is hashed, so a change past any prefix still moves the fact.
+func TestContentFact_HashesTheWholeFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "big")
+	data := make([]byte, (16<<20)+1)
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := contentFact(p, fi, new([]byte))
+	f, err := os.OpenFile(p, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteAt([]byte{1}, int64(len(data)-1))
+	_ = f.Close()
+	if b := contentFact(p, fi, new([]byte)); a == b {
+		t.Error("a change in the last byte kept the content fact")
 	}
 }
