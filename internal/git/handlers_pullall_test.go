@@ -201,7 +201,7 @@ func TestPullOne_CarriesAVerdictWhenTheBudgetIsAlreadySpent(t *testing.T) {
 	cancel()
 
 	h := newTestHandler(t, t.TempDir())
-	got := h.pullOne(ctx, repoEntry{Name: "work", Dir: t.TempDir()}, time.Now(), "")
+	got := h.pullOne(ctx, repoEntry{Name: "work", Dir: t.TempDir()}, "")
 	if got.Verdict != verdictSkipped || got.Reason != reasonOutOfTime {
 		t.Errorf("verdict/reason = %q/%q, want skipped/out_of_time", got.Verdict, got.Reason)
 	}
@@ -457,4 +457,34 @@ func TestPull_KeepsAnIgnoredFileTheIncomingCommitTracks(t *testing.T) {
 		}
 		check(t, repoDir, head)
 	})
+}
+
+// Two Pull all presses with different claims never share a pass: a stale claim is refused even
+// while a fresh one for the same repository is being pulled.
+func TestClaimsKey_SeparatesDifferentClaims(t *testing.T) {
+	a := claimsKey(map[string]string{"x": "1", "y": "2"})
+	if b := claimsKey(map[string]string{"y": "2", "x": "1"}); a != b {
+		t.Errorf("the same claims in another order keyed %q and %q", a, b)
+	}
+	if c := claimsKey(map[string]string{"x": "1", "y": "3"}); a == c {
+		t.Error("different claims keyed alike")
+	}
+	if d := claimsKey(map[string]string{"x1": "", "y": "2"}); a == d {
+		t.Error("a name and a claim split differently keyed alike")
+	}
+}
+
+// A repository whose lock another writer holds past the pass's budget is reported out of time,
+// never pulled late.
+func TestPullOne_GivesUpOnAHeldLock(t *testing.T) {
+	workDir, repoDir := behindClone(t)
+	h := newTestHandler(t, workDir)
+	unlock := h.locks.lock(repoDir)
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	got := h.pullOne(ctx, repoEntry{Name: "work", Dir: repoDir}, snapshotOf(t, repoDir))
+	if got.Verdict != verdictSkipped || got.Reason != reasonOutOfTime {
+		t.Errorf("verdict/reason = %q/%q, want skipped/out_of_time", got.Verdict, got.Reason)
+	}
 }

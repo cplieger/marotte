@@ -6,8 +6,11 @@ package git
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -85,10 +88,10 @@ func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 	if !decodePostBodyOptional(w, r, &body) {
 		return
 	}
-	v, _, _ := h.pullFlight.Do("pull-all", func() (any, error) {
+	// Only presses with the same claims join one pass: each caller's verdicts answer its own claims.
+	v, _, _ := h.pullFlight.Do(claimsKey(body.Snapshots), func() (any, error) {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), pullAllBudget)
 		defer cancel()
-		deadline, _ := sctx.Deadline()
 		repos := h.cachedDiscoverRepos(sctx)
 		results := make([]pullResult, len(repos))
 		g, gctx := errgroup.WithContext(sctx)
@@ -97,7 +100,7 @@ func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 			g.Go(func() error {
 				rctx, rcancel := context.WithTimeout(gctx, perRepoPullBudget)
 				defer rcancel()
-				results[i] = h.pullOne(rctx, e, deadline, body.Snapshots[e.Name])
+				results[i] = h.pullOne(rctx, e, body.Snapshots[e.Name])
 				return nil
 			})
 		}
@@ -110,7 +113,7 @@ func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 }
 
 // Every exit carries a verdict, so the zero value is out_of_time rather than empty.
-func (h *Handler) pullOne(ctx context.Context, e repoEntry, deadline time.Time, snapshot string) pullResult {
+func (h *Handler) pullOne(ctx context.Context, e repoEntry, snapshot string) pullResult {
 	res := pullResult{Repo: e.Name, Verdict: verdictSkipped, Reason: reasonOutOfTime}
 	if ctx.Err() != nil {
 		return res
@@ -144,7 +147,12 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, deadline time.Time, 
 		res.Reason = reasonOutOfTime
 		return res
 	}
-	defer h.locks.lock(e.Dir)()
+	unlock, lerr := h.locks.lockContext(ctx, e.Dir)
+	if lerr != nil {
+		res.Reason = reasonOutOfTime
+		return res
+	}
+	defer unlock()
 	// The commit the fetch above brought, merged as itself: no second fetch moves it after the
 	// checks below.
 	oid, ok := upstreamCommit(ctx, e.Dir)
@@ -158,6 +166,8 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, deadline time.Time, 
 			verdict = blocker
 			return "", nil
 		}
+		// ctx carries the earliest of the pass's and this repository's deadlines.
+		deadline, _ := ctx.Deadline()
 		budget := min(time.Until(deadline), h.timeouts.Push)
 		if budget < minPullBudget {
 			verdict = &pullResult{Verdict: verdictSkipped, Reason: reasonOutOfTime}
@@ -331,4 +341,14 @@ func plural(n int, one, many string) string {
 		return "1 " + one
 	}
 	return strconv.Itoa(n) + " " + many
+}
+
+// claimsKey names a Pull all's claims, the same for the same map whatever its order.
+func claimsKey(snapshots map[string]string) string {
+	names := slices.Sorted(maps.Keys(snapshots))
+	sum := sha256.New()
+	for _, n := range names {
+		_, _ = fmt.Fprintf(sum, "%d:%s%d:%s", len(n), n, len(snapshots[n]), snapshots[n])
+	}
+	return "pull-all:" + hex.EncodeToString(sum.Sum(nil))
 }

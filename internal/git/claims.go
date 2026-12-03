@@ -38,6 +38,11 @@ func (l *repoLocks) lock(dir string) func() {
 	return l.l.Lock(repoKeyOf(dir))
 }
 
+// lockContext is lock giving up when ctx ends first.
+func (l *repoLocks) lockContext(ctx context.Context, dir string) (func(), error) {
+	return l.l.LockContext(ctx, repoKeyOf(dir))
+}
+
 func repoKeyOf(dir string) repoKey {
 	fi, err := os.Stat(dir) // #nosec G703 -- dir is resolved through repoDir; only stat'ed for its identity
 	if err != nil {

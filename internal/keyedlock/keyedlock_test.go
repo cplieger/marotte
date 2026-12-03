@@ -1,6 +1,8 @@
 package keyedlock
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -66,4 +68,24 @@ func TestLocks_Concurrent(t *testing.T) {
 	if n != 200 {
 		t.Errorf("n = %d, want 200", n)
 	}
+}
+
+// A waiter whose context ends gives up holding nothing, and the key goes once its holder unlocks.
+func TestLocks_AWaiterGivesUpOnItsContext(t *testing.T) {
+	var l Locks[string]
+	unlock := l.Lock("k")
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := l.LockContext(ctx, "k"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("LockContext on a held key = %v, want the deadline", err)
+	}
+	unlock()
+	if n := l.Len(); n != 0 {
+		t.Errorf("Len = %d after the holder unlocked and the waiter gave up, want 0", n)
+	}
+	got, err := l.LockContext(t.Context(), "k")
+	if err != nil {
+		t.Fatalf("LockContext on a free key = %v", err)
+	}
+	got()
 }
