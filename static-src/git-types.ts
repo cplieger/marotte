@@ -35,6 +35,9 @@ export interface GitRepoStatus {
   unlisted?: { paths: number; staged: number; tracked: number };
   has_dirty: boolean;
   stashes: number;
+  /** The newest stash's commit, which Pop sends so the server pops only the stash the page showed. Absent when
+   *  there is none. */
+  stash?: string;
 }
 
 /** Subset of GitRepoStatus used by the badge (no files array needed). */

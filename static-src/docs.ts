@@ -744,16 +744,11 @@ function sectionsFor(rows: KiroDoc[]): Section[] {
     const group = doc.group ?? "";
     const label = group === "." ? "" : group;
     const hookID = hookSection(doc);
-    const id = hookID ?? joinKey("g", label);
-    const last = out.at(-1);
-    if (last !== undefined && id === lastID) {
-      last.docs.push(doc);
-      continue;
-    }
-    lastID = id;
     if (hookID !== undefined) {
       // One section per hook file wherever its rows fall, so the key is never given twice: the list endpoint orders
-      // hooks by scope only, and a file's entries can arrive split by another file's.
+      // hooks by scope only, and a file's entries can arrive split by another file's. The map, not adjacency, files
+      // a row: after a row rejoins an earlier file's section, the last section is still another file's.
+      lastID = hookID;
       const open = hookSections.get(hookID);
       if (open !== undefined) {
         open.docs.push(doc);
@@ -764,6 +759,13 @@ function sectionsFor(rows: KiroDoc[]): Section[] {
       out.push(section);
       continue;
     }
+    const id = joinKey("g", label);
+    const last = out.at(-1);
+    if (last !== undefined && id === lastID) {
+      last.docs.push(doc);
+      continue;
+    }
+    lastID = id;
     const n: number = seen.get(label) ?? 0;
     seen.set(label, n + 1);
     out.push({ key: joinKey("g", label, String(n)), label, docs: [doc] });

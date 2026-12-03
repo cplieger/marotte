@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -96,13 +97,32 @@ func (h *Handler) handleStashPop(w http.ResponseWriter, r *http.Request) {
 	if !requirePOST(w, r) {
 		return
 	}
-	var body repoBody
+	var body struct {
+		repoBody
+
+		Stash string `json:"stash"`
+	}
 	if !decodePostBodyOptional(w, r, &body) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
 	defer h.locks.lock(dir)()
+	// The tree snapshot leaves the stash out, so Pop claims the stash it showed by its commit:
+	// one pushed since would otherwise be applied and dropped in its place.
+	if body.Stash == "" || stashTip(r.Context(), dir) != body.Stash {
+		writeStatusChanged(w)
+		return
+	}
 	slog.Info("git stash-pop", "repo", body.Repo)
 	out, err := gitCmd(r.Context(), dir, "stash", "pop")
 	writeCmdResult(w, out, err)
+}
+
+// stashTip is the newest stash's commit, "" when there is none or it cannot be read.
+func stashTip(ctx context.Context, dir string) string {
+	tip, err := gitCmd(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/stash")
+	if err != nil {
+		return ""
+	}
+	return tip
 }

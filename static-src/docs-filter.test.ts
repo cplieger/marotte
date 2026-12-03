@@ -865,4 +865,33 @@ describe("global hooks of two files interleaved", () => {
     ].map((sec) => [...sec.querySelectorAll(".entry-title")].map((t) => t.textContent));
     expect(sections).toEqual([["alpha", "gamma"], ["beta"]]);
   });
+
+  it("keeps a file's later hooks in its section when a filter drops the other file's", () => {
+    const g = (id: string, file: string, index: number, name: string): HookRecord => ({
+      id,
+      name,
+      entry: id,
+      enabled: true,
+      scope: "global",
+      file_path: file,
+      index,
+      trigger: "Manual",
+      command: name,
+    });
+    setDocs([]);
+    setHooks([
+      g("a0", "~/.kiro/hooks/a.json", 0, "alpha x"),
+      g("b0", "~/.kiro/hooks/b.json", 0, "beta x"),
+      g("a1", "~/.kiro/hooks/a.json", 1, "alpha x2"),
+      g("b1", "~/.kiro/hooks/b.json", 1, "bravo"),
+      g("a2", "~/.kiro/hooks/a.json", 2, "alpha x3"),
+    ]);
+    forceTab("hooks");
+    render();
+    type("x");
+    const titles = [...panel("hooks").querySelectorAll<HTMLElement>(":scope > .docs-section")].map(
+      (sec) => [...sec.querySelectorAll(".entry-title")].map((t) => t.textContent),
+    );
+    expect(titles).toEqual([["alpha x", "alpha x2", "alpha x3"], ["beta x"]]);
+  });
 });

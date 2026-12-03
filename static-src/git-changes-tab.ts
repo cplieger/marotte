@@ -846,7 +846,10 @@ function renderActionBar(r: RepoStatus): HTMLElement {
     const pop = btn("Pop", "Pop the most recent stash");
     bar.appendChild(
       pressControl(pop, r.repo, "pop", async () =>
-        refusalOf(await stashPop.dispatch({ repo: r.repo }).outcome, "pop the stash"),
+        refusalOf(
+          await stashPop.dispatch({ repo: r.repo, stash: r.stash ?? "" }).outcome,
+          "pop the stash",
+        ),
       ),
     );
   }

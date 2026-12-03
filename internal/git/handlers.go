@@ -142,13 +142,16 @@ type gitStatusResp struct {
 	Unlisted *unlistedCounts `json:"unlisted,omitempty"`
 	// Snapshot names the tree this answer describes; every whole-tree action presents it
 	// (claimStatus). Absent when the status could not be read.
-	Snapshot string    `json:"snapshot,omitempty"`
-	Branch   string    `json:"branch"`
-	Remote   string    `json:"remote"`
-	Files    []gitFile `json:"files"`
-	Ahead    int       `json:"ahead"`
-	Behind   int       `json:"behind"`
-	Stashes  int       `json:"stashes"`
+	Snapshot string `json:"snapshot,omitempty"`
+	// Stash is the newest stash's commit, which Pop presents (handleStashPop). Absent when there
+	// is none.
+	Stash   string    `json:"stash,omitempty"`
+	Branch  string    `json:"branch"`
+	Remote  string    `json:"remote"`
+	Files   []gitFile `json:"files"`
+	Ahead   int       `json:"ahead"`
+	Behind  int       `json:"behind"`
+	Stashes int       `json:"stashes"`
 	// Unreadable says the status read failed, so the empty Files claims nothing about the tree.
 	Unreadable bool `json:"unreadable,omitempty"`
 	IsRepo     bool `json:"is_repo"`

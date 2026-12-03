@@ -48,6 +48,9 @@ func collectStatus(ctx context.Context, dir string, timeouts gitTimeouts, fetchF
 	st.Ahead = ps.Ahead
 	st.Behind = ps.Behind
 	st.Stashes = ps.Stashes
+	if ps.Stashes > 0 {
+		st.Stash = stashTip(ctx, dir)
+	}
 	st.Files, st.Unlisted = clientFiles(ps.Files)
 	st.HasDirty = len(ps.Files) > 0
 	return st

@@ -1067,6 +1067,15 @@ describe("presses claim the painted snapshot", () => {
       snapshot: "snap-1",
     });
   });
+
+  it("sends the painted stash with Pop", async () => {
+    const mount = await paintRepos([repo([], { stashes: 1, stash: "oid-1" })]);
+    await clickBtn(mount, "Pop");
+    expect(dispatches.find((d) => d.name === "stashPop")?.args).toEqual({
+      repo: "demo",
+      stash: "oid-1",
+    });
+  });
 });
 
 describe("an unlisted path changed on both sides of the index", () => {

@@ -3221,6 +3221,43 @@ func TestHandleDiscardAndStash_RefuseATreeChangedSinceItWasShown(t *testing.T) {
 	}
 }
 
+// Pop takes the stash the page showed: a stash pushed since, or a claim naming none, refuses and
+// leaves every stash and the worktree as they were.
+func TestHandleStashPop_PopsOnlyTheStashThePageShowed(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "first\n")
+	runGit(t, dir, "stash", "push", "-q")
+	h := newTestHandler(t, dir)
+	shown := collectStatus(t.Context(), dir, h.timeouts, &h.fetchFlight, false)
+	if shown.Stash == "" || shown.Stashes != 1 {
+		t.Fatalf("status = stash %q, %d stashes; want the tip of the one stash", shown.Stash, shown.Stashes)
+	}
+	writeFileT(t, dir, "README.md", "second\n")
+	runGit(t, dir, "stash", "push", "-q")
+	for name, claim := range map[string]string{"an older stash": shown.Stash, "no stash": ""} {
+		if got := postClaim(t, h.handleStashPop, "/api/git/stash-pop", map[string]any{"stash": claim}); !strings.Contains(got, codeStatusChanged) {
+			t.Errorf("pop claiming %s: %s, want %s", name, got, codeStatusChanged)
+		}
+	}
+	if n := strings.Count(runGitOut(t, dir, "stash", "list"), "\n"); n != 2 {
+		t.Errorf("%d stashes after the refusals, want both kept", n)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "hi\n" {
+		t.Errorf("README.md = %q, want the clean tree", b)
+	}
+	now := collectStatus(t.Context(), dir, h.timeouts, &h.fetchFlight, false)
+	if got := postClaim(t, h.handleStashPop, "/api/git/stash-pop", map[string]any{"stash": now.Stash}); strings.Contains(got, `"error"`) {
+		t.Fatalf("pop claiming the newest stash: %s", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "second\n" {
+		t.Errorf("README.md = %q, want the newest stash applied", b)
+	}
+	if st := collectStatus(t.Context(), dir, h.timeouts, &h.fetchFlight, false); st.Stash != shown.Stash {
+		t.Errorf("stash after the pop = %q, want the older one %q on top", st.Stash, shown.Stash)
+	}
+}
+
 // A status that cannot be read never reads as a clean tree and offers no snapshot to claim.
 func TestCollectStatus_AnUnreadableStatusIsNotClean(t *testing.T) {
 	dir := t.TempDir()

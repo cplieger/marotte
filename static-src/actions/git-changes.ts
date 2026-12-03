@@ -159,7 +159,7 @@ export const stash = apiAction<GitClaimArgs, GitCmdResult>({
   // Idempotent server-side via Idempotency-Key; left non-retryable.
 });
 
-export const stashPop = apiAction<GitRepoArgs, GitCmdResult>({
+export const stashPop = apiAction<GitRepoArgs & { stash: string }, GitCmdResult>({
   name: "git.stash_pop",
   effect: "write",
   scope: (args) => "git:" + args.repo,
