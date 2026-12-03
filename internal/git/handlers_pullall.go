@@ -148,7 +148,14 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, deadline time.Time, 
 	if !claimStatus(ctx, e.Dir, snapshot) {
 		return pullResult{Repo: e.Name, Verdict: verdictBlocked, Reason: reasonStatusChanged, Detail: statusChangedText}
 	}
-	if blocker := preflight(ctx, e.Dir, branch, ahead); blocker != nil {
+	// The commit the fetch above brought, merged as itself: no second fetch moves it after the
+	// checks below.
+	oid, ok := upstreamCommit(ctx, e.Dir)
+	if !ok {
+		res.Reason = reasonNoUpstream
+		return res
+	}
+	if blocker := preflight(ctx, e.Dir, branch, ahead, oid); blocker != nil {
 		blocker.Repo = e.Name
 		return *blocker
 	}
@@ -158,7 +165,7 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, deadline time.Time, 
 		return res
 	}
 	slog.Info("git pull-all: pulling", "repo", logsafe.Field(e.Name), "behind", behind)
-	out, perr := gitCmdWithCreds(ctx, budget, e.Dir, "", "pull", "--ff-only")
+	out, perr := fastForwardTo(ctx, budget, e.Dir, oid)
 	if perr != nil {
 		return pullResult{Repo: e.Name, Verdict: verdictFailed, Detail: clientBlock(cmdFailure(out, perr))}
 	}
@@ -168,7 +175,7 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, deadline time.Time, 
 // preflight judges whether a fast-forward is safe in a repository already behind, returning the
 // blocking verdict or nil, most severe first. `git pull --ff-only` would refuse these too, but its
 // message names the symptom, not the cause.
-func preflight(ctx context.Context, dir, branch string, ahead int) *pullResult {
+func preflight(ctx context.Context, dir, branch string, ahead int, oid string) *pullResult {
 	if operationInProgress(ctx, dir) {
 		return blocked(reasonInProgress, "A merge, rebase or cherry-pick is in progress here.")
 	}
@@ -184,7 +191,7 @@ func preflight(ctx context.Context, dir, branch string, ahead int) *pullResult {
 		return blocked(reasonDiverged,
 			fmt.Sprintf("%s has %s the upstream does not, so there is no fast-forward.", branch, commits))
 	}
-	incoming, iok := incomingFiles(ctx, dir)
+	incoming, iok := incomingFiles(ctx, dir, oid)
 	if !iok {
 		return blocked(reasonUnreadable, "The incoming changes could not be read.")
 	}
@@ -265,10 +272,10 @@ func worktreeState(ctx context.Context, dir string) (dirty map[string]struct{}, 
 
 // Only meaningful when HEAD is strictly behind. --no-textconv stops a repo-supplied textconv
 // PROGRAM being run, which --name-only alone does not.
-func incomingFiles(ctx context.Context, dir string) (map[string]struct{}, bool) {
+func incomingFiles(ctx context.Context, dir, oid string) (map[string]struct{}, bool) {
 	// Raw stdout, never trimmed, since a path may start or end with a space; --no-renames, so a
 	// rename names its source too, which is the path a local edit sits on.
-	raw, err := gitExec(ctx, dir, "diff", "--no-textconv", "--no-renames", "--name-only", "-z", "HEAD..@{upstream}").Output()
+	raw, err := gitExec(ctx, dir, "diff", "--no-textconv", "--no-renames", "--name-only", "-z", "HEAD.."+oid).Output()
 	if err = gitWaitErr(err); err != nil {
 		return nil, false
 	}

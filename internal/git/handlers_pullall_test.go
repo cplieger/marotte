@@ -402,3 +402,59 @@ func TestNameSome_EscapesAPathJSONCannotCarry(t *testing.T) {
 		t.Errorf("nameSome = %q, want the byte escaped", got)
 	}
 }
+
+// behindCloneTrackingAnIgnoredFile is behindClone whose incoming commit starts tracking local.env,
+// a file the clone ignores and holds its own copy of.
+func behindCloneTrackingAnIgnoredFile(t *testing.T) (workDir, repoDir, head string) {
+	t.Helper()
+	skipNoGit(t)
+	base := t.TempDir()
+	remote := serveFixtureRepo(t, base)
+	seed := filepath.Join(base, "src")
+	bare := filepath.Join(base, "srv.git")
+	workDir = filepath.Join(base, "ws")
+	if err := os.Mkdir(workDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, workDir, "clone", "-q", remote, "work")
+	repoDir = filepath.Join(workDir, "work")
+	if err := os.WriteFile(filepath.Join(repoDir, ".git", "info", "exclude"), []byte("local.env\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFileT(t, repoDir, "local.env", "mine\n")
+	head = runGitOut(t, repoDir, "rev-parse", "HEAD")
+	writeCommit(t, seed, "local.env", "theirs\n", "track local.env")
+	runGit(t, seed, "push", "-q", bare, "HEAD:main")
+	runGit(t, bare, "update-server-info")
+	return workDir, repoDir, head
+}
+
+// Neither Pull nor Pull all writes over a file the clone ignores: its bytes and HEAD stay.
+func TestPull_KeepsAnIgnoredFileTheIncomingCommitTracks(t *testing.T) {
+	check := func(t *testing.T, repoDir, head string) {
+		t.Helper()
+		if b, _ := os.ReadFile(filepath.Join(repoDir, "local.env")); string(b) != "mine\n" {
+			t.Errorf("local.env = %q, want the local copy kept", b)
+		}
+		if now := runGitOut(t, repoDir, "rev-parse", "HEAD"); now != head {
+			t.Errorf("HEAD moved to %s, want %s", now, head)
+		}
+	}
+	t.Run("pull", func(t *testing.T) {
+		workDir, repoDir, head := behindCloneTrackingAnIgnoredFile(t)
+		h := newTestHandler(t, workDir)
+		got := postClaim(t, h.handlePull, "/api/git/pull", map[string]any{"repo": "work", "snapshot": snapshotOf(t, repoDir)})
+		if !strings.Contains(got, `"error"`) {
+			t.Errorf("pull: %s, want a refusal", got)
+		}
+		check(t, repoDir, head)
+	})
+	t.Run("pull all", func(t *testing.T) {
+		workDir, repoDir, head := behindCloneTrackingAnIgnoredFile(t)
+		row := pullAllRepos(t, workDir)["work"]
+		if row.Verdict == verdictPulled {
+			t.Errorf("verdict = pulled, want the pull refused")
+		}
+		check(t, repoDir, head)
+	})
+}

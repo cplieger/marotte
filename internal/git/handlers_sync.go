@@ -5,7 +5,9 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 )
@@ -70,8 +72,31 @@ func (h *Handler) handlePull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("git pull", "repo", logsafe.Field(body.Repo))
-	out, err := gitCmdWithCreds(r.Context(), h.timeouts.Push, dir, "", "pull", "--ff-only")
+	ctx := r.Context()
+	if out, err := gitCmdWithCreds(ctx, h.timeouts.Push, dir, "", subFetch, "--quiet"); err != nil {
+		writeCmdResult(w, out, err)
+		return
+	}
+	oid, ok := upstreamCommit(ctx, dir)
+	if !ok {
+		httpserver.WriteJSON(w, httpreply.ErrorJSON("This branch tracks no upstream to pull from."))
+		return
+	}
+	out, err := fastForwardTo(ctx, h.timeouts.Push, dir, oid)
 	writeCmdResult(w, out, err)
+}
+
+// upstreamCommit is the commit the branch's upstream names now; ok is false when it tracks none.
+// A pull merges this one commit, so what it takes is what it checked, never a later fetch's.
+func upstreamCommit(ctx context.Context, dir string) (string, bool) {
+	oid, err := gitCmd(ctx, dir, "rev-parse", "--verify", "--quiet", "@{upstream}^{commit}")
+	return oid, err == nil && oid != ""
+}
+
+// fastForwardTo moves the branch to oid by fast-forward only. --no-overwrite-ignore refuses an
+// oid that starts tracking a file the worktree ignores, which a plain pull writes over.
+func fastForwardTo(ctx context.Context, timeout time.Duration, dir, oid string) (string, error) {
+	return gitCmdWithCreds(ctx, timeout, dir, "", "merge", "--ff-only", "--no-overwrite-ignore", oid)
 }
 
 func (h *Handler) handleStash(w http.ResponseWriter, r *http.Request) {
