@@ -55,23 +55,26 @@ describe("the URL a git-status read builds", () => {
     expect(await read([])).toBe("/api/git/status-all");
   });
 
-  it("names the paths it was given, comma-joined and encoded once", async () => {
+  it("names each path it was given in its own parameter, encoded once", async () => {
     expect(await read(["subflux/main.go", "marotte/app.ts"])).toBe(
-      "/api/git/status-all?paths=subflux%2Fmain.go%2Cmarotte%2Fapp.ts",
+      "/api/git/status-all?paths=subflux%2Fmain.go&paths=marotte%2Fapp.ts",
     );
   });
 
   // A comma in a path would split it into two paths that resolve to nothing, and the read would still report success.
   it("encodes a path that contains the separator", async () => {
-    const url = await read(["repo/a,b.txt"]);
-    expect(url).toBe("/api/git/status-all?paths=repo%2Fa%2Cb.txt");
-    expect(decodeURIComponent(url.slice(url.indexOf("=") + 1))).toBe("repo/a,b.txt");
+    const url = await read(["repo/a,b.txt", " lead"]);
+    expect(url).toBe("/api/git/status-all?paths=repo%2Fa%2Cb.txt&paths=%20lead");
+    expect(new URL(url, "http://x").searchParams.getAll("paths")).toEqual([
+      "repo/a,b.txt",
+      " lead",
+    ]);
   });
 
   // A tool call reports the same file in `locations` and `diffs[].path`, so duplicates are the normal input.
   it("drops duplicates and empty entries rather than sending them", async () => {
     expect(await read(["a/x.go", "a/x.go", "", "b/y.go"])).toBe(
-      "/api/git/status-all?paths=a%2Fx.go%2Cb%2Fy.go",
+      "/api/git/status-all?paths=a%2Fx.go&paths=b%2Fy.go",
     );
   });
 
@@ -79,7 +82,7 @@ describe("the URL a git-status read builds", () => {
   it("caps how many paths it names", async () => {
     const many = Array.from({ length: 200 }, (_, i) => `r${String(i)}/f.go`);
     const url = await read(many);
-    const sent = decodeURIComponent(url.slice(url.indexOf("=") + 1)).split(",");
+    const sent = new URL(url, "http://x").searchParams.getAll("paths");
     expect(sent).toHaveLength(64);
     expect(sent[0]).toBe("r0/f.go");
   });

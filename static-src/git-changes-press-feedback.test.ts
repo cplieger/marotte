@@ -350,7 +350,7 @@ describe("the Changes tab", () => {
 
     await vi.waitFor(() => expect(H.apiGet).toHaveBeenCalled());
     expect(H.apiGet.mock.calls.map((c) => c[0])).toEqual([
-      `/api/git/status-all?paths=${encodeURIComponent(`${pulled.repo},${held.repo}`)}`,
+      `/api/git/status-all?paths=${encodeURIComponent(pulled.repo)}&paths=${encodeURIComponent(held.repo)}`,
     ]);
   });
 

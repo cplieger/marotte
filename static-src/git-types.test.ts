@@ -9,6 +9,7 @@ import {
   distinctPaths,
   partiallyStagedPaths,
   summarizePullAll,
+  pathsQuery,
 } from "./git-types.js";
 import type { GitFileEntry } from "./git-types.js";
 
@@ -171,5 +172,13 @@ describe("summarizePullAll", () => {
       kind: "complete",
       text: "Nothing to pull",
     });
+  });
+});
+
+// A switch in repository "team,one" must rescan that repository, not "team" and "one".
+describe("pathsQuery", () => {
+  it("sends each name in its own parameter, commas and spaces kept", () => {
+    const q = pathsQuery(["team,one", " spaced "]);
+    expect(new URLSearchParams(q.slice(1)).getAll("paths")).toEqual(["team,one", " spaced "]);
   });
 });

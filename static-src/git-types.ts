@@ -270,3 +270,9 @@ export function partiallyStagedPaths(files: readonly GitFileEntry[]): ReadonlySe
   }
   return both;
 }
+
+/** A status-all read's scope: one `paths` parameter per path, each kept verbatim, since a comma or a space can be part
+ *  of a name. */
+export function pathsQuery(paths: readonly string[]): string {
+  return "?" + paths.map((p) => `paths=${encodeURIComponent(p)}`).join("&");
+}

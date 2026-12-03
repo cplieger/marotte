@@ -90,15 +90,15 @@ func (h *Handler) handleStatusAll(w http.ResponseWriter, r *http.Request) {
 // scoped: publishing a two-repo result into no snapshot leaves a partial scan later reads cannot
 // tell from a whole one. An unowned path is dropped.
 func (h *Handler) statusScope(r *http.Request, snap *statusSnapshot) (scoped bool, only map[string]struct{}) {
-	raw := r.URL.Query().Get("paths")
-	if raw == "" || snap == nil {
+	// One path per parameter, as written: a comma or a space can be part of a name.
+	raw := r.URL.Query()["paths"]
+	if len(raw) == 0 || snap == nil {
 		return false, nil
 	}
 	repos := h.cachedDiscoverRepos(r.Context())
 	only = make(map[string]struct{}, 4)
 	seen := 0
-	for p := range strings.SplitSeq(raw, ",") {
-		p = strings.TrimSpace(p)
+	for _, p := range raw {
 		if p == "" {
 			continue
 		}

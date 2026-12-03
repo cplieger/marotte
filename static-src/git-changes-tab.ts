@@ -62,6 +62,7 @@ import {
   unstagePaths,
   partiallyStagedPaths,
   isPullHeld,
+  pathsQuery,
   summarizePullAll,
   pullHeldWord,
 } from "./git-types.js";
@@ -235,7 +236,7 @@ export async function refreshChanges(
   const url = doFetch
     ? "/api/git/status-all?fetch=1"
     : moved.length > 0
-      ? `/api/git/status-all?paths=${encodeURIComponent(moved.join(","))}`
+      ? `/api/git/status-all${pathsQuery(moved)}`
       : "/api/git/status-all";
 
   // Gated on not-yet-answered, not on an empty container: `status-all` is polled, and a clean worktree is an answer.
