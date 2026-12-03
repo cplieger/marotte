@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,7 +30,8 @@ func (rt *Runtime) EditContext(
 	rec, found, err := rt.chatStore.Lookup(ctx, chatID)
 	switch {
 	case err != nil:
-		return marotte.EditContextResult{}, fmt.Errorf("%w: %w", errChatUnreadable, err)
+		return marotte.EditContextResult{}, command.StatusError(http.StatusServiceUnavailable,
+			fmt.Errorf("%w: %w", errChatUnreadable, err))
 	case !found:
 		return marotte.EditContextResult{}, command.ErrChatNotFound
 	}

@@ -365,22 +365,78 @@ func TestUpdateIdentityProvider_IssuerChangeForgetsSessions(t *testing.T) {
 	}
 }
 
-// The reset runs once KAS's file names the new provider, so a renewal under the old one cannot store it again.
-func TestUpdateIdentityProvider_ForgetsSessionsAfterTheKASWrite(t *testing.T) {
+// The reset runs once KAS's file names the new provider, so a renewal under the old one cannot store it again; a
+// failed reset undoes the save, so the new recipient is never configured beside the old grant.
+func TestUpdateIdentityProvider_AFailedResetUndoesTheSave(t *testing.T) {
 	s, kas := newIsolatedStore(t)
 	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
 		t.Fatal(err)
 	}
 	var seen string
+	fail := true
+	resets := 0
 	s.SetIdentityProviderSessionReset(func(context.Context) error {
+		resets++
 		seen, _ = kasIDP(t, kas)["issuer"].(string)
-		return errors.New("disk full")
+		if fail {
+			return errors.New("disk full")
+		}
+		return nil
 	})
-	if _, err := s.putIdentityProvider(t.Context(), &IdentityProvider{Issuer: "https://new.example", ClientID: "c"}); err != nil {
-		t.Fatalf("putIdentityProvider = %v, want the save to stand when the reset fails", err)
+	next := &IdentityProvider{Issuer: "https://new.example", ClientID: "c"}
+	if _, err := s.putIdentityProvider(t.Context(), next); !errors.Is(err, errSessionReset) {
+		t.Fatalf("putIdentityProvider = %v, want errSessionReset", err)
 	}
 	if seen != "https://new.example" {
 		t.Errorf("KAS issuer at the reset = %q, want the new provider already written", seen)
+	}
+	if got, _ := s.getIdentityProvider(); got == nil || *got != *acme() {
+		t.Errorf("provider after a failed reset = %+v, want the previous one", got)
+	}
+	if got, _ := kasIDP(t, kas)["issuer"].(string); got != acme().Issuer {
+		t.Errorf("KAS issuer after a failed reset = %q, want %q", got, acme().Issuer)
+	}
+	fail = false
+	if _, err := s.putIdentityProvider(t.Context(), next); err != nil {
+		t.Fatalf("the same save once the reset works = %v", err)
+	}
+	if got, _ := s.getIdentityProvider(); got == nil || got.Issuer != next.Issuer || resets != 2 {
+		t.Errorf("provider = %+v after %d resets, want the new one after 2", got, resets)
+	}
+}
+
+// A removal whose reset failed owes it, and the next write, an unchanged save included, pays it.
+func TestDeleteIdentityProvider_AFailedResetIsRetriedByTheNextSave(t *testing.T) {
+	s := newTestStore(t)
+	fail := true
+	resets := 0
+	s.SetIdentityProviderSessionReset(func(context.Context) error {
+		resets++
+		if fail {
+			return errors.New("disk full")
+		}
+		return nil
+	})
+	fail = false
+	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
+		t.Fatal(err)
+	}
+	fail = true
+	if err := s.deleteIdentityProvider(t.Context()); err != nil {
+		t.Fatalf("deleteIdentityProvider = %v, want the removal to stand", err)
+	}
+	fail = false
+	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
+		t.Fatal(err)
+	}
+	if resets != 4 {
+		t.Errorf("resets = %d, want 4: the first set, the failed removal, its retry and the new set", resets)
+	}
+	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
+		t.Fatal(err)
+	}
+	if resets != 4 {
+		t.Errorf("resets = %d after an unchanged save with none owed, want 4", resets)
 	}
 }
 

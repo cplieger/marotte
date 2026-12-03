@@ -49,13 +49,13 @@ func cmdEditContext(ctx context.Context, editor contextEditor, cmd *marotte.Clie
 		return nil, StatusError(http.StatusNotFound, ErrChatNotFound)
 	case errors.Is(err, ErrBotContextOwned):
 		return nil, StatusErrorReason(http.StatusConflict, "bot_context", ErrBotContextOwned)
-	case errors.Is(err, marotte.ErrBotDraft):
-		return nil, err
-	default:
-		// The door's own error names marotte's internals; the client shows the reason verbatim.
-		slog.Warn("context edit: no session to edit", "chat", cmd.ChatID, keyError, err)
-		return nil, StatusError(http.StatusBadGateway, errContextNoSession)
 	}
+	if _, _, ok := StatusOf(err); ok {
+		return nil, err
+	}
+	// The door's own error names marotte's internals; the client shows the reason verbatim.
+	slog.Warn("context edit: no session to edit", "chat", cmd.ChatID, keyError, err)
+	return nil, StatusError(http.StatusBadGateway, errContextNoSession)
 }
 
 func validEditContext(p *marotte.EditContextCommand) error {

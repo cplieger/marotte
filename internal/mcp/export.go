@@ -177,7 +177,7 @@ func guardOriginChange(in, existing *Server) error {
 
 // changesRecipient reports whether next sends its secrets somewhere prev did not.
 func changesRecipient(prev, next *Server) bool {
-	if prev.Transport != next.Transport {
+	if remoteClass(prev.Transport) != remoteClass(next.Transport) {
 		return true
 	}
 	switch next.Transport {
@@ -187,6 +187,15 @@ func changesRecipient(prev, next *Server) bool {
 		return strings.TrimSpace(prev.Name) != strings.TrimSpace(next.Name)
 	}
 	return changesOrigin(prev.URL, next.URL)
+}
+
+// remoteClass folds http and sse into one: KAS's file names the same URL for both and negotiates which itself
+// (renderKASServers), so the header reaches the same origin either way.
+func remoteClass(t Transport) Transport {
+	if t == transportSSE {
+		return transportHTTP
+	}
+	return t
 }
 
 // recipientLabel names next's recipient for the refusal.

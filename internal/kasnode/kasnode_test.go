@@ -206,6 +206,34 @@ func TestCompileCacheFolder_RefusesASharedNonStickyParent(t *testing.T) {
 	}
 }
 
+// A symlink in TMPDIR is resolved before the check, and the folder is named under its target, so repointing the link
+// after the check moves nothing node opens.
+func TestCompileCacheFolder_NamesTheFolderUnderTMPDIRsRealPath(t *testing.T) {
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(root, "shared")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(shared, "tmp")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	dir, ok := compileCacheFolder([]string{"TMPDIR=" + link}, os.Geteuid())
+	if want := cacheFolder(real); dir != want || !ok {
+		t.Errorf("compileCacheFolder(TMPDIR=%s) = %q, %v, want %q, true", link, dir, ok, want)
+	}
+	if dir, ok := compileCacheFolder([]string{"TMPDIR=" + filepath.Join(root, "missing")}, os.Geteuid()); ok {
+		t.Errorf("compileCacheFolder accepted %s under a TMPDIR that does not resolve", dir)
+	}
+}
+
 func TestCompileCacheFolder_DefaultsToTmp(t *testing.T) {
 	for _, environ := range [][]string{nil, {"TMPDIR="}} {
 		if dir, _ := compileCacheFolder(environ, os.Geteuid()); dir != cacheFolder("/tmp") {

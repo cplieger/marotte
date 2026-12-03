@@ -520,25 +520,44 @@ func classifyStderrCause(line string) stderrCause {
 // name a later, unrelated end.
 const stderrWindow = 20
 
-// stderrTail is the last stderrWindow lines' causes, a ring, and the last non-empty line.
+// stderrTail is the last stderrWindow lines' causes, a ring, with the redacted text of each line that named one.
+// Only a line naming a cause is kept: the exit record reaches the browser, and logsafe.Credentials is a deny list that
+// an unrecognised line's credential shape can pass.
 type stderrTail struct {
-	last   string
 	causes [stderrWindow]stderrCause
+	lines  [stderrWindow]string
 	next   int
 }
 
 func (t *stderrTail) record(line string) {
-	t.causes[t.next] = classifyStderrCause(line)
-	t.next = (t.next + 1) % stderrWindow
-	if strings.TrimSpace(line) != "" {
-		t.last = logsafe.Field(logsafe.Credentials(line))
+	c := classifyStderrCause(line)
+	t.causes[t.next] = c
+	t.lines[t.next] = ""
+	if c != "" {
+		t.lines[t.next] = logsafe.Field(logsafe.Credentials(line))
 	}
+	t.next = (t.next + 1) % stderrWindow
 }
 
 func (t *stderrTail) cause() stderrCause {
 	for _, c := range stderrCausePriority {
 		if slices.Contains(t.causes[:], c) {
 			return c
+		}
+	}
+	return ""
+}
+
+// last is the newest window line naming cause(), "" when none does.
+func (t *stderrTail) last() string {
+	c := t.cause()
+	if c == "" {
+		return ""
+	}
+	for i := 1; i <= stderrWindow; i++ {
+		j := (t.next - i + stderrWindow) % stderrWindow
+		if t.causes[j] == c {
+			return t.lines[j]
 		}
 	}
 	return ""

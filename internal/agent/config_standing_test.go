@@ -133,6 +133,40 @@ func TestConfigStanding_AnAnnouncedRescanBroadcastsAnEqualRead(t *testing.T) {
 	}
 }
 
+// A rescan whose read failed or did not decode is still owed: the next equal read publishes it.
+func TestConfigStanding_AFailedReadKeepsTheAnnouncedRescan(t *testing.T) {
+	t.Parallel()
+	for name, fail := range map[string]func(*standingFixture){
+		"a failed read": func(f *standingFixture) {
+			f.mu.Lock()
+			f.fail = errors.New("timed out")
+			f.mu.Unlock()
+		},
+		"an undecodable read": func(f *standingFixture) { f.answer(json.RawMessage(`{}`)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newStandingFixture(t)
+			f.answer(standingReply())
+			f.refetch()
+			fail(f)
+			f.c.scanMoved()
+			f.lt.inflight.Wait()
+			if n := f.broadcasts.Load(); n != 1 {
+				t.Fatalf("broadcasts after the failed read = %d, want still 1", n)
+			}
+			f.mu.Lock()
+			f.fail = nil
+			f.mu.Unlock()
+			f.answer(standingReply())
+			f.refetch()
+			if n := f.broadcasts.Load(); n != 2 {
+				t.Errorf("broadcasts after the next equal read = %d, want 2", n)
+			}
+		})
+	}
+}
+
 func TestConfigStanding_RootsAreWorkDirOnly(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()

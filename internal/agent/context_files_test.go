@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -184,8 +185,8 @@ func TestEditContext_AnUnreadableRecordIsNotNotFound(t *testing.T) {
 
 	_, err := h.EditContext(t.Context(), "c1", marotte.EditContextCommand{Subcommand: "show"})
 
-	if err == nil || errors.Is(err, command.ErrChatNotFound) || !errors.Is(err, errChatUnreadable) {
-		t.Errorf("err = %v, want errChatUnreadable", err)
+	if code, _, _ := command.StatusOf(err); code != http.StatusServiceUnavailable || !errors.Is(err, errChatUnreadable) {
+		t.Errorf("err = %v (status %d), want errChatUnreadable at 503", err, code)
 	}
 }
 

@@ -110,14 +110,22 @@ func (c *configStanding) refetch(ctx context.Context) {
 	scanned := c.scanned
 	c.scanned = false
 	c.mu.Unlock()
+	// A read that publishes nothing leaves its announced rescan for the next one.
+	keepScan := func() {
+		c.mu.Lock()
+		c.scanned = c.scanned || scanned
+		c.mu.Unlock()
+	}
 	raw, err := c.fetch(ctx)
 	if err != nil {
+		keepScan()
 		slog.Warn("configuration standing: the workspace read failed; the previous standing stands", "error", err)
 		return
 	}
 	next, ok := translate.DecodeConfigurationStanding(raw)
 	loaded, loadedOK := translate.DecodeLoadedFileKeys(raw)
 	if !ok || !loadedOK {
+		keepScan()
 		slog.Warn("configuration standing: the workspace read did not decode")
 		return
 	}

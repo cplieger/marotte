@@ -91,6 +91,8 @@ func TestCmdEditContext_PassesAValidEditAndItsAnswer(t *testing.T) {
 	}
 }
 
+var errUnreadableRecord = errors.New("chat record could not be read")
+
 func TestCmdEditContext_MapsTheEditorsRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -103,6 +105,7 @@ func TestCmdEditContext_MapsTheEditorsRefusals(t *testing.T) {
 		{"a started Bot", ErrBotContextOwned, http.StatusConflict, "bot_context", ErrBotContextOwned},
 		{"a draft Bot", BotDraftRefusal(&marotte.Chat{Bot: &marotte.Bot{}}), http.StatusConflict, reasonBotDraft, marotte.ErrBotDraft},
 		{"a session that would not open", errors.New("door: load refused by kiro-cli internals"), http.StatusBadGateway, "", errContextNoSession},
+		{"an unreadable record", StatusError(http.StatusServiceUnavailable, errUnreadableRecord), http.StatusServiceUnavailable, "", errUnreadableRecord},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := cmdEditContext(t.Context(), &fakeContextEditor{err: tc.err}, editContextCmd(`{"subcommand":"clear"}`))

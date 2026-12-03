@@ -226,14 +226,25 @@ func TestStart_ARequestBeforeTheInitializeResultReachesTheEngineLane(t *testing.
 	}
 }
 
-// The exit record reaches the browser, so a credential on kiro-cli's last stderr line is redacted first.
-func TestStderrTail_RedactsACredentialOnTheLastLine(t *testing.T) {
+// The exit record reaches the browser: a line naming no cause is never kept, and a cause line is redacted.
+func TestStderrTail_KeepsOnlyARedactedCauseLine(t *testing.T) {
 	t.Parallel()
 	var tail stderrTail
-	tail.record("fetch failed: https://user:s3cr3t@host/x?token=t0k3n Authorization: Bearer b34r3r")
-	for _, secret := range []string{"s3cr3t", "t0k3n", "b34r3r"} {
-		if strings.Contains(tail.last, secret) {
-			t.Errorf("last line = %q, want %q redacted", tail.last, secret)
+	tail.record("No space left on device: https://user:s3cr3t@host/x?token=t0k3n Authorization: Bearer b34r3r")
+	for _, line := range []string{
+		`request failed: {"authorization":"Bearer j50nb34r3r"}`,
+		"x-api-key: x4p1k3y",
+		"retrying with token=b4r3t0k3n",
+	} {
+		tail.record(line)
+	}
+	got := tail.last()
+	if !strings.HasPrefix(got, "No space left on device") {
+		t.Errorf("last() = %q, want the cause line", got)
+	}
+	for _, secret := range []string{"s3cr3t", "t0k3n", "b34r3r", "j50nb34r3r", "x4p1k3y", "b4r3t0k3n"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("last() = %q, want %q absent", got, secret)
 		}
 	}
 }
@@ -252,33 +263,40 @@ func TestEngine_StderrNamesTheDeathCause(t *testing.T) {
 		},
 		"a refused thread": {
 			stderr: "pthread_create failed: Resource temporarily unavailable\n", cause: stderrTaskLimit,
+			last: "pthread_create failed: Resource temporarily unavailable",
 		},
 		"libuv's refused task": {
 			stderr: "Error: spawn EAGAIN: resource temporarily unavailable\n", cause: stderrTaskLimit,
+			last: "Error: spawn EAGAIN: resource temporarily unavailable",
 		},
 		"a heap-limit death": {
 			stderr: "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n",
 			cause:  stderrJSHeapOOM,
+			last:   "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
 		},
 		// marotte keeps the previous kiro-cli as a fallback, so either release's stall line can reach it.
 		"the relay's no-progress stall": {
 			stderr: "error: timed out writing to the v3 engine's stdin: no progress for 15 seconds\n",
 			cause:  stderrRelayWriteTimeout,
+			last:   "error: timed out writing to the v3 engine's stdin: no progress for 15 seconds",
 		},
 		"the previous relay's fixed timeout": {
 			stderr: "error: timed out writing to the v3 engine's stdin after 2 seconds\n",
 			cause:  stderrRelayWriteTimeout,
+			last:   "error: timed out writing to the v3 engine's stdin after 2 seconds",
 		},
 		"a full disk outranks the relay stall it caused": {
 			stderr: "No space left on device\nerror: timed out writing to the v3 engine's stdin after 2 seconds\n",
-			cause:  stderrNoSpace,
+			cause:  stderrNoSpace, last: "No space left on device",
 		},
-		"a marker pushed out of the window": {
-			stderr: "No space left on device\n" + filler, last: "info: still running",
-		},
+		"a marker pushed out of the window":    {stderr: "No space left on device\n" + filler},
 		"the relay's slow-write progress line": {stderr: "slow write to the v3 engine's stdin is still in progress\n"},
-		"the last line is the last non-empty one, sanitized": {
-			stderr: "warn: first\nboom\x1b[31m red\n\n   \n", last: "boom [31m red",
+		"the last line is the newest one naming the cause, sanitized": {
+			stderr: "No space left on device: first\nNo space left on device\x1b[31m red\nwarn: later\n\n   \n",
+			cause:  stderrNoSpace, last: "No space left on device [31m red",
+		},
+		"a line naming no cause is never the last line": {
+			stderr: "x-api-key: x4p1k3y\n{\"authorization\":\"Bearer j50nb34r3r\"}\n",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -289,7 +307,7 @@ func TestEngine_StderrNamesTheDeathCause(t *testing.T) {
 			if got.StderrCause != tc.cause {
 				t.Errorf("Exit().StderrCause = %q, want %q", got.StderrCause, tc.cause)
 			}
-			if tc.last != "" && got.StderrLast != tc.last {
+			if got.StderrLast != tc.last {
 				t.Errorf("Exit().StderrLast = %q, want %q", got.StderrLast, tc.last)
 			}
 		})

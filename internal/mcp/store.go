@@ -212,6 +212,8 @@ type Store struct {
 	callbacks            sync.WaitGroup
 	// mu guards servers and onChange; a writer of servers holds it only alongside the turn.
 	mu sync.RWMutex
+	// forgetOwed is set while a failed session reset waits for the next write to retry it. Guarded by mu.
+	forgetOwed bool
 }
 
 // renderedWait is the wait value KAS's config file holds; known is false while no write has landed.
@@ -322,8 +324,9 @@ func (s *Store) SetOnChange(fn func(context.Context)) {
 	s.mu.Unlock()
 }
 
-// SetIdentityProviderSessionReset installs what deletes every stored organization session, run after a save
-// that changes the provider's issuer or client id or removes it: KAS can never read such a session again.
+// SetIdentityProviderSessionReset installs what deletes every stored organization session, run after a save that
+// moves the grant recipient (sameGrantRecipient) or removes the provider, so no grant reaches a recipient it was not
+// issued for.
 func (s *Store) SetIdentityProviderSessionReset(fn func(context.Context) error) {
 	s.mu.Lock()
 	s.forgetIdentityProviderSessions = fn

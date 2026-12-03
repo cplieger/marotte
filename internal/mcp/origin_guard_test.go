@@ -203,3 +203,24 @@ func TestUpdate_ARecipientChangeRefusesAPreservedSecret(t *testing.T) {
 		})
 	}
 }
+
+// http and sse send the header to the same URL, so a switch between them keeps a preserved secret.
+func TestUpdate_AnHTTPToSSESwitchOnTheSameURLKeepsAPreservedHeader(t *testing.T) {
+	s := newTestStore(t)
+	stored := newRemoteServer(t, s, transportHTTP, "https://mcp.example.com/mcp")
+	_, err := s.update(t.Context(), stored.ID, &Server{
+		Transport: transportSSE,
+		Name:      "hosted",
+		URL:       "https://mcp.example.com/mcp",
+		Headers:   []keyPair{{Name: "Authorization", Value: secretMask}},
+		Enabled:   true,
+	})
+	if err != nil {
+		t.Fatalf("update = %v, want the switch accepted", err)
+	}
+	raw := s.enabledRaw(t.Context())
+	if len(raw) != 1 || raw[0].Transport != transportSSE || len(raw[0].Headers) != 1 ||
+		raw[0].Headers[0].Value != "Bearer old-origin-token" {
+		t.Errorf("stored = %+v, want sse with the preserved header", raw)
+	}
+}

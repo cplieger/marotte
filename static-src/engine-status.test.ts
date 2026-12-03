@@ -196,7 +196,7 @@ describe("engine banner", () => {
     expect(message).toBe(want);
   });
 
-  it("shows a failed start's exit status and kiro-cli's last output", () => {
+  it("shows a failed start's exit status and the stderr line naming its unworded cause", () => {
     adoptEngineStatus(
       status({
         state: "down",
@@ -204,12 +204,13 @@ describe("engine banner", () => {
           at,
           reason: "initialize_failed",
           exit: "exit_code=1",
-          last_line: "error: unexpected argument '--bogus' found",
+          cause: "relay_write_timeout",
+          last_line: "error: timed out writing to the v3 engine's stdin after 2 seconds",
         },
       }),
     );
     expect(mockedShow.mock.calls[0]![2]).toBe(
-      "The agent engine could not start (exit code 1). kiro-cli's last output: error: unexpected argument '--bogus' found",
+      "The agent engine could not start (exit code 1). kiro-cli's last output: error: timed out writing to the v3 engine's stdin after 2 seconds",
     );
   });
 

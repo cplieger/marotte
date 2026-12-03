@@ -37,7 +37,8 @@ type IdentityProviderResponse struct {
 }
 
 // handleIdentityProvider serves the organization provider: GET it with its status, PUT one (200 with the stored
-// provider, 400 with field errors), DELETE it (200, also when none was set).
+// provider, 400 with field errors, 500 when the previous sign-in could not be deleted), DELETE it (200, also when
+// none was set).
 func (s *Store) handleIdentityProvider(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -232,6 +233,10 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrKASUnreadable):
 		// readKASDoc logged the cause.
 		httpreply.Conflict(w, kasRefusalHint(err))
+	case errors.Is(err, errSessionReset):
+		// forgetSessions logged the cause.
+		httpserver.WriteJSONStatus(w, http.StatusInternalServerError,
+			httpreply.ErrorJSON("the previous organization sign-in could not be deleted, so the provider was not changed"))
 	case errors.Is(err, errPersist):
 		if errors.Is(err, errPersistMarshal) {
 			slog.Error("mcp: http persist marshal failure (programmer bug)", "error", err)
