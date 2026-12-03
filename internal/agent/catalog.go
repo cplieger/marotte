@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/modeltext"
 	"github.com/cplieger/marotte/internal/subject"
 )
 
@@ -20,10 +21,10 @@ type catalog struct {
 	// template is the config template's list, the metadata lookups' source until a session reports a live list, so
 	// they agree with what the picker serves before one does.
 	template []marotte.SessionModel
-	// served is every model id the last session advertised, hidden ones included: an entitlement is judged on it,
-	// never on models, which drops what the picker hides.
-	served []string
-	mu     sync.Mutex
+	// advertised is every model the last session advertised, hidden ones included: an entitlement and a model's
+	// metadata are read from it, never from models, which drops what the picker hides.
+	advertised []marotte.SessionModel
+	mu         sync.Mutex
 }
 
 // Callers hold mu.
@@ -52,23 +53,30 @@ func (c *catalog) setModes(modes []marotte.SessionMode) bool {
 	return true
 }
 
-// SetModels replaces the model catalog, reporting whether it changed; empty is ignored as in SetModes.
-func (c *catalog) SetModels(models []marotte.SessionModel) bool {
+// SetModels installs an advertised catalog, hidden models included, reporting whether the picker's list changed:
+// the picker list (hidden ones dropped, modeltext.Hidden) and the served ids change together, so an entitlement is
+// never judged on an older catalog than the picker shows. Empty is ignored as in SetModes.
+func (c *catalog) SetModels(advertised []marotte.SessionModel) bool {
+	models := slices.DeleteFunc(slices.Clone(advertised), func(m marotte.SessionModel) bool {
+		return modeltext.Hidden(m.Description)
+	})
 	if len(models) == 0 {
 		return false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.advertised = slices.Clone(advertised)
 	// DeepEqual: EffortTiers makes SessionModel incomparable.
 	if reflect.DeepEqual(c.models, models) {
 		return false
 	}
-	c.models = slices.Clone(models)
+	c.models = models
 	c.registry().BumpCounter(subject.KindCatalog, "")
 	return true
 }
 
-// setTemplate holds the template's model list for the lookups while no live list is known.
+// setTemplate holds the template's advertised models, hidden ones included, for the lookups and the served ids while
+// no live list is known.
 func (c *catalog) setTemplate(models []marotte.SessionModel) {
 	if len(models) == 0 {
 		return
@@ -80,28 +88,17 @@ func (c *catalog) setTemplate(models []marotte.SessionModel) {
 
 // lookupLocked is the list a metadata lookup reads: the live one, else the template's. Caller holds mu.
 func (c *catalog) lookupLocked() []marotte.SessionModel {
-	if len(c.models) > 0 {
-		return c.models
+	if len(c.advertised) > 0 {
+		return c.advertised
 	}
 	return c.template
-}
-
-// setServed replaces the advertised ids models was filtered from; empty is ignored as in SetModels.
-func (c *catalog) setServed(catalog []marotte.SessionModel) {
-	ids := sessionModelIDs(catalog)
-	if len(ids) == 0 {
-		return
-	}
-	c.mu.Lock()
-	c.served = ids
-	c.mu.Unlock()
 }
 
 // servedIDs is every model id the last session advertised, nil before one has.
 func (c *catalog) servedIDs() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return slices.Clone(c.served)
+	return sessionModelIDs(c.advertised)
 }
 
 // modesModelsStamped returns both lists with the `catalog` stamp (counter read first) under one lock.

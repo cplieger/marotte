@@ -4,9 +4,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+
+	"github.com/cplieger/marotte/internal/systembin"
 )
 
-// ShellCommand is one agent terminal/create request, as RefusedShellCommand reads it.
+// ShellCommand is one agent terminal/create request, as GuardShellCommand reads it.
 type ShellCommand struct {
 	// Args is the argv tail; nil means Line runs through a shell.
 	Args *[]string
@@ -19,20 +22,27 @@ type ShellCommand struct {
 	Line string
 }
 
-// readCommands has no member with an in-place or script form: sed, yq, tee, cp and every
-// interpreter are absent on purpose.
+// readCommands has no member with an in-place, script, log-file or program-running form, and none that is a
+// script finding another program on PATH: sed, yq, tee, cp, less, file, egrep and every interpreter are absent on
+// purpose.
 var readCommands = map[string]bool{
-	"cat": true, "head": true, "tail": true, "less": true, "more": true,
-	"grep": true, "egrep": true, "fgrep": true, "rg": true, "wc": true,
-	"diff": true, "cmp": true, "stat": true, "ls": true, "file": true,
-	"jq": true, "sha256sum": true, "md5sum": true,
+	"cat": true, "head": true, "tail": true, "grep": true, "rg": true, "wc": true,
+	"diff": true, "cmp": true, "stat": true, "ls": true, "jq": true, "sha256sum": true, "md5sum": true,
 }
 
-// RefusedShellCommand reports whether an agent command names a permission file KAS hot-reloads
-// into every session and is not one plain read. It is a text test aimed at an agent's mistake,
-// which spells the path it was told or was just refused; a write that never spells the path
-// (a computed name, a glob) is evasion and passes.
-func RefusedShellCommand(c ShellCommand) bool {
+// GuardShellCommand decides an agent command against the permission files KAS hot-reloads into every session:
+// one naming none runs as it is, one plain read runs with its program pinned to the system binary it was judged
+// as, and any other is refused. It is a text test aimed at an agent's mistake, which spells the path it was told
+// or was just refused; a write that never spells the path (a computed name, a glob) is evasion and passes.
+func GuardShellCommand(c ShellCommand) (run ShellCommand, refused bool) {
+	if !namesPermissionFile(c) {
+		return c, false
+	}
+	run, ok := pinnedRead(c)
+	return run, !ok
+}
+
+func namesPermissionFile(c ShellCommand) bool {
 	text := c.Line
 	if c.Args != nil {
 		text = strings.Join(append([]string{c.Line}, *c.Args...), " ")
@@ -40,10 +50,31 @@ func RefusedShellCommand(c ShellCommand) bool {
 	if !strings.Contains(text, filename) && !strings.Contains(text, jsonFilename) {
 		return false
 	}
-	if !namesKiroFolder(text, c.KiroHome) && !namesKiroFolder(c.Cwd+"/", c.KiroHome) {
-		return false
+	if namesKiroFolder(text, c.KiroHome) || namesKiroFolder(c.Cwd+"/", c.KiroHome) {
+		return true
 	}
-	return !plainRead(c)
+	return slices.ContainsFunc(operands(text), func(op string) bool {
+		return namesKiroFolder(resolveOperand(op, c), c.KiroHome)
+	})
+}
+
+// operands splits text at blanks, shell operators and quotes, so a quoted or redirected path is one operand.
+func operands(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune("<>|;&()'\"=`", r)
+	})
+}
+
+// resolveOperand is op as the command's process would open it: KIRO_HOME expanded, a relative path joined to the
+// working directory, and dot segments removed, so settings/./permissions.yaml run from ~/.kiro is seen.
+func resolveOperand(op string, c ShellCommand) string {
+	if filepath.IsAbs(c.KiroHome) {
+		op = strings.NewReplacer("${KIRO_HOME}", c.KiroHome, "$KIRO_HOME", c.KiroHome).Replace(op)
+	}
+	if !filepath.IsAbs(op) && !strings.HasPrefix(op, "~") && c.Cwd != "" {
+		op = filepath.Join(c.Cwd, op)
+	}
+	return filepath.Clean(op)
 }
 
 func namesKiroFolder(text, kiroHome string) bool {
@@ -59,27 +90,45 @@ func namesKiroFolder(text, kiroHome string) bool {
 	return false
 }
 
-// plainRead: an argv runs no shell, so only its program and arguments count; a shell line must also hold
-// no redirect, pipe, list, background or substitution.
-func plainRead(c ShellCommand) bool {
+// pinnedRead is c as one plain read whose program is the system binary of its name, ok false when c is not one.
+// An argv runs no shell, so only its program and arguments count; a shell line must also hold no redirect, pipe,
+// list, background, subshell or substitution.
+func pinnedRead(c ShellCommand) (ShellCommand, bool) {
 	if c.Args != nil {
-		return readProgram(c.Line) && !slices.ContainsFunc(*c.Args, runsAProgram)
+		prog, ok := readProgram(c.Line)
+		if !ok || slices.ContainsFunc(*c.Args, runsAProgram) {
+			return c, false
+		}
+		c.Line = prog
+		return c, true
 	}
-	if strings.ContainsAny(c.Line, ">|;&`\n") || strings.Contains(c.Line, "$(") {
-		return false
+	if strings.ContainsAny(c.Line, "<>|;&`()\n") || strings.Contains(c.Line, "$(") {
+		return c, false
 	}
 	fields := strings.Fields(c.Line)
-	return len(fields) > 0 && readProgram(fields[0]) && !slices.ContainsFunc(fields[1:], runsAProgram)
+	if len(fields) == 0 || slices.ContainsFunc(fields[1:], runsAProgram) {
+		return c, false
+	}
+	prog, ok := readProgram(fields[0])
+	if !ok {
+		return c, false
+	}
+	rest := strings.TrimLeftFunc(c.Line, unicode.IsSpace)[len(fields[0]):]
+	c.Line = prog + rest
+	return c, true
 }
 
-// readProgram is a readCommands member named bare, found on PATH, or in a system directory: a reader's name in
-// another directory can be any program.
-func readProgram(name string) bool {
-	if !readCommands[filepath.Base(name)] {
-		return false
+// readProgram is the system binary a readCommands member names, bare or by its system path: PATH can hold a
+// directory the agent writes, so a bare name never runs from it.
+func readProgram(name string) (string, bool) {
+	base := filepath.Base(name)
+	if !readCommands[base] {
+		return "", false
 	}
-	dir := filepath.Dir(name)
-	return !strings.Contains(name, "/") || dir == "/bin" || dir == "/usr/bin" || dir == "/usr/local/bin"
+	if strings.Contains(name, "/") && filepath.Dir(name) != "/bin" && filepath.Dir(name) != "/usr/bin" {
+		return "", false
+	}
+	return systembin.Resolve(base)
 }
 
 // runsAProgram is a reader option that runs another program on the file: rg's --pre.

@@ -37,6 +37,7 @@ import { newerRun } from "./run-order.js";
 import { framedSince, headerFrameMark } from "./header-frames.js";
 import { observeStamp } from "./subject-versions.js";
 import { mergeOpenTails } from "./open-tails.js";
+import { noteTurnActivity } from "./silence.js";
 import { settleWorkflowMessages, turnsInOrder } from "./workflow-delivery.js";
 import type { Entry, OpenEntry, SubjectStamp } from "./wire/types.gen.js";
 import { isSegment, seg } from "./path-segment.js";
@@ -807,11 +808,12 @@ async function fetchPage(
   const heldBefore = beforeTurnID === undefined ? snapshotWindow(session) : "";
   const pageStartsWindow = applyPage(session, page, beforeTurnID !== undefined, heldAtRequest);
   if (beforeTurnID === undefined) {
-    reportLoadOutcome(
-      chatID,
-      snapshotWindow(session) === heldBefore ? "unchanged" : "changed",
-      path,
-    );
+    const changed = snapshotWindow(session) !== heldBefore;
+    reportLoadOutcome(chatID, changed ? "changed" : "unchanged", path);
+    if (changed) {
+      // A same-epoch refetch can land output a stream gap kept from this client: the running turn spoke.
+      noteTurnActivity(chatID);
+    }
     // A card already on screen has one refresh channel, the per-call signal, and the repaint below
     // writes none — so the page's own tool calls go through that channel. Only the turns the PAGE
     // landed: a prepended older page mounts its cards fresh.
@@ -1014,6 +1016,10 @@ function applyTurnRange(
     insertTurnByOrdinal(session, turnID, state);
   }
   settleWorkflowMessages(turnsInOrder(session.turn_order, session.turns));
+  if (applied > 0) {
+    // Entries past the newest this client held: output the gap kept from it, so the running turn's clock restarts.
+    noteTurnActivity(chatID);
+  }
   if (applied < entries.length) {
     // A second gap, re-asked only when this seat made PROGRESS: an answer that fitted nothing is
     // asked the same question forever, which a permanently undecodable entry serves, so that case

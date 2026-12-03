@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,8 +31,8 @@ func (rt *Runtime) EditContext(
 	rec, found, err := rt.chatStore.Lookup(ctx, chatID)
 	switch {
 	case err != nil:
-		return marotte.EditContextResult{}, command.StatusError(http.StatusServiceUnavailable,
-			fmt.Errorf("%w: %w", errChatUnreadable, err))
+		slog.Warn("context edit: the chat record could not be read", "chat", chatID, "error", err)
+		return marotte.EditContextResult{}, command.StatusError(http.StatusServiceUnavailable, errChatUnreadable)
 	case !found:
 		return marotte.EditContextResult{}, command.ErrChatNotFound
 	}
@@ -56,9 +57,21 @@ func (rt *Runtime) EditContext(
 	if sb == nil {
 		return marotte.EditContextResult{}, marotte.ErrSessionClosed
 	}
+	runContextCalls(ctx, sb, rt.lifecycle.workDir, edit.Subcommand, calls, &res)
+	return res, nil
+}
+
+// runContextCalls sends calls on sb's session and writes each answer into its line of res; a remove first finds the
+// stored strings (matchStoredPaths), and a failed list answers every remove line instead.
+func runContextCalls(
+	ctx context.Context, sb *sharedBridge, workDir, subcommand string, calls []contextCall, res *marotte.EditContextResult,
+) {
 	sessionID := sb.SessionID()
-	if edit.Subcommand == marotte.SessionContextRemove {
-		matchStoredPaths(ctx, sb, sessionID, rt.lifecycle.workDir, calls)
+	if subcommand == marotte.SessionContextRemove && !matchStoredPaths(ctx, sb, sessionID, workDir, calls) {
+		for _, c := range calls {
+			res.Lines[c.line].Message = contextListFailed
+		}
+		return
 	}
 	for _, c := range calls {
 		c.params.SessionID = sessionID
@@ -69,11 +82,10 @@ func (rt *Runtime) EditContext(
 			continue
 		}
 		line.Success, line.Message = r.Success, r.Message
-		if edit.Subcommand == marotte.SessionContextShow && r.Success {
+		if subcommand == marotte.SessionContextShow && r.Success {
 			res.Entries = r.Entries
 		}
 	}
-	return res, nil
 }
 
 // contextCallFailed is the line for a call that failed: KAS's own refusal, else the call's loss, after which an add
@@ -85,28 +97,63 @@ func contextCallFailed(err error) string {
 	return "kiro-cli did not answer this change, so it may not have landed. /context show lists what the chat holds."
 }
 
+// contextListFailed is a remove's line when the session's pins could not be listed to find the stored string.
+const contextListFailed = "Not removed: kiro-cli did not list this chat's pinned files, so marotte could not tell which one this names."
+
 // contextCall is one _kiro/session/context call and the result line it answers.
 type contextCall struct {
+	// typed is the operand as typed, trimmed.
+	typed  string
 	params marotte.SessionContextParams
 	line   int
 }
 
 // matchStoredPaths points each remove call at the string the session stored for its path, read from one show: KAS
-// removes by that exact string, and a pin added before marotte resolved paths is stored as typed. A path with no
-// stored match, or a failed show, keeps its resolved path.
-func matchStoredPaths(ctx context.Context, sb acpCaller, sessionID marotte.SessionID, workDir string, calls []contextCall) {
+// removes by that exact string, and a pin added before marotte resolved paths is stored as typed. A stored string
+// equal to the typed or resolved path wins; else one that resolves to the same path, when only one does. Each stored
+// string is claimed once. A path with no match keeps its resolved path; a failed show answers false.
+func matchStoredPaths(ctx context.Context, sb acpCaller, sessionID marotte.SessionID, workDir string, calls []contextCall) bool {
 	r, err := sessionContext(ctx, sb, &marotte.SessionContextParams{SessionID: sessionID, Subcommand: marotte.SessionContextShow})
 	if err != nil || !r.Success {
-		return
+		return false
 	}
+	pins := storedPins{entries: r.Entries, claimed: make([]bool, len(r.Entries))}
 	for i := range calls {
-		for _, e := range r.Entries {
-			if workspacePath(workDir, e.Path) == calls[i].params.Path {
-				calls[i].params.Path = e.Path
-				break
-			}
+		c := &calls[i]
+		j, ok := pins.pick(func(p string) bool { return p == c.typed })
+		if !ok {
+			j, ok = pins.pick(func(p string) bool { return p == c.params.Path })
+		}
+		if !ok {
+			j, ok = pins.pick(func(p string) bool { return workspacePath(workDir, p) == c.params.Path })
+		}
+		if ok {
+			pins.claimed[j] = true
+			c.params.Path = r.Entries[j].Path
 		}
 	}
+	return true
+}
+
+// storedPins is one show's pinned entries and which of them a remove has claimed.
+type storedPins struct {
+	entries []marotte.ContextFileEntry
+	claimed []bool
+}
+
+// pick is the one unclaimed entry whose stored string match accepts; none, or more than one, picks nothing.
+func (s storedPins) pick(match func(string) bool) (int, bool) {
+	found := -1
+	for j, e := range s.entries {
+		if s.claimed[j] || !match(e.Path) {
+			continue
+		}
+		if found >= 0 {
+			return -1, false
+		}
+		found = j
+	}
+	return found, found >= 0
 }
 
 // contextEditCalls is edit's result lines, a refused path's already written, and the calls that answer the rest. Add and
@@ -119,7 +166,8 @@ func contextEditCalls(workDir string, edit marotte.EditContextCommand) ([]marott
 	lines := make([]marotte.ContextFileLine, 0, len(edit.Paths))
 	var calls []contextCall
 	for _, typed := range edit.Paths {
-		path := workspacePath(workDir, strings.TrimSpace(typed))
+		typed = strings.TrimSpace(typed)
+		path := workspacePath(workDir, typed)
 		lines = append(lines, marotte.ContextFileLine{Path: path})
 		if edit.Subcommand == marotte.SessionContextAdd && namesNoFile(path) {
 			lines[len(lines)-1].Message = contextWildcardRefused
@@ -129,7 +177,8 @@ func contextEditCalls(workDir string, edit marotte.EditContextCommand) ([]marott
 			params: marotte.SessionContextParams{
 				Subcommand: edit.Subcommand, Path: path, Force: edit.Force && edit.Subcommand == marotte.SessionContextAdd,
 			},
-			line: len(lines) - 1,
+			typed: typed,
+			line:  len(lines) - 1,
 		})
 	}
 	return lines, calls

@@ -278,6 +278,25 @@ describe("no line while another surface speaks for the turn", () => {
     expect(notice(card)?.textContent).toBe("No output for 2 minutes");
   });
 
+  // A question a child run queued under this chat waits on the child, not on this turn, so the parent's quiet stays.
+  it("not for a question a child run queued", async () => {
+    const card = await paintRunning("c-child-question");
+    pushDecision({
+      kind: "user_input",
+      chatID: "c-child-question",
+      runID: "wf_child",
+      requestID: 8,
+      payload: { question: "Which branch?", request_id: 8 },
+      submit: () => Promise.resolve("answered"),
+    } as Parameters<typeof pushDecision>[0]);
+    try {
+      vi.advanceTimersByTime(PAST_THRESHOLD_MS);
+      expect(notice(card)?.textContent).toBe("No output for 2 minutes");
+    } finally {
+      dropDecisions("c-child-question");
+    }
+  });
+
   it("while a compaction runs", async () => {
     const card = await paintRunning("c-compact", { compacting: true });
     vi.advanceTimersByTime(PAST_THRESHOLD_MS);

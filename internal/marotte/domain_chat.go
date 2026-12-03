@@ -539,6 +539,10 @@ type Chat struct {
 	PendingModel string `json:"pending_model,omitempty"`
 	// PendingEffort is the tier picked with PendingModel, applied with it; empty carries Effort.
 	PendingEffort string `json:"pending_effort,omitempty"`
+	// ParkedSwitches are the model_switched rows made before the chat's first turn, written into that turn when
+	// it opens: a between-turns row would render the empty chat as a conversation. A row KAS's move made (Reason
+	// set) is kept beside the user's newest pick, which replaces an earlier pick. Persisted, so a restart keeps it.
+	ParkedSwitches []EntryModelSwitched `json:"parked_switches,omitempty"`
 	// PriorACPSessionIDs are the KAS sessions this chat USED to run on, oldest first.
 	// Never trimmed: each still holds history on disk, so the reaper spares the whole
 	// chain. Maintained by RecordSession.
@@ -776,6 +780,15 @@ func (c *Chat) MoveToModel(model string) {
 	c.Model = model
 	c.EffortActive, c.ThinkingActive = "", ""
 	c.EffortLevels = nil
+}
+
+// ParkSwitch keeps sw for the first turn (ParkedSwitches): a pick replaces the parked pick, and a row KAS's
+// move made is added.
+func (c *Chat) ParkSwitch(sw *EntryModelSwitched) {
+	if sw.Reason == "" {
+		c.ParkedSwitches = slices.DeleteFunc(c.ParkedSwitches, func(p EntryModelSwitched) bool { return p.Reason == "" })
+	}
+	c.ParkedSwitches = append(c.ParkedSwitches, *sw)
 }
 
 // NextModel is the model the chat's next turn runs on: a pick parked behind a turn, else Model.

@@ -75,6 +75,9 @@ func (s *Store) persist(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if s.recordOversized {
+		return errRecordOversized
+	}
 	kasDoc, _, err := s.readKASDoc()
 	if err != nil {
 		return err
@@ -83,7 +86,10 @@ func (s *Store) persist(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	prev, prevErr := os.ReadFile(s.path)
+	if len(data) > recordMaxBytes {
+		return errRecordTooLarge
+	}
+	prev, prevErr := filesafe.ReadBounded(context.WithoutCancel(ctx), s.path, recordMaxBytes)
 	if prevErr != nil && !errors.Is(prevErr, os.ErrNotExist) {
 		return fmt.Errorf("%w: read the previous record: %w", errPersistWrite, prevErr)
 	}

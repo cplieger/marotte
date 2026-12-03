@@ -37,9 +37,11 @@ var ErrPolicyUnknown = errors.New("powers: the administrator rules are not known
 // stands when the install takes the Manager's write lock.
 var ErrPowersLocked = errors.New("powers: an administrator lock forbids installing powers")
 
-// CLIError is a `kiro-cli powers` run that exited non-zero. Message is the
-// run's last output line, sanitized for display.
+// CLIError is a `kiro-cli powers` run that exited non-zero. Verb is the run's
+// subcommand; Message is its last output line, for the operator's Debug log
+// only: kiro-cli's output can carry anything, so no client reads it.
 type CLIError struct {
+	Verb    string
 	Message string
 }
 
@@ -244,7 +246,7 @@ func (m *Manager) run(ctx context.Context, verb, name string) error {
 			return fmt.Errorf("kiro-cli powers %s: %w", verb, cctx.Err())
 		}
 		if _, ok := errors.AsType[*exec.ExitError](err); ok {
-			return &CLIError{Message: lastLine(out.String())}
+			return &CLIError{Verb: verb, Message: lastLine(out.String())}
 		}
 		return fmt.Errorf("kiro-cli powers %s: %w", verb, err)
 	}

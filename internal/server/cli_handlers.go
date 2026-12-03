@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,15 +118,15 @@ func (s *Server) overlayDefaultModel(out map[string]string) map[string]string {
 	return map[string]string{marotte.KiroDefaultModelKey: file}
 }
 
-// defaultModelUnavailable reports a saved chat.defaultModel the account's advertised models lack, which a new chat's
-// door withholds for Kiro's own default; false while no model list is known.
+// defaultModelUnavailable reports a saved chat.defaultModel a new chat's door withholds for Kiro's own default, by
+// the door's own predicate (marotte.ModelServed): false while no model list is known, or an empty one.
 func (s *Server) defaultModelUnavailable(ctx context.Context, out map[string]string) bool {
 	model := out[marotte.KiroDefaultModelKey]
 	if model == "" || s.defaultModels == nil {
 		return false
 	}
 	served, known := s.defaultModels.ServedModelIDs(ctx)
-	return known && !slices.Contains(served, model)
+	return known && !marotte.ModelServed(model, served)
 }
 
 // overlayHeldKiroPrefs reports the user's own value for each setting a lock
@@ -285,7 +284,7 @@ func (s *Server) refusedModelWrite(ctx context.Context, w http.ResponseWriter, v
 		httpreply.Conflict(w, "This workspace sets its default model in "+file+". Change it there.")
 		return true
 	}
-	if served, known := s.defaultModels.ServedModelIDs(ctx); value != "" && known && !slices.Contains(served, value) {
+	if served, known := s.defaultModels.ServedModelIDs(ctx); known && !marotte.ModelServed(value, served) {
 		httpreply.BadRequest(w, "This account is not offered the model "+value+".")
 		return true
 	}
@@ -293,10 +292,10 @@ func (s *Server) refusedModelWrite(ctx context.Context, w http.ResponseWriter, v
 }
 
 // refuseKiroSettingsWrite answers a failed kiro-cli settings write with a fixed sentence naming key. kiro-cli's own
-// output stays in the log, bounded: a subprocess's text is not the browser's to read.
+// output, which can echo the value, is logged at Debug only: neither the browser nor the default log reads it.
 func refuseKiroSettingsWrite(w http.ResponseWriter, key string, out []byte, err error) {
-	slog.Warn("kiro-cli settings write refused", "key", logsafe.Field(key), "error", logsafe.Field(err.Error()),
-		"output", logsafe.Field(strings.TrimSpace(string(out))))
+	slog.Warn("kiro-cli settings write refused", "key", logsafe.Field(key), "error", logsafe.Field(err.Error()))
+	slog.Debug("kiro-cli settings write output", "key", logsafe.Field(key), "output", logsafe.Field(strings.TrimSpace(string(out))))
 	httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("kiro-cli could not save "+key+"."))
 }
 

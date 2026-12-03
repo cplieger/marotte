@@ -473,8 +473,38 @@ func (swappedFS) Stat(name string) (fs.FileInfo, error) {
 
 func TestReadCappedFS_RefusesWhatTheOpenFindsIsNoRegularFile(t *testing.T) {
 	root := swappedFS{fstest.MapFS{"steering/x.md": {Mode: fs.ModeNamedPipe}}}
-	if _, err := readCappedFS(root, "steering/x.md"); !errors.Is(err, filesafe.ErrNotRegular) {
+	if _, _, err := readCappedFS(root, "steering/x.md", ""); !errors.Is(err, filesafe.ErrNotRegular) {
 		t.Errorf("readCappedFS = %v, want ErrNotRegular", err)
+	}
+}
+
+// A link repointed after the guard judged it yields neither the new target's bytes nor its time.
+func TestReadGuardedFS_RefusesALinkRepointedAfterTheVerdict(t *testing.T) {
+	dir := t.TempDir()
+	kiro := filepath.Join(dir, ".kiro")
+	writeFile(t, kiro, "agents/real.md", "---\nname: real\n---\n")
+	outside := filepath.Join(dir, "outside.md")
+	if err := os.WriteFile(outside, []byte("---\nname: s3cr3t\n---\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(kiro, "agents", "x.md")
+	if err := os.Symlink(filepath.Join(kiro, "agents", "real.md"), link); err != nil {
+		t.Fatal(err)
+	}
+	inner := newRootGuard(kiro, catAgent, filebrowse.Sensitive{})
+	guard := pathGuard(func(rel string) docVerdict {
+		v := inner(rel)
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	})
+	data, _, mtime, err := readGuardedFS(kiroDirFS(kiro), "agents/x.md", guard)
+	if !errors.Is(err, errRefused) || strings.Contains(string(data), "s3cr3t") || mtime != nil {
+		t.Errorf("readGuardedFS = %q, %v, %v; want refused with no bytes or time", data, mtime, err)
 	}
 }
 

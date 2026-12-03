@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -28,6 +29,9 @@ func kiroSettingsPath() string {
 // workspaceKiroSettingsFile is the workspace's own kiro-cli settings file, relative to the workspace, whose keys
 // kiro-cli resolves over the global file's.
 const workspaceKiroSettingsFile = ".kiro/settings/cli.json"
+
+// kiroSettingsMaxBytes bounds a read of a kiro-cli settings file; a larger one reads as unreadable.
+const kiroSettingsMaxBytes = 4 << 20
 
 // cachedField reads one JSON value, costing one os.Stat once warm. Staleness checks mtime, inode
 // and size: kiro-cli publishes cli.json by rename, so no single signal catches every rewrite.
@@ -74,7 +78,13 @@ func (c *cachedField[T]) read() (T, error) {
 		return cached, nil
 	}
 
-	data, err := os.ReadFile(c.path) // #nosec G304 -- fixed path
+	// Bounded, regular files only and a non-blocking open: a FIFO or device at the path cannot stall the reader,
+	// which can hold the effort writer's lock.
+	abs, err := filepath.Abs(c.path)
+	if err != nil {
+		return c.defaultVal, err
+	}
+	data, err := filesafe.ReadBounded(context.Background(), abs, kiroSettingsMaxBytes)
 	if err != nil {
 		return c.defaultVal, err
 	}

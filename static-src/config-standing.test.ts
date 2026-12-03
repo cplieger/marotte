@@ -35,8 +35,10 @@ vi.mock(import("./bus.js"), async (importOriginal) => {
   };
 });
 
-import { BUS_RECONCILE } from "./bus.js";
+import { BUS_PAGE_RESUMED, BUS_RECONCILE } from "./bus.js";
 import {
+  STANDING_RETRY_MIN_MS,
+  STANDING_RETRY_MAX_MS,
   configStanding,
   notLoaded,
   notLoadedText,
@@ -80,6 +82,12 @@ describe("the configuration standing store", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(configStanding.peek().servers.get("srv")?.decided_by).toBe("Workspace");
+    // A read that lands cancels the retry the failure scheduled, so none fires in a later case.
+    refreshConfigStanding();
+    answer(1, { standing: [disabled("srv", "Workspace")], load_errors: {} });
+    await vi.waitFor(() => {
+      expect(configStanding.peek().servers.get("srv")).toBeDefined();
+    });
   });
 
   it("keeps the first standing KAS lists for a key", async () => {
@@ -92,6 +100,34 @@ describe("the configuration standing store", () => {
     await vi.waitFor(() => {
       expect(configStanding.peek().servers.get("dup")?.decided_by).toBe("Workspace");
     });
+  });
+
+  // The change a failed read was sent for is announced once, so the store retries it itself, and at once on a resume.
+  it("retries a failed newest read with a growing wait, and at once on a page resume", async () => {
+    vi.useFakeTimers();
+    try {
+      net.pending = [];
+      refreshConfigStanding();
+      answer(0, null);
+      await vi.advanceTimersByTimeAsync(STANDING_RETRY_MIN_MS - 1);
+      expect(net.pending).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(net.pending).toHaveLength(2);
+      answer(1, null);
+      await vi.advanceTimersByTimeAsync(2 * STANDING_RETRY_MIN_MS - 1);
+      expect(net.pending).toHaveLength(2);
+      bus.busHandlers.get(BUS_PAGE_RESUMED)?.();
+      expect(net.pending).toHaveLength(3);
+      answer(2, { standing: [disabled("late", "Workspace")], load_errors: {} });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(configStanding.peek().servers.get("late")?.decided_by).toBe("Workspace");
+      await vi.advanceTimersByTimeAsync(STANDING_RETRY_MAX_MS);
+      expect(net.pending).toHaveLength(3);
+      bus.busHandlers.get(BUS_PAGE_RESUMED)?.();
+      expect(net.pending).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("re-reads on config_standing_changed and on every stream gap", () => {

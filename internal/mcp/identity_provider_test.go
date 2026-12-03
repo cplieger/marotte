@@ -307,12 +307,12 @@ func TestImport_IdentityProviderKeysAreClassified(t *testing.T) {
 	}
 }
 
-// recordingReset counts the session resets the store runs.
-type recordingReset struct{ n int }
+// recordingReset counts the session resets the store runs and the fences it lowers.
+type recordingReset struct{ n, ended int }
 
-func (r *recordingReset) reset(context.Context) error {
+func (r *recordingReset) begin(context.Context) (func(), error) {
 	r.n++
-	return nil
+	return func() { r.ended++ }, nil
 }
 
 func TestUpdateIdentityProvider_IssuerChangeForgetsSessions(t *testing.T) {
@@ -354,41 +354,41 @@ func TestUpdateIdentityProvider_IssuerChangeForgetsSessions(t *testing.T) {
 	}
 	s := newTestStore(t)
 	r := &recordingReset{}
-	s.SetIdentityProviderSessionReset(r.reset)
+	s.SetIdentityProviderChange(r.begin)
 	for _, step := range steps {
 		if err := step.apply(s); err != nil {
 			t.Fatalf("%s: %v", step.name, err)
 		}
-		if r.n != step.want {
-			t.Errorf("after %s: resets = %d, want %d", step.name, r.n, step.want)
+		if r.n != step.want || r.ended != step.want {
+			t.Errorf("after %s: resets = %d, fences lowered = %d, want %d of each", step.name, r.n, r.ended, step.want)
 		}
 	}
 }
 
-// The reset runs once KAS's file names the new provider, so a renewal under the old one cannot store it again; a
-// failed reset undoes the save, so the new recipient is never configured beside the old grant.
-func TestUpdateIdentityProvider_AFailedResetUndoesTheSave(t *testing.T) {
+// The reset runs while KAS's file still names the old provider and its fence stays up until the new one is written,
+// so a crash at any point leaves no new recipient beside the old grant; a failed reset changes nothing.
+func TestUpdateIdentityProvider_TheResetPrecedesThePublish(t *testing.T) {
 	s, kas := newIsolatedStore(t)
 	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
 		t.Fatal(err)
 	}
-	var seen string
+	var seenAtReset, seenAtEnd string
 	fail := true
 	resets := 0
-	s.SetIdentityProviderSessionReset(func(context.Context) error {
+	s.SetIdentityProviderChange(func(context.Context) (func(), error) {
 		resets++
-		seen, _ = kasIDP(t, kas)["issuer"].(string)
+		seenAtReset, _ = kasIDP(t, kas)["issuer"].(string)
 		if fail {
-			return errors.New("disk full")
+			return nil, errors.New("disk full")
 		}
-		return nil
+		return func() { seenAtEnd, _ = kasIDP(t, kas)["issuer"].(string) }, nil
 	})
 	next := &IdentityProvider{Issuer: "https://new.example", ClientID: "c"}
 	if _, err := s.putIdentityProvider(t.Context(), next); !errors.Is(err, errSessionReset) {
 		t.Fatalf("putIdentityProvider = %v, want errSessionReset", err)
 	}
-	if seen != "https://new.example" {
-		t.Errorf("KAS issuer at the reset = %q, want the new provider already written", seen)
+	if seenAtReset != acme().Issuer {
+		t.Errorf("KAS issuer at the reset = %q, want the previous provider still written", seenAtReset)
 	}
 	if got, _ := s.getIdentityProvider(); got == nil || *got != *acme() {
 		t.Errorf("provider after a failed reset = %+v, want the previous one", got)
@@ -400,43 +400,54 @@ func TestUpdateIdentityProvider_AFailedResetUndoesTheSave(t *testing.T) {
 	if _, err := s.putIdentityProvider(t.Context(), next); err != nil {
 		t.Fatalf("the same save once the reset works = %v", err)
 	}
+	if seenAtEnd != next.Issuer {
+		t.Errorf("KAS issuer when the fence lowered = %q, want the new provider written", seenAtEnd)
+	}
 	if got, _ := s.getIdentityProvider(); got == nil || got.Issuer != next.Issuer || resets != 2 {
 		t.Errorf("provider = %+v after %d resets, want the new one after 2", got, resets)
 	}
 }
 
-// A removal whose reset failed owes it, and the next write, an unchanged save included, pays it.
-func TestDeleteIdentityProvider_AFailedResetIsRetriedByTheNextSave(t *testing.T) {
+// A removal whose reset fails keeps the provider and says so; the retry removes it.
+func TestDeleteIdentityProvider_AFailedResetKeepsTheProvider(t *testing.T) {
 	s := newTestStore(t)
-	fail := true
+	fail := false
 	resets := 0
-	s.SetIdentityProviderSessionReset(func(context.Context) error {
+	s.SetIdentityProviderChange(func(context.Context) (func(), error) {
 		resets++
 		if fail {
-			return errors.New("disk full")
+			return nil, errors.New("disk full")
 		}
-		return nil
+		return func() {}, nil
 	})
-	fail = false
 	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
 		t.Fatal(err)
 	}
 	fail = true
-	if err := s.deleteIdentityProvider(t.Context()); err != nil {
-		t.Fatalf("deleteIdentityProvider = %v, want the removal to stand", err)
+	if err := s.deleteIdentityProvider(t.Context()); !errors.Is(err, errSessionReset) {
+		t.Fatalf("deleteIdentityProvider = %v, want errSessionReset", err)
+	}
+	if got, _ := s.getIdentityProvider(); got == nil || *got != *acme() {
+		t.Errorf("provider after a failed removal = %+v, want it kept", got)
 	}
 	fail = false
-	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
-		t.Fatal(err)
+	if err := s.deleteIdentityProvider(t.Context()); err != nil {
+		t.Fatalf("the retried removal = %v", err)
 	}
-	if resets != 4 {
-		t.Errorf("resets = %d, want 4: the first set, the failed removal, its retry and the new set", resets)
+	if got, _ := s.getIdentityProvider(); got != nil || resets != 3 {
+		t.Errorf("provider = %+v after %d resets, want none after 3", got, resets)
 	}
-	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
-		t.Fatal(err)
+}
+
+// A paste installing a provider whose reset fails stores nothing, its servers included.
+func TestImport_AFailedResetStoresNothing(t *testing.T) {
+	s := newTestStore(t)
+	s.SetIdentityProviderChange(func(context.Context) (func(), error) { return nil, errors.New("disk full") })
+	if _, err := s.importServers(t.Context(), &importRequest{identityProvider: acme()}); !errors.Is(err, errSessionReset) {
+		t.Fatalf("importServers = %v, want errSessionReset", err)
 	}
-	if resets != 4 {
-		t.Errorf("resets = %d after an unchanged save with none owed, want 4", resets)
+	if p, _ := s.getIdentityProvider(); p != nil {
+		t.Errorf("provider after a failed reset = %+v, want none", p)
 	}
 }
 

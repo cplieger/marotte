@@ -68,6 +68,22 @@ func TestRunner_RunStdoutCapped_Truncates(t *testing.T) {
 	}
 }
 
+// Run keeps at most outputCap bytes of a command's combined output.
+func TestRunner_Run_CapsTheOutput(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	r := &Runner{Path: func() string { return sh }}
+	out, err := r.Run(t.Context(), "-c", "head -c "+strconv.Itoa(outputCap*2)+" /dev/zero; printf E 1>&2")
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(out) != outputCap {
+		t.Errorf("len(out) = %d, want %d", len(out), outputCap)
+	}
+}
+
 // TestRunner_RunStdoutCapped_LogsCapturedStderr pins that captured stderr is logged,
 // and that an empty stderr logs nothing. Not parallel: it swaps the slog default.
 func TestRunner_RunStdoutCapped_LogsCapturedStderr(t *testing.T) {

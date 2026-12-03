@@ -365,7 +365,7 @@ func TestHandlePowerInstall_Refusals(t *testing.T) {
 	}{
 		{name: "../x", wantCode: http.StatusBadRequest, wantBody: "invalid power name"},
 		{name: "nope", err: powers.ErrUnknownPower, wantCode: http.StatusNotFound},
-		{name: "postman", err: &powers.CLIError{Message: "tar not found"}, wantCode: http.StatusBadGateway, wantBody: "tar not found"},
+		{name: "postman", err: &powers.CLIError{Verb: "install", Message: "x-api-key: SECRET-MARKER"}, wantCode: http.StatusBadGateway, wantBody: "kiro-cli could not install the power."},
 		{name: "postman", err: errors.New("disk /secret/path full"), wantCode: http.StatusBadGateway, wantBody: "powers request failed"},
 	} {
 		backend := &fakePowers{verbErr: tc.err}
@@ -375,7 +375,7 @@ func TestHandlePowerInstall_Refusals(t *testing.T) {
 		if rec.Code != tc.wantCode || !strings.Contains(rec.Body.String(), tc.wantBody) {
 			t.Errorf("install(%q, %v) = %d %s, want %d containing %q", tc.name, tc.err, rec.Code, rec.Body.String(), tc.wantCode, tc.wantBody)
 		}
-		if strings.Contains(rec.Body.String(), "/secret/path") {
+		if strings.Contains(rec.Body.String(), "/secret/path") || strings.Contains(rec.Body.String(), "SECRET-MARKER") {
 			t.Errorf("an internal error reached the client: %s", rec.Body.String())
 		}
 		if n := powersChangedCount(t, h); n != 0 {

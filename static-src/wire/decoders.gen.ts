@@ -1389,10 +1389,6 @@ export const decodeEngineExit: Decoder<EngineExit> = (v) => {
     const $v = own(o, "cause");
     if ($v !== undefined && $v !== null) out.cause = reqStr(o, "cause", "$.engine_exit");
   }
-  {
-    const $v = own(o, "last_line");
-    if ($v !== undefined && $v !== null) out.last_line = reqStr(o, "last_line", "$.engine_exit");
-  }
   return out;
 };
 

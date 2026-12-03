@@ -87,18 +87,25 @@ type Store struct {
 	signIn map[string]string
 	// reported is each tokens key's last reported state, true for present.
 	reported map[string]bool
-	path     string
+	// idpReadAt is the idpEpoch each organization key was last read at.
+	idpReadAt map[string]uint64
+	path      string
+	// idpEpoch advances at both ends of a provider change (BeginIdentityProviderChange).
+	idpEpoch uint64
 	mu       sync.Mutex
+	// idpFenced is true while a provider change is under way: organization keys read as absent and refuse a store.
+	idpFenced bool
 }
 
 // New opens (or creates) the store under configDir. A missing file is the first-run state;
 // an unparseable one is moved aside and treated as empty (the credentials are re-derivable).
 func New(configDir string) (*Store, error) {
 	s := &Store{
-		path:     filepath.Join(configDir, fileName),
-		secrets:  map[string]string{},
-		signIn:   map[string]string{},
-		reported: map[string]bool{},
+		path:      filepath.Join(configDir, fileName),
+		secrets:   map[string]string{},
+		signIn:    map[string]string{},
+		reported:  map[string]bool{},
+		idpReadAt: map[string]uint64{},
 	}
 	if err := s.load(); err != nil {
 		return nil, err
@@ -107,7 +114,9 @@ func New(configDir string) (*Store, error) {
 }
 
 func (s *Store) load() error {
-	s.removeCorruptCopies()
+	if err := s.removeCorruptCopies(); err != nil {
+		return err
+	}
 	// The verdict on the NAME comes before any read: reading first would parse a planted
 	// symlink's target and block forever in open(2) on a FIFO, on the boot path.
 	if _, chErr := filemode.EnforceFile(s.path, fileMode); chErr != nil {
@@ -138,8 +147,7 @@ func (s *Store) load() error {
 	}
 	var stored file
 	if uErr := json.Unmarshal(data, &stored); uErr != nil {
-		s.discardCorrupt(len(data), uErr)
-		return nil
+		return s.discardCorrupt(len(data), uErr)
 	}
 	for k, encoded := range stored.Secrets {
 		if !durableKey.MatchString(k) {
@@ -159,27 +167,42 @@ func (s *Store) load() error {
 	return nil
 }
 
+// removeFile is os.Remove; a test makes it fail.
+var removeFile = os.Remove
+
 // discardCorrupt removes an unparseable store: a truncated file still holds the complete grants before its damage,
-// and a copy no delete reaches would keep them. The log keeps only the size and the parse error.
-func (s *Store) discardCorrupt(size int, cause error) {
-	if rErr := os.Remove(s.path); rErr != nil && !errors.Is(rErr, os.ErrNotExist) {
-		slog.Error("secretstore: removing the unparseable store failed", "path", s.path, "error", rErr, "parse_error", cause)
-	} else {
-		slog.Warn("secretstore: store unparseable, removed; MCP credentials will be re-derived",
-			"path", s.path, "bytes", size, "parse_error", cause)
+// and a copy no delete reaches would keep them. A failed removal fails the open, so no store serves beside grants it
+// cannot delete. The log keeps only the size and the parse error.
+func (s *Store) discardCorrupt(size int, cause error) error {
+	if rErr := removeFile(s.path); rErr != nil && !errors.Is(rErr, os.ErrNotExist) {
+		return fmt.Errorf("remove the unparseable %s: %w", fileName, rErr)
 	}
+	slog.Warn("secretstore: store unparseable, removed; MCP credentials will be re-derived",
+		"path", s.path, "bytes", size, "parse_error", cause)
+	return nil
 }
 
-// removeCorruptCopies deletes the <store>.corrupt* copies earlier builds moved aside, for the same reason.
-func (s *Store) removeCorruptCopies() {
+// legacyCopy matches the names earlier builds moved an unparseable store aside to: <store>.corrupt and
+// <store>.corrupt.<UTC yyyymmdd-hhmmss>.<pid>.
+var legacyCopy = regexp.MustCompile(`^\.corrupt(?:\.\d{8}-\d{6}\.\d+)?$`)
+
+// removeCorruptCopies deletes the regular-file copies earlier builds moved aside, for the same reason, and fails
+// the open when one cannot be deleted.
+func (s *Store) removeCorruptCopies() error {
 	copies, _ := filepath.Glob(globEscape(s.path) + ".corrupt*")
 	for _, c := range copies {
-		if err := os.Remove(c); err != nil && !errors.Is(err, os.ErrNotExist) {
-			slog.Error("secretstore: removing a moved-aside copy failed", "path", c, "error", err)
+		if !legacyCopy.MatchString(strings.TrimPrefix(c, s.path)) {
 			continue
+		}
+		if fi, err := os.Lstat(c); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if err := removeFile(c); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove the moved-aside copy %s: %w", filepath.Base(c), err)
 		}
 		slog.Info("secretstore: moved-aside copy removed", "path", c)
 	}
+	return nil
 }
 
 // globEscape quotes path's glob metacharacters so filepath.Glob matches it literally.
@@ -199,6 +222,12 @@ func globEscape(path string) string {
 func (s *Store) Get(key string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if strings.HasPrefix(key, identityProviderKeyPrefix) {
+		if s.idpFenced {
+			return "", false
+		}
+		s.idpReadAt[key] = s.idpEpoch
+	}
 	if durableKey.MatchString(key) {
 		v, ok := s.secrets[key]
 		if ok {
@@ -224,6 +253,9 @@ func (s *Store) Set(ctx context.Context, key, value string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.identityProviderStoreErrLocked(key); err != nil {
+		return err
+	}
 	if !durableKey.MatchString(key) {
 		if _, exists := s.signIn[key]; !exists && len(s.signIn) >= maxSignInEntries {
 			return fmt.Errorf("%w: sign-in state holds %d entries, limit %d", errTooLarge, len(s.signIn), maxSignInEntries)
@@ -310,13 +342,27 @@ func isTokensKey(key string) bool {
 // identityProviderKeyPrefix opens every key KAS derives for the organization provider.
 const identityProviderKeyPrefix = "kiro.mcp.idp."
 
-// ForgetIdentityProviderSessions deletes every organization provider key, persisted or in memory, for a provider
-// whose issuer or client id changed or that was removed: KAS can never read one again. A persist failure keeps the
-// persisted keys and is returned; the in-memory ones are dropped either way.
-func (s *Store) ForgetIdentityProviderSessions(ctx context.Context) error {
+// errIdentityProviderChanged refuses an organization key's store made during or across a provider change.
+var errIdentityProviderChanged = errors.New("secretstore: the organization provider changed; sign in again")
+
+// identityProviderStoreErrLocked refuses an organization key's store while a change is under way, or when the key
+// was last read before one: that sign-in ran against the previous provider. Caller holds s.mu.
+func (s *Store) identityProviderStoreErrLocked(key string) error {
+	if !strings.HasPrefix(key, identityProviderKeyPrefix) {
+		return nil
+	}
+	if at, read := s.idpReadAt[key]; s.idpFenced || (read && at != s.idpEpoch) {
+		return errIdentityProviderChanged
+	}
+	return nil
+}
+
+// BeginIdentityProviderChange deletes every organization provider key, persisted or in memory, and fences them
+// until end runs, which the caller does once the new provider is published. A grant read under the old provider can
+// never be stored after it. On error nothing changed and there is no fence.
+func (s *Store) BeginIdentityProviderChange(ctx context.Context) (end func(), err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	maps.DeleteFunc(s.signIn, func(k, _ string) bool { return strings.HasPrefix(k, identityProviderKeyPrefix) })
 	removed := map[string]string{}
 	for k, v := range s.secrets {
 		if strings.HasPrefix(k, identityProviderKeyPrefix) {
@@ -324,14 +370,21 @@ func (s *Store) ForgetIdentityProviderSessions(ctx context.Context) error {
 			delete(s.secrets, k)
 		}
 	}
-	if len(removed) == 0 {
-		return nil
+	if len(removed) > 0 {
+		if err := s.persistLocked(ctx); err != nil {
+			maps.Copy(s.secrets, removed)
+			return nil, err
+		}
 	}
-	if err := s.persistLocked(ctx); err != nil {
-		maps.Copy(s.secrets, removed)
-		return err
-	}
-	return nil
+	maps.DeleteFunc(s.signIn, func(k, _ string) bool { return strings.HasPrefix(k, identityProviderKeyPrefix) })
+	s.idpEpoch++
+	s.idpFenced = true
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.idpEpoch++
+		s.idpFenced = false
+	}, nil
 }
 
 // Caller holds s.mu.

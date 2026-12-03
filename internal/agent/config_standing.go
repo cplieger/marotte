@@ -21,6 +21,13 @@ import (
 // standingFetchTimeout bounds one workspace getState read.
 const standingFetchTimeout = 30 * time.Second
 
+// standingRetryMin and standingRetryMax bound the backoff of a retry owed for an announced rescan whose read failed:
+// no later trigger may come, so the service retries it itself, doubling from the first to the second.
+const (
+	standingRetryMin = 2 * time.Second
+	standingRetryMax = time.Minute
+)
+
 // configStanding caches what kiro-cli loaded but does not use (the standing of each displaced or disabled item), the
 // skill and agent files it loaded at all, and the load errors it reported for agent files, all keyed by the Docs
 // row's Path. A load error clears once its file changed or went away.
@@ -43,6 +50,8 @@ type configStanding struct {
 	scanned bool
 	// loadedKnown is false until a read decoded, so an empty loaded set is never mistaken for "nothing loaded".
 	loadedKnown bool
+	// retry is the delay of the next owed retry, 0 after a read that landed; retryMin and retryMax bound it.
+	retry, retryMin, retryMax time.Duration
 }
 
 // agentLoadError is one cached load error with the file's size and mtime when it was reported.
@@ -58,6 +67,7 @@ func newConfigStanding(lt *lifetime, scope string, fetch func(ctx context.Contex
 	return &configStanding{
 		fetch: fetch, broadcast: broadcast, lifetime: lt, scope: scope,
 		lstat: os.Lstat, now: time.Now, errors: map[string]agentLoadError{},
+		retryMin: standingRetryMin, retryMax: standingRetryMax,
 	}
 }
 
@@ -87,12 +97,20 @@ func (c *configStanding) refetchSoon() {
 }
 
 func (c *configStanding) refetchLoop() {
+	ctx := c.lifetime.shutdownCtx
 	for {
-		c.refetch(c.lifetime.shutdownCtx)
+		landed := c.refetch(ctx)
 		c.mu.Lock()
-		if !c.again || c.lifetime.shutdownCtx.Err() != nil {
+		if landed {
+			c.retry = 0
+		}
+		if !c.again || ctx.Err() != nil {
 			c.running = false
+			delay, owed := c.nextRetryLocked(landed)
 			c.mu.Unlock()
+			if owed && ctx.Err() == nil {
+				c.lifetime.afterUnlessDraining(delay, c.refetchSoon)
+			}
 			return
 		}
 		c.again = false
@@ -100,15 +118,27 @@ func (c *configStanding) refetchLoop() {
 	}
 }
 
-// refetch reads the workspace's standing once and broadcasts config_standing_changed when it moved.
-func (c *configStanding) refetch(ctx context.Context) {
+// nextRetryLocked is the delay of the retry a failed read owes when an announced rescan is still unpublished, and
+// whether one is owed. Caller holds mu.
+func (c *configStanding) nextRetryLocked(landed bool) (time.Duration, bool) {
+	if landed || !c.scanned {
+		return 0, false
+	}
+	c.retry = min(max(2*c.retry, c.retryMin), c.retryMax)
+	return c.retry, true
+}
+
+// refetch reads the workspace's standing once, broadcasts config_standing_changed when it moved, and reports whether
+// the read landed.
+func (c *configStanding) refetch(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, standingFetchTimeout)
 	defer cancel()
-	// Stamped before the call: a file written while it runs may be missing from its answer.
-	start := c.now().UTC()
+	// The announcement is claimed and the read stamped together, before the call: an edit announced after the claim
+	// is owed to the next read, and a file written while this one runs may be missing from its answer.
 	c.mu.Lock()
 	scanned := c.scanned
 	c.scanned = false
+	start := c.now().UTC()
 	c.mu.Unlock()
 	// A read that publishes nothing leaves its announced rescan for the next one.
 	keepScan := func() {
@@ -120,14 +150,14 @@ func (c *configStanding) refetch(ctx context.Context) {
 	if err != nil {
 		keepScan()
 		slog.Warn("configuration standing: the workspace read failed; the previous standing stands", "error", err)
-		return
+		return false
 	}
 	next, ok := translate.DecodeConfigurationStanding(raw)
 	loaded, loadedOK := translate.DecodeLoadedFileKeys(raw)
 	if !ok || !loadedOK {
 		keepScan()
 		slog.Warn("configuration standing: the workspace read did not decode")
-		return
+		return false
 	}
 	c.mu.Lock()
 	changed := scanned || !slices.Equal(c.standing, next) || !c.loadedKnown || !slices.Equal(c.loaded, loaded)
@@ -137,6 +167,7 @@ func (c *configStanding) refetch(ctx context.Context) {
 	if changed {
 		c.broadcast(ctx)
 	}
+	return true
 }
 
 // noteAgentFrame records an agent load error from any lane: KAS sends one at every session creation and agent

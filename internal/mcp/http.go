@@ -38,7 +38,7 @@ type IdentityProviderResponse struct {
 
 // handleIdentityProvider serves the organization provider: GET it with its status, PUT one (200 with the stored
 // provider, 400 with field errors, 500 when the previous sign-in could not be deleted), DELETE it (200, also when
-// none was set).
+// none was set; 500 when the sign-in could not be deleted).
 func (s *Store) handleIdentityProvider(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -229,6 +229,8 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 		httpreply.NotFound(w, err.Error())
 	case errors.Is(err, errNameConflict):
 		slog.Debug("mcp: http name conflict", "error", err)
+		httpreply.Conflict(w, err.Error())
+	case errors.Is(err, errRecordOversized):
 		httpreply.Conflict(w, err.Error())
 	case errors.Is(err, ErrKASUnreadable):
 		// readKASDoc logged the cause.

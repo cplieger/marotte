@@ -31,12 +31,12 @@ func openSecretStore(configDir string) *secretstore.Store {
 	return s
 }
 
-// IdentityProviderSessionReset is what deletes every stored organization session, nil without a secret store.
-func (rt *Runtime) IdentityProviderSessionReset() func(context.Context) error {
+// IdentityProviderChange is what deletes and fences every stored organization session, nil without a secret store.
+func (rt *Runtime) IdentityProviderChange() func(context.Context) (func(), error) {
 	if rt.inbound.secrets == nil {
 		return nil
 	}
-	return rt.inbound.secrets.ForgetIdentityProviderSessions
+	return rt.inbound.secrets.BeginIdentityProviderChange
 }
 
 // secretKeyParams is the shape of a get/delete request: `{key}`.

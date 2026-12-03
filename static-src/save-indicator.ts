@@ -23,6 +23,9 @@ const FADE_MS = 400;
 /** A success arriving on an error's heels waits this long, so a retry does not blink the ✗ away
  *  before it was read. */
 const MIN_ERROR_DISPLAY_MS = 1500;
+/** How long a slot revealed from hidden stays empty before its words land: a live region that enters the
+ *  accessibility tree already holding text can go unannounced, so it is shown empty first. */
+const ANNOUNCE_DELAY_MS = 100;
 
 interface SlotState {
   fadeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -76,13 +79,21 @@ function clearTimers(s: SlotState): void {
   s.pendingSuccessTimer = undefined;
 }
 
-/** face with the words a screen reader announces for it, in the slot's live region. */
+/** face with the words a screen reader announces for it, in the slot's live region. A slot revealed from hidden gets
+ *  its words ANNOUNCE_DELAY_MS later; a later paint replaces them, so a late write of superseded words lands nowhere. */
 function paint(target: HTMLElement, face: Node, words: string): void {
   const said = document.createElement("span");
   said.className = "sr-only";
-  said.textContent = words;
-  target.replaceChildren(face, said);
+  const revealed = target.classList.contains("hidden");
   target.classList.remove("hidden", "fade-out");
+  target.replaceChildren(face, said);
+  if (!revealed) {
+    said.textContent = words;
+    return;
+  }
+  setTimeout(() => {
+    said.textContent = words;
+  }, ANNOUNCE_DELAY_MS);
 }
 
 /** Paint a settled face, then fade it out after `holdMs`. */

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -87,6 +88,32 @@ func TestCmdEditContext_PassesAValidEditAndItsAnswer(t *testing.T) {
 		}
 		if res, ok := out.(marotte.EditContextResult); !ok || len(res.Lines) != 1 {
 			t.Errorf("%s: answered %#v, want the editor's result", payload, out)
+		}
+	}
+}
+
+// A program may show, remove or clear a pin but never add one, forced or not.
+func TestCmdEditContext_RefusesAProgramsAdd(t *testing.T) {
+	for _, payload := range []string{
+		`{"subcommand":"add","paths":["../secret.env"]}`,
+		`{"subcommand":"add","paths":["a"],"force":true}`,
+	} {
+		ed := &fakeContextEditor{}
+		cmd := editContextCmd(payload)
+		cmd.From = &marotte.Caller{}
+
+		_, err := cmdEditContext(t.Context(), ed, cmd)
+
+		if code, reason, _ := StatusOf(err); code != http.StatusForbidden || reason != apicaller.ReasonOwnerOnly || len(ed.edits) != 0 {
+			t.Errorf("%s: got %d %q with %d edits, want 403 owner_only and none", payload, code, reason, len(ed.edits))
+		}
+	}
+	for _, payload := range []string{`{"subcommand":"remove","paths":["a"]}`, `{"subcommand":"clear"}`, `{"subcommand":"show"}`} {
+		ed := &fakeContextEditor{}
+		cmd := editContextCmd(payload)
+		cmd.From = &marotte.Caller{}
+		if _, err := cmdEditContext(t.Context(), ed, cmd); err != nil || len(ed.edits) != 1 {
+			t.Errorf("%s from a program: err %v, %d edits; want it run", payload, err, len(ed.edits))
 		}
 	}
 }

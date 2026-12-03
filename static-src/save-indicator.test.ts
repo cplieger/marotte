@@ -105,6 +105,10 @@ describe("save-indicator", () => {
     const slot = mountSlots("chat.defaultModel");
 
     showSaving("chat.defaultModel");
+    // Revealed from hidden, the live region is shown empty first, so its words are announced as a change.
+    expect(slot("chat.defaultModel").classList.contains("hidden")).toBe(false);
+    expect(slot("chat.defaultModel").textContent).toBe("");
+    vi.advanceTimersByTime(100);
     expect(slot("chat.defaultModel").textContent).toBe("Saving");
     showError("chat.defaultModel", "This account is not offered the model m-x.");
     expect(slot("chat.defaultModel").textContent).toBe(

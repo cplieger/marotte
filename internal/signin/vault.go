@@ -40,6 +40,7 @@ const (
 	textSaveFailed    = "marotte could not save the sign-in; the server log has the details."
 	textUnusable      = "The sign-in service returned a sign-in marotte cannot use; the server log has the details."
 	textNoBackend     = "marotte has no sign-in for this backend."
+	textReplaced      = "The agent engine that asked was replaced; its successor asks again."
 )
 
 // record is one immutable credential state. gen names the account: a renewal or a lapse makes a new
@@ -597,11 +598,18 @@ func (v *Vault) Answer(ctx context.Context, id BackendID) Reply {
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, v.answerWindow, errAnswerWindow)
 	defer cancel()
+	// The ask belongs to the engine running when it arrived; every retry answers that engine or none.
+	s.mu.Lock()
+	spawns := s.spawns
+	s.mu.Unlock()
 	// A second discard only follows a second sign-in or sign-out during this one ask.
 	for discards := 0; discards < 2; {
 		s.mu.Lock()
-		r, spawns := s.effective, s.spawns
+		r, replaced := s.effective, s.spawns != spawns
 		s.mu.Unlock()
+		if replaced {
+			return replacedReply()
+		}
 		if r == nil || r.lapsed {
 			return refuse(s, RefusedSignedOut)
 		}
@@ -762,7 +770,13 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// serve answers from r, which becomes basis unless an engine spawned since the ask began. current is false, with no
+// replacedReply answers an ask whose engine was replaced while it was answered: no credential reaches it.
+func replacedReply() Reply {
+	return Reply{Err: &marotte.RPCError{Code: -32603, Message: textReplaced}, Replaced: true}
+}
+
+// serve answers from r, which becomes basis, unless an engine spawned since the ask began: then it answers
+// replacedReply. current is false, with no
 // answer, when a sign-out or sign-in replaced r's account while the backend built the answer: the asker reads the
 // effective record again, so a credential never outlives its sign-out.
 func (v *Vault) serve(s *slot, r *record, spawns uint64) (rep Reply, current bool) {
@@ -772,13 +786,15 @@ func (v *Vault) serve(s *slot, r *record, spawns uint64) (rep Reply, current boo
 		return refuse(s, RefusedSignedOut), true
 	}
 	s.mu.Lock()
+	if s.spawns != spawns {
+		s.mu.Unlock()
+		return replacedReply(), true
+	}
 	if e := s.effective; e == nil || e.lapsed || e.gen != r.gen {
 		s.mu.Unlock()
 		return Reply{}, false
 	}
-	if s.spawns == spawns {
-		s.basis = r
-	}
+	s.basis = r
 	s.lastRefusal = 0
 	s.mu.Unlock()
 	return Reply{Result: res}, true

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/filewatch"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -100,12 +101,21 @@ func (s *Server) setKiroSettingsWatched(live bool) {
 	c.mu.Unlock()
 	// A change made before the watch was added, or while it was blind, raised no event.
 	if live {
-		s.invalidateKiroSettings()
+		s.kiroSettingsChanged()
 	}
 }
 
-// WatchKiroSettings drops the settings cache whenever kiro-cli's global or workspace cli.json
-// changes, and trusts it with no expiry while the watch is live. stop ends the watch, waiting
+// kiroSettingsChanged drops the kept document and tells every tab to reread the effective settings
+// (settings_updated), which carry kiro-cli's model and effort defaults.
+func (s *Server) kiroSettingsChanged() {
+	s.invalidateKiroSettings()
+	if s.agent != nil {
+		settings.Announce(context.Background(), s.configDir, s.agent.Broadcast)
+	}
+}
+
+// WatchKiroSettings drops the settings cache and announces the change whenever kiro-cli's global or
+// workspace cli.json changes, and trusts the cache with no expiry while the watch is live. stop ends the watch, waiting
 // for a report in flight, and is idempotent. An error leaves the cache on its expiry.
 func (s *Server) WatchKiroSettings() (stop func(), err error) {
 	home, err := workspace.KiroHomeDir()
@@ -122,7 +132,7 @@ func (s *Server) WatchKiroSettings() (stop func(), err error) {
 	w, err := filewatch.Start(targets,
 		func(file string) {
 			slog.Debug("kiro-cli settings changed on disk", "file", file)
-			s.invalidateKiroSettings()
+			s.kiroSettingsChanged()
 		},
 		func(live bool) {
 			if !live {

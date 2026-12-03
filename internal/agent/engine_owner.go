@@ -384,14 +384,14 @@ func (o *engineOwner) startFailed(h engineHandle, gen uint64, attempt int, err e
 	o.mu.Unlock()
 	slog.Error("engine start failed", "generation", gen, "attempt", attempt+1,
 		"kas_log_dir", logsafe.Field(logDir), "sidecar_exit", info.SidecarExit,
-		"stderr_cause", string(info.StderrCause), "stderr_last", info.StderrLast, "error", err)
+		"stderr_cause", string(info.StderrCause), "error", err)
 	o.publish()
 }
 
 // engineExit is the status record of an end named reason.
 func engineExit(reason string, info *bridge.ExitInfo, at time.Time) *marotte.EngineExit {
 	return &marotte.EngineExit{
-		Reason: reason, At: at, Exit: info.SidecarExit, Cause: string(info.StderrCause), LastLine: info.StderrLast,
+		Reason: reason, At: at, Exit: info.SidecarExit, Cause: string(info.StderrCause),
 	}
 }
 

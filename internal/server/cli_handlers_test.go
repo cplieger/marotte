@@ -234,6 +234,10 @@ func TestWriteKiroSetting_DefaultModel(t *testing.T) {
 		"an id the served list lacks is refused": {
 			models: served, value: "m-gone", wantCode: http.StatusBadRequest,
 		},
+		"an id is written over a known empty list": {
+			models: fakeDefaultModels{known: true}, value: "m-any", wantCode: http.StatusOK,
+			wantRuns: [][]string{{"settings", "chat.defaultModel", "m-any"}},
+		},
 		"an id is written when no list is known": {
 			value: "m-any", wantCode: http.StatusOK,
 			wantRuns: [][]string{{"settings", "chat.defaultModel", "m-any"}},
@@ -301,6 +305,7 @@ func TestWriteKiroSetting_ARefusalKeepsKiroCLIsOutput(t *testing.T) {
 		"switch": `{"key":"telemetry.enabled","value":"false"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
 			cli := &modelSettingCLI{runOut: marker, runErr: errors.New("exit status 1")}
 			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts()}
 			rec := httptest.NewRecorder()
@@ -310,6 +315,11 @@ func TestWriteKiroSetting_ARefusalKeepsKiroCLIsOutput(t *testing.T) {
 			}
 			if strings.Contains(rec.Body.String(), marker) {
 				t.Errorf("502 body = %s, want no kiro-cli output", rec.Body)
+			}
+			for line := range strings.Lines(logs.String()) {
+				if strings.Contains(line, marker) && !strings.Contains(line, "level=DEBUG") {
+					t.Errorf("kiro-cli output logged above Debug: %s", line)
+				}
 			}
 		})
 	}
@@ -325,7 +335,9 @@ func TestReadKiroSettings_AnUnofferedDefaultIsReported(t *testing.T) {
 		"not offered":   {fakeDefaultModels{pinModel: "m-gone", served: []string{"m-served"}, known: true}, true},
 		"offered":       {fakeDefaultModels{pinModel: "m-served", served: []string{"m-served"}, known: true}, false},
 		"no list known": {fakeDefaultModels{pinModel: "m-gone"}, false},
-		"Kiro default":  {fakeDefaultModels{served: []string{"m-served"}, known: true}, false},
+		// The door allows any model on an empty advertised set (marotte.ModelServed), so Settings says so too.
+		"a known empty list": {fakeDefaultModels{pinModel: "m-any", known: true}, false},
+		"Kiro default":       {fakeDefaultModels{served: []string{"m-served"}, known: true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := &Server{cliRunner: &modelSettingCLI{list: `{}`}, cliTimeouts: defaultCLITimeouts(), defaultModels: tc.models}

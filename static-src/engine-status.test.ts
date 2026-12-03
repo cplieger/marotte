@@ -196,7 +196,7 @@ describe("engine banner", () => {
     expect(message).toBe(want);
   });
 
-  it("shows a failed start's exit status and the stderr line naming its unworded cause", () => {
+  it("words a failed start's exit status and its unworded cause", () => {
     adoptEngineStatus(
       status({
         state: "down",
@@ -205,16 +205,25 @@ describe("engine banner", () => {
           reason: "initialize_failed",
           exit: "exit_code=1",
           cause: "relay_write_timeout",
-          last_line: "error: timed out writing to the v3 engine's stdin after 2 seconds",
         },
       }),
     );
     expect(mockedShow.mock.calls[0]![2]).toBe(
-      "The agent engine could not start (exit code 1). kiro-cli's last output: error: timed out writing to the v3 engine's stdin after 2 seconds",
+      "The agent engine could not start (exit code 1). kiro-cli timed out writing to it.",
     );
   });
 
-  it("words neither a crash's last output nor a cause it does not know as the cause", () => {
+  it("words a failed start with no cause by its exit status", () => {
+    adoptEngineStatus(
+      status({
+        state: "down",
+        last_exit: { at, reason: "initialize_failed", exit: "exit_code=2" },
+      }),
+    );
+    expect(mockedShow.mock.calls[0]![2]).toBe("The agent engine could not start (exit code 2).");
+  });
+
+  it("words a crash with a cause it does not know as restarting", () => {
     adoptEngineStatus(
       status({
         state: "down",
@@ -223,7 +232,6 @@ describe("engine banner", () => {
           reason: "crash",
           exit: "signal=killed",
           cause: "relay_write_timeout",
-          last_line: "boom",
         },
       }),
     );

@@ -52,7 +52,9 @@ const SNAPSHOT_MAX_TOOL_INPUT = 256;
 const SNAPSHOT_DEBOUNCE_MS = 1_000;
 
 const DB_NAME = "marotte-boot";
-const DB_VERSION = 1;
+/** 2 dropped the records written before `context_pct` became optional: their unmeasured zero would paint `0%`.
+ *  The upgrade replaces the store, so no older record is ever decoded. */
+const DB_VERSION = 2;
 const STORE_NAME = "snapshot";
 const RECORD_KEY = "current";
 
@@ -382,7 +384,7 @@ function decodeSnapshot(v: unknown): BootSnapshot | null {
       tabs: decodeArray(o["tabs"], decodeTabSubject, "$.boot_snapshot.tabs"),
       chats: decodeArray(o["chats"], decodeSnapshotChat, "$.boot_snapshot.chats"),
       // `null` is the value; ABSENT is a foreign record and rejects, so the next capture rewrites
-      // it. No migration, and `DB_VERSION` stays: the store itself is unchanged.
+      // it. No migration.
       window: win === null ? null : decodeSnapshotWindow(win),
     };
   } catch {
@@ -465,6 +467,10 @@ function openDB(): Promise<IDBDatabase | null> {
       return;
     }
     req.onupgradeneeded = () => {
+      // An older version's record is a hint in a retired format: the store goes with it.
+      if (req.result.objectStoreNames.contains(STORE_NAME)) {
+        req.result.deleteObjectStore(STORE_NAME);
+      }
       req.result.createObjectStore(STORE_NAME);
     };
     req.onsuccess = () => {

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -23,6 +24,9 @@ type contextEditor interface {
 // ErrBotContextOwned refuses a context edit on a started Bot: its one context file is its memory file, which its
 // Memory setting keeps.
 var ErrBotContextOwned = errors.New("this Bot's context is its memory file, which the Bot's Memory setting keeps, so /context can only show it")
+
+// errContextAddOwnerOnly refuses a program's add: a pin is re-read into every prompt, so only the page adds one.
+var errContextAddOwnerOnly = errors.New("/context add is sent from marotte's page; a program cannot pin a file")
 
 var errContextNoSession = errors.New("this chat's session did not open, so its context was not changed")
 
@@ -40,6 +44,10 @@ func cmdEditContext(ctx context.Context, editor contextEditor, cmd *marotte.Clie
 	}
 	if err := validEditContext(&p); err != nil {
 		return nil, StatusError(http.StatusBadRequest, err)
+	}
+	if cmd.From != nil && p.Subcommand == marotte.SessionContextAdd {
+		slog.Warn("command refused: a context add from a program", "chat", cmd.ChatID)
+		return nil, StatusErrorReason(http.StatusForbidden, apicaller.ReasonOwnerOnly, errContextAddOwnerOnly)
 	}
 	res, err := editor.EditContext(ctx, cmd.ChatID, p)
 	switch {

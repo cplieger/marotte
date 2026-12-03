@@ -17,6 +17,9 @@ const (
 	// stderrCap bounds stderr capture in RunStdoutCapped (logged, never returned).
 	stderrCap = 32 * 1024
 
+	// outputCap bounds Run's combined capture: a settings write answers a line or two.
+	outputCap = 32 * 1024
+
 	// waitDelay bounds Wait after a deadline kill. Short: the calls carry 2 to 20 s deadlines
 	// and the settings writes hold a mutex across theirs.
 	waitDelay = 2 * time.Second
@@ -50,9 +53,13 @@ func (r *Runner) command(ctx context.Context, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// Run executes kiro-cli and returns its combined stdout and stderr.
+// Run executes kiro-cli and returns its combined stdout and stderr, the last outputCap bytes of it.
 func (r *Runner) Run(ctx context.Context, args ...string) ([]byte, error) {
-	return r.command(ctx, args...).CombinedOutput()
+	out := procout.NewBuffer(outputCap)
+	cmd := r.command(ctx, args...)
+	cmd.Stdout, cmd.Stderr = out, out
+	err := cmd.Run()
+	return out.Bytes(), err
 }
 
 // RunStdoutCapped executes kiro-cli capturing stdout only, stopping at limit bytes and reporting whether it

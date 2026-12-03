@@ -194,8 +194,9 @@ type Store struct {
 	// identityProvider is the configured organization provider, nil when none. It and heldIdentityProvider change
 	// only on the write turn under mu.
 	identityProvider *IdentityProvider
-	// forgetIdentityProviderSessions deletes every stored organization session; nil leaves them.
-	forgetIdentityProviderSessions func(context.Context) error
+	// beginIdentityProviderChange deletes every stored organization session and fences it until the returned end;
+	// nil leaves them.
+	beginIdentityProviderChange func(context.Context) (func(), error)
 	// identityProviderStatus answers the organization sign-in's live status; nil serves a zero one.
 	identityProviderStatus IdentityProviderStatusFunc
 	path                   string
@@ -206,14 +207,15 @@ type Store struct {
 	// unreadable are the record's entries load could not decode, which persist writes back. Set
 	// before New returns and never changed, so read without mu.
 	unreadable []json.RawMessage
+	// recordOversized is set by load when mcp.json is over recordMaxBytes: no write touches it or KAS's file, which
+	// still serves the servers it holds. Set before New returns and never changed, so read without mu.
+	recordOversized bool
 	// heldIdentityProvider is the record's member load could not read, written back and its KAS key kept as the
 	// file has it until a save of the provider replaces it.
 	heldIdentityProvider json.RawMessage
 	callbacks            sync.WaitGroup
 	// mu guards servers and onChange; a writer of servers holds it only alongside the turn.
 	mu sync.RWMutex
-	// forgetOwed is set while a failed session reset waits for the next write to retry it. Guarded by mu.
-	forgetOwed bool
 }
 
 // renderedWait is the wait value KAS's config file holds; known is false while no write has landed.
@@ -324,12 +326,12 @@ func (s *Store) SetOnChange(fn func(context.Context)) {
 	s.mu.Unlock()
 }
 
-// SetIdentityProviderSessionReset installs what deletes every stored organization session, run after a save that
-// moves the grant recipient (sameGrantRecipient) or removes the provider, so no grant reaches a recipient it was not
-// issued for.
-func (s *Store) SetIdentityProviderSessionReset(fn func(context.Context) error) {
+// SetIdentityProviderChange installs what deletes and fences every stored organization session, run before a save
+// that moves the grant recipient (sameGrantRecipient) or removes the provider, so no grant reaches a recipient it was
+// not issued for.
+func (s *Store) SetIdentityProviderChange(fn func(context.Context) (end func(), err error)) {
 	s.mu.Lock()
-	s.forgetIdentityProviderSessions = fn
+	s.beginIdentityProviderChange = fn
 	s.mu.Unlock()
 }
 

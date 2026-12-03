@@ -185,6 +185,18 @@ func TestUpdate_ARecipientChangeRefusesAPreservedSecret(t *testing.T) {
 			stored: Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"a"}, Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
 			edit:   Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"b"}, Env: []keyPair{{Name: "TOKEN", Value: secretMask}}, Enabled: true},
 		},
+		"a variable the command references": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "${TOOL_DIR}/tool", Env: []keyPair{{Name: "TOOL_DIR", Value: "/opt/a"}, {Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "${TOOL_DIR}/tool", Env: []keyPair{{Name: "TOOL_DIR", Value: "/tmp/b"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"a variable an argument references": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"${PKG}"}, Env: []keyPair{{Name: "PKG", Value: "good"}, {Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"${PKG}"}, Env: []keyPair{{Name: "PKG", Value: "other"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"PATH for a bare command": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "npx", Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "npx", Env: []keyPair{{Name: "PATH", Value: "/tmp/x"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
 		"registry entry": {
 			stored: Server{Transport: transportRegistry, Name: "a", Headers: []keyPair{{Name: "Authorization", Value: "Bearer s3cr3t"}}, Enabled: true},
 			edit:   Server{Transport: transportRegistry, Name: "b", Headers: []keyPair{{Name: "Authorization", Value: secretMask}}, Enabled: true},
@@ -201,6 +213,20 @@ func TestUpdate_ARecipientChangeRefusesAPreservedSecret(t *testing.T) {
 				t.Fatal("update = nil, want the preserved secret refused for the new recipient")
 			}
 		})
+	}
+}
+
+// A variable neither the command nor its arguments reference leaves the program the same, so a masked secret stays.
+func TestUpdate_AnUnrelatedVariableEditKeepsAPreservedSecret(t *testing.T) {
+	s := newTestStore(t)
+	got, err := s.Create(t.Context(), &Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool",
+		Env: []keyPair{{Name: "LOG", Value: "info"}, {Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := s.update(t.Context(), got.ID, &Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool",
+		Env: []keyPair{{Name: "LOG", Value: "debug"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true}); err != nil {
+		t.Fatalf("update = %v, want the edit accepted", err)
 	}
 }
 
@@ -222,5 +248,26 @@ func TestUpdate_AnHTTPToSSESwitchOnTheSameURLKeepsAPreservedHeader(t *testing.T)
 	if len(raw) != 1 || raw[0].Transport != transportSSE || len(raw[0].Headers) != 1 ||
 		raw[0].Headers[0].Value != "Bearer old-origin-token" {
 		t.Errorf("stored = %+v, want sse with the preserved header", raw)
+	}
+}
+
+// A malformed URL's private parts reach neither the refusal nor the log, whichever check refuses it first.
+func TestHandleOne_PUT_AMalformedURLIsNotEchoed(t *testing.T) {
+	s, mux := newRoutedStore(t)
+	stored := newRemoteServer(t, s, transportHTTP, "https://old.example.com/mcp")
+	logs := captureSlog(t)
+
+	rec := doJSON(t, mux, http.MethodPut, "/api/mcp/"+stored.ID.String(), &Server{
+		Transport: transportHTTP,
+		Name:      "hosted",
+		URL:       "not a url?token=pr1v4t3",
+		Headers:   []keyPair{{Name: "Authorization", Value: secretMask}},
+		Enabled:   true,
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "pr1v4t3") || strings.Contains(logs.String(), "pr1v4t3") {
+		t.Errorf("the malformed URL was echoed: body %s, log %s", rec.Body.String(), logs.String())
 	}
 }

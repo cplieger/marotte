@@ -2,6 +2,7 @@
 // range read.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { forgetAllTurnSilence, startTurnSilence, turnSilenceMsFor } from "./silence.js";
 import type { Session, TurnState } from "./types.js";
 import { _resetForTest as resetVersions, hasSubject, versionMap } from "./subject-versions.js";
 import { _resetForTest as resetHeaderFrames, noteHeaderFrame } from "./header-frames.js";
@@ -1708,6 +1709,21 @@ describe("the range read repairs one turn", () => {
     requestTurnRange("c1", "t1", 0);
     await vi.waitFor(() => expect(seqsOf("c1", "t1")).toEqual([0, 1, 2]));
     expect(mockBumpMessages).toHaveBeenCalledWith("c1", "load");
+  });
+
+  // A same-epoch repair that lands output a gap kept from this client ends the turn's quiet: its clock restarts.
+  it("restarts the running turn's quiet clock when it seats unseen entries", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t1", [turnOpen("t1", 1)]);
+    const opened = Date.now() - 3 * 60_000;
+    startTurnSilence("c1", opened);
+    answerRange({ entries: [textEntry("t1", 1)] });
+
+    requestTurnRange("c1", "t1", 0);
+    await vi.waitFor(() => expect(seqsOf("c1", "t1")).toEqual([0, 1]));
+
+    expect(turnSilenceMsFor("c1")).toBeLessThan(60_000);
+    forgetAllTurnSilence();
   });
 
   it("merges the turn's open tails by version: the answer's on a shared lane, a sealed one gone", async () => {

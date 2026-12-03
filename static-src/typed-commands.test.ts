@@ -785,10 +785,25 @@ describe("handleTypedCommand /context forms", () => {
     expect(handleTypedCommand("c1", "/context add a b *.md")).toBe(true);
     await vi.waitFor(() => {
       expect(toasts).toEqual([
-        "Path not found: /w/a; Added '/w/b' to context; /w/*.md: Not sent: name each file.",
+        "/w/a: Path not found: /w/a; /w/b: Added '/w/b' to context; /w/*.md: Not sent: name each file.",
       ]);
     });
     expect(toastLevels).toEqual(["error"]);
+  });
+
+  // A generic failure that mentions a path the batch also names still says which line failed.
+  it("labels each batch line with its own path", async () => {
+    const generic = "Could not change the context; try /context show.";
+    answer({
+      lines: [
+        { path: "/", message: generic, success: false },
+        { path: "/context", message: generic, success: false },
+      ],
+    });
+    expect(handleTypedCommand("c1", "/context add / /context")).toBe(true);
+    await vi.waitFor(() => {
+      expect(toasts).toEqual([`/: ${generic}; /context: ${generic}`]);
+    });
   });
 
   // The toast stack holds 3 visible and 20 queued, so a notice per path would drop most of a 40-path batch.

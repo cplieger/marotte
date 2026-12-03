@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -226,25 +227,23 @@ func TestStart_ARequestBeforeTheInitializeResultReachesTheEngineLane(t *testing.
 	}
 }
 
-// The exit record reaches the browser: a line naming no cause is never kept, and a cause line is redacted.
-func TestStderrTail_KeepsOnlyARedactedCauseLine(t *testing.T) {
-	t.Parallel()
-	var tail stderrTail
-	tail.record("No space left on device: https://user:s3cr3t@host/x?token=t0k3n Authorization: Bearer b34r3r")
-	for _, line := range []string{
-		`request failed: {"authorization":"Bearer j50nb34r3r"}`,
-		"x-api-key: x4p1k3y",
-		"retrying with token=b4r3t0k3n",
-	} {
-		tail.record(line)
+// The exit record reaches the browser, so it carries no stderr text: a credential on the cause line itself stays out.
+func TestEngine_ExitRecordCarriesNoStderrText(t *testing.T) {
+	_ = capture.Default(t)
+	e := NewEngine("/nonexistent", "/work")
+	e.lifecycleCtx = context.Background()
+	e.forwardStderr(strings.NewReader(`No space left on device {"x-api-key":"x4p1k3y","authorization":"Bearer j50nb34r3r"}` + "\n"))
+	got := e.Exit()
+	if got.StderrCause != stderrNoSpace {
+		t.Fatalf("Exit().StderrCause = %q, want %q", got.StderrCause, stderrNoSpace)
 	}
-	got := tail.last()
-	if !strings.HasPrefix(got, "No space left on device") {
-		t.Errorf("last() = %q, want the cause line", got)
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, secret := range []string{"s3cr3t", "t0k3n", "b34r3r", "j50nb34r3r", "x4p1k3y", "b4r3t0k3n"} {
-		if strings.Contains(got, secret) {
-			t.Errorf("last() = %q, want %q absent", got, secret)
+	for _, secret := range []string{"x4p1k3y", "j50nb34r3r"} {
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("Exit() = %s, want %q absent", raw, secret)
 		}
 	}
 }
@@ -255,47 +254,40 @@ func TestEngine_StderrNamesTheDeathCause(t *testing.T) {
 	for name, tc := range map[string]struct {
 		stderr string
 		cause  stderrCause
-		last   string
 	}{
 		"a full disk, Rust's form": {
 			stderr: "Error: No space left on device (os error 28)\n", cause: stderrNoSpace,
-			last: "Error: No space left on device (os error 28)",
 		},
 		"a refused thread": {
 			stderr: "pthread_create failed: Resource temporarily unavailable\n", cause: stderrTaskLimit,
-			last: "pthread_create failed: Resource temporarily unavailable",
 		},
 		"libuv's refused task": {
 			stderr: "Error: spawn EAGAIN: resource temporarily unavailable\n", cause: stderrTaskLimit,
-			last: "Error: spawn EAGAIN: resource temporarily unavailable",
 		},
 		"a heap-limit death": {
 			stderr: "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n",
 			cause:  stderrJSHeapOOM,
-			last:   "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
 		},
 		// marotte keeps the previous kiro-cli as a fallback, so either release's stall line can reach it.
 		"the relay's no-progress stall": {
 			stderr: "error: timed out writing to the v3 engine's stdin: no progress for 15 seconds\n",
 			cause:  stderrRelayWriteTimeout,
-			last:   "error: timed out writing to the v3 engine's stdin: no progress for 15 seconds",
 		},
 		"the previous relay's fixed timeout": {
 			stderr: "error: timed out writing to the v3 engine's stdin after 2 seconds\n",
 			cause:  stderrRelayWriteTimeout,
-			last:   "error: timed out writing to the v3 engine's stdin after 2 seconds",
 		},
 		"a full disk outranks the relay stall it caused": {
 			stderr: "No space left on device\nerror: timed out writing to the v3 engine's stdin after 2 seconds\n",
-			cause:  stderrNoSpace, last: "No space left on device",
+			cause:  stderrNoSpace,
 		},
 		"a marker pushed out of the window":    {stderr: "No space left on device\n" + filler},
 		"the relay's slow-write progress line": {stderr: "slow write to the v3 engine's stdin is still in progress\n"},
-		"the last line is the newest one naming the cause, sanitized": {
+		"a cause line with control bytes still counts": {
 			stderr: "No space left on device: first\nNo space left on device\x1b[31m red\nwarn: later\n\n   \n",
-			cause:  stderrNoSpace, last: "No space left on device [31m red",
+			cause:  stderrNoSpace,
 		},
-		"a line naming no cause is never the last line": {
+		"credential lines name no cause": {
 			stderr: "x-api-key: x4p1k3y\n{\"authorization\":\"Bearer j50nb34r3r\"}\n",
 		},
 	} {
@@ -306,9 +298,6 @@ func TestEngine_StderrNamesTheDeathCause(t *testing.T) {
 			got := e.Exit()
 			if got.StderrCause != tc.cause {
 				t.Errorf("Exit().StderrCause = %q, want %q", got.StderrCause, tc.cause)
-			}
-			if got.StderrLast != tc.last {
-				t.Errorf("Exit().StderrLast = %q, want %q", got.StderrLast, tc.last)
 			}
 		})
 	}

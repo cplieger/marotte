@@ -1507,8 +1507,7 @@ func TestSessionChoices_WithholdsAnUnservedModelOnAFreshChat(t *testing.T) {
 			t.Parallel()
 			h, _, _ := newTestHub()
 			advertised := []marotte.SessionModel{{ID: "m-served"}, {ID: "m-legacy", Description: "[Legacy]"}}
-			h.catalog.SetModels(advertised[:1])
-			h.catalog.setServed(advertised)
+			h.catalog.SetModels(advertised)
 
 			ask := h.coord.sessionChoices(t.Context(), "c1", &tc.rec, "")
 
@@ -1526,7 +1525,6 @@ func TestCommitUnservedModel_ParksTheRowUntilTheFirstTurn(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newRecordingStartHub(t)
 	h.catalog.SetModels([]marotte.SessionModel{{ID: "fake-model"}})
-	h.catalog.setServed([]marotte.SessionModel{{ID: "fake-model"}})
 	h.coord.defaultModel = func() string { return "m-default" }
 	ctx := t.Context()
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
@@ -1550,12 +1548,66 @@ func TestCommitUnservedModel_ParksTheRowUntilTheFirstTurn(t *testing.T) {
 	}
 }
 
+// An effort pick made after the fallback and before the first prompt is written beside the fallback's row, and
+// neither stays parked once the first turn has them.
+func TestCommitUnservedModel_AnInterveningPickKeepsTheFallbackRow(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newRecordingStartHub(t)
+	h.catalog.SetModels([]marotte.SessionModel{{ID: "fake-model"}})
+	h.coord.defaultModel = func() string { return "m-default" }
+	ctx := t.Context()
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.Model = "A", "m-default"
+		return true
+	})
+	if _, err := h.coord.openReleased(ctx, "c1", ""); err != nil {
+		t.Fatalf("OpenBridge: %v", err)
+	}
+
+	h.coord.PersistEffortChange(ctx, "c1", "fake-model", "high")
+	h.coord.PersistEffortChange(ctx, "c1", "fake-model", "max")
+	if _, err := h.coord.openTurnNow(ctx, "c1", command.TurnOpen{Source: marotte.TurnSourcePrompt, Prompt: &marotte.EntryPrompt{ID: "m-1", Text: "hi"}}); err != nil {
+		t.Fatalf("openTurn: %v", err)
+	}
+
+	want := []marotte.EntryModelSwitched{
+		{From: "m-default", To: "fake-model", Reason: marotte.ModelSwitchReasonDefaultUnavailable},
+		{From: "fake-model", To: "fake-model", Effort: "max"},
+	}
+	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, want) {
+		t.Errorf("model_switched entries = %+v, want %+v", got, want)
+	}
+	if c, _ := cs.Get(ctx, "c1"); len(c.ParkedSwitches) != 0 {
+		t.Errorf("ParkedSwitches after the first turn = %+v, want none", c.ParkedSwitches)
+	}
+}
+
+// A row parked by an earlier process is on the record, so the first turn after a restart writes it.
+func TestFlushParkedSwitch_WritesARowAnEarlierProcessParked(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newRecordingStartHub(t)
+	ctx := t.Context()
+	parked := marotte.EntryModelSwitched{From: "m-default", To: "fake-model", Reason: marotte.ModelSwitchReasonDefaultUnavailable}
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.Model = "A", "fake-model"
+		c.ParkSwitch(&parked)
+		return true
+	})
+
+	if _, err := h.coord.openTurnNow(ctx, "c1", command.TurnOpen{Source: marotte.TurnSourcePrompt, Prompt: &marotte.EntryPrompt{ID: "m-1", Text: "hi"}}); err != nil {
+		t.Fatalf("openTurn: %v", err)
+	}
+
+	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, []marotte.EntryModelSwitched{parked}) {
+		t.Errorf("model_switched entries = %+v, want %+v", got, parked)
+	}
+}
+
 // A withheld model's level and thinking are its own, so the replacement KAS picks is sent neither.
 func TestSessionChoices_AWithheldModelSendsNoLevel(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub()
 	h.catalog.SetModels([]marotte.SessionModel{{ID: "m-served"}})
-	h.catalog.setServed([]marotte.SessionModel{{ID: "m-served"}})
 	rec := marotte.Chat{Model: "m-gone", Effort: "max", Thinking: marotte.ThinkingOn}
 
 	ask := h.coord.sessionChoices(t.Context(), "c1", &rec, "")
@@ -1565,13 +1617,59 @@ func TestSessionChoices_AWithheldModelSendsNoLevel(t *testing.T) {
 	}
 }
 
+// A withheld model's thinking choice reaches neither the replacement's first open nor its reload: the commit
+// clears it from the record.
+func TestOpenBridge_AWithheldModelsThinkingChoiceStaysOffTheReplacement(t *testing.T) {
+	t.Parallel()
+	h, cs, rb := newRecordingStartHub(t)
+	h.catalog.SetModels([]marotte.SessionModel{{ID: "fake-model", ThinkingToggleable: true}})
+	ctx := t.Context()
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.Model, c.Thinking, c.ServedModelIDs = "A", "m-gone", marotte.ThinkingOff, []string{"fake-model"}
+		c.TurnCount = 1
+		return true
+	})
+
+	if _, err := h.coord.openReleased(ctx, "c1", ""); err != nil {
+		t.Fatalf("OpenBridge: %v", err)
+	}
+
+	if got := rb.startOpts().Thinking; got != "" {
+		t.Errorf("first open SessionOpts.Thinking = %q, want none sent", got)
+	}
+	c, _ := cs.Get(ctx, "c1")
+	if c.Model != "fake-model" || c.Thinking != "" {
+		t.Errorf("header = {Model %q, Thinking %q}, want {fake-model, \"\"}", c.Model, c.Thinking)
+	}
+	if ask := h.coord.sessionChoices(ctx, "c1", c, ""); ask.thinking != "" {
+		t.Errorf("reload sessionChoices thinking = %q, want none sent", ask.thinking)
+	}
+}
+
+// A thinking pick that lands while the withheld model's session opens is the user's, so the commit keeps it.
+func TestCommitUnservedModel_KeepsAThinkingPickMadeDuringTheOpen(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newRecordingStartHub(t)
+	ctx := t.Context()
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.Thinking = "A", marotte.ThinkingOn
+		return true
+	})
+	held := unservedSelection{model: "m-gone", thinking: marotte.ThinkingOff, reason: marotte.ModelSwitchReasonUnavailable, onRecord: true}
+
+	h.coord.commitUnservedModel(ctx, "c1", held, "fake-model")
+
+	if c, _ := cs.Get(ctx, "c1"); c.Model != "fake-model" || c.Thinking != marotte.ThinkingOn {
+		t.Errorf("header = {Model %q, Thinking %q}, want {fake-model, on}", c.Model, c.Thinking)
+	}
+}
+
 // A new chat whose saved default the account does not serve opens on the running model, and its switch row says
 // it was the default, which Settings changes.
 func TestCommitUnservedModel_NamesAnUnservedDefault(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newRecordingStartHub(t)
 	h.catalog.SetModels([]marotte.SessionModel{{ID: "fake-model"}})
-	h.catalog.setServed([]marotte.SessionModel{{ID: "fake-model"}})
 	h.coord.defaultModel = func() string { return "m-default" }
 	ctx := t.Context()
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {

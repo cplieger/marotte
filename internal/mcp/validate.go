@@ -27,6 +27,12 @@ var (
 	errPersistWrite   = fmt.Errorf("%w: write", errPersist)
 )
 
+// errRecordTooLarge refuses a save whose record or KAS file would be over the cap the next boot reads it with.
+var errRecordTooLarge = fmt.Errorf("the MCP configuration would be larger than %d MiB; remove a server or shorten its values", recordMaxBytes>>20)
+
+// errRecordOversized refuses every save while the record on disk is over its cap (Store.recordOversized).
+var errRecordOversized = fmt.Errorf("mcp.json is larger than %d MiB, so marotte left it and the agent's MCP file as they are; shrink it by hand and restart marotte", recordMaxBytes>>20)
+
 // nameMaxLen is the byte bound on a server name.
 //
 // The name becomes the agent's tool prefix (mcp_<name>_<tool>), so the bound is
@@ -577,13 +583,13 @@ func validateOAuthRedirectURI(raw string) error {
 	switch {
 	case msg != "":
 	case !slices.Contains(oauthRedirectHosts, host):
-		msg = fmt.Sprintf("host must be localhost or 127.0.0.1, not %q", host)
+		msg = "host must be localhost or 127.0.0.1"
 	case port == "":
 		msg = `needs a port, for example "localhost:7778"`
 	default:
 		n, err := strconv.Atoi(port)
 		if err != nil || strings.Trim(port, "0123456789") != "" || len(port) > 5 || n < oauthRedirectMinPort || n > 65535 {
-			msg = fmt.Sprintf("port must be between %d and 65535, got %q", oauthRedirectMinPort, port)
+			msg = fmt.Sprintf("port must be a number between %d and 65535", oauthRedirectMinPort)
 		}
 	}
 	if msg != "" {

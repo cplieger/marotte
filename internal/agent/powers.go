@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/powers"
 )
@@ -469,7 +470,8 @@ func powerName(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return name, true
 }
 
-// writePowerErr maps an unknown name to 404, a kiro-cli refusal to its own sentence, anything else to a generic 502.
+// writePowerErr maps an unknown name to 404, a kiro-cli refusal to a fixed sentence naming its verb (kiro-cli's output
+// is logged at Debug only), anything else to a generic 502.
 func writePowerErr(w http.ResponseWriter, err error) {
 	if errors.Is(err, powers.ErrUnknownPower) {
 		httpreply.NotFound(w, "no such power in the catalogue")
@@ -480,7 +482,10 @@ func writePowerErr(w http.ResponseWriter, err error) {
 		return
 	}
 	if cliErr, ok := errors.AsType[*powers.CLIError](err); ok {
-		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(cliErr.Message))
+		slog.Warn("powers: kiro-cli refused", "verb", cliErr.Verb)
+		slog.Debug("powers: kiro-cli output", "verb", cliErr.Verb, "output", logsafe.Field(cliErr.Message))
+		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
+			httpreply.ErrorJSON("kiro-cli could not "+cliErr.Verb+" the power."))
 		return
 	}
 	slog.Warn("powers op failed", "error", err)

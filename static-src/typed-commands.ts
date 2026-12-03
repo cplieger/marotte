@@ -181,10 +181,10 @@ async function editContextNotices(chatID: string, form: ContextForm): Promise<vo
   }
 }
 
-/** A batch line, naming its path when the message does not (marotte's own refusals name none). */
+/** A batch line, labelled with its own path: a message mentioning a path names no line by it ("/" is in every one). */
 function lineText(line: { path?: string; message: string }): string {
   const path = line.path ?? "";
-  return path === "" || line.message.includes(path) ? line.message : `${path}: ${line.message}`;
+  return path === "" ? line.message : `${path}: ${line.message}`;
 }
 
 /** `/context show`'s answer: the pinned paths as they were added, a missing one marked, past SHOWN_PINS counted. */

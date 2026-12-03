@@ -62,8 +62,8 @@ type kasConfigChoice struct {
 }
 
 type configTemplateAssembly struct {
-	// servedIDs is every model id the template offers, hidden ones included, which Models drops.
-	servedIDs          []string
+	// advertised is every model the template offers, hidden ones included, which Models drops.
+	advertised         []marotte.SessionModel
 	response           marotte.ConfigTemplateResponse
 	modelOptionPresent bool
 }
@@ -78,7 +78,7 @@ func (rt *Runtime) handleConfigTemplate(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	// No early return: a template outage still serves the live catalog.
 	out := readTemplate(cctx, u)
-	rt.catalog.setTemplate(out.response.Models)
+	rt.catalog.setTemplate(out.advertised)
 	modes, models, stamp := rt.catalog.modesModelsStamped()
 	if len(modes) > 0 {
 		out.response.Modes = modes
@@ -118,24 +118,27 @@ func (rt *Runtime) servedModels(ctx context.Context) ([]marotte.SessionModel, bo
 	}
 	cctx, cancel := context.WithTimeout(ctx, configTemplateTimeout)
 	defer cancel()
-	out := withCatalogVerdict(readTemplate(cctx, rt.engine))
-	rt.catalog.setTemplate(out.Models)
+	read := readTemplate(cctx, rt.engine)
+	rt.catalog.setTemplate(read.advertised)
+	out := withCatalogVerdict(read)
 	return out.Models, out.Catalog == marotte.CatalogReady
 }
 
 // ServedModelIDs is every model id the account is advertised, the ones the picker hides included, from the live
-// catalog, else the template; false when neither has a catalog to read.
+// catalog, else the template read within doorCatalogWait; false when neither answers. The session door and
+// Settings both judge a saved model by it, so they agree, and neither waits on a slow template.
 func (rt *Runtime) ServedModelIDs(ctx context.Context) ([]string, bool) {
 	if ids := rt.catalog.servedIDs(); len(ids) > 0 {
 		return ids, true
 	}
-	cctx, cancel := context.WithTimeout(ctx, configTemplateTimeout)
+	cctx, cancel := context.WithTimeout(ctx, doorCatalogWait)
 	defer cancel()
 	out := readTemplate(cctx, rt.engine)
+	rt.catalog.setTemplate(out.advertised)
 	if withCatalogVerdict(out).Catalog != marotte.CatalogReady {
 		return nil, false
 	}
-	return out.servedIDs, true
+	return sessionModelIDs(out.advertised), true
 }
 
 // sessionModelIDs is the non-empty ids of models, in order.
@@ -240,8 +243,10 @@ func templateToResponse(tpl *kasConfigTemplate) *configTemplateAssembly {
 		case marotte.ConfigOptionModel:
 			out.modelOptionPresent = true
 			_ = json.Unmarshal(opt.CurrentValue, &out.response.DefaultModel) // string; ignore non-string
-			out.response.Models = flattenTemplateModels(opt.Options)
-			out.servedIDs = templateModelIDs(opt.Options)
+			out.advertised = flattenTemplateModels(opt.Options)
+			out.response.Models = slices.DeleteFunc(slices.Clone(out.advertised), func(m marotte.SessionModel) bool {
+				return modeltext.Hidden(m.Description)
+			})
 		case marotte.ConfigOptionOutputStyle:
 			out.response.OutputStyles = templateOutputStyles(opt.Options)
 		}
@@ -261,21 +266,8 @@ func templateOutputStyles(choices []kasConfigChoice) []marotte.OutputStyle {
 	return out
 }
 
-// templateModelIDs is every model id the select's choices offer, flat or grouped, hidden ones included.
-func templateModelIDs(choices []kasConfigChoice) []string {
-	var out []string
-	for i := range choices {
-		if c := &choices[i]; len(c.Options) > 0 {
-			out = append(out, templateModelIDs(c.Options)...)
-		} else if c.Value != "" {
-			out = append(out, c.Value)
-		}
-	}
-	return out
-}
-
-// flattenTemplateModels converts the model select's choices (flat or grouped)
-// into the domain catalog, dropping hidden-tagged entries.
+// flattenTemplateModels converts the model select's choices (flat or grouped) into the domain catalog, hidden-tagged
+// entries included.
 func flattenTemplateModels(choices []kasConfigChoice) []marotte.SessionModel {
 	out := make([]marotte.SessionModel, 0, len(choices))
 	for i := range choices {
@@ -284,7 +276,7 @@ func flattenTemplateModels(choices []kasConfigChoice) []marotte.SessionModel {
 			out = append(out, flattenTemplateModels(c.Options)...)
 			continue
 		}
-		if c.Value == "" || modeltext.Hidden(c.Description) {
+		if c.Value == "" {
 			continue
 		}
 		out = append(out, c.Meta.SessionModel(c.Value, c.Name, c.Description))

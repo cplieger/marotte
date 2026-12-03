@@ -81,7 +81,9 @@ func (l signinLink) hostCallback(method string) (answer func(context.Context) (j
 	}
 	return func(ctx context.Context) (json.RawMessage, *marotte.RPCError) {
 		rep := l.vault.Answer(ctx, id)
-		l.asks.answered(rep.Refusal)
+		if !rep.Replaced {
+			l.asks.answered(rep.Refusal)
+		}
 		return rep.Result, rep.Err
 	}, true
 }

@@ -31,13 +31,19 @@ type entryError struct {
 const recordMaxBytes = kasFileMaxBytes
 
 // readRecord reads mcp.json, bounded; ok is false when there is no record to load: none, or one that is no regular
-// file or is over the cap, moved aside like a corrupt record, so a FIFO planted at the name never blocks boot.
+// file, moved aside like a corrupt record, so a FIFO planted at the name never blocks boot, or one over the cap,
+// left in place with recordOversized set.
 func (s *Store) readRecord() (raw []byte, ok bool, err error) {
 	raw, err = filesafe.ReadBounded(context.Background(), s.path, recordMaxBytes)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return nil, false, nil
-	case errors.Is(err, filesafe.ErrNotRegular) || errors.Is(err, filesafe.ErrFileTooLarge):
+	case errors.Is(err, filesafe.ErrFileTooLarge):
+		slog.Error("mcp: mcp.json is over its size cap; it and KAS's file are left as they are and MCP changes are refused until it is shrunk",
+			"path", s.path, "limit", recordMaxBytes)
+		s.recordOversized = true
+		return nil, false, nil
+	case errors.Is(err, filesafe.ErrNotRegular):
 		s.moveAside(err)
 		return nil, false, nil
 	case err != nil:
@@ -260,7 +266,7 @@ func (s *Store) identicalAside(raw []byte) (string, bool) {
 		if info, iErr := e.Info(); iErr != nil || info.Size() != int64(len(raw)) {
 			continue
 		}
-		if got, rErr := os.ReadFile(path); rErr == nil && bytes.Equal(got, raw) {
+		if got, rErr := filesafe.ReadBounded(context.Background(), path, int64(len(raw))); rErr == nil && bytes.Equal(got, raw) {
 			return path, true
 		}
 	}

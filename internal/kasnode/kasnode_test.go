@@ -234,6 +234,43 @@ func TestCompileCacheFolder_NamesTheFolderUnderTMPDIRsRealPath(t *testing.T) {
 	}
 }
 
+// A parent replaced while the folder is judged leaves the folder and its ancestry checked in different trees: refused.
+func TestCompileCacheFolder_RefusesAParentReplacedDuringTheCheck(t *testing.T) {
+	root := t.TempDir()
+	tmp := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	orig := afterLeafCheck
+	t.Cleanup(func() { afterLeafCheck = orig })
+	afterLeafCheck = func() {
+		if err := os.Rename(filepath.Join(root, "a"), filepath.Join(root, "a-old")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(tmp, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if dir, ok := compileCacheFolder([]string{"TMPDIR=" + tmp}, os.Geteuid()); ok {
+		t.Errorf("compileCacheFolder accepted %s after its parent was replaced during the check", dir)
+	}
+}
+
+// An ancestry refused before the folder exists gets no folder made in it.
+func TestCompileCacheFolder_MakesNoFolderUnderARefusedAncestry(t *testing.T) {
+	shared := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	dir, ok := compileCacheFolder([]string{"TMPDIR=" + shared}, os.Geteuid())
+	if _, err := os.Lstat(dir); ok || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("compileCacheFolder = %v and made %s (%v), want refused with no folder", ok, dir, err)
+	}
+}
+
 func TestCompileCacheFolder_DefaultsToTmp(t *testing.T) {
 	for _, environ := range [][]string{nil, {"TMPDIR="}} {
 		if dir, _ := compileCacheFolder(environ, os.Geteuid()); dir != cacheFolder("/tmp") {

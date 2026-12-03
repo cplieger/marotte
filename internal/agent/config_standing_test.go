@@ -116,6 +116,9 @@ func TestConfigStanding_RefetchesOnPushAndBroadcastsOnChange(t *testing.T) {
 func TestConfigStanding_AnAnnouncedRescanBroadcastsAnEqualRead(t *testing.T) {
 	t.Parallel()
 	f := newStandingFixture(t)
+	var tick atomic.Int64
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	f.c.now = func() time.Time { return base.Add(time.Duration(tick.Add(1)) * time.Second) }
 	f.answer(standingReply())
 	f.refetch()
 	before := f.c.response().Loaded.ReadAt
@@ -124,8 +127,8 @@ func TestConfigStanding_AnAnnouncedRescanBroadcastsAnEqualRead(t *testing.T) {
 	if n := f.broadcasts.Load(); n != 2 {
 		t.Errorf("broadcasts after an announced rescan with equal keys = %d, want 2", n)
 	}
-	if got := f.c.response().Loaded.ReadAt; got.Before(before) {
-		t.Errorf("read_at = %v after the rescan, want no earlier than %v", got, before)
+	if got := f.c.response().Loaded.ReadAt; !got.After(before) {
+		t.Errorf("read_at = %v after the rescan, want later than %v", got, before)
 	}
 	f.refetch()
 	if n := f.broadcasts.Load(); n != 2 {
@@ -164,6 +167,65 @@ func TestConfigStanding_AFailedReadKeepsTheAnnouncedRescan(t *testing.T) {
 				t.Errorf("broadcasts after the next equal read = %d, want 2", n)
 			}
 		})
+	}
+}
+
+// A rescan announced once, whose read fails, is retried by the service itself: no second announcement or page read
+// is needed for the recovered read to publish, at a read_at later than the previous read's.
+func TestConfigStanding_AFailedAnnouncedRescanRetriesUntilItLands(t *testing.T) {
+	t.Parallel()
+	f := newStandingFixture(t)
+	var tick atomic.Int64
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	f.c.now = func() time.Time { return base.Add(time.Duration(tick.Add(1)) * time.Second) }
+	f.c.retryMin, f.c.retryMax = time.Millisecond, 4*time.Millisecond
+	f.answer(standingReply())
+	f.refetch()
+	before := f.c.response().Loaded.ReadAt
+	f.mu.Lock()
+	f.fail = context.DeadlineExceeded
+	f.mu.Unlock()
+
+	f.c.scanMoved()
+	deadline := time.Now().Add(5 * time.Second)
+	for f.fetches.Load() < 4 {
+		if time.Now().After(deadline) {
+			t.Fatalf("fetches = %d after a failed announced read, want retries", f.fetches.Load())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	f.mu.Lock()
+	f.fail = nil
+	f.mu.Unlock()
+	for f.broadcasts.Load() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("the recovered read never published the announced rescan")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if got := f.c.response().Loaded.ReadAt; !got.After(before) {
+		t.Errorf("read_at = %v after the rescan landed, want later than %v", got, before)
+	}
+	n := f.fetches.Load()
+	time.Sleep(20 * time.Millisecond)
+	if got := f.fetches.Load(); got != n {
+		t.Errorf("fetches went on from %d to %d after the rescan landed, want no more retries", n, got)
+	}
+}
+
+// A failed read with no announced rescan owes nothing, so it schedules no retry.
+func TestConfigStanding_AFailedUnannouncedReadSchedulesNoRetry(t *testing.T) {
+	t.Parallel()
+	f := newStandingFixture(t)
+	f.c.retryMin, f.c.retryMax = time.Millisecond, time.Millisecond
+	f.mu.Lock()
+	f.fail = errors.New("timed out")
+	f.mu.Unlock()
+	f.refetch()
+	time.Sleep(20 * time.Millisecond)
+	if n := f.fetches.Load(); n != 1 {
+		t.Errorf("fetches = %d, want 1", n)
 	}
 }
 

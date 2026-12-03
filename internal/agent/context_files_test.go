@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -147,6 +148,58 @@ func TestEditContext_RemoveSendsTheStoredPath(t *testing.T) {
 	}
 }
 
+// With a pin stored under two spellings, each remove takes the spelling it names, and a batch naming both removes both.
+func TestEditContext_RemoveTellsTwoSpellingsApart(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		remove []string
+		want   []string
+	}{
+		{"the relative one", []string{"docs/a.md"}, []string{"docs/a.md"}},
+		{"the absolute one", []string{"/tmp/work/docs/a.md"}, []string{"/tmp/work/docs/a.md"}},
+		{"both in one batch", []string{"/tmp/work/docs/a.md", "docs/a.md"}, []string{"/tmp/work/docs/a.md", "docs/a.md"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			br := newFakeBridge()
+			contextStore(br, "docs/a.md", "/tmp/work/docs/a.md")
+			h, cs := botRuntime(t, br)
+			seedModeChat(t, cs, "c1", false, true)
+
+			res := editContext(t, h, marotte.EditContextCommand{Subcommand: "remove", Paths: tc.remove})
+
+			for i, want := range tc.want {
+				if i >= len(res.Lines) || res.Lines[i].Message != "Removed '"+want+"' from context" {
+					t.Errorf("lines = %+v, want %q removed at %d", res.Lines, want, i)
+				}
+			}
+		})
+	}
+}
+
+// A remove whose list read fails sends nothing and says so, never a guessed spelling.
+func TestEditContext_RemoveAfterAFailedListSendsNothing(t *testing.T) {
+	br := newFakeBridge()
+	var removes int
+	br.setOnCall(func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method != marotte.MethodSessionContext {
+			return nil, nil, false
+		}
+		if p["subcommand"] == marotte.SessionContextRemove {
+			removes++
+		}
+		raw, _ := json.Marshal(marotte.SessionContextResult{})
+		return raw, nil, true
+	})
+	h, cs := botRuntime(t, br)
+	seedModeChat(t, cs, "c1", false, true)
+
+	res := editContext(t, h, marotte.EditContextCommand{Subcommand: "remove", Paths: []string{"docs/a.md"}})
+
+	if removes != 0 || len(res.Lines) != 1 || res.Lines[0].Success || res.Lines[0].Message != contextListFailed {
+		t.Errorf("removes = %d, lines = %+v; want none sent and the list failure", removes, res.Lines)
+	}
+}
+
 // A draft has no role to open a session on, and the start that would make it a Bot cannot overtake an edit refused here.
 func TestEditContext_RefusesADraftBot(t *testing.T) {
 	br := newFakeBridge()
@@ -187,6 +240,9 @@ func TestEditContext_AnUnreadableRecordIsNotNotFound(t *testing.T) {
 
 	if code, _, _ := command.StatusOf(err); code != http.StatusServiceUnavailable || !errors.Is(err, errChatUnreadable) {
 		t.Errorf("err = %v (status %d), want errChatUnreadable at 503", err, code)
+	}
+	if strings.Contains(err.Error(), "chat header unreadable") {
+		t.Errorf("err = %v, want the storage cause kept out of the answer", err)
 	}
 }
 

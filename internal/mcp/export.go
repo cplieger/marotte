@@ -182,11 +182,50 @@ func changesRecipient(prev, next *Server) bool {
 	}
 	switch next.Transport {
 	case TransportStdio:
-		return strings.TrimSpace(prev.Command) != strings.TrimSpace(next.Command) || !slices.Equal(prev.Args, next.Args)
+		return changesProgram(prev, next)
 	case transportRegistry:
 		return strings.TrimSpace(prev.Name) != strings.TrimSpace(next.Name)
 	}
 	return changesOrigin(prev.URL, next.URL)
+}
+
+// changesProgram reports whether next runs a different program than prev: the command and arguments as rendered, and
+// the value of each server variable they reference, PATH included for a bare command, since KAS expands them before
+// it spawns (envrefs.go). A masked value in next stands for prev's.
+func changesProgram(prev, next *Server) bool {
+	if prev.Command != next.Command || !slices.Equal(prev.Args, next.Args) {
+		return true
+	}
+	names := map[string]bool{}
+	for _, field := range append([]string{next.Command}, next.Args...) {
+		for _, m := range kasPlaceholder.FindAllStringSubmatch(field, -1) {
+			if m[1] == "" {
+				names[m[2]] = true
+			}
+		}
+	}
+	if !strings.ContainsRune(next.Command, '/') {
+		names["PATH"] = true
+	}
+	resolved := mergeSecrets(next.Env, prev.Env)
+	for name := range names {
+		was, wasSet := envValue(prev.Env, name)
+		now, nowSet := envValue(resolved, name)
+		if was != now || wasSet != nowSet {
+			return true
+		}
+	}
+	return false
+}
+
+// envValue is the value env declares for name, and whether it declares one.
+func envValue(env []keyPair, name string) (string, bool) {
+	for _, kv := range env {
+		if kv.Name == name {
+			return kv.Value, true
+		}
+	}
+	return "", false
 }
 
 // remoteClass folds http and sse into one: KAS's file names the same URL for both and negotiates which itself
@@ -205,6 +244,10 @@ func recipientLabel(next *Server) string {
 		return "a new command"
 	case transportRegistry:
 		return "another registry server"
+	}
+	u, err := url.Parse(strings.TrimSpace(next.URL))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "a new address"
 	}
 	return originLabel(next.URL)
 }

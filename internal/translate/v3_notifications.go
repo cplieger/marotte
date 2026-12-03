@@ -189,17 +189,16 @@ const mcpAuthTypeOAuth = "oauth"
 // endpoint answered <status>)" (describeAnswer, through describeConnectFailure), when the answer carries no OAuth
 // error or a passing one, or the endpoint's bare error code when it sent no description (OAuthError.fromResponse).
 // The kascap refresh-refusal census pins the sentence.
-var (
-	refreshRefusedRe = regexp.MustCompile(`could not be refreshed \(token endpoint answered (4\d\d)\)`)
-	oauthErrorCodeRe = regexp.MustCompile(`^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$`)
-)
+var refreshRefusedRe = regexp.MustCompile(`could not be refreshed \(token endpoint answered (4\d\d)\)`)
 
 // retryableRefreshStatuses are the 4xx answers a later retry can clear.
 var retryableRefreshStatuses = []string{"408", "425", "429"}
 
-// passingOAuthErrors are the OAuth error codes KAS keeps the saved sign-in through, and the ones naming the configured
-// client rather than the sign-in (RFC 6749 section 5.2), which signing in again does not cure.
-var passingOAuthErrors = []string{"server_error", "temporarily_unavailable", "invalid_client", "unauthorized_client"}
+// savedSignInRefusals are the bare OAuth error codes that refuse the saved sign-in itself, which only signing in again
+// cures: a refused or expired grant (RFC 6749 section 5.2 invalid_grant), a rejected token (RFC 6750 section 3.1
+// invalid_token) and a denied authorization (RFC 6749 section 4.1.2.1 access_denied). Any other code names the
+// configuration or a passing outage, so the server stays failed with it as the reason.
+var savedSignInRefusals = []string{"invalid_grant", "invalid_token", "access_denied"}
 
 // waitsForSignIn reports whether KAS wants this failed server signed in again: it sent an authorization URL, or it
 // refused the saved sign-in of a server it signs in through OAuth, which no retry cures.
@@ -212,7 +211,7 @@ func (s *v3MCPServer) refusedSavedSignIn() bool {
 	if m := refreshRefusedRe.FindStringSubmatch(msg); m != nil {
 		return !slices.Contains(retryableRefreshStatuses, m[1])
 	}
-	return oauthErrorCodeRe.MatchString(msg) && !slices.Contains(passingOAuthErrors, msg)
+	return slices.Contains(savedSignInRefusals, msg)
 }
 
 // v3MCPPrompt mirrors one prompt entry in a connected server's status. promptName is the MCP

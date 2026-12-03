@@ -366,15 +366,14 @@ func skillRow(root fs.FS, prefix, name, skills string, guard pathGuard) (KiroDoc
 		return KiroDoc{}, false
 	}
 	manifest := dir + "/SKILL.md"
-	data, _, rErr := readGuardedFS(root, manifest, guard)
+	data, _, modified, rErr := readGuardedFS(root, manifest, guard)
 	if rErr != nil && !holdsFiles(root, dir, guard) {
 		return KiroDoc{}, false
 	}
 	fm := steering.Parse(data)
-	stamped := manifest
 	if rErr != nil {
-		// No manifest to stamp; adding one moves the directory's mtime.
-		stamped = dir
+		// No manifest to stamp; adding one moves the directory's mtime, read from the directory judged.
+		modified = dirStamp(root, dir, v.resolved)
 	}
 	// A DECLARED mode only, never steering.Parse's "always" default: KAS's skill schema declares
 	// no `inclusion`, so the default badged every skill always-loaded. A declared `manual` or
@@ -391,7 +390,7 @@ func skillRow(root fs.FS, prefix, name, skills string, guard pathGuard) (KiroDoc
 		Inclusion:        inclusion,
 		SteeringOverride: fm.SteeringOverride,
 		KASRefusal:       skillRefusal(rErr, &fm),
-		ModifiedAt:       modTime(root, stamped),
+		ModifiedAt:       modified,
 		// The delete removes the directory, so a linked directory is what must not offer it.
 		DeleteProtected: v.deleteProtected,
 	}, true
@@ -427,13 +426,20 @@ func skillRefusal(rErr error, fm *steering.FrontMatter) string {
 }
 
 // modTime is name's mtime in UTC, or nil when the stat fails or reports no time.
-func modTime(root fs.FS, name string) *time.Time {
-	fi, err := fs.Stat(root, name)
-	if err != nil || fi.ModTime().IsZero() {
+// dirStamp is the mtime of the directory a verdict resolved to, never of a name looked up again; a nil guard's
+// verdict has no resolved path, so the name is stat'd in root.
+func dirStamp(root fs.FS, dir, resolved string) *time.Time {
+	var fi fs.FileInfo
+	var err error
+	if resolved != "" {
+		fi, err = os.Lstat(resolved)
+	} else {
+		fi, err = fs.Stat(root, dir)
+	}
+	if err != nil {
 		return nil
 	}
-	t := fi.ModTime().UTC()
-	return &t
+	return stamp(fi)
 }
 
 // holdsFiles reports whether a manifest-less skill directory is a broken skill to repair or
@@ -461,17 +467,12 @@ func scanDocsAgents(ctx context.Context, root fs.FS, prefix string, guard pathGu
 			return sc
 		}
 		base, file, twin := a.Base, a.File, agentTwin(a.File)
-		data, verdict, rErr := readGuardedFS(root, "agents/"+file, guard)
+		data, verdict, modified, rErr := readGuardedFS(root, "agents/"+file, guard)
 		if rErr != nil {
 			slog.Warn("kiro docs: read agent", "name", logsafe.Field(file), "error", logsafe.Field(rErr.Error()))
 			data = nil
 		}
 		fm, refusal := agentFields(file, data)
-		// A target the guard refuses is not stat'd either: its time is metadata of the refused file.
-		var modified *time.Time
-		if verdict.allowed {
-			modified = modTime(root, "agents/"+file)
-		}
 		kept := sc.add(&KiroDoc{
 			Category:    catAgent,
 			Name:        cmp.Or(fm.Name, base),
@@ -604,7 +605,7 @@ func scanDocsHooks(ctx context.Context, root fs.FS, prefix string, guard pathGua
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") || strings.ContainsRune(e.Name(), 0) {
 			continue
 		}
-		data, verdict, rErr := readGuardedFS(root, "hooks/"+e.Name(), guard)
+		data, verdict, _, rErr := readGuardedFS(root, "hooks/"+e.Name(), guard)
 		if rErr != nil {
 			slog.Warn("kiro docs: read hook", "name", logsafe.Field(e.Name()), "error", logsafe.Field(rErr.Error()))
 			continue
@@ -672,7 +673,7 @@ func scanDocsPrompts(ctx context.Context, root fs.FS, prefix string, guard pathG
 		if e.IsDir() || !isMarkdownEntry(e) {
 			continue
 		}
-		data, verdict, rErr := readGuardedFS(root, "prompts/"+e.Name(), guard)
+		data, verdict, _, rErr := readGuardedFS(root, "prompts/"+e.Name(), guard)
 		if rErr != nil {
 			slog.Warn("kiro docs: read prompt", "name", e.Name(), "error", rErr)
 			continue
@@ -762,7 +763,7 @@ func (w *mdWalker) step(p string, d fs.DirEntry, walkErr error) error {
 	if !isMarkdownEntry(d) {
 		return nil
 	}
-	data, verdict, err := readGuardedFS(w.root, p, w.guard)
+	data, verdict, _, err := readGuardedFS(w.root, p, w.guard)
 	if err != nil {
 		slog.Warn("kiro docs: read", "category", w.category, "path", logsafe.Field(p), "error", logsafe.Field(err.Error()))
 		return nil

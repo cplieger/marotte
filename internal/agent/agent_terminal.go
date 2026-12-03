@@ -601,9 +601,11 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 		}
 		dir = abs
 	}
-	if home := at.kiroHome(); policyfile.RefusedShellCommand(policyfile.ShellCommand{
+	home := at.kiroHome()
+	run, refused := policyfile.GuardShellCommand(policyfile.ShellCommand{
 		KiroHome: home, Cwd: dir, Line: params.Command, Args: params.Args,
-	}) {
+	})
+	if refused {
 		at.failCreate(ctx, chatID, origin, msg, params.Command, permissionFilesRefusal(home))
 		return
 	}
@@ -616,7 +618,7 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 	// the AfterFunc re-attaches shutdown.
 	cmdCtx, cmdCancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(at.lifecycle.shutdownCtx, cmdCancel)
-	cmd := agentCommand(cmdCtx, params.Command, params.Args, dir, params.Env)
+	cmd := agentCommand(cmdCtx, run.Line, run.Args, dir, params.Env)
 	// Own session, so a group or session id read inside the command names only its tree, never
 	// marotte's, and teardown signals the whole session. Headless, so no controlling tty to take.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

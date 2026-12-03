@@ -804,6 +804,17 @@ function paintDefaultModel(): void {
   pin.hidden = file === "";
 }
 
+/** Whether the catalog now disagrees with the server's verdict on the saved default: a model judged not offered
+ *  that the catalog lists, or one judged offered that a non-empty catalog lacks. */
+function defaultModelVerdictStale(): boolean {
+  const { model, unavailable } = defaultModelShown;
+  const models = getCachedModels();
+  if (defaultModelPending !== null || model === "" || models.length === 0) {
+    return false;
+  }
+  return unavailable === models.some((m) => m.model_id === model);
+}
+
 /** Adopt a read's saved default and the workspace's pin, unless a newer read or write superseded it. */
 function adoptDefaultModel(gen: number, payload: KiroSettingsPayload | null): void {
   if (gen !== defaultModelGen || payload === null || defaultModelPending !== null) {
@@ -833,14 +844,20 @@ function initDefaultModelControl(): void {
   if (select === null) {
     return;
   }
-  onBus(BUS_CATALOG_MODELS, paintDefaultModel);
+  // A changed catalog can offer or withdraw the saved model, so the server judges it again (loadDefaultModel).
+  onBus(BUS_CATALOG_MODELS, () => {
+    paintDefaultModel();
+    if (defaultModelVerdictStale()) {
+      loadDefaultModel();
+    }
+  });
   select.addEventListener("change", () => {
     const model = select.value;
     showSaving(DEFAULT_MODEL_KEY);
     const write = ++defaultModelWrites;
     defaultModelPending = model;
     // A read already in flight answers from before this write.
-    defaultModelGen++;
+    const genAtWrite = ++defaultModelGen;
     let reason = "";
     void setDefaultModel
       .dispatch(
@@ -857,6 +874,10 @@ function initDefaultModelControl(): void {
           return;
         }
         defaultModelPending = null;
+        // A read started during the write (settings_updated) was dropped or answers from either side of it, so
+        // none is adopted and one sent now is the authority: another tab may have saved after this write.
+        const readDuringWrite = defaultModelGen !== genAtWrite;
+        defaultModelGen++;
         if (r === null) {
           showError(DEFAULT_MODEL_KEY, reason);
           // A refusal leaves kiro-cli's value, and a workspace pin found meanwhile disables the row.
@@ -866,6 +887,9 @@ function initDefaultModelControl(): void {
         defaultModelShown = { model, pin: "", unavailable: false };
         paintDefaultModel();
         showSaved(DEFAULT_MODEL_KEY);
+        if (readDuringWrite) {
+          loadDefaultModel();
+        }
       });
   });
 }
@@ -903,6 +927,9 @@ let togglesGen = 0;
  *  settings` spawn. */
 let togglesAC: AbortController | null = null;
 
+/** The switches a successful read has painted, which a failed read leaves alone. */
+const togglesRead = new WeakSet<HTMLInputElement>();
+
 export function initExperimentalToggles(): void {
   const inputs = experimentalFlags.map((flag) => maybeEl<HTMLInputElement>(flag.inputID));
   // The Default model row rides the same read.
@@ -921,8 +948,12 @@ export function initExperimentalToggles(): void {
       const values = payload?.settings ?? {};
       for (let i = 0; i < experimentalFlags.length; i++) {
         const input = inputs[i] ?? null;
-        if (input === null) {
+        // A failed read keeps a value an earlier read painted: its default would present a guess as saved.
+        if (input === null || (payload === null && togglesRead.has(input))) {
           continue;
+        }
+        if (payload !== null) {
+          togglesRead.add(input);
         }
         // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
         const flag = experimentalFlags[i]!;

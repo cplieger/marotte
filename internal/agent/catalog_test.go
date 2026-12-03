@@ -9,6 +9,25 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
+// The picker list drops what the picker hides while the served ids keep it, and both follow one install, so a later
+// catalog update moves the entitlement with the picker.
+func TestCatalog_SetModelsMovesThePickerAndTheServedIdsTogether(t *testing.T) {
+	t.Parallel()
+	c := &catalog{}
+	c.SetModels([]marotte.SessionModel{{ID: "a"}, {ID: "b"}, {ID: "old", Description: "[Deprecated] retired"}})
+	c.SetModels([]marotte.SessionModel{{ID: "b"}, {ID: "c"}, {ID: "legacy", Description: "[Legacy] v1"}})
+
+	c.mu.Lock()
+	picker := sessionModelIDs(c.models)
+	c.mu.Unlock()
+	if !slices.Equal(picker, []string{"b", "c"}) {
+		t.Errorf("picker = %v, want [b c]", picker)
+	}
+	if got := c.servedIDs(); !slices.Equal(got, []string{"b", "c", "legacy"}) {
+		t.Errorf("served = %v, want [b c legacy]", got)
+	}
+}
+
 func TestCatalog_AnEmptyListIsNotAnEmptyCatalog(t *testing.T) {
 	t.Parallel()
 	// session/load omits the catalog routinely and modes have no repair channel, so empty must not overwrite.

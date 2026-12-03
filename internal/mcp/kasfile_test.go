@@ -635,6 +635,27 @@ func TestNew_BootsOverAFIFOAtEitherConfigName(t *testing.T) {
 	}
 }
 
+// A FIFO planted at the record's name after boot fails the next save instead of holding its write turn forever.
+func TestPersist_AFIFOAtTheRecordAfterBootFailsTheSave(t *testing.T) {
+	s, _ := newIsolatedStore(t)
+	if err := syscall.Mkfifo(s.path, 0o600); err != nil {
+		t.Fatalf("mkfifo: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Create(t.Context(), &Server{Transport: TransportStdio, Name: "x", Command: "c", Enabled: true})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errPersistWrite) {
+			t.Errorf("Create over a FIFO record = %v, want errPersistWrite", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Create blocked on a FIFO at the record's name")
+	}
+}
+
 // A refusal of one file state is reported at Error once; a changed file is reported again.
 func TestReadKASDoc_RefusalOfOneFileStateIsLoggedOnce(t *testing.T) {
 	dir := t.TempDir()

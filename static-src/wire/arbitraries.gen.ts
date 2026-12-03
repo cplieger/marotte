@@ -1172,7 +1172,6 @@ const arbModel = fc.letrec<{
       reason: fc.string(),
       exit: fc.string(),
       cause: fc.string(),
-      last_line: fc.string(),
     },
     { requiredKeys: ["at", "reason"] },
   ),

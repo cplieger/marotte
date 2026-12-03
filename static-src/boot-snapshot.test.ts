@@ -41,6 +41,7 @@ import { isWakingRow } from "./waking-rows.js";
 
 const DB_NAME = "marotte-boot";
 const STORE_NAME = "snapshot";
+const DB_VERSION = 2;
 const RECORD_KEY = "current";
 
 /** The record's own bounds, restated so a fixture can be sized to fall on a known side
@@ -214,9 +215,11 @@ async function withStore(
   fn: (store: IDBObjectStore) => IDBRequest,
 ): Promise<void> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
-      req.result.createObjectStore(STORE_NAME);
+      if (!req.result.objectStoreNames.contains(STORE_NAME)) {
+        req.result.createObjectStore(STORE_NAME);
+      }
     };
     req.onsuccess = () => {
       resolve(req.result);
@@ -259,6 +262,38 @@ afterEach(() => {
 });
 
 describe("readBootSnapshot", () => {
+  // A record written before `context_pct` became optional holds an unmeasured zero, so the version upgrade drops it
+  // rather than decode it.
+  it("drops a record an older store version wrote", async () => {
+    _resetForTest();
+    await new Promise<void>((resolve, reject) => {
+      const del = indexedDB.deleteDatabase(DB_NAME);
+      del.onsuccess = () => {
+        resolve();
+      };
+      del.onerror = () => {
+        reject(new Error("delete failed"));
+      };
+    });
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        req.result
+          .createObjectStore(STORE_NAME)
+          .put({ tabs: [], chats: [], window: null }, RECORD_KEY);
+      };
+      req.onsuccess = () => {
+        req.result.close();
+        resolve();
+      };
+      req.onerror = () => {
+        reject(new Error("open failed"));
+      };
+    });
+
+    expect(await readBootSnapshot()).toBeNull();
+  });
+
   it("resolves null when this screen has never been captured", async () => {
     expect(await readBootSnapshot()).toBeNull();
   });

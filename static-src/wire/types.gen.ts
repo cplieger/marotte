@@ -1378,11 +1378,6 @@ export interface EngineExit {
    * relay_write_timeout; "" when they prove none.
    */
   cause?: string;
-  /**
-   * LastLine is the newest stderr line naming Cause, credentials redacted, sanitized to one line and capped; ""
-   * when Cause is.
-   */
-  last_line?: string;
 }
 
 /** EngineRestart is whether a restart is pending and what it would apply. */

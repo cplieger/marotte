@@ -61,7 +61,8 @@ type defaultModelSource interface {
 	// DefaultModel is the model a new chat opens on ("" for Kiro's own default) and the workspace file pinning it,
 	// relative to the workspace; file is "" when the workspace pins none.
 	DefaultModel() (model, file string)
-	// ServedModelIDs is the model ids GET /api/config-template lists, false when no list is known.
+	// ServedModelIDs is every model id the account is advertised, hidden ones included, as the session door judges
+	// a saved model; false when no list is known within the door's short wait.
 	ServedModelIDs(ctx context.Context) ([]string, bool)
 }
 

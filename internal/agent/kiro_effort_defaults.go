@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"path/filepath"
@@ -235,6 +236,10 @@ func (w *effortDefaultsWriter) remember(ctx context.Context, fields modelDefault
 	var global map[string]json.RawMessage
 	if err == nil && raw != nil {
 		err = json.Unmarshal(raw, &global)
+		// A JSON null decodes into a nil map without error, yet is no object of saved levels.
+		if err == nil && global == nil {
+			err = errors.New(kiroModelDefaultsKey + " is null, not an object")
+		}
 	}
 	if err != nil {
 		slog.Warn("effort default not saved: kiro-cli's saved defaults could not be read", "model", pick.model,
@@ -257,8 +262,8 @@ func (w *effortDefaultsWriter) remember(ctx context.Context, fields modelDefault
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), effortWriteTimeout)
 	defer cancel()
 	if out, err := w.run.Run(ctx, "settings", "--global", kiroModelDefaultsKey, string(value)); err != nil {
-		slog.Warn("effort default not saved", "model", pick.model, "level", pick.level,
-			"error", logsafe.Field(err.Error()), "output", logsafe.Field(string(out)))
+		slog.Warn("effort default not saved", "model", pick.model, "level", pick.level, "error", logsafe.Field(err.Error()))
+		slog.Debug("effort default write output", "model", pick.model, "output", logsafe.Field(string(out)))
 		return false
 	}
 	return true

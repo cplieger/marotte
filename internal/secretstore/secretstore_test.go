@@ -296,6 +296,49 @@ func TestOpenRemovesMovedAsideCopies(t *testing.T) {
 	}
 }
 
+// Operator files beside the store that only resemble a moved-aside copy survive the open.
+func TestOpenKeepsUnrelatedCorruptLookingSiblings(t *testing.T) {
+	dir := t.TempDir()
+	keep := []string{fileName + ".corruption-notes", fileName + ".corrupt.notes", fileName + ".corrupt-dir"}
+	for _, name := range keep[:2] {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, keep[2]), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, fileName+".corrupt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(dir); err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	for _, name := range append(keep, fileName+".corrupt") {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s after open: %v, want it kept", name, err)
+		}
+	}
+}
+
+// A grant-holding file the open cannot delete fails the open, so no store serves beside it.
+func TestOpenFailsWhenACorruptFileCannotBeRemoved(t *testing.T) {
+	for name, seed := range map[string]string{"the live store": fileName, "a moved-aside copy": fileName + ".corrupt"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, seed), []byte(`{"secrets":{"kiro.mcp.a.tokens":"eA==`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			orig := removeFile
+			t.Cleanup(func() { removeFile = orig })
+			removeFile = func(string) error { return errors.New("read-only filesystem") }
+			if s, err := New(dir); err == nil || s != nil {
+				t.Errorf("New() = %v, %v; want an error and no store", s, err)
+			}
+		})
+	}
+}
+
 // The handler is global, so this package's tests never run in parallel.
 func captureLogs(t *testing.T) *bytes.Buffer {
 	t.Helper()
@@ -673,7 +716,7 @@ func TestMemoryHalfIsBounded(t *testing.T) {
 
 // A provider whose issuer or client id changed leaves a session KAS can never read: every organization key goes,
 // on disk and in memory, and every server's grant stays.
-func TestForgetIdentityProviderSessionsDeletesOnlyThem(t *testing.T) {
+func TestBeginIdentityProviderChangeDeletesOnlyThem(t *testing.T) {
 	dir := t.TempDir()
 	s, err := New(dir)
 	if err != nil {
@@ -688,9 +731,11 @@ func TestForgetIdentityProviderSessionsDeletesOnlyThem(t *testing.T) {
 		}
 	}
 
-	if err := s.ForgetIdentityProviderSessions(t.Context()); err != nil {
-		t.Fatalf("ForgetIdentityProviderSessions() error = %v", err)
+	end, err := s.BeginIdentityProviderChange(t.Context())
+	if err != nil {
+		t.Fatalf("BeginIdentityProviderChange() error = %v", err)
 	}
+	end()
 
 	slices.Sort(kept)
 	if got := storedKeys(t, dir); !slices.Equal(got, kept) {
@@ -710,6 +755,44 @@ func TestForgetIdentityProviderSessionsDeletesOnlyThem(t *testing.T) {
 	}
 	if _, ok := reopened.Get(idpKey); ok {
 		t.Error("the organization session came back from disk")
+	}
+}
+
+// A sign-in that read its key under the old provider cannot store under the new one, during the change or after it;
+// one that reads after the change can.
+func TestBeginIdentityProviderChangeFencesALateStore(t *testing.T) {
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if err := s.Set(t.Context(), idpKey, "old-grant"); err != nil {
+		t.Fatalf("Set() before the change error = %v", err)
+	}
+	if _, ok := s.Get(idpKey); !ok {
+		t.Fatal("Get() before the change missed the stored grant")
+	}
+	end, err := s.BeginIdentityProviderChange(t.Context())
+	if err != nil {
+		t.Fatalf("BeginIdentityProviderChange() error = %v", err)
+	}
+	if err := s.Set(t.Context(), idpKey, "renewed-under-old"); !errors.Is(err, errIdentityProviderChanged) {
+		t.Errorf("Set() during the change = %v, want errIdentityProviderChanged", err)
+	}
+	if _, ok := s.Get(idpKey); ok {
+		t.Error("Get() during the change found a grant, want none")
+	}
+	end()
+	if err := s.Set(t.Context(), idpKey, "renewed-under-old"); !errors.Is(err, errIdentityProviderChanged) {
+		t.Errorf("Set() after the change by a sign-in read before it = %v, want errIdentityProviderChanged", err)
+	}
+	if v, ok := s.Get(idpKey); ok {
+		t.Errorf("Get() after the change = %q, want the old grant gone", v)
+	}
+	if err := s.Set(t.Context(), idpKey, "new-grant"); err != nil {
+		t.Errorf("Set() by a sign-in read after the change = %v, want it stored", err)
+	}
+	if v, _ := s.Get(idpKey); v != "new-grant" {
+		t.Errorf("Get() = %q, want the new grant", v)
 	}
 }
 

@@ -534,11 +534,10 @@ func TestEngineExit_RelayWriteTimeoutLineNamesTheCause(t *testing.T) {
 func TestEngineOwner_StartFailedNamesTheExitAndTheCause(t *testing.T) {
 	logs := captureLogs(t)
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
-	const last = "Error: No space left on device (os error 28)"
 	src.startErr = errors.New("initialize: the agent engine exited")
 	src.onStart = func() {
 		src.current().end(bridge.ExitInfo{
-			Reason: bridge.ExitEnded, SidecarExit: "exit_code=1", StderrCause: "no_space", StderrLast: last,
+			Reason: bridge.ExitEnded, SidecarExit: "exit_code=1", StderrCause: "no_space",
 		})
 	}
 	o := ownerFixture(t, src, engineHooks{})
@@ -562,12 +561,12 @@ func TestEngineOwner_StartFailedNamesTheExitAndTheCause(t *testing.T) {
 			line = rec
 		}
 	}
-	if line["sidecar_exit"] != "exit_code=1" || line["stderr_cause"] != "no_space" || line["stderr_last"] != last {
-		t.Errorf("engine start failed line = %v, want sidecar_exit=exit_code=1 stderr_cause=no_space and the last line", line)
+	if line["sidecar_exit"] != "exit_code=1" || line["stderr_cause"] != "no_space" {
+		t.Errorf("engine start failed line = %v, want sidecar_exit=exit_code=1 stderr_cause=no_space", line)
 	}
 	got := o.status().LastExit
-	want := marotte.EngineExit{Reason: "initialize_failed", Exit: "exit_code=1", Cause: "no_space", LastLine: last}
-	if got == nil || got.Reason != want.Reason || got.Exit != want.Exit || got.Cause != want.Cause || got.LastLine != want.LastLine {
+	want := marotte.EngineExit{Reason: "initialize_failed", Exit: "exit_code=1", Cause: "no_space"}
+	if got == nil || got.Reason != want.Reason || got.Exit != want.Exit || got.Cause != want.Cause {
 		t.Errorf("status().LastExit = %+v, want %+v", got, want)
 	}
 }

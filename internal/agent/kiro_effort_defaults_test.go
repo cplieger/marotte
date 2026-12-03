@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -375,6 +377,7 @@ func TestRememberEffort_SkipsWhatKiroCLIWouldNotSave(t *testing.T) {
 	for name, global := range map[string]string{
 		"an unparseable global file":     `{"chat.modelDefaults":`,
 		"a global key that is no object": `{"chat.modelDefaults":["m2"]}`,
+		"a global key that is null":      `{"chat.modelDefaults":null}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -386,6 +389,31 @@ func TestRememberEffort_SkipsWhatKiroCLIWouldNotSave(t *testing.T) {
 			}
 		})
 	}
+	// A FIFO at cli.json is refused by the bounded read instead of blocking the writer's lock with no reader.
+	t.Run("a FIFO at the global file", func(t *testing.T) {
+		t.Parallel()
+		h, configDir, _ := rememberFixture(t)
+		path := fixtureKiroSettings(configDir)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(path, 0o600); err != nil {
+			t.Skipf("mkfifo: %v", err)
+		}
+		done := make(chan struct{})
+		go func() {
+			h.coord.RememberEffort(t.Context(), "m1", "high")
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("RememberEffort still blocked on a FIFO after 5 s")
+		}
+		if calls := fakeKiroSettingsOf(t, h).recorded(); len(calls) != 0 {
+			t.Errorf("kiro-cli calls = %q, want none over an unread map", calls)
+		}
+	})
 	t.Run("no kiro-cli installed", func(t *testing.T) {
 		t.Parallel()
 		h, _, _ := rememberFixture(t)

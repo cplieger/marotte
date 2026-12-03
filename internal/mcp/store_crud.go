@@ -8,7 +8,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -188,7 +187,6 @@ func (s *Store) importServers(ctx context.Context, req *importRequest) ([]import
 		return nil, err
 	}
 	defer s.releaseWrite()
-	s.payOwedForget(ctx)
 	s.mu.Lock()
 	before, beforeIDP, beforeHeld := s.servers, s.identityProvider, s.heldIdentityProvider
 	results := make([]importResult, 0, len(req.servers))
@@ -206,6 +204,15 @@ func (s *Store) importServers(ctx context.Context, req *importRequest) ([]import
 		results = append(results, res)
 	}
 	installed := s.importIdentityProviderLocked(req)
+	if installed {
+		end, err := s.beginGrantChangeLocked(ctx)
+		if err != nil {
+			s.servers, s.identityProvider, s.heldIdentityProvider = before, beforeIDP, beforeHeld
+			s.mu.Unlock()
+			return nil, err
+		}
+		defer end()
+	}
 	if created == 0 && !installed {
 		s.mu.Unlock()
 		slog.Info("mcp: import matched the stored set; record unchanged", "servers", len(req.servers))
@@ -220,13 +227,6 @@ func (s *Store) importServers(ctx context.Context, req *importRequest) ([]import
 		return nil, err
 	}
 	s.mu.Unlock()
-	if installed {
-		if err := s.resetOrUndo(ctx, func() {
-			s.servers, s.identityProvider, s.heldIdentityProvider = before, beforeIDP, beforeHeld
-		}); err != nil {
-			return nil, err
-		}
-	}
 	slog.Info("mcp: servers imported", "created", created, "entries", len(req.servers),
 		"identity_provider", installed)
 	s.notifyChange()
@@ -505,8 +505,8 @@ func trimmedIdentityProvider(in *IdentityProvider) *IdentityProvider {
 }
 
 // putIdentityProvider stores the organization provider, replacing any configured or held one, and returns it. An
-// unchanged provider writes no record but heals KAS's file. A save that moves the grant recipient whose session reset
-// fails is undone and answers errSessionReset.
+// unchanged provider writes no record but heals KAS's file. A save that moves the grant recipient deletes the stored
+// organization sign-in first; when that fails nothing changes and it answers errSessionReset.
 func (s *Store) putIdentityProvider(ctx context.Context, in *IdentityProvider) (*IdentityProvider, error) {
 	rec := trimmedIdentityProvider(in)
 	if err := validateIdentityProvider(rec); err != nil {
@@ -516,7 +516,6 @@ func (s *Store) putIdentityProvider(ctx context.Context, in *IdentityProvider) (
 		return nil, err
 	}
 	defer s.releaseWrite()
-	s.payOwedForget(ctx)
 	s.mu.Lock()
 	prev, prevHeld := s.identityProvider, s.heldIdentityProvider
 	if prev != nil && *prev == *rec {
@@ -527,6 +526,14 @@ func (s *Store) putIdentityProvider(ctx context.Context, in *IdentityProvider) (
 		cp := *rec
 		return &cp, nil
 	}
+	if prev == nil || prevHeld != nil || !sameGrantRecipient(prev, rec) {
+		end, err := s.beginGrantChangeLocked(ctx)
+		if err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+		defer end()
+	}
 	s.identityProvider, s.heldIdentityProvider = rec, nil
 	if err := s.persist(ctx); err != nil {
 		s.identityProvider, s.heldIdentityProvider = prev, prevHeld
@@ -534,11 +541,6 @@ func (s *Store) putIdentityProvider(ctx context.Context, in *IdentityProvider) (
 		return nil, err
 	}
 	s.mu.Unlock()
-	if prev == nil || prevHeld != nil || !sameGrantRecipient(prev, rec) {
-		if err := s.resetOrUndo(ctx, func() { s.identityProvider, s.heldIdentityProvider = prev, prevHeld }); err != nil {
-			return nil, err
-		}
-	}
 	slog.Info("mcp: organization identity provider saved", "issuer", logsafe.Field(rec.Issuer))
 	s.notifyChange()
 	cp := *rec
@@ -552,18 +554,24 @@ func sameGrantRecipient(prev, next *IdentityProvider) bool {
 		prev.AuthorizationEndpoint == next.AuthorizationEndpoint && prev.TokenEndpoint == next.TokenEndpoint
 }
 
-// deleteIdentityProvider removes the organization provider, configured or held. With none it still deletes the
-// stored organization sign-ins, retrying a cleanup an earlier removal failed.
+// deleteIdentityProvider removes the organization provider, configured or held, after deleting the stored
+// organization sign-in; when that fails the provider stays and it answers errSessionReset. With none set it still
+// deletes any stored organization sign-in.
 func (s *Store) deleteIdentityProvider(ctx context.Context) error {
 	if err := s.acquireWrite(ctx); err != nil {
 		return err
 	}
 	defer s.releaseWrite()
 	s.mu.Lock()
+	end, err := s.beginGrantChangeLocked(ctx)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	defer end()
 	prev, prevHeld := s.identityProvider, s.heldIdentityProvider
 	if prev == nil && prevHeld == nil {
 		s.mu.Unlock()
-		_ = s.forgetSessions(ctx)
 		return nil
 	}
 	s.identityProvider, s.heldIdentityProvider = nil, nil
@@ -574,7 +582,6 @@ func (s *Store) deleteIdentityProvider(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 	slog.Info("mcp: organization identity provider removed")
-	_ = s.forgetSessions(ctx)
 	s.notifyChange()
 	return nil
 }
@@ -582,77 +589,17 @@ func (s *Store) deleteIdentityProvider(ctx context.Context) error {
 // errSessionReset is a save refused because the previous provider's stored organization sign-in could not be deleted.
 var errSessionReset = errors.New("the previous organization sign-in could not be deleted")
 
-// forgetSessions runs the installed session reset once KAS's file no longer names the old provider, so a renewal
-// under the old config has the shortest window to store one again. A failure leaves the reset owed (payOwedForget).
-func (s *Store) forgetSessions(ctx context.Context) error {
-	s.mu.RLock()
-	fn := s.forgetIdentityProviderSessions
-	s.mu.RUnlock()
-	if fn == nil {
-		return nil
+// beginGrantChangeLocked deletes the stored organization sign-in and fences it until end, which the caller runs once
+// the new provider is on disk: no boundary of the change leaves a new recipient beside the old grant. Caller holds
+// the write turn and s.mu.
+func (s *Store) beginGrantChangeLocked(ctx context.Context) (end func(), err error) {
+	if s.beginIdentityProviderChange == nil {
+		return func() {}, nil
 	}
-	err := fn(context.WithoutCancel(ctx))
-	s.mu.Lock()
-	s.forgetOwed = err != nil
-	s.mu.Unlock()
+	end, err = s.beginIdentityProviderChange(context.WithoutCancel(ctx))
 	if err != nil {
-		slog.Warn("mcp: deleting the previous provider's stored organization sign-in failed; it stays in mcp-secrets.json unused",
-			"error", err)
-		return fmt.Errorf("%w: %w", errSessionReset, err)
+		slog.Warn("mcp: deleting the stored organization sign-in failed; the provider is unchanged", "error", err)
+		return nil, fmt.Errorf("%w: %w", errSessionReset, err)
 	}
-	return nil
-}
-
-// payOwedForget retries a session reset an earlier write failed. Caller holds the write turn.
-func (s *Store) payOwedForget(ctx context.Context) {
-	s.mu.RLock()
-	owed := s.forgetOwed
-	s.mu.RUnlock()
-	if owed {
-		_ = s.forgetSessions(ctx)
-	}
-}
-
-// resetOrUndo runs the reset a save that moved the grant recipient owes. On failure undo puts the previous record
-// back in memory and it is written, so the new recipient is never configured beside a grant issued for the old one,
-// and the grant is again the restored provider's, so the reset is owed only as before. A failed write keeps the save,
-// which is then on disk, with the reset owed. Caller holds the write turn without s.mu.
-func (s *Store) resetOrUndo(ctx context.Context, undo func()) error {
-	s.mu.RLock()
-	owedBefore := s.forgetOwed
-	s.mu.RUnlock()
-	resetErr := s.forgetSessions(ctx)
-	if resetErr == nil {
-		return nil
-	}
-	s.mu.Lock()
-	saved := s.snapshotLocked()
-	undo()
-	err := s.persist(context.WithoutCancel(ctx))
-	if err != nil {
-		s.restoreLocked(saved)
-	} else {
-		s.forgetOwed = owedBefore
-	}
-	s.mu.Unlock()
-	if err != nil {
-		s.notifyChange()
-		return fmt.Errorf("%w (undoing the save after %v)", err, resetErr)
-	}
-	return resetErr
-}
-
-// storeSnapshot is the record state a write turn may roll back to.
-type storeSnapshot struct {
-	servers  []*Server
-	provider *IdentityProvider
-	held     json.RawMessage
-}
-
-func (s *Store) snapshotLocked() storeSnapshot {
-	return storeSnapshot{servers: s.servers, provider: s.identityProvider, held: s.heldIdentityProvider}
-}
-
-func (s *Store) restoreLocked(v storeSnapshot) {
-	s.servers, s.identityProvider, s.heldIdentityProvider = v.servers, v.provider, v.held
+	return end, nil
 }

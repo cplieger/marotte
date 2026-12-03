@@ -167,6 +167,9 @@ func (s *Store) bootReconcile(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if s.recordOversized {
+		return nil
+	}
 	doc, _, err := s.readKASDoc()
 	if err != nil {
 		return err
@@ -261,6 +264,9 @@ func (s *Store) writeKASDoc(ctx context.Context, doc *kasDoc) error {
 	data, err := doc.render()
 	if err != nil {
 		return err
+	}
+	if len(data) > kasFileMaxBytes {
+		return errRecordTooLarge
 	}
 	if _, err := filesafe.WriteFile(ctx, s.kasPath, data,
 		filesafe.WithMode(0o600), filesafe.WithMkdirMode(0o700)); err != nil {
@@ -384,7 +390,7 @@ func (s *Store) RenderKASConfig(ctx context.Context) error {
 	}
 	defer s.releaseWrite()
 	policy, readable := s.renderPolicy(ctx)
-	if !readable {
+	if !readable || s.recordOversized {
 		return nil
 	}
 	doc, _, err := s.readKASDoc()

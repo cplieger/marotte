@@ -50,8 +50,8 @@ func TestSession_AccessorsReturnZeroValues(t *testing.T) {
 	if got := s.Modes(); len(got) != 0 {
 		t.Errorf("Modes() = %v, want empty slice", got)
 	}
-	if got := s.Models(); len(got) != 0 {
-		t.Errorf("Models() = %v, want empty slice", got)
+	if got := s.Catalog(); len(got) != 0 {
+		t.Errorf("Catalog() = %v, want empty slice", got)
 	}
 }
 
@@ -148,19 +148,8 @@ func TestApplySessionResult_CopiesModesAndModels(t *testing.T) {
 	if got := b.ModelID(); got != "model-b" {
 		t.Errorf("modelID = %q, want model-b", got)
 	}
-	models := b.Models()
-	if len(models) != 2 {
-		t.Errorf("models len = %d, want 2 (1 kept + 1 internal), got %v", len(models), models)
-	}
-	seen := map[string]bool{}
-	for _, m := range models {
-		seen[m.ID] = true
-	}
-	if !seen["model-b"] || !seen["preview"] {
-		t.Errorf("models = %v, want model-b + preview", models)
-	}
-	if seen["old-model-a"] || seen["legacy"] {
-		t.Errorf("filtered-out models leaked through: %v", models)
+	if got := b.Catalog(); len(got) != 4 {
+		t.Errorf("catalog = %v, want all 4 advertised models, hidden ones included", got)
 	}
 }
 
@@ -176,8 +165,8 @@ func TestApplySessionResult_FallbackModelWhenMissing(t *testing.T) {
 	if got := b.Modes(); len(got) != 0 {
 		t.Errorf("modes = %v, want empty", got)
 	}
-	if got := b.Models(); len(got) != 0 {
-		t.Errorf("models = %v, want empty", got)
+	if got := b.Catalog(); len(got) != 0 {
+		t.Errorf("catalog = %v, want empty", got)
 	}
 }
 
@@ -221,34 +210,6 @@ func TestModes_ReturnedSliceIsDefensiveCopy(t *testing.T) {
 	second := b.Modes()
 	if &first[0] != &second[0] {
 		t.Errorf("Modes() returned different backing arrays; expected same frozen slice")
-	}
-}
-
-// TestModels_ReturnedSliceIsDefensiveCopy pins the same for Models.
-func TestModels_ReturnedSliceIsDefensiveCopy(t *testing.T) {
-	b := newTestSession()
-	var r sessionCreated
-	if err := json.Unmarshal([]byte(`{
-		"sessionId": "sess-1",
-		"configOptions": [{"id": "model", "currentValue": "a", "options": [
-			{"value": "a", "name": "Alpha", "description": "x", "_meta": {"kiro": {"rateMultiplier": 1}}},
-			{"value": "b", "name": "Beta", "description": "y", "_meta": {"kiro": {"rateMultiplier": 2}}}
-		]}]
-	}`), &r); err != nil {
-		t.Fatalf("unmarshal session result: %v", err)
-	}
-	b.mu.Lock()
-	b.applySessionResultLocked(&r, "")
-	b.mu.Unlock()
-
-	first := b.Models()
-	if len(first) != 2 {
-		t.Fatalf("first Models() len = %d, want 2", len(first))
-	}
-	first[0].Name = "mutated"
-	second := b.Models()
-	if second[0].Name != "Alpha" {
-		t.Errorf("second Models()[0].Name = %q, want %q", second[0].Name, "Alpha")
 	}
 }
 
@@ -957,8 +918,8 @@ func TestSession_LifecycleContract(t *testing.T) {
 	if modes := s.Modes(); len(modes) != 2 {
 		t.Errorf("Modes len = %d, want 2", len(modes))
 	}
-	if models := s.Models(); len(models) != 2 {
-		t.Errorf("Models len = %d, want 2", len(models))
+	if models := s.Catalog(); len(models) != 2 {
+		t.Errorf("Catalog len = %d, want 2", len(models))
 	}
 
 	e.Stop()
@@ -1843,8 +1804,8 @@ func TestLoadSession_AbsentCatalogKeepsThePreviousOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seeding newSession returned error: %v", err)
 	}
-	if len(s.Models()) != 1 || len(s.Catalog()) != 2 || len(s.Modes()) != 1 {
-		t.Fatalf("seed did not take: models=%v catalog=%v modes=%v", s.Models(), s.Catalog(), s.Modes())
+	if len(s.Catalog()) != 2 || len(s.Modes()) != 1 {
+		t.Fatalf("seed did not take: catalog=%v modes=%v", s.Catalog(), s.Modes())
 	}
 
 	// Absent and empty are guarded by different code: `r.Modes != nil` and the length check.
@@ -1867,9 +1828,6 @@ func TestLoadSession_AbsentCatalogKeepsThePreviousOne(t *testing.T) {
 			// A second result on the same handle, as a load result folds over what the session holds.
 			s.adoptLoadedSession("", &marotte.RPCResponse{Result: json.RawMessage(result)})
 
-			if got := s.Models(); len(got) != 1 || got[0].ID != "seeded-model" {
-				t.Errorf("Models() = %v, want the seeded catalog kept (an absent option is not an empty one)", got)
-			}
 			if got := s.Catalog(); len(got) != 2 {
 				t.Errorf("Catalog() = %v, want the seeded unfiltered catalog kept: ApplyServedModels derives the entitlement set from it, so emptying it refuses a model the account holds", got)
 			}

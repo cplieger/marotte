@@ -59,7 +59,7 @@ func TestTemplateToResponse(t *testing.T) {
 		t.Fatalf("models: %v", ids)
 	}
 	// The entitlement set keeps what the picker hides.
-	if served := templateToResponse(&tpl).servedIDs; !slices.Equal(served, []string{"m-default", "m-big", "m-old", "m-grouped"}) {
+	if served := sessionModelIDs(templateToResponse(&tpl).advertised); !slices.Equal(served, []string{"m-default", "m-big", "m-old", "m-grouped"}) {
 		t.Errorf("served ids = %v, want every offered id, the deprecated one included", served)
 	}
 	if got.Models[1].RateMultiplier != 2.5 || !slices.Equal(got.Models[1].EffortTiers, []string{"low", "high"}) {
@@ -417,6 +417,29 @@ func TestConfigTemplate_FeedsTheLookupsBeforeALiveList(t *testing.T) {
 	h.catalog.SetModels([]marotte.SessionModel{{ID: "m1"}})
 	if got := h.catalog.tiersOf("m1"); got.known != tiersNone {
 		t.Errorf("tiersOf(m1) after a live list = %+v, want the live list's none", got)
+	}
+}
+
+// The entitlement read a first chat makes, with no picker read before it, installs the template's metadata, a hidden
+// model's included, so effort resolves against the listed tiers.
+func TestServedModelIDs_FeedsTheLookupsOnAColdOpen(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	br.callResults = map[string]json.RawMessage{methodKiroConfigTemplate: json.RawMessage(`{"configOptions":[
+		{"id":"model","currentValue":"m1","options":[
+			{"value":"m1","name":"M1","_meta":{"kiro":{"effortLevels":["low","high"],"effortSchemaPath":"output_config"}}},
+			{"value":"m-old","name":"Old","description":"[Legacy] v1","_meta":{"kiro":{"effortLevels":["medium"]}}}]}]}`)}
+
+	ids, ok := h.ServedModelIDs(t.Context())
+
+	if !ok || !slices.Equal(ids, []string{"m1", "m-old"}) {
+		t.Fatalf("ServedModelIDs = %v, %v; want both models", ids, ok)
+	}
+	if got := h.catalog.tiersOf("m1"); got.known != tiersListed || !slices.Equal(got.levels, []string{"low", "high"}) {
+		t.Errorf("tiersOf(m1) = %+v, want the template's low and high", got)
+	}
+	if got := h.catalog.tiersOf("m-old"); got.known != tiersListed || !slices.Equal(got.levels, []string{"medium"}) {
+		t.Errorf("tiersOf(m-old) = %+v, want the hidden model's medium", got)
 	}
 }
 

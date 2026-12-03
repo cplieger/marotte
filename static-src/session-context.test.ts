@@ -1,3 +1,4 @@
+import { createRoot, effect } from "@cplieger/reactive";
 import { describe, it, expect, beforeEach } from "vitest";
 
 import { getEffortDefaultFor, restoreEffortDefaults } from "./session-context.js";
@@ -44,5 +45,23 @@ describe("the effort seed — the level a new chat opens on, per model", () => {
     restoreEffortDefaults({ m1: "high" });
     restoreEffortDefaults(undefined);
     expect(getEffortDefaultFor("m1")).toBe("high");
+  });
+});
+
+describe("a pick adopted from another tab or the kiro-cli terminal repaints its readers", () => {
+  it("reruns an effect that read the level", () => {
+    restoreEffortDefaults({ m1: "low" });
+    const seen: string[] = [];
+    const root = createRoot((dispose) => {
+      effect(() => {
+        seen.push(getEffortDefaultFor("m1"));
+      });
+      return dispose;
+    });
+
+    restoreEffortDefaults({ m1: "max" });
+    root();
+
+    expect(seen).toEqual(["low", "max"]);
   });
 });

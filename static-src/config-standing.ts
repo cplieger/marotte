@@ -4,7 +4,7 @@
 
 import { el, signal, type ReadonlySignal } from "@cplieger/reactive";
 import { apiGetTyped } from "./api-client.js";
-import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
+import { BUS_PAGE_RESUMED, BUS_RECONCILE, onBus, onSSE } from "./bus.js";
 import { decodeConfigStandingResponse } from "./wire/decoders.gen.js";
 import type {
   AgentLoadError,
@@ -45,20 +45,42 @@ let following = false;
 /** Numbers each read so only the newest answer lands. */
 let reads = 0;
 
-/** Re-read GET /api/config/standing. The first call also follows `config_standing_changed` and every stream gap. A
- *  failed read keeps the last answer. */
+/** The first and the longest wait before a failed newest read is retried, doubling between them. */
+export const STANDING_RETRY_MIN_MS = 2_000;
+export const STANDING_RETRY_MAX_MS = 60_000;
+/** The wait before the next retry, 0 while the newest read landed. */
+let retryMs = 0;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Re-read GET /api/config/standing. The first call also follows `config_standing_changed`, every stream gap and a
+ *  page resume. A failed newest read keeps the last answer and is retried with a bounded backoff, and at once on a
+ *  resume: the change it was sent for announces nothing again. */
 export function refreshConfigStanding(): void {
   if (!following) {
     following = true;
     onSSE("config_standing_changed", refreshConfigStanding);
     // A gap may have swallowed the change signal, and the next one comes only on a change.
     onBus(BUS_RECONCILE, refreshConfigStanding);
+    onBus(BUS_PAGE_RESUMED, () => {
+      if (retryMs > 0) {
+        refreshConfigStanding();
+      }
+    });
   }
+  clearTimeout(retryTimer);
+  retryTimer = undefined;
   const read = ++reads;
   void apiGetTyped("/api/config/standing", decodeConfigStandingResponse).then((d) => {
-    if (read === reads && d !== null) {
-      view.value = toView(d);
+    if (read !== reads) {
+      return;
     }
+    if (d === null) {
+      retryMs = Math.min(Math.max(2 * retryMs, STANDING_RETRY_MIN_MS), STANDING_RETRY_MAX_MS);
+      retryTimer = setTimeout(refreshConfigStanding, retryMs);
+      return;
+    }
+    retryMs = 0;
+    view.value = toView(d);
   });
 }
 
