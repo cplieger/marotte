@@ -437,6 +437,32 @@ describe("Discard all", () => {
     expect(confirmText(confirmDialog.mock.calls[0]?.[0])).not.toContain("untouched");
   });
 
+  it("names a conflict's index effect in Discard all's confirm", async () => {
+    const conflicted = { ...file("c.ts", "U"), conflicted: true };
+    const mount = await paintRepos([repo([conflicted, file("a.ts", "M")])]);
+    const head = group(mount, "unstaged")?.querySelector<HTMLElement>(".git-file-group-head");
+
+    await clickBtn(head as HTMLElement, "Discard all");
+
+    const msg = confirmText(confirmDialog.mock.calls[0]?.[0]);
+    expect(msg).toContain("c.ts");
+    expect(msg).toContain("conflict");
+    expect(msg).toContain("last commit");
+  });
+
+  it("names a conflict's index effect in its row's Discard confirm", async () => {
+    const conflicted = { ...file("c.ts", "U"), conflicted: true };
+    const mount = await paintRepos([repo([conflicted])]);
+    const row = mount.querySelector<HTMLElement>(".git-file-row");
+
+    await clickBtn(row as HTMLElement, "Discard");
+
+    const msg = confirmText(confirmDialog.mock.calls[0]?.[0]);
+    expect(msg).toContain("c.ts");
+    expect(msg).toContain("conflict");
+    expect(msg).toContain("last commit");
+  });
+
   it("dispatches nothing when the confirm is declined", async () => {
     confirmDialog.mockResolvedValue(false);
     const mount = await paintRepos([repo([file("a.ts", "M")])]);

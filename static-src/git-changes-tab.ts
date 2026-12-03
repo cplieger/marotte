@@ -966,16 +966,17 @@ function unstagedGroupActions(r: RepoStatus, entries: FileEntry[]): HTMLButtonEl
         `discard ${files(count)}`,
       ),
     {
-      // The scope is stated: the index is untouched, and this is the last moment to say so.
+      // The scope is stated: the index is untouched but for conflicts, and this is the last moment to say so.
       confirm: () => {
         const stagedCount = stagedCountOf(r);
         const keeps =
           stagedCount > 0
             ? ` Your ${String(stagedCount)} staged file${stagedCount === 1 ? "" : "s"} stay${stagedCount === 1 ? "s" : ""} untouched.`
             : "";
+        const conflicts = distinctPaths(entries.filter((e) => e.conflicted === true));
         return confirmDialog({
           title: `Discard ${String(count)} unstaged change${count === 1 ? "" : "s"} in ${r.repo}?`,
-          body: `This cannot be undone.${keeps}`,
+          body: `This cannot be undone.${keeps}${conflicts.length > 0 ? " " + conflictEffect(conflicts) : ""}`,
           confirmLabel: "Discard",
           variant: "destructive",
         });
@@ -984,6 +985,14 @@ function unstagedGroupActions(r: RepoStatus, entries: FileEntry[]): HTMLButtonEl
   );
 
   return [stageBtn, discardBtn];
+}
+
+/** What Discard does to conflicted paths beyond the worktree: their conflict leaves the index. */
+function conflictEffect(paths: string[]): string {
+  const named = paths.join(", ");
+  return paths.length === 1
+    ? `${named} has a merge conflict: it goes back to the last commit, or is removed if the last commit has no such file, and its conflict is cleared from the index.`
+    : `${named} have merge conflicts: each goes back to the last commit, or is removed if the last commit has no such file, and its conflict is cleared from the index.`;
 }
 
 function renderFileRow(r: RepoStatus, f: FileEntry, partiallyStaged: boolean): HTMLElement {
@@ -1110,7 +1119,10 @@ function renderFileRow(r: RepoStatus, f: FileEntry, partiallyStaged: boolean): H
           confirm: () =>
             confirmDialog({
               title: `Discard changes to ${f.path}?`,
-              body: "This cannot be undone.",
+              body:
+                f.conflicted === true
+                  ? `This cannot be undone. ${conflictEffect([f.path])}`
+                  : "This cannot be undone.",
               confirmLabel: "Discard",
               variant: "destructive",
             }),

@@ -37,11 +37,18 @@ func (l *repoLocks) lock(dir string) func() {
 // claimStatus reports whether snapshot names dir's tree now. An empty claim, a failed read or a
 // different tree never satisfies it. Call it holding dir's lock.
 func claimStatus(ctx context.Context, dir, snapshot string) bool {
+	_, ok := claimedStatus(ctx, dir, snapshot)
+	return ok
+}
+
+// claimedStatus is claimStatus answering the status it checked, so an action reads the tree it
+// claimed rather than a second read that may fail or differ.
+func claimedStatus(ctx context.Context, dir, snapshot string) (porcelainStatus, bool) {
 	if snapshot == "" {
-		return false
+		return porcelainStatus{}, false
 	}
 	st, err := readStatus(ctx, dir)
-	return err == nil && st.Snapshot == snapshot
+	return st, err == nil && st.Snapshot == snapshot
 }
 
 // writeStatusChanged answers a refused claim in the git envelope (HTTP 200 with an error), with a

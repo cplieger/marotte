@@ -230,8 +230,11 @@ func parsePorcelainV2(raw []byte) porcelainStatus {
 			st.Conflicted = true
 			from := len(st.Files)
 			st.appendEntry(rec, unmergedFields, "")
+			// The <sub> field reads "N..." for a file and "S<c><m><u>" for a submodule.
+			sub := strings.HasPrefix(rec, "u ") && len(rec) > 5 && rec[5] == 'S'
 			for j := from; j < len(st.Files); j++ {
-				st.Files[j].unmerged = true
+				st.Files[j].Conflicted = true
+				st.Files[j].submodule = sub
 			}
 		case '?':
 			// `? <path>` has no XY pair, so it carries v1's spelling of untracked.

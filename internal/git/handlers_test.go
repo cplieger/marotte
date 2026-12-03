@@ -2,6 +2,7 @@ package git
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -878,9 +879,9 @@ func TestInspectCloneDest(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := inspectCloneDest(t.Context(), tc.dir)
-			if got != tc.want {
-				t.Errorf("inspectCloneDest(%q) = %s, want %s", tc.dir, stateName(got), stateName(tc.want))
+			got, err := inspectCloneDest(t.Context(), tc.dir)
+			if err != nil || got != tc.want {
+				t.Errorf("inspectCloneDest(%q) = %s, %v; want %s", tc.dir, stateName(got), err, stateName(tc.want))
 			}
 		})
 	}
@@ -902,6 +903,53 @@ func TestClone_ExistingRepoIsReportedByName(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "marotte") || !strings.Contains(err.Error(), "Delete it") {
 		t.Errorf("err = %q, want it to name the repo and say to delete it", err)
+	}
+}
+
+// A clone cancelled before it looks at the destination never reads an existing repository as an
+// adoption target, so its history, unpushed commits included, survives.
+func TestClone_CancelledCloneKeepsAnExistingRepository(t *testing.T) {
+	workDir := t.TempDir()
+	dest := filepath.Join(workDir, "marotte")
+	if err := os.Mkdir(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initFixtureRepo(t, dest)
+	writeCommit(t, dest, "local.txt", "unpushed\n", "unpushed work")
+	head := strings.TrimSpace(runGitOut(t, dest, "rev-parse", "HEAD"))
+	h := newTestHandler(t, workDir)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := h.clone(ctx, "https://github.com/cplieger/marotte.git", nil); err == nil {
+		t.Fatal("cancelled clone: err = nil, want failure")
+	}
+	if got := strings.TrimSpace(runGitOut(t, dest, "rev-parse", "HEAD")); got != head {
+		t.Errorf("HEAD after the cancelled clone = %q, want the unpushed commit %q", got, head)
+	}
+	if _, err := os.Stat(filepath.Join(dest, ".git", "objects")); err != nil {
+		t.Errorf("the repository's objects are gone: %v", err)
+	}
+}
+
+// A failed adoption takes back a .git only when this clone's own `git init` made it: one that
+// another writer put there after the destination was inspected stays.
+func TestClone_FailedAdoptionKeepsAGitDirItDidNotCreate(t *testing.T) {
+	work := t.TempDir()
+	dest := filepath.Join(work, "loki")
+	if err := os.MkdirAll(filepath.Join(dest, "settings"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The fake's `init` makes .git; the next step finds another writer's .git in its place and fails.
+	stageFakeGit(t, `for a; do case $a in
+init) mkdir -p .git; exit 0;;
+remote) mv .git .git-ours; mkdir .git; echo theirs > .git/marker;;
+esac; done`)
+	h := newTestHandler(t, work)
+	if _, err := h.clone(t.Context(), "https://github.com/cplieger/loki.git", nil); err == nil {
+		t.Fatal("adoption with a failing git: err = nil, want failure")
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, ".git", "marker")); err != nil || string(b) != "theirs\n" {
+		t.Errorf("another writer's .git was removed by the failed adoption: %q %v", b, err)
 	}
 }
 
@@ -1024,7 +1072,8 @@ func TestClone_FailedAdoptionRemovesOnlyTheGitDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dest, "settings", "lsp.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	stageFakeGit(t, `mkdir -p .git`)
+	// `init` succeeds and makes .git; the adoption's next step fails.
+	stageFakeGit(t, `for a; do case $a in init) mkdir -p .git; exit 0;; esac; done`)
 	h := newTestHandler(t, work)
 
 	_, err := h.clone(t.Context(), "https://github.com/cplieger/loki.git", nil)
@@ -1222,7 +1271,7 @@ func TestAdoptDestination_ClonesIntoAnOccupiedDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := adoptDestination(t.Context(), dest, remote, nil)
+	out, _, err := adoptDestination(t.Context(), dest, remote, nil)
 	if err != nil {
 		t.Fatalf("adoptDestination(%q, %q) = %v, want nil\n%s", dest, remote, err, out)
 	}
@@ -1264,7 +1313,7 @@ func TestAdoptDestination_RefusesToOverwriteUntrackedContent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := adoptDestination(t.Context(), dest, remote, nil)
+	out, _, err := adoptDestination(t.Context(), dest, remote, nil)
 	if err == nil {
 		t.Fatalf("adoptDestination(%q, %q) = nil, want a checkout refusal\n%s", dest, remote, out)
 	}
@@ -1820,9 +1869,12 @@ func TestSplitTrackedUntracked_ParsesFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workDir, "new.txt"), []byte("new\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ctx := t.Context()
+	st, err := readStatus(t.Context(), workDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	tracked, untracked, _ := splitTrackedUntracked(ctx, workDir, []string{"README.md", "new.txt"})
+	tracked, untracked, _ := splitTrackedUntracked(&st, []string{"README.md", "new.txt"})
 	if len(tracked) != 1 || tracked[0] != "README.md" {
 		t.Errorf("tracked = %v, want [README.md]", tracked)
 	}
@@ -1830,14 +1882,9 @@ func TestSplitTrackedUntracked_ParsesFixture(t *testing.T) {
 		t.Errorf("untracked = %v, want [new.txt]", untracked)
 	}
 
-	tracked, untracked, _ = splitTrackedUntracked(ctx, workDir, []string{"ghost.go"})
+	tracked, untracked, _ = splitTrackedUntracked(&st, []string{"ghost.go"})
 	if len(tracked) != 0 || len(untracked) != 0 {
 		t.Errorf("unknown-file: tracked=%v untracked=%v, want both empty", tracked, untracked)
-	}
-
-	tracked, untracked, _ = splitTrackedUntracked(ctx, t.TempDir(), []string{"anything"})
-	if tracked != nil || untracked != nil {
-		t.Errorf("non-repo: tracked=%v untracked=%v, want nil,nil", tracked, untracked)
 	}
 }
 
@@ -3565,6 +3612,70 @@ func TestHandleDiscard_DiscardsEveryKindOfConflict(t *testing.T) {
 				t.Errorf("status still lists new.txt:\n%s", st)
 			}
 		})
+	}
+}
+
+// A conflicted path that now holds a directory is refused before the index changes: the
+// directory's files, ignored ones included, and the conflict's stages all stay.
+func TestHandleDiscard_RefusesAConflictedPathHoldingADirectory(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeCommit(t, dir, ".gitignore", ".env\n", "ignore")
+	writeCommit(t, dir, "build", "base\n", "base")
+	runGit(t, dir, "switch", "-q", "-c", "other")
+	writeCommit(t, dir, "build", "theirs\n", "theirs")
+	runGit(t, dir, "switch", "-q", "main")
+	runGit(t, dir, "rm", "-q", "build")
+	runGit(t, dir, "commit", "-q", "-m", "rm")
+	cmd := exec.Command("git", "-c", "user.email=t@x", "-c", "user.name=t", "merge", "other")
+	cmd.Dir = dir
+	_ = cmd.Run()
+	if err := os.Remove(filepath.Join(dir, "build")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFileT(t, dir, "build/.env", "secret\n")
+	stages := runGitOut(t, dir, "ls-files", "-u")
+	h := newTestHandler(t, dir)
+	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"build"}, "snapshot": snapshotOf(t, dir)})
+	if !strings.Contains(got, `"error"`) || !strings.Contains(got, "build") {
+		t.Errorf("discard: %s, want a refusal naming build", got)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "build", ".env")); err != nil || string(b) != "secret\n" {
+		t.Errorf("build/.env = %q %v, want it kept", b, err)
+	}
+	if now := runGitOut(t, dir, "ls-files", "-u"); now != stages || now == "" {
+		t.Errorf("conflict stages after the refusal:\n%s\nwant\n%s", now, stages)
+	}
+}
+
+// A submodule's conflict is refused: discarding it is no file write.
+func TestPlanConflicted_RefusesASubmoduleConflict(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	_, refused := planConflicted(t.Context(), dir, []gitFile{{Path: "README.md", Conflicted: true, submodule: true}})
+	if len(refused) == 0 || !strings.Contains(strings.Join(refused, " "), "README.md") {
+		t.Errorf("planConflicted(submodule) refused %q, want a refusal naming the path", refused)
+	}
+}
+
+// Whether HEAD has a path is answered only by git saying so: a failed lookup is an error, never
+// "HEAD has none", which would send the path to the remove arm.
+func TestHeadEntry_AFailedLookupIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	if oid, found, err := headEntry(t.Context(), dir, "README.md"); err != nil || !found || oid == "" {
+		t.Errorf("headEntry(README.md) = %q, %v, %v; want its blob", oid, found, err)
+	}
+	if _, found, err := headEntry(t.Context(), dir, "nope"); err != nil || found {
+		t.Errorf("headEntry(nope) = %v, %v; want not found", found, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := headEntry(ctx, dir, "nope"); err == nil {
+		t.Error("headEntry under a cancelled context answered no error")
 	}
 }
 

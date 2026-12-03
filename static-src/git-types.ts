@@ -14,6 +14,9 @@ export interface GitFileEntry {
   staged: boolean;
   display: string;
   orig_path?: string;
+  /** The row comes from an unmerged record: Discard takes the path back to the last commit and
+   *  clears its conflict from the index, or removes it when the last commit has none. */
+  conflicted?: boolean;
 }
 
 /** Per-repo status from /api/git/status-all. */

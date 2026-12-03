@@ -100,16 +100,23 @@ func (h *Handler) clone(ctx context.Context, remote string, onProgress func(stri
 		// root must never become an adoption target.
 		return runTransfer(ctx, h.workDir, onProgress, "clone", "--progress", "--", remote)
 	}
-	switch inspectCloneDest(ctx, dir) {
+	// One clone per destination at a time, and none beside a remove of it: each one's cleanup
+	// would otherwise take back what the other created.
+	defer h.locks.lock(dir)()
+	state, inspectErr := inspectCloneDest(ctx, dir)
+	if inspectErr != nil {
+		return "", inspectErr
+	}
+	switch state {
 	case destRepo:
 		return "", fmt.Errorf("%s already exists and is a git repository. Delete it to clone it again", name)
 	case destOccupied:
 		slog.Info("git clone: adopting an existing directory", "dir", name)
-		out, err := adoptDestination(ctx, dir, remote, onProgress)
+		out, created, err := adoptDestination(ctx, dir, remote, onProgress)
 		if err != nil {
 			// The directory held the user's content before adoption; only the
 			// .git that `git init` created is ours to take back.
-			h.discardCloneDebris(dir, name, false)
+			h.discardCloneDebris(dir, name, created)
 		}
 		return out, err
 	case destEmpty:
@@ -117,7 +124,7 @@ func (h *Handler) clone(ctx context.Context, remote string, onProgress func(stri
 		if err != nil {
 			// The user created this directory, so it stays; everything git
 			// put inside a previously-empty one is debris.
-			h.discardCloneDebris(dir, name, true)
+			h.discardCloneDebris(dir, name, nil)
 		}
 		return out, err
 	case destForeign:
@@ -136,9 +143,9 @@ func (h *Handler) clone(ctx context.Context, remote string, onProgress func(stri
 }
 
 // discardCloneDebris removes what a failed clone or adoption left inside a destination that existed
-// before: sweepAll removes every entry (it was empty, so all is git's), otherwise only `git init`'s
-// .git (the user's content predates it).
-func (h *Handler) discardCloneDebris(dir, name string, sweepAll bool) {
+// before: with no initGitDir every entry (it was empty, so all is git's), otherwise only the .git
+// `git init` created, and only while it is still that directory (the user's content predates it).
+func (h *Handler) discardCloneDebris(dir, name string, initGitDir fs.FileInfo) {
 	root, err := os.OpenRoot(h.workDir)
 	if err != nil {
 		slog.Warn("git clone: cleanup could not open the workspace root", "dir", name, "error", err)
@@ -158,8 +165,13 @@ func (h *Handler) discardCloneDebris(dir, name string, sweepAll bool) {
 		return
 	}
 	defer func() { _ = sub.Close() }()
-	if !sweepAll {
-		if rmErr := sub.RemoveAll(".git"); rmErr != nil {
+	if initGitDir != nil {
+		now, statErr := sub.Lstat(gitDirName)
+		if statErr != nil || !os.SameFile(now, initGitDir) {
+			slog.Warn("git clone: kept a .git this adoption did not create", "dir", name)
+			return
+		}
+		if rmErr := sub.RemoveAll(gitDirName); rmErr != nil {
 			slog.Warn("git clone: failed to remove the adopted .git", "dir", name, "error", rmErr)
 		}
 		return
@@ -196,33 +208,51 @@ const (
 )
 
 // A symlink reads as destForeign deliberately: adopting one would write through it to a target the
-// caller never named, so it stays git's error to report.
-func inspectCloneDest(ctx context.Context, dir string) destState {
+// caller never named, so it stays git's error to report. An error, cancellation included, means
+// the destination could not be told apart from a repository, so nothing may act on it.
+func inspectCloneDest(ctx context.Context, dir string) (destState, error) {
+	if err := ctx.Err(); err != nil {
+		return destForeign, err
+	}
 	fi, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return destAbsent
+		return destAbsent, nil
 	case err != nil || !fi.IsDir():
-		return destForeign
+		return destForeign, nil
 	}
-	if IsRepo(ctx, dir) {
-		return destRepo
+	_, err = os.Stat(filepath.Join(dir, gitDirName))
+	switch {
+	case err == nil:
+		return destRepo, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return destForeign, fmt.Errorf("cannot tell whether %s is a git repository: %w", filepath.Base(dir), err)
 	}
 	ents, err := os.ReadDir(dir)
 	switch {
 	case err != nil:
-		return destForeign
+		return destForeign, nil
 	case len(ents) == 0:
-		return destEmpty
+		return destEmpty, nil
 	}
-	return destOccupied
+	return destOccupied, nil
 }
 
 // adoptDestination clones remote into an existing non-empty directory, which plain `git clone`
 // refuses: `git init`, add origin, fetch, then check out origin/HEAD. Needed because code
 // intelligence writes <workspace>/.kiro/settings/lsp.json into a directory before its repo is
-// cloned.
-func adoptDestination(ctx context.Context, dir, remote string, onProgress func(string)) (string, error) {
+// cloned. initGitDir is the .git its `git init` left, nil when it left none.
+func adoptDestination(ctx context.Context, dir, remote string, onProgress func(string)) (out string, initGitDir fs.FileInfo, err error) {
+	out, err = adoptInto(ctx, dir, remote, onProgress, func() {
+		if fi, statErr := os.Lstat(filepath.Join(dir, gitDirName)); statErr == nil {
+			initGitDir = fi
+		}
+	})
+	return out, initGitDir, err
+}
+
+// adoptInto runs adoptDestination's steps, calling afterInit once `git init` has run.
+func adoptInto(ctx context.Context, dir, remote string, onProgress func(string), afterInit func()) (string, error) {
 	var combined strings.Builder
 	run := func(args ...string) (string, error) {
 		out, err := gitCmd(ctx, dir, args...)
@@ -234,14 +264,14 @@ func adoptDestination(ctx context.Context, dir, remote string, onProgress func(s
 	}
 	report := func() string { return strings.TrimSpace(combined.String()) }
 
-	for _, args := range [][]string{
-		{"init", "--quiet"},
-		// `--` barrier for the same reason handleClone passes one.
-		{subRemote, "add", remoteOrigin, "--", remote},
-	} {
-		if _, err := run(args...); err != nil {
-			return report(), err
-		}
+	_, initErr := run("init", "--quiet")
+	afterInit()
+	if initErr != nil {
+		return report(), initErr
+	}
+	// `--` barrier for the same reason handleClone passes one.
+	if _, err := run(subRemote, "add", remoteOrigin, "--", remote); err != nil {
+		return report(), err
 	}
 	// The fetch is the adoption's transfer leg — the only step that moves
 	// data over the network — so it runs under the same progress-driven

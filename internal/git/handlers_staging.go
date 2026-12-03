@@ -2,13 +2,18 @@ package git
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
@@ -56,35 +61,143 @@ func collectStatus(ctx context.Context, dir string, timeouts gitTimeouts, fetchF
 	return st
 }
 
-// discardConflicted takes unmerged paths back to HEAD: one HEAD has is checked out from HEAD,
-// which also clears its unmerged index entries; one HEAD lacks (added on one side, or deleted by
-// us) is dropped from the index, then removed from the worktree, with -x since our ignore rules may
-// cover it once it is out of the index. It answers each failure.
-func discardConflicted(ctx context.Context, dir string, paths []string) []string {
-	var inHEAD, notInHEAD []string
-	for _, p := range paths {
-		if _, err := gitCmd(ctx, dir, "rev-parse", "--verify", "--quiet", refHEAD+":"+p); err == nil {
-			inHEAD = append(inHEAD, p)
-		} else {
-			notInHEAD = append(notInHEAD, p)
+// conflictPlan is how Discard takes each conflicted path back to HEAD: one HEAD has as a file is
+// checked out from HEAD, which also clears its unmerged index entries; one HEAD lacks (added on
+// one side, or deleted by us) is dropped from the index, then its file removed.
+type conflictPlan struct {
+	inHEAD, notInHEAD []string
+}
+
+// planConflicted plans the discard of files, and refuses every path whose discard would be no
+// single-file write: a submodule, a directory in the worktree, or something other than a file
+// in HEAD. A refusal names the path; nothing has changed when there is one.
+func planConflicted(ctx context.Context, dir string, files []gitFile) (plan conflictPlan, refused []string) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return plan, []string{"cannot open the repository: " + err.Error()}
+	}
+	defer func() { _ = root.Close() }()
+	for _, f := range files {
+		if f.submodule {
+			refused = append(refused, f.Path+" is a submodule; resolve its conflict in a shell")
+			continue
+		}
+		if why := leafRefusal(root, f.Path); why != "" {
+			refused = append(refused, why)
+			continue
+		}
+		oid, found, err := headEntry(ctx, dir, f.Path)
+		switch {
+		case err != nil:
+			refused = append(refused, "cannot read "+f.Path+" in HEAD: "+err.Error())
+		case !found:
+			plan.notInHEAD = append(plan.notInHEAD, f.Path)
+		case !isBlob(ctx, dir, oid):
+			refused = append(refused, "the last commit holds a directory or submodule at "+f.Path+"; resolve it in a shell")
+		default:
+			plan.inHEAD = append(plan.inHEAD, f.Path)
 		}
 	}
+	return plan, refused
+}
+
+// leafRefusal is why the worktree entry at p is no file Discard may replace or remove, "" when it
+// is a file, a symlink or absent. The walk refuses a symlinked folder on the way.
+func leafRefusal(root *os.Root, p string) string {
+	parent, base, err := filesafe.OpenParentInRoot(root, p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		return "cannot reach " + p + ": " + err.Error()
+	}
+	defer func() { _ = parent.Close() }()
+	fi, err := parent.Lstat(base)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return ""
+	case err != nil:
+		return "cannot read " + p + ": " + err.Error()
+	case fi.IsDir():
+		return p + " is a folder now; resolve its conflict in a shell"
+	}
+	return ""
+}
+
+// headEntry is the object HEAD holds at p. found is false only when git answers that HEAD has no
+// such path; any other failure is an error, never a missing path.
+func headEntry(ctx context.Context, dir, p string) (oid string, found bool, err error) {
+	out, err := gitCmd(ctx, dir, "rev-parse", "--verify", "--quiet", refHEAD+":"+p)
+	if err == nil {
+		return out, true, nil
+	}
+	if ctx.Err() != nil {
+		return "", false, ctx.Err()
+	}
+	// --verify --quiet exits 1 with no output for a name that resolves to nothing.
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 && out == "" {
+		return "", false, nil
+	}
+	return "", false, err
+}
+
+func isBlob(ctx context.Context, dir, oid string) bool {
+	_, err := gitCmd(ctx, dir, "rev-parse", "--verify", "--quiet", oid+"^{blob}")
+	return err == nil
+}
+
+// run carries out the plan and answers each failure.
+func (plan conflictPlan) run(ctx context.Context, dir string) []string {
 	var errs []string
 	run := func(what string, args ...string) bool {
 		out, err := gitCmd(ctx, dir, args...)
 		if err != nil {
-			slog.Warn("git discard conflicted path failed", "step", what, "count", len(paths), "error", err, "out", logField(out))
+			slog.Warn("git discard conflicted path failed", "step", what, "error", err, "out", logField(out))
 			errs = append(errs, what+": "+cmdFailure(out, err))
 		}
 		return err == nil
 	}
-	if len(inHEAD) > 0 {
-		run(subCheckout, append([]string{subCheckout, refHEAD, "--"}, literalPaths(inHEAD)...)...)
+	if len(plan.inHEAD) > 0 {
+		run(subCheckout, append([]string{subCheckout, refHEAD, "--"}, literalPaths(plan.inHEAD)...)...)
 	}
-	if len(notInHEAD) > 0 && run(subReset, append([]string{subReset, "-q", refHEAD, "--"}, literalPaths(notInHEAD)...)...) {
-		run(subClean, append([]string{subClean, "-f", "-x", "--"}, literalPaths(notInHEAD)...)...)
+	if len(plan.notInHEAD) == 0 || !run(subReset, append([]string{subReset, "-q", refHEAD, "--"}, literalPaths(plan.notInHEAD)...)...) {
+		return errs
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return append(errs, "remove: "+err.Error())
+	}
+	defer func() { _ = root.Close() }()
+	for _, p := range plan.notInHEAD {
+		if err := removeLeaf(root, p); err != nil {
+			slog.Warn("git discard conflicted path: remove failed", "error", err)
+			errs = append(errs, "remove "+p+": "+err.Error())
+		}
 	}
 	return errs
+}
+
+// removeLeaf removes the file or symlink at p through its pinned parent, never a folder: one put
+// there since the plan was made is refused, so nothing inside it goes.
+func removeLeaf(root *os.Root, p string) error {
+	parent, base, err := filesafe.OpenParentInRoot(root, p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = parent.Close() }()
+	fi, err := parent.Lstat(base)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case fi.IsDir():
+		return errors.New("it is a folder now")
+	}
+	return parent.Remove(base)
 }
 
 // literalPaths marks each repository path as a literal pathspec, so a name such as '*.txt' matches
@@ -236,19 +349,22 @@ func (h *Handler) handleDiscard(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	dir := h.repoDir(body.Repo)
 	defer h.locks.lock(dir)()
-	if !claimStatus(ctx, dir, body.Snapshot) {
+	st, ok := claimedStatus(ctx, dir, body.Snapshot)
+	if !ok {
 		writeStatusChanged(w)
 		return
 	}
 	// Only the unstaged side goes, as the page's confirm says: `checkout --` restores the worktree
 	// from the index, so a staged change, a staged rename the page cannot list included, stays.
-	tracked, untracked, conflicted := splitTrackedUntracked(ctx, dir, files)
+	tracked, untracked, conflicted := splitTrackedUntracked(&st, files)
 	slog.Info("git discard", "repo", body.Repo, "tracked_count", len(tracked), "untracked_count", len(untracked),
 		"conflicted_count", len(conflicted))
-	var errs []string
-	if len(conflicted) > 0 {
-		errs = append(errs, discardConflicted(ctx, dir, conflicted)...)
+	plan, refused := planConflicted(ctx, dir, conflicted)
+	if len(refused) > 0 {
+		httpserver.WriteJSON(w, httpreply.ErrorJSON(clientBlock("Nothing was discarded. "+strings.Join(refused, "\n"))))
+		return
 	}
+	errs := plan.run(ctx, dir)
 	if len(tracked) > 0 {
 		args := append([]string{subCheckout, "--"}, literalPaths(tracked)...)
 		if out, err := gitCmd(ctx, dir, args...); err != nil {

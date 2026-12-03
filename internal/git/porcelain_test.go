@@ -93,8 +93,8 @@ func TestParsePorcelainV2_Entries(t *testing.T) {
 			{Path: "new name.txt", Status: "R", Display: "Renamed", Staged: true, OrigPath: "old name.txt"},
 		}},
 		{"unmerged both modified", nul(unmerged("UU", "shared.txt")), []gitFile{
-			{Path: "shared.txt", Status: "U", Display: "Unmerged", Staged: true, unmerged: true},
-			{Path: "shared.txt", Status: "U", Display: "Unmerged", Staged: false, unmerged: true},
+			{Path: "shared.txt", Status: "U", Display: "Unmerged", Staged: true, Conflicted: true},
+			{Path: "shared.txt", Status: "U", Display: "Unmerged", Staged: false, Conflicted: true},
 		}},
 		{"directory entry skipped", nul("? somedir/", "? real.txt"), []gitFile{
 			{Path: "real.txt", Status: "?", Display: "Untracked"},
