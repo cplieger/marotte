@@ -131,15 +131,17 @@ func readProgram(name string) (string, bool) {
 	return systembin.Resolve(base)
 }
 
-// runsAProgram reports whether args give the reader prog an option that runs another program on the file: rg's
-// --pre, and its -z/--search-zip, which runs the decompressor PATH finds. A short-flag cluster holding z counts.
+// runsAProgram reports whether args give the reader prog an option that runs another program: rg's --pre and
+// --hostname-bin, and its -z/--search-zip, which runs the decompressor PATH finds. A short-flag cluster holding z
+// counts. rg takes no abbreviated long flags (16.0.0), so exact names cover them.
 func runsAProgram(prog string, args []string) bool {
 	if filepath.Base(prog) != "rg" {
 		return false
 	}
 	return slices.ContainsFunc(args, func(arg string) bool {
 		switch {
-		case arg == "--pre", strings.HasPrefix(arg, "--pre="), arg == "--search-zip":
+		case arg == "--pre", strings.HasPrefix(arg, "--pre="), arg == "--search-zip",
+			arg == "--hostname-bin", strings.HasPrefix(arg, "--hostname-bin="):
 			return true
 		case strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--"):
 			return strings.ContainsRune(arg[1:], 'z')

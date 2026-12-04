@@ -100,14 +100,22 @@ func TestGuardShellCommand_PinsTheReader(t *testing.T) {
 	if r || run.Line != "/usr/bin/cat" {
 		t.Errorf("argv program = %q refused %v, want /usr/bin/cat", run.Line, r)
 	}
-	for _, line := range []string{"rg -z x /k/settings/permissions.yaml", "rg -iz x /k/settings/permissions.yaml", "rg --search-zip x /k/settings/permissions.yaml"} {
+	for _, line := range []string{
+		"rg -z x /k/settings/permissions.yaml", "rg -iz x /k/settings/permissions.yaml",
+		"rg --search-zip x /k/settings/permissions.yaml",
+		"rg --hostname-bin=/x x /k/settings/permissions.yaml", "rg --hostname-bin /x x /k/settings/permissions.yaml",
+	} {
 		if _, r := GuardShellCommand(ShellCommand{KiroHome: "/k", Line: line}); !r {
-			t.Errorf("%q passed, want it refused: rg runs a decompressor found on PATH", line)
+			t.Errorf("%q passed, want it refused: rg runs another program", line)
 		}
 	}
-	zipArgs := []string{"-z", "x", "/k/settings/permissions.yaml"}
-	if _, r := GuardShellCommand(ShellCommand{KiroHome: "/k", Line: "rg", Args: &zipArgs}); !r {
-		t.Error("argv rg -z passed, want it refused")
+	for _, argv := range [][]string{
+		{"-z", "x", "/k/settings/permissions.yaml"},
+		{"--hostname-bin=/x", "x", "/k/settings/permissions.yaml"},
+	} {
+		if _, r := GuardShellCommand(ShellCommand{KiroHome: "/k", Line: "rg", Args: &argv}); !r {
+			t.Errorf("argv rg %q passed, want it refused", argv)
+		}
 	}
 	run, r = GuardShellCommand(ShellCommand{KiroHome: "/k", Line: "cat a.txt"})
 	if r || run.Line != "cat a.txt" {

@@ -8,6 +8,8 @@
 package logsafe
 
 import (
+	"bytes"
+	"encoding/json"
 	"regexp"
 	"strings"
 
@@ -26,58 +28,364 @@ func Field(s string) string {
 	return textsafe.SanitizeSingleLineBounded(s, MaxFieldBytes)
 }
 
+// redacted replaces a secret value.
+const redacted = "[REDACTED]"
+
+// maxPasses bounds Credentials' repeat-until-stable loop. One pass settles every input the tests and fuzzers know;
+// the bound keeps a pathological input from looping.
+const maxPasses = 4
+
 // urlCredPattern matches `scheme://user:pwd@host` or `scheme://token@host`
 // embedded in error strings. Applies to any RFC 3986 scheme (not
 // just http(s)), so ssh and git:// URLs with credential-helper
 // rewrites are also scrubbed.
 var urlCredPattern = regexp.MustCompile(`(://)[^/]*@`)
 
-// urlQueryTokenPattern matches secret-bearing query parameters (?token=, ?access_token=,
-// ?private_token=, ?api_key=, ?apikey=) that self-hosted Gitea/Forgejo and GitHub's legacy OAuth
-// app flow sometimes emit. The replacement keeps the key name so debug context survives.
-var urlQueryTokenPattern = regexp.MustCompile(`([?&](?:token|access_token|private_token|api_key|apikey)=)[^&\s]+`)
-
-// privateHeaderPattern matches a credential-bearing header or field name, bare (`X-Api-Key: v`) or JSON-quoted
-// (`"x-api-key":"v"`) or an environment assignment (`KIRO_API_KEY=v`), and its value up to an unescaped quote, a `&`
-// (a query's next pair) or the line's end: Authorization and Proxy-Authorization under any scheme, Cookie and
-// Set-Cookie, and any name ending in -token, _token, -key or _key or containing secret. Case-insensitive.
-var privateHeaderPattern = regexp.MustCompile(
-	`(?i)((?:^|[^\w-])"?(?:proxy-authorization|authorization|set-cookie|cookie|[\w-]*[-_]token|[\w-]*[-_]key|[\w-]*secret[\w-]*)"?[ \t]*[:=][ \t]*"?)((?:\\.|[^"\\\r\n&])*)`,
-)
+// namedValuePattern is a candidate `name: value` or `name=value` in text: the name bare, quoted, single-quoted or
+// JSON-escaped (`\"name\"`), then the separator. secretName decides whether its value is redacted.
+var namedValuePattern = regexp.MustCompile(`(\\?["']?)([\w.-]+)(\\?["']?)[ \t]*[:=][ \t]*`)
 
 // authSchemePattern is an Authorization value's leading scheme word, kept so a reader still sees which kind of
 // credential was redacted.
 var authSchemePattern = regexp.MustCompile(`^[A-Za-z][\w-]*\s+`)
 
-// Credentials strips credentials from subprocess output (a URL's userinfo, a token query parameter, a private
-// header's value), repeating until chained userinfo (`http://a@b@c@host`) stabilises; each match shrinks the string,
-// so the loop is bounded. Every pattern matches within one LINE, so a caller that truncates must cut on a line
-// boundary, or redact first. It is unbounded and keeps newlines: Field follows it for a log attribute.
-func Credentials(s string) string {
-	if s == "" {
-		return ""
+// keyQualifiers are the segments that make a final "key" segment a credential (api_key, X-Auth-Key, accessKey).
+var keyQualifiers = map[string]bool{
+	"api": true, "access": true, "auth": true, "private": true, "subscription": true, "client": true, "signing": true,
+	"encryption": true, "master": true, "session": true, "ssh": true, "license": true, "account": true, "service": true,
+}
+
+// secretName reports whether a header, field or variable name names a credential, the one rule for both the JSON and
+// the text path. The name splits into lower-cased segments at '-', '_', '.' and camelCase boundaries; it is secret when
+// a segment contains "secret", the last segment ends in "token", "password" or "apikey" or is "passwd",
+// "authorization", "cookie", "credential" or "credentials", or the last segment is "key" after a keyQualifiers
+// segment. Whole segments keep sort_key and token_count readable.
+func secretName(name string) bool {
+	segs := nameSegments(name)
+	if len(segs) == 0 {
+		return false
 	}
-	// Headers first: a header value runs to a quote, so redacting it after the userinfo pass could leave a
-	// `://..."@` span the userinfo pattern then matches, and a second call would change the output.
-	s = privateHeaderPattern.ReplaceAllStringFunc(s, redactHeader)
-	for {
-		out := urlCredPattern.ReplaceAllString(s, "${1}")
+	for _, s := range segs {
+		if strings.Contains(s, "secret") {
+			return true
+		}
+	}
+	last := segs[len(segs)-1]
+	switch {
+	case strings.HasSuffix(last, "token"), strings.HasSuffix(last, "password"), strings.HasSuffix(last, "apikey"),
+		last == "passwd", last == "authorization", last == "cookie", last == "credential", last == "credentials":
+		return true
+	case last == "key" && len(segs) > 1:
+		return keyQualifiers[segs[len(segs)-2]]
+	}
+	return false
+}
+
+func nameSegments(name string) []string {
+	var segs []string
+	start := 0
+	flush := func(end int) {
+		if end > start {
+			segs = append(segs, strings.ToLower(name[start:end]))
+		}
+	}
+	for i := range len(name) {
+		c := name[i]
+		if c == '-' || c == '_' || c == '.' {
+			flush(i)
+			start = i + 1
+			continue
+		}
+		// camelCase splits before an upper after a lower or digit; an acronym (APIKey) splits before its last upper.
+		if i > start && isUpper(c) &&
+			(!isUpper(name[i-1]) || i+1 < len(name) && name[i+1] >= 'a' && name[i+1] <= 'z') {
+			flush(i)
+			start = i
+		}
+	}
+	flush(len(name))
+	return segs
+}
+
+func isUpper(c byte) bool { return c >= 'A' && c <= 'Z' }
+
+// secretValue is a secret value's replacement: an Authorization value keeps its scheme word.
+func secretValue(name, value string) string {
+	if segs := nameSegments(name); segs[len(segs)-1] == "authorization" {
+		return authSchemePattern.FindString(value) + redacted
+	}
+	return redacted
+}
+
+// Credentials strips credentials from subprocess output: a URL's userinfo, and the value of every secretName-named
+// field. Text that is one JSON document, and each line that is one, is redacted structurally first: every secret key's
+// value at any depth (arrays and objects whole) and every string leaf through the text rule. The text rule takes a
+// value quoted to its closing quote, bracketed to its matching close, in a query to the next `&`, or bare to the line's
+// end. It repeats until the output is stable, so a second call changes nothing. A quoted or bare value ends at its
+// line's end, so a caller that truncates must cut on a line boundary, or redact first; a bracket left open by a cut
+// redacts to the text's end. It is unbounded and keeps newlines: Field follows it for a log attribute.
+func Credentials(s string) string {
+	for range maxPasses {
+		out := redactOnce(s)
 		if out == s {
 			break
 		}
 		s = out
 	}
-	return urlQueryTokenPattern.ReplaceAllString(s, "${1}[REDACTED]")
+	return s
 }
 
-func redactHeader(m string) string {
-	sub := privateHeaderPattern.FindStringSubmatch(m)
-	prefix, value := sub[1], sub[2]
-	if value == "" {
-		return m
+func redactOnce(s string) string {
+	if doc := strings.TrimSpace(s); isJSONDocument(doc) {
+		lead := strings.Index(s, doc)
+		return s[:lead] + redactJSON(doc) + s[lead+len(doc):]
 	}
-	if strings.Contains(strings.ToLower(prefix), "authorization") {
-		prefix += authSchemePattern.FindString(value)
+	if strings.ContainsAny(s, "{[") {
+		lines := strings.SplitAfter(s, "\n")
+		for i, line := range lines {
+			if doc := strings.TrimSpace(line); isJSONDocument(doc) {
+				lead := strings.Index(line, doc)
+				lines[i] = line[:lead] + redactJSON(doc) + line[lead+len(doc):]
+			}
+		}
+		s = strings.Join(lines, "")
 	}
-	return prefix + "[REDACTED]"
+	return redactText(s)
+}
+
+// redactText strips userinfo before the named values too: `https://token:x@host` would otherwise read as a token
+// field whose value runs to the line's end and takes the host with it.
+func redactText(s string) string {
+	s = urlCredPattern.ReplaceAllString(s, "${1}")
+	return urlCredPattern.ReplaceAllString(redactNamedValues(s), "${1}")
+}
+
+func isJSONDocument(s string) bool {
+	return s != "" && (s[0] == '{' || s[0] == '[') && json.Valid([]byte(s))
+}
+
+type jsonEdit struct {
+	text       string
+	start, end int
+}
+
+// redactJSON rewrites only the spans it redacts, so the rest of the document keeps its bytes and a second pass finds
+// nothing to change.
+func redactJSON(doc string) string {
+	dec := json.NewDecoder(strings.NewReader(doc))
+	var edits []jsonEdit
+	if redactJSONValue(dec, doc, &edits) != nil {
+		return doc
+	}
+	var b strings.Builder
+	done := 0
+	for _, e := range edits {
+		b.WriteString(doc[done:e.start])
+		b.WriteString(e.text)
+		done = e.end
+	}
+	b.WriteString(doc[done:])
+	return b.String()
+}
+
+func redactJSONValue(dec *json.Decoder, doc string, edits *[]jsonEdit) error {
+	before := int(dec.InputOffset())
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch t := tok.(type) {
+	case json.Delim:
+		if t == '{' {
+			err = redactJSONObject(dec, doc, edits)
+		} else {
+			err = redactJSONArray(dec, doc, edits)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = dec.Token()
+		return err
+	case string:
+		if out := redactText(t); out != t {
+			*edits = append(*edits, jsonEdit{start: skipJSONSeparators(doc, before), end: int(dec.InputOffset()), text: jsonString(out)})
+		}
+	}
+	return nil
+}
+
+func redactJSONArray(dec *json.Decoder, doc string, edits *[]jsonEdit) error {
+	for dec.More() {
+		if err := redactJSONValue(dec, doc, edits); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// redactJSONObject reads an object's members up to its closing brace, which the caller consumes.
+func redactJSONObject(dec *json.Decoder, doc string, edits *[]jsonEdit) error {
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		name, _ := key.(string)
+		if !secretName(name) {
+			if vErr := redactJSONValue(dec, doc, edits); vErr != nil {
+				return vErr
+			}
+			continue
+		}
+		keyEnd := int(dec.InputOffset())
+		var raw json.RawMessage
+		if dErr := dec.Decode(&raw); dErr != nil {
+			return dErr
+		}
+		if text, ok := secretJSONValue(name, raw); ok {
+			*edits = append(*edits, jsonEdit{start: skipJSONSeparators(doc, keyEnd), end: int(dec.InputOffset()), text: text})
+		}
+	}
+	return nil
+}
+
+// secretJSONValue is the replacement for a secret key's value; null and the empty string carry nothing.
+func secretJSONValue(name string, raw json.RawMessage) (string, bool) {
+	var v string
+	switch {
+	case string(raw) == "null":
+		return "", false
+	case json.Unmarshal(raw, &v) == nil:
+		if v == "" {
+			return "", false
+		}
+		return jsonString(secretValue(name, v)), true
+	}
+	return jsonString(redacted), true
+}
+
+func skipJSONSeparators(doc string, i int) int {
+	for i < len(doc) && strings.IndexByte(" \t\r\n,:", doc[i]) >= 0 {
+		i++
+	}
+	return i
+}
+
+func jsonString(s string) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s) // a string always encodes
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// redactNamedValues redacts the value of every secretName-named candidate in text. It walks candidates left to right
+// and resumes after each redacted value, so a value's own text is never read as a further name.
+func redactNamedValues(s string) string {
+	var b strings.Builder
+	pos, done := 0, 0
+	for pos < len(s) {
+		m := namedValuePattern.FindStringSubmatchIndex(s[pos:])
+		if m == nil {
+			break
+		}
+		start, name, sep, sepEnd := pos+m[0], s[pos+m[4]:pos+m[5]], s[pos+m[7]:pos+m[1]], pos+m[1]
+		pos = sepEnd
+		if !secretName(name) {
+			continue
+		}
+		var vStart, vEnd, next int
+		if m[2] == m[3] && start > 0 && (s[start-1] == '?' || s[start-1] == '&') && strings.Contains(sep, "=") {
+			vStart, vEnd, next = querySpan(s, sepEnd)
+		} else {
+			vStart, vEnd, next = valueSpan(s, sepEnd)
+		}
+		if vEnd == vStart {
+			continue
+		}
+		b.WriteString(s[done:vStart])
+		b.WriteString(secretValue(name, s[vStart:vEnd]))
+		done, pos = vEnd, next
+	}
+	if done == 0 {
+		return s
+	}
+	b.WriteString(s[done:])
+	return b.String()
+}
+
+// querySpan is a query parameter's value starting at i, up to the next pair, fragment, quote or blank.
+func querySpan(s string, i int) (start, end, next int) {
+	end = i
+	for end < len(s) && strings.IndexByte("&#\"' \t\r\n", s[end]) < 0 {
+		end++
+	}
+	return i, end, end
+}
+
+// valueSpan is the value starting at i: its [start, end) and where scanning resumes. A bracketed value's span keeps
+// its brackets, so the whole array or object becomes one marker.
+func valueSpan(s string, i int) (start, end, next int) {
+	if i >= len(s) {
+		return i, i, i
+	}
+	switch c := s[i]; {
+	case c == '[' || c == '{':
+		end = bracketEnd(s, i)
+		return i, end, end
+	case c == '"' || c == '\'':
+		return quotedSpan(s, i, s[i:i+1])
+	case c == '\\' && i+1 < len(s) && (s[i+1] == '"' || s[i+1] == '\''):
+		return quotedSpan(s, i, s[i:i+2])
+	}
+	end = i
+	for end < len(s) && s[end] != '\n' && s[end] != '\r' {
+		end++
+	}
+	return i, end, end
+}
+
+// quotedSpan is a value opened by quote at i, up to its closing quote or the line's end.
+func quotedSpan(s string, i int, quote string) (start, end, next int) {
+	start = i + len(quote)
+	for end = start; end < len(s) && s[end] != '\n' && s[end] != '\r'; end++ {
+		if strings.HasPrefix(s[end:], quote) {
+			return start, end, end + len(quote)
+		}
+		if len(quote) == 1 && s[end] == '\\' && end+1 < len(s) && s[end+1] != '\n' && s[end+1] != '\r' {
+			end++
+		}
+	}
+	return start, end, end
+}
+
+// bracketEnd is the index after the bracket at i's match, skipping quoted text, or the text's end: a bracketed value
+// may span lines, and an unclosed one redacts the rest.
+func bracketEnd(s string, i int) int {
+	depth := 0
+	var quote byte
+	for j := i; j < len(s); j++ {
+		c := s[j]
+		if quote != 0 {
+			switch {
+			case c == '\\' && j+1 < len(s) && s[j+1] != '\n':
+				j++
+			case c == quote || c == '\n':
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '[', '{':
+			depth++
+		case ']', '}':
+			depth--
+			if depth == 0 {
+				return j + 1
+			}
+		}
+	}
+	return len(s)
 }
