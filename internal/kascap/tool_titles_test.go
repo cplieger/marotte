@@ -94,8 +94,8 @@ const toolIDKeepName = "isToolIdRoutedActionType"
 
 // toolIDMetaSet answers that set's members, read from tokens: the one call `k(f,"isToolIdRoutedActionType")`, the
 // declaration of f visible there, whose body is `return s.has(p)`, then s's one assignment in f's scope,
-// `new Set([...])` of strings or of names each bound to one string, ending the expression, and no member access on s
-// but `.has(`. Any other shape is an error.
+// `new Set([...])` of strings or of names each bound to one string, ending the expression, and no use of s but `.has(`,
+// that assignment and a declaration. Any other shape is an error.
 func toolIDMetaSet(src string) ([]string, error) {
 	s, err := lexScope(src)
 	if err != nil {
@@ -124,25 +124,45 @@ func toolIDMetaSet(src string) ([]string, error) {
 	return s.setMembers(set, init)
 }
 
-// onlyMembershipReads fails on a member access other than `.has(` on the set a reference at ref reads, such as a
-// later `.add(` or a computed member.
+// onlyMembershipReads fails on a use of the set a reference at ref reads other than `.has(`, an assignment or a
+// declaration with no initializer: a `.add(`, a computed member, an alias, an argument or a return can change it.
 func (s *jsScope) onlyMembershipReads(set string, ref int) error {
 	hidden := s.shadows(set)
 	binding := innermostSpan(hidden, ref)
 	for i, tok := range s.toks {
-		if tok.kind != jsName || tok.text != set || s.isMember(i) || innermostSpan(hidden, i) != binding ||
-			i+1 >= len(s.toks) {
+		if tok.kind != jsName || tok.text != set || s.isMember(i) || innermostSpan(hidden, i) != binding {
 			continue
 		}
-		next := s.toks[i+1]
-		if !next.is(".") && !next.is("?.") && !next.is("[") {
-			continue
-		}
-		if !next.is(".") || i+3 >= len(s.toks) || s.toks[i+2].text != "has" || !s.toks[i+3].is("(") {
-			return fmt.Errorf("%s: a member access other than .has( may change the set", set)
+		rest := s.toks[i+1:]
+		switch {
+		case len(rest) >= 3 && rest[0].is(".") && rest[1].text == "has" && rest[2].is("("):
+		case len(rest) >= 2 && rest[0].is("=") && !rest[1].is("="):
+		case s.declaredBare(i):
+		default:
+			return fmt.Errorf("%s: a use other than .has( may change the set or let it escape", set)
 		}
 	}
 	return nil
+}
+
+// declaredBare reports whether the name at i is a declarator of a let, const or var list, read back over the
+// earlier declarators at its own bracket depth.
+func (s *jsScope) declaredBare(i int) bool {
+	if i+1 < len(s.toks) && !s.toks[i+1].is(",") && !s.toks[i+1].is(";") {
+		return false
+	}
+	for j := i - 1; j >= 0 && s.parent[j] == s.parent[i]; j-- {
+		tok := s.toks[j]
+		switch {
+		case tok.kind == jsName && !s.isMember(j) && (tok.text == "var" || tok.text == "let" || tok.text == "const"):
+			return true
+		case j == i-1 && !tok.is(","), tok.is(";"):
+			return false
+		case s.match[j] >= 0 && s.match[j] < j:
+			j = s.match[j]
+		}
+	}
+	return false
 }
 
 // keepNamesCall returns the callee index of the one call `k(f,"<name>")`.
@@ -301,6 +321,10 @@ func TestToolIDMetaSetExtractor(t *testing.T) {
 		"an operator after the set":        `var s=new Set(["a"])||x;function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
 		"a later add":                      `var s=new Set(["a"]);s.add("b");function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
 		"a later computed add":             `var s=new Set(["a"]),m="add";s[m]("b");function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"an alias that adds":               `var s=new Set(["a"]);const alias=s;alias.add("b");function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"the set handed to a call":         `var s=new Set(["a"]);grow(s);function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"the set returned":                 `var s=new Set(["a"]);function g(){return s}function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"the set in an object":             `var s=new Set(["a"]),o={s};function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
 	} {
 		if got, err := toolIDMetaSet(src); err == nil {
 			t.Errorf("%s: toolIDMetaSet = %v, want an error", name, got)
