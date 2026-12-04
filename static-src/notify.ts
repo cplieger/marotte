@@ -110,14 +110,8 @@ function notifyAsk(): NotifyAsk {
       if (typeof fn !== "function") {
         return "denied";
       }
-      // Modern browsers return a promise; older Safari takes a callback and leaves the
-      // answer on `permission`.
       const answer: unknown = await (fn as () => unknown).call(api);
-      if (typeof answer === "string") {
-        return answer;
-      }
-      const settled = notificationCtor()?.permission;
-      return typeof settled === "string" ? settled : "denied";
+      return typeof answer === "string" ? answer : "denied";
     },
     // Access throws when site data is blocked: an unreadable marker reads as NOT
     // spent, so the per-page flag is then the only bound.

@@ -2,8 +2,7 @@
 // close restores, and a script's `focus()` from <body> right after a close, so the option is passed explicitly:
 // https://html.spec.whatwg.org/multipage/interaction.html#focusing-steps (`focusVisible`); support:
 // https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/focus#browser_compatibility (Chrome 145, Firefox 104,
-// Safari 18.4). Chrome 132-144 ignore it: their own heuristic still draws no ring after a pointer press, but the
-// keyboard ring forced on a focus returned after a pointer close is not drawn.
+// Safari 18.4).
 
 /** A press's kind: a pointer's (mouse, pen or touch) or a key's. */
 export type Press = "pointer" | "key";
