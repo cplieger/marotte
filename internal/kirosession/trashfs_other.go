@@ -39,3 +39,6 @@ var processStart = time.Now()
 
 // bootTime is the monotonic time since process start; nothing is removed here, so only its order matters.
 func bootTime() time.Duration { return time.Since(processStart) }
+
+// birthTime answers 0: nothing is removed on this platform.
+func birthTime(*Dir, string) (int64, error) { return 0, nil }

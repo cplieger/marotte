@@ -1,6 +1,8 @@
 package kirosession
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -28,10 +30,14 @@ const (
 	typeTmpfs     = "tmpfs"
 	ownerName     = "marotte-owner"
 	privateMode   = 0o600
+	// stageReadLimit bounds a claim stage read; a stamp is under 200 bytes.
+	stageReadLimit = 4 << 10
 
 	opOpenat   = "openat"
 	opFstat    = "fstat"
 	opUnlinkat = "unlinkat"
+	opFstatat  = "fstatat"
+	opStatx    = "statx"
 )
 
 // Errors the trashfs helpers answer; each leaves the objects it was asked to change where they were.
@@ -46,6 +52,7 @@ var (
 	ErrMountInside          = errors.New("another filesystem is mounted inside the folder")
 	ErrNotDurable           = errors.New("the disk did not confirm a change")
 	ErrMovedUnsynced        = errors.New("the rename landed but the disk did not confirm it")
+	ErrNotMoved             = errors.New("the rename did not happen")
 	ErrLost                 = errors.New("the name no longer holds this file")
 	ErrUnproven             = errors.New("the folder is not proven to be on a local filesystem")
 )
@@ -103,6 +110,31 @@ func (d *Dir) String() string { return d.path }
 
 func (d *Dir) join(name string) string { return d.path + "/" + name }
 
+// work reports whether d is a configured legacy work dir, whose trash root sits in its .kiro.
+func (d *Dir) work() bool { return d.kind == kindWork }
+
+// dirID answers the identity of the directory d holds open.
+func dirID(d *Dir) (FileID, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(d.fd, &st); err != nil {
+		return FileID{}, &fs.PathError{Op: opFstat, Path: d.path, Err: err}
+	}
+	return FileID{Dev: uint64(st.Dev), Ino: st.Ino}, nil //nolint:unconvert // Stat_t.Dev's width differs between architectures.
+}
+
+// syncDirs syncs each non-nil directory: recovery calls it before it trusts a rename it did not see synced.
+func syncDirs(dirs ...*Dir) error {
+	for _, d := range dirs {
+		if d == nil {
+			continue
+		}
+		if err := syncFd(d.fd); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // statAt answers dir/name's own status, never a symlink's target.
 func statAt(dir *Dir, name string) (unix.Stat_t, error) {
 	var st unix.Stat_t
@@ -147,7 +179,7 @@ func openRoot(path string, kind dirKind) (*Dir, error) {
 	mnt, err := mountOf(fd)
 	if err != nil {
 		_ = unix.Close(fd)
-		return nil, &fs.PathError{Op: "statx", Path: path, Err: err}
+		return nil, &fs.PathError{Op: opStatx, Path: path, Err: err}
 	}
 	return &Dir{path: path, fd: fd, mnt: mnt, kind: kind}, nil
 }
@@ -177,7 +209,7 @@ func openDirAt(parent *Dir, name string) (*Dir, error) {
 	mnt, err := mountOf(fd)
 	if err != nil {
 		_ = unix.Close(fd)
-		return nil, &fs.PathError{Op: "statx", Path: path, Err: err}
+		return nil, &fs.PathError{Op: opStatx, Path: path, Err: err}
 	}
 	if mnt != parent.mnt {
 		_ = unix.Close(fd)
@@ -233,8 +265,26 @@ func mkdirDurable(parent *Dir, name string) error {
 }
 
 // moveNoReplace renames within one mount and never over an existing name. There is no fallback where the kernel
-// or filesystem lacks RENAME_NOREPLACE: a plain rename could replace what KAS just wrote.
+// or filesystem lacks RENAME_NOREPLACE: a plain rename could replace what KAS just wrote. It has three outcomes:
+// nil (landed, both parents synced), ErrNotMoved (nothing moved; it wraps the cause) and ErrMovedUnsynced (the
+// rename landed and a parent sync failed). Only ErrNotMoved lets a caller treat the object as where it was.
 func moveNoReplace(fromDir *Dir, fromName string, toDir *Dir, toName string) error {
+	if err := renameChecked(fromDir, fromName, toDir, toName); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotMoved, err)
+	}
+	if err := syncFd(fromDir.fd); err != nil {
+		return fmt.Errorf("%w: %w", ErrMovedUnsynced, err)
+	}
+	if toDir.fd != fromDir.fd {
+		if err := syncFd(toDir.fd); err != nil {
+			return fmt.Errorf("%w: %w", ErrMovedUnsynced, err)
+		}
+	}
+	crashAfter("moveNoReplace")
+	return nil
+}
+
+func renameChecked(fromDir *Dir, fromName string, toDir *Dir, toName string) error {
 	if err := errors.Join(validName(fromName), validName(toName)); err != nil {
 		return err
 	}
@@ -252,15 +302,6 @@ func moveNoReplace(fromDir *Dir, fromName string, toDir *Dir, toName string) err
 	case err != nil:
 		return &fs.PathError{Op: "renameat2", Path: fromDir.path + "/" + fromName, Err: err}
 	}
-	if err := syncFd(fromDir.fd); err != nil {
-		return err
-	}
-	if toDir.fd != fromDir.fd {
-		if err := syncFd(toDir.fd); err != nil {
-			return err
-		}
-	}
-	crashAfter("moveNoReplace")
 	return nil
 }
 
@@ -358,7 +399,7 @@ func (s *Staged) holds(dir *Dir, name string) error {
 		return fmt.Errorf("%w: %s/%s", ErrLost, dir.path, name)
 	}
 	if err != nil {
-		return &fs.PathError{Op: "fstatat", Path: dir.path + "/" + name, Err: err}
+		return &fs.PathError{Op: opFstatat, Path: dir.path + "/" + name, Err: err}
 	}
 	return nil
 }
@@ -546,6 +587,26 @@ func appendSync(a Appender, line []byte) error {
 	return nil
 }
 
+// freeStage unlinks a claim stage from a trash root when its bytes hash to sum; it answers false, changing
+// nothing, for any other content. A stage shares its inode with the published run.claim, which stays.
+func freeStage(trash *Dir, name, sum string) (bool, error) {
+	if trash.kind != kindTrash {
+		return false, refuse(trash, name)
+	}
+	b, err := readSmall(trash, name, stageReadLimit)
+	if err != nil {
+		return false, err
+	}
+	h := sha256.Sum256(b)
+	if hex.EncodeToString(h[:]) != sum {
+		return false, nil
+	}
+	if err := unix.Unlinkat(trash.fd, name, 0); err != nil {
+		return false, &fs.PathError{Op: opUnlinkat, Path: trash.join(name), Err: err}
+	}
+	return true, syncFd(trash.fd)
+}
+
 // freeTree frees a moved object at its trash name, children first. It never enters another mount: a nested mount
 // or an EBUSY (a mount point, unlink(2)) stops the free with ErrMountInside and leaves the rest in place.
 func freeTree(trash *Dir, name string) error {
@@ -562,7 +623,7 @@ func freeAt(parent *Dir, name string) error {
 	path := parent.path + "/" + name
 	var st unix.Stat_t
 	if err := unix.Fstatat(parent.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return &fs.PathError{Op: "fstatat", Path: path, Err: err}
+		return &fs.PathError{Op: opFstatat, Path: path, Err: err}
 	}
 	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
 		if err := freeChildren(parent, name); err != nil {

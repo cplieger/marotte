@@ -130,3 +130,15 @@ func bootTime() time.Duration {
 	}
 	return time.Duration(ts.Nano())
 }
+
+// birthTime is statx(2)'s btime in nanoseconds, 0 where the filesystem does not report one.
+func birthTime(dir *Dir, name string) (int64, error) {
+	var st unix.Statx_t
+	if err := statx(dir.fd, name, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BTIME, &st); err != nil {
+		return 0, err
+	}
+	if st.Mask&unix.STATX_BTIME == 0 {
+		return 0, nil
+	}
+	return st.Btime.Sec*int64(time.Second) + int64(st.Btime.Nsec), nil
+}

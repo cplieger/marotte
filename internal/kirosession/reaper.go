@@ -73,6 +73,15 @@ type Reaper struct {
 	parents map[string]stateParents
 	// auth answers whether this process may remove anything; nil refuses everything.
 	auth *Authority
+	// journal, roots, refs and clock are recovery's inputs (attachRecovery); settling, guarded by inflightMu, holds
+	// the journal entries a caller is working, which no second caller works.
+	journal  *Journal
+	refs     func(sessionID string) bool
+	clock    func() (R, bool)
+	settling map[string]struct{}
+	// settleHook, when set by a test, runs at each settle point; an error it answers ends the call there.
+	settleHook func(point string, n int) error
+	roots      Roots
 	// hook, when set by a test, runs at each removalStage.
 	hook        func(removalStage)
 	sessionsDir string
@@ -83,6 +92,9 @@ type Reaper struct {
 	guard         time.Duration
 	mu            sync.Mutex
 	parentsMu     sync.Mutex
+	// removeMu orders every journal append and every move into or out of KAS's store.
+	removeMu   sync.Mutex
+	inflightMu sync.Mutex
 }
 
 // New returns a Reaper rooted at sessionsDir (typically
@@ -133,7 +145,21 @@ func readSessionRecord(sessionDir string) (workspacePaths []string, workflowID s
 	if err != nil {
 		return nil, "", false
 	}
+	rec, ok := decodeSessionRecord(data)
+	return rec.WorkspacePaths, rec.WorkflowID, ok
+}
+
+// sessionRecord is what this package reads of a session.json.
+type sessionRecord struct {
+	ID             string
+	WorkflowID     string
+	WorkspacePaths []string
+}
+
+// decodeSessionRecord is the one decoder of a session.json, for readSessionRecord and recovery's handle reads.
+func decodeSessionRecord(data []byte) (sessionRecord, bool) {
 	var rec struct {
+		ID   string `json:"id"`
 		Meta struct {
 			Kiro struct {
 				Workflow struct {
@@ -144,9 +170,9 @@ func readSessionRecord(sessionDir string) (workspacePaths []string, workflowID s
 		WorkspacePaths []string `json:"workspacePaths"`
 	}
 	if json.Unmarshal(data, &rec) != nil {
-		return nil, "", false
+		return sessionRecord{}, false
 	}
-	return rec.WorkspacePaths, rec.Meta.Kiro.Workflow.WorkflowID, true
+	return sessionRecord{ID: rec.ID, WorkflowID: rec.Meta.Kiro.Workflow.WorkflowID, WorkspacePaths: rec.WorkspacePaths}, true
 }
 
 // WorkspacePaths is the workspace roots KAS recorded for sessionID under sessionsDir, in its

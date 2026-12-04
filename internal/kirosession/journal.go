@@ -155,11 +155,13 @@ type Row struct {
 	Log            bool            `json:"log,omitempty"`
 }
 
-// Object is one recorded object of an entry: its intent and the op of the last row naming it.
+// Object is one recorded object of an entry: its intent and the op of the last row naming it. Decided is set
+// once a row commits the object's removal (moved, final or freeing; a trim folder's moved commits nothing).
 type Object struct {
-	Phase  string
-	Why    string
-	Intent Row
+	Phase   string
+	Why     string
+	Intent  Row
+	Decided bool
 }
 
 // Entry is one removal as the journal records it.
@@ -225,6 +227,11 @@ func (e *Entry) facts() []RemovedFact {
 		out = append(out, RemovedFact{WorkflowID: e.Begin.WorkflowID, Entry: e.Name, Loc: e.Begin.Locations[*o.Intent.Loc]})
 	}
 	return out
+}
+
+// trimFolder reports whether o is a trim's step folder, which only a final row commits.
+func (e *Entry) trimFolder(o *Object) bool {
+	return e.Begin.Kind == kindTrim && o.Intent.Obj == objStep
 }
 
 func decided(phase string) bool {
@@ -364,7 +371,9 @@ func (j *Journal) apply(e *Entry, row *Row) error {
 		e.Objects[row.N] = &Object{Intent: *row, Phase: opIntent}
 		e.Order = append(e.Order, row.N)
 	case opMoved, opBack, opFinal, opFreeing, opFreed, opResolved:
-		e.Objects[row.N].Phase = row.Op
+		o := e.Objects[row.N]
+		o.Phase = row.Op
+		o.Decided = o.Decided || row.Op == opFinal || row.Op == opFreeing || (row.Op == opMoved && !e.trimFolder(o))
 	case opHeld:
 		e.Objects[row.N].Phase = row.Op
 		e.Objects[row.N].Why = row.Why
