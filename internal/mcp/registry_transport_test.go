@@ -54,10 +54,10 @@ func TestValidate_RegistryHoldsOverridesToThePairRules(t *testing.T) {
 		Headers: []keyPair{{Name: "X-Key", Value: "a"}, {Name: "x-key", Value: "b"}},
 	})
 	got := fieldSet(err)
-	if !strings.Contains(got[fieldEnvPairs], `bad name "1BAD"`) {
+	if !strings.Contains(got[fieldEnvPairs], `env entry 1: bad name`) {
 		t.Errorf("env refusal = %q, want a bad-name refusal", got[fieldEnvPairs])
 	}
-	if !strings.Contains(got[fieldHeaderPairs], `duplicate name "x-key"`) {
+	if !strings.Contains(got[fieldHeaderPairs], `headers entry 2: duplicate name, repeating entry 1`) {
 		t.Errorf("headers refusal = %q, want a case-insensitive duplicate refusal", got[fieldHeaderPairs])
 	}
 }

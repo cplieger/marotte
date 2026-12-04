@@ -1,7 +1,9 @@
 package composition
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,8 +13,10 @@ import (
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/filebrowse"
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/ownedfile"
+	"github.com/cplieger/marotte/internal/pathless"
 	"github.com/cplieger/marotte/internal/steering"
 	"github.com/cplieger/toolbelt/v3"
 )
@@ -35,6 +39,8 @@ type toolsSlot struct {
 	engine   *toolbelt.Engine
 	down     error
 	manifest string
+	// labels name the tools and config folders in a log line without their paths.
+	labels folderLabels
 	// seen is the read of tools.json the slot last acted on; markSeen is its one setter.
 	seen   ownedfile.Read
 	gate   ownedfile.Gate
@@ -75,7 +81,7 @@ func (s *toolsSlot) startLocked() error {
 		warnIfNoLSPEnabled(engine)
 		return nil
 	}
-	if reason := survivableToolsFailure(err, s.manifest); reason != nil {
+	if reason := survivableToolsFailure(err, s.manifest, s.labels); reason != nil {
 		s.down = reason
 		return nil
 	}
@@ -145,7 +151,7 @@ func (s *toolsSlot) Replace(_ context.Context, content []byte, check func([]byte
 	defer s.mu.Unlock()
 	if s.engine != nil {
 		if err := s.engine.ReplaceManifest(content, check); err != nil {
-			return nil, manifestSaveError(err)
+			return nil, manifestSaveError(err, content)
 		}
 		s.wroteLocked(content)
 		return content, nil
@@ -160,7 +166,7 @@ func (s *toolsSlot) Replace(_ context.Context, content []byte, check func([]byte
 		}
 	}
 	if err := toolbelt.WriteManifest(filepath.Dir(s.manifest), content); err != nil {
-		return nil, manifestSaveError(err)
+		return nil, manifestSaveError(err, content)
 	}
 	s.wroteLocked(content)
 	if err := s.startLocked(); err != nil {
@@ -177,10 +183,10 @@ func (s *toolsSlot) wroteLocked(content []byte) {
 	s.markSeen(ownedfile.Written(content))
 }
 
-func manifestSaveError(err error) error {
+func manifestSaveError(err error, content []byte) error {
 	switch {
 	case errors.Is(err, toolbelt.ErrManifestInvalid):
-		return filebrowse.SaveRefusalError{Err: fmt.Errorf("tools.json was not saved: %w", err)}
+		return filebrowse.SaveRefusalError{Err: fmt.Errorf("tools.json was not saved: %s", manifestRefusal(err, content))}
 	case errors.Is(err, toolbelt.ErrEssential):
 		name := strings.TrimPrefix(err.Error(), toolbelt.ErrEssential.Error()+": ")
 		return filebrowse.SaveRefusalError{
@@ -218,9 +224,9 @@ func (s *toolsSlot) syncLocked(r ownedfile.Read, data []byte, problem error) {
 	case r.Kind == ownedfile.Unreadable && err != nil:
 		s.engine.Close()
 		s.engine = nil
-		s.down = refuseManifest(s.manifest, problem)
+		s.down = refuseManifest(problem)
 	case err != nil:
-		slog.Warn("tools: tools.json change not applied", "path", s.manifest, "error", logsafe.Field(err.Error()))
+		slog.Warn("tools: tools.json change not applied", "file", manifestLabel, "error", logsafe.Field(s.labels.replaceIn(err.Error())))
 		if r.Kind == ownedfile.Absent {
 			return
 		}
@@ -233,7 +239,7 @@ func (s *toolsSlot) syncLocked(r ownedfile.Read, data []byte, problem error) {
 func (s *toolsSlot) manifestChangedLocked(r ownedfile.Read, problem error) {
 	defer s.markSeen(r)
 	if r.Kind == ownedfile.Unreadable {
-		s.down = refuseManifest(s.manifest, problem)
+		s.down = refuseManifest(problem)
 		return
 	}
 	if err := s.startLocked(); err != nil {
@@ -270,32 +276,35 @@ func (s *toolsSlot) Close() {
 // runs on without tools, having logged it, or nil when the boot must stop. An unfit root and an
 // unusable tools.json are both volume state the operator repairs from inside the container; an
 // unusable tools dir is a setting the operator changes.
-func survivableToolsFailure(err error, manifest string) error {
+func survivableToolsFailure(err error, manifest string, labels folderLabels) error {
 	if errors.Is(err, errToolsDirUnusable) {
 		slog.Error("tools engine disabled: marotte is running without the tools subsystem",
 			"error", logsafe.Field(err.Error()))
 		return err
 	}
 	if errors.Is(err, toolbelt.ErrRootIntegrity) {
-		logRootIntegrityRefusal(err)
+		logRootIntegrityRefusal(err, labels)
 		return errToolsRootUnfit
 	}
 	// The file is read again for the fault's own words, and to name a read error, which carries no sentinel.
 	if r, _, problem := readManifest(manifest); r.Kind == ownedfile.Unreadable {
-		return refuseManifest(manifest, problem)
+		return refuseManifest(problem)
 	}
 	if errors.Is(err, toolbelt.ErrManifestInvalid) || errors.Is(err, filesafe.ErrNotRegular) {
-		return refuseManifest(manifest, manifestProblem(err, errors.Is(err, toolbelt.ErrManifestInvalid)))
+		return refuseManifest(manifestProblem(err, nil, errors.Is(err, toolbelt.ErrManifestInvalid)))
 	}
 	return nil
 }
 
-func refuseManifest(path string, problem error) error {
+func refuseManifest(problem error) error {
 	slog.Error("tools engine disabled: tools.json is unusable; marotte is running without the tools subsystem",
-		"path", path, "error", logsafe.Field(problem.Error()),
+		"file", manifestLabel, "error", logsafe.Field(problem.Error()),
 		"hint", "fix it in Settings -> Tools -> Advanced configuration -> tools.json; a valid save there starts the engine")
 	return fmt.Errorf("%w. Saving a valid tools.json starts the tools engine", problem)
 }
+
+// manifestLabel names tools.json in a log line by the setting its folder comes from.
+const manifestLabel = configDirVar + "/" + toolsManifestName
 
 // classifyManifest is a var so a test can fail a read of tools.json as a broken mount does.
 var classifyManifest = ownedfile.Classify
@@ -309,15 +318,32 @@ func readManifest(path string) (r ownedfile.Read, data []byte, problem error) {
 		return err
 	})
 	if r.Kind == ownedfile.Unreadable {
-		problem = manifestProblem(err, data != nil)
+		problem = manifestProblem(err, data, data != nil)
 	}
 	return r, data, problem
 }
 
-// manifestProblem words why tools.json is unusable: invalid when its bytes were refused.
-func manifestProblem(err error, invalid bool) error {
+// manifestProblem words why tools.json is unusable: invalid when its bytes were refused. data is the refused document
+// when the caller has it.
+func manifestProblem(err error, data []byte, invalid bool) error {
 	if invalid {
-		return fmt.Errorf("tools.json is invalid: %w", err)
+		return fmt.Errorf("tools.json is invalid: %s", manifestRefusal(err, data))
 	}
-	return fmt.Errorf("tools.json cannot be read: %w", err)
+	return fmt.Errorf("tools.json cannot be read: %w", pathless.Cause(err))
+}
+
+// manifestRefusal says why toolbelt refused a tools.json document without its text: toolbelt's refusals quote the
+// stored version, tool names and versions, and encoding/json's the offending value.
+func manifestRefusal(err error, data []byte) string {
+	if errors.As(err, new(*json.SyntaxError)) || errors.As(err, new(*json.UnmarshalTypeError)) {
+		return jsonfault.Reason(err)
+	}
+	var head struct {
+		Version int `json:"version"`
+	}
+	if data != nil && json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &head) == nil &&
+		head.Version != toolbelt.ManifestVersion {
+		return fmt.Sprintf("its version is unsupported; want %d", toolbelt.ManifestVersion)
+	}
+	return "a tool's name, version, python request or version arguments are not accepted"
 }

@@ -180,8 +180,8 @@ func TestImport_OneBadEntryInstallsNothing(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400; body %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), `bad`) {
-		t.Errorf("error should name the failing entry; got %s", rec.Body.String())
+	if body := rec.Body.String(); !strings.Contains(body, "server 2:") || strings.Contains(body, "bad") {
+		t.Errorf("error should name the failing entry by its position in the paste; got %s", body)
 	}
 	if got := len(s.list(t.Context())); got != 0 {
 		t.Errorf("stored servers = %d, want 0 (nothing may land)", got)
@@ -191,16 +191,21 @@ func TestImport_OneBadEntryInstallsNothing(t *testing.T) {
 func TestImport_UnknownKeyIsNamedNotDropped(t *testing.T) {
 	s, mux := newRoutedStore(t)
 
-	// The error must name `comand`, not report `command` as missing.
+	// The error must point at `comand`'s position, not report `command` as missing, and quote no pasted text.
 	rec := postImport(t, mux,
 		`{"mcpServers":{"github":{"comand":"npx","args":["-y","pkg"]}}}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400; body %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	for _, want := range []string{`comand`, `did you mean`, `command`, `github`} {
+	for _, want := range []string{`server 1: unknown key at position 1`, `did you mean`, `command`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("error %q missing %q", body, want)
+		}
+	}
+	for _, unwanted := range []string{`comand`, `github`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("error %q quotes the pasted %q", body, unwanted)
 		}
 	}
 	if got := len(s.list(t.Context())); got != 0 {
@@ -510,12 +515,12 @@ func TestImport_ClientSecretIsRefusedByName(t *testing.T) {
 		t.Fatalf("status = %d, want 400; body %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"slack", `\"clientSecret\" is not supported`, "public pre-registered clients only"} {
+	for _, want := range []string{"server 1: oauth", `\"clientSecret\" is not supported`, "public pre-registered clients only"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("error %q missing %q", body, want)
 		}
 	}
-	for _, unwanted := range []string{"unknown key", "did you mean", "csecret-1"} {
+	for _, unwanted := range []string{"unknown key", "did you mean", "csecret-1", "slack"} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("error %q carries %q", body, unwanted)
 		}
@@ -570,10 +575,13 @@ func TestImport_ClientMetadataURLIsSuggestedForItsOwnTypo(t *testing.T) {
 	if err == nil {
 		t.Fatal("a miscased clientMetadataUrl was accepted; the key set is case-sensitive")
 	}
-	for _, want := range []string{"clientMetadataURL", "did you mean", "clientMetadataUrl"} {
+	for _, want := range []string{"unknown key at position 1", "did you mean", "clientMetadataUrl"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %q, missing %q", err, want)
 		}
+	}
+	if strings.Contains(err.Error(), "clientMetadataURL") {
+		t.Errorf("error = %q quotes the pasted key", err)
 	}
 }
 
@@ -591,9 +599,14 @@ func TestImport_UnknownOAuthKeyIsNamedNotDropped(t *testing.T) {
 		t.Fatalf("status = %d, want 400; body %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"clientIdd", "did you mean", `\"clientId\"`, "slack"} {
+	for _, want := range []string{"server 1: oauth: unknown key at position 1", "did you mean", `\"clientId\"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("error %q missing %q", body, want)
+		}
+	}
+	for _, unwanted := range []string{"clientIdd", "slack"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("error %q quotes the pasted %q", body, unwanted)
 		}
 	}
 	if got := len(s.list(t.Context())); got != 0 {
@@ -778,8 +791,8 @@ func TestTranslate_NonScalarEnvValueIsNamed(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error for an object env value")
 	}
-	if !strings.Contains(err.Error(), "NESTED") {
-		t.Errorf("error = %q, want it to name the field", err)
+	if !strings.Contains(err.Error(), "env entry 1") || strings.Contains(err.Error(), "NESTED") {
+		t.Errorf("error = %q, want it to name the entry by position, not by its pasted name", err)
 	}
 }
 
@@ -1070,8 +1083,8 @@ func TestImport_NoSuggestionBeyondTheEditThreshold(t *testing.T) {
 	if err == nil {
 		t.Fatal("an unknown oauth key was accepted")
 	}
-	if !strings.Contains(err.Error(), "clientIdent") {
-		t.Errorf("error = %q, want the offending key named", err)
+	if !strings.Contains(err.Error(), "unknown key at position 1") || strings.Contains(err.Error(), "clientIdent") {
+		t.Errorf("error = %q, want the offending key's position without its text", err)
 	}
 	if strings.Contains(err.Error(), "did you mean") {
 		t.Errorf("error = %q, want no suggestion for a key %d edits away",

@@ -44,7 +44,7 @@ func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), s.cliTimeouts.Diagnostics)
 	defer cancel()
-	// STDOUT only (stderr is logged) and capped so a runaway dump cannot bloat the response.
+	// STDOUT only (stderr is logged by its size) and capped so a runaway dump cannot bloat the response.
 	out, truncated, err := s.cliRunner.RunStdoutCapped(ctx, diagnosticsMaxBytes, "diagnostic", "--force", "--format", "json-pretty")
 	if err != nil {
 		// 502, not 200-with-an-error-body: the client's action framework classifies by STATUS.

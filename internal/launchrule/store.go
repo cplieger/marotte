@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/userjson"
 )
 
@@ -66,14 +67,14 @@ func (s *Store) loadRules() (map[string]error, error) {
 		return nil, fmt.Errorf("read %s: %w", s.path, err)
 	}
 	if err := json.Unmarshal(userjson.Body(data), &s.rules); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", s.path, err)
+		return nil, fmt.Errorf("parse %s: %s", s.path, jsonfault.Reason(err))
 	}
 	seen := make(map[string]bool, len(s.rules))
 	refused := map[string]error{}
 	for i := range s.rules {
 		r := &s.rules[i]
 		if !validID(r.ID) || seen[r.ID] {
-			return nil, fmt.Errorf("%s: rule %d has a malformed or repeated id", s.path, i)
+			return nil, fmt.Errorf("%s: rule %d has a malformed or repeated id", s.path, i+1)
 		}
 		seen[r.ID] = true
 		if err := r.Normalize(); err != nil {

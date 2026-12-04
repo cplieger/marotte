@@ -22,7 +22,6 @@ import (
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/keyenc"
 	"github.com/cplieger/marotte/internal/filemode"
-	"github.com/cplieger/marotte/internal/logsafe"
 )
 
 const (
@@ -106,8 +105,8 @@ func ownerScopes(kind Kind, login string, owners []string) ([]string, error) {
 }
 
 // ownersKept is owners less every entry ownerScopes would refuse or drop, as
-// written, and the refused entries.
-func ownersKept(kind Kind, login string, owners []string) (kept, refused []string) {
+// written, and the one-based positions of the refused entries.
+func ownersKept(kind Kind, login string, owners []string) (kept []string, refused []int) {
 	kept, refused, _ = foldOwners(kind, login, owners, false)
 	return kept, refused
 }
@@ -115,7 +114,7 @@ func ownersKept(kind Kind, login string, owners []string) (kept, refused []strin
 // foldOwners is the one owner rule: strict refuses the first invalid owner, or
 // a list past the cap, else an invalid owner and every one past the cap is set
 // aside.
-func foldOwners(kind Kind, login string, owners []string, strict bool) (kept, refused []string, err error) {
+func foldOwners(kind Kind, login string, owners []string, strict bool) (kept []string, refused []int, err error) {
 	family := kind.family()
 	seen := make(map[string]bool, len(owners)+1)
 	if family != forgeapi.FamilyGitLab && login != "" {
@@ -126,9 +125,9 @@ func foldOwners(kind Kind, login string, owners []string, strict bool) (kept, re
 	for i, o := range owners {
 		if verr := forgeapi.ValidateOwner(family, o); verr != nil {
 			if strict {
-				return nil, nil, fmt.Errorf("owners[%d]: %w", i, verr)
+				return nil, nil, fmt.Errorf("owners entry %d: %w", i+1, verr)
 			}
-			refused = append(refused, o)
+			refused = append(refused, i+1)
 			continue
 		}
 		key := strings.ToLower(o)
@@ -138,7 +137,7 @@ func foldOwners(kind Kind, login string, owners []string, strict bool) (kept, re
 		seen[key] = true
 		if len(kept) == maxOwnerScopes {
 			over = true
-			refused = append(refused, o)
+			refused = append(refused, i+1)
 			continue
 		}
 		kept = append(kept, o)
@@ -345,15 +344,16 @@ func validRecords(recs []connectionRecord) []connectionRecord {
 	for i := range dropped {
 		r := &dropped[i]
 		slog.Warn("forges: dropping an invalid connection record",
-			"id", logsafe.Field(r.rec.ID), "kind", logsafe.Field(string(r.rec.Kind)), "host", logsafe.Field(r.rec.Host),
-			"reason", r.why.Error())
+			"record", r.position, "reason", r.why.Error())
 	}
 	return kept
 }
 
+// droppedRecord is a refused record by its one-based position in the file, never its fields: a hand-edited
+// record's kind or host may be a pasted credential.
 type droppedRecord struct {
-	why error
-	rec connectionRecord
+	why      error
+	position int
 }
 
 // admitRecords keeps every record validSpec accepts whose id no earlier kept
@@ -367,7 +367,7 @@ func admitRecords(recs []connectionRecord) (kept []connectionRecord, dropped []d
 			err = errors.New("the id repeats an earlier record's")
 		}
 		if err != nil {
-			dropped = append(dropped, droppedRecord{why: err, rec: *r})
+			dropped = append(dropped, droppedRecord{why: err, position: i + 1})
 			continue
 		}
 		kept = append(kept, *r)

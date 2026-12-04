@@ -7,10 +7,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/kirorelease"
-	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/pathless"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -77,13 +78,51 @@ func healBootModes(configDir, toolsDir, home, kiroHome string) {
 	if kiroHome != "" {
 		add(kiroHome, tighten, false)
 	}
+	labels := folderLabels{{"KIRO_HOME", kiroHome}, {toolsDirVar, toolsDir}, {"HOME", home}, {configDirVar, configDir}}
 	for _, r := range filemode.SetDirModes(dirs) {
-		logModeResult(r, engineRoots[r.Path])
+		logModeResult(r, engineRoots[r.Path], labels.of(r.Path))
 	}
 }
 
-func logModeResult(r filemode.DirModeResult, engineRoot bool) {
-	dir := logsafe.Field(r.Path)
+// folderLabels names a folder by the setting it lies under and its path below it ("HOME/.ssh"), so a mode warning
+// says which folder without writing the operator's path to the log. Listed deepest root first.
+type folderLabels []struct{ name, dir string }
+
+func (l folderLabels) of(path string) string {
+	for _, root := range l {
+		if root.dir == "" {
+			continue
+		}
+		if rel, err := filepath.Rel(filepath.Clean(root.dir), path); err == nil && !strings.HasPrefix(rel, "..") {
+			if rel == "." {
+				return root.name
+			}
+			return root.name + "/" + rel
+		}
+	}
+	for _, root := range l {
+		if root.dir == "" {
+			continue
+		}
+		if rel, err := filepath.Rel(path, filepath.Clean(root.dir)); err == nil && !strings.HasPrefix(rel, "..") {
+			return "a folder above " + root.name
+		}
+	}
+	return "a folder outside marotte's settings"
+}
+
+// replaceIn rewrites each labelled folder's path in text as its label, so a reason that names a folder keeps saying
+// which one without the path.
+func (l folderLabels) replaceIn(text string) string {
+	for _, root := range l {
+		if root.dir != "" {
+			text = strings.ReplaceAll(text, filepath.Clean(root.dir), root.name)
+		}
+	}
+	return text
+}
+
+func logModeResult(r filemode.DirModeResult, engineRoot bool, dir string) {
 	switch {
 	case r.Err == nil && engineRoot:
 		slog.Warn("a folder the tools engine checks let other accounts write; removing that, but anything they wrote there stays",
@@ -95,10 +134,10 @@ func logModeResult(r filemode.DirModeResult, engineRoot bool) {
 			"dir", dir)
 	case r.Stopped:
 		slog.Warn("could not open a folder where marotte sets folder modes, so it and the folders below it keep their modes",
-			"dir", dir, "error", logsafe.Field(r.Err.Error()))
+			"dir", dir, "error", pathless.Cause(r.Err))
 	default:
 		slog.Warn("could not set the mode of a folder marotte uses, so it keeps its mode",
-			"dir", dir, "error", logsafe.Field(r.Err.Error()))
+			"dir", dir, "error", pathless.Cause(r.Err))
 	}
 }
 

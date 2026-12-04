@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/signin"
 )
 
@@ -57,7 +58,7 @@ func validRecord(r *record) error {
 			return fmt.Errorf("kiro: a %s record needs a profile ARN", r.Provider)
 		}
 	default:
-		return fmt.Errorf("kiro: unknown provider %q", textsafe.SanitizeSingleLineBounded(string(r.Provider), 32))
+		return errors.New("kiro: the record's provider is unknown")
 	}
 	if err := validRegion(r.Region); err != nil {
 		return err
@@ -114,7 +115,7 @@ func validStartURL(raw string) error {
 func decodeRecord(c signin.Credential) (record, error) {
 	var r record
 	if err := json.Unmarshal(c.Data, &r); err != nil {
-		return record{}, fmt.Errorf("kiro: the record is not valid JSON: %w", err)
+		return record{}, fmt.Errorf("kiro: the record does not decode: %s", jsonfault.Reason(err))
 	}
 	if err := validRecord(&r); err != nil {
 		return record{}, err

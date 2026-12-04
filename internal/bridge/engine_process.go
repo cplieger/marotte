@@ -3,6 +3,7 @@ package bridge
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -326,37 +327,36 @@ func kasLogLevelEnv(debug bool) []string {
 
 const nodeOptionsVar = "NODE_OPTIONS"
 
-// withHeapLimit rewrites env's NODE_OPTIONS to carry mib (nodeopts.WithHeapLimit). A malformed inherited value is
-// left untouched and logged: Node then refuses it itself, so the start fails visibly instead of running on a
-// corrupted option string. mib 0 returns env unchanged.
-func withHeapLimit(env []string, mib int, generation uint64) []string {
+// withHeapLimit rewrites env's NODE_OPTIONS to carry mib (nodeopts.WithHeapLimit). A malformed inherited value refuses
+// the start: Node would refuse it too, and its refusal quotes the option. mib 0 returns env unchanged.
+func withHeapLimit(env []string, mib int) ([]string, error) {
 	if mib == 0 {
-		return env
+		return env, nil
 	}
 	composed, err := nodeopts.WithHeapLimit(nodeOptionsOf(env), mib)
 	if err != nil {
-		slog.Error("engine: the memory limit was not applied because NODE_OPTIONS is malformed",
-			"generation", generation, "reason", err)
-		return env
+		return nil, fmt.Errorf("the engine memory limit cannot be applied because %s is malformed (%w); "+
+			"fix the variable, or set the limit to 0", nodeOptionsVar, err)
 	}
 	out := slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, nodeOptionsVar+"=") })
-	return append(out, nodeOptionsVar+"="+composed)
+	return append(out, nodeOptionsVar+"="+composed), nil
 }
 
 // heapLimitEnv applies mib to the engine's node. With the launcher (nodeArgs non-nil) the limit goes on node's argv
 // through kasnode.HeapLimitVar, so the programs the agent runs, which inherit NODE_OPTIONS, keep their own heap.
 // Without it kiro-cli starts node itself, and NODE_OPTIONS is the only way in; so too when NODE_OPTIONS carries a
 // heap percentage, which V8 ranks above any size flag, or cannot be read.
-func heapLimitEnv(env, nodeArgs []string, mib int, generation uint64) (outEnv, outArgs []string) {
+func heapLimitEnv(env, nodeArgs []string, mib int) (outEnv, outArgs []string, err error) {
 	if mib == 0 {
-		return env, nodeArgs
+		return env, nodeArgs, nil
 	}
 	if nodeArgs != nil {
-		if pct, err := nodeopts.SetsHeapPercentage(nodeOptionsOf(env)); err == nil && !pct {
-			return append(env, kasnode.HeapLimitVar+"="+strconv.Itoa(mib)), append(nodeArgs, kasnode.HeapLimitArg(mib))
+		if pct, pctErr := nodeopts.SetsHeapPercentage(nodeOptionsOf(env)); pctErr == nil && !pct {
+			return append(env, kasnode.HeapLimitVar+"="+strconv.Itoa(mib)), append(nodeArgs, kasnode.HeapLimitArg(mib)), nil
 		}
 	}
-	return withHeapLimit(env, mib, generation), nodeArgs
+	outEnv, err = withHeapLimit(env, mib)
+	return outEnv, nodeArgs, err
 }
 
 // buildACPArgs assembles the engine's argv: the v3 engine, then the sign-in backend's declared arguments, once. The
@@ -374,13 +374,18 @@ func (e *Engine) startProcess() error {
 	// Operator flags follow the derived ones, so they are initial values: kiro-cli takes the last spelling. Filtered in
 	// acp_args.go.
 	args := append(buildACPArgs(e.authArgs), e.extraArgs...)
+	e.earlyStderr.hold(len(e.extraArgs) > 0)
 	// Stop owns teardown; lifecycleCtx (the runtime's shutdown context) is the backstop if Stop races or panics. Start
 	// refuses a nil Lifetime.
 	e.cmd = exec.CommandContext(e.lifecycleCtx, e.cliPath, args...) //nolint:gosec // G204: binary path from the install manager, never user input
 	// Own session, so a hook or MCP server the engine runs reads an id that never names marotte's; its leader also
 	// leads its group, which teardown reclaims (procgroup.Kill), since closing stdin alone does not reclaim it.
 	e.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	e.cmd.Env = e.processEnv()
+	env, err := e.processEnv()
+	if err != nil {
+		return err
+	}
+	e.cmd.Env = env
 	// Backstop when lifecycleCtx ends before Stop: the same staged stop Stop runs, recorded as one marotte asked for.
 	// fail tears down on its own goroutine, so os/exec's watcher never blocks on it.
 	e.cmd.Cancel = func() error {
@@ -424,8 +429,8 @@ func (e *Engine) startProcess() error {
 }
 
 // processEnv builds the engine's environment. Always set: a nil Env inherits the parent implicitly, which would
-// bypass the credential screen.
-func (e *Engine) processEnv() []string {
+// bypass the credential screen. err refuses the start (withHeapLimit).
+func (e *Engine) processEnv() ([]string, error) {
 	env, dropped := screenBridgeEnv(os.Environ(), e.extraEnv, e.envAllow)
 	// A setting decides these even when it withholds them (kascap.OwnsEnv), so no inherited value survives.
 	env = slices.DeleteFunc(env, func(kv string) bool {
@@ -437,14 +442,18 @@ func (e *Engine) processEnv() []string {
 	// After the screen and the door: os/exec keeps a key's last value.
 	env = kirorelease.SpawnEnv(append(env, localeEnv()...))
 	env, e.nodeArgs = e.withKASNodeLauncher(env)
-	env, e.nodeArgs = heapLimitEnv(env, e.nodeArgs, e.heapMiB, e.generation)
+	var err error
+	env, e.nodeArgs, err = heapLimitEnv(env, e.nodeArgs, e.heapMiB)
+	if err != nil {
+		return nil, err
+	}
 	if len(dropped) > 0 {
 		// Names only: the values are the credentials.
 		slog.Warn("dropped credential-shaped variables from the kiro-cli process; agent shell commands still inherit them",
 			"variables", strings.Join(dropped, ","),
 			"hint", "keep credentials out of the server environment, or allow the name via "+EnvAllowVar)
 	}
-	return env
+	return env, nil
 }
 
 // The stderr lines that name an engine end's cause; the node child writes to the kiro-cli process's stderr pipe.
@@ -455,8 +464,10 @@ const (
 
 // forwardStderr drains kiro-cli's stderr line by line into slog at the classified level with a source field, so crash
 // traces keep their level and kiro-cli cannot forge slog-shaped JSON into marotte's stderr. It also flags the two lines
-// the engine-exit record names. The goroutine ends when cmd.Wait closes the pipe.
+// the engine-exit record names; with operator flags set, lines before initialize are held (earlyStderr). The goroutine
+// ends when cmd.Wait closes the pipe.
 func (e *Engine) forwardStderr(r io.Reader) {
+	defer e.earlyStderr.exited()
 	br := bufio.NewReaderSize(r, stderrLineCap+1)
 	for {
 		line, ok, err := readStderrLine(br)
@@ -469,10 +480,16 @@ func (e *Engine) forwardStderr(r io.Reader) {
 		if strings.Contains(line, relayWriteTimeoutLine) {
 			e.relayWriteTimeout.Store(true)
 		}
-		slog.Log(e.lifecycleCtx, classifyStderrLevel(line), "kiro-cli stderr",
-			"source", "kiro_cli_stderr",
-			"line", line)
+		level := classifyStderrLevel(line)
+		if e.earlyStderr.keep(level, line) {
+			continue
+		}
+		logStderrLine(e.lifecycleCtx, level, line)
 	}
+}
+
+func logStderrLine(ctx context.Context, level slog.Level, line string) {
+	slog.Log(ctx, level, "kiro-cli stderr", "source", "kiro_cli_stderr", "line", line)
 }
 
 const stderrTruncationMarker = "... [truncated]"

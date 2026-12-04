@@ -78,6 +78,10 @@ func spellings(dir string) []string {
 // filesafe.ProbeWritable, whose temp shape sweepStaleTemps reclaims. A directory that never
 // accepted a write is fatal; a close or remove failure after a flushed write only warns, since the
 // directory is usable.
+// probeWritable is checkDirWritable's write probe; a var so a test can fail one deterministically, which a root
+// test process cannot provoke with modes.
+var probeWritable = filesafe.ProbeWritable
+
 func checkDirWritable(ctx context.Context, dir, envVar string) error {
 	info, err := os.Stat(dir)
 	if err != nil {
@@ -88,7 +92,7 @@ func checkDirWritable(ctx context.Context, dir, envVar string) error {
 	}
 	// Stat mode bits can lie (NFS, FUSE, volume permissions), so only a real write proves it.
 	// WithMode matches the private writes this directory holds.
-	res, err := filesafe.ProbeWritable(ctx, dir, filesafe.WithMode(0o600))
+	res, err := probeWritable(ctx, dir, filesafe.WithMode(0o600))
 	if err != nil {
 		// Not a verdict on the directory: the probe was never attempted, so
 		// writability is unproven and this stays fatal.

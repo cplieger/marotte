@@ -259,16 +259,16 @@ func validateImport(req *importRequest) error {
 			return fmt.Errorf("%s: %w", kasIdentityProviderKey, err)
 		}
 	}
-	seen := make(map[string]struct{}, len(in))
-	for _, sv := range in {
+	seen := make(map[string]int, len(in))
+	for i, sv := range in {
 		if err := validate(sv); err != nil {
-			return fmt.Errorf("server %q: %w", sv.Name, err)
+			return fmt.Errorf("server %d: %w", i+1, err)
 		}
 		key := nameKey(sv.Name)
-		if _, dup := seen[key]; dup {
-			return fmt.Errorf("%q %w", sv.Name, errImportDuplicate)
+		if first, dup := seen[key]; dup {
+			return fmt.Errorf("servers %d and %d: the paste %w", first, i+1, errImportDuplicate)
 		}
-		seen[key] = struct{}{}
+		seen[key] = i + 1
 	}
 	return nil
 }

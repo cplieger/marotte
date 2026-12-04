@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/filemode"
-	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/userjson"
 )
 
@@ -46,12 +46,12 @@ func (s *Store) load() error {
 	}
 	var f file
 	if uErr := json.Unmarshal(data, &f); uErr != nil {
-		s.moveAside(uErr)
+		s.moveAside(errors.New(jsonfault.Reason(uErr)))
 		return nil
 	}
 	servers, unreadable, errs := decodeEntries(f.Servers)
 	if len(servers) == 0 && len(unreadable) > 0 {
-		s.moveAside(fmt.Errorf("entry at position %d: %w", errs[0].position, errs[0].err))
+		s.moveAside(fmt.Errorf("entry at position %d: %s", errs[0].position, jsonfault.Reason(errs[0].err)))
 		return nil
 	}
 	s.servers = servers
@@ -68,7 +68,7 @@ func (s *Store) load() error {
 	for i, entry := range unreadable {
 		name, named := heldName(entry)
 		slog.Warn("mcp: an mcp.json entry is unreadable; it stays in the file and out of the server list until it is fixed",
-			"path", s.path, "position", errs[i].position, "name", logsafe.Field(name), "error", errs[i].err)
+			"path", s.path, "position", errs[i].position, "error", jsonfault.Reason(errs[i].err))
 		switch {
 		case !named:
 			s.orphanCheck = owned
@@ -100,13 +100,15 @@ func (s *Store) loadIdentityProvider(raw json.RawMessage) {
 		return
 	}
 	var idp IdentityProvider
-	err := json.Unmarshal(raw, &idp)
-	if err == nil {
-		err = validateIdentityProvider(&idp)
+	var reason string
+	if err := json.Unmarshal(raw, &idp); err != nil {
+		reason = jsonfault.Reason(err)
+	} else if err := validateIdentityProvider(&idp); err != nil {
+		reason = err.Error()
 	}
-	if err != nil {
+	if reason != "" {
 		slog.Warn("mcp: the mcp.json organization identity provider is unreadable; it stays in the file and in force until it is saved again",
-			"path", s.path, "error", err)
+			"path", s.path, "error", reason)
 		s.heldIdentityProvider = raw
 		return
 	}

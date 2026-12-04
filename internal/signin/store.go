@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/filemode"
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/obs"
 )
 
@@ -64,14 +65,15 @@ func (v *Vault) load() {
 	}
 	var f fileShape
 	if err := json.Unmarshal(data, &f); err != nil {
-		slog.Error("sign-in: the saved sign-in is malformed", "path", v.path, "error", err)
+		slog.Error("sign-in: the saved sign-in is malformed", "path", v.path, "error", jsonfault.Reason(err))
 		v.markUnavailable(textUnreadable)
 		return
 	}
+	unknown := 0
 	for id, e := range f.Backends {
 		s := v.slots[id]
 		if s == nil {
-			slog.Warn("sign-in: the saved sign-in names a backend marotte does not have; the next save drops it", "backend", id)
+			unknown++
 			continue
 		}
 		c := Credential{Data: e.Data}
@@ -82,6 +84,10 @@ func (v *Vault) load() {
 		}
 		r := &record{cred: c, gen: v.gens.Add(1), lapsed: e.Lapsed}
 		s.desired, s.effective = r, r
+	}
+	if unknown > 0 {
+		// A count, not the names: an unknown key is not marotte's own vocabulary, so it is file content.
+		slog.Warn("sign-in: the saved sign-in names backends marotte does not have; the next save drops them", "count", unknown)
 	}
 }
 

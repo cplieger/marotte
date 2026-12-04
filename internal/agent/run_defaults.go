@@ -42,15 +42,15 @@ func pickRefusal(models []marotte.SessionModel, model, effort string) string {
 	tiers := tiersIn(models, model)
 	switch {
 	case tiers.known == tiersUnknown:
-		return fmt.Sprintf("the model %q is not offered to this account", model)
+		return "the chosen model is not offered to this account"
 	case effort == "":
 		return ""
 	case tiers.known == tiersNone:
-		return fmt.Sprintf("the model %q offers no effort levels", model)
+		return "the chosen model offers no effort levels"
 	}
 	// The pill's rule for a tier the model does not run, so the two cannot disagree.
 	if landed := landMove(&effortInput{to: model, target: tiers}, effort); landed.unoffered != "" {
-		return fmt.Sprintf("the model %q does not offer the effort level %q", model, effort)
+		return "the chosen model does not offer the chosen effort level"
 	}
 	return ""
 }

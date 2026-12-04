@@ -70,6 +70,24 @@ func loggedUnfitPaths(t *testing.T, logs *bytes.Buffer) []string {
 	return found
 }
 
+// labelsOf names each path as the refusal log does, by the setting its folder comes from.
+func labelsOf(configDir, toolsDir string, paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		switch {
+		case p == toolsDir:
+			p = "MAROTTE_TOOLS_DIR"
+		case strings.HasPrefix(p, toolsDir+"/"):
+			p = "MAROTTE_TOOLS_DIR/" + strings.TrimPrefix(p, toolsDir+"/")
+		case p == configDir:
+			p = "KIRO_CONFIG_DIR"
+		}
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // fitTree builds the layout production runs -- the tools dir inside the config
 // dir -- with both roots fit, so a case's plant() is the only defect present.
 func fitTree(t *testing.T) (configDir, toolsDir string) {
@@ -180,8 +198,7 @@ func TestWireToolsEngineDegradesOnRootIntegrityRefusal(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			configDir, toolsDir := fitTree(t)
-			want := tc.plant(t, configDir, toolsDir)
-			slices.Sort(want)
+			want := labelsOf(configDir, toolsDir, tc.plant(t, configDir, toolsDir))
 
 			logs := captureDefaultLogger(t)
 			tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, testRuntime(t), nil)
@@ -197,6 +214,11 @@ func TestWireToolsEngineDegradesOnRootIntegrityRefusal(t *testing.T) {
 			}
 			if got := loggedUnfitPaths(t, logs); !slices.Equal(got, want) {
 				t.Errorf("findings named %v, want %v; logs:\n%s", got, want, logs.String())
+			}
+			for line := range strings.SplitSeq(logs.String(), "\n") {
+				if strings.Contains(line, unfitRootMsg) && strings.Contains(line, configDir) {
+					t.Errorf("marotte's refusal names the operator's path: %s", line)
+				}
 			}
 		})
 	}
@@ -228,8 +250,8 @@ func TestBootTightensEveryRootTheEngineJudges(t *testing.T) {
 	if engine, _ := tools.Engine(); engine != nil {
 		t.Fatal("an engine came up over group-writable roots; the integrity check is off")
 	}
-	if got := loggedUnfitPaths(t, logs); !slices.Equal(got, documented) {
-		t.Errorf("the engine refused %v; toolbelt documents %v", got, documented)
+	if got, want := loggedUnfitPaths(t, logs), labelsOf(configDir, toolsDir, documented); !slices.Equal(got, want) {
+		t.Errorf("the engine refused %v; toolbelt documents %v", got, want)
 	}
 
 	healBootModes(configDir, toolsDir, "", "")
@@ -267,8 +289,8 @@ func TestBootLeavesAnotherOwnersRootToTheOperator(t *testing.T) {
 	if engine, _ := tools.Engine(); engine != nil {
 		t.Fatal("an engine came up over a bin another account owns")
 	}
-	if got := loggedUnfitPaths(t, logs); !slices.Contains(got, bin) {
-		t.Errorf("the refusal named %v, want %s among them", got, bin)
+	if got := loggedUnfitPaths(t, logs); !slices.Contains(got, "MAROTTE_TOOLS_DIR/bin") {
+		t.Errorf("the refusal named %v, want MAROTTE_TOOLS_DIR/bin among them", got)
 	}
 }
 

@@ -84,8 +84,9 @@ func TestLoad_OneUnreadableEntryAmongThreeLoadsTheOtherTwo(t *testing.T) {
 	if unreadable != 1 {
 		t.Errorf("unreadable = %d, want 1", unreadable)
 	}
-	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "position=2 name=bad") {
-		t.Errorf("no WARN naming the second entry, bad:\n%s", logs.String())
+	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "position=2") ||
+		strings.Contains(logs.String(), "name=bad") {
+		t.Errorf("no WARN naming the second entry by position only:\n%s", logs.String())
 	}
 	siblings := corruptSiblings(t, dir)
 	if len(siblings) != 1 {

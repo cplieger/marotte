@@ -67,6 +67,20 @@ func validateHistoryWindowPatch(patch map[string]json.RawMessage) error {
 	return nil
 }
 
+// validateRetentionPatch refuses a chat_retention_days that is not a whole number; a null would
+// otherwise be stored and read by the effective view as the default but elsewhere as 0.
+func validateRetentionPatch(patch map[string]json.RawMessage) error {
+	raw, ok := patch[KeyChatRetentionDays]
+	if !ok {
+		return nil
+	}
+	var days int
+	if decodeInto(&days, raw) != nil {
+		return fmt.Errorf("%s must be a whole number of days", KeyChatRetentionDays)
+	}
+	return nil
+}
+
 var errHistoryWindowChoice = fmt.Errorf("%s must be one of %s", KeyHistoryWindowHours, choiceList(historyWindowChoices))
 
 // choiceList spells ns as "1, 6 or 12".

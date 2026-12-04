@@ -218,6 +218,7 @@ func browseRoots(workDir, configDir, raw string) []filebrowse.Root {
 const (
 	configDirVar = "KIRO_CONFIG_DIR"
 	workDirVar   = "KIRO_WORK_DIR"
+	toolsDirVar  = "MAROTTE_TOOLS_DIR"
 )
 
 // additionalDirRoots labels each granted additional directory by its position in the stored list;

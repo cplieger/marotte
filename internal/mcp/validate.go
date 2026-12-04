@@ -74,7 +74,7 @@ func validateName(name string) error {
 // above is the only place that knows about form fields.
 func checkName(name string) error {
 	if name == "" {
-		return fmt.Errorf("name must be %s: %q", nameGrammar(), name)
+		return fmt.Errorf("name must be %s", nameGrammar())
 	}
 	if len(name) > nameMaxLen {
 		return fmt.Errorf("name too long: %d bytes (max %d)", len(name), nameMaxLen)
@@ -85,7 +85,7 @@ func checkName(name string) error {
 			ok = nameLeadRune(r)
 		}
 		if !ok {
-			return fmt.Errorf("name must be %s: %q", nameGrammar(), name)
+			return fmt.Errorf("name must be %s", nameGrammar())
 		}
 	}
 	return nil
@@ -275,8 +275,8 @@ func validate(s *Server) error {
 		errs.addf(fieldTimeoutMS, "timeout_ms must be between 0 and %d, got %d", maxTimeoutMS, s.TimeoutMS)
 	}
 	if !s.VersionNegotiation.valid() {
-		errs.addf(fieldVersionNegotiation, "version_negotiation must be %q or %q, got %q",
-			versionNegotiationAuto, versionNegotiationLegacy, s.VersionNegotiation)
+		errs.addf(fieldVersionNegotiation, "version_negotiation must be %q or %q",
+			versionNegotiationAuto, versionNegotiationLegacy)
 	}
 	return errs.join()
 }
@@ -292,7 +292,7 @@ func validateTransportChain(s *Server) error {
 		return &fieldError{Field: fieldTransport, Msg: "transport required"}
 	}
 	if !s.Transport.valid() {
-		return &fieldError{Field: fieldTransport, Msg: fmt.Sprintf("unknown transport: %q", s.Transport)}
+		return &fieldError{Field: fieldTransport, Msg: "unknown transport"}
 	}
 	fn, ok := transportValidators[s.Transport]
 	if !ok {
@@ -300,7 +300,7 @@ func validateTransportChain(s *Server) error {
 		// rest. Not accumulated, since it describes a state the process cannot reach.
 		return &fieldError{
 			Field: fieldTransport,
-			Msg:   fmt.Sprintf("no validator registered for transport %q", s.Transport),
+			Msg:   "no validator registered for this transport",
 		}
 	}
 	return fn(s)
@@ -337,11 +337,11 @@ func validateToolNames(field string, tools []string) error {
 	}
 	for i, t := range tools {
 		if hasCtl(t) {
-			errs.addf(field, "%s[%d]: control character", field, i)
+			errs.addf(field, "%s entry %d: control character", field, i+1)
 		}
 		if len(t) > disabledToolMax {
-			errs.addf(field, "%s[%d]: too long (%d bytes, max %d)",
-				field, i, len(t), disabledToolMax)
+			errs.addf(field, "%s entry %d: too long (%d bytes, max %d)",
+				field, i+1, len(t), disabledToolMax)
 		}
 	}
 	return errs.join()
@@ -404,10 +404,10 @@ func validateArgs(args []string) error {
 	}
 	for i, a := range args {
 		if hasCtl(a) {
-			errs.addf(fieldArgs, "args[%d] contains a control character", i)
+			errs.addf(fieldArgs, "args entry %d contains a control character", i+1)
 		}
 		if len(a) > argMax {
-			errs.addf(fieldArgs, "args[%d] too long: %d bytes (max %d)", i, len(a), argMax)
+			errs.addf(fieldArgs, "args entry %d too long: %d bytes (max %d)", i+1, len(a), argMax)
 		}
 	}
 	return errs.join()
@@ -491,13 +491,13 @@ func validateRemoteURL(raw string) error {
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return &fieldError{
 			Field: fieldURL,
-			Msg:   fmt.Sprintf("url must be an absolute http(s) URL: %q", raw),
+			Msg:   "url must be an absolute http(s) URL",
 		}
 	}
 	if u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS {
 		return &fieldError{
 			Field: fieldURL,
-			Msg:   fmt.Sprintf("url scheme must be http or https: %q", u.Scheme),
+			Msg:   "url scheme must be http or https",
 		}
 	}
 	// Userinfo in URL would stash a credential outside the Headers
@@ -527,7 +527,7 @@ func validateOAuthMetadataURL(raw string) error {
 	if err != nil || u.Scheme != schemeHTTPS || u.Host == "" || u.Path == "" || u.Path == "/" {
 		return &fieldError{
 			Field: fieldOAuthClientMetadataURL,
-			Msg:   fmt.Sprintf("oauth_client_metadata_url must be an https URL with a path: %q", raw),
+			Msg:   "oauth_client_metadata_url must be an https URL with a path",
 		}
 	}
 	return nil
@@ -553,17 +553,17 @@ func validateOAuthRedirectURI(raw string) error {
 	if err := validateOAuthField(fieldOAuthRedirectURI, raw, urlMax); err != nil {
 		return err
 	}
-	host, port, msg := splitOAuthRedirectURI(strings.TrimSpace(raw), raw)
+	host, port, msg := splitOAuthRedirectURI(strings.TrimSpace(raw))
 	switch {
 	case msg != "":
 	case !slices.Contains(oauthRedirectHosts, host):
-		msg = fmt.Sprintf("host must be localhost or 127.0.0.1, not %q", host)
+		msg = "host must be localhost or 127.0.0.1"
 	case port == "":
 		msg = `needs a port, for example "localhost:7778"`
 	default:
 		n, err := strconv.Atoi(port)
 		if err != nil || strings.Trim(port, "0123456789") != "" || len(port) > 5 || n < oauthRedirectMinPort || n > 65535 {
-			msg = fmt.Sprintf("port must be between %d and 65535, got %q", oauthRedirectMinPort, port)
+			msg = fmt.Sprintf("port must be between %d and 65535", oauthRedirectMinPort)
 		}
 	}
 	if msg != "" {
@@ -573,8 +573,8 @@ func validateOAuthRedirectURI(raw string) error {
 }
 
 // A non-empty msg is the refusal. A ":port" form keeps the loopback default host.
-func splitOAuthRedirectURI(v, raw string) (host, port, msg string) {
-	shape := fmt.Sprintf(`must be "host:port", ":port", or an http URL: %q`, raw)
+func splitOAuthRedirectURI(v string) (host, port, msg string) {
+	const shape = `must be "host:port", ":port", or an http URL`
 	switch {
 	case strings.Contains(v, "://"):
 		u, err := url.Parse(v)
@@ -605,7 +605,7 @@ func validateOAuthMode(mode oauthMode, redirectURI string) error {
 	case !mode.valid():
 		return &fieldError{
 			Field: fieldOAuthMode,
-			Msg:   fmt.Sprintf("oauth_mode must be %q, %q or %q, got %q", oauthModeBrowser, oauthModeEnterprise, oauthModeAuto, mode),
+			Msg:   fmt.Sprintf("oauth_mode must be %q, %q or %q", oauthModeBrowser, oauthModeEnterprise, oauthModeAuto),
 		}
 	case mode == oauthModeEnterprise && redirectURI != "":
 		return &fieldError{
@@ -624,20 +624,21 @@ func validateOAuthScopes(scopes []string) error {
 	if len(scopes) > maxOAuthScopes {
 		errs.addf(fieldOAuthScopes, "oauth_scopes: too many entries (%d, max %d)", len(scopes), maxOAuthScopes)
 	}
-	seen := make(map[string]struct{}, len(scopes))
+	seen := make(map[string]int, len(scopes))
 	for i, sc := range scopes {
 		switch {
 		case sc == "":
-			errs.addf(fieldOAuthScopes, "oauth_scopes[%d] is empty", i)
+			errs.addf(fieldOAuthScopes, "oauth_scopes entry %d is empty", i+1)
 		case len(sc) > oauthScopeMax:
-			errs.addf(fieldOAuthScopes, "oauth_scopes[%d] too long: %d bytes (max %d)", i, len(sc), oauthScopeMax)
+			errs.addf(fieldOAuthScopes, "oauth_scopes entry %d too long: %d bytes (max %d)", i+1, len(sc), oauthScopeMax)
 		case strings.IndexFunc(sc, func(r rune) bool { return r < 0x21 || r > 0x7E || r == '"' || r == '\\' }) >= 0:
-			errs.addf(fieldOAuthScopes, "oauth_scopes[%d] %q must be one scope: printable ASCII with no space, quote or backslash", i, sc)
+			errs.addf(fieldOAuthScopes, "oauth_scopes entry %d must be one scope: printable ASCII with no space, quote or backslash", i+1)
 		}
-		if _, dup := seen[sc]; dup {
-			errs.addf(fieldOAuthScopes, "oauth_scopes[%d]: duplicate scope %q", i, sc)
+		if first, dup := seen[sc]; dup {
+			errs.addf(fieldOAuthScopes, "oauth_scopes entry %d repeats entry %d", i+1, first)
+		} else {
+			seen[sc] = i + 1
 		}
-		seen[sc] = struct{}{}
 	}
 	return errs.join()
 }
@@ -671,27 +672,28 @@ func validateKeyPairs(kind string, pairs []keyPair, maxEntries, maxValue int, ca
 		errs.addf(kind, "%s: too many entries (%d, max %d)",
 			kind, len(pairs), maxEntries)
 	}
-	seen := make(map[string]struct{}, len(pairs))
+	seen := make(map[string]int, len(pairs))
 	for i, kv := range pairs {
 		// Every check accumulates per index, the duplicate check included. A bad name still lands
 		// in `seen` under its own spelling, so a repeated bad name reports both problems.
 		if !keyRe.MatchString(kv.Name) {
-			errs.addf(kind, "%s[%d]: bad name %q", kind, i, kv.Name)
+			errs.addf(kind, "%s entry %d: bad name", kind, i+1)
 		}
 		key := kv.Name
 		if caseInsensitiveDedup {
 			key = strings.ToLower(kv.Name)
 		}
-		if _, dup := seen[key]; dup {
-			errs.addf(kind, "%s[%d]: duplicate name %q", kind, i, kv.Name)
+		if first, dup := seen[key]; dup {
+			errs.addf(kind, "%s entry %d: duplicate name, repeating entry %d", kind, i+1, first)
+		} else {
+			seen[key] = i + 1
 		}
-		seen[key] = struct{}{}
 		if hasCtl(kv.Value) {
-			errs.addf(kind, "%s[%d]: value contains a control character", kind, i)
+			errs.addf(kind, "%s entry %d: value contains a control character", kind, i+1)
 		}
 		if len(kv.Value) > maxValue {
-			errs.addf(kind, "%s[%d]: value too long (%d bytes, max %d)",
-				kind, i, len(kv.Value), maxValue)
+			errs.addf(kind, "%s entry %d: value too long (%d bytes, max %d)",
+				kind, i+1, len(kv.Value), maxValue)
 		}
 	}
 	return errs.join()
@@ -734,11 +736,11 @@ func validateIDPURL(field, label, raw string) error {
 	u, err := url.Parse(raw)
 	switch {
 	case err != nil || u.Host == "":
-		return &fieldError{Field: field, Msg: fmt.Sprintf("%s must be an absolute https URL: %q", label, raw)}
+		return &fieldError{Field: field, Msg: label + " must be an absolute https URL"}
 	case u.Scheme == schemeHTTPS:
 		return nil
 	case u.Scheme == schemeHTTP && slices.Contains(idpLoopbackHosts, strings.ToLower(u.Hostname())):
 		return nil
 	}
-	return &fieldError{Field: field, Msg: fmt.Sprintf("%s must use https, or http on localhost: %q", label, raw)}
+	return &fieldError{Field: field, Msg: label + " must use https, or http on localhost"}
 }

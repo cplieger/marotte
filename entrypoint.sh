@@ -72,11 +72,12 @@ export KIRO_CLI_VERSION KIRO_CLI_SHA256 KIRO_CLI_SHA256_ARM64
 # The config dir is made even when the tools dir lies elsewhere, or flock would create a file.
 # ~/.ssh is born 700, the mode the server holds it at, so a fresh volume logs no change.
 # shellcheck disable=SC2153 # load_boot_paths sets TOOLS and KIRO_HOME through eval
+# mkdir's own stderr names the path, which is operator input, so it is dropped for a value-free line.
 if ! mkdir -p "$CONFIG_DIR" ${TOOLS:+"$TOOLS/bin" "$TOOLS/kiro-cli-versions"} \
   "$HOME/.local/share/kiro-cli" \
-  "$KIRO_HOME" "$HOME/.cache/go-build" "$HOME/.docker/cli-plugins" \
-  || ! { [ -d "$HOME/.ssh" ] || mkdir -m 700 "$HOME/.ssh"; }; then
-  printf "ERROR: failed to create required directories (is %s mounted and writable?)\n" "$CONFIG_DIR"
+  "$KIRO_HOME" "$HOME/.cache/go-build" "$HOME/.docker/cli-plugins" 2>/dev/null \
+  || ! { [ -d "$HOME/.ssh" ] || mkdir -m 700 "$HOME/.ssh" 2>/dev/null; }; then
+  printf "ERROR: failed to create required directories (is the KIRO_CONFIG_DIR folder mounted and writable?)\n"
   sleep 10
   exit 1
 fi
@@ -85,10 +86,14 @@ fi
 # folders: this script's deletions below would otherwise run against its live tree
 # before marotte's claim (internal/composition/instance_lock.go) refuses. It probes
 # both locks that claim takes, the folder and its marotte.lock. The probe keeps no
-# lock, and any failure other than contention leaves the refusal to marotte.
+# lock, and any failure other than contention leaves the refusal to marotte. Its
+# arguments are pairs of a setting name and its folder; the line names the setting,
+# never the folder, whose path is operator input.
 refuse_held_roots() {
-  local root rc pid
-  for root in "$@"; do
+  local setting root rc pid
+  while [ "$#" -ge 2 ]; do
+    setting=$1 root=$2
+    shift 2
     rc=0
     flock -n -E 75 "$root" true 2>/dev/null || rc=$?
     if [ "$rc" -ne 75 ] && [ -f "$root/marotte.lock" ]; then
@@ -97,39 +102,55 @@ refuse_held_roots() {
     fi
     [ "$rc" -eq 75 ] || continue
     pid=$(head -c 32 "$root/marotte.lock" 2>/dev/null | tr -dc '0-9')
-    printf 'level=error msg="another marotte instance holds this folder, so this one is refusing to start" path="%s" holder_pid=%s component=entrypoint\n' \
-      "$(logfmt_value "$root")" "${pid:-0}" >&2
+    printf 'level=error msg="another marotte instance holds this folder, so this one is refusing to start" root=%s holder_pid=%s component=entrypoint\n' \
+      "$setting" "${pid:-0}" >&2
     return 1
   done
   return 0
 }
 
-refuse_held_roots "$CONFIG_DIR" "$KIRO_HOME" ${TOOLS:+"$TOOLS"} || exit 1
+refuse_held_roots KIRO_CONFIG_DIR "$CONFIG_DIR" KIRO_HOME "$KIRO_HOME" ${TOOLS:+MAROTTE_TOOLS_DIR "$TOOLS"} || exit 1
 
-# One-time migration from the legacy KIRO_HOME (/config/kiro) to the current one;
-# only the settings and custom steering doc carry over.
-if [ -d /config/kiro ] && [ "$KIRO_HOME" != /config/kiro ]; then
-  printf "Migrating legacy kiro state /config/kiro -> %s\n" "$(logfmt_value "$KIRO_HOME")"
-  mkdir -p "$KIRO_HOME/settings" "$KIRO_HOME/steering" "$KIRO_HOME/agents"
-  # Legacy copies are newer than anything at the destination.
-  [ -f /config/kiro/settings/cli.json ] \
-    && cp -f /config/kiro/settings/cli.json "$KIRO_HOME/settings/cli.json"
-  [ -f /config/kiro/steering/custom.md ] \
-    && cp -f /config/kiro/steering/custom.md "$KIRO_HOME/steering/custom.md"
-  if [ -d /config/kiro/agents ]; then
-    cp -rn /config/kiro/agents/. "$KIRO_HOME/agents/" 2>/dev/null || true
+# One-time migration from the legacy KIRO_HOME (/config/kiro) to the current one; only the
+# settings, the custom steering doc and the agents carry over. A destination inside the source,
+# or the source inside the destination, is refused: the copy would land in the tree it then
+# removes. The source is removed only once every copy succeeded, so a failed one retries next boot.
+migrate_legacy_kiro_home() {
+  local src=$1 dest=$2 rsrc rdest
+  [ -d "$src" ] || return 0
+  rsrc=$(realpath -m -- "$src") && rdest=$(realpath -m -- "$dest") || return 0
+  [ "$rsrc" = "$rdest" ] && return 0
+  case "$rdest/" in "$rsrc"/*)
+    printf 'level=warn msg="KIRO_HOME lies inside the legacy kiro state folder, so it was not migrated; point KIRO_HOME elsewhere" component=entrypoint\n' >&2
+    return 0
+    ;;
+  esac
+  case "$rsrc/" in "$rdest"/*)
+    printf 'level=warn msg="the legacy kiro state folder lies inside KIRO_HOME, so it was not migrated" component=entrypoint\n' >&2
+    return 0
+    ;;
+  esac
+  printf 'level=info msg="migrating legacy kiro state to KIRO_HOME" component=entrypoint\n'
+  # Legacy copies are newer than anything at the destination; agents already there are kept.
+  if ! { mkdir -p "$dest/settings" "$dest/steering" "$dest/agents" \
+    && { [ ! -f "$src/settings/cli.json" ] || cp -f "$src/settings/cli.json" "$dest/settings/cli.json"; } \
+    && { [ ! -f "$src/steering/custom.md" ] || cp -f "$src/steering/custom.md" "$dest/steering/custom.md"; } \
+    && { [ ! -d "$src/agents" ] || cp -r --update=none "$src/agents/." "$dest/agents/"; }; } 2>/dev/null; then
+    printf 'level=warn msg="the legacy kiro state could not be copied to KIRO_HOME; it was kept and the next boot tries again" component=entrypoint\n' >&2
+    return 0
   fi
   # A stale environment.md would load before marotte regenerates it.
-  rm -f "$KIRO_HOME/steering/environment.md"
-  rm -rf /config/kiro
-fi
+  rm -f "$dest/steering/environment.md"
+  rm -rf -- "$src"
+}
 
+migrate_legacy_kiro_home /config/kiro "$KIRO_HOME"
 # Older images left kiro-cli dispatchers in $HOME/.local/bin, which is on PATH and
 # on the volume, so a bare `kiro-cli` could resolve to an unpinned copy. It lives
 # here because it is outside $TOOLS, the server's tree. An unmatched glob returns 0,
 # so a failure is real.
 if ! rm -rf "$HOME/.local/bin"/kiro-cli*; then
-  printf "WARNING: failed to remove legacy kiro-cli residue from %s/.local/bin; an unpinned copy may stay resolvable by bare name\n" "$(logfmt_value "$HOME")" >&2
+  printf "WARNING: failed to remove legacy kiro-cli residue from HOME/.local/bin; an unpinned copy may stay resolvable by bare name\n" >&2
 fi
 
 # Repair an interrupted dpkg transaction before the listener binds: apt installs are the tools

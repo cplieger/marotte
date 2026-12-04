@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/kirorelease"
-	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/procgroup"
 	"github.com/cplieger/marotte/internal/procout"
@@ -85,7 +84,8 @@ func (r *execCLIRunner) RunStdoutCapped(ctx context.Context, limit int, args ...
 	cmd.Stderr = stderr
 	err = cmd.Run()
 	if stderr.Len() > 0 {
-		slog.Debug("cli stderr captured", "args", args, "stderr", logsafe.Field(stderr.String()))
+		// The byte count, never the text: kiro-cli quotes a setting or argument it rejects.
+		slog.Debug("cli stderr captured", "args", args, "stderr_bytes", stderr.Len())
 	}
 	return stdout.Bytes(), stdout.Truncated(), err
 }

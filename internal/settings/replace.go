@@ -28,7 +28,7 @@ func (e refusedError) Unwrap() error      { return e.error }
 func CheckPatch(dirs AgentDirs, stored, patch map[string]json.RawMessage) error {
 	for _, check := range []func(map[string]json.RawMessage) error{
 		validateAgentIgnorePatch, validateCompactionPatch, validateAgentPatch, validateTriggerCapsPatch,
-		validateHistoryWindowPatch,
+		validateHistoryWindowPatch, validateRetentionPatch,
 	} {
 		if err := check(patch); err != nil {
 			return err
@@ -46,7 +46,7 @@ func validateAgentIgnorePatch(patch map[string]json.RawMessage) error {
 		return nil
 	}
 	var entries []string
-	if json.Unmarshal(raw, &entries) != nil {
+	if decodeInto(&entries, raw) != nil {
 		return fmt.Errorf("%s must be a list of ignore file names", KeyAgentIgnoreFiles)
 	}
 	for i, entry := range entries {

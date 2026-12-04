@@ -43,7 +43,7 @@ func loggedManifestRefusals(t *testing.T, logs *bytes.Buffer) []map[string]any {
 func TestWireToolsEngineBootsOverAnInvalidManifestAndSaysWhy(t *testing.T) {
 	configDir, toolsDir := fitTree(t)
 	manifest := filepath.Join(configDir, "tools.json")
-	doc := fmt.Sprintf(`{"version":%d,"tools":{}}`, toolbelt.ManifestVersion+1)
+	doc := `{"version":123456789,"tools":{}}`
 	if err := os.WriteFile(manifest, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -59,17 +59,18 @@ func TestWireToolsEngineBootsOverAnInvalidManifestAndSaysWhy(t *testing.T) {
 	if engine != nil {
 		t.Fatal("an engine came up over a manifest toolbelt refuses")
 	}
-	wantVersion := fmt.Sprintf("manifest version %d, want %d", toolbelt.ManifestVersion+1, toolbelt.ManifestVersion)
-	if reason == nil || !strings.Contains(reason.Error(), "tools.json is invalid: "+wantVersion) {
-		t.Errorf("Engine() reason = %v, want it to say tools.json is invalid: %s", reason, wantVersion)
+	wantVersion := fmt.Sprintf("its version is unsupported; want %d", toolbelt.ManifestVersion)
+	if reason == nil || !strings.Contains(reason.Error(), "tools.json is invalid: "+wantVersion) ||
+		strings.Contains(reason.Error(), "123456789") {
+		t.Errorf("Engine() reason = %v, want it to say tools.json is invalid: %s, without the stored version", reason, wantVersion)
 	}
 	recs := loggedManifestRefusals(t, logs)
 	if len(recs) != 1 {
 		t.Fatalf("ERROR records naming the unusable tools.json = %d, want 1; logs:\n%s", len(recs), logs.String())
 	}
-	if recs[0]["level"] != "ERROR" || recs[0]["path"] != manifest ||
-		!strings.Contains(fmt.Sprint(recs[0]["error"]), wantVersion) {
-		t.Errorf("refusal record = %v, want an ERROR naming %s and %q", recs[0], manifest, wantVersion)
+	if recs[0]["level"] != "ERROR" || recs[0]["file"] != manifestLabel || strings.Contains(logs.String(), configDir) ||
+		!strings.Contains(fmt.Sprint(recs[0]["error"]), wantVersion) || strings.Contains(logs.String(), "123456789") {
+		t.Errorf("refusal record = %v, want an ERROR naming %s and %q, and no path", recs[0], manifestLabel, wantVersion)
 	}
 	if after, _ := os.ReadFile(manifest); string(after) != doc {
 		t.Errorf("tools.json after the degraded boot = %q, want %q untouched", after, doc)
@@ -123,7 +124,7 @@ func TestToolsSlotTick_ABadManifestTakesTheEngineDownWithItsReasonAtTheSecondTic
 	if engine, reason := fx.tools.Engine(); engine == nil {
 		t.Fatalf("Setup: Engine() over a valid manifest = (nil, %v), want the engine up", reason)
 	}
-	if err := os.WriteFile(fx.manifest, []byte(`{"version":3,"tools":{}}`), 0o600); err != nil {
+	if err := os.WriteFile(fx.manifest, []byte(`{"version":3,"tools":{"bad name 7654321":{}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -137,11 +138,12 @@ func TestToolsSlotTick_ABadManifestTakesTheEngineDownWithItsReasonAtTheSecondTic
 	if engine != nil {
 		t.Fatal("Engine() after two ticks over a version-3 manifest = a live engine, want down")
 	}
-	if reason == nil || !strings.Contains(reason.Error(), "tools.json is invalid: manifest version 3") {
-		t.Errorf("Engine() reason = %v, want it to say tools.json is invalid: manifest version 3", reason)
+	if reason == nil || !strings.Contains(reason.Error(), "tools.json is invalid: its version is unsupported") ||
+		strings.Contains(reason.Error(), "7654321") {
+		t.Errorf("Engine() reason = %v, want it to say tools.json is invalid: its version is unsupported, quoting nothing", reason)
 	}
-	if recs := loggedManifestRefusals(t, fx.logs); len(recs) != 1 || recs[0]["path"] != fx.manifest {
-		t.Errorf("ERROR records naming the unusable tools.json = %v, want one naming %s", recs, fx.manifest)
+	if recs := loggedManifestRefusals(t, fx.logs); len(recs) != 1 || recs[0]["file"] != manifestLabel {
+		t.Errorf("ERROR records naming the unusable tools.json = %v, want one naming %s", recs, manifestLabel)
 	}
 }
 

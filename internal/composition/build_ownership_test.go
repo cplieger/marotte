@@ -61,8 +61,8 @@ func TestBuild_RefusesAKiroHomeAnotherInstanceHolds(t *testing.T) {
 	if app != nil {
 		app.Shutdown()
 	}
-	if err == nil || !strings.Contains(err.Error(), kiro) {
-		t.Errorf("Build = %v, want a refusal naming %s", err, kiro)
+	if err == nil || !strings.Contains(err.Error(), "KIRO_HOME") || strings.Contains(err.Error(), kiro) {
+		t.Errorf("Build = %v, want a refusal naming KIRO_HOME without its path", err)
 	}
 	if got, _ := os.ReadFile(kasFile); !bytes.Equal(got, seeded) {
 		t.Errorf("live kiro-cli MCP config was rewritten:\n got %s\nwant %s", got, seeded)

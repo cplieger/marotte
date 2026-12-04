@@ -3,9 +3,7 @@ package agent
 import (
 	"context"
 	"log/slog"
-	"maps"
 	"path/filepath"
-	"slices"
 
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/settings"
@@ -31,9 +29,11 @@ func (lt *lifetime) sessionDirs(entries []string, unreadable bool) []string {
 		return nil
 	}
 	granted, refused := lt.agentDirs().Assess(entries)
-	for _, entry := range slices.Sorted(maps.Keys(refused)) {
-		slog.Warn("additional directory not granted to agents", "key", settings.KeyAdditionalDirectories,
-			"error", logsafe.Field(refused[entry]))
+	for i, entry := range entries {
+		if reason, ok := refused[entry]; ok {
+			slog.Warn("additional directory not granted to agents", "key", settings.KeyAdditionalDirectories,
+				"entry", i+1, "error", logsafe.Field(reason))
+		}
 	}
 	return granted
 }

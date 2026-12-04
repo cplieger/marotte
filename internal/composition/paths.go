@@ -58,7 +58,7 @@ func (r toolsRoot) use() (string, error) {
 // against the cwd, and symlinks stay unresolved.
 func resolveBootPaths(src envx.Source) bootPaths {
 	configVar := cmp.Or(src.String(configDirVar), "/config")
-	toolsVar, tools := "MAROTTE_TOOLS_DIR", src.String("MAROTTE_TOOLS_DIR")
+	toolsVar, tools := toolsDirVar, src.String(toolsDirVar)
 	if tools == "" {
 		toolsVar, tools = configDirVar, configVar+"/tools"
 	}
@@ -217,7 +217,7 @@ func runPaths(stdout, stderr io.Writer, lookup func(string) (string, bool)) int 
 	}
 	kiroHome, ignored := workspace.ResolveKiroHome(getenv("KIRO_HOME"), getenv("HOME"))
 	if ignored != "" {
-		log.Warn("ignoring KIRO_HOME, as kiro-cli does", "reason", ignored, "using", kiroHome)
+		log.Warn("ignoring KIRO_HOME, as kiro-cli does", "reason", ignored, "using", "HOME/.kiro")
 	}
 	path, gopath, gobin := toolsEnv(paths.tools, lookup)
 	toolsDir, _ := paths.tools.use()

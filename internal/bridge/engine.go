@@ -160,6 +160,7 @@ type Engine struct {
 	startIgnoreFiles []string
 	// engineGroups are the process groups below kiro-cli's own (noteEngineGroups). Guarded by mu.
 	engineGroups []procgroup.Group
+	earlyStderr  earlyStderr
 	spawn        kascap.EngineSpawn
 	// startTerminalTimeoutMs: see startIgnoreFiles.
 	startTerminalTimeoutMs int
@@ -362,6 +363,7 @@ func (e *Engine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	if err := e.initialize(hctx); err != nil {
 		return handshakeTimeout(err, "agent engine start", handshakeBudget)
 	}
+	e.earlyStderr.release(e.lifecycleCtx)
 	e.mu.Lock()
 	e.contentCollectionApplied, e.contentCollectionKnown = e.spawn.ContentCollection, true
 	e.mu.Unlock()

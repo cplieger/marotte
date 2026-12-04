@@ -317,10 +317,11 @@ func TestEditorSaveOfToolsJSON_InvalidIsRefusedWithTodaysText(t *testing.T) {
 			t.Fatalf("Setup: the engine seeds tools.json at start: %v", err)
 		}
 
-		code, msg := fx.save(t, fx.manifest, `{"version":1,"tools":{}}`, "")
+		code, msg := fx.save(t, fx.manifest, `{"version":987654,"tools":{}}`, "")
 
-		if code != http.StatusBadRequest || !strings.HasPrefix(msg, "tools.json was not saved:") || !strings.Contains(msg, "manifest version 1") {
-			t.Errorf("save of a wrong-version manifest = %d %q, want 400 tools.json was not saved: naming the version", code, msg)
+		if code != http.StatusBadRequest || !strings.HasPrefix(msg, "tools.json was not saved:") ||
+			!strings.Contains(msg, "its version is unsupported") || strings.Contains(msg, "987654") {
+			t.Errorf("save of a wrong-version manifest = %d %q, want 400 tools.json was not saved: version unsupported, without the version", code, msg)
 		}
 		if after, _ := os.ReadFile(fx.manifest); string(after) != string(before) {
 			t.Errorf("tools.json after a refused save = %q, want %q unchanged", after, before)

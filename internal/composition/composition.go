@@ -127,11 +127,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	logctl.Install(ctx, cfg.ConfigDir)
 
-	// The three paths a boot's blast radius derives from, on one line. KIRO_HOME decides whose KAS
-	// session trees a sweep may delete and does not follow the config dir. After Install, or it
-	// bypasses logfmt.
-	slog.Info("boot paths resolved",
-		"config_dir", cfg.ConfigDir, "work_dir", cfg.WorkDir, "kiro_home", workspace.KiroHome())
 	logBridgeEnvPosture(cfg)
 	logNotifyPosture(cfg)
 
@@ -141,6 +136,10 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	if claimErr != nil {
 		return nil, fmt.Errorf("refusing to start: %w", claimErr)
 	}
+	// The three paths a boot's blast radius derives from, on one line, once the claim accepted them. KIRO_HOME decides
+	// whose KAS session trees a sweep may delete and does not follow the config dir.
+	slog.Info("boot paths resolved",
+		"config_dir", cfg.ConfigDir, "work_dir", cfg.WorkDir, "kiro_home", workspace.KiroHome())
 	// Before the first engine start, whose own leases carry the same stamp.
 	sweepOwnSessionLeases(roots)
 
@@ -757,6 +756,8 @@ func wireToolsEngine(cfg *Config, h *agent.Runtime,
 	tools := newToolsSlot(filepath.Join(cfg.ConfigDir, toolsManifestName), func() (*toolbelt.Engine, error) {
 		return buildToolsEngine(cfg, h, githubToken)
 	})
+	toolsDir, _ := cfg.Tools.use()
+	tools.labels = folderLabels{{toolsDirVar, toolsDir}, {configDirVar, cfg.ConfigDir}}
 	if err := tools.start(); err != nil {
 		return nil, err
 	}
@@ -915,16 +916,15 @@ func warnIfGitHubRateLimited(j *toolbelt.Job) {
 
 // logRootIntegrityRefusal reports a refusal one line per offending path, then the consequence. It
 // does not touch /healthz: only the tools subsystem is off, and the Tools tab says why.
-func logRootIntegrityRefusal(err error) {
+func logRootIntegrityRefusal(err error, labels folderLabels) {
 	refusal, ok := errors.AsType[*toolbelt.RootIntegrityError](err)
 	if !ok {
-		// Sentinel-classified but not carrying the type: report it all rather than nothing.
-		slog.Error("tools engine disabled: a managed root failed the integrity check", "error", err)
+		slog.Error("tools engine disabled: a managed root failed the integrity check")
 		return
 	}
 	for _, f := range refusal.Findings {
 		slog.Error("tools: managed root is not fit to execute from",
-			"path", f.Path, "reason", f.Reason)
+			"path", labels.of(filepath.Clean(f.Path)), "reason", labels.replaceIn(f.Reason))
 	}
 	slog.Warn("tools engine disabled: marotte is running without the tools subsystem; "+
 		"Settings -> Tools says why",
