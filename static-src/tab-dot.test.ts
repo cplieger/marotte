@@ -37,22 +37,24 @@ import type { Entry, EntryToolCall, TurnOutcome } from "./wire/types.gen.js";
 import type { TabDotStatus } from "./tab-view.js";
 import type { ClassifiedRunStatus } from "./run-status.js";
 
-function session(over: Partial<Session> = {}): Session {
-  return {
-    id: "c1",
-    name: "Fix the parser",
-    model: "",
-    acp_session_id: "",
-    current_mode_id: "",
-    usage: defaultUsage(),
-    turns: new Map(),
-    turn_order: [],
-    turn_count: 0,
-    has_more: false,
-    thinking: false,
-    working_label: "Thinking",
-    ...over,
-  } as Session;
+function session(over: Partial<Session> & LivenessSeed = {}): Session {
+  return stated(
+    {
+      id: "c1",
+      name: "Fix the parser",
+      model: "",
+      acp_session_id: "",
+      current_mode_id: "",
+      usage: defaultUsage(),
+      turns: new Map(),
+      turn_order: [],
+      turn_count: 0,
+      has_more: false,
+      working_label: "Thinking",
+      ...over,
+    } as Session,
+    over,
+  );
 }
 
 /** A chat whose newest turn FINISHED (a launching chat once its run is created): no open turn,
@@ -261,6 +263,7 @@ vi.mock("./router.js", () => ({
 import type * as TabsDrag from "./tabs-drag.js";
 import { IDLE_RUN } from "./run-order.js";
 import { TAB_SECTIONS_HTML } from "./__test-helpers__/tab-sections-markup.js";
+import { stated, type LivenessSeed } from "./__test-helpers__/model.js";
 // `exceedsSlop` stays real: `tabs.ts` reads it, so a partial factory would fail
 // this whole file at link time.
 vi.mock("./tabs-drag.js", async (importOriginal) => ({
@@ -2933,6 +2936,24 @@ describe("a Bot row's meta follows its own turn", () => {
     await loadList();
     await paint();
     expect(metaOf(row), "the page's statement is newer than the gap").toBe("");
+  });
+
+  // An idle frame that only moves its stamp still outranks the newer busy page it now follows, and the open row says so.
+  it("repaints idle on a reaffirming idle edge that follows a newer busy page", async () => {
+    const { asOf, noteFrame, stamp } = await import("./turn-liveness.js");
+    setSessions([idleOnlyBot("b1")]);
+    const row = await openBot("b1");
+    asOf(stamp(), () => {
+      noteFrame("b1", false);
+    });
+    setTurnOpen("b1", true);
+    await paint();
+    expect(metaOf(row), "the page is newer than the close").toBe("");
+    asOf(stamp(), () => {
+      noteFrame("b1", false);
+    });
+    await paint();
+    expect(metaOf(row), "the idle edge is newer still").toBe("Due");
   });
 
   it("reads a page stated after a handshake over that handshake", async () => {

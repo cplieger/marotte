@@ -6,7 +6,7 @@ import { FRAME_BUDGET_MS, testTimeoutFor } from "./__test-helpers__/frame-budget
 import type { Session } from "./types.js";
 import type { Turn } from "./turns.js";
 import type { Entry, OpenEntry } from "./wire/types.gen.js";
-import { makeEntry, makeSession } from "./__test-helpers__/model.js";
+import { makeEntry, makeSession, stated, type LivenessSeed } from "./__test-helpers__/model.js";
 
 // messages.ts's graph reads the shared DOM registry at module scope, and `byId` throws on a missing
 // element, so the hosts exist before any import resolves.
@@ -45,8 +45,8 @@ function freshID(prefix: string): string {
   return `${prefix}-${String(++seq)}`;
 }
 
-function session(id: string, over: Partial<Session> = {}): Session {
-  return { ...makeSession({ id, name: id }), ...over };
+function session(id: string, over: Partial<Session> & LivenessSeed = {}): Session {
+  return stated({ ...makeSession({ id, name: id }), ...over }, over);
 }
 
 function turnOpen(turnID: string, n: number): Entry {

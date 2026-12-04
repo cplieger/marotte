@@ -19,9 +19,10 @@ import {
   setAgentStatus,
   tabStatusFor,
   appendEntry,
+  isThinking,
 } from "../store.js";
 import { composerDraft, dropComposerState } from "../composer-state.js";
-import { frameStatement, noteHandshake } from "../turn-liveness.js";
+import { newestStatement, noteHandshake, _pageForTest } from "../turn-liveness.js";
 import type { Session } from "../types.js";
 import type { Entry, EntryTurnClose } from "../wire/types.gen.js";
 import type * as ApiClient from "../api-client.js";
@@ -142,27 +143,30 @@ vi.mock("../turn-rail.js", () => ({
 }));
 
 import { refreshTurnRail } from "../turn-rail.js";
+import { stated, type LivenessSeed } from "../__test-helpers__/model.js";
 
 // Import after mocks so turn.ts registers its handlers against the bus mock.
 await import("./turn.js");
 const { ERROR_ROUTES } = await import("./error-routing.js");
 
-function makeSession(id: string, over: Partial<Session> = {}): Session {
-  return {
-    id,
-    name: "seeded",
-    model: "",
-    acp_session_id: "",
-    current_mode_id: "",
-    usage: defaultUsage(),
-    turns: new Map(),
-    turn_order: [],
-    turn_count: 0,
-    has_more: false,
-    thinking: false,
-    working_label: "Thinking",
-    ...over,
-  };
+function makeSession(id: string, over: Partial<Session> & LivenessSeed = {}): Session {
+  return stated(
+    {
+      id,
+      name: "seeded",
+      model: "",
+      acp_session_id: "",
+      current_mode_id: "",
+      usage: defaultUsage(),
+      turns: new Map(),
+      turn_order: [],
+      turn_count: 0,
+      has_more: false,
+      working_label: "Thinking",
+      ...over,
+    },
+    over,
+  );
 }
 
 /** Open a turn in `chatID`'s resident log. LIVENESS IS THE LOG, so this is how a case
@@ -213,7 +217,7 @@ function fireClose(
 
 /** A chat mid-turn: one open turn of its own, `thinking` latched by the frames that
  *  streamed into it, and the server's `live` recorded from the newest-page GET. */
-function seedLive(chatID = "chat-1", over: Partial<Session> = {}): void {
+function seedLive(chatID = "chat-1", over: Partial<Session> & LivenessSeed = {}): void {
   setSessions([makeSession(chatID, { thinking: true, turn_open: true, ...over })]);
   setActive(chatID);
   openTurnOn(chatID);
@@ -371,7 +375,7 @@ describe("turn_closed appends the close", () => {
     expect(get("chat-1")?.turns.get("t1")?.closeAt).toBeUndefined();
     // The chat still SETTLES on the frame, and the close's absence from the log is what makes the
     // settle test's `id !== closedTurn` term load-bearing.
-    expect(get("chat-1")?.thinking).toBe(false);
+    expect(isThinking("chat-1")).toBe(false);
   });
 
   it("asks for the whole turn when the window holds none of it", () => {
@@ -388,14 +392,14 @@ describe("turn_closed side effects", () => {
   it("clears the thinking flag on the chat", () => {
     seedLive();
     fireClose("chat-1");
-    expect(get("chat-1")?.thinking).toBe(false);
+    expect(isThinking("chat-1")).toBe(false);
   });
 
   // Written at the CALL SITE, not in `clearTurnState`, which also runs on `BUS_RECONCILE`.
   it("marks the server's turn_open statement closed", () => {
     seedLive();
     fireClose("chat-1");
-    expect(get("chat-1")?.turn_open).toBe(false);
+    expect(_pageForTest("chat-1")).toBe(false);
   });
 
   // The close KEEPS the dock: the server owns every queued row and states each one's
@@ -429,7 +433,9 @@ describe("turn_closed side effects", () => {
   it("states the chat idle for a row that does not exist yet", () => {
     noteHandshake(true, ["chat-9"]);
     fireClose("chat-9");
-    expect(frameStatement("chat-9")?.busy).toBe(false);
+    expect(newestStatement("chat-9", [])?.busy, "the close outranks the older handshake").toBe(
+      false,
+    );
   });
 
   // The set of turns changed, so the rail re-reads its session-wide index — including
@@ -465,8 +471,8 @@ describe("turn_closed with another turn still open", () => {
   it("retracts neither liveness input", () => {
     seedTwoOpen();
     fireClose("chat-1");
-    expect(get("chat-1")?.thinking).toBe(true);
-    expect(get("chat-1")?.turn_open).toBe(true);
+    expect(isThinking("chat-1")).toBe(true);
+    expect(_pageForTest("chat-1")).toBe(true);
   });
 
   it("retires no pending ask", () => {
@@ -493,8 +499,8 @@ describe("turn_closed with another turn still open", () => {
     fireClose("chat-1", { turnID: "t2" });
     fireClose("chat-1");
 
-    expect(get("chat-1")?.thinking).toBe(false);
-    expect(get("chat-1")?.turn_open).toBe(false);
+    expect(isThinking("chat-1")).toBe(false);
+    expect(_pageForTest("chat-1")).toBe(false);
     expect(mockDropTurnDecisions).toHaveBeenCalledWith("chat-1");
   });
 });
@@ -508,8 +514,8 @@ describe("turn_closed carrying a workflow id", () => {
     fireClose("chat-1", { workflowID: "wf_1" });
 
     expect(get("chat-1")?.turns.get("t1")?.closeAt).toBeUndefined();
-    expect(get("chat-1")?.thinking).toBe(true);
-    expect(get("chat-1")?.turn_open).toBe(true);
+    expect(isThinking("chat-1")).toBe(true);
+    expect(_pageForTest("chat-1")).toBe(true);
     expect(mockDropTurnDecisions).not.toHaveBeenCalled();
     expect(refreshTurnRail).not.toHaveBeenCalled();
   });
@@ -521,7 +527,7 @@ describe("turn_closed carrying a workflow id", () => {
     seedLive();
     fireClose("chat-1", { workflowID: "" });
     expect(get("chat-1")?.turns.get("t1")?.closeAt).toBe(1);
-    expect(get("chat-1")?.thinking).toBe(false);
+    expect(isThinking("chat-1")).toBe(false);
   });
 });
 
@@ -563,7 +569,7 @@ describe("error handler", () => {
     setSessions([makeSession("chat-1", { thinking: true })]);
     setActive("chat-1");
     fireSSE("error", "chat-1", { code: "rate_limit", message: "slow down" });
-    expect(get("chat-1")?.thinking).toBe(true);
+    expect(isThinking("chat-1")).toBe(true);
     // `false` is the turn-scoped flag: a rate-limit notice ends no turn, so it has
     // no transcript row to duplicate and keeps its toast whatever is on screen.
     expect(mockReportFailure).toHaveBeenCalledWith(
@@ -588,7 +594,7 @@ describe("error handler", () => {
     setSessions([makeSession("chat-1", { thinking: true })]);
     setActive("chat-1");
     fireSSE("error", "chat-1", { code, message: "something is wrong elsewhere" });
-    expect(get("chat-1")?.thinking).toBe(true);
+    expect(isThinking("chat-1")).toBe(true);
   });
 
   // A routed error reaches a surface for EVERY chat, not only the one on screen: a
@@ -598,7 +604,7 @@ describe("error handler", () => {
     setSessions([makeSession("chat-1", { thinking: true }), makeSession("chat-2")]);
     setActive("chat-2");
     fireSSE("error", "chat-1", { code: "agent_config_error", message: "bad agent front matter" });
-    expect(get("chat-1")?.thinking).toBe(true);
+    expect(isThinking("chat-1")).toBe(true);
     expect(mockReportFailure).toHaveBeenCalledWith(
       "chat-1",
       "bad agent front matter",
@@ -735,7 +741,7 @@ describe("error handler", () => {
   ])("leaves the turn lifecycle alone for %s, whatever its surface", (code) => {
     seedLive();
     fireSSE("error", "chat-1", { code, message: "something happened" });
-    expect(get("chat-1")?.thinking).toBe(true);
+    expect(isThinking("chat-1")).toBe(true);
     expect(get("chat-1")?.turns.get("t1")?.closeAt).toBeUndefined();
     expect(tabStatusFor(get("chat-1"))).toBe("working");
   });

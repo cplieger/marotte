@@ -131,7 +131,6 @@ async function paintChat(
       turn_count: order.length,
       has_more: false,
       residency: "loaded",
-      thinking: false,
       working_label: "",
       usage: {
         context_pct: 0,

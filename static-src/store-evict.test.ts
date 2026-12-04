@@ -49,7 +49,6 @@ function session(id: string, over: Partial<Session> = {}): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
   return Object.assign(base, over);

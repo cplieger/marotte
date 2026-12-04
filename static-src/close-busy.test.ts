@@ -12,6 +12,7 @@ import { confirmText } from "./__test-helpers__/confirm-text.js";
 import type * as Submit from "./submit.js";
 import { rowEntry, runAt } from "./__test-helpers__/run-order.js";
 import type { RunEntryView } from "./types.js";
+import { stated, type LivenessSeed } from "./__test-helpers__/model.js";
 
 /** A queued row the server took and whose turn opened as `turn`. */
 function openedRow(id: string, turn: string): RunEntryView {
@@ -48,30 +49,32 @@ const store = await import("./store.js");
 const runStore = await import("./run-store.js");
 const { frameRunGone, frameRunLive } = await import("./__test-helpers__/live-runs.js");
 
-function makeSession(id: string, extra: Partial<Session> = {}): Session {
-  return {
-    id,
-    name: id,
-    model: "",
-    acp_session_id: "",
-    current_mode_id: "",
-    supervised_mode: false,
-    usage: {
-      context_pct: 0,
-      context_size: 0,
-      credits: 0,
-      last_turn_ms: 0,
-      has_real_data: false,
+function makeSession(id: string, extra: Partial<Session> & LivenessSeed = {}): Session {
+  return stated(
+    {
+      id,
+      name: id,
+      model: "",
+      acp_session_id: "",
+      current_mode_id: "",
+      supervised_mode: false,
+      usage: {
+        context_pct: 0,
+        context_size: 0,
+        credits: 0,
+        last_turn_ms: 0,
+        has_real_data: false,
+      },
+      turns: new Map(),
+      turn_order: [],
+      turn_count: 0,
+      has_more: false,
+      turn_open: false,
+      working_label: "Thinking",
+      ...extra,
     },
-    turns: new Map(),
-    turn_order: [],
-    turn_count: 0,
-    has_more: false,
-    thinking: false,
-    turn_open: false,
-    working_label: "Thinking",
-    ...extra,
-  };
+    extra,
+  );
 }
 
 const A = { ref: "a", name: "Alpha" };

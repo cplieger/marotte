@@ -5,7 +5,10 @@ package command
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -103,5 +106,50 @@ func TestCloseTab_ADraftClosedBeforeItsStartIsRefusedAndGone(t *testing.T) {
 	}
 	if len(f.kickoffs) != 0 {
 		t.Errorf("a refused start sent %d kickoff(s)", len(f.kickoffs))
+	}
+}
+
+// headerGoneAfterSample is the real chat store removing id's header right after a Get answers its draft, leaving the
+// rest of its directory: between the close's sample of the draft and its delete.
+type headerGoneAfterSample struct {
+	*chat.Store
+	t    *testing.T
+	id   marotte.ChatID
+	done bool
+}
+
+func (s *headerGoneAfterSample) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
+	c, ok := s.Store.Get(ctx, id)
+	if !s.done && id == s.id && ok && c.Bot != nil && c.Bot.StartedAt == 0 {
+		s.done = true
+		if err := os.Remove(filepath.Join(s.Dir(), string(id), "chat.json")); err != nil {
+			s.t.Fatalf("Setup: remove the header: %v", err)
+		}
+	}
+	return c, ok
+}
+
+// A draft whose header went between the close's sample and its delete is already gone, so the close does what a
+// delete of a missing header does: the header-less directory is swept, not left beside a chat counted deleted.
+func TestCloseTab_ADraftWhoseHeaderWentBeforeTheDeleteIsSwept(t *testing.T) {
+	store, err := chat.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("Setup: chat.NewStore: %v", err)
+	}
+	gone := &headerGoneAfterSample{Store: store, t: t}
+	h := newEscalationHost(t, gone, retentionOn)
+	draft := createBot(t, h.mem, "op-draft")
+	tab := h.mem.tabForChat(draft)
+	gone.id = draft
+
+	if _, _, err := h.mem.closeTab(t.Context(), tab, "op-close", true, nil); err != nil {
+		t.Fatalf("closeTab(draft) = %v", err)
+	}
+
+	if !gone.done {
+		t.Fatal("the header was never removed inside the close")
+	}
+	if _, err := os.Stat(filepath.Join(store.Dir(), string(draft))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the draft's header-less directory survived its close (stat: %v)", err)
 	}
 }

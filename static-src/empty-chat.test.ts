@@ -48,7 +48,6 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
     ...overrides,
   };

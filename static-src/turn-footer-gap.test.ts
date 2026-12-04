@@ -152,7 +152,6 @@ async function paint(turnEntries: readonly Entry[][], expected: number): Promise
       turn_count: order.length,
       has_more: false,
       residency: "loaded",
-      thinking: false,
       working_label: "",
       usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0, has_real_data: false },
     },

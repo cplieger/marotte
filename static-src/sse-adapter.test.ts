@@ -106,7 +106,6 @@ function makeSession(id: string, over: Partial<Session> = {}): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
     ...over,
   };
@@ -490,13 +489,24 @@ describe("which lifecycle records are a frame-delivery gap", () => {
     expect(gaps).toEqual([]);
   });
 
-  it("draws the line at port_repaired and reconnects, so a handshake restates every chat", async () => {
+  // The host owns its stream and reconnects it on its own records (`sse-worker-host.ts`), so a tab only draws the line;
+  // N tabs asking would cost the profile N connections.
+  it("draws the line at port_repaired and leaves the reconnect to the host", async () => {
     await connect();
     markHydrated();
     gaps = [];
     _lifecycleForTest({ kind: "port_repaired" });
     expect(gaps).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(scripted.connections).toHaveLength(1);
+  });
+
+  it("reconnects its own stream with no cursor at bad_cursor, holding the per-tab seat", async () => {
+    await connect();
+    markHydrated();
+    _lifecycleForTest({ kind: "bad_cursor", id: "x" });
     await until(() => scripted.connections.length === 2, "the reconnect");
+    expect(scripted.connections[1]?.headers.get("Last-Event-ID")).toBeNull();
   });
 
   it("stamps a frame on arrival, before its handler runs", async () => {

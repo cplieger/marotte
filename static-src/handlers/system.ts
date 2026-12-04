@@ -31,13 +31,15 @@ import {
   forgetSteers,
   stateHandshake,
   thinkingBefore,
+  isThinking,
+  livenessUnstated,
 } from "../store.js";
 import { refreshActiveView } from "../tabs.js";
 import { dropDecisions, dropRunDecisions } from "../decision-dock.js";
 import { closeNotificationsExcept } from "../notify.js";
 import { askTarget, chatTarget, pushTargetTag, runAskTarget } from "../push-subject.js";
 import { dropAllRunAsks, runAskPosition } from "../run-asks.js";
-import { loadList, scheduleListRetry } from "../store-load.js";
+import { loadList, loadMessages, scheduleListRetry } from "../store-load.js";
 import { clearTurnState } from "../turn-teardown.js";
 import { adoptRetention } from "../retention.js";
 import { adoptConnectRuns, rereadUnansweredRuns } from "../run-store.js";
@@ -71,8 +73,13 @@ onSSE("connected", (_chatID, p) => {
 function reconcileThinking(p: ConnectedPayload): void {
   stateHandshake(p.busy_stated, p.busy_chats ?? []);
   // A scoped or over-cap list states nothing about omitted chats, and a withheld one names none, so
-  // the flag gates both arms.
+  // the flag gates both arms; each Bot row a gap left with no valid statement re-reads its page instead.
   if (!p.busy_stated) {
+    for (const s of getSessions()) {
+      if (s.bot !== undefined && livenessUnstated(s.id)) {
+        void loadMessages(s.id);
+      }
+    }
     return;
   }
   const busy = new Set(p.busy_chats ?? []);
@@ -82,13 +89,13 @@ function reconcileThinking(p: ConnectedPayload): void {
     if (busy.has(s.id)) {
       // Over a live latch only the stamp moves (`store.ts` `setThinking`), so the previous turn's verdicts are
       // cleared once, on the transition.
-      if (!s.thinking) {
+      if (!isThinking(s.id)) {
         adopted++;
       }
       setThinking(s.id, true);
       continue;
     }
-    if (!s.thinking) {
+    if (!isThinking(s.id)) {
       continue;
     }
     // `busy_chats` names a chat with a turn of its OWN in flight, so an omitted chat's
@@ -149,12 +156,13 @@ onBus(BUS_ENGINE_READY, () => {
 });
 
 // A frame-delivery gap voids every own-turn statement before it, and the composer's `thinking` with them; the
-// connection's handshake that follows restates every chat.
+// connection's stated handshake that follows restates every chat, and an unstated one leaves each Bot row to its page
+// (`reconcileThinking`).
 onBus(BUS_FRAME_GAP, ({ at }) => {
   const line = drawLivenessGap(at);
   let cleared = 0;
   for (const s of getSessions()) {
-    if (thinkingBefore(s, line)) {
+    if (thinkingBefore(s.id, line)) {
       clearTurnState(s.id, line);
       cleared++;
     }

@@ -12,6 +12,7 @@ import {
   get,
   upsertHeader,
   setThinking,
+  setTurnOpen,
   appendEntry,
   defaultUsage,
   isThinking,
@@ -30,7 +31,12 @@ import {
 } from "../workspace.js";
 import { settingsPayload } from "../__test-helpers__/settings.js";
 import { IDLE_RUN } from "../run-order.js";
-import { handshakeStatement, stamp, _resetForTest as resetLiveness } from "../turn-liveness.js";
+import {
+  newestStatement,
+  stamp,
+  _resetForTest as resetLiveness,
+  _pageForTest,
+} from "../turn-liveness.js";
 import { liveRunsForChat, registerLiveRunObserver, runChatID } from "../run-store.js";
 import { nextRunsVersion } from "../__test-helpers__/live-runs.js";
 import type { Session } from "../types.js";
@@ -48,7 +54,7 @@ vi.mock("../store-load.js", () => ({
   scheduleListRetry: () => mockScheduleListRetry(),
 }));
 const mockLoadList = vi.fn((_signal?: AbortSignal) => Promise.resolve(true));
-const mockLoadMessages = vi.fn(() => Promise.resolve(true));
+const mockLoadMessages = vi.fn((_id: string) => Promise.resolve(true));
 // A spy, because the LADDER is store-load.test.ts's subject (it owns the reach gate, the delays and
 // the bound); what this file owns is that the door consults it and only on a failure.
 const mockScheduleListRetry = vi.fn();
@@ -170,6 +176,7 @@ vi.mock("../turn-rail.js", () => ({
 // `decodeEnvelope` and `dispatch` are REAL: pending_snapshot's job is pushing each item through
 // that door.
 import type * as Bus from "../bus.js";
+import { stated, type LivenessSeed } from "../__test-helpers__/model.js";
 const busHandlers = new Map<string, (...args: unknown[]) => void>();
 const dispatched: unknown[] = [];
 vi.mock("../bus.js", async (importOriginal) => {
@@ -211,22 +218,24 @@ vi.mock("../submit.js", () => ({
 await import("./system.js");
 await import("./run.js");
 
-function makeSession(id: string, over: Partial<Session> = {}): Session {
-  return {
-    id,
-    name: "seeded",
-    model: "",
-    acp_session_id: "",
-    current_mode_id: "",
-    usage: defaultUsage(),
-    turns: new Map(),
-    turn_order: [],
-    turn_count: 0,
-    has_more: false,
-    thinking: false,
-    working_label: "Thinking",
-    ...over,
-  };
+function makeSession(id: string, over: Partial<Session> & LivenessSeed = {}): Session {
+  return stated(
+    {
+      id,
+      name: "seeded",
+      model: "",
+      acp_session_id: "",
+      current_mode_id: "",
+      usage: defaultUsage(),
+      turns: new Map(),
+      turn_order: [],
+      turn_count: 0,
+      has_more: false,
+      working_label: "Thinking",
+      ...over,
+    },
+    over,
+  );
 }
 
 function stepAsk(workflowID: string, over: Partial<RunAsk> = {}): RunAsk {
@@ -311,7 +320,7 @@ function fireGap(at = stamp()): void {
 }
 
 function handshakeBusy(id: string): boolean {
-  return handshakeStatement(id)?.busy === true;
+  return newestStatement(id, [])?.busy === true;
 }
 
 function fireResume(): void {
@@ -388,8 +397,8 @@ describe("the connect handshake retracts a thinking the server does not confirm"
   it("retracts a thinking chat the busy set does not name", () => {
     setSessions([makeSession("a", { thinking: true }), makeSession("b", { thinking: true })]);
     fireConnected({ busy_chats: ["b"] });
-    expect(get("a")?.thinking, "unconfirmed").toBe(false);
-    expect(get("b")?.thinking, "the server says this one is busy").toBe(true);
+    expect(isThinking("a"), "unconfirmed").toBe(false);
+    expect(isThinking("b"), "the server says this one is busy").toBe(true);
   });
 
   it("retracts nothing when the set is not STATED, and still adopts the runs", () => {
@@ -401,7 +410,7 @@ describe("the connect handshake retracts a thinking the server does not confirm"
       busy_chats: [],
       live_runs: [{ workflow_id: "wf-1", chat_id: "a", executing: true }],
     });
-    expect(get("a")?.thinking, "no statement, no retraction").toBe(true);
+    expect(isThinking("a"), "no statement, no retraction").toBe(true);
     expect(
       liveRunsForChat("a").some((r) => r.executing),
       "the inventory landed anyway",
@@ -414,7 +423,7 @@ describe("the connect handshake retracts a thinking the server does not confirm"
     setSessions([makeSession("a", { thinking: true })]);
     openTurnOn("a");
     fireConnected({ busy_chats: [] });
-    expect(get("a")?.thinking).toBe(false);
+    expect(isThinking("a")).toBe(false);
     expect(entryIDs("a"), "still the only copy of the reply").toEqual(["t1-open"]);
     expect(get("a")?.turns.get("t1")?.closeAt, "and the turn is still open").toBeUndefined();
   });
@@ -426,8 +435,8 @@ describe("the connect handshake adopts a thinking the server DOES confirm", () =
     // without this the composer offers Send over a live turn until the agent's next delta.
     setSessions([makeSession("a"), makeSession("b")]);
     fireConnected({ busy_chats: ["a"] });
-    expect(get("a")?.thinking, "the server says this turn is in flight").toBe(true);
-    expect(get("b")?.thinking, "not named, so nothing to adopt").toBe(false);
+    expect(isThinking("a"), "the server says this turn is in flight").toBe(true);
+    expect(isThinking("b"), "not named, so nothing to adopt").toBe(false);
   });
 
   it("drops the stale liveness statement of the chat it adopts", () => {
@@ -435,8 +444,8 @@ describe("the connect handshake adopts a thinking the server DOES confirm", () =
     // clears the server's stale `turn_open: false`, which `turnLive` would read as settled.
     setSessions([makeSession("a", { turn_open: false, last_turn_outcome: "completed" })]);
     fireConnected({ busy_chats: ["a"] });
-    expect(get("a")?.thinking).toBe(true);
-    expect(get("a")?.turn_open, "the previous turn's liveness, not this one's").toBeUndefined();
+    expect(isThinking("a")).toBe(true);
+    expect(_pageForTest("a"), "the previous turn's liveness, not this one's").toBeUndefined();
   });
 
   it("reaches the composer, and leaves the dot to the log", () => {
@@ -453,7 +462,7 @@ describe("the connect handshake adopts a thinking the server DOES confirm", () =
     // latch nothing while reading as a complete answer.
     setSessions([makeSession("a")]);
     fireConnected({ busy_stated: false, busy_chats: [] });
-    expect(get("a")?.thinking).toBe(false);
+    expect(isThinking("a")).toBe(false);
   });
 
   it("leaves an already-thinking chat's retained status alone", () => {
@@ -461,7 +470,7 @@ describe("the connect handshake adopts a thinking the server DOES confirm", () =
     // turn's retained `waiting_on_user` must survive a reconnect.
     setSessions([makeSession("a", { thinking: true, agent_status: "waiting_on_user" })]);
     fireConnected({ busy_chats: ["a"] });
-    expect(get("a")?.thinking).toBe(true);
+    expect(isThinking("a")).toBe(true);
     expect(get("a")?.agent_status, "somebody still owes this agent an answer").toBe(
       "waiting_on_user",
     );
@@ -499,6 +508,21 @@ describe("what the handshake says of a chat's own turn", () => {
 
   // Only a gap in this tab's frame delivery voids a statement (redesign note "Bot turn liveness").
   describe("where the void line is drawn", () => {
+    // Over the server's busy-chat cap the handshake states nothing, so each Bot row the gap left unstated re-reads
+    // its page, whose `live` restates it; a regular chat and a Bot still stated are left alone.
+    it("re-reads the page of each Bot row a gap left unstated when the handshake states nothing", () => {
+      const bot = { state: "active" as const, idle_minutes: 0, rules: 0, rules_version: 0 };
+      setSessions([
+        makeSession("b-gone", { bot, turn_open: true }),
+        makeSession("b-kept", { bot }),
+        makeSession("c-plain", { turn_open: true }),
+      ]);
+      fireGap();
+      setTurnOpen("b-kept", true, stamp());
+      fireConnected({ busy_stated: false, busy_chats: [] });
+      expect(mockLoadMessages.mock.calls.map((c) => c[0])).toEqual(["b-gone"]);
+    });
+
     it("drops the old connection's facts at a gap, and an unstated handshake after it restates nothing", () => {
       fireConnected({ busy_chats: ["b1"] });
       fireGap();
@@ -522,8 +546,8 @@ describe("what the handshake says of a chat's own turn", () => {
       fireGap();
       setThinking("b", true);
       fireReconcile();
-      expect(get("a")?.thinking).toBe(false);
-      expect(get("b")?.thinking).toBe(true);
+      expect(isThinking("a")).toBe(false);
+      expect(isThinking("b")).toBe(true);
     });
 
     it("ignores a thinking stamped before the gap that is written after it", () => {
@@ -531,7 +555,7 @@ describe("what the handshake says of a chat's own turn", () => {
       const before = stamp();
       fireGap();
       setThinking("a", true, before);
-      expect(get("a")?.thinking).toBe(false);
+      expect(isThinking("a")).toBe(false);
     });
   });
 });
@@ -587,7 +611,7 @@ describe("BUS_RECONCILE handler", () => {
     setSessions([makeSession("a")]);
     setThinking("a", true);
     fireReconcile();
-    expect(get("a")?.thinking).toBe(true);
+    expect(isThinking("a")).toBe(true);
   });
 
   it("reloads the header list", () => {
@@ -749,9 +773,9 @@ describe("BUS_RECONCILE handler", () => {
 
     fireGap();
 
-    expect(get("a")?.thinking, "this client's memory of a stream, gone").toBe(false);
+    expect(isThinking("a"), "this client's memory of a stream, gone").toBe(false);
     expect(get("a")?.last_turn_outcome, "the server's verdict, untouched").toBe("completed");
-    expect(get("b")?.turn_open, "and the server's own liveness with it").toBe(true);
+    expect(_pageForTest("b"), "and the server's own liveness with it").toBe(true);
     expect(tabStatusFor(get("b")), "so the dot still reads live").toBe("working");
   });
 });
@@ -1132,9 +1156,9 @@ describe("the gap runs the shared turn teardown, the reconcile the rail drop", (
     fireGap();
     fireReconcile();
 
-    expect(get("chat-1")?.thinking).toBe(false);
+    expect(isThinking("chat-1")).toBe(false);
     // And every chat, not only the active one: a gap describes the connection.
-    expect(get("chat-2")?.thinking).toBe(false);
+    expect(isThinking("chat-2")).toBe(false);
     // The rail left the shared teardown: a reconcile makes every chat's index equally
     // unsupportable, which `invalidateTurnRails` records, so no per-chat GET goes out
     // here — each rail heals on activation.

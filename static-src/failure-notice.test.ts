@@ -81,7 +81,6 @@ function makeSession(id: string, name: string): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
 }

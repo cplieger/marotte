@@ -46,11 +46,13 @@ var (
 	// errDeleteBotChanged is a delete whose confirm named an older Bot spec version.
 	errDeleteBotChanged = errors.New("this Bot was changed elsewhere; confirm again")
 	// errDeleteChatReplaced is a delete whose confirm read a record another one has since replaced at its id.
-	errDeleteChatReplaced = errors.New("this Bot was deleted elsewhere; nothing was deleted")
-	errBotInvalid         = errors.New("some of this Bot's setup cannot be saved")
-	errBotTab             = errors.New("a Bot's tab is always top level and never pinned")
-	errMemoryOff          = errors.New("this Bot keeps no memory file")
-	errSupervised         = errors.New("the model was switched, but supervised mode could not be changed")
+	errDeleteChatReplaced = errors.New("another chat now holds this Bot's place; nothing was deleted")
+	// errDeleteChatGone is a guarded delete whose record is no longer at its id.
+	errDeleteChatGone = errors.New("this Bot was deleted elsewhere; nothing was deleted")
+	errBotInvalid     = errors.New("some of this Bot's setup cannot be saved")
+	errBotTab         = errors.New("a Bot's tab is always top level and never pinned")
+	errMemoryOff      = errors.New("this Bot keeps no memory file")
+	errSupervised     = errors.New("the model was switched, but supervised mode could not be changed")
 )
 
 // BotDraftRefusal answers marotte.ErrBotDraft as 409 bot_draft when c is a Bot not yet started, else nil: a draft

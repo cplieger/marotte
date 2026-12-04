@@ -14,7 +14,7 @@ import type * as StoreLoad from "./store-load.js";
 import type * as Store from "./store.js";
 import type { ChatHeader, Entry, OpenEntry, SubjectStamp, Usage } from "./wire/types.gen.js";
 import { orErrorOver } from "./__test-helpers__/api-result.js";
-import { stamp as clockStamp, drawGap } from "./turn-liveness.js";
+import { _pageForTest, latched, stamp as clockStamp, drawGap } from "./turn-liveness.js";
 
 const {
   sessions,
@@ -66,12 +66,11 @@ vi.mock("./store.js", async (importOriginal) => {
   // `derivedHasMore` is the REAL one, and that is deliberate: it is the rule the `has_more` cases
   // below are ABOUT, so a hand-written copy here would assert the mock rather than the production
   // rule and would go stale silently the first time the rule moved.
-  const { derivedHasMore, carriedLiveness, forgetPageStatement, thinkingOlderThan, seatTurn } =
+  const { derivedHasMore, forgetPageStatement, thinkingOlderThan, stateTurnSeated } =
     await importOriginal<typeof Store>();
   return {
     derivedHasMore,
-    seatTurn,
-    carriedLiveness,
+    stateTurnSeated,
     forgetPageStatement,
     thinkingOlderThan,
     get: (id: string) => sessions.get(id),
@@ -101,6 +100,7 @@ import {
 } from "./store-load.js";
 import { IDLE_RUN } from "./run-order.js";
 import { rowEntry, runAt } from "./__test-helpers__/run-order.js";
+import { stated, type LivenessSeed } from "./__test-helpers__/model.js";
 
 function usage(): Usage {
   return {
@@ -178,7 +178,7 @@ function stamp(kind: string, ref: string, version: string, epoch?: string): Subj
   return epoch === undefined ? base : Object.assign(base, { epoch });
 }
 
-function seedSession(id: string, over: Partial<Session> = {}): Session {
+function seedSession(id: string, over: Partial<Session> & LivenessSeed = {}): Session {
   const base: Session = {
     id,
     name: id,
@@ -190,12 +190,11 @@ function seedSession(id: string, over: Partial<Session> = {}): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
   const s = Object.assign(base, over);
   sessions.set(id, s);
-  return s;
+  return stated(s, over);
 }
 
 function seedTurn(session: Session, turnID: string, entries: Entry[], open: OpenEntry[] = []) {
@@ -505,7 +504,7 @@ describe("loadList rebuilds each row from the header", () => {
     seedTurn(s, "t1", [turnOpen("t1", 1)]);
 
     const row = await rebuild(header("c1", { turn_count: 1 }));
-    expect(row.thinking).toBe(true);
+    expect(latched("c1"), "the latch is the chat's, not the row's").toBe(true);
     expect(row.working_label).toBe("Working");
     expect(row.agent_status).toBe("waiting_on_user");
     expect(row.residency).toBe("loaded");
@@ -517,17 +516,19 @@ describe("loadList rebuilds each row from the header", () => {
   // A header states no liveness, so the newest page's statement outlives a list rebuild.
   it("keeps the newest page's turn_open across a header rebuild", async () => {
     seedSession("c1", { turn_open: true });
-    expect((await rebuild(header("c1"))).turn_open).toBe(true);
+    await rebuild(header("c1"));
+    expect(_pageForTest("c1")).toBe(true);
   });
 
   // A gap whose own list read failed: a page answered after it is newer, so the retry's rebuild keeps it.
   it("keeps a page's turn_open stated after a gap across the next rebuild", async () => {
-    seedSession("c1", { turn_open: true, turn_open_at: clockStamp() });
+    seedSession("c1", { turn_open: true });
     drawGap();
     mockApiGetTyped.mockResolvedValueOnce(null);
     await loadList();
-    seedSession("c1", { turn_open: true, turn_open_at: clockStamp() });
-    expect((await rebuild(header("c1"))).turn_open).toBe(true);
+    seedSession("c1", { turn_open: true });
+    await rebuild(header("c1"));
+    expect(_pageForTest("c1")).toBe(true);
   });
 
   it("keeps the client's effort catalog when the header carries none", async () => {
@@ -1402,29 +1403,29 @@ describe("loadMessages turn_open", () => {
   it("leaves a thinking a newer statement latched while the page was in flight", async () => {
     seedSession("c1", { thinking: true });
     await heldPage(false, () => {
-      seedSession("c1", { thinking: true, thinking_at: clockStamp() });
+      seedSession("c1", { thinking: true });
     });
     expect(mockClearTurnState).not.toHaveBeenCalled();
   });
 
   it("retracts a thinking older than the page", async () => {
-    seedSession("c1", { thinking: true, thinking_at: clockStamp() });
+    seedSession("c1", { thinking: true });
     answerPage("c1", { live: false });
     await loadMessages("c1");
     expect(mockClearTurnState).toHaveBeenCalledWith("c1", expect.any(Number));
   });
 
   it("forgets turn_open on an answer with no statement only when no newer one is held", async () => {
-    seedSession("c1", { turn_open: true, turn_open_at: clockStamp() });
+    seedSession("c1", { turn_open: true });
     answerPage("c1");
     await loadMessages("c1");
-    expect(sessions.get("c1")?.turn_open, "an older statement goes").toBeUndefined();
+    expect(_pageForTest("c1"), "an older statement goes").toBeUndefined();
 
     seedSession("c1", { turn_open: true });
     await heldPage(true, () => {
-      seedSession("c1", { turn_open: true, turn_open_at: clockStamp() });
+      seedSession("c1", { turn_open: true });
     });
-    expect(sessions.get("c1")?.turn_open, "a statement newer than the page stays").toBe(true);
+    expect(_pageForTest("c1"), "a statement newer than the page stays").toBe(true);
   });
 
   it("FORGETS it when the answer carries no statement", async () => {
@@ -1434,7 +1435,7 @@ describe("loadMessages turn_open", () => {
     answerPage("c1");
 
     await loadMessages("c1");
-    expect(sessions.get("c1")?.turn_open).toBeUndefined();
+    expect(_pageForTest("c1")).toBeUndefined();
     expect(mockSetTurnOpen).not.toHaveBeenCalled();
   });
 
@@ -1445,7 +1446,7 @@ describe("loadMessages turn_open", () => {
 
     await loadMessages("c1", "t2");
     expect(mockSetTurnOpen).not.toHaveBeenCalled();
-    expect(sessions.get("c1")?.turn_open).toBe(true);
+    expect(_pageForTest("c1")).toBe(true);
   });
 
   it("runs the teardown on a stated live === false, after the repaint", async () => {

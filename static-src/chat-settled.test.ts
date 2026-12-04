@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { signal, touch, effect } from "@cplieger/reactive";
 import type { Session } from "./types.js";
+import { stated } from "./__test-helpers__/model.js";
 
 // run-store fetches through the API client on invalidation; nothing here invalidates,
 // so the mock exists only to keep a real `fetch` off the wire.
@@ -40,7 +41,7 @@ const { frameRunGone, frameRunLive } = await import("./__test-helpers__/live-run
 
 // `provisional` unset and `turn_open` absent: a provisional row reads as LIVE.
 function makeSession(id: string): Session {
-  return {
+  return stated({
     id,
     name: "test",
     model: "",
@@ -58,10 +59,8 @@ function makeSession(id: string): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
-    turn_open: false,
     working_label: "Thinking",
-  };
+  });
 }
 
 const runIDs = ["wf-a", "wf-b", "wf-parentless"];

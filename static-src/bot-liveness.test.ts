@@ -18,6 +18,7 @@ import {
   stateTurnIdle,
   thinkingOlderThan,
   upsertHeader,
+  isThinking,
 } from "./store.js";
 import { asOf, stamp, _resetForTest as resetLiveness } from "./turn-liveness.js";
 import { makeSession } from "./__test-helpers__/model.js";
@@ -167,10 +168,8 @@ describe("the composer's thinking latch", () => {
     asOf(stamp(), () => {
       stateTurnBusy("b");
     });
-    expect(get("b")?.thinking).toBe(true);
-    expect(thinkingOlderThan(get("b"), pageAt), "the page is older than the reaffirmation").toBe(
-      false,
-    );
+    expect(isThinking("b")).toBe(true);
+    expect(thinkingOlderThan("b", pageAt), "the page is older than the reaffirmation").toBe(false);
   });
 
   it("ignores a frame stamped before the gap that latches after it, on a row created meanwhile", () => {
@@ -180,6 +179,6 @@ describe("the composer's thinking latch", () => {
     asOf(frameAt, () => {
       stateTurnBusy("c");
     });
-    expect(get("c")?.thinking).toBe(false);
+    expect(isThinking("c")).toBe(false);
   });
 });

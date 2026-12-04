@@ -125,16 +125,18 @@ function onLifecycle(ev: LifecycleEvent): void {
       console.debug("[sse]", JSON.stringify(ev));
       return;
     case "port_repaired":
-      // The record reaches every port, the repaired one included, and cannot name it: each tab voids and the
-      // reconnect's handshake restates every chat. A resumed reconnect replays what the cursor has not passed.
+      // The record reaches every port and names none, so every tab voids; the host reconnects its stream once
+      // (`sse-worker-host.ts`), and that connection's handshake restates every chat.
       emitBus(BUS_FRAME_GAP, { at: stamp() });
-      attachment?.reconnect();
       console.debug("[sse]", JSON.stringify(ev));
       return;
     case "bad_cursor":
-      // The library dropped a frame; a fresh hello restates every chat without replaying it.
+      // The stream dropped a frame; its owner reconnects with no cursor so a fresh hello restates every chat: the
+      // host for its own, this tab for the per-tab stream it holds.
       emitBus(BUS_FRAME_GAP, { at: stamp() });
-      attachment?.reconnect({ resetCursor: true });
+      if (attachment?.mode() === "fallback") {
+        attachment.reconnect({ resetCursor: true });
+      }
       console.debug("[sse]", JSON.stringify(ev));
       return;
     case "state":

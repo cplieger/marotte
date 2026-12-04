@@ -7,7 +7,7 @@ import { vi } from "vitest";
 import { computed, SignalMap, type Signal } from "@cplieger/reactive";
 
 import type { Session } from "../types.js";
-import type { Entry, ToolStatus } from "../wire/types.gen.js";
+import type { ToolStatus } from "../wire/types.gen.js";
 
 // A REAL SignalMap: consumers subscribe to the returned signal, so a vi.fn() crashes the first
 // suite whose graph wires an effect at import time.
@@ -69,26 +69,16 @@ export const storeMock = {
   forgetLiveness: vi.fn(),
   forgetPageStatement: vi.fn(),
   thinkingOlderThan: vi.fn(() => false),
-  carriedLiveness: vi.fn((existing: Session | undefined) => ({
-    thinking: existing?.thinking ?? false,
-  })),
-  seatTurn: vi.fn((entries: Entry[], at: number) => ({
-    entries,
-    openEntries: new Map(),
-    seated_at: at,
-  })),
-  // The Bot row's read: an open resident turn, else the page statement; the mock has no other statements.
-  botTurnLive: vi.fn(
-    (s: Session) =>
-      [...s.turns.values()].some((t) => t.closeAt === undefined) || s.turn_open === true,
-  ),
-  // LIVENESS IS THE LOG: a resident turn with no `turn_close`, else the header's `live`, else a
-  // row stating neither. Never `thinking`, a latch that may not outrank an open turn.
+  stateTurnSeated: vi.fn(),
+  livenessUnstated: vi.fn(() => false),
+  watchThinking: vi.fn(() => false),
+  // The Bot row's read: an open resident turn; the mock has no statements.
+  botTurnLive: vi.fn((s: Session) => [...s.turns.values()].some((t) => t.closeAt === undefined)),
+  // LIVENESS IS THE LOG: a resident turn with no `turn_close`, else a row stating nothing. Never
+  // `thinking`, a latch that may not outrank an open turn; the mock has no page statement.
   turnLive: vi.fn(
     (s: Session) =>
-      [...s.turns.values()].some((t) => t.closeAt === undefined) ||
-      s.turn_open === true ||
-      s.provisional === true,
+      [...s.turns.values()].some((t) => t.closeAt === undefined) || s.provisional === true,
   ),
   derivedHasMore: vi.fn((turnCount: number, residentCount: number) => turnCount > residentCount),
   // EMPTY, like every reader here: a latching `done` would pass a dot assertion production did not.

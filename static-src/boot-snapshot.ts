@@ -151,7 +151,6 @@ function toProvisionalSession(c: SnapshotChat, win: SnapshotWindow | undefined):
     turn_count: c.turn_count,
     // The shared derivation, over the REAL resident count: row and window are built here.
     has_more: derivedHasMore(c.turn_count, window.order.length),
-    thinking: false,
     working_label: "Thinking",
     provisional: true,
     // Conditional: under `exactOptionalPropertyTypes` an explicit `undefined` is a value, and

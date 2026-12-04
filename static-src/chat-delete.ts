@@ -30,6 +30,8 @@ export function runsLaunched(runs: readonly WorkflowRun[]): Map<string, number> 
 const BOT_CHANGED = "bot_changed";
 /** The delete's refusal when another record now holds the id the confirm named. */
 const CHAT_REPLACED = "chat_replaced";
+/** The delete's refusal when no record is left at the id the confirm named. */
+const CHAT_GONE = "chat_not_found";
 
 /** What deleting a Bot removes beyond a chat's history: every rule, on or off, and its whole memory folder, naming the
  *  memory file's size as the read found it; with no setup read, both without numbers. */
@@ -72,8 +74,15 @@ async function readSetup(id: string): Promise<SetupRead> {
     : { kind: "failed" };
 }
 
+/** Nothing was deleted: the Bot is gone from its id. */
 function deletedElsewhere(chatID: string): false {
   actionNotice(chatID, "This Bot was deleted elsewhere, so nothing was deleted.", "error");
+  return false;
+}
+
+/** Nothing was deleted: another record holds the Bot's id now. */
+function replacedElsewhere(chatID: string): false {
+  actionNotice(chatID, "Another chat now holds this Bot's place, so nothing was deleted.", "error");
   return false;
 }
 
@@ -159,7 +168,7 @@ async function askDelete(
   const setup = read?.kind === "read" ? read.setup : null;
   if (setup !== null && setup.record !== target.record) {
     // The row the person pressed is another record than the one at the id now.
-    return deletedElsewhere(target.chatID);
+    return replacedElsewhere(target.chatID);
   }
   const name = nameOf(setup, target.title);
   const holdings = target.bot ? botHoldings(setup) : "";
@@ -207,6 +216,9 @@ async function deleteChatAsked(
       return false;
     }
     if (outcome.error.code === CHAT_REPLACED) {
+      return replacedElsewhere(target.chatID);
+    }
+    if (outcome.error.code === CHAT_GONE) {
       return deletedElsewhere(target.chatID);
     }
     if (outcome.error.code === BOT_CHANGED) {
@@ -215,8 +227,11 @@ async function deleteChatAsked(
         return false;
       }
       const setup = read.kind === "read" ? read.setup : null;
-      if (read.kind === "gone" || (setup !== null && setup.record !== target.record)) {
+      if (read.kind === "gone") {
         return deletedElsewhere(target.chatID);
+      }
+      if (setup !== null && setup.record !== target.record) {
+        return replacedElsewhere(target.chatID);
       }
       const yes = await confirm({
         title: `Delete "${nameOf(setup, target.title)}" anyway?`,

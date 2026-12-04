@@ -1194,9 +1194,28 @@ describe("history: a Bot's row", () => {
       expect(actionNotice).toHaveBeenCalledTimes(1);
     });
     expect(actionNotice.mock.calls[0]?.[1]).toBe(
-      "This Bot was deleted elsewhere, so nothing was deleted.",
+      "Another chat now holds this Bot's place, so nothing was deleted.",
     );
     expect(confirmMock, "no second question").toHaveBeenCalledTimes(1);
+    expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  // A record no longer at its id is gone, not replaced, and the notice says which.
+  it("says the Bot was deleted elsewhere when no record is left at its id", async () => {
+    deleteChatDispatch.mockImplementationOnce(() =>
+      deleteHandle({
+        status: "error",
+        error: { message: "gone", status: 409, code: "chat_not_found" },
+      }),
+    );
+    await render({ sessions: [botRecord], runs: [] });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(actionNotice).toHaveBeenCalledTimes(1);
+    });
+    expect(actionNotice.mock.calls[0]?.[1]).toBe(
+      "This Bot was deleted elsewhere, so nothing was deleted.",
+    );
     expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
   });
 
@@ -1219,7 +1238,7 @@ describe("history: a Bot's row", () => {
       expect(actionNotice).toHaveBeenCalledTimes(1);
     });
     expect(actionNotice.mock.calls[0]?.[1]).toBe(
-      "This Bot was deleted elsewhere, so nothing was deleted.",
+      "Another chat now holds this Bot's place, so nothing was deleted.",
     );
     expect(confirmMock, "no second question").toHaveBeenCalledTimes(1);
     expect(deleteChatDispatch).toHaveBeenCalledTimes(1);

@@ -974,7 +974,11 @@ func (m *Membership) deleteDoomedRecords(
 		chain, gone, err := m.chats.DeleteIf(ctx, chatID, still)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			// Already gone, as Delete's no-op left it: deleted, with no chain to tear down.
+			// Its header is gone, so no record is left to keep: Delete's unconditional no-op sweeps what the
+			// directory still holds, drops its index and Bot-set entries and announces chat_deleted.
+			if _, sweepErr := m.chats.Delete(ctx, chatID); sweepErr != nil {
+				slog.Error("close: sweeping a doomed chat whose header was gone failed", "chat_id", chatID, keyError, sweepErr)
+			}
 			slog.Info("chat deleted on close: the record was already gone", "chat_id", chatID)
 			deleted[chatID] = nil
 		case err != nil:
@@ -1190,7 +1194,8 @@ func (m *Membership) reparent(ctx context.Context, id, parent, opID string) (mar
 // record at that spec version, checked under the record's lock that every Bot view write takes.
 func (m *Membership) DeleteChatAndCloseTabs(ctx context.Context, chatID marotte.ChatID, opID string, impact *marotte.CloseImpact, bot *BotDeleteCheck) error {
 	children, after, err := m.deleteRecordAndCloseTabs(ctx, chatID, opID, impact, bot)
-	if errors.Is(err, errDeleteImpactChanged) || errors.Is(err, errDeleteBotChanged) || errors.Is(err, errDeleteChatReplaced) {
+	if errors.Is(err, errDeleteImpactChanged) || errors.Is(err, errDeleteBotChanged) || errors.Is(err, errDeleteChatReplaced) ||
+		errors.Is(err, errDeleteChatGone) {
 		return err
 	}
 	if err != nil {
@@ -1256,7 +1261,7 @@ func (m *Membership) deleteRecord(ctx context.Context, chatID marotte.ChatID, bo
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		// No record at the id: the confirm's record is gone, so nothing of the id is torn down.
-		return nil, StatusErrorReason(http.StatusConflict, reasonChatReplaced, errDeleteChatReplaced)
+		return nil, StatusErrorReason(http.StatusConflict, reasonChatGone, errDeleteChatGone)
 	case err != nil:
 		return nil, err
 	case !deleted:

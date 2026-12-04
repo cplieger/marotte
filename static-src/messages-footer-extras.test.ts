@@ -128,7 +128,6 @@ async function paint(
       has_more: false,
       residency: "loaded",
       ...(compactionWatermark === undefined ? {} : { compaction_watermark: compactionWatermark }),
-      thinking: false,
       working_label: "",
       usage: {
         context_pct: 0,

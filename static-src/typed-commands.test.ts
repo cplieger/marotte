@@ -107,7 +107,6 @@ describe("handleTypedCommand", () => {
         turn_order: [],
         turn_count: 1,
         has_more: false,
-        thinking: false,
         working_label: "Thinking",
       },
     ]);
@@ -417,7 +416,6 @@ describe("handleTypedCommand /tangent merge", () => {
         turn_order: [],
         turn_count: 1,
         has_more: false,
-        thinking: false,
         working_label: "Thinking",
         tangent,
       },
@@ -477,7 +475,6 @@ describe("handleTypedCommand /clear", () => {
         turn_order: [],
         turn_count: 1,
         has_more: false,
-        thinking: false,
         working_label: "Thinking",
       },
     ]);
@@ -518,7 +515,6 @@ describe("handleTypedCommand inspect verbs", () => {
         turn_order: [],
         turn_count: 1,
         has_more: false,
-        thinking: false,
         working_label: "Thinking",
       },
     ]);

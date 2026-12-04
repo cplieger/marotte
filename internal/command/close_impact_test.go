@@ -643,8 +643,9 @@ func TestDeleteChatAndCloseTabs_AGuardedDeleteOfAnAbsentRecordTearsNothingDown(t
 
 	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, versionAt(4))
 
-	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonChatReplaced {
-		t.Fatalf("delete = %d %q (%v), want 409 %s", statusOf(err), reasonOf(err), err, reasonChatReplaced)
+	// Gone, not replaced: the page tells the two apart.
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonChatGone {
+		t.Fatalf("delete = %d %q (%v), want 409 %s", statusOf(err), reasonOf(err), err, reasonChatGone)
 	}
 	if got := len(h.bus.frames(t)); got != frames {
 		t.Errorf("emitted %d tabs_changed frames, want none", got-frames)

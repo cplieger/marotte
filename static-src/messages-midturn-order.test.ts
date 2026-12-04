@@ -106,7 +106,7 @@ function interrupt(chatID: string, e: Entry): void {
 
 /** A reload: a fresh session holding the same SEALED entries and no open tail. */
 function reloaded(chatID: string, e: Entry): void {
-  const s: Session = { ...session(chatID), thinking: false };
+  const s: Session = { ...session(chatID) };
   s.turns.set(TURN, {
     entries: [
       turnOpen(),
@@ -150,7 +150,7 @@ function reloadedWhole(
   text: string,
   lead: Entry[] = [],
 ): void {
-  const s: Session = { ...session(chatID), thinking: false };
+  const s: Session = { ...session(chatID) };
   const at = 1 + lead.length;
   s.turns.set(TURN, {
     entries: [

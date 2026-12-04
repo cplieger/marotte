@@ -1,6 +1,6 @@
 // Unit tests for store.ts, the ENTRY-LOG store: the five operations over `session.turns`, the
 // header re-sync, the dock projection, the dot vocabulary and the per-chat repaint causes.
-import { asOf, stamp } from "./turn-liveness.js";
+import { asOf, stamp, _pageForTest } from "./turn-liveness.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fc from "fast-check";
 import {
@@ -92,9 +92,10 @@ import type { Entry, EntryToolCall, EntryToolResult, TurnOutcome } from "./wire/
 import { effect } from "@cplieger/reactive";
 import { IDLE_RUN } from "./run-order.js";
 import { rowEntry, runAt, turnEntry } from "./__test-helpers__/run-order.js";
+import { stated } from "./__test-helpers__/model.js";
 
 function makeSession(chatID: string): Session {
-  return {
+  return stated({
     id: chatID,
     name: "test",
     model: "",
@@ -106,9 +107,8 @@ function makeSession(chatID: string): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
-  };
+  });
 }
 
 function resetStore(chatID: string): void {
@@ -782,9 +782,9 @@ describe("turnLive: liveness is the log", () => {
   it("drops the server's statement when a NEW turn starts", () => {
     resetStore("a");
     setTurnOpen("a", false);
-    expect(get("a")?.turn_open).toBe(false);
+    expect(_pageForTest("a")).toBe(false);
     setThinking("a", true);
-    expect(get("a")?.turn_open).toBeUndefined();
+    expect(_pageForTest("a")).toBeUndefined();
   });
 
   it("lets a frame that arrived before a page lose to it, however late it is applied", () => {
@@ -795,8 +795,8 @@ describe("turnLive: liveness is the log", () => {
     asOf(frameAt, () => {
       setThinking("a", true);
     });
-    expect(get("a")?.thinking, "the page's clear is newer").toBe(false);
-    expect(get("a")?.turn_open, "and its statement stands").toBe(false);
+    expect(isThinking("a"), "the page's clear is newer").toBe(false);
+    expect(_pageForTest("a"), "and its statement stands").toBe(false);
   });
 
   it("lets a frame that arrived after a page outrank it", () => {
@@ -805,8 +805,8 @@ describe("turnLive: liveness is the log", () => {
     asOf(stamp(), () => {
       setThinking("a", true);
     });
-    expect(get("a")?.thinking).toBe(true);
-    expect(get("a")?.turn_open, "the newer frame drops the page statement").toBeUndefined();
+    expect(isThinking("a")).toBe(true);
+    expect(_pageForTest("a"), "the newer frame drops the page statement").toBeUndefined();
   });
 
   it("does not churn the session on a repeated statement", () => {
@@ -919,7 +919,7 @@ describe("outcomeLatch grades a persisted outcome for the dot", () => {
 
 describe("tabStatusFor", () => {
   function idleChat(outcome?: TurnOutcome): Session {
-    const s: Session = { ...makeSession("a"), turn_open: false };
+    const s = makeSession("a");
     if (outcome !== undefined) {
       s.last_turn_outcome = outcome;
     }
@@ -1165,7 +1165,7 @@ describe("upsertHeader seeds a brand-new row", () => {
     setSessions([]);
     upsertHeader(headerFor("a"));
     const s = get("a") as Session;
-    expect(s.thinking).toBe(false);
+    expect(isThinking("a")).toBe(false);
     expect(s.supervised_mode).toBe(false);
     expect(s.turns.size).toBe(0);
     expect(s.turn_order).toEqual([]);

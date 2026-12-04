@@ -1,8 +1,10 @@
-// The client's one clock for statements about a chat's own turn, the statements kept off the rows (stated
-// handshakes and frames, by chat id whether or not the chat has a row), and the void line a frame-delivery gap
-// draws. A statement is valid when its stamp is at or after the line; the newest valid one wins.
+// Every statement about a chat's own turn, the composer's `thinking` latch, the one clock that stamps them and the
+// void line a frame-delivery gap draws (redesign note "Bot turn liveness"). The state is this module's own, keyed by
+// chat id, so no row write can carry, drop or forge it and no other module can name it: only `store.ts` imports past
+// the clock (`turn-liveness.node.test.ts`). A statement is valid when its stamp is at or after the line; the newest
+// valid one wins.
 
-import { signal, touch } from "@cplieger/reactive";
+import { type Signal, signal, touch } from "@cplieger/reactive";
 
 let clock = 0;
 /** The arrival stamp of the frame whose handler is running (`asOf`), else null. */
@@ -35,7 +37,18 @@ export interface Statement {
   readonly at: number;
 }
 
-interface State {
+/** What one chat's row states: kept while the row is in the store (`forgetRow`). */
+interface RowState {
+  /** The newest page's `live`. */
+  page?: Statement;
+  /** Each resident turn's seat: the stamp of the frame or read that brought it in, open as of then. */
+  readonly seats: Map<string, number>;
+  /** The composer's latch and the stamp of its latest write. */
+  thinking: boolean;
+  thinkingAt: number;
+}
+
+interface Handshake {
   /** The chats the latest stated handshake named busy. */
   readonly busy: ReadonlySet<string>;
   /** That handshake's stamp; 0 before one. */
@@ -44,87 +57,254 @@ interface State {
   readonly line: number;
 }
 
-const state = signal<State>({ busy: new Set(), statedAt: 0, line: 0 });
-/** The newest frame statement per chat id. A stamp that moves with no change of `busy` is written in place: every
- *  reader comparing it is notified by the other statement's own write. */
-const frames = new Map<string, { busy: boolean; at: number }>();
-const framesMoved = signal(0);
+const shared = signal<Handshake>({ busy: new Set(), statedAt: 0, line: 0 });
+const rows = new Map<string, RowState>();
+/** The newest frame statement per chat: an entry's busy, a settling close's or an idle edge's idle. Kept whether or not
+ *  the chat has a row. */
+const frames = new Map<string, Statement>();
+/** Per chat, bumped on every change a reader of that chat can see. */
+const moved = new Map<string, Signal<number>>();
+
+function row(id: string): RowState {
+  let r = rows.get(id);
+  if (r === undefined) {
+    r = { seats: new Map(), thinking: false, thinkingAt: 0 };
+    rows.set(id, r);
+  }
+  return r;
+}
+
+function movedOf(id: string): Signal<number> {
+  let m = moved.get(id);
+  if (m === undefined) {
+    m = signal(0);
+    moved.set(id, m);
+  }
+  return m;
+}
+
+function notify(id: string): void {
+  movedOf(id).value++;
+}
+
+/** Whether a valid statement on `id` other than one stamped `old` is newer than it: the one case where moving that
+ *  statement's stamp, with what it says unchanged, can change the newest statement. */
+function outranked(id: string, old: number): boolean {
+  const hs = shared.peek();
+  const later = (at: number | undefined): boolean => at !== undefined && at > old && at >= hs.line;
+  const r = rows.get(id);
+  return (
+    later(frames.get(id)?.at) ||
+    (hs.statedAt !== 0 && later(hs.statedAt)) ||
+    later(r?.page?.at) ||
+    [...(r?.seats.values() ?? [])].some(later)
+  );
+}
 
 /** A `connected` frame. A stated busy set states every chat's own turn, busy or not; an unstated one states nothing. */
 export function noteHandshake(stated: boolean, ids: Iterable<string>): void {
   if (stated) {
-    state.value = { ...state.peek(), busy: new Set(ids), statedAt: statementStamp() };
+    shared.value = { ...shared.peek(), busy: new Set(ids), statedAt: statementStamp() };
   }
 }
 
-/** A frame stating `id`'s own turn busy (an entry of it) or idle (its last close, the server's idle edge). */
+/** A frame stating chat `id`'s own turn busy (an entry of it) or idle (its last close, the server's idle edge). */
 export function noteFrame(id: string, busy: boolean): void {
   const at = statementStamp();
-  if (at < state.peek().line) {
+  if (at < shared.peek().line) {
     return;
   }
   const held = frames.get(id);
   if (held !== undefined && held.at > at) {
     return;
   }
-  if (held?.busy === busy) {
-    held.at = at;
+  const moves = held === undefined ? true : held.busy !== busy || outranked(id, held.at);
+  frames.set(id, { busy, at });
+  if (moves) {
+    notify(id);
+  }
+}
+
+/** The newest page's statement on `id`, stamped at its GET's start; `undefined` withdraws the page's own statement.
+ *  A statement older than the one held changes nothing. */
+export function notePage(id: string, busy: boolean | undefined, at: number): void {
+  const r = row(id);
+  const held = r.page;
+  if (held !== undefined && held.at > at) {
     return;
   }
-  frames.set(id, { busy, at });
-  framesMoved.value++;
+  if (busy === undefined) {
+    if (held !== undefined) {
+      delete r.page;
+      notify(id);
+    }
+    return;
+  }
+  const moves = held?.busy !== busy || outranked(id, held.at);
+  r.page = { busy, at };
+  if (moves) {
+    notify(id);
+  }
+}
+
+/** `turn` of `id` was seated by evidence stamped `at`; a seat only moves forward. */
+export function noteSeat(id: string, turn: string, at: number): void {
+  const r = row(id);
+  if (at > (r.seats.get(turn) ?? 0)) {
+    r.seats.set(turn, at);
+    notify(id);
+  }
+}
+
+/** Write `id`'s `thinking` stamped `at`. An older write than the one held, or a `true` stamped before the line,
+ *  changes nothing; a reaffirmation moves only the stamp; a `true` withdraws a page statement not newer than it.
+ *  Answers whether the value changed. */
+export function noteThinking(id: string, v: boolean, at: number): boolean {
+  const r = row(id);
+  if (r.thinkingAt > at || (v && at < shared.peek().line)) {
+    return false;
+  }
+  r.thinkingAt = at;
+  if (r.thinking === v) {
+    return false;
+  }
+  r.thinking = v;
+  if (v && r.page !== undefined && r.page.at <= at) {
+    delete r.page;
+  }
+  notify(id);
+  return true;
+}
+
+/** `id`'s `thinking`; a tracked read. */
+export function thinkingOf(id: string): boolean {
+  touch(movedOf(id));
+  return rows.get(id)?.thinking ?? false;
+}
+
+/** `id`'s `thinking`, untracked. */
+export function latched(id: string): boolean {
+  return rows.get(id)?.thinking ?? false;
+}
+
+/** Whether `id`'s `thinking` is latched and stamped before `at`. */
+export function thinkingBefore(id: string, at: number): boolean {
+  const r = rows.get(id);
+  return r !== undefined && r.thinking && r.thinkingAt < at;
+}
+
+/** Whether a statement stamped `at` may clear `id`'s `thinking`: no newer write latched it. */
+export function thinkingOlderThan(id: string, at: number): boolean {
+  return (rows.get(id)?.thinkingAt ?? 0) < at;
 }
 
 /** A gap in this tab's frame delivery: every statement stamped before `at` (now when omitted) is void. Answers the
  *  line, which never moves back. */
 export function drawGap(at = stamp()): number {
-  if (at > state.peek().line) {
-    state.value = { ...state.peek(), line: at };
+  if (at > shared.peek().line) {
+    shared.value = { ...shared.peek(), line: at };
   }
-  return state.peek().line;
+  return shared.peek().line;
 }
 
-/** The void line; a tracked read. */
-export function voidLine(): number {
-  touch(state);
-  return state.peek().line;
+/** `turn` of `id` closed: its seat states nothing more. */
+export function dropSeat(id: string, turn: string): void {
+  if (rows.get(id)?.seats.delete(turn) === true) {
+    notify(id);
+  }
 }
 
-/** `id` was deleted, so no later row of the id inherits what was said of it. */
+/** `id`'s row left the store: what the row stated (its page, seats and latch) goes with it. */
+export function forgetRow(id: string): void {
+  if (rows.delete(id)) {
+    notify(id);
+  }
+}
+
+/** Chat `id` was deleted, so no later row of the id inherits what anything said of it. */
 export function forgetChat(id: string): void {
-  if (frames.delete(id)) {
-    framesMoved.value++;
-  }
-  if (state.peek().busy.has(id)) {
-    const busy = new Set(state.peek().busy);
+  rows.delete(id);
+  frames.delete(id);
+  if (shared.peek().busy.has(id)) {
+    const busy = new Set(shared.peek().busy);
     busy.delete(id);
-    state.value = { ...state.peek(), busy };
+    shared.value = { ...shared.peek(), busy };
   }
+  notify(id);
 }
 
-/** The valid stated handshake's word on `id`, or undefined; a tracked read. */
-export function handshakeStatement(id: string): Statement | undefined {
-  touch(state);
-  const s = state.peek();
-  return s.statedAt === 0 || s.statedAt < s.line
-    ? undefined
-    : { busy: s.busy.has(id), at: s.statedAt };
+/** The newest valid statement on chat `id` among its frames', the stated handshake's, its page's and the seats of
+ *  `openTurns`; a tracked read. */
+export function newestStatement(id: string, openTurns: Iterable<string>): Statement | undefined {
+  touch(shared);
+  touch(movedOf(id));
+  const hs = shared.peek();
+  const r = rows.get(id);
+  const said: (Statement | undefined)[] = [frames.get(id), r?.page];
+  if (hs.statedAt !== 0) {
+    said.push({ busy: hs.busy.has(id), at: hs.statedAt });
+  }
+  for (const turn of openTurns) {
+    const at = r?.seats.get(turn);
+    if (at !== undefined) {
+      said.push({ busy: true, at });
+    }
+  }
+  let newest: Statement | undefined;
+  for (const one of said) {
+    if (one !== undefined && one.at >= hs.line && (newest === undefined || one.at > newest.at)) {
+      newest = one;
+    }
+  }
+  return newest;
 }
 
-/** The valid newest frame statement on `id`, or undefined; a tracked read. */
-export function frameStatement(id: string): Statement | undefined {
-  touch(state);
-  touch(framesMoved);
-  const held = frames.get(id);
-  return held === undefined || held.at < state.peek().line
-    ? undefined
-    : { busy: held.busy, at: held.at };
+/** Whether `id`'s page statement says live, void or not: the chat dot's read (dev's gap rule); a tracked read. */
+export function pageSaysLive(id: string): boolean {
+  touch(movedOf(id));
+  return rows.get(id)?.page?.busy === true;
 }
 
-/** Reset the clock-free state, for tests that boot more than once. */
-// deadset:ignore DS1102 -- test seam: resets the handshake, frame statements and void line
+/** Reset every statement, latch and the line, for tests that boot more than once. */
+// deadset:ignore DS1102 -- test seam: resets every chat's statements and latch, the handshake and the void line
 export function _resetForTest(): void {
+  rows.clear();
   frames.clear();
-  framesMoved.value++;
-  state.value = { busy: new Set(), statedAt: 0, line: 0 };
+  for (const m of moved.values()) {
+    m.value++;
+  }
+  shared.value = { busy: new Set(), statedAt: 0, line: 0 };
+}
+
+/** `id`'s page statement, void or not: what a test reads where a row once held `turn_open`. */
+// deadset:ignore DS1102 -- test seam: reads a chat's page statement
+export function _pageForTest(id: string): boolean | undefined {
+  return rows.get(id)?.page?.busy;
+}
+
+/** Replace what a fixture row states with `seed`, each stamped now: `thinking` latched, the page's `live`, each `open`
+ *  turn seated. */
+// deadset:ignore DS1102 -- test seam: seeds a fixture row's statements and latch
+export function _seedForTest(
+  id: string,
+  seed: {
+    readonly thinking?: boolean;
+    readonly turnOpen?: boolean;
+    readonly open?: readonly string[];
+  },
+): void {
+  rows.delete(id);
+  const r = row(id);
+  const at = stamp();
+  if (seed.thinking !== undefined) {
+    r.thinking = seed.thinking;
+    r.thinkingAt = at;
+  }
+  if (seed.turnOpen !== undefined) {
+    r.page = { busy: seed.turnOpen, at };
+  }
+  for (const turn of seed.open ?? []) {
+    r.seats.set(turn, at);
+  }
+  notify(id);
 }

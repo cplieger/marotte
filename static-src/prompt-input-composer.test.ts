@@ -88,7 +88,6 @@ function makeSession(id: string, prompts: string[]): Session {
     turn_order: order,
     turn_count: prompts.length,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
 }

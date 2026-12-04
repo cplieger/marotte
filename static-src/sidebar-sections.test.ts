@@ -87,7 +87,7 @@ import { LS_UI_STATE_KEY } from "./ls-keys.js";
 import { registerTabOpeners, _resetTabOpenersForTest } from "./tab-materialize.js";
 import { ingestTabsChanged, listTabs, _resetTabsSyncForTest } from "./tabs-sync.js";
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
-import { get, watchSession } from "./store.js";
+import { botTurnLive, get, watchSession } from "./store.js";
 import { signal } from "@cplieger/reactive";
 import type { Session } from "./types.js";
 import type { BotSummary } from "./wire/types.gen.js";
@@ -1540,14 +1540,8 @@ describe("the Bots section", () => {
   describe("a Bot row's meta", () => {
     const headers = signal(new Map<string, BotSummary>());
     const live = signal(new Set<string>());
-    const asSession = (
-      id: string,
-      bot: BotSummary | undefined,
-      on: boolean,
-    ): Session | undefined =>
-      bot === undefined
-        ? undefined
-        : ({ id, bot, turns: new Map(), turn_open: on } as unknown as Session);
+    const asSession = (id: string, bot: BotSummary | undefined): Session | undefined =>
+      bot === undefined ? undefined : ({ id, bot, turns: new Map() } as unknown as Session);
 
     const summary = (over: Partial<BotSummary> = {}): BotSummary => ({
       state: "active",
@@ -1568,11 +1562,11 @@ describe("the Bots section", () => {
       // Monday 16 November 2026, 14:00:30.
       vi.setSystemTime(new Date(2026, 10, 16, 14, 0, 30));
       vi.mocked(watchSession).mockImplementation((id: string) =>
-        asSession(id, headers.value.get(id), live.value.has(id)),
+        asSession(id, headers.value.get(id)),
       );
-      vi.mocked(get).mockImplementation((id: string) =>
-        asSession(id, headers.peek().get(id), live.peek().has(id)),
-      );
+      vi.mocked(get).mockImplementation((id: string) => asSession(id, headers.peek().get(id)));
+      // The Bot row's one liveness read, tracked as the real one is.
+      vi.mocked(botTurnLive).mockImplementation((s: Session) => live.value.has(s.id));
     });
 
     afterEach(() => {
@@ -1581,6 +1575,8 @@ describe("the Bots section", () => {
       vi.mocked(watchSession).mockReturnValue(undefined);
       vi.mocked(get).mockReset();
       vi.mocked(get).mockReturnValue(undefined);
+      vi.mocked(botTurnLive).mockReset();
+      vi.mocked(botTurnLive).mockReturnValue(false);
       headers.value = new Map();
       live.value = new Set();
       restoreBrowserLanguages();
