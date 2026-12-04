@@ -540,6 +540,12 @@ func TestClientCannotWriteCursor(t *testing.T) {
 			t.Errorf("DecodeRule error = %v, want the event spec's cursor refused", err)
 		}
 	})
+	t.Run("a second value after the rule", func(t *testing.T) {
+		_, err := DecodeRule([]byte(`{"source":"bundled://x"} {"cursor":{}}`))
+		if _, ok := errors.AsType[*ValidationError](err); !ok {
+			t.Errorf("DecodeRule error = %v, want a ValidationError for the data after the rule", err)
+		}
+	})
 	t.Run("an unknown field", func(t *testing.T) {
 		_, err := DecodeRule([]byte(`{"source":"bundled://x","colour":"red"}`))
 		if err == nil || !strings.Contains(err.Error(), `unknown field "colour"`) {

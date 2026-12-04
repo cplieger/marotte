@@ -3,7 +3,9 @@ package launchrule
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -69,14 +71,17 @@ func invalid(format string, args ...any) error {
 // serverFields are the state file's fields, which a client body never carries.
 var serverFields = []string{"status", "population", "cursor", "queue", "launched", "superseded", "attempts"}
 
-// DecodeRule reads a client's rule body. A field the server writes is refused by name, and so is any other
-// field a rule does not have, as a *ValidationError.
+// DecodeRule reads a client's rule body, exactly one JSON object. A field the server writes is refused by name,
+// and so is any other field a rule does not have or data after the rule, as a *ValidationError.
 func DecodeRule(data []byte) (Rule, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	var r Rule
 	err := dec.Decode(&r)
 	if err == nil {
+		if _, tail := dec.Token(); !errors.Is(tail, io.EOF) {
+			return Rule{}, invalid("invalid launch rule: data after the rule")
+		}
 		return r, nil
 	}
 	if name, ok := unknownField(err); ok {

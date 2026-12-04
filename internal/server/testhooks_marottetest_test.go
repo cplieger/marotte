@@ -17,6 +17,7 @@ import (
 
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/preview"
 	"github.com/cplieger/marotte/internal/push"
 )
 
@@ -290,5 +291,31 @@ func TestTestHooks_PreviewGrowServesTheCheckedSize(t *testing.T) {
 	}
 	if rec := serveStack(h, http.MethodGet, g.Base+"grow.bin", ""); rec.Body.Len() != 15 {
 		t.Errorf("second GET grow.bin = %d bytes, want 15 (the growth is one-shot)", rec.Body.Len())
+	}
+}
+
+// Each hook reads its body as one JSON value: a valid first object followed by a second value is refused and
+// changes nothing.
+func TestTestHooks_RefuseABodyWithASecondValue(t *testing.T) {
+	_, ph, page := previewStack(t)
+	eng := &runLogEngine{}
+	mux := http.NewServeMux()
+	(&Server{agent: eng, preview: ph}).registerTestHooks(mux)
+	t.Cleanup(func() { preview.SetResolverUnavailable(false); preview.SetResolverBusy(false) })
+	for _, c := range []struct{ route, body string }{
+		{"/api/test/sse/close-after", `{"after":3} {"after":4}`},
+		{"/api/test/sse/run-log", `{"run":"wf_ab12"} 1`},
+		{"/api/test/preview-token", `{"path":"` + page + `"} {}`},
+		{"/api/test/preview-resolver", `{"unavailable":true} []`},
+		{"/api/test/preview-grow", `{"path":"` + page + `","bytes":5} {}`},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, c.route, strings.NewReader(c.body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("POST %s %s = %d, want 400", c.route, c.body, rec.Code)
+		}
+	}
+	if eng.armed != 0 || len(eng.published) != 0 {
+		t.Errorf("refused bodies armed %d and published %q, want neither", eng.armed, eng.published)
 	}
 }
