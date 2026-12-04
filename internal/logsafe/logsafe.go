@@ -290,9 +290,10 @@ func redactNamedValues(s string) string {
 			continue
 		}
 		var vStart, vEnd, next int
-		// A quoted query value (?token="S", ?token=\"S\") takes valueSpan: querySpan stops at the opening quote.
+		// A quoted query value (?token="S", ?token=\"S\") takes valueSpan: querySpan stops at the opening quote. The
+		// quote test is valueSpan's, so a bare value starting with a backslash still ends at the next `&`.
 		if m[2] == m[3] && start > 0 && (s[start-1] == '?' || s[start-1] == '&') && strings.Contains(sep, "=") &&
-			(sepEnd == len(s) || strings.IndexByte("\"'\\", s[sepEnd]) < 0) {
+			!opensQuote(s, sepEnd) {
 			vStart, vEnd, next = querySpan(s, sepEnd)
 		} else {
 			vStart, vEnd, next = valueSpan(s, sepEnd)
@@ -330,16 +331,26 @@ func valueSpan(s string, i int) (start, end, next int) {
 	case c == '[' || c == '{':
 		end = bracketEnd(s, i)
 		return i, end, end
-	case c == '"' || c == '\'':
+	case opensQuote(s, i):
+		if c == '\\' {
+			return quotedSpan(s, i, s[i:i+2])
+		}
 		return quotedSpan(s, i, s[i:i+1])
-	case c == '\\' && i+1 < len(s) && (s[i+1] == '"' || s[i+1] == '\''):
-		return quotedSpan(s, i, s[i:i+2])
 	}
 	end = i
 	for end < len(s) && s[end] != '\n' && s[end] != '\r' {
 		end++
 	}
 	return i, end, end
+}
+
+// opensQuote reports whether a quote, single, double or JSON-escaped (`\"`), opens at i.
+func opensQuote(s string, i int) bool {
+	if i >= len(s) {
+		return false
+	}
+	c := s[i]
+	return c == '"' || c == '\'' || c == '\\' && i+1 < len(s) && (s[i+1] == '"' || s[i+1] == '\'')
 }
 
 // quotedSpan is a value opened by quote at i, up to its closing quote or the line's end.
