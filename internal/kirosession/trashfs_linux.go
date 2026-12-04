@@ -142,3 +142,16 @@ func birthTime(dir *Dir, name string) (int64, error) {
 	}
 	return st.Btime.Sec*int64(time.Second) + int64(st.Btime.Nsec), nil
 }
+
+// bootIdentity is /proc/sys/kernel/random/boot_id, which changes at every boot (random(4)).
+func bootIdentity() (string, error) {
+	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(b))
+	if id == "" {
+		return "", fmt.Errorf("%w: an empty boot id", ErrUnproven)
+	}
+	return id, nil
+}

@@ -42,3 +42,6 @@ func bootTime() time.Duration { return time.Since(processStart) }
 
 // birthTime answers 0: nothing is removed on this platform.
 func birthTime(*Dir, string) (int64, error) { return 0, nil }
+
+// bootIdentity answers one id per process: nothing is removed on this platform.
+func bootIdentity() (string, error) { return "process", nil }

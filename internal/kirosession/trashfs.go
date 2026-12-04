@@ -727,13 +727,12 @@ func readSmall(dir *Dir, name string, limit int) ([]byte, error) {
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size > int64(limit) {
 		return nil, fmt.Errorf("%w: %s is not a regular file of at most %d bytes", ErrNotPrivate, path, limit)
 	}
-	b := make([]byte, limit+1)
-	n, err := io.ReadFull(f, b)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+	b, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil {
 		return nil, &fs.PathError{Op: "read", Path: path, Err: err}
 	}
-	if n > limit {
+	if len(b) > limit {
 		return nil, fmt.Errorf("%w: %s grew past %d bytes", ErrNotPrivate, path, limit)
 	}
-	return b[:n], nil
+	return b, nil
 }

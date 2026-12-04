@@ -554,6 +554,10 @@ type RunState struct {
 	// StopInitiator is who stopped an aborted run ("user" for marotte's cancel).
 	StopInitiator string
 	workspacePath string
+	// rootEnded is root.endedAt, zero when absent or not RFC 3339.
+	rootEnded time.Time
+	// content is the status and timestamp strings of every node under root, by JSON path (nodeContent).
+	content map[string]string
 	// Exec is the execution the state shows (ExecOf's rule in NewExecution).
 	Exec      Exec
 	workspace member
@@ -729,13 +733,17 @@ func decodeRunState(data []byte) (s RunState, ok bool) {
 		return RunState{}, false
 	}
 	var ended string
-	if !decodeStrings(root, map[string]*string{"endedAt": &ended}) {
+	if !decodeStrings(root, map[string]*string{keyEndedAt: &ended}) {
 		return RunState{}, false
 	}
 	if t, err := time.Parse(time.RFC3339Nano, ended); err == nil {
-		s.EndedAt = t
+		s.EndedAt, s.rootEnded = t, t
 	}
-	s.Exec = execOf(raw, root)
+	var tree any
+	_ = json.Unmarshal(raw, &tree)
+	s.Exec = execOf(root, tree)
+	s.content = map[string]string{}
+	nodeContent("root", tree, s.content)
 	return s, true
 }
 

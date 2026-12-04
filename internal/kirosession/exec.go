@@ -13,15 +13,18 @@ type Exec struct {
 	MaxLatest int64  `json:"max_latest"`
 }
 
-// execOf reads a decoded root's node id and startedAt, and the latest startedAt or endedAt of any node in raw.
-func execOf(raw json.RawMessage, root map[string]json.RawMessage) Exec {
+// The node members KAS stamps.
+const (
+	keyStartedAt = "startedAt"
+	keyEndedAt   = "endedAt"
+)
+
+// execOf reads a decoded root's node id and startedAt, and the latest startedAt or endedAt of any node in tree.
+func execOf(root map[string]json.RawMessage, tree any) Exec {
 	var x Exec
 	_ = json.Unmarshal(root["nodeId"], &x.NodeID)
-	_ = json.Unmarshal(root["startedAt"], &x.StartedAt)
-	var tree any
-	if json.Unmarshal(raw, &tree) == nil {
-		x.MaxLatest = latestIn(tree)
-	}
+	_ = json.Unmarshal(root[keyStartedAt], &x.StartedAt)
+	x.MaxLatest = latestIn(tree)
 	return x
 }
 
@@ -30,7 +33,7 @@ func latestIn(v any) int64 {
 	switch n := v.(type) {
 	case map[string]any:
 		for k, child := range n {
-			if s, ok := child.(string); ok && (k == "startedAt" || k == "endedAt") {
+			if s, ok := child.(string); ok && (k == keyStartedAt || k == keyEndedAt) {
 				if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
 					out = max(out, t.UnixNano())
 				}

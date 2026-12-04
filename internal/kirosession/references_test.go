@@ -87,6 +87,42 @@ func TestParentsNaming_ReadsEveryChangeOfAState(t *testing.T) {
 	}
 }
 
+// A rewrite inside the timestamp tick of the last read keeps every field of the stamp, so a stamp whose ctime is
+// that recent is read again; one well settled is served from the cache.
+func TestParentsNaming_ARecentStampIsReadAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		ctime    time.Duration
+		wantRead bool
+	}{
+		{name: "a ctime in this tick", ctime: 0, wantRead: true},
+		{name: "a ctime under the settle margin", ctime: -stampSettle / 2, wantRead: true},
+		{name: "a settled ctime", ctime: -time.Hour, wantRead: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, sessions := store(t)
+			path := writeRunState(t, filepath.Join(sessions, "b1"), "wf_child", `{"parentSessionId":"sess_aa"}`)
+			held := stateStamp{dev: 1, ino: 2, size: 28, ctimeNs: time.Now().Add(tc.ctime).UnixNano()}
+			prev := statState
+			statState = func(string) (stateStamp, error) { return held, nil }
+			t.Cleanup(func() { statState = prev })
+			r := testReaper(t, sessions, testWorkspace)
+			if got, err := r.parentsNaming(nil); err != nil || len(got) != 1 {
+				t.Fatalf("Setup: parentsNaming() = %v, %v; want sess_aa", got, err)
+			}
+
+			if err := os.WriteFile(path, []byte(`{"parentSessionId":"sess_bb"}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := r.parentsNaming(nil)
+
+			if _, read := got["sess_bb"]; err != nil || read != tc.wantRead {
+				t.Errorf("parentsNaming() = %v, %v; read again %v, want %v", got, err, read, tc.wantRead)
+			}
+		})
+	}
+}
+
 func TestParentsNaming_ReadsTheDecodedValue(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string

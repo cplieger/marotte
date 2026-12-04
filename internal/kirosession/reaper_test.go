@@ -910,7 +910,10 @@ func TestRunsOnDisk_ReadsEachRunsParentAndStatusInEveryPlace(t *testing.T) {
 		{WorkflowID: "wf_b", ParentSessionID: "sess_b", Status: "completed"},
 		{WorkflowID: "wf_c", Status: "paused"},
 	}
-	if !slices.Equal(got, want) {
+	same := func(a, b RunState) bool {
+		return a.WorkflowID == b.WorkflowID && a.ParentSessionID == b.ParentSessionID && a.Status == b.Status
+	}
+	if !slices.EqualFunc(got, want, same) {
 		t.Errorf("RunsOnDisk() = %+v, want %+v: every decodable state, the undecodable one left out", got, want)
 	}
 }

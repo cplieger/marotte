@@ -597,11 +597,20 @@ func (r *Reaper) parentsNaming(except map[string]struct{}) (map[string]struct{},
 	return out, err
 }
 
-// stateParents is one state file's parent ids as read at its stamp.
+// stateParents is one state file's parent ids as read at its stamp. A racy stamp cannot vouch for the content.
 type stateParents struct {
 	ids   []string
 	stamp stateStamp
+	racy  bool
 }
+
+// stampSettle is how long before a read a state file's ctime must be for its stamp to vouch for the content: a
+// rewrite inside one timestamp tick keeps the stamp, and a tick is a jiffy on ext4 and ZFS, up to 2 s elsewhere
+// (git's racy-index rule, https://git-scm.com/docs/racy-git).
+const stampSettle = 2 * time.Second
+
+// statState is a seam so a test can hold a stamp across a rewrite, as a rewrite inside one tick does.
+var statState = statStamp
 
 // stateStamp is what a rewrite of a state file changes: a replacement by rename moves the inode, and a write in
 // place moves the ctime even when it keeps the size and puts the mtime back.
@@ -613,7 +622,7 @@ type stateStamp struct {
 
 func statStamp(path string) (stateStamp, error) {
 	var st unix.Stat_t
-	if err := unix.Stat(path, &st); err != nil {
+	if err := unix.Fstatat(unix.AT_FDCWD, path, &st, 0); err != nil {
 		return stateStamp{}, &fs.PathError{Op: "stat", Path: path, Err: err}
 	}
 	return stateStamp{
@@ -622,17 +631,19 @@ func statStamp(path string) (stateStamp, error) {
 	}, nil
 }
 
-// stateParentsOf answers path's parent ids from the cache while its stamp is unchanged, else from a fresh read. The
-// stat comes before the read, so a write between them leaves a stamp older than the content, which re-reads next time.
+// stateParentsOf answers path's parent ids from the cache while its stamp is unchanged and settled, else from a
+// fresh read. The stat comes before the read, so a write between them leaves a stamp older than the content, which
+// re-reads next time.
 func (r *Reaper) stateParentsOf(path string) (sp stateParents, found bool, err error) {
-	stamp, err := statStamp(path)
+	at := time.Now()
+	stamp, err := statState(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return stateParents{}, false, nil
 	}
 	if err != nil {
 		return stateParents{}, false, fmt.Errorf("reading run state %s: %w", path, err)
 	}
-	if c, ok := r.parents[path]; ok && c.stamp == stamp {
+	if c, ok := r.parents[path]; ok && !c.racy && c.stamp == stamp {
 		return c, true, nil
 	}
 	data, err := os.ReadFile(path)
@@ -642,7 +653,8 @@ func (r *Reaper) stateParentsOf(path string) (sp stateParents, found bool, err e
 	if err != nil {
 		return stateParents{}, false, fmt.Errorf("reading run state %s: %w", path, err)
 	}
-	return stateParents{ids: parentIDs(data), stamp: stamp}, true, nil
+	racy := stamp.ctimeNs > at.Add(-stampSettle).UnixNano()
+	return stateParents{ids: parentIDs(data), stamp: stamp, racy: racy}, true, nil
 }
 
 // parentIDs answers every string value of a stateParentKey member at any depth of a state, decoded as KAS's JSON
