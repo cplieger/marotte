@@ -1,13 +1,17 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { userEvent } from "vitest/browser";
 import type * as ApiClient from "./api-client.js";
+import type * as GitChangesTab from "./git-changes-tab.js";
 
 const m = vi.hoisted(() => ({
   loads: [] as { signal: AbortSignal | undefined; answer: (data: unknown) => void }[],
   refreshChanges: vi.fn((_doFetch?: boolean, _moved?: readonly string[]) => Promise.resolve(true)),
 }));
 
-vi.mock("./git-changes-tab.js", () => ({ refreshChanges: m.refreshChanges }));
+vi.mock("./git-changes-tab.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof GitChangesTab>()),
+  refreshChanges: m.refreshChanges,
+}));
 
 vi.mock("./api-client.js", async (importOriginal) => ({
   ...(await importOriginal<typeof ApiClient>()),

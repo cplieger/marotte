@@ -2632,7 +2632,7 @@ export interface LocalWork {
   /** Uncommitted counts the changed paths, staged or not. */
   uncommitted: number;
   stashes: number;
-  /** Unpushed counts the commits on local branches that no remote-tracking ref holds. */
+  /** Unpushed counts the commits a local ref or HEAD holds that no remote-tracking ref does. */
   unpushed: number;
   /** Ignored counts the paths the ignore rules cover, a collapsed folder as one. */
   ignored: number;

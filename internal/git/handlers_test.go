@@ -1598,6 +1598,14 @@ func initFixtureRepo(t *testing.T, dir string) {
 	runGit(t, dir, "commit", "-q", "-m", "initial commit")
 }
 
+// commitIdentity gives dir's repository an author, for a commit the server's own git makes: that
+// git reads no test environment, and a CI runner has no global identity.
+func commitIdentity(t *testing.T, dir string) {
+	t.Helper()
+	runGit(t, dir, "config", "user.name", "test")
+	runGit(t, dir, "config", "user.email", "test@example.com")
+}
+
 func writeCommit(t *testing.T, dir, file, content, msg string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o644); err != nil {
@@ -3279,6 +3287,7 @@ func TestHandleCommit_RefusesATreeStagedSinceItWasShown(t *testing.T) {
 	shown := snapshotOf(t, dir)
 	writeFileT(t, dir, "bad\xff", "x\n")
 	runGit(t, dir, "add", "--", "bad\xff")
+	commitIdentity(t, dir)
 	h := newTestHandler(t, dir)
 	head := runGitOut(t, dir, "rev-parse", "HEAD")
 	for name, snap := range map[string]string{"stale": shown, "missing": ""} {
@@ -3828,6 +3837,7 @@ func TestHandleCommit_HooksKeepGlobPathspecs(t *testing.T) {
 	}
 	writeFileT(t, dir, "a.go", "package a\n")
 	runGit(t, dir, "add", "a.go")
+	commitIdentity(t, dir)
 	h := newTestHandler(t, dir)
 	got := postClaim(t, h.handleCommit, "/api/git/commit", map[string]any{"message": "m", "snapshot": snapshotOf(t, dir)})
 	if strings.Contains(got, `"error"`) {

@@ -1,15 +1,29 @@
 // The catalog read end to end: a config-template answer that lists a model twice reaches every
 // picker's list (getCachedModels) once, under its first name, through the real reader and model-list.
 import { describe, expect, it, vi } from "vitest";
+import type * as ApiClient from "./api-client.js";
+import type * as ContextUI from "./context-ui.js";
+import type * as OutputStyle from "./output-style.js";
+import type * as Roles from "./roles.js";
 import type { ConfigTemplateResponse } from "./wire/types.gen.js";
 
 let reply: ConfigTemplateResponse | null = null;
-vi.mock("./api-client.js", () => ({
+vi.mock("./api-client.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof ApiClient>()),
   apiGetTyped: vi.fn(() => Promise.resolve(reply)),
 }));
-vi.mock("./roles.js", () => ({ setCatalogModes: vi.fn() }));
-vi.mock("./context-ui.js", () => ({ refreshContextUI: vi.fn() }));
-vi.mock("./output-style.js", () => ({ setCatalogOutputStyles: vi.fn() }));
+vi.mock("./roles.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Roles>()),
+  setCatalogModes: vi.fn(),
+}));
+vi.mock("./context-ui.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof ContextUI>()),
+  refreshContextUI: vi.fn(),
+}));
+vi.mock("./output-style.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof OutputStyle>()),
+  setCatalogOutputStyles: vi.fn(),
+}));
 
 const { fetchCatalog } = await import("./session-catalog.js");
 const { getCachedModels } = await import("./model-list.js");
