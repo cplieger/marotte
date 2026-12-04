@@ -568,6 +568,32 @@ describe("a tool's output renders verbatim", () => {
   });
 });
 
+describe("a Memory call saved before the server named it", () => {
+  // The payload a chat log holds for such a call, verbatim but for its id.
+  const saved = (): ToolCall =>
+    JSON.parse(
+      '{"id":"t-mem","title":"Memory","kind":"other","status":"pending","input":{"command":"get","title":"long-builds-run-as-workflows"},"ts":1796314755447}',
+    ) as ToolCall;
+  const glyph = (call: ToolCall): string | null | undefined =>
+    buildToolCard(toolCardOptsFor(call, false))
+      .querySelector(".tool-icon use")
+      ?.getAttribute("href");
+
+  it("draws the Memory glyph, as a named one does", () => {
+    expect(glyph(saved())).toBe("#ic-memory");
+    expect(glyph({ ...saved(), tool_name: "memory" })).toBe("#ic-memory");
+  });
+
+  it("stays the wrench or its kind's glyph when it is not the Memory tool", () => {
+    expect(glyph({ ...saved(), input: { command: "forget" } })).toBeUndefined();
+    expect(glyph({ ...saved(), input: {} })).toBeUndefined();
+    expect(glyph({ ...saved(), title: "Memory notes" })).toBeUndefined();
+    expect(glyph({ ...saved(), kind: "execute" })).toBeUndefined();
+    expect(glyph({ ...saved(), mcp: { server_name: "kb", tool_name: "Memory" } })).toBeUndefined();
+    expect(glyph({ ...saved(), tool_name: "send_message" })).toBeUndefined();
+  });
+});
+
 describe("disclose_context and policy denials", () => {
   // The card names the DOCUMENT rather than the tool that fetched it.
   it("names the skill a disclose_context call loaded", async () => {

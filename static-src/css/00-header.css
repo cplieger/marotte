@@ -43,6 +43,14 @@
   initial-value: 0;
 }
 
+/* Written by `docs-new.ts` on the docs switcher: how many segments it shows. Registered so the
+   wrap width in 28-docs.css reads a number before the first write. */
+@property --docs-tabs {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+
 @property --turn-map-slots {
   syntax: "<number>";
   inherits: true;
