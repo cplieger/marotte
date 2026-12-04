@@ -16,7 +16,8 @@ var pickerForModelOptionBody = strings.Fields(`if ( ! this . "" ( ) ) return $un
 var unsetModelPicker = strings.Fields(`{ hidden : [ ] , order : [ ] }`)
 
 // declaringPicker checks that src's one pickerForModelOption method hides no model from a client declaring
-// sharedModelPicker, and none from any client with the experiment off.
+// sharedModelPicker, and none from any client with the experiment off: the unset picker's one assignment is
+// unsetModelPicker, ending the expression.
 func declaringPicker(src string) error {
 	s, err := lexScope(src)
 	if err != nil {
@@ -43,6 +44,11 @@ func declaringPicker(src string) error {
 	}
 	if _, err := s.matchTokens(init, unsetModelPicker); err != nil {
 		return fmt.Errorf("%s, the picker with the experiment off: %w", unset, err)
+	}
+	if after := init + len(unsetModelPicker); after < len(s.toks) && !s.toks[after].is(",") &&
+		!s.toks[after].is(";") && !s.toks[after].is("}") {
+		return fmt.Errorf("%s, the picker with the experiment off: %q continues the expression after %s",
+			unset, s.toks[after].text, strings.Join(unsetModelPicker, ""))
 	}
 	return nil
 }
@@ -93,7 +99,12 @@ func TestDeclaringPicker_ReadsTheDeclaringBranch(t *testing.T) {
 			strings.Replace(method, "{hidden:[],order:e.order}", "e", 1) + `}`, false},
 		{"other binding returned", `var u;u={hidden:[],order:[]};class A{` +
 			strings.Replace(method, "order:e.order", "order:f.order", 1) + `}`, false},
+		{"declared with its initializer", `var u={hidden:[],order:[]},v=1;class A{` + method + `}`, true},
 		{"experiment off filters", `var u;u={hidden:x,order:[]};class A{` + method + `}`, false},
+		{"experiment off picks a later object", `var u;u={hidden:[],order:[]}&&{hidden:["B"],order:[]};class A{` +
+			method + `}`, false},
+		{"experiment off picks a conditional branch", `var u;u={hidden:[],order:[]}?x:{hidden:["B"],order:[]};` +
+			`class A{` + method + `}`, false},
 		{"commented-out method", `var u;u={hidden:[],order:[]};/*class A{` + method + `}*/` +
 			`class A{pickerForModelOption(){return this.modelPicker.current()}}`, false},
 		{"string-held method", `var u;u={hidden:[],order:[]};var s="` + method + `";`, false},
