@@ -636,3 +636,25 @@ func TestContentFact_StopsWhenTheContextEnds(t *testing.T) {
 		t.Error("a cancelled read answered no error")
 	}
 }
+
+// A status read whose context ends while it hashes a recent file fails, rather than answering a
+// snapshot no claim matches.
+func TestReadStatus_FailsWhenItsContextEndsDuringTheHash(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "new.txt", "n\n")
+	prevWindow := racyWindow
+	racyWindow = time.Duration(1 << 62)
+	t.Cleanup(func() { racyWindow = prevWindow })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	prevLstat := worktreeLstat
+	worktreeLstat = func(p string) (os.FileInfo, error) {
+		cancel()
+		return prevLstat(p)
+	}
+	t.Cleanup(func() { worktreeLstat = prevLstat })
+	if _, err := readStatus(ctx, dir); !errors.Is(err, context.Canceled) {
+		t.Errorf("readStatus = %v, want the cancellation", err)
+	}
+}

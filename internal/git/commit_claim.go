@@ -200,8 +200,7 @@ func commitOnClaim(ctx context.Context, dir, snapshot, message string) (out stri
 	})
 }
 
-// headMovedUnder reports whether the commit git made, named in its summary line in out (git's
-// stdout alone, which no hook writes to), has other
+// headMovedUnder reports whether the commit git made, named in out (committedOID), has other
 // parents than the HEAD and MERGE_HEAD the claim checked: another writer moved HEAD before the
 // commit. The commit is then taken back by an expected-old update, which keeps that writer's HEAD.
 // A HEAD that is no longer that commit (a hook or another writer moved it after) is left alone
@@ -297,9 +296,9 @@ func gitPathOf(ctx context.Context, dir, name string) (string, error) {
 
 // committedOID is the commit git commit's summary line names: "[<branch> <oid>] <subject>", with
 // "(root-commit)" or "detached HEAD" around the branch. A branch name holds no space, so the first
-// token after it that is hex closed by ']' is the commit; a hook's own summary lines come first.
+// token after it that is hex closed by ']' is the commit. out is git commit's stdout, which holds
+// only git's own summary and diffstat (hooks write to stderr); the last such line is taken.
 func committedOID(out string) (string, bool) {
-	// git prints its summary after every hook ran, so the last such line is its own.
 	found := ""
 	for line := range strings.SplitSeq(out, "\n") {
 		if !strings.HasPrefix(line, "[") {

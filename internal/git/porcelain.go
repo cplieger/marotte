@@ -74,6 +74,10 @@ func readStatusHashing(ctx context.Context, dir string, hashed map[int]bool) (po
 	st.mergeHeads = mergeHeads(dir)
 	facts, set, err := worktreeFacts(ctx, dir, st.Files, hashed)
 	if err != nil {
+		if ctx.Err() != nil {
+			slog.Debug("git status canceled", "repo", logsafe.Field(dir), "cause", ctx.Err())
+			return porcelainStatus{Branch: headBranch(dir)}, err
+		}
 		slog.Warn("git status: a changed path could not be read", "repo", logsafe.Field(dir), "error", logsafe.Field(err.Error()))
 		return porcelainStatus{Branch: headBranch(dir)}, err
 	}
