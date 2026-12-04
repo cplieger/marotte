@@ -280,7 +280,7 @@ func writeHookFile(t *testing.T, work, name, doc string) (file, entry0 string) {
 	if err := os.WriteFile(file, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return file, steering.HookEntryIDs([]byte(doc))[0]
+	return file, steering.HookDefinitions([]byte(doc))[0].ID
 }
 
 // postToggle posts a toggle for entry index of file, claiming entry, and answers the recorder.

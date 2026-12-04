@@ -48,7 +48,7 @@ func TestLocks_DropsAKeyNoOneHolds(t *testing.T) {
 		wg.Go(func() { l.Lock(i % 4)() })
 	}
 	wg.Wait()
-	if n := l.Len(); n != 0 {
+	if n := keysInUse(&l); n != 0 {
 		t.Errorf("Len = %d after every holder unlocked, want 0", n)
 	}
 }
@@ -80,7 +80,7 @@ func TestLocks_AWaiterGivesUpOnItsContext(t *testing.T) {
 		t.Errorf("LockContext on a held key = %v, want the deadline", err)
 	}
 	unlock()
-	if n := l.Len(); n != 0 {
+	if n := keysInUse(&l); n != 0 {
 		t.Errorf("Len = %d after the holder unlocked and the waiter gave up, want 0", n)
 	}
 	got, err := l.LockContext(t.Context(), "k")
@@ -101,7 +101,14 @@ func TestLocks_AnEndedContextTakesNoFreeLock(t *testing.T) {
 			t.Fatal("LockContext answered the lock for an ended context")
 		}
 	}
-	if n := l.Len(); n != 0 {
+	if n := keysInUse(&l); n != 0 {
 		t.Errorf("Len = %d after the refusals, want 0", n)
 	}
+}
+
+// keysInUse is how many keys have a holder or a waiter.
+func keysInUse[K comparable](l *Locks[K]) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.m)
 }

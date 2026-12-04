@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/marotte/internal/logsafe"
 )
 
@@ -203,7 +204,13 @@ func appendStatFacts(out []byte, info os.FileInfo) []byte {
 // place, and the read stops with ctx's error once ctx ends, which fails the status read. buf is the
 // caller's read buffer, allocated on first use.
 func contentFact(ctx context.Context, p string, info os.FileInfo, buf *[]byte) (string, error) {
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0) // #nosec G304 -- a path git status listed
+	// git status lists no path with a .. component; the guard is the form CodeQL's
+	// go/path-injection recognises.
+	clean := filepath.Clean(p)
+	if pathinside.HasDotDot(clean) {
+		return "-", nil
+	}
+	f, err := os.OpenFile(clean, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0) // #nosec G304 -- a path git status listed
 	if err != nil {
 		return "-", nil
 	}

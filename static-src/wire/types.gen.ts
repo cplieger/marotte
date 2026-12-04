@@ -2495,7 +2495,7 @@ export interface KiroDoc {
    */
   hook_file?: string;
   /**
-   * HookEntry is the hook entry's steering.HookEntryIDs identity, which GET /api/hooks sends as
+   * HookEntry is the hook entry's steering.HookDefinition.ID identity, which GET /api/hooks sends as
    * entry and a toggle presents.
    */
   hook_entry?: string;

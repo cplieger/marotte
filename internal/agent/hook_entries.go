@@ -1,6 +1,6 @@
 package agent
 
-// A hook toggle names the exact entry the page showed, by the identity steering.HookEntryIDs gives
+// A hook toggle names the exact entry the page showed, by the identity steering.HookDefinition.ID gives
 // it from the file's bytes. Under the file's lock the server checks that identity before KAS
 // writes the flag, and after it checks steering.HookEntryParsedIDs, since KAS's rewrite respells
 // numbers. KAS's setEnabled writes hooks[N] of whatever the file holds, so without the checks a
@@ -73,7 +73,7 @@ func hookFolderOpen(workDir, abs string) (*os.File, string, error) {
 	if !strings.HasSuffix(name, ".json") || strings.ContainsRune(name, '/') {
 		return nil, "", errHookFileOutOfReach
 	}
-	base := ""
+	var base string
 	switch home, err := os.UserHomeDir(); {
 	case workDir != "" && dir == filepath.Join(workDir, ".kiro", "hooks"):
 		base = workDir

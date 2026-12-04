@@ -408,19 +408,13 @@ type searchWalk struct {
 	rootDirs map[string]bool
 	// setupDirs and setupRules hold what view setup opened and parsed, by absolute path, for the
 	// roots after it; openRoots closes the handles.
-	setupRules  map[string]*folderRules
-	setupDirs   map[string]*os.File
-	filter      filesFilter
-	sensitive   Sensitive
-	maxEntries  int
-	maxDirs     int
-	hiddenRoots int
-	// setupOpens and setupReads count the folders between two roots nestRoot opened and the
-	// .gitignore files it read: each at most once, whatever the number of views through it.
-	setupOpens int
-	setupReads int
-	// viewReads counts the .gitignore files the walk read again for a folder's views.
-	viewReads     int
+	setupRules    map[string]*folderRules
+	setupDirs     map[string]*os.File
+	filter        filesFilter
+	sensitive     Sensitive
+	maxEntries    int
+	maxDirs       int
+	hiddenRoots   int
 	dirs          int
 	entries       int
 	caseSensitive bool
@@ -564,7 +558,7 @@ func (w *searchWalk) setupDir(parent *os.File, seg, abs string) (*os.File, error
 		return f, nil
 	}
 	f, err := openChild(parent, seg, abs, pinnedDirFlags)
-	w.setupOpens++
+	searchRead(setupDirOpen)
 	if err != nil {
 		return nil, err
 	}
@@ -578,6 +572,20 @@ func (w *searchWalk) setupDir(parent *os.File, seg, abs string) (*os.File, error
 
 // setupOpened runs after view setup opens a folder. A var for tests, which cancel the search there.
 var setupOpened = func() {}
+
+// readKind is what a search read: a folder view setup opened, a .gitignore view setup read, or
+// one the walk read again for a folder's views.
+type readKind int
+
+const (
+	setupDirOpen readKind = iota
+	setupRuleRead
+	viewRuleRead
+)
+
+// searchRead runs on every read of a kind. A var for tests, which count that each folder between
+// two roots and each .gitignore is read at most once, whatever the number of views through it.
+var searchRead = func(readKind) {}
 
 // closeSetup closes what view setup opened. The rules it parsed stay for the walk (enterIgnore).
 func (w *searchWalk) closeSetup() {
@@ -615,7 +623,7 @@ func (w *searchWalk) rulesOf(dir *os.File, abs string) *folderRules {
 	}
 	fr := &folderRules{hasGit: hasGit}
 	if hasIgnore {
-		w.setupReads++
+		searchRead(setupRuleRead)
 		if lvl := readIgnoreLevel(dir, ".gitignore", filepath.Join(abs, ".gitignore"), "", nil, w.sensitive); lvl != nil {
 			fr.rules = lvl.rules
 		}
@@ -1031,7 +1039,7 @@ func (w *searchWalk) viewRules(d *walkDir, hasGit, hasIgnore bool) *folderRules 
 		fr.rules = set.rules
 		return fr
 	}
-	w.viewReads++
+	searchRead(viewRuleRead)
 	if lvl := readIgnoreLevel(d.f, ".gitignore", filepath.Join(d.abs, ".gitignore"), "", nil, w.sensitive); lvl != nil {
 		fr.rules = lvl.rules
 	}

@@ -1609,18 +1609,20 @@ func TestSearch_NestedViewSetupReadsEachFolderOnceAndStopsWhenCancelled(t *testi
 	if !ok {
 		t.Fatal("searchRoots refused /")
 	}
+	liveReads := countSearchReads(t)
 	live := &searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}
 	live.walkRoots(locs)
-	if live.setupOpens != 32 {
-		t.Errorf("view setup opened %d folders, want 32: one per folder between two grants", live.setupOpens)
+	if liveReads.setupOpens != 32 {
+		t.Errorf("view setup opened %d folders, want 32: one per folder between two grants", liveReads.setupOpens)
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
+	reads := countSearchReads(t)
 	w := &searchWalk{ctx: ctx, v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}
 	w.walkRoots(locs)
-	if w.setupOpens != 0 {
-		t.Errorf("view setup opened %d folders after cancellation, want 0", w.setupOpens)
+	if reads.setupOpens != 0 {
+		t.Errorf("view setup opened %d folders after cancellation, want 0", reads.setupOpens)
 	}
 	if !w.truncated {
 		t.Error("a cancelled setup is not reported as cut short")
@@ -1641,13 +1643,13 @@ func TestSearch_NestedViewSetupReadsEachRuleFileOnce(t *testing.T) {
 	if !ok {
 		t.Fatal("searchRoots refused /")
 	}
-	on := &searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}
-	on.walkRoots(locs)
+	on := countSearchReads(t)
+	(&searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}).walkRoots(locs)
 	if on.setupReads != 2 || on.viewReads != 0 {
 		t.Errorf("with the rules applied: setup read %d rule files and the walk %d for views, want 2 and 0", on.setupReads, on.viewReads)
 	}
-	off := &searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: false, maxDirs: 1000, maxEntries: 1000}
-	off.walkRoots(locs)
+	off := countSearchReads(t)
+	(&searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: false, maxDirs: 1000, maxEntries: 1000}).walkRoots(locs)
 	if off.setupReads != 0 || off.viewReads != 0 {
 		t.Errorf("with ignored files included: %d and %d rule files read, want none", off.setupReads, off.viewReads)
 	}
@@ -1678,10 +1680,11 @@ func TestSearch_NestedViewSetupStopsWhenCancelledPartway(t *testing.T) {
 	prev := setupOpened
 	setupOpened = cancel
 	t.Cleanup(func() { setupOpened = prev })
+	reads := countSearchReads(t)
 	w := &searchWalk{ctx: ctx, v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}
 	w.walkRoots(locs)
-	if w.setupOpens != 1 {
-		t.Errorf("view setup opened %d folders, want only the one before the cancel", w.setupOpens)
+	if reads.setupOpens != 1 {
+		t.Errorf("view setup opened %d folders, want only the one before the cancel", reads.setupOpens)
 	}
 	if !w.truncated {
 		t.Error("a search cancelled during setup is not reported as cut short")
@@ -1786,9 +1789,30 @@ func TestSearch_NestedViewSetupReadsASharedFolderOnce(t *testing.T) {
 	if !ok {
 		t.Fatal("searchRoots refused /")
 	}
-	w := &searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}
-	w.walkRoots(locs)
-	if w.setupOpens != 1 || w.setupReads != 1 {
-		t.Errorf("setup opened %d folders and read %d rule files, want 1 and 1", w.setupOpens, w.setupReads)
+	reads := countSearchReads(t)
+	(&searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}).walkRoots(locs)
+	if reads.setupOpens != 1 || reads.setupReads != 1 {
+		t.Errorf("setup opened %d folders and read %d rule files, want 1 and 1", reads.setupOpens, reads.setupReads)
 	}
+}
+
+// searchReads counts what searchRead reports from the call of countSearchReads on.
+type searchReads struct{ setupOpens, setupReads, viewReads int }
+
+func countSearchReads(t *testing.T) *searchReads {
+	t.Helper()
+	got := &searchReads{}
+	prev := searchRead
+	searchRead = func(k readKind) {
+		switch k {
+		case setupDirOpen:
+			got.setupOpens++
+		case setupRuleRead:
+			got.setupReads++
+		case viewRuleRead:
+			got.viewReads++
+		}
+	}
+	t.Cleanup(func() { searchRead = prev })
+	return got
 }

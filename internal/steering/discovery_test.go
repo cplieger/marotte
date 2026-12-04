@@ -643,14 +643,27 @@ func TestWriteRepoSteeringInstructions_NestedAgentsAndHooksAreInert(t *testing.T
 	}
 }
 
+// entryIDs is each entry's HookDefinition.ID, nil when data is no hook document.
+func entryIDs(data []byte) []string {
+	defs := HookDefinitions(data)
+	if defs == nil {
+		return nil
+	}
+	out := make([]string, len(defs))
+	for i, d := range defs {
+		out[i] = d.ID
+	}
+	return out
+}
+
 // An entry's identity covers every field the file holds but enabled, so a toggle never changes it
 // and a timeout change does, whatever the key order or spacing.
-func TestHookEntryIDs_CoverEveryFieldButEnabled(t *testing.T) {
+func TestHookDefinitions_IDCoversEveryFieldButEnabled(t *testing.T) {
 	ids := func(doc string) []string {
 		t.Helper()
-		got := HookEntryIDs([]byte(doc))
+		got := entryIDs([]byte(doc))
 		if len(got) == 0 || got[0] == "" {
-			t.Fatalf("HookEntryIDs(%s) = %q", doc, got)
+			t.Fatalf("entryIDs(%s) = %q", doc, got)
 		}
 		return got
 	}
@@ -670,12 +683,12 @@ func TestHookEntryIDs_CoverEveryFieldButEnabled(t *testing.T) {
 	if ids(`{"hooks":[{"name":"g","n":9007199254740992.0}]}`)[0] == big {
 		t.Error("a number written another way kept the identity")
 	}
-	if got := HookEntryIDs([]byte(`not json`)); got != nil {
-		t.Errorf("HookEntryIDs(not json) = %q, want nil", got)
+	if got := entryIDs([]byte(`not json`)); got != nil {
+		t.Errorf("entryIDs(not json) = %q, want nil", got)
 	}
 	// Exact keys, as KAS reads the document: a "Hooks" array is not the hooks.
-	if got := HookEntryIDs([]byte(`{"Hooks":[{"name":"g","trigger":"Manual","timeout":1,"action":{"type":"command","command":"x"}}]}`)); got != nil {
-		t.Errorf("HookEntryIDs(Hooks only) = %q, want nil", got)
+	if got := entryIDs([]byte(`{"Hooks":[{"name":"g","trigger":"Manual","timeout":1,"action":{"type":"command","command":"x"}}]}`)); got != nil {
+		t.Errorf("entryIDs(Hooks only) = %q, want nil", got)
 	}
 	if got := ParseHooks([]byte(`{"Hooks":[{"name":"g","trigger":"Manual","action":{"type":"command","command":"x"}}]}`)); len(got) != 0 {
 		t.Errorf("ParseHooks(Hooks only) = %+v, want none", got)
@@ -691,7 +704,7 @@ func TestHookEntryIDs_CoverEveryFieldButEnabled(t *testing.T) {
 	}
 	mixed := ids(`{"hooks":[{"name":"g","trigger":"Manual","timeout":1,"action":{"type":"command","command":"x"}}],"Hooks":[{"name":"h"}]}`)
 	if len(mixed) != 1 || mixed[0] != base {
-		t.Errorf("HookEntryIDs(hooks then Hooks) = %q, want the hooks entry %q", mixed, base)
+		t.Errorf("entryIDs(hooks then Hooks) = %q, want the hooks entry %q", mixed, base)
 	}
 	parsed := ParseHooks([]byte(`{"version":"v1","hooks":[{"name":"g","trigger":"Manual","timeout":1,"action":{"type":"command","command":"x"}}]}`))
 	if len(parsed) != 1 || parsed[0].ID != base {

@@ -244,25 +244,7 @@ type HookEntry struct {
 	Name     string // hook name from the v1 envelope
 	Trigger  string // PascalCase trigger: "SessionStart", "PreToolUse", "PostFileSave", …
 	Command  string // truncated action preview (command, or prompt for agent hooks)
-	ID       string // HookEntryIDs of the entry, empty when it is not a JSON value
-}
-
-// HookEntryIDs names each entry of a v1 hook document's hooks array, by index, from the file's
-// bytes: the hex SHA-256 of the entry with `enabled` removed and its keys sorted at every level,
-// values compacted. Every field the file holds counts, timeout and any field KAS does not list
-// included; enabled is left out because it is the field a toggle writes. The docs scan and GET
-// /api/hooks both send it, and a toggle presents it so the write reaches the entry the page showed.
-// Nil when the document is not a JSON object with a hooks array.
-func HookEntryIDs(data []byte) []string {
-	hooks, ok := hookArray(data)
-	if !ok {
-		return nil
-	}
-	out := make([]string, len(hooks))
-	for i, raw := range hooks {
-		out[i] = hookEntryID(raw)
-	}
-	return out
+	ID       string // the entry's HookDefinition.ID, empty when it is not a JSON value
 }
 
 // hookArray is a hook document's "hooks" array, read by its exact key as KAS reads it: an
@@ -276,7 +258,7 @@ func hookArray(data []byte) ([]json.RawMessage, bool) {
 	return hooks, true
 }
 
-// HookEntryParsedIDs is HookEntryIDs with each number read as kiro-cli's JSON.parse reads it, an
+// HookEntryParsedIDs is each entry's HookDefinition.ID with every number read as kiro-cli's JSON.parse reads it, an
 // identity kiro-cli's own rewrite of the file keeps while it respells the numbers (30.0 as 30).
 func HookEntryParsedIDs(data []byte) []string {
 	hooks, ok := hookArray(data)
@@ -290,7 +272,11 @@ func HookEntryParsedIDs(data []byte) []string {
 	return out
 }
 
-// hookEntryID is one raw hooks-array entry's identity (HookEntryIDs), "" when it is not JSON.
+// hookEntryID is one raw hooks-array entry's identity, "" when it is not JSON: the hex SHA-256 of
+// the entry with `enabled` removed and its keys sorted at every level, values compacted. Every
+// field the file holds counts, timeout and any field KAS does not list included; enabled is left
+// out because it is the field a toggle writes. The docs scan and GET /api/hooks both send it, and a
+// toggle presents it so the write reaches the entry the page showed.
 func hookEntryID(raw json.RawMessage) string {
 	// Numbers as written (json.Number): a float64 would round integers past 2^53 together.
 	return entryDigest(raw, true)
@@ -421,7 +407,7 @@ type HookDefinition struct {
 	ActionType string // command | agent
 	Command    string
 	Prompt     string
-	ID         string // the entry's HookEntryIDs identity
+	ID         string // the entry's identity (hookEntryID)
 	// Enabled is the entry's flag, true when it sets none or null (KAS reads `enabled ?? true`).
 	Enabled bool
 }

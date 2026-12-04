@@ -69,7 +69,7 @@ export function isPullHeld(r: GitPullResult): boolean {
 /** A Pull-all pass's outcome: complete when nothing was left undone, partial when some repositories were pulled and
  *  others held or the pass ran out of time, refused when nothing was pulled and every repository it could reach was
  *  held. */
-export interface PullAllSummary {
+interface PullAllSummary {
   kind: "complete" | "partial" | "refused";
   text: string;
 }

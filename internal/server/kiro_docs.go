@@ -79,7 +79,7 @@ type KiroDoc struct {
 	// workspace-relative path and the hook's place in its hooks array, which KAS's hook id
 	// carries as `#hook-<index>`. Absent HookIndex is 0.
 	HookFile string `json:"hook_file,omitempty"`
-	// HookEntry is the hook entry's steering.HookEntryIDs identity, which GET /api/hooks sends as
+	// HookEntry is the hook entry's steering.HookDefinition.ID identity, which GET /api/hooks sends as
 	// entry and a toggle presents.
 	HookEntry string `json:"hook_entry,omitempty"`
 

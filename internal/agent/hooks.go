@@ -83,7 +83,7 @@ type hookInfo struct {
 	MatcherWarning string `json:"matcher_warning,omitempty"`
 	FilePath       string `json:"file_path,omitempty"`
 	DisabledReason string `json:"disabled_reason,omitempty"`
-	// Entry is the hook entry's steering.HookEntryIDs identity, read from its file, which the docs
+	// Entry is the hook entry's steering.HookDefinition.ID identity, read from its file, which the docs
 	// scan's row carries as hook_entry and a toggle presents. Absent when the file could not be read.
 	Entry string `json:"entry,omitempty"`
 	// Index is the hook's place in its file's hooks array, from KAS's `#hook-<index>` id; -1

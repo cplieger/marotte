@@ -65,10 +65,3 @@ func (l *Locks[K]) LockContext(ctx context.Context, key K) (unlock func(), err e
 	}
 	return unlock, nil
 }
-
-// Len is how many keys have a holder or a waiter.
-func (l *Locks[K]) Len() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.m)
-}
