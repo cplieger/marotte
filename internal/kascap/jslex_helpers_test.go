@@ -457,7 +457,8 @@ func (lx *jsLexer) name(start int) error {
 
 // jsIdentEscape decodes the \uXXXX or \u{X...} escape at src[j] and returns its rune and length.
 func jsIdentEscape(src string, j int) (r rune, size int, err error) {
-	rest, hex := src[j:], ""
+	rest := src[j:]
+	var hex string
 	switch {
 	case strings.HasPrefix(rest, `\u{`):
 		end := strings.IndexByte(rest, '}')
