@@ -94,7 +94,8 @@ const toolIDKeepName = "isToolIdRoutedActionType"
 
 // toolIDMetaSet answers that set's members, read from tokens: the one call `k(f,"isToolIdRoutedActionType")`, the
 // declaration of f visible there, whose body is `return s.has(p)`, then s's one assignment in f's scope,
-// `new Set([...])` of strings or of names each bound to one string. Any other shape is an error.
+// `new Set([...])` of strings or of names each bound to one string, ending the expression, and no member access on s
+// but `.has(`. Any other shape is an error.
 func toolIDMetaSet(src string) ([]string, error) {
 	s, err := lexScope(src)
 	if err != nil {
@@ -117,7 +118,31 @@ func toolIDMetaSet(src string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.onlyMembershipReads(set, ref); err != nil {
+		return nil, err
+	}
 	return s.setMembers(set, init)
+}
+
+// onlyMembershipReads fails on a member access other than `.has(` on the set a reference at ref reads, such as a
+// later `.add(` or a computed member.
+func (s *jsScope) onlyMembershipReads(set string, ref int) error {
+	hidden := s.shadows(set)
+	binding := innermostSpan(hidden, ref)
+	for i, tok := range s.toks {
+		if tok.kind != jsName || tok.text != set || s.isMember(i) || innermostSpan(hidden, i) != binding ||
+			i+1 >= len(s.toks) {
+			continue
+		}
+		next := s.toks[i+1]
+		if !next.is(".") && !next.is("?.") && !next.is("[") {
+			continue
+		}
+		if !next.is(".") || i+3 >= len(s.toks) || s.toks[i+2].text != "has" || !s.toks[i+3].is("(") {
+			return fmt.Errorf("%s: a member access other than .has( may change the set", set)
+		}
+	}
+	return nil
 }
 
 // keepNamesCall returns the callee index of the one call `k(f,"<name>")`.
@@ -156,10 +181,15 @@ func (s *jsScope) membershipTest(open int) (set string, ref int, ok bool) {
 }
 
 // setMembers reads `new Set([...])` at init, each member a string or a name bound to one string where the set is.
+// The constructor's `)` must end the assignment: a `,`, `;` or `}` follows it, or nothing does.
 func (s *jsScope) setMembers(set string, init int) ([]string, error) {
 	if init+4 > len(s.toks) || s.toks[init].text != "new" || s.toks[init+1].text != "Set" ||
 		!s.toks[init+2].is("(") || !s.toks[init+3].is("[") || s.match[init+3]+1 != s.match[init+2] {
 		return nil, fmt.Errorf("%s: initializer is not new Set([...])", set)
+	}
+	if after := s.match[init+2] + 1; after < len(s.toks) && !s.toks[after].is(",") && !s.toks[after].is(";") &&
+		!s.toks[after].is("}") {
+		return nil, fmt.Errorf("%s: %q continues the expression after new Set([...])", set, s.toks[after].text)
 	}
 	var members []string
 	for j, end := init+4, s.match[init+3]; j < end; j += 2 {
@@ -266,6 +296,11 @@ func TestToolIDMetaSetExtractor(t *testing.T) {
 		"a computed initializer":           `var s=mk(["a"]);function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
 		"a member bound to a call":         `var m=id("a"),s=new Set([m]);function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
 		"a function body it does not read": `var s=new Set(["a"]);function f(t){return!s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"a call on the new set":            `var s=new Set(["a"]).add("b");function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"a call on the grouped assignment": `var s;(s=new Set(["a"])).add("b");function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"an operator after the set":        `var s=new Set(["a"])||x;function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"a later add":                      `var s=new Set(["a"]);s.add("b");function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"a later computed add":             `var s=new Set(["a"]),m="add";s[m]("b");function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
 	} {
 		if got, err := toolIDMetaSet(src); err == nil {
 			t.Errorf("%s: toolIDMetaSet = %v, want an error", name, got)
