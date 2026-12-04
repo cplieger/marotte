@@ -547,6 +547,17 @@ func (s *Store) Delete(ctx context.Context, chatID marotte.ChatID) (sessionChain
 // header removes nothing and answers os.ErrNotExist, since no record is there to judge; with a nil one it is
 // Delete's no-op.
 func (s *Store) DeleteIf(ctx context.Context, chatID marotte.ChatID, doomed func(*marotte.Chat) bool) (sessionChain []string, deleted bool, err error) {
+	return s.deleteIf(ctx, chatID, doomed, false)
+}
+
+// DeleteDoomed is DeleteIf for a close that dooms a record: a missing header leaves no record to spare, so under the
+// same lock that found it gone the header-less directory is swept, chat_deleted announced, and deleted answered. A
+// record created at the id afterwards is a new one the close never removes.
+func (s *Store) DeleteDoomed(ctx context.Context, chatID marotte.ChatID, doomed func(*marotte.Chat) bool) (sessionChain []string, deleted bool, err error) {
+	return s.deleteIf(ctx, chatID, doomed, true)
+}
+
+func (s *Store) deleteIf(ctx context.Context, chatID marotte.ChatID, doomed func(*marotte.Chat) bool, sweepMissing bool) (sessionChain []string, deleted bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -557,7 +568,7 @@ func (s *Store) DeleteIf(ctx context.Context, chatID marotte.ChatID, doomed func
 	case loadErr == nil && doomed != nil && !doomed(c):
 		m.Unlock()
 		return nil, false, nil
-	case doomed != nil && errors.Is(loadErr, os.ErrNotExist):
+	case doomed != nil && !sweepMissing && errors.Is(loadErr, os.ErrNotExist):
 		m.Unlock()
 		return nil, false, loadErr
 	case loadErr == nil:

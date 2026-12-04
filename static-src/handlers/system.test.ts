@@ -510,6 +510,13 @@ describe("what the handshake says of a chat's own turn", () => {
   describe("where the void line is drawn", () => {
     // Over the server's busy-chat cap the handshake states nothing, so each Bot row the gap left unstated re-reads
     // its page, whose `live` restates it; a regular chat and a Bot still stated are left alone.
+    it("re-reads no page at an unstated handshake no gap preceded, as at boot", () => {
+      const bot = { state: "active" as const, idle_minutes: 0, rules: 0, rules_version: 0 };
+      setSessions([makeSession("b-new", { bot })]);
+      fireConnected({ busy_stated: false, busy_chats: [] });
+      expect(mockLoadMessages).not.toHaveBeenCalled();
+    });
+
     it("re-reads the page of each Bot row a gap left unstated when the handshake states nothing", () => {
       const bot = { state: "active" as const, idle_minutes: 0, rules: 0, rules_version: 0 };
       setSessions([

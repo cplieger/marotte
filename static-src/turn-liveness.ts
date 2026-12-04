@@ -87,18 +87,38 @@ function notify(id: string): void {
   movedOf(id).value++;
 }
 
-/** Whether a valid statement on `id` other than one stamped `old` is newer than it: the one case where moving that
- *  statement's stamp, with what it says unchanged, can change the newest statement. */
-function outranked(id: string, old: number): boolean {
+/** Which statement is newest and valid on `id`, and what it says: "" when none is. Every resident seat counts, since
+ *  a seat is dropped when its turn closes. */
+function newestKey(id: string): string {
   const hs = shared.peek();
-  const later = (at: number | undefined): boolean => at !== undefined && at > old && at >= hs.line;
   const r = rows.get(id);
-  return (
-    later(frames.get(id)?.at) ||
-    (hs.statedAt !== 0 && later(hs.statedAt)) ||
-    later(r?.page?.at) ||
-    [...(r?.seats.values() ?? [])].some(later)
-  );
+  let key = "";
+  let at = -1;
+  const consider = (source: string, s: Statement | undefined): void => {
+    if (s !== undefined && s.at >= hs.line && s.at > at) {
+      at = s.at;
+      key = `${source}:${String(s.busy)}`;
+    }
+  };
+  consider("frame", frames.get(id));
+  consider("page", r?.page);
+  if (hs.statedAt !== 0) {
+    consider("handshake", { busy: hs.busy.has(id), at: hs.statedAt });
+  }
+  for (const [turn, seat] of r?.seats ?? []) {
+    consider(`seat ${turn}`, { busy: true, at: seat });
+  }
+  return key;
+}
+
+/** Apply one write to `id`'s statements and notify its readers when the newest valid statement changes which one it
+ *  is or what it says, the one rule every writer goes through. */
+function write(id: string, apply: () => void): void {
+  const before = newestKey(id);
+  apply();
+  if (newestKey(id) !== before) {
+    notify(id);
+  }
 }
 
 /** A `connected` frame. A stated busy set states every chat's own turn, busy or not; an unstated one states nothing. */
@@ -118,11 +138,7 @@ export function noteFrame(id: string, busy: boolean): void {
   if (held !== undefined && held.at > at) {
     return;
   }
-  const moves = held === undefined ? true : held.busy !== busy || outranked(id, held.at);
-  frames.set(id, { busy, at });
-  if (moves) {
-    notify(id);
-  }
+  write(id, () => frames.set(id, { busy, at }));
 }
 
 /** The newest page's statement on `id`, stamped at its GET's start; `undefined` withdraws the page's own statement.
@@ -133,26 +149,20 @@ export function notePage(id: string, busy: boolean | undefined, at: number): voi
   if (held !== undefined && held.at > at) {
     return;
   }
-  if (busy === undefined) {
-    if (held !== undefined) {
+  write(id, () => {
+    if (busy === undefined) {
       delete r.page;
-      notify(id);
+    } else {
+      r.page = { busy, at };
     }
-    return;
-  }
-  const moves = held?.busy !== busy || outranked(id, held.at);
-  r.page = { busy, at };
-  if (moves) {
-    notify(id);
-  }
+  });
 }
 
 /** `turn` of `id` was seated by evidence stamped `at`; a seat only moves forward. */
 export function noteSeat(id: string, turn: string, at: number): void {
   const r = row(id);
   if (at > (r.seats.get(turn) ?? 0)) {
-    r.seats.set(turn, at);
-    notify(id);
+    write(id, () => r.seats.set(turn, at));
   }
 }
 
@@ -170,6 +180,7 @@ export function noteThinking(id: string, v: boolean, at: number): boolean {
   }
   r.thinking = v;
   if (v && r.page !== undefined && r.page.at <= at) {
+    // The latch's own readers repaint on every change of value below, so the page's withdrawal needs no write.
     delete r.page;
   }
   notify(id);
@@ -209,8 +220,9 @@ export function drawGap(at = stamp()): number {
 
 /** `turn` of `id` closed: its seat states nothing more. */
 export function dropSeat(id: string, turn: string): void {
-  if (rows.get(id)?.seats.delete(turn) === true) {
-    notify(id);
+  const seats = rows.get(id)?.seats;
+  if (seats?.has(turn) === true) {
+    write(id, () => seats.delete(turn));
   }
 }
 
@@ -231,6 +243,20 @@ export function forgetChat(id: string): void {
     shared.value = { ...shared.peek(), busy };
   }
   notify(id);
+}
+
+/** Whether a drawn gap voided every statement on chat `id`: something was said of its own turn, and none of it is
+ *  valid now. A chat nothing was ever said of (a boot's) is not one. */
+export function voidedByGap(id: string): boolean {
+  const hs = shared.peek();
+  const r = rows.get(id);
+  const said: (number | undefined)[] = [
+    frames.get(id)?.at,
+    r?.page?.at,
+    hs.statedAt === 0 ? undefined : hs.statedAt,
+    ...(r?.seats.values() ?? []),
+  ];
+  return newestKey(id) === "" && said.some((at) => at !== undefined && at < hs.line);
 }
 
 /** The newest valid statement on chat `id` among its frames', the stated handshake's, its page's and the seats of

@@ -51,8 +51,10 @@ func (s *Store) remove(chatID marotte.ChatID) (string, error) {
 	//nolint:gosec,nolintlint // G703: dir is pathFor's join over a validated chat id
 	if _, err := os.Stat(filepath.Join(dir, headerFileName)); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			// A directory with no header is not a chat; sweep whatever is there.
-			_ = os.RemoveAll(dir) //nolint:gosec,nolintlint // G703: as above
+			// A directory with no header is not a chat; sweep whatever is there, and say so when the sweep fails.
+			if rmErr := os.RemoveAll(dir); rmErr != nil { //nolint:gosec,nolintlint // G703: as above
+				return "", rmErr
+			}
 			return "", os.ErrNotExist
 		}
 		return "", err

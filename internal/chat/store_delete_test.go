@@ -121,3 +121,32 @@ func TestMutate_MintsARecordIdentityNoWriteMoves(t *testing.T) {
 		t.Errorf("two records share the identity %q", first.Record)
 	}
 }
+
+// A close's delete of a doomed record whose header is gone sweeps what the directory still holds under the same
+// lock that found it gone, and answers deleted.
+func TestDeleteDoomed_AMissingHeaderSweepsTheDirectory(t *testing.T) {
+	s, b := newTestStore(t)
+	dir, err := s.pathFor("c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "transcript.jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.reset()
+
+	_, deleted, err := s.DeleteDoomed(t.Context(), "c1", func(*marotte.Chat) bool { return true })
+
+	if !deleted || err != nil {
+		t.Fatalf("DeleteDoomed = deleted %v, %v; want deleted", deleted, err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the header-less directory survived (stat: %v)", err)
+	}
+	if len(b.events) != 1 || b.events[0].Type != "chat_deleted" {
+		t.Errorf("events = %+v, want one chat_deleted", b.events)
+	}
+}

@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 
 import * as liveness from "./turn-liveness.js";
@@ -31,7 +31,11 @@ function sources(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-const targetsClock = (spec: string): boolean => /(^|\/)turn-liveness(\.js)?$/.test(spec);
+const MODULE = join(ROOT, "turn-liveness");
+
+/** Whether `spec`, imported from `file`, resolves to this module, whatever extension it is written with. */
+const targetsClock = (file: string, spec: string): boolean =>
+  spec.startsWith(".") && resolve(dirname(file), spec).replace(/\.[cm]?[jt]s$/, "") === MODULE;
 
 /** Each import of the module past its clock: a named import, a namespace or default import, a re-export, a dynamic
  *  `import()` or a `require`. */
@@ -46,7 +50,7 @@ function reaches(file: string, text: string): string[] {
       (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) &&
       n.moduleSpecifier !== undefined &&
       ts.isStringLiteral(n.moduleSpecifier) &&
-      targetsClock(n.moduleSpecifier.text)
+      targetsClock(file, n.moduleSpecifier.text)
     ) {
       const bindings = ts.isImportDeclaration(n) ? n.importClause?.namedBindings : n.exportClause;
       const named =
@@ -67,7 +71,7 @@ function reaches(file: string, text: string): string[] {
         (ts.isIdentifier(n.expression) && n.expression.text === "require"))
     ) {
       const arg = n.arguments[0];
-      if (arg === undefined || !ts.isStringLiteralLike(arg) || targetsClock(arg.text)) {
+      if (arg === undefined || !ts.isStringLiteralLike(arg) || targetsClock(file, arg.text)) {
         out.push(`${at(n)} imports it dynamically`);
       }
     }
@@ -102,6 +106,7 @@ describe("own-turn liveness has one owner", () => {
         "thinkingBefore",
         "thinkingOf",
         "thinkingOlderThan",
+        "voidedByGap",
       ].sort(),
     );
   });
@@ -113,17 +118,23 @@ describe("own-turn liveness has one owner", () => {
     expect(found).toEqual([]);
   });
 
-  it("sees every import form that reaches past the clock", () => {
-    const planted = [
-      'import { noteFrame } from "./turn-liveness.js";',
-      'import { noteFrame as nf } from "../turn-liveness.js";',
-      'import * as l from "./turn-liveness.js";',
-      'export { noteSeat } from "./turn-liveness.js";',
-      'export * from "./turn-liveness.js";',
-      'const m = await import("./turn-liveness.js");',
-      "const n = await import(spec);",
-      'import { stamp, asOf } from "./turn-liveness.js";',
-    ].join("\n");
-    expect(reaches(join(ROOT, "planted.ts"), planted)).toHaveLength(7);
+  it("sees every import form that reaches past the clock, by the module it resolves to", () => {
+    // From handlers/planted.ts: `[line, reaches past the clock]`.
+    const planted: readonly (readonly [string, boolean])[] = [
+      ['import { noteFrame } from "../turn-liveness.js";', true],
+      ['import { noteFrame as viaTs } from "../turn-liveness.ts";', true],
+      ['import { noteFrame as bare } from "../turn-liveness";', true],
+      ['import * as l from "../turn-liveness.js";', true],
+      ['export { noteSeat } from "../turn-liveness.js";', true],
+      ['export * from "../turn-liveness.js";', true],
+      ['const m = await import("../turn-liveness.js");', true],
+      ["const n = await import(spec);", true],
+      ['import { stamp, asOf } from "../turn-liveness.js";', false],
+      ['import { noteFrame as elsewhere } from "./turn-liveness.js";', false],
+      ['import { noteFrame as pkg } from "turn-liveness";', false],
+    ];
+    const found = reaches(join(ROOT, "handlers", "planted.ts"), planted.map(([l]) => l).join("\n"));
+    const lines = new Set(found.map((f) => Number(/:(\d+) /.exec(f)?.[1])));
+    expect(planted.map(([, want], i) => lines.has(i + 1) === want)).not.toContain(false);
   });
 });

@@ -153,3 +153,60 @@ func TestCloseTab_ADraftWhoseHeaderWentBeforeTheDeleteIsSwept(t *testing.T) {
 		t.Errorf("the draft's header-less directory survived its close (stat: %v)", err)
 	}
 }
+
+// createAfterSweep is headerGoneAfterSample creating id's record again right after the close's conditional delete
+// of it returns: a create that takes no membership lock (set_mode's) landing once the close found the header gone.
+type createAfterSweep struct {
+	*headerGoneAfterSample
+	created bool
+}
+
+func (s *createAfterSweep) recreate(ctx context.Context, id marotte.ChatID) {
+	if id != s.id || s.created {
+		return
+	}
+	s.created = true
+	if _, err := s.Mutate(ctx, id, func(c *marotte.Chat, _ bool) bool { c.CurrentModeID = "planner"; return true }); err != nil {
+		s.t.Fatalf("Setup: recreate: %v", err)
+	}
+}
+
+func (s *createAfterSweep) DeleteIf(ctx context.Context, id marotte.ChatID, doomed func(*marotte.Chat) bool) ([]string, bool, error) {
+	chain, deleted, err := s.Store.DeleteIf(ctx, id, doomed)
+	if errors.Is(err, os.ErrNotExist) {
+		s.recreate(ctx, id)
+	}
+	return chain, deleted, err
+}
+
+func (s *createAfterSweep) DeleteDoomed(ctx context.Context, id marotte.ChatID, doomed func(*marotte.Chat) bool) ([]string, bool, error) {
+	chain, deleted, err := s.Store.DeleteDoomed(ctx, id, doomed)
+	s.recreate(ctx, id)
+	return chain, deleted, err
+}
+
+// The close sweeps a doomed draft whose header went under the lock that found it gone, so a record created at the id
+// after that is never removed by the close.
+func TestCloseTab_ARecordMadeOnceTheDraftsHeaderWentSurvivesItsClose(t *testing.T) {
+	store, err := chat.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("Setup: chat.NewStore: %v", err)
+	}
+	race := &createAfterSweep{headerGoneAfterSample: &headerGoneAfterSample{Store: store, t: t}}
+	h := newEscalationHost(t, race, retentionOn)
+	draft := createBot(t, h.mem, "op-draft")
+	tab := h.mem.tabForChat(draft)
+	race.id = draft
+
+	if _, _, err := h.mem.closeTab(t.Context(), tab, "op-close", true, nil); err != nil {
+		t.Fatalf("closeTab(draft) = %v", err)
+	}
+
+	if !race.created {
+		t.Fatal("the record was never made again inside the close")
+	}
+	c, ok := store.Get(t.Context(), draft)
+	if !ok || c.CurrentModeID != "planner" {
+		t.Errorf("the record made after the header went = %+v, %v; want it kept", c, ok)
+	}
+}

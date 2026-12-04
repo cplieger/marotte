@@ -3,6 +3,7 @@
 // note's "Bot turn liveness": the newest valid statement wins, and only a frame-delivery gap voids one.
 
 import { beforeEach, describe, expect, it } from "vitest";
+import { effect } from "@cplieger/reactive";
 
 import {
   appendEntry,
@@ -20,7 +21,14 @@ import {
   upsertHeader,
   isThinking,
 } from "./store.js";
-import { asOf, stamp, _resetForTest as resetLiveness } from "./turn-liveness.js";
+import {
+  asOf,
+  newestStatement,
+  noteFrame,
+  notePage,
+  stamp,
+  _resetForTest as resetLiveness,
+} from "./turn-liveness.js";
 import { makeSession } from "./__test-helpers__/model.js";
 import { IDLE_RUN } from "./run-order.js";
 import type { Entry } from "./wire/types.gen.js";
@@ -180,5 +188,54 @@ describe("the composer's thinking latch", () => {
       stateTurnBusy("c");
     });
     expect(isThinking("c")).toBe(false);
+  });
+});
+
+// A reader is notified whenever the chat's newest valid statement changes source or value, whatever write moved it.
+describe("a tracked reader of the newest statement", () => {
+  function watched(id: string): { readonly runs: () => number; readonly stop: () => void } {
+    let runs = 0;
+    const stop = effect(() => {
+      newestStatement(id, []);
+      runs++;
+    });
+    return { runs: () => runs, stop };
+  }
+
+  it("re-runs when a void page statement is restated with the same value after the line", () => {
+    notePage("b", true, stamp());
+    drawLivenessGap();
+    const w = watched("b");
+    const before = w.runs();
+    notePage("b", true, stamp());
+    expect(w.runs(), "the newest statement went from none to the page").toBeGreaterThan(before);
+    w.stop();
+  });
+
+  it("re-runs when a void frame statement is restated after the line with nothing else valid", () => {
+    asOf(stamp(), () => {
+      noteFrame("b", true);
+    });
+    drawLivenessGap();
+    const w = watched("b");
+    const before = w.runs();
+    asOf(stamp(), () => {
+      noteFrame("b", true);
+    });
+    expect(w.runs(), "the newest statement went from none to the frame").toBeGreaterThan(before);
+    w.stop();
+  });
+
+  it("does not re-run for a frame that only moves its own stamp while it stays the newest", () => {
+    asOf(stamp(), () => {
+      noteFrame("b", true);
+    });
+    const w = watched("b");
+    const before = w.runs();
+    asOf(stamp(), () => {
+      noteFrame("b", true);
+    });
+    expect(w.runs()).toBe(before);
+    w.stop();
   });
 });

@@ -115,6 +115,8 @@ type membershipChats interface {
 	ReconcileKeep(ctx context.Context, id marotte.ChatID, fn func(r *chat.KeepRecord)) error
 	// DeleteIf deletes id only when doomed, run on the record under its lock, says so.
 	DeleteIf(ctx context.Context, id marotte.ChatID, doomed func(*marotte.Chat) bool) (sessionChain []string, deleted bool, err error)
+	// DeleteDoomed is DeleteIf for a close's doomed record, sweeping a header-less directory under the same lock.
+	DeleteDoomed(ctx context.Context, id marotte.ChatID, doomed func(*marotte.Chat) bool) (sessionChain []string, deleted bool, err error)
 }
 
 var _ membershipChats = (*chat.Store)(nil)
@@ -971,16 +973,8 @@ func (m *Membership) deleteDoomedRecords(
 	deleted = make(map[marotte.ChatID][]string, len(doomed))
 	still := func(c *marotte.Chat) bool { return doomedRecord(c, retained) }
 	for _, chatID := range doomed {
-		chain, gone, err := m.chats.DeleteIf(ctx, chatID, still)
+		chain, gone, err := m.chats.DeleteDoomed(ctx, chatID, still)
 		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			// Its header is gone, so no record is left to keep: Delete's unconditional no-op sweeps what the
-			// directory still holds, drops its index and Bot-set entries and announces chat_deleted.
-			if _, sweepErr := m.chats.Delete(ctx, chatID); sweepErr != nil {
-				slog.Error("close: sweeping a doomed chat whose header was gone failed", "chat_id", chatID, keyError, sweepErr)
-			}
-			slog.Info("chat deleted on close: the record was already gone", "chat_id", chatID)
-			deleted[chatID] = nil
 		case err != nil:
 			slog.Error("close: record delete failed after the tab close committed; the record survives with close-grade teardown",
 				"chat_id", chatID, keyError, err)

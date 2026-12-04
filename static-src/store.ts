@@ -19,6 +19,7 @@ import {
   thinkingBefore as latchedBefore,
   thinkingOf,
   thinkingOlderThan as latchOlderThan,
+  voidedByGap,
 } from "./turn-liveness.js";
 import type {
   Session,
@@ -607,9 +608,9 @@ export function botTurnLive(s: Session): boolean {
   return newestStatement(s.id, open)?.busy === true;
 }
 
-/** Whether `id` has a Bot row whose own turn no valid statement covers: one a gap left for its page to restate. */
+/** Whether a drawn gap left `id`'s own turn with no valid statement: its page is the one left to restate it. */
 export function livenessUnstated(id: string): boolean {
-  return newestStatement(id, []) === undefined;
+  return voidedByGap(id);
 }
 
 /** A frame of `id`'s own turn: an entry states it busy and latches `thinking`. */

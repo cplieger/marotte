@@ -73,7 +73,7 @@ onSSE("connected", (_chatID, p) => {
 function reconcileThinking(p: ConnectedPayload): void {
   stateHandshake(p.busy_stated, p.busy_chats ?? []);
   // A scoped or over-cap list states nothing about omitted chats, and a withheld one names none, so
-  // the flag gates both arms; each Bot row a gap left with no valid statement re-reads its page instead.
+  // the flag gates both arms; each Bot row a drawn gap left with no valid statement re-reads its page instead.
   if (!p.busy_stated) {
     for (const s of getSessions()) {
       if (s.bot !== undefined && livenessUnstated(s.id)) {

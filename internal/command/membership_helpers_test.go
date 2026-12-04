@@ -234,3 +234,14 @@ func (k *keepingStore) DeleteIf(ctx context.Context, id marotte.ChatID, doomed f
 	chain, err := k.Delete(ctx, id)
 	return chain, err == nil, err
 }
+
+// DeleteDoomed is DeleteIf, a missing record being Delete's no-op sweep.
+func (k *keepingStore) DeleteDoomed(ctx context.Context, id marotte.ChatID, doomed func(*marotte.Chat) bool) ([]string, bool, error) {
+	if _, found, err := k.Lookup(ctx, id); err != nil {
+		return nil, false, err
+	} else if !found {
+		chain, err := k.Delete(ctx, id)
+		return chain, err == nil, err
+	}
+	return k.DeleteIf(ctx, id, doomed)
+}

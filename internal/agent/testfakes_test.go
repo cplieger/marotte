@@ -1194,6 +1194,13 @@ func (s *testChatStore) DeleteIf(ctx context.Context, id marotte.ChatID, doomed 
 	return s.Store.DeleteIf(ctx, id, doomed)
 }
 
+func (s *testChatStore) DeleteDoomed(ctx context.Context, id marotte.ChatID, doomed func(*marotte.Chat) bool) ([]string, bool, error) {
+	if hook := s.beforeDeleteIf.Load(); hook != nil {
+		(*hook)(id)
+	}
+	return s.Store.DeleteDoomed(ctx, id, doomed)
+}
+
 // seed writes a header for id through Mutate, staging a chat before the runtime touches it.
 func (s *testChatStore) seed(tb testing.TB, id marotte.ChatID, fill func(c *marotte.Chat)) {
 	tb.Helper()
