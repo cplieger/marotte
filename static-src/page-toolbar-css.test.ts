@@ -164,6 +164,35 @@ describe.each(TIERS)("Docs' New button at the %s tier", (tier) => {
     expect(rect(panel).top).toBe(emptyTop);
     added.remove();
   });
+
+  it("the switcher's --docs-tabs is its segment count", () => {
+    document.documentElement.dataset["pointer"] = tier;
+    const bar = el("#docs-tab-bar");
+    expect(Number(getComputedStyle(bar).getPropertyValue("--docs-tabs").trim())).toBe(
+      bar.querySelectorAll("[data-docs-tab]").length,
+    );
+  });
+});
+
+describe("Docs' New button at phone width", () => {
+  afterEach(() => {
+    shell.style.width = "900px";
+  });
+
+  it("wraps under the switcher under a finger, and the panel starts one gap below the header holding it", () => {
+    document.documentElement.dataset["pointer"] = "coarse";
+    shell.style.width = "390px";
+    const added = withDocsButton();
+    const header = rect(el("#docs-header"));
+    const bar = rect(el("#docs-tab-bar"));
+    const btn = rect(added);
+    const gap = parseFloat(getComputedStyle(el("#docs-view .page-shell")).rowGap);
+    expect(btn.top).toBeGreaterThanOrEqual(bar.bottom);
+    expect(btn.right).toBeCloseTo(header.right, 0);
+    expect(btn.bottom).toBeLessThanOrEqual(header.bottom);
+    expect(rect(el('[data-docs-panel="steering"]')).top - header.bottom).toBeCloseTo(gap, 0);
+    added.remove();
+  });
 });
 
 describe("a bar that is not a page's switcher keeps the control height", () => {
