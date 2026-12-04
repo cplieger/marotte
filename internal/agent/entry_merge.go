@@ -1069,20 +1069,17 @@ func queueUnpaired(rec, proj []marotte.Entry, idx *recordEntryIndex, pairing []e
 		closed = closed || proj[j].Kind == marotte.EntryKindTurnClose
 		if g := pairing[j].group; len(g) > 0 {
 			// The latest twin, not the nearest: the record can hold two of KAS's entries in the other order. A say's
-			// position is its last segment, so a following entry lands after all of it.
-			after = max(after, g[len(g)-1])
+			// position is its last segment, so a following entry lands after all of it. A twin the record filed
+			// after its closer (a job end that outlived the turn) is outside the slots of what KAS held inside it.
+			if last := g[len(g)-1]; closed || idx.turnClose < 0 || last < idx.turnClose {
+				after = max(after, last)
+			}
 			continue
 		}
 		if carriedSteer(&proj[j], carried) {
 			continue
 		}
-		slot := after
-		// A twin the record filed after its closer (a job end that outlived the turn) never carries an entry KAS
-		// held inside the turn past that closer.
-		if !closed && idx.turnClose > 0 {
-			slot = min(slot, idx.turnClose-1)
-		}
-		queued[slot] = append(queued[slot], j)
+		queued[after] = append(queued[after], j)
 	}
 	return queued
 }

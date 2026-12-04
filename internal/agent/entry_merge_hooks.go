@@ -234,18 +234,20 @@ func fileHooks(turn *mergedTurn, cards []marotte.Entry, run []string) bool {
 	return true
 }
 
+// hookSlot never answers past the closer: a surviving card filed after it is outside the attempt KAS ran the run in.
 func hookSlot(entries []marotte.Entry, card string, run []string) int {
+	closer := slices.IndexFunc(entries, func(e marotte.Entry) bool { return e.Kind == marotte.EntryKindTurnClose })
+	if closer < 0 {
+		closer = len(entries)
+	}
 	if k := slices.Index(run, card); k >= 0 {
 		for _, next := range run[k+1:] {
-			if at := slices.IndexFunc(entries, func(e marotte.Entry) bool { return e.ID == next && hookCard(&e) }); at >= 0 {
+			if at := slices.IndexFunc(entries[:closer], func(e marotte.Entry) bool { return e.ID == next && hookCard(&e) }); at >= 0 {
 				return at
 			}
 		}
 	}
-	if at := slices.IndexFunc(entries, func(e marotte.Entry) bool { return e.Kind == marotte.EntryKindTurnClose }); at >= 0 {
-		return at
-	}
-	return len(entries)
+	return closer
 }
 
 // hookCarrier is a closed event turn holding cards, shaped as the log's own carrier (chat.EntryLog mintCarrierLocked).
