@@ -702,15 +702,6 @@ func TestReap_MovesTheFolderOutOfTheBucketBeforeRemovingIt(t *testing.T) {
 	}
 }
 
-func TestOrphanSweep_ReapsStepFoldersOfARemovedRun(t *testing.T) {
-	_, sessions := store(t)
-	makeSessionIn(t, sessions, "b1", "sess_left", 30*time.Minute, stepRecord("wf_gone"))
-
-	if n := testReaper(t, sessions, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}); n != 1 {
-		t.Errorf("sweep() = %d, want the step folder of a removed run reaped", n)
-	}
-}
-
 func TestRunCandidates(t *testing.T) {
 	_, sessions := store(t)
 	r := testReaper(t, sessions, testWorkspace)

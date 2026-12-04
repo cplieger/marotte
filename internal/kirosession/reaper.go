@@ -237,9 +237,9 @@ func (r *Reaper) sweep(referenced map[string]struct{}) int {
 		}
 		return 0
 	}
-	cutoff := time.Now().Add(-r.guard)
-	reaped := r.sweepSessionDirs(referenced, cutoff)
-	reaped += r.sweepCLI(referenced, cutoff)
+	round := &sweepRound{referenced: referenced, cutoff: time.Now().Add(-r.guard), runs: r.newRunLookup()}
+	reaped := r.sweepSessionDirs(round)
+	reaped += r.sweepCLI(round)
 	if reaped > 0 {
 		slog.Info("kirosession: orphan sweep reaped sessions", "count", reaped)
 	}
@@ -278,7 +278,14 @@ func (r *Reaper) countSessions() int {
 	return n
 }
 
-func (r *Reaper) sweepSessionDirs(referenced map[string]struct{}, cutoff time.Time) int {
+// sweepRound is one sweep's inputs: the keep-list, the guard's cutoff and the round's run lookup.
+type sweepRound struct {
+	cutoff     time.Time
+	referenced map[string]struct{}
+	runs       *runLookup
+}
+
+func (r *Reaper) sweepSessionDirs(round *sweepRound) int {
 	hashDirs, err := os.ReadDir(r.sessionsDir)
 	if err != nil {
 		return 0
@@ -288,39 +295,39 @@ func (r *Reaper) sweepSessionDirs(referenced map[string]struct{}, cutoff time.Ti
 		if !hd.IsDir() || hd.Name() == cliDirName {
 			continue // "cli" is handled by sweepCLI; skip non-dirs
 		}
-		reaped += r.sweepHashDir(filepath.Join(r.sessionsDir, hd.Name()), referenced, cutoff)
+		reaped += r.sweepHashDir(filepath.Join(r.sessionsDir, hd.Name()), round)
 	}
 	return reaped
 }
 
-func (r *Reaper) sweepHashDir(sub string, referenced map[string]struct{}, cutoff time.Time) int {
+func (r *Reaper) sweepHashDir(sub string, round *sweepRound) int {
 	sessDirs, err := os.ReadDir(sub)
 	if err != nil {
 		return 0
 	}
 	reaped := 0
 	for _, sd := range sessDirs {
-		if r.reapOrphanSessionDir(sub, sd, referenced, cutoff) {
+		if r.reapOrphanSessionDir(sub, sd, round) {
 			reaped++
 		}
 	}
 	return reaped
 }
 
-func (r *Reaper) reapOrphanSessionDir(sub string, sd os.DirEntry, referenced map[string]struct{}, cutoff time.Time) bool {
+func (r *Reaper) reapOrphanSessionDir(sub string, sd os.DirEntry, round *sweepRound) bool {
 	name := sd.Name()
 	if !sd.IsDir() || !strings.HasPrefix(name, sessionPrefix) {
 		return false
 	}
-	if _, keep := referenced[name]; keep {
+	if _, keep := round.referenced[name]; keep {
 		return false
 	}
 	info, err := sd.Info()
-	if err != nil || info.ModTime().After(cutoff) {
+	if err != nil || info.ModTime().After(round.cutoff) {
 		return false // spare young orphans (create race)
 	}
 	path := filepath.Join(sub, name)
-	switch r.spareReason(sub, path) {
+	switch r.spareReason(round.runs, path) {
 	case spareForeignWorkspace:
 		slog.Debug("kirosession sweep: skipped a session that does not name this workspace",
 			"path", path, "workspace", r.workspaceRoot)
@@ -354,39 +361,109 @@ const (
 	// spareForeignWorkspace: its own record does not name this workspace, or
 	// could not be read at all (doubt retains, this package's posture).
 	spareForeignWorkspace
-	// spareLiveRun: it is a workflow step of a run whose state is still on disk.
+	// spareLiveRun: it is a workflow step whose run some location still keeps.
 	spareLiveRun
 )
 
 // A step session is referenced by no chat, so without the second question a sweep would reap it
-// mid-run.
-func (r *Reaper) spareReason(sub, path string) sweepSpare {
+// mid-run, or before Days kept from its run's end.
+func (r *Reaper) spareReason(runs *runLookup, path string) sweepSpare {
 	paths, workflowID, ok := readSessionRecord(path)
 	// The sweep enumerates every bucket, so a session belonging to another workspace
 	// root under this $KIRO_HOME is unreferenced by construction.
 	if !ok || !namesRoot(paths, r.workspaceRoot) {
 		return spareForeignWorkspace
 	}
-	if workflowID == "" {
+	if workflowID == "" || !runs.keeps(workflowID, filepath.Base(path)) {
 		return spareNone
 	}
-	runDir := runStateIn(sub, workflowID)
-	info, sErr := os.Stat(runDir)
-	switch {
-	case sErr == nil && info.IsDir():
-		return spareLiveRun
-	case sErr == nil, errors.Is(sErr, fs.ErrNotExist):
-		return spareNone
-	default:
-		// Only a clean ENOENT says the run is gone; any other fault is doubt.
-		slog.Debug("kirosession sweep: run dir could not be stat'ed; sparing its step session",
-			"path", runDir, "error", sErr)
-		return spareLiveRun
+	return spareLiveRun
+}
+
+// runLookup answers, for one sweep round, whether any location of a run keeps a step: KAS stores a run's state in
+// any bucket's runs directory or the workspace's .kiro/workflows, wherever its steps' folders are.
+type runLookup struct {
+	err   error
+	runs  map[string]runKeep
+	bases []string
+}
+
+// runKeep is one run's verdict across its locations: all keeps every step, else named holds the ids a finished
+// location names.
+type runKeep struct {
+	named map[string]struct{}
+	all   bool
+}
+
+func (r *Reaper) newRunLookup() *runLookup {
+	bases, err := r.runStateBases()
+	return &runLookup{bases: bases, err: err, runs: map[string]runKeep{}}
+}
+
+// keeps reports whether a location of run workflowID keeps step id. Any doubt keeps it: an unlistable store, a run
+// directory that cannot be stat'ed, or a state that cannot be read or decoded.
+func (l *runLookup) keeps(workflowID, id string) bool {
+	k, ok := l.runs[workflowID]
+	if !ok {
+		k = l.judge(workflowID)
+		l.runs[workflowID] = k
 	}
+	_, named := k.named[id]
+	return k.all || named
+}
+
+func (l *runLookup) judge(workflowID string) runKeep {
+	if l.err != nil {
+		slog.Debug("kirosession sweep: the run directories cannot be listed; sparing step sessions", "error", l.err)
+		return runKeep{all: true}
+	}
+	k := runKeep{named: map[string]struct{}{}}
+	for _, base := range l.bases {
+		dir := filepath.Join(base, workflowID)
+		info, err := os.Stat(dir)
+		switch {
+		case errors.Is(err, fs.ErrNotExist), err == nil && !info.IsDir():
+			continue
+		case err != nil:
+			slog.Debug("kirosession sweep: run dir could not be stat'ed; sparing its step sessions", "path", dir, "error", err)
+			return runKeep{all: true}
+		}
+		if !locationNames(dir, k.named) {
+			return runKeep{all: true}
+		}
+	}
+	return k
+}
+
+// locationNames adds the step ids a finished run location names to into; false when the location keeps every step:
+// a run not finished, whose tree may name a step it has not recorded yet, or a state or sessions.json that cannot be
+// read or decoded.
+func locationNames(dir string, into map[string]struct{}) bool {
+	data, err := os.ReadFile(filepath.Join(dir, runStateFileName))
+	if err != nil {
+		return false
+	}
+	s, ok := decodeRunState(data)
+	if !ok || !FinishedStatus(s.Status) {
+		return false
+	}
+	listed, err := readSessionsList(dir)
+	if err != nil {
+		return false
+	}
+	for _, id := range listed {
+		into[id] = struct{}{}
+	}
+	var m map[string]any
+	if json.Unmarshal(data, &m) != nil {
+		return false
+	}
+	collectSessionIDs(m[stateRootKey], into)
+	return true
 }
 
 // runStateIn is where KAS keeps run workflowID's state in bucket; an empty workflowID names the bucket's runs
-// directory. eachRunState and spareReason both read through it, so the two readers of KAS's run state cannot drift.
+// directory.
 func runStateIn(bucket, workflowID string) string {
 	return filepath.Join(bucket, workflowsDirName, workflowID)
 }
@@ -669,7 +746,7 @@ func decodeStrings(m map[string]json.RawMessage, dst map[string]*string) bool {
 
 // sweepCLI reaps orphaned files under sessions/cli/: v3 sess_<id>.* sidecars whose
 // id is unreferenced, and dead v2-engine files, both gated on the guard window.
-func (r *Reaper) sweepCLI(referenced map[string]struct{}, cutoff time.Time) int {
+func (r *Reaper) sweepCLI(round *sweepRound) int {
 	cliDir := filepath.Join(r.sessionsDir, cliDirName)
 	entries, err := os.ReadDir(cliDir)
 	if err != nil {
@@ -677,7 +754,7 @@ func (r *Reaper) sweepCLI(referenced map[string]struct{}, cutoff time.Time) int 
 	}
 	reaped := 0
 	for _, e := range entries {
-		if r.reapOrphanCLIFile(cliDir, e, referenced, cutoff) {
+		if r.reapOrphanCLIFile(cliDir, e, round) {
 			reaped++
 		}
 	}
@@ -687,7 +764,7 @@ func (r *Reaper) sweepCLI(referenced map[string]struct{}, cutoff time.Time) int 
 // reapOrphanCLIFile removes one sessions/cli/ file when it is an unreferenced v3
 // sidecar or a dead v2-engine file, older than the guard. Reports whether a v3
 // SESSION was reaped; dead v2 files are not counted.
-func (r *Reaper) reapOrphanCLIFile(cliDir string, e os.DirEntry, referenced map[string]struct{}, cutoff time.Time) bool {
+func (r *Reaper) reapOrphanCLIFile(cliDir string, e os.DirEntry, round *sweepRound) bool {
 	if e.IsDir() {
 		return false
 	}
@@ -695,17 +772,17 @@ func (r *Reaper) reapOrphanCLIFile(cliDir string, e os.DirEntry, referenced map[
 	isV3 := strings.HasPrefix(name, sessionPrefix)
 	if isV3 {
 		id, _, _ := strings.Cut(name, ".") // "sess_<id>.history" → "sess_<id>"; uuids carry no dots
-		if _, keep := referenced[id]; keep {
+		if _, keep := round.referenced[id]; keep {
 			return false // live v3 session
 		}
-		if !r.sidecarReapable(id) {
+		if !r.sidecarReapable(round.runs, id) {
 			slog.Debug("kirosession sweep: skipped a cli sidecar whose session names another workspace",
 				"file", name, "workspace", r.workspaceRoot)
 			return false
 		}
 	}
 	info, err := e.Info()
-	if err != nil || info.ModTime().After(cutoff) {
+	if err != nil || info.ModTime().After(round.cutoff) {
 		return false
 	}
 	if err := os.Remove(filepath.Join(cliDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -717,7 +794,7 @@ func (r *Reaper) reapOrphanCLIFile(cliDir string, e os.DirEntry, referenced map[
 
 // A sidecar carries no workspacePaths, so its session DIR answers; a sidecar with no dir anywhere
 // is stranded (a crash between removals) and stays reclaimable.
-func (r *Reaper) sidecarReapable(sessionID string) bool {
+func (r *Reaper) sidecarReapable(runs *runLookup, sessionID string) bool {
 	dirs := sessionDirs(r.sessionsDir, sessionID)
 	stranded := true
 	for _, d := range dirs {
@@ -729,7 +806,7 @@ func (r *Reaper) sidecarReapable(sessionID string) bool {
 			continue
 		}
 		stranded = false
-		if r.spareReason(filepath.Dir(d), d) == spareNone {
+		if r.spareReason(runs, d) == spareNone {
 			return true
 		}
 	}

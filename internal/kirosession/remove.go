@@ -568,10 +568,20 @@ func (r *Reaper) removableSteps(owned []ownedLoc, held map[string]struct{}) ([]S
 // sessionsListIDs reads a run's sessions.json. Absent names none; unreadable or undecodable names none with a WARN,
 // leaving the state tree's ids, as KAS's own reader does.
 func sessionsListIDs(runDir string) []string {
+	out, err := readSessionsList(runDir)
+	if err != nil {
+		slog.Warn("kirosession: a run's sessions.json cannot be read; using its state's step ids", "error", err)
+		return nil
+	}
+	return out
+}
+
+// readSessionsList answers the session ids a run's sessions.json lists; absent lists none.
+func readSessionsList(runDir string) ([]string, error) {
 	path := filepath.Join(runDir, sessionsListName)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	var list struct {
 		Sessions []struct {
@@ -582,14 +592,13 @@ func sessionsListIDs(runDir string) []string {
 		err = json.Unmarshal(data, &list)
 	}
 	if err != nil {
-		slog.Warn("kirosession: a run's sessions.json cannot be read; using its state's step ids", "path", path, "error", err)
-		return nil
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	out := make([]string, 0, len(list.Sessions))
 	for _, e := range list.Sessions {
 		out = append(out, e.SessionID)
 	}
-	return out
+	return out, nil
 }
 
 func collectSessionIDs(v any, into map[string]struct{}) {

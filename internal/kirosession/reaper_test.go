@@ -548,24 +548,6 @@ func TestSweep_SparesAStepSessionWhoseRunStillExists(t *testing.T) {
 	}
 }
 
-// TestSweep_AStepSessionIsNotSparedByARunInAnotherBucket pins the containment
-// half. A workspace-hash bucket is one workspace's tree, so a run directory in
-// somebody else's bucket says nothing about whether this step's run still exists —
-// and looking across buckets would let a foreign volume's run pin our disk
-// indefinitely.
-func TestSweep_AStepSessionIsNotSparedByARunInAnotherBucket(t *testing.T) {
-	_, root := store(t)
-	makeSessionIn(t, root, "h", "sess_step", 30*time.Minute, stepRecord("wf_live"))
-	makeRunDir(t, root, "elsewhere", "wf_live")
-
-	if n := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}); n != 1 {
-		t.Errorf("sweep() = %d, want 1", n)
-	}
-	if exists(t, filepath.Join(root, "h", "sess_step")) {
-		t.Error("a step session was spared by a same-named run in another workspace bucket")
-	}
-}
-
 // TestSweep_AStepSessionInAForeignWorkspaceIsStillNotOurs pins the ORDER of the
 // two questions orphanReapable asks off one read: the workspace check comes first,
 // so the spare can never widen ownership. A foreign step session is skipped
