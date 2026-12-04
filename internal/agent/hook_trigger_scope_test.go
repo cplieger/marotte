@@ -54,7 +54,7 @@ func replayedTriggers(t *testing.T, c *hookTriggers, hookID string, ops ...strin
 		if i == 0 {
 			kind = "user_message_chunk"
 		}
-		if !rp.ingestReplayFrame(chatID, kind, raw) {
+		if !rp.ingestReplayFrame(chatID, "s1", kind, raw) {
 			t.Fatalf("frame %d was not consumed by a projection", i)
 		}
 	}

@@ -116,11 +116,12 @@ func (rp *replay) DiscardReplayProjection(chatID marotte.ChatID) {
 	}
 }
 
-func (rp *replay) ingestReplayFrame(chatID marotte.ChatID, kind marotte.ACPUpdateKind, raw json.RawMessage) bool {
+// ingestReplayFrame folds a replay frame into chatID's open load when the frame is that load's session's.
+func (rp *replay) ingestReplayFrame(chatID marotte.ChatID, sessionID string, kind marotte.ACPUpdateKind, raw json.RawMessage) bool {
 	rp.projMu.Lock()
 	defer rp.projMu.Unlock()
 	lp := rp.projections[chatID]
-	if lp == nil {
+	if lp == nil || lp.sessionID != sessionID {
 		return false
 	}
 	lp.proj.Ingest(kind, raw)

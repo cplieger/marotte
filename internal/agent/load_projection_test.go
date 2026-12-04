@@ -84,7 +84,7 @@ func feedOneTurn(t *testing.T, rp *replay, chatID marotte.ChatID) {
 		{marotte.ACPUpdateAgentChunk, "reply", ""},
 		{marotte.ACPUpdateSessionInfo, "", "turn_end"},
 	} {
-		if !rp.ingestReplayFrame(chatID, f.kind, replayUpdate(t, f.kind, f.text, f.sub)) {
+		if !rp.ingestReplayFrame(chatID, "old-acp", f.kind, replayUpdate(t, f.kind, f.text, f.sub)) {
 			t.Fatalf("frame %v/%s was not consumed by a projection", f.kind, f.sub)
 		}
 	}
@@ -312,7 +312,7 @@ func TestReplayProjection_DiscardOnFailedLoad(t *testing.T) {
 func TestReplayProjection_FrameWithNoLoadIsRejected(t *testing.T) {
 	t.Parallel()
 	rp, _ := replayWithRecorder()
-	if rp.ingestReplayFrame("nobody", marotte.ACPUpdateAgentChunk,
+	if rp.ingestReplayFrame("nobody", "old-acp", marotte.ACPUpdateAgentChunk,
 		replayUpdate(t, marotte.ACPUpdateAgentChunk, "stray", "")) {
 		t.Error("a replay frame was consumed with no projection open")
 	}
@@ -564,7 +564,7 @@ func TestForwardExit_SettlesALoadWhoseTrailingFramesNeverCame(t *testing.T) {
 
 	awaitReplayedTurn(t, cs, chatID, "reply")
 	// The rebuild is released.
-	if h.replay.ingestReplayFrame(chatID, marotte.ACPUpdateAgentChunk,
+	if h.replay.ingestReplayFrame(chatID, "old-acp", marotte.ACPUpdateAgentChunk,
 		replayUpdate(t, marotte.ACPUpdateAgentChunk, "late", "")) {
 		t.Error("a projection was still open after the bridge exited, so every later " +
 			"replay frame folds into a transcript nothing will settle")
@@ -839,7 +839,7 @@ func TestReplayProjection_AReplayedHookCardNamesItsTrigger(t *testing.T) {
 		{marotte.ACPUpdateSessionInfo, hook},
 		{marotte.ACPUpdateSessionInfo, replayUpdate(t, marotte.ACPUpdateSessionInfo, "", "turn_end")},
 	} {
-		if !rp.ingestReplayFrame(chatID, f.kind, f.raw) {
+		if !rp.ingestReplayFrame(chatID, "acp-1", f.kind, f.raw) {
 			t.Fatalf("frame %v was not consumed by a projection", f.kind)
 		}
 	}

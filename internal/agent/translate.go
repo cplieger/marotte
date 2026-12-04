@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
 )
@@ -259,10 +260,10 @@ func (rt *Runtime) handleSessionUpdate(ctx context.Context, chatID marotte.ChatI
 			rt.translator.HandleSessionInfoUpdate(ctx, chatID, env.Update, attr)
 			return
 		}
-		// A load in flight consumes the frame; otherwise it is dropped.
-		if !rt.replay.ingestReplayFrame(chatID, base.Kind, env.Update) {
-			slog.Debug("session/update: dropping replayed frame, no load in flight",
-				"chat_id", chatID, "kind", base.Kind)
+		// A load of the frame's session consumes it; otherwise it is dropped.
+		if !rt.replay.ingestReplayFrame(chatID, env.SessionID, base.Kind, env.Update) {
+			slog.Debug("session/update: dropping replayed frame, no load of its session in flight",
+				"chat_id", chatID, "session_id", logsafe.Field(env.SessionID), "kind", base.Kind)
 		}
 		return
 	}
