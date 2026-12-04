@@ -2,6 +2,7 @@ package kascap
 
 import (
 	"flag"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -689,32 +690,41 @@ func gateSettingKeys(t *testing.T, src string) []string {
 		if identAt(gate, 0) != gate || len(decls) != 1 {
 			t.Fatalf("gate %q in %s: found %d `%s=%s(` declarations, want one gate built by the factory", gate, arrays[0], len(decls), gate, factory)
 		}
-		keys = append(keys, gateOwnSettingKey(t, gate, jsBracketed(src, decls[0]+len(gate)+1+len(factory)+1)))
+		key, err := gateOwnSettingKey(jsBracketed(src, decls[0]+len(gate)+1+len(factory)+1))
+		if err != nil {
+			t.Fatalf("gate %s: %v; re-read the gate", gate, err)
+		}
+		keys = append(keys, key)
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
 }
 
 // gateOwnSettingKey returns the static value of obj's own settingKey property, named plainly, quoted or as a static
-// computed key; a nested object's member is another object's. It fails unless there is exactly one such property
-// holding a static identifier, or when a spread could supply one.
-func gateOwnSettingKey(t *testing.T, gate, obj string) string {
-	t.Helper()
+// computed key; a nested object's member is another object's. A later property overwrites an earlier one, so it
+// fails unless exactly one property is named settingKey, as `settingKey: "<identifier>"`, and no spread or
+// unresolved computed key could name it.
+func gateOwnSettingKey(obj string) (string, error) {
 	s, err := lexScope(obj)
 	if err != nil || len(s.toks) == 0 || !s.toks[0].is("{") {
-		t.Fatalf("gate %s: the factory argument %q does not lex as an object literal (%v)", gate, obj, err)
+		return "", fmt.Errorf("the factory argument %q does not lex as an object literal (%v)", obj, err)
 	}
 	var values []string
 	for i := 1; i < len(s.toks); i++ {
-		if s.parent[i] != 0 || !s.toks[i-1].is("{") && !s.toks[i-1].is(",") {
+		if s.parent[i] != 0 || s.toks[i].is("}") || !s.toks[i-1].is("{") && !s.toks[i-1].is(",") {
 			continue
 		}
 		if s.toks[i].is(".") {
-			t.Fatalf("gate %s: a spread in %q can supply settingKey; re-read the gate", gate, obj)
+			return "", fmt.Errorf("a spread in %q can supply settingKey", obj)
 		}
-		name, colon := gatePropertyName(s, i)
-		if name != "settingKey" {
+		name, colon, known := gatePropertyKey(s, i)
+		switch {
+		case !known:
+			return "", fmt.Errorf("a computed key in %q can name settingKey", obj)
+		case name != "settingKey":
 			continue
+		case colon < 0:
+			return "", fmt.Errorf("settingKey in %q is a shorthand, method or accessor", obj)
 		}
 		v := colon + 1
 		val, ok := "", v+1 < len(s.toks) && (s.toks[v+1].is(",") || s.toks[v+1].is("}"))
@@ -722,39 +732,50 @@ func gateOwnSettingKey(t *testing.T, gate, obj string) string {
 			val, ok = jsStaticString(s.toks[v])
 		}
 		if !ok || !jsIdentOnlyRe.MatchString(val) {
-			t.Fatalf("gate %s: settingKey in %q is not a static identifier string; re-read the gate", gate, obj)
+			return "", fmt.Errorf("settingKey in %q is not a static identifier string", obj)
 		}
 		values = append(values, val)
 	}
 	if len(values) != 1 {
-		t.Fatalf("gate %s: found %d own settingKey properties in %q, want 1", gate, len(values), obj)
+		return "", fmt.Errorf("found %d own settingKey properties in %q, want 1", len(values), obj)
 	}
-	return values[0]
+	return values[0], nil
 }
 
-// gatePropertyName returns the static name of the property whose key starts at token i and the index of its `:`,
-// "" for a method, a shorthand or a computed key that is no static string.
-func gatePropertyName(s *jsScope, i int) (string, int) {
+// gatePropertyKey returns the static key of the property starting at token i and the index of its `:`, -1 for a
+// shorthand, method or accessor; known is false for a computed key that is no static string.
+func gatePropertyKey(s *jsScope, i int) (name string, colon int, known bool) {
 	toks := s.toks
-	switch {
-	case toks[i].is("["):
-		end := s.match[i]
-		if end != i+2 || end+1 >= len(toks) || !toks[end+1].is(":") {
-			return "", -1
-		}
-		name, _ := jsStaticString(toks[i+1])
-		return name, end + 1
-	case i+1 < len(toks) && toks[i+1].is(":"):
-		if toks[i].kind == jsName {
-			return toks[i].text, i + 1
-		}
-		if toks[i].kind == jsString {
-			name, _ := jsStaticString(toks[i])
-			return name, i + 1
-		}
+	if i+1 < len(toks) && (toks[i].is("*") || toks[i].kind == jsName && propertyModifiers[toks[i].text]) &&
+		!toks[i+1].is(":") && !toks[i+1].is("(") && !toks[i+1].is(",") && !toks[i+1].is("}") {
+		name, _, known = gatePropertyKey(s, i+1)
+		return name, -1, known
 	}
-	return "", -1
+	end := i
+	switch toks[i].kind {
+	case jsPunct:
+		if !toks[i].is("[") || s.match[i] != i+2 {
+			return "", -1, false
+		}
+		end = i + 2
+		if name, known = jsStaticString(toks[i+1]); !known {
+			return "", -1, false
+		}
+	case jsString:
+		if name, known = jsStaticString(toks[i]); !known {
+			return "", -1, false
+		}
+	default:
+		name = toks[i].text
+	}
+	if end+1 < len(toks) && toks[end+1].is(":") {
+		return name, end + 1, true
+	}
+	return name, -1, true
 }
+
+// propertyModifiers are the words that may precede an object literal member's key.
+var propertyModifiers = map[string]bool{"get": true, "set": true, "async": true}
 
 // wireFactoryKeys returns the literal keys passed to the settings registry's reader factories.
 func wireFactoryKeys(t *testing.T, src string) []string {

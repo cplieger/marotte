@@ -133,12 +133,29 @@ func TestLexJS_RejectsWhatItCannotReadForCertain(t *testing.T) {
 // gate the factory builds outside that array is read by nothing, and the key may sit beside other members. Only the
 // gate object's own property counts, under a quoted name too, never a nested object's.
 func TestGateSettingKeys_ReadsEachGateTheResolverLoopsOver(t *testing.T) {
-	src := `a(Ryr,"defineExperimentGate");iel=Ryr({settingKey:"vibeToDefaultV2Routing"}),kel=Ryr({wireKey:"w",settingKey:"extraMember"}),` +
+	src := `a(Ryr,"defineExperimentGate");iel=Ryr({settingKey:"vibeToDefaultV2Routing"}),kel=Ryr({wireKey:"w",0:1,get g(){},async*h(){},settingKey:"extraMember",}),` +
 		`nel=Ryr({meta:{settingKey:"decoy"},"settingKey":"real"}),qel=Ryr({["setting\x4bey"]:'computed',f(){return{settingKey:"inner"}}}),` +
 		`uel=Ryr({settingKey:"unusedGate"}),Iyr=[iel,kel,nel,qel];` +
 		`Q({settingKey:"decoy"});function D8t(t){let e={};for(let n of Iyr){let r=AH(t.settings,n.settingKey),i=r??n.resolve()}}`
 	if got, want := gateSettingKeys(t, src), []string{"computed", "extraMember", "real", "vibeToDefaultV2Routing"}; !slices.Equal(got, want) {
 		t.Errorf("gateSettingKeys = %v, want %v", got, want)
+	}
+}
+
+// A later property overwrites an earlier one at runtime, so beside a static settingKey a computed key the census cannot
+// resolve, and a shorthand, method or accessor named settingKey, fail the gate.
+func TestGateOwnSettingKey_RejectsAPropertyThatMayOverwriteIt(t *testing.T) {
+	for _, obj := range []string{
+		`{settingKey:"old",[k]:"real"}`,
+		`{settingKey:"old",["setting"+"Key"]:"real"}`,
+		"{settingKey:\"old\",[`${k}`]:\"real\"}",
+		`{settingKey:"old",settingKey}`,
+		`{settingKey:"old",settingKey(){}}`,
+		`{settingKey:"old",get settingKey(){return"real"}}`,
+	} {
+		if got, err := gateOwnSettingKey(obj); err == nil {
+			t.Errorf("gateOwnSettingKey(%q) = %q, want an error", obj, got)
+		}
 	}
 }
 
