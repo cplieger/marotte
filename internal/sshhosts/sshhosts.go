@@ -101,6 +101,10 @@ type Config struct {
 	PrivSeams PrivSeams
 	// fs defaults to osFS.
 	fs fsx
+	// system is the system ssh_config the walk reads, systemConfig by default; tests name a fixture.
+	system string
+	// nss defaults to processNSS().
+	nss nssFiles
 }
 
 // Service owns the SSH directory's marotte-managed files. Its methods are safe for concurrent use.
@@ -116,18 +120,21 @@ type Service struct {
 	// displacedFull is the slot usage the last Include write refused at the Bound, until one is admitted.
 	displacedFull *slotUsage
 	dir           string
+	system        string
+	nss           nssFiles
 	// recovered is what start-up recovery left for the person under .marotte.
 	recovered []recoveryIssue
 	// mu serializes every write to the directory: keys, config, marotte.conf and known_hosts.
 	mu         sync.Mutex
 	keyCacheMu sync.Mutex
+	uid        int
 	// keysUnsupported is set when the storage cannot publish a key in one rename; Generate and Import then refuse.
 	keysUnsupported bool
 }
 
 // New returns a Service on cfg.Dir: it establishes ~/.ssh/.marotte, runs start-up recovery and probes whether a
 // key can be published. It refuses a path ssh_config could not hold literally.
-func New(cfg Config) (*Service, error) {
+func New(cfg *Config) (*Service, error) {
 	if cfg.Dir == nil {
 		return nil, errors.New("sshhosts: no SSH directory")
 	}
@@ -156,7 +163,13 @@ func New(cfg Config) (*Service, error) {
 	}
 	s := &Service{
 		d: cfg.Dir, priv: priv, fs: fsys, dir: cfg.Dir.Path, logger: logger, onChange: onChange, runner: runner,
-		keyCache: map[statusCacheKey]KeyStatus{},
+		keyCache: map[statusCacheKey]KeyStatus{}, system: cfg.system, nss: cfg.nss, uid: os.Getuid(),
+	}
+	if s.system == "" {
+		s.system = systemConfig
+	}
+	if s.nss == (nssFiles{}) {
+		s.nss = processNSS()
 	}
 	s.recovered = priv.recoverPrivate(cfg.Dir, fsys)
 	for _, issue := range s.recovered {
@@ -327,9 +340,13 @@ func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (View, erro
 	if err != nil {
 		return View{}, fmt.Errorf("%w: %s: %w", errConfigUnreadable, configName, err)
 	}
-	needInclude := !hasTopInclude(b0, s.dir)
-	if needInclude && len(includeBlock(b0)) > maxConfigBytes {
-		return View{}, &configTooLargeError{File: configName}
+	t, err := s.proposedConfig(b0)
+	if err != nil {
+		return View{}, err
+	}
+	needInclude := t != nil
+	if cerr := s.checkProposed(ctx, &h, data, t); cerr != nil {
+		return View{}, cerr
 	}
 	if perr := s.publishManaged(data); perr != nil {
 		return View{}, perr
@@ -342,6 +359,18 @@ func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (View, erro
 	}
 	st = s.load(ctx, root)
 	return s.view(ctx, &st)
+}
+
+// proposedConfig is the config bytes T a Save publishes when b0 lacks the top Include line, or nil when it has it.
+func (s *Service) proposedConfig(b0 []byte) ([]byte, error) {
+	if hasTopInclude(b0, s.dir) {
+		return nil, nil
+	}
+	t := includeBlock(b0)
+	if len(t) > maxConfigBytes {
+		return nil, &configTooLargeError{File: configName}
+	}
+	return t, nil
 }
 
 // withHost is a copy of hosts with h at index i, or appended when i is negative.

@@ -1,5 +1,11 @@
 package sshhosts
 
+// FieldError is one field a refusal names, with the sentence saying why.
+type FieldError struct {
+	Field string `json:"field"`
+	Error string `json:"error"`
+}
+
 // View is everything Settings → Integrations → SSH hosts shows. No field carries private key bytes.
 type View struct {
 	Keys     []Key     `json:"keys"`
@@ -169,6 +175,11 @@ const (
 	// ReasonKeyUnusable is a Save or Check of a host whose key is not usable; Refusal.Ref and Status name it.
 	ReasonKeyUnusable      Reason = "key_unusable"
 	ReasonConfigUnreadable Reason = "config_unreadable"
+	// ReasonOverridden is a Save whose proposed tree maps the alias to other values; Refusal.Fields names each.
+	ReasonOverridden Reason = "overridden"
+	// ReasonConfigUnsupported is a config line marotte will not evaluate; Refusal.File, Line, Directive, Criterion
+	// and Detail name it.
+	ReasonConfigUnsupported Reason = "config_unsupported"
 	// ReasonConfigTooLarge is a Save or Remove whose rendered file would be over 256 KiB; Refusal.File names it.
 	ReasonConfigTooLarge Reason = "config_too_large"
 	// The Include write's refusals; Refusal.Step, Surviving, ConflictFile and Observed say where it stopped.
@@ -186,21 +197,28 @@ const (
 // (jump_in_use); Scan is the fresh scan behind a state_moved trust; Ref and Status name key_unusable's key;
 // Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither";
 // File is config_too_large's and remove_unverified's file, relative to ~/.ssh; Revision is host_moved's stored
-// revision, empty when the alias is gone. An Include write refusal carries Step, the last step it
+// revision, empty when the alias is gone. Fields are overridden's fields; File, Line, Directive, Criterion and
+// Detail name config_unsupported's line, Detail being too_large or unresolved when the closure, not one directive,
+// is the cause. An Include write refusal carries Step, the last step it
 // completed, Surviving, every place a version of config it touched now lies, ConflictFile, the one to compare, and
 // Observed, what config held when marotte stopped; paths are relative to ~/.ssh.
 type Refusal struct {
-	Scan         *Scan     `json:"scan,omitempty"`
-	Error        string    `json:"error"`
-	Code         Reason    `json:"code"`
-	Visible      string    `json:"visible,omitempty"`
-	Ref          string    `json:"ref,omitempty"`
-	Status       KeyStatus `json:"status,omitempty"`
-	File         string    `json:"file,omitempty"`
-	Revision     string    `json:"revision,omitempty"`
-	Step         string    `json:"step,omitempty"`
-	ConflictFile string    `json:"conflict_file,omitempty"`
-	Observed     string    `json:"observed,omitempty"`
-	UsedBy       []string  `json:"used_by,omitempty"`
-	Surviving    []string  `json:"surviving,omitempty"`
+	Scan         *Scan        `json:"scan,omitempty"`
+	Error        string       `json:"error"`
+	Code         Reason       `json:"code"`
+	Visible      string       `json:"visible,omitempty"`
+	Ref          string       `json:"ref,omitempty"`
+	Status       KeyStatus    `json:"status,omitempty"`
+	File         string       `json:"file,omitempty"`
+	Revision     string       `json:"revision,omitempty"`
+	Step         string       `json:"step,omitempty"`
+	ConflictFile string       `json:"conflict_file,omitempty"`
+	Observed     string       `json:"observed,omitempty"`
+	Directive    string       `json:"directive,omitempty"`
+	Criterion    string       `json:"criterion,omitempty"`
+	Detail       string       `json:"detail,omitempty"`
+	UsedBy       []string     `json:"used_by,omitempty"`
+	Surviving    []string     `json:"surviving,omitempty"`
+	Fields       []FieldError `json:"fields,omitempty"`
+	Line         int          `json:"line,omitempty"`
 }

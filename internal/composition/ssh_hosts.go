@@ -66,7 +66,7 @@ func wireSSHHosts(appCtx context.Context, dir *sshhosts.Dir, hub eventHub, steer
 // newSSHHosts is the SSH hosts service on dir, whose aliases steer lists from now on, telling every tab and the
 // steering file after each change.
 func newSSHHosts(appCtx context.Context, dir *sshhosts.Dir, hub eventHub, steer *steering.Generator) (*sshhosts.Service, error) {
-	svc, err := sshhosts.New(sshhosts.Config{Dir: dir, OnChange: func(ctx context.Context) {
+	svc, err := sshhosts.New(&sshhosts.Config{Dir: dir, OnChange: func(ctx context.Context) {
 		hub.Broadcast(ctx, marotte.NewEvent(marotte.EventSSHHostsChanged, "", marotte.SSHHostsChangedPayload{}))
 		regenerateSteering(appCtx, steer.Generate)
 	}})

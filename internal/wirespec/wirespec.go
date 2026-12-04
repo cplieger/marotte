@@ -429,6 +429,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[sshhosts.CheckResult](),
 	wiregen.TypeRef[sshhosts.HostInput](),
 	wiregen.TypeRef[sshhosts.Refusal](),
+	wiregen.TypeRef[sshhosts.FieldError](),
 }
 
 // Members are the type's constants in its own package. Each is a vocabulary a client branch or
@@ -602,6 +603,7 @@ var typeTSNames = map[string]string{
 	"LeafEntry": "RuleLeafEntry", "OpEntry": "RuleOpEntry", "LimitBounds": "RuleLimitBounds",
 	"View": "SSHView", "Key": "SSHKey", "Host": "SSHHost", "Problem": "SSHProblem", "Scan": "SSHScan",
 	"HostKey": "SSHHostKey", "CheckResult": "SSHCheck", "HostInput": "SSHHostInput", "Refusal": "SSHRefusal",
+	"FieldError": "SSHFieldError",
 }
 
 // pathNameOverrides pins the snake_case path for a name whose acronym cluster

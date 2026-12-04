@@ -194,11 +194,9 @@ func TestIncludeSpellingsLeftAlone(t *testing.T) {
 func TestIncludeInsideHostStillPrepends(t *testing.T) {
 	t.Parallel()
 	for name, orig := range map[string]string{
-		"host":  "Host x\n  Include config.d/*.conf\n",
-		"match": "Match user root\n  Include config.d/*.conf\n",
-		"other": "Include other.d/*.conf\n",
-		// ssh keeps an option's first value, so a global User read first would override the managed host's.
-		"after option":        "User globaluser\nInclude config.d/*.conf\n",
+		"host":                "Host x\n  Include config.d/*.conf\n",
+		"match":               "Match user root\n  Include config.d/*.conf\n",
+		"other":               "Include other.d/*.conf\n",
 		"after other glob":    "Include other.d/*.conf\nInclude config.d/*.conf\n",
 		"second glob in line": "Include other.conf config.d/*.conf\n",
 	} {
@@ -215,6 +213,24 @@ func TestIncludeInsideHostStillPrepends(t *testing.T) {
 			}
 		})
 	}
+	t.Run("after option", func(t *testing.T) {
+		t.Parallel()
+		// ssh keeps an option's first value: between the two publications this config maps web1 to globaluser at
+		// the managed hostname, a mapping neither the row nor the current tree gives, so nothing is published.
+		s, dir := newTestService(t, Config{})
+		plantKeyFiles(t, dir, "web1_ed25519")
+		orig := "User globaluser\nInclude config.d/*.conf\n"
+		writeFile(t, filepath.Join(dir, "config"), orig, 0o600)
+		if _, err := s.SaveHost(t.Context(), web1()); !errors.Is(err, errIncludeMissing) {
+			t.Fatalf("err = %v, want include_missing", err)
+		}
+		if got := readFile(t, filepath.Join(dir, "config")); got != orig {
+			t.Errorf("config = %q, want it unchanged", got)
+		}
+		if got := fileOrAbsent(t, filepath.Join(dir, managedName)); got != "<absent>" {
+			t.Errorf("marotte.conf = %q, want it absent", got)
+		}
+	})
 }
 
 func TestConfigAbsentCreated(t *testing.T) {
@@ -630,7 +646,7 @@ func TestRemoveRefusesJumpInUse(t *testing.T) {
 func TestNewRefusesUnsafeDir(t *testing.T) {
 	t.Parallel()
 	for _, dir := range []string{"", "relative/.ssh", "/tmp/a b/.ssh", "/tmp/%h/.ssh", "/tmp/a\"b", "/tmp/a#b", "/tmp/../x"} {
-		if _, err := New(Config{Dir: &Dir{Path: dir}}); err == nil {
+		if _, err := New(&Config{Dir: &Dir{Path: dir}}); err == nil {
 			t.Errorf("New(%q) = nil error, want a refusal", dir)
 		}
 	}

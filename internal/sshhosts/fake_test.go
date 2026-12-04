@@ -18,6 +18,9 @@ type fakeRunner struct {
 	allowed []string
 	mu      sync.Mutex
 	calls   []fakeCall
+	// evals are the ssh -G runs over this process's memfd copies, kept apart from calls: they read only the
+	// copies, connect nowhere and always run the real ssh, whatever the test scripted.
+	evals [][]string
 }
 
 type fakeCall struct {
@@ -35,6 +38,12 @@ func newFakeRunner(t *testing.T, allowed ...string) *fakeRunner {
 
 func (f *fakeRunner) Run(ctx context.Context, cmd *Cmd) (Output, error) {
 	bin, args := cmd.Bin, cmd.Args
+	if bin == binSSH && len(args) > 2 && args[0] == "-F" && isOwnMemfd(args[1]) && args[2] == "-G" {
+		f.mu.Lock()
+		f.evals = append(f.evals, append([]string(nil), args...))
+		f.mu.Unlock()
+		return execRunner{}.Run(ctx, cmd)
+	}
 	f.mu.Lock()
 	f.calls = append(f.calls, fakeCall{bin: bin, args: append([]string(nil), args...)})
 	fn := f.script[bin]
@@ -75,6 +84,14 @@ func (f *fakeRunner) inAllowed(path string) bool {
 	return false
 }
 
+// evalCalls are the snapshot evaluations run so far.
+func (f *fakeRunner) evalCalls() [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([][]string(nil), f.evals...)
+}
+
+// callsOf are the calls of bin other than snapshot evaluations.
 func (f *fakeRunner) callsOf(bin Bin) [][]string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

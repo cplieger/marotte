@@ -161,6 +161,8 @@ var refusals = []struct {
 	{errHostMoved, ReasonHostMoved, http.StatusConflict},
 	{errRemoveUnverified, ReasonRemoveUnverified, http.StatusInternalServerError},
 	{errConfigUnreadable, ReasonConfigUnreadable, http.StatusConflict},
+	{errOverridden, ReasonOverridden, http.StatusConflict},
+	{errConfigUnsupported, ReasonConfigUnsupported, http.StatusConflict},
 	{errConfigTooLarge, ReasonConfigTooLarge, http.StatusConflict},
 	{errConfigChanged, ReasonConfigChanged, http.StatusConflict},
 	{errConfigConflict, ReasonConfigConflict, http.StatusConflict},
@@ -217,6 +219,17 @@ func refusalBody(sentinel error, code Reason, err error) Refusal {
 	}
 	if ie, ok := errors.AsType[*includeError](err); ok {
 		body.Step, body.Surviving, body.ConflictFile, body.Observed = ie.Step, ie.Surviving, ie.ConflictFile, ie.Observed
+	}
+	if ov, ok := errors.AsType[*overriddenError](err); ok {
+		for _, f := range ov.Fields {
+			body.Fields = append(body.Fields, FieldError{Field: f.Field, Error: f.Error})
+		}
+	}
+	if un, ok := errors.AsType[*unsupportedError](err); ok {
+		body.File, body.Line, body.Directive, body.Criterion, body.Detail = un.File, un.Line, un.Directive, un.Criterion, un.Reason
+	}
+	if ur, ok := errors.AsType[*unreadableFileError](err); ok {
+		body.File = ur.File
 	}
 	if ku, ok := errors.AsType[*keyUnusableError](err); ok {
 		body.Ref, body.Status = ku.Ref, ku.Status

@@ -29,6 +29,7 @@ const (
 	kwHost         = "host"
 	kwMatch        = "match"
 	kwInclude      = "include"
+	kwHostName     = "hostname"
 	kwUser         = "user"
 	kwPort         = "port"
 	kwIdentityFile = "identityfile"
@@ -159,7 +160,7 @@ func (p *handWrittenParser) line(kw string, args []string) {
 		}
 	case kwMatch:
 		p.block = nil
-	case "hostname", kwUser, "port", "identityfile":
+	case kwHostName, kwUser, kwPort, kwIdentityFile:
 		if len(args) == 0 || len(p.block) == 0 || p.got[kw] {
 			return
 		}
@@ -172,7 +173,7 @@ func (p *handWrittenParser) line(kw string, args []string) {
 
 func setHandWritten(h *Host, keyword, value string) {
 	switch keyword {
-	case "hostname":
+	case kwHostName:
 		h.HostName = value
 	case "user":
 		h.User = value
@@ -276,7 +277,7 @@ func (b *managedBlock) host(dir string) (Host, bool) {
 	if len(b.aliases) != 1 || validAlias(b.aliases[0]) != nil {
 		return Host{}, false
 	}
-	hostname, err := parseHostName(b.values["hostname"])
+	hostname, err := parseHostName(b.values[kwHostName])
 	if err != nil {
 		return Host{}, false
 	}

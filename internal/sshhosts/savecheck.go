@@ -1,0 +1,125 @@
+package sshhosts
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/cplieger/marotte/internal/httpreply"
+)
+
+var (
+	errOverridden = errors.New("another ssh config line overrides this host")
+	// errThirdMapping is an intermediate tree mapping the alias to values neither the row nor the current tree has.
+	errThirdMapping = errors.New("until the Include line is on top of ~/.ssh/config, ssh would map this host to values marotte never checked")
+)
+
+// overriddenError is a Save whose proposed tree maps the alias to other values than the row; Fields names each.
+type overriddenError struct {
+	Fields []httpreply.FieldError
+}
+
+func (e *overriddenError) Error() string {
+	parts := make([]string, 0, len(e.Fields))
+	for _, f := range e.Fields {
+		parts = append(parts, f.Field+": "+f.Error)
+	}
+	return errOverridden.Error() + ": " + strings.Join(parts, "; ")
+}
+
+func (e *overriddenError) Unwrap() error { return errOverridden }
+
+// walkInput is the walk of this Service's tree with overlay standing in for files not yet published.
+func (s *Service) walkInput(overlay map[string][]byte) *walkInput {
+	return &walkInput{
+		Overlay: overlay, NSS: s.nss, Home: filepath.Dir(s.dir), Dir: s.dir, System: s.system,
+		SystemDir: filepath.Dir(s.system), UID: s.uid,
+	}
+}
+
+// evalTree walks the tree with overlay and evaluates alias over its copies.
+func (s *Service) evalTree(ctx context.Context, overlay map[string][]byte, alias string) (*snapshot, gValues, error) {
+	snap, err := walkSnapshot(ctx, s.walkInput(overlay))
+	if err != nil {
+		return nil, gValues{}, s.relativeFile(err)
+	}
+	c, err := snap.copies()
+	if err != nil {
+		return nil, gValues{}, err
+	}
+	defer c.Close()
+	g, err := c.evalAlias(ctx, s.runner, nil, alias)
+	return snap, g, err
+}
+
+// checkProposed is Save step 2: the tree as it will be, with managed at marotte.conf and t at config when the
+// Include is missing (t nil when it is present), must map h's alias to h. With t set, the intermediate tree that
+// exists between the two publications (the original config with only managed overlaid) must map it to h or to what
+// the current tree already gives, else the Save stops before either publication.
+func (s *Service) checkProposed(ctx context.Context, h *Host, managed, t []byte) error {
+	managedPath := s.dir + "/" + managedName
+	overlay := map[string][]byte{managedPath: managed}
+	if t != nil {
+		overlay[s.dir+"/"+configName] = t
+	}
+	snap, g, err := s.evalTree(ctx, overlay, h.Alias)
+	if err != nil {
+		return err
+	}
+	home := filepath.Dir(s.dir)
+	winner := func(kw string) string { return snap.winnerFile(h.Alias, kw, s.dir) }
+	if fields := mappingMismatches(h, g, home, winner); len(fields) > 0 {
+		return &overriddenError{Fields: fields}
+	}
+	if t == nil {
+		return nil
+	}
+	_, mid, err := s.evalTree(ctx, map[string][]byte{managedPath: managed}, h.Alias)
+	if err != nil {
+		return err
+	}
+	if len(mappingMismatches(h, mid, home, func(string) string { return "" })) == 0 {
+		return nil
+	}
+	_, cur, err := s.evalTree(ctx, nil, h.Alias)
+	if err != nil {
+		return err
+	}
+	if sameMapping(mid, cur) {
+		return nil
+	}
+	return &includeError{Err: errIncludeMissing, Cause: errThirdMapping, Step: stepNone}
+}
+
+// mappingKeywords are the -G keywords the mapping rule compares, besides the identityfile list.
+var mappingKeywords = []string{kwHostName, kwUser, kwPort, "identitiesonly", "identityagent", "proxyjump"}
+
+// sameMapping reports whether a and b give the alias the same mapping-rule values.
+func sameMapping(a, b gValues) bool {
+	for _, kw := range mappingKeywords {
+		if a.values[kw] != b.values[kw] {
+			return false
+		}
+	}
+	return slices.Equal(a.identities, b.identities)
+}
+
+// relativeFile rewrites the file a walk refusal names to its path relative to ~/.ssh when it lies there, the form
+// every answer uses; a file elsewhere, such as the system ssh_config, keeps its absolute path.
+func (s *Service) relativeFile(err error) error {
+	rel := func(p string) string {
+		if r, ok := strings.CutPrefix(p, s.dir+"/"); ok {
+			return r
+		}
+		return p
+	}
+	if un, ok := errors.AsType[*unsupportedError](err); ok {
+		un.File = rel(un.File)
+	}
+	if ur, ok := errors.AsType[*unreadableFileError](err); ok {
+		ur.File = rel(ur.File)
+	}
+	return err
+}

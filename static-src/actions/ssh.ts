@@ -13,18 +13,13 @@ import {
 } from "../wire/decoders.gen.js";
 import type {
   SSHCheck,
+  SSHFieldError,
   SSHHostInput,
   SSHKey,
   SSHRefusal,
   SSHScan,
   SSHView,
 } from "../wire/types.gen.js";
-
-/** One refused field of a 400 answer. */
-interface SSHFieldError {
-  field: string;
-  error: string;
-}
 
 /** What a failed /api/ssh dispatch carries beyond its message: a 400's fields, or a coded refusal. */
 export interface SSHFailure {

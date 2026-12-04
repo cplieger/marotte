@@ -23,7 +23,7 @@ func newKeyService(t *testing.T, cfg Config, extra ...string) (*Service, string,
 	fake := newFakeRunner(t, append([]string{dir}, extra...)...)
 	cfg.Runner = fake
 	cfg.Dir = openTestDir(t, dir)
-	s, err := New(cfg)
+	s, err := New(&cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -362,7 +362,7 @@ func TestRecoveryProblemReportedUntilMoved(t *testing.T) {
 	t.Parallel()
 	dir := newTestDir(t)
 	d := openTestDir(t, dir)
-	first, err := New(Config{Dir: d, Runner: newFakeRunner(t, dir)})
+	first, err := New(&Config{Dir: d, Runner: newFakeRunner(t, dir)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestRecoveryProblemReportedUntilMoved(t *testing.T) {
 	stray := filepath.Join(dir, privDirName, privTx, "0123456789abcdef")
 	mustMkdir(t, stray, 0o700)
 	writeFile(t, filepath.Join(stray, "stray"), "kept\n", 0o600)
-	s, err := New(Config{Dir: d, Runner: newFakeRunner(t, dir)})
+	s, err := New(&Config{Dir: d, Runner: newFakeRunner(t, dir)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func (unavailableRunner) Run(context.Context, *Cmd) (Output, error) {
 func TestKeygenUnavailable(t *testing.T) {
 	t.Parallel()
 	dir := newTestDir(t)
-	s, err := New(Config{Dir: openTestDir(t, dir), Runner: unavailableRunner{}})
+	s, err := New(&Config{Dir: openTestDir(t, dir), Runner: unavailableRunner{}})
 	if err != nil {
 		t.Fatal(err)
 	}

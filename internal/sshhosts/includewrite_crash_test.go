@@ -80,7 +80,7 @@ func includeCrashService(t *testing.T, tc includeCrashCase) (*Service, *crashFS,
 // holds no temp, tx/ is empty, and marotte.conf is absent or a whole render.
 func assertIncludeRecovered(t *testing.T, tree string, tc includeCrashCase, saved bool) {
 	t.Helper()
-	r, err := New(Config{Dir: openTestDir(t, tree), Runner: newFakeRunner(t, tree)})
+	r, err := New(&Config{Dir: openTestDir(t, tree), Runner: newFakeRunner(t, tree)})
 	if err != nil {
 		t.Fatalf("New after the crash: %v", err)
 	}

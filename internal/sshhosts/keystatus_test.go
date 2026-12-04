@@ -220,7 +220,7 @@ func TestKeyCreateCrashPoints(t *testing.T) {
 			_, _ = s.importKey(t.Context(), "deploy", []byte(private))
 			restart := func(t *testing.T, tree string) {
 				t.Helper()
-				r, err := New(Config{Dir: openTestDir(t, tree), Runner: newFakeRunner(t, tree)})
+				r, err := New(&Config{Dir: openTestDir(t, tree), Runner: newFakeRunner(t, tree)})
 				if err != nil {
 					t.Fatalf("New after the crash: %v", err)
 				}

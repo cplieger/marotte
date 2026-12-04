@@ -151,7 +151,7 @@ func parseResolved(stdout []byte) (resolved, error) {
 			values[kw] = v
 		}
 	}
-	hostname, err := parseHostName(values["hostname"])
+	hostname, err := parseHostName(values[kwHostName])
 	if err != nil {
 		return resolved{}, fmt.Errorf("hostname: %w", err)
 	}

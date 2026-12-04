@@ -336,6 +336,44 @@ describe("the Include write's answers", () => {
     ).toBe("~/.ssh/config.d/marotte.conf would be over 256 KiB; shorten it in the shell first.");
   });
 
+  it("name each field another ssh config line overrides", async () => {
+    expect(
+      await saveAnswering(409, {
+        error: "x",
+        code: "overridden",
+        fields: [{ field: "user", error: "ssh uses user backup from config.d/00-defaults.conf" }],
+      }),
+    ).toBe(
+      "Another ssh config line overrides this host. User: ssh uses user backup from config.d/00-defaults.conf",
+    );
+    expect($("#ssh-host-user").getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("name the config line marotte cannot evaluate", async () => {
+    expect(
+      await saveAnswering(409, {
+        error: "x",
+        code: "config_unsupported",
+        file: "config",
+        line: 2,
+        directive: "match",
+        criterion: "exec",
+      }),
+    ).toBe(
+      "~/.ssh/config line 2: marotte cannot evaluate match exec; change it in the shell first.",
+    );
+    expect(
+      await saveAnswering(409, {
+        error: "x",
+        code: "config_unsupported",
+        directive: "include",
+        detail: "too_large",
+      }),
+    ).toBe(
+      "The ssh config reached from ~/.ssh/config is too large for marotte to evaluate; trim its Include lines in the shell first.",
+    );
+  });
+
   it("ask for displaced copies to be deleted when they are full", async () => {
     await load({
       problems: [{ code: "displaced_full", subject: ".marotte/displaced", count: 4, bytes: 16 }],

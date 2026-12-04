@@ -112,6 +112,12 @@ function refusalText(r: SSHRefusal): string {
       return keyStatusText(r.ref ?? "", r.status ?? "missing");
     case "config_unreadable":
       return "~/.ssh/config or config.d/marotte.conf could not be read; fix it in the shell first.";
+    case "overridden":
+      return `Another ssh config line overrides this host. ${(r.fields ?? [])
+        .map((x) => `${FIELD_LABELS.get(x.field) ?? x.field}: ${x.error}`)
+        .join("; ")}`;
+    case "config_unsupported":
+      return unsupportedText(r);
     case "config_too_large":
       return `~/.ssh/${r.file ?? "config"} would be over 256 KiB; shorten it in the shell first.`;
     case "config_changed":
@@ -133,6 +139,20 @@ function refusalText(r: SSHRefusal): string {
     case "state_moved":
       return "The host's keys changed since the test; test again.";
   }
+}
+
+/** The words for a config line, or a closure, marotte will not evaluate. */
+function unsupportedText(r: SSHRefusal): string {
+  if (r.detail === "too_large") {
+    return "The ssh config reached from ~/.ssh/config is too large for marotte to evaluate; trim its Include lines in the shell first.";
+  }
+  const where =
+    r.file === undefined ? "~/.ssh/config" : r.file.startsWith("/") ? r.file : `~/.ssh/${r.file}`;
+  const at = r.line === undefined ? where : `${where} line ${String(r.line)}`;
+  const what = [r.directive ?? "include", r.criterion]
+    .filter((x) => x !== undefined && x !== "")
+    .join(" ");
+  return `${at}: marotte cannot evaluate ${what}; change it in the shell first.`;
 }
 
 function problemText(p: SSHProblem): string {
@@ -195,7 +215,9 @@ function failureLine(
         ? "name"
         : f.refusal.code === "alias_taken" || f.refusal.code === "hand_written"
           ? "alias"
-          : null;
+          : f.refusal.code === "overridden"
+            ? (f.refusal.fields?.[0]?.field ?? null)
+            : null;
     return { text: refusalText(f.refusal), field };
   }
   return { text: serverSentence(err) ?? fallback, field: null };

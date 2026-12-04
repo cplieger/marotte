@@ -29,7 +29,11 @@ func newTestService(t *testing.T, cfg Config) (*Service, string) {
 	dir := newTestDir(t)
 	assertUnderTemp(t, dir)
 	cfg.Dir = openTestDir(t, dir)
-	s, err := New(cfg)
+	if cfg.system == "" {
+		// A fixture system file under the test's temp tree, absent unless the test writes it.
+		cfg.system = filepath.Join(filepath.Dir(dir), "etc-ssh", "ssh_config")
+	}
+	s, err := New(&cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

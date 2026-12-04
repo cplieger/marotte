@@ -72,14 +72,14 @@ func TestIncludeEqualCaseKeepsB0InSlot1(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "B0\n", 0o644)
+	writeFile(t, filepath.Join(dir, "config"), "# B0\n", 0o644)
 	if _, err := s.SaveHost(t.Context(), web1()); err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
-	if got := readFile(t, filepath.Join(dir, "config")); got != tLine+"B0\n" {
+	if got := readFile(t, filepath.Join(dir, "config")); got != tLine+"# B0\n" {
 		t.Errorf("config = %q", got)
 	}
-	if got := bySlot(t, slotBodies(t, dir, s.priv)); len(got) != 1 || got[1] != "B0\n" {
+	if got := bySlot(t, slotBodies(t, dir, s.priv)); len(got) != 1 || got[1] != "# B0\n" {
 		t.Errorf("slots = %v, want slot 1 = B0", got)
 	}
 	assertTxEmpty(t, dir)
@@ -103,30 +103,30 @@ func TestIncludeRestoreKeepsAllThree(t *testing.T) {
 	t.Parallel()
 	var dir string
 	fs := exchangeHook(t,
-		func() { editorSave(t, dir, "B1\n") },
-		func() { editorSave(t, dir, "B2\n") },
+		func() { editorSave(t, dir, "# B1\n") },
+		func() { editorSave(t, dir, "# B2\n") },
 	)
 	s, d := newTestService(t, Config{fs: fs})
 	dir = d
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "B0\n", 0o644)
+	writeFile(t, filepath.Join(dir, "config"), "# B0\n", 0o644)
 	_, err := s.SaveHost(t.Context(), web1())
 	ie := includeErr(t, err)
 	if !errors.Is(err, errConfigConflict) {
 		t.Errorf("err = %v, want config_conflict", err)
 	}
-	editorSave(t, dir, "B3\n")
-	if got := readFile(t, filepath.Join(dir, "config")); got != "B3\n" {
+	editorSave(t, dir, "# B3\n")
+	if got := readFile(t, filepath.Join(dir, "config")); got != "# B3\n" {
 		t.Errorf("config = %q, want B3", got)
 	}
 	slots := bySlot(t, slotBodies(t, dir, s.priv))
-	if slots[1] != "B1\n" || slots[2] != "B2\n" {
+	if slots[1] != "# B1\n" || slots[2] != "# B2\n" {
 		t.Errorf("slots = %v, want 1 = B1 and 2 = B2", slots)
 	}
 	if _, slot, ok := parseNumbered(filepath.Base(ie.ConflictFile), "config"); !ok || slot != 2 {
 		t.Fatalf("conflict_file = %q, want slot 2", ie.ConflictFile)
 	}
-	if got := readFile(t, filepath.Join(dir, ie.ConflictFile)); got != "B2\n" {
+	if got := readFile(t, filepath.Join(dir, ie.ConflictFile)); got != "# B2\n" {
 		t.Errorf("conflict_file %s holds %q, want B2", ie.ConflictFile, got)
 	}
 	assertTxEmpty(t, dir)
@@ -135,16 +135,16 @@ func TestIncludeRestoreKeepsAllThree(t *testing.T) {
 func TestIncludeRestoreNoEditorAfter(t *testing.T) {
 	t.Parallel()
 	var dir string
-	fs := exchangeHook(t, func() { editorSave(t, dir, "B1\n") })
+	fs := exchangeHook(t, func() { editorSave(t, dir, "# B1\n") })
 	s, d := newTestService(t, Config{fs: fs})
 	dir = d
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "B0\n", 0o644)
+	writeFile(t, filepath.Join(dir, "config"), "# B0\n", 0o644)
 	_, err := s.SaveHost(t.Context(), web1())
 	if !errors.Is(err, errConfigChanged) {
 		t.Fatalf("err = %v, want config_changed", err)
 	}
-	if got := readFile(t, filepath.Join(dir, "config")); got != "B1\n" {
+	if got := readFile(t, filepath.Join(dir, "config")); got != "# B1\n" {
 		t.Errorf("config = %q, want B1 restored", got)
 	}
 	fi, err := os.Stat(filepath.Join(dir, "config"))
@@ -152,7 +152,7 @@ func TestIncludeRestoreNoEditorAfter(t *testing.T) {
 		t.Errorf("restored config mode = %v, %v, want 644", fi.Mode().Perm(), err)
 	}
 	slots := bySlot(t, slotBodies(t, dir, s.priv))
-	if slots[1] != "B1\n" || slots[2] != tLine+"B0\n" {
+	if slots[1] != "# B1\n" || slots[2] != tLine+"# B0\n" {
 		t.Errorf("slots = %v, want 1 = B1 and 2 = T", slots)
 	}
 	assertTxEmpty(t, dir)
@@ -171,7 +171,7 @@ func TestIncludeRestoreFromVerifiedCopy(t *testing.T) {
 	})
 	fs := exchangeHook(t,
 		func() {
-			editorSave(t, dir, "B1\n")
+			editorSave(t, dir, "# B1\n")
 			f, err := os.OpenFile(filepath.Join(dir, "config"), os.O_WRONLY|os.O_APPEND, 0)
 			if err != nil {
 				t.Fatal(err)
@@ -180,7 +180,7 @@ func TestIncludeRestoreFromVerifiedCopy(t *testing.T) {
 		},
 		func() {
 			// Between slot 1's Record and exchange 2.
-			if _, err := held.WriteString("late\n"); err != nil {
+			if _, err := held.WriteString("# late\n"); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -188,17 +188,17 @@ func TestIncludeRestoreFromVerifiedCopy(t *testing.T) {
 	s, d := newTestService(t, Config{fs: fs})
 	dir = d
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "B0\n", 0o644)
+	writeFile(t, filepath.Join(dir, "config"), "# B0\n", 0o644)
 	_, err := s.SaveHost(t.Context(), web1())
 	if !errors.Is(err, errConfigChanged) {
 		t.Fatalf("err = %v, want config_changed", err)
 	}
-	if got := readFile(t, filepath.Join(dir, "config")); got != "B1\n" {
+	if got := readFile(t, filepath.Join(dir, "config")); got != "# B1\n" {
 		t.Errorf("config = %q, want slot 1's bytes B1", got)
 	}
-	editorSave(t, dir, "B3\n")
+	editorSave(t, dir, "# B3\n")
 	slots := bySlot(t, slotBodies(t, dir, s.priv))
-	if slots[1] != "B1\n" || !slices.Contains(mapValues(slotBodies(t, dir, s.priv)), "B1\nlate\n") {
+	if slots[1] != "# B1\n" || !slices.Contains(mapValues(slotBodies(t, dir, s.priv)), "# B1\n# late\n") {
 		t.Errorf("slots = %v, want B1 in slot 1 and the late write kept", slots)
 	}
 }
@@ -243,12 +243,12 @@ func TestIncludeBackupPathProbe(t *testing.T) {
 			}}
 			s, dir := newTestService(t, Config{fs: fs})
 			plantKeyFiles(t, dir, "web1_ed25519")
-			writeFile(t, filepath.Join(dir, "config"), "B0\n", 0o644)
+			writeFile(t, filepath.Join(dir, "config"), "# B0\n", 0o644)
 			_, err := s.SaveHost(t.Context(), web1())
 			if !errors.Is(err, errIncludeMissing) || exchanged {
 				t.Errorf("err = %v, exchanged = %v; want include_missing before any exchange", err, exchanged)
 			}
-			if got := readFile(t, filepath.Join(dir, "config")); got != "B0\n" {
+			if got := readFile(t, filepath.Join(dir, "config")); got != "# B0\n" {
 				t.Errorf("config = %q, want B0", got)
 			}
 			if !exists(filepath.Join(dir, "config.d", "marotte.conf")) {
@@ -269,11 +269,11 @@ func TestIncludeManualPlacement(t *testing.T) {
 	}}
 	s, dir := newTestService(t, Config{fs: fs})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "B0\n", 0o644)
+	writeFile(t, filepath.Join(dir, "config"), "# B0\n", 0o644)
 	if _, err := s.SaveHost(t.Context(), web1()); !errors.Is(err, errIncludeMissing) {
 		t.Errorf("err = %v, want include_missing", err)
 	}
-	if got := readFile(t, filepath.Join(dir, "config")); got != "B0\n" {
+	if got := readFile(t, filepath.Join(dir, "config")); got != "# B0\n" {
 		t.Errorf("config = %q, want B0", got)
 	}
 	assertTxEmpty(t, dir)
@@ -297,11 +297,11 @@ func TestIncludeStagesTCompleteBeforeNaming(t *testing.T) {
 		s, d := newTestService(t, Config{fs: fs})
 		dir = d
 		plantKeyFiles(t, dir, "web1_ed25519")
-		writeFile(t, filepath.Join(dir, "config"), "B0\n", 0o644)
+		writeFile(t, filepath.Join(dir, "config"), "# B0\n", 0o644)
 		if _, err := s.SaveHost(t.Context(), web1()); err != nil {
 			t.Fatalf("SaveHost: %v", err)
 		}
-		if atRename != tLine+"B0\n" {
+		if atRename != tLine+"# B0\n" {
 			t.Errorf("config.tmp at its rename = %q, want T", atRename)
 		}
 	})
@@ -315,12 +315,12 @@ func TestIncludeStagesTCompleteBeforeNaming(t *testing.T) {
 		}}
 		s, dir := newTestService(t, Config{fs: fs})
 		plantKeyFiles(t, dir, "web1_ed25519")
-		writeFile(t, filepath.Join(dir, "config"), "B0\n", 0o644)
+		writeFile(t, filepath.Join(dir, "config"), "# B0\n", 0o644)
 		_, err := s.SaveHost(t.Context(), web1())
 		if ie := includeErr(t, err); ie.Step != stepNone || !errors.Is(err, errConfigWriteFailed) {
 			t.Errorf("err = %v step %q, want config_write_failed at step none", err, ie.Step)
 		}
-		if got := readFile(t, filepath.Join(dir, "config")); got != "B0\n" {
+		if got := readFile(t, filepath.Join(dir, "config")); got != "# B0\n" {
 			t.Errorf("config = %q, want B0", got)
 		}
 		assertTxEmpty(t, dir)
@@ -340,13 +340,13 @@ func TestIncludeErrorNamesSurvivors(t *testing.T) {
 	}}
 	s, dir := newTestService(t, Config{fs: fs})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "B0\n", 0o644)
+	writeFile(t, filepath.Join(dir, "config"), "# B0\n", 0o644)
 	_, err := s.SaveHost(t.Context(), web1())
 	ie := includeErr(t, err)
 	if !errors.Is(err, errConfigWriteFailed) || ie.Step != stepExchanged {
 		t.Errorf("err = %v step %q, want config_write_failed after the exchange", err, ie.Step)
 	}
-	if len(ie.Surviving) != 1 || readFile(t, filepath.Join(dir, ie.Surviving[0])) != "B0\n" {
+	if len(ie.Surviving) != 1 || readFile(t, filepath.Join(dir, ie.Surviving[0])) != "# B0\n" {
 		t.Errorf("surviving = %q, want the one slot holding B0", ie.Surviving)
 	}
 	if ie.Observed == "" {
@@ -358,14 +358,14 @@ func TestIncludeErrorNamesSurvivors(t *testing.T) {
 	assertTxEmpty(t, dir)
 	// Disk freed: the next Include write records the rowless slot before it starts, with no restart.
 	full = false
-	editorSave(t, dir, "B1\n")
+	editorSave(t, dir, "# B1\n")
 	in := web1()
 	in.Alias = "web2"
 	if _, err := s.SaveHost(t.Context(), in); err != nil {
 		t.Fatalf("second SaveHost: %v", err)
 	}
 	slots := slotBodies(t, dir, s.priv)
-	if !slices.Contains(mapValues(slots), "B0\n") || !slices.Contains(mapValues(slots), "B1\n") {
+	if !slices.Contains(mapValues(slots), "# B0\n") || !slices.Contains(mapValues(slots), "# B1\n") {
 		t.Errorf("slots = %v, want B0 and B1 each with its row", slots)
 	}
 }
@@ -409,7 +409,7 @@ func TestIncludeBoundRefusesBeforeExchange(t *testing.T) {
 	for i := 1; i <= 4; i++ {
 		writeFile(t, displacedPath(dir, slotName(txID, i)), "old\n", 0o600)
 	}
-	writeFile(t, filepath.Join(dir, "config"), "B0\n", 0o644)
+	writeFile(t, filepath.Join(dir, "config"), "# B0\n", 0o644)
 	_, err := s.SaveHost(t.Context(), web1())
 	if !errors.Is(err, errIncludeMissing) || !errors.Is(includeErr(t, err).Cause, errDisplacedFull) || exchanged {
 		t.Errorf("err = %v, exchanged = %v; want include_missing at the Bound", err, exchanged)
@@ -417,7 +417,7 @@ func TestIncludeBoundRefusesBeforeExchange(t *testing.T) {
 	if s.displacedFull == nil || s.displacedFull.Count != 4 {
 		t.Errorf("displacedFull = %+v, want 4 slots", s.displacedFull)
 	}
-	if got := readFile(t, filepath.Join(dir, "config")); got != "B0\n" {
+	if got := readFile(t, filepath.Join(dir, "config")); got != "# B0\n" {
 		t.Errorf("config = %q, want B0", got)
 	}
 }
@@ -429,7 +429,7 @@ func TestDisplacedFullReportedUntilAdmitted(t *testing.T) {
 	for i := 1; i <= 4; i++ {
 		writeFile(t, displacedPath(dir, slotName(txID, i)), "old\n", 0o600)
 	}
-	writeFile(t, filepath.Join(dir, "config"), "B0\n", 0o644)
+	writeFile(t, filepath.Join(dir, "config"), "# B0\n", 0o644)
 	if _, err := s.SaveHost(t.Context(), web1()); !errors.Is(err, errIncludeMissing) {
 		t.Fatalf("err = %v, want include_missing", err)
 	}

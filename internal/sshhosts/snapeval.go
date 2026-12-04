@@ -183,8 +183,8 @@ func mappingMismatches(h *Host, g gValues, home string, winner func(keyword stri
 		}
 		out = append(out, httpreply.FieldError{Field: field, Error: msg})
 	}
-	if got := g.values["hostname"]; !strings.EqualFold(got, h.HostName) {
-		add("hostname", "hostname", got)
+	if got := g.values[kwHostName]; !strings.EqualFold(got, h.HostName) {
+		add("hostname", kwHostName, got)
 	}
 	for _, f := range []mappingField{
 		{kwUser, kwUser, h.User},
