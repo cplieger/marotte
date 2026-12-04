@@ -304,7 +304,7 @@ func TestWorktreeState_ReportsARealMergeConflict(t *testing.T) {
 	if err == nil {
 		t.Fatalf("merge succeeded; the fixture produced no conflict:\n%s", out)
 	}
-	if !strings.Contains(out, "CONFLICT") {
+	if runGitOut(t, dir, "ls-files", "-u") == "" {
 		t.Fatalf("merge failed without conflicting, so the fixture is not armed:\n%s", out)
 	}
 
@@ -335,7 +335,7 @@ func TestWorktreeState_ReportsABothAddedConflict(t *testing.T) {
 	if err == nil {
 		t.Fatalf("merge succeeded; the fixture produced no conflict:\n%s", out)
 	}
-	if !strings.Contains(out, "CONFLICT") {
+	if runGitOut(t, dir, "ls-files", "-u") == "" {
 		t.Fatalf("merge failed without conflicting, so the fixture is not armed:\n%s", out)
 	}
 

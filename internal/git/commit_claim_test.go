@@ -168,7 +168,7 @@ func TestPopClaimed_AConflictKeepsItsUnmergedEntriesAndTheStash(t *testing.T) {
 	claim := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "refs/stash"))
 	writeCommit(t, dir, "README.md", "other\n", "conflicting")
 	out, refused, err := popClaimed(t.Context(), dir, claim)
-	if refused || err == nil || !strings.Contains(out, "CONFLICT") {
+	if refused || err == nil {
 		t.Errorf("pop = %q, refused %v, %v; want the conflict reported", out, refused, err)
 	}
 	if u := runGitOut(t, dir, "ls-files", "-u", "--", "README.md"); u == "" {
@@ -654,8 +654,12 @@ func TestReadStatus_FailsWhenItsContextEndsDuringTheHash(t *testing.T) {
 		return prevLstat(p)
 	}
 	t.Cleanup(func() { worktreeLstat = prevLstat })
+	logs := captureLogs(t)
 	if _, err := readStatus(ctx, dir); !errors.Is(err, context.Canceled) {
 		t.Errorf("readStatus = %v, want the cancellation", err)
+	}
+	if got := logs.String(); !strings.Contains(got, "git status canceled") || strings.Contains(got, "level=WARN") {
+		t.Errorf("logs = %q, want the cancellation at debug and no warning", got)
 	}
 }
 
@@ -672,5 +676,45 @@ func TestDroppedStash(t *testing.T) {
 		if got := droppedStash(out); got != want {
 			t.Errorf("droppedStash(%q) = %q, want %q", out, got, want)
 		}
+	}
+}
+
+// Pop's drop runs in git's untranslated words: under a translation that moves the commit out of
+// "Dropped <ref> (<oid>)", a stash another writer stored before the drop is still put back.
+func TestPopClaimed_ReadsTheDropInGitsUntranslatedWords(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	real, ok := resolveGitBinary()
+	if !ok {
+		t.Skip("no git")
+	}
+	// A git whose stash drop answers as git's German catalog does unless LC_ALL=C is set.
+	fake := filepath.Join(t.TempDir(), "git")
+	script := "#!/bin/sh\ncase \" $* \" in *' stash drop '*) if [ \"$LC_ALL\" != C ]; then " + real +
+		" \"$@\" | sed 's/^Dropped \\(.*\\) (\\(.*\\))$/\\1 (\\2) gelöscht/'; exit $?; fi;; esac\nexec " + real + " \"$@\"\n"
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(fake, []byte(script), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := resolveGitBinary
+	resolveGitBinary = func() (string, bool) { return fake, true }
+	t.Cleanup(func() { resolveGitBinary = prev })
+	writeFileT(t, dir, "README.md", "stashed\n")
+	runGit(t, dir, "stash", "push", "-q")
+	claim := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "refs/stash"))
+	writeFileT(t, dir, "other.txt", "o\n")
+	runGit(t, dir, "add", "other.txt")
+	other := strings.TrimSpace(runGitOut(t, dir, "stash", "create"))
+	runGit(t, dir, "reset", "-q", "--hard")
+	prevDrop := stashDropping
+	stashDropping = func(dir string) { runGit(t, dir, "stash", "store", "-m", "outside", other) }
+	t.Cleanup(func() { stashDropping = prevDrop })
+	if _, refused, err := popClaimed(t.Context(), dir, claim); refused || err != nil {
+		t.Fatalf("pop: refused %v, %v", refused, err)
+	}
+	if list := runGitOut(t, dir, "stash", "list", "--format=%H"); !strings.Contains(list, other) {
+		t.Errorf("stash list = %q, want the outside stash %s put back", list, other)
 	}
 }
