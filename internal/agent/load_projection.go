@@ -48,9 +48,9 @@ type replay struct {
 	projMu  sync.Mutex
 }
 
-// hookTriggerNamer names a hook's canonical trigger by its KAS hook id without blocking (hookTriggers).
+// hookTriggerNamer answers the trigger a live hook operation was named under (hookTriggers.ObservedHookTrigger).
 type hookTriggerNamer interface {
-	HookTrigger(hookID string) (trigger string, ok bool)
+	ObservedHookTrigger(operationID string) (trigger string, ok bool)
 }
 
 // loadProjection is one in-flight session/load transcript. Guarded by Runtime.projMu.

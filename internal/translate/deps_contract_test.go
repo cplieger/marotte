@@ -90,7 +90,7 @@ func TestBaseDeps_FullContract(t *testing.T) {
 	})
 
 	t.Run("HookTrigger_misses", func(t *testing.T) {
-		if trigger, ok := d.HookTrigger("h1"); ok {
+		if trigger, ok := d.HookTrigger(HookOperation{SessionID: "s1", HookID: "h1", OperationID: "op-1"}); ok {
 			t.Errorf("HookTrigger = %q, want a miss", trigger)
 		}
 	})

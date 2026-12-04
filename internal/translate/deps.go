@@ -211,7 +211,7 @@ type Roles struct {
 	Sessions sessionResolver
 	// Terminals reads an agent terminal's rendered output.
 	Terminals terminalReader
-	// HookTriggers names a hook's trigger by its KAS hook id.
+	// HookTriggers names a live hook operation's trigger.
 	HookTriggers hookTriggers
 	// Catalog is where a live config_option_update's model list lands.
 	Catalog modelCatalog
@@ -271,10 +271,18 @@ type sessionResolver interface {
 	ChatForACPSession(sessionID string) (marotte.ChatID, bool)
 }
 
-// hookTriggers answers a hook's canonical trigger by its KAS hook id. It never blocks: a
-// hook it cannot name yet is a miss.
+// hookTriggers answers a live hook operation's canonical trigger from its session's hook definitions. It never
+// blocks: a hook it cannot name yet is a miss.
 type hookTriggers interface {
-	HookTrigger(hookID string) (trigger string, ok bool)
+	HookTrigger(op HookOperation) (trigger string, ok bool)
+}
+
+// HookOperation is one live hook execution: the session it ran in, the KAS hook id that defines it, and its
+// operation id.
+type HookOperation struct {
+	SessionID   string
+	HookID      string
+	OperationID string
 }
 
 // modelCatalog is the workspace's model vocabulary, which a live

@@ -946,17 +946,18 @@ func TestEntryProjection_AReplayedHookIsItsCard(t *testing.T) {
 	}
 }
 
+// triggerMap answers the trigger each live operation was named under, by operation id.
 type triggerMap map[string]string
 
-func (m triggerMap) HookTrigger(hookID string) (string, bool) {
-	trigger, ok := m[hookID]
+func (m triggerMap) ObservedHookTrigger(operationID string) (string, bool) {
+	trigger, ok := m[operationID]
 	return trigger, ok
 }
 
-// A replayed hook card names its trigger as the live card does, in the turn and between turns: with
+// A replayed hook card names the trigger its live operation was named under, in the turn and between turns: with
 // hooks.showStatus off the transcript keeps a quiet hook only when its trigger gates a tool call.
 func TestEntryProjection_AReplayedHookCardNamesItsTrigger(t *testing.T) {
-	p := NewEntryProjection(seqIDs(), "").WithHookTriggers(triggerMap{"h1": "PreToolUse"})
+	p := NewEntryProjection(seqIDs(), "").WithHookTriggers(triggerMap{"op-1": "PreToolUse", "op-2": "PreToolUse"})
 	for _, f := range [][2]any{
 		turnStartFrame(t),
 		hookReplayFrame(t, "op-1", "completed", nil),

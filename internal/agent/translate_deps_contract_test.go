@@ -43,7 +43,7 @@ func TranslateRolesContractTest(t *testing.T, newRoles func(t *testing.T) *trans
 
 	t.Run("HookTrigger_unknown_hook_is_a_miss", func(t *testing.T) {
 		r := newRoles(t)
-		if trigger, ok := r.HookTriggers.HookTrigger("never-listed#hook-0"); ok {
+		if trigger, ok := r.HookTriggers.HookTrigger(translate.HookOperation{SessionID: "s1", HookID: "never-listed#hook-0", OperationID: "op-1"}); ok {
 			t.Errorf("HookTrigger(unlisted) = %q, want a miss", trigger)
 		}
 	})

@@ -225,7 +225,7 @@ func (t *Translator) handleChatInfo(ctx context.Context, chatID marotte.ChatID, 
 		return
 	}
 	if h := k.Hook; h != nil {
-		t.handleHookUpdate(ctx, chatID, FrameAttribution{}, h, k.subtask())
+		t.handleHookUpdate(ctx, chatID, FrameAttribution{SessionID: sessionID}, h, k.subtask())
 		return
 	}
 	if d := k.DisplayError; d != nil {

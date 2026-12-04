@@ -87,8 +87,8 @@ type projectedFacts struct {
 // concurrent use; one belongs to one in-flight `session/load`.
 type EntryProjection struct {
 	newID func() string
-	// hookTriggers names a replayed hook card's trigger as the live card's (handleHookUpdate); nil names none.
-	hookTriggers hookTriggers
+	// hookTriggers names a replayed hook card's trigger as its live operation's; nil names none.
+	hookTriggers observedHookTriggers
 	// prompt is the user row the next turn opens with, and its ID is the merge's
 	// rule-one key.
 	prompt *marotte.EntryPrompt
@@ -187,8 +187,14 @@ func NewEntryProjection(newID func() string, workDir string) *EntryProjection {
 	}
 }
 
-// WithHookTriggers names each replayed hook card's trigger from triggers, as the live translator does.
-func (p *EntryProjection) WithHookTriggers(triggers hookTriggers) *EntryProjection {
+// observedHookTriggers answers the trigger a live hook operation was named under. A slot's definition can change
+// after its operation ran, so the current definitions never name a replayed card.
+type observedHookTriggers interface {
+	ObservedHookTrigger(operationID string) (trigger string, ok bool)
+}
+
+// WithHookTriggers names each replayed hook card's trigger from the trigger its live operation was named under.
+func (p *EntryProjection) WithHookTriggers(triggers observedHookTriggers) *EntryProjection {
 	p.hookTriggers = triggers
 	return p
 }
@@ -789,7 +795,11 @@ type heldHook struct {
 // ingestHook files a hook's Hook fired card as the live path does (hookToolCall), in the open turn, else in the
 // next one to open.
 func (p *EntryProjection) ingestHook(h *hookUpdateBlock, lane string) {
-	wire := hookToolCall(h, p.frameTS(""), p.workDir, p.hookTriggers)
+	var trigger string
+	if p.hookTriggers != nil {
+		trigger, _ = p.hookTriggers.ObservedHookTrigger(h.OperationID)
+	}
+	wire := hookToolCall(h, p.frameTS(""), p.workDir, trigger)
 	hook := heldHook{call: marotte.EntryToolCallOf(&wire), lane: lane, hookID: h.HookID}
 	if p.cur == nil || p.closed {
 		p.heldHooks = append(p.heldHooks, hook)

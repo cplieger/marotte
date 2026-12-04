@@ -816,8 +816,9 @@ func TestReplayProjection_AReplayedHookCardNamesItsTrigger(t *testing.T) {
 	t.Parallel()
 	const chatID marotte.ChatID = "c1"
 	triggers := newInlineHookTriggers(&fakeHookList{hooks: []kasHook{listedHook("h1", "preToolUse")}})
-	// A lookup answers from the cache only: this first miss lists the workspace's hooks, as a live card before the reload did.
-	triggers.HookTrigger("h1")
+	// The live card named op-1's trigger before the reload.
+	triggers.refresh()
+	liveTrigger(triggers, "acp-1", "h1", "op-1")
 	rp := &replay{chats: noChats{}, projections: map[marotte.ChatID]*loadProjection{}, hookTriggers: triggers}
 	rp.OpenReplayProjection(t.Context(), chatID, "acp-1", nil)
 	hook, err := json.Marshal(map[string]any{

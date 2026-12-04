@@ -352,3 +352,22 @@ func TestHandleSessionInfoUpdate_SubagentHookInDelegateLane(t *testing.T) {
 		t.Fatalf("hook tool_call lanes = %q, want [sub-1]", lanes)
 	}
 }
+
+// A chat's hook frame asks for its trigger by the operation and the session it ran in, so each session's own hook
+// definitions name it.
+func TestHandleSessionInfoUpdate_AHookAsksForItsOperationsTrigger(t *testing.T) {
+	for name, attr := range map[string]FrameAttribution{
+		"chat": {SessionID: "sess_chat"},
+		"step": {Step: true, RunID: "wf_1", SessionID: "sess_step", NodePath: workflow.PathKey([]string{"wf_1", "build"})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base, _ := newEventCaptureDeps()
+			deps := &hookTriggerDeps{baseDeps: base}
+			New(rolesOf(deps)).HandleSessionInfoUpdate(t.Context(), "c1", mustJSON(t, hookUpdateFrame(t, "gate", hookStatusCompleted)), attr)
+			want := HookOperation{SessionID: attr.SessionID, HookID: "h1", OperationID: "op-1"}
+			if !slices.Equal(deps.asked, []HookOperation{want}) {
+				t.Errorf("trigger lookups = %+v, want %+v", deps.asked, want)
+			}
+		})
+	}
+}
