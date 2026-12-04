@@ -220,15 +220,20 @@ describe("a re-point to another chat", () => {
       throw new Error("no turn-map stack");
     }
     const connected: boolean[] = [];
-    const insert = stack.insertBefore.bind(stack);
-    stack.insertBefore = <T extends Node>(node: T, child: Node | null): T => {
-      connected.push(stack.isConnected);
-      return insert(node, child);
-    };
+    // On the prototype: reconcile calls Node.prototype.insertBefore on the stack, never the
+    // stack's own member.
+    const insert = Node.prototype.insertBefore;
+    function record<T extends Node>(this: Node, node: T, child: Node | null): T {
+      if (this === stack) {
+        connected.push(stack.isConnected);
+      }
+      return insert.call(this, node, child) as T;
+    }
+    const spy = vi.spyOn(Node.prototype, "insertBefore").mockImplementation(record);
     return {
       connected,
       stop: () => {
-        Reflect.deleteProperty(stack, "insertBefore");
+        spy.mockRestore();
       },
     };
   }
@@ -270,6 +275,7 @@ describe("a re-point to another chat", () => {
     seen.stop();
 
     expect(document.activeElement, "a re-point must not take focus off a row").toBe(link);
+    expect(seen.connected.length, "the new chat's rows were placed").toBeGreaterThan(0);
     expect(
       seen.connected.every((c) => c),
       "the focused stack stays in place",
