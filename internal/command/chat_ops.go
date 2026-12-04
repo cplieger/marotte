@@ -90,7 +90,7 @@ func cmdDeleteChat(ctx context.Context, mem *Membership, cmd *marotte.ClientComm
 	if len(cmd.Payload) > 0 && (json.Unmarshal(cmd.Payload, &p) != nil || namesNullCheck(cmd.Payload)) {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
-	if (p.SpecVersion == nil) != (p.CreatedAt == nil) {
+	if p.SpecVersion != nil && p.Record == nil {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
 	if !validCloseImpact(p.Impact) {
@@ -100,8 +100,8 @@ func cmdDeleteChat(ctx context.Context, mem *Membership, cmd *marotte.ClientComm
 		p.OpID = ""
 	}
 	var bot *BotDeleteCheck
-	if p.SpecVersion != nil {
-		bot = &BotDeleteCheck{CreatedAt: *p.CreatedAt, Version: *p.SpecVersion}
+	if p.Record != nil {
+		bot = &BotDeleteCheck{Record: *p.Record, Version: p.SpecVersion}
 	}
 	if err := mem.DeleteChatAndCloseTabs(ctx, cmd.ChatID, p.OpID, p.Impact, bot); err != nil {
 		return nil, err
@@ -117,7 +117,7 @@ func namesNullCheck(payload json.RawMessage) bool {
 		return false
 	}
 	for key, value := range keys {
-		if (strings.EqualFold(key, "spec_version") || strings.EqualFold(key, "created_at")) && string(value) == "null" {
+		if (strings.EqualFold(key, "spec_version") || strings.EqualFold(key, "record")) && string(value) == "null" {
 			return true
 		}
 	}

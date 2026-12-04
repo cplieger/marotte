@@ -31,12 +31,16 @@ import {
   republishWindowToolCalls,
   markWindowStale,
   setTurnOpen,
+  carriedLiveness,
+  forgetPageStatement,
+  thinkingOlderThan,
+  seatTurn,
 } from "./store.js";
 import { clearTurnState } from "./turn-teardown.js";
 import { newerRun } from "./run-order.js";
 import { framedSince, headerFrameMark } from "./header-frames.js";
 import { observeStamp } from "./subject-versions.js";
-import { stamp } from "./handshake-busy.js";
+import { stamp } from "./turn-liveness.js";
 import { mergeOpenTails } from "./open-tails.js";
 import { settleWorkflowMessages, turnsInOrder } from "./workflow-delivery.js";
 import type { Entry, OpenEntry, SubjectStamp } from "./wire/types.gen.js";
@@ -158,14 +162,18 @@ interface PageTurns {
  *  `TurnState` and every other entry appends at the `seq` it carries. An entry whose `seq` is
  *  not the next one, or naming a turn this page did not open, is a HOLE rather than an append at
  *  the wrong index. Idempotent by turn id. */
-function buildPageTurns(entries: readonly Entry[], open: readonly OpenEntry[]): PageTurns {
+function buildPageTurns(
+  entries: readonly Entry[],
+  open: readonly OpenEntry[],
+  at: number,
+): PageTurns {
   const turns = new Map<string, TurnState>();
   const order: string[] = [];
   const holes = new Map<string, number | undefined>();
   for (const e of entries) {
     if (e.kind === "turn_open") {
       if (!turns.has(e.turn)) {
-        turns.set(e.turn, { entries: [e], openEntries: new Map() });
+        turns.set(e.turn, seatTurn([e], at));
         order.push(e.turn);
       }
       continue;
@@ -573,8 +581,7 @@ async function readChatList(signal: AbortSignal | undefined): Promise<boolean> {
       // `store.ts` `derivedHasMore`, over the count the server just sent and whatever window is
       // carried over above.
       has_more: derivedHasMore(h.turn_count, existing?.turn_order.length ?? 0),
-      thinking: existing?.thinking ?? false,
-      ...(existing?.thinking_at !== undefined && { thinking_at: existing.thinking_at }),
+      ...carriedLiveness(existing),
       working_label: existing?.working_label ?? "Thinking",
       ...(existing?.steers !== undefined && { steers: existing.steers }),
       // Every OTHER client-only projection is a pure carry-over: the server sends none of them, so
@@ -583,10 +590,6 @@ async function readChatList(signal: AbortSignal | undefined): Promise<boolean> {
       // network recovery reaches this rebuild.
       ...(existing?.agent_status !== undefined && { agent_status: existing.agent_status }),
       ...(existing?.turn_dropped !== undefined && { turn_dropped: existing.turn_dropped }),
-      // The newest page's liveness statement and its stamp: a header states none, so the rebuild keeps both,
-      // and a reconcile's void line judges the stamp (`handshake-busy.ts`).
-      ...(existing?.turn_open !== undefined && { turn_open: existing.turn_open }),
-      ...(existing?.turn_open_at !== undefined && { turn_open_at: existing.turn_open_at }),
       // Residency describes the carried-over window of turns, so it travels with it: dropping it
       // here would make every reconnect read a loaded chat as never-loaded (or an evicted one as
       // fresh).
@@ -804,7 +807,7 @@ async function fetchPage(
     releaseLoad(chatID, controller);
     return ABORTED;
   }
-  const page = buildPageTurns(d.entries, d.open_entries);
+  const page = buildPageTurns(d.entries, d.open_entries, at);
   for (const e of d.entries) {
     const end = payloadOf(e, "job_ended");
     if (end !== undefined) {
@@ -843,21 +846,18 @@ async function fetchPage(
   // an older page fetch is a scroll-up, not an open.
   if (beforeTurnID === undefined) {
     session.draft = d.draft;
+    // A successful newest-page load is the ONE writer of `loaded`: the window is now the server's
+    // answer, so an activation may trust it. An older-page prepend extends an already-trusted
+    // window and asserts nothing new. Before the statement below, whose write replaces the row.
+    session.residency = "loaded";
     // The server's liveness statement, newest page ONLY, for the draft's reason. RECORDED in both
     // directions, and FORGOTTEN when the answer carries no statement, because a `true` left
     // standing would keep `turnLive` answering live off an answer nothing restates.
     if (d.live === undefined) {
-      if ((session.turn_open_at ?? 0) <= at) {
-        delete session.turn_open;
-        delete session.turn_open_at;
-      }
+      forgetPageStatement(session, at);
     } else {
       setTurnOpen(chatID, d.live, at);
     }
-    // A successful newest-page load is the ONE writer of `loaded`: the window is now the server's
-    // answer, so an activation may trust it. An older-page prepend extends an already-trusted
-    // window and asserts nothing new.
-    session.residency = "loaded";
   }
   // Every gap the walk found is MARKED and then asks for the range read for that turn alone, BEFORE
   // the repaint: the store's own order, so the window is stale in the same pass that renders what
@@ -880,7 +880,7 @@ async function fetchPage(
     }
     // A stated `live === false` covers the chat's WHOLE liveness, so it retracts a `thinking` this
     // client is holding for a turn that is over, unless a newer statement (a frame, a handshake) latched it.
-    if (d.live === false && (get(chatID)?.thinking_at ?? 0) < at) {
+    if (d.live === false && thinkingOlderThan(get(chatID), at)) {
       clearTurnState(chatID, at);
     }
   }
@@ -958,6 +958,7 @@ async function runTurnRange(chatID: string, turnID: string, afterSeq?: number): 
   // Released the moment it settles, before the seat: a read still counting itself keeps
   // `repairsPending` true so the window never returns to `loaded`, and the in-flight guard above
   // would swallow the second-gap re-ask the seat schedules.
+  const at = stamp();
   try {
     d = await apiGetTyped(path, decodeTurnRangeResponseLocal, controller.signal);
   } finally {
@@ -972,7 +973,7 @@ async function runTurnRange(chatID: string, turnID: string, afterSeq?: number): 
     console.warn(`turn range: no answer for ${chatID} ${turnID}`);
     return;
   }
-  applyTurnRange(chatID, turnID, d.entries, d.open_entries);
+  applyTurnRange(chatID, turnID, d.entries, d.open_entries, at);
   for (const stamp of d.subject) {
     observeStamp(stamp);
   }
@@ -987,6 +988,7 @@ function applyTurnRange(
   turnID: string,
   entries: readonly Entry[],
   open: readonly OpenEntry[],
+  at: number,
 ): void {
   const session = get(chatID);
   if (session === undefined) {
@@ -998,7 +1000,7 @@ function applyTurnRange(
     return;
   }
   const held = session.turns.get(turnID);
-  const state = held ?? { entries: [], openEntries: new Map<string, OpenEntry>() };
+  const state = held ?? seatTurn([], at);
   let applied = 0;
   for (const e of entries) {
     if (e.seq !== state.entries.length) {

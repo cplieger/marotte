@@ -491,6 +491,10 @@ type OutputStyle struct {
 // Chat is the persisted chat header, <dir>/<id>/chat.json; the transcript is the
 // entry log beside it.
 type Chat struct {
+	// Record is this record's identity, minted at creation and kept by every write (chat.Store.Mutate): a record made
+	// later at a deleted id has another, so a guarded delete names the record its confirm read. Empty on a record
+	// made before it existed.
+	Record        string `json:"record,omitempty"`
 	Name          string `json:"name"`
 	Model         string `json:"model,omitempty"`
 	ACPSessionID  string `json:"acp_session_id,omitempty"`
@@ -749,6 +753,7 @@ func (c *Chat) Header() ChatHeader {
 		Usage:               c.Usage,
 		CreatedAt:           c.CreatedAt,
 		UpdatedAt:           c.UpdatedAt,
+		Record:              c.Record,
 		TurnCount:           c.TurnCount,
 		PendingModel:        c.PendingModel,
 		PendingEffort:       c.PendingEffort,
@@ -830,6 +835,8 @@ func CapEffortForThinkingOff(level string, levels []SessionEffortLevel) string {
 
 // ChatHeader is the metadata-only view of a Chat; field order is fieldalignment's.
 type ChatHeader struct {
+	// Record mirrors Chat's, so History names a Bot's record from the list alone.
+	Record        string `json:"record,omitempty"`
 	Name          string `json:"name"`
 	Model         string `json:"model,omitempty"`
 	ACPSessionID  string `json:"acp_session_id,omitempty"`
@@ -884,6 +891,8 @@ func (h *ChatHeader) SessionChain() []string {
 // ResumableSession is one stored KAS session the previous-session picker offers (GET
 // /api/sessions). Field order is fieldalignment's.
 type ResumableSession struct {
+	// Record is a Bot row's Chat.Record, which a delete from History names when the Bot's setup cannot be read.
+	Record    string `json:"record,omitempty"`
 	SessionID string `json:"session_id"`
 	Title     string `json:"title"`
 	AgentMode string `json:"agent_mode,omitempty"`

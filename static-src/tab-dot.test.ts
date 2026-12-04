@@ -2809,7 +2809,9 @@ describe("a Bot row's meta follows its own turn", () => {
     await resetProjection();
     setSessions([]);
     mockApiGetTyped.mockReset();
-    (await import("./handshake-busy.js")).noteHandshake(true, []);
+    const liveness = await import("./turn-liveness.js");
+    liveness._resetForTest();
+    liveness.noteHandshake(true, []);
   });
 
   async function openBot(id: string): Promise<HTMLElement> {
@@ -2862,7 +2864,7 @@ describe("a Bot row's meta follows its own turn", () => {
   it("drops the time on a cold connect whose handshake names the background Bot busy", async () => {
     // A fresh device: the list GET is the Bot's only record, with no turn resident.
     const { loadList } = await import("./store-load.js");
-    const { noteHandshake } = await import("./handshake-busy.js");
+    const { noteHandshake } = await import("./turn-liveness.js");
     const bot = idleOnlyBot("b1").bot;
     mockApiGetTyped.mockResolvedValue({
       chats: [{ ...headerWithOutcome("b1", "completed"), bot }],
@@ -2885,7 +2887,7 @@ describe("a Bot row's meta follows its own turn", () => {
   });
 
   it("reads a newer handshake's busy fact over an old closed turn", async () => {
-    const { noteHandshake } = await import("./handshake-busy.js");
+    const { noteHandshake } = await import("./turn-liveness.js");
     setSessions([idleOnlyBot("b1")]);
     openTurnIn("b1", "t1");
     closeTurnIn("b1", "t1", 1, "completed");
@@ -2899,14 +2901,14 @@ describe("a Bot row's meta follows its own turn", () => {
   it("reads idle after a reconnect whose stated handshake no longer names the Bot", async () => {
     // The newest page said live before the gap; the new connection's stated handshake, newer, says idle.
     const { loadList } = await import("./store-load.js");
-    const { noteHandshake, voidBefore } = await import("./handshake-busy.js");
+    const { noteHandshake, drawGap } = await import("./turn-liveness.js");
     const bot = idleOnlyBot("b1").bot;
     setSessions([idleOnlyBot("b1")]);
     setTurnOpen("b1", true);
     const row = await openBot("b1");
     expect(metaOf(row), "the page said live").toBe("");
+    drawGap();
     noteHandshake(true, []);
-    voidBefore();
     mockApiGetTyped.mockResolvedValue({
       chats: [{ ...headerWithOutcome("b1", "completed"), bot }],
     });
@@ -2917,12 +2919,12 @@ describe("a Bot row's meta follows its own turn", () => {
 
   it("keeps a Bot busy when its page states live after the reconcile, across the list rebuild", async () => {
     const { loadList } = await import("./store-load.js");
-    const { noteHandshake, voidBefore } = await import("./handshake-busy.js");
+    const { noteHandshake, drawGap } = await import("./turn-liveness.js");
     const bot = idleOnlyBot("b1").bot;
     setSessions([idleOnlyBot("b1")]);
     setTurnOpen("b1", true);
     const row = await openBot("b1");
-    voidBefore();
+    drawGap();
     noteHandshake(false, []);
     setTurnOpen("b1", true);
     mockApiGetTyped.mockResolvedValue({
@@ -2930,11 +2932,11 @@ describe("a Bot row's meta follows its own turn", () => {
     });
     await loadList();
     await paint();
-    expect(metaOf(row), "the page's statement is newer than the reconcile").toBe("");
+    expect(metaOf(row), "the page's statement is newer than the gap").toBe("");
   });
 
   it("reads a page stated after a handshake over that handshake", async () => {
-    const { noteHandshake } = await import("./handshake-busy.js");
+    const { noteHandshake } = await import("./turn-liveness.js");
     setSessions([idleOnlyBot("b1")]);
     const row = await openBot("b1");
     noteHandshake(true, ["b1"]);

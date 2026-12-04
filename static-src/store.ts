@@ -2,7 +2,17 @@
 // are not, because a turn's entries carry per-entry and per-lane streaming signals
 // (store-signals.ts) that are finer-grained than a per-chat version signal.
 
-import { handshakeStatement, statementStamp, voidLine } from "./handshake-busy.js";
+import {
+  type Statement,
+  drawGap,
+  forgetChat,
+  frameStatement,
+  handshakeStatement,
+  noteFrame,
+  noteHandshake,
+  statementStamp,
+  voidLine,
+} from "./turn-liveness.js";
 import type {
   Session,
   ChatHeader,
@@ -507,11 +517,26 @@ export function isEmptyChat(s: Session | undefined): boolean {
   return s === undefined || (s.turn_count === 0 && s.turn_order.length === 0);
 }
 
-/** Write the chat's `thinking`, stamped `at` (`handshake-busy.ts`): an older write than the one held changes
- *  nothing, and a `true` drops the page's liveness statement only when that statement is not newer. */
+type LivenessFields = Pick<Session, "thinking" | "thinking_at" | "turn_open" | "turn_open_at">;
+/** The liveness fields, writable: `Session` declares them readonly so only this file's stamped setters write them. */
+type Liveness = { -readonly [K in keyof LivenessFields]: LivenessFields[K] };
+
+/** `s`'s liveness fields, for a stamped setter to write. */
+function liveness(s: Session): Liveness {
+  return s;
+}
+
+/** Write the chat's `thinking`, stamped `at` (`turn-liveness.ts`): an older write than the one held changes
+ *  nothing, a `true` older than the void line is ignored, a reaffirmation moves only the stamp, and a `true` drops
+ *  the page's liveness statement only when that statement is not newer. */
 export function setThinking(id: string, v: boolean, at = statementStamp()): void {
   const held = get(id);
-  if (held === undefined || (held.thinking_at ?? 0) > at) {
+  if (held === undefined || (held.thinking_at ?? 0) > at || (v && at < voidLine())) {
+    return;
+  }
+  if (held.thinking === v) {
+    // In place: the stamp orders later writes and paints nothing.
+    liveness(held).thinking_at = at;
     return;
   }
   stampActivity(id);
@@ -525,8 +550,8 @@ export function setThinking(id: string, v: boolean, at = statementStamp()): void
     if (v) {
       delete next.agent_status;
       if ((s.turn_open_at ?? 0) <= at) {
-        delete next.turn_open;
-        delete next.turn_open_at;
+        delete liveness(next).turn_open;
+        delete liveness(next).turn_open_at;
       }
       delete next.turn_dropped;
     }
@@ -537,7 +562,7 @@ export function setThinking(id: string, v: boolean, at = statementStamp()): void
 }
 
 /** Record the server's statement about whether this chat has a turn of its OWN open, stamped `at`
- *  (`handshake-busy.ts`): a statement older than the one held changes nothing. Written from the
+ *  (`turn-liveness.ts`): a statement older than the one held changes nothing. Written from the
  *  single-chat GET's `live` field (newest page only, stamped at the GET's start) and by the handler
  *  that settles a chat's turn; see `types.ts` `Session.turn_open`. */
 export function setTurnOpen(id: string, open: boolean, at = statementStamp()): void {
@@ -548,7 +573,7 @@ export function setTurnOpen(id: string, open: boolean, at = statementStamp()): v
   if (s.turn_open === open) {
     // A repeated statement moves only its stamp, with no churn of the session signal; the transcript fact
     // repaints what compares that stamp (the Bot row).
-    s.turn_open_at = at;
+    liveness(s).turn_open_at = at;
     scheduleMessages(id, "fact");
     return;
   }
@@ -581,19 +606,95 @@ export function turnLive(s: Session): boolean {
   return hasOpenTurn(s) || s.turn_open === true || statesNoLiveness(s);
 }
 
-/** Whether a Bot's own turn is in flight, for its sidebar row: an open resident turn, else the
- *  newer of the valid page statement (`turn_open`) and the valid handshake statement
- *  (`handshake-busy.ts`). The chat dot keeps `turnLive`. A tracked read of the handshake. */
+/** Whether a Bot's own turn is in flight, for its sidebar row: the newest valid statement among the page's
+ *  (`turn_open`), each resident open turn's (as of its seat), the frames' and the stated handshake's
+ *  (`turn-liveness.ts`), idle when none is valid. The only reader of those statements; the chat dot keeps
+ *  `turnLive`. A tracked read. */
 export function botTurnLive(s: Session): boolean {
-  if (hasOpenTurn(s)) {
-    return true;
+  const line = voidLine();
+  const said: (Statement | undefined)[] = [frameStatement(s.id), handshakeStatement(s.id)];
+  if (s.turn_open !== undefined) {
+    said.push({ busy: s.turn_open, at: s.turn_open_at ?? 0 });
   }
-  const said = handshakeStatement(s.id);
-  const at = s.turn_open_at ?? 0;
-  if (s.turn_open === undefined || at < voidLine() || (said !== undefined && said.at > at)) {
-    return said?.busy === true;
+  for (const state of s.turns.values()) {
+    if (state.closeAt === undefined) {
+      said.push({ busy: true, at: state.seated_at ?? 0 });
+    }
   }
-  return s.turn_open;
+  let newest: Statement | undefined;
+  for (const one of said) {
+    if (one !== undefined && one.at >= line && (newest === undefined || one.at > newest.at)) {
+      newest = one;
+    }
+  }
+  return newest?.busy === true;
+}
+
+/** A frame of `id`'s own turn: an entry states it busy and latches `thinking`. */
+export function stateTurnBusy(id: string): void {
+  noteFrame(id, true);
+  setThinking(id, true);
+}
+
+/** A resident turn seated from `entries` by evidence stamped `at` (`TurnState.seated_at`). */
+export function seatTurn(entries: Entry[], at: number): TurnState {
+  return { entries, openEntries: new Map(), seated_at: at };
+}
+
+/** A `turn_opened` frame states `id`'s own turn busy; the turn's first entry latches `thinking`. */
+export function stateTurnOpened(id: string): void {
+  noteFrame(id, true);
+}
+
+/** A frame stating `id`'s own turn over: its last close or the server's idle edge. */
+export function stateTurnIdle(id: string): void {
+  noteFrame(id, false);
+}
+
+/** A `connected` frame's handshake (`turn-liveness.ts` `noteHandshake`). */
+export function stateHandshake(stated: boolean, ids: Iterable<string>): void {
+  noteHandshake(stated, ids);
+}
+
+/** A gap in this tab's frame delivery at `at` (now when omitted): answers the void line. */
+export function drawLivenessGap(at?: number): number {
+  return drawGap(at);
+}
+
+/** Whether `s`'s `thinking` is latched and older than `line`. */
+export function thinkingBefore(s: Session, line: number): boolean {
+  return s.thinking && (s.thinking_at ?? 0) < line;
+}
+
+/** `id` was deleted: no later row of the id inherits what was said of it. */
+export function forgetLiveness(id: string): void {
+  forgetChat(id);
+}
+
+/** A newest page that omitted `live`, stamped `at`, withdraws its own statement from row `s` in place, unless a
+ *  newer one is held; the page's repaint follows. */
+export function forgetPageStatement(s: Session, at: number): void {
+  if ((s.turn_open_at ?? 0) <= at) {
+    delete liveness(s).turn_open;
+    delete liveness(s).turn_open_at;
+  }
+}
+
+/** Whether a newest page stamped `at` may clear row `s`'s `thinking`: no newer statement latched it. */
+export function thinkingOlderThan(s: Session | undefined, at: number): boolean {
+  return (s?.thinking_at ?? 0) < at;
+}
+
+/** The liveness a row rebuild carries from the row it replaces: a header states none. */
+export function carriedLiveness(
+  existing: Session | undefined,
+): Pick<Session, "thinking" | "thinking_at" | "turn_open" | "turn_open_at"> {
+  return {
+    thinking: existing?.thinking ?? false,
+    ...(existing?.thinking_at !== undefined && { thinking_at: existing.thinking_at }),
+    ...(existing?.turn_open !== undefined && { turn_open: existing.turn_open }),
+    ...(existing?.turn_open_at !== undefined && { turn_open_at: existing.turn_open_at }),
+  };
 }
 
 /** Which chat's log holds this turn, or "" when no resident window does. The digest's
@@ -1074,7 +1175,7 @@ export function openTurn(chatID: string, entry: Entry): void {
   }
   stampActivity(chatID);
   noteResidentMutation(s);
-  s.turns.set(entry.turn, { entries: [entry], openEntries: new Map() });
+  s.turns.set(entry.turn, seatTurn([entry], statementStamp()));
   s.turn_order.push(entry.turn);
   // `turn_open.n` IS the session-absolute count of turns, so the newest one restates the header's
   // `turn_count`; `max` because an older page's turns arrive with lower ordinals.

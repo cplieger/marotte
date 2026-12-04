@@ -649,6 +649,9 @@ type ModeChangedPayload struct {
 	ModeID string `json:"mode_id"`
 }
 
+// TurnIdlePayload is the payload for type="turn_idle"; the envelope's chat id names the chat.
+type TurnIdlePayload struct{}
+
 // ChatDeletedPayload is the payload for type="chat_deleted".
 type ChatDeletedPayload struct {
 	ID string `json:"id"`

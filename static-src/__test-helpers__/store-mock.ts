@@ -7,7 +7,7 @@ import { vi } from "vitest";
 import { computed, SignalMap, type Signal } from "@cplieger/reactive";
 
 import type { Session } from "../types.js";
-import type { ToolStatus } from "../wire/types.gen.js";
+import type { Entry, ToolStatus } from "../wire/types.gen.js";
 
 // A REAL SignalMap: consumers subscribe to the returned signal, so a vi.fn() crashes the first
 // suite whose graph wires an effect at import time.
@@ -59,7 +59,25 @@ export const storeMock = {
   isEmptyChat: vi.fn(() => false),
   setThinking: vi.fn(),
   setTurnOpen: vi.fn(),
-  // The Bot row's read: the log, else the page statement; the mock has no handshake.
+  // The liveness statements are no-ops: the mock has no clock, handshake or frame statements.
+  stateTurnBusy: vi.fn(),
+  stateTurnOpened: vi.fn(),
+  stateTurnIdle: vi.fn(),
+  stateHandshake: vi.fn(),
+  drawLivenessGap: vi.fn(() => 0),
+  thinkingBefore: vi.fn(() => false),
+  forgetLiveness: vi.fn(),
+  forgetPageStatement: vi.fn(),
+  thinkingOlderThan: vi.fn(() => false),
+  carriedLiveness: vi.fn((existing: Session | undefined) => ({
+    thinking: existing?.thinking ?? false,
+  })),
+  seatTurn: vi.fn((entries: Entry[], at: number) => ({
+    entries,
+    openEntries: new Map(),
+    seated_at: at,
+  })),
+  // The Bot row's read: an open resident turn, else the page statement; the mock has no other statements.
   botTurnLive: vi.fn(
     (s: Session) =>
       [...s.turns.values()].some((t) => t.closeAt === undefined) || s.turn_open === true,

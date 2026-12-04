@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RevalidateContext, TabRevalidateContext, WorkerHost } from "@cplieger/sse";
 
-import { BUS_PAGE_RESUMED, BUS_RECONCILE, onBus } from "./bus.js";
+import { BUS_FRAME_GAP, BUS_PAGE_RESUMED, BUS_RECONCILE, onBus } from "./bus.js";
 import { queueFrame } from "./frame-dispatch.js";
-import { stamp, statementStamp } from "./handshake-busy.js";
+import { stamp, statementStamp } from "./turn-liveness.js";
 import { reopenReads, stopReads } from "./read-gate.js";
 import {
   adoptPushSubscription,
@@ -405,43 +405,46 @@ describe("following the profile's persisted tag", () => {
   });
 });
 
-describe("which reconcile keeps the latest connection's handshake", () => {
+// Only a gap in this tab's own frame delivery draws the own-turn void line (redesign note "Bot turn liveness").
+describe("which lifecycle records are a frame-delivery gap", () => {
   const connectedFrame = {
     type: "connected",
     chat_id: "",
     payload: { build: "", busy_stated: true, live_runs_stated: true, live_runs_version: "1" },
   };
-  async function connected(): Promise<void> {
-    const conn = await connect();
+  let gaps: number[] = [];
+  let off: () => void = () => undefined;
+  beforeEach(() => {
+    gaps = [];
+    off = onBus(BUS_FRAME_GAP, ({ at }) => {
+      gaps.push(at);
+    });
+  });
+  afterEach(() => {
+    off();
+  });
+
+  it("draws the line at a non-resumed hello, before that connection's handshake", async () => {
+    let handshakeAt = 0;
+    init(
+      (evt) => {
+        if (evt.type === "connected") {
+          handshakeAt = statementStamp();
+        }
+      },
+      () => undefined,
+    );
+    await until(() => scripted.connections.length === 1, "the first connection");
+    const conn = scripted.connections[0];
+    conn?.hello();
     markHydrated();
     conn?.frame(connectedFrame);
-    await until(() => seen.some((e) => e.type === "connected"), "the connected frame");
-  }
-  async function keeps(over: Partial<TabRevalidateContext> = {}): Promise<boolean | undefined> {
-    let kept: boolean | undefined;
-    const unsub = onBus(BUS_RECONCILE, ({ keepsConnection }) => {
-      kept = keepsConnection;
-    });
-    try {
-      await _tabRevalidateForTest(tabCtx({ cause: "hello", generation: 1, full: true, ...over }));
-    } finally {
-      unsub();
-    }
-    return kept;
-  }
-
-  it("keeps it for the connection's hello run reaching the tab after its connected frame", async () => {
-    await connected();
-    expect(await keeps()).toBe(true);
+    await until(() => handshakeAt > 0, "the connected frame");
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toBeLessThan(handshakeAt);
   });
 
-  it("keeps it no longer on a second run of that connection, a port repair", async () => {
-    await connected();
-    await keeps();
-    expect(await keeps()).toBe(false);
-  });
-
-  it("keeps nothing for a hello run after a resumed hello", async () => {
+  it("draws none at a resumed hello, whose frames the server replays", async () => {
     init(
       (evt) => {
         seen.push(evt);
@@ -454,43 +457,46 @@ describe("which reconcile keeps the latest connection's handshake", () => {
     markHydrated();
     conn?.frame(connectedFrame);
     await until(() => seen.some((e) => e.type === "connected"), "the connected frame");
-    expect(await keeps()).toBe(false);
+    expect(gaps).toEqual([]);
   });
 
-  it("keeps nothing for a later hello run when the connection's own run reached the tab under a wake's cause", async () => {
-    // The stream's queue can hand a queued hello slot a later wake's cause.
-    await connected();
-    expect(await keeps({ cause: "online", full: false, changed: [], removed: [] })).toBe(undefined);
-    expect(await keeps()).toBe(false);
-  });
-
-  it("keeps nothing after the host repaired this tab's port: the repair forfeits the keep", async () => {
-    await connected();
-    _lifecycleForTest({ kind: "port_repaired" });
-    expect(await keeps()).toBe(false);
-  });
-
-  it("keeps nothing for the host's must_refetch, a full run carrying the digest's verdict", async () => {
-    await connected();
-    expect(await keeps({ changed: [], removed: [] })).toBe(false);
-  });
-
-  it.each(["worker_spawned", "worker_recovered", "worker_unavailable"] as const)(
-    "forgets what a connected frame owed when the seat changes (%s): the new seat counts its own generations",
-    async (kind) => {
-      await connected();
-      _lifecycleForTest(kind === "worker_unavailable" ? { kind, cause: "silent" } : { kind });
-      expect(await keeps()).toBe(false);
-    },
-  );
-
-  it("keeps nothing for a hello run that reached the tab before its connected frame", async () => {
-    const conn = await connect();
+  it("draws none at any revalidation run, whatever its cause, verdict or order", async () => {
+    await connect();
     markHydrated();
-    expect(await keeps()).toBe(false);
-    conn?.frame(connectedFrame);
-    await until(() => seen.some((e) => e.type === "connected"), "the connected frame");
-    expect(await keeps(), "the connection's run already ran").toBe(false);
+    gaps = [];
+    for (const over of [
+      { cause: "hello" as const, full: true },
+      { cause: "pageshow" as const, full: true },
+      { cause: "hello" as const, full: true, changed: [], removed: [] },
+      { cause: "online" as const, full: false, changed: [], removed: [] },
+    ]) {
+      await _tabRevalidateForTest(tabCtx(over));
+    }
+    expect(gaps).toEqual([]);
+  });
+
+  it.each([
+    { kind: "worker_spawned" },
+    { kind: "worker_recovered" },
+    { kind: "worker_unavailable", cause: "silent" },
+    { kind: "bad_cursor", id: "x" },
+  ] as const)("draws the line at $kind", (ev) => {
+    _lifecycleForTest(ev);
+    expect(gaps).toHaveLength(1);
+  });
+
+  it("draws none at a rejected frame, whose subject the stream re-reads", () => {
+    _lifecycleForTest({ kind: "frame_rejected", type: "entry_appended", error: new Error("bad") });
+    expect(gaps).toEqual([]);
+  });
+
+  it("draws the line at port_repaired and reconnects, so a handshake restates every chat", async () => {
+    await connect();
+    markHydrated();
+    gaps = [];
+    _lifecycleForTest({ kind: "port_repaired" });
+    expect(gaps).toHaveLength(1);
+    await until(() => scripted.connections.length === 2, "the reconnect");
   });
 
   it("stamps a frame on arrival, before its handler runs", async () => {

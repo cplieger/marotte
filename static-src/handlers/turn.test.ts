@@ -21,7 +21,7 @@ import {
   appendEntry,
 } from "../store.js";
 import { composerDraft, dropComposerState } from "../composer-state.js";
-import { noteHandshake } from "../handshake-busy.js";
+import { frameStatement, noteHandshake } from "../turn-liveness.js";
 import type { Session } from "../types.js";
 import type { Entry, EntryTurnClose } from "../wire/types.gen.js";
 import type * as ApiClient from "../api-client.js";
@@ -423,6 +423,13 @@ describe("turn_closed side effects", () => {
     fireClose("chat-1");
     const s = get("chat-1");
     expect(s !== undefined && botTurnLive(s)).toBe(false);
+  });
+
+  // Kept by chat id: a Bot row that appears later still reads the close over the older handshake.
+  it("states the chat idle for a row that does not exist yet", () => {
+    noteHandshake(true, ["chat-9"]);
+    fireClose("chat-9");
+    expect(frameStatement("chat-9")?.busy).toBe(false);
   });
 
   // The set of turns changed, so the rail re-reads its session-wide index — including

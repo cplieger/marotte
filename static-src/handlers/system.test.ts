@@ -30,7 +30,7 @@ import {
 } from "../workspace.js";
 import { settingsPayload } from "../__test-helpers__/settings.js";
 import { IDLE_RUN } from "../run-order.js";
-import { handshakeBusy } from "../handshake-busy.js";
+import { handshakeStatement, stamp, _resetForTest as resetLiveness } from "../turn-liveness.js";
 import { liveRunsForChat, registerLiveRunObserver, runChatID } from "../run-store.js";
 import { nextRunsVersion } from "../__test-helpers__/live-runs.js";
 import type { Session } from "../types.js";
@@ -192,6 +192,7 @@ vi.mock("../bus.js", async (importOriginal) => {
       busHandlers.set(event, handler);
     }),
     BUS_RECONCILE: "transport:reconcile",
+    BUS_FRAME_GAP: "transport:gap",
     BUS_PAGE_RESUMED: "page:resumed",
     BUS_ENGINE_READY: "engine:ready",
   });
@@ -299,10 +300,18 @@ function entryIDs(chatID: string, turnID = "t1"): string[] {
   return (get(chatID)?.turns.get(turnID)?.entries ?? []).map((e) => e.id);
 }
 
-function fireReconcile(cause = "full:hello", keepsConnection = false): AbortSignal {
+function fireReconcile(cause = "full:hello"): AbortSignal {
   const signal = new AbortController().signal;
-  busHandlers.get("transport:reconcile")?.({ cause, signal, keepsConnection });
+  busHandlers.get("transport:reconcile")?.({ cause, signal });
   return signal;
+}
+
+function fireGap(at = stamp()): void {
+  busHandlers.get("transport:gap")?.({ at });
+}
+
+function handshakeBusy(id: string): boolean {
+  return handshakeStatement(id)?.busy === true;
 }
 
 function fireResume(): void {
@@ -322,6 +331,7 @@ beforeEach(() => {
   setSessions([]);
   resetWorkspace();
   resetVersions();
+  resetLiveness();
 });
 
 // The handshake alone states the workspace root (workspace.ts needs it for relative paths);
@@ -487,51 +497,40 @@ describe("what the handshake says of a chat's own turn", () => {
     expect(handshakeBusy("b1")).toBe(true);
   });
 
-  // A reconcile voids what came before its line. Only the SharedWorker hello run of the latest connection, reaching
-  // the tab after that connection's connected frame, keeps the frame (the adapter decides `keepsConnection`).
-  describe("where a reconcile draws its void line", () => {
-    it("drops the old connection's facts on a reconcile before the new hello", () => {
+  // Only a gap in this tab's frame delivery voids a statement (redesign note "Bot turn liveness").
+  describe("where the void line is drawn", () => {
+    it("drops the old connection's facts at a gap, and an unstated handshake after it restates nothing", () => {
       fireConnected({ busy_chats: ["b1"] });
-      fireReconcile("full:hello");
+      fireGap();
       expect(handshakeBusy("b1")).toBe(false);
       fireConnected({ busy_stated: false, busy_chats: [] });
       expect(handshakeBusy("b1"), "an unstated hello restates nothing").toBe(false);
     });
 
-    it("drops the old connection's facts on the new connection's run after an unstated hello", () => {
-      fireConnected({ busy_chats: ["b1"] });
-      fireConnected({ busy_stated: false, busy_chats: [] });
-      fireReconcile("full:hello", true);
-      expect(handshakeBusy("b1")).toBe(false);
-    });
-
-    it("keeps the new connection's stated facts through that connection's own run", () => {
-      fireConnected({ busy_chats: ["b1"] });
+    it("keeps the connection's own handshake, which follows its gap, through every reconcile", () => {
+      fireGap();
       fireConnected({ busy_chats: ["b2"] });
-      fireReconcile("full:hello", true);
-      expect(handshakeBusy("b2")).toBe(true);
-      expect(handshakeBusy("b1")).toBe(false);
+      for (const cause of ["full:hello", "must_refetch", "full:visible", "full:hello"]) {
+        fireReconcile(cause);
+        expect(handshakeBusy("b2"), cause).toBe(true);
+      }
     });
 
-    it("voids every fact on a must_refetch, whatever the epoch", () => {
-      fireConnected({ busy_chats: ["b1"] });
-      fireReconcile("must_refetch");
-      expect(handshakeBusy("b1")).toBe(false);
-    });
-
-    it("voids the facts on a port repair, a second run of the same connection", () => {
-      fireConnected({ busy_chats: ["b1"] });
-      fireReconcile("full:hello", true);
-      expect(handshakeBusy("b1")).toBe(true);
-      fireReconcile("full:hello");
-      expect(handshakeBusy("b1")).toBe(false);
-    });
-
-    it("clears a thinking latched after the connection on a port repair", () => {
-      fireConnected({ busy_chats: [] });
-      setSessions([makeSession("a")]);
+    it("clears a thinking latched before the gap, and keeps one latched after it", () => {
+      setSessions([makeSession("a"), makeSession("b")]);
       setThinking("a", true);
-      fireReconcile("full:hello");
+      fireGap();
+      setThinking("b", true);
+      fireReconcile();
+      expect(get("a")?.thinking).toBe(false);
+      expect(get("b")?.thinking).toBe(true);
+    });
+
+    it("ignores a thinking stamped before the gap that is written after it", () => {
+      setSessions([makeSession("a")]);
+      const before = stamp();
+      fireGap();
+      setThinking("a", true, before);
       expect(get("a")?.thinking).toBe(false);
     });
   });
@@ -584,16 +583,11 @@ describe("the connect handshake adopts the live-run inventory off the frame", ()
 });
 
 describe("BUS_RECONCILE handler", () => {
-  it("clears the thinking flag on every session", () => {
-    setSessions([
-      makeSession("a", { thinking: true }),
-      makeSession("b", { thinking: false }),
-      makeSession("c", { thinking: true }),
-    ]);
+  it("leaves every thinking latch to the frame gap", () => {
+    setSessions([makeSession("a")]);
+    setThinking("a", true);
     fireReconcile();
-    expect(get("a")?.thinking).toBe(false);
-    expect(get("b")?.thinking).toBe(false);
-    expect(get("c")?.thinking).toBe(false);
+    expect(get("a")?.thinking).toBe(true);
   });
 
   it("reloads the header list", () => {
@@ -753,7 +747,7 @@ describe("BUS_RECONCILE handler", () => {
       makeSession("b", { thinking: true, turn_open: true }),
     ]);
 
-    fireReconcile();
+    fireGap();
 
     expect(get("a")?.thinking, "this client's memory of a stream, gone").toBe(false);
     expect(get("a")?.last_turn_outcome, "the server's verdict, untouched").toBe("completed");
@@ -1130,11 +1124,12 @@ describe("mode_changed handler", () => {
 
 // The gap door and the turn_closed door share one core: clear `thinking`, repaint the tab dot.
 
-describe("the reconcile runs the shared turn teardown", () => {
+describe("the gap runs the shared turn teardown, the reconcile the rail drop", () => {
   it("reaches every chat, and asks for no per-chat rail read", () => {
     setSessions([makeSession("chat-1", { thinking: true }), makeSession("chat-2")]);
     setActive("");
 
+    fireGap();
     fireReconcile();
 
     expect(get("chat-1")?.thinking).toBe(false);

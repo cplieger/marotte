@@ -2,7 +2,7 @@
 // sidebar History section's closed rows share, so both ask the same question and send the same delete.
 
 import { loadBotSetup } from "./actions/bots.js";
-import { deleteChat as deleteChatAction, loadSessions } from "./actions/chat.js";
+import { type DeleteGuard, deleteChat as deleteChatAction, loadSessions } from "./actions/chat.js";
 import { retryNetwork } from "./actions/index.js";
 import { serverImpactOf } from "./actions/close-impact.js";
 import { deleteStopsWork } from "./close-busy.js";
@@ -47,14 +47,34 @@ function botHoldings(setup: BotSetup | null): string {
     : ` Deleting removes this Bot's ${String(rules)} ${rules === 1 ? "rule" : "rules"} and anything in its memory folder${file}.`;
 }
 
-/** What the confirm says about the runs the chat launched; `null` is an inventory that could not be read. */
+/** What the confirm says about the runs the chat launched: every one, a later launch included, with the count the
+ *  inventory read as observed; `null` is an inventory that could not be read. */
 function runsLine(runCount: number | null): string {
   if (runCount === null) {
     return " It also deletes every workflow run it started, which marotte could not list.";
   }
-  return runCount === 0
-    ? ""
-    : ` It also deletes the ${runCount === 1 ? "workflow run" : `${String(runCount)} workflow runs`} it started.`;
+  return ` It also deletes every workflow run it started, ${runCount === 0 ? "none" : String(runCount)} when last listed.`;
+}
+
+/** A Bot's setup read: the setup, a definitive 404 (no Bot at the id), or a failure that says nothing. */
+type SetupRead =
+  | { readonly kind: "read"; readonly setup: BotSetup }
+  | { readonly kind: "gone" }
+  | { readonly kind: "failed" };
+
+async function readSetup(id: string): Promise<SetupRead> {
+  const outcome = await loadBotSetup.dispatch(id).outcome;
+  if (outcome.status === "success") {
+    return { kind: "read", setup: outcome.value };
+  }
+  return outcome.status === "error" && outcome.error.status === 404
+    ? { kind: "gone" }
+    : { kind: "failed" };
+}
+
+function deletedElsewhere(chatID: string): false {
+  actionNotice(chatID, "This Bot was deleted elsewhere, so nothing was deleted.", "error");
+  return false;
 }
 
 /** The name a Bot's confirm uses: the setup's, read with the version the delete sends, else the row's. */
@@ -66,17 +86,19 @@ function nameOf(setup: BotSetup | null, title: string): string {
  * Ask, then run `delete_chat`: the chat file, its `runCount` runs (`null` when they could not be listed), its KAS
  * session chain, and the chat tabs under its tabs, whose work the confirm names. For a Bot (`bot`), the confirm
  * also names its rules and notes folder from `GET /api/bots/{id}/setup`, without numbers when that read fails,
- * since History's Delete is the only way to remove a Bot. Not recoverable. True when gone; `onGone` also runs when
- * a later Retry deletes it.
+ * since History's Delete is the only way to remove a Bot. A Bot's delete names `record`, the row's `Chat.Record`,
+ * through every re-ask and Retry, so it never removes another record at the id. Not recoverable. True when gone;
+ * `onGone` also runs when a later Retry deletes it.
  */
 export function confirmDeleteChat(
   chatID: string,
   title: string,
   runCount: number | null,
   bot: boolean,
+  record: string,
   onGone: () => void = () => undefined,
 ): Promise<boolean> {
-  return askDelete(beginHistoryDelete(), { chatID, title, bot, onGone }, runCount);
+  return askDelete(beginHistoryDelete(), { chatID, title, bot, record, onGone }, runCount);
 }
 
 /** `confirmDeleteChat` for a caller holding no run list: reads `/api/sessions` for the runs the
@@ -94,7 +116,8 @@ export async function deleteClosedChat(
   }
   const runCount =
     listed.runs_state === "unavailable" ? null : (runsLaunched(listed.runs).get(chatID) ?? 0);
-  return askDelete(intent, { chatID, title, bot, onGone }, runCount);
+  const record = listed.sessions.find((s) => s.chat_id === chatID)?.record ?? "";
+  return askDelete(intent, { chatID, title, bot, record, onGone }, runCount);
 }
 
 /** The chat a Delete press is about. */
@@ -102,14 +125,23 @@ interface Target {
   readonly chatID: string;
   readonly title: string;
   readonly bot: boolean;
+  /** The row's `Chat.Record`, "" for one made before records had one; a Bot's delete is pinned to it. */
+  readonly record: string;
   readonly onGone: () => void;
 }
 
-/** What the delete sends: the work its confirm named and, for a Bot whose setup was read, the record and spec
- *  version that read came from. */
+/** What the delete sends: the work its confirm named, the setup that confirm showed (null when its read failed),
+ *  and for a Bot the guard: the target's record, at that setup's spec version when it was read. */
 interface Named {
   readonly impact: CloseImpact;
   readonly setup: BotSetup | null;
+  readonly guard?: DeleteGuard;
+}
+
+/** A Bot's guard: `record` alone, or at the spec version of the setup the confirm showed. */
+function guardOf(record: string, setup: BotSetup | null): DeleteGuard {
+  const version = setup?.bot?.spec_version;
+  return version === undefined ? { record } : { record, specVersion: version };
 }
 
 async function askDelete(
@@ -117,9 +149,17 @@ async function askDelete(
   target: Target,
   runCount: number | null,
 ): Promise<boolean> {
-  const setup = target.bot ? await loadBotSetup.dispatch(target.chatID) : null;
+  const read = target.bot ? await readSetup(target.chatID) : null;
   if (!intent.current()) {
     return false;
+  }
+  if (read?.kind === "gone") {
+    return deletedElsewhere(target.chatID);
+  }
+  const setup = read?.kind === "read" ? read.setup : null;
+  if (setup !== null && setup.record !== target.record) {
+    // The row the person pressed is another record than the one at the id now.
+    return deletedElsewhere(target.chatID);
   }
   const name = nameOf(setup, target.title);
   const holdings = target.bot ? botHoldings(setup) : "";
@@ -132,7 +172,10 @@ async function askDelete(
     confirmLabel: "Delete",
     variant: "destructive",
   });
-  return ok && intent.current() && deleteChatAsked(intent, target, { impact: stops.impact, setup });
+  const named: Named = target.bot
+    ? { impact: stops.impact, setup, guard: guardOf(target.record, setup) }
+    : { impact: stops.impact, setup };
+  return ok && intent.current() && deleteChatAsked(intent, target, named);
 }
 
 /** Send the delete with what the confirm named. A stale confirm (another device changed what the delete stops in
@@ -147,13 +190,10 @@ async function deleteChatAsked(
   let named = first;
   for (;;) {
     const sent = named;
-    const bot = sent.setup?.bot;
     const args = {
       id: target.chatID,
       impact: sent.impact,
-      ...(bot === undefined || bot === null || sent.setup === null
-        ? {}
-        : { specVersion: bot.spec_version, createdAt: sent.setup.created_at }),
+      ...(sent.guard === undefined ? {} : { guard: sent.guard }),
     };
     const outcome = await deleteChatAction.dispatch(args).outcome;
     if (outcome.status !== "error") {
@@ -167,17 +207,16 @@ async function deleteChatAsked(
       return false;
     }
     if (outcome.error.code === CHAT_REPLACED) {
-      actionNotice(
-        target.chatID,
-        "This Bot was deleted elsewhere, so nothing was deleted.",
-        "error",
-      );
-      return false;
+      return deletedElsewhere(target.chatID);
     }
     if (outcome.error.code === BOT_CHANGED) {
-      const setup = await loadBotSetup.dispatch(target.chatID);
+      const read = await readSetup(target.chatID);
       if (!intent.current()) {
         return false;
+      }
+      const setup = read.kind === "read" ? read.setup : null;
+      if (read.kind === "gone" || (setup !== null && setup.record !== target.record)) {
+        return deletedElsewhere(target.chatID);
       }
       const yes = await confirm({
         title: `Delete "${nameOf(setup, target.title)}" anyway?`,
@@ -188,7 +227,8 @@ async function deleteChatAsked(
       if (!yes || !intent.current()) {
         return false;
       }
-      named = { impact: sent.impact, setup };
+      // A failed re-read keeps the record and drops the version the person no longer saw.
+      named = { impact: sent.impact, setup, guard: guardOf(target.record, setup) };
       continue;
     }
     const server = serverImpactOf(outcome.error);
@@ -224,6 +264,6 @@ async function deleteChatAsked(
     if (!yes || !intent.current()) {
       return false;
     }
-    named = { impact: again.impact, setup: sent.setup };
+    named = { ...sent, impact: again.impact };
   }
 }

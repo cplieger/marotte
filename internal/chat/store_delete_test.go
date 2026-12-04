@@ -2,6 +2,8 @@ package chat
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"sync"
@@ -62,5 +64,60 @@ func TestDelete_ASessionRecordedConcurrentlyIsInItsChainOrRefused(t *testing.T) 
 				t.Fatalf("Delete(%s) chain = %v, missing %s that a concurrent write recorded (recorded %v)", chatID, chain, sid, recorded)
 			}
 		}
+	}
+}
+
+// A conditional delete names a record its caller read; with no header at the id there is no such record, so it
+// removes nothing, not even the files a header-less directory holds, and says the record is absent.
+func TestDeleteIf_AMissingHeaderRemovesNothingAndAnswersAbsent(t *testing.T) {
+	s, b := newTestStore(t)
+	dir, err := s.pathFor("c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	survivor := filepath.Join(dir, "transcript.jsonl")
+	if err := os.WriteFile(survivor, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.reset()
+
+	_, deleted, err := s.DeleteIf(t.Context(), "c1", func(*marotte.Chat) bool { return true })
+
+	if deleted || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("DeleteIf = deleted %v, %v; want not deleted and os.ErrNotExist", deleted, err)
+	}
+	if _, err := os.Stat(survivor); err != nil {
+		t.Errorf("the header-less directory's file was removed: %v", err)
+	}
+	if len(b.events) != 0 {
+		t.Errorf("a refused delete broadcast %+v", b.events)
+	}
+}
+
+// A record's identity is minted at creation and kept by every write, so a record made later at a deleted id has
+// another, whatever the clock says.
+func TestMutate_MintsARecordIdentityNoWriteMoves(t *testing.T) {
+	s, _ := newTestStore(t)
+	if _, err := s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true }); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := s.Get(t.Context(), "c1")
+	if first.Record == "" {
+		t.Fatal("a created record has no identity")
+	}
+	if _, err := s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Record = "r-forged"; return true }); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := s.Get(t.Context(), "c1"); again.Record != first.Record {
+		t.Errorf("a write moved the identity to %q, want %q", again.Record, first.Record)
+	}
+	if _, err := s.Mutate(t.Context(), "c2", func(c *marotte.Chat, _ bool) bool { c.Name = "B"; return true }); err != nil {
+		t.Fatal(err)
+	}
+	if other, _ := s.Get(t.Context(), "c2"); other.Record == first.Record {
+		t.Errorf("two records share the identity %q", first.Record)
 	}
 }

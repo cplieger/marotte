@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -17,6 +18,29 @@ func Main(m *testing.M) int {
 
 // realHomeEnv carries the developer's own home into any child test process, for Set's refusal.
 const realHomeEnv = "MAROTTE_TESTHOME_REAL"
+
+// tempRoot is where a temporary home may live; a test of the refusal points it elsewhere.
+var tempRoot = os.TempDir
+
+// homeKey is the variable a home resolves from first; homeKeys are every one it can resolve from.
+const (
+	homeKey    = "HOME"
+	profileKey = "USERPROFILE"
+	kiroKey    = "KIRO_HOME"
+)
+
+var homeKeys = []string{homeKey, profileKey, kiroKey}
+
+// CheckEnv fails t when a child process's env names a home, or a home's .kiro, inside the developer's own, as Set
+// would refuse it: for a test that hands a spawned process an environment of its own.
+func CheckEnv(t testing.TB, env []string) {
+	t.Helper()
+	for _, kv := range env {
+		if key, value, ok := strings.Cut(kv, "="); ok && slices.Contains(homeKeys, key) {
+			refuseVar(t, key, value)
+		}
+	}
+}
 
 // realHome is the developer's own home, read once at Run before HOME moves, so a test that empties its environment
 // still has it.
@@ -43,13 +67,13 @@ func Run(run func() int) int {
 			_ = os.Setenv(realHomeEnv, own)
 		}
 	}
-	for _, key := range []string{"HOME", "USERPROFILE"} {
+	for _, key := range []string{homeKey, profileKey} {
 		if err := os.Setenv(key, home); err != nil {
 			fmt.Fprintln(os.Stderr, "testhome:", key, err)
 			return 1
 		}
 	}
-	if err := os.Unsetenv("KIRO_HOME"); err != nil {
+	if err := os.Unsetenv(kiroKey); err != nil {
 		fmt.Fprintln(os.Stderr, "testhome: KIRO_HOME:", err)
 		return 1
 	}
@@ -57,11 +81,11 @@ func Run(run func() int) int {
 }
 
 // Set points HOME, USERPROFILE and KIRO_HOME (home's .kiro) at home for t. A path inside the developer's own home that
-// is not under the temporary directory fails t, made yet or not, links resolved; an empty or relative one is allowed,
-// since a home must be absolute for marotte to write below it.
+// is not under the temporary directory fails t, made yet or not, links resolved, and so does a home whose .kiro is
+// one; an empty or relative one is allowed, since a home must be absolute for marotte to write below it.
 func Set(t testing.TB, home string) {
 	t.Helper()
-	refuseReal(t, home)
+	refuseVar(t, homeKey, home)
 	for key, value := range vars(home) {
 		t.Setenv(key, value)
 	}
@@ -71,8 +95,17 @@ func Set(t testing.TB, home string) {
 // Set's refusal.
 func SetVar(t testing.TB, key, value string) {
 	t.Helper()
-	refuseReal(t, value)
+	refuseVar(t, key, value)
 	t.Setenv(key, value)
+}
+
+// refuseVar refuses value for key: the directory itself and, for a home, the .kiro marotte derives below it.
+func refuseVar(t testing.TB, key, value string) {
+	t.Helper()
+	refuseReal(t, value)
+	if key != kiroKey && value != "" {
+		refuseReal(t, filepath.Join(value, ".kiro"))
+	}
 }
 
 func vars(home string) map[string]string {
@@ -80,7 +113,7 @@ func vars(home string) map[string]string {
 	if home != "" {
 		kiro = filepath.Join(home, ".kiro")
 	}
-	return map[string]string{"HOME": home, "USERPROFILE": home, "KIRO_HOME": kiro}
+	return map[string]string{homeKey: home, profileKey: home, kiroKey: kiro}
 }
 
 func refuseReal(t testing.TB, dir string) {
@@ -89,7 +122,7 @@ func refuseReal(t testing.TB, dir string) {
 		return
 	}
 	resolved := resolve(dir)
-	if Under(resolved, resolve(os.TempDir())) {
+	if Under(resolved, resolve(tempRoot())) {
 		return
 	}
 	if realHome == "" {

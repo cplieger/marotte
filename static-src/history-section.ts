@@ -168,10 +168,8 @@ export function initHistorySection(): void {
     const mark = side.noteFocus() ?? side.markRow(ref);
     deletePress.set(ref, lastPress());
     try {
-      if (await deleteClosedChat(ref, row.label, row.entry.bot === true)) {
-        // History refreshes when it shows, so the chat leaves it too.
-        refreshActiveView();
-      }
+      // History refreshes when it shows, so the chat leaves it too, a later Retry's delete included.
+      await deleteClosedChat(ref, row.label, row.entry.bot === true, refreshActiveView);
     } finally {
       busy.delete(ref);
       row.remove.removeAttribute("aria-busy");

@@ -73,7 +73,7 @@ func rowsByChat(rows []marotte.ResumableSession) map[string][]marotte.ResumableS
 
 // recordRow is the row History owes a Bot with no listed session, built from its stored header.
 func recordRow(h *marotte.ChatHeader) marotte.ResumableSession {
-	return marotte.ResumableSession{ChatID: h.ID, Title: h.Name, UpdatedAt: h.UpdatedAt, CreatedAt: h.CreatedAt, Model: h.Model, Bot: true}
+	return marotte.ResumableSession{ChatID: h.ID, Title: h.Name, UpdatedAt: h.UpdatedAt, CreatedAt: h.CreatedAt, Model: h.Model, Bot: true, Record: h.Record}
 }
 
 func wantNewestFirst(t *testing.T, rows []marotte.ResumableSession) {

@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -972,6 +973,10 @@ func (m *Membership) deleteDoomedRecords(
 	for _, chatID := range doomed {
 		chain, gone, err := m.chats.DeleteIf(ctx, chatID, still)
 		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			// Already gone, as Delete's no-op left it: deleted, with no chain to tear down.
+			slog.Info("chat deleted on close: the record was already gone", "chat_id", chatID)
+			deleted[chatID] = nil
 		case err != nil:
 			slog.Error("close: record delete failed after the tab close committed; the record survives with close-grade teardown",
 				"chat_id", chatID, keyError, err)
@@ -1225,10 +1230,11 @@ func (m *Membership) deleteRecordAndCloseTabs(ctx context.Context, chatID marott
 	return len(closed) > 0, m.enqueueAll(jobs), nil
 }
 
-// BotDeleteCheck is the Bot setup a delete's confirm read: the record (its CreatedAt) and its Bot.SpecVersion.
+// BotDeleteCheck is the Bot a delete's confirm read: its record (Chat.Record) and, when its setup was read, its
+// Bot.SpecVersion.
 type BotDeleteCheck struct {
-	CreatedAt int64
-	Version   int
+	Version *int
+	Record  string
 }
 
 // deleteRecord removes chatID's record, only while it is still bot's record at bot's spec version when bot is set: a
@@ -1240,14 +1246,17 @@ func (m *Membership) deleteRecord(ctx context.Context, chatID marotte.ChatID, bo
 	var refused error
 	chain, deleted, err := m.chats.DeleteIf(ctx, chatID, func(c *marotte.Chat) bool {
 		switch {
-		case c.Bot == nil || c.CreatedAt != bot.CreatedAt:
+		case c.Bot == nil || c.Record != bot.Record:
 			refused = StatusErrorReason(http.StatusConflict, reasonChatReplaced, errDeleteChatReplaced)
-		case c.Bot.SpecVersion != bot.Version:
+		case bot.Version != nil && c.Bot.SpecVersion != *bot.Version:
 			refused = StatusErrorReason(http.StatusConflict, reasonBotChanged, errDeleteBotChanged)
 		}
 		return refused == nil
 	})
 	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		// No record at the id: the confirm's record is gone, so nothing of the id is torn down.
+		return nil, StatusErrorReason(http.StatusConflict, reasonChatReplaced, errDeleteChatReplaced)
 	case err != nil:
 		return nil, err
 	case !deleted:

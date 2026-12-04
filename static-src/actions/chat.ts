@@ -131,8 +131,15 @@ function chatFromReply(r: SendResult, signal: AbortSignal, what: string): Create
 // The app's ONLY chat delete path. With retention off a close deletes a non-empty chat; with it
 // on the server keeps the chat until the purge window expires.
 
+/** The record a guarded delete removes (`Chat.Record`, "" for one made before records had one) and, when its
+ *  setup was read, the spec version that read showed. */
+export interface DeleteGuard {
+  readonly record: string;
+  readonly specVersion?: number;
+}
+
 export const deleteChat = defineAction<
-  { id: string; impact: CloseImpact; specVersion?: number; createdAt?: number },
+  { id: string; impact: CloseImpact; guard?: DeleteGuard },
   undefined,
   { session: Session; atIndex: number; wasActive: boolean }
 >({
@@ -143,16 +150,19 @@ export const deleteChat = defineAction<
   dedupe: ({ id }) => joinKey("chat.delete", id),
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
-  run: async ({ id, impact, specVersion, createdAt }, signal) => {
+  run: async ({ id, impact, guard }, signal) => {
     const r = await transportSend(
       {
         type: "delete_chat",
         chat_id: id,
         payload: {
           impact,
-          ...(specVersion === undefined || createdAt === undefined
+          ...(guard === undefined
             ? {}
-            : { spec_version: specVersion, created_at: createdAt }),
+            : {
+                record: guard.record,
+                ...(guard.specVersion === undefined ? {} : { spec_version: guard.specVersion }),
+              }),
         },
       },
       { signal, reportSendState: false },

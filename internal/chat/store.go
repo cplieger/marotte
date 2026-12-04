@@ -8,6 +8,8 @@ package chat
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -259,7 +261,7 @@ func (s *Store) restStamp(kind subject.Kind, ref, version string) *marotte.Subje
 // chat_updated (publishHeader). Returning false aborts without side effects; a write to a recently
 // deleted id is refused with ErrTombstoned.
 //
-// A mutator must not overwrite c.ID (refused); c.CreatedAt is restored. The returned version is the
+// A mutator must not overwrite c.ID (refused); c.CreatedAt and c.Record are restored. The returned version is the
 // `chat:<id>` version this save minted, or "" when the mutator declined.
 func (s *Store) Mutate(ctx context.Context, chatID marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error) {
 	if err := ctx.Err(); err != nil {
@@ -301,7 +303,7 @@ func (s *Store) saveLocked(ctx context.Context, chatID marotte.ChatID, mutate fu
 			return "", nil, exists, err
 		}
 	}
-	originalCreatedAt := c.CreatedAt
+	originalCreatedAt, originalRecord := c.CreatedAt, c.Record
 	if !mutate(c, exists) {
 		return "", nil, exists, nil
 	}
@@ -311,7 +313,7 @@ func (s *Store) saveLocked(ctx context.Context, chatID marotte.ChatID, mutate fu
 			"expected", logsafe.Field(string(chatID)), "got", logsafe.Field(c.ID))
 		return "", nil, exists, fmt.Errorf("chat mutate: mutator reassigned id %q → %q", chatID, c.ID)
 	}
-	c.CreatedAt = originalCreatedAt
+	c.CreatedAt, c.Record = originalCreatedAt, originalRecord
 	if err := s.admitSave(chatID, c, exists, priorChain); err != nil {
 		return "", nil, exists, err
 	}
@@ -341,7 +343,14 @@ func (s *Store) newRecord(chatID marotte.ChatID) (*marotte.Chat, error) {
 		slog.Info("chat: refused to resurrect tombstoned id", "chat_id", logsafe.Field(string(chatID)))
 		return nil, ErrTombstoned
 	}
-	return &marotte.Chat{ID: string(chatID), CreatedAt: time.Now().UnixMilli()}, nil
+	return &marotte.Chat{ID: string(chatID), CreatedAt: time.Now().UnixMilli(), Record: newRecordID()}, nil
+}
+
+// newRecordID mints a record identity: "r-" and the hex of 12 bytes from crypto/rand, unique per record.
+func newRecordID() string {
+	var b [12]byte
+	rand.Read(b[:])
+	return "r-" + hex.EncodeToString(b[:])
 }
 
 // admitSave refuses a save that binds a session whose chat is being torn down, and starts a created record's keep
@@ -534,7 +543,9 @@ func (s *Store) Delete(ctx context.Context, chatID marotte.ChatID) (sessionChain
 }
 
 // DeleteIf is Delete when doomed, run on the record under the chat's lock, answers true; a nil doomed always does.
-// A record doomed spares is kept untouched, answering deleted false and a nil error; a missing one is Delete's no-op.
+// A record doomed spares is kept untouched, answering deleted false and a nil error. With a doomed set, a missing
+// header removes nothing and answers os.ErrNotExist, since no record is there to judge; with a nil one it is
+// Delete's no-op.
 func (s *Store) DeleteIf(ctx context.Context, chatID marotte.ChatID, doomed func(*marotte.Chat) bool) (sessionChain []string, deleted bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -546,6 +557,9 @@ func (s *Store) DeleteIf(ctx context.Context, chatID marotte.ChatID, doomed func
 	case loadErr == nil && doomed != nil && !doomed(c):
 		m.Unlock()
 		return nil, false, nil
+	case doomed != nil && errors.Is(loadErr, os.ErrNotExist):
+		m.Unlock()
+		return nil, false, loadErr
 	case loadErr == nil:
 		sessionChain = c.SessionChain()
 	case !errors.Is(loadErr, os.ErrNotExist):

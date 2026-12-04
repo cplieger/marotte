@@ -102,8 +102,8 @@ func TestBotSetupRoute_AnswersABotNamedAfterAnotherRoute(t *testing.T) {
 	}
 	stored, _ := cs.Get(t.Context(), "rule-catalog")
 	got := decodeBody[marotte.BotSetup](t, rec)
-	if got.Name != "Catalog" || got.Bot == nil || got.Bot.SpecVersion != 2 || got.CreatedAt == 0 || got.CreatedAt != stored.CreatedAt {
-		t.Errorf("setup = name %q bot %+v created %d, want the record's (created %d)", got.Name, got.Bot, got.CreatedAt, stored.CreatedAt)
+	if got.Name != "Catalog" || got.Bot == nil || got.Bot.SpecVersion != 2 || got.Record == "" || got.Record != stored.Record {
+		t.Errorf("setup = name %q bot %+v record %q, want the record's (%q)", got.Name, got.Bot, got.Record, stored.Record)
 	}
 }
 

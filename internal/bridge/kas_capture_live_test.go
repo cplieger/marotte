@@ -166,6 +166,8 @@ func newCapture(t *testing.T, env *captureEnv) *capture {
 	// path is refused by checkBinaryVersion.
 	gate := exec.CommandContext(t.Context(), env.cli, kirorelease.AutoUpdateGate().Args...)
 	kirorelease.SetCommandEnv(gate, os.Environ())
+	// The child's own home, as its environment hands it over, before it writes a byte.
+	testhome.CheckEnv(t, gate.Env)
 	if out, err := gate.CombinedOutput(); err != nil {
 		t.Fatalf("turn off kiro-cli's self-update: %v: %s", err, out)
 	}
@@ -181,6 +183,7 @@ func (c *capture) startEngine(ctx context.Context, features marotte.EngineFeatur
 
 // startEngineWith starts an engine on o, whose Lifetime and AuthArgs it sets.
 func (c *capture) startEngineWith(ctx context.Context, o *marotte.EngineOpts) (*bridge.Engine, error) {
+	testhome.CheckEnv(c.t, kirorelease.SpawnEnv(os.Environ()))
 	e := bridge.NewEngine(c.env.cli, c.work)
 	lifetime, cancel := context.WithCancel(context.Background())
 	c.engines = append(c.engines, e)

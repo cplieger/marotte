@@ -8,14 +8,14 @@ vi.mock("../store.js", () => ({
   applyDelta: vi.fn(),
   applyToolProgress: vi.fn(() => ({})),
   clearTurnDropped: vi.fn(),
-  get: vi.fn(() => ({ thinking: false })),
   markSteersCompacted: vi.fn(),
   openEntry: vi.fn(),
   openTurn: vi.fn(),
   sealEntry: vi.fn(),
   setCodeReferences: vi.fn(),
   setLiveRefusal: vi.fn(),
-  setThinking: vi.fn(),
+  stateTurnBusy: vi.fn(),
+  stateTurnOpened: vi.fn(),
 }));
 vi.mock("../store-load.js", () => ({ requestTurnRange: vi.fn() }));
 vi.mock("../git.js", () => ({ markGitDirty: vi.fn() }));
@@ -29,14 +29,14 @@ import {
   applyDelta,
   applyToolProgress,
   clearTurnDropped,
-  get,
   markSteersCompacted,
   openEntry,
   openTurn,
   sealEntry,
   setCodeReferences,
   setLiveRefusal,
-  setThinking,
+  stateTurnBusy,
+  stateTurnOpened,
 } from "../store.js";
 import { requestTurnRange } from "../store-load.js";
 import { markGitDirty } from "../git.js";
@@ -52,8 +52,8 @@ const progress = vi.mocked(applyToolProgress);
 const refs = vi.mocked(setCodeReferences);
 const refusal = vi.mocked(setLiveRefusal);
 const compacted = vi.mocked(markSteersCompacted);
-const thinking = vi.mocked(setThinking);
-const row = vi.mocked(get);
+const thinking = vi.mocked(stateTurnBusy);
+const turnOpened = vi.mocked(stateTurnOpened);
 const rangeRead = vi.mocked(requestTurnRange);
 const gitDirty = vi.mocked(markGitDirty);
 const clearedFailure = vi.mocked(clearCompactionFailure);
@@ -74,6 +74,7 @@ const EVERY_OP = [
   refusal,
   compacted,
   thinking,
+  turnOpened,
   vi.mocked(clearTurnDropped),
 ];
 
@@ -88,7 +89,6 @@ function entry(kind: Entry["kind"], payload: unknown, over: Partial<Entry> = {})
 
 beforeEach(() => {
   vi.clearAllMocks();
-  row.mockReturnValue({ thinking: false } as never);
   progress.mockReturnValue({} as never);
 });
 
@@ -168,38 +168,32 @@ describe("a RUN's frame belongs to the run store, not to a chat", () => {
   });
 });
 
-describe("the thinking latch", () => {
-  it("latches on an entry_opened, because a stream is arriving", () => {
+// Every entry frame states the chat's own turn busy; the store moves only the stamps on a reaffirmation
+// (store.test.ts "setThinking").
+describe("the own-turn statement", () => {
+  it("states busy on an entry_opened, because a stream is arriving", () => {
     send("entry_opened", { open: { turn: TURN, id: "e1", kind: "text", text: "hi", n: 1 } });
 
-    expect(thinking).toHaveBeenCalledWith(CHAT, true);
+    expect(thinking).toHaveBeenCalledWith(CHAT);
   });
 
-  it("runs on the TRANSITION only, so a second frame re-clears nothing", () => {
-    // CARRIED from the deleted message suite. `setThinking(true)` clears the previous turn's
-    // verdicts and churns the session signal, so a latch per delta would do both per frame.
-    row.mockReturnValue({ thinking: true } as never);
-
+  it("states busy on every delta, the stamp being the statement's order", () => {
     send("entry_delta", { turn: TURN, entry_id: "e1", lane: "", n: 2, delta: "more" });
+    send("entry_delta", { turn: TURN, entry_id: "e1", lane: "", n: 3, delta: "more" });
 
-    expect(delta).toHaveBeenCalled();
-    expect(thinking).not.toHaveBeenCalled();
+    expect(thinking).toHaveBeenCalledTimes(2);
   });
 
-  it("latches for a DELEGATE's lane too, because those entries are the parent's turn's", () => {
+  it("states busy for a DELEGATE's lane too, because those entries are the parent's turn's", () => {
     send("entry_delta", { turn: TURN, entry_id: "e1", lane: "sub-7", n: 2, delta: "more" });
 
-    expect(thinking).toHaveBeenCalledWith(CHAT, true);
+    expect(thinking).toHaveBeenCalledWith(CHAT);
   });
 
-  it("latches nothing for a chat this client does not hold", () => {
-    row.mockReturnValue(undefined);
+  it("states busy on a turn_opened", () => {
+    send("turn_opened", { entry: entry("turn_open", {}, { seq: 0 }) });
 
-    send("entry_delta", { turn: TURN, entry_id: "e1", lane: "", n: 2, delta: "more" });
-
-    // The store applies the frame or reports its own hole; what must not happen is a latch
-    // written against a row that is not there.
-    expect(thinking).not.toHaveBeenCalled();
+    expect(turnOpened).toHaveBeenCalledWith(CHAT);
   });
 });
 

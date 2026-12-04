@@ -19,8 +19,8 @@ import {
 } from "@cplieger/sse";
 
 import { registerCleanup } from "./actions/index.js";
-import { BUS_PAGE_RESUMED, BUS_RECONCILE, decodeEnvelope, emitBus } from "./bus.js";
-import { asOf, stamp } from "./handshake-busy.js";
+import { BUS_FRAME_GAP, BUS_PAGE_RESUMED, BUS_RECONCILE, decodeEnvelope, emitBus } from "./bus.js";
+import { asOf, stamp } from "./turn-liveness.js";
 import { _resetFramesForTest, flushFrames, queueFrame } from "./frame-dispatch.js";
 import { inventoryHeld } from "./git-prs-state.js";
 import { mcpState } from "./mcp-state.js";
@@ -86,30 +86,6 @@ let spawnOverride: (() => SharedWorkerLike) | null = null;
 let hydrated = false;
 /** Frames that arrived before hydration, in arrival order. */
 let pending: { readonly evt: ServerEvent; readonly at: number }[] = [];
-
-/** Whether the latest `hello` record was not resumed, so its connection scheduled a hello run; read at that
- *  connection's `state` open record, which follows it. */
-let helloFresh = false;
-/** The open connection's generation, from the stream's `state` record, which precedes that connection's frames. */
-let openGeneration = -1;
-/** Whether the open connection scheduled a hello run of its own (its hello was not resumed). */
-let openRunOwed = false;
-/** The generation whose SharedWorker hello run the latest `connected` frame awaits: that run, reaching this tab
- *  after the frame, keeps the frame's void line (`tabRevalidate`). Null once it ran, when it ran first, or when
- *  the connection resumed and owes none. */
-let helloRunOwed: number | null = null;
-/** The generation of the latest hello run this tab saw. */
-let helloRunSeen = -1;
-
-/** Generations count per stream, so a new seat (a spawned or recovered worker, the fallback stream) starts
- *  over: what the old seat's connection owed or ran says nothing about the new one's. */
-function forgetConnection(): void {
-  helloFresh = false;
-  openGeneration = -1;
-  openRunOwed = false;
-  helloRunOwed = null;
-  helloRunSeen = -1;
-}
 /** Watchdog that opens the gate if hydration never reports in. */
 let hydrateTimer: ReturnType<typeof setTimeout> | null = null;
 /** Refusals whose repair, a fresh hello, was asked for, keyed by subject and chat (`refusalKey`).
@@ -133,34 +109,42 @@ function statusOf(kind: string): ConnectionStatus {
 
 function onLifecycle(ev: LifecycleEvent): void {
   switch (ev.kind) {
+    // Each frame-delivery gap draws the own-turn void line at its receipt (redesign note "Bot turn liveness"). A
+    // non-resumed hello reaches the tab before that connection's frames and runs (`sse-gap-order.test.ts`), and a
+    // seat-change record before the new seat delivers.
     case "hello":
-      helloFresh = !ev.resumed;
-      console.debug("[sse]", JSON.stringify(ev));
-      return;
-    case "port_repaired":
-      // A repaired port missed frames, and the host may release its run after this record: no keep stands.
-      helloRunOwed = null;
+      if (!ev.resumed) {
+        emitBus(BUS_FRAME_GAP, { at: stamp() });
+      }
       console.debug("[sse]", JSON.stringify(ev));
       return;
     case "worker_spawned":
     case "worker_recovered":
     case "worker_unavailable":
-      // The tab ladder emits each before the new seat's first message reaches this tab.
-      forgetConnection();
+      emitBus(BUS_FRAME_GAP, { at: stamp() });
+      console.debug("[sse]", JSON.stringify(ev));
+      return;
+    case "port_repaired":
+      // The record reaches every port, the repaired one included, and cannot name it: each tab voids and the
+      // reconnect's handshake restates every chat. A resumed reconnect replays what the cursor has not passed.
+      emitBus(BUS_FRAME_GAP, { at: stamp() });
+      attachment?.reconnect();
+      console.debug("[sse]", JSON.stringify(ev));
+      return;
+    case "bad_cursor":
+      // The library dropped a frame; a fresh hello restates every chat without replaying it.
+      emitBus(BUS_FRAME_GAP, { at: stamp() });
+      attachment?.reconnect({ resetCursor: true });
       console.debug("[sse]", JSON.stringify(ev));
       return;
     case "state":
-      if (ev.to === "open") {
-        openGeneration = ev.generation;
-        openRunOwed = helloFresh;
-        helloFresh = false;
-      }
       onStatus(statusOf(ev.to));
       if (ev.to === "open") {
         rescopeOwed();
       }
       return;
     case "frame_rejected": {
+      // No gap: the stream re-reads what the frame would have moved (`applyFrame`), a page newer than what it missed.
       const msg = ev.error instanceof Error ? ev.error.message : String(ev.error);
       console.error(`sse: decoder rejected ${ev.type}:`, msg);
       return;
@@ -236,9 +220,6 @@ function applyFrame(frame: Frame): void {
   // meanwhile. A frame the stream held for a run is newer than that run's reads, which is safe because every
   // later change reaches the client as a later frame.
   const at = stamp();
-  if (evt.type === "connected") {
-    helloRunOwed = openRunOwed && helloRunSeen !== openGeneration ? openGeneration : null;
-  }
   if (!hydrated) {
     pending.push({ evt, at });
     if (pending.length >= MAX_PENDING_FRAMES) {
@@ -606,25 +587,13 @@ async function tabRevalidate(ctx: TabRevalidateContext): Promise<void> {
     return;
   }
   rereadHeldRuns();
-  // A full run carrying a verdict is the host's must_refetch (`profileRevalidate`), which voids the handshake.
-  const refetched = ctx.full && ctx.changed !== undefined;
-  // The first run of the owed generation is the connection's own run, whatever its cause: the stream's
-  // queue can hand a queued hello slot a later wake's cause. Only a hello cause keeps the line.
-  const owed = helloRunOwed === ctx.generation;
-  const keepsConnection = ctx.cause === "hello" && !refetched && owed;
-  if (owed) {
-    helloRunOwed = null;
-  }
-  if (ctx.cause === "hello") {
-    helloRunSeen = ctx.generation;
-  }
   const versions = versionMap();
   const dropped = ctx.epoch === null ? 0 : versions.bind(ctx.epoch);
   if (isWake(ctx.cause) && document.visibilityState === "visible") {
     emitBus(BUS_PAGE_RESUMED);
   }
   if (ctx.full || dropped > 0) {
-    emitBus(BUS_RECONCILE, { cause: `full:${ctx.cause}`, signal: ctx.signal, keepsConnection });
+    emitBus(BUS_RECONCILE, { cause: `full:${ctx.cause}`, signal: ctx.signal });
     return;
   }
   const changed = (ctx.changed ?? []).filter((entry) => versions.has(entry));
@@ -789,7 +758,6 @@ export function _resetForTest(): void {
   };
   hydrated = false;
   pending = [];
-  forgetConnection();
   helloAsked.clear();
   _resetFramesForTest();
   presented = "";
@@ -807,7 +775,7 @@ export function _spawnWorkerForTest(spawn: (() => SharedWorkerLike) | null): voi
 export { revalidate as _revalidateForTest, tabRevalidate as _tabRevalidateForTest };
 
 /** The lifecycle feed, reachable for its tests without a live stream or a live worker. */
-// deadset:ignore DS1102 -- test seam: feeds the lifecycle records that decide which reconcile keeps a handshake
+// deadset:ignore DS1102 -- test seam: feeds the lifecycle records that draw the own-turn void line
 export { onLifecycle as _lifecycleForTest };
 
 registerCleanup(() => {

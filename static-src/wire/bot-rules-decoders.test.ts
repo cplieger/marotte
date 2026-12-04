@@ -54,7 +54,7 @@ const setup = {
   name: "Tidier",
   model: "auto",
   effort: "high",
-  created_at: 1_700_000_000_000,
+  record: "r-0123456789abcdef01234567",
   supervised: false,
 };
 
@@ -63,7 +63,7 @@ describe("Bot rule wire facts", () => {
     const got = decodeBotSetup(structuredClone(setup));
     expect(got.bot?.rules?.[0]).toEqual(rule);
     expect(got.engine).toEqual({ state: "write_failing", since: 1_700_000_600_000 });
-    expect(got.created_at).toBe(1_700_000_000_000);
+    expect(got.record).toBe("r-0123456789abcdef01234567");
   });
 
   it("refuses an engine state outside the vocabulary", () => {

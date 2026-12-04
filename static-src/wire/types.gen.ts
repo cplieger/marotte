@@ -456,6 +456,11 @@ export interface BotSaveAnswer {
 export interface BotSetup {
   bot: Bot | null;
   /**
+   * Record is Chat.Record, which a delete names so it removes only the record its confirm read
+   * (CloseTabCommand.Record).
+   */
+  record: string;
+  /**
    * MemoryFile is the memory file's size and last write whenever the file exists, an empty one included, whatever
    * Bot.Memory (the switch) says; absent when there is no file.
    */
@@ -466,11 +471,6 @@ export interface BotSetup {
   effort: string;
   /** Engine is what the rule engine holds on the Bot only in memory; {} when it holds nothing. */
   engine: BotEngine;
-  /**
-   * CreatedAt is the record's creation time in unix ms, which no write moves: a record made later at the same id
-   * has another, so a delete names the record its confirm read (CloseTabCommand.CreatedAt).
-   */
-  created_at: number;
   supervised: boolean;
 }
 
@@ -594,6 +594,8 @@ export interface ChatDeletedPayload {
 
 /** ChatHeader is the metadata-only view of a Chat; field order is fieldalignment's. */
 export interface ChatHeader {
+  /** Record mirrors Chat's, so History names a Bot's record from the list alone. */
+  record?: string;
   name: string;
   model?: string;
   acp_session_id?: string;
@@ -3662,6 +3664,8 @@ export interface RepoSuccessor {
  * /api/sessions). Field order is fieldalignment's.
  */
 export interface ResumableSession {
+  /** Record is a Bot row's Chat.Record, which a delete from History names when the Bot's setup cannot be read. */
+  record?: string;
   session_id: string;
   title: string;
   agent_mode?: string;
@@ -5691,6 +5695,10 @@ export interface TurnFirstOutput {
   total_ms: number;
   setup_ms?: number;
   model_ms?: number;
+}
+
+/** TurnIdlePayload is the payload for type="turn_idle"; the envelope's chat id names the chat. */
+export interface TurnIdlePayload {
 }
 
 /**

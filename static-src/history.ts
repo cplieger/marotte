@@ -710,7 +710,14 @@ async function deleteRow(row: HistoryRow, refresh: () => void): Promise<boolean>
     const chatID = row.session?.chat_id ?? "";
     return (
       chatID !== "" &&
-      confirmDeleteChat(chatID, row.title, row.runCount, row.session?.bot === true, refresh)
+      confirmDeleteChat(
+        chatID,
+        row.title,
+        row.runCount,
+        row.session?.bot === true,
+        row.session?.record ?? "",
+        refresh,
+      )
     );
   }
   const intent = beginHistoryDelete();

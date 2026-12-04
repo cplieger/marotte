@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 
@@ -223,6 +224,9 @@ func (k *keepingStore) DeleteIf(ctx context.Context, id marotte.ChatID, doomed f
 	c, found, err := k.Lookup(ctx, id)
 	if err != nil {
 		return nil, false, err
+	}
+	if !found && doomed != nil {
+		return nil, false, os.ErrNotExist
 	}
 	if found && doomed != nil && !doomed(c) {
 		return nil, false, nil

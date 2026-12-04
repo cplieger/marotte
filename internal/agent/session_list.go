@@ -106,6 +106,9 @@ func withChatFacts(rows []marotte.ResumableSession, headers []marotte.ChatHeader
 		rows[i].TurnCount = h.TurnCount
 		rows[i].Credits = h.Usage.Credits
 		rows[i].Bot = h.Bot != nil
+		if h.Bot != nil {
+			rows[i].Record = h.Record
+		}
 	}
 }
 
@@ -124,6 +127,7 @@ func withSessionlessBots(rows []marotte.ResumableSession, headers []marotte.Chat
 		}
 		rows = append(rows, marotte.ResumableSession{
 			ChatID: h.ID, Title: h.Name, UpdatedAt: h.UpdatedAt, CreatedAt: h.CreatedAt, Model: h.Model, Bot: true,
+			Record: h.Record,
 		})
 		added = true
 	}

@@ -1,6 +1,6 @@
 // Unit tests for store.ts, the ENTRY-LOG store: the five operations over `session.turns`, the
 // header re-sync, the dock projection, the dot vocabulary and the per-chat repaint causes.
-import { asOf, stamp } from "./handshake-busy.js";
+import { asOf, stamp } from "./turn-liveness.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fc from "fast-check";
 import {
@@ -919,11 +919,10 @@ describe("outcomeLatch grades a persisted outcome for the dot", () => {
 
 describe("tabStatusFor", () => {
   function idleChat(outcome?: TurnOutcome): Session {
-    const s = makeSession("a");
+    const s: Session = { ...makeSession("a"), turn_open: false };
     if (outcome !== undefined) {
       s.last_turn_outcome = outcome;
     }
-    s.turn_open = false;
     return s;
   }
 

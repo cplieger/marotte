@@ -7,14 +7,14 @@ import {
   applyDelta,
   applyToolProgress,
   clearTurnDropped,
-  get,
   markSteersCompacted,
   openEntry,
   openTurn,
   sealEntry,
   setCodeReferences,
   setLiveRefusal,
-  setThinking,
+  stateTurnBusy,
+  stateTurnOpened,
 } from "../store.js";
 import { requestTurnRange } from "../store-load.js";
 import { markGitDirty } from "../git.js";
@@ -33,6 +33,7 @@ onSSE("turn_opened", (chatID, p) => {
   }
   clearTurnDropped(chatID);
   openTurn(chatID, p.entry);
+  stateTurnOpened(chatID);
 });
 
 onSSE("entry_opened", (chatID, p) => {
@@ -162,12 +163,11 @@ function stampRefusal(chatID: string, turnID: string, refusal: RefusalInfo | und
   }
 }
 
-/** Latch `thinking` on the transition alone: `setThinking(true)` clears the previous turn's
- *  verdicts, so every delta would re-clear them and churn the session signal. ANY entry of a
- *  chat's log latches it, delegate lanes included — a delegate's entries are the parent's. */
+/** ANY entry of a chat's log states its own turn busy and latches `thinking`, delegate lanes included: a
+ *  delegate's entries are the parent's. A reaffirmation moves only the stamps (`store.ts` `setThinking`). */
 function markTurnLive(chatID: string): void {
-  if (chatID !== "" && get(chatID)?.thinking === false) {
-    setThinking(chatID, true);
+  if (chatID !== "") {
+    stateTurnBusy(chatID);
   }
 }
 

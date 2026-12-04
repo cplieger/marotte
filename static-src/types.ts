@@ -75,6 +75,7 @@ export type {
   EntrySealedPayload,
   EntryAppendedPayload,
   TurnClosedPayload,
+  TurnIdlePayload,
   ToolProgressPayload,
   ConnectedPayload,
   DecisionSettledPayload,
@@ -229,6 +230,9 @@ export interface TurnState {
   /** Where the `turn_close` was appended, cached so `closeOf` is not a scan.
    *  Absent while the turn is open, which is what `turnLive` reads. */
   closeAt?: number;
+  /** The `turn-liveness.ts` stamp of the evidence that seated the turn: its frame's arrival, or the GET start of the
+   *  read that brought it. An open turn states its chat busy as of then (`store.ts` `botTurnLive`). */
+  readonly seated_at?: number;
 }
 
 // --- Client-only types ---
@@ -363,16 +367,17 @@ export interface Session {
    *  a lost `turn_opened` that the repair must re-read. */
   reverted?: Set<string>;
   has_more: boolean;
-  thinking: boolean;
+  /** Written only through `store.ts`'s stamped setters (`turn-liveness.test.ts`). */
+  readonly thinking: boolean;
   /** The SERVER'S LAST STATEMENT about whether this chat has its OWN turn open (the single-chat GET's
    *  `live`, from the turn registry). Not a second `thinking`, which is client memory starting false.
    *  OPTIONAL: forgotten, not written false, when the GET omits it. store.ts `turnLive` then uses the log;
-   *  `botTurnLive` uses the newer of the valid page statement and the handshake. */
-  turn_open?: boolean;
-  /** The `handshake-busy.ts` stamp of the statement `turn_open` holds: a page's GET start, a close's arrival. */
-  turn_open_at?: number;
-  /** The `handshake-busy.ts` stamp of the latest `thinking` write. */
-  thinking_at?: number;
+   *  `botTurnLive` weighs it against the frame and handshake statements (`turn-liveness.ts`). */
+  readonly turn_open?: boolean;
+  /** The `turn-liveness.ts` stamp of the statement `turn_open` holds: a page's GET start, a close's arrival. */
+  readonly turn_open_at?: number;
+  /** The `turn-liveness.ts` stamp of the latest `thinking` write. */
+  readonly thinking_at?: number;
   working_label: string;
   /** Agent-declared activity status from the KAS focus_update channel
    *  (chat_status SSE): "in_progress" | "waiting_on_user" | "completed" |

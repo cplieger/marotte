@@ -14,7 +14,7 @@ import type * as StoreLoad from "./store-load.js";
 import type * as Store from "./store.js";
 import type { ChatHeader, Entry, OpenEntry, SubjectStamp, Usage } from "./wire/types.gen.js";
 import { orErrorOver } from "./__test-helpers__/api-result.js";
-import { stamp as clockStamp, voidBefore } from "./handshake-busy.js";
+import { stamp as clockStamp, drawGap } from "./turn-liveness.js";
 
 const {
   sessions,
@@ -66,9 +66,14 @@ vi.mock("./store.js", async (importOriginal) => {
   // `derivedHasMore` is the REAL one, and that is deliberate: it is the rule the `has_more` cases
   // below are ABOUT, so a hand-written copy here would assert the mock rather than the production
   // rule and would go stale silently the first time the rule moved.
-  const { derivedHasMore } = await importOriginal<typeof Store>();
+  const { derivedHasMore, carriedLiveness, forgetPageStatement, thinkingOlderThan, seatTurn } =
+    await importOriginal<typeof Store>();
   return {
     derivedHasMore,
+    seatTurn,
+    carriedLiveness,
+    forgetPageStatement,
+    thinkingOlderThan,
     get: (id: string) => sessions.get(id),
     getSessions: () => [...sessions.values()],
     setSessions: mockSetSessions,
@@ -515,13 +520,13 @@ describe("loadList rebuilds each row from the header", () => {
     expect((await rebuild(header("c1"))).turn_open).toBe(true);
   });
 
-  // A reconcile whose own list read failed: a page answered after it is newer, so the retry's rebuild keeps it.
-  it("keeps a page's turn_open stated after a reconcile across the next rebuild", async () => {
+  // A gap whose own list read failed: a page answered after it is newer, so the retry's rebuild keeps it.
+  it("keeps a page's turn_open stated after a gap across the next rebuild", async () => {
     seedSession("c1", { turn_open: true, turn_open_at: clockStamp() });
-    voidBefore();
+    drawGap();
     mockApiGetTyped.mockResolvedValueOnce(null);
     await loadList();
-    sessions.get("c1")!.turn_open_at = clockStamp();
+    seedSession("c1", { turn_open: true, turn_open_at: clockStamp() });
     expect((await rebuild(header("c1"))).turn_open).toBe(true);
   });
 
@@ -1396,7 +1401,9 @@ describe("loadMessages turn_open", () => {
 
   it("leaves a thinking a newer statement latched while the page was in flight", async () => {
     seedSession("c1", { thinking: true });
-    await heldPage(false, () => (sessions.get("c1")!.thinking_at = clockStamp()));
+    await heldPage(false, () => {
+      seedSession("c1", { thinking: true, thinking_at: clockStamp() });
+    });
     expect(mockClearTurnState).not.toHaveBeenCalled();
   });
 
@@ -1415,7 +1422,7 @@ describe("loadMessages turn_open", () => {
 
     seedSession("c1", { turn_open: true });
     await heldPage(true, () => {
-      sessions.get("c1")!.turn_open_at = clockStamp();
+      seedSession("c1", { turn_open: true, turn_open_at: clockStamp() });
     });
     expect(sessions.get("c1")?.turn_open, "a statement newer than the page stays").toBe(true);
   });

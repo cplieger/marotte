@@ -617,6 +617,9 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		runs.log.steps = h.coord.turns
 	}
 	h.coord.turns.onIdle = func(chatID marotte.ChatID) {
+		if !marotte.IsRunHostChat(chatID) {
+			h.coord.broadcast(context.Background(), marotte.NewEvent(marotte.EventTurnIdle, chatID, marotte.TurnIdlePayload{}))
+		}
 		h.engine.poke()
 		h.coord.releaseIfUnheld(chatID)
 	}

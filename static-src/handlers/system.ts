@@ -7,6 +7,7 @@ import {
   onSSE,
   onBus,
   BUS_ENGINE_READY,
+  BUS_FRAME_GAP,
   BUS_RECONCILE,
   BUS_PAGE_RESUMED,
   decodeEnvelope,
@@ -22,11 +23,14 @@ import { adoptInterruptDefault } from "../interrupt-default.js";
 import { adoptChatMessaging } from "../chat-messaging.js";
 import { setWorkspaceRoot } from "../workspace.js";
 import {
+  drawLivenessGap,
   getSessions,
   setAgentStatus,
   setCurrentMode,
   setThinking,
   forgetSteers,
+  stateHandshake,
+  thinkingBefore,
 } from "../store.js";
 import { refreshActiveView } from "../tabs.js";
 import { dropDecisions, dropRunDecisions } from "../decision-dock.js";
@@ -35,7 +39,6 @@ import { askTarget, chatTarget, pushTargetTag, runAskTarget } from "../push-subj
 import { dropAllRunAsks, runAskPosition } from "../run-asks.js";
 import { loadList, scheduleListRetry } from "../store-load.js";
 import { clearTurnState } from "../turn-teardown.js";
-import { noteHandshake, voidBefore } from "../handshake-busy.js";
 import { adoptRetention } from "../retention.js";
 import { adoptConnectRuns, rereadUnansweredRuns } from "../run-store.js";
 import { forgetAllStepSteers } from "../run-step-steers.js";
@@ -64,9 +67,9 @@ onSSE("connected", (_chatID, p) => {
 /** Reconcile every chat's `thinking` against the handshake's busy set, in BOTH directions while
  *  `busy_stated`: clear a latch the server does not confirm, adopt one no stream will re-announce
  *  (a reload replays no frames). Never writes `setTurnOpen` (one writer: the newest-page window
- *  GET). Order-independent against `loadList`: the busy set itself is kept off the rows (`handshake-busy.ts`). */
+ *  GET). Order-independent against `loadList`: the busy set itself is kept off the rows (`turn-liveness.ts`). */
 function reconcileThinking(p: ConnectedPayload): void {
-  noteHandshake(p.busy_stated, p.busy_chats ?? []);
+  stateHandshake(p.busy_stated, p.busy_chats ?? []);
   // A scoped or over-cap list states nothing about omitted chats, and a withheld one names none, so
   // the flag gates both arms.
   if (!p.busy_stated) {
@@ -77,13 +80,12 @@ function reconcileThinking(p: ConnectedPayload): void {
   let adopted = 0;
   for (const s of getSessions()) {
     if (busy.has(s.id)) {
-      // On the TRANSITION only, like `markTurnLive`: `setThinking(true)` clears the previous
-      // turn's verdicts, which is what a `done` chat that is working again needs, and running
-      // it over a live latch would re-clear them on every reconnect.
+      // Over a live latch only the stamp moves (`store.ts` `setThinking`), so the previous turn's verdicts are
+      // cleared once, on the transition.
       if (!s.thinking) {
-        setThinking(s.id, true);
         adopted++;
       }
+      setThinking(s.id, true);
       continue;
     }
     if (!s.thinking) {
@@ -146,19 +148,26 @@ onBus(BUS_ENGINE_READY, () => {
   rereadUnavailableSteps();
 });
 
-onBus(BUS_RECONCILE, ({ cause, signal, keepsConnection }) => {
-  // The hello's snapshot frames re-establish the docks, so nothing here touches them; and nothing
-  // here may assert an outcome.
-  // Only what the gap can have outdated. With `keepsConnection` the line is the connection's `connected`
-  // frame, so a `thinking` its handshake latched stands; otherwise the line is now.
-  const line = voidBefore(keepsConnection === true);
-  const sessions = getSessions();
-  for (const s of sessions) {
-    if ((s.thinking_at ?? 0) < line) {
+// A frame-delivery gap voids every own-turn statement before it, and the composer's `thinking` with them; the
+// connection's handshake that follows restates every chat.
+onBus(BUS_FRAME_GAP, ({ at }) => {
+  const line = drawLivenessGap(at);
+  let cleared = 0;
+  for (const s of getSessions()) {
+    if (thinkingBefore(s, line)) {
       clearTurnState(s.id, line);
+      cleared++;
     }
   }
-  console.warn(`[reconcile:${cause}] tore down`, sessions.length, "sessions");
+  if (cleared > 0) {
+    console.warn(`[gap] cleared ${String(cleared)} thinking latches older than the gap`);
+  }
+});
+
+onBus(BUS_RECONCILE, ({ cause, signal }) => {
+  // The hello's snapshot frames re-establish the docks, so nothing here touches them; and nothing
+  // here may assert an outcome. Liveness moves only at a frame gap (BUS_FRAME_GAP).
+  console.warn(`[reconcile:${cause}] re-reading the projection`);
   // No tab reconcile: app.ts re-reads the tab collection on this event. A failed list load leaves
   // rows the reconcile licensed dropping; `scheduleListRetry` decides whether the server failed.
   void loadList(signal).then((ok) => {

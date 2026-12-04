@@ -43,7 +43,7 @@ vi.mock("../tabs.js", () => ({
 // Capture SSE handlers via shared helper.
 import { fireSSE, createBusMock } from "./__test-helpers__/sse-capture.js";
 import { IDLE_RUN } from "../run-order.js";
-import { handshakeBusy, noteHandshake } from "../handshake-busy.js";
+import { handshakeStatement, noteHandshake } from "../turn-liveness.js";
 vi.mock("../bus.js", () => createBusMock());
 
 // chat_deleted fires fire-and-forget dynamic imports; stub them so they
@@ -217,8 +217,8 @@ describe("chat_deleted", () => {
   it("drops what the handshake said of the chat's turn", () => {
     noteHandshake(true, ["c1", "c2"]);
     fireSSE("chat_deleted", "", { id: "c1" });
-    expect(handshakeBusy("c1")).toBe(false);
-    expect(handshakeBusy("c2")).toBe(true);
+    expect(handshakeStatement("c1")?.busy).toBe(false);
+    expect(handshakeStatement("c2")?.busy).toBe(true);
   });
 
   // The dock's queue is keyed by chat id and outlives the session row: without a drop, a chat

@@ -2,7 +2,14 @@
 // `decision-dock.ts`'s per-chat queue, so a background chat's permission still reaches the dock.
 
 import { onSSE } from "../bus.js";
-import { appendEntry, setWorkingLabel, get, getActiveId, setTurnOpen } from "../store.js";
+import {
+  appendEntry,
+  setWorkingLabel,
+  get,
+  getActiveId,
+  setTurnOpen,
+  stateTurnIdle,
+} from "../store.js";
 import { payloadOf, turnOpenOf } from "../turns.js";
 import { restoreFailedSend } from "../composer-state.js";
 import { isSignInFailure } from "../signin-health.js";
@@ -81,6 +88,10 @@ onSSE("turn_closed", (chatID, p) => {
   const close = payloadOf(p.entry, "turn_close");
   giveBackUnsentPrompt(chatID, p.entry.turn, close);
   const settles = !anotherTurnOpen(chatID, p.entry.turn);
+  if (settles) {
+    // Kept by chat id, so a close that reaches no row still outranks an older handshake when one appears.
+    stateTurnIdle(chatID);
+  }
   // Read off the close itself: its turn_open may not be resident, and the repair read is async.
   const agentRan = close?.carrier !== true;
   // Every ask this turn raised is over; a workflow run's survives, since it outlives the
@@ -101,6 +112,13 @@ onSSE("turn_closed", (chatID, p) => {
     clearAgentDown();
   }
   refreshGitBadge();
+});
+
+// The server's turn registry left its last open turn or admission, a reservation released with no turn included.
+onSSE("turn_idle", (chatID) => {
+  if (chatID !== "") {
+    stateTurnIdle(chatID);
+  }
 });
 
 // Each ask's notification is the server's `notification` frame (handlers/notification.ts).

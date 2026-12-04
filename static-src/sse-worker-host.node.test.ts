@@ -426,14 +426,14 @@ describe("profileRevalidate", () => {
       expect(h.streamCalls).toEqual([]);
     });
 
-    it("must_refetch binds the map to the new epoch and fans a FULL run carrying it and the empty verdict that names it", async () => {
+    it("must_refetch binds the map to the new epoch and fans a FULL run carrying it", async () => {
       const h = harness({ kind: "must_refetch", epoch: EPOCH_B, head: "0" });
       h.versions.observe({ kind: "chats", ref: "" }, "2");
       await h.revalidate(base);
       expect(h.versions.epoch()).toBe(EPOCH_B);
       expect(h.versions.snapshot().held).toEqual([]);
       expect(h.runs).toEqual([
-        { ctx: { ...base, epoch: EPOCH_B, full: true }, verdict: { changed: [], removed: [] } },
+        { ctx: { ...base, epoch: EPOCH_B, full: true }, verdict: undefined },
       ]);
     });
 

@@ -135,6 +135,9 @@ var ErrBotDraft = errors.New("this Bot has not been created yet; create it to se
 // BotSetup is GET /api/bots/{id}/setup: what the Bot's setup shows, read from its record. Field order is fieldalignment's.
 type BotSetup struct {
 	Bot *Bot `json:"bot"`
+	// Record is Chat.Record, which a delete names so it removes only the record its confirm read
+	// (CloseTabCommand.Record).
+	Record string `json:"record"`
 	// MemoryFile is the memory file's size and last write whenever the file exists, an empty one included, whatever
 	// Bot.Memory (the switch) says; absent when there is no file.
 	MemoryFile *BotMemoryStat `json:"memory_file,omitempty"`
@@ -143,11 +146,8 @@ type BotSetup struct {
 	Model  string `json:"model"`
 	Effort string `json:"effort"`
 	// Engine is what the rule engine holds on the Bot only in memory; {} when it holds nothing.
-	Engine BotEngine `json:"engine"`
-	// CreatedAt is the record's creation time in unix ms, which no write moves: a record made later at the same id
-	// has another, so a delete names the record its confirm read (CloseTabCommand.CreatedAt).
-	CreatedAt  int64 `json:"created_at"`
-	Supervised bool  `json:"supervised"`
+	Engine     BotEngine `json:"engine"`
+	Supervised bool      `json:"supervised"`
 }
 
 // BotEngineState is the rule engine's state as the Bot's setup shows it.

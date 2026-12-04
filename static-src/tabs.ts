@@ -20,7 +20,6 @@ import type {
 // The kinds' one definition is the Go const block (internal/marotte/domain_tabs.go), emitted as a
 // registered enum, so per-kind handling is TOTAL.
 import type { TabKind, TabSubject, TabsChangedPayload } from "./types.js";
-import { handshakeBusy } from "./handshake-busy.js";
 // The DOM-free per-kind tables live in tab-view.ts; this file owns the STORE and the DOM.
 import {
   TAB_ICONS,
@@ -2308,7 +2307,7 @@ function paintBotRows(): void {
 let releaseBotTick: (() => void) | null = null;
 
 /** Hold the minute tick while a Bot row is open, and repaint the Bot rows when a Bot's session
- *  (its header), what the handshake says of its turn (`handshake-busy.ts`), its transcript version (which every entry moves, a turn
+ *  (its header), what is said of its turn (`store.ts` `botTurnLive`), its transcript version (which every entry moves, a turn
  *  opening, closing or repaired in place among them) or the Clock choice moves. */
 function watchBotRows(s: State): void {
   watchClock();
@@ -2316,10 +2315,12 @@ function watchBotRows(s: State): void {
   for (const row of s.tabs) {
     if (isBotRow(row)) {
       open = true;
-      watchSession(row.subject.ref);
+      const session = watchSession(row.subject.ref);
       // Opening or closing a turn changes the turn map in place and bumps only this version.
       touch(messagesVersionOf(row.subject.ref));
-      handshakeBusy(row.subject.ref);
+      if (session !== undefined) {
+        botTurnLive(session);
+      }
     }
   }
   paintBotRows();

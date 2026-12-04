@@ -3,6 +3,9 @@ package testhome
 import (
 	"bufio"
 	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,6 +106,36 @@ func readTests(t *testing.T, p pkg) map[string]string {
 	return out
 }
 
+// guarded reports whether a test file's TestMain itself calls testhome.Main or testhome.Run.
+func guarded(src string) bool {
+	f, err := parser.ParseFile(token.NewFileSet(), "", src, parser.SkipObjectResolution)
+	if err != nil {
+		return false
+	}
+	found := false
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name.Name != "TestMain" || fn.Body == nil {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "testhome" && (sel.Sel.Name == "Main" || sel.Sel.Name == "Run") {
+				found = true
+			}
+			return !found
+		})
+	}
+	return found
+}
+
 // Every package whose tests can reach a home path runs them under Main or Run, so a test that sets nothing still
 // resolves a temporary home.
 func TestEveryPackageThatReachesAHomeRunsUnderMain(t *testing.T) {
@@ -113,12 +146,12 @@ func TestEveryPackageThatReachesAHomeRunsUnderMain(t *testing.T) {
 		}
 		files := readTests(t, p)
 		reaches := reachesByGraph(p.path, graph)
-		guarded := false
+		underMain := false
 		for _, src := range files {
 			reaches = reaches || homeUse.MatchString(src)
-			guarded = guarded || strings.Contains(src, "testhome.Main(") || strings.Contains(src, "testhome.Run(")
+			underMain = underMain || guarded(src)
 		}
-		if reaches && !guarded {
+		if reaches && !underMain {
 			t.Errorf("%s reaches a home path, but no TestMain runs it under testhome.Main or testhome.Run", p.path)
 		}
 	}
@@ -227,4 +260,84 @@ type fatalRecorder struct {
 func (f *fatalRecorder) Fatalf(string, ...any) {
 	f.fataled = true
 	panic("testhome refused")
+}
+
+// withRoots points the refusal at a temporary root and a developer home of the test's own, both under t.TempDir, so a
+// sentinel real home can be built and linked to.
+func withRoots(t *testing.T) (tmp, real string) {
+	t.Helper()
+	base := t.TempDir()
+	tmp, real = filepath.Join(base, "tmp"), filepath.Join(base, "real")
+	for _, dir := range []string{tmp, filepath.Join(real, ".kiro")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldRoot, oldHome := tempRoot, realHome
+	tempRoot, realHome = func() string { return tmp }, real
+	t.Cleanup(func() { tempRoot, realHome = oldRoot, oldHome })
+	return tmp, real
+}
+
+// refused reports whether set failed its TB.
+func refused(t *testing.T, set func(testing.TB)) bool {
+	t.Helper()
+	tb := &fatalRecorder{TB: t}
+	func() {
+		defer func() { _ = recover() }()
+		set(tb)
+	}()
+	return tb.fataled
+}
+
+// A temporary home whose .kiro links to the developer's own passes a check of the home alone, and KIRO_HOME then
+// resolves through the link; every door judges the .kiro the home derives too.
+func TestSetRefusesAHomeWhoseKiroLinksIntoTheDevelopersHome(t *testing.T) {
+	tmp, real := withRoots(t)
+	linked := filepath.Join(tmp, "linked")
+	if err := os.Mkdir(linked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(real, ".kiro"), filepath.Join(linked, ".kiro")); err != nil {
+		t.Fatal(err)
+	}
+	clean := filepath.Join(tmp, "clean")
+
+	if !refused(t, func(tb testing.TB) { Set(tb, linked) }) {
+		t.Error("Set accepted a home whose .kiro links into the developer's home")
+	}
+	if !refused(t, func(tb testing.TB) { SetVar(tb, "HOME", linked) }) {
+		t.Error("SetVar(HOME) accepted a home whose .kiro links into the developer's home")
+	}
+	if !refused(t, func(tb testing.TB) { CheckEnv(tb, []string{"HOME=" + linked}) }) {
+		t.Error("CheckEnv accepted a child whose HOME's .kiro links into the developer's home")
+	}
+	if !refused(t, func(tb testing.TB) {
+		CheckEnv(tb, []string{"HOME=" + clean, "KIRO_HOME=" + filepath.Join(real, ".kiro")})
+	}) {
+		t.Error("CheckEnv accepted a child whose KIRO_HOME is the developer's")
+	}
+	if refused(t, func(tb testing.TB) { Set(tb, clean) }) || refused(t, func(tb testing.TB) { CheckEnv(tb, []string{"HOME=" + clean}) }) {
+		t.Error("a clean temporary home was refused")
+	}
+}
+
+// The guard is a call on TestMain's own body, never a mention of one in a comment or a helper TestMain does not run.
+func TestGuardedSeesOnlyACallFromTestMain(t *testing.T) {
+	for name, tc := range map[string]struct {
+		src  string
+		want bool
+	}{
+		"Main":               {"package p\nfunc TestMain(m *testing.M) { os.Exit(testhome.Main(m)) }\n", true},
+		"Run":                {"package p\nfunc TestMain(m *testing.M) { os.Exit(testhome.Run(func() int { return m.Run() })) }\n", true},
+		"a comment alone":    {"package p\n// testhome.Main(m)\nfunc TestMain(m *testing.M) { os.Exit(m.Run()) }\n", false},
+		"an unused helper":   {"package p\nfunc helper(m *testing.M) int { return testhome.Main(m) }\nfunc TestMain(m *testing.M) { os.Exit(m.Run()) }\n", false},
+		"no TestMain at all": {"package p\nfunc helper(m *testing.M) int { return testhome.Main(m) }\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := guarded(tc.src); got != tc.want {
+				t.Errorf("guarded = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }

@@ -33,7 +33,7 @@ func (rt *Runtime) handleBotSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	out := marotte.BotSetup{
 		Bot: c.Bot, Name: c.Name, Model: c.NextModel(), Effort: c.NextEffort(), Supervised: c.SupervisedMode,
-		Engine: rt.botEngine(marotte.ChatID(c.ID)), CreatedAt: c.CreatedAt,
+		Engine: rt.botEngine(marotte.ChatID(c.ID)), Record: c.Record,
 	}
 	stat, found, err := bot.StatMemory(c, botPaths())
 	if err != nil {

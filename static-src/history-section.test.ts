@@ -10,7 +10,7 @@ import { makeSession } from "./__test-helpers__/model.js";
 import type { Signal } from "@cplieger/reactive";
 import type { Session } from "./types.js";
 import type { BotSetup, ChatHeader, RecentClose } from "./wire/types.gen.js";
-import { botSetup } from "./__test-helpers__/bot-setup.js";
+import { BOT_RECORD, botSetup } from "./__test-helpers__/bot-setup.js";
 import type * as Router from "./router.js";
 import type * as History from "./history.js";
 import type * as Store from "./store.js";
@@ -1341,6 +1341,7 @@ function stubSessions(
   bots: Readonly<Record<string, BotSetup>> = {},
   holds: Readonly<Record<string, Promise<void>>> = {},
   runsState: "ready" | "unavailable" = "ready",
+  listed: Readonly<Record<string, string>> = {},
 ): void {
   botReads.length = 0;
   configureApi({
@@ -1355,7 +1356,7 @@ function stubSessions(
           ? new Response(JSON.stringify(bots[id]), {
               headers: { "content-type": "application/json" },
             })
-          : new Response("{}", { status: 404 });
+          : new Response("{}", { status: 500 });
       }
       if (!url.includes("/api/sessions") || runs === null) {
         return Promise.resolve(new Response("{}", { status: 503 }));
@@ -1363,7 +1364,16 @@ function stubSessions(
       const body = {
         sessions_state: "ready",
         runs_state: runsState,
-        sessions: [],
+        // Every Bot this case serves a setup for is listed with its record, as the server lists a Bot's row.
+        // The list names each Bot row's record: `listed`'s, else its setup's.
+        sessions: [...new Set([...Object.keys(bots), ...Object.keys(listed)])].map((id) => ({
+          session_id: "",
+          chat_id: id,
+          title: bots[id]?.name ?? id,
+          updated_at: 1,
+          bot: true,
+          record: listed[id] ?? bots[id]?.record ?? BOT_RECORD,
+        })),
         runs: runs.map((r) => ({
           workflow_id: r.id,
           name: r.id,
@@ -1453,7 +1463,7 @@ describe("deleting a closed chat from the History section", () => {
     expect(d.getAttribute("role")).toBe("alertdialog");
     expect(d.querySelector(".uip-ask-title")?.textContent).toBe("Delete this conversation?");
     expect(d.querySelector(".uip-ask-msg")?.textContent).toBe(
-      '"Alpha" and its stored history are removed for good. It also deletes the 2 workflow runs it started.',
+      '"Alpha" and its stored history are removed for good. It also deletes every workflow run it started, 2 when last listed.',
     );
     expect(opens(), "the press reopens nothing").toHaveLength(0);
     await answer("Delete");
@@ -1738,12 +1748,12 @@ describe("deleting a closed Bot from the History section", () => {
     const d = await askShown();
     expect(d.querySelector(".uip-ask-title")?.textContent).toBe("Delete this Bot?");
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 3 rules and anything in its memory folder, including a memory file of 12.5 KB when last read. It also deletes the workflow run it started.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 3 rules and anything in its memory folder, including a memory file of 12.5 KB when last read. It also deletes every workflow run it started, 1 when last listed.',
     );
     expect(opens(), "the press reopens nothing").toHaveLength(0);
     await answer("Delete");
     expect(deletes().map((c) => c.payload)).toEqual([
-      { impact: { chats: [] }, spec_version: 1, created_at: 1_700_000_000_000 },
+      { impact: { chats: [] }, record: BOT_RECORD, spec_version: 1 },
     ]);
     expect(rowNames()).toEqual(["Alpha"]);
   });
@@ -1755,7 +1765,7 @@ describe("deleting a closed Bot from the History section", () => {
     deleteFor("Inbox").click();
     await askShown();
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
     );
     const changed = botSetup(2, null);
     bots["c-bot"] = {
@@ -1771,8 +1781,8 @@ describe("deleting a closed Bot from the History section", () => {
     expect(rowNames(), "nothing deleted yet").toEqual(["Inbox", "Alpha"]);
     await answer("Delete");
     expect(deletes().map((c) => c.payload)).toEqual([
-      { impact: { chats: [] }, spec_version: 1, created_at: 1_700_000_000_000 },
-      { impact: { chats: [] }, spec_version: 2, created_at: 1_700_000_000_000 },
+      { impact: { chats: [] }, record: BOT_RECORD, spec_version: 1 },
+      { impact: { chats: [] }, record: BOT_RECORD, spec_version: 2 },
     ]);
     expect(rowNames()).toEqual(["Alpha"]);
   });
@@ -1781,22 +1791,22 @@ describe("deleting a closed Bot from the History section", () => {
     [
       1,
       null,
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
     ],
     [
       0,
       2048,
-      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder, including a memory file of 2.0 KB when last read.',
+      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder, including a memory file of 2.0 KB when last read. It also deletes every workflow run it started, none when last listed.',
     ],
     [
       2,
       0,
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a memory file of 0 B when last read.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a memory file of 0 B when last read. It also deletes every workflow run it started, none when last listed.',
     ],
     [
       0,
       null,
-      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder.',
+      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder. It also deletes every workflow run it started, none when last listed.',
     ],
   ])("with %i rules and memory %s, asks %j", async (rules, memory, want) => {
     stubSessions([], { "c-bot": botSetup(rules, memory) });
@@ -1817,7 +1827,7 @@ describe("deleting a closed Bot from the History section", () => {
     deleteFor("Inbox").click();
     await askShown();
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder, including a memory file of 4.0 KB when last read.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder, including a memory file of 4.0 KB when last read. It also deletes every workflow run it started, none when last listed.',
     );
     await answer("Cancel");
     expect(deletes()).toHaveLength(0);
@@ -1844,13 +1854,13 @@ describe("deleting a closed Bot from the History section", () => {
     releaseDigest();
     await askShown();
     expect(body()).toBe(
-      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder.',
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
     );
     releaseInbox();
     await settle();
     await settle();
     expect(body(), "Inbox's late read leaves Digest's question").toBe(
-      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder.',
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
     );
     await answer("Delete");
     await settle();
@@ -1872,7 +1882,7 @@ describe("deleting a closed Bot from the History section", () => {
   });
 
   it("still asks when the Bot cannot be read, naming what goes without numbers, then deletes it", async () => {
-    stubSessions([]);
+    stubSessions([], {}, {}, "ready", { "c-bot": BOT_RECORD });
     await closedBot("c-bot", "Inbox");
     deleteFor("Inbox").click();
     await askShown();
@@ -1882,11 +1892,32 @@ describe("deleting a closed Bot from the History section", () => {
       "the failed read says so once",
     ).toEqual([true]);
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting also removes this Bot\'s rules and anything in its memory folder.',
+      '"Inbox" and its stored history are removed for good. Deleting also removes this Bot\'s rules and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
     );
     await answer("Delete");
-    expect(deletes().map((c) => c.payload)).toEqual([{ impact: { chats: [] } }]);
+    expect(
+      deletes().map((c) => c.payload),
+      "the record the list named, with no version it did not read",
+    ).toEqual([{ impact: { chats: [] }, record: BOT_RECORD }]);
     expect(rowNames()).toEqual(["Alpha"]);
+  });
+
+  it("deletes nothing when the Bot's setup names another record than the row's", async () => {
+    // The list still names the record the person saw; the id now holds another.
+    stubSessions(
+      [],
+      { "c-bot": { ...botSetup(1, null), record: "r-ffffffffffffffffffffffff" } },
+      {},
+      "ready",
+      { "c-bot": BOT_RECORD },
+    );
+    await closedBot("c-bot", "Inbox");
+    deleteFor("Inbox").click();
+    for (let i = 0; i < 10; i++) {
+      await settle();
+    }
+    expect(ask(), "no confirm for a record the person did not press").toBeNull();
+    expect(deletes()).toHaveLength(0);
   });
 });
 
