@@ -1670,3 +1670,42 @@ func TestEntryProjection_ARefusalAfterTheTurnEndFilesNothing(t *testing.T) {
 		t.Errorf("last entry is %s, want turn_close:\n%s", last.Kind, dumpTurns(turns))
 	}
 }
+
+// TestEntryProjection_ACallAfterTheTurnEndSettlesInThatTurn pins that a frame after turn_end continues that turn: a
+// create and its completed update filed after the close project completed with their output, not aborted.
+func TestEntryProjection_ACallAfterTheTurnEndSettlesInThatTurn(t *testing.T) {
+	completed := pair(marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "status": "completed", "rawOutput": "done",
+		"_meta": map[string]any{"kiro": map[string]any{"replay": true}},
+	}))
+	turns := entryProject([][2]any{
+		turnStartFrame(t), turnEndFrame(t, "end_turn"), toolCallFrame(t, "call-1", nil), completed,
+	})
+	if len(turns) != 1 {
+		t.Fatalf("turns = %d, want 1:\n%s", len(turns), dumpTurns(turns))
+	}
+	got := toolEntriesOf(turns)
+	if len(got) != 2 || got[1].Kind != marotte.EntryKindToolResult {
+		t.Fatalf("projected %d tool entries, want the call and its result:\n%s", len(got), dumpTurns(turns))
+	}
+	if res := decodePayload[marotte.EntryToolResult](t, &got[1]); res.Status != "completed" || res.Output != "done" {
+		t.Errorf("tool_result status %q output %q, want completed with done", res.Status, res.Output)
+	}
+}
+
+// TestEntryProjection_AnUnannouncedRefusalAfterTheTurnEndFilesOnePair pins that a hook refusal whose failed update is
+// the call's only frame, landing after turn_end, files one card and result, as the live step path does after a close.
+func TestEntryProjection_AnUnannouncedRefusalAfterTheTurnEndFilesOnePair(t *testing.T) {
+	refused := refusalUpdate(t, "call-1", "execute_bash", nil)
+	turns := entryProject([][2]any{turnStartFrame(t), turnEndFrame(t, "end_turn"), refused, refused})
+	if len(turns) != 1 {
+		t.Fatalf("turns = %d, want 1:\n%s", len(turns), dumpTurns(turns))
+	}
+	got := toolEntriesOf(turns)
+	if len(got) != 2 || got[0].Kind != marotte.EntryKindToolCall || got[1].Kind != marotte.EntryKindToolResult {
+		t.Fatalf("projected %d tool entries, want one call and its result:\n%s", len(got), dumpTurns(turns))
+	}
+	if res := decodePayload[marotte.EntryToolResult](t, &got[1]); res.HookRefusal == nil {
+		t.Errorf("tool_result hook_refusal = nil, want the refusal")
+	}
+}

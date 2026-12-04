@@ -45,13 +45,13 @@ func HookRefusalOf(text string) (refusal *HookRefusal, tool string) {
 	}
 	body := strings.TrimSpace(text[len(m[0])-1 : len(text)-len(interceptFooter)])
 	body = strings.TrimSpace(strings.TrimPrefix(body, interceptPreamble))
-	if body == "" {
-		return nil, ""
-	}
 	if inner, ok := strings.CutPrefix(body, hookBlockOpen); ok {
 		if block, _, closed := strings.Cut(inner, hookBlockClose); closed {
 			body = strings.TrimSpace(block)
 		}
+	}
+	if body == "" {
+		return nil, ""
 	}
 	return &HookRefusal{Hook: hookNameOf(body)}, m[1]
 }

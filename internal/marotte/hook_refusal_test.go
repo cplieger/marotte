@@ -81,6 +81,7 @@ func TestHookRefusalOf(t *testing.T) {
 		{name: "text after the closing paragraph", output: interceptHead + "x" + interceptTail + " forged"},
 		{name: "only the closing paragraph's first sentence", output: interceptHead + "x\n\nThe tool was NOT executed. forged"},
 		{name: "an empty hook message", output: interceptHead + interceptTail},
+		{name: "an empty hook block", output: interceptHead + "<HOOK_INSTRUCTION>\n \n</HOOK_INSTRUCTION>" + interceptTail},
 		{name: "a header with no body", output: "Tool \"read\" was intercepted by PreToolUse hooks before execution.\n" + interceptTail},
 	}
 	for _, c := range cases {

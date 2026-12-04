@@ -1764,7 +1764,7 @@ export interface EntryToolResult {
   interaction?: ToolInteraction;
   /** Job is ToolCall's. A result whose job has no End sealed the call while the job ran on. */
   job?: BackgroundJob;
-  /** HookRefusal is set on a failed call a hook refused, from its Output (StampToolResult). */
+  /** HookRefusal is set on a call a hook refused, recorded when the result is filed. */
   hook_refusal?: HookRefusal;
   /**
    * Truncated is what the STORE dropped to bound this result on disk, nil when it

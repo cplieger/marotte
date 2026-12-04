@@ -488,7 +488,7 @@ func (p *EntryProjection) fileHookRefusal(tu *acpToolCallUpdateWire, held *acpTo
 }
 
 // settledCall is a terminal update's call lane, hook refusal and output; false when it settles no call this turn holds
-// or a hook refused.
+// and no hook refused it.
 func (p *EntryProjection) settledCall(tu *acpToolCallUpdateWire, content toolUpdateContent) (lane string, refusal *marotte.HookRefusal, output string, ok bool) {
 	held := p.heldCreates[tu.ToolCallID]
 	delete(p.heldCreates, tu.ToolCallID)
@@ -524,10 +524,6 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 			}
 			p.jobCards[job.ID] = tu.ToolCallID
 		}
-		return
-	}
-	// The live chat drops a frame after its turn closed, and turn_close stays the turn's last entry.
-	if p.closed {
 		return
 	}
 	lane, refusal, output, known := p.settledCall(&tu, content)
