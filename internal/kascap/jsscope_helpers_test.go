@@ -135,6 +135,25 @@ func (s *jsScope) onlyAssignment(name string, ref int) (int, error) {
 	return at[0], nil
 }
 
+// bindingUses returns every token naming the variable a reference at ref reads, outside a member access.
+func (s *jsScope) bindingUses(name string, ref int) []int {
+	hidden := s.shadows(name)
+	binding := innermostSpan(hidden, ref)
+	var out []int
+	for i, tok := range s.toks {
+		if tok.kind == jsName && tok.text == name && !s.isMember(i) && innermostSpan(hidden, i) == binding {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// assignedOrDeclared reports whether the name at i is an assignment's target or a declarator with no initializer.
+func (s *jsScope) assignedOrDeclared(i int) bool {
+	rest := s.toks[i+1:]
+	return len(rest) >= 2 && rest[0].is("=") && !rest[1].is("=") || s.declaredBare(i)
+}
+
 // stringAssignment returns the string name's one assignment in scope at ref holds, failing on any other value.
 func (s *jsScope) stringAssignment(name string, ref int) (string, error) {
 	v, err := s.onlyAssignment(name, ref)

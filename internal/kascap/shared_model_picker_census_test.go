@@ -2,6 +2,7 @@ package kascap
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -17,7 +18,7 @@ var unsetModelPicker = strings.Fields(`{ hidden : [ ] , order : [ ] }`)
 
 // declaringPicker checks that src's one pickerForModelOption method hides no model from a client declaring
 // sharedModelPicker, and none from any client with the experiment off: the unset picker's one assignment is
-// unsetModelPicker, ending the expression.
+// unsetModelPicker, ending the expression, and the method's return is its only other use, so nothing writes it.
 func declaringPicker(src string) error {
 	s, err := lexScope(src)
 	if err != nil {
@@ -38,7 +39,8 @@ func declaringPicker(src string) error {
 		return fmt.Errorf("pickerForModelOption: %w", err)
 	}
 	unset := names["$unset"]
-	init, err := s.onlyAssignment(unset, heads[0])
+	ret := heads[0] + slices.Index(pickerForModelOptionBody, "$unset")
+	init, err := s.onlyAssignment(unset, ret)
 	if err != nil {
 		return err
 	}
@@ -50,7 +52,101 @@ func declaringPicker(src string) error {
 		return fmt.Errorf("%s, the picker with the experiment off: %q continues the expression after %s",
 			unset, s.toks[after].text, strings.Join(unsetModelPicker, ""))
 	}
+	for _, i := range s.bindingUses(unset, ret) {
+		if !s.assignedOrDeclared(i) && !s.handedOn(i) {
+			return fmt.Errorf("%s, the picker with the experiment off: a use at token %d may change it", unset, i)
+		}
+	}
+	return s.noPickerListWrites()
+}
+
+// handedOn reports whether the name at i is read whole as `return u`, a conditional's last branch `:u;`, a class
+// field's initializer or `this.m(u)`: shapes that neither write the object nor give it to a callee that is not its
+// holder. Writes after it is handed on are noPickerListWrites's.
+func (s *jsScope) handedOn(i int) bool {
+	if i < 1 || i+1 >= len(s.toks) {
+		return false
+	}
+	prev, next := s.toks[i-1], s.toks[i+1]
+	ends := next.is(";") || next.is("}")
+	switch {
+	case prev.kind == jsName && prev.text == "return" && !s.isMember(i-1):
+		return ends
+	case prev.is(":"):
+		return next.is(";")
+	case prev.is("=") && i >= 3:
+		field := s.toks[i-2].kind == jsName && !s.isMember(i-2) &&
+			(s.toks[i-3].is(";") || s.toks[i-3].is("{") || s.toks[i-3].is("}"))
+		return ends && field && s.classBody(s.parent[i])
+	case prev.is("(") && i >= 4:
+		return next.is(")") && s.toks[i-2].kind == jsName && s.toks[i-3].is(".") && s.toks[i-4].text == "this"
+	}
+	return false
+}
+
+// classBody reports whether the `{` at open is the body of `class`, `class N`, `class extends M` or
+// `class N extends M`.
+func (s *jsScope) classBody(open int) bool {
+	if open < 1 || !s.toks[open].is("{") {
+		return false
+	}
+	j := open - 1
+	if j >= 2 && s.toks[j].kind == jsName && s.toks[j-1].text == "extends" {
+		j -= 2
+	}
+	if j >= 1 && s.toks[j].kind == jsName && s.toks[j].text != "class" && s.toks[j-1].text == "class" {
+		j--
+	}
+	return s.toks[j].kind == jsName && s.toks[j].text == "class" && !s.isMember(j)
+}
+
+// pickerListMutators are the Array methods that change their receiver.
+var pickerListMutators = map[string]bool{
+	"copyWithin": true, "fill": true, "pop": true, "push": true,
+	"reverse": true, "shift": true, "sort": true, "splice": true, "unshift": true,
+}
+
+// noPickerListWrites fails on any write to a `hidden` or `order` member anywhere in the source, on any receiver
+// but a bare `this`, whose list of that name is its own field: an assignment to it, to its element or its length, or a call of a pickerListMutators method.
+// The unset picker's lists can reach any binding once handed on, so every list of those names must stay unwritten.
+func (s *jsScope) noPickerListWrites() error {
+	for i, tok := range s.toks {
+		key, end := "", i
+		switch {
+		case tok.kind == jsName && s.isMember(i):
+			key = tok.text
+		case tok.is("[") && s.match[i] == i+2:
+			if k, ok := jsStaticString(s.toks[i+1]); ok {
+				key, end = k, i+2
+			}
+		}
+		if key != "hidden" && key != "order" || i >= 2 && s.toks[i-2].text == "this" && s.toks[i-1].is(".") {
+			continue
+		}
+		if s.writes(end + 1) {
+			return fmt.Errorf("a %s list is changed in place at token %d; the unset picker's lists may be among them",
+				key, i)
+		}
+	}
 	return nil
+}
+
+// writes reports whether the tokens from j change the value read just before them: `=`, `[...]=`, `.length=` or a
+// pickerListMutators call.
+func (s *jsScope) writes(j int) bool {
+	assigns := func(k int) bool { return k+1 < len(s.toks) && s.toks[k].is("=") && !s.toks[k+1].is("=") }
+	switch {
+	case j >= len(s.toks):
+		return false
+	case assigns(j):
+		return true
+	case s.toks[j].is("[") && s.match[j] > j:
+		return assigns(s.match[j] + 1)
+	case (s.toks[j].is(".") || s.toks[j].is("?.")) && j+2 < len(s.toks):
+		name := s.toks[j+1].text
+		return name == "length" && assigns(j+2) || pickerListMutators[name] && s.toks[j+2].is("(")
+	}
+	return false
 }
 
 // matchTokens matches want from token at, returning the names its $ captures bound.
@@ -109,6 +205,32 @@ func TestDeclaringPicker_ReadsTheDeclaringBranch(t *testing.T) {
 			`class A{pickerForModelOption(){return this.modelPicker.current()}}`, false},
 		{"string-held method", `var u;u={hidden:[],order:[]};var s="` + method + `";`, false},
 		{"two methods", `var u;u={hidden:[],order:[]};class A{` + method + `}class B{` + method + `}`, false},
+		{"experiment off pushes later", `var u;u={hidden:[],order:[]};u.hidden.push("B");class A{` +
+			method + `}`, false},
+		{"experiment off writes later", `var u;u={hidden:[],order:[]};u.hidden=["B"];class A{` + method + `}`, false},
+		{"experiment off writes computed", `var u;u={hidden:[],order:[]};u["hidden"][0]="B";class A{` +
+			method + `}`, false},
+		{"experiment off handed to a call", `var u;u={hidden:[],order:[]};Object.assign(u,{hidden:["B"]});class A{` +
+			method + `}`, false},
+		{"experiment off aliased", `var u;u={hidden:[],order:[]};const a=u;a.hidden.push("B");class A{` +
+			method + `}`, false},
+		{"experiment off placed in an object", `var u;u={hidden:[],order:[]};o={u};class A{` + method + `}`, false},
+		{"experiment off placed as an object value", `var u;u={hidden:[],order:[]};o={k:u};class A{` +
+			method + `}`, false},
+		{"experiment off handed to a holder", `var u;u={hidden:[],order:[]};class H{static{}picker=u;` +
+			`forget(){this.hold(u)}hold(e){this.picker=e}}function p(g){let y=g?{hidden:[]}:u;return y}` +
+			`class A{` + method + `}`, true},
+		{"held picker pushed", `var u;u={hidden:[],order:[]};class H{picker=u;f(){this.picker.hidden.push("B")}}` +
+			`class A{` + method + `}`, false},
+		{"held picker element written", `var u;u={hidden:[],order:[]};class H{picker=u;f(){this.picker.hidden[0]="B"}}` +
+			`class A{` + method + `}`, false},
+		{"returned picker emptied", `var u;u={hidden:[],order:[]};f().order.length=0;class A{` + method + `}`, false},
+		{"returned picker written computed", `var u;u={hidden:[],order:[]};f()["order"]=["B"];class A{` +
+			method + `}`, false},
+		{"a list read and copied", `var u;u={hidden:[],order:[]};n=x.hidden.filter(r=>r);n.push("B");` +
+			`x.hidden==y;this.order=n;class A{` + method + `}`, true},
+		{"a shadowing parameter writes its own", `var u;u={hidden:[],order:[]};function g(u){u.label="B"}` +
+			`class A{` + method + `}`, true},
 	}
 	for _, tc := range cases {
 		if err := declaringPicker(tc.src); (err == nil) != tc.ok {

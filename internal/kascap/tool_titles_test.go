@@ -127,17 +127,11 @@ func toolIDMetaSet(src string) ([]string, error) {
 // onlyMembershipReads fails on a use of the set a reference at ref reads other than `.has(`, an assignment or a
 // declaration with no initializer: a `.add(`, a computed member, an alias, an argument or a return can change it.
 func (s *jsScope) onlyMembershipReads(set string, ref int) error {
-	hidden := s.shadows(set)
-	binding := innermostSpan(hidden, ref)
-	for i, tok := range s.toks {
-		if tok.kind != jsName || tok.text != set || s.isMember(i) || innermostSpan(hidden, i) != binding {
-			continue
-		}
+	for _, i := range s.bindingUses(set, ref) {
 		rest := s.toks[i+1:]
 		switch {
 		case len(rest) >= 3 && rest[0].is(".") && rest[1].text == "has" && rest[2].is("("):
-		case len(rest) >= 2 && rest[0].is("=") && !rest[1].is("="):
-		case s.declaredBare(i):
+		case s.assignedOrDeclared(i):
 		default:
 			return fmt.Errorf("%s: a use other than .has( may change the set or let it escape", set)
 		}
