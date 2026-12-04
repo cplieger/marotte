@@ -53,7 +53,7 @@ func TestLegacyPairsListed(t *testing.T) {
 		t.Errorf("used_by = %v, want [web1]", k.UsedBy)
 	}
 	conf := readFile(t, filepath.Join(dir, managedName))
-	if want := " IdentityFile " + dir + "/id_ed25519\n"; !strings.Contains(conf, want) {
+	if want := " IdentityFile \"" + dir + "/id_ed25519\"\n"; !strings.Contains(conf, want) {
 		t.Errorf("marotte.conf %q lacks %q", conf, want)
 	}
 }

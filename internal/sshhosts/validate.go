@@ -33,14 +33,22 @@ var reservedNames = map[string]bool{
 	"authorized_keys": true, "authorized_keys2": true, "allowed_signers": true, "environment": true, "rc": true,
 }
 
+// reservedJump is the ProxyJump value ssh_config(5) reads as no jump, in any case, so it can name no host.
+const reservedJump = "none"
+
+var errNoneReserved = errors.New("none is reserved by ssh")
+
 const (
 	maxHostNameBytes = 253
 	maxNoteRunes     = 200
 )
 
 func validAlias(s string) error {
-	if !aliasRE.MatchString(s) {
+	switch {
+	case !aliasRE.MatchString(s):
 		return errors.New("use 1 to 63 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit")
+	case s == reservedJump:
+		return errNoneReserved
 	}
 	return nil
 }

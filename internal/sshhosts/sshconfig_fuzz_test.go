@@ -30,9 +30,11 @@ func FuzzParseManaged_roundtrip(f *testing.F) {
 			t.Fatalf("round trip changed hosts:\n%+v\n%+v\nskipped %v\nrendered:\n%s", hosts, again, skipped, out)
 		}
 		for line := range strings.SplitSeq(string(out), "\n") {
-			kw, _ := splitLine(line)
-			switch kw {
-			case "", "host", "hostname", "user", "port", "identityfile", "identitiesonly", "proxyjump":
+			kw, _, ok := splitLine(line)
+			switch {
+			case !ok:
+				t.Fatalf("rendered line %q has invalid quotes:\n%s", line, out)
+			case slices.Contains([]string{"", "host", "hostname", "user", "port", "identityfile", "identitiesonly", "identityagent", "addkeystoagent", "proxyjump"}, kw):
 			default:
 				t.Fatalf("rendered keyword %q outside the managed grammar:\n%s", kw, out)
 			}
@@ -40,13 +42,13 @@ func FuzzParseManaged_roundtrip(f *testing.F) {
 	})
 }
 
-// FuzzParseHandWritten_tokens: every listed alias is one plain token of a Host line.
+// FuzzParseHandWritten_tokens: every listed alias is one unquoted Host word with no pattern character.
 func FuzzParseHandWritten_tokens(f *testing.F) {
 	f.Add("Host borgcube\n  HostName 192.168.1.77\n  User root\nHost *\nMatch all\n  HostName x\n")
-	f.Add("Host a b* !c \"d e\"\n  Port=22\n")
+	f.Add("Host a b* !c \"d e\" 'f\\'g' \"h\n  Port=22\n")
 	f.Fuzz(func(t *testing.T, data string) {
 		for _, h := range parseHandWritten([]byte(data)) {
-			if h.Alias == "" || !plainHostToken(h.Alias) || strings.ContainsAny(h.Alias, " \t\r\n") {
+			if h.Alias == "" || !plainHostToken(h.Alias) || strings.ContainsAny(h.Alias, "\r\n") {
 				t.Fatalf("alias %q is not a plain token", h.Alias)
 			}
 			if h.HostName == "" {

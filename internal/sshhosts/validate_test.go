@@ -14,7 +14,7 @@ func TestValidAlias(t *testing.T) {
 	}
 	bad := []string{
 		"", "Web1", "BORGCUBE", "-web", ".web", "_web", "web 1", "web\n1", "web\r", "we\x00b", "web#", "%h", "web%h",
-		"web*", "web?", "!web", "web/1", "..", "web=1", "web\"", "web,1", "wéb", strings.Repeat("a", 64),
+		"web*", "web?", "!web", "web/1", "..", "web=1", "web\"", "web,1", "wéb", strings.Repeat("a", 64), "none",
 	}
 	for _, s := range bad {
 		if err := validAlias(s); err == nil {

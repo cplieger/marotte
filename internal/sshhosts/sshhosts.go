@@ -391,6 +391,9 @@ func checkJump(alias, jump string, st *state) error {
 	if jump == "" {
 		return nil
 	}
+	if strings.EqualFold(jump, reservedJump) {
+		return errNoneReserved
+	}
 	_, managed := findAlias(st.managed, jump)
 	_, hand := findAlias(st.hand, jump)
 	if (!managed && !hand && jump != alias) || !plainTokenRE.MatchString(jump) {

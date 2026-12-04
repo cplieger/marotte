@@ -28,32 +28,85 @@ const (
 	kwMatch        = "match"
 )
 
-// splitLine returns a config line's lowercased keyword and its argument tokens, both empty for a blank or comment
-// line. It accepts both "Keyword value" and "Keyword=value", as ssh_config(5) does.
-func splitLine(line string) (keyword string, args []string) {
-	line = strings.TrimSpace(line)
+// splitLine returns a config line's lowercased keyword and its argument words, both empty for a blank or comment
+// line, as readconf.c's process_config_line reads it: the keyword ends at whitespace or one '=', and the rest is
+// split by argvSplit. ok is false for a line ssh refuses with "invalid quotes".
+func splitLine(line string) (keyword string, args []string, ok bool) {
+	line = strings.Trim(line, " \t\r\n\f")
 	if line == "" || line[0] == '#' {
-		return "", nil
+		return "", nil, true
 	}
-	i := strings.IndexAny(line, " \t=")
+	i := strings.IndexAny(line, " \t\r\n=\"")
 	if i < 0 {
-		return strings.ToLower(line), nil
+		i = len(line)
+	} else if line[i] == '"' {
+		return "", nil, false
 	}
-	keyword = strings.ToLower(line[:i])
-	rest := strings.TrimLeft(line[i:], " \t")
-	rest = strings.TrimLeft(strings.TrimPrefix(rest, "="), " \t")
-	for f := range strings.FieldsSeq(rest) {
-		if f[0] == '#' {
-			break
-		}
-		args = append(args, f)
+	keyword, rest := line[:i], line[i:]
+	if strings.HasPrefix(rest, "=") {
+		rest = rest[1:]
+	} else if rest = strings.TrimLeft(rest, " \t\r\n"); strings.HasPrefix(rest, "=") {
+		rest = rest[1:]
 	}
-	return keyword, args
+	args, ok = argvSplit(rest)
+	if !ok {
+		return "", nil, false
+	}
+	return strings.ToLower(keyword), args, true
 }
 
-// plainHostToken reports whether a Host line token names one alias rather than a pattern or a quoted string.
+// argvSplit is OpenSSH 10.0's argv_split (misc.c) with terminate_on_comment set: words split on spaces and tabs,
+// '"' and '\” quote and are removed, a backslash escapes '\\', '"', '\” and outside quotes a space and is kept
+// before anything else, and a word starting with '#' ends the line. An unclosed quote is not ok.
+func argvSplit(s string) ([]string, bool) {
+	var out []string
+	for i := 0; i < len(s); {
+		if s[i] == ' ' || s[i] == '\t' {
+			i++
+			continue
+		}
+		if s[i] == '#' {
+			break
+		}
+		w, next, ok := argvWord(s, i)
+		if !ok {
+			return nil, false
+		}
+		out, i = append(out, w), next
+	}
+	return out, true
+}
+
+// argvWord is the word of s starting at i and the index after it; ok is false when a quote is left open.
+func argvWord(s string, i int) (word string, next int, ok bool) {
+	var b strings.Builder
+	var quote byte
+	for ; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\\' && i+1 < len(s) && escapable(s[i+1], quote):
+			i++
+			b.WriteByte(s[i])
+		case quote == 0 && (c == ' ' || c == '\t'):
+			return b.String(), i, true
+		case quote == 0 && (c == '"' || c == '\''):
+			quote = c
+		case quote != 0 && c == quote:
+			quote = 0
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String(), i, quote == 0
+}
+
+func escapable(next, quote byte) bool {
+	return next == '\'' || next == '"' || next == '\\' || (quote == 0 && next == ' ')
+}
+
+// plainHostToken reports whether an unquoted Host word names one alias rather than a pattern.
 func plainHostToken(s string) bool {
-	return !strings.ContainsAny(s, "*?!\"")
+	return s != "" && !strings.ContainsAny(s, "*?!")
 }
 
 // parseHandWritten lists each plain alias of the top-level config. Within a block the first value of a keyword
@@ -63,7 +116,9 @@ func parseHandWritten(data []byte) []Host {
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 0, 4096), maxConfigBytes)
 	for sc.Scan() {
-		p.line(splitLine(sc.Text()))
+		if kw, args, ok := splitLine(sc.Text()); ok {
+			p.line(kw, args)
+		}
 	}
 	for i := range p.out {
 		if p.out[i].HostName == "" {
@@ -158,8 +213,9 @@ func scanManagedBlocks(data []byte) []*managedBlock {
 			}
 			continue
 		}
-		kw, args := splitLine(line)
+		kw, args, ok := splitLine(line)
 		switch {
+		case !ok:
 		case kw == kwHost:
 			blocks = append(blocks, &managedBlock{aliases: args, values: map[string]string{}})
 		case len(blocks) == 0 || len(args) != 1:
@@ -193,7 +249,7 @@ func (b *managedBlock) host(dir string) (Host, bool) {
 		Alias: b.aliases[0], HostName: hostname, User: b.values["user"], Port: port, Key: key,
 		IdentityFile: dir + "/" + key, ProxyJump: b.values["proxyjump"], Note: b.note,
 	}
-	if validUser(h.User) != nil || validNote(h.Note) != nil || (h.ProxyJump != "" && !plainTokenRE.MatchString(h.ProxyJump)) {
+	if validUser(h.User) != nil || validNote(h.Note) != nil || (h.ProxyJump != "" && (!plainTokenRE.MatchString(h.ProxyJump) || strings.EqualFold(h.ProxyJump, reservedJump))) {
 		return Host{}, false
 	}
 	return h, true
@@ -222,8 +278,9 @@ func renderManaged(hosts []Host) ([]byte, error) {
 		if h.Note != "" {
 			fmt.Fprintf(&b, "  %s%s\n", notePrefix, h.Note)
 		}
-		fmt.Fprintf(&b, "  HostName %s\n  User %s\n  Port %d\n  IdentityFile %s\n  IdentitiesOnly yes\n",
-			h.HostName, h.User, h.Port, h.IdentityFile)
+		fmt.Fprintf(&b, "  HostName %s\n  User %s\n  Port %d\n  IdentityFile %s\n", h.HostName, h.User, h.Port,
+			encodeIdentity(h.IdentityFile))
+		b.WriteString("  IdentitiesOnly yes\n  IdentityAgent none\n  AddKeysToAgent no\n")
 		if h.ProxyJump != "" {
 			fmt.Fprintf(&b, "  ProxyJump %s\n", h.ProxyJump)
 		}
@@ -234,6 +291,13 @@ func renderManaged(hosts []Host) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// encodeIdentity is path as one IdentityFile word: double-quoted, with '\\' and '"' escaped for argvSplit and '%'
+// doubled for ssh's use-time token expansion. path holds no control character: dirRE and the key ref rules
+// exclude them.
+func encodeIdentity(path string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%").Replace(path) + `"`
+}
+
 // hasTopInclude reports whether config's first option is an Include whose first argument is marotte's directory.
 // ssh keeps the first value it reads for each option (ssh_config(5)), so any option or other file read before
 // marotte.conf would override a managed host's own User, Port or IdentityFile.
@@ -242,8 +306,8 @@ func hasTopInclude(data []byte, dir string) bool {
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 0, 4096), maxConfigBytes)
 	for sc.Scan() {
-		kw, args := splitLine(sc.Text())
-		if kw == "" {
+		kw, args, ok := splitLine(sc.Text())
+		if !ok || kw == "" {
 			continue
 		}
 		return kw == "include" && len(args) > 0 && slices.Contains(targets, args[0])

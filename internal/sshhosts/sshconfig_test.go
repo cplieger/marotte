@@ -35,8 +35,10 @@ func TestSaveWritesManagedFile(t *testing.T) {
 		"  HostName 10.0.0.5\n" +
 		"  User deploy\n" +
 		"  Port 2222\n" +
-		"  IdentityFile " + dir + "/web1_ed25519\n" +
+		"  IdentityFile \"" + dir + "/web1_ed25519\"\n" +
 		"  IdentitiesOnly yes\n" +
+		"  IdentityAgent none\n" +
+		"  AddKeysToAgent no\n" +
 		"  ProxyJump borgcube\n"
 	if got := readFile(t, managed); got != want {
 		t.Errorf("marotte.conf =\n%s\nwant\n%s", got, want)
@@ -68,7 +70,7 @@ func TestSaveWritesManagedFile(t *testing.T) {
 	if ino2 := fi2.Sys().(*syscall.Stat_t).Ino; ino2 == ino1 {
 		t.Errorf("marotte.conf inode unchanged across saves (%d): not replaced by rename", ino1)
 	}
-	if !strings.HasSuffix(readFile(t, managed), "Host db1\n  HostName db.example.org\n  User postgres\n  Port 22\n  IdentityFile "+dir+"/web1_ed25519\n  IdentitiesOnly yes\n") {
+	if !strings.HasSuffix(readFile(t, managed), "Host db1\n  HostName db.example.org\n  User postgres\n  Port 22\n  IdentityFile \""+dir+"/web1_ed25519\"\n  IdentitiesOnly yes\n  IdentityAgent none\n  AddKeysToAgent no\n") {
 		t.Errorf("marotte.conf does not end with the db1 block:\n%s", readFile(t, managed))
 	}
 	ents, err := os.ReadDir(filepath.Join(dir, "config.d"))
