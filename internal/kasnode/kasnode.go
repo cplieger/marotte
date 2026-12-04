@@ -160,7 +160,7 @@ func trustedAncestry(dir string, euid int) ([]dirID, bool) {
 		if !ok || st.Uid != 0 && int(st.Uid) != euid || fi.Mode().Perm()&0o022 != 0 && fi.Mode()&os.ModeSticky == 0 {
 			return nil, false
 		}
-		ids = append(ids, dirID{dev: uint64(st.Dev), ino: st.Ino})
+		ids = append(ids, dirID{dev: st.Dev, ino: st.Ino})
 		if p == filepath.Dir(p) {
 			return ids, true
 		}

@@ -1872,6 +1872,7 @@ func (bc *bridgeCoordinator) flushParkedSwitch(ctx context.Context, chatID marot
 	if !ok || len(c.ParkedSwitches) == 0 || t == nil || t.Log == nil {
 		return
 	}
+	ctx = durable.Context(ctx)
 	var written []marotte.EntryModelSwitched
 	for i := range c.ParkedSwitches {
 		sw := c.ParkedSwitches[i]
