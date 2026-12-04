@@ -71,6 +71,7 @@ const (
 	baseConfig = "config"
 
 	storeDirName = "sessions"
+	runsDirName  = "runs"
 )
 
 // ErrJournalUnread is every destructive entry point's refusal while the journal cannot be opened, read or trusted.
@@ -141,7 +142,9 @@ type Row struct {
 	Name           string          `json:"name,omitempty"`
 	SHA256         string          `json:"sha256,omitempty"`
 	Obj            string          `json:"obj,omitempty"`
+	Log            *FileID         `json:"log,omitempty"`
 	Steps          []StepRef       `json:"steps,omitempty"`
+	Sidecars       []Sidecar       `json:"sidecars,omitempty"`
 	IDs            []string        `json:"ids,omitempty"`
 	Locations      []Location      `json:"locations,omitempty"`
 	R              json.RawMessage `json:"r,omitempty"`
@@ -152,7 +155,21 @@ type Row struct {
 	MtimeNs        int64           `json:"mtime_ns,omitempty"`
 	BtimeNs        int64           `json:"btime_ns,omitempty"`
 	V              int             `json:"v"`
-	Log            bool            `json:"log,omitempty"`
+}
+
+// Sidecar is one sessions/cli file of a step, recorded in the step's intent before the folder moves: recovery
+// replays exactly this set, so a file that appears or is replaced later never enters the removal.
+type Sidecar struct {
+	Name    string `json:"name"`
+	Dev     uint64 `json:"dev"`
+	Ino     uint64 `json:"ino"`
+	Size    int64  `json:"size"`
+	MtimeNs int64  `json:"mtime_ns"`
+	BtimeNs int64  `json:"btime_ns"`
+}
+
+func (c *Sidecar) stamp() FileStamp {
+	return FileStamp{Dev: c.Dev, Ino: c.Ino, Size: c.Size, MtimeNs: c.MtimeNs, BtimeNs: c.BtimeNs}
 }
 
 // Object is one recorded object of an entry: its intent and the op of the last row naming it. Decided is set
@@ -500,6 +517,9 @@ func (j *Journal) validBegin(e *Entry, row *Row) error {
 	if err := validSubject(row); err != nil {
 		return err
 	}
+	if row.Log != nil && row.Kind != kindRun {
+		return bad("log identity on a %s entry", row.Kind)
+	}
 	for i := range row.Locations {
 		if err := j.validLocation(&row.Locations[i]); err != nil {
 			return err
@@ -595,6 +615,14 @@ func (j *Journal) validIntent(e *Entry, row *Row) error {
 	if row.Root != row.Src.Base {
 		return bad("intent %d root %q is not its source's", row.N, row.Root)
 	}
+	if len(row.Sidecars) > 0 && row.Obj != objStep {
+		return bad("sidecars on a %s intent", row.Obj)
+	}
+	return validObject(e, row)
+}
+
+// validObject checks the fields an intent carries for its object kind.
+func validObject(e *Entry, row *Row) error {
 	switch row.Obj {
 	case objRun:
 		if e.Begin.Kind != kindRun || row.Loc == nil || *row.Loc < 0 || *row.Loc >= len(e.Begin.Locations) {
@@ -604,11 +632,26 @@ func (j *Journal) validIntent(e *Entry, row *Row) error {
 		if !validSessionID(row.ID) || row.ID != row.Src.Name {
 			return bad("step intent %d id %q", row.N, row.ID)
 		}
-	case objSidecar, objFolder, objLog:
+		for _, c := range row.Sidecars {
+			if !sidecarOf(row.ID, c.Name) {
+				return bad("step intent %d sidecar %q", row.N, c.Name)
+			}
+		}
+	case objSidecar:
+		if !validSessionID(row.ID) || !sidecarOf(row.ID, row.Src.Name) {
+			return bad("sidecar intent %d of step %q", row.N, row.ID)
+		}
+	case objFolder, objLog:
 	default:
 		return bad("object %q", row.Obj)
 	}
 	return nil
+}
+
+// sidecarOf reports whether name is one of step's sessions/cli files: the step id, a dot, then a suffix.
+func sidecarOf(step, name string) bool {
+	suffix, ok := strings.CutPrefix(name, step+".")
+	return ok && suffix != "" && validName(name) == nil
 }
 
 // validSrcDir reports whether src names a directory the object's kind is moved from: a bucket's workflows or a
@@ -630,7 +673,7 @@ func (j *Journal) validSrcDir(obj string, src *Src) bool {
 	case objSidecar:
 		return home && src.Dir == storeDirName+"/"+cliDirName
 	case objLog:
-		return src.Base == baseConfig && src.Dir == "runs"
+		return src.Base == baseConfig && src.Dir == runsDirName
 	}
 	return false
 }

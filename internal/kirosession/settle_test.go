@@ -6,15 +6,19 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
 
 type settleEnv struct {
 	r            *Reaper
+	a            *Authority
+	lease        func(workflowID string, startedAt time.Time) error
 	j            *Journal
 	home, cfg    string
 	ws           string
@@ -35,12 +39,12 @@ func newSettleEnv(t *testing.T) *settleEnv {
 	}
 	t.Cleanup(j.Close)
 	e := &settleEnv{
-		j: j, home: roots.home, cfg: roots.cfg, ws: t.TempDir(),
+		j: j, a: a, home: roots.home, cfg: roots.cfg, ws: t.TempDir(),
 		trashOfHome: filepath.Join(roots.home, trashRootName), trashOfCfg: filepath.Join(roots.cfg, trashRootName),
 		sessionsPath: filepath.Join(roots.home, storeDirName),
 	}
 	e.r = New(e.sessionsPath, e.ws)
-	e.r.attachRecovery(a, j, nil, func(string) bool { return false }, func() (R, bool) { return 100, true })
+	e.attach()
 	for _, d := range []string{"sessions/b1/workflows", "sessions/b2/workflows", "sessions/cli", "marotte-trash"} {
 		if err := os.MkdirAll(filepath.Join(e.home, d), 0o700); err != nil {
 			t.Fatal(err)
@@ -52,6 +56,27 @@ func newSettleEnv(t *testing.T) *settleEnv {
 		}
 	}
 	return e
+}
+
+func (e *settleEnv) attach() {
+	e.r.attachRecovery(&Recovery{
+		Authority: e.a, Journal: e.j, Refs: func(string) (bool, error) { return false, nil },
+		Clock: func() (R, bool) { return 100, true }, ReleaseLease: e.lease,
+	})
+}
+
+// restart is a fresh reaper over the journal as it is on disk, as after a crash.
+func (e *settleEnv) restart(t *testing.T) {
+	t.Helper()
+	e.j.Close()
+	j, err := OpenJournal(e.a.cfg, nil)
+	if err != nil {
+		t.Fatalf("OpenJournal: %v", err)
+	}
+	t.Cleanup(j.Close)
+	e.j = j
+	e.r = New(e.sessionsPath, e.ws)
+	e.attach()
 }
 
 func fid(t *testing.T, path string) FileID {
@@ -98,6 +123,7 @@ func (e *settleEnv) intent(t *testing.T, entry string, n int, obj, base, dir, na
 		loc := 0
 		row.Loc = &loc
 	case objSidecar:
+		row.ID, _, _ = strings.Cut(name, ".")
 		d := openTestRoot(t, parent, kindOther)
 		st, err := stampAt(d, name)
 		if err != nil {
@@ -147,6 +173,11 @@ func freedRun(e string) []Row {
 	return []Row{runIntent(e, 1, 0, "b1"), {E: e, Op: opMoved, N: 1}, {E: e, Op: opFreeing, N: 1}, {E: e, Op: opFreed, N: 1}}
 }
 
+// freedStep is a run entry's step folder of sess_1, already freed, so its recorded sidecars may go.
+func freedStep(e string) []Row {
+	return []Row{stepIntent(e, 9, "sess_1"), {E: e, Op: opMoved, N: 9}, {E: e, Op: opFreeing, N: 9}, {E: e, Op: opFreed, N: 9}}
+}
+
 // objectKind builds one kind of object at its source and the rows that come before its intent.
 type objectKind struct {
 	make func(t *testing.T, env *settleEnv, entry string) (begin []Row, base, dir, name string)
@@ -168,7 +199,7 @@ var settleKinds = []objectKind{
 	}},
 	{name: "sidecar", obj: objSidecar, file: true, make: func(t *testing.T, env *settleEnv, entry string) ([]Row, string, string, string) {
 		mustWrite(t, filepath.Join(env.sessionsPath, cliDirName, "sess_1.history"), "h")
-		return append([]Row{beginRun(entry, "b1")}, freedRun(entry)...), baseHome, "sessions/cli", "sess_1.history"
+		return slices.Concat([]Row{beginRun(entry, "b1")}, freedRun(entry), freedStep(entry)), baseHome, "sessions/cli", "sess_1.history"
 	}},
 	{name: "folder", obj: objFolder, make: func(t *testing.T, env *settleEnv, entry string) ([]Row, string, string, string) {
 		mustWrite(t, filepath.Join(env.sessionsPath, "b1", "sess_f", sessionRecordName), `{"id":"sess_f","workspacePaths":["`+env.ws+`"]}`)
@@ -687,7 +718,7 @@ func TestSettle_AnIntentIsRetriedUnderItsChecks(t *testing.T) {
 		}},
 		{name: "a referenced step", want: opBack, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]Row, string) {
 			env.makeStep(t, "b1", "sess_1")
-			env.r.refs = func(id string) bool { return id == "sess_1" }
+			env.r.refs = func(id string) (bool, error) { return id == "sess_1", nil }
 			return append([]Row{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
 		}},
 		{name: "a step a copy names", want: opIntent, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]Row, string) {
@@ -749,7 +780,7 @@ func TestSettle_AnIntentIsRetriedUnderItsChecks(t *testing.T) {
 		entry := testEntry(t, testWF)
 		side := filepath.Join(env.sessionsPath, cliDirName, "sess_1.history")
 		mustWrite(t, side, "h")
-		rows := append([]Row{beginRun(entry, "b1")}, freedRun(entry)...)
+		rows := slices.Concat([]Row{beginRun(entry, "b1")}, freedRun(entry), freedStep(entry))
 		mustAppend(t, env.j, append(rows, env.intent(t, entry, 2, objSidecar, baseHome, "sessions/cli", "sess_1.history"))...)
 		if err := os.WriteFile(side, []byte("longer"), 0o600); err != nil {
 			t.Fatal(err)

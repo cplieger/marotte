@@ -160,6 +160,25 @@ func TestJournal_RefusesAnInvalidLine(t *testing.T) {
 				line(t, Row{E: e, Op: opHeld, N: 1}),
 			}
 		},
+		"log identity on a trim": func(e string) []string {
+			return []string{line(t, Row{E: e, Op: opBegin, Kind: kindTrim, WorkflowID: testWF, Bucket: "b1", Log: &FileID{Dev: 1, Ino: 2}})}
+		},
+		"a step's sidecar named for another session": func(e string) []string {
+			in := stepIntent(e, 1, "sess_1")
+			in.Sidecars = []Sidecar{{Name: "sess_2.history"}}
+			return []string{line(t, beginRun(e, "b1")), line(t, in)}
+		},
+		"a sidecar set on a run intent": func(e string) []string {
+			in := runIntent(e, 1, 0, "b1")
+			in.Sidecars = []Sidecar{{Name: "sess_1.history"}}
+			return []string{line(t, beginRun(e, "b1")), line(t, in)}
+		},
+		"a sidecar intent named for another session": func(e string) []string {
+			return []string{line(t, beginRun(e, "b1")), line(t, Row{
+				E: e, Op: opIntent, N: 1, Obj: objSidecar, ID: "sess_1", Root: baseHome,
+				Src: &Src{Base: baseHome, Dir: "sessions/cli", Name: "sess_2.history"},
+			})}
+		},
 		"row before begin": func(e string) []string {
 			return []string{line(t, Row{E: e, Op: opMoved, N: 1})}
 		},

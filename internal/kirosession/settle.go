@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -44,11 +45,23 @@ type SettleReport struct {
 	Skipped  int
 }
 
-// attachRecovery hands the reaper what Settle and the removals read: the authority and its roots, the open
-// journal, the configured work dirs, the reference test and the recorded clock.
-func (r *Reaper) attachRecovery(a *Authority, j *Journal, work map[string]*Dir, refs func(string) bool, clock func() (R, bool)) {
-	r.auth, r.journal, r.refs, r.clock = a, j, refs, clock
-	r.roots = Roots{Config: a.cfg, Home: a.home, Work: work}
+// Recovery is what Settle and the removals read besides the disk.
+type Recovery struct {
+	Authority *Authority
+	Journal   *Journal
+	// Work maps each configured legacy work dir's path to its handle.
+	Work map[string]*Dir
+	// Refs answers whether a chat or a run references a session; an error leaves the step owed.
+	Refs func(sessionID string) (bool, error)
+	// Clock answers R_now, false while it cannot be computed.
+	Clock func() (R, bool)
+	// ReleaseLease forgets a run's lease row only while it is the start the removal recorded.
+	ReleaseLease func(workflowID string, startedAt time.Time) error
+}
+
+func (r *Reaper) attachRecovery(rc *Recovery) {
+	r.auth, r.journal, r.refs, r.clock, r.releaseLease = rc.Authority, rc.Journal, rc.Refs, rc.Clock, rc.ReleaseLease
+	r.roots = Roots{Config: rc.Authority.cfg, Home: rc.Authority.home, Work: rc.Work}
 	r.settling = map[string]struct{}{}
 }
 
@@ -131,12 +144,16 @@ func (r *Reaper) hookAt(point string, n int) error {
 
 // settler works one entry. Its handles are opened once per call and closed at its end.
 type settler struct {
-	r      *Reaper
-	e      *Entry
-	rep    *SettleReport
-	dirs   map[string]*Dir
-	parked map[int]bool
-	held   []Row
+	r       *Reaper
+	e       *Entry
+	rep     *SettleReport
+	dirs    map[string]*Dir
+	parked  map[int]bool
+	visited map[int]bool
+	held    []Row
+	// pending is set while a step of the run is still owed: a copy retains it, its references cannot be read, or a
+	// fault stopped its move.
+	pending bool
 }
 
 func (r *Reaper) settleEntry(name string, rep *SettleReport) error {
@@ -146,7 +163,7 @@ func (r *Reaper) settleEntry(name string, rep *SettleReport) error {
 	if !ok || e.Closed != "" || e.Bad {
 		return nil
 	}
-	s := &settler{r: r, e: e, rep: rep, dirs: map[string]*Dir{}, parked: map[int]bool{}}
+	s := &settler{r: r, e: e, rep: rep, dirs: map[string]*Dir{}, parked: map[int]bool{}, visited: map[int]bool{}}
 	defer s.closeDirs()
 	if err := s.phases(); err != nil {
 		return err
@@ -202,21 +219,29 @@ func (s *settler) base(base string) *Dir {
 
 // src answers the object's source directory, nil when it is gone or is no longer the recorded directory.
 func (s *settler) src(src *Src) (*Dir, error) {
-	key := "src:" + src.Base + "/" + src.Dir
-	if d, ok := s.dirs[key]; ok {
-		return d, nil
-	}
-	root := s.base(src.Base)
-	if root == nil {
-		return nil, nil
-	}
-	d, err := walkDirs(root, strings.Split(src.Dir, "/"))
+	d, err := s.walk(src.Base, src.Dir)
 	if d == nil || err != nil {
 		return nil, err
 	}
 	id, err := dirID(d)
 	if err != nil || id != src.ID {
-		d.close()
+		return nil, err
+	}
+	return d, nil
+}
+
+// walk answers base/dir, opened once per call; nil when a component is gone.
+func (s *settler) walk(base, dir string) (*Dir, error) {
+	key := "src:" + base + "/" + dir
+	if d, ok := s.dirs[key]; ok {
+		return d, nil
+	}
+	root := s.base(base)
+	if root == nil {
+		return nil, nil
+	}
+	d, err := walkDirs(root, strings.Split(dir, "/"))
+	if d == nil || err != nil {
 		return nil, err
 	}
 	s.dirs[key] = d
@@ -291,11 +316,16 @@ func (s *settler) fault(n int, msg string, err error) {
 	slog.Warn(msg, "entry", s.e.Name, "object", n, "error", err)
 }
 
-// phases resolves every object whose last row is not yet a free: landed run objects first, so a location whose
-// move never landed knows whether its run was decided.
+// phases resolves every object whose last row is not yet a free, in the entry's order: run objects first, so a
+// location whose move never landed knows whether its run was decided; then the recorded objects; then, once the run
+// is decided, its steps and their recorded sidecars; then the teardown.
 func (s *settler) phases() error {
 	var unlanded []int
 	visit := func(n int, o *Object) error {
+		if s.visited[n] {
+			return nil
+		}
+		s.visited[n] = true
 		parked, err := s.object(n, o)
 		if parked {
 			unlanded = append(unlanded, n)
@@ -305,10 +335,24 @@ func (s *settler) phases() error {
 	if err := s.each(true, visit); err != nil {
 		return err
 	}
+	if err := s.unlanded(unlanded); err != nil {
+		return err
+	}
 	if err := s.each(false, visit); err != nil {
 		return err
 	}
-	if err := s.unlanded(unlanded); err != nil {
+	if s.e.Begin.Kind == kindRun && s.entryDecided() {
+		if err := s.steps(visit); err != nil {
+			return err
+		}
+	}
+	if err := s.sidecarIntents(); err != nil {
+		return err
+	}
+	if err := s.each(false, visit); err != nil {
+		return err
+	}
+	if err := s.teardown(); err != nil {
 		return err
 	}
 	// Held rows come after every other put-back of this call has landed, so a crash between them never strands a
@@ -511,7 +555,7 @@ func (s *settler) frees() error {
 		pending = pending || !settled(o.Phase)
 		return nil
 	}
-	if err := s.each(false, visit); err != nil || pending || len(s.e.Owed) > 0 {
+	if err := s.each(false, visit); err != nil || pending || s.pending {
 		return err
 	}
 	return s.each(true, visit)
@@ -588,7 +632,7 @@ func (s *settler) flushHeld() error {
 // finish closes the entry once every object is settled: done when a removal was decided (and, for a run, its
 // teardown finished), abandon when nothing was. Its claim stages are freed first.
 func (s *settler) finish() error {
-	open := len(s.e.Owed) > 0
+	open := s.pending
 	for n, o := range s.e.Objects {
 		if o.Phase == opHeld {
 			s.rep.Held++
@@ -665,17 +709,51 @@ func (s *settler) check(n int, o *Object, dir *Dir, name string) verdict {
 	case objFolder:
 		return s.checkFolder(dir, name)
 	case objSidecar:
-		st, err := stampAt(dir, name)
-		want := FileStamp{Dev: o.Intent.Dev, Ino: o.Intent.Ino, Size: o.Intent.Size, MtimeNs: o.Intent.MtimeNs, BtimeNs: o.Intent.BtimeNs}
-		if err != nil || st != want {
-			slog.Debug("run retention: a sidecar changed since its record; leaving it", "entry", s.e.Name, "object", n, "path", dir.join(name))
-			return verdictFail
-		}
-		return verdictPass
+		return s.checkSidecar(n, o, dir, name)
 	case objLog:
-		return s.copiesVerdict(func(c RunCopies) bool { return c.Any() })
+		return s.copiesVerdict(RunCopies.Any)
 	}
 	return verdictFail
+}
+
+// checkSidecar: its step's folder was decided, the file is the recorded one, no folder of that session is in any
+// bucket (one would own the file), and nothing references the session.
+func (s *settler) checkSidecar(n int, o *Object, dir *Dir, name string) verdict {
+	if v := s.stepVerdict(o.Intent.ID); v != verdictPass {
+		return v
+	}
+	st, err := stampAt(dir, name)
+	want := FileStamp{Dev: o.Intent.Dev, Ino: o.Intent.Ino, Size: o.Intent.Size, MtimeNs: o.Intent.MtimeNs, BtimeNs: o.Intent.BtimeNs}
+	if err != nil || st != want {
+		slog.Debug("run retention: a sidecar changed since its record; leaving it", "entry", s.e.Name, "object", n, "path", dir.join(name))
+		return verdictFail
+	}
+	folders, err := s.stepFolders(o.Intent.ID)
+	switch {
+	case err != nil:
+		s.fault(n, "run retention: the session folders cannot be listed; leaving the step owed", err)
+		return verdictWait
+	case len(folders) > 0:
+		return verdictFail
+	}
+	return s.refVerdict(o.Intent.ID)
+}
+
+// stepVerdict passes once a folder of step id was decided, fails when the entry has none or every one was left,
+// and waits while one is still owed.
+func (s *settler) stepVerdict(id string) verdict {
+	v := verdictFail
+	for _, n := range s.e.Order {
+		o := s.e.Objects[n]
+		switch {
+		case o.Intent.Obj != objStep || o.Intent.ID != id:
+		case o.Decided:
+			return verdictPass
+		case !settled(o.Phase):
+			v = verdictWait
+		}
+	}
+	return v
 }
 
 // checkRun is the post-move claim check: the moved dir's run.claim is the location's claim, the stage's inode
@@ -701,11 +779,11 @@ func (s *settler) checkRun(o *Object, dir *Dir, name string) verdict {
 // that names it was removed, and no copy of the run retains it.
 func (s *settler) checkStep(o *Object, dir *Dir, name string) verdict {
 	rec, ok := s.record(dir, name)
-	if !ok || rec.WorkflowID != s.e.Begin.WorkflowID || !namesRoot(rec.WorkspacePaths, s.r.workspaceRoot) || s.referenced(o.Intent.ID) {
+	if !ok || rec.WorkflowID != s.e.Begin.WorkflowID || !namesRoot(rec.WorkspacePaths, s.r.workspaceRoot) {
 		return verdictFail
 	}
-	if s.e.Begin.Kind != kindRun {
-		return verdictPass
+	if v := s.refVerdict(o.Intent.ID); v != verdictPass || s.e.Begin.Kind != kindRun {
+		return v
 	}
 	for _, ref := range s.e.Begin.Steps {
 		if ref.ID != o.Intent.ID {
@@ -722,10 +800,10 @@ func (s *settler) checkStep(o *Object, dir *Dir, name string) verdict {
 
 func (s *settler) checkFolder(dir *Dir, name string) verdict {
 	rec, ok := s.record(dir, name)
-	if !ok || rec.ID != s.e.Begin.SessionID || !namesRoot(rec.WorkspacePaths, s.r.workspaceRoot) || s.referenced(s.e.Begin.SessionID) {
+	if !ok || rec.ID != s.e.Begin.SessionID || !namesRoot(rec.WorkspacePaths, s.r.workspaceRoot) {
 		return verdictFail
 	}
-	return verdictPass
+	return s.refVerdict(s.e.Begin.SessionID)
 }
 
 func (s *settler) locationRemoved(loc int) bool {
@@ -750,8 +828,20 @@ func (s *settler) copiesVerdict(keeps func(RunCopies) bool) verdict {
 	return verdictPass
 }
 
-func (s *settler) referenced(id string) bool {
-	return s.r.refs == nil || s.r.refs(id)
+// refVerdict fails a referenced session and waits while its references cannot be read.
+func (s *settler) refVerdict(id string) verdict {
+	if s.r.refs == nil {
+		return verdictWait
+	}
+	referenced, err := s.r.refs(id)
+	switch {
+	case err != nil:
+		slog.Warn("run retention: a session's references cannot be read; leaving it owed", "entry", s.e.Name, "session", id, "error", err)
+		return verdictWait
+	case referenced:
+		return verdictFail
+	}
+	return verdictPass
 }
 
 // record reads dir/name/session.json through handles.

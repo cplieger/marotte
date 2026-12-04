@@ -1,0 +1,339 @@
+package kirosession
+
+import (
+	"errors"
+	"slices"
+
+	"golang.org/x/sys/unix"
+)
+
+// steps records and moves each step folder of a decided run that no row names yet: every bucket's folder of each
+// id the begin row or an owed row lists. A step that must wait records nothing, so its sidecar set is read when it
+// moves.
+func (s *settler) steps(visit func(n int, o *Object) error) error {
+	for _, id := range s.stepIDs() {
+		buckets, err := s.buckets()
+		if err != nil {
+			s.fault(0, "run retention: the session buckets cannot be listed; leaving the steps owed", err)
+			s.pending = true
+			return nil
+		}
+		for _, b := range buckets {
+			if err := s.step(b, id, visit); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// stepIDs answers the begin row's step ids, then the owed ids it does not list.
+func (s *settler) stepIDs() []string {
+	var out []string
+	for _, ref := range s.e.Begin.Steps {
+		out = append(out, ref.ID)
+	}
+	for _, id := range s.e.Owed {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// buckets answers the names under sessions/ that hold session folders; nil when sessions/ is gone.
+func (s *settler) buckets() ([]string, error) {
+	sessions, err := s.walk(baseHome, storeDirName)
+	if sessions == nil || err != nil {
+		return nil, err
+	}
+	names, err := listNames(sessions)
+	return slices.DeleteFunc(names, func(b string) bool { return b == cliDirName || validName(b) != nil }), err
+}
+
+// stepFolders answers the buckets holding a folder of session id.
+func (s *settler) stepFolders(id string) ([]string, error) {
+	buckets, err := s.buckets()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, b := range buckets {
+		d, err := s.walk(baseHome, storeDirName+"/"+b)
+		if err != nil {
+			return nil, err
+		}
+		if d == nil {
+			continue
+		}
+		st, err := statAt(d, id)
+		switch {
+		case errors.Is(err, unix.ENOENT):
+		case err != nil:
+			return nil, err
+		case st.Mode&unix.S_IFMT == unix.S_IFDIR:
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
+func (s *settler) step(bucket, id string, visit func(n int, o *Object) error) error {
+	dir := storeDirName + "/" + bucket
+	if s.hasStep(dir, id) {
+		return nil
+	}
+	d, err := s.walk(baseHome, dir)
+	if d == nil && err == nil {
+		return nil
+	}
+	var st unix.Stat_t
+	if err == nil {
+		st, err = statAt(d, id)
+	}
+	switch {
+	case errors.Is(err, unix.ENOENT):
+		return nil
+	case err != nil:
+		s.fault(0, "run retention: a step folder cannot be read; leaving it owed", err)
+		s.pending = true
+		return nil
+	case st.Mode&unix.S_IFMT != unix.S_IFDIR:
+		return nil
+	}
+	dirIdent, err := dirID(d)
+	if err != nil {
+		s.fault(0, "run retention: a step folder cannot be read; leaving it owed", err)
+		s.pending = true
+		return nil
+	}
+	//nolint:unconvert // Stat_t.Dev's width differs between architectures.
+	row := Row{
+		Op: opIntent, N: s.e.NextN(), Obj: objStep, ID: id, Root: baseHome, Dev: uint64(st.Dev), Ino: st.Ino,
+		Src: &Src{Base: baseHome, Dir: dir, Name: id, ID: dirIdent},
+	}
+	switch s.check(row.N, &Object{Intent: row, Phase: opIntent}, d, id) {
+	case verdictWait:
+		s.pending = true
+		return nil
+	case verdictFail:
+		if aerr := s.append(&row); aerr != nil {
+			return aerr
+		}
+		return s.append(&Row{Op: opBack, N: row.N})
+	}
+	if row.Sidecars, err = s.sidecarSet(id); err != nil {
+		s.fault(0, "run retention: a step's sidecars cannot be listed; leaving it owed", err)
+		s.pending = true
+		return nil
+	}
+	if err := s.append(&row); err != nil {
+		return err
+	}
+	return visit(row.N, s.e.Objects[row.N])
+}
+
+func (s *settler) hasStep(dir, id string) bool {
+	for _, o := range s.e.Objects {
+		if o.Intent.Obj == objStep && o.Intent.Src.Dir == dir && o.Intent.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// sidecarSet answers the regular files in sessions/cli named for step id, as they are now.
+func (s *settler) sidecarSet(id string) ([]Sidecar, error) {
+	cli, err := s.walk(baseHome, storeDirName+"/"+cliDirName)
+	if cli == nil || err != nil {
+		return nil, err
+	}
+	names, err := listNames(cli)
+	if err != nil {
+		return nil, err
+	}
+	var out []Sidecar
+	for _, name := range names {
+		if !sidecarOf(id, name) {
+			continue
+		}
+		st, err := statAt(cli, name)
+		switch {
+		case errors.Is(err, unix.ENOENT):
+			continue
+		case err != nil:
+			return nil, err
+		case st.Mode&unix.S_IFMT != unix.S_IFREG:
+			continue
+		}
+		fs, err := stampAt(cli, name)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Sidecar{Name: name, Dev: fs.Dev, Ino: fs.Ino, Size: fs.Size, MtimeNs: fs.MtimeNs, BtimeNs: fs.BtimeNs})
+	}
+	return out, nil
+}
+
+// sidecarIntents records an object for each sidecar a decided step's intent names and no row records yet. Only the
+// recorded set is replayed: a file added or replaced after the step's intent never enters the removal.
+func (s *settler) sidecarIntents() error {
+	for _, n := range slices.Clone(s.e.Order) {
+		if o := s.e.Objects[n]; o.Intent.Obj == objStep && o.Decided {
+			if err := s.stepSidecars(n, o); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// stepSidecars records each of step object n's recorded sidecars that no row names yet; a sessions/cli that is
+// gone has nothing left to move.
+func (s *settler) stepSidecars(n int, o *Object) error {
+	var cliID FileID
+	for i := range o.Intent.Sidecars {
+		c := &o.Intent.Sidecars[i]
+		if s.hasSidecar(o.Intent.ID, c) {
+			continue
+		}
+		if cliID == (FileID{}) {
+			id, ok := s.cliID(n)
+			if !ok {
+				return nil
+			}
+			cliID = id
+		}
+		row := Row{
+			Op: opIntent, N: s.e.NextN(), Obj: objSidecar, ID: o.Intent.ID, Root: baseHome,
+			Src: &Src{Base: baseHome, Dir: storeDirName + "/" + cliDirName, Name: c.Name, ID: cliID},
+			Dev: c.Dev, Ino: c.Ino, Size: c.Size, MtimeNs: c.MtimeNs, BtimeNs: c.BtimeNs,
+		}
+		if err := s.append(&row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cliID answers sessions/cli's identity; false when it is gone or a fault was counted.
+func (s *settler) cliID(n int) (FileID, bool) {
+	cli, err := s.walk(baseHome, storeDirName+"/"+cliDirName)
+	if cli == nil && err == nil {
+		return FileID{}, false
+	}
+	var id FileID
+	if err == nil {
+		id, err = dirID(cli)
+	}
+	if err != nil {
+		s.fault(n, "run retention: the sidecar folder cannot be read; it will be retried", err)
+		return FileID{}, false
+	}
+	return id, true
+}
+
+func (s *settler) hasSidecar(step string, c *Sidecar) bool {
+	for _, o := range s.e.Objects {
+		if o.Intent.Obj == objSidecar && o.Intent.ID == step && o.Intent.Src.Name == c.Name && objectID(&o.Intent) == (FileID{Dev: c.Dev, Ino: c.Ino}) {
+			return true
+		}
+	}
+	return false
+}
+
+// teardown is a decided run's last obligations once no step is owed: the run log the begin row identified, then
+// the lease row of the recorded start. Both wait while any copy of the run is present, which keeps them.
+func (s *settler) teardown() error {
+	if s.e.Begin.Kind != kindRun || !s.entryDecided() || s.pending || !s.stepsSettled() {
+		return nil
+	}
+	if !s.e.Teardown[partLog] {
+		done, err := s.tearLog()
+		if err != nil || !done {
+			return err
+		}
+		if err := s.append(&Row{Op: opTeardown, Part: partLog}); err != nil {
+			return err
+		}
+	}
+	if s.e.Teardown[partLease] || !s.tearLease() {
+		return nil
+	}
+	return s.append(&Row{Op: opTeardown, Part: partLease})
+}
+
+// stepsSettled reports whether every step folder and sidecar of the entry was decided or left.
+func (s *settler) stepsSettled() bool {
+	for _, o := range s.e.Objects {
+		if (o.Intent.Obj == objStep || o.Intent.Obj == objSidecar) && !o.Decided && !settled(o.Phase) && o.Phase != opHeld {
+			return false
+		}
+	}
+	return true
+}
+
+// tearLog moves the run log the begin row identified; a begin row with no log identity owes none, and a log
+// restored since is never touched.
+func (s *settler) tearLog() (bool, error) {
+	if s.e.Begin.Log == nil {
+		return true, nil
+	}
+	o := s.logObject()
+	if o == nil {
+		runs, err := s.walk(baseConfig, runsDirName)
+		if runs == nil && err == nil {
+			return true, nil
+		}
+		var id FileID
+		if err == nil {
+			id, err = dirID(runs)
+		}
+		if err != nil {
+			s.fault(0, "run retention: the run logs folder cannot be read; it will be retried", err)
+			return false, nil
+		}
+		row := Row{
+			Op: opIntent, N: s.e.NextN(), Obj: objLog, Root: baseConfig, Dev: s.e.Begin.Log.Dev, Ino: s.e.Begin.Log.Ino,
+			Src: &Src{Base: baseConfig, Dir: runsDirName, Name: s.e.Begin.WorkflowID, ID: id},
+		}
+		if err := s.append(&row); err != nil {
+			return false, err
+		}
+		s.visited[row.N] = true
+		o = s.e.Objects[row.N]
+		if _, err := s.object(row.N, o); err != nil {
+			return false, err
+		}
+		o = s.e.Objects[row.N]
+	}
+	return o.Decided || settled(o.Phase) || o.Phase == opHeld, nil
+}
+
+func (s *settler) logObject() *Object {
+	for _, o := range s.e.Objects {
+		if o.Intent.Obj == objLog {
+			return o
+		}
+	}
+	return nil
+}
+
+// tearLease releases the lease row of the start the removal recorded; a begin row with none releases nothing.
+func (s *settler) tearLease() bool {
+	at := s.e.Begin.LeaseStartedAt
+	if at == nil {
+		return true
+	}
+	if s.copiesVerdict(RunCopies.Any) != verdictPass {
+		return false
+	}
+	if s.r.releaseLease == nil {
+		return false
+	}
+	if err := s.r.releaseLease(s.e.Begin.WorkflowID, *at); err != nil {
+		s.fault(0, "run retention: a removed run's lease could not be released; it will be retried", err)
+		return false
+	}
+	return true
+}

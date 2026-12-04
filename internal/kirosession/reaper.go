@@ -73,12 +73,13 @@ type Reaper struct {
 	parents map[string]stateParents
 	// auth answers whether this process may remove anything; nil refuses everything.
 	auth *Authority
-	// journal, roots, refs and clock are recovery's inputs (attachRecovery); settling, guarded by inflightMu, holds
-	// the journal entries a caller is working, which no second caller works.
-	journal  *Journal
-	refs     func(sessionID string) bool
-	clock    func() (R, bool)
-	settling map[string]struct{}
+	// journal, roots, refs, clock and releaseLease are recovery's inputs (attachRecovery); settling, guarded by
+	// inflightMu, holds the journal entries a caller is working, which no second caller works.
+	journal      *Journal
+	refs         func(sessionID string) (bool, error)
+	clock        func() (R, bool)
+	releaseLease func(workflowID string, startedAt time.Time) error
+	settling     map[string]struct{}
 	// settleHook, when set by a test, runs at each settle point; an error it answers ends the call there.
 	settleHook func(point string, n int) error
 	roots      Roots
