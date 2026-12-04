@@ -140,6 +140,8 @@ type EntryProjection struct {
 	curTag string
 	// curKASTurn is the newest turn's KAS turn id, from its bracket or, for a turn its content opened, that content's.
 	curKASTurn string
+	// contentKASTurn is the KAS turn the newest turn's first content named, which its bracket may not name.
+	contentKASTurn string
 	// lane is the lane the newest text or thinking delta arrived in, which is the
 	// ISSUER's lane for a subagent invocation: the lane whose text was open when the
 	// frame arrived.
@@ -397,17 +399,25 @@ func (p *EntryProjection) ingestAgentText(raw json.RawMessage, kind marotte.Entr
 }
 
 // ensureFrameTurn opens the turn a content frame of KAS turn turnID lands in. Content naming another KAS turn than
-// a closed or bracketless newest turn opens its own, so a late bracket for it is adopted (adoptBracket) and the
-// content never lands under the turn before it; an open bracket keeps its content.
+// a closed newest turn, or than a bracketless one, opens its own, so a late bracket for it is adopted (adoptBracket)
+// and the content never lands under the turn before it; an open bracket keeps its content. A closed turn whose
+// bracket and content named no KAS turn takes no named content.
 func (p *EntryProjection) ensureFrameTurn(turnID string) {
+	own := cmp.Or(p.curKASTurn, p.contentKASTurn)
 	switch {
 	case p.prompt != nil:
 		p.openTurn()
-	case p.cur == nil || (turnID != "" && p.curKASTurn != "" && turnID != p.curKASTurn && (p.closed || !p.bracketed)):
+	case p.cur == nil || (turnID != "" && turnID != own && (p.closed || (!p.bracketed && own != ""))):
 		p.openTurnAt(turnID, 0)
 		return
 	}
-	if !p.bracketed && !p.closed && p.curKASTurn == "" && turnID != "" {
+	if p.closed || turnID == "" {
+		return
+	}
+	if p.contentKASTurn == "" {
+		p.contentKASTurn = turnID
+	}
+	if !p.bracketed && p.curKASTurn == "" {
 		p.stampKASTurn(turnID)
 	}
 }
@@ -942,7 +952,7 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	p.callOrder = nil
 	p.lane = ""
 	p.closed = false
-	p.curKASTurn, p.bracketed = kasTurn, false
+	p.curKASTurn, p.contentKASTurn, p.bracketed = kasTurn, "", false
 	// A wake's turn binds the check-in at its first open, a bracket or its first content (KAS replays either first).
 	p.curCheckIn, p.woke = false, false
 	if source != marotte.TurnOpenNameEvent {

@@ -858,6 +858,55 @@ func TestEntryProjection_ALateBracketAfterACompletedTurnJoinsTheWakeItNames(t *t
 	}
 }
 
+// A completed turn whose bracket names no KAS turn takes no content naming one: that content is the next turn's, so
+// its late bracket joins it and the completed turn keeps only its own entries, whether or not its own content named
+// its KAS turn.
+func TestEntryProjection_ALateBracketAfterAnUnnamedTurnJoinsTheWakeItNames(t *testing.T) {
+	cases := []struct {
+		name  string
+		first [2]any
+	}{
+		{"its content named no KAS turn", agentChunkFrame(t, "started")},
+		{"its content named its KAS turn", pair(replayFrame(t, marotte.ACPUpdateAgentChunk, "started", "", map[string]any{"turnId": "kas-first"}))},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			chunk := func(kind marotte.ACPUpdateKind, text string) [2]any {
+				return pair(replayFrame(t, kind, text, "", map[string]any{
+					"agentInitiated": true, "agentInitiatedReason": "job-end-wake", "messageId": "wake-say", "turnId": "kas-wake",
+				}))
+			}
+			frames := [][2]any{
+				turnStartFrame(t), c.first, turnEndFrame(t, "end_turn"),
+				pair(UserChunkKind, jobCheckIn(t)),
+				chunk(marotte.ACPUpdateThoughtChunk, "still running"),
+				pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_start", map[string]any{"turnStart": true, "turnId": "kas-wake"})),
+				chunk(marotte.ACPUpdateAgentChunk, "leaving it"),
+				turnEndFrame(t, "end_turn"),
+			}
+			p := NewEntryProjection(seqIDs(), "").ForChat()
+			for _, f := range frames {
+				p.Ingest(f[0].(marotte.ACPUpdateKind), f[1].(json.RawMessage))
+			}
+			turns := p.Turns()
+			if len(turns) != 2 {
+				t.Fatalf("projected %d turns, want 2:\n%s", len(turns), dumpTurns(turns))
+			}
+			if w := wakesOf(turns[0]); len(w) != 0 || len(turns[0].Entries) != 3 {
+				t.Errorf("the completed turn holds %d entries and wakes %+v, want only its own three:\n%s", len(turns[0].Entries), w, dumpTurns(turns))
+			}
+			if w := wakesOf(turns[1]); len(w) != 1 || w[0].Reason != marotte.WakeReasonJobCheckIn {
+				t.Errorf("the wake's turn_wake entries = %+v, want one job_check_in:\n%s", w, dumpTurns(turns))
+			}
+			var open marotte.EntryTurnOpen
+			payloadOf(t, turns[1].Entries[0], &open)
+			if open.KASTurnID != "kas-wake" {
+				t.Errorf("the wake's turn_open.kas_turn_id = %q, want kas-wake", open.KASTurnID)
+			}
+		})
+	}
+}
+
 // The captured check-in wake with its first thought replayed ahead of its bracket projects as the in-order replay.
 func TestEntryProjection_ACapturedWakeKeepsItsShapeWhenItsThoughtBeatsItsBracket(t *testing.T) {
 	replay := loadKASCapture(t, "job_check_in").Replay
