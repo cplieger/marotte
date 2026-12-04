@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -177,13 +178,16 @@ func dropStash(ctx context.Context, dir string, env []string, claim string) stri
 		return "\nThe stash was applied and kept: a newer one was stashed meanwhile."
 	}
 	stashDropping(dir)
-	out, err := gitCmdEnv(ctx, dir, env, "stash", "drop", "stash@{0}")
+	// git's own wording, which the dropped commit is read off: a translation can move or reshape it.
+	out, err := gitCmdEnv(ctx, dir, append(slices.Clone(env), "LC_ALL=C"), "stash", "drop", "stash@{0}")
 	if err != nil {
 		return "\nThe stash was applied, and dropping it failed: " + cmdFailure(out, err)
 	}
-	_, inParens, _ := strings.Cut(out, "(")
-	dropped := strings.TrimSuffix(strings.TrimSpace(inParens), ")")
-	if dropped == "" || strings.HasPrefix(claim, dropped) {
+	dropped := droppedStash(out)
+	if dropped == "" {
+		return "\nThe stash was applied, and which stash was dropped could not be read: " + out
+	}
+	if strings.HasPrefix(claim, dropped) {
 		return ""
 	}
 	full, err := gitCmd(ctx, dir, "rev-parse", "--verify", dropped+"^{commit}")
@@ -212,4 +216,20 @@ func stashTip(ctx context.Context, dir string) string {
 		return ""
 	}
 	return tip
+}
+
+// droppedStash is the commit git stash drop's "Dropped <ref> (<oid>)" names, "" for any other line.
+func droppedStash(out string) string {
+	for line := range strings.SplitSeq(out, "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "Dropped ")
+		if !ok {
+			continue
+		}
+		_, inParens, found := strings.Cut(rest, " (")
+		oid, closed := strings.CutSuffix(inParens, ")")
+		if found && closed && len(oid) >= 4 && strings.Trim(oid, "0123456789abcdef") == "" {
+			return oid
+		}
+	}
+	return ""
 }

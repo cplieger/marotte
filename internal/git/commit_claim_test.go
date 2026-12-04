@@ -658,3 +658,19 @@ func TestReadStatus_FailsWhenItsContextEndsDuringTheHash(t *testing.T) {
 		t.Errorf("readStatus = %v, want the cancellation", err)
 	}
 }
+
+// The dropped stash is read off git's own line only: a translated or unexpected one names nothing,
+// so the put-back never takes it for the applied stash.
+func TestDroppedStash(t *testing.T) {
+	for out, want := range map[string]string{
+		"Dropped stash@{0} (d21da384f4826540f88763c44398ccb4821b6173)":  "d21da384f4826540f88763c44398ccb4821b6173",
+		"Dropped refs/stash@{0} (4078fbd0aa)":                           "4078fbd0aa",
+		"丢弃了 stash@{0}（d21da384f4826540f88763c44398ccb4821b6173）":       "",
+		"stash@{0} (d21da384f4826540f88763c44398ccb4821b6173) gelöscht": "",
+		"": "",
+	} {
+		if got := droppedStash(out); got != want {
+			t.Errorf("droppedStash(%q) = %q, want %q", out, got, want)
+		}
+	}
+}
