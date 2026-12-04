@@ -495,13 +495,12 @@ function initDocsView(): void {
     if (id !== "") {
       const input = target as HTMLInputElement;
       // Server-canonical: the entry the row showed rides along, so the server writes it or refuses. Until the refetch
-      // lands the box shows the state it was painted with. A refused entry rereads both lists, and so does a landed
-      // write: kiro-cli rewrites the whole file, which can respell a number and so move the entry's identity.
+      // lands the box shows the state it was painted with, and a refused entry rereads both lists.
       void setHookEnabled.dispatch({ id, entry, enabled: input.checked }).outcome.then((o) => {
         if (o.status !== "success") {
           input.checked = !input.checked;
         }
-        if (o.status === "success" || (o.status === "error" && o.error.code === "hook_changed")) {
+        if (o.status === "error" && o.error.code === "hook_changed") {
           loadDocs();
         }
         loadHookState();

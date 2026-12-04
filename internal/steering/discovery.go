@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cplieger/go/pathinside"
@@ -295,12 +297,10 @@ func hookEntryID(raw json.RawMessage) string {
 }
 
 // entryDigest hashes raw with enabled removed and its keys sorted; asWritten keeps each number's
-// spelling, otherwise numbers are float64s, as JSON.parse reads them.
+// spelling, otherwise each number is the value kiro-cli's JSON.parse then JSON.stringify gives it.
 func entryDigest(raw json.RawMessage, asWritten bool) string {
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	if asWritten {
-		dec.UseNumber()
-	}
+	dec.UseNumber()
 	var entry any
 	if dec.Decode(&entry) != nil {
 		return ""
@@ -309,7 +309,7 @@ func entryDigest(raw json.RawMessage, asWritten bool) string {
 		delete(m, "enabled")
 	}
 	if !asWritten {
-		entry = positiveZero(entry)
+		entry = asJSONParsed(entry)
 	}
 	// encoding/json writes map keys sorted, so equal entries encode to equal bytes.
 	canon, err := json.Marshal(entry)
@@ -320,21 +320,28 @@ func entryDigest(raw json.RawMessage, asWritten bool) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// positiveZero is v with every -0 made 0, as JSON.stringify writes it; encoding/json writes the
+// asJSONParsed is v with every number as JSON.stringify writes it back after JSON.parse: a float64,
+// -0 as 0, and one past float64's range as null (a non-finite number). encoding/json writes the
 // rest of a float64 as ECMAScript does.
-func positiveZero(v any) any {
+func asJSONParsed(v any) any {
 	switch t := v.(type) {
-	case float64:
-		if t == 0 {
+	case json.Number:
+		// A decoder's json.Number always parses; past float64's range ParseFloat answers ±Inf.
+		f, _ := strconv.ParseFloat(t.String(), 64)
+		switch {
+		case math.IsInf(f, 0):
+			return nil
+		case f == 0:
 			return 0.0
 		}
+		return f
 	case map[string]any:
 		for k, x := range t {
-			t[k] = positiveZero(x)
+			t[k] = asJSONParsed(x)
 		}
 	case []any:
 		for i, x := range t {
-			t[i] = positiveZero(x)
+			t[i] = asJSONParsed(x)
 		}
 	}
 	return v

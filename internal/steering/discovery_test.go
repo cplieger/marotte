@@ -700,13 +700,14 @@ func TestHookEntryIDs_CoverEveryFieldButEnabled(t *testing.T) {
 }
 
 // The parsed identity is the one kiro-cli's JSON.parse and JSON.stringify rewrite keeps: a number
-// respelled (30.0 as 30, -0 as 0) leaves it, a changed value moves it.
+// respelled (30.0 as 30, -0 as 0, 1e400 as null) leaves it, a changed value moves it.
 func TestHookEntryParsedIDs_SurviveKiroCLIsRewrite(t *testing.T) {
 	for written, rewritten := range map[string]string{
-		`{"hooks":[{"timeout":30.0}]}`: `{"hooks":[{"timeout":30,"enabled":false}]}`,
-		`{"hooks":[{"timeout":-0}]}`:   `{"hooks":[{"timeout":0,"enabled":false}]}`,
-		`{"hooks":[{"timeout":1.50}]}`: `{"hooks":[{"timeout":1.5,"enabled":false}]}`,
-		`{"hooks":[{"t":[-0.0,1e3]}]}`: `{"hooks":[{"t":[0,1000],"enabled":false}]}`,
+		`{"hooks":[{"timeout":30.0}]}`:  `{"hooks":[{"timeout":30,"enabled":false}]}`,
+		`{"hooks":[{"timeout":-0}]}`:    `{"hooks":[{"timeout":0,"enabled":false}]}`,
+		`{"hooks":[{"timeout":1.50}]}`:  `{"hooks":[{"timeout":1.5,"enabled":false}]}`,
+		`{"hooks":[{"t":[-0.0,1e3]}]}`:  `{"hooks":[{"t":[0,1000],"enabled":false}]}`,
+		`{"hooks":[{"timeout":1e400}]}`: `{"hooks":[{"timeout":null,"enabled":false}]}`,
 	} {
 		a, b := HookEntryParsedIDs([]byte(written)), HookEntryParsedIDs([]byte(rewritten))
 		if len(a) != 1 || len(b) != 1 || a[0] == "" || a[0] != b[0] {
