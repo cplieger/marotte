@@ -36,7 +36,7 @@ func TestRedactCredentials(t *testing.T) {
 		{name: "auth_bearer", in: "Authorization: Bearer ghp_secret123", want: "Authorization: Bearer [REDACTED]"},
 		{name: "auth_token", in: "authorization: token abc", want: "authorization: token [REDACTED]"},
 		{name: "auth_basic", in: "Authorization: Basic dXNlcjpwYXNz", want: "Authorization: Basic [REDACTED]"},
-		{name: "auth_other_scheme", in: "Authorization: Digest user=a, response=r", want: "Authorization: Digest [REDACTED]"},
+		{name: "auth_multi_token_scheme", in: "Authorization: Digest user=a, response=r", want: "Authorization: [REDACTED]"},
 		{name: "proxy_auth", in: "Proxy-Authorization: Basic cHJveHk=", want: "Proxy-Authorization: Basic [REDACTED]"},
 		{name: "cookie", in: "Cookie: session=abc; csrf=def", want: "Cookie: [REDACTED]"},
 		{name: "set_cookie", in: "< Set-Cookie: sid=abc; Path=/", want: "< Set-Cookie: [REDACTED]"},

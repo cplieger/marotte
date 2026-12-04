@@ -31,6 +31,15 @@ func TestCredentials_RedactsEveryShape(t *testing.T) {
 		{name: "sort_key_readable", in: "sort_key: 42 and more", want: "sort_key: 42 and more"},
 		{name: "token_count_readable", in: `{"token_count":3}`, want: `{"token_count":3}`},
 		{name: "monkey_readable", in: "monkey: banana", want: "monkey: banana"},
+		{name: "auth_scheme_kept", in: "Authorization: Bearer S3NT1NEL", want: "Authorization: Bearer [REDACTED]"},
+		{name: "auth_bare_token_then_text", in: "Authorization: ghp_S3NT1NEL was rejected", want: "Authorization: [REDACTED]"},
+		{name: "auth_scheme_token_then_text", in: "Authorization: Bearer S3NT1NEL was rejected", want: "Authorization: [REDACTED]"},
+		{name: "auth_json_token_then_text", in: `{"authorization":"sk-S3NT1NEL trailing"}`, want: `{"authorization":"[REDACTED]"}`},
+		{name: "json_number_out_of_range", in: `{"n":1e999999,"token":"S3NT1NEL"}`, want: `{"n":1e999999,"token":"[REDACTED]"}`},
+		{name: "json_line_number_out_of_range", in: "x\n{\"n\":1e999999,\"token\":\"S3NT1NEL\"}", want: "x\n{\"n\":1e999999,\"token\":\"[REDACTED]\"}"},
+		{name: "query_quoted_value", in: `?token="S3NT1NEL"&x=1`, want: `?token="[REDACTED]"&x=1`},
+		{name: "query_escaped_quoted_value", in: `?token=\"S3NT1NEL\"&x=1`, want: `?token=\"[REDACTED]\"&x=1`},
+		{name: "vendor_key", in: "x STRIPE_KEY=S3NT1NEL", want: "x STRIPE_KEY=[REDACTED]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -52,6 +61,7 @@ func TestSecretName(t *testing.T) {
 		"Authorization": true, "Proxy-Authorization": true, "Set-Cookie": true, "x-api-key": true, "X-Gitlab-Token": true,
 		"KIRO_API_KEY": true, "apiKey": true, "APIKey": true, "accessToken": true, "client_secret": true,
 		"passwd": true, "refresh_token": true, "private_key": true, "aws.credentials": true,
+		"STRIPE_KEY": true, "OPENAI_KEY": true, "X-Functions-Key": true,
 		"sort_key": false, "primary_key": false, "token_count": false, "key": false, "monkey": false, "": false,
 	} {
 		if got := secretName(name); got != want {
@@ -64,22 +74,26 @@ func TestSecretName(t *testing.T) {
 var fuzzShapes = []string{
 	"%s: %s", "%s=%s", "%s = %s", `"%s":"%s"`, `"%s": ["%s"]`, `'%s': '%s'`, `\"%s\":\"%s\"`,
 	`{"%s":{"v":["%s"]}}`, `[{"%s":"%s"}]`, "?%s=%s&x=1", `"%s":["a","%s"]`,
+	"%s: %s trailing", `{"n":1e999999,"%s":"%s"}`, `?%s="%s"&x=1`, `?%s=\"%s\"&x=1`,
 }
 
-var fuzzNames = []string{"Authorization", "Cookie", "x-api-key", "apiKey", "token", "password", "client_secret", "KIRO_API_KEY"}
+var fuzzNames = []string{
+	"Authorization", "Cookie", "x-api-key", "apiKey", "token", "password", "client_secret", "KIRO_API_KEY", "STRIPE_KEY",
+}
 
 // FuzzCredentials_PlantedSecretNeverSurvives plants the sentinel as a secret-named value in every shape, nested in
-// random JSON wrappers and after arbitrary text, and asserts it never survives.
+// random JSON wrappers between arbitrary text, and asserts it never survives.
 func FuzzCredentials_PlantedSecretNeverSurvives(f *testing.F) {
 	for shape := range fuzzShapes {
 		for name := range fuzzNames {
-			f.Add(uint8(shape), uint8(name), uint8(0), "")
+			f.Add(uint8(shape), uint8(name), uint8(0), "", "")
 		}
 	}
-	f.Add(uint8(4), uint8(2), uint8(3), "fatal: ")
-	f.Add(uint8(0), uint8(1), uint8(1), "line\n")
-	f.Fuzz(func(t *testing.T, shape, name, nesting uint8, prefix string) {
-		if strings.Contains(prefix, sentinel) {
+	f.Add(uint8(4), uint8(2), uint8(3), "fatal: ", "")
+	f.Add(uint8(0), uint8(1), uint8(1), "line\n", "\nnext")
+	f.Add(uint8(0), uint8(0), uint8(0), "", " was rejected")
+	f.Fuzz(func(t *testing.T, shape, name, nesting uint8, prefix, suffix string) {
+		if strings.Contains(prefix+suffix, sentinel) {
 			return
 		}
 		n := fuzzNames[int(name)%len(fuzzNames)]
@@ -91,7 +105,7 @@ func FuzzCredentials_PlantedSecretNeverSurvives(f *testing.F) {
 				body = "[" + body + "]"
 			}
 		}
-		in := prefix + " " + body
+		in := prefix + " " + body + suffix
 		got := Credentials(in)
 		if strings.Contains(got, sentinel) {
 			t.Errorf("Credentials(%q) = %q: the planted secret survived", in, got)

@@ -31,10 +31,6 @@ func Field(s string) string {
 // redacted replaces a secret value.
 const redacted = "[REDACTED]"
 
-// maxPasses bounds Credentials' repeat-until-stable loop. One pass settles every input the tests and fuzzers know;
-// the bound keeps a pathological input from looping.
-const maxPasses = 4
-
 // urlCredPattern matches `scheme://user:pwd@host` or `scheme://token@host`
 // embedded in error strings. Applies to any RFC 3986 scheme (not
 // just http(s)), so ssh and git:// URLs with credential-helper
@@ -45,21 +41,23 @@ var urlCredPattern = regexp.MustCompile(`(://)[^/]*@`)
 // JSON-escaped (`\"name\"`), then the separator. secretName decides whether its value is redacted.
 var namedValuePattern = regexp.MustCompile(`(\\?["']?)([\w.-]+)(\\?["']?)[ \t]*[:=][ \t]*`)
 
-// authSchemePattern is an Authorization value's leading scheme word, kept so a reader still sees which kind of
-// credential was redacted.
-var authSchemePattern = regexp.MustCompile(`^[A-Za-z][\w-]*\s+`)
+// authSchemePattern is an Authorization value that is a known scheme word and one credential token; the scheme word is
+// kept so a reader still sees which kind of credential was redacted. Any other value is replaced whole, since a first
+// word that is not a scheme may be the credential itself.
+var authSchemePattern = regexp.MustCompile(`^((?i:basic|bearer|token|digest|negotiate|ntlm|bot|aws4-hmac-sha256)[ \t]+)\S+[ \t]*$`)
 
-// keyQualifiers are the segments that make a final "key" segment a credential (api_key, X-Auth-Key, accessKey).
-var keyQualifiers = map[string]bool{
-	"api": true, "access": true, "auth": true, "private": true, "subscription": true, "client": true, "signing": true,
-	"encryption": true, "master": true, "session": true, "ssh": true, "license": true, "account": true, "service": true,
+// nonSecretKeyQualifiers are the segments that keep a final "key" segment readable (sort_key, primary_key); after any
+// other segment it names a credential (STRIPE_KEY, X-Functions-Key).
+var nonSecretKeyQualifiers = map[string]bool{
+	"sort": true, "primary": true, "foreign": true, "partition": true, "cache": true, "map": true, "group": true,
+	"lookup": true, "idempotency": true, "object": true, "row": true, "hash": true, "routing": true,
 }
 
 // secretName reports whether a header, field or variable name names a credential, the one rule for both the JSON and
 // the text path. The name splits into lower-cased segments at '-', '_', '.' and camelCase boundaries; it is secret when
 // a segment contains "secret", the last segment ends in "token", "password" or "apikey" or is "passwd",
-// "authorization", "cookie", "credential" or "credentials", or the last segment is "key" after a keyQualifiers
-// segment. Whole segments keep sort_key and token_count readable.
+// "authorization", "cookie", "credential" or "credentials", or the last segment is "key" after a segment that is not
+// in nonSecretKeyQualifiers. Whole segments keep sort_key and token_count readable.
 func secretName(name string) bool {
 	segs := nameSegments(name)
 	if len(segs) == 0 {
@@ -76,7 +74,7 @@ func secretName(name string) bool {
 		last == "passwd", last == "authorization", last == "cookie", last == "credential", last == "credentials":
 		return true
 	case last == "key" && len(segs) > 1:
-		return keyQualifiers[segs[len(segs)-2]]
+		return !nonSecretKeyQualifiers[segs[len(segs)-2]]
 	}
 	return false
 }
@@ -109,10 +107,12 @@ func nameSegments(name string) []string {
 
 func isUpper(c byte) bool { return c >= 'A' && c <= 'Z' }
 
-// secretValue is a secret value's replacement: an Authorization value keeps its scheme word.
+// secretValue is a secret value's replacement: an Authorization value keeps its scheme word (authSchemePattern).
 func secretValue(name, value string) string {
 	if segs := nameSegments(name); segs[len(segs)-1] == "authorization" {
-		return authSchemePattern.FindString(value) + redacted
+		if m := authSchemePattern.FindStringSubmatch(value); m != nil {
+			return m[1] + redacted
+		}
 	}
 	return redacted
 }
@@ -121,31 +121,24 @@ func secretValue(name, value string) string {
 // field. Text that is one JSON document, and each line that is one, is redacted structurally first: every secret key's
 // value at any depth (arrays and objects whole) and every string leaf through the text rule. The text rule takes a
 // value quoted to its closing quote, bracketed to its matching close, in a query to the next `&`, or bare to the line's
-// end. It repeats until the output is stable, so a second call changes nothing. A quoted or bare value ends at its
-// line's end, so a caller that truncates must cut on a line boundary, or redact first; a bracket left open by a cut
-// redacts to the text's end. It is unbounded and keeps newlines: Field follows it for a log attribute.
+// end. A JSON document the decoder rejects takes the text rule. A second call changes nothing. A quoted or bare value
+// ends at its line's end, so a caller that truncates must cut on a line boundary, or redact first; a bracket left open
+// by a cut redacts to the text's end. It is unbounded and keeps newlines: Field follows it for a log attribute.
 func Credentials(s string) string {
-	for range maxPasses {
-		out := redactOnce(s)
-		if out == s {
-			break
-		}
-		s = out
-	}
-	return s
-}
-
-func redactOnce(s string) string {
 	if doc := strings.TrimSpace(s); isJSONDocument(doc) {
-		lead := strings.Index(s, doc)
-		return s[:lead] + redactJSON(doc) + s[lead+len(doc):]
+		if out, ok := redactJSON(doc); ok {
+			lead := strings.Index(s, doc)
+			return s[:lead] + out + s[lead+len(doc):]
+		}
 	}
 	if strings.ContainsAny(s, "{[") {
 		lines := strings.SplitAfter(s, "\n")
 		for i, line := range lines {
 			if doc := strings.TrimSpace(line); isJSONDocument(doc) {
-				lead := strings.Index(line, doc)
-				lines[i] = line[:lead] + redactJSON(doc) + line[lead+len(doc):]
+				if out, ok := redactJSON(doc); ok {
+					lead := strings.Index(line, doc)
+					lines[i] = line[:lead] + out + line[lead+len(doc):]
+				}
 			}
 		}
 		s = strings.Join(lines, "")
@@ -170,12 +163,14 @@ type jsonEdit struct {
 }
 
 // redactJSON rewrites only the spans it redacts, so the rest of the document keeps its bytes and a second pass finds
-// nothing to change.
-func redactJSON(doc string) string {
+// nothing to change. It reports false on a decode error, leaving the document to the text rule. UseNumber keeps a
+// number json.Valid accepts but float64 cannot hold (1e999999) from failing the decode.
+func redactJSON(doc string) (string, bool) {
 	dec := json.NewDecoder(strings.NewReader(doc))
+	dec.UseNumber()
 	var edits []jsonEdit
 	if redactJSONValue(dec, doc, &edits) != nil {
-		return doc
+		return "", false
 	}
 	var b strings.Builder
 	done := 0
@@ -185,7 +180,7 @@ func redactJSON(doc string) string {
 		done = e.end
 	}
 	b.WriteString(doc[done:])
-	return b.String()
+	return b.String(), true
 }
 
 func redactJSONValue(dec *json.Decoder, doc string, edits *[]jsonEdit) error {
@@ -295,7 +290,9 @@ func redactNamedValues(s string) string {
 			continue
 		}
 		var vStart, vEnd, next int
-		if m[2] == m[3] && start > 0 && (s[start-1] == '?' || s[start-1] == '&') && strings.Contains(sep, "=") {
+		// A quoted query value (?token="S", ?token=\"S\") takes valueSpan: querySpan stops at the opening quote.
+		if m[2] == m[3] && start > 0 && (s[start-1] == '?' || s[start-1] == '&') && strings.Contains(sep, "=") &&
+			(sepEnd == len(s) || strings.IndexByte("\"'\\", s[sepEnd]) < 0) {
 			vStart, vEnd, next = querySpan(s, sepEnd)
 		} else {
 			vStart, vEnd, next = valueSpan(s, sepEnd)
