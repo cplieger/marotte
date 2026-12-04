@@ -26,7 +26,7 @@ func TestCmdCreateChat_ABotIsADraftOnItsRoleWithAUserName(t *testing.T) {
 
 	id := createBot(t, mem, "op-bot")
 
-	c, ok := store.Get(t.Context(), id)
+	c, ok, _ := store.Lookup(t.Context(), id)
 	if !ok {
 		t.Fatalf("the Bot %q is not in the store", id)
 	}
@@ -84,7 +84,7 @@ func TestCmdCreateChat_ARegularChatsTabHasNoBotFact(t *testing.T) {
 	if len(open) != 1 || open[0].Bot {
 		t.Errorf("tabs = %+v, want one tab with no bot fact", open)
 	}
-	if c, _ := store.Get(t.Context(), marotte.ChatID(open[0].Ref)); c.Bot != nil {
+	if c, _, _ := store.Lookup(t.Context(), marotte.ChatID(open[0].Ref)); c.Bot != nil {
 		t.Errorf("a regular chat carries a bot block %+v", c.Bot)
 	}
 }

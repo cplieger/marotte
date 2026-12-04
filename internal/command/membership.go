@@ -27,6 +27,10 @@ import (
 	"github.com/cplieger/marotte/internal/tabs"
 )
 
+// failedCloseRetries are the delays before each retry of a deleted chat's tab close that failed twice; past the
+// last, the load-time prune drops the tab.
+var failedCloseRetries = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second}
+
 // reasonTabsFull is the machine reason errTabsFull's 409 carries, so a client tells the tab limit from the other
 // 409s an open can meet (a run being purged, the idempotency layer's request already in progress).
 const reasonTabsFull = "tabs_full"
@@ -218,10 +222,16 @@ type Membership struct {
 	// those no chat claimed; CreateChatAndOpen refuses to bind one. Both guarded by mu.
 	purgingRuns     map[string]struct{}
 	purgingSessions map[string]int
+	// failedCloses counts, per deleted chat, the retries already scheduled for a tab close that failed. Guarded by mu.
+	failedCloses map[marotte.ChatID]int
+	// afterFunc is time.AfterFunc, a field so a test can hold a scheduled close retry.
+	afterFunc func(time.Duration, func())
 	// recentWake tells RunRecentExpiry the list or the window changed, so it re-reads the oldest expiry. Coalescing, buffer 1.
 	recentWake chan struct{}
 	// historyWindow reads the History window setting; nil keeps the window the tab store was opened with.
 	historyWindow func(context.Context) time.Duration
+	// closeRetries is failedCloseRetries, a field so a test can shorten it.
+	closeRetries []time.Duration
 	// windowStale tells RunRecentExpiry to apply historyWindow before it next sleeps.
 	windowStale atomic.Bool
 	// mu is THE operation lock, held across the reservation, the mint, both
@@ -277,6 +287,9 @@ func newMembership(deps *membershipDeps) *Membership {
 		ops:               newCreateLedger(),
 		purgingRuns:       map[string]struct{}{},
 		purgingSessions:   map[string]int{},
+		failedCloses:      map[marotte.ChatID]int{},
+		closeRetries:      failedCloseRetries,
+		afterFunc:         func(d time.Duration, f func()) { time.AfterFunc(d, f) },
 		recentWake:        make(chan struct{}, 1),
 		teardowns:         deps.Teardowns,
 		impact:            deps.Impact,
@@ -434,8 +447,11 @@ func (m *Membership) CreateChatAndOpen(ctx context.Context, req *ChatCreate) (Ch
 	if refused := createRefusal(err, purging); refused != nil {
 		return ChatOpened{}, refused
 	}
-	c, ok := m.chats.Get(ctx, chatID)
-	if !ok {
+	c, found, err := m.chats.Lookup(ctx, chatID)
+	if err != nil {
+		return ChatOpened{}, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+	}
+	if !found {
 		return ChatOpened{}, StatusError(http.StatusConflict, errChatNotCreated)
 	}
 
@@ -543,9 +559,13 @@ func (m *Membership) openChatTabUnderMu(ctx context.Context, spec marotte.OpenTa
 // a chat the user closed, a rule's message refuses with 409 bot_closed, which tells the rule engine to drop the event;
 // any other outside caller's refuses with 410 session_closed; a page's refuses with 409 chat_closed for a Bot, since
 // no turn runs in a closed Bot, and takes its stamp for any other chat. A rule's message into a Bot whose closed_at is
-// set refuses with 409 bot_closed too. A chat with no record takes its stamp, left to the submit's own refusal.
+// set refuses with 409 bot_closed too. A chat with no record takes its stamp, left to the submit's own refusal; one
+// whose record cannot be read refuses with 503.
 func (m *Membership) BeginMessage(ctx context.Context, chatID marotte.ChatID, from *marotte.Caller, stamp func() uint64) (uint64, error) {
-	c, ok := m.chats.Get(ctx, chatID)
+	c, ok, err := m.chats.Lookup(ctx, chatID)
+	if err != nil {
+		return 0, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+	}
 	if m.tabs == nil || !ok || (from == nil && c.Bot == nil) {
 		return stamp(), nil
 	}
@@ -557,8 +577,8 @@ func (m *Membership) BeginMessage(ctx context.Context, chatID marotte.ChatID, fr
 	case rule && !shown:
 		return 0, StatusErrorReason(http.StatusConflict, reasonBotClosed, errBotClosed)
 	case rule && c.Bot != nil:
-		if c, ok = m.chats.Get(ctx, chatID); !ok || c.Bot == nil || c.Bot.ClosedAt != 0 {
-			return 0, StatusErrorReason(http.StatusConflict, reasonBotClosed, errBotClosed)
+		if refusal := m.refuseClosedBot(ctx, chatID); refusal != nil {
+			return 0, refusal
 		}
 	case shown:
 	case from != nil:
@@ -567,6 +587,19 @@ func (m *Membership) BeginMessage(ctx context.Context, chatID marotte.ChatID, fr
 		return 0, StatusErrorReason(http.StatusConflict, reasonChatClosed, errChatClosed)
 	}
 	return stamp(), nil
+}
+
+// refuseClosedBot re-reads chatID under mu, so a close that committed after BeginMessage's first read is seen:
+// 409 bot_closed for a Bot now closed or gone, 503 for a record that cannot be read. Caller holds mu.
+func (m *Membership) refuseClosedBot(ctx context.Context, chatID marotte.ChatID) error {
+	c, ok, err := m.chats.Lookup(ctx, chatID)
+	if err != nil {
+		return StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+	}
+	if !ok || c.Bot == nil || c.Bot.ClosedAt != 0 {
+		return StatusErrorReason(http.StatusConflict, reasonBotClosed, errBotClosed)
+	}
+	return nil
 }
 
 // SetRuleIndex wires the rule engine, which every Bot close and reopen tells to read the Bot again; a setter because
@@ -895,7 +928,7 @@ func releaseAll(holds map[marotte.ChatID]ChatHold) {
 
 // doomedChats decides what a close of id will delete among the chats whose open tabs all lie inside the closing
 // subtree, by doomedRecord, with the retention setting it read. A recordless chat is skipped: no chat_deleted for an
-// id no device knows.
+// id no device knows. An unreadable one is skipped too, the fail-toward-keeping direction.
 //
 // Caller holds mu.
 func (m *Membership) doomedChats(ctx context.Context, id string) (doomed []marotte.ChatID, retained bool) {
@@ -911,7 +944,12 @@ func (m *Membership) doomedChats(ctx context.Context, id string) (doomed []marot
 	doomed = make([]marotte.ChatID, 0, len(refs))
 	for _, ref := range refs {
 		chatID := marotte.ChatID(ref)
-		if c, ok := m.chats.Get(ctx, chatID); ok && doomedRecord(c, retained) {
+		c, ok, err := m.chats.Lookup(ctx, chatID)
+		if err != nil {
+			slog.Warn("tabs: a closing chat's record could not be read, so the close keeps it", "chat_id", chatID, keyError, err)
+			continue
+		}
+		if ok && doomedRecord(c, retained) {
 			doomed = append(doomed, chatID)
 		}
 	}
@@ -1682,14 +1720,18 @@ func (m *Membership) sessionPurging(sessionID string) bool {
 }
 
 // openTab opens and, when something was committed, emits. A chat tab's Bot fact and a Bot's top-level place come
-// from the record, never the caller, so a record that cannot be read fails the open with errChatUnread; an open
+// from the record, never the caller, so a record that cannot be read fails the open with errChatUnread and a missing
+// one with errOpenChatUnknown; an open
 // Bot's tab clears its closed_at, which makes the open its reopen. Caller holds mu.
 func (m *Membership) openTab(ctx context.Context, spec marotte.OpenTab, opID string) (TabOpened, error) {
 	reopened := false
 	if spec.Kind == marotte.TabKindChat {
-		c, ok := m.chats.Get(ctx, marotte.ChatID(spec.Ref))
-		if !ok {
-			return TabOpened{}, StatusError(http.StatusServiceUnavailable, errChatUnread)
+		c, found, err := m.chats.Lookup(ctx, marotte.ChatID(spec.Ref))
+		if err != nil {
+			return TabOpened{}, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+		}
+		if !found {
+			return TabOpened{}, StatusError(http.StatusNotFound, errOpenChatUnknown)
 		}
 		spec.Bot = c.Bot != nil
 		if spec.Bot {
@@ -1745,11 +1787,11 @@ func (m *Membership) clearBotClosed(ctx context.Context, id marotte.ChatID) bool
 }
 
 // closeTabsFor closes every tab showing chatID. A close that fails after the record is gone is retried once, and if
-// that fails too the removal is emitted ANYWAY, stamped one past the current version: the chat being gone is worse
-// to leave unstated than the next real mutation being read as a duplicate. Each closed tab's descendant chats close
-// as closing that tab would: their holds in held are committed and a close job returned for each, which the caller
-// enqueues in the same section; a hold no close committed is released uncommitted. chatID's Recently closed entry
-// is forgotten first and chatID is never listed; the cascade's chats are listed only with retention on. Caller holds mu.
+// that fails too nothing is announced and the close is retried on a bounded schedule (closeRemovedTab). Each closed
+// tab's descendant chats close as closing that tab would: their holds in held are committed and a close job returned
+// for each, which the caller enqueues in the same section; a hold no close committed is released uncommitted.
+// chatID's Recently closed entry is forgotten first and chatID is never listed; the cascade's chats are listed only
+// with retention on. Caller holds mu.
 func (m *Membership) closeTabsFor(ctx context.Context, chatID marotte.ChatID, opID string, held map[marotte.ChatID]ChatHold) []teardownJob {
 	defer releaseAll(held)
 	if m.tabs == nil {
@@ -1768,7 +1810,7 @@ func (m *Membership) closeTabsFor(ctx context.Context, chatID marotte.ChatID, op
 			unlisted = append(unlisted, chatRefs(under)...)
 		}
 		recent := m.tabs.Recent()
-		closed, owed, version, ok := m.closeRemovedTab(ctx, chatID, doomed.ID, opID, unlisted, m.recentFacts(ctx, under))
+		closed, owed, version, ok := m.closeRemovedTab(ctx, chatID, doomed.ID, unlisted, m.recentFacts(ctx, under))
 		if !ok {
 			continue
 		}
@@ -1795,9 +1837,11 @@ func (m *Membership) closeTabsFor(ctx context.Context, chatID marotte.ChatID, op
 	return jobs
 }
 
-// closeRemovedTab closes tabID for closeTabsFor, retrying once; when both tries fail it emits the removal anyway
-// and reports false. Caller holds mu.
-func (m *Membership) closeRemovedTab(ctx context.Context, chatID marotte.ChatID, tabID, opID string, unlisted []string,
+// closeRemovedTab closes tabID for closeTabsFor, retrying once. When both tries fail it announces nothing: a frame
+// at a version the store did not commit would become every page's whole-set certificate, and the next real
+// mutation at that number would be dropped as a duplicate. The scheduled retry's own commit removes the tab.
+// Reports false then. Caller holds mu.
+func (m *Membership) closeRemovedTab(ctx context.Context, chatID marotte.ChatID, tabID string, unlisted []string,
 	facts map[string]tabs.RecentFacts,
 ) (closed []marotte.TabSubject, owed []tabs.OwedRelease, version uint64, ok bool) {
 	closed, owed, version, err := m.tabs.Close(ctx, tabID, unlisted, facts)
@@ -1807,16 +1851,36 @@ func (m *Membership) closeRemovedTab(ctx context.Context, chatID marotte.ChatID,
 		closed, owed, version, err = m.tabs.Close(ctx, tabID, unlisted, facts)
 	}
 	if err != nil {
-		slog.Error("tab close still failing after its chat was removed; announcing the removal anyway",
+		slog.Error("tab close still failing after its chat was removed; the close is retried",
 			"chat_id", chatID, "tab", tabID, keyError, err)
-		m.emit(ctx, &marotte.TabsChangedPayload{
-			RemovedIDs: []string{tabID},
-			Version:    m.version() + 1,
-			OpID:       opID,
-		})
+		m.scheduleCloseRetry(chatID)
 		return nil, nil, 0, false
 	}
 	return closed, owed, version, true
+}
+
+// scheduleCloseRetry closes chatID's tabs again after the next delay in closeRetries, with its own bound, the way
+// RetentionClose does. Caller holds mu.
+func (m *Membership) scheduleCloseRetry(chatID marotte.ChatID) {
+	n := m.failedCloses[chatID]
+	if n >= len(m.closeRetries) {
+		delete(m.failedCloses, chatID)
+		slog.Error("tab close retries ran out; the next boot's prune drops the tab", "chat_id", chatID)
+		return
+	}
+	m.failedCloses[chatID] = n + 1
+	m.afterFunc(m.closeRetries[n], func() {
+		ctx, done := context.WithTimeout(context.Background(), closeTeardownBudget)
+		defer done()
+		m.mu.Lock()
+		jobs := m.closeTabsFor(ctx, chatID, "", m.holdDescendants(chatID))
+		if open, _ := m.tabs.List(); len(tabsForChat(open, chatID)) == 0 {
+			delete(m.failedCloses, chatID)
+		}
+		after := m.enqueueAll(jobs)
+		m.mu.Unlock()
+		runAll(after)
+	})
 }
 
 // noticeClosed tells the notice ledger each closed subject no open tab still shows. Caller holds mu.

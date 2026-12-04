@@ -11,7 +11,9 @@ import (
 // that overrides only the calls its test observes.
 type nopChatRecords struct{}
 
-func (nopChatRecords) Get(context.Context, marotte.ChatID) (*marotte.Chat, bool) { return nil, false }
+func (nopChatRecords) Lookup(context.Context, marotte.ChatID) (*marotte.Chat, bool, error) {
+	return nil, false, nil
+}
 
 func (nopChatRecords) Mutate(context.Context, marotte.ChatID, func(*marotte.Chat, bool) bool) (string, error) {
 	return "", nil

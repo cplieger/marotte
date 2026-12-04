@@ -49,7 +49,7 @@ func TestCmdResumeSession_MintsAndReturnsTheChat(t *testing.T) {
 	if !ids.ValidChatID(string(id)) {
 		t.Errorf("returned id %q is not a valid chat id", id)
 	}
-	c, ok := store.Get(t.Context(), id)
+	c, ok, _ := store.Lookup(t.Context(), id)
 	if !ok {
 		t.Fatalf("the returned chat %q is not in the store", id)
 	}
@@ -102,7 +102,7 @@ func TestCmdForkChat_MintsAndReturnsTheChat(t *testing.T) {
 	if id == "c-parent" || !ids.ValidChatID(string(id)) {
 		t.Fatalf("returned id %q is not a freshly minted chat id", id)
 	}
-	c, ok := store.Get(t.Context(), id)
+	c, ok, _ := store.Lookup(t.Context(), id)
 	if !ok {
 		t.Fatalf("the returned chat %q is not in the store", id)
 	}

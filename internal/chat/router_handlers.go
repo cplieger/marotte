@@ -318,11 +318,11 @@ func parseExportFormat(v string) (exportFormat, bool) {
 	}
 }
 
-// False for a chat with no header.
+// False for a chat with no header; an unreadable one is an error.
 func (rt *router) loadForExport(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, []marotte.Entry, bool, error) {
-	c, ok := rt.store.Get(ctx, chatID)
-	if !ok {
-		return nil, nil, false, nil
+	c, ok, err := rt.store.Lookup(ctx, chatID)
+	if err != nil || !ok {
+		return nil, nil, false, err
 	}
 	entries, err := rt.store.All(ctx, chatID)
 	if err != nil {

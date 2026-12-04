@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -68,8 +69,11 @@ func (rt *Runtime) admitSwitchModel(ctx context.Context, chatID marotte.ChatID, 
 		return err
 	}
 	defer unlock()
-	chat, ok := rt.chatStore.Get(ctx, chatID)
-	if !ok {
+	chat, found, err := rt.chatStore.Lookup(ctx, chatID)
+	switch {
+	case err != nil:
+		return command.StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnreadable, err))
+	case !found:
 		return command.StatusError(http.StatusNotFound, command.ErrChatNotFound)
 	}
 	in := rt.coord.effortInputFor(ctx, chat, resolveSwitchModel(chat, p), p.Effort)
@@ -144,7 +148,7 @@ func (rt *Runtime) applyPendingModel(ctx context.Context, chatID marotte.ChatID)
 	if rt.coord.turns.live(chatID) || !rt.coord.turns.kasAllowsSessionCall(chatID) {
 		return
 	}
-	chat, ok := rt.chatStore.Get(ctx, chatID)
+	chat, ok := recordOrSkip(ctx, rt.chatStore, chatID, "pending model pick")
 	if !ok || chat.PendingModel == "" {
 		return
 	}

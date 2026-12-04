@@ -40,7 +40,7 @@ func seedSpecBot(t *testing.T, cs *testChatStore) {
 
 func specVersionOf(t *testing.T, cs *testChatStore) int {
 	t.Helper()
-	c, ok := cs.Get(t.Context(), "c1")
+	c, ok, _ := cs.Lookup(t.Context(), "c1")
 	if !ok || c.Bot == nil {
 		t.Fatalf("c1 is no Bot record (found %v)", ok)
 	}
@@ -216,7 +216,7 @@ func TestBotRecordWrites_SpecVersionMovesExactlyWhenTheBotsViewChanges(t *testin
 			case !row.bumps && code != http.StatusOK:
 				t.Errorf("a save at the base the row left = %d %q, want 200", code, reason)
 			}
-			c, _ := cs.Get(t.Context(), "c1")
+			c, _, _ := cs.Lookup(t.Context(), "c1")
 			if !row.kept(c) {
 				t.Errorf("the record lost the row's change: name %q model %q effort %q supervised %v paused %v closed_at %d",
 					c.Name, c.NextModel(), c.NextEffort(), c.SupervisedMode, c.Bot.Paused, c.Bot.ClosedAt)
@@ -251,7 +251,7 @@ func TestRenameChat_ARegularChatWritesNoBot(t *testing.T) {
 		t.Fatalf("rename_chat = %d, want 200", code)
 	}
 
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Name != "Renamed" || c.Bot != nil {
 		t.Errorf("name %q bot %+v, want the new name and no Bot block", c.Name, c.Bot)
 	}
@@ -265,7 +265,7 @@ func TestSwitchModel_ABotsParkedPickBumpsOnceAndItsLandingBumpsNothing(t *testin
 	if code := postTyped(t, h, marotte.CmdSwitchModel, `{"model":"m-new"}`); code != http.StatusOK {
 		t.Fatalf("switch_model = %d, want 200", code)
 	}
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.PendingModel != "m-new" || c.Bot.SpecVersion != 4 {
 		t.Fatalf("pending %q spec_version %d mid-turn, want m-new parked at 4", c.PendingModel, c.Bot.SpecVersion)
 	}
@@ -284,7 +284,7 @@ func publishedDuring(t *testing.T, cs *testChatStore, act func()) (versions []in
 	t.Helper()
 	var mu sync.Mutex
 	hook := func(id marotte.ChatID) {
-		c, ok := cs.Get(t.Context(), id)
+		c, ok, _ := cs.Lookup(t.Context(), id)
 		if id != "c1" || !ok || c.Bot == nil {
 			return
 		}
@@ -351,7 +351,7 @@ func TestBotSave_ASaveRunningSwitchesEndsAboveEveryVersionItsSwitchesPublished(t
 			if stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), "bot_changed") {
 				t.Errorf("a save at the mid-save version %d = %d %s, want 409 bot_changed", mid[len(mid)-1], stale.Code, stale.Body.String())
 			}
-			if c, _ := cs.Get(t.Context(), "c1"); c.Bot.Goal != "Watch CI closely." {
+			if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Bot.Goal != "Watch CI closely." {
 				t.Errorf("goal = %q, want the save's new goal kept", c.Bot.Goal)
 			}
 		})

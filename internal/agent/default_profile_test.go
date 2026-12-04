@@ -33,7 +33,7 @@ func TestChatDoor_StartsOnApproveForMeUnlessAProfileIsSaved(t *testing.T) {
 			if got, want := fakeOf(sb).lastSessionOpts().Presets, profilePresets(t, tc.want); !slices.Equal(got, want) {
 				t.Errorf("the chat door sent %v, want %s's %v", got, tc.want, want)
 			}
-			if rec, _ := h.chatStore.Get(t.Context(), "c1"); rec.SecurityProfile != tc.want {
+			if rec, _, _ := h.chatStore.Lookup(t.Context(), "c1"); rec.SecurityProfile != tc.want {
 				t.Errorf("the chat was pinned to %q, want %q", rec.SecurityProfile, tc.want)
 			}
 		})
@@ -165,7 +165,7 @@ func TestSecurityProfileChoice_IsTheChatDoorsProfileWhileConfigIsUnreadable(t *t
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("OpenBridge: %v", err)
 	}
-	if rec, _ := h.chatStore.Get(t.Context(), "c1"); rec.SecurityProfile != policyfile.ProfileTrusted {
+	if rec, _, _ := h.chatStore.Lookup(t.Context(), "c1"); rec.SecurityProfile != policyfile.ProfileTrusted {
 		t.Errorf("the new chat was pinned to %q, want trusted", rec.SecurityProfile)
 	}
 }

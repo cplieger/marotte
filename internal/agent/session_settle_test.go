@@ -319,7 +319,7 @@ func TestLoadSession_ACancelledWaiterReturnsBeforeAHeldOpenCompletes(t *testing.
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if c, _ := cs.Get(t.Context(), "c1"); c.ACPSessionID != "old-acp" {
+	if c, _, _ := cs.Lookup(t.Context(), "c1"); c.ACPSessionID != "old-acp" {
 		t.Errorf("chat session after a cancelled waiter = %q, want old-acp kept", c.ACPSessionID)
 	}
 }
@@ -334,18 +334,11 @@ func TestLoadSession_AMissingChatIsTerminal(t *testing.T) {
 	}
 }
 
-// unreadableOnce answers every Get for chatID as unreadable while failing is set, the record staying on disk.
+// unreadableOnce answers every Lookup for chatID as unreadable while failing is set, the record staying on disk.
 type unreadableOnce struct {
 	*testChatStore
 	chatID  marotte.ChatID
 	failing atomic.Bool
-}
-
-func (s *unreadableOnce) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
-	if id == s.chatID && s.failing.Load() {
-		return nil, false
-	}
-	return s.testChatStore.Get(ctx, id)
 }
 
 func (s *unreadableOnce) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
@@ -907,7 +900,7 @@ func TestTangentMerge_AParentDeletedWhileItsSessionLoadsFailsTheMergeOnce(t *tes
 
 			var state marotte.TangentMergeState
 			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-				c, _ := cs.Get(t.Context(), "c-tangent")
+				c, _, _ := cs.Lookup(t.Context(), "c-tangent")
 				if state = c.TangentMerges[0].State; state != marotte.TangentMergeRunning || time.Now().After(deadline) {
 					break
 				}

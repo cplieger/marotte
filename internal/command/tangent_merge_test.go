@@ -714,7 +714,7 @@ func TestTangentMerges_ForgetsATerminalRecordAfterItsTTL(t *testing.T) {
 	if err := f.merges.admit(ctx, mergeKey{tangent: "c-tangent", op: "op-2"}, "c-parent", "msg-2", nil); err != nil {
 		t.Fatal(err)
 	}
-	c, _ := f.host.Get(ctx, "c-tangent")
+	c, _, _ := f.host.Lookup(ctx, "c-tangent")
 	if len(c.TangentMerges) != 1 || c.TangentMerges[0].OpID != "op-2" {
 		t.Errorf("records after the next write = %+v, want only op-2: the expired one is dropped", c.TangentMerges)
 	}

@@ -150,7 +150,7 @@ func TestTurnClose_OnceShutdownBeganLeavesAParkedModelPickParked(t *testing.T) {
 
 	// A pipeline started off inflight would land within this window.
 	for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if c, _ := cs.Get(t.Context(), "c1"); c.Model != "model-a-5" || c.PendingModel != "model-b-5" {
+		if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Model != "model-a-5" || c.PendingModel != "model-b-5" {
 			t.Fatalf("header = {Model %q, PendingModel %q} after a close once Shutdown began, want {model-a-5, model-b-5}: "+
 				"the pick lands at the next spawn", c.Model, c.PendingModel)
 		}

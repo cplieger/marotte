@@ -358,7 +358,7 @@ func TestRunOrder_Table(t *testing.T) {
 		if got := ackAs(t, postPageCmd(t.Context(), h, promptCmd("m-p", "sent words"))); got != "queued" {
 			t.Errorf("prompt answered %s, want queued", got)
 		}
-		c, _ := cs.Get(t.Context(), "c1")
+		c, _, _ := cs.Lookup(t.Context(), "c1")
 		if c.Draft != "" || c.Name == marotte.DefaultChatName {
 			t.Errorf("chat right after the answer: draft %q, name %q; want the draft cleared and the chat named", c.Draft, c.Name)
 		}
@@ -438,7 +438,7 @@ func setDraftOf(t *testing.T, h *Runtime, text string) {
 
 func draftOf(t *testing.T, cs *testChatStore) string {
 	t.Helper()
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c == nil {
 		return ""
 	}

@@ -27,7 +27,7 @@ type tapRecorder struct {
 
 func (r *tapRecorder) record(tap string, chatID marotte.ChatID, turnID string, caller *marotte.Caller) {
 	var ended int64
-	if c, ok := r.cs.Get(context.Background(), chatID); ok {
+	if c, ok, _ := r.cs.Lookup(context.Background(), chatID); ok {
 		ended = c.LastTurnEndedAt
 	}
 	r.mu.Lock()

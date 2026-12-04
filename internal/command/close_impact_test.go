@@ -372,7 +372,7 @@ func TestDeleteChatAndCloseTabs_AnUncoveredDescendantDeletesNothing(t *testing.T
 	if _, ok := chatWork(impact, c); ok {
 		t.Error("the refusal names the deleted chat's own work, which is never compared")
 	}
-	if _, ok := h.store.Get(t.Context(), c); !ok {
+	if _, ok, _ := h.store.Lookup(t.Context(), c); !ok {
 		t.Error("a refused delete removed the record")
 	}
 	if got := len(h.bus.frames(t)); got != framesBefore {
@@ -397,7 +397,7 @@ func TestDeleteChatAndCloseTabs_ACoveredDescendantDeletes(t *testing.T) {
 	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v, want the covered delete to proceed", err)
 	}
-	if _, ok := h.store.Get(t.Context(), c); ok {
+	if _, ok, _ := h.store.Lookup(t.Context(), c); ok {
 		t.Error("the record survived a covered delete")
 	}
 	var grades []string
@@ -417,7 +417,7 @@ func TestDeleteChatAndCloseTabs_TheDeletedChatsOwnWorkIsNotCompared(t *testing.T
 	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v, want the delete to ignore the deleted chat's own reply", err)
 	}
-	if _, ok := h.store.Get(t.Context(), c); ok {
+	if _, ok, _ := h.store.Lookup(t.Context(), c); ok {
 		t.Error("the record survived")
 	}
 }
@@ -441,7 +441,7 @@ func TestCmdDeleteChat_RefusesAnInvalidImpact(t *testing.T) {
 			if statusOf(err) != http.StatusBadRequest {
 				t.Errorf("status = %d (%v), want 400", statusOf(err), err)
 			}
-			if _, ok := h.store.Get(t.Context(), c); !ok {
+			if _, ok, _ := h.store.Lookup(t.Context(), c); !ok {
 				t.Error("an invalid impact deleted the chat")
 			}
 		})
@@ -456,7 +456,7 @@ func TestCmdDeleteChat_IgnoresAnUnreadablePayload(t *testing.T) {
 	if _, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"impact":"not an impact"}`)); err != nil {
 		t.Fatalf("cmdDeleteChat with an unreadable payload = %v, want the delete unchecked", err)
 	}
-	if _, ok := h.store.Get(t.Context(), c); ok {
+	if _, ok, _ := h.store.Lookup(t.Context(), c); ok {
 		t.Error("the record survived")
 	}
 }

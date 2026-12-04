@@ -1539,8 +1539,13 @@ type chainSweep struct {
 // resumeChainRuns is one resume sweep of chatID's session chain, standing down before a resume once ended reports
 // the chat's life over.
 func (rs *Runs) resumeChainRuns(ctx context.Context, chatID marotte.ChatID, ended func() bool) (s chainSweep) {
-	rec, ok := rs.chats.Get(ctx, chatID)
-	if !ok {
+	rec, found, err := rs.chats.Lookup(ctx, chatID)
+	if err != nil {
+		slog.Warn("rehydrate: chat record unreadable, retrying the resume sweep", "chat_id", chatID, "error", err)
+		s.failed = true
+		return s
+	}
+	if !found {
 		return s
 	}
 	chain := make(map[string]bool, len(rec.PriorACPSessionIDs)+1)

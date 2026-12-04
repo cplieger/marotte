@@ -143,7 +143,7 @@ func TestMutate_CreatesChatAndBroadcasts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Mutate error = %v", err)
 	}
-	got, ok := s.Get(t.Context(), "c1")
+	got, ok, _ := s.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("Get returned false for created chat")
 	}
@@ -169,7 +169,7 @@ func TestMutate_UpdatesChatAndBroadcasts(t *testing.T) {
 			c.Name = "B"
 			return true
 		})
-		got, _ := s.Get(t.Context(), "c1")
+		got, _, _ := s.Lookup(t.Context(), "c1")
 		if got.Name != "B" {
 			t.Errorf("name = %q", got.Name)
 		}
@@ -186,7 +186,7 @@ func TestMutate_AbortDoesNotBroadcast(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Mutate error = %v", err)
 	}
-	if _, ok := s.Get(t.Context(), "c1"); ok {
+	if _, ok, _ := s.Lookup(t.Context(), "c1"); ok {
 		t.Error("chat created despite abort")
 	}
 	if len(b.events) != 0 {
@@ -302,7 +302,7 @@ func TestChatIDPattern(t *testing.T) {
 
 func TestGet_MissingChat(t *testing.T) {
 	s, _ := newTestStore(t)
-	if _, ok := s.Get(t.Context(), "nonexistent"); ok {
+	if _, ok, _ := s.Lookup(t.Context(), "nonexistent"); ok {
 		t.Error("Get returned true for missing chat")
 	}
 }
@@ -368,7 +368,7 @@ func TestDelete_RemovesFileAndBroadcasts(t *testing.T) {
 	if _, err := s.Delete(t.Context(), "c1"); err != nil {
 		t.Fatalf("Delete error = %v", err)
 	}
-	if _, ok := s.Get(t.Context(), "c1"); ok {
+	if _, ok, _ := s.Lookup(t.Context(), "c1"); ok {
 		t.Error("chat still exists after delete")
 	}
 	if len(b.events) != 1 || b.events[0].Type != "chat_deleted" {
@@ -408,7 +408,7 @@ func TestMutate_RefusesToCreateTombstonedChat(t *testing.T) {
 	if !errors.Is(err, ErrTombstoned) {
 		t.Fatalf("Mutate on tombstoned chat error = %v, want ErrTombstoned", err)
 	}
-	if _, ok := s.Get(t.Context(), "c1"); ok {
+	if _, ok, _ := s.Lookup(t.Context(), "c1"); ok {
 		t.Error("chat was resurrected despite tombstone")
 	}
 	for _, e := range b.snapshot() {
@@ -447,7 +447,7 @@ func TestMutate_UpdatingExistingChatIsNotBlockedByTombstone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unrelated chat blocked by unrelated tombstone: %v", err)
 	}
-	if _, ok := s.Get(t.Context(), "c2"); !ok {
+	if _, ok, _ := s.Lookup(t.Context(), "c2"); !ok {
 		t.Error("c2 was not created")
 	}
 }
@@ -462,7 +462,7 @@ func TestAppend_OnTombstonedChatIsRefused(t *testing.T) {
 	if !errors.Is(err, ErrTombstoned) {
 		t.Fatalf("Append error = %v, want ErrTombstoned", err)
 	}
-	if _, ok := s.Get(t.Context(), "c1"); ok {
+	if _, ok, _ := s.Lookup(t.Context(), "c1"); ok {
 		t.Error("chat was recreated via Append after delete")
 	}
 	if n := len(b.snapshot()); n != 0 {
@@ -548,7 +548,7 @@ func TestStoreSurvivesReopen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStore reopen: %v", err)
 	}
-	got, ok := s2.Get(t.Context(), "c1")
+	got, ok, _ := s2.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat not found after reopen")
 	}
@@ -774,7 +774,7 @@ func TestMutate_ExpiredTombstoneDoesNotBlockRecreation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Mutate after tombstone expiry: %v", err)
 	}
-	got, ok := s.Get(t.Context(), "c1")
+	got, ok, _ := s.Lookup(t.Context(), "c1")
 	if !ok || got.Name != "reborn" {
 		t.Errorf("expected recreation, got ok=%v chat=%+v", ok, got)
 	}
@@ -838,7 +838,7 @@ func TestDelete_MissingChatDoesNotTombstone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Mutate after phantom delete: %v", err)
 	}
-	if _, ok := s.Get(t.Context(), "never-existed"); !ok {
+	if _, ok, _ := s.Lookup(t.Context(), "never-existed"); !ok {
 		t.Error("chat not created after phantom delete")
 	}
 }
@@ -902,10 +902,10 @@ func TestMutate_RefusesMutatorReassigningChatID(t *testing.T) {
 	if !strings.Contains(err.Error(), "reassigned id") {
 		t.Errorf("error = %q, want mention of reassigned id", err.Error())
 	}
-	if _, ok := s.Get(t.Context(), "c1"); ok {
+	if _, ok, _ := s.Lookup(t.Context(), "c1"); ok {
 		t.Error("c1 was written despite mutator reassigning id")
 	}
-	if _, ok := s.Get(t.Context(), "c2"); ok {
+	if _, ok, _ := s.Lookup(t.Context(), "c2"); ok {
 		t.Error("c2 was written via the reassigned id")
 	}
 }
@@ -1145,7 +1145,7 @@ func TestMutate_RejectsInvalidUTF8(t *testing.T) {
 			if !errors.Is(err, errInvalidUTF8) {
 				t.Fatalf("Mutate = %v, want errInvalidUTF8", err)
 			}
-			if _, ok := s.Get(t.Context(), "c1"); ok {
+			if _, ok, _ := s.Lookup(t.Context(), "c1"); ok {
 				t.Error("invalid-UTF8 chat was persisted; the mutation must abort before save")
 			}
 			if n := len(b.snapshot()); n != 0 {
@@ -1197,7 +1197,7 @@ func TestMutate_RefusesACancelledContext(t *testing.T) {
 	if mutatorRan {
 		t.Error("the mutator ran, so the guard sits below the load rather than at the entry")
 	}
-	if _, exists := s.Get(t.Context(), "c1"); exists {
+	if _, exists, _ := s.Lookup(t.Context(), "c1"); exists {
 		t.Error("a refused Mutate created the chat anyway")
 	}
 	if events := b.snapshot(); len(events) != 0 {

@@ -38,7 +38,7 @@ func TestCmdSetChatMessaging_PersistsTheChoiceAndAppliesIt(t *testing.T) {
 		if _, err := cmdSetChatMessaging(t.Context(), store, applier, chatMessagingReq(t, "c1", enabled)); statusOf(err) != http.StatusOK {
 			t.Fatalf("set_chat_messaging enabled=%v: status = %d (%s), want 200", enabled, statusOf(err), errText(err))
 		}
-		if c, _ := store.Get(t.Context(), "c1"); c.MessagingOff == enabled {
+		if c, _, _ := store.Lookup(t.Context(), "c1"); c.MessagingOff == enabled {
 			t.Errorf("after enabled=%v, messaging_off = %v, want %v", enabled, c.MessagingOff, !enabled)
 		}
 	}
@@ -54,7 +54,7 @@ func TestCmdSetChatMessaging_CreatesTheRecordOfANewChat(t *testing.T) {
 		t.Fatalf("status = %d (%s), want 200", statusOf(err), errText(err))
 	}
 
-	c, ok := store.Get(t.Context(), "c-new")
+	c, ok, _ := store.Lookup(t.Context(), "c-new")
 	if !ok || !c.MessagingOff {
 		t.Errorf("record after an off before the first message = %+v (found %v), want one with messaging_off", c, ok)
 	}

@@ -13,7 +13,7 @@ import (
 // order.
 func runIDs(t *testing.T, cs *testChatStore, chatID marotte.ChatID) []string {
 	t.Helper()
-	c, ok := cs.Get(t.Context(), chatID)
+	c, ok, _ := cs.Lookup(t.Context(), chatID)
 	if !ok {
 		return nil
 	}
@@ -30,7 +30,7 @@ func runIDs(t *testing.T, cs *testChatStore, chatID marotte.ChatID) []string {
 // everything else by its id.
 func runStates(t *testing.T, cs *testChatStore, chatID marotte.ChatID) []string {
 	t.Helper()
-	c, ok := cs.Get(t.Context(), chatID)
+	c, ok, _ := cs.Lookup(t.Context(), chatID)
 	if !ok {
 		return nil
 	}
@@ -51,7 +51,7 @@ func runStates(t *testing.T, cs *testChatStore, chatID marotte.ChatID) []string 
 // runView is the chat's header's run list.
 func runView(t *testing.T, cs *testChatStore, chatID marotte.ChatID) marotte.RunView {
 	t.Helper()
-	c, ok := cs.Get(t.Context(), chatID)
+	c, ok, _ := cs.Lookup(t.Context(), chatID)
 	if !ok {
 		return marotte.RunView{}
 	}

@@ -67,7 +67,7 @@ func TestCmdCreateChat_MintsAndReturns(t *testing.T) {
 	if !strings.HasPrefix(string(id), "c-") || !ids.ValidChatID(string(id)) {
 		t.Errorf("returned id %q is not a valid minted chat id", id)
 	}
-	c, ok := store.Get(t.Context(), id)
+	c, ok, _ := store.Lookup(t.Context(), id)
 	if !ok {
 		t.Fatalf("the returned chat %q is not in the store", id)
 	}
@@ -163,7 +163,7 @@ func TestCmdCreateChat_AcceptsAnExplicitID(t *testing.T) {
 	if got := chatIDOfResponse(t, body); got != "c-chosen" {
 		t.Errorf("returned %q, want the id the envelope named", got)
 	}
-	if _, ok := store.Get(t.Context(), "c-chosen"); !ok {
+	if _, ok, _ := store.Lookup(t.Context(), "c-chosen"); !ok {
 		t.Error("the chat was not created under the id the envelope named")
 	}
 }

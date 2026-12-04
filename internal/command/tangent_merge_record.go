@@ -89,9 +89,10 @@ func (m *tangentMerges) claimed(k mergeKey) bool {
 	return m.claims[k]
 }
 
+// record answers false for an unreadable header too: admitMerge reads it again and refuses 503.
 func (m *tangentMerges) record(ctx context.Context, k mergeKey) (marotte.TangentMerge, bool) {
-	c, ok := m.roles.chats.Get(ctx, k.tangent)
-	if !ok {
+	c, found, err := m.roles.chats.Lookup(ctx, k.tangent)
+	if err != nil || !found {
 		return marotte.TangentMerge{}, false
 	}
 	i := slices.IndexFunc(c.TangentMerges, func(r marotte.TangentMerge) bool { return r.OpID == k.op })
@@ -197,7 +198,7 @@ func (m *tangentMerges) reconcile(ctx context.Context, parent marotte.ChatID, de
 		}
 		return "", false
 	}
-	if c, ok := m.roles.chats.Get(ctx, parent); ok && slices.ContainsFunc(marotte.RunRows(c.Run), func(q *marotte.QueuedPrompt) bool { return q.ID == deliveryID }) {
+	if c, found, err := m.roles.chats.Lookup(ctx, parent); err == nil && found && slices.ContainsFunc(marotte.RunRows(c.Run), func(q *marotte.QueuedPrompt) bool { return q.ID == deliveryID }) {
 		return "", true
 	}
 	receipt, err := m.roles.chats.PromptReceipt(ctx, parent, deliveryID)

@@ -12,7 +12,7 @@ import (
 // exercises. Log operations are the real store's alone; the fakes hold headers only. SetDraft
 // is here for its version contract only.
 type ChatStoreContract interface {
-	Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool)
+	Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error)
 	List(ctx context.Context) []marotte.ChatHeader
 	Mutate(ctx context.Context, id marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error)
 	Delete(ctx context.Context, id marotte.ChatID) (sessionChain []string, err error)
@@ -24,8 +24,8 @@ type ChatStoreContract interface {
 func ChatStoreContractTest(t *testing.T, newStore func(t *testing.T) ChatStoreContract) {
 	t.Helper()
 
-	t.Run("Get_missing_returns_false", func(t *testing.T) { testGetMissingReturnsFalse(t, newStore(t)) })
-	t.Run("Get_returns_an_independent_copy", func(t *testing.T) { testGetReturnsIndependentCopy(t, newStore(t)) })
+	t.Run("Lookup_missing_returns_false", func(t *testing.T) { testLookupMissingReturnsFalse(t, newStore(t)) })
+	t.Run("Lookup_returns_an_independent_copy", func(t *testing.T) { testLookupReturnsIndependentCopy(t, newStore(t)) })
 	t.Run("Mutate_creates_new_chat", func(t *testing.T) { testMutateCreatesNewChat(t, newStore(t)) })
 	t.Run("Mutate_updates_existing_chat", func(t *testing.T) { testMutateUpdatesExistingChat(t, newStore(t)) })
 	t.Run("Mutate_noop_when_false_returned", func(t *testing.T) { testMutateNoopWhenFalseReturned(t, newStore(t)) })
@@ -37,17 +37,17 @@ func ChatStoreContractTest(t *testing.T, newStore func(t *testing.T) ChatStoreCo
 	t.Run("List_returns_created_chats", func(t *testing.T) { testListReturnsCreatedChats(t, newStore(t)) })
 }
 
-func testGetMissingReturnsFalse(t *testing.T, s ChatStoreContract) {
+func testLookupMissingReturnsFalse(t *testing.T, s ChatStoreContract) {
 	t.Helper()
-	_, ok := s.Get(context.Background(), "nonexistent")
-	if ok {
-		t.Error("Get returned true for missing chat")
+	_, ok, err := s.Lookup(context.Background(), "nonexistent")
+	if ok || err != nil {
+		t.Errorf("Lookup(missing) = %v, %v; want false, nil (a missing record is not an error)", ok, err)
 	}
 }
 
-// testGetReturnsIndependentCopy pins that a Get result shares nothing with the stored record
+// testLookupReturnsIndependentCopy pins that a Lookup result shares nothing with the stored record
 // (or Mutate is not the only write path), on a scalar and a slice field.
-func testGetReturnsIndependentCopy(t *testing.T, s ChatStoreContract) {
+func testLookupReturnsIndependentCopy(t *testing.T, s ChatStoreContract) {
 	t.Helper()
 	const tampered = "tampered"
 	ctx := context.Background()
@@ -57,9 +57,9 @@ func testGetReturnsIndependentCopy(t *testing.T, s ChatStoreContract) {
 		return true
 	})
 
-	got, ok := s.Get(ctx, "c1")
+	got, ok, _ := s.Lookup(ctx, "c1")
 	if !ok {
-		t.Fatal("Get returned false for a chat that was just created")
+		t.Fatal("Lookup returned false for a chat that was just created")
 	}
 	if len(got.Attachments) != 1 {
 		t.Fatalf("fixture did not store what this case mutates: %+v", got.Attachments)
@@ -68,12 +68,12 @@ func testGetReturnsIndependentCopy(t *testing.T, s ChatStoreContract) {
 	got.Attachments[0] = tampered
 	got.Attachments = append(got.Attachments, "b.txt")
 
-	after, _ := s.Get(ctx, "c1")
+	after, _, _ := s.Lookup(ctx, "c1")
 	if after.Name != "keep" {
-		t.Errorf("Chat.Name = %q after a caller edited a Get result, want %q", after.Name, "keep")
+		t.Errorf("Chat.Name = %q after a caller edited a Lookup result, want %q", after.Name, "keep")
 	}
 	if len(after.Attachments) != 1 || after.Attachments[0] != "a.txt" {
-		t.Errorf("Chat.Attachments = %v after a caller edited a Get result, want [a.txt]", after.Attachments)
+		t.Errorf("Chat.Attachments = %v after a caller edited a Lookup result, want [a.txt]", after.Attachments)
 	}
 }
 
@@ -89,9 +89,9 @@ func testMutateCreatesNewChat(t *testing.T, s ChatStoreContract) {
 	if err != nil {
 		t.Fatalf("Mutate: %v", err)
 	}
-	c, ok := s.Get(context.Background(), "c1")
+	c, ok, _ := s.Lookup(context.Background(), "c1")
 	if !ok {
-		t.Fatal("Get returned false after Mutate create")
+		t.Fatal("Lookup returned false after Mutate create")
 	}
 	if c.Name != "hello" {
 		t.Errorf("Name = %q, want hello", c.Name)
@@ -111,7 +111,7 @@ func testMutateUpdatesExistingChat(t *testing.T, s ChatStoreContract) {
 		c.Name = "second"
 		return true
 	})
-	c, _ := s.Get(context.Background(), "c1")
+	c, _, _ := s.Lookup(context.Background(), "c1")
 	if c.Name != "second" {
 		t.Errorf("Name = %q, want second", c.Name)
 	}
@@ -127,7 +127,7 @@ func testMutateNoopWhenFalseReturned(t *testing.T, s ChatStoreContract) {
 		c.Name = "should-not-persist"
 		return false
 	})
-	c, _ := s.Get(context.Background(), "c1")
+	c, _, _ := s.Lookup(context.Background(), "c1")
 	if c.Name != "created" {
 		t.Errorf("Name = %q, want created (mutate returned false)", c.Name)
 	}
@@ -148,9 +148,9 @@ func testDeleteRemovesChat(t *testing.T, s ChatStoreContract) {
 	if want := []string{"s1", "s2"}; !slices.Equal(chain, want) {
 		t.Errorf("Delete(c1) chain = %v, want the removed record's %v", chain, want)
 	}
-	_, ok := s.Get(context.Background(), "c1")
+	_, ok, _ := s.Lookup(context.Background(), "c1")
 	if ok {
-		t.Error("Get returned true after Delete")
+		t.Error("Lookup returned true after Delete")
 	}
 }
 

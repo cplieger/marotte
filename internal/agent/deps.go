@@ -30,8 +30,7 @@ type RouteRegistrar interface {
 
 // Delete is absent: only cmdDeleteChat may remove a chat.
 type bridgeChatRecords interface {
-	Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool)
-	// Lookup is Get keeping a missing record apart from an unreadable one.
+	// Lookup answers found=false with a nil error only for a missing record; an error is an unread one.
 	Lookup(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, found bool, err error)
 	// Presence is the chat-gone read (the digest's, and a failed generation's), under no per-chat
 	// mutex: Mutate holds it across an fsync.
@@ -92,7 +91,7 @@ type chatRecords interface {
 	WakeCauses(ctx context.Context, id marotte.ChatID, session string) (marotte.WakeCauses, error)
 	AwaitsRunName(ctx context.Context, id marotte.ChatID, run string) (bool, error)
 	DepartedName(id marotte.ChatID) (string, bool)
-	TurnCount(ctx context.Context, chatID marotte.ChatID) (uint64, bool)
+	TurnCount(ctx context.Context, chatID marotte.ChatID) (uint64, bool, error)
 	ReadBound(ctx context.Context, chatID marotte.ChatID) (uint64, error)
 	TurnPage(ctx context.Context, chatID marotte.ChatID, turn string, from uint64) (*chat.TurnPage, error)
 	// TurnSeq is a turn's newest sealed seq: the digest's live_turn version.

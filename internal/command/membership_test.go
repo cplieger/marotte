@@ -136,7 +136,7 @@ func TestCreateChatAndOpen_WritesTheChatThenItsTab(t *testing.T) {
 
 	opened := createChat(t, mem, "op-1")
 
-	if _, ok := store.Get(t.Context(), marotte.ChatID(opened.Chat.ID)); !ok {
+	if _, ok, _ := store.Lookup(t.Context(), marotte.ChatID(opened.Chat.ID)); !ok {
 		t.Fatalf("the created chat %q is not in the chat store", opened.Chat.ID)
 	}
 	if got := tabIDsFor(st, marotte.ChatID(opened.Chat.ID)); len(got) != 1 || got[0] != opened.Subject.ID {
@@ -475,7 +475,7 @@ func TestCloseTab_AChatTabRunsTheTeardownAndKeepsTheRecord(t *testing.T) {
 	if !slices.Equal(tornDown, []marotte.ChatID{marotte.ChatID(opened.Chat.ID)}) {
 		t.Errorf("teardown ran for %v, want exactly the closed chat %q", tornDown, opened.Chat.ID)
 	}
-	if _, ok := store.Get(t.Context(), marotte.ChatID(opened.Chat.ID)); !ok {
+	if _, ok, _ := store.Lookup(t.Context(), marotte.ChatID(opened.Chat.ID)); !ok {
 		t.Error("closing the tab deleted the chat record; only delete_chat may do that")
 	}
 }
@@ -742,7 +742,7 @@ func TestDeleteChatAndCloseTabs_TheRecordLeads(t *testing.T) {
 	var openErr error
 	var openDone sync.WaitGroup
 	flaky.setBeforeClose(func() {
-		_, recordPresentAtClose = store.Get(context.Background(), chatID)
+		_, recordPresentAtClose, _ = store.Lookup(context.Background(), chatID)
 		openDone.Go(func() {
 			_, openErr = mem.OpenTab(context.Background(),
 				marotte.OpenTab{Kind: marotte.TabKindChat, Ref: string(chatID)}, "op-racer")
@@ -782,7 +782,7 @@ func TestDeleteChatAndCloseTabs_RemovesTheRecordBeforeTheTeardown(t *testing.T) 
 		t.Fatalf("Setup: seed the chain: %v", err)
 	}
 	recordAtTeardown := true
-	td.onByChain = func() { _, recordAtTeardown = store.Get(context.Background(), chatID) }
+	td.onByChain = func() { _, recordAtTeardown, _ = store.Lookup(context.Background(), chatID) }
 
 	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v", err)
@@ -890,33 +890,109 @@ func TestDeleteChatAndCloseTabs_RetriesAFailedCloseWithoutARestart(t *testing.T)
 	}
 }
 
-// When the retry fails too, the removal is emitted anyway: the chat is gone either
-// way. The frame is stamped one PAST the store's version because a client discards
-// anything at or below its local one, so the unchanged version would be useless.
-func TestDeleteChatAndCloseTabs_AnnouncesTheRemovalEvenWhenTheCloseKeepsFailing(t *testing.T) {
+// When the retry fails too, no tab version the store did not commit is announced: a frame at an uncommitted version
+// becomes the page's whole-set certificate, and the next real mutation at that number is dropped as a duplicate. The
+// scheduled retry is held on a channel, so the frames before it and the one removal it commits are read apart.
+func TestDeleteChatAndCloseTabs_AFailedCloseAnnouncesNoUncommittedVersion(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	mem, flaky, bus := newFlakyMembership(t, store)
+	retries := make(chan func(), 1)
+	mem.afterFunc = func(_ time.Duration, f func()) { retries <- f }
 	opened := createChat(t, mem, "op-a")
 	chatID := marotte.ChatID(opened.Chat.ID)
-	_, versionBefore := flaky.List()
+	_, committed := flaky.List()
 	flaky.openFails(0)
-	flaky.setFailCloses(10)
+	flaky.setFailCloses(2)
 
 	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v", err)
 	}
 
-	frames := bus.frames(t)
-	last := frames[len(frames)-1]
-	if !slices.Equal(last.RemovedIDs, []string{opened.Subject.ID}) {
-		t.Errorf("removed_ids = %v, want the tab whose close failed (%q)", last.RemovedIDs, opened.Subject.ID)
+	before := len(bus.frames(t))
+	if frames := bus.frames(t); before > 0 && frames[before-1].Version > committed {
+		t.Fatalf("tabs_changed at %d after the close failed, want none past the committed %d",
+			frames[before-1].Version, committed)
 	}
-	if last.Version != versionBefore+1 {
-		t.Errorf("frame version = %d, want %d: a client ignores anything at or below its local version",
-			last.Version, versionBefore+1)
+	if got := bus.removedIDs(t); len(got) != 0 {
+		t.Fatalf("removed %v before the retry ran, want nothing announced", got)
 	}
-	if _, ok := store.Get(t.Context(), chatID); ok {
+	if _, found, _ := store.Lookup(t.Context(), chatID); found {
 		t.Error("the chat record survived a delete; the record leads and is removed first")
+	}
+
+	var retry func()
+	select {
+	case retry = <-retries:
+	default:
+		t.Fatal("no retry scheduled for the failed close")
+	}
+	retry()
+
+	if got := tabIDsFor(flaky.Store, chatID); len(got) != 0 {
+		t.Fatalf("tabs %v still open after the retry, want %s closed", got, opened.Subject.ID)
+	}
+	frames := bus.frames(t)[before:]
+	_, after := flaky.List()
+	if len(frames) != 1 || !slices.Equal(frames[0].RemovedIDs, []string{opened.Subject.ID}) || frames[0].Version != after {
+		t.Fatalf("frames after the retry = %+v, want one removal of %s at the committed %d", frames, opened.Subject.ID, after)
+	}
+	if after <= committed {
+		t.Errorf("the retry's version %d is not past the version %d it closed from", after, committed)
+	}
+	select {
+	case <-retries:
+		t.Error("a second retry was scheduled after the close committed")
+	default:
+	}
+	mem.mu.Lock()
+	left := len(mem.failedCloses)
+	mem.mu.Unlock()
+	if left != 0 {
+		t.Errorf("failedCloses holds %d entries after the close committed, want none", left)
+	}
+}
+
+// Past the last scheduled retry nothing more is tried or announced; the load-time prune owns the tab from there.
+func TestDeleteChatAndCloseTabs_ACloseThatKeepsFailingStopsRetryingAtTheBound(t *testing.T) {
+	store := testsupport.NewInMemoryChatStore()
+	mem, flaky, bus := newFlakyMembership(t, store)
+	retries := make(chan func(), 1)
+	mem.afterFunc = func(_ time.Duration, f func()) { retries <- f }
+	mem.closeRetries = []time.Duration{time.Millisecond, time.Millisecond}
+	opened := createChat(t, mem, "op-a")
+	chatID := marotte.ChatID(opened.Chat.ID)
+	flaky.openFails(0)
+	flaky.setFailCloses(1 << 20)
+
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); err != nil {
+		t.Fatalf("DeleteChatAndCloseTabs = %v", err)
+	}
+	for ran := 0; ; ran++ {
+		select {
+		case retry := <-retries:
+			if ran == len(mem.closeRetries) {
+				t.Fatalf("retry %d scheduled, want at most %d", ran+1, len(mem.closeRetries))
+			}
+			retry()
+			continue
+		default:
+		}
+		if ran != len(mem.closeRetries) {
+			t.Fatalf("%d retries ran, want %d", ran, len(mem.closeRetries))
+		}
+		break
+	}
+	if got := bus.removedIDs(t); len(got) != 0 {
+		t.Errorf("removed %v though no close committed", got)
+	}
+	if got := tabIDsFor(flaky.Store, chatID); len(got) != 1 {
+		t.Errorf("tabs for the deleted chat = %v, want the one the prune drops at boot", got)
+	}
+	mem.mu.Lock()
+	left := len(mem.failedCloses)
+	mem.mu.Unlock()
+	if left != 0 {
+		t.Errorf("failedCloses holds %d entries after the bound, want none", left)
 	}
 }
 
@@ -1493,7 +1569,7 @@ func TestDeleteChatAndCloseTabs_AnswersBeforeTheTeardownEnds(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("DeleteChatAndCloseTabs is still waiting on the teardown, want it to answer once the record is gone")
 	}
-	if _, ok := store.Get(t.Context(), chatID); ok {
+	if _, ok, _ := store.Lookup(t.Context(), chatID); ok {
 		t.Error("the delete answered with the record still there")
 	}
 	release()

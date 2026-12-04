@@ -68,7 +68,7 @@ func withinBudgetGet(t *testing.T, s *Store, id marotte.ChatID) bool {
 	t.Helper()
 	out := make(chan bool, 1)
 	go func() {
-		_, ok := s.Get(t.Context(), id)
+		_, ok, _ := s.Lookup(t.Context(), id)
 		out <- ok
 	}()
 	select {

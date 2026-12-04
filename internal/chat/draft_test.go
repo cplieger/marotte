@@ -58,7 +58,7 @@ func TestSetDraft(t *testing.T) {
 		if _, err := s.SetDraft(t.Context(), "c1", "half a question"); err != nil {
 			t.Fatalf("SetDraft: %v", err)
 		}
-		got, ok := s.Get(t.Context(), "c1")
+		got, ok, _ := s.Lookup(t.Context(), "c1")
 		if !ok {
 			t.Fatal("chat vanished")
 		}
@@ -77,7 +77,7 @@ func TestSetDraft(t *testing.T) {
 		newChat(t, s, "c1")
 		// The clock is millisecond, so age the record first, through the no-stamp path.
 		aged := time.Now().Add(-72 * time.Hour).UnixMilli()
-		c, ok := s.Get(t.Context(), "c1")
+		c, ok, _ := s.Lookup(t.Context(), "c1")
 		if !ok {
 			t.Fatal("chat vanished")
 		}
@@ -89,7 +89,7 @@ func TestSetDraft(t *testing.T) {
 		if _, err := s.SetDraft(t.Context(), "c1", "typed and walked away"); err != nil {
 			t.Fatalf("SetDraft: %v", err)
 		}
-		after, ok := s.Get(t.Context(), "c1")
+		after, ok, _ := s.Lookup(t.Context(), "c1")
 		if !ok {
 			t.Fatal("chat vanished")
 		}
@@ -110,7 +110,7 @@ func TestSetDraft(t *testing.T) {
 			t.Fatalf("NewStore: %v", err)
 		}
 		newChat(t, s, "c1")
-		c, _ := s.Get(t.Context(), "c1")
+		c, _, _ := s.Lookup(t.Context(), "c1")
 		aged := time.Now().Add(-72 * time.Hour).UnixMilli()
 		c.UpdatedAt = aged
 		if err := s.writeHeader(t.Context(), "c1", c); err != nil {
@@ -122,7 +122,7 @@ func TestSetDraft(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("Mutate: %v", err)
 		}
-		after, _ := s.Get(t.Context(), "c1")
+		after, _, _ := s.Lookup(t.Context(), "c1")
 		if after.UpdatedAt == aged {
 			t.Error("Mutate left UpdatedAt alone; ordinary mutations must record activity")
 		}
@@ -141,7 +141,7 @@ func TestSetDraft(t *testing.T) {
 		if _, err := s.SetDraft(t.Context(), "c1", ""); err != nil {
 			t.Fatalf("SetDraft clear: %v", err)
 		}
-		got, _ := s.Get(t.Context(), "c1")
+		got, _, _ := s.Lookup(t.Context(), "c1")
 		if got.Draft != "" {
 			t.Errorf("Draft = %q, want cleared", got.Draft)
 		}
@@ -158,7 +158,7 @@ func TestSetDraft(t *testing.T) {
 		if _, err := s.SetDraft(t.Context(), "c-nope", "text"); err != nil {
 			t.Fatalf("SetDraft: %v", err)
 		}
-		if _, ok := s.Get(t.Context(), "c-nope"); ok {
+		if _, ok, _ := s.Lookup(t.Context(), "c-nope"); ok {
 			t.Error("SetDraft created a chat record; typing must not create a conversation")
 		}
 	})

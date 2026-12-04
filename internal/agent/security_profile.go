@@ -156,7 +156,7 @@ func (bc *bridgeCoordinator) landParkedProfile(ctx context.Context, chatID marot
 	to, ok := "", false
 	if parked {
 		var rec *marotte.Chat
-		if rec, ok = bc.chatStore.Get(ctx, chatID); ok {
+		if rec, ok = recordOrSkip(ctx, bc.chatStore, chatID, "parked security profile"); ok {
 			to = rec.SecurityProfile
 		}
 	}

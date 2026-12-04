@@ -25,7 +25,8 @@ const tick = time.Minute
 
 // Store is the chat store as the engine reads and writes a Bot's record and its log.
 type Store interface {
-	Get(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, bool)
+	// Lookup answers found=false with a nil error only for a missing record; an error is an unread one.
+	Lookup(ctx context.Context, chatID marotte.ChatID) (c *marotte.Chat, found bool, err error)
 	Mutate(ctx context.Context, chatID marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error)
 	// BotIDs answers every chat with a bot block, and false until the store's first complete scan.
 	BotIDs() ([]marotte.ChatID, bool)
@@ -345,12 +346,16 @@ func (e *Engine) forget(chatID marotte.ChatID) {
 // process settles, evaluates and delivers chatID's rules at now, and answers when chatID next needs a pass, zero
 // for never until a tap or a command reindexes it. An error is a write fault or a drain: the pass stops.
 func (e *Engine) process(ctx context.Context, chatID marotte.ChatID, now time.Time) (time.Time, error) {
-	c, ok := e.deps.Store.Get(ctx, chatID)
+	c, ok, err := e.deps.Store.Lookup(ctx, chatID)
+	if err != nil {
+		// An unread record may still hold rules: retried, never forgotten.
+		return e.stopped(chatID, err)
+	}
 	if !ok || c.Bot == nil || len(c.Bot.Rules) == 0 {
 		e.forget(chatID)
 		return time.Time{}, nil
 	}
-	c, err := e.settle(ctx, chatID, c, now)
+	c, err = e.settle(ctx, chatID, c, now)
 	if err != nil || c == nil {
 		return e.stopped(chatID, err)
 	}
@@ -361,7 +366,10 @@ func (e *Engine) process(ctx context.Context, chatID marotte.ChatID, now time.Ti
 	if err != nil {
 		return e.stopped(chatID, err)
 	}
-	if c, ok = e.deps.Store.Get(ctx, chatID); !ok || c.Bot == nil {
+	if c, ok, err = e.deps.Store.Lookup(ctx, chatID); err != nil {
+		return e.stopped(chatID, err)
+	}
+	if !ok || c.Bot == nil {
 		e.forget(chatID)
 		return time.Time{}, nil
 	}

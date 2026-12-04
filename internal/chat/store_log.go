@@ -291,8 +291,9 @@ type logPage struct {
 const pageBytes = 1 << 20
 
 // page reads the window (EntryLog.window) of at most `turns` whole turns, every turn after the newest within pageBytes
-// of log, newest or below `before`, with everything the transcript GET serves beside them. False for a chat with no header; a `before` the log does not
-// hold is an error the handler answers 400.
+// of log, newest or below `before`, with everything the transcript GET serves beside them. False only for a chat with no header: a header
+// that exists but could not be read is an error, so a caller never answers "gone" for it. A `before` the log does not hold is an error the
+// handler answers 400.
 // The registry (Live and the open tails) is read BEFORE the chat's lock: its writers take the store
 // lock inside their own, so the reverse order deadlocks. The stamps are read under the lock with
 // the window, so each certifies exactly the entries served; a tail sealed in between is reconciled
@@ -309,11 +310,10 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 	m := s.lock(chatID)
 	m.Lock()
 	defer m.Unlock()
-	if _, err := s.load(ctx, chatID); err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			slog.Error("chat page", "chat_id", chatID, "error", err)
-		}
+	if _, err := s.load(ctx, chatID); errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
+	} else if err != nil {
+		return nil, false, err
 	}
 	l, err := s.logFor(ctx, chatID)
 	if err != nil {

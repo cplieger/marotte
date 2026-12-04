@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -101,8 +102,11 @@ func admitMerge(ctx context.Context, tangents TangentAccess, merges *tangentMerg
 	if err != nil {
 		return "", "", err
 	}
-	tangent, ok := roles.chats.Get(ctx, key.tangent)
-	if !ok {
+	tangent, found, err := roles.chats.Lookup(ctx, key.tangent)
+	if err != nil {
+		return "", "", StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+	}
+	if !found {
 		return "", "", StatusError(http.StatusNotFound, ErrChatNotFound)
 	}
 	parent, err := tangents.TangentParent(ctx, key.tangent)

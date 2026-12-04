@@ -2,6 +2,7 @@ package translate
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
@@ -159,8 +160,8 @@ type steerBuffer interface {
 // lands after the frame that caused it, so chat.ErrTombstoned is an expected
 // outcome here.
 type chatRecords interface {
-	// Get returns the chat header at id, or false if it does not exist or could not be read.
-	Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool)
+	// Lookup answers found=false with a nil error only for a missing header; an error is an unread one.
+	Lookup(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, found bool, err error)
 	// Mutate is the header write primitive (chat.Store.Mutate owns what it announces).
 	Mutate(ctx context.Context, id marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error)
 	// PromptTexts is every prompt the chat's log holds, in turn order: what KAS
@@ -463,4 +464,17 @@ type turnMetering interface {
 	// StageConversationTurnSummary accumulates a conversation turn's reported
 	// duration, so several frames for one turn sum.
 	StageConversationTurnSummary(ctx context.Context, chatID marotte.ChatID, elapsedMs float64)
+}
+
+// header reads chatID's header for a read that only labels or annotates: an unread header reads as none, logged
+// unless ctx ended.
+func (t *Translator) header(ctx context.Context, chatID marotte.ChatID, op string) (*marotte.Chat, bool) {
+	c, found, err := t.chats.Lookup(ctx, chatID)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn(op+": chat header unreadable, skipped", "chat_id", chatID, "error", err)
+		}
+		return nil, false
+	}
+	return c, found
 }
