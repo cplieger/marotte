@@ -243,7 +243,7 @@ func (c ctxReader) Read(p []byte) (int, error) {
 // index content, the changed and untracked paths and their kinds all move it, a path JSON cannot
 // carry included; worktree holds worktreeFacts, so a further edit to a changed file moves it too. The upstream, ahead/behind and stash headers are left out, so a background fetch
 // or a stash count never invalidates a claim. Every whole-tree action presents the one its page
-// rendered (claimStatus).
+// rendered (onClaim).
 func statusSnapshotID(raw, worktree []byte, merging []string) string {
 	sum := sha256.New()
 	var prefix [24]byte

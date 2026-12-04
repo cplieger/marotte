@@ -55,15 +55,10 @@ func repoKeyOf(dir string) repoKey {
 	return repoKey{dev: sys.Dev, ino: sys.Ino}
 }
 
-// claimStatus reports whether snapshot names dir's tree now. An empty claim, a failed read or a
-// different tree never satisfies it. Call it holding dir's lock.
-func claimStatus(ctx context.Context, dir, snapshot string) bool {
-	_, ok := claimedStatus(ctx, dir, snapshot)
-	return ok
-}
-
-// claimedStatus is claimStatus answering the status it checked, so an action reads the tree it
-// claimed rather than a second read that may fail or differ.
+// claimedStatus is dir's status if snapshot still names its tree; ok is false otherwise. An empty
+// claim, a failed read or a different tree never satisfies it. The status is answered so an action
+// reads the tree it claimed rather than a second read that may fail or differ. Call it holding
+// dir's lock.
 func claimedStatus(ctx context.Context, dir, snapshot string) (porcelainStatus, bool) {
 	if snapshot == "" {
 		return porcelainStatus{}, false

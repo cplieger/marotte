@@ -164,7 +164,6 @@ var allowedSubcommands = map[string]struct{}{
 	"log":          {},
 	"ls-remote":    {},
 	"merge":        {},
-	"pull":         {},
 	"push":         {},
 	"rebase":       {},
 	subRemote:      {},

@@ -129,7 +129,7 @@ type repoBody struct {
 }
 
 // claimBody is a whole-tree action's request: the repository and the snapshot of the status the
-// page rendered (claimStatus).
+// page rendered (onClaim).
 type claimBody struct {
 	repoBody
 
@@ -142,7 +142,7 @@ type gitStatusResp struct {
 	// repository without such a path.
 	Unlisted *unlistedCounts `json:"unlisted,omitempty"`
 	// Snapshot names the tree this answer describes; every whole-tree action presents it
-	// (claimStatus). Absent when the status could not be read.
+	// (onClaim). Absent when the status could not be read.
 	Snapshot string `json:"snapshot,omitempty"`
 	// Stash is the newest stash's commit, which Pop presents (handleStashPop). Absent when there
 	// is none.

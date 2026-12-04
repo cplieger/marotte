@@ -287,9 +287,11 @@ func (st *Settings) handleHookSetEnabled(w http.ResponseWriter, r *http.Request)
 		changed: st.broadcastHooksChanged,
 		call: func(ctx context.Context) engineReply {
 			defer st.hookLocks.lock(file)()
-			if _, ok := st.hookEntry(file, index, body.Entry); !ok {
+			shown, ok := st.hookEntry(file, index, body.Entry)
+			if !ok {
 				return engineReply{write: writeHookChanged}
 			}
+			shownParsed := hookParsedIDAt(shown.data, index)
 			cctx, cancel := st.engine.stallAware(ctx, hookCallTimeout)
 			defer cancel()
 			raw, err := st.engine.hooksRaw(cctx, methodKiroHooksSetEnabled, map[string]any{
@@ -305,7 +307,8 @@ func (st *Settings) handleHookSetEnabled(w http.ResponseWriter, r *http.Request)
 			}
 			// A write outside marotte between the check and KAS's read could have put another
 			// entry at the index, or set the flag back: the page is told, so it reads the list again.
-			if d, ok := st.hookEntry(file, index, body.Entry); !ok || d.Enabled != body.Enabled {
+			// KAS's own rewrite respells numbers, so the entry is matched as JSON.parse reads it.
+			if d, ok := st.hookEntryNow(file, index); !ok || hookParsedIDAt(d.data, index) != shownParsed || d.def.Enabled != body.Enabled {
 				return engineReply{write: writeHookChanged, applied: true}
 			}
 			return engineReply{write: httpserver.OK, applied: true}
@@ -313,21 +316,42 @@ func (st *Settings) handleHookSetEnabled(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+// fileEntry is one entry of a hook file read now, with the file's bytes it was read from.
+type fileEntry struct {
+	data []byte
+	def  steering.HookDefinition
+}
+
 // hookEntry is entry index of file as the file holds it now; ok is false unless it has the
 // identity claim, an empty claim never.
-func (st *Settings) hookEntry(file string, index int, claim string) (steering.HookDefinition, bool) {
-	if claim == "" {
-		return steering.HookDefinition{}, false
+func (st *Settings) hookEntry(file string, index int, claim string) (fileEntry, bool) {
+	e, ok := st.hookEntryNow(file, index)
+	if claim == "" || !ok || e.def.ID != claim {
+		return fileEntry{}, false
 	}
+	return e, true
+}
+
+// hookEntryNow is entry index of file as the file holds it now; ok is false when it holds none.
+func (st *Settings) hookEntryNow(file string, index int) (fileEntry, bool) {
 	data, err := readHookFile(st.lifecycle.workDir, file)
 	if err != nil {
-		return steering.HookDefinition{}, false
+		return fileEntry{}, false
 	}
 	defs := steering.HookDefinitions(data)
-	if index < 0 || index >= len(defs) || defs[index].ID != claim {
-		return steering.HookDefinition{}, false
+	if index < 0 || index >= len(defs) {
+		return fileEntry{}, false
 	}
-	return defs[index], true
+	return fileEntry{data: data, def: defs[index]}, true
+}
+
+// hookParsedIDAt is entry index's steering.HookEntryParsedIDs identity in data, "" when none.
+func hookParsedIDAt(data []byte, index int) string {
+	ids := steering.HookEntryParsedIDs(data)
+	if index < 0 || index >= len(ids) {
+		return ""
+	}
+	return ids[index]
 }
 
 func writeHookChanged(w http.ResponseWriter) {

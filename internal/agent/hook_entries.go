@@ -62,8 +62,7 @@ func readHookFile(workDir, abs string) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = folder.Close() }()
-	data, _, err := readLeaf(folder, name)
-	return data, err
+	return readLeaf(folder, name)
 }
 
 // hookFolderOpen is abs's hooks folder, opened through the workspace's or HOME's root so no link
@@ -88,39 +87,36 @@ func hookFolderOpen(workDir, abs string) (*os.File, string, error) {
 		return nil, "", err
 	}
 	defer func() { _ = root.Close() }()
-	folder, err := root.Open(filepath.Join(".kiro", "hooks"))
+	// O_DIRECTORY and O_NONBLOCK: a FIFO or file at the folder's name is refused, never waited on.
+	folder, err := root.OpenFile(filepath.Join(".kiro", "hooks"), os.O_RDONLY|unix.O_DIRECTORY|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, "", err
-	}
-	if fi, err := folder.Stat(); err != nil || !fi.IsDir() {
-		_ = folder.Close()
-		return nil, "", errHookFileOutOfReach
 	}
 	return folder, name, nil
 }
 
 // readLeaf reads name in folder: a regular file, opened without following a link and without
-// blocking on a FIFO, of at most maxHookFileBytes. It answers the file's permission bits too.
-func readLeaf(folder *os.File, name string) (data []byte, perm os.FileMode, err error) {
+// blocking on a FIFO, of at most maxHookFileBytes.
+func readLeaf(folder *os.File, name string) ([]byte, error) {
 	fd, err := unix.Openat(int(folder.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, 0, &os.PathError{Op: "open", Path: name, Err: err}
+		return nil, &os.PathError{Op: "open", Path: name, Err: err}
 	}
 	f := os.NewFile(uintptr(fd), name)
 	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, 0, errHookFileNotRegular
+		return nil, errHookFileNotRegular
 	}
-	data, err = io.ReadAll(io.LimitReader(f, maxHookFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxHookFileBytes+1))
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if len(data) > maxHookFileBytes {
-		return nil, 0, errHookFileTooLarge
+		return nil, errHookFileTooLarge
 	}
-	return data, fi.Mode().Perm(), nil
+	return data, nil
 }

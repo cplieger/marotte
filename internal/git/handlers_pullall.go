@@ -45,7 +45,7 @@ const (
 	reasonUnreadable   = "unreadable"    // the working tree could not be read
 	reasonDiverged     = "diverged"      // local commits are not on the upstream
 	reasonLocalChanges = "local_changes" // a locally-changed path the incoming commits rewrite
-	// reasonStatusChanged: the tree is not the one the page showed (claimStatus).
+	// reasonStatusChanged: the tree is not the one the page showed (onClaim).
 	reasonStatusChanged = codeStatusChanged
 
 	reasonNotARepo     = "not_a_repo"
@@ -63,7 +63,7 @@ type pullResult struct {
 }
 
 // pullAllBudget bounds the whole pass, perRepoPullBudget each repository, and minPullBudget is what
-// a pull needs before it may START: a `git pull --ff-only` killed mid-checkout leaves a
+// a pull needs before it may START: a `git merge --ff-only` killed mid-checkout leaves a
 // half-updated worktree and maybe an index.lock, so a repository the remaining budget cannot cover
 // is reported, not started.
 const (
@@ -81,7 +81,7 @@ func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Each repository's snapshot, as the page rendered it: a repository is pulled only when its
-	// tree is still that one (claimStatus), so a change the page did not show is never pulled over.
+	// tree is still that one (onClaim), so a change the page did not show is never pulled over.
 	var body struct {
 		Snapshots map[string]string `json:"snapshots"`
 	}
@@ -189,7 +189,7 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, snapshot string) pul
 }
 
 // preflight judges whether a fast-forward is safe in a repository already behind, returning the
-// blocking verdict or nil, most severe first. `git pull --ff-only` would refuse these too, but its
+// blocking verdict or nil, most severe first. `git merge --ff-only` would refuse these too, but its
 // message names the symptom, not the cause.
 func preflight(ctx context.Context, dir, branch string, ahead int, oid string) *pullResult {
 	if operationInProgress(ctx, dir) {

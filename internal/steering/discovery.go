@@ -274,11 +274,33 @@ func hookArray(data []byte) ([]json.RawMessage, bool) {
 	return hooks, true
 }
 
+// HookEntryParsedIDs is HookEntryIDs with each number read as kiro-cli's JSON.parse reads it, an
+// identity kiro-cli's own rewrite of the file keeps while it respells the numbers (30.0 as 30).
+func HookEntryParsedIDs(data []byte) []string {
+	hooks, ok := hookArray(data)
+	if !ok {
+		return nil
+	}
+	out := make([]string, len(hooks))
+	for i, raw := range hooks {
+		out[i] = entryDigest(raw, false)
+	}
+	return out
+}
+
 // hookEntryID is one raw hooks-array entry's identity (HookEntryIDs), "" when it is not JSON.
 func hookEntryID(raw json.RawMessage) string {
 	// Numbers as written (json.Number): a float64 would round integers past 2^53 together.
+	return entryDigest(raw, true)
+}
+
+// entryDigest hashes raw with enabled removed and its keys sorted; asWritten keeps each number's
+// spelling, otherwise numbers are float64s, as JSON.parse reads them.
+func entryDigest(raw json.RawMessage, asWritten bool) string {
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
+	if asWritten {
+		dec.UseNumber()
+	}
 	var entry any
 	if dec.Decode(&entry) != nil {
 		return ""

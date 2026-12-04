@@ -475,3 +475,21 @@ func TestHookSetEnabled_ReportsAFlagSetBackAfterTheWrite(t *testing.T) {
 		t.Errorf("flag set back: %d %s, want 409 %s", rec.Code, rec.Body.String(), codeHookChanged)
 	}
 }
+
+// KAS rewrites the whole file through JSON.parse and JSON.stringify, which respells a number such
+// as 30.0 as 30: the entry it wrote is still the one shown, so the toggle answers 200.
+func TestHookSetEnabled_AcceptsKASRespellingANumber(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	doc := `{"version":"v1","hooks":[{"name":"greet","timeout":30.0,"trigger":"Manual","action":{"type":"command","command":"echo one"}}]}`
+	file, shown := writeHookFile(t, work, "greet.json", doc)
+	h, _, br := newTestHubIn(work)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	kasWritesTheFlag(t, br, func([]byte) {})
+	if rec := postToggle(t, h, file, 0, shown); rec.Code != http.StatusOK {
+		t.Errorf("toggle: %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	if data, _ := os.ReadFile(file); !strings.Contains(string(data), `"timeout":30,`) {
+		t.Fatalf("Setup: the fake KAS write kept the number's spelling: %s", data)
+	}
+}
