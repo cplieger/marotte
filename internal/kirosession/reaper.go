@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -194,9 +195,8 @@ func WorkspacePaths(sessionsDir, sessionID string) (paths []string, ok bool) {
 
 // Reap removes all on-disk state for a single session id, immediately and
 // regardless of age; used on chat delete. A no-op for an empty or malformed id, or
-// a nil reaper. The cli/ sidecars go unconditionally: they are addressed by the
-// exact id the caller owns, and a sidecar whose dir is already gone must still be
-// reclaimable.
+// a nil reaper. A cli/ sidecar left once no folder of the id remains goes too: a
+// sidecar whose dir is already gone must still be reclaimable.
 func (r *Reaper) Reap(sessionID string) {
 	if r == nil || !validSessionID(sessionID) {
 		return
@@ -214,7 +214,16 @@ func (r *Reaper) Reap(sessionID string) {
 			slog.Warn("kirosession: remove session dir", "session", sessionID, "path", d, "error", err)
 		}
 	}
-	r.removeCLISidecars(sessionID)
+	names, err := r.cliNames()
+	if err != nil {
+		slog.Warn("kirosession: list cli sidecars", "session", sessionID, "error", err)
+		return
+	}
+	if byID := cliEntries(names); len(byID[sessionID]) > 0 {
+		if _, err := r.trashCLIFiles(sessionID, byID[sessionID]); err != nil {
+			slog.Warn("kirosession: remove cli sidecars", "session", sessionID, "error", err)
+		}
+	}
 }
 
 // sweep removes orphaned session state: any session dir or cli sidecar whose id is not in
@@ -343,11 +352,7 @@ func (r *Reaper) reapOrphanSessionDir(sub string, sd os.DirEntry, round *sweepRo
 		slog.Warn("kirosession sweep: remove session dir", "path", path, "error", err)
 		return false
 	}
-	if !moved {
-		return false
-	}
-	r.removeCLISidecars(name)
-	return true
+	return moved
 }
 
 // sweepSpare names why the orphan sweep must leave a session alone, or spareNone
@@ -745,51 +750,84 @@ func decodeStrings(m map[string]json.RawMessage, dst map[string]*string) bool {
 }
 
 // sweepCLI reaps orphaned files under sessions/cli/: v3 sess_<id>.* sidecars whose
-// id is unreferenced, and dead v2-engine files, both gated on the guard window.
+// id is unreferenced, and dead v2-engine files, both gated on the guard window, one
+// entry per id. Reports how many v3 SESSIONS were reaped; dead v2 files are not counted.
 func (r *Reaper) sweepCLI(round *sweepRound) int {
-	cliDir := filepath.Join(r.sessionsDir, cliDirName)
-	entries, err := os.ReadDir(cliDir)
+	names, err := r.cliNames()
 	if err != nil {
 		return 0
 	}
+	byID := cliEntries(names)
 	reaped := 0
-	for _, e := range entries {
-		if r.reapOrphanCLIFile(cliDir, e, round) {
+	for _, id := range slices.Sorted(maps.Keys(byID)) {
+		files := r.orphanCLIFiles(id, byID[id], round)
+		if len(files) == 0 {
+			continue
+		}
+		n, err := r.trashCLIFiles(id, files)
+		if err != nil {
+			slog.Warn("kirosession sweep: remove cli files", "session", id, "error", err)
+		}
+		if n > 0 && strings.HasPrefix(id, sessionPrefix) {
 			reaped++
 		}
 	}
 	return reaped
 }
 
-// reapOrphanCLIFile removes one sessions/cli/ file when it is an unreferenced v3
-// sidecar or a dead v2-engine file, older than the guard. Reports whether a v3
-// SESSION was reaped; dead v2 files are not counted.
-func (r *Reaper) reapOrphanCLIFile(cliDir string, e os.DirEntry, round *sweepRound) bool {
-	if e.IsDir() {
-		return false
+// cliNames lists sessions/cli; a missing one holds nothing.
+func (r *Reaper) cliNames() ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(r.sessionsDir, cliDirName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
-	name := e.Name()
-	isV3 := strings.HasPrefix(name, sessionPrefix)
-	if isV3 {
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	return names, err
+}
+
+// cliEntries groups sessions/cli names by the id before the first dot: a v3 session
+// id, or a dead v2-engine file's stem ids.ValidSessionID accepts. A name with no such
+// id is left in place.
+func cliEntries(names []string) map[string][]string {
+	out := map[string][]string{}
+	for _, name := range names {
 		id, _, _ := strings.Cut(name, ".") // "sess_<id>.history" → "sess_<id>"; uuids carry no dots
+		v3 := strings.HasPrefix(name, sessionPrefix)
+		if (v3 && !validSessionID(id)) || (!v3 && !ids.ValidSessionID(id)) || !sidecarOf(id, name) {
+			slog.Debug("kirosession sweep: left a cli file whose name gives no entry id", "file", name)
+			continue
+		}
+		out[id] = append(out[id], name)
+	}
+	return out
+}
+
+// orphanCLIFiles answers id's files the sweep may reap: older than the guard and, for
+// a v3 sidecar, unreferenced and owned by no folder this sweep must spare.
+func (r *Reaper) orphanCLIFiles(id string, names []string, round *sweepRound) []string {
+	if strings.HasPrefix(id, sessionPrefix) {
 		if _, keep := round.referenced[id]; keep {
-			return false // live v3 session
+			return nil // live v3 session
 		}
 		if !r.sidecarReapable(round.runs, id) {
 			slog.Debug("kirosession sweep: skipped a cli sidecar whose session names another workspace",
-				"file", name, "workspace", r.workspaceRoot)
-			return false
+				"session", id, "workspace", r.workspaceRoot)
+			return nil
 		}
 	}
-	info, err := e.Info()
-	if err != nil || info.ModTime().After(round.cutoff) {
-		return false
+	var out []string
+	for _, name := range names {
+		info, err := os.Lstat(filepath.Join(r.sessionsDir, cliDirName, name))
+		if err == nil && !info.ModTime().After(round.cutoff) {
+			out = append(out, name)
+		}
 	}
-	if err := os.Remove(filepath.Join(cliDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Warn("kirosession sweep: remove cli file", "file", name, "error", err)
-		return false
-	}
-	return isV3
+	return out
 }
 
 // A sidecar carries no workspacePaths, so its session DIR answers; a sidecar with no dir anywhere
@@ -811,15 +849,6 @@ func (r *Reaper) sidecarReapable(runs *runLookup, sessionID string) bool {
 		}
 	}
 	return stranded
-}
-
-func (r *Reaper) removeCLISidecars(sessionID string) {
-	sidecars, _ := filepath.Glob(filepath.Join(r.sessionsDir, cliDirName, sessionID+".*"))
-	for _, s := range sidecars {
-		if err := os.Remove(s); err != nil && !errors.Is(err, os.ErrNotExist) {
-			slog.Warn("kirosession: remove cli sidecar", "session", sessionID, "path", s, "error", err)
-		}
-	}
 }
 
 // sessionDirs answers sessionsDir/<bucket>/<id> for every bucket holding an entry named id, in bucket order. Not

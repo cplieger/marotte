@@ -682,9 +682,11 @@ func TestReap_MovesTheFolderOutOfTheBucketBeforeRemovingIt(t *testing.T) {
 	home, sessions := store(t)
 	makeSession(t, sessions, "h", "sess_gone", 0)
 	r := testReaper(t, sessions, testWorkspace)
-	var inBucket, inTrash bool
+	var inBucket, inTrash, freeing bool
 	r.settleHook = func(point string, _ int) error {
-		if point == pointFree {
+		// The folder is freed before its sidecar, so the first free is the folder's.
+		if point == pointFree && !freeing {
+			freeing = true
 			inBucket = exists(t, filepath.Join(sessions, "h", "sess_gone"))
 			matches, _ := filepath.Glob(filepath.Join(home, trashRootName, "sess_gone-*", sessionRecordName))
 			inTrash = len(matches) == 1

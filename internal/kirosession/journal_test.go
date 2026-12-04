@@ -640,7 +640,8 @@ func TestJournal_EntryNames(t *testing.T) {
 		"no nanos":     {"wf_ab--0a1b2c3d", false},
 		"bare id":      {"wf_ab", false},
 		"dot-dot":      {"..-17-0a1b2c3d", false},
-		"other prefix": {"chat_ab-17-0a1b2c3d", false},
+		"v2 file stem": {"abc-17-0a1b2c3d", true},
+		"stem with \\": {`a\b-17-0a1b2c3d`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, ok := entryID(tc.in); ok != tc.ok {

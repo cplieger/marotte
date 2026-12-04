@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"time"
 )
@@ -34,7 +33,7 @@ func (r *Reaper) Attach(a *Authority, o AttachOptions) error {
 		switch {
 		case err == nil:
 			work[r.workspaceRoot], names = d, []string{r.workspaceRoot}
-		case !errors.Is(err, fs.ErrNotExist) && !os.IsNotExist(err):
+		case !errors.Is(err, fs.ErrNotExist):
 			return err
 		}
 	}

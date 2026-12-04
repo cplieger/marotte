@@ -725,10 +725,10 @@ func (s *settler) check(n int, o *Object, dir *Dir, name string) verdict {
 	return verdictFail
 }
 
-// checkSidecar: its step's folder was decided, the file is the recorded one, no folder of that session is in any
-// bucket (one would own the file), and nothing references the session.
+// checkSidecar: its session's folder was decided (a folder entry with no folder object has none), the file is the
+// recorded one, no folder of that session is in any bucket (one would own the file), and nothing references it.
 func (s *settler) checkSidecar(n int, o *Object, dir *Dir, name string) verdict {
-	if v := s.stepVerdict(o.Intent.ID); v != verdictPass {
+	if v := s.ownerVerdict(o.Intent.ID); v != verdictPass {
 		return v
 	}
 	st, err := stampAt(dir, name)
@@ -748,21 +748,28 @@ func (s *settler) checkSidecar(n int, o *Object, dir *Dir, name string) verdict 
 	return s.refVerdict(o.Intent.ID)
 }
 
-// stepVerdict passes once a folder of step id was decided, fails when the entry has none or every one was left,
-// and waits while one is still owed.
-func (s *settler) stepVerdict(id string) verdict {
-	v := verdictFail
+// ownerVerdict passes once a folder of session id was decided, waits while one is still owed, and fails when every
+// one was left or a run entry has none; a folder entry with no folder object passes, as its files are all it holds.
+func (s *settler) ownerVerdict(id string) verdict {
+	found, waiting := false, false
 	for _, n := range s.e.Order {
 		o := s.e.Objects[n]
-		switch {
-		case o.Intent.Obj != objStep || o.Intent.ID != id:
-		case o.Decided:
-			return verdictPass
-		case !settled(o.Phase):
-			v = verdictWait
+		if (o.Intent.Obj != objStep && o.Intent.Obj != objFolder) || s.sessionOf(o) != id {
+			continue
 		}
+		if o.Decided {
+			return verdictPass
+		}
+		found = true
+		waiting = waiting || !settled(o.Phase)
 	}
-	return v
+	switch {
+	case waiting:
+		return verdictWait
+	case found || s.e.Begin.Kind != kindFolder:
+		return verdictFail
+	}
+	return verdictPass
 }
 
 // checkRun is the post-move claim check: the moved dir's run.claim is the location's claim, the stage's inode

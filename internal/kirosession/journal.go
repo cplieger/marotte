@@ -533,11 +533,11 @@ func validSubject(row *Row) error {
 	id, _ := entryID(row.E)
 	switch row.Kind {
 	case kindRun, kindLog:
-		if row.WorkflowID != id || row.SessionID != "" {
+		if !runEntryID(id) || row.WorkflowID != id || row.SessionID != "" {
 			return bad("workflow %q of entry %q", row.WorkflowID, row.E)
 		}
 	case kindTrim:
-		if row.WorkflowID != id || row.SessionID != "" || validName(row.Bucket) != nil {
+		if !runEntryID(id) || row.WorkflowID != id || row.SessionID != "" || validName(row.Bucket) != nil {
 			return bad("trim %q of entry %q in bucket %q", row.WorkflowID, row.E, row.Bucket)
 		}
 	case kindFolder:
@@ -615,7 +615,7 @@ func (j *Journal) validIntent(e *Entry, row *Row) error {
 	if row.Root != row.Src.Base {
 		return bad("intent %d root %q is not its source's", row.N, row.Root)
 	}
-	if len(row.Sidecars) > 0 && row.Obj != objStep {
+	if len(row.Sidecars) > 0 && row.Obj != objStep && row.Obj != objFolder {
 		return bad("sidecars on a %s intent", row.Obj)
 	}
 	return validObject(e, row)
@@ -632,18 +632,40 @@ func validObject(e *Entry, row *Row) error {
 		if !validSessionID(row.ID) || row.ID != row.Src.Name {
 			return bad("step intent %d id %q", row.N, row.ID)
 		}
-		for _, c := range row.Sidecars {
-			if !sidecarOf(row.ID, c.Name) {
-				return bad("step intent %d sidecar %q", row.N, c.Name)
-			}
-		}
+		return validSidecars(row, row.ID)
 	case objSidecar:
-		if !validSessionID(row.ID) || !sidecarOf(row.ID, row.Src.Name) {
-			return bad("sidecar intent %d of step %q", row.N, row.ID)
+		return validSidecarIntent(e, row)
+	case objFolder:
+		if e.Begin.Kind != kindFolder {
+			return bad("folder intent %d in a %s entry", row.N, e.Begin.Kind)
 		}
-	case objFolder, objLog:
+		return validSidecars(row, e.Begin.SessionID)
+	case objLog:
 	default:
 		return bad("object %q", row.Obj)
+	}
+	return nil
+}
+
+// validSidecarIntent checks a sidecar's owner: a folder entry's files are its own session's, a v2 stem included; a
+// run's are a step's.
+func validSidecarIntent(e *Entry, row *Row) error {
+	owner := validSessionID(row.ID)
+	if e.Begin.Kind == kindFolder {
+		owner = row.ID == e.Begin.SessionID
+	}
+	if !owner || !sidecarOf(row.ID, row.Src.Name) {
+		return bad("sidecar intent %d of session %q", row.N, row.ID)
+	}
+	return nil
+}
+
+// validSidecars checks that every sidecar a step or folder intent records is one of session id's files.
+func validSidecars(row *Row, id string) error {
+	for _, c := range row.Sidecars {
+		if !sidecarOf(id, c.Name) {
+			return bad("%s intent %d sidecar %q", row.Obj, row.N, c.Name)
+		}
 	}
 	return nil
 }
@@ -688,10 +710,16 @@ func entryID(name string) (string, bool) {
 	if !ok || nanos == "" || strings.Trim(nanos, "0123456789") != "" {
 		return "", false
 	}
-	if (strings.HasPrefix(id, "wf_") && ids.ValidChatID(id)) || validSessionID(id) {
+	// ids.ValidSessionID admits a dead v2-engine file's stem, which names a folder entry of cli files.
+	if runEntryID(id) || validSessionID(id) || ids.ValidSessionID(id) {
 		return id, true
 	}
 	return "", false
+}
+
+// runEntryID reports whether id is a workflow id, the subject of a run, trim or log entry.
+func runEntryID(id string) bool {
+	return strings.HasPrefix(id, "wf_") && ids.ValidChatID(id)
 }
 
 func isLowerHex(s string) bool {

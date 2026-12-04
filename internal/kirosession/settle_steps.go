@@ -142,7 +142,7 @@ func (s *settler) hasStep(dir, id string) bool {
 	return false
 }
 
-// sidecarSet answers the regular files in sessions/cli named for step id, as they are now.
+// sidecarSet answers the regular files in sessions/cli named for session id, as they are now.
 func (s *settler) sidecarSet(id string) ([]Sidecar, error) {
 	cli, err := s.walk(baseHome, storeDirName+"/"+cliDirName)
 	if cli == nil || err != nil {
@@ -152,34 +152,14 @@ func (s *settler) sidecarSet(id string) ([]Sidecar, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []Sidecar
-	for _, name := range names {
-		if !sidecarOf(id, name) {
-			continue
-		}
-		st, err := statAt(cli, name)
-		switch {
-		case errors.Is(err, unix.ENOENT):
-			continue
-		case err != nil:
-			return nil, err
-		case st.Mode&unix.S_IFMT != unix.S_IFREG:
-			continue
-		}
-		fs, err := stampAt(cli, name)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, Sidecar{Name: name, Dev: fs.Dev, Ino: fs.Ino, Size: fs.Size, MtimeNs: fs.MtimeNs, BtimeNs: fs.BtimeNs})
-	}
-	return out, nil
+	return cliStamps(cli, id, names)
 }
 
-// sidecarIntents records an object for each sidecar a decided step's intent names and no row records yet. Only the
-// recorded set is replayed: a file added or replaced after the step's intent never enters the removal.
+// sidecarIntents records an object for each sidecar a decided step's or folder's intent names and no row records
+// yet. Only the recorded set is replayed: a file added or replaced after the intent never enters the removal.
 func (s *settler) sidecarIntents() error {
 	for _, n := range slices.Clone(s.e.Order) {
-		if o := s.e.Objects[n]; o.Intent.Obj == objStep && o.Decided {
+		if o := s.e.Objects[n]; (o.Intent.Obj == objStep || o.Intent.Obj == objFolder) && o.Decided {
 			if err := s.stepSidecars(n, o); err != nil {
 				return err
 			}
@@ -188,13 +168,14 @@ func (s *settler) sidecarIntents() error {
 	return nil
 }
 
-// stepSidecars records each of step object n's recorded sidecars that no row names yet; a sessions/cli that is
-// gone has nothing left to move.
+// stepSidecars records each of step or folder object n's recorded sidecars that no row names yet; a sessions/cli
+// that is gone has nothing left to move.
 func (s *settler) stepSidecars(n int, o *Object) error {
 	var cliID FileID
+	id := s.sessionOf(o)
 	for i := range o.Intent.Sidecars {
 		c := &o.Intent.Sidecars[i]
-		if s.hasSidecar(o.Intent.ID, c) {
+		if s.hasSidecar(id, c) {
 			continue
 		}
 		if cliID == (FileID{}) {
@@ -205,7 +186,7 @@ func (s *settler) stepSidecars(n int, o *Object) error {
 			cliID = id
 		}
 		row := Row{
-			Op: opIntent, N: s.e.NextN(), Obj: objSidecar, ID: o.Intent.ID, Root: baseHome,
+			Op: opIntent, N: s.e.NextN(), Obj: objSidecar, ID: id, Root: baseHome,
 			Src: &Src{Base: baseHome, Dir: storeDirName + "/" + cliDirName, Name: c.Name, ID: cliID},
 			Dev: c.Dev, Ino: c.Ino, Size: c.Size, MtimeNs: c.MtimeNs, BtimeNs: c.BtimeNs,
 		}
@@ -231,6 +212,14 @@ func (s *settler) cliID(n int) (FileID, bool) {
 		return FileID{}, false
 	}
 	return id, true
+}
+
+// sessionOf answers the session a step or folder object is: a folder intent names it only in its entry's begin.
+func (s *settler) sessionOf(o *Object) string {
+	if o.Intent.Obj == objFolder {
+		return s.e.Begin.SessionID
+	}
+	return o.Intent.ID
 }
 
 func (s *settler) hasSidecar(step string, c *Sidecar) bool {
