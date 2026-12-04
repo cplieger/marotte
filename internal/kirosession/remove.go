@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/ids"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -646,24 +647,42 @@ func (r *Reaper) parentsNaming(except map[string]struct{}) (map[string]struct{},
 	return out, err
 }
 
-// stateParents is one state file's parent ids as read at its size and mtime.
+// stateParents is one state file's parent ids as read at its stamp.
 type stateParents struct {
-	mod  time.Time
-	ids  []string
-	size int64
+	ids   []string
+	stamp stateStamp
+}
+
+// stateStamp is what a rewrite of a state file changes: a replacement by rename moves the inode, and a write in
+// place moves the ctime even when it keeps the size and puts the mtime back.
+type stateStamp struct {
+	dev, ino         uint64
+	size             int64
+	mtimeNs, ctimeNs int64
+}
+
+func statStamp(path string) (stateStamp, error) {
+	var st unix.Stat_t
+	if err := unix.Stat(path, &st); err != nil {
+		return stateStamp{}, &fs.PathError{Op: "stat", Path: path, Err: err}
+	}
+	return stateStamp{
+		dev: uint64(st.Dev), ino: st.Ino, size: st.Size, //nolint:unconvert // Stat_t.Dev's width differs between architectures.
+		mtimeNs: st.Mtim.Nano(), ctimeNs: st.Ctim.Nano(),
+	}, nil
 }
 
 // stateParentsOf answers path's parent ids from the cache while its stamp is unchanged, else from a fresh read. The
 // stat comes before the read, so a write between them leaves a stamp older than the content, which re-reads next time.
 func (r *Reaper) stateParentsOf(path string) (sp stateParents, found bool, err error) {
-	info, err := os.Stat(path)
+	stamp, err := statStamp(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return stateParents{}, false, nil
 	}
 	if err != nil {
 		return stateParents{}, false, fmt.Errorf("reading run state %s: %w", path, err)
 	}
-	if c, ok := r.parents[path]; ok && c.size == info.Size() && c.mod.Equal(info.ModTime()) {
+	if c, ok := r.parents[path]; ok && c.stamp == stamp {
 		return c, true, nil
 	}
 	data, err := os.ReadFile(path)
@@ -673,19 +692,52 @@ func (r *Reaper) stateParentsOf(path string) (sp stateParents, found bool, err e
 	if err != nil {
 		return stateParents{}, false, fmt.Errorf("reading run state %s: %w", path, err)
 	}
-	sp = stateParents{mod: info.ModTime(), size: info.Size()}
+	return stateParents{ids: parentIDs(data), stamp: stamp}, true, nil
+}
+
+// parentIDs answers every string value of a stateParentKey member at any depth of a state, decoded as KAS's JSON
+// reader decodes it, so an escaped id names the same session. A state that does not decode keeps the plain values
+// a byte scan finds: no verb can load it, but a torn read must not free its launcher.
+func parentIDs(data []byte) []string {
+	var v any
+	if json.Unmarshal(data, &v) != nil {
+		return scanParentIDs(data)
+	}
+	var found []string
+	var walk func(any)
+	walk = func(v any) {
+		switch n := v.(type) {
+		case map[string]any:
+			for k, child := range n {
+				if id, ok := child.(string); ok && k == stateParentKey {
+					found = append(found, id)
+					continue
+				}
+				walk(child)
+			}
+		case []any:
+			for _, child := range n {
+				walk(child)
+			}
+		}
+	}
+	walk(v)
+	return found
+}
+
+func scanParentIDs(data []byte) []string {
+	var found []string
 	key := []byte(`"` + stateParentKey + `"`)
 	for rest := data; ; {
 		i := bytes.Index(rest, key)
 		if i < 0 {
-			break
+			return found
 		}
 		rest = rest[i+len(key):]
 		if id, ok := stringValue(rest); ok {
-			sp.ids = append(sp.ids, id)
+			found = append(found, id)
 		}
 	}
-	return sp, true, nil
 }
 
 // stringValue reads `: "<value>"` at the start of b, the value holding no escape.
