@@ -690,7 +690,7 @@ func gateSettingKeys(t *testing.T, src string) []string {
 		if identAt(gate, 0) != gate || len(decls) != 1 {
 			t.Fatalf("gate %q in %s: found %d `%s=%s(` declarations, want one gate built by the factory", gate, arrays[0], len(decls), gate, factory)
 		}
-		key, err := gateOwnSettingKey(jsBracketed(src, decls[0]+len(gate)+1+len(factory)+1))
+		key, err := gateCallSettingKey(src, decls[0]+len(gate)+1+len(factory)+1)
 		if err != nil {
 			t.Fatalf("gate %s: %v; re-read the gate", gate, err)
 		}
@@ -698,6 +698,16 @@ func gateSettingKeys(t *testing.T, src string) []string {
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
+}
+
+// gateCallSettingKey returns the settingKey of the object literal opening at open, a gate factory call's argument;
+// it fails unless the literal is the whole argument, since an expression around it can pass another object.
+func gateCallSettingKey(src string, open int) (string, error) {
+	obj := jsBracketed(src, open)
+	if obj == "" || !strings.HasPrefix(src[open+len(obj):], ")") {
+		return "", fmt.Errorf("the factory argument at %q is not one object literal", src[open:min(len(src), open+80)])
+	}
+	return gateOwnSettingKey(obj)
 }
 
 // gateOwnSettingKey returns the static value of obj's own settingKey property, named plainly, quoted or as a static

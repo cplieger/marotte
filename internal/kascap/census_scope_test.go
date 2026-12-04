@@ -164,6 +164,26 @@ func TestGateOwnSettingKey_RejectsAPropertyThatMayOverwriteIt(t *testing.T) {
 	}
 }
 
+// An expression around the object literal can pass the factory another object, so the literal must be the call's
+// whole argument.
+func TestGateCallSettingKey_RejectsAnArgumentWiderThanTheObject(t *testing.T) {
+	for _, call := range []string{
+		`F({settingKey:"old"} && {settingKey:"real"})`,
+		`F({settingKey:"old"}||x)`,
+		`F({settingKey:"old"},{settingKey:"real"})`,
+		`F(({settingKey:"old"},{settingKey:"real"}))`,
+		`F(x||{settingKey:"old"})`,
+		`F({settingKey:"old"}`,
+	} {
+		if got, err := gateCallSettingKey(call, len("F(")); err == nil {
+			t.Errorf("gateCallSettingKey(%q) = %q, want an error", call, got)
+		}
+	}
+	if got, err := gateCallSettingKey(`F({settingKey:"real"})`, len("F(")); err != nil || got != "real" {
+		t.Errorf("gateCallSettingKey = %q, %v; want real", got, err)
+	}
+}
+
 // The session builder's shape: a destructured clientMeta member renamed to a local is read in the binding's
 // block; an object literal passing clientMeta on, a read of the same name past the block, and a read inside a nested
 // function, catch or loop that rebinds the name, name no key.
