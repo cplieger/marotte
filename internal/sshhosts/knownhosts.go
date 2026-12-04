@@ -160,7 +160,7 @@ func parseResolved(stdout []byte) (resolved, error) {
 		return resolved{}, errors.New("port: not a port from 1 to 65535")
 	}
 	r := resolved{hostname: hostname, port: port, jump: values["proxyjump"], pattern: hostname}
-	if pc := values["proxycommand"]; r.jump != "" || (pc != "" && pc != "none") {
+	if pc := values["proxycommand"]; r.jump != "" || (pc != "" && pc != sshNone) {
 		r.proxied = true
 	}
 	switch alias := values["hostkeyalias"]; {

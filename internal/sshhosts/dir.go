@@ -142,7 +142,7 @@ func checkDirObject(f *os.File, seams DirSeams) error {
 func sshReadsDir(ctx context.Context, runner Runner) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := runner.Run(ctx, &Cmd{Bin: binSSH, Args: []string{"-G", "-F", "none", "--", probeHost}})
+	out, err := runner.Run(ctx, &Cmd{Bin: binSSH, Args: []string{"-G", "-F", sshNone, "--", probeHost}})
 	if err != nil {
 		return "", &DirError{Reason: "ssh -G", Detail: err.Error()}
 	}

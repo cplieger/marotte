@@ -134,6 +134,8 @@ type snapInclude struct {
 type snapshot struct {
 	files    []snapFile
 	includes []snapInclude
+	// The user and system top files' indexes into files, -1 when ssh found none.
+	userTop, systemTop int
 }
 
 // nssFiles are the passwd and group databases ssh's getpwent and getgrgid read for this process.
@@ -199,13 +201,20 @@ func walkSnapshot(ctx context.Context, in *walkInput) (*snapshot, error) {
 	if in.SystemDir == "" {
 		in.SystemDir = systemDir
 	}
-	w := &walker{ctx: ctx, in: in, snap: &snapshot{}}
+	w := &walker{ctx: ctx, in: in, snap: &snapshot{userTop: -1, systemTop: -1}}
 	if err := w.file(in.Dir+"/"+configName, ctxUser, 0, true); err != nil {
 		return nil, err
 	}
+	if len(w.snap.files) > 0 {
+		w.snap.userTop = 0
+	}
+	next := len(w.snap.files)
 	// ssh.c reads the system file without CHECKPERM.
 	if err := w.file(in.System, ctxSystem, 0, false); err != nil {
 		return nil, err
+	}
+	if len(w.snap.files) > next {
+		w.snap.systemTop = next
 	}
 	return w.snap, nil
 }

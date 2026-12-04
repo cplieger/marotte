@@ -235,18 +235,26 @@ func memfdCopy(name string, data []byte) (int, error) {
 		_ = unix.Close(fd)
 		return -1, err
 	}
+	if err := writeAll(fd, data); err != nil {
+		_ = unix.Close(fd)
+		return -1, err
+	}
+	return fd, nil
+}
+
+// writeAll writes data to fd, looping on short writes and EINTR.
+func writeAll(fd int, data []byte) error {
 	for rest := data; len(rest) > 0; {
 		n, err := unix.Write(fd, rest)
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}
 		if err != nil {
-			_ = unix.Close(fd)
-			return -1, err
+			return err
 		}
 		rest = rest[n:]
 	}
-	return fd, nil
+	return nil
 }
 
 // procFdPath names this process's descriptor fd to a child, which inherits no descriptor of marotte's.

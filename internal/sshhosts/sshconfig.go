@@ -30,6 +30,10 @@ const (
 	kwMatch        = "match"
 	kwInclude      = "include"
 	kwUser         = "user"
+	kwPort         = "port"
+	kwIdentityFile = "identityfile"
+	// sshNone is ssh's "none" value of an option: no file, no agent, no command.
+	sshNone = "none"
 	// revisionLen is how many hex digits of a block's sha256 its revision keeps.
 	revisionLen = 16
 )
