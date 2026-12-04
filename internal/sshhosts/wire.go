@@ -7,28 +7,49 @@ type View struct {
 	Problems []Problem `json:"problems"`
 }
 
-// Key is one key pair in the SSH directory, described by its public half only.
+// Key is one key pair in the SSH directory, described by its public half only. Ref is the private half's path
+// relative to the SSH directory, "marotte-keys/<name>/id" for a managed pair or "<name>" for a legacy flat one;
+// Location is "managed" or "legacy".
 type Key struct {
 	Name        string `json:"name"`
+	Ref         string `json:"ref"`
+	Location    string `json:"location"`
 	Type        string `json:"type"`
 	Fingerprint string `json:"fingerprint"`
 	// PublicKey is the .pub file's line.
-	PublicKey string   `json:"public_key"`
-	UsedBy    []string `json:"used_by"`
+	PublicKey string    `json:"public_key"`
+	Status    KeyStatus `json:"status"`
+	UsedBy    []string  `json:"used_by"`
 }
 
-// Host is one alias ssh resolves. A managed host has Key set and IdentityFile is that key's path; a hand-written
-// one has Key "" and IdentityFile as its config line spells it.
+// KeyStatus is whether a key pair can be used as its public half shows.
+type KeyStatus string
+
+// The KeyStatus values.
+const (
+	// KeyUsable is a pair whose private half derives its public half.
+	KeyUsable KeyStatus = "usable"
+	// KeyMissing is a pair with either half absent or not a regular file.
+	KeyMissing KeyStatus = "missing"
+	// KeyMismatched is a private half that derives another key than the public half shows.
+	KeyMismatched KeyStatus = "mismatched"
+	// KeyUnreadable is a private half ssh-keygen cannot read without a passphrase.
+	KeyUnreadable KeyStatus = "unreadable"
+)
+
+// Host is one alias ssh resolves. A managed host has Key set to a key's ref and IdentityFile is that key's path,
+// with KeyStatus that key's status; a hand-written one has Key "" and IdentityFile as its config line spells it.
 type Host struct {
-	Alias        string `json:"alias"`
-	HostName     string `json:"hostname"`
-	User         string `json:"user"`
-	Key          string `json:"key"`
-	IdentityFile string `json:"identity_file"`
-	ProxyJump    string `json:"proxy_jump"`
-	Note         string `json:"note"`
-	Port         int    `json:"port"`
-	HandWritten  bool   `json:"hand_written"`
+	Alias        string    `json:"alias"`
+	HostName     string    `json:"hostname"`
+	User         string    `json:"user"`
+	Key          string    `json:"key"`
+	KeyStatus    KeyStatus `json:"key_status,omitempty"`
+	IdentityFile string    `json:"identity_file"`
+	ProxyJump    string    `json:"proxy_jump"`
+	Note         string    `json:"note"`
+	Port         int       `json:"port"`
+	HandWritten  bool      `json:"hand_written"`
 }
 
 // ProblemCode names why part of the SSH directory is missing from a View.
@@ -42,12 +63,18 @@ const (
 	// ProblemManagedBlockSkipped is a marotte.conf block that failed validation; Subject is its alias. The next
 	// save rewrites the file without it.
 	ProblemManagedBlockSkipped ProblemCode = "managed_block_skipped"
+	// ProblemRecoveryNeeded is data start-up recovery left under ~/.ssh/.marotte; Subject is its path relative to
+	// the SSH directory and Detail why it was kept.
+	ProblemRecoveryNeeded ProblemCode = "recovery_needed"
+	// ProblemKeyStorageUnsupported is storage that cannot publish a key in one step; Generate and Import are off.
+	ProblemKeyStorageUnsupported ProblemCode = "key_storage_unsupported"
 )
 
 // Problem is one part of the SSH directory a View leaves out.
 type Problem struct {
 	Code    ProblemCode `json:"code"`
 	Subject string      `json:"subject"`
+	Detail  string      `json:"detail,omitempty"`
 }
 
 // ScanState is how the keys a host presents compare with its known_hosts lines.
@@ -113,13 +140,19 @@ type Reason string
 
 // The Reason values.
 const (
-	ReasonAliasTaken       Reason = "alias_taken"
-	ReasonHandWritten      Reason = "hand_written"
-	ReasonUnknownAlias     Reason = "unknown_alias"
-	ReasonJumpInUse        Reason = "jump_in_use"
-	ReasonKeyExists        Reason = "key_exists"
-	ReasonUnknownKey       Reason = "unknown_key"
-	ReasonKeyInUse         Reason = "key_in_use"
+	ReasonAliasTaken   Reason = "alias_taken"
+	ReasonHandWritten  Reason = "hand_written"
+	ReasonUnknownAlias Reason = "unknown_alias"
+	ReasonJumpInUse    Reason = "jump_in_use"
+	ReasonKeyExists    Reason = "key_exists"
+	// ReasonKeyStorageUnsupported is storage that cannot publish a key with one RENAME_NOREPLACE.
+	ReasonKeyStorageUnsupported Reason = "key_storage_unsupported"
+	// ReasonKeyWriteFailed is a publication that failed with the staging whole and nothing published.
+	ReasonKeyWriteFailed Reason = "key_write_failed"
+	// ReasonKeyWriteUncertain is a publication whose outcome is unknown; Refusal.Visible says which names exist.
+	ReasonKeyWriteUncertain Reason = "key_write_uncertain"
+	// ReasonKeyUnusable is a Save or Check of a host whose key is not usable; Refusal.Ref and Status name it.
+	ReasonKeyUnusable      Reason = "key_unusable"
 	ReasonConfigUnreadable Reason = "config_unreadable"
 	ReasonSSHUnavailable   Reason = "ssh_unavailable"
 	ReasonResolveFailed    Reason = "resolve_failed"
@@ -127,11 +160,15 @@ const (
 	ReasonStateMoved       Reason = "state_moved"
 )
 
-// Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a removal (jump_in_use,
-// key_in_use); Scan is the fresh scan behind a state_moved trust.
+// Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a host removal
+// (jump_in_use); Scan is the fresh scan behind a state_moved trust; Ref and Status name key_unusable's key;
+// Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither".
 type Refusal struct {
-	Scan   *Scan    `json:"scan,omitempty"`
-	Error  string   `json:"error"`
-	Code   Reason   `json:"code"`
-	UsedBy []string `json:"used_by,omitempty"`
+	Scan    *Scan     `json:"scan,omitempty"`
+	Error   string    `json:"error"`
+	Code    Reason    `json:"code"`
+	Visible string    `json:"visible,omitempty"`
+	Ref     string    `json:"ref,omitempty"`
+	Status  KeyStatus `json:"status,omitempty"`
+	UsedBy  []string  `json:"used_by,omitempty"`
 }

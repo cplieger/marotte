@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,13 +26,15 @@ func newTestDir(t *testing.T) string {
 // newTestService builds a Service on a fresh temp .ssh directory with cfg's other fields.
 func newTestService(t *testing.T, cfg Config) (*Service, string) {
 	t.Helper()
-	cfg.Dir = newTestDir(t)
-	assertUnderTemp(t, cfg.Dir)
+	dir := newTestDir(t)
+	assertUnderTemp(t, dir)
+	cfg.Dir = openTestDir(t, dir)
 	s, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	return s, cfg.Dir
+	t.Cleanup(func() { _ = s.Close() })
+	return s, dir
 }
 
 // assertUnderTemp fails unless dir is inside the test's temp tree, so no test touches a real ~/.ssh.
@@ -46,11 +49,14 @@ func assertUnderTemp(t *testing.T, dir string) {
 	}
 }
 
-// plantKeyFiles writes a placeholder <name> and a well-formed <name>.pub, enough for the key to be listed.
+// plantKeyFiles writes a usable legacy pair <name> and <name>.pub with the real ssh-keygen.
 func plantKeyFiles(t *testing.T, dir, name string) {
 	t.Helper()
-	writeFile(t, filepath.Join(dir, name), "placeholder private key\n", 0o600)
-	writeFile(t, filepath.Join(dir, name+".pub"), testPubLine(name), 0o644)
+	assertUnderTemp(t, dir)
+	out, err := exec.CommandContext(t.Context(), "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", filepath.Join(dir, name)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ssh-keygen %s: %v\n%s", name, err, out)
+	}
 }
 
 // testPubLine is an ssh-ed25519 .pub line in the RFC 4253 §6.6 wire form, its 32 key bytes derived from name.

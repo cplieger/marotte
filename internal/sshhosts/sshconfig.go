@@ -186,7 +186,7 @@ func (b *managedBlock) host(dir string) (Host, bool) {
 		return Host{}, false
 	}
 	key, ok := strings.CutPrefix(b.values["identityfile"], dir+"/")
-	if !ok || validKeyName(key) != nil {
+	if !ok || validKeyRef(key) != nil {
 		return Host{}, false
 	}
 	h := Host{

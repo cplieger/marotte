@@ -14,7 +14,6 @@ import { getActionLog } from "@cplieger/reactive/actions";
 import {
   checkHost,
   createKey,
-  deleteKey,
   removeHost,
   saveHost,
   scanHost,
@@ -51,6 +50,9 @@ function sent(): { url: string; method: string; body: unknown } {
 
 const KEY = {
   name: "web1_ed25519",
+  ref: "marotte-keys/web1_ed25519/id",
+  location: "managed",
+  status: "usable",
   type: "ssh-ed25519",
   fingerprint: "SHA256:" + "A".repeat(43),
   public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA web1_ed25519",
@@ -116,16 +118,6 @@ describe("ssh.create_key", () => {
 });
 
 describe("the other /api/ssh actions", () => {
-  it("deletes a key by its escaped name, and a key in use names its users", async () => {
-    answer(409, { error: "the key is in use", code: "key_in_use", used_by: ["web1", "web2"] });
-    const o = await deleteKey.dispatch({ name: "a b" }).outcome;
-    expect(sent()).toMatchObject({ url: "/api/ssh/keys/a%20b", method: "DELETE" });
-    expect(sshFailureOf(o.status === "error" ? o.error : undefined).refusal?.used_by).toEqual([
-      "web1",
-      "web2",
-    ]);
-  });
-
   it("saves a host with the whole input and decodes the view", async () => {
     const view = { keys: [KEY], hosts: [], problems: [] };
     answer(200, view);
@@ -196,12 +188,9 @@ describe("the other /api/ssh actions", () => {
 
   it("registers each action under its ssh. name", () => {
     expect(
-      [createKey, deleteKey, saveHost, removeHost, scanHost, trustHost, checkHost].map(
-        (a) => a.name,
-      ),
+      [createKey, saveHost, removeHost, scanHost, trustHost, checkHost].map((a) => a.name),
     ).toEqual([
       "ssh.create_key",
-      "ssh.delete_key",
       "ssh.save_host",
       "ssh.remove_host",
       "ssh.scan_host",

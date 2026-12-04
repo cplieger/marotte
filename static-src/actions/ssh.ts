@@ -112,18 +112,6 @@ export const createKey = apiAction<CreateKeyArgs, SSHKey>({
   error: false,
 });
 
-// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
-export const deleteKey = apiAction<{ name: string }, void>({
-  name: "ssh.delete_key",
-  effect: "write",
-  request: ({ name }) => ({
-    method: "DELETE",
-    path: `/api/ssh/keys/${seg(name)}`,
-  }),
-  decodeError: decodeFailure,
-  error: false,
-});
-
 export const saveHost = apiAction<SSHHostInput, SSHView>({
   name: "ssh.save_host",
   effect: "write",

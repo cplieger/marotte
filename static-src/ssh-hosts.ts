@@ -18,7 +18,6 @@ import { serverSentence } from "./actions/server-sentence.js";
 import {
   checkHost,
   createKey,
-  deleteKey,
   removeHost,
   saveHost,
   scanHost,
@@ -31,6 +30,7 @@ import type {
   SSHCheck,
   SSHHost,
   SSHKey,
+  SSHKeyStatus,
   SSHProblem,
   SSHRefusal,
   SSHScan,
@@ -71,6 +71,8 @@ const FIELD_LABELS: ReadonlyMap<string, string> = new Map([
 ]);
 
 const NO_KEY = "Generate or import a key first.";
+const KEYS_UNSUPPORTED =
+  "Generate and import are off: ~/.ssh's storage cannot publish a key in one step.";
 
 function names(list: readonly string[]): string {
   return list.join(", ");
@@ -92,10 +94,14 @@ function refusalText(r: SSHRefusal): string {
         : `${names(users)} jump through this host; change them first.`;
     case "key_exists":
       return "A key with this name exists.";
-    case "unknown_key":
-      return "This key is no longer listed.";
-    case "key_in_use":
-      return `Used by ${names(users)}; change or remove those hosts first.`;
+    case "key_storage_unsupported":
+      return "~/.ssh's storage cannot publish a key in one step; generate or import keys in the shell instead.";
+    case "key_write_failed":
+      return "The key could not be saved; nothing was published.";
+    case "key_write_uncertain":
+      return "marotte could not confirm the key was saved; reload Settings to see whether it is listed.";
+    case "key_unusable":
+      return keyStatusText(r.ref ?? "", r.status ?? "missing");
     case "config_unreadable":
       return "~/.ssh/config or config.d/marotte.conf could not be read; fix it in the shell first.";
     case "ssh_unavailable":
@@ -115,7 +121,37 @@ function problemText(p: SSHProblem): string {
       return `~/.ssh/${p.subject} could not be read (a symlink, not a regular file, or too large), so its hosts are not listed.`;
     case "managed_block_skipped":
       return `The host ${p.subject} in config.d/marotte.conf is not valid and is left out; the next change rewrites the file without it.`;
+    case "recovery_needed":
+      return p.detail === "mount"
+        ? `~/.ssh/${p.subject} is a mount point inside ~/.ssh/.marotte; marotte left it untouched.`
+        : p.detail === "include_interrupted"
+          ? `~/.ssh/${p.subject} holds a copy of config from an interrupted save; it may hold an editor's save. Move it away once checked.`
+          : `~/.ssh/${p.subject} holds files marotte could not classify at start; move it away once checked.`;
+    case "key_storage_unsupported":
+      return "~/.ssh's storage cannot publish a key in one step; generate or import keys in the shell instead.";
   }
+}
+
+/** The words for a key that cannot be used as shown. */
+function keyStatusText(ref: string, status: SSHKeyStatus): string {
+  switch (status) {
+    case "usable":
+      return "";
+    case "missing":
+      return `The key's files are missing (${ref}); restore them or pick another key.`;
+    case "mismatched":
+      return `The private key does not match ${ref}.pub; ssh would sign with a different key than this one.`;
+    case "unreadable":
+      return `The private key ${ref} cannot be read without a passphrase.`;
+  }
+}
+
+function keysUnsupported(v: SSHView | null): boolean {
+  return v?.problems.some((p) => p.code === "key_storage_unsupported") ?? false;
+}
+
+function keyLabel(k: SSHKey): string {
+  return k.location === "legacy" ? `${k.name} (in ~/.ssh)` : k.name;
 }
 
 /** A failure's sentence, and the field it names when one does. */
@@ -137,9 +173,7 @@ function failureLine(
         ? "name"
         : f.refusal.code === "alias_taken" || f.refusal.code === "hand_written"
           ? "alias"
-          : f.refusal.code === "unknown_key"
-            ? "key"
-            : null;
+          : null;
     return { text: refusalText(f.refusal), field };
   }
   return { text: serverSentence(err) ?? fallback, field: null };
@@ -239,7 +273,7 @@ function render(): void {
   const keys = maybeEl("ssh-keys-list");
   if (keys !== null) {
     reconcile(keys, v.keys, {
-      key: (k) => join(k.name, k.type, k.fingerprint, k.public_key, ...k.used_by),
+      key: (k) => join(k.ref, k.type, k.fingerprint, k.public_key, k.status, ...k.used_by),
       mount: keyRow,
     });
   }
@@ -259,6 +293,7 @@ function hostKeyOf(h: SSHHost): string {
     h.user,
     String(h.port),
     h.key,
+    h.key_status ?? "",
     h.proxy_jump,
     h.note,
     h.hand_written ? "hand" : "managed",
@@ -275,58 +310,30 @@ function pruneTests(v: SSHView): void {
 
 function keyRow(k: SSHKey): HTMLElement {
   const status = el("p", { className: "ssh-row-status", role: "status" });
-  const del = smallButton("Delete", () => {
-    if (del.getAttribute("aria-disabled") === "true") {
-      return;
-    }
-    void removeKey(k, status);
-  });
-  if (k.used_by.length > 0) {
-    del.setAttribute("aria-disabled", "true");
-    del.dataset["tooltip"] = `Used by ${names(k.used_by)}`;
-  }
   const copy = smallButton("Copy public key", () => {
     void copyClipboard.dispatch(k.public_key);
   });
   return el(
     "div",
-    { className: "ssh-row", "data-key-name": k.name },
+    { className: "ssh-row", "data-key-name": k.name, "data-key-ref": k.ref },
     el(
       "div",
       { className: "ssh-row-head" },
       el("strong", { className: "ssh-row-name" }, k.name),
       el("span", { className: "ssh-row-chip" }, k.type),
+      ...(k.location === "legacy" ? [el("span", { className: "ssh-row-tag" }, "in ~/.ssh")] : []),
       el("code", { className: "ssh-row-fp" }, k.fingerprint),
     ),
+    ...(k.status === "usable"
+      ? []
+      : [el("p", { className: "ssh-row-meta" }, keyStatusText(k.ref, k.status))]),
     ...(k.used_by.length > 0
       ? [el("p", { className: "ssh-row-meta" }, `Used by ${names(k.used_by)}`)]
       : []),
     el("code", { className: "ssh-row-pubkey", title: k.public_key }, k.public_key),
-    el("div", { className: "ssh-row-actions" }, copy, del),
+    el("div", { className: "ssh-row-actions" }, copy),
     status,
   );
-}
-
-async function removeKey(k: SSHKey, status: HTMLElement): Promise<void> {
-  const yes = await confirm({
-    title: `Delete ${k.name}?`,
-    body: `This removes ${k.name} and ${k.name}.pub from ~/.ssh. A machine that only knows this key can no longer be reached, and anything else using it, such as git commit signing, stops working too.`,
-    confirmLabel: "Delete",
-    variant: "destructive",
-  });
-  if (!yes) {
-    return;
-  }
-  const o = await deleteKey.dispatch({ name: k.name }).outcome;
-  if (o.status === "success") {
-    await refreshSSH();
-  } else if (o.status === "error") {
-    status.textContent = failureLine(
-      sshFailureOf(o.error),
-      o.error,
-      "Could not delete the key.",
-    ).text;
-  }
 }
 
 function hostRow(h: SSHHost): HTMLElement {
@@ -353,6 +360,10 @@ function hostRow(h: SSHHost): HTMLElement {
   if (h.key !== "") {
     meta.push(el("span", { className: "ssh-row-meta" }, h.key));
   }
+  const keyProblem =
+    h.key_status === undefined || h.key_status === "usable"
+      ? ""
+      : keyStatusText(h.key, h.key_status);
   if (h.hand_written) {
     meta.push(el("span", { className: "ssh-row-tag" }, "managed in ~/.ssh/config"));
   }
@@ -367,6 +378,7 @@ function hostRow(h: SSHHost): HTMLElement {
       ...meta,
     ),
     ...(h.note === "" ? [] : [el("p", { className: "ssh-row-note" }, h.note)]),
+    ...(keyProblem === "" ? [] : [el("p", { className: "ssh-row-meta" }, keyProblem)]),
     actions,
     line,
   );
@@ -628,7 +640,7 @@ function paintHostFormOptions(v: SSHView): void {
   if (key !== null) {
     fillOptions(
       key,
-      v.keys.map((k) => [k.name, k.name]),
+      v.keys.map((k): [string, string] => [k.ref, keyLabel(k)]),
     );
   }
   if (jump !== null) {
@@ -646,6 +658,17 @@ function paintHostFormOptions(v: SSHView): void {
     hostForm?.setError(null);
   }
   hostForm?.sync();
+  for (const [form, id] of [
+    [generateForm, "ssh-generate-error"],
+    [importForm, "ssh-import-error"],
+  ] as const) {
+    if (keysUnsupported(v)) {
+      form?.setError(KEYS_UNSUPPORTED);
+    } else if (maybeEl(id)?.textContent === KEYS_UNSUPPORTED) {
+      form?.setError(null);
+    }
+    form?.sync();
+  }
 }
 
 function setHostMode(alias: string | null): void {
@@ -773,6 +796,7 @@ export function initSSHSection(): void {
     const form = genName.form;
     holdUnsaved("a key name to generate", () => genName.isConnected && genName.value !== "");
     generateForm = wireAddForm(form, {
+      refuse: () => (keysUnsupported(view) ? KEYS_UNSUPPORTED : null),
       onSubmit: () => submitKey(form, generateForm, genName, null),
     });
   }
@@ -785,6 +809,7 @@ export function initSSHSection(): void {
       () => impName.isConnected && (impName.value !== "" || impKey.value !== ""),
     );
     importForm = wireAddForm(form, {
+      refuse: () => (keysUnsupported(view) ? KEYS_UNSUPPORTED : null),
       onSubmit: () => submitKey(form, importForm, impName, impKey),
     });
   }

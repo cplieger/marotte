@@ -7,16 +7,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"golang.org/x/sys/unix"
 )
 
 // Refusals a mutation answers with; HTTP maps each to a status and code.
@@ -43,7 +44,7 @@ func (e *invalidError) Error() string {
 	return "invalid " + strings.Join(names, ", ")
 }
 
-// inUseError is a removal refused because other hosts or keys depend on the subject; Err is the sentinel.
+// inUseError is a host removal refused because other hosts jump through it; Err is the sentinel.
 type inUseError struct {
 	Err    error
 	UsedBy []string
@@ -61,25 +62,42 @@ type Config struct {
 	OnChange func(context.Context)
 	// Runner defaults to execRunner.
 	Runner Runner
-	// Dir is the absolute SSH directory, the ~/.ssh that ssh itself reads.
-	Dir string
+	// Dir is the SSH directory object OpenDir opened and locked; the Service does not close it.
+	Dir *Dir
+	// PrivSeams replaces kernel calls of the private directory in tests.
+	PrivSeams PrivSeams
+	// fs defaults to osFS.
+	fs fsx
 }
 
 // Service owns the SSH directory's marotte-managed files. Its methods are safe for concurrent use.
 type Service struct {
+	runner   Runner
+	fs       fsx
 	logger   *slog.Logger
 	onChange func(context.Context)
-	runner   Runner
+	d        *Dir
+	priv     *privDir
+	// keyCache is each pair's derived status, keyed by both halves' identity.
+	keyCache map[statusCacheKey]KeyStatus
 	dir      string
+	// recovered is what start-up recovery left for the person under .marotte.
+	recovered []recoveryIssue
 	// mu serializes every write to the directory: keys, config, marotte.conf and known_hosts.
-	mu sync.Mutex
+	mu         sync.Mutex
+	keyCacheMu sync.Mutex
+	// keysUnsupported is set when the storage cannot publish a key in one rename; Generate and Import then refuse.
+	keysUnsupported bool
 }
 
-// New returns a Service for cfg.Dir, which need not exist yet. It refuses a path ssh_config could not hold
-// literally.
+// New returns a Service on cfg.Dir: it establishes ~/.ssh/.marotte, runs start-up recovery and probes whether a
+// key can be published. It refuses a path ssh_config could not hold literally.
 func New(cfg Config) (*Service, error) {
-	if !dirRE.MatchString(cfg.Dir) || filepath.Clean(cfg.Dir) != cfg.Dir {
-		return nil, fmt.Errorf("sshhosts: directory %q must be a clean absolute path of letters, digits and ._/+-", cfg.Dir)
+	if cfg.Dir == nil {
+		return nil, errors.New("sshhosts: no SSH directory")
+	}
+	if !dirRE.MatchString(cfg.Dir.Path) || filepath.Clean(cfg.Dir.Path) != cfg.Dir.Path {
+		return nil, fmt.Errorf("sshhosts: directory %q must be a clean absolute path of letters, digits and ._/+-", cfg.Dir.Path)
 	}
 	logger := cfg.Logger
 	if logger == nil {
@@ -93,23 +111,36 @@ func New(cfg Config) (*Service, error) {
 	if runner == nil {
 		runner = execRunner{}
 	}
-	return &Service{dir: cfg.Dir, logger: logger, onChange: onChange, runner: runner}, nil
+	fsys := cfg.fs
+	if fsys == nil {
+		fsys = osFS{}
+	}
+	priv, err := openPrivate(cfg.Dir, os.Getuid(), cfg.PrivSeams)
+	if err != nil {
+		return nil, err
+	}
+	s := &Service{
+		d: cfg.Dir, priv: priv, fs: fsys, dir: cfg.Dir.Path, logger: logger, onChange: onChange, runner: runner,
+		keyCache: map[statusCacheKey]KeyStatus{},
+	}
+	s.recovered = priv.recoverPrivate(cfg.Dir, fsys)
+	for _, issue := range s.recovered {
+		logger.Warn("ssh: recovery left data under .marotte", "subject", issue.subject, "detail", issue.detail)
+	}
+	if perr := priv.probePublish(cfg.Dir, fsys); perr != nil {
+		s.keysUnsupported = true
+		logger.Warn("ssh: key generation and import disabled", "reason", ReasonKeyStorageUnsupported, "error", perr)
+	}
+	return s, nil
 }
 
-// openRoot opens the SSH directory, creating it at 0700 when create is set. A missing directory without create
-// is (nil, nil).
-func (s *Service) openRoot(create bool) (*os.Root, error) {
-	root, err := os.OpenRoot(s.dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		if !create {
-			return nil, nil
-		}
-		if mkErr := os.Mkdir(s.dir, 0o700); mkErr != nil && !errors.Is(mkErr, fs.ErrExist) {
-			return nil, mkErr
-		}
-		root, err = os.OpenRoot(s.dir)
-	}
-	return root, err
+// Close releases the private directory's descriptors. The SSH directory object stays its opener's.
+func (s *Service) Close() error { return s.priv.Close() }
+
+// openRoot is an os.Root on the locked directory object, reached through its descriptor so a renamed ~/.ssh is
+// never followed by name.
+func (s *Service) openRoot() (*os.Root, error) {
+	return os.OpenRoot("/proc/self/fd/" + strconv.Itoa(int(s.d.f.Fd())))
 }
 
 // state is the directory's host lists as parsed.
@@ -172,19 +203,35 @@ func (st *state) unreadable() error {
 	return nil
 }
 
-func (s *Service) view(ctx context.Context, root *os.Root, st *state) (View, error) {
+func (s *Service) view(ctx context.Context, st *state) (View, error) {
 	hosts := make([]Host, 0, len(st.managed)+len(st.hand))
 	hosts = append(append(hosts, st.managed...), st.hand...)
-	keys, err := s.listKeys(ctx, root, hosts)
+	for i := range hosts {
+		if hosts[i].Key != "" {
+			hosts[i].KeyStatus, _ = s.keyStatus(ctx, hosts[i].Key)
+		}
+	}
+	keys, err := s.listKeys(ctx, hosts)
 	if err != nil {
 		return View{}, err
 	}
-	return View{Keys: keys, Hosts: hosts, Problems: st.problems}, nil
+	problems := slices.Clone(st.problems)
+	for _, issue := range s.recovered {
+		// Reported until the person moves the kept data away.
+		var fst unix.Stat_t
+		if unix.Fstatat(int(s.d.f.Fd()), issue.subject, &fst, unix.AT_SYMLINK_NOFOLLOW) == nil {
+			problems = append(problems, Problem{Code: ProblemRecoveryNeeded, Subject: issue.subject, Detail: issue.detail})
+		}
+	}
+	if s.keysUnsupported {
+		problems = append(problems, Problem{Code: ProblemKeyStorageUnsupported, Subject: keysDirName})
+	}
+	return View{Keys: keys, Hosts: hosts, Problems: problems}, nil
 }
 
 // list reads the directory. A missing directory is an empty View.
 func (s *Service) list(ctx context.Context) (View, error) {
-	root, err := s.openRoot(false)
+	root, err := s.openRoot()
 	if err != nil {
 		return View{}, err
 	}
@@ -192,7 +239,7 @@ func (s *Service) list(ctx context.Context) (View, error) {
 		defer root.Close()
 	}
 	st := s.load(ctx, root)
-	return s.view(ctx, root, &st)
+	return s.view(ctx, &st)
 }
 
 // SaveHost adds in as a managed host, or with in.Replace changes the managed host of that alias, and returns the
@@ -208,7 +255,7 @@ func (s *Service) SaveHost(ctx context.Context, in *HostInput) (View, error) {
 }
 
 func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (View, error) {
-	root, err := s.openRoot(true)
+	root, err := s.openRoot()
 	if err != nil {
 		return View{}, err
 	}
@@ -217,12 +264,15 @@ func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (View, erro
 	if st.managedErr != nil {
 		return View{}, fmt.Errorf("%w: %s: %w", errConfigUnreadable, managedName, st.managedErr)
 	}
-	h, fields := s.checkHost(ctx, root, in, &st)
+	h, fields := s.checkHost(ctx, in, &st)
 	if len(fields) > 0 {
 		return View{}, &invalidError{Fields: fields}
 	}
 	i, err := placeHost(h.Alias, in.Replace, &st)
 	if err != nil {
+		return View{}, err
+	}
+	if err := s.keyUsable(ctx, h.Key); err != nil {
 		return View{}, err
 	}
 	hosts := slices.Clone(st.managed)
@@ -242,7 +292,7 @@ func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (View, erro
 		return View{}, err
 	}
 	st = s.load(ctx, root)
-	return s.view(ctx, root, &st)
+	return s.view(ctx, &st)
 }
 
 // placeHost returns the index in st.managed a save of alias replaces, or -1 to append it.
@@ -261,7 +311,7 @@ func placeHost(alias string, replace bool, st *state) (int, error) {
 }
 
 // checkHost validates every field of in, collecting one error per refused field.
-func (s *Service) checkHost(ctx context.Context, root *os.Root, in *HostInput, st *state) (Host, []httpreply.FieldError) {
+func (s *Service) checkHost(ctx context.Context, in *HostInput, st *state) (Host, []httpreply.FieldError) {
 	var fields []httpreply.FieldError
 	add := func(field string, err error) {
 		if err != nil {
@@ -273,7 +323,7 @@ func (s *Service) checkHost(ctx context.Context, root *os.Root, in *HostInput, s
 	add("hostname", err)
 	add("user", validUser(in.User))
 	add("port", validPort(in.Port))
-	add("key", checkKeyListed(ctx, root, in.Key))
+	add("key", s.checkKeyListed(ctx, in, st))
 	add("proxy_jump", checkJump(in.Alias, in.ProxyJump, st))
 	add("note", validNote(in.Note))
 	return Host{
@@ -282,12 +332,25 @@ func (s *Service) checkHost(ctx context.Context, root *os.Root, in *HostInput, s
 	}, fields
 }
 
-func checkKeyListed(ctx context.Context, root *os.Root, name string) error {
-	if err := validKeyName(name); err != nil {
+// checkKeyListed refuses a ref naming no listed key, unless it is the ref the replaced host already stores, whose
+// missing files keyUsable refuses instead.
+func (s *Service) checkKeyListed(ctx context.Context, in *HostInput, st *state) error {
+	if err := validKeyRef(in.Key); err != nil {
 		return err
 	}
-	if _, ok := readKey(ctx, root, name); !ok {
-		return errors.New("no such key")
+	if _, listed := s.keyStatus(ctx, in.Key); listed {
+		return nil
+	}
+	if i, ok := findAlias(st.managed, in.Alias); ok && in.Replace && st.managed[i].Key == in.Key {
+		return nil
+	}
+	return errors.New("no such key")
+}
+
+// keyUsable answers a *keyUnusableError unless ref's pair is usable.
+func (s *Service) keyUsable(ctx context.Context, ref string) error {
+	if st, _ := s.keyStatus(ctx, ref); st != KeyUsable {
+		return &keyUnusableError{Ref: ref, Status: st}
 	}
 	return nil
 }
@@ -340,7 +403,7 @@ func (s *Service) removeHost(ctx context.Context, alias string) error {
 }
 
 func (s *Service) removeHostLocked(ctx context.Context, alias string) error {
-	root, err := s.openRoot(false)
+	root, err := s.openRoot()
 	if err != nil {
 		return err
 	}
@@ -373,7 +436,7 @@ func (s *Service) removeHostLocked(ctx context.Context, alias string) error {
 
 // Hosts lists every alias ssh resolves, managed ones first, reading files only. A missing directory is none.
 func (s *Service) Hosts(ctx context.Context) ([]Host, error) {
-	root, err := s.openRoot(false)
+	root, err := s.openRoot()
 	if err != nil {
 		return nil, err
 	}

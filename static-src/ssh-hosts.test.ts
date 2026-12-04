@@ -31,9 +31,12 @@ const PRIVATE =
 function key(over: Partial<SSHKey> = {}): SSHKey {
   return {
     name: "web1_ed25519",
+    ref: "marotte-keys/web1_ed25519/id",
+    location: "managed",
     type: "ssh-ed25519",
     fingerprint: FP("A"),
     public_key: PUB,
+    status: "usable",
     used_by: [],
     ...over,
   };
@@ -45,8 +48,9 @@ function host(over: Partial<SSHHost> = {}): SSHHost {
     hostname: "10.0.0.5",
     user: "deploy",
     port: 22,
-    key: "web1_ed25519",
-    identity_file: "/config/home/.ssh/web1_ed25519",
+    key: "marotte-keys/web1_ed25519/id",
+    key_status: "usable",
+    identity_file: "/config/home/.ssh/marotte-keys/web1_ed25519/id",
     proxy_jump: "",
     note: "",
     hand_written: false,
@@ -183,40 +187,73 @@ describe("key rows", () => {
     write.mockRestore();
   });
 
-  it("hold Delete while a host uses the key, naming the hosts", async () => {
-    await load({ keys: [key({ used_by: ["web1", "web2"] })], hosts: [host()] });
-    const del = button($("#ssh-keys-list"), "Delete")!;
-    expect(del.getAttribute("aria-disabled")).toBe("true");
-    expect(del.dataset["tooltip"]).toBe("Used by web1, web2");
-    del.click();
-    await settle();
-    expect(confirm).not.toHaveBeenCalled();
-    expect(callsTo("DELETE", "/api/ssh/keys/web1_ed25519")).toEqual([]);
-  });
-
-  it("delete a free key after the confirm, then read again", async () => {
-    await load({ keys: [key()] });
-    on("DELETE", "/api/ssh/keys/web1_ed25519", () => ({ status: 204 }));
-    view({});
-    button($("#ssh-keys-list"), "Delete")!.click();
-    await settle();
-    expect(confirm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: "Delete web1_ed25519?",
-        body: "This removes web1_ed25519 and web1_ed25519.pub from ~/.ssh. A machine that only knows this key can no longer be reached, and anything else using it, such as git commit signing, stops working too.",
-        variant: "destructive",
-      }),
+  it("offer no Delete on any key row and say how to remove a key in the shell", async () => {
+    await load({ keys: [key({ used_by: ["web1"] }), key({ name: "spare", used_by: [] })] });
+    for (const row of document.querySelectorAll<HTMLElement>("#ssh-keys-list [data-key-name]")) {
+      expect(button(row, "Delete")).toBeNull();
+    }
+    const hint = $("#ssh-keys-hint");
+    expect(hint.textContent).toBe(
+      "To remove a key made here, delete its folder in the shell: rm -r ~/.ssh/marotte-keys/<name>. A key made outside marotte is two files: rm ~/.ssh/<name> ~/.ssh/<name>.pub. Keys made outside marotte are listed from ~/.ssh and removed the same way.",
     );
-    expect(callsTo("DELETE", "/api/ssh/keys/web1_ed25519")).toHaveLength(1);
-    expect(document.querySelectorAll("#ssh-keys-list [data-key-name]")).toHaveLength(0);
+    expect(calls.filter((c) => c.method === "DELETE")).toEqual([]);
+  });
+});
+
+describe("key status and storage", () => {
+  it("say why a key cannot be used, on its row and on the host using it", async () => {
+    await load({
+      keys: [key({ status: "mismatched" })],
+      hosts: [host({ key_status: "missing", key: "gone" })],
+    });
+    expect($("#ssh-keys-list [data-key-name='web1_ed25519']").textContent).toContain(
+      "The private key does not match marotte-keys/web1_ed25519/id.pub",
+    );
+    expect($("#ssh-hosts-list [data-alias='web1']").textContent).toContain(
+      "The key's files are missing (gone); restore them or pick another key.",
+    );
   });
 
-  it("keep the key when the confirm is cancelled", async () => {
-    vi.mocked(confirm).mockResolvedValue(false);
-    await load({ keys: [key()] });
-    button($("#ssh-keys-list"), "Delete")!.click();
+  it("tag a legacy key as living in ~/.ssh", async () => {
+    await load({ keys: [key({ name: "id_ed25519", ref: "id_ed25519", location: "legacy" })] });
+    expect($("#ssh-keys-list [data-key-ref='id_ed25519']").textContent).toContain("in ~/.ssh");
+  });
+
+  it("hold Generate and Import with the reason when the storage cannot publish a key", async () => {
+    await load({ problems: [{ code: "key_storage_unsupported", subject: "marotte-keys" }] });
+    fill($("#ssh-generate-name") as HTMLInputElement, "web1_ed25519");
+    const gen = $("#ssh-generate-form button[type='submit']") as HTMLButtonElement;
+    expect(gen.disabled).toBe(true);
+    expect($("#ssh-generate-error").textContent).toContain("cannot publish a key in one step");
+    expect($("#ssh-import-error").textContent).toContain("cannot publish a key in one step");
+    expect($("#ssh-problems").textContent).toContain(
+      "generate or import keys in the shell instead",
+    );
+  });
+
+  it("word a recovery copy and an uncertain key write", async () => {
+    await load({
+      problems: [
+        {
+          code: "recovery_needed",
+          subject: ".marotte/displaced/config.ab.1",
+          detail: "include_interrupted",
+        },
+      ],
+    });
+    expect($("#ssh-problems").textContent).toContain(
+      "~/.ssh/.marotte/displaced/config.ab.1 holds a copy of config from an interrupted save",
+    );
+    on("POST", "/api/ssh/keys", () => ({
+      status: 500,
+      body: { error: "x", code: "key_write_uncertain", visible: "published" },
+    }));
+    fill($("#ssh-generate-name") as HTMLInputElement, "web1_ed25519");
+    ($("#ssh-generate-form") as HTMLFormElement).requestSubmit();
     await settle();
-    expect(calls.filter((c) => c.method === "DELETE")).toEqual([]);
+    expect($("#ssh-generate-error").textContent).toBe(
+      "marotte could not confirm the key was saved; reload Settings to see whether it is listed.",
+    );
   });
 });
 
@@ -323,9 +360,18 @@ describe("the host form", () => {
   });
 
   it("offers every key, and None plus every alias as the jump host", async () => {
-    await load({ keys: [key(), key({ name: "ops" })], hosts: [host(), BORGCUBE] });
-    const keys = [...($("#ssh-host-key") as HTMLSelectElement).options].map((o) => o.value);
-    expect(keys).toEqual(["web1_ed25519", "ops"]);
+    await load({
+      keys: [key(), key({ name: "ops", ref: "ops", location: "legacy" })],
+      hosts: [host(), BORGCUBE],
+    });
+    const keys = [...($("#ssh-host-key") as HTMLSelectElement).options].map((o) => [
+      o.value,
+      o.textContent,
+    ]);
+    expect(keys).toEqual([
+      ["marotte-keys/web1_ed25519/id", "web1_ed25519"],
+      ["ops", "ops (in ~/.ssh)"],
+    ]);
     const jumps = [...($("#ssh-host-jump") as HTMLSelectElement).options].map((o) => [
       o.value,
       o.textContent,
@@ -358,7 +404,7 @@ describe("the host form", () => {
         hostname: "10.0.0.5",
         user: "deploy",
         port: 2222,
-        key: "web1_ed25519",
+        key: "marotte-keys/web1_ed25519/id",
         proxy_jump: "borgcube",
         note: "Staging box",
         replace: false,

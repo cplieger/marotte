@@ -31,8 +31,8 @@ type dumpRunner struct {
 	args [][]string
 }
 
-func (r *dumpRunner) Run(_ context.Context, bin sshhosts.Bin, args []string) (sshhosts.Output, error) {
-	r.args = append(r.args, append([]string{string(bin)}, args...))
+func (r *dumpRunner) Run(_ context.Context, cmd *sshhosts.Cmd) (sshhosts.Output, error) {
+	r.args = append(r.args, append([]string{string(cmd.Bin)}, cmd.Args...))
 	return r.out, nil
 }
 

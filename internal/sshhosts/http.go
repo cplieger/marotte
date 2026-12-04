@@ -24,7 +24,6 @@ func NewHTTPHandler(svc *Service) *HTTPHandler { return &HTTPHandler{svc: svc} }
 func (h *HTTPHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/api/ssh", noStore(h.handleView))
 	mux.Handle("/api/ssh/keys", noStore(h.handleKeys))
-	mux.Handle("/api/ssh/keys/{name}", noStore(h.handleKey))
 	mux.Handle("/api/ssh/hosts", noStore(h.handleHosts))
 	mux.Handle("/api/ssh/hosts/{alias}", noStore(h.handleHost))
 	mux.Handle("/api/ssh/hosts/{alias}/{op}", noStore(h.handleHostOp))
@@ -78,17 +77,6 @@ func (h *HTTPHandler) handleKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpserver.WriteJSONStatus(w, http.StatusCreated, k)
-}
-
-func (h *HTTPHandler) handleKey(w http.ResponseWriter, r *http.Request) {
-	if !httpreply.RequireMethod(w, r, http.MethodDelete) {
-		return
-	}
-	if err := h.svc.deleteKey(r.Context(), r.PathValue("name")); err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *HTTPHandler) handleHosts(w http.ResponseWriter, r *http.Request) {
@@ -165,13 +153,11 @@ var refusals = []struct {
 	{errHandWritten, ReasonHandWritten, http.StatusConflict},
 	{errUnknownAlias, ReasonUnknownAlias, http.StatusNotFound},
 	{errJumpInUse, ReasonJumpInUse, http.StatusConflict},
-	{ErrKeyExists, ReasonKeyExists, http.StatusConflict},
-	{errUnknownKey, ReasonUnknownKey, http.StatusNotFound},
-	{errKeyInUse, ReasonKeyInUse, http.StatusConflict},
 	{errConfigUnreadable, ReasonConfigUnreadable, http.StatusConflict},
 	{errSSHUnavailable, ReasonSSHUnavailable, http.StatusServiceUnavailable},
 	{errResolveFailed, ReasonResolveFailed, http.StatusBadGateway},
 	{errKeyMoved, ReasonKeyMoved, http.StatusConflict},
+	{errKeyUnusable, ReasonKeyUnusable, http.StatusConflict},
 	{errStateMoved, ReasonStateMoved, http.StatusConflict},
 }
 
@@ -183,6 +169,10 @@ func (h *HTTPHandler) writeError(w http.ResponseWriter, r *http.Request, err err
 		httpreply.BadRequestFields(w, "invalid request", inv.Fields)
 		return
 	}
+	if pe, ok := errors.AsType[*keyPublishError](err); ok {
+		h.writeKeyRefusal(w, pe)
+		return
+	}
 	for _, ref := range refusals {
 		if !errors.Is(err, ref.err) {
 			continue
@@ -191,6 +181,9 @@ func (h *HTTPHandler) writeError(w http.ResponseWriter, r *http.Request, err err
 		body := Refusal{Error: ref.err.Error(), Code: ref.code}
 		if inUse, ok := errors.AsType[*inUseError](err); ok {
 			body.UsedBy = inUse.UsedBy
+		}
+		if ku, ok := errors.AsType[*keyUnusableError](err); ok {
+			body.Ref, body.Status = ku.Ref, ku.Status
 		}
 		if moved, ok := errors.AsType[*stateMovedError](err); ok {
 			body.Scan = &moved.Scan
@@ -202,4 +195,27 @@ func (h *HTTPHandler) writeError(w http.ResponseWriter, r *http.Request, err err
 		return
 	}
 	httpreply.ServerError(w, "the SSH directory could not be read or written", err)
+}
+
+// keyRefusals is each key publication code's status and message.
+var keyRefusals = map[Reason]struct {
+	msg    error
+	status int
+}{
+	ReasonKeyExists:             {ErrKeyExists, http.StatusConflict},
+	ReasonKeyStorageUnsupported: {errKeyStorageUnsupported, http.StatusConflict},
+	ReasonKeyWriteFailed:        {errKeyWriteFailed, http.StatusInternalServerError},
+	ReasonKeyWriteUncertain:     {errKeyWriteUncertain, http.StatusInternalServerError},
+}
+
+func (h *HTTPHandler) writeKeyRefusal(w http.ResponseWriter, pe *keyPublishError) {
+	ref, ok := keyRefusals[pe.Code]
+	if !ok {
+		httpreply.ServerError(w, "the SSH directory could not be read or written", pe)
+		return
+	}
+	if ref.status >= http.StatusInternalServerError {
+		h.svc.logger.Error("ssh: key write failed", "code", string(pe.Code), "visible", pe.Visible, "error", pe.Err)
+	}
+	httpserver.WriteJSONStatus(w, ref.status, Refusal{Error: ref.msg.Error(), Code: pe.Code, Visible: pe.Visible})
 }

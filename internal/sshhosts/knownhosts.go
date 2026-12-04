@@ -68,7 +68,7 @@ type presentedKey struct {
 
 // requireAlias answers errUnknownAlias unless alias is a managed or hand-written host.
 func (s *Service) requireAlias(ctx context.Context, alias string) error {
-	root, err := s.openRoot(false)
+	root, err := s.openRoot()
 	if err != nil {
 		return err
 	}
@@ -87,6 +87,20 @@ func (s *Service) requireAlias(ctx context.Context, alias string) error {
 		return err
 	}
 	return errUnknownAlias
+}
+
+// managedKeyUsable refuses a Check of a managed alias whose key pair is not usable, before any connection.
+func (s *Service) managedKeyUsable(ctx context.Context, alias string) error {
+	root, err := s.openRoot()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	st := s.load(ctx, root)
+	if i, ok := findAlias(st.managed, alias); ok {
+		return s.keyUsable(ctx, st.managed[i].Key)
+	}
+	return nil
 }
 
 // configPath is passed as -F so ssh reads only this Dir's config; that also skips /etc/ssh/ssh_config,
@@ -108,7 +122,7 @@ func runFailure(parent context.Context, err error) (timedOut bool, failure error
 func (s *Service) resolve(ctx context.Context, alias string) (resolved, error) {
 	rctx, cancel := context.WithTimeout(ctx, resolveTimeout)
 	defer cancel()
-	out, err := s.runner.Run(rctx, binSSH, []string{"-F", s.configPath(), "-G", "--", alias})
+	out, err := s.runner.Run(rctx, &Cmd{Bin: binSSH, Args: []string{"-F", s.configPath(), "-G", "--", alias}})
 	if err != nil {
 		if timedOut, ferr := runFailure(ctx, err); !timedOut {
 			return resolved{}, ferr
@@ -187,7 +201,7 @@ func (s *Service) presented(ctx context.Context, alias string, r resolved) ([]pr
 	kctx, cancel := context.WithTimeout(ctx, keyscanTimeout)
 	defer cancel()
 	args := []string{"-T", "5", "-p", strconv.Itoa(r.port), "-t", "ed25519,ecdsa,rsa", "--", r.hostname}
-	out, err := s.runner.Run(kctx, binKeyscan, args)
+	out, err := s.runner.Run(kctx, &Cmd{Bin: binKeyscan, Args: args})
 	if err != nil {
 		if timedOut, ferr := runFailure(ctx, err); !timedOut {
 			return nil, "", ferr
@@ -210,13 +224,13 @@ func (s *Service) capture(ctx context.Context, alias string, r resolved) ([]pres
 	kh := filepath.Join(tmp, "kh")
 	cctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	out, err := s.runner.Run(cctx, binSSH, []string{
+	out, err := s.runner.Run(cctx, &Cmd{Bin: binSSH, Args: []string{
 		"-F", s.configPath(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
 		"-o", "UserKnownHostsFile=" + kh, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HashKnownHosts=no",
 		"-o", "UpdateHostKeys=no", "-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no",
 		"-o", "KbdInteractiveAuthentication=no", "-o", "GSSAPIAuthentication=no", "-o", "HostbasedAuthentication=no",
 		"--", alias, "true",
-	})
+	}})
 	detail := lastLine(out.Stderr)
 	if err != nil {
 		if timedOut, ferr := runFailure(ctx, err); !timedOut {
@@ -239,7 +253,7 @@ func (s *Service) capture(ctx context.Context, alias string, r resolved) ([]pres
 // pinnedLines is ssh-keygen -F's answer for pattern in known_hosts, hashed lines included: the plain key lines
 // and the @revoked ones. @cert-authority lines are left out.
 func (s *Service) pinnedLines(ctx context.Context, pattern string) (pinned, revoked []presentedKey, err error) {
-	root, err := s.openRoot(false)
+	root, err := s.openRoot()
 	if err != nil || root == nil {
 		return nil, nil, err
 	}
@@ -256,7 +270,7 @@ func (s *Service) pinnedLines(ctx context.Context, pattern string) (pinned, revo
 	}
 	kctx, cancel := context.WithTimeout(ctx, keygenTimeout)
 	defer cancel()
-	out, err := s.runner.Run(kctx, binKeygen, []string{"-F", pattern, "-f", s.dir + "/" + knownHostsName})
+	out, err := s.runner.Run(kctx, &Cmd{Bin: binKeygen, Args: []string{"-F", pattern, "-f", s.dir + "/" + knownHostsName}})
 	if err != nil {
 		return nil, nil, fmt.Errorf("ssh-keygen -F: %w", err)
 	}
@@ -402,7 +416,7 @@ func (s *Service) trust(ctx context.Context, alias string, fps []string) (Scan, 
 // appendKnownHosts adds one line per key at the end of known_hosts, creating it 0600. It never follows a symlink
 // and never truncates, so every existing line, hashed or not, stays byte for byte.
 func (s *Service) appendKnownHosts(pattern string, keys []presentedKey) error {
-	root, err := s.openRoot(true)
+	root, err := s.openRoot()
 	if err != nil {
 		return err
 	}
@@ -467,12 +481,15 @@ func (s *Service) check(ctx context.Context, alias string) (CheckResult, error) 
 	if err := s.requireAlias(ctx, alias); err != nil {
 		return CheckResult{}, err
 	}
+	if err := s.managedKeyUsable(ctx, alias); err != nil {
+		return CheckResult{}, err
+	}
 	cctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	out, err := s.runner.Run(cctx, binSSH, []string{
+	out, err := s.runner.Run(cctx, &Cmd{Bin: binSSH, Args: []string{
 		"-F", s.configPath(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes",
 		"-o", "UserKnownHostsFile=" + s.dir + "/" + knownHostsName, "--", alias, "true",
-	})
+	}})
 	if err != nil {
 		if timedOut, ferr := runFailure(ctx, err); !timedOut {
 			return CheckResult{}, ferr

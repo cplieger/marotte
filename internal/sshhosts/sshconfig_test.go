@@ -94,7 +94,7 @@ func TestSaveRoundTripsThroughList(t *testing.T) {
 	}
 	h := findHost(t, v, "web1")
 	want := Host{
-		Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "web1_ed25519",
+		Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "web1_ed25519", KeyStatus: KeyUsable,
 		IdentityFile: filepath.Join(dir, "web1_ed25519"), Note: "Staging box",
 	}
 	if h != want {
@@ -622,7 +622,7 @@ func TestRemoveRefusesJumpInUse(t *testing.T) {
 func TestNewRefusesUnsafeDir(t *testing.T) {
 	t.Parallel()
 	for _, dir := range []string{"", "relative/.ssh", "/tmp/a b/.ssh", "/tmp/%h/.ssh", "/tmp/a\"b", "/tmp/a#b", "/tmp/../x"} {
-		if _, err := New(Config{Dir: dir}); err == nil {
+		if _, err := New(Config{Dir: &Dir{Path: dir}}); err == nil {
 			t.Errorf("New(%q) = nil error, want a refusal", dir)
 		}
 	}
@@ -646,21 +646,5 @@ func TestHostsListsManagedThenHandWritten(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("Hosts =\n%+v\nwant\n%+v", got, want)
-	}
-}
-
-func TestHostsWithoutDirectoryIsEmpty(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(t.TempDir(), ".ssh")
-	s, err := New(Config{Dir: dir})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	got, err := s.Hosts(t.Context())
-	if err != nil || got == nil || len(got) != 0 {
-		t.Errorf("Hosts on a missing directory = %#v, %v; want an empty list and no error", got, err)
-	}
-	if _, statErr := os.Stat(dir); !errors.Is(statErr, os.ErrNotExist) {
-		t.Errorf("Hosts created %s: %v", dir, statErr)
 	}
 }

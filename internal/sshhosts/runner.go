@@ -1,10 +1,15 @@
 package sshhosts
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cplieger/marotte/internal/procgroup"
@@ -25,19 +30,33 @@ const (
 	binKeyscan Bin = "ssh-keyscan"
 )
 
-// Output is one finished run. Each stream is capped at maxOutputBytes.
+// Cmd is one run of an OpenSSH client binary.
+type Cmd struct {
+	Bin  Bin
+	Args []string
+	// Dir is the operation directory the child starts in, reached through its descriptor so a moved ~/.ssh name
+	// cannot redirect it. Nil leaves the child in the server's working directory.
+	Dir *os.File
+	// Stdin is the child's standard input; nil is /dev/null.
+	Stdin []byte
+	// OutputCap bounds each of stdout and stderr; 0 is maxOutputBytes.
+	OutputCap int
+}
+
+// Output is one finished run. Truncated reports that either stream reached its cap.
 type Output struct {
-	Stdout []byte
-	Stderr []byte
-	Exit   int
+	Stdout    []byte
+	Stderr    []byte
+	Exit      int
+	Truncated bool
 }
 
 const maxOutputBytes = 64 << 10
 
-// Runner runs one OpenSSH client binary with empty stdin. err is a start failure (errSSHUnavailable among them) or
-// the context's error; a non-zero exit is Output.Exit with a nil error.
+// Runner runs one OpenSSH client binary. err is a start failure (errSSHUnavailable among them) or the context's
+// error; a non-zero exit is Output.Exit with a nil error.
 type Runner interface {
-	Run(ctx context.Context, bin Bin, args []string) (Output, error)
+	Run(ctx context.Context, cmd *Cmd) (Output, error)
 }
 
 // execRunner is the production Runner. It spawns the binary from the system directories in its own session, so a
@@ -47,17 +66,31 @@ type execRunner struct{}
 var _ Runner = execRunner{}
 
 // Run implements Runner.
-func (execRunner) Run(ctx context.Context, bin Bin, args []string) (Output, error) {
-	path, ok := systembin.Resolve(string(bin))
+func (execRunner) Run(ctx context.Context, c *Cmd) (Output, error) {
+	path, ok := systembin.Resolve(string(c.Bin))
 	if !ok {
-		return Output{}, fmt.Errorf("%w: %s", errSSHUnavailable, bin)
+		return Output{}, fmt.Errorf("%w: %s", errSSHUnavailable, c.Bin)
 	}
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := exec.CommandContext(ctx, path, c.Args...)
 	procgroup.OwnSession(cmd, 2*time.Second)
-	stdout, stderr := procout.NewBuffer(maxOutputBytes), procout.NewBuffer(maxOutputBytes)
+	cmd.Env = childEnv(os.Environ())
+	if c.Dir != nil {
+		// Go's fork changes directory in the child before exec, while the descriptor is still open there, so the
+		// kernel resolves the magic link to the opened object whatever its name is now.
+		cmd.Dir = "/proc/self/fd/" + strconv.Itoa(int(c.Dir.Fd()))
+	}
+	if c.Stdin != nil {
+		cmd.Stdin = bytes.NewReader(c.Stdin)
+	}
+	limit := c.OutputCap
+	if limit <= 0 {
+		limit = maxOutputBytes
+	}
+	stdout, stderr := procout.NewBuffer(limit), procout.NewBuffer(limit)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err := cmd.Run()
-	out := Output{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
+	runtime.KeepAlive(c.Dir)
+	out := Output{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), Truncated: stdout.Truncated() || stderr.Truncated()}
 	var exit *exec.ExitError
 	switch {
 	case err == nil, errors.Is(err, exec.ErrWaitDelay):
@@ -69,5 +102,19 @@ func (execRunner) Run(ctx context.Context, bin Bin, args []string) (Output, erro
 		out.Exit = exit.ExitCode()
 		return out, nil
 	}
-	return out, fmt.Errorf("run %s: %w", bin, err)
+	return out, fmt.Errorf("run %s: %w", c.Bin, err)
+}
+
+// childEnv is env with C-locale messages and no agent socket: marotte's children parse ssh's English diagnostics
+// and never use an agent. The identity mapping (HOME, NSS_WRAPPER_*, LD_PRELOAD) passes through.
+func childEnv(env []string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if name == "SSH_AUTH_SOCK" || name == "LC_ALL" {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "LC_ALL=C")
 }

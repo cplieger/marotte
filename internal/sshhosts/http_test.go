@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func newHTTPFixture(t *testing.T) (*http.ServeMux, *Service, string, *fakeRunner) {
@@ -84,20 +86,21 @@ func TestNoAnswerCarriesPrivateKey(t *testing.T) {
 	}
 
 	gen := decodeAs[Key](t, step(http.MethodPost, "/api/ssh/keys", `{"name":"web1_ed25519"}`, http.StatusCreated))
-	if want := keygenFingerprint(t, filepath.Join(dir, "web1_ed25519.pub")); gen.Name != "web1_ed25519" || gen.Fingerprint != want {
+	genDir := filepath.Join(dir, keysDirName, "web1_ed25519")
+	if want := keygenFingerprint(t, filepath.Join(genDir, "id.pub")); gen.Name != "web1_ed25519" || gen.Ref != managedKeyRef("web1_ed25519") || gen.Fingerprint != want {
 		t.Errorf("generated key = %+v, want web1_ed25519 with %s", gen, want)
 	}
-	if want := strings.TrimSpace(readFile(t, filepath.Join(dir, "web1_ed25519.pub"))); gen.PublicKey != want {
+	if want := strings.TrimSpace(readFile(t, filepath.Join(genDir, "id.pub"))); gen.PublicKey != want {
 		t.Errorf("public_key = %q, want the .pub line %q", gen.PublicKey, want)
 	}
-	secrets = append(secrets, privateLines(t, filepath.Join(dir, "web1_ed25519"))...)
+	secrets = append(secrets, privateLines(t, filepath.Join(genDir, "id"))...)
 
 	imp := decodeAs[Key](t, step(http.MethodPost, "/api/ssh/keys",
 		jsonBody(t, map[string]string{"name": "imported", "private_key": readFile(t, fixture)}), http.StatusCreated))
 	if want := keygenFingerprint(t, fixture+".pub"); imp.Fingerprint != want {
 		t.Errorf("imported fingerprint = %s, want %s", imp.Fingerprint, want)
 	}
-	if got, want := readFile(t, filepath.Join(dir, "imported")), readFile(t, fixture); got != want {
+	if got, want := readFile(t, filepath.Join(dir, keysDirName, "imported", "id")), readFile(t, fixture); got != want {
 		t.Error("the imported private key on disk differs from the one sent")
 	}
 
@@ -107,9 +110,9 @@ func TestNoAnswerCarriesPrivateKey(t *testing.T) {
 	}
 
 	saved := decodeAs[View](t, step(http.MethodPost, "/api/ssh/hosts", jsonBody(t, HostInput{
-		Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "web1_ed25519", ProxyJump: "borgcube", Note: "Staging",
+		Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: managedKeyRef("web1_ed25519"), ProxyJump: "borgcube", Note: "Staging",
 	}), http.StatusOK))
-	if h := findHost(t, saved, "web1"); h.IdentityFile != dir+"/web1_ed25519" || h.ProxyJump != "borgcube" {
+	if h := findHost(t, saved, "web1"); h.IdentityFile != dir+"/"+managedKeyRef("web1_ed25519") || h.KeyStatus != KeyUsable || h.ProxyJump != "borgcube" {
 		t.Errorf("saved web1 = %+v", h)
 	}
 
@@ -127,11 +130,6 @@ func TestNoAnswerCarriesPrivateKey(t *testing.T) {
 	}
 
 	step(http.MethodDelete, "/api/ssh/hosts/web1", "", http.StatusNoContent)
-	step(http.MethodDelete, "/api/ssh/keys/web1_ed25519", "", http.StatusNoContent)
-	step(http.MethodDelete, "/api/ssh/keys/imported", "", http.StatusNoContent)
-	if _, err := os.Stat(filepath.Join(dir, "imported")); !os.IsNotExist(err) {
-		t.Errorf("imported private key still on disk: %v", err)
-	}
 
 	for i, rec := range answers {
 		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
@@ -293,8 +291,6 @@ func TestHTTPRefusals(t *testing.T) {
 		{"remove unknown", http.MethodDelete, "/api/ssh/hosts/ghost", "", http.StatusNotFound, ReasonUnknownAlias, nil},
 		{"remove jump in use", http.MethodDelete, "/api/ssh/hosts/web1", "", http.StatusConflict, ReasonJumpInUse, []string{"web2"}},
 		{"key exists", http.MethodPost, "/api/ssh/keys", `{"name":"k1"}`, http.StatusConflict, ReasonKeyExists, nil},
-		{"delete unknown key", http.MethodDelete, "/api/ssh/keys/ghost", "", http.StatusNotFound, ReasonUnknownKey, nil},
-		{"delete key in use", http.MethodDelete, "/api/ssh/keys/k1", "", http.StatusConflict, ReasonKeyInUse, []string{"web1", "web2"}},
 		{"scan unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/scan", "", http.StatusNotFound, ReasonUnknownAlias, nil},
 		{"check unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/check", "", http.StatusNotFound, ReasonUnknownAlias, nil},
 		{"trust unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/trust", `{"fingerprints":["SHA256:` + strings.Repeat("A", 43) + `"]}`, http.StatusNotFound, ReasonUnknownAlias, nil},
@@ -327,7 +323,6 @@ func TestHTTPRouting(t *testing.T) {
 	}{
 		{"view method", http.MethodPut, "/api/ssh", http.StatusMethodNotAllowed, "GET"},
 		{"keys method", http.MethodGet, "/api/ssh/keys", http.StatusMethodNotAllowed, "POST"},
-		{"key method", http.MethodGet, "/api/ssh/keys/k1", http.StatusMethodNotAllowed, "DELETE"},
 		{"hosts method", http.MethodGet, "/api/ssh/hosts", http.StatusMethodNotAllowed, "POST"},
 		{"host method", http.MethodGet, "/api/ssh/hosts/web1", http.StatusMethodNotAllowed, "DELETE"},
 		{"op method", http.MethodGet, "/api/ssh/hosts/web1/scan", http.StatusMethodNotAllowed, "POST"},
@@ -429,4 +424,74 @@ func TestHTTPConfigUnreadableAndFailure(t *testing.T) {
 			t.Errorf("500 body leaks the cause: %s", rec.Body.String())
 		}
 	})
+}
+
+func TestNoKeyDeleteRoute(t *testing.T) {
+	t.Parallel()
+	mux, _, dir, _ := newHTTPFixture(t)
+	plantKeyFiles(t, dir, "x")
+	managed := filepath.Join(dir, "marotte-keys", "y")
+	if err := os.MkdirAll(managed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(managed, "id"), "placeholder private key\n", 0o600)
+	writeFile(t, filepath.Join(managed, "id.pub"), testPubLine("y"), 0o644)
+	for _, name := range []string{"x", "y"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if rec := serve(t, mux, http.MethodDelete, "/api/ssh/keys/"+name, ""); rec.Code != http.StatusNotFound {
+				t.Errorf("DELETE /api/ssh/keys/%s = %d, want 404", name, rec.Code)
+			}
+		})
+	}
+	t.Cleanup(func() {
+		for _, p := range []string{filepath.Join(dir, "x"), filepath.Join(dir, "x.pub"), filepath.Join(managed, "id"), filepath.Join(managed, "id.pub")} {
+			if _, err := os.Lstat(p); err != nil {
+				t.Errorf("%s after DELETE: %v", p, err)
+			}
+		}
+	})
+}
+
+func TestHTTPKeyPublishRefusals(t *testing.T) {
+	t.Parallel()
+	renameDone := func(olddirfd int, oldname string, newdirfd int, newname string, flags uint) error {
+		if err := unix.Renameat2(olddirfd, oldname, newdirfd, newname, flags); err != nil {
+			return err
+		}
+		return unix.EIO
+	}
+	cases := []struct {
+		name    string
+		rename  func(int, string, int, string, uint) error
+		status  int
+		code    Reason
+		visible string
+	}{
+		{"storage unsupported", func(int, string, int, string, uint) error { return unix.EXDEV }, http.StatusConflict, ReasonKeyStorageUnsupported, ""},
+		{"write failed", func(int, string, int, string, uint) error { return unix.EIO }, http.StatusInternalServerError, ReasonKeyWriteFailed, ""},
+		{"write uncertain", renameDone, http.StatusInternalServerError, ReasonKeyWriteUncertain, visiblePublished},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			fs := &hookFS{t: t}
+			s, _, _ := newKeyService(t, Config{fs: fs})
+			// Set after New so the start-up probe passes and the request reaches the publish rename.
+			fs.rename = c.rename
+			mux := http.NewServeMux()
+			NewHTTPHandler(s).RegisterRoutes(mux)
+			rec := serve(t, mux, http.MethodPost, "/api/ssh/keys", `{"name":"web1"}`)
+			if rec.Code != c.status {
+				t.Fatalf("status = %d %s, want %d", rec.Code, rec.Body.String(), c.status)
+			}
+			got := decodeAs[Refusal](t, rec)
+			if got.Code != c.code || got.Visible != c.visible || got.Error == "" {
+				t.Errorf("refusal = %+v, want code %s visible %q", got, c.code, c.visible)
+			}
+			if strings.Contains(rec.Body.String(), "/") && c.code != ReasonKeyStorageUnsupported {
+				t.Errorf("refusal %s names a path", rec.Body.String())
+			}
+		})
+	}
 }

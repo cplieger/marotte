@@ -134,9 +134,11 @@ export type RunWant = "either" | "prompt";
 
 export type SSHCheckCode = "ok" | "auth_refused" | "host_key_unknown" | "host_key_changed" | "unreachable" | "failed";
 
-export type SSHProblemCode = "config_unreadable" | "managed_block_skipped";
+export type SSHKeyStatus = "usable" | "missing" | "mismatched" | "unreadable";
 
-export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "key_exists" | "unknown_key" | "key_in_use" | "config_unreadable" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved";
+export type SSHProblemCode = "config_unreadable" | "managed_block_skipped" | "recovery_needed" | "key_storage_unsupported";
+
+export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "key_exists" | "key_storage_unsupported" | "key_write_failed" | "key_write_uncertain" | "key_unusable" | "config_unreadable" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved";
 
 export type SSHScanState = "new" | "pinned" | "changed" | "revoked" | "unreachable";
 
@@ -4619,14 +4621,15 @@ export interface SSHCheck {
 }
 
 /**
- * Host is one alias ssh resolves. A managed host has Key set and IdentityFile is that key's path; a hand-written
- * one has Key "" and IdentityFile as its config line spells it.
+ * Host is one alias ssh resolves. A managed host has Key set to a key's ref and IdentityFile is that key's path,
+ * with KeyStatus that key's status; a hand-written one has Key "" and IdentityFile as its config line spells it.
  */
 export interface SSHHost {
   alias: string;
   hostname: string;
   user: string;
   key: string;
+  key_status?: SSHKeyStatus;
   identity_file: string;
   proxy_jump: string;
   note: string;
@@ -4652,13 +4655,20 @@ export interface SSHHostKey {
   fingerprint: string;
 }
 
-/** Key is one key pair in the SSH directory, described by its public half only. */
+/**
+ * Key is one key pair in the SSH directory, described by its public half only. Ref is the private half's path
+ * relative to the SSH directory, "marotte-keys/<name>/id" for a managed pair or "<name>" for a legacy flat one;
+ * Location is "managed" or "legacy".
+ */
 export interface SSHKey {
   name: string;
+  ref: string;
+  location: string;
   type: string;
   fingerprint: string;
   /** PublicKey is the .pub file's line. */
   public_key: string;
+  status: SSHKeyStatus;
   used_by: string[];
 }
 
@@ -4666,16 +4676,21 @@ export interface SSHKey {
 export interface SSHProblem {
   code: SSHProblemCode;
   subject: string;
+  detail?: string;
 }
 
 /**
- * Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a removal (jump_in_use,
- * key_in_use); Scan is the fresh scan behind a state_moved trust.
+ * Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a host removal
+ * (jump_in_use); Scan is the fresh scan behind a state_moved trust; Ref and Status name key_unusable's key;
+ * Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither".
  */
 export interface SSHRefusal {
   scan?: SSHScan;
   error: string;
   code: SSHRefusalCode;
+  visible?: string;
+  ref?: string;
+  status?: SSHKeyStatus;
   used_by?: string[];
 }
 

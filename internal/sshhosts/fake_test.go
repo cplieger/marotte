@@ -2,6 +2,8 @@ package sshhosts
 
 import (
 	"context"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -31,7 +33,8 @@ func newFakeRunner(t *testing.T, allowed ...string) *fakeRunner {
 	return &fakeRunner{t: t, script: map[Bin]func([]string) (Output, error){}, allowed: allowed}
 }
 
-func (f *fakeRunner) Run(ctx context.Context, bin Bin, args []string) (Output, error) {
+func (f *fakeRunner) Run(ctx context.Context, cmd *Cmd) (Output, error) {
+	bin, args := cmd.Bin, cmd.Args
 	f.mu.Lock()
 	f.calls = append(f.calls, fakeCall{bin: bin, args: append([]string(nil), args...)})
 	fn := f.script[bin]
@@ -43,13 +46,24 @@ func (f *fakeRunner) Run(ctx context.Context, bin Bin, args []string) (Output, e
 		f.t.Errorf("unscripted %s call: %q", bin, args)
 		return Output{Exit: 255}, nil
 	}
+	cwd := ""
+	if cmd.Dir != nil {
+		cwd, _ = os.Readlink("/proc/self/fd/" + strconv.Itoa(int(cmd.Dir.Fd())))
+		if !f.inAllowed(cwd + "/") {
+			f.t.Errorf("ssh-keygen working directory %s is outside the test directories", cwd)
+			return Output{Exit: 255}, nil
+		}
+	}
 	for _, a := range args {
-		if strings.HasPrefix(a, "/") && !f.inAllowed(a) {
+		if rest, ok := strings.CutPrefix(a, "/proc/self/cwd/"); ok && cwd != "" {
+			a = cwd + "/" + rest
+		}
+		if strings.HasPrefix(a, "/") && !f.inAllowed(a) && !isOwnMemfd(a) {
 			f.t.Errorf("ssh-keygen path %s is outside the test directories", a)
 			return Output{Exit: 255}, nil
 		}
 	}
-	return execRunner{}.Run(ctx, bin, args)
+	return execRunner{}.Run(ctx, cmd)
 }
 
 func (f *fakeRunner) inAllowed(path string) bool {
@@ -71,4 +85,14 @@ func (f *fakeRunner) callsOf(bin Bin) [][]string {
 		}
 	}
 	return out
+}
+
+// isOwnMemfd reports whether path names a memfd of this test process, which has no name on any filesystem.
+func isOwnMemfd(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/proc/"+strconv.Itoa(os.Getpid())+"/fd/")
+	if !ok {
+		return false
+	}
+	target, err := os.Readlink("/proc/self/fd/" + rest)
+	return err == nil && strings.HasPrefix(target, "/memfd:")
 }

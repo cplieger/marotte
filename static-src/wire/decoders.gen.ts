@@ -29,6 +29,7 @@ const FORGE_STATUSS = ["connected", "retrying", "refused", "reconnect", "unusabl
 const HOLD_POLICYS = ["fifo", "newest"] as const;
 const INTERRUPT_MODES = ["steer", "queue"] as const;
 const ITEM_KINDS = ["header", "message", "reasoning", "tool", "steer", "plan", "notice", "turn_failure", "turn"] as const;
+const SSH_KEY_STATUSS = ["usable", "missing", "mismatched", "unreadable"] as const;
 const FORGE_KINDS = ["github", "gitlab", "gitea", "codeberg"] as const;
 const KNOWLEDGE_INDEXING_PHASES = ["started", "completed"] as const;
 const KNOWLEDGE_INDEXING_STATUSS = ["success", "failed"] as const;
@@ -44,10 +45,10 @@ const PLAN_STATUSS = ["pending", "in_progress", "completed"] as const;
 const PRESS_OUTCOMES = ["fired", "queued", "skipped", "failed"] as const;
 const PREVIEW_HINT_SOURCES = ["meta", "viewport"] as const;
 const PREVIEW_PRESETS = ["phone", "tablet", "desktop"] as const;
-const SSH_PROBLEM_CODES = ["config_unreadable", "managed_block_skipped"] as const;
+const SSH_PROBLEM_CODES = ["config_unreadable", "managed_block_skipped", "recovery_needed", "key_storage_unsupported"] as const;
 const PUSH_KINDS = ["agent_finished", "permission", "pr_status", "run_outcome", "sign_in", "bot_rule"] as const;
 const READ_STATES = ["ready", "unavailable"] as const;
-const SSH_REFUSAL_CODES = ["alias_taken", "hand_written", "unknown_alias", "jump_in_use", "key_exists", "unknown_key", "key_in_use", "config_unreadable", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved"] as const;
+const SSH_REFUSAL_CODES = ["alias_taken", "hand_written", "unknown_alias", "jump_in_use", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved"] as const;
 const REFUSAL_CODES = ["changed", "too_large", "binary", "invalid_file_id"] as const;
 const REGISTRY_FAILURE_REASONS = ["rate_limited", "rejected", "unavailable"] as const;
 const REJECTION_NOTES = ["reason", "plan_edits"] as const;
@@ -5548,6 +5549,10 @@ export const decodeSSHHost: Decoder<SSHHost> = (v) => {
     port: reqNum(o, "port", "$.ssh_host"),
     hand_written: reqBool(o, "hand_written", "$.ssh_host"),
   };
+  {
+    const $v = own(o, "key_status");
+    if ($v !== undefined && $v !== null) out.key_status = reqOneOf(o, "key_status", SSH_KEY_STATUSS, "$.ssh_host");
+  }
   return out;
 };
 
@@ -5579,9 +5584,12 @@ export const decodeSSHKey: Decoder<SSHKey> = (v) => {
   const o = asObject(v, "$.ssh_key");
   const out: SSHKey = {
     name: reqStr(o, "name", "$.ssh_key"),
+    ref: reqStr(o, "ref", "$.ssh_key"),
+    location: reqStr(o, "location", "$.ssh_key"),
     type: reqStr(o, "type", "$.ssh_key"),
     fingerprint: reqStr(o, "fingerprint", "$.ssh_key"),
     public_key: reqStr(o, "public_key", "$.ssh_key"),
+    status: reqOneOf(o, "status", SSH_KEY_STATUSS, "$.ssh_key"),
     used_by: own(o, "used_by") === null ? [] : decodeArray(own(o, "used_by"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.ssh_key.used_by"),
   };
   return out;
@@ -5593,6 +5601,10 @@ export const decodeSSHProblem: Decoder<SSHProblem> = (v) => {
     code: reqOneOf(o, "code", SSH_PROBLEM_CODES, "$.ssh_problem"),
     subject: reqStr(o, "subject", "$.ssh_problem"),
   };
+  {
+    const $v = own(o, "detail");
+    if ($v !== undefined && $v !== null) out.detail = reqStr(o, "detail", "$.ssh_problem");
+  }
   return out;
 };
 
@@ -5605,6 +5617,18 @@ export const decodeSSHRefusal: Decoder<SSHRefusal> = (v) => {
   {
     const $v = own(o, "scan");
     if ($v !== undefined && $v !== null) out.scan = decodeSSHScan(own(o, "scan"));
+  }
+  {
+    const $v = own(o, "visible");
+    if ($v !== undefined && $v !== null) out.visible = reqStr(o, "visible", "$.ssh_refusal");
+  }
+  {
+    const $v = own(o, "ref");
+    if ($v !== undefined && $v !== null) out.ref = reqStr(o, "ref", "$.ssh_refusal");
+  }
+  {
+    const $v = own(o, "status");
+    if ($v !== undefined && $v !== null) out.status = reqOneOf(o, "status", SSH_KEY_STATUSS, "$.ssh_refusal");
   }
   {
     const $v = own(o, "used_by");

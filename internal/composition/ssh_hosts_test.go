@@ -24,9 +24,14 @@ func TestSSHHostsChangeBroadcastsAndRewritesSteering(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "config"), []byte("Host borgcube\n  HostName 192.168.1.77\n  User root\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	sshDir, err := sshhosts.OpenDir(t.Context(), &dumpRunner{out: knownHostsDump(dir)}, filepath.Dir(dir), 1000, sshhosts.DirSeams{})
+	if err != nil {
+		t.Fatalf("OpenDir: %v", err)
+	}
+	t.Cleanup(func() { _ = sshDir.Close() })
 	hub := &recordingHub{}
 	steer := steering.New(steering.Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()})
-	svc, err := newSSHHosts(context.WithoutCancel(t.Context()), dir, hub, steer)
+	svc, err := newSSHHosts(context.WithoutCancel(t.Context()), sshDir, hub, steer)
 	if err != nil {
 		t.Fatalf("newSSHHosts: %v", err)
 	}
@@ -43,11 +48,12 @@ func TestSSHHostsChangeBroadcastsAndRewritesSteering(t *testing.T) {
 		t.Errorf("environment.md after wiring lacks the hand-written host:\n%s", got)
 	}
 
-	if _, err := svc.GenerateKey(t.Context(), "k"); err != nil {
+	k, err := svc.GenerateKey(t.Context(), "k")
+	if err != nil {
 		t.Fatalf("GenerateKey: %v", err)
 	}
 	if _, err := svc.SaveHost(t.Context(), &sshhosts.HostInput{
-		Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "k", ProxyJump: "borgcube", Note: "Staging box",
+		Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: k.Ref, ProxyJump: "borgcube", Note: "Staging box",
 	}); err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
