@@ -533,6 +533,59 @@ func TestTurnWake_ALateBracketBindsNoCheckInToTheTurnItJoins(t *testing.T) {
 	}
 }
 
+// A turn its own content opened ahead of its bracket is already open, so a check-in filed inside it waits for the
+// wake KAS starts for it, whichever of that wake's bracket and content comes first.
+func TestTurnWake_ACheckInInsideAContentOpenedTurnWaitsForItsWake(t *testing.T) {
+	for _, bracketFirst := range []bool{true, false} {
+		h := newWakeHarness(t)
+		h.promptChunk("turn-prompt")
+		h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+		h.wireTurnStart("turn-prompt")
+		h.wireTurnEnd("turn-prompt")
+		if bracketFirst {
+			h.wireTurnStart("turn-wake")
+		}
+		h.jobWakeChunk("turn-wake")
+		if !bracketFirst {
+			h.wireTurnStart("turn-wake")
+		}
+
+		if w := h.onlyWake(); w.Reason != marotte.WakeReasonJobCheckIn {
+			t.Errorf("wake bracket first %v: turn_wake = %+v, want job_check_in", bracketFirst, w)
+		}
+	}
+}
+
+// KAS wakes once for each distinct check-in row, so two rows ahead of two wakes make both wakes check-ins, and one
+// row delivered twice names only the first, as on replay.
+func TestTurnWake_EachCheckInRowNamesOneWake(t *testing.T) {
+	cases := []struct {
+		name   string
+		second int
+		want   marotte.WakeReason
+	}{
+		{"two rows", 2, marotte.WakeReasonJobCheckIn},
+		{"one row twice", 1, marotte.WakeReasonJobEnded},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newWakeHarness(t)
+			h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, 1), FrameAttribution{})
+			h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, c.second), FrameAttribution{})
+			for _, kasTurn := range []string{"turn-1", "turn-2"} {
+				h.wireTurnStart(kasTurn)
+				h.jobWakeChunk(kasTurn)
+				h.wireTurnEnd(kasTurn)
+			}
+
+			w := h.wakes()
+			if len(w) != 2 || w[0].Reason != marotte.WakeReasonJobCheckIn || w[1].Reason != c.want {
+				t.Errorf("turn_wake entries = %+v, want a check-in, then %s", w, c.want)
+			}
+		})
+	}
+}
+
 // KAS wakes the idle chat for the first message to reach it and buffers what follows behind that wake, even when
 // the first was filed before marotte closed the previous turn.
 func TestTurnWake_TheOldestMessageWaitingWhenTheTurnOpenedIsTheWaker(t *testing.T) {

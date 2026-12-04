@@ -286,7 +286,7 @@ func (t *Translator) HandleJobNotice(ctx context.Context, chatID marotte.ChatID,
 		return
 	}
 	if isJobCheckIn(&c.Meta) {
-		t.wakeMem.jobCheckedIn(chatID)
+		t.wakeMem.jobCheckedIn(chatID, c.Meta.Kiro.MessageID)
 		return
 	}
 	if end, ok := jobNoticeOf(&c.Meta, c.Content.Text); ok {

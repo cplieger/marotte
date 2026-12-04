@@ -161,7 +161,11 @@ func (t *Translator) foldTarget(ctx context.Context, chatID marotte.ChatID, attr
 		return turn, sc, ok
 	}
 	turn := t.turns.TurnFoldTarget(ctx, chatID, kasTurn)
-	return turn, sc, turn != nil
+	if turn == nil {
+		return nil, sc, false
+	}
+	t.wakeMem.contentOpened(chatID, kasTurn)
+	return turn, sc, true
 }
 
 // setPayload marshals a payload onto an entry the caller files itself.

@@ -756,6 +756,43 @@ func TestEntryProjection_AnAgentInitiatedTurnIsWoken(t *testing.T) {
 	}
 }
 
+// KAS wakes once for each distinct check-in row, so two rows replayed ahead of two wakes make both wakes check-ins,
+// and one row replayed twice names only the first, as live.
+func TestEntryProjection_EachCheckInRowNamesOneWake(t *testing.T) {
+	cases := []struct {
+		name   string
+		second int
+		want   marotte.WakeReason
+	}{
+		{"two rows", 2, marotte.WakeReasonJobCheckIn},
+		{"one row twice", 1, marotte.WakeReasonJobEnded},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			frames := [][2]any{
+				turnStartFrame(t), agentChunkFrame(t, "started"), turnEndFrame(t, "end_turn"),
+				pair(UserChunkKind, jobCheckInNth(t, 1)), pair(UserChunkKind, jobCheckInNth(t, c.second)),
+				turnStartFrame(t), wakeChunkFrame(t, "job-end-wake", "still running"), turnEndFrame(t, "end_turn"),
+				turnStartFrame(t), wakeChunkFrame(t, "job-end-wake", "still running"), turnEndFrame(t, "end_turn"),
+			}
+			p := NewEntryProjection(seqIDs(), "").ForChat()
+			for _, f := range frames {
+				p.Ingest(f[0].(marotte.ACPUpdateKind), f[1].(json.RawMessage))
+			}
+			turns := p.Turns()
+			if len(turns) != 3 {
+				t.Fatalf("projected %d turns, want 3:\n%s", len(turns), dumpTurns(turns))
+			}
+			if w := wakesOf(turns[1]); len(w) != 1 || w[0].Reason != marotte.WakeReasonJobCheckIn {
+				t.Errorf("first wake: turn_wake entries = %+v, want one job_check_in:\n%s", w, dumpTurns(turns))
+			}
+			if w := wakesOf(turns[2]); len(w) != 1 || w[0].Reason != c.want {
+				t.Errorf("second wake: turn_wake entries = %+v, want one %s:\n%s", w, c.want, dumpTurns(turns))
+			}
+		})
+	}
+}
+
 // A buffered job end replayed after the check-in wake's turn_start leaves that wake the check-in's.
 func TestEntryProjection_ABufferedEndInsideACheckInWakeLeavesItACheckIn(t *testing.T) {
 	frames := [][2]any{

@@ -131,6 +131,8 @@ type EntryProjection struct {
 	heldHooks []heldHook
 	// hooksBefore and hooksAfter are the newest turn's ProjectedTurn fields.
 	hooksBefore, hooksAfter []ReplayedHook
+	// checkIns is the check-in rows no turn has opened over yet.
+	checkIns checkInQueue
 	// workDir is the workspace root a projected diff path is made relative to. A plain
 	// string keeps the projection dependency-free.
 	workDir string
@@ -171,11 +173,10 @@ type EntryProjection struct {
 	// chat files each agent-initiated turn's turn_wake and each job's job_ended row, as the live chat path does: a
 	// step's run log holds neither.
 	chat bool
-	// checkInSeen is a job check-in row since the last turn opened; curCheckIn is that the newest turn opened over
-	// one, which KAS wakes for next (its JobCheckIns), and woke that the newest turn's turn_wake is filed.
-	checkInSeen bool
-	curCheckIn  bool
-	woke        bool
+	// curCheckIn is that the newest turn opened over a check-in row (checkIns), which KAS wakes for next (its
+	// JobCheckIns), and woke that the newest turn's turn_wake is filed.
+	curCheckIn bool
+	woke       bool
 	// bracketed is that the newest turn's KAS turn id came from a bracket, so a turn_start naming it opens another turn.
 	bracketed bool
 }
@@ -265,7 +266,7 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 	}
 	// The wake it started reads it in its turn's header.
 	if isJobCheckIn(&c.Meta) {
-		p.checkInSeen = true
+		p.checkIns.add(c.Meta.Kiro.MessageID)
 		return
 	}
 	if end, ok := jobNoticeOf(&c.Meta, c.Content.Text); ok {
@@ -276,7 +277,7 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 		// KAS appends a waking job end's row before its own wake: a check-in before it was never woken for.
 		// A buffered end (bufferOnly) wakes nothing.
 		if !c.Meta.Kiro.Notification.BufferOnly {
-			p.checkInSeen = false
+			p.checkIns = nil
 		}
 		end.ToolCallID = p.jobCards[end.JobID]
 		if p.endsFiled[end.JobID] {
@@ -956,7 +957,7 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	// A wake's turn binds the check-in at its first open, a bracket or its first content (KAS replays either first).
 	p.curCheckIn, p.woke = false, false
 	if source != marotte.TurnOpenNameEvent {
-		p.curCheckIn, p.checkInSeen = p.checkInSeen, false
+		p.curCheckIn = p.checkIns.take()
 	}
 	p.compactAt = -1
 	p.facts = projectedFacts{}
