@@ -122,3 +122,21 @@ func fieldsOf(t *testing.T, err error) map[string]string {
 	}
 	return out
 }
+
+// revisionOf is the stored revision of the managed host alias, which a replacing Save or a Remove names.
+func revisionOf(t *testing.T, s *Service, alias string) string {
+	t.Helper()
+	hosts, err := s.Hosts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range hosts {
+		if hosts[i].Alias == alias && !hosts[i].HandWritten {
+			return hosts[i].Revision
+		}
+	}
+	return ""
+}
+
+// anyRevision is a well-formed revision no stored block has, for requests refused before revisions compare.
+const anyRevision = "0123456789abcdef"

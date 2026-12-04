@@ -138,9 +138,12 @@ describe("the other /api/ssh actions", () => {
 
   it("removes a host", async () => {
     answer(204);
-    const o = await removeHost.dispatch({ alias: "web1" }).outcome;
+    const o = await removeHost.dispatch({ alias: "web1", revision: "0123456789abcdef" }).outcome;
     expect(o.status).toBe("success");
-    expect(sent()).toMatchObject({ url: "/api/ssh/hosts/web1", method: "DELETE" });
+    expect(sent()).toMatchObject({
+      url: "/api/ssh/hosts/web1?revision=0123456789abcdef",
+      method: "DELETE",
+    });
   });
 
   it("scans, trusts the confirmed fingerprints and checks", async () => {

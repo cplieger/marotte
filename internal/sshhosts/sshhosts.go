@@ -4,6 +4,7 @@
 package sshhosts
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,10 @@ var (
 	errHandWritten  = errors.New("this host is managed in ~/.ssh/config")
 	errUnknownAlias = errors.New("no SSH host has this alias")
 	errJumpInUse    = errors.New("other hosts jump through this host")
+	errHostMoved    = errors.New("this host changed since it was loaded; reload Settings")
+	// errRemoveUnverified is a removal that was published, after which marotte.conf no longer held what marotte
+	// wrote.
+	errRemoveUnverified = errors.New("marotte removed the host but marotte.conf changed right after; reload Settings")
 	// errConfigUnreadable is a config file marotte must read before writing, which is not a regular file within
 	// the size cap.
 	errConfigUnreadable = errors.New("an ssh config file is not a regular file under 256 KiB")
@@ -54,6 +59,33 @@ type inUseError struct {
 func (e *inUseError) Error() string { return e.Err.Error() + ": " + strings.Join(e.UsedBy, ", ") }
 
 func (e *inUseError) Unwrap() error { return e.Err }
+
+// hostMovedError is a replace or remove naming a revision other than the stored block's; Revision is the stored
+// one. Nothing was written.
+type hostMovedError struct {
+	Revision string
+}
+
+func (e *hostMovedError) Error() string { return errHostMoved.Error() + ": now " + e.Revision }
+
+func (e *hostMovedError) Unwrap() error { return errHostMoved }
+
+// removeUnverifiedError is a published removal whose postcondition failed on the re-read File.
+type removeUnverifiedError struct {
+	File string
+}
+
+func (e *removeUnverifiedError) Error() string { return errRemoveUnverified.Error() + ": " + e.File }
+
+func (e *removeUnverifiedError) Unwrap() error { return errRemoveUnverified }
+
+// validRevision refuses anything but a block revision's 16 lowercase hex digits.
+func validRevision(r string) error {
+	if len(r) != revisionLen || strings.Trim(r, "0123456789abcdef") != "" {
+		return errors.New("must be the host's 16-digit revision")
+	}
+	return nil
+}
 
 // Config is what New needs.
 type Config struct {
@@ -250,8 +282,9 @@ func (s *Service) list(ctx context.Context) (View, error) {
 	return s.view(ctx, &st)
 }
 
-// SaveHost adds in as a managed host, or with in.Replace changes the managed host of that alias, and returns the
-// new View. It answers *invalidError, errAliasTaken, errHandWritten, errUnknownAlias or errConfigUnreadable.
+// SaveHost adds in as a managed host, or with in.Replace changes the managed host of that alias whose stored block
+// has in.Revision, and returns the new View. It answers *invalidError, errAliasTaken, errHandWritten,
+// errUnknownAlias, a *hostMovedError or errConfigUnreadable.
 func (s *Service) SaveHost(ctx context.Context, in *HostInput) (View, error) {
 	s.mu.Lock()
 	v, err := s.saveHostLocked(ctx, in)
@@ -279,6 +312,9 @@ func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (View, erro
 	i, err := placeHost(h.Alias, in.Replace, &st)
 	if err != nil {
 		return View{}, err
+	}
+	if i >= 0 && st.managed[i].Revision != in.Revision {
+		return View{}, &hostMovedError{Revision: st.managed[i].Revision}
 	}
 	if kerr := s.keyUsable(ctx, h.Key); kerr != nil {
 		return View{}, kerr
@@ -357,6 +393,9 @@ func (s *Service) checkHost(ctx context.Context, in *HostInput, st *state) (Host
 	add("key", s.checkKeyListed(ctx, in, st))
 	add("proxy_jump", checkJump(in.Alias, in.ProxyJump, st))
 	add("note", validNote(in.Note))
+	if in.Replace {
+		add("revision", validRevision(in.Revision))
+	}
 	return Host{
 		Alias: in.Alias, HostName: hostname, User: in.User, Port: in.Port, Key: in.Key,
 		IdentityFile: s.dir + "/" + in.Key, ProxyJump: in.ProxyJump, Note: in.Note,
@@ -488,19 +527,24 @@ func writeSynced(fs fsx, dir *os.File, name string, data []byte, perm uint32) er
 	return nil
 }
 
-// removeHost drops a managed host. It answers errHandWritten, errUnknownAlias, an *inUseError wrapping
-// errJumpInUse, or errConfigUnreadable.
-func (s *Service) removeHost(ctx context.Context, alias string) error {
+// removeHost drops the managed host alias whose stored block has revision. It answers errHandWritten,
+// errUnknownAlias, a *hostMovedError, an *inUseError wrapping errJumpInUse, errConfigUnreadable, a
+// *configTooLargeError, or after publication a *removeUnverifiedError.
+func (s *Service) removeHost(ctx context.Context, alias, revision string) error {
 	s.mu.Lock()
-	err := s.removeHostLocked(ctx, alias)
+	err := s.removeHostLocked(ctx, alias, revision)
 	s.mu.Unlock()
-	if err == nil {
+	if errors.Is(err, errRemoveUnverified) {
+		s.logger.Warn("ssh: marotte.conf changed right after a host removal", "alias", alias)
+	}
+	// A removeUnverifiedError comes after the publication, so the change happened.
+	if err == nil || errors.Is(err, errRemoveUnverified) {
 		s.onChange(ctx)
 	}
 	return err
 }
 
-func (s *Service) removeHostLocked(ctx context.Context, alias string) error {
+func (s *Service) removeHostLocked(ctx context.Context, alias, revision string) error {
 	root, err := s.openRoot()
 	if err != nil {
 		return err
@@ -520,6 +564,9 @@ func (s *Service) removeHostLocked(ctx context.Context, alias string) error {
 		}
 		return errUnknownAlias
 	}
+	if st.managed[i].Revision != revision {
+		return &hostMovedError{Revision: st.managed[i].Revision}
+	}
 	var usedBy []string
 	for j := range st.managed {
 		if st.managed[j].ProxyJump == alias {
@@ -533,7 +580,25 @@ func (s *Service) removeHostLocked(ctx context.Context, alias string) error {
 	if err != nil {
 		return err
 	}
-	return s.publishManaged(data)
+	if err := s.publishManaged(data); err != nil {
+		return err
+	}
+	return removedPostcondition(ctx, root, data)
+}
+
+// removedPostcondition is Remove step 5: the re-read marotte.conf must hold exactly the blocks of want, the bytes
+// published, each byte for byte. What ssh -G prints for the removed alias is not checked: a wildcard block of the
+// person's config can still resolve it.
+func removedPostcondition(ctx context.Context, root *os.Root, want []byte) error {
+	got, _, err := readConfigFile(ctx, root, managedName)
+	if err != nil {
+		return &removeUnverifiedError{File: managedName}
+	}
+	gb, wb := scanManagedBlocks(got), scanManagedBlocks(want)
+	if !slices.EqualFunc(gb, wb, func(a, b *managedBlock) bool { return bytes.Equal(a.raw, b.raw) }) {
+		return &removeUnverifiedError{File: managedName}
+	}
+	return nil
 }
 
 // Hosts lists every alias ssh resolves, managed ones first, reading files only. A missing directory is none.

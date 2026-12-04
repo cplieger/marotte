@@ -99,7 +99,12 @@ func (h *HTTPHandler) handleHost(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.RequireMethod(w, r, http.MethodDelete) {
 		return
 	}
-	if err := h.svc.removeHost(r.Context(), r.PathValue("alias")); err != nil {
+	revision := r.URL.Query().Get("revision")
+	if err := validRevision(revision); err != nil {
+		httpreply.BadRequestFields(w, "invalid request", []httpreply.FieldError{{Field: "revision", Error: err.Error()}})
+		return
+	}
+	if err := h.svc.removeHost(r.Context(), r.PathValue("alias"), revision); err != nil {
 		h.writeError(w, r, err)
 		return
 	}
@@ -153,6 +158,8 @@ var refusals = []struct {
 	{errHandWritten, ReasonHandWritten, http.StatusConflict},
 	{errUnknownAlias, ReasonUnknownAlias, http.StatusNotFound},
 	{errJumpInUse, ReasonJumpInUse, http.StatusConflict},
+	{errHostMoved, ReasonHostMoved, http.StatusConflict},
+	{errRemoveUnverified, ReasonRemoveUnverified, http.StatusInternalServerError},
 	{errConfigUnreadable, ReasonConfigUnreadable, http.StatusConflict},
 	{errConfigTooLarge, ReasonConfigTooLarge, http.StatusConflict},
 	{errConfigChanged, ReasonConfigChanged, http.StatusConflict},
@@ -201,6 +208,12 @@ func refusalBody(sentinel error, code Reason, err error) Refusal {
 	}
 	if big, ok := errors.AsType[*configTooLargeError](err); ok {
 		body.File = big.File
+	}
+	if moved, ok := errors.AsType[*hostMovedError](err); ok {
+		body.Revision = moved.Revision
+	}
+	if unv, ok := errors.AsType[*removeUnverifiedError](err); ok {
+		body.File = unv.File
 	}
 	if ie, ok := errors.AsType[*includeError](err); ok {
 		body.Step, body.Surviving, body.ConflictFile, body.Observed = ie.Step, ie.Surviving, ie.ConflictFile, ie.Observed

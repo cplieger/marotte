@@ -129,7 +129,7 @@ func TestNoAnswerCarriesPrivateKey(t *testing.T) {
 		t.Errorf("check = %+v, want ok", check)
 	}
 
-	step(http.MethodDelete, "/api/ssh/hosts/web1", "", http.StatusNoContent)
+	step(http.MethodDelete, "/api/ssh/hosts/web1?revision="+findHost(t, saved, "web1").Revision, "", http.StatusNoContent)
 
 	for i, rec := range answers {
 		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
@@ -275,8 +275,13 @@ func TestHTTPRefusals(t *testing.T) {
 	t.Parallel()
 	mux := newRefusalFixture(t)
 	host := func(alias string, replace bool) string {
-		return jsonBody(t, HostInput{Alias: alias, HostName: "10.0.0.9", User: "deploy", Port: 22, Key: "k1", Replace: replace})
+		in := HostInput{Alias: alias, HostName: "10.0.0.9", User: "deploy", Port: 22, Key: "k1", Replace: replace}
+		if replace {
+			in.Revision = anyRevision
+		}
+		return jsonBody(t, in)
 	}
+	web1Rev := findHost(t, decodeAs[View](t, serve(t, mux, http.MethodGet, "/api/ssh", "")), "web1").Revision
 	cases := []struct {
 		name, method, path, body string
 		status                   int
@@ -287,9 +292,9 @@ func TestHTTPRefusals(t *testing.T) {
 		{"hand-written alias taken", http.MethodPost, "/api/ssh/hosts", host("borgcube", false), http.StatusConflict, ReasonAliasTaken, nil},
 		{"replace hand-written", http.MethodPost, "/api/ssh/hosts", host("borgcube", true), http.StatusConflict, ReasonHandWritten, nil},
 		{"replace unknown", http.MethodPost, "/api/ssh/hosts", host("ghost", true), http.StatusNotFound, ReasonUnknownAlias, nil},
-		{"remove hand-written", http.MethodDelete, "/api/ssh/hosts/borgcube", "", http.StatusConflict, ReasonHandWritten, nil},
-		{"remove unknown", http.MethodDelete, "/api/ssh/hosts/ghost", "", http.StatusNotFound, ReasonUnknownAlias, nil},
-		{"remove jump in use", http.MethodDelete, "/api/ssh/hosts/web1", "", http.StatusConflict, ReasonJumpInUse, []string{"web2"}},
+		{"remove hand-written", http.MethodDelete, "/api/ssh/hosts/borgcube?revision=" + anyRevision, "", http.StatusConflict, ReasonHandWritten, nil},
+		{"remove unknown", http.MethodDelete, "/api/ssh/hosts/ghost?revision=" + anyRevision, "", http.StatusNotFound, ReasonUnknownAlias, nil},
+		{"remove jump in use", http.MethodDelete, "/api/ssh/hosts/web1?revision=" + web1Rev, "", http.StatusConflict, ReasonJumpInUse, []string{"web2"}},
 		{"key exists", http.MethodPost, "/api/ssh/keys", `{"name":"k1"}`, http.StatusConflict, ReasonKeyExists, nil},
 		{"scan unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/scan", "", http.StatusNotFound, ReasonUnknownAlias, nil},
 		{"check unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/check", "", http.StatusNotFound, ReasonUnknownAlias, nil},

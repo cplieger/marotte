@@ -122,10 +122,13 @@ export const saveHost = apiAction<SSHHostInput, SSHView>({
 });
 
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
-export const removeHost = apiAction<{ alias: string }, void>({
+export const removeHost = apiAction<{ alias: string; revision: string }, void>({
   name: "ssh.remove_host",
   effect: "write",
-  request: ({ alias }) => ({ method: "DELETE", path: hostPath(alias) }),
+  request: ({ alias, revision }) => ({
+    method: "DELETE",
+    path: `${hostPath(alias)}?revision=${encodeURIComponent(revision)}`,
+  }),
   decodeError: decodeFailure,
   error: false,
 });

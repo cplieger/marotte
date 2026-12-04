@@ -38,9 +38,11 @@ const (
 )
 
 // Host is one alias ssh resolves. A managed host has Key set to a key's ref and IdentityFile is that key's path,
-// with KeyStatus that key's status; a hand-written one has Key "" and IdentityFile as its config line spells it.
+// with KeyStatus that key's status, and Revision names its stored block; a hand-written one has Key "", no
+// Revision and IdentityFile as its config line spells it.
 type Host struct {
 	Alias        string    `json:"alias"`
+	Revision     string    `json:"revision,omitempty"`
 	HostName     string    `json:"hostname"`
 	User         string    `json:"user"`
 	Key          string    `json:"key"`
@@ -128,9 +130,11 @@ type CheckResult struct {
 	Detail string    `json:"detail"`
 }
 
-// HostInput is a request to add a managed host, or with Replace to change an existing one.
+// HostInput is a request to add a managed host, or with Replace to change an existing one; a replacing request
+// carries the Revision of the row the person edited.
 type HostInput struct {
 	Alias     string `json:"alias"`
+	Revision  string `json:"revision,omitempty"`
 	HostName  string `json:"hostname"`
 	User      string `json:"user"`
 	Key       string `json:"key"`
@@ -149,7 +153,13 @@ const (
 	ReasonHandWritten  Reason = "hand_written"
 	ReasonUnknownAlias Reason = "unknown_alias"
 	ReasonJumpInUse    Reason = "jump_in_use"
-	ReasonKeyExists    Reason = "key_exists"
+	// ReasonHostMoved is a replace or remove naming a revision the stored block no longer has; Refusal.Revision is
+	// the stored one.
+	ReasonHostMoved Reason = "host_moved"
+	// ReasonRemoveUnverified is a published removal whose re-read marotte.conf is not the one marotte wrote;
+	// Refusal.File names it.
+	ReasonRemoveUnverified Reason = "remove_unverified"
+	ReasonKeyExists        Reason = "key_exists"
 	// ReasonKeyStorageUnsupported is storage that cannot publish a key with one RENAME_NOREPLACE.
 	ReasonKeyStorageUnsupported Reason = "key_storage_unsupported"
 	// ReasonKeyWriteFailed is a publication that failed with the staging whole and nothing published.
@@ -175,7 +185,8 @@ const (
 // Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a host removal
 // (jump_in_use); Scan is the fresh scan behind a state_moved trust; Ref and Status name key_unusable's key;
 // Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither";
-// File is config_too_large's file, relative to ~/.ssh. An Include write refusal carries Step, the last step it
+// File is config_too_large's and remove_unverified's file, relative to ~/.ssh; Revision is host_moved's stored
+// revision, empty when the alias is gone. An Include write refusal carries Step, the last step it
 // completed, Surviving, every place a version of config it touched now lies, ConflictFile, the one to compare, and
 // Observed, what config held when marotte stopped; paths are relative to ~/.ssh.
 type Refusal struct {
@@ -186,6 +197,7 @@ type Refusal struct {
 	Ref          string    `json:"ref,omitempty"`
 	Status       KeyStatus `json:"status,omitempty"`
 	File         string    `json:"file,omitempty"`
+	Revision     string    `json:"revision,omitempty"`
 	Step         string    `json:"step,omitempty"`
 	ConflictFile string    `json:"conflict_file,omitempty"`
 	Observed     string    `json:"observed,omitempty"`

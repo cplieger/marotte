@@ -48,7 +48,7 @@ export const arbPreviewPreset: fc.Arbitrary<PreviewPreset> = fc.constantFrom("ph
 export const arbSSHProblemCode: fc.Arbitrary<SSHProblemCode> = fc.constantFrom("config_unreadable", "managed_block_skipped", "recovery_needed", "key_storage_unsupported", "displaced_full");
 export const arbPushKind: fc.Arbitrary<PushKind> = fc.constantFrom("agent_finished", "permission", "pr_status", "run_outcome", "sign_in", "bot_rule");
 export const arbReadState: fc.Arbitrary<ReadState> = fc.constantFrom("ready", "unavailable");
-export const arbSSHRefusalCode: fc.Arbitrary<SSHRefusalCode> = fc.constantFrom("alias_taken", "hand_written", "unknown_alias", "jump_in_use", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "config_too_large", "config_changed", "config_conflict", "include_missing", "config_write_failed", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved");
+export const arbSSHRefusalCode: fc.Arbitrary<SSHRefusalCode> = fc.constantFrom("alias_taken", "hand_written", "unknown_alias", "jump_in_use", "host_moved", "remove_unverified", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "config_too_large", "config_changed", "config_conflict", "include_missing", "config_write_failed", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved");
 export const arbRefusalCode: fc.Arbitrary<RefusalCode> = fc.constantFrom("changed", "too_large", "binary", "invalid_file_id");
 export const arbRegistryFailureReason: fc.Arbitrary<RegistryFailureReason> = fc.constantFrom("rate_limited", "rejected", "unavailable");
 export const arbRejectionNote: fc.Arbitrary<RejectionNote> = fc.constantFrom("reason", "plan_edits");
@@ -3381,6 +3381,7 @@ const arbModel = fc.letrec<{
   SSHHost: fc.record(
     {
       alias: fc.string(),
+      revision: fc.string(),
       hostname: fc.string(),
       user: fc.string(),
       key: fc.string(),
@@ -3396,6 +3397,7 @@ const arbModel = fc.letrec<{
   SSHHostInput: fc.record(
     {
       alias: fc.string(),
+      revision: fc.string(),
       hostname: fc.string(),
       user: fc.string(),
       key: fc.string(),
@@ -3445,6 +3447,7 @@ const arbModel = fc.letrec<{
       ref: fc.string(),
       status: arbSSHKeyStatus,
       file: fc.string(),
+      revision: fc.string(),
       step: fc.string(),
       conflict_file: fc.string(),
       observed: fc.string(),

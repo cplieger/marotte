@@ -26,8 +26,16 @@ func FuzzParseManaged_roundtrip(f *testing.F) {
 			t.Fatal(err)
 		}
 		again, skipped := parseManaged(out, fuzzDir)
-		if len(skipped) > 0 || !slices.Equal(hosts, again) {
+		// A revision names the stored bytes, so only a re-render of marotte's own output must keep it.
+		if len(skipped) > 0 || !slices.Equal(withoutRevisions(hosts), withoutRevisions(again)) {
 			t.Fatalf("round trip changed hosts:\n%+v\n%+v\nskipped %v\nrendered:\n%s", hosts, again, skipped, out)
+		}
+		out2, err := renderManaged(again)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if third, _ := parseManaged(out2, fuzzDir); !slices.Equal(again, third) {
+			t.Fatalf("re-rendering marotte's own file changed a revision:\n%+v\n%+v", again, third)
 		}
 		for line := range strings.SplitSeq(string(out), "\n") {
 			kw, _, ok := splitLine(line)
@@ -56,4 +64,12 @@ func FuzzParseHandWritten_tokens(f *testing.F) {
 			}
 		}
 	})
+}
+
+func withoutRevisions(hosts []Host) []Host {
+	out := slices.Clone(hosts)
+	for i := range out {
+		out[i].Revision = ""
+	}
+	return out
 }

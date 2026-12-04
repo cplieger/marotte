@@ -2,6 +2,8 @@ package sshhosts
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -95,9 +97,12 @@ func TestSaveRoundTripsThroughList(t *testing.T) {
 		t.Fatalf("SaveHost: %v", err)
 	}
 	h := findHost(t, v, "web1")
+	// The revision is the first 16 hex digits of the sha256 of the block as stored, Host line to last line.
+	_, block, _ := strings.Cut(readFile(t, filepath.Join(dir, managedName)), "\n\n")
+	sum := sha256.Sum256([]byte(block))
 	want := Host{
-		Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "web1_ed25519", KeyStatus: KeyUsable,
-		IdentityFile: filepath.Join(dir, "web1_ed25519"), Note: "Staging box",
+		Alias: "web1", Revision: hex.EncodeToString(sum[:8]), HostName: "10.0.0.5", User: "deploy", Port: 22,
+		Key: "web1_ed25519", KeyStatus: KeyUsable, IdentityFile: filepath.Join(dir, "web1_ed25519"), Note: "Staging box",
 	}
 	if h != want {
 		t.Errorf("listed host = %+v, want %+v", h, want)
@@ -247,11 +252,12 @@ func TestSecondSaveLeavesConfigByteIdentical(t *testing.T) {
 	}
 	in := web1()
 	in.Replace = true
+	in.Revision = revisionOf(t, s, "web1")
 	in.Note = "Edited"
 	if _, err := s.SaveHost(t.Context(), in); err != nil {
 		t.Fatalf("second SaveHost: %v", err)
 	}
-	if err := s.removeHost(t.Context(), "web1"); err != nil {
+	if err := s.removeHost(t.Context(), "web1", revisionOf(t, s, "web1")); err != nil {
 		t.Fatalf("removeHost: %v", err)
 	}
 	if got := readFile(t, cfgPath); got != first {
@@ -411,11 +417,11 @@ func TestHandWrittenNotEditable(t *testing.T) {
 	if _, err := s.SaveHost(t.Context(), in); !errors.Is(err, errAliasTaken) {
 		t.Errorf("create borgcube err = %v, want errAliasTaken", err)
 	}
-	in.Replace = true
+	in.Replace, in.Revision = true, anyRevision
 	if _, err := s.SaveHost(t.Context(), in); !errors.Is(err, errHandWritten) {
 		t.Errorf("replace borgcube err = %v, want errHandWritten", err)
 	}
-	if err := s.removeHost(t.Context(), "borgcube"); !errors.Is(err, errHandWritten) {
+	if err := s.removeHost(t.Context(), "borgcube", anyRevision); !errors.Is(err, errHandWritten) {
 		t.Errorf("remove borgcube err = %v, want errHandWritten", err)
 	}
 	if got := readFile(t, filepath.Join(dir, "config")); got != orig {
@@ -435,11 +441,11 @@ func TestSaveRefusesTakenAndUnknown(t *testing.T) {
 	}
 	in := web1()
 	in.Alias = "web2"
-	in.Replace = true
+	in.Replace, in.Revision = true, anyRevision
 	if _, err := s.SaveHost(t.Context(), in); !errors.Is(err, errUnknownAlias) {
 		t.Errorf("replace web2 err = %v, want errUnknownAlias", err)
 	}
-	if err := s.removeHost(t.Context(), "web2"); !errors.Is(err, errUnknownAlias) {
+	if err := s.removeHost(t.Context(), "web2", anyRevision); !errors.Is(err, errUnknownAlias) {
 		t.Errorf("remove web2 err = %v, want errUnknownAlias", err)
 	}
 }
@@ -456,7 +462,7 @@ func TestReplaceEditsInPlace(t *testing.T) {
 		}
 	}
 	in := web1()
-	in.Replace = true
+	in.Replace, in.Revision = true, revisionOf(t, s, "web1")
 	in.User = "ops"
 	v, err := s.SaveHost(t.Context(), in)
 	if err != nil {
@@ -478,7 +484,7 @@ func TestRemoveHost(t *testing.T) {
 	if _, err := s.SaveHost(t.Context(), web1()); err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
-	if err := s.removeHost(t.Context(), "web1"); err != nil {
+	if err := s.removeHost(t.Context(), "web1", revisionOf(t, s, "web1")); err != nil {
 		t.Fatalf("removeHost: %v", err)
 	}
 	v, err := s.list(t.Context())
@@ -573,7 +579,7 @@ func TestSaveRefusesSelfJump(t *testing.T) {
 		t.Fatalf("SaveHost: %v", err)
 	}
 	in := web1()
-	in.Replace = true
+	in.Replace, in.Revision = true, revisionOf(t, s, "web1")
 	in.ProxyJump = "web1"
 	_, err := s.SaveHost(t.Context(), in)
 	if got := fieldsOf(t, err)["proxy_jump"]; got != "jumps back to web1" {
@@ -593,7 +599,7 @@ func TestSaveRefusesJumpCycle(t *testing.T) {
 		}
 	}
 	in := web1()
-	in.Alias, in.ProxyJump, in.Replace = "a", "c", true
+	in.Alias, in.ProxyJump, in.Replace, in.Revision = "a", "c", true, revisionOf(t, s, "a")
 	_, err := s.SaveHost(t.Context(), in)
 	if got := fieldsOf(t, err)["proxy_jump"]; got != "jumps back to a" {
 		t.Errorf("proxy_jump error = %q, want %q", got, "jumps back to a")
@@ -611,7 +617,7 @@ func TestRemoveRefusesJumpInUse(t *testing.T) {
 			t.Fatalf("SaveHost %s: %v", h.alias, err)
 		}
 	}
-	err := s.removeHost(t.Context(), "bastion")
+	err := s.removeHost(t.Context(), "bastion", revisionOf(t, s, "bastion"))
 	var inUse *inUseError
 	if !errors.As(err, &inUse) || !errors.Is(err, errJumpInUse) {
 		t.Fatalf("removeHost err = %v, want an *inUseError wrapping errJumpInUse", err)
@@ -646,7 +652,8 @@ func TestHostsListsManagedThenHandWritten(t *testing.T) {
 		{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "k", IdentityFile: filepath.Join(dir, "k"), Note: "Staging box"},
 		{Alias: "borgcube", HostName: "192.168.1.77", User: "root", Port: 22, HandWritten: true},
 	}
-	if !slices.Equal(got, want) {
+	// The order is the subject here; TestSaveRoundTripsThroughList pins the revision.
+	if !slices.Equal(withoutRevisions(got), want) {
 		t.Errorf("Hosts =\n%+v\nwant\n%+v", got, want)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -104,12 +105,17 @@ func TestSizePreflight(t *testing.T) {
 		// The new host's note line adds len(notePrefix)+3 bytes plus its runes; pad it to land exactly on the limit.
 		n := (maxConfigBytes - l0 - len(notePrefix) - 4) / block
 		base := managedOf(dir, n, 0)
+		// The remainder below one block depends on the temp path's length; a note on the first stored host takes
+		// what the new host's note cannot.
+		if pad := maxConfigBytes - renderLen(t, newHost(n)) - len(notePrefix) - 3; pad > maxNoteRunes {
+			base[0].Note = strings.Repeat("n", pad-maxNoteRunes/2-len(notePrefix)-3)
+		}
 		data, err := renderManaged(base)
 		if err != nil {
 			t.Fatal(err)
 		}
 		writeFile(t, filepath.Join(dir, managedName), string(data), 0o600)
-		pad := maxConfigBytes - renderLen(t, newHost(n)) - len(notePrefix) - 3
+		pad := maxConfigBytes - renderLen(t, append(slices.Clone(base), newHost(0)...)) - len(notePrefix) - 3
 		if pad < 1 || pad > maxNoteRunes {
 			t.Fatalf("fixture: pad %d out of range (block %d bytes)", pad, block)
 		}
@@ -127,7 +133,7 @@ func TestSizePreflight(t *testing.T) {
 		}
 
 		before := readFile(t, filepath.Join(dir, managedName))
-		over := &HostInput{Alias: "web1", HostName: in.HostName + "5", User: in.User, Port: in.Port, Key: in.Key, Note: in.Note, Replace: true}
+		over := &HostInput{Alias: "web1", HostName: in.HostName + "5", User: in.User, Port: in.Port, Key: in.Key, Note: in.Note, Replace: true, Revision: revisionOf(t, s, "web1")}
 		_, err = s.SaveHost(t.Context(), over)
 		var big *configTooLargeError
 		if !errors.As(err, &big) || big.File != managedName {

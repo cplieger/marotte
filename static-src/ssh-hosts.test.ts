@@ -45,6 +45,7 @@ function key(over: Partial<SSHKey> = {}): SSHKey {
 function host(over: Partial<SSHHost> = {}): SSHHost {
   return {
     alias: "web1",
+    revision: "0123456789abcdef",
     hostname: "10.0.0.5",
     user: "deploy",
     port: 22,
@@ -540,7 +541,13 @@ describe("the host form", () => {
     ($("#ssh-host-form") as HTMLFormElement).requestSubmit();
     await settle();
     expect(callsTo("POST", "/api/ssh/hosts")).toEqual([
-      expect.objectContaining({ alias: "web1", user: "ops", port: 2222, replace: true }),
+      expect.objectContaining({
+        alias: "web1",
+        user: "ops",
+        port: 2222,
+        replace: true,
+        revision: "0123456789abcdef",
+      }),
     ]);
     expect(submit.textContent.trim()).toBe("Add host");
     expect(alias.readOnly).toBe(false);
@@ -551,6 +558,31 @@ describe("the host form", () => {
     expect(alias.readOnly).toBe(false);
     expect(cancel.hidden).toBe(true);
     expect(submit.textContent.trim()).toBe("Add host");
+  });
+});
+
+describe("a host another tab changed", () => {
+  it("refuses the edit's save, reloads the list and lets a fresh Edit send the new revision", async () => {
+    await load({ keys: [key()], hosts: [host()] });
+    button(row("web1"), "Edit")!.click();
+    on("POST", "/api/ssh/hosts", () => ({
+      status: 409,
+      body: { error: "moved", code: "host_moved", revision: "fedcba9876543210" },
+    }));
+    view({ keys: [key()], hosts: [host({ user: "ops", revision: "fedcba9876543210" })] });
+    fill($("#ssh-host-user") as HTMLInputElement, "admin");
+    ($("#ssh-host-form") as HTMLFormElement).requestSubmit();
+    await settle();
+    expect($("#ssh-host-form")?.textContent).toContain(
+      "This host changed in another tab or the shell since it was loaded; reload Settings and try again.",
+    );
+    expect(row("web1").textContent).toContain("ops@10.0.0.5");
+    button(row("web1"), "Edit")!.click();
+    ($("#ssh-host-form") as HTMLFormElement).requestSubmit();
+    await settle();
+    expect(callsTo("POST", "/api/ssh/hosts").at(-1)).toMatchObject({
+      revision: "fedcba9876543210",
+    });
   });
 });
 
@@ -615,7 +647,7 @@ describe("host rows", () => {
 
   it("remove a managed host after the confirm", async () => {
     await load({ keys: [key()], hosts: [host()] });
-    on("DELETE", "/api/ssh/hosts/web1", () => ({ status: 204 }));
+    on("DELETE", "/api/ssh/hosts/web1?revision=0123456789abcdef", () => ({ status: 204 }));
     view({ keys: [key()] });
     button(row("web1"), "Remove")!.click();
     await settle();
@@ -625,13 +657,33 @@ describe("host rows", () => {
         body: "Its entry leaves marotte.conf; known_hosts keeps its key.",
       }),
     );
-    expect(callsTo("DELETE", "/api/ssh/hosts/web1")).toHaveLength(1);
+    expect(callsTo("DELETE", "/api/ssh/hosts/web1?revision=0123456789abcdef")).toHaveLength(1);
     expect(document.querySelector("#ssh-hosts-list [data-alias='web1']")).toBeNull();
+  });
+
+  it("reload the list when another tab changed the host being removed", async () => {
+    await load({ keys: [key()], hosts: [host()] });
+    on("DELETE", "/api/ssh/hosts/web1?revision=0123456789abcdef", () => ({
+      status: 409,
+      body: { error: "moved", code: "host_moved", revision: "fedcba9876543210" },
+    }));
+    view({ keys: [key()], hosts: [host({ user: "ops", revision: "fedcba9876543210" })] });
+    button(row("web1"), "Remove")!.click();
+    await settle();
+    expect(row("web1").textContent).toContain("ops@10.0.0.5");
+    expect(row("web1").querySelector(".ssh-test-line")?.textContent).toBe(
+      "This host changed in another tab or the shell since it was loaded; reload Settings and try again.",
+    );
+    on("DELETE", "/api/ssh/hosts/web1?revision=fedcba9876543210", () => ({ status: 204 }));
+    view({ keys: [key()] });
+    button(row("web1"), "Remove")!.click();
+    await settle();
+    expect(callsTo("DELETE", "/api/ssh/hosts/web1?revision=fedcba9876543210")).toHaveLength(1);
   });
 
   it("say which hosts jump through a host whose removal is refused", async () => {
     await load({ keys: [key()], hosts: [host()] });
-    on("DELETE", "/api/ssh/hosts/web1", () => ({
+    on("DELETE", "/api/ssh/hosts/web1?revision=0123456789abcdef", () => ({
       status: 409,
       body: { error: "used as a jump host", code: "jump_in_use", used_by: ["web2"] },
     }));

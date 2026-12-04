@@ -52,6 +52,8 @@ let unsubscribe: (() => void)[] = [];
 const tests = new Map<string, TestState>();
 /** The alias the host form edits, or null while it adds. */
 let editing: string | null = null;
+/** The stored revision of the host being edited, sent with its replacing Save. */
+let editingRevision = "";
 let generateForm: AddForm | null = null;
 let importForm: AddForm | null = null;
 let hostForm: AddForm | null = null;
@@ -90,6 +92,10 @@ function refusalText(r: SSHRefusal): string {
       return "This host is managed in ~/.ssh/config; edit it there.";
     case "unknown_alias":
       return "This host is no longer listed.";
+    case "host_moved":
+      return "This host changed in another tab or the shell since it was loaded; reload Settings and try again.";
+    case "remove_unverified":
+      return `marotte removed the host, but ~/.ssh/${r.file ?? "config.d/marotte.conf"} changed right after; reload Settings.`;
     case "jump_in_use":
       return users.length === 1
         ? `${names(users)} jumps through this host; change it first.`
@@ -607,7 +613,7 @@ async function dropHost(h: SSHHost): Promise<void> {
   if (!yes) {
     return;
   }
-  const o = await removeHost.dispatch({ alias: h.alias }).outcome;
+  const o = await removeHost.dispatch({ alias: h.alias, revision: h.revision ?? "" }).outcome;
   if (o.status === "success") {
     if (editing === h.alias) {
       resetHostForm();
@@ -615,6 +621,11 @@ async function dropHost(h: SSHHost): Promise<void> {
     await refreshSSH();
   } else if (o.status === "error") {
     failed(h.alias, o.error);
+    const code = sshFailureOf(o.error).refusal?.code;
+    // The row on screen is stale: another writer changed it, or the removal was published anyway.
+    if (code === "host_moved" || code === "remove_unverified") {
+      await refreshSSH();
+    }
   }
 }
 
@@ -740,6 +751,7 @@ function resetHostForm(): void {
 
 function editHost(h: SSHHost): void {
   setHostMode(h.alias);
+  editingRevision = h.revision ?? "";
   const set = (id: string, value: string): void => {
     const f = input(id) ?? select(id);
     if (f !== null) {
@@ -770,6 +782,7 @@ async function submitHost(form: HTMLFormElement): Promise<void> {
     proxy_jump: value("ssh-host-jump"),
     note: value("ssh-host-note"),
     replace: editing !== null,
+    ...(editing === null ? {} : { revision: editingRevision }),
   }).outcome;
   if (o.status === "success") {
     resetHostForm();
@@ -777,6 +790,9 @@ async function submitHost(form: HTMLFormElement): Promise<void> {
   } else if (o.status === "error") {
     const failure = sshFailureOf(o.error);
     const f = failureLine(failure, o.error, "Could not save the host.");
+    if (failure.refusal?.code === "host_moved") {
+      await refreshSSH();
+    }
     const copy = smallButton("Copy line", () => {
       void copyClipboard.dispatch(INCLUDE_LINE);
     });
@@ -866,6 +882,7 @@ export function _resetForTest(): void {
   issued = 0;
   tests.clear();
   editing = null;
+  editingRevision = "";
   generateForm = null;
   importForm = null;
   hostForm = null;

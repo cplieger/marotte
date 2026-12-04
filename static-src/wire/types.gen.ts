@@ -138,7 +138,7 @@ export type SSHKeyStatus = "usable" | "missing" | "mismatched" | "unreadable";
 
 export type SSHProblemCode = "config_unreadable" | "managed_block_skipped" | "recovery_needed" | "key_storage_unsupported" | "displaced_full";
 
-export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "key_exists" | "key_storage_unsupported" | "key_write_failed" | "key_write_uncertain" | "key_unusable" | "config_unreadable" | "config_too_large" | "config_changed" | "config_conflict" | "include_missing" | "config_write_failed" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved";
+export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "host_moved" | "remove_unverified" | "key_exists" | "key_storage_unsupported" | "key_write_failed" | "key_write_uncertain" | "key_unusable" | "config_unreadable" | "config_too_large" | "config_changed" | "config_conflict" | "include_missing" | "config_write_failed" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved";
 
 export type SSHScanState = "new" | "pinned" | "changed" | "revoked" | "unreachable";
 
@@ -4622,10 +4622,12 @@ export interface SSHCheck {
 
 /**
  * Host is one alias ssh resolves. A managed host has Key set to a key's ref and IdentityFile is that key's path,
- * with KeyStatus that key's status; a hand-written one has Key "" and IdentityFile as its config line spells it.
+ * with KeyStatus that key's status, and Revision names its stored block; a hand-written one has Key "", no
+ * Revision and IdentityFile as its config line spells it.
  */
 export interface SSHHost {
   alias: string;
+  revision?: string;
   hostname: string;
   user: string;
   key: string;
@@ -4637,9 +4639,13 @@ export interface SSHHost {
   hand_written: boolean;
 }
 
-/** HostInput is a request to add a managed host, or with Replace to change an existing one. */
+/**
+ * HostInput is a request to add a managed host, or with Replace to change an existing one; a replacing request
+ * carries the Revision of the row the person edited.
+ */
 export interface SSHHostInput {
   alias: string;
+  revision?: string;
   hostname: string;
   user: string;
   key: string;
@@ -4685,7 +4691,8 @@ export interface SSHProblem {
  * Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a host removal
  * (jump_in_use); Scan is the fresh scan behind a state_moved trust; Ref and Status name key_unusable's key;
  * Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither";
- * File is config_too_large's file, relative to ~/.ssh. An Include write refusal carries Step, the last step it
+ * File is config_too_large's and remove_unverified's file, relative to ~/.ssh; Revision is host_moved's stored
+ * revision, empty when the alias is gone. An Include write refusal carries Step, the last step it
  * completed, Surviving, every place a version of config it touched now lies, ConflictFile, the one to compare, and
  * Observed, what config held when marotte stopped; paths are relative to ~/.ssh.
  */
@@ -4697,6 +4704,7 @@ export interface SSHRefusal {
   ref?: string;
   status?: SSHKeyStatus;
   file?: string;
+  revision?: string;
   step?: string;
   conflict_file?: string;
   observed?: string;

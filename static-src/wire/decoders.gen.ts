@@ -48,7 +48,7 @@ const PREVIEW_PRESETS = ["phone", "tablet", "desktop"] as const;
 const SSH_PROBLEM_CODES = ["config_unreadable", "managed_block_skipped", "recovery_needed", "key_storage_unsupported", "displaced_full"] as const;
 const PUSH_KINDS = ["agent_finished", "permission", "pr_status", "run_outcome", "sign_in", "bot_rule"] as const;
 const READ_STATES = ["ready", "unavailable"] as const;
-const SSH_REFUSAL_CODES = ["alias_taken", "hand_written", "unknown_alias", "jump_in_use", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "config_too_large", "config_changed", "config_conflict", "include_missing", "config_write_failed", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved"] as const;
+const SSH_REFUSAL_CODES = ["alias_taken", "hand_written", "unknown_alias", "jump_in_use", "host_moved", "remove_unverified", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "config_too_large", "config_changed", "config_conflict", "include_missing", "config_write_failed", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved"] as const;
 const REFUSAL_CODES = ["changed", "too_large", "binary", "invalid_file_id"] as const;
 const REGISTRY_FAILURE_REASONS = ["rate_limited", "rejected", "unavailable"] as const;
 const REJECTION_NOTES = ["reason", "plan_edits"] as const;
@@ -5550,6 +5550,10 @@ export const decodeSSHHost: Decoder<SSHHost> = (v) => {
     hand_written: reqBool(o, "hand_written", "$.ssh_host"),
   };
   {
+    const $v = own(o, "revision");
+    if ($v !== undefined && $v !== null) out.revision = reqStr(o, "revision", "$.ssh_host");
+  }
+  {
     const $v = own(o, "key_status");
     if ($v !== undefined && $v !== null) out.key_status = reqOneOf(o, "key_status", SSH_KEY_STATUSS, "$.ssh_host");
   }
@@ -5568,6 +5572,10 @@ export const decodeSSHHostInput: Decoder<SSHHostInput> = (v) => {
     port: reqNum(o, "port", "$.ssh_host_input"),
     replace: reqBool(o, "replace", "$.ssh_host_input"),
   };
+  {
+    const $v = own(o, "revision");
+    if ($v !== undefined && $v !== null) out.revision = reqStr(o, "revision", "$.ssh_host_input");
+  }
   return out;
 };
 
@@ -5641,6 +5649,10 @@ export const decodeSSHRefusal: Decoder<SSHRefusal> = (v) => {
   {
     const $v = own(o, "file");
     if ($v !== undefined && $v !== null) out.file = reqStr(o, "file", "$.ssh_refusal");
+  }
+  {
+    const $v = own(o, "revision");
+    if ($v !== undefined && $v !== null) out.revision = reqStr(o, "revision", "$.ssh_refusal");
   }
   {
     const $v = own(o, "step");

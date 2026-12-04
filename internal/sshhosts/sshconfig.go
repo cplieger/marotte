@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -26,6 +28,8 @@ const (
 	notePrefix     = "# marotte-note: "
 	kwHost         = "host"
 	kwMatch        = "match"
+	// revisionLen is how many hex digits of a block's sha256 its revision keeps.
+	revisionLen = 16
 )
 
 // splitLine returns a config line's lowercased keyword and its argument words, both empty for a blank or comment
@@ -179,10 +183,18 @@ func setHandWritten(h *Host, keyword, value string) {
 
 // managedBlock is one Host block of marotte.conf as read, before validation.
 type managedBlock struct {
-	values  map[string]string
-	note    string
+	values map[string]string
+	note   string
+	// raw is the block's lines as stored, from its Host line to its last non-blank line, each ending in '\n'.
+	raw     []byte
 	aliases []string
 	hasNote bool
+}
+
+// blockRevision is a managed block's revision: the first 16 hex digits of the sha256 of its stored bytes.
+func blockRevision(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])[:revisionLen]
 }
 
 // parseManaged reads marotte.conf back into hosts. A block failing any rule is returned in skipped by its alias
@@ -196,37 +208,62 @@ func parseManaged(data []byte, dir string) (hosts []Host, skipped []string) {
 			continue
 		}
 		seen[h.Alias] = true
+		h.Revision = blockRevision(b.raw)
 		hosts = append(hosts, h)
 	}
 	return hosts, skipped
 }
 
 func scanManagedBlocks(data []byte) []*managedBlock {
-	var blocks []*managedBlock
+	var p blockScanner
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 0, 4096), maxConfigBytes)
 	for sc.Scan() {
-		line := strings.TrimSuffix(sc.Text(), "\r")
-		if trimmed := strings.TrimLeft(line, " \t"); strings.HasPrefix(trimmed, notePrefix) {
-			if n := len(blocks); n > 0 && !blocks[n-1].hasNote {
-				blocks[n-1].note, blocks[n-1].hasNote = strings.TrimPrefix(trimmed, notePrefix), true
-			}
-			continue
-		}
-		kw, args, ok := splitLine(line)
-		switch {
-		case !ok:
-		case kw == kwHost:
-			blocks = append(blocks, &managedBlock{aliases: args, values: map[string]string{}})
-		case len(blocks) == 0 || len(args) != 1:
-		default:
-			b := blocks[len(blocks)-1]
-			if _, dup := b.values[kw]; !dup {
-				b.values[kw] = args[0]
-			}
-		}
+		p.line(sc.Bytes())
 	}
-	return blocks
+	return p.blocks
+}
+
+// blockScanner groups marotte.conf's lines into Host blocks, keeping each block's stored bytes.
+type blockScanner struct {
+	blocks []*managedBlock
+	// pending is the blank lines after the current block's last non-blank one, kept only if another of its lines
+	// follows.
+	pending []byte
+}
+
+func (p *blockScanner) line(raw []byte) {
+	line := strings.TrimSuffix(string(raw), "\r")
+	var cur *managedBlock
+	if n := len(p.blocks); n > 0 {
+		cur = p.blocks[n-1]
+	}
+	if strings.TrimSpace(line) == "" {
+		if cur != nil {
+			p.pending = append(append(p.pending, raw...), '\n')
+		}
+		return
+	}
+	kw, args, ok := splitLine(line)
+	if ok && kw == kwHost {
+		p.pending = p.pending[:0]
+		p.blocks = append(p.blocks, &managedBlock{aliases: args, values: map[string]string{}, raw: append(slices.Clone(raw), '\n')})
+		return
+	}
+	if cur == nil {
+		return
+	}
+	cur.raw = append(append(append(cur.raw, p.pending...), raw...), '\n')
+	p.pending = p.pending[:0]
+	if trimmed := strings.TrimLeft(line, " \t"); strings.HasPrefix(trimmed, notePrefix) {
+		if !cur.hasNote {
+			cur.note, cur.hasNote = strings.TrimPrefix(trimmed, notePrefix), true
+		}
+		return
+	}
+	if _, dup := cur.values[kw]; ok && len(args) == 1 && !dup {
+		cur.values[kw] = args[0]
+	}
 }
 
 func (b *managedBlock) host(dir string) (Host, bool) {
