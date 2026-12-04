@@ -2515,6 +2515,42 @@ func TestGitShowCmd_MissingPathInRealRepo(t *testing.T) {
 	}
 }
 
+// A directory that is not a repository stays a repo-level failure when the process locale is one
+// git translates: the not-a-repo arm reads git's English stderr, so show must run untranslated.
+func TestGitShowCmd_NotARepoUnderATranslatedLocale(t *testing.T) {
+	real, ok := resolveGitBinary()
+	if !ok {
+		t.Skip("no git")
+	}
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "plain")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", parent)
+	// A git whose show answers as git's German catalog does unless LC_ALL=C is set.
+	fake := filepath.Join(t.TempDir(), "git")
+	script := "#!/bin/sh\ncase \" $* \" in *' show '*) if [ \"$LC_ALL\" != C ]; then " +
+		"echo 'fatal: Kein Git-Repository (oder irgendeines der Elternverzeichnisse): .git' >&2; exit 128; fi;; esac\nexec " +
+		real + " \"$@\"\n"
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(fake, []byte(script), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := resolveGitBinary
+	resolveGitBinary = func() (string, bool) { return fake, true }
+	t.Cleanup(func() { resolveGitBinary = prev })
+	_, stderr, err := gitShowCmd(t.Context(), dir, refHEAD, "a.txt", defaultShowMax)
+	if err == nil || errors.Is(err, errPathNotInRef) {
+		t.Errorf("err = %v, want the not-a-repo failure, not an absent path", err)
+	}
+	if !strings.Contains(stderr, "not a git repository") {
+		t.Errorf("stderr = %q, want git's untranslated not-a-repo line", stderr)
+	}
+}
+
 // PR number 10_000_000 is the exact accepted cap: handlePRFetch passes the
 // validation guard (failing only later at the remote lookup), so it must
 // not be rejected as an invalid number.
