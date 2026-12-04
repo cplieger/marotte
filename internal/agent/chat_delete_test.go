@@ -264,11 +264,11 @@ func TestDeleteForSessions_DeletesEveryOwnedRunWhateverItsStatus(t *testing.T) {
 // keeps on disk: an unanswered list is not a chat that launched nothing.
 func TestDeleteForSessions_AnUnansweredRunListDeletesTheRunsKASKeepsOnDisk(t *testing.T) {
 	t.Parallel()
-	sessionsDir := t.TempDir()
+	sessionsDir := testSessionsDir(t)
 	writeKASRunState(t, sessionsDir, "wf_done", marotte.RunStatusCompleted, "sess_cur")
 	writeKASRunState(t, sessionsDir, "wf_live", marotte.RunStatusRunning, "sess_old")
 	writeKASRunState(t, sessionsDir, "wf_foreign", marotte.RunStatusCompleted, "sess_x")
-	h, _, rig := newDeleteRig(t, noRuns(t), WithSessionReaper(kirosession.New(sessionsDir, testReaperWorkDir)))
+	h, _, rig := newDeleteRig(t, noRuns(t), WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir)))
 	h.runs.deleteStopWindow, h.runs.deleteRetryBase = 100*time.Millisecond, 20*time.Millisecond
 	failList(rig)
 
@@ -343,7 +343,7 @@ func TestDeleteChatStateByChain_DeletesRunsBeforeSessions(t *testing.T) {
 
 func TestDeleteChatStateByChain_ReapsWhenTheDeleteIsRefused(t *testing.T) {
 	t.Parallel()
-	sessionsDir := t.TempDir()
+	sessionsDir := testSessionsDir(t)
 	sessDir := filepath.Join(sessionsDir, "hash01", "sess_cur")
 	if err := os.MkdirAll(sessDir, 0o700); err != nil {
 		t.Fatalf("Setup: mkdir session: %v", err)
@@ -357,7 +357,7 @@ func TestDeleteChatStateByChain_ReapsWhenTheDeleteIsRefused(t *testing.T) {
 	}
 	cs := newTestChatStore()
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(rig.factory, nil), cs,
-		WithSessionReaper(kirosession.New(sessionsDir, testReaperWorkDir)))
+		WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir)))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 

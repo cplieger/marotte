@@ -34,7 +34,7 @@ func testEntry(t *testing.T, id string) string {
 func beginRun(e string, buckets ...string) Row {
 	var locs []Location
 	for _, b := range buckets {
-		locs = append(locs, Location{Loc: locBucket, Bucket: b, Exec: "exec-" + b, Claim: Claim{Kind: claimOwn}})
+		locs = append(locs, Location{Loc: locBucket, Bucket: b, Exec: Exec{NodeID: "exec-" + b}, Claim: Claim{Kind: claimOwn}})
 	}
 	return Row{
 		E: e, Op: opBegin, Kind: kindRun, WorkflowID: testWF, Locations: locs,
@@ -498,7 +498,7 @@ func TestJournal_AppendAfterCompactionIsRead(t *testing.T) {
 	if !ok || got.Objects[1] == nil || got.Objects[1].Phase != opMoved {
 		t.Fatalf("a fresh read lost the rows appended after compaction: %v", got)
 	}
-	if facts := fresh.Removed(testWF); len(facts) != 1 || facts[0].Loc.Exec != "exec-b1" {
+	if facts := fresh.Removed(testWF); len(facts) != 1 || facts[0].Loc.Exec.NodeID != "exec-b1" {
 		t.Errorf("Removed = %v; want the moved location's fact", facts)
 	}
 }
@@ -615,7 +615,7 @@ func TestJournal_RemovedNamesEachDecidedLocation(t *testing.T) {
 	mustAppend(t, j, beginRun(e, "b1", "b2"), runIntent(e, 1, 0, "b1"), runIntent(e, 2, 1, "b2"),
 		Row{E: e, Op: opMoved, N: 1}, Row{E: e, Op: opBack, N: 2})
 	facts := j.Removed(testWF)
-	if len(facts) != 1 || facts[0].Loc.Bucket != "b1" || facts[0].Loc.Exec != "exec-b1" || facts[0].Entry != e {
+	if len(facts) != 1 || facts[0].Loc.Bucket != "b1" || facts[0].Loc.Exec.NodeID != "exec-b1" || facts[0].Entry != e {
 		t.Errorf("Removed = %+v; want only the moved b1 location", facts)
 	}
 	if got := j.Removed("wf_other"); len(got) != 0 {

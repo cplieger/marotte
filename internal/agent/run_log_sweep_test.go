@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
@@ -36,7 +35,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	sessionsDir := filepath.Join(t.TempDir(), "sessions")
 	workDir := t.TempDir()
 	h, rig := newEngineRigAt(t, workDir, map[string]json.RawMessage{methodKiroWorkflowList: purgeRuns(t)}, nil, nil, st,
-		WithSessionReaper(kirosession.New(sessionsDir, workDir)))
+		WithSessionReaper(attachedReaper(t, sessionsDir, workDir)))
 	cfgDir := t.TempDir()
 	h.runs.useLog(newRunLog(cfgDir))
 	return &sweepRig{h: h, rig: rig, cfgDir: cfgDir, sessionsDir: sessionsDir, workDir: workDir}

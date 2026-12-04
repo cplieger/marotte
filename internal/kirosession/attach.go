@@ -1,0 +1,77 @@
+package kirosession
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// AttachOptions are recovery's inputs besides the authority's roots.
+type AttachOptions struct {
+	// Refs answers whether a chat or a run references a session; nil leaves every step owed.
+	Refs func(sessionID string) (bool, error)
+	// Clock answers R_now, false while it cannot be computed; nil closes entries with a null r.
+	Clock func() (R, bool)
+	// ReleaseLease forgets a run's lease row only while it is the start the removal recorded.
+	ReleaseLease func(workflowID string, startedAt time.Time) error
+}
+
+// Attach gives the reaper its storage authority and opens the removal journal in the authority's config root;
+// every removal and Settle answers ErrNotExclusive or ErrJournalUnread until it has. The sessions dir must be the
+// authority's KIRO_HOME/sessions, and the workspace root, when it exists, is the one legacy work dir. Detach closes
+// what Attach opened.
+func (r *Reaper) Attach(a *Authority, o AttachOptions) error {
+	if filepath.Clean(r.sessionsDir) != filepath.Join(a.home.String(), storeDirName) {
+		return fmt.Errorf("%w: %s is not %s's sessions folder", ErrBadName, r.sessionsDir, a.home.String())
+	}
+	work := map[string]*Dir{}
+	var names []string
+	if r.workspaceRoot != "" {
+		d, err := openRoot(r.workspaceRoot, kindWork)
+		switch {
+		case err == nil:
+			work[r.workspaceRoot], names = d, []string{r.workspaceRoot}
+		case !errors.Is(err, fs.ErrNotExist) && !os.IsNotExist(err):
+			return err
+		}
+	}
+	j, err := OpenJournal(a.cfg, names)
+	if err != nil {
+		closeWork(work)
+		return err
+	}
+	r.attachRecovery(&Recovery{Authority: a, Journal: j, Work: work, Refs: o.Refs, Clock: o.Clock, ReleaseLease: o.ReleaseLease})
+	return nil
+}
+
+// Detach closes the journal and the work dir handles Attach opened; the authority stays its owner's to close.
+func (r *Reaper) Detach() {
+	r.removeMu.Lock()
+	defer r.removeMu.Unlock()
+	if r.journal != nil {
+		r.journal.Close()
+		r.journal = nil
+	}
+	closeWork(r.roots.Work)
+	r.roots.Work = nil
+}
+
+func closeWork(work map[string]*Dir) {
+	for _, d := range work {
+		d.close()
+	}
+}
+
+// RunNamesParent reports whether a run directory on disk names sessionID as its parent; a state that cannot be
+// read is an error, so the caller keeps the session.
+func (r *Reaper) RunNamesParent(sessionID string) (bool, error) {
+	parents, err := r.parentsNaming(nil)
+	if err != nil {
+		return false, err
+	}
+	_, named := parents[sessionID]
+	return named, nil
+}

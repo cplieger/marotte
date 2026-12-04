@@ -18,7 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// enotdirErr is kiro-cli's answer to a verb on a run whose path holds marotte's tombstone file.
+// enotdirErr is a kiro-cli verb error on a run whose state is no longer a folder.
 func enotdirErr() *marotte.RPCError {
 	return &marotte.RPCError{Code: -32603, Message: "ENOTDIR: not a directory, open '.../workflows/wf_1/workflow-state.json'"}
 }
@@ -60,9 +60,9 @@ func TestDeleteHeld_RemovesAFinishedRunOnDiskWithNoEngineCall(t *testing.T) {
 	}
 }
 
-// A run marotte already removed answers its delete with success and no engine call, though kiro-cli would answer its
-// tombstone with ENOTDIR.
-func TestDelete_ATombstonedRunTearsDownWithNoEngineCall(t *testing.T) {
+// A run marotte already removed answers its delete with success and no engine call, though kiro-cli may still answer
+// it from memory or with an error.
+func TestDelete_ARemovedRunTearsDownWithNoEngineCall(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
@@ -77,7 +77,7 @@ func TestDelete_ATombstonedRunTearsDownWithNoEngineCall(t *testing.T) {
 	})
 
 	if err := d.h.runs.delete(t.Context(), "wf_1"); err != nil {
-		t.Errorf("delete of a tombstoned run = %v, want nil", err)
+		t.Errorf("delete of a removed run = %v, want nil", err)
 	}
 	if n := len(d.rig.of(methodKiroWorkflowDelete)); n != 0 {
 		t.Errorf("the delete sent %d workflow deletes, want none", n)
@@ -106,9 +106,9 @@ func TestDelete_ARunAbsentOnDiskSendsTheVerbAndTearsDown(t *testing.T) {
 	}
 }
 
-// For the day a tombstone stands, kiro-cli answers inspect with ENOTDIR; the run's GET and its controls read it as
-// gone, the 404 the page shows as deleted.
-func TestRunGet_ATombstonedRunAnswers404(t *testing.T) {
+// While the removal record names the run, an inspect error from kiro-cli reads as gone: the run's GET and its
+// controls answer the 404 the page shows as deleted.
+func TestRunGet_ARemovedRunAnswers404(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
@@ -136,9 +136,9 @@ func TestRunGet_ATombstonedRunAnswers404(t *testing.T) {
 	}
 }
 
-// kiro-cli answers inspect from memory for a run it loaded before the removal, so a tombstone reads as gone even
-// when the engine still answers the run.
-func TestRunGet_ATombstonedRunTheEngineStillHoldsAnswers404(t *testing.T) {
+// kiro-cli answers inspect from memory for a run it loaded before the removal, so a removed run reads as gone even
+// when the engine still answers it.
+func TestRunGet_ARemovedRunTheEngineStillHoldsAnswers404(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})

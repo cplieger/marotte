@@ -1,7 +1,10 @@
+//go:build linux
+
 package kirosession
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"maps"
 	"os"
@@ -26,6 +29,19 @@ func makeSession(t *testing.T, root, hash, id string, age time.Duration) {
 	makeSessionIn(t, root, hash, id, age, `{"workspacePaths":["`+testWorkspace+`"]}`)
 }
 
+// withID adds KAS's "id" member to a record that is a JSON object without one.
+func withID(record, id string) string {
+	var m map[string]json.RawMessage
+	if json.Unmarshal([]byte(record), &m) != nil || m == nil {
+		return record
+	}
+	if _, ok := m["id"]; !ok {
+		m["id"], _ = json.Marshal(id)
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
 // makeSessionIn creates a fake KAS session on disk: a sessions/<hash>/<id>/ dir
 // (with an inner file plus the session.json the workspace guard reads) and a
 // sessions/cli/<id>.history sidecar, then back-dates both to age. record is
@@ -41,7 +57,7 @@ func makeSessionIn(t *testing.T, root, hash, id string, age time.Duration, recor
 		t.Fatal(err)
 	}
 	if record != "" {
-		if err := os.WriteFile(filepath.Join(dir, sessionRecordName), []byte(record), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, sessionRecordName), []byte(withID(record, id)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -68,11 +84,11 @@ func exists(t *testing.T, path string) bool {
 }
 
 func TestReap(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	makeSession(t, root, "hash1", "sess_keep", 0)
 	makeSession(t, root, "hash1", "sess_gone", 0)
 
-	New(root, testWorkspace).Reap("sess_gone")
+	testReaper(t, root, testWorkspace).Reap("sess_gone")
 
 	if exists(t, filepath.Join(root, "hash1", "sess_gone")) {
 		t.Error("reaped session dir still present")
@@ -89,9 +105,9 @@ func TestReap(t *testing.T) {
 }
 
 func TestReapRejectsMalformedID(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	makeSession(t, root, "hash1", "sess_keep", 0)
-	r := New(root, testWorkspace)
+	r := testReaper(t, root, testWorkspace)
 	for _, bad := range []string{"", "sess_", "no-prefix", "sess_../keep", "sess_*"} {
 		r.Reap(bad)
 	}
@@ -101,7 +117,7 @@ func TestReapRejectsMalformedID(t *testing.T) {
 }
 
 func TestSweep(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	old := 30 * time.Minute
 	makeSession(t, root, "h", "sess_ref", old)
 	makeSession(t, root, "h", "sess_orphan", old)
@@ -117,7 +133,7 @@ func TestSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reaped := New(root, testWorkspace).sweep(map[string]struct{}{"sess_ref": {}})
+	reaped := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_ref": {}})
 
 	if reaped != 1 {
 		t.Errorf("reaped count = %d, want 1 (only sess_orphan)", reaped)
@@ -156,7 +172,7 @@ func TestNilReaperSafe(t *testing.T) {
 // TestSweepRefusesEmptyKeepListAgainstPopulatedTree: an empty keep-list against a populated tree is
 // refused, not obeyed, since a misdirected config dir would otherwise delete every session.
 func TestSweepRefusesEmptyKeepListAgainstPopulatedTree(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	old := 30 * time.Minute
 	for _, id := range []string{"sess_a", "sess_b", "sess_c"} {
 		makeSession(t, root, "otherapp", id, old)
@@ -164,7 +180,7 @@ func TestSweepRefusesEmptyKeepListAgainstPopulatedTree(t *testing.T) {
 	makeSession(t, root, "second_hash", "sess_d", old)
 
 	for _, keep := range []map[string]struct{}{nil, {}} {
-		if n := New(root, testWorkspace).sweep(keep); n != 0 {
+		if n := testReaper(t, root, testWorkspace).sweep(keep); n != 0 {
 			t.Errorf("sweep(%v) reaped %d, want 0 — an empty keep-list must be refused", keep, n)
 		}
 	}
@@ -186,11 +202,11 @@ func TestSweepRefusesEmptyKeepListAgainstPopulatedTree(t *testing.T) {
 // would be indistinguishable from working, but returning early on a populated
 // tree only is what keeps the guard honest rather than a blanket disable.
 func TestSweepEmptyKeepListOnEmptyTreeIsOrdinaryNoop(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	if err := os.MkdirAll(filepath.Join(root, "cli"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if n := New(root, testWorkspace).sweep(map[string]struct{}{}); n != 0 {
+	if n := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{}); n != 0 {
 		t.Errorf("reaped %d on an empty tree, want 0", n)
 	}
 }
@@ -200,7 +216,7 @@ func TestSweepEmptyKeepListOnEmptyTreeIsOrdinaryNoop(t *testing.T) {
 // leaves a dir plus one or more cli/ sidecars, and its number is what the guard's
 // log states as how much is at stake.
 func TestCountSessionsSpansWorkspaceHashes(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	makeSession(t, root, "h1", "sess_1", 0)
 	makeSession(t, root, "h1", "sess_2", 0)
 	makeSession(t, root, "h2", "sess_3", 0)
@@ -211,7 +227,7 @@ func TestCountSessionsSpansWorkspaceHashes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := New(root, testWorkspace).countSessions(); got != 3 {
+	if got := testReaper(t, root, testWorkspace).countSessions(); got != 3 {
 		t.Errorf("countSessions() = %d, want 3", got)
 	}
 }
@@ -219,7 +235,7 @@ func TestCountSessionsSpansWorkspaceHashes(t *testing.T) {
 // TestSweep_ReapingASessionTakesItsSidecarsWhateverTheirAge asserts that a reaped session dir counts, and its
 // sidecars go with it.
 func TestSweep_ReapingASessionTakesItsSidecarsWhateverTheirAge(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	makeSession(t, root, "h", "sess_orphan", 30*time.Minute)
 
 	sidecar := filepath.Join(root, "cli", "sess_orphan.history")
@@ -228,7 +244,7 @@ func TestSweep_ReapingASessionTakesItsSidecarsWhateverTheirAge(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reaped := New(root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
+	reaped := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
 
 	if reaped != 1 {
 		t.Errorf("sweep() = %d, want 1: the session dir it removed must be counted", reaped)
@@ -244,7 +260,7 @@ func TestSweep_ReapingASessionTakesItsSidecarsWhateverTheirAge(t *testing.T) {
 // TestSweep_CountsAStrandedSidecarAsAReapedSession asserts that a v3 sidecar whose session dir is already gone
 // counts too.
 func TestSweep_CountsAStrandedSidecarAsAReapedSession(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	cliDir := filepath.Join(root, "cli")
 	if err := os.MkdirAll(cliDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -258,7 +274,7 @@ func TestSweep_CountsAStrandedSidecarAsAReapedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reaped := New(root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
+	reaped := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
 
 	if reaped != 1 {
 		t.Errorf("sweep() = %d, want 1: a stranded v3 sidecar is a session being reclaimed", reaped)
@@ -274,11 +290,11 @@ func TestSweep_CountsAStrandedSidecarAsAReapedSession(t *testing.T) {
 // reader learns to skip all of them.
 func TestReaperLogsOnlyWhatHappened(t *testing.T) {
 	t.Run("a successful reap says nothing", func(t *testing.T) {
-		root := t.TempDir()
+		_, root := store(t)
 		makeSession(t, root, "h", "sess_gone", 0)
 		logs := captureLogs(t)
 
-		New(root, testWorkspace).Reap("sess_gone")
+		testReaper(t, root, testWorkspace).Reap("sess_gone")
 
 		out := logs.String()
 		if exists(t, filepath.Join(root, "h", "sess_gone")) {
@@ -293,12 +309,12 @@ func TestReaperLogsOnlyWhatHappened(t *testing.T) {
 	})
 
 	t.Run("a refused sweep names what is at stake", func(t *testing.T) {
-		root := t.TempDir()
+		_, root := store(t)
 		makeSession(t, root, "otherapp", "sess_a", 30*time.Minute)
 		makeSession(t, root, "otherapp", "sess_b", 30*time.Minute)
 		logs := captureLogs(t)
 
-		if n := New(root, testWorkspace).sweep(map[string]struct{}{}); n != 0 {
+		if n := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{}); n != 0 {
 			t.Fatalf("sweep(empty keep-list) = %d, want 0", n)
 		}
 		out := logs.String()
@@ -311,13 +327,13 @@ func TestReaperLogsOnlyWhatHappened(t *testing.T) {
 	})
 
 	t.Run("an empty tree with no references is silent", func(t *testing.T) {
-		root := t.TempDir()
+		_, root := store(t)
 		if err := os.MkdirAll(filepath.Join(root, "cli"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		logs := captureLogs(t)
 
-		if n := New(root, testWorkspace).sweep(map[string]struct{}{}); n != 0 {
+		if n := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{}); n != 0 {
 			t.Fatalf("sweep() = %d, want 0", n)
 		}
 		if out := logs.String(); strings.Contains(out, "REFUSING orphan sweep") {
@@ -326,11 +342,11 @@ func TestReaperLogsOnlyWhatHappened(t *testing.T) {
 	})
 
 	t.Run("a sweep that reaps reports its count, and one that does not stays quiet", func(t *testing.T) {
-		root := t.TempDir()
+		_, root := store(t)
 		makeSession(t, root, "h", "sess_live", 30*time.Minute)
 		logs := captureLogs(t)
 
-		if n := New(root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}); n != 0 {
+		if n := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}); n != 0 {
 			t.Fatalf("sweep() = %d, want 0: the only session is referenced", n)
 		}
 		if out := logs.String(); strings.Contains(out, "orphan sweep reaped sessions") {
@@ -339,7 +355,7 @@ func TestReaperLogsOnlyWhatHappened(t *testing.T) {
 
 		makeSession(t, root, "h", "sess_orphan", 30*time.Minute)
 		logs2 := captureLogs(t)
-		if n := New(root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}); n != 1 {
+		if n := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}); n != 1 {
 			t.Fatalf("sweep() = %d, want 1", n)
 		}
 		out := logs2.String()
@@ -367,11 +383,11 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 // a bucket belonging to another workspace root under the same Kiro home is
 // matched exactly like this workspace's own.
 func TestReap_SkipsASessionInAnotherWorkspacesBucket(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	makeSessionIn(t, root, "ourhash", "sess_dup", 0, `{"workspacePaths":["`+testWorkspace+`"]}`)
 	makeSessionIn(t, root, "otherhash", "sess_dup", 0, `{"workspacePaths":["/other/ws"]}`)
 
-	New(root, testWorkspace).Reap("sess_dup")
+	testReaper(t, root, testWorkspace).Reap("sess_dup")
 
 	if exists(t, filepath.Join(root, "ourhash", "sess_dup")) {
 		t.Error("this workspace's own session survived the reap it asked for")
@@ -384,14 +400,14 @@ func TestReap_SkipsASessionInAnotherWorkspacesBucket(t *testing.T) {
 // TestSweep_SkipsSessionsThatDoNotNameThisWorkspace protects every session another client in this
 // Kiro home created: unreferenced by construction.
 func TestSweep_SkipsSessionsThatDoNotNameThisWorkspace(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	old := 30 * time.Minute
 	makeSessionIn(t, root, "h", "sess_ours", old, `{"workspacePaths":["`+testWorkspace+`"]}`)
 	makeSessionIn(t, root, "h", "sess_theirs", old, `{"workspacePaths":["/other/ws"]}`)
 	makeSessionIn(t, root, "elsewhere", "sess_ours_elsewhere", old,
 		`{"workspacePaths":["/other/ws","`+testWorkspace+`"]}`)
 
-	reaped := New(root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
+	reaped := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
 
 	if reaped != 2 {
 		t.Errorf("sweep() = %d, want 2: both sessions naming this workspace, and only those", reaped)
@@ -429,10 +445,10 @@ func TestSweep_DoubtRetains(t *testing.T) {
 		{desc: "an empty entry in workspacePaths", record: `{"workspacePaths":[""]}`},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			root := t.TempDir()
+			_, root := store(t)
 			makeSessionIn(t, root, "h", "sess_doubt", old, tc.record)
 
-			if n := New(root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}); n != 0 {
+			if n := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}); n != 0 {
 				t.Errorf("sweep() = %d, want 0: doubt retains", n)
 			}
 			if !exists(t, filepath.Join(root, "h", "sess_doubt")) {
@@ -445,11 +461,11 @@ func TestSweep_DoubtRetains(t *testing.T) {
 // TestReap_NonCanonicalWorkspaceRootsStillMatch pins the one normalization the guard does (trailing
 // slash, interior "."), and its limit.
 func TestReap_NonCanonicalWorkspaceRootsStillMatch(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	makeSessionIn(t, root, "h", "sess_slash", 0, `{"workspacePaths":["/ws/"]}`)
 	makeSessionIn(t, root, "h", "sess_dot", 0, `{"workspacePaths":["/ws/./"]}`)
 
-	r := New(root, "/ws/")
+	r := testReaper(t, root, "/ws/")
 	r.Reap("sess_slash")
 	r.Reap("sess_dot")
 
@@ -512,13 +528,13 @@ func TestSweep_SparesAStepSessionWhoseRunStillExists(t *testing.T) {
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			root := t.TempDir()
+			_, root := store(t)
 			makeSessionIn(t, root, "h", "sess_step", old, tc.record)
 			if tc.makeRun {
 				makeRunDir(t, root, "h", "wf_live")
 			}
 
-			n := New(root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
+			n := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
 
 			gone := !exists(t, filepath.Join(root, "h", "sess_step"))
 			if gone != tc.want {
@@ -538,11 +554,11 @@ func TestSweep_SparesAStepSessionWhoseRunStillExists(t *testing.T) {
 // and looking across buckets would let a foreign volume's run pin our disk
 // indefinitely.
 func TestSweep_AStepSessionIsNotSparedByARunInAnotherBucket(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	makeSessionIn(t, root, "h", "sess_step", 30*time.Minute, stepRecord("wf_live"))
 	makeRunDir(t, root, "elsewhere", "wf_live")
 
-	if n := New(root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}); n != 1 {
+	if n := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}); n != 1 {
 		t.Errorf("sweep() = %d, want 1", n)
 	}
 	if exists(t, filepath.Join(root, "h", "sess_step")) {
@@ -555,11 +571,11 @@ func TestSweep_AStepSessionIsNotSparedByARunInAnotherBucket(t *testing.T) {
 // so the spare can never widen ownership. A foreign step session is skipped
 // either way, and it must be skipped for the workspace reason.
 func TestSweep_AStepSessionInAForeignWorkspaceIsStillNotOurs(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	makeSessionIn(t, root, "h", "sess_theirs", 30*time.Minute,
 		`{"workspacePaths":["/other"],"_meta":{"kiro":{"workflow":{"workflowId":"wf_x"}}}}`)
 
-	if n := New(root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}); n != 0 {
+	if n := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}}); n != 0 {
 		t.Errorf("sweep() = %d, want 0", n)
 	}
 	if !exists(t, filepath.Join(root, "h", "sess_theirs")) {
@@ -572,11 +588,11 @@ func TestSweep_AStepSessionInAForeignWorkspaceIsStillNotOurs(t *testing.T) {
 // also what a run delete would use — so a spare there would make a step session
 // unreclaimable by any gesture.
 func TestReap_StillTakesAStepSession(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	makeSessionIn(t, root, "h", "sess_step", 0, stepRecord("wf_live"))
 	makeRunDir(t, root, "h", "wf_live")
 
-	New(root, testWorkspace).Reap("sess_step")
+	testReaper(t, root, testWorkspace).Reap("sess_step")
 
 	if exists(t, filepath.Join(root, "h", "sess_step")) {
 		t.Error("a direct Reap spared a step session: the spare belongs to the sweep only")
@@ -652,11 +668,11 @@ func selfLoop(t *testing.T, path string) {
 // Only a clean ENOENT says a step's run is gone: a run dir that exists but
 // cannot be judged keeps the step session and its sidecar.
 func TestSweep_SparesAStepSessionWhoseRunDirCannotBeStatted(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	makeSessionIn(t, root, "h", "sess_step", 30*time.Minute, stepRecord("wf_x"))
 	selfLoop(t, filepath.Join(root, "h", workflowsDirName, "wf_x"))
 
-	n := New(root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
+	n := testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
 
 	if !exists(t, filepath.Join(root, "h", "sess_step")) {
 		t.Errorf("sweep() reaped %d; a step session whose run dir stat fails with ELOOP was deleted", n)
@@ -667,7 +683,7 @@ func TestSweep_SparesAStepSessionWhoseRunDirCannotBeStatted(t *testing.T) {
 }
 
 func TestSweep_KeepsASidecarWhoseSessionDirCannotBeStatted(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	selfLoop(t, filepath.Join(root, "h", "sess_x"))
 	cliDir := filepath.Join(root, "cli")
 	if err := os.MkdirAll(cliDir, 0o755); err != nil {
@@ -682,7 +698,7 @@ func TestSweep_KeepsASidecarWhoseSessionDirCannotBeStatted(t *testing.T) {
 		t.Fatalf("Setup: chtimes: %v", err)
 	}
 
-	New(root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
+	testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
 
 	if !exists(t, hist) {
 		t.Error("sweep() removed a sidecar whose session dir exists but could not be stat'ed")
@@ -690,7 +706,7 @@ func TestSweep_KeepsASidecarWhoseSessionDirCannotBeStatted(t *testing.T) {
 }
 
 func TestRunStates_ListsEveryBucketsRunDirectories(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	for _, d := range []string{
 		filepath.Join("h1", workflowsDirName, "wf_a"),
 		filepath.Join("h2", workflowsDirName, "wf_b"),
@@ -714,7 +730,7 @@ func TestRunStates_ListsEveryBucketsRunDirectories(t *testing.T) {
 		t.Fatalf("Setup: write a recipe: %v", err)
 	}
 
-	got, err := New(root, work).RunStates()
+	got, err := testReaper(t, root, work).RunStates()
 	if err != nil {
 		t.Fatalf("RunStates() error = %v", err)
 	}
@@ -732,10 +748,10 @@ func TestRunStates_AMissingSessionsDirHoldsNone(t *testing.T) {
 
 // A runs directory that exists but cannot be listed may hold a live run, so the answer is an error, not "none".
 func TestRunStates_AnUnlistableRunsDirIsAnError(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	selfLoop(t, filepath.Join(root, "h", workflowsDirName))
 
-	if got, err := New(root, testWorkspace).RunStates(); err == nil {
+	if got, err := testReaper(t, root, testWorkspace).RunStates(); err == nil {
 		t.Errorf("RunStates() = %v, nil; want an error for a runs directory whose listing fails with ELOOP", got)
 	}
 }
@@ -810,7 +826,7 @@ func TestRunParents_HoldsEveryRunsParentInEveryBucket(t *testing.T) {
 		t.Fatalf("Setup: %v", err)
 	}
 
-	held, corrupt, err := New(root, work).runParents()
+	held, corrupt, err := testReaper(t, root, work).runParents()
 	if err != nil {
 		t.Fatalf("runParents() error = %v", err)
 	}
@@ -825,21 +841,21 @@ func TestRunParents_HoldsEveryRunsParentInEveryBucket(t *testing.T) {
 // A state file that exists but cannot be read may name a live run's launcher, so the walk answers an error.
 func TestRunParents_AStateThatCannotBeReadIsAnError(t *testing.T) {
 	t.Run("a state file that is a self-loop symlink", func(t *testing.T) {
-		root := t.TempDir()
+		_, root := store(t)
 		state := filepath.Join(runStateIn(filepath.Join(root, "h"), "wf_loop"), runStateFileName)
 		selfLoop(t, state)
 
-		_, _, err := New(root, t.TempDir()).runParents()
+		_, _, err := testReaper(t, root, t.TempDir()).runParents()
 
 		if err == nil || !strings.Contains(err.Error(), state) {
 			t.Errorf("runParents() error = %v, want one naming %s", err, state)
 		}
 	})
 	t.Run("a runs directory that cannot be listed", func(t *testing.T) {
-		root := t.TempDir()
+		_, root := store(t)
 		selfLoop(t, runStateIn(filepath.Join(root, "h"), ""))
 
-		if _, _, err := New(root, t.TempDir()).runParents(); err == nil {
+		if _, _, err := testReaper(t, root, t.TempDir()).runParents(); err == nil {
 			t.Error("runParents() error = nil, want one for a runs directory whose listing fails with ELOOP")
 		}
 	})
@@ -853,11 +869,11 @@ func TestRunParents_ACorruptStateHoldsNothing(t *testing.T) {
 		{name: "a parent that is not a string", body: `{"` + stateParentKey + `":7}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
+			_, root := store(t)
 			writeRunState(t, filepath.Join(root, "h"), "wf_a", parentState("sess_a"))
 			bad := writeRunState(t, filepath.Join(root, "h"), "wf_bad", tc.body)
 
-			held, corrupt, err := New(root, t.TempDir()).runParents()
+			held, corrupt, err := testReaper(t, root, t.TempDir()).runParents()
 			if err != nil {
 				t.Fatalf("runParents() error = %v, want nil: a corrupt state is no doubt", err)
 			}
@@ -873,11 +889,11 @@ func TestRunParents_ACorruptStateHoldsNothing(t *testing.T) {
 
 // Go's struct-tag decode matches keys case-insensitively; KAS's reader does not, so neither may this one.
 func TestRunParents_ReadsItsMemberThroughStateParentKey(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	writeRunState(t, filepath.Join(root, "h"), "wf_a", `{"`+stateParentKey+`":"sess_a"}`)
 	writeRunState(t, filepath.Join(root, "h"), "wf_x", `{"parentSessionID":"sess_x"}`)
 
-	held, _, err := New(root, t.TempDir()).runParents()
+	held, _, err := testReaper(t, root, t.TempDir()).runParents()
 	if err != nil {
 		t.Fatalf("runParents() error = %v", err)
 	}
@@ -896,7 +912,7 @@ func TestRunsOnDisk_ReadsEachRunsParentAndStatusInEveryPlace(t *testing.T) {
 		t.Fatalf("Setup: %v", err)
 	}
 
-	got, err := New(root, work).RunsOnDisk()
+	got, err := testReaper(t, root, work).RunsOnDisk()
 	if err != nil {
 		t.Fatalf("RunsOnDisk() error = %v", err)
 	}
@@ -919,11 +935,11 @@ func TestRunsOnDisk_ReadsEachRunsParentAndStatusInEveryPlace(t *testing.T) {
 
 // A state file that exists but cannot be read may name any session, so the read answers an error, not fewer runs.
 func TestRunsOnDisk_AStateThatCannotBeReadIsAnError(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	writeRunState(t, filepath.Join(root, "h"), "wf_a", `{"status":"running","parentSessionId":"sess_a"}`)
 	selfLoop(t, filepath.Join(runStateIn(filepath.Join(root, "h"), "wf_loop"), runStateFileName))
 
-	if got, err := New(root, t.TempDir()).RunsOnDisk(); err == nil {
+	if got, err := testReaper(t, root, t.TempDir()).RunsOnDisk(); err == nil {
 		t.Errorf("RunsOnDisk() = %+v, nil; want an error for a state file whose read fails with ELOOP", got)
 	}
 }

@@ -138,8 +138,8 @@ type runDiskStore interface {
 	RunCandidates(cutoff time.Time) (kirosession.RunCandidates, error)
 	RemoveFinishedRun(workflowID string, endedBefore time.Time, opts kirosession.RemoveOptions) (kirosession.RunRemoval, error)
 	TrimRunSteps(workflowID string, endedBefore time.Time, opts kirosession.RemoveOptions) (kirosession.RunRemoval, error)
-	FinishRemovals(engineStart time.Time) (finished, failures int)
-	Tombstoned(workflowID string) bool
+	Settle() (kirosession.SettleReport, error)
+	Resolve(workflowID string) kirosession.RunPresence
 	FinishedRunSteps() ([]kirosession.RunSteps, error)
 	SessionFolders() (map[string]int, error)
 }

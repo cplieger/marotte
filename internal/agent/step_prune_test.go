@@ -108,7 +108,7 @@ type fakeTrims struct {
 	mu      sync.Mutex
 }
 
-func (f *fakeTrims) trim(_ context.Context, id string, cutoff time.Time, _ map[string]struct{}) (kirosession.RunRemoval, error) {
+func (f *fakeTrims) trim(_ context.Context, id string, cutoff time.Time, _ string, _ map[string]struct{}) (kirosession.RunRemoval, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cutoffs = append(f.cutoffs, cutoff)

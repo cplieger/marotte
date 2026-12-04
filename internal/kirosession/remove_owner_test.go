@@ -1,3 +1,5 @@
+//go:build linux
+
 package kirosession
 
 import (
@@ -12,7 +14,9 @@ func TestRemoveFinishedRun_LeavesAForeignRun(t *testing.T) {
 	type remover func(r *Reaper) (RunRemoval, error)
 	removers := map[string]remover{
 		"remove": func(r *Reaper) (RunRemoval, error) { return r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{}) },
-		"trim":   func(r *Reaper) (RunRemoval, error) { return r.TrimRunSteps("wf_a", cutoff, RemoveOptions{}) },
+		"trim": func(r *Reaper) (RunRemoval, error) {
+			return r.TrimRunSteps("wf_a", cutoff, RemoveOptions{Bucket: "steps"})
+		},
 	}
 	cases := []struct {
 		name    string
@@ -52,7 +56,7 @@ func TestRemoveFinishedRun_LeavesAForeignRun(t *testing.T) {
 				}
 				dir := writeRun(t, sessions, ws, f)
 
-				got, err := remove(New(sessions, ws))
+				got, err := remove(testReaper(t, sessions, ws))
 
 				if !errors.Is(err, tc.want) {
 					t.Fatalf("error = %v, want %v", err, tc.want)
@@ -135,7 +139,7 @@ func TestRemoveFinishedRun_JudgesEveryLocation(t *testing.T) {
 				})
 			}
 
-			got, err := New(sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+			got, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
 
 			if tc.want == nil && err != nil || tc.want != nil && !errors.Is(err, tc.want) {
 				t.Fatalf("error = %v, want %v", err, tc.want)
@@ -167,7 +171,7 @@ func TestRemoveFinishedRun_AWorkspaceChangeUnderTheClaimRefuses(t *testing.T) {
 			home, sessions := store(t)
 			f := fixtureRun{id: "wf_a", bucket: "b1", status: "completed", ended: longAgo, steps: []string{"sess_s1"}}
 			dir := writeRun(t, sessions, testWorkspace, f)
-			r := New(sessions, testWorkspace)
+			r := testReaper(t, sessions, testWorkspace)
 			r.hook = func(st removalStage) {
 				if st == stageClaimed {
 					g := f

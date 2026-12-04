@@ -434,7 +434,7 @@ func TestPurgeFinishedRuns_RemovesWhileTheEngineNeverAnswers(t *testing.T) {
 	}
 	home, workDir := t.TempDir(), t.TempDir()
 	sessions := filepath.Join(home, "sessions")
-	h, _ := newRigAt(t, workDir, rig, nil, st, WithSessionReaper(kirosession.New(sessions, workDir)))
+	h, _ := newRigAt(t, workDir, rig, nil, st, WithSessionReaper(attachedReaper(t, sessions, workDir)))
 	d := &diskRig{h: h, rig: rig, tabs: st, home: home, sessions: sessions, workDir: workDir}
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8), steps: []string{"sess_s1"}})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -609,49 +609,30 @@ func TestPurgeFinishedRuns_KeepForeverDeletesNothing(t *testing.T) {
 	}
 }
 
-// Keep forever still finishes a removal a person's or a chat's delete left in the trash.
+// Keep forever still finishes a removal a person's or a chat's delete left open: here a step another workspace's
+// copy of the run named, which moves once that copy is gone.
 func TestPurgeFinishedRuns_KeepForeverFinishesAnInterruptedRemoval(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
-	left := filepath.Join(d.home, "marotte-trash", "wf_gone-1", "steps", "sess_x")
-	writeTestFile(t, filepath.Join(left, "session.json"), "{}")
+	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(400), steps: []string{"sess_s1"}})
+	copyDir := filepath.Join(d.sessions, "b2", "workflows", "wf_1")
+	writeTestFile(t, filepath.Join(copyDir, "workflow-state.json"),
+		`{"status":"completed","workspacePath":"/elsewhere","root":{"children":[{"sessionId":"sess_s1"}]}}`)
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", time.Now(), kirosession.RemoveOptions{}); err != nil {
+		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
+	}
+	if !d.stepExists(t, "sess_s1") {
+		t.Fatal("Setup: the step moved while another copy named it")
+	}
+	if err := os.RemoveAll(copyDir); err != nil {
+		t.Fatal(err)
+	}
 
 	res := d.h.PurgeFinishedRuns(t.Context(), RunRetention{Window: sevenDays})
 
-	if _, err := os.Stat(filepath.Dir(filepath.Dir(left))); err == nil || res.Errors != 0 || res.Purged != 0 {
-		t.Errorf("Keep forever: trash entry left = %v, result %+v; want the entry gone and nothing purged", err == nil, res)
-	}
-}
-
-// A tombstone past runTombstoneTTL written before the ready engine's process spawned goes; one the running engine may
-// still answer from memory stays (kirosession.Reaper.FinishRemovals owns the rule).
-func TestPurgeFinishedRuns_RemovesATombstoneOnlyOnceTheEngineThatSawTheRunIsGone(t *testing.T) {
-	t.Parallel()
-	d := newDiskRig(t)
-	if _, ok := d.h.engine.processStart(); !ok {
-		t.Fatal("Setup: the rig's engine is not ready")
-	}
-	started := time.Now().Add(-40 * time.Hour)
-	d.h.engine.mu.Lock()
-	d.h.engine.spawnedAt = started
-	d.h.engine.mu.Unlock()
-	before, after := d.runDir("wf_before"), d.runDir("wf_after")
-	for _, p := range []string{before, after} {
-		writeTestFile(t, p, "marotte removed this run at x")
-	}
-	for p, at := range map[string]time.Time{before: started.Add(-10 * time.Hour), after: started.Add(10 * time.Hour)} {
-		if err := os.Chtimes(p, at, at); err != nil {
-			t.Fatalf("Setup: Chtimes(%s): %v", p, err)
-		}
-	}
-
-	d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention)
-
-	if _, err := os.Lstat(before); err == nil {
-		t.Error("a tombstone 50 h old written before the engine spawned stayed, want it removed")
-	}
-	if _, err := os.Lstat(after); err != nil {
-		t.Errorf("a tombstone 30 h old written after the engine spawned: %v, want it kept", err)
+	if d.stepExists(t, "sess_s1") || res.Errors != 0 || res.Purged != 0 {
+		t.Errorf("Keep forever: step left = %v, result %+v; want the removal finished and nothing purged",
+			d.stepExists(t, "sess_s1"), res)
 	}
 }
 

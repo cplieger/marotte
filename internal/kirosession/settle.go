@@ -163,8 +163,17 @@ func (r *Reaper) settleEntry(name string, rep *SettleReport) error {
 	if !ok || e.Closed != "" || e.Bad {
 		return nil
 	}
-	s := &settler{r: r, e: e, rep: rep, dirs: map[string]*Dir{}, parked: map[int]bool{}, visited: map[int]bool{}}
+	s := r.newSettler(e, rep)
 	defer s.closeDirs()
+	return s.run()
+}
+
+func (r *Reaper) newSettler(e *Entry, rep *SettleReport) *settler {
+	return &settler{r: r, e: e, rep: rep, dirs: map[string]*Dir{}, parked: map[int]bool{}, visited: map[int]bool{}}
+}
+
+// run advances the entry by the table, frees what is decided, and closes it once every object is settled.
+func (s *settler) run() error {
 	if err := s.phases(); err != nil {
 		return err
 	}

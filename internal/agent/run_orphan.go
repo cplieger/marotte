@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
@@ -402,8 +403,8 @@ func (rs *Runs) readInspect(ctx context.Context, workflowID string) (inspectRunS
 	return res, raw, nil
 }
 
-// errRunRemovedOnDisk is an inspect of a run marotte removed on disk: kiro-cli answers its tombstone with ENOTDIR or
-// WorkflowSourceUnresolvableError rather than not-found, or from memory, and workflowNotFound reads this as gone.
+// errRunRemovedOnDisk is an inspect of a run marotte's removal record names as removed: kiro-cli may still answer it
+// from memory, and workflowNotFound reads this as gone.
 var errRunRemovedOnDisk = errors.New("marotte removed this run")
 
 // rawInspect issues `_kiro/workflow/inspect` and types its failure, so callers use errors.Is. Every
@@ -415,7 +416,7 @@ func (rs *Runs) rawInspect(ctx context.Context, workflowID string) (json.RawMess
 	raw, err := rs.engine.rawCall(cctx, "workflow inspect call", methodKiroWorkflowInspect,
 		map[string]any{keyWorkflowID: workflowID})
 	// Checked on success too: kiro-cli answers from memory a run it loaded before marotte removed it.
-	if rs.store != nil && rs.store.Tombstoned(workflowID) {
+	if rs.store != nil && rs.store.Resolve(workflowID) == kirosession.PresenceRemoved {
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", errRunRemovedOnDisk, workflow.Classify(err))
 		}

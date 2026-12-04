@@ -102,7 +102,7 @@ type Location struct {
 	Loc    string `json:"loc"`
 	Bucket string `json:"bucket,omitempty"`
 	Work   string `json:"work,omitempty"`
-	Exec   string `json:"exec"`
+	Exec   Exec   `json:"exec"`
 	Claim  Claim  `json:"claim"`
 	Dir    FileID `json:"dir"`
 	Run    FileID `json:"run"`
@@ -571,8 +571,8 @@ func (j *Journal) validLocation(l *Location) error {
 	default:
 		return bad("location %q %q %q", l.Loc, l.Bucket, l.Work)
 	}
-	if l.Exec == "" || (l.Claim.Kind != claimOwn && l.Claim.Kind != claimStale) {
-		return bad("location exec %q claim %q", l.Exec, l.Claim.Kind)
+	if l.Claim.Kind != claimOwn && l.Claim.Kind != claimStale {
+		return bad("location claim %q", l.Claim.Kind)
 	}
 	return nil
 }

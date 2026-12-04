@@ -147,7 +147,7 @@ func (e *settleEnv) makeRun(t *testing.T, bucket string) Location {
 	mustWrite(t, filepath.Join(dir, runStateFileName), `{"status":"completed"}`)
 	mustWrite(t, filepath.Join(dir, runClaimName), `{"owner":"marotte"}`)
 	c := fid(t, filepath.Join(dir, runClaimName))
-	return Location{Loc: locBucket, Bucket: bucket, Exec: "x", Claim: Claim{Kind: claimOwn, Dev: c.Dev, Ino: c.Ino}}
+	return Location{Loc: locBucket, Bucket: bucket, Exec: Exec{NodeID: "x"}, Claim: Claim{Kind: claimOwn, Dev: c.Dev, Ino: c.Ino}}
 }
 
 func (e *settleEnv) settle(t *testing.T) SettleReport {

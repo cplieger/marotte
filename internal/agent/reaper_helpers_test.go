@@ -1,0 +1,45 @@
+package agent
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/cplieger/marotte/internal/kirosession"
+)
+
+// testSessionsDir is a temp KIRO_HOME's sessions folder, the only sessions folder a reaper attaches over.
+func testSessionsDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "sessions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// attachedReaper is a reaper over sessionsDir with a storage authority and a removal journal attached, as
+// composition attaches them; its config folder sits beside the home. The temp folders must be on a local
+// filesystem, or the authority refuses every removal.
+func attachedReaper(t *testing.T, sessionsDir, workDir string) *kirosession.Reaper {
+	t.Helper()
+	if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Dir(sessionsDir)
+	cfg := home + "-config"
+	if err := os.MkdirAll(cfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a, err := kirosession.OpenAuthority(kirosession.AuthorityConfig{ConfigDir: cfg, KiroHome: home, Claimed: true})
+	if err != nil {
+		t.Fatalf("Setup: OpenAuthority: %v", err)
+	}
+	t.Cleanup(a.Close)
+	r := kirosession.New(sessionsDir, workDir)
+	if err := r.Attach(a, kirosession.AttachOptions{Refs: r.RunNamesParent}); err != nil {
+		t.Fatalf("Setup: Attach: %v", err)
+	}
+	t.Cleanup(r.Detach)
+	return r
+}

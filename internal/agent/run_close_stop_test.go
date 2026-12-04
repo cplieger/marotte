@@ -15,7 +15,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
-	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 )
@@ -87,11 +86,11 @@ func TestStopChatRuns_ReadsTheRunInventoryOnce(t *testing.T) {
 // shows live, not only the runs marotte leases: an unanswered list is not a chat that launched nothing.
 func TestStopChatRuns_AnUnansweredRunListStopsTheLiveRunsKASKeepsOnDisk(t *testing.T) {
 	setStopTiming(t, time.Hour, time.Hour)
-	sessionsDir := t.TempDir()
+	sessionsDir := testSessionsDir(t)
 	writeKASRunState(t, sessionsDir, "wf_disk", marotte.RunStatusRunning, "sess_owner")
 	writeKASRunState(t, sessionsDir, "wf_done", marotte.RunStatusCompleted, "sess_owner")
 	writeKASRunState(t, sessionsDir, "wf_foreign", marotte.RunStatusRunning, "sess_x")
-	h, cs, br := newTestHub(WithSessionReaper(kirosession.New(sessionsDir, testReaperWorkDir)))
+	h, cs, br := newTestHub(WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir)))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowCancel:  json.RawMessage(`{}`),

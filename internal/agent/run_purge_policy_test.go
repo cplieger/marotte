@@ -60,7 +60,7 @@ func newDiskRigOver(t *testing.T, st *tabs.Store, opts ...Option) *diskRig {
 	sessions := filepath.Join(home, "sessions")
 	mkdirAll(t, sessions)
 	h, rig := newEngineRigAt(t, workDir, map[string]json.RawMessage{methodKiroWorkflowList: purgeRuns(t)}, nil, nil, st,
-		append([]Option{WithSessionReaper(kirosession.New(sessions, workDir))}, opts...)...)
+		append([]Option{WithSessionReaper(attachedReaper(t, sessions, workDir))}, opts...)...)
 	return &diskRig{h: h, rig: rig, tabs: st, home: home, sessions: sessions, workDir: workDir}
 }
 
@@ -125,7 +125,7 @@ func liveStamp(t *testing.T) string {
 	return `{"v":1,"pid":` + strconv.Itoa(os.Getpid()) + `,"parentPid":1,"hostId":"` + host + `"}`
 }
 
-// runRemoved reports whether r's run dir is gone from kiro-cli's view (absent or marotte's tombstone).
+// runRemoved reports whether r's run dir is gone from kiro-cli's view.
 func (d *diskRig) runRemoved(t *testing.T, id string) bool {
 	t.Helper()
 	info, err := os.Lstat(d.runDir(id))

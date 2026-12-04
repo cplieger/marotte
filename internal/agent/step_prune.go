@@ -51,7 +51,7 @@ type stepPruner struct {
 	now func() time.Time
 	// engine answers the ready engine's log dir and when it became ready; ready false while none is.
 	engine  func() (logDir string, since time.Time, ready bool)
-	trim    func(ctx context.Context, workflowID string, cutoff time.Time, held map[string]struct{}) (kirosession.RunRemoval, error)
+	trim    func(ctx context.Context, workflowID string, cutoff time.Time, bucket string, held map[string]struct{}) (kirosession.RunRemoval, error)
 	samples *indexcost.Reader
 	buckets map[string]*bucketPrune
 	// folders is each bucket's session folder count at the last evaluation, for the signal-missing gauge.
@@ -297,7 +297,7 @@ type pruneWalk struct {
 }
 
 func (w *pruneWalk) run(
-	ctx context.Context, trim func(context.Context, string, time.Time, map[string]struct{}) (kirosession.RunRemoval, error),
+	ctx context.Context, trim func(context.Context, string, time.Time, string, map[string]struct{}) (kirosession.RunRemoval, error),
 	bucket string, runs []kirosession.RunSteps, recentCut time.Time, held map[string]struct{},
 ) {
 	if w.budget == 0 {
@@ -320,7 +320,7 @@ func (w *pruneWalk) run(
 			w.passedBound = true
 			continue
 		}
-		rem, err := trim(ctx, r.State.WorkflowID, recentCut, held)
+		rem, err := trim(ctx, r.State.WorkflowID, recentCut, bucket, held)
 		switch {
 		case err == nil:
 			w.removed += rem.Steps
@@ -367,9 +367,9 @@ func laterOf(a, b time.Time) time.Time {
 	return a
 }
 
-// trimHeld removes one finished run's step folders on disk, under its delete hold, with keepFor's keep set at cutoff
-// (pruneRecentWindow, never Days kept), and leaves its run state.
-func (rt *Runtime) trimHeld(ctx context.Context, workflowID string, cutoff time.Time, held map[string]struct{}) (kirosession.RunRemoval, error) {
+// trimHeld removes one finished run's step folders in bucket, under its delete hold, with keepFor's keep set at
+// cutoff (pruneRecentWindow, never Days kept), and leaves its run state.
+func (rt *Runtime) trimHeld(ctx context.Context, workflowID string, cutoff time.Time, bucket string, held map[string]struct{}) (kirosession.RunRemoval, error) {
 	rs := rt.runs
 	d, err := rs.life.beginDelete(ctx, workflowID)
 	if err != nil {
@@ -379,6 +379,6 @@ func (rt *Runtime) trimHeld(ctx context.Context, workflowID string, cutoff time.
 	var adm purgeAdmission
 	defer adm.end()
 	return rs.store.TrimRunSteps(workflowID, cutoff, kirosession.RemoveOptions{
-		SettleBound: time.Now().Add(-runSettle), Held: held, Keep: rt.keepFor(ctx, cutoff, &adm),
+		SettleBound: time.Now().Add(-runSettle), Held: held, Keep: rt.keepFor(ctx, cutoff, &adm), Bucket: bucket,
 	})
 }

@@ -67,9 +67,6 @@ const stateWorkspaceKey = "workspacePath"
 // Reaper removes on-disk KAS session state under sessionsDir, for the one
 // workspace it is entitled to reap.
 type Reaper struct {
-	// inFlight, guarded by mu, holds the trash entries a removal is still filling or emptying, which
-	// FinishRemovals must not delete under it.
-	inFlight map[string]struct{}
 	// parents, guarded by parentsMu, is parentsNaming's scan of each run state file, reused while the file's size
 	// and mtime are unchanged: every removal reads every other run's parents, so a pass that removes many runs would
 	// otherwise read every state once per removal.
@@ -94,7 +91,6 @@ type Reaper struct {
 	// list does not name it; an empty root names nothing, so it reaps nothing.
 	workspaceRoot string
 	guard         time.Duration
-	mu            sync.Mutex
 	parentsMu     sync.Mutex
 	// removeMu orders every journal append and every move into or out of KAS's store.
 	removeMu   sync.Mutex
@@ -109,7 +105,7 @@ func New(sessionsDir, workspaceRoot string) *Reaper {
 	if root != "" {
 		root = filepath.Clean(root)
 	}
-	return &Reaper{sessionsDir: sessionsDir, workspaceRoot: root, guard: defaultGuard, inFlight: map[string]struct{}{}}
+	return &Reaper{sessionsDir: sessionsDir, workspaceRoot: root, guard: defaultGuard}
 }
 
 // authority answers nil only while this process holds its storage alone (design section 3, "Storage
@@ -476,7 +472,9 @@ type RunState struct {
 	// StopInitiator is who stopped an aborted run ("user" for marotte's cancel).
 	StopInitiator string
 	workspacePath string
-	workspace     member
+	// Exec is the execution the state shows (ExecOf's rule in NewExecution).
+	Exec      Exec
+	workspace member
 }
 
 // member is how a state file carries one optional member.
@@ -655,6 +653,7 @@ func decodeRunState(data []byte) (s RunState, ok bool) {
 	if t, err := time.Parse(time.RFC3339Nano, ended); err == nil {
 		s.EndedAt = t
 	}
+	s.Exec = execOf(raw, root)
 	return s, true
 }
 

@@ -51,7 +51,7 @@ func (f sweepFixture) chats(t *testing.T) *chat.Store {
 func (f sweepFixture) session(t *testing.T, bucket, id string) {
 	t.Helper()
 	dir := filepath.Join(f.sessionsDir, bucket, id)
-	writeFixture(t, filepath.Join(dir, "session.json"), fmt.Sprintf(`{"workspacePaths":[%q]}`, f.workDir))
+	writeFixture(t, filepath.Join(dir, "session.json"), fmt.Sprintf(`{"id":%q,"workspacePaths":[%q]}`, id, f.workDir))
 	old := time.Now().Add(-24 * time.Hour)
 	if err := os.Chtimes(dir, old, old); err != nil {
 		t.Fatalf("Setup: age %s: %v", dir, err)

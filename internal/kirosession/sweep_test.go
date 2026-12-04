@@ -1,3 +1,5 @@
+//go:build linux
+
 package kirosession
 
 import (
@@ -27,13 +29,13 @@ func failing(err error) Holder {
 const oldAge = 24 * time.Hour
 
 func TestOrphanSweep_KeepsTheUnionOfItsHolders(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	for _, id := range []string{"sess_a", "sess_b", "sess_c", "sess_orphan"} {
 		makeSession(t, root, "h", id, oldAge)
 	}
 	writeRunState(t, filepath.Join(root, "h2"), "wf_c", parentState("sess_c"))
 
-	NewOrphanSweep(New(root, testWorkspace), Holders{
+	NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{
 		Records: []Holder{holding("sess_a")},
 		Live:    []Holder{holding("sess_b")},
 	}).once(t.Context())
@@ -64,7 +66,7 @@ func TestOrphanSweep_AHolderThatCannotAnswerReapsNothing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLogs(t)
-			root := t.TempDir()
+			_, root := store(t)
 			makeSession(t, root, "h", "sess_a", oldAge)
 			makeSession(t, root, "h", "sess_orphan", oldAge)
 			want := cause.Error()
@@ -73,7 +75,7 @@ func TestOrphanSweep_AHolderThatCannotAnswerReapsNothing(t *testing.T) {
 				selfLoop(t, want)
 			}
 
-			NewOrphanSweep(New(root, testWorkspace), Holders{Records: []Holder{tc.records}, Live: []Holder{tc.live}}).
+			NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{Records: []Holder{tc.records}, Live: []Holder{tc.live}}).
 				once(t.Context())
 
 			if survived := exists(t, filepath.Join(root, "h", "sess_orphan")); survived != tc.wantSkip {
@@ -89,12 +91,12 @@ func TestOrphanSweep_AHolderThatCannotAnswerReapsNothing(t *testing.T) {
 
 func TestOrphanSweep_ACorruptRunStateHoldsNothing(t *testing.T) {
 	logs := captureLogs(t)
-	root := t.TempDir()
+	_, root := store(t)
 	makeSession(t, root, "h", "sess_anchor", oldAge)
 	makeSession(t, root, "h", "sess_orphan", oldAge)
 	bad := writeRunState(t, filepath.Join(root, "h"), "wf_bad", "not json")
 
-	NewOrphanSweep(New(root, testWorkspace), Holders{Records: []Holder{holding("sess_anchor")}}).once(t.Context())
+	NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{Records: []Holder{holding("sess_anchor")}}).once(t.Context())
 
 	if exists(t, filepath.Join(root, "h", "sess_orphan")) {
 		t.Error("sess_orphan survived: a corrupt run state stopped the round")
@@ -112,13 +114,13 @@ func TestOrphanSweep_ACorruptRunStateHoldsNothing(t *testing.T) {
 // $KIRO_HOME's side, so their answers cannot lift it.
 func TestOrphanSweep_RefusesWhenNoRecordHoldsASession(t *testing.T) {
 	logs := captureLogs(t)
-	root := t.TempDir()
+	_, root := store(t)
 	for _, id := range []string{"sess_b", "sess_c", "sess_orphan"} {
 		makeSession(t, root, "h", id, oldAge)
 	}
 	writeRunState(t, filepath.Join(root, "h"), "wf_c", parentState("sess_c"))
 
-	NewOrphanSweep(New(root, testWorkspace), Holders{
+	NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{
 		Records: []Holder{holding()},
 		Live:    []Holder{holding("sess_b")},
 	}).once(t.Context())

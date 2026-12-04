@@ -115,13 +115,17 @@ func (rt *Runtime) PurgeFinishedRuns(ctx context.Context, p RunRetention) RunPur
 	return pass.res
 }
 
-// finishRemovals is the store's FinishRemovals with the ready engine's process start, counting what it could not
-// delete.
-func (rt *Runtime) finishRemovals() (finished, failures int) {
-	started, _ := rt.engine.processStart()
-	finished, failures = rt.runs.store.FinishRemovals(started)
+// finishRemovals settles every open removal record, counting what it could not finish; a record that cannot be
+// read or worked is one failure.
+func (rt *Runtime) finishRemovals() (closed, failures int) {
+	rep, err := rt.runs.store.Settle()
+	failures = rep.Failures
+	if err != nil {
+		slog.Warn("run retention: the removal record could not be worked", "error", err)
+		failures++
+	}
 	obs.RetentionRemovalFailed(failures)
-	return finished, failures
+	return rep.Closed, failures
 }
 
 // runRetentionPass is one PurgeFinishedRuns pass's state across its candidates.
@@ -329,16 +333,16 @@ func (rt *Runtime) removeHeld(
 	return rem, adm.refused, err
 }
 
-// runGoneBy reports a removal that found the run already gone from disk, or marotte's tombstone in its place.
+// runGoneBy reports a removal that found the run already gone from disk, or recorded as removed by marotte.
 func runGoneBy(err error) bool {
 	return errors.Is(err, kirosession.ErrRunAbsent) || errors.Is(err, kirosession.ErrRunRemoved)
 }
 
-// removalWaitable reports a removal kiro-cli's hold refused (the run is live, still held, has a resident step, or was
-// re-created mid-removal), which a later attempt can pass.
+// removalWaitable reports a removal kiro-cli's hold refused (the run is live, still held, has a resident step, or
+// kept a location), which a later attempt can pass.
 func removalWaitable(err error) bool {
 	return errors.Is(err, kirosession.ErrRunNotFinished) || errors.Is(err, kirosession.ErrRunOwned) ||
-		errors.Is(err, kirosession.ErrStepResident) || errors.Is(err, kirosession.ErrRunReclaimed)
+		errors.Is(err, kirosession.ErrStepResident) || errors.Is(err, kirosession.ErrRunPartial)
 }
 
 // Why a run was removed, for its log line and the removal counters.

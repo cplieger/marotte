@@ -444,6 +444,7 @@ type seamBoot struct {
 	stopKeep         func()
 	stopSweep        func()
 	stopSessionSweep func()
+	stopRemovals     func()
 	root             string
 	workDir          string
 	sessionsDir      string
@@ -483,6 +484,12 @@ func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs, o seam
 	}
 	b.leases = openRunLeaseStore(root)
 	reaper := kirosession.New(b.sessionsDir, b.workDir)
+	if err := os.MkdirAll(b.sessionsDir, 0o700); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	b.stopRemovals = attachRemovals(ctx, &heldRoots{full: map[string]string{roleConfigDir: root, roleKiroHome: filepath.Dir(b.sessionsDir)}},
+		root, filepath.Dir(b.sessionsDir), reaper, b.leases)
+	t.Cleanup(b.stopRemovals)
 	b.tabs = openTabStore(ctx, root)
 	var src agent.EngineSource = eng
 	if o.engine != nil {
@@ -538,6 +545,7 @@ func (b *seamBoot) shutdown(t *testing.T) {
 	if err := b.h.Shutdown(ctx); err != nil {
 		t.Errorf("runtime shutdown: %v", err)
 	}
+	b.stopRemovals()
 	b.cancel()
 }
 
@@ -652,7 +660,7 @@ func (b *seamBoot) bind(t *testing.T, id, session string) {
 		t.Fatalf("Setup: bind %s to %s: %v", session, id, err)
 	}
 	dir := filepath.Join(b.sessionsDir, "bucket", session)
-	writeFixture(t, filepath.Join(dir, "session.json"), fmt.Sprintf(`{"workspacePaths":[%q]}`, b.workDir))
+	writeFixture(t, filepath.Join(dir, "session.json"), fmt.Sprintf(`{"id":%q,"workspacePaths":[%q]}`, session, b.workDir))
 }
 
 func (b *seamBoot) tabOf(t *testing.T, id string) string {

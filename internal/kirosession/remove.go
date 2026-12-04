@@ -13,8 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/cplieger/marotte/internal/ids"
@@ -23,17 +21,11 @@ import (
 const (
 	trashDirName     = "marotte-trash"
 	removingPrefix   = ".removing-"
-	tombstonePrefix  = "marotte removed this run at "
 	stepsDirName     = "steps"
 	sessionsListName = "sessions.json"
 	stateRootKey     = "root"
 	stepSessionKey   = "sessionId"
 
-	// runTombstoneTTL is the least time a removed bucket run's tombstone stands: far past the longest KAS stall
-	// measured (95 minutes), so a load that read the state before the removal cannot write it back after. It also
-	// stands while the engine process that may hold the run in memory runs (FinishRemovals' engineStart): KAS answers
-	// inspect and resume from memory for a run it loaded before the removal.
-	runTombstoneTTL = 24 * time.Hour
 	// runClaimBudget bounds how long a removal holds KAS's run.claim before its run dir's rename: under claimTTL,
 	// after which KAS would take the claim over mid-removal.
 	runClaimBudget = 20 * time.Second
@@ -43,25 +35,17 @@ const (
 type removalStage int
 
 const (
-	// stageEntryMade: a trash entry exists and is registered, and nothing is renamed into it yet.
-	stageEntryMade removalStage = iota
-	// stageRunMoved: a bucket run dir is in the trash and its tombstone is not written yet.
-	stageRunMoved
-	// stageFolderMoved: trashFolder's folder is in its entry and not deleted yet.
-	stageFolderMoved
+	// stageBeforeMove: a run location's intent is durable and its move has not run.
+	stageBeforeMove removalStage = iota
 	// stageClaimed: the removal holds run.claim.
 	stageClaimed
-	// stageStepFound: a step folder was found and is not moved yet.
-	stageStepFound
-	// stageTombstoneFound: an expired tombstone was found and is not removed yet.
-	stageTombstoneFound
 )
 
 var (
-	// ErrRunAbsent means no directory holds the run's state, and no tombstone of marotte's stands for it.
+	// ErrRunAbsent means no directory holds the run's state, and the journal holds no removal of it.
 	ErrRunAbsent = errors.New("kirosession: the run has no state on disk")
-	// ErrRunRemoved means marotte removed the run and its tombstone still stands, so KAS answers its verbs with errors
-	// rather than not-found. A caller treats it as gone.
+	// ErrRunRemoved means the journal records marotte's removal of the run and no new execution is on disk. A caller
+	// treats it as gone.
 	ErrRunRemoved = errors.New("kirosession: marotte already removed this run")
 	// ErrRunNotFinished means the fresh state is not in KAS's terminal set, did not end before the cut-off, or cannot be
 	// read as either. The error names the status.
@@ -72,8 +56,6 @@ var (
 	ErrRunOwned = errors.New("kirosession: the engine still holds the run")
 	// ErrStepResident means one of the run's step sessions holds a live lease.
 	ErrStepResident = errors.New("kirosession: a step session of the run is open in an engine")
-	// ErrRunReclaimed means the engine re-created the run dir while it was being removed, and the removal restored it.
-	ErrRunReclaimed = errors.New("kirosession: the engine re-created the run while it was being removed")
 	// ErrRunForeign means every copy of the run belongs to another workspace; nothing was touched.
 	ErrRunForeign = errors.New("kirosession: the run belongs to another workspace")
 	// ErrRunAmbiguous means a copy of the run cannot be proved this workspace's; errors.As a *PathError for which.
@@ -112,10 +94,14 @@ type RemoveOptions struct {
 	Held map[string]struct{}
 	// Keep runs on the fresh state under the claim; a non-empty why keeps the run. Nil keeps nothing.
 	Keep func(RunState) (why string, until time.Time)
+	// Bucket is the one bucket a trim moves step folders from; a whole removal ignores it.
+	Bucket string
 }
 
 // RunRemoval is what one removal did.
 type RunRemoval struct {
+	// Entry names the removal's journal entry; settle owns whatever of it is still open.
+	Entry string
 	// State is the fresh state the removal judged.
 	State RunState
 	// Steps counts the step folders moved out of the buckets, StepFailures those it could not move.
@@ -169,38 +155,28 @@ func (r *Reaper) remove(workflowID string, endedBefore time.Time, opts RemoveOpt
 	if _, jErr := r.judge(owned, endedBefore, opts.SettleBound, false); jErr != nil {
 		return counts, jErr
 	}
+	if r.journal == nil {
+		return counts, fmt.Errorf("%w: no journal opened", ErrJournalUnread)
+	}
+	if !whole && validName(opts.Bucket) != nil {
+		return counts, fmt.Errorf("%w: a trim names its bucket, not %q", ErrBadName, opts.Bucket)
+	}
 	claims, err := r.claimAll(owned)
 	if err != nil {
 		return counts, err
 	}
 	defer releaseAll(claims)
-	res, steps, err := r.checkClaimed(owned, endedBefore, opts)
-	res.Foreign, res.Unproved = counts.Foreign, counts.Unproved
+	res, fresh, steps, err := r.checkClaimed(owned, endedBefore, opts)
 	if err != nil {
 		return counts, err
 	}
-	entry, err := r.newEntry(workflowID)
-	if err != nil {
-		return counts, err
+	if time.Since(claims[0].at) > runClaimBudget {
+		return counts, fmt.Errorf("%w: the checks outlasted the claim budget", ErrRunOwned)
 	}
-	defer r.dropEntry(entry)
-	var removing []string
-	if whole {
-		if time.Since(claims[0].at) > runClaimBudget {
-			return counts, fmt.Errorf("%w: the checks outlasted the claim budget", ErrRunOwned)
-		}
-		removing, err = r.moveRunDirs(workflowID, owned, claims, entry)
-		if err != nil {
-			return counts, err
-		}
-	}
-	res.Steps, res.StepFailures = r.moveSteps(workflowID, steps, entry)
-	for _, p := range removing {
-		if rmErr := os.RemoveAll(p); rmErr != nil {
-			slog.Warn("kirosession: remove a run dir being removed", "path", p, "error", rmErr)
-		}
-	}
-	return res, nil
+	done, err := r.commit(&decision{workflowID: workflowID, owned: fresh, claims: claims, steps: steps, bucket: opts.Bucket, whole: whole})
+	done.State, done.UnsettledCleanup = res.State, res.UnsettledCleanup
+	done.Foreign, done.Unproved = counts.Foreign, counts.Unproved
+	return done, err
 }
 
 // locateRun answers the run's state directories, or ErrRunRemoved or ErrRunAbsent when none holds it.
@@ -211,14 +187,18 @@ func (r *Reaper) locateRun(workflowID string) ([]runLoc, error) {
 	if !ids.ValidChatID(workflowID) {
 		return nil, fmt.Errorf("kirosession: %q is not a workflow id", workflowID)
 	}
-	locs, tombstoned, err := r.locate(workflowID)
+	locs, err := r.locate(workflowID)
 	switch {
 	case err != nil:
 		return nil, err
 	case len(locs) > 0:
 		return locs, nil
-	case tombstoned:
+	}
+	switch r.Resolve(workflowID) {
+	case PresenceRemoved:
 		return nil, ErrRunRemoved
+	case PresenceUnknown:
+		return nil, &PathError{Err: ErrRunUnproved, Path: workflowID, Why: "a file that is not a run folder holds its name"}
 	}
 	return nil, ErrRunAbsent
 }
@@ -269,37 +249,37 @@ func releaseAll(claims []*heldClaim) {
 
 // checkClaimed re-reads every owned location under its claim, refuses when one no longer proves itself this
 // workspace's, re-judges them, runs the caller's keep set on each fresh state, and answers the step ids to remove.
-func (r *Reaper) checkClaimed(owned []ownedLoc, endedBefore time.Time, opts RemoveOptions) (RunRemoval, []string, error) {
+func (r *Reaper) checkClaimed(owned []ownedLoc, endedBefore time.Time, opts RemoveOptions) (RunRemoval, []ownedLoc, []StepRef, error) {
 	fresh := make([]ownedLoc, 0, len(owned))
 	for i := range owned {
 		o, class, err := r.classifyLoc(owned[i].runLoc)
 		switch class {
 		case classForeign:
-			return RunRemoval{}, nil, &PathError{Err: ErrRunAmbiguous, Path: owned[i].dir, Why: "its workspace changed under the claim"}
+			return RunRemoval{}, nil, nil, &PathError{Err: ErrRunAmbiguous, Path: owned[i].dir, Why: "its workspace changed under the claim"}
 		case classDoubtful:
-			return RunRemoval{}, nil, err
+			return RunRemoval{}, nil, nil, err
 		}
 		fresh = append(fresh, o)
 	}
 	unsettled, err := r.judge(fresh, endedBefore, opts.SettleBound, true)
 	if err != nil {
-		return RunRemoval{}, nil, err
+		return RunRemoval{}, nil, nil, err
 	}
 	if opts.Keep != nil {
 		for i := range fresh {
 			if why, until := opts.Keep(fresh[i].state); why != "" {
-				return RunRemoval{}, nil, &KeptError{Why: why, Until: until}
+				return RunRemoval{}, nil, nil, &KeptError{Why: why, Until: until}
 			}
 		}
 	}
 	steps, err := r.removableSteps(fresh, opts.Held)
 	if err != nil {
-		return RunRemoval{}, nil, err
+		return RunRemoval{}, nil, nil, err
 	}
 	if r.anyResident(steps) {
-		return RunRemoval{}, nil, ErrStepResident
+		return RunRemoval{}, nil, nil, ErrStepResident
 	}
-	return RunRemoval{State: fresh[0].state, UnsettledCleanup: unsettled}, steps, nil
+	return RunRemoval{State: fresh[0].state, UnsettledCleanup: unsettled}, fresh, steps, nil
 }
 
 // locClass is one location's ownership: proved this workspace's, another workspace's, or neither.
@@ -374,11 +354,11 @@ func (r *Reaper) launchedHere(id string) bool {
 	})
 }
 
-// locate answers the run's state directories, bucket ones first, and whether a bucket holds its tombstone.
-func (r *Reaper) locate(workflowID string) (locs []runLoc, tombstoned bool, err error) {
+// locate answers the run's state directories, bucket ones first.
+func (r *Reaper) locate(workflowID string) (locs []runLoc, err error) {
 	bases, err := r.runStateBases()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	for _, base := range bases {
 		path := filepath.Join(base, workflowID)
@@ -387,17 +367,13 @@ func (r *Reaper) locate(workflowID string) (locs []runLoc, tombstoned bool, err 
 		case errors.Is(lErr, fs.ErrNotExist):
 			continue
 		case lErr != nil:
-			return nil, false, fmt.Errorf("reading %s: %w", path, lErr)
+			return nil, fmt.Errorf("reading %s: %w", path, lErr)
 		}
-		bucket := r.bucketOf(base)
-		switch {
-		case info.IsDir():
-			locs = append(locs, runLoc{dir: path, bucket: bucket})
-		case bucket != "" && isTombstone(path):
-			tombstoned = true
+		if info.IsDir() {
+			locs = append(locs, runLoc{dir: path, bucket: r.bucketOf(base)})
 		}
 	}
-	return locs, tombstoned, nil
+	return locs, nil
 }
 
 // bucketOf answers the bucket name of a runs directory runStateBases listed, empty for the workspace's own.
@@ -542,15 +518,16 @@ func releaseClaim(dir, token string) {
 	}
 }
 
-// removableSteps answers the owned locations' step session ids: each one's sessions.json and every sessionId in its
-// state's root tree, minus every location's launching session, held ids, and any id another run directory on disk
-// names as its parent.
-func (r *Reaper) removableSteps(owned []ownedLoc, held map[string]struct{}) ([]string, error) {
-	set := map[string]struct{}{}
+// removableSteps answers the owned locations' step session ids, each with the indexes of the locations naming it:
+// each one's sessions.json and every sessionId in its state's root tree, minus every location's launching session,
+// held ids, and any id another run directory on disk names as its parent.
+func (r *Reaper) removableSteps(owned []ownedLoc, held map[string]struct{}) ([]StepRef, error) {
+	locs := map[string][]int{}
 	launchers := map[string]struct{}{}
 	moving := map[string]struct{}{}
 	for i := range owned {
 		loc := &owned[i]
+		set := map[string]struct{}{}
 		for _, id := range sessionsListIDs(loc.dir) {
 			set[id] = struct{}{}
 		}
@@ -558,17 +535,20 @@ func (r *Reaper) removableSteps(owned []ownedLoc, held map[string]struct{}) ([]s
 		if json.Unmarshal(loc.data, &m) == nil {
 			collectSessionIDs(m[stateRootKey], set)
 		}
+		for id := range set {
+			locs[id] = append(locs[id], i)
+		}
 		launchers[loc.state.ParentSessionID] = struct{}{}
 		moving[loc.dir] = struct{}{}
 	}
-	for id := range set {
+	for id := range locs {
 		_, launcher := launchers[id]
 		_, h := held[id]
 		if !validSessionID(id) || launcher || h {
-			delete(set, id)
+			delete(locs, id)
 		}
 	}
-	if len(set) == 0 {
+	if len(locs) == 0 {
 		return nil, nil
 	}
 	parents, err := r.parentsNaming(moving)
@@ -576,9 +556,13 @@ func (r *Reaper) removableSteps(owned []ownedLoc, held map[string]struct{}) ([]s
 		return nil, err
 	}
 	for id := range parents {
-		delete(set, id)
+		delete(locs, id)
 	}
-	return slices.Sorted(maps.Keys(set)), nil
+	out := make([]StepRef, 0, len(locs))
+	for _, id := range slices.Sorted(maps.Keys(locs)) {
+		out = append(out, StepRef{ID: id, Locs: locs[id]})
+	}
+	return out, nil
 }
 
 // sessionsListIDs reads a run's sessions.json. Absent names none; unreadable or undecodable names none with a WARN,
@@ -714,351 +698,10 @@ func stringValue(b []byte) (string, bool) {
 }
 
 // anyResident reports whether a step session holds a live lease (KAS's session-leases/<id>.lease).
-func (r *Reaper) anyResident(steps []string) bool {
+func (r *Reaper) anyResident(steps []StepRef) bool {
 	leases := filepath.Join(filepath.Dir(r.sessionsDir), leasesDirName)
 	now := time.Now()
-	return slices.ContainsFunc(steps, func(id string) bool {
-		return ownerLive(filepath.Join(leases, id+leaseFileSuffix), now)
+	return slices.ContainsFunc(steps, func(s StepRef) bool {
+		return ownerLive(filepath.Join(leases, s.ID+leaseFileSuffix), now)
 	})
-}
-
-// trashEntry is one removal's directory under marotte-trash.
-type trashEntry struct {
-	name, path string
-}
-
-func (r *Reaper) trashDir() string {
-	return filepath.Join(filepath.Dir(r.sessionsDir), trashDirName)
-}
-
-// newEntry registers then makes a fresh trash entry named for prefix. Registration comes first so FinishRemovals
-// never deletes an entry a removal is filling.
-func (r *Reaper) newEntry(prefix string) (trashEntry, error) {
-	trash := r.trashDir()
-	if err := os.MkdirAll(trash, 0o700); err != nil {
-		return trashEntry{}, err
-	}
-	for n := 0; ; n++ {
-		name := prefix + "-" + strconv.FormatInt(time.Now().UnixNano(), 10)
-		if n > 0 {
-			name += "-" + strconv.Itoa(n)
-		}
-		r.mu.Lock()
-		_, taken := r.inFlight[name]
-		if !taken {
-			r.inFlight[name] = struct{}{}
-		}
-		r.mu.Unlock()
-		if taken {
-			continue
-		}
-		e := trashEntry{name: name, path: filepath.Join(trash, name)}
-		err := os.Mkdir(e.path, 0o700)
-		if err == nil {
-			if r.hook != nil {
-				r.hook(stageEntryMade)
-			}
-			return e, nil
-		}
-		r.unregister(name)
-		if !errors.Is(err, fs.ErrExist) {
-			return trashEntry{}, err
-		}
-	}
-}
-
-func (r *Reaper) unregister(name string) {
-	r.mu.Lock()
-	delete(r.inFlight, name)
-	r.mu.Unlock()
-}
-
-// dropEntry deletes a trash entry and unregisters it; one it cannot delete is left for FinishRemovals.
-func (r *Reaper) dropEntry(e trashEntry) {
-	if err := os.RemoveAll(e.path); err != nil {
-		slog.Warn("kirosession: remove a trash entry; the next pass finishes it", "path", e.path, "error", err)
-	}
-	r.unregister(e.name)
-}
-
-// trashFolder moves path out of its bucket into a trash entry, then deletes it there. moved is false when path was
-// already gone (another remover took it).
-func (r *Reaper) trashFolder(path string) (moved bool, err error) {
-	e, err := r.newEntry("session-" + filepath.Base(path))
-	if err != nil {
-		return false, err
-	}
-	defer r.dropEntry(e)
-	if err := os.Rename(path, filepath.Join(e.path, filepath.Base(path))); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return false, nil
-		}
-		return false, err
-	}
-	if r.hook != nil {
-		r.hook(stageFolderMoved)
-	}
-	return true, nil
-}
-
-// moveRunDirs moves each owned dir out of KAS's view: a bucket one into the trash entry, followed by its
-// tombstone, a work-dir one to .removing-<id> beside it, answered in removing for the caller to delete. A dir that
-// moved carried its claim away, so claims[i] is no longer released.
-func (r *Reaper) moveRunDirs(workflowID string, owned []ownedLoc, claims []*heldClaim, e trashEntry) (removing []string, err error) {
-	for i := range owned {
-		loc := &owned[i]
-		if loc.bucket == "" {
-			dst := filepath.Join(filepath.Dir(loc.dir), removingPrefix+workflowID)
-			if err := os.Rename(loc.dir, dst); err != nil {
-				return removing, err
-			}
-			claims[i].held = false
-			removing = append(removing, dst)
-			continue
-		}
-		dst := filepath.Join(e.path, "run-"+loc.bucket)
-		if err := os.Rename(loc.dir, dst); err != nil {
-			return removing, err
-		}
-		claims[i].held = false
-		if r.hook != nil {
-			r.hook(stageRunMoved)
-		}
-		// A load from disk re-serialises a finished state with mkdir -p and takes no claim; a regular file at the
-		// path makes that write, and every later KAS verb on the run, fail at once instead of resurrecting it.
-		tErr := writeExclusive(loc.dir, []byte(tombstonePrefix+time.Now().UTC().Format(time.RFC3339)))
-		if errors.Is(tErr, fs.ErrExist) {
-			restoreRun(dst, loc.dir)
-			slog.Warn("run retention: the engine re-created a run while it was being removed; restoring it",
-				"workflow_id", workflowID)
-			return removing, ErrRunReclaimed
-		}
-		if tErr != nil {
-			slog.Warn("kirosession: write a removed run's tombstone", "path", loc.dir, "error", tErr)
-		}
-	}
-	return removing, nil
-}
-
-// restoreRun moves each entry of a trashed run dir back into the run dir the engine re-created, where that name is
-// absent, never replacing a file. The removal's own claim stays behind.
-func restoreRun(trashed, recreated string) {
-	entries, err := os.ReadDir(trashed)
-	if err != nil {
-		slog.Warn("kirosession: read a trashed run dir to restore it", "path", trashed, "error", err)
-		return
-	}
-	for _, e := range entries {
-		if e.Name() == runClaimName {
-			continue
-		}
-		src, dst := filepath.Join(trashed, e.Name()), filepath.Join(recreated, e.Name())
-		if _, lErr := os.Lstat(dst); !errors.Is(lErr, fs.ErrNotExist) {
-			continue
-		}
-		if e.IsDir() {
-			err = os.Rename(src, dst)
-		} else if err = os.Link(src, dst); err == nil {
-			err = os.Remove(src)
-		}
-		if err != nil && !errors.Is(err, fs.ErrExist) {
-			slog.Warn("kirosession: restore a file of a re-created run", "path", dst, "error", err)
-		}
-	}
-}
-
-// moveSteps moves every folder of the given step ids whose own record names this workspace and this run into the
-// trash entry. A folder another remover took first (ENOENT) is neither moved nor a failure. Sidecars go with the
-// last folder of an id.
-func (r *Reaper) moveSteps(workflowID string, steps []string, e trashEntry) (moved, failures int) {
-	if len(steps) == 0 {
-		return 0, 0
-	}
-	into := filepath.Join(e.path, stepsDirName)
-	if err := os.Mkdir(into, 0o700); err != nil {
-		slog.Warn("kirosession: make a trash entry's steps dir", "path", into, "error", err)
-		return 0, len(steps)
-	}
-	for _, id := range steps {
-		m, f := r.moveStep(workflowID, id, into)
-		moved, failures = moved+m, failures+f
-		if m > 0 && len(sessionDirs(r.sessionsDir, id)) == 0 {
-			r.removeCLISidecars(id)
-		}
-	}
-	return moved, failures
-}
-
-func (r *Reaper) moveStep(workflowID, id, into string) (moved, failures int) {
-	dirs := sessionDirs(r.sessionsDir, id)
-	for _, d := range dirs {
-		paths, wf, ok := readSessionRecord(d)
-		if !ok || wf != workflowID || !namesRoot(paths, r.workspaceRoot) {
-			continue
-		}
-		if r.hook != nil {
-			r.hook(stageStepFound)
-		}
-		err := os.Rename(d, filepath.Join(into, filepath.Base(filepath.Dir(d))+"-"+id))
-		switch {
-		case err == nil:
-			moved++
-		case errors.Is(err, fs.ErrNotExist):
-		default:
-			failures++
-			slog.Warn("kirosession: move a removed run's step folder", "path", d, "error", err)
-		}
-	}
-	return moved, failures
-}
-
-// Tombstoned reports whether a bucket holds marotte's tombstone for workflowID, so KAS answers its verbs on that
-// run with ENOTDIR or WorkflowSourceUnresolvableError rather than not-found.
-func (r *Reaper) Tombstoned(workflowID string) bool {
-	if r == nil || !ids.ValidChatID(workflowID) {
-		return false
-	}
-	bases, err := r.runStateBases()
-	if err != nil {
-		return false
-	}
-	return slices.ContainsFunc(bases, func(base string) bool {
-		return r.bucketOf(base) != "" && isTombstone(filepath.Join(base, workflowID))
-	})
-}
-
-func isTombstone(path string) bool {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	head := make([]byte, len(tombstonePrefix))
-	n, _ := f.Read(head)
-	return string(head[:n]) == tombstonePrefix
-}
-
-// FinishRemovals deletes what interrupted removals left: every trash entry and work-dir .removing- dir no removal
-// in this process is still working on, and every tombstone older than runTombstoneTTL and written before engineStart,
-// when the engine process now running started (zero while none runs: every tombstone stays). It answers how many it
-// finished and how many it could not delete.
-func (r *Reaper) FinishRemovals(engineStart time.Time) (finished, failures int) {
-	if r == nil {
-		return 0, 0
-	}
-	leftovers := r.claimLeftovers()
-	for _, p := range leftovers {
-		if err := os.RemoveAll(p); err != nil {
-			failures++
-			slog.Warn("kirosession: finish an interrupted removal", "path", p, "error", err)
-		} else {
-			finished++
-		}
-	}
-	r.mu.Lock()
-	for _, p := range leftovers {
-		delete(r.inFlight, leftoverKey(p))
-	}
-	r.mu.Unlock()
-	f, fl := r.removeOldTombstones(engineStart)
-	return finished + f, failures + fl
-}
-
-func leftoverKey(path string) string { return "leftover:" + path }
-
-// claimLeftovers lists the leftovers under the mutex and registers each, so neither a removal starting meanwhile nor
-// another pass shares one with this pass.
-func (r *Reaper) claimLeftovers() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var out []string
-	trash := r.trashDir()
-	if entries, err := os.ReadDir(trash); err == nil {
-		for _, e := range entries {
-			p := filepath.Join(trash, e.Name())
-			if _, busy := r.inFlight[e.Name()]; !busy && !r.leftoverClaimed(p) {
-				out = append(out, p)
-			}
-		}
-	}
-	if r.workspaceRoot != "" {
-		base := runStateIn(filepath.Join(r.workspaceRoot, ".kiro"), "")
-		entries, _ := os.ReadDir(base)
-		for _, e := range entries {
-			id, ok := strings.CutPrefix(e.Name(), removingPrefix)
-			p := filepath.Join(base, e.Name())
-			if ok && e.IsDir() && !r.removalInFlight(id) && !r.leftoverClaimed(p) {
-				out = append(out, p)
-			}
-		}
-	}
-	for _, p := range out {
-		r.inFlight[leftoverKey(p)] = struct{}{}
-	}
-	return out
-}
-
-// leftoverClaimed reports whether another FinishRemovals is deleting path; r.mu must be held.
-func (r *Reaper) leftoverClaimed(path string) bool {
-	_, ok := r.inFlight[leftoverKey(path)]
-	return ok
-}
-
-// removalInFlight reports whether a trash entry of workflowID's removal is registered; r.mu must be held.
-func (r *Reaper) removalInFlight(workflowID string) bool {
-	for name := range r.inFlight {
-		if strings.HasPrefix(name, workflowID+"-") {
-			return true
-		}
-	}
-	return false
-}
-
-func (r *Reaper) removeOldTombstones(engineStart time.Time) (removed, failures int) {
-	bases, err := r.runStateBases()
-	if err != nil {
-		return 0, 0
-	}
-	// A zero engineStart is the earliest cutoff, so no tombstone goes while no engine runs.
-	cutoff := time.Now().Add(-runTombstoneTTL)
-	if engineStart.Before(cutoff) {
-		cutoff = engineStart
-	}
-	for _, base := range bases {
-		if r.bucketOf(base) == "" {
-			continue
-		}
-		rm, fl := r.removeTombstonesIn(base, cutoff)
-		removed += rm
-		failures += fl
-	}
-	return removed, failures
-}
-
-// removeTombstonesIn removes base's tombstones last written before cutoff.
-func (r *Reaper) removeTombstonesIn(base string, cutoff time.Time) (removed, failures int) {
-	entries, _ := os.ReadDir(base)
-	for _, e := range entries {
-		path := filepath.Join(base, e.Name())
-		info, iErr := e.Info()
-		if e.IsDir() || iErr != nil || !info.ModTime().Before(cutoff) || !isTombstone(path) {
-			continue
-		}
-		if r.hook != nil {
-			r.hook(stageTombstoneFound)
-		}
-		switch err := os.Remove(path); {
-		case err == nil:
-			removed++
-		case errors.Is(err, fs.ErrNotExist):
-		default:
-			failures++
-			slog.Warn("kirosession: remove a removed run's tombstone", "path", path, "error", err)
-		}
-	}
-	return removed, failures
 }
