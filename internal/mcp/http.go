@@ -236,7 +236,7 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 		// readKASDoc logged the cause.
 		httpreply.Conflict(w, kasRefusalHint(err))
 	case errors.Is(err, errSessionReset):
-		// forgetSessions logged the cause.
+		// beginGrantChangeLocked logged the cause.
 		httpserver.WriteJSONStatus(w, http.StatusInternalServerError,
 			httpreply.ErrorJSON("the previous organization sign-in could not be deleted, so the provider was not changed"))
 	case errors.Is(err, errPersist):

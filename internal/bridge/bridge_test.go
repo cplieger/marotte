@@ -2944,6 +2944,28 @@ func TestForwardStderr_TruncatesOneLineAndContinues(t *testing.T) {
 	}
 }
 
+// The operator log keeps kiro-cli's stderr line with its credentials redacted.
+func TestForwardStderr_RedactsCredentialsInTheLog(t *testing.T) {
+	logs := capture.Default(t)
+	b := NewEngine("/nonexistent", "/work")
+	b.lifecycleCtx = t.Context()
+
+	b.forwardStderr(strings.NewReader(`error {"x-api-key":"x4p1k3y","authorization":"Bearer j50nb34r3r"}` + "\n" +
+		"fetch https://u:urlt0k3n@host/x failed\n" + "env KIRO_API_KEY=k1r0s3cr3t\n"))
+
+	lines := logs.AttrValuesExact("kiro-cli stderr", "line")
+	if len(lines) != 3 {
+		t.Fatalf("forwardStderr logged %d lines, want 3", len(lines))
+	}
+	for _, line := range lines {
+		for _, secret := range []string{"x4p1k3y", "j50nb34r3r", "urlt0k3n", "k1r0s3cr3t"} {
+			if strings.Contains(line, secret) {
+				t.Errorf("logged line %q, want %q redacted", line, secret)
+			}
+		}
+	}
+}
+
 // TestStdinPublication_IsRaceFree races Start assigning stdin against a writer: the engine lane exists before Start,
 // so a caller can write into it mid-spawn. The subprocess exits at once; only publication is under test.
 func TestStdinPublication_IsRaceFree(t *testing.T) {

@@ -596,6 +596,26 @@ func TestWriteCmdResult_ScrubsAuthInErrorOutput(t *testing.T) {
 	}
 }
 
+// A private header in git's output never reaches the body, whether the output is git's own or a wrapped error's text.
+func TestWriteCmdResult_ScrubsPrivateHeaders(t *testing.T) {
+	const secret = "pr1v4t3s3nt1n3l"
+	for name, tc := range map[string]struct {
+		out string
+		err error
+	}{
+		"git's output":    {out: "error: RPC failed\n< x-api-key: " + secret + "\n", err: errors.New("exit 128")},
+		"a wrapped error": {err: fmt.Errorf("git push: %w", errors.New("Proxy-Authorization: Negotiate "+secret))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			writeCmdResult(rec, tc.out, tc.err)
+			if body := rec.Body.String(); strings.Contains(body, secret) || !strings.Contains(body, "[REDACTED]") {
+				t.Errorf("body %q, want the header value redacted", body)
+			}
+		})
+	}
+}
+
 // TestGitExec_ScrubsInheritedEnv pins gitExec's env scrub and its cmdline -c hardening against
 // prompt hijacking and runtime gitconfig injection.
 func TestGitExec_ScrubsInheritedEnv(t *testing.T) {
@@ -1137,6 +1157,31 @@ mkdir -p loki/.git`, 0)
 	last := lines[len(lines)-1]
 	if !strings.Contains(last, `"output"`) {
 		t.Errorf("final line = %q, want the output envelope", last)
+	}
+}
+
+// A streamed progress frame passes the same redaction as the final envelope.
+func TestHandleClone_ProgressFrameScrubsPrivateHeaders(t *testing.T) {
+	prevInterval := progressInterval
+	progressInterval = 0
+	t.Cleanup(func() { progressInterval = prevInterval })
+	const secret = "pr0gr3sss3nt1n3l"
+	work := t.TempDir()
+	stageFakeGitExiting(t, `echo 'remote: Cookie: sid=`+secret+`' >&2
+mkdir -p loki/.git`, 0)
+	h := newTestHandler(t, work)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/git/clone",
+		strings.NewReader(`{"url":"https://github.com/cplieger/loki.git"}`))
+	rec := httptest.NewRecorder()
+	h.handleClone(rec, req)
+
+	first, _, _ := strings.Cut(rec.Body.String(), "\n")
+	if !strings.Contains(first, `"progress"`) || !strings.Contains(first, "Cookie: [REDACTED]") {
+		t.Errorf("first line = %q, want the progress frame with the cookie redacted", first)
+	}
+	if strings.Contains(rec.Body.String(), secret) {
+		t.Errorf("stream %q leaked the cookie", rec.Body.String())
 	}
 }
 
@@ -2181,6 +2226,8 @@ func FuzzRedactCredentials(f *testing.F) {
 		"http://a@b:c@host/path",
 		"https://gitea.example/repo?access_token=secret",
 		"Authorization: Bearer ghp_TOKEN123",
+		`{"x-api-key":"k","authorization":"Digest d"}`,
+		"Cookie: a=b\nProxy-Authorization: Basic x",
 		"https://user:pwd@host/path",
 		"http://a@b@c@host/",
 		"git://a@b@c@host/repo",

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -415,6 +416,28 @@ func TestLoad_AnOversizedRecordIsHeldReadOnly(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(kas); string(got) != kasBody {
 		t.Errorf("KAS file after a refused save = %q, want it untouched", got)
+	}
+}
+
+// A provider save, removal or import refused for an oversized record keeps the stored organization sign-in.
+func TestLoad_AnOversizedRecordKeepsTheOrganizationSignIn(t *testing.T) {
+	record := `{"version":1,"servers":[],"pad":"` + strings.Repeat("x", recordMaxBytes) + `"}`
+	dir, kas := seedStoreDir(t, record, `{"mcpServers":{}}`)
+	s := openSeeded(t, dir, kas)
+	deleted := 0
+	s.SetIdentityProviderChange(func(context.Context) (func(), error) { deleted++; return func() {}, nil })
+
+	if _, err := s.putIdentityProvider(t.Context(), acme()); !errors.Is(err, errRecordOversized) {
+		t.Errorf("putIdentityProvider = %v, want errRecordOversized", err)
+	}
+	if err := s.deleteIdentityProvider(t.Context()); !errors.Is(err, errRecordOversized) {
+		t.Errorf("deleteIdentityProvider = %v, want errRecordOversized", err)
+	}
+	if _, err := s.importServers(t.Context(), &importRequest{identityProvider: acme()}); !errors.Is(err, errRecordOversized) {
+		t.Errorf("importServers = %v, want errRecordOversized", err)
+	}
+	if deleted != 0 {
+		t.Errorf("the stored sign-in was deleted %d times, want none", deleted)
 	}
 }
 

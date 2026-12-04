@@ -219,13 +219,17 @@ func TestUpdate_ARecipientChangeRefusesAPreservedSecret(t *testing.T) {
 // A variable neither the command nor its arguments reference leaves the program the same, so a masked secret stays.
 func TestUpdate_AnUnrelatedVariableEditKeepsAPreservedSecret(t *testing.T) {
 	s := newTestStore(t)
-	got, err := s.Create(t.Context(), &Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool",
-		Env: []keyPair{{Name: "LOG", Value: "info"}, {Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true})
+	got, err := s.Create(t.Context(), &Server{
+		Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool",
+		Env: []keyPair{{Name: "LOG", Value: "info"}, {Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true,
+	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if _, err := s.update(t.Context(), got.ID, &Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool",
-		Env: []keyPair{{Name: "LOG", Value: "debug"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true}); err != nil {
+	if _, err := s.update(t.Context(), got.ID, &Server{
+		Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool",
+		Env: []keyPair{{Name: "LOG", Value: "debug"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true,
+	}); err != nil {
 		t.Fatalf("update = %v, want the edit accepted", err)
 	}
 }

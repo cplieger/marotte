@@ -7,7 +7,7 @@ func refused(c ShellCommand) bool {
 	return r
 }
 
-func TestRefusedShellCommand_Writes(t *testing.T) {
+func TestGuardShellCommand_Writes(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		args *[]string
@@ -45,7 +45,7 @@ func TestRefusedShellCommand_Writes(t *testing.T) {
 }
 
 // A relative write in a Kiro folder names no folder in its text: the working directory does.
-func TestRefusedShellCommand_ARelativeWriteInAKiroFolder(t *testing.T) {
+func TestGuardShellCommand_ARelativeWriteInAKiroFolder(t *testing.T) {
 	t.Parallel()
 	if !refused(ShellCommand{KiroHome: "/k", Cwd: "/k", Line: "printf x > settings/./permissions.yaml"}) {
 		t.Error("a dot-segment write from the Kiro home = passed, want refused")
@@ -63,7 +63,7 @@ func TestRefusedShellCommand_ARelativeWriteInAKiroFolder(t *testing.T) {
 	}
 }
 
-func TestRefusedShellCommand_Passes(t *testing.T) {
+func TestGuardShellCommand_Passes(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		args *[]string
@@ -99,6 +99,15 @@ func TestGuardShellCommand_PinsTheReader(t *testing.T) {
 	run, r = GuardShellCommand(ShellCommand{KiroHome: "/k", Line: "cat", Args: &args})
 	if r || run.Line != "/usr/bin/cat" {
 		t.Errorf("argv program = %q refused %v, want /usr/bin/cat", run.Line, r)
+	}
+	for _, line := range []string{"rg -z x /k/settings/permissions.yaml", "rg -iz x /k/settings/permissions.yaml", "rg --search-zip x /k/settings/permissions.yaml"} {
+		if _, r := GuardShellCommand(ShellCommand{KiroHome: "/k", Line: line}); !r {
+			t.Errorf("%q passed, want it refused: rg runs a decompressor found on PATH", line)
+		}
+	}
+	zipArgs := []string{"-z", "x", "/k/settings/permissions.yaml"}
+	if _, r := GuardShellCommand(ShellCommand{KiroHome: "/k", Line: "rg", Args: &zipArgs}); !r {
+		t.Error("argv rg -z passed, want it refused")
 	}
 	run, r = GuardShellCommand(ShellCommand{KiroHome: "/k", Line: "cat a.txt"})
 	if r || run.Line != "cat a.txt" {

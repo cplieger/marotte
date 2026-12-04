@@ -96,7 +96,7 @@ func namesKiroFolder(text, kiroHome string) bool {
 func pinnedRead(c ShellCommand) (ShellCommand, bool) {
 	if c.Args != nil {
 		prog, ok := readProgram(c.Line)
-		if !ok || slices.ContainsFunc(*c.Args, runsAProgram) {
+		if !ok || runsAProgram(c.Line, *c.Args) {
 			return c, false
 		}
 		c.Line = prog
@@ -106,7 +106,7 @@ func pinnedRead(c ShellCommand) (ShellCommand, bool) {
 		return c, false
 	}
 	fields := strings.Fields(c.Line)
-	if len(fields) == 0 || slices.ContainsFunc(fields[1:], runsAProgram) {
+	if len(fields) == 0 || runsAProgram(fields[0], fields[1:]) {
 		return c, false
 	}
 	prog, ok := readProgram(fields[0])
@@ -131,7 +131,19 @@ func readProgram(name string) (string, bool) {
 	return systembin.Resolve(base)
 }
 
-// runsAProgram is a reader option that runs another program on the file: rg's --pre.
-func runsAProgram(arg string) bool {
-	return arg == "--pre" || strings.HasPrefix(arg, "--pre=")
+// runsAProgram reports whether args give the reader prog an option that runs another program on the file: rg's
+// --pre, and its -z/--search-zip, which runs the decompressor PATH finds. A short-flag cluster holding z counts.
+func runsAProgram(prog string, args []string) bool {
+	if filepath.Base(prog) != "rg" {
+		return false
+	}
+	return slices.ContainsFunc(args, func(arg string) bool {
+		switch {
+		case arg == "--pre", strings.HasPrefix(arg, "--pre="), arg == "--search-zip":
+			return true
+		case strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--"):
+			return strings.ContainsRune(arg[1:], 'z')
+		}
+		return false
+	})
 }

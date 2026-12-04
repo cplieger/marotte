@@ -590,9 +590,13 @@ func (s *Store) deleteIdentityProvider(ctx context.Context) error {
 var errSessionReset = errors.New("the previous organization sign-in could not be deleted")
 
 // beginGrantChangeLocked deletes the stored organization sign-in and fences it until end, which the caller runs once
-// the new provider is on disk: no boundary of the change leaves a new recipient beside the old grant. Caller holds
-// the write turn and s.mu.
+// the new provider is on disk: no boundary of the change leaves a new recipient beside the old grant. A held
+// oversized record refuses first, since persist would refuse the save after the grant was gone. Caller holds the
+// write turn and s.mu.
 func (s *Store) beginGrantChangeLocked(ctx context.Context) (end func(), err error) {
+	if s.recordOversized {
+		return nil, errRecordOversized
+	}
 	if s.beginIdentityProviderChange == nil {
 		return func() {}, nil
 	}

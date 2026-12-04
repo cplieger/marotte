@@ -87,7 +87,7 @@ type Store struct {
 	signIn map[string]string
 	// reported is each tokens key's last reported state, true for present.
 	reported map[string]bool
-	// idpReadAt is the idpEpoch each organization key was last read at.
+	// idpReadAt is the idpEpoch each persisted organization key was last read at, at most maxEntries keys.
 	idpReadAt map[string]uint64
 	path      string
 	// idpEpoch advances at both ends of a provider change (BeginIdentityProviderChange).
@@ -98,7 +98,7 @@ type Store struct {
 }
 
 // New opens (or creates) the store under configDir. A missing file is the first-run state;
-// an unparseable one is moved aside and treated as empty (the credentials are re-derivable).
+// an unparseable one is deleted and treated as empty (the credentials are re-derivable), and a failed delete fails New.
 func New(configDir string) (*Store, error) {
 	s := &Store{
 		path:      filepath.Join(configDir, fileName),
@@ -226,7 +226,9 @@ func (s *Store) Get(key string) (string, bool) {
 		if s.idpFenced {
 			return "", false
 		}
-		s.idpReadAt[key] = s.idpEpoch
+		if _, seen := s.idpReadAt[key]; durableKey.MatchString(key) && (seen || len(s.idpReadAt) < maxEntries) {
+			s.idpReadAt[key] = s.idpEpoch
+		}
 	}
 	if durableKey.MatchString(key) {
 		v, ok := s.secrets[key]

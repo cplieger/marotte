@@ -425,7 +425,6 @@ func skillRefusal(rErr error, fm *steering.FrontMatter) string {
 	return ""
 }
 
-// modTime is name's mtime in UTC, or nil when the stat fails or reports no time.
 // dirStamp is the mtime of the directory a verdict resolved to, never of a name looked up again; a nil guard's
 // verdict has no resolved path, so the name is stat'd in root.
 func dirStamp(root fs.FS, dir, resolved string) *time.Time {

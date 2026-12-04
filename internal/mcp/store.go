@@ -207,15 +207,15 @@ type Store struct {
 	// unreadable are the record's entries load could not decode, which persist writes back. Set
 	// before New returns and never changed, so read without mu.
 	unreadable []json.RawMessage
-	// recordOversized is set by load when mcp.json is over recordMaxBytes: no write touches it or KAS's file, which
-	// still serves the servers it holds. Set before New returns and never changed, so read without mu.
-	recordOversized bool
 	// heldIdentityProvider is the record's member load could not read, written back and its KAS key kept as the
 	// file has it until a save of the provider replaces it.
 	heldIdentityProvider json.RawMessage
 	callbacks            sync.WaitGroup
 	// mu guards servers and onChange; a writer of servers holds it only alongside the turn.
 	mu sync.RWMutex
+	// recordOversized is set by load when mcp.json is over recordMaxBytes: no write touches it or KAS's file, which
+	// still serves the servers it holds. Set before New returns and never changed, so read without mu.
+	recordOversized bool
 }
 
 // renderedWait is the wait value KAS's config file holds; known is false while no write has landed.
