@@ -76,3 +76,25 @@ func TestLoadRules_AMalformedIDIsReportedByOneBasedPosition(t *testing.T) {
 		t.Errorf("NewStore() error = %v, want rule 1 named", err)
 	}
 }
+
+func TestDecodeRule_AMistypedInputIsRefusedWithoutItsName(t *testing.T) {
+	_, err := DecodeRule([]byte(`{"source":"bundled://x","inputs":{"ghp_` + ruleMarker + `":7}}`))
+	if err == nil {
+		t.Fatal("DecodeRule() = nil, want a refusal")
+	}
+	if strings.Contains(err.Error(), ruleMarker) || !strings.Contains(err.Error(), "at byte") {
+		t.Errorf("DecodeRule() error = %q, want the byte offset and no input name", err)
+	}
+}
+
+func TestNewStore_AMistypedStoredInputIsRefusedWithoutItsName(t *testing.T) {
+	dir := t.TempDir()
+	st := openStore(t, dir)
+	if err := os.WriteFile(st.path, []byte(`[{"id":"r1","inputs":{"ghp_`+ruleMarker+`":7}}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := NewStore(dir)
+	if err == nil || strings.Contains(err.Error(), ruleMarker) || !strings.Contains(err.Error(), "at byte") {
+		t.Errorf("NewStore() error = %v, want the byte offset and no input name", err)
+	}
+}

@@ -92,7 +92,14 @@ type importRequest struct {
 	// identityProvider is the block's organization provider, nil when it names none.
 	identityProvider *IdentityProvider
 	servers          []*Server
-	notes            []importNote
+	// positions is each server's one-based place in the paste, parallel to servers, which are in name order.
+	positions []int
+	notes     []importNote
+}
+
+func (req *importRequest) addServer(sv *Server, position int) {
+	req.servers = append(req.servers, sv)
+	req.positions = append(req.positions, position)
 }
 
 type pasteIdentityProvider struct {
@@ -263,11 +270,11 @@ func parseSingleServer(doc map[string]json.RawMessage, raw json.RawMessage, root
 	if strings.TrimSpace(named.Name) == "" {
 		return nil, errors.New(`missing "name": paste an "mcpServers" block, or a single server object with a name`)
 	}
-	sv, err := translateServer(named.Name, root.pos("name"), root, doc, raw, req)
+	sv, err := translateServer(named.Name, 1, root.pos("name"), root, doc, raw, req)
 	if err != nil {
 		return nil, err
 	}
-	req.servers = append(req.servers, sv)
+	req.addServer(sv, 1)
 	return req, nil
 }
 
@@ -286,29 +293,31 @@ func parseServerBlock(blockScope noteScope, block json.RawMessage, req *importRe
 	}
 	for _, key := range slices.Sorted(maps.Keys(entries)) {
 		at := blockScope.pos(key)
+		position := at[len(at)-1] + 1
 		var obj map[string]json.RawMessage
 		if err := json.Unmarshal(entries[key], &obj); err != nil {
-			return nil, fmt.Errorf("%smust be a JSON object", serverAt(at))
+			return nil, fmt.Errorf("%smust be a JSON object", serverAt(position))
 		}
-		sv, err := translateServer(key, at, newNoteScope(at, entries[key]), obj, entries[key], req)
+		sv, err := translateServer(key, position, at, newNoteScope(at, entries[key]), obj, entries[key], req)
 		if err != nil {
 			return nil, err
 		}
-		req.servers = append(req.servers, sv)
+		req.addServer(sv, position)
 	}
 	return req, nil
 }
 
-// translateServer builds one record; namePos is where its name sits in the paste and sc is its object. validate is
+// translateServer builds one record; position is its place in the paste (serverAt), namePos is where its name sits
+// and sc is its object. validate is
 // NOT called here: the store calls it on every record it takes, and running it twice would report the same problem
 // in two voices.
-func translateServer(rawName string, namePos []int, sc noteScope, obj map[string]json.RawMessage, raw json.RawMessage, req *importRequest) (*Server, error) {
-	name, nameErr := importName(rawName, namePos, req)
+func translateServer(rawName string, position int, namePos []int, sc noteScope, obj map[string]json.RawMessage, raw json.RawMessage, req *importRequest) (*Server, error) {
+	where := serverAt(position)
+	name, nameErr := importName(rawName, where, namePos, req)
 	if nameErr != nil {
 		return nil, nameErr
 	}
 	sc.server = name
-	where := serverAt(namePos)
 	if keyErr := classifyKeys(where, sc, obj, pasteServerKeys, pasteServerIgnored, req); keyErr != nil {
 		return nil, keyErr
 	}
@@ -461,12 +470,13 @@ func prewarmFor(spec *pasteServer, command string) bool {
 
 // importName maps a block key (or a single object's "name") onto a name the store will accept. An adjustment is
 // REPORTED rather than made silently: the name becomes the agent's tool prefix, so a user whose README said one thing
-// and whose tool list says another needs to be told. namePos is where the name sits in the paste.
-func importName(raw string, namePos []int, req *importRequest) (string, error) {
+// and whose tool list says another needs to be told. where names the server (serverAt); namePos is where the name
+// sits in the paste.
+func importName(raw, where string, namePos []int, req *importRequest) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	clean := sanitizeName(trimmed)
 	if clean == "" {
-		return "", fmt.Errorf("%sname needs at least one letter", serverAt(namePos))
+		return "", fmt.Errorf("%sname needs at least one letter", where)
 	}
 	if clean != trimmed {
 		req.notes = append(req.notes, importNote{
@@ -656,11 +666,8 @@ func deref(p *string) string {
 	return *p
 }
 
-// serverAt names a pasted server by its position among its block's servers, never by its name: a paste is untrusted
-// text, and a name may be a token pasted in the wrong place. at is the server's position path from the paste's root.
-func serverAt(at []int) string {
-	if len(at) == 0 {
-		return "server: "
-	}
-	return fmt.Sprintf("server %d: ", at[len(at)-1]+1)
+// serverAt names a pasted server by its one-based position among its block's servers, never by its name: a paste is
+// untrusted text, and a name may be a token pasted in the wrong place.
+func serverAt(position int) string {
+	return fmt.Sprintf("server %d: ", position)
 }

@@ -77,6 +77,29 @@ func TestWireToolsEngineBootsOverAnInvalidManifestAndSaysWhy(t *testing.T) {
 	}
 }
 
+func TestWireToolsEngine_AMistypedToolIsRefusedWithoutItsName(t *testing.T) {
+	configDir, toolsDir := fitTree(t)
+	doc := `{"version":2,"tools":{"ghp_s3cr3tTool":"x"}}`
+	if err := os.WriteFile(filepath.Join(configDir, "tools.json"), []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logs := captureDefaultLogger(t)
+
+	tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, testRuntime(t), nil)
+	if err != nil {
+		t.Fatalf("a tools.json toolbelt refuses stopped the boot: %v", err)
+	}
+	t.Cleanup(tools.Close)
+
+	_, reason := tools.Engine()
+	if reason == nil || !strings.Contains(reason.Error(), "at byte") || strings.Contains(reason.Error(), "s3cr3t") {
+		t.Errorf("Engine() reason = %v, want the byte offset and no tool name", reason)
+	}
+	if len(loggedManifestRefusals(t, logs)) != 1 || strings.Contains(logs.String(), "s3cr3t") {
+		t.Errorf("logs = %s, want one refusal and no tool name", logs.String())
+	}
+}
+
 func TestWireToolsEngineBootsOverAnUnreadableManifest(t *testing.T) {
 	configDir, toolsDir := fitTree(t)
 	if err := os.Mkdir(filepath.Join(configDir, "tools.json"), 0o750); err != nil {

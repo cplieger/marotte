@@ -63,7 +63,7 @@ func (s *Store) load() error {
 		return nil
 	}
 	s.unreadable = unreadable
-	s.held = make(map[string]bool, len(unreadable))
+	s.held = make(map[string]int, len(unreadable))
 	owned := s.serverKeys()
 	for i, entry := range unreadable {
 		name, named := heldName(entry)
@@ -73,7 +73,7 @@ func (s *Store) load() error {
 		case !named:
 			s.orphanCheck = owned
 		case !owned[nameKey(name)]:
-			s.held[name] = true
+			s.held[name] = errs[i].position
 		}
 	}
 	s.copyAside(raw)
@@ -153,7 +153,7 @@ func (s *Store) holdOrphans(file json.RawMessage) {
 	current := s.serverKeys()
 	for name := range objectOrEmpty(file) {
 		if key := nameKey(name); !s.orphanCheck[key] && !current[key] {
-			s.held[name] = true
+			s.held[name] = 0
 		}
 	}
 	s.orphanCheck = nil
@@ -170,11 +170,16 @@ func (s *Store) heldNameErr(name string) error {
 		}
 	}
 	key := nameKey(name)
-	for held := range s.held {
-		if nameKey(held) == key {
-			return fmt.Errorf("%w: %q may belong to an entry of marotte's mcp.json that could not be read. Fix or delete that entry in the file, then restart marotte",
-				errNameConflict, held)
+	for held, position := range s.held {
+		if nameKey(held) != key {
+			continue
 		}
+		entry := "an entry of marotte's mcp.json whose name could not be read"
+		if position > 0 {
+			entry = fmt.Sprintf("entry %d of marotte's mcp.json, which could not be read", position)
+		}
+		return fmt.Errorf("%w: the name may belong to %s. Fix or delete that entry in the file, then restart marotte",
+			errNameConflict, entry)
 	}
 	return nil
 }

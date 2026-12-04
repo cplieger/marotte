@@ -1,6 +1,9 @@
 package mcp
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -48,4 +51,62 @@ func TestLoad_AnInvalidStoredIssuerLogsNoValue(t *testing.T) {
 	logs := captureSlog(t)
 	openSeeded(t, dir, kas)
 	assertLoadLogValueFree(t, logs.String(), "identity provider is unreadable", "issuer")
+}
+
+// An import refused for a name conflict names the pasted server by its paste position and a held entry by its
+// mcp.json position, never by the name.
+func TestImport_ANameConflictIsReportedByPositionOnly(t *testing.T) {
+	paste := json.RawMessage(`{"mcpServers":{"ok":{"command":"c-ok"},"` + loadMarker + `":{"command":"different"}}}`)
+	t.Run("stored", func(t *testing.T) {
+		s, mux := newRoutedStore(t)
+		if _, err := s.Create(t.Context(), &Server{Name: loadMarker, Transport: TransportStdio, Command: "c1", Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		logs := captureSlog(t)
+		rec := doJSON(t, mux, http.MethodPost, "/api/mcp/import", paste)
+		assertConflictValueFree(t, rec, logs.String(), "server 2")
+	})
+	t.Run("held", func(t *testing.T) {
+		record := `{"version":1,"servers":[
+{"id":"aaaa","name":"one","transport":"stdio","command":"c1","enabled":true},
+{"id":"bbbb","name":"` + loadMarker + `","transport":"stdio","command":"cb","args":"x","enabled":true}]}`
+		dir, kas := seedStoreDir(t, record, "")
+		s := openSeeded(t, dir, kas)
+		mux := http.NewServeMux()
+		s.RegisterRoutes(mux)
+		logs := captureSlog(t)
+		rec := doJSON(t, mux, http.MethodPost, "/api/mcp/import", paste)
+		assertConflictValueFree(t, rec, logs.String(), "server 2", "entry 2 of marotte's mcp.json")
+	})
+}
+
+func assertConflictValueFree(t *testing.T, rec *httptest.ResponseRecorder, logs string, wants ...string) {
+	t.Helper()
+	body := rec.Body.String()
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 (body %s)", rec.Code, body)
+	}
+	if !strings.Contains(logs, "name conflict") {
+		t.Errorf("no Debug record of the conflict:\n%s", logs)
+	}
+	for _, out := range []string{body, logs} {
+		if strings.Contains(out, loadMarker) {
+			t.Errorf("the conflict quotes the server name: %s", out)
+		}
+		for _, w := range wants {
+			if !strings.Contains(out, w) {
+				t.Errorf("the conflict lacks %q: %s", w, out)
+			}
+		}
+	}
+}
+
+// Servers are taken in name order; a refusal still names the one it is about by its place in the paste.
+func TestImport_ARefusalNamesThePastePositionNotTheNameOrder(t *testing.T) {
+	_, mux := newRoutedStore(t)
+	rec := doJSON(t, mux, http.MethodPost, "/api/mcp/import",
+		json.RawMessage(`{"mcpServers":{"zeta":{"command":"c"},"alpha":{"url":"ftp://example.test/mcp"}}}`))
+	if body := rec.Body.String(); rec.Code != http.StatusBadRequest || !strings.Contains(body, "server 2:") {
+		t.Errorf("import = %d %s, want a 400 naming server 2", rec.Code, body)
+	}
 }

@@ -181,10 +181,11 @@ type Store struct {
 	// write rather than captured at construction, because the user changes it
 	// while the store is alive.
 	waitForReady func(context.Context) (waitForReady, readable bool)
-	// held names the KAS mcpServers keys the unreadable record entries may own (renderServersKey).
-	// It and orphanCheck are written by load and on the write turn (holdOrphans), and read only on
-	// it or before New returns, so without mu.
-	held map[string]bool
+	// held maps the KAS mcpServers keys the unreadable record entries may own (renderServersKey) to
+	// the one-based mcp.json position of the entry, 0 for a key held for an entry whose name does not
+	// read (holdOrphans). It and orphanCheck are written by load and on the write turn, and read only
+	// on it or before New returns, so without mu.
+	held map[string]int
 	// orphanCheck is non-nil while an unreadable entry whose name does not read waits for the
 	// first readable KAS file (holdOrphans): the nameKey of every server load read.
 	orphanCheck map[string]bool

@@ -76,9 +76,15 @@ func TestStart_HeldStderrIsReleasedOnceInitializeAnswers(t *testing.T) {
 	}
 }
 
-// A heap limit over a malformed NODE_OPTIONS refuses the start before kiro-cli runs, so Node never echoes the option.
-// Not parallel: it sets an environment variable.
+// A malformed NODE_OPTIONS refuses the start before kiro-cli runs, with or without a heap limit, so Node never echoes
+// the option. Not parallel: it sets an environment variable.
 func TestStart_AMalformedNodeOptionsRefusesTheStartBeforeSpawning(t *testing.T) {
+	for name, heap := range map[string]int{"heap limit": 1024, "no heap limit": 0} {
+		t.Run(name, func(t *testing.T) { startOverMalformedNodeOptions(t, heap) })
+	}
+}
+
+func startOverMalformedNodeOptions(t *testing.T, heapMiB int) {
 	const inherited = `--max-old-space-size=ghp_s3cr3t`
 	t.Setenv(nodeOptionsVar, inherited)
 	logs := capture.Default(t)
@@ -91,9 +97,9 @@ func TestStart_AMalformedNodeOptionsRefusesTheStartBeforeSpawning(t *testing.T) 
 	}
 	e := NewEngine(cli, dir)
 	t.Cleanup(e.Stop)
-	err := e.Start(context.Background(), &marotte.EngineOpts{Lifetime: context.Background(), HeapMiB: 1024})
+	err := e.Start(context.Background(), &marotte.EngineOpts{Lifetime: context.Background(), HeapMiB: heapMiB})
 	if err == nil {
-		t.Fatal("Start over a malformed NODE_OPTIONS with a heap limit = nil, want a refusal")
+		t.Fatalf("Start over a malformed NODE_OPTIONS with HeapMiB %d = nil, want a refusal", heapMiB)
 	}
 	if !strings.Contains(err.Error(), nodeOptionsVar) || strings.Contains(err.Error(), "s3cr3t") {
 		t.Errorf("Start() error = %q, want it to name %s without its value", err, nodeOptionsVar)

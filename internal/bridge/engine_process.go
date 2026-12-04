@@ -327,16 +327,21 @@ func kasLogLevelEnv(debug bool) []string {
 
 const nodeOptionsVar = "NODE_OPTIONS"
 
+// nodeOptionsRefusal refuses the start over a NODE_OPTIONS value Node would refuse too: Node's own refusal, on
+// kiro-cli's stderr, quotes the option.
+func nodeOptionsRefusal(err error) error {
+	return fmt.Errorf("the engine cannot start because %s is malformed (%w); fix the variable", nodeOptionsVar, err)
+}
+
 // withHeapLimit rewrites env's NODE_OPTIONS to carry mib (nodeopts.WithHeapLimit). A malformed inherited value refuses
-// the start: Node would refuse it too, and its refusal quotes the option. mib 0 returns env unchanged.
+// the start (nodeOptionsRefusal). mib 0 returns env unchanged.
 func withHeapLimit(env []string, mib int) ([]string, error) {
 	if mib == 0 {
 		return env, nil
 	}
 	composed, err := nodeopts.WithHeapLimit(nodeOptionsOf(env), mib)
 	if err != nil {
-		return nil, fmt.Errorf("the engine memory limit cannot be applied because %s is malformed (%w); "+
-			"fix the variable, or set the limit to 0", nodeOptionsVar, err)
+		return nil, nodeOptionsRefusal(err)
 	}
 	out := slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, nodeOptionsVar+"=") })
 	return append(out, nodeOptionsVar+"="+composed), nil
@@ -345,15 +350,17 @@ func withHeapLimit(env []string, mib int) ([]string, error) {
 // heapLimitEnv applies mib to the engine's node. With the launcher (nodeArgs non-nil) the limit goes on node's argv
 // through kasnode.HeapLimitVar, so the programs the agent runs, which inherit NODE_OPTIONS, keep their own heap.
 // Without it kiro-cli starts node itself, and NODE_OPTIONS is the only way in; so too when NODE_OPTIONS carries a
-// heap percentage, which V8 ranks above any size flag, or cannot be read.
+// heap percentage, which V8 ranks above any size flag. A malformed NODE_OPTIONS refuses the start whatever mib is.
 func heapLimitEnv(env, nodeArgs []string, mib int) (outEnv, outArgs []string, err error) {
+	pct, pctErr := nodeopts.SetsHeapPercentage(nodeOptionsOf(env))
+	if pctErr != nil {
+		return nil, nil, nodeOptionsRefusal(pctErr)
+	}
 	if mib == 0 {
 		return env, nodeArgs, nil
 	}
-	if nodeArgs != nil {
-		if pct, pctErr := nodeopts.SetsHeapPercentage(nodeOptionsOf(env)); pctErr == nil && !pct {
-			return append(env, kasnode.HeapLimitVar+"="+strconv.Itoa(mib)), append(nodeArgs, kasnode.HeapLimitArg(mib)), nil
-		}
+	if nodeArgs != nil && !pct {
+		return append(env, kasnode.HeapLimitVar+"="+strconv.Itoa(mib)), append(nodeArgs, kasnode.HeapLimitArg(mib)), nil
 	}
 	outEnv, err = withHeapLimit(env, mib)
 	return outEnv, nodeArgs, err

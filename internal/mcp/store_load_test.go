@@ -246,7 +246,7 @@ func TestNames_AHeldNameIsRefused(t *testing.T) {
 			return err
 		}},
 		{name: "import", do: func(t *testing.T, s *Store) error {
-			_, err := s.importServers(t.Context(), &importRequest{servers: []*Server{stdio("bad", "new")}})
+			_, err := s.importServers(t.Context(), importOf(stdio("bad", "new")))
 			return err
 		}},
 	} {
@@ -283,7 +283,7 @@ func TestNames_AnOrphanKeyIsRefusedBeforeTheFirstReadableKASFile(t *testing.T) {
 			return err
 		}},
 		{name: "import", do: func(t *testing.T, s *Store) error {
-			_, err := s.importServers(t.Context(), &importRequest{servers: []*Server{{Name: "orphan", Transport: TransportStdio, Command: "new", Enabled: true}}})
+			_, err := s.importServers(t.Context(), importOf(&Server{Name: "orphan", Transport: TransportStdio, Command: "new", Enabled: true}))
 			return err
 		}},
 	} {

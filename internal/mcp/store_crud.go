@@ -191,8 +191,8 @@ func (s *Store) importServers(ctx context.Context, req *importRequest) ([]import
 	before, beforeIDP, beforeHeld := s.servers, s.identityProvider, s.heldIdentityProvider
 	results := make([]importResult, 0, len(req.servers))
 	created := 0
-	for _, sv := range req.servers {
-		res, err := s.importOneLocked(sv, now)
+	for i, sv := range req.servers {
+		res, err := s.importOneLocked(sv, req.positions[i], now)
 		if err != nil {
 			s.servers = before
 			s.mu.Unlock()
@@ -261,32 +261,35 @@ func validateImport(req *importRequest) error {
 	}
 	seen := make(map[string]int, len(in))
 	for i, sv := range in {
+		at := req.positions[i]
 		if err := validate(sv); err != nil {
-			return fmt.Errorf("server %d: %w", i+1, err)
+			return fmt.Errorf("%s%w", serverAt(at), err)
 		}
 		key := nameKey(sv.Name)
-		if first, dup := seen[key]; dup {
-			return fmt.Errorf("servers %d and %d: the paste %w", first, i+1, errImportDuplicate)
+		if other, dup := seen[key]; dup {
+			return fmt.Errorf("servers %d and %d: the paste %w", min(other, at), max(other, at), errImportDuplicate)
 		}
-		seen[key] = i + 1
+		seen[key] = at
 	}
 	return nil
 }
 
 // importOneLocked appends one entry, or reports that the stored record already
-// says the same thing. Caller must hold the write lock.
-func (s *Store) importOneLocked(sv *Server, now int64) (importResult, error) {
+// says the same thing. position is sv's place in the paste, which a refusal
+// names instead of the name (serverAt). Caller must hold the write lock.
+func (s *Store) importOneLocked(sv *Server, position int, now int64) (importResult, error) {
 	if existing := s.findByNameLocked(sv.Name); existing != nil {
 		if !sameSpec(existing, sv) {
 			return importResult{}, fmt.Errorf(
-				"%w. %q is configured with a different command or url. Rename the entry or edit the existing integration",
-				errNameConflict, existing.Name,
+				"%s%w. The integration stored under that name has a different command or url. "+
+					"Rename the entry or edit the existing integration",
+				serverAt(position), errNameConflict,
 			)
 		}
 		return importResult{Name: existing.Name, Outcome: importUnchanged}, nil
 	}
 	if err := s.heldNameErr(sv.Name); err != nil {
-		return importResult{}, err
+		return importResult{}, fmt.Errorf("%s%w", serverAt(position), err)
 	}
 	rec := *sv
 	rec.ID = newID()
