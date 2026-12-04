@@ -1336,7 +1336,7 @@ func TestRunAttention_ACloseRacingAReplacedWake(t *testing.T) {
 }
 
 // A second chat with its own session and bridge, launching runs too.
-func (g *attnRig) secondChat(t *testing.T, chatID marotte.ChatID, session string) *fakeBridge {
+func (g *attnRig) secondChat(t *testing.T, chatID marotte.ChatID, session string) {
 	t.Helper()
 	br := newFakeBridge()
 	br.sessionID = session
@@ -1355,7 +1355,6 @@ func (g *attnRig) secondChat(t *testing.T, chatID marotte.ChatID, session string
 	}); err != nil {
 		t.Fatalf("Setup: seed %s: %v", chatID, err)
 	}
-	return br
 }
 
 func wakesOf(t *testing.T, cs *testChatStore, chatID marotte.ChatID) int {
