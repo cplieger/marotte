@@ -37,7 +37,7 @@ afterAll(() => {
   worker.stop();
 });
 
-let slot: HTMLElement;
+let header: HTMLElement;
 let onCreated: ReturnType<typeof vi.fn<(path: string) => void>>;
 let startSpec: ReturnType<typeof vi.fn<(prompt: string, shown: string) => void>>;
 let sync: ReturnType<typeof mountNewDocButton>;
@@ -52,24 +52,24 @@ beforeEach(() => {
       return HttpResponse.json({ error: "unexpected request" }, { status: 500 });
     }),
   );
-  slot = document.createElement("div");
-  document.body.append(slot);
+  header = document.createElement("header");
+  document.body.append(header);
   onCreated = vi.fn<(path: string) => void>();
   startSpec = vi.fn<(prompt: string, shown: string) => void>();
-  sync = mountNewDocButton(slot, onCreated, startSpec);
+  sync = mountNewDocButton(header, onCreated, startSpec);
 });
 
 afterEach(() => {
   worker.resetHandlers();
   sync("memories");
-  slot.remove();
+  header.remove();
   for (const p of document.querySelectorAll(".docs-new-popover")) {
     p.remove();
   }
 });
 
 function button(): HTMLButtonElement | null {
-  return slot.querySelector<HTMLButtonElement>(".docs-new-btn");
+  return header.querySelector<HTMLButtonElement>(".docs-new-btn");
 }
 
 function openForm(tab: Parameters<typeof sync>[0]): HTMLFormElement {
@@ -151,12 +151,12 @@ describe("the New button", () => {
     }
   });
 
-  it("is a filled pill like every other page-toolbar action, and leaves the slot empty when absent", () => {
+  it("is a filled pill like every other page-toolbar action, and leaves the header empty when absent", () => {
     sync("steering");
     expect(button()?.classList.contains("action-pill")).toBe(true);
     expect(button()?.classList.contains("icon-btn")).toBe(false);
     sync("memories");
-    expect(slot.childElementCount).toBe(0);
+    expect(header.childElementCount).toBe(0);
   });
 
   it("is absent on Workflows, Memories and Powers", () => {
@@ -167,19 +167,20 @@ describe("the New button", () => {
     }
   });
 
-  it("says how to use a saved prompt beside it on Prompts, and nowhere else", () => {
+  it("says how to use a saved prompt on the line under the header on Prompts, and nowhere else", () => {
     sync("prompts");
-    const hint = slot.querySelector(".docs-new-hint");
+    const hint = document.querySelector(".docs-new-hint");
     expect(hint?.textContent).toContain("Type / in a chat and pick the prompt");
     expect(hint?.textContent).toContain("$ARGUMENTS");
-    expect(slot.firstElementChild).toBe(hint);
-    expect(slot.lastElementChild).toBe(button());
+    expect(header.nextElementSibling).toBe(hint);
+    expect(header.lastElementChild).toBe(button());
     sync("skills");
-    expect(slot.querySelector(".docs-new-hint")).toBeNull();
+    expect(document.querySelector(".docs-new-hint")).toBeNull();
     expect(button()).not.toBeNull();
     sync("prompts");
     sync("memories");
-    expect(slot.childElementCount).toBe(0);
+    expect(header.childElementCount).toBe(0);
+    expect(document.querySelector(".docs-new-hint")).toBeNull();
   });
 
   it("closes an open form when the tab changes", () => {

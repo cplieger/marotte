@@ -934,7 +934,7 @@ describe("the Hooks tab: staying current", () => {
           <button type="button" data-docs-tab="hooks"></button>
           <button type="button" data-docs-tab="workflows"></button>
         </nav>
-        <div id="docs-new-slot" class="page-toolbar"></div>
+        <header id="docs-header" class="page-header"></header>
         <div data-docs-panel="steering" class="docs-panel"></div>
         <div data-docs-panel="hooks" class="docs-panel hidden"></div>
         <div data-docs-panel="specs" class="docs-panel hidden"></div>

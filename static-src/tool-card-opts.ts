@@ -62,6 +62,24 @@ export interface BuildToolCardOpts {
   detailsOpen?: boolean;
 }
 
+/** The Memory tool's commands in kiro-cli 3.8 (its input schema's `command` enum). */
+const MEMORY_COMMANDS: ReadonlySet<unknown> = new Set(["list", "get", "add", "update", "delete"]);
+
+/** The built-in the server named, else `memory` for a call saved before the server named Memory: an unnamed,
+ *  non-MCP `other` call titled `Memory` that runs one of its commands. */
+function toolNameOf(tc: ToolCall): string {
+  if (tc.tool_name !== undefined && tc.tool_name !== "") {
+    return tc.tool_name;
+  }
+  const command = (tc.input as Record<string, unknown> | undefined)?.["command"];
+  const memory =
+    tc.kind === "other" &&
+    tc.mcp === undefined &&
+    tc.title === "Memory" &&
+    MEMORY_COMMANDS.has(command);
+  return memory ? "memory" : "";
+}
+
 /** The `BuildToolCardOpts` a domain tool call describes. Guarded assignments, not a
  *  spread, because `exactOptionalPropertyTypes` refuses `undefined` for an optional
  *  property. `chatID` is `""` for work no chat owns (a parentless run's step). */
@@ -79,8 +97,9 @@ export function toolCardOptsFor(tc: ToolCall, live: boolean, chatID = ""): Build
   if (chatID !== "") {
     opts.chatID = chatID;
   }
-  if (tc.tool_name !== undefined && tc.tool_name !== "") {
-    opts.toolName = tc.tool_name;
+  const toolName = toolNameOf(tc);
+  if (toolName !== "") {
+    opts.toolName = toolName;
   }
   if (tc.mcp !== undefined) {
     opts.mcp = tc.mcp;
