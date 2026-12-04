@@ -1,10 +1,10 @@
 package agent
 
 // A hook toggle names the exact entry the page showed, by the identity steering.HookEntryIDs gives
-// it from the file's bytes, and the server checks that identity under the file's lock both before
-// and after KAS writes the flag. KAS's setEnabled writes hooks[N] of whatever the file holds, so
-// without the check a file changed between the page's read and the click would have its other
-// entry toggled.
+// it from the file's bytes. Under the file's lock the server checks that identity before KAS
+// writes the flag, and after it checks steering.HookEntryParsedIDs, since KAS's rewrite respells
+// numbers. KAS's setEnabled writes hooks[N] of whatever the file holds, so without the checks a
+// file changed between the page's read and the click would have its other entry toggled.
 
 import (
 	"errors"
