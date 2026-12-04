@@ -57,10 +57,11 @@ var (
 	ErrUnproven             = errors.New("the folder is not proven to be on a local filesystem")
 )
 
-// fsync is a seam so a test can fail or record a sync; mountOf is one so a test can place a folder on another
+// fsync and linkat are seams so a test can fail a sync or a link; mountOf is one so a test can place a folder on another
 // mount where mount(2) is refused; bootNow is one so a test can advance CLOCK_BOOTTIME.
 var (
 	fsync   = unix.Fsync
+	linkat  = unix.Linkat
 	mountOf = mountID
 	bootNow = bootTime
 )
@@ -310,7 +311,7 @@ func publishLink(fromDir *Dir, fromName string, toDir *Dir, toName string) error
 	if err := errors.Join(validName(fromName), validName(toName)); err != nil {
 		return err
 	}
-	err := unix.Linkat(fromDir.fd, fromName, toDir.fd, toName, 0)
+	err := linkat(fromDir.fd, fromName, toDir.fd, toName, 0)
 	switch {
 	case errors.Is(err, unix.EEXIST):
 		return fmt.Errorf("%w: %s/%s", ErrExists, toDir.path, toName)
@@ -332,6 +333,36 @@ type Staged struct {
 }
 
 func (s *Staged) close() { _ = s.f.Close() }
+
+// id answers the stage's inode, which a published link shares.
+func (s *Staged) id() (FileID, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(int(s.f.Fd()), &st); err != nil {
+		return FileID{}, &fs.PathError{Op: opFstat, Path: s.f.Name(), Err: err}
+	}
+	return statID(&st), nil
+}
+
+// statOpened opens dir/name O_RDONLY|O_NOFOLLOW and fstats that one descriptor, so the mode, identity and mtime
+// it answers belong to one inode. A symlink answers ErrSymlink.
+func statOpened(dir *Dir, name string) (unix.Stat_t, error) {
+	var st unix.Stat_t
+	if err := validName(name); err != nil {
+		return st, err
+	}
+	fd, err := unix.Openat(dir.fd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ELOOP) {
+		return st, fmt.Errorf("%w: %s", ErrSymlink, dir.join(name))
+	}
+	if err != nil {
+		return st, err
+	}
+	defer unix.Close(fd)
+	if err := unix.Fstat(fd, &st); err != nil {
+		return st, &fs.PathError{Op: opFstat, Path: dir.join(name), Err: err}
+	}
+	return st, nil
+}
 
 // stage creates dir/name with O_EXCL, writes b, and syncs the file and dir.
 func stage(dir *Dir, name string, b []byte) (*Staged, error) {

@@ -189,8 +189,8 @@ func TestRemoveFinishedRun_AWorkspaceChangeUnderTheClaimRefuses(t *testing.T) {
 			if !exists(t, filepath.Join(dir, runStateFileName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
 				t.Error("the run or its step was moved")
 			}
-			if exists(t, filepath.Join(dir, runClaimName)) {
-				t.Error("the claim was left on the run")
+			if !exists(t, filepath.Join(dir, runClaimName)) {
+				t.Error("the published claim was removed; it must stay until it lapses")
 			}
 			if !trashEmpty(t, home) {
 				t.Error("the trash holds an entry")

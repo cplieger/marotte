@@ -293,6 +293,16 @@ func (s *settler) trash(base string) (*Dir, error) {
 	if root == nil {
 		return nil, fmt.Errorf("%w: %q is not an authorized root", ErrNotExclusive, base)
 	}
+	d, err := trashOf(root)
+	if err != nil {
+		return nil, err
+	}
+	s.dirs[key] = d
+	return d, nil
+}
+
+// trashOf opens the trash root of an authorized root: the root's own, or a work dir's under its .kiro.
+func trashOf(root *Dir) (*Dir, error) {
 	parent := root
 	if root.work() {
 		kiro, err := openDirAt(root, ".kiro")
@@ -302,12 +312,7 @@ func (s *settler) trash(base string) (*Dir, error) {
 		defer kiro.close()
 		parent = kiro
 	}
-	d, err := openTrash(parent, parent)
-	if err != nil {
-		return nil, err
-	}
-	s.dirs[key] = d
-	return d, nil
+	return openTrash(parent, parent)
 }
 
 func trashName(entry string, n int) string { return fmt.Sprintf("%s.%d", entry, n) }

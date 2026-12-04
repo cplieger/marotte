@@ -462,7 +462,7 @@ func validHead(e *Entry, row *Row) error {
 		return bad("version %d", row.V)
 	case row.E != e.Name:
 		return bad("entry %q", row.E)
-	case row.Op != opBegin && e.Begin.Op == "":
+	case row.Op != opBegin && row.Op != opStage && row.Op != opAbandon && e.Begin.Op == "":
 		return bad("%s before begin", row.Op)
 	case e.Closed != "" && row.Op != opStamp:
 		return bad("%s after %s", row.Op, e.Closed)
@@ -749,7 +749,7 @@ func (j *Journal) Append(row *Row) error {
 	row.V = journalVersion
 	e, known := j.entries[row.E]
 	if !known {
-		if _, ok := entryID(row.E); !ok || row.Op != opBegin {
+		if _, ok := entryID(row.E); !ok || row.Op != opBegin && row.Op != opStage {
 			return bad("%s of unknown entry %q", row.Op, row.E)
 		}
 		e = &Entry{Name: row.E, Stages: map[int]Row{}, Objects: map[int]*Object{}, Teardown: map[string]bool{}}

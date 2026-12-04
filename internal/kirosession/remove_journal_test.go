@@ -52,10 +52,11 @@ func TestRemoveFinishedRun_RecordsEveryMoveBeforeItLands(t *testing.T) {
 	if err != nil || got.Steps != 1 {
 		t.Fatalf("RemoveFinishedRun() = %+v, %v; want the run and its step removed", got, err)
 	}
-	if len(atMove) != 2 || atMove[0].Op != opBegin || atMove[1].Op != opIntent || atMove[1].Obj != objRun || !stillThere {
-		t.Fatalf("journal at the move = %+v, run dir present %v; want begin and the run's intent, the dir not yet moved", atMove, stillThere)
+	if len(atMove) != 3 || atMove[0].Op != opStage || atMove[1].Op != opBegin || atMove[2].Op != opIntent ||
+		atMove[2].Obj != objRun || !stillThere {
+		t.Fatalf("journal at the move = %+v, run dir present %v; want the claim stage, begin and the run's intent, the dir not yet moved", atMove, stillThere)
 	}
-	begin := atMove[0]
+	begin := atMove[1]
 	if len(begin.Locations) != 1 || begin.Locations[0].Bucket != "b1" || begin.Locations[0].Claim.Kind != claimOwn ||
 		begin.Locations[0].Exec.NodeID != "wf_a" || len(begin.Steps) != 1 || begin.Steps[0].ID != "sess_s1" {
 		t.Errorf("begin = %+v, want the b1 location with its own claim and execution, and the step sess_s1", begin)

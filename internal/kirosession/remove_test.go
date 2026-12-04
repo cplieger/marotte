@@ -122,6 +122,18 @@ func liveStamp() string {
 	return `{"v":1,"pid":` + strconv.Itoa(os.Getpid()) + `,"parentPid":1,"hostId":"` + hostID() + `"}`
 }
 
+// runIntentN is a one-location run removal's run intent: its claim stage is row 1.
+const runIntentN = 2
+
+// createExclusive creates path as KAS's claimMarker does, failing when any file holds the name.
+func createExclusive(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
 func trashEmpty(t *testing.T, home string) bool {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(home, trashRootName))
@@ -324,8 +336,8 @@ func TestRemoveFinishedRun_KeepRunsOnTheFreshStateUnderTheClaim(t *testing.T) {
 	if !sawClaim {
 		t.Error("Keep ran without the removal holding run.claim")
 	}
-	if exists(t, filepath.Join(runDir, runClaimName)) {
-		t.Error("the claim was not released on a keep")
+	if !exists(t, filepath.Join(runDir, runClaimName)) {
+		t.Error("the published claim was removed on a keep; it must stay until it lapses")
 	}
 	if !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
 		t.Error("a kept run's step folder was removed")
@@ -351,7 +363,7 @@ func TestRemoveFinishedRun_PreChecksBeforeTheClaim(t *testing.T) {
 		if claimed {
 			t.Error("the removal took run.claim on a run whose settlement KAS still owes, which would make that settlement fail")
 		}
-		if err := writeExclusive(filepath.Join(runDir, runClaimName), []byte(`{}`)); err != nil {
+		if err := createExclusive(filepath.Join(runDir, runClaimName)); err != nil {
 			t.Errorf("KAS's settlement claim after the refusal: %v, want it free", err)
 		}
 	})
@@ -419,52 +431,6 @@ func TestRemoveFinishedRun_ReleasesAfterTheSettledCleanup(t *testing.T) {
 	}
 }
 
-func TestRemoveFinishedRun_TakesKASsClaim(t *testing.T) {
-	t.Run("a claim older than KAS's TTL is taken over", func(t *testing.T) {
-		_, sessions := store(t)
-		runDir := writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_a", bucket: "b1", status: "failed", ended: longAgo})
-		claim := filepath.Join(runDir, runClaimName)
-		writeFile(t, claim, `{"v":1,"leaseToken":"crashed"}`)
-		setMtime(t, claim, time.Now().Add(-31*time.Second))
-
-		if _, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{}); err != nil {
-			t.Errorf("RemoveFinishedRun() error = %v, want a 31 s old claim taken over", err)
-		}
-	})
-	t.Run("a claim another process wrote while ours was held is left in place on release", func(t *testing.T) {
-		_, sessions := store(t)
-		runDir := writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_a", bucket: "b1", status: "failed", ended: longAgo})
-		claim := filepath.Join(runDir, runClaimName)
-		keep := func(RunState) (string, time.Time) {
-			writeFile(t, claim, `{"v":1,"leaseToken":"kas-took-over"}`)
-			return "kept", time.Time{}
-		}
-
-		_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{Keep: keep})
-
-		data, rErr := os.ReadFile(claim)
-		if !errors.Is(err, ErrRunKept) || rErr != nil || !strings.Contains(string(data), "kas-took-over") {
-			t.Errorf("after release: err %v, claim %q, %v; want the other process's claim untouched", err, data, rErr)
-		}
-	})
-	t.Run("our stamp names marotte", func(t *testing.T) {
-		_, sessions := store(t)
-		runDir := writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_a", bucket: "b1", status: "failed", ended: longAgo})
-		var stamp map[string]any
-		keep := func(RunState) (string, time.Time) {
-			data, _ := os.ReadFile(filepath.Join(runDir, runClaimName))
-			_ = json.Unmarshal(data, &stamp)
-			return "kept", time.Time{}
-		}
-
-		_, _ = testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{Keep: keep})
-
-		if stamp["owner"] != "marotte" || stamp["hostId"] != hostID() || stamp["leaseToken"] == "" {
-			t.Errorf("claim stamp = %v, want marotte's owner, host and a lease token", stamp)
-		}
-	})
-}
-
 func TestRemoveFinishedRun_ARemovedRunReadsAsRemoved(t *testing.T) {
 	t.Run("nothing at its name", func(t *testing.T) {
 		_, sessions := store(t)
@@ -487,7 +453,7 @@ func TestRemoveFinishedRun_ARemovedRunReadsAsRemoved(t *testing.T) {
 		runDir := writeRun(t, sessions, testWorkspace, f)
 		r := testReaper(t, sessions, testWorkspace)
 		r.settleHook = func(point string, n int) error {
-			if point == pointSource && n == 1 {
+			if point == pointSource && n == runIntentN {
 				writeFile(t, filepath.Join(runDir, runStateFileName), stateBody(f))
 			}
 			return nil
@@ -606,9 +572,10 @@ func TestTrimRunSteps_KeepsTheRunState(t *testing.T) {
 		t.Fatalf("TrimRunSteps() = %+v, %v; want both steps removed", got, err)
 	}
 	after, _ := os.ReadFile(filepath.Join(runDir, runStateFileName))
-	if string(after) != string(before) || exists(t, filepath.Join(runDir, runClaimName)) {
-		t.Error("the trim changed the run state or left its claim")
+	if string(after) != string(before) {
+		t.Error("the trim changed the run state")
 	}
+	setMtime(t, filepath.Join(runDir, runClaimName), time.Now().Add(-claimTTL-time.Second))
 	if got, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{}); err != nil || got.Steps != 0 {
 		t.Errorf("a later RemoveFinishedRun() = %+v, %v; want the run dir removed with no steps left", got, err)
 	}
@@ -625,7 +592,7 @@ func TestRemoveFinishedRun_AStepAnotherRemoverTookIsNoFailure(t *testing.T) {
 	})
 	r := testReaper(t, sessions, testWorkspace)
 	r.settleHook = func(point string, n int) error {
-		if point == pointSource && n == 1 {
+		if point == pointSource && n == runIntentN {
 			return os.RemoveAll(filepath.Join(sessions, "steps", "sess_s1"))
 		}
 		return nil

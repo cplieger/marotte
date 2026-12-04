@@ -662,6 +662,7 @@ func TestPurgeFinishedRuns_KeepsARunATabShowsThenRemovesItOnClose(t *testing.T) 
 			if code := postCloseTabOp(t, d.h, opened.Subject, "op-close"); code != http.StatusOK {
 				t.Fatalf("Setup: close_tab = %d", code)
 			}
+			d.lapseClaim(t, "wf_1")
 			d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention)
 
 			if !d.runRemoved(t, "wf_1") || d.stepExists(t, "sess_s1") {

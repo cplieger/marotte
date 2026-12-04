@@ -2,8 +2,6 @@ package kirosession
 
 import (
 	"bytes"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,10 +24,6 @@ const (
 	sessionsListName = "sessions.json"
 	stateRootKey     = "root"
 	stepSessionKey   = "sessionId"
-
-	// runClaimBudget bounds how long a removal holds KAS's run.claim before its run dir's rename: under claimTTL,
-	// after which KAS would take the claim over mid-removal.
-	runClaimBudget = 20 * time.Second
 )
 
 // removalStage names a point inside a removal where a test hook runs.
@@ -38,7 +32,9 @@ type removalStage int
 const (
 	// stageBeforeMove: a run location's intent is durable and its move has not run.
 	stageBeforeMove removalStage = iota
-	// stageClaimed: the removal holds run.claim.
+	// stageClaiming: a location's run.claim is about to be judged.
+	stageClaiming
+	// stageClaimed: the removal holds a location's run.claim.
 	stageClaimed
 )
 
@@ -162,22 +158,51 @@ func (r *Reaper) remove(workflowID string, endedBefore time.Time, opts RemoveOpt
 	if !whole && validName(opts.Bucket) != nil {
 		return counts, fmt.Errorf("%w: a trim names its bucket, not %q", ErrBadName, opts.Bucket)
 	}
-	claims, err := r.claimAll(owned)
+	name, err := NewEntryName(workflowID)
 	if err != nil {
 		return counts, err
 	}
-	defer releaseAll(claims)
-	res, fresh, steps, err := r.checkClaimed(owned, endedBefore, opts)
-	if err != nil {
-		return counts, err
+	if !r.beginSettle(name) {
+		return counts, fmt.Errorf("%w: entry %s is registered", ErrRunOwned, name)
 	}
-	if time.Since(claims[0].at) > runClaimBudget {
-		return counts, fmt.Errorf("%w: the checks outlasted the claim budget", ErrRunOwned)
+	defer r.endSettle(name)
+	d := &decision{name: name, workflowID: workflowID, bucket: opts.Bucket, whole: whole}
+	done, err := r.decide(d, owned, endedBefore, opts)
+	if err != nil && !d.committed {
+		r.abandon(name)
 	}
-	done, err := r.commit(&decision{workflowID: workflowID, owned: fresh, claims: claims, steps: steps, bucket: opts.Bucket, whole: whole})
-	done.State, done.UnsettledCleanup = res.State, res.UnsettledCleanup
 	done.Foreign, done.Unproved = counts.Foreign, counts.Unproved
 	return done, err
+}
+
+// decide claims every owned location, re-judges them under the claims and commits. Each claim stays where it
+// was taken whatever the answer: it leaves with its run dir or lapses after KAS's TTL.
+func (r *Reaper) decide(d *decision, owned []ownedLoc, endedBefore time.Time, opts RemoveOptions) (RunRemoval, error) {
+	handles, claims, err := r.claimAll(d.name, owned)
+	defer closeHandles(handles)
+	defer closeClaims(claims)
+	if err != nil {
+		return RunRemoval{}, err
+	}
+	res, fresh, steps, err := r.checkClaimed(owned, claims, endedBefore, opts)
+	if err != nil {
+		return RunRemoval{}, err
+	}
+	if eerr := ensureAll(claims); eerr != nil {
+		return RunRemoval{}, eerr
+	}
+	d.owned, d.claims, d.steps = fresh, claims, steps
+	done, err := r.commit(d, handles)
+	done.State, done.UnsettledCleanup = res.State, res.UnsettledCleanup
+	return done, err
+}
+
+// abandon closes an entry that recorded only claim stages, freeing them; an entry with no row is left alone.
+func (r *Reaper) abandon(name string) {
+	var rep SettleReport
+	if err := r.settleEntry(name, &rep); err != nil {
+		slog.Warn("run retention: a refused removal's claim stages could not be closed; the next pass retries them", "entry", name, "error", err)
+	}
 }
 
 // locateRun answers the run's state directories, or ErrRunRemoved or ErrRunAbsent when none holds it.
@@ -204,55 +229,50 @@ func (r *Reaper) locateRun(workflowID string) ([]runLoc, error) {
 	return nil, ErrRunAbsent
 }
 
-// heldClaim is a run.claim the removal took; release puts it down unless the run dir's rename carried it away.
-type heldClaim struct {
-	at         time.Time
-	dir, token string
-	held       bool
-}
-
-func (r *Reaper) claim(dir string) (*heldClaim, error) {
-	token, err := takeClaim(dir)
+// claimAll claims every owned location in order under removeMu, after the authority and the journal check.
+func (r *Reaper) claimAll(entry string, owned []ownedLoc) ([]locHandle, []*heldClaim, error) {
+	r.removeMu.Lock()
+	defer r.removeMu.Unlock()
+	if err := r.authority(r.workDirs()...); err != nil {
+		return nil, nil, err
+	}
+	if err := r.journal.Err(); err != nil {
+		return nil, nil, err
+	}
+	handles, err := r.locHandles(owned)
 	if err != nil {
-		return nil, err
+		return handles, nil, err
 	}
-	if r.hook != nil {
-		r.hook(stageClaimed)
-	}
-	return &heldClaim{at: time.Now(), dir: dir, token: token, held: true}, nil
-}
-
-func (c *heldClaim) release() {
-	if c.held {
-		releaseClaim(c.dir, c.token)
-	}
-}
-
-// claimAll claims every owned location in order; on a refusal it puts down the claims already taken.
-func (r *Reaper) claimAll(owned []ownedLoc) ([]*heldClaim, error) {
 	claims := make([]*heldClaim, 0, len(owned))
 	for i := range owned {
-		c, err := r.claim(owned[i].dir)
+		if r.hook != nil {
+			r.hook(stageClaiming)
+		}
+		wf, err := openDirAt(handles[i].dir, owned[i].state.WorkflowID)
 		if err != nil {
-			releaseAll(claims)
-			return nil, err
+			return handles, claims, fmt.Errorf("%w: %s moved: %w", ErrRunOwned, owned[i].dir, err)
+		}
+		c, err := r.takeClaim(entry, handles[i], wf)
+		if err != nil {
+			wf.close()
+			return handles, claims, err
 		}
 		claims = append(claims, c)
+		if r.hook != nil {
+			r.hook(stageClaimed)
+		}
 	}
-	return claims, nil
+	return handles, claims, nil
 }
 
-func releaseAll(claims []*heldClaim) {
-	for _, c := range claims {
-		c.release()
-	}
-}
-
-// checkClaimed re-reads every owned location under its claim, refuses when one no longer proves itself this
-// workspace's, re-judges them, runs the caller's keep set on each fresh state, and answers the step ids to remove.
-func (r *Reaper) checkClaimed(owned []ownedLoc, endedBefore time.Time, opts RemoveOptions) (RunRemoval, []ownedLoc, []StepRef, error) {
+// checkClaimed re-reads every owned location under its claim, refuses when the claim changed or the location no
+// longer proves itself this workspace's, re-judges them, runs the caller's keep set on each fresh state, and answers the step ids to remove.
+func (r *Reaper) checkClaimed(owned []ownedLoc, claims []*heldClaim, endedBefore time.Time, opts RemoveOptions) (RunRemoval, []ownedLoc, []StepRef, error) {
 	fresh := make([]ownedLoc, 0, len(owned))
 	for i := range owned {
+		if err := claims[i].holds(); err != nil {
+			return RunRemoval{}, nil, nil, fmt.Errorf("%w: its claim changed: %w", ErrRunOwned, err)
+		}
 		o, class, err := r.classifyLoc(owned[i].runLoc)
 		switch class {
 		case classForeign:
@@ -447,76 +467,6 @@ func readState(dir string) (s RunState, mod time.Time, data []byte, err error) {
 	s.WorkflowID = filepath.Base(dir)
 	s.EndedAt = laterOf(s.EndedAt, info.ModTime())
 	return s, info.ModTime(), data, nil
-}
-
-// takeClaim creates dir's run.claim exclusively, as KAS's claimMarker does: a held claim refuses every KAS
-// mutation of the run from any client (retry, resume, update, delete, settlement). A claim younger than claimTTL
-// answers ErrRunOwned; an older one is taken over by KAS's own rename-then-delete.
-func takeClaim(dir string) (token string, err error) {
-	var raw [16]byte
-	if _, rErr := rand.Read(raw[:]); rErr != nil {
-		return "", rErr
-	}
-	token = hex.EncodeToString(raw[:])
-	stamp, err := json.Marshal(map[string]any{
-		"v": 1, "pid": os.Getpid(), "hostId": hostID(), "owner": "marotte", "leaseToken": token,
-	})
-	if err != nil {
-		return "", err
-	}
-	path := filepath.Join(dir, runClaimName)
-	for attempt := range 2 {
-		err = writeExclusive(path, stamp)
-		if !errors.Is(err, fs.ErrExist) {
-			return token, err
-		}
-		if attempt > 0 || claimLive(path, time.Now()) {
-			break
-		}
-		stale := path + "." + token
-		if rErr := os.Rename(path, stale); rErr == nil {
-			_ = os.Remove(stale)
-		}
-	}
-	return "", fmt.Errorf("%w: a live run.claim", ErrRunOwned)
-}
-
-func writeExclusive(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return err
-	}
-	_, wErr := f.Write(data)
-	if cErr := f.Close(); wErr == nil {
-		wErr = cErr
-	}
-	if wErr != nil {
-		_ = os.Remove(path)
-	}
-	return wErr
-}
-
-// releaseClaim releases dir's run.claim as KAS does: rename it aside, delete it only while it still carries token,
-// and put back a claim another process took over meanwhile.
-func releaseClaim(dir, token string) {
-	path := filepath.Join(dir, runClaimName)
-	aside := path + ".release." + token
-	if err := os.Rename(path, aside); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			slog.Warn("kirosession: release a run claim", "path", path, "error", err)
-		}
-		return
-	}
-	var st struct {
-		LeaseToken string `json:"leaseToken"`
-	}
-	if data, err := os.ReadFile(aside); err == nil && json.Unmarshal(data, &st) == nil && st.LeaseToken == token {
-		_ = os.Remove(aside)
-		return
-	}
-	if err := os.Rename(aside, path); err != nil {
-		slog.Warn("kirosession: restore another process's run claim", "path", path, "error", err)
-	}
 }
 
 // removableSteps answers the owned locations' step session ids, each with the indexes of the locations naming it:

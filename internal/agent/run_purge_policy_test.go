@@ -132,6 +132,16 @@ func (d *diskRig) runRemoved(t *testing.T, id string) bool {
 	return err != nil || !info.IsDir()
 }
 
+// lapseClaim ages the run.claim a kept or trimmed run's removal left at id past KAS's TTL, as the time before the
+// next pass would: a published claim is never removed, it lapses.
+func (d *diskRig) lapseClaim(t *testing.T, id string) {
+	t.Helper()
+	at := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(filepath.Join(d.runDir(id), "run.claim"), at, at); err != nil {
+		t.Fatalf("Setup: lapse the claim: %v", err)
+	}
+}
+
 func (d *diskRig) stepExists(t *testing.T, id string) bool {
 	t.Helper()
 	_, err := os.Stat(d.stepDir(id))

@@ -720,6 +720,7 @@ func TestPruneStepLogs_TrimsARunOnceItsTabCloses(t *testing.T) {
 		t.Fatalf("Setup: close_tab = %d", code)
 	}
 	p.advance(pruneCooldown)
+	p.lapseClaim(t, "wf_1")
 	p.samples(t, stepBucket, 25, 1000, p.now)
 	p.evaluate(t)
 
