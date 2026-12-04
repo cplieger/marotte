@@ -87,17 +87,31 @@ function notify(id: string): void {
   movedOf(id).value++;
 }
 
-/** Which statement is newest and valid on `id`, and what it says: "" when none is. Every resident seat counts, since
- *  a seat is dropped when its turn closes. */
-function newestKey(id: string): string {
+/** The turns of a chat the Bot row counts seats for: its resident turns with no close. `store.ts` binds it, so the
+ *  write snapshot reads the same set `botTurnLive` passes. */
+let openTurnsOf: (id: string) => Iterable<string> = () => [];
+
+/** Bind the open-turn set the write snapshot reads; `store.ts` binds its own, untracked. */
+export function bindOpenTurns(of: (id: string) => Iterable<string>): void {
+  openTurnsOf = of;
+}
+
+/** The newest valid statement on `id` among its frame's, its page's, the stated handshake's and the seats of
+ *  `openTurns`, and which one it is; untracked. */
+function newestOf(
+  id: string,
+  openTurns: Iterable<string>,
+): { source: string; said: Statement } | undefined {
   const hs = shared.peek();
   const r = rows.get(id);
-  let key = "";
-  let at = -1;
-  const consider = (source: string, s: Statement | undefined): void => {
-    if (s !== undefined && s.at >= hs.line && s.at > at) {
-      at = s.at;
-      key = `${source}:${String(s.busy)}`;
+  let newest: { source: string; said: Statement } | undefined;
+  const consider = (source: string, said: Statement | undefined): void => {
+    if (
+      said !== undefined &&
+      said.at >= hs.line &&
+      (newest === undefined || said.at > newest.said.at)
+    ) {
+      newest = { source, said };
     }
   };
   consider("frame", frames.get(id));
@@ -105,18 +119,30 @@ function newestKey(id: string): string {
   if (hs.statedAt !== 0) {
     consider("handshake", { busy: hs.busy.has(id), at: hs.statedAt });
   }
-  for (const [turn, seat] of r?.seats ?? []) {
-    consider(`seat ${turn}`, { busy: true, at: seat });
+  for (const turn of openTurns) {
+    const at = r?.seats.get(turn);
+    if (at !== undefined) {
+      consider(`seat ${turn}`, { busy: true, at });
+    }
   }
-  return key;
+  return newest;
 }
 
-/** Apply one write to `id`'s statements and notify its readers when the newest valid statement changes which one it
- *  is or what it says, the one rule every writer goes through. */
+/** What `id`'s readers read, through their own computation: the Bot row's newest valid statement over the bound
+ *  open turns (which one and what it says), the page's `live` as `pageSaysLive` reads it, and the latch. */
+function snapshot(id: string): string {
+  const newest = newestOf(id, openTurnsOf(id));
+  const r = rows.get(id);
+  const said = newest === undefined ? "none" : `${newest.source}:${String(newest.said.busy)}`;
+  return `${said}|${String(r?.page?.busy === true)}|${String(r?.thinking === true)}`;
+}
+
+/** Apply one mutation of `id`'s statements or latch, and notify its readers when what they read changed: the one door
+ *  every mutation goes through. */
 function write(id: string, apply: () => void): void {
-  const before = newestKey(id);
+  const before = snapshot(id);
   apply();
-  if (newestKey(id) !== before) {
+  if (snapshot(id) !== before) {
     notify(id);
   }
 }
@@ -178,12 +204,12 @@ export function noteThinking(id: string, v: boolean, at: number): boolean {
   if (r.thinking === v) {
     return false;
   }
-  r.thinking = v;
-  if (v && r.page !== undefined && r.page.at <= at) {
-    // The latch's own readers repaint on every change of value below, so the page's withdrawal needs no write.
-    delete r.page;
-  }
-  notify(id);
+  write(id, () => {
+    r.thinking = v;
+    if (v && r.page !== undefined && r.page.at <= at) {
+      delete r.page;
+    }
+  });
   return true;
 }
 
@@ -218,7 +244,7 @@ export function drawGap(at = stamp()): number {
   return shared.peek().line;
 }
 
-/** `turn` of `id` closed: its seat states nothing more. */
+/** `turn` of `id` closed or left the window: its seat states nothing more. */
 export function dropSeat(id: string, turn: string): void {
   const seats = rows.get(id)?.seats;
   if (seats?.has(turn) === true) {
@@ -228,21 +254,22 @@ export function dropSeat(id: string, turn: string): void {
 
 /** `id`'s row left the store: what the row stated (its page, seats and latch) goes with it. */
 export function forgetRow(id: string): void {
-  if (rows.delete(id)) {
-    notify(id);
+  if (rows.has(id)) {
+    write(id, () => rows.delete(id));
   }
 }
 
 /** Chat `id` was deleted, so no later row of the id inherits what anything said of it. */
 export function forgetChat(id: string): void {
-  rows.delete(id);
-  frames.delete(id);
-  if (shared.peek().busy.has(id)) {
-    const busy = new Set(shared.peek().busy);
-    busy.delete(id);
-    shared.value = { ...shared.peek(), busy };
-  }
-  notify(id);
+  write(id, () => {
+    rows.delete(id);
+    frames.delete(id);
+    if (shared.peek().busy.has(id)) {
+      const busy = new Set(shared.peek().busy);
+      busy.delete(id);
+      shared.value = { ...shared.peek(), busy };
+    }
+  });
 }
 
 /** Whether a drawn gap voided every statement on chat `id`: something was said of its own turn, and none of it is
@@ -250,13 +277,14 @@ export function forgetChat(id: string): void {
 export function voidedByGap(id: string): boolean {
   const hs = shared.peek();
   const r = rows.get(id);
+  const open = [...openTurnsOf(id)];
   const said: (number | undefined)[] = [
     frames.get(id)?.at,
     r?.page?.at,
     hs.statedAt === 0 ? undefined : hs.statedAt,
-    ...(r?.seats.values() ?? []),
+    ...open.map((turn) => r?.seats.get(turn)),
   ];
-  return newestKey(id) === "" && said.some((at) => at !== undefined && at < hs.line);
+  return newestOf(id, open) === undefined && said.some((at) => at !== undefined && at < hs.line);
 }
 
 /** The newest valid statement on chat `id` among its frames', the stated handshake's, its page's and the seats of
@@ -264,25 +292,7 @@ export function voidedByGap(id: string): boolean {
 export function newestStatement(id: string, openTurns: Iterable<string>): Statement | undefined {
   touch(shared);
   touch(movedOf(id));
-  const hs = shared.peek();
-  const r = rows.get(id);
-  const said: (Statement | undefined)[] = [frames.get(id), r?.page];
-  if (hs.statedAt !== 0) {
-    said.push({ busy: hs.busy.has(id), at: hs.statedAt });
-  }
-  for (const turn of openTurns) {
-    const at = r?.seats.get(turn);
-    if (at !== undefined) {
-      said.push({ busy: true, at });
-    }
-  }
-  let newest: Statement | undefined;
-  for (const one of said) {
-    if (one !== undefined && one.at >= hs.line && (newest === undefined || one.at > newest.at)) {
-      newest = one;
-    }
-  }
-  return newest;
+  return newestOf(id, openTurns)?.said;
 }
 
 /** Whether `id`'s page statement says live, void or not: the chat dot's read (dev's gap rule); a tracked read. */

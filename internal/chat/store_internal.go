@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,10 @@ func (s *Store) lock(chatID marotte.ChatID) *sync.Mutex {
 // Dir returns the store's base directory.
 func (s *Store) Dir() string { return s.dir }
 
+// errSwept is remove's answer for a directory that held no header and was swept: no chat was there, so it is
+// os.ErrNotExist to every caller, and the delete logs the sweep rather than a no-op.
+var errSwept = fmt.Errorf("header-less chat directory swept: %w", os.ErrNotExist)
+
 // remove deletes a chat's directory and tombstones the id (only a chat that existed). The log is
 // closed and tombstoned first, so a folding turn cannot re-create entries.jsonl under the directory
 // being unlinked. The caller must hold Lock for chatID. Returns the `chats` version minted, or ""
@@ -52,10 +57,13 @@ func (s *Store) remove(chatID marotte.ChatID) (string, error) {
 	if _, err := os.Stat(filepath.Join(dir, headerFileName)); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			// A directory with no header is not a chat; sweep whatever is there, and say so when the sweep fails.
+			if _, dirErr := os.Lstat(dir); errors.Is(dirErr, os.ErrNotExist) { //nolint:gosec,nolintlint // G703: as above
+				return "", os.ErrNotExist
+			}
 			if rmErr := os.RemoveAll(dir); rmErr != nil { //nolint:gosec,nolintlint // G703: as above
 				return "", rmErr
 			}
-			return "", os.ErrNotExist
+			return "", errSwept
 		}
 		return "", err
 	}

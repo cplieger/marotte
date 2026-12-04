@@ -552,7 +552,7 @@ func (s *Store) DeleteIf(ctx context.Context, chatID marotte.ChatID, doomed func
 
 // DeleteDoomed is DeleteIf for a close that dooms a record: a missing header leaves no record to spare, so under the
 // same lock that found it gone the header-less directory is swept, chat_deleted announced, and deleted answered. A
-// record created at the id afterwards is a new one the close never removes.
+// record created at the id afterwards is a new one the close never removes, announced after the delete.
 func (s *Store) DeleteDoomed(ctx context.Context, chatID marotte.ChatID, doomed func(*marotte.Chat) bool) (sessionChain []string, deleted bool, err error) {
 	return s.deleteIf(ctx, chatID, doomed, true)
 }
@@ -579,14 +579,20 @@ func (s *Store) deleteIf(ctx context.Context, chatID marotte.ChatID, doomed func
 	}
 	chatsVersion, rmErr := s.remove(chatID)
 	missing := errors.Is(rmErr, os.ErrNotExist)
-	m.Unlock()
 	if rmErr != nil && !missing {
+		m.Unlock()
 		return nil, false, rmErr
 	}
+	// Announced before the lock drops, as Mutate announces a create under it: a create waiting on the lock is announced
+	// after this delete, so no client drops the record it created.
 	s.broadcastDeleted(ctx, chatID, chatsVersion)
-	if missing {
+	m.Unlock()
+	switch {
+	case errors.Is(rmErr, errSwept):
+		slog.Info("chat delete: swept a header-less directory", "chat_id", chatID)
+	case missing:
 		slog.Info("chat delete: no-op on missing chat", "chat_id", chatID)
-	} else {
+	default:
 		// Read outside markDeleted's lock; a creep pattern needs no dedicated gauge.
 		s.tombMu.Lock()
 		tombCount := len(s.tombstone)

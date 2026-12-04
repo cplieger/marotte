@@ -9,6 +9,8 @@ import {
   appendEntry,
   botTurnLive,
   drawLivenessGap,
+  evictChatMessages,
+  turnLive,
   get,
   openTurn,
   setSessions,
@@ -236,6 +238,95 @@ describe("a tracked reader of the newest statement", () => {
       noteFrame("b", true);
     });
     expect(w.runs()).toBe(before);
+    w.stop();
+  });
+});
+
+// Each reader re-runs when what it reads changes, whichever statement moved: the write snapshot reads what they read.
+describe("each reader of a chat's liveness", () => {
+  function watching(read: () => boolean): {
+    readonly runs: () => number;
+    readonly stop: () => void;
+  } {
+    let runs = 0;
+    const stop = effect(() => {
+      read();
+      runs++;
+    });
+    return { runs: () => runs, stop };
+  }
+
+  function revertFrom(turn: string): Entry {
+    return {
+      id: `${turn}:revert`,
+      turn: "carrier",
+      kind: "turn_revert",
+      seq: 0,
+      ts: 0,
+      payload: { from: turn, from_n: 1, through: turn, kas_message_id: "m", cause: "rewind" },
+    };
+  }
+
+  it("re-runs the Bot row on an older idle page once an evicted window took its open turn's seat", () => {
+    setTurnOpen("b", true, stamp());
+    const olderAt = stamp();
+    asOf(stamp(), () => {
+      openTurn("b", turnOpen("t1"));
+    });
+    evictChatMessages("b");
+    const w = watching(() => live("b"));
+    const before = w.runs();
+    setTurnOpen("b", false, olderAt);
+    expect(w.runs(), "the page is the newest valid statement once the seat left").toBeGreaterThan(
+      before,
+    );
+    expect(live("b")).toBe(false);
+    w.stop();
+  });
+
+  it("re-runs the Bot row on an older idle page once a revert dropped its open turn", () => {
+    setTurnOpen("b", true, stamp());
+    const olderAt = stamp();
+    asOf(stamp(), () => {
+      openTurn("b", turnOpen("t1"));
+    });
+    appendEntry("b", revertFrom("t1"));
+    expect(get("b")?.turns.has("t1")).toBe(false);
+    const w = watching(() => live("b"));
+    const before = w.runs();
+    setTurnOpen("b", false, olderAt);
+    expect(w.runs()).toBeGreaterThan(before);
+    expect(live("b")).toBe(false);
+    w.stop();
+  });
+
+  it("re-runs the chat dot when a page that is not the newest statement turns live", () => {
+    setTurnOpen("b", false, stamp());
+    const pageAt = stamp();
+    asOf(stamp(), () => {
+      stateTurnIdle("b");
+    });
+    const s = get("b");
+    const w = watching(() => s !== undefined && turnLive(s));
+    const before = w.runs();
+    setTurnOpen("b", true, pageAt);
+    expect(w.runs(), "the dot reads the page's live, newest or not").toBeGreaterThan(before);
+    expect(s !== undefined && turnLive(s)).toBe(true);
+    w.stop();
+  });
+
+  it("re-runs the chat dot when a page that is not the newest statement is withdrawn", () => {
+    setTurnOpen("b", true, stamp());
+    const pageAt = stamp();
+    asOf(stamp(), () => {
+      stateTurnIdle("b");
+    });
+    const s = get("b");
+    const w = watching(() => s !== undefined && turnLive(s));
+    const before = w.runs();
+    notePage("b", undefined, pageAt);
+    expect(w.runs()).toBeGreaterThan(before);
+    expect(s !== undefined && turnLive(s)).toBe(false);
     w.stop();
   });
 });

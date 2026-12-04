@@ -89,6 +89,7 @@ describe("own-turn liveness has one owner", () => {
         "_resetForTest",
         "_seedForTest",
         "asOf",
+        "bindOpenTurns",
         "drawGap",
         "dropSeat",
         "forgetChat",

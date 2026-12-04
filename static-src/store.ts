@@ -3,6 +3,7 @@
 // (store-signals.ts) that are finer-grained than a per-chat version signal.
 
 import {
+  bindOpenTurns,
   dropSeat,
   drawGap,
   forgetChat,
@@ -453,6 +454,10 @@ export function evictChatMessages(chatID: string): void {
   }
   clearEntrySignals(chatID, s.turns);
   clearLiveTurnFacts(chatID);
+  // A seat leaves with its turn, so nothing counts a turn the window no longer holds.
+  for (const turn of s.turns.keys()) {
+    dropSeat(chatID, turn);
+  }
   s.turns = new Map();
   s.turn_order = [];
   s.has_more = derivedHasMore(s.turn_count, 0);
@@ -599,14 +604,25 @@ export function turnLive(s: Session): boolean {
  *  resident open turn's (as of its seat), the frames' and the stated handshake's (`turn-liveness.ts`), idle when none
  *  is valid. The only reader of those statements; the chat dot keeps `turnLive`. A tracked read. */
 export function botTurnLive(s: Session): boolean {
+  return newestStatement(s.id, openTurnIDs(s))?.busy === true;
+}
+
+/** The resident turns of `s` with no close: the seats the Bot row counts. */
+function openTurnIDs(s: Session): string[] {
   const open: string[] = [];
   for (const [turn, state] of s.turns) {
     if (state.closeAt === undefined) {
       open.push(turn);
     }
   }
-  return newestStatement(s.id, open)?.busy === true;
+  return open;
 }
+
+// Every liveness write snapshots the Bot row's read over this same set, untracked (`sessions.get` peeks).
+bindOpenTurns((id) => {
+  const s = sessions.get(id);
+  return s === undefined ? [] : openTurnIDs(s);
+});
 
 /** Whether a drawn gap left `id`'s own turn with no valid statement: its page is the one left to restate it. */
 export function livenessUnstated(id: string): boolean {
@@ -1185,6 +1201,7 @@ function applyRevert(chatID: string, s: Session, entry: Entry): void {
   if (dropped.size > 0) {
     clearEntrySignals(chatID, dropped);
     for (const id of dropped.keys()) {
+      dropSeat(chatID, id);
       s.turns.delete(id);
     }
     releaseWorkflowTakeUps(dropped.values(), turnsInOrder(s.turn_order, s.turns));

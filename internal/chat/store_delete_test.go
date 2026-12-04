@@ -1,13 +1,16 @@
 package chat
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -137,6 +140,7 @@ func TestDeleteDoomed_AMissingHeaderSweepsTheDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.reset()
+	logs := captureStoreSlog(t)
 
 	_, deleted, err := s.DeleteDoomed(t.Context(), "c1", func(*marotte.Chat) bool { return true })
 
@@ -148,5 +152,80 @@ func TestDeleteDoomed_AMissingHeaderSweepsTheDirectory(t *testing.T) {
 	}
 	if len(b.events) != 1 || b.events[0].Type != "chat_deleted" {
 		t.Errorf("events = %+v, want one chat_deleted", b.events)
+	}
+	if got := logs.String(); !strings.Contains(got, "swept a header-less directory") || strings.Contains(got, "no-op") {
+		t.Errorf("log = %q, want the sweep logged and no no-op", got)
+	}
+}
+
+// createOnDelete records the frames it is handed and, at the first chat_deleted, starts a create of the same id and
+// gives it time to run: a create that was waiting on the chat's lock.
+type createOnDelete struct {
+	s       *Store
+	mu      sync.Mutex
+	order   []marotte.EventType
+	held    bool
+	created chan error
+}
+
+func (p *createOnDelete) Broadcast(ctx context.Context, e marotte.ServerEvent) {
+	if e.Type == marotte.EventChatDeleted && p.created == nil {
+		lock := p.s.lock(e.ChatID)
+		p.held = !lock.TryLock()
+		if !p.held {
+			lock.Unlock()
+		}
+		p.created = make(chan error, 1)
+		go func() {
+			_, err := p.s.Mutate(context.WithoutCancel(ctx), e.ChatID, func(c *marotte.Chat, _ bool) bool {
+				c.Name = "new"
+				return true
+			})
+			p.created <- err
+		}()
+		time.Sleep(50 * time.Millisecond)
+	}
+	p.mu.Lock()
+	p.order = append(p.order, e.Type)
+	p.mu.Unlock()
+}
+
+// The sweep announces chat_deleted before the chat's lock drops, so a create waiting on that lock is announced after
+// it and a client applying the frames in order keeps the new record.
+func TestDeleteDoomed_AnnouncesTheSweepBeforeACreateWaitingOnTheLock(t *testing.T) {
+	s, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	probe := &createOnDelete{s: s}
+	WithBroadcaster(probe)(s)
+	dir, err := s.pathFor("c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, deleted, err := s.DeleteDoomed(t.Context(), "c1", func(*marotte.Chat) bool { return true }); !deleted || err != nil {
+		t.Fatalf("DeleteDoomed = deleted %v, %v; want deleted", deleted, err)
+	}
+	if probe.created == nil {
+		t.Fatal("no chat_deleted was announced")
+	}
+	if err := <-probe.created; err != nil {
+		t.Fatalf("the create waiting on the lock: %v", err)
+	}
+
+	if !probe.held {
+		t.Error("chat_deleted was announced after the chat's lock dropped")
+	}
+	probe.mu.Lock()
+	defer probe.mu.Unlock()
+	if want := []marotte.EventType{marotte.EventChatDeleted, marotte.EventChatCreated}; !slices.Equal(probe.order, want) {
+		t.Errorf("frames = %v, want %v", probe.order, want)
+	}
+	if c, ok := s.Get(t.Context(), "c1"); !ok || c.Name != "new" {
+		t.Errorf("the record created after the sweep = %+v, %v; want it kept", c, ok)
 	}
 }
