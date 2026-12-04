@@ -31,16 +31,15 @@
   align-items: center;
   justify-content: flex-end;
 
-  /* The button keeps the switcher's line only while each of the --docs-tabs segments keeps a
-     target inside the bar (the hit floor less the bar's inset and border on each side); under a
-     finger at phone width that fails, so the button wraps under the switcher. */
+  /* The button keeps the switcher's line only while each of the --docs-tabs visible segments
+     (docs-new.ts countDocsTabs) keeps a hit-floor target: a segment's target is its box plus half the
+     inset each side (11-page-lists.css), so n of them fill n floors plus the bar's end inset and
+     border. Under a finger at phone width that fails, so the button wraps under the switcher. */
   & > .seg-bar {
-    --docs-tabs: 9;
-
     flex: 1 1 0;
     min-inline-size: min(
       100%,
-      calc(var(--docs-tabs) * (var(--hit-floor) - var(--seg-inset) - 2px) + var(--seg-inset) + 2px)
+      calc(var(--docs-tabs) * var(--hit-floor) + var(--seg-inset) + 2 * var(--hairline))
     );
   }
 

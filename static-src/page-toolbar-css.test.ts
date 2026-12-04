@@ -1,8 +1,8 @@
 // The page chrome the Settings, Docs, Git and History pages share: ONE toolbar row (full width,
-// actions at the inline end, filled buttons), Docs' New button beside its switcher instead of a
-// row, a page switcher a rung taller than a control with a mouse, one width for a short select and
-// a small number field, and a row action that hovers in a single paint. Measured against the
-// shipped markup and stylesheet at both pointer tiers.
+// actions at the inline end, filled buttons) and none on Docs (docs-header-layout.test.ts), a page
+// switcher a rung taller than a control with a mouse, one width for a short select and a small
+// number field, and a row action that hovers in a single paint. Measured against the shipped
+// markup and stylesheet at both pointer tiers.
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 
 import indexHtml from "../static/index.html?raw";
@@ -52,16 +52,6 @@ function el<T extends HTMLElement>(sel: string): T {
 
 function rect(e: Element): DOMRect {
   return e.getBoundingClientRect();
-}
-
-/** The docs header holds no button on a tab that cannot create anything; one stands in for the creatable ones. */
-function withDocsButton(): HTMLButtonElement {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "action-pill docs-new-btn";
-  btn.innerHTML = '<svg class="ic-ui" viewBox="0 0 24 24"></svg>';
-  el("#docs-header").append(btn);
-  return btn;
 }
 
 const TOOLBARS: readonly { name: string; toolbar: string; bar: string | null }[] = [
@@ -133,65 +123,6 @@ describe.each(TIERS)("the page toolbar at the %s tier", (tier) => {
     for (const bar of ["#docs-tab-bar", "#git-tab-bar", "#settings-tab-bar"]) {
       expect(rect(el(bar)).height, bar).toBe(BAR_H[tier]);
     }
-  });
-});
-
-describe.each(TIERS)("Docs' New button at the %s tier", (tier) => {
-  const gap = (): number => parseFloat(getComputedStyle(el("#docs-view .page-shell")).rowGap);
-
-  it("sits at the switcher's inline end, filled, at a control's height", () => {
-    document.documentElement.dataset["pointer"] = tier;
-    const added = withDocsButton();
-    const header = el("#docs-header");
-    const bar = rect(el("#docs-tab-bar"));
-    const btn = rect(added);
-    expect(btn.right).toBeCloseTo(rect(header).right, 0);
-    expect(btn.left).toBeGreaterThan(bar.right);
-    expect(btn.height).toBe(BTN_H[tier]);
-    expect(btn.top + btn.height / 2).toBeCloseTo(bar.top + bar.height / 2, 0);
-    expect(getComputedStyle(added).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-    added.remove();
-  });
-
-  it("reserves nothing: without it the switcher spans the header, and the panel is one gap below either way", () => {
-    document.documentElement.dataset["pointer"] = tier;
-    const header = el("#docs-header");
-    const panel = el('[data-docs-panel="steering"]');
-    expect(rect(el("#docs-tab-bar")).width).toBeCloseTo(rect(header).width, 0);
-    const emptyTop = rect(panel).top;
-    expect(emptyTop - rect(header).bottom).toBeCloseTo(gap(), 0);
-    const added = withDocsButton();
-    expect(rect(panel).top).toBe(emptyTop);
-    added.remove();
-  });
-
-  it("the switcher's --docs-tabs is its segment count", () => {
-    document.documentElement.dataset["pointer"] = tier;
-    const bar = el("#docs-tab-bar");
-    expect(Number(getComputedStyle(bar).getPropertyValue("--docs-tabs").trim())).toBe(
-      bar.querySelectorAll("[data-docs-tab]").length,
-    );
-  });
-});
-
-describe("Docs' New button at phone width", () => {
-  afterEach(() => {
-    shell.style.width = "900px";
-  });
-
-  it("wraps under the switcher under a finger, and the panel starts one gap below the header holding it", () => {
-    document.documentElement.dataset["pointer"] = "coarse";
-    shell.style.width = "390px";
-    const added = withDocsButton();
-    const header = rect(el("#docs-header"));
-    const bar = rect(el("#docs-tab-bar"));
-    const btn = rect(added);
-    const gap = parseFloat(getComputedStyle(el("#docs-view .page-shell")).rowGap);
-    expect(btn.top).toBeGreaterThanOrEqual(bar.bottom);
-    expect(btn.right).toBeCloseTo(header.right, 0);
-    expect(btn.bottom).toBeLessThanOrEqual(header.bottom);
-    expect(rect(el('[data-docs-panel="steering"]')).top - header.bottom).toBeCloseTo(gap, 0);
-    added.remove();
   });
 });
 

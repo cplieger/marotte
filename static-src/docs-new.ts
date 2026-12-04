@@ -33,6 +33,16 @@ interface NewDocForm {
   readonly focus: HTMLElement;
 }
 
+/** Hand 28-docs.css how many segments the header's switcher shows, which decides whether the New
+ *  button fits beside it. The caller calls it again after withdrawing or restoring a segment. */
+export function countDocsTabs(header: HTMLElement): void {
+  const bar = header.querySelector<HTMLElement>(".seg-bar");
+  bar?.style.setProperty(
+    "--docs-tabs",
+    String(bar.querySelectorAll("[data-docs-tab]:not(.hidden)").length),
+  );
+}
+
 /**
  * Mount the button at the end of the page header `header`. The returned function follows the
  * active tab: the button is present only on a creatable one, the tab's usage note (when it has
@@ -67,6 +77,7 @@ export function mountNewDocButton(
     },
   });
   let releaseForm: (() => void) | undefined;
+  countDocsTabs(header);
 
   const close = (): void => {
     ctl.hide();

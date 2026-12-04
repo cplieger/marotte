@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   ICON_SUBAGENT_INTROSPECT,
   ICON_TAB_DOCS,
+  ICON_TOOL_MEMORY,
   toolIcon,
   workflowIcon,
   type WorkflowBadge,
@@ -30,7 +31,7 @@ type Want =
   | { workflow: WorkflowBadge }
   | { library: true }
   | { mcp: string }
-  // The docs page's Memories tab glyph (menu-icons.test.ts pins the pair).
+  // The sprite's Memory symbol, which the docs page's Memories tab draws too (menu-icons.test.ts).
   | { memory: true }
   // A load draws what it loaded: an MCP tool's plug, a built-in's wrench, a document its docs tab's glyph.
   | { load: "mcp" | "tool" | "skill" | "steering" };
@@ -43,7 +44,7 @@ function wantGlyph(w: Want): string {
     return ICON_TAB_DOCS;
   }
   if ("memory" in w) {
-    return toolIcon({ kind: "other", toolName: "memory" });
+    return ICON_TOOL_MEMORY;
   }
   if ("load" in w) {
     switch (w.load) {
@@ -141,6 +142,12 @@ describe("every recorded tool call draws its ruled glyph", () => {
     });
     expect(hook.glyph).toBe(toolIcon({ kind: "hook", toolName: "" }));
     expect(hook.glyph).not.toBe(toolIcon({ kind: "other", toolName: "" }));
+  });
+
+  it("a tool marotte does not know draws the wrench, clear of the Memory glyph", () => {
+    const unknown = toolIcon({ kind: "other", toolName: "not_a_tool" });
+    expect(unknown).toBe(toolIcon({ kind: "other", toolName: "" }));
+    expect(unknown).not.toBe(ICON_TOOL_MEMORY);
   });
 
   // wantGlyph reads a kind's glyph from toolIcon itself, so this pins each one clear of the wrench.

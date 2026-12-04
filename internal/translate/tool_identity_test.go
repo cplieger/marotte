@@ -198,20 +198,25 @@ func TestMCPCallIdentity(t *testing.T) {
 func TestBuiltinToolName(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
-		toolID, title, want string
+		toolID, title string
+		kind          marotte.ToolKind
+		want          string
 	}{
-		"KAS's toolId wins":                {"disclose_context", "Load skill: x", "disclose_context"},
-		"an undistinguished toolId":        {"create_diagram", "Create Diagram", ""},
-		"a known display title":            {"", "Update Workflow", "update_workflow"},
-		"an unknown title names nothing":   {"", "Kiro Powers", ""},
-		"a model-composed title":           {"", "Update the plan", ""},
-		"an inherited name is not a title": {"", "constructor", ""},
+		"KAS's toolId wins":                 {"disclose_context", "Load skill: x", marotte.ToolKindOther, "disclose_context"},
+		"an undistinguished toolId":         {"create_diagram", "Create Diagram", marotte.ToolKindOther, ""},
+		"a known display title":             {"", "Update Workflow", marotte.ToolKindOther, "update_workflow"},
+		"the Memory tool's title":           {"", "Memory", marotte.ToolKindOther, "memory"},
+		"a shell call described as Memory":  {"", "Memory", marotte.ToolKindExecute, ""},
+		"a shell call described as a title": {"", "Run Workflow", marotte.ToolKindExecute, ""},
+		"an unknown title names nothing":    {"", "Kiro Powers", marotte.ToolKindOther, ""},
+		"a model-composed title":            {"", "Update the plan", marotte.ToolKindOther, ""},
+		"an inherited name is not a title":  {"", "constructor", marotte.ToolKindOther, ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if got := builtinToolName(tc.toolID, tc.title); got != tc.want {
-				t.Errorf("builtinToolName(%q, %q) = %q, want %q", tc.toolID, tc.title, got, tc.want)
+			if got := builtinToolName(tc.toolID, tc.title, tc.kind); got != tc.want {
+				t.Errorf("builtinToolName(%q, %q, %q) = %q, want %q", tc.toolID, tc.title, tc.kind, got, tc.want)
 			}
 		})
 	}
@@ -228,6 +233,8 @@ func TestEnvelopeIdentity(t *testing.T) {
 		"the older built-in prefix":         {`{"tool_id":"builtin::update_workflow"}`, "update_workflow", nil},
 		"an aliased built-in":               {`{"tool_id":"tool::remote_web_search"}`, "web_search", nil},
 		"a remote tool not distinguished":   {`{"tool_id":"tool::remote_get_learnings"}`, "", nil},
+		"a local built-in aliased remote":   {`{"tool_id":"tool::remote_memory"}`, "", nil},
+		"the local built-in itself":         {`{"tool_id":"tool::memory"}`, "memory", nil},
 		"a bare remote prefix":              {`{"tool_id":"tool::remote_"}`, "", nil},
 		"a built-in named by toolId alone":  {`{"tool_id":"tool::disclose_context"}`, "disclose_context", nil},
 		"an undistinguished built-in":       {`{"tool_id":"tool::control_bash_process"}`, "", nil},
@@ -276,8 +283,11 @@ func TestCallIdentity_Precedence(t *testing.T) {
 			mcp: &marotte.MCPToolIdentity{ServerName: "probe", ToolName: "run_workflow"},
 		},
 		"a known title outranks the envelope": {
-			tc:   acpToolCallWire{Title: "Inspect Workflow", RawInput: envelope},
+			tc:   acpToolCallWire{Title: "Inspect Workflow", Kind: marotte.ToolKindOther, RawInput: envelope},
 			tool: "inspect_workflow",
+		},
+		"a shell call described as Memory names no built-in": {
+			tc: acpToolCallWire{Title: "Memory", Kind: marotte.ToolKindExecute, RawInput: json.RawMessage(`{"command":"ls","description":"Memory"}`)},
 		},
 		"the envelope names what the title does not": {
 			tc:  acpToolCallWire{Title: "Tool Call", RawInput: envelope},

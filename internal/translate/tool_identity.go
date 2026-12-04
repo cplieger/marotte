@@ -35,6 +35,10 @@ const (
 	remoteWrapperIDPrefix = "remote_"
 )
 
+// remoteWrappedBuiltins is every distinguished built-in KAS serves through its remote wrapper; a
+// remote_<name> id names no other one, local tools included.
+var remoteWrappedBuiltins = map[string]bool{webSearchTool: true}
+
 // remoteWrappedTool is the tool a remote-wrapper id serves, ok only for a non-empty name.
 func remoteWrappedTool(toolID string) (string, bool) {
 	name, ok := strings.CutPrefix(toolID, remoteWrapperIDPrefix)
@@ -57,18 +61,23 @@ func callIdentity(tc *acpToolCallWire) (string, *marotte.MCPToolIdentity) {
 	if mcp := mcpCallIdentity(tc.Meta.Kiro.ServerName, tc.Title); mcp != nil {
 		return "", mcp
 	}
-	if name := builtinToolName(tc.Meta.Kiro.ToolID, tc.Title); name != "" {
+	if name := builtinToolName(tc.Meta.Kiro.ToolID, tc.Title, tc.Kind); name != "" {
 		return name, nil
 	}
 	return envelopeIdentity(tc.RawInput)
 }
 
 // builtinToolName is the built-in tool KAS's toolId or display title names, "" for neither.
-func builtinToolName(toolID, title string) string {
+// KAS sends every titled built-in as kind other and titles a shell call with the model's own
+// description, so a title names a built-in only on an other frame.
+func builtinToolName(toolID, title string, kind marotte.ToolKind) string {
 	if toolID != "" {
 		if distinguishedBuiltins[toolID] {
 			return toolID
 		}
+		return ""
+	}
+	if kind != marotte.ToolKindOther {
 		return ""
 	}
 	return builtinToolByTitle[title]
@@ -134,6 +143,9 @@ func envelopeIdentity(rawInput json.RawMessage) (string, *marotte.MCPToolIdentit
 
 func envelopeBuiltin(id string) string {
 	if name, ok := remoteWrappedTool(id); ok {
+		if !remoteWrappedBuiltins[name] {
+			return ""
+		}
 		id = name
 	}
 	if !distinguishedBuiltins[id] {

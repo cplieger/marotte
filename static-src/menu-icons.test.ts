@@ -75,11 +75,6 @@ const PAIRS: readonly (readonly [
   ["docs tab Powers", 'data-docs-tab="powers"', loadIcon("overview")],
   ["docs tab Specs", 'data-docs-tab="specs"', ICON_TAB_SPEC],
   ["docs tab Workflows", 'data-docs-tab="workflows"', ICON_TAB_RUN],
-  [
-    "docs tab Memories",
-    'data-docs-tab="memories"',
-    toolIcon({ kind: "other", toolName: "memory" }),
-  ],
   // History's panes name what a chat tab and a run tab draw.
   ["history tab Chats", 'data-history-tab="chats"', ICON_TAB_CHAT],
   ["history tab Runs", 'data-history-tab="runs"', ICON_TAB_RUN],
@@ -188,5 +183,26 @@ describe("hand-authored glyphs in static/index.html", () => {
   it("keeps the introspect subagent out of the book family", () => {
     expect(inner(ICON_SUBAGENT_INTROSPECT), "the library").not.toBe(inner(ICON_TAB_DOCS));
     expect(inner(ICON_SUBAGENT_INTROSPECT), "nor the closed book").not.toBe(inner(ICON_REPO));
+  });
+});
+
+// One drawing in the page's sprite, referenced by the docs tab and by a Memory tool card alike.
+describe("the Memory glyph", () => {
+  const doc = new DOMParser().parseFromString(indexHtml, "text/html");
+
+  it("is drawn once, as the sprite's #ic-memory symbol", () => {
+    const d = [...doc.querySelectorAll("symbol#ic-memory path")].map((p) => p.getAttribute("d"));
+    expect(d.length).toBeGreaterThan(0);
+    for (const path of d) {
+      expect(indexHtml.split(`d="${path ?? ""}"`).length - 1, path ?? "").toBe(1);
+    }
+  });
+
+  it("is what the docs Memories tab and a Memory card draw, and nothing else draws it", () => {
+    expect(glyphOf('data-docs-tab="memories"')).toBe('<use href="#ic-memory"/>');
+    expect(inner(toolIcon({ kind: "other", toolName: "memory" }))).toBe('<use href="#ic-memory"/>');
+    const wrench = toolIcon({ kind: "other", toolName: "" });
+    expect(toolIcon({ kind: "other", toolName: "not_a_tool" })).toBe(wrench);
+    expect(wrench).not.toContain("ic-memory");
   });
 });

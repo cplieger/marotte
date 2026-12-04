@@ -34,7 +34,7 @@ import { paintPlaceholder } from "./skeleton.js";
 import { replaceRoute } from "./router.js";
 import { buildPath, type DocsTab } from "./route-path.js";
 import { renderRecipesPanel, setRecipeCountsListener } from "./recipes.js";
-import { mountNewDocButton } from "./docs-new.js";
+import { countDocsTabs, mountNewDocButton } from "./docs-new.js";
 import { renderMemoriesPanel, setMemoryCountsListener } from "./memories.js";
 import { loadSettings, refreshSettings } from "./persist.js";
 import type { EffectiveSettings } from "./persist.js";
@@ -420,6 +420,7 @@ function initDocsView(): void {
   });
   subscribe(memoryOff, (off) => {
     setSegmentHidden(bar, "data-docs-tab", "memories", off === true);
+    countDocsTabs(byId("docs-header"));
     if (off === true) {
       withdrawMemories();
     } else if (off === false && shownTab.peek() === "memories") {
