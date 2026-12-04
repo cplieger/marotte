@@ -45,10 +45,10 @@ const PLAN_STATUSS = ["pending", "in_progress", "completed"] as const;
 const PRESS_OUTCOMES = ["fired", "queued", "skipped", "failed"] as const;
 const PREVIEW_HINT_SOURCES = ["meta", "viewport"] as const;
 const PREVIEW_PRESETS = ["phone", "tablet", "desktop"] as const;
-const SSH_PROBLEM_CODES = ["config_unreadable", "managed_block_skipped", "recovery_needed", "key_storage_unsupported"] as const;
+const SSH_PROBLEM_CODES = ["config_unreadable", "managed_block_skipped", "recovery_needed", "key_storage_unsupported", "displaced_full"] as const;
 const PUSH_KINDS = ["agent_finished", "permission", "pr_status", "run_outcome", "sign_in", "bot_rule"] as const;
 const READ_STATES = ["ready", "unavailable"] as const;
-const SSH_REFUSAL_CODES = ["alias_taken", "hand_written", "unknown_alias", "jump_in_use", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved"] as const;
+const SSH_REFUSAL_CODES = ["alias_taken", "hand_written", "unknown_alias", "jump_in_use", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "config_too_large", "config_changed", "config_conflict", "include_missing", "config_write_failed", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved"] as const;
 const REFUSAL_CODES = ["changed", "too_large", "binary", "invalid_file_id"] as const;
 const REGISTRY_FAILURE_REASONS = ["rate_limited", "rejected", "unavailable"] as const;
 const REJECTION_NOTES = ["reason", "plan_edits"] as const;
@@ -5605,6 +5605,14 @@ export const decodeSSHProblem: Decoder<SSHProblem> = (v) => {
     const $v = own(o, "detail");
     if ($v !== undefined && $v !== null) out.detail = reqStr(o, "detail", "$.ssh_problem");
   }
+  {
+    const $v = own(o, "bytes");
+    if ($v !== undefined && $v !== null) out.bytes = reqNum(o, "bytes", "$.ssh_problem");
+  }
+  {
+    const $v = own(o, "count");
+    if ($v !== undefined && $v !== null) out.count = reqNum(o, "count", "$.ssh_problem");
+  }
   return out;
 };
 
@@ -5631,8 +5639,28 @@ export const decodeSSHRefusal: Decoder<SSHRefusal> = (v) => {
     if ($v !== undefined && $v !== null) out.status = reqOneOf(o, "status", SSH_KEY_STATUSS, "$.ssh_refusal");
   }
   {
+    const $v = own(o, "file");
+    if ($v !== undefined && $v !== null) out.file = reqStr(o, "file", "$.ssh_refusal");
+  }
+  {
+    const $v = own(o, "step");
+    if ($v !== undefined && $v !== null) out.step = reqStr(o, "step", "$.ssh_refusal");
+  }
+  {
+    const $v = own(o, "conflict_file");
+    if ($v !== undefined && $v !== null) out.conflict_file = reqStr(o, "conflict_file", "$.ssh_refusal");
+  }
+  {
+    const $v = own(o, "observed");
+    if ($v !== undefined && $v !== null) out.observed = reqStr(o, "observed", "$.ssh_refusal");
+  }
+  {
     const $v = own(o, "used_by");
     if ($v !== undefined && $v !== null) out.used_by = own(o, "used_by") === null ? [] : decodeArray(own(o, "used_by"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.ssh_refusal.used_by");
+  }
+  {
+    const $v = own(o, "surviving");
+    if ($v !== undefined && $v !== null) out.surviving = own(o, "surviving") === null ? [] : decodeArray(own(o, "surviving"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.ssh_refusal.surviving");
   }
   return out;
 };

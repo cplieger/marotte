@@ -2,13 +2,11 @@ package sshhosts
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path"
 	"regexp"
-	"strconv"
-	"strings"
+	"slices"
 
 	"golang.org/x/sys/unix"
 )
@@ -46,19 +44,29 @@ type recoveryIssue struct {
 // errMount is a subtree on another mount than .marotte, or one whose mount cannot be proved.
 var errMount = errors.New("another mount")
 
-// recoverPrivate runs start-up recovery steps 1 to 3 under the locked d. Every unlink and rename goes through fs and
-// names an entry of a directory opened beneath .marotte with no symlink and no mount crossing.
+// recoverPrivate runs start-up recovery steps 1 to 4 under the locked d. Every unlink and rename goes through fs and
+// names an entry of a directory opened beneath .marotte with no symlink and no mount crossing. The manifest is
+// validated before step 3 allocates a slot; while it is invalid no backup is moved, removed or recorded.
 func (p *privDir) recoverPrivate(d *Dir, fs fsx) []recoveryIssue {
 	r := &recovery{p: p, fs: fs}
 	r.syncPublished(d)
 	if !p.mountChecked {
 		return []recoveryIssue{{subject: privDirName, detail: detailMount}}
 	}
+	m, err := p.loadManifest()
+	if err != nil {
+		r.suspended = true
+		r.report(path.Join(privDirName, privDisplaced, manifestName), detailManifestInvalid)
+	}
+	r.rows = m.Rows
 	r.published = publishedKeyInodes(d)
 	r.walk(p.run, privRun, r.runEntry)
 	r.walk(p.tx, privTx, r.txEntry)
 	_ = fs.Fsync(int(p.run.Fd()))
 	_ = fs.Fsync(int(p.tx.Fd()))
+	if !r.suspended {
+		r.reconcile()
+	}
 	return r.issues
 }
 
@@ -67,13 +75,20 @@ type recovery struct {
 	fs        fsx
 	published map[uint64]bool
 	issues    []recoveryIssue
+	rows      []slotRow
+	// rowsChanged is a row step 3 or Reconcile added or dropped, so step 4 records the manifest.
+	rowsChanged bool
+	// suspended is an invalid manifest: step 3 keeps every transaction that holds a config and step 4 does not run.
+	suspended bool
 }
 
 func (r *recovery) report(subject, detail string) {
-	r.issues = append(r.issues, recoveryIssue{subject: subject, detail: detail})
+	issue := recoveryIssue{subject: subject, detail: detail}
+	if !slices.Contains(r.issues, issue) {
+		r.issues = append(r.issues, issue)
+	}
 }
 
-// syncPublished makes every publication rename durable before any staging it may have come from is removed.
 func (r *recovery) syncPublished(d *Dir) {
 	for _, name := range []string{keysDirName, confDirName} {
 		fd, err := unix.Openat(int(d.f.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -220,69 +235,64 @@ func (r *recovery) txEntry(parent *os.File, rel, name string) {
 	}
 	if plan.key != nil {
 		defer func() { _ = plan.key.Close() }()
-		if plan.keyPublished {
-			r.report(path.Join(subject, txKeyDir), detailUnknown)
-		} else if !r.removeDir(dir, plan.key, txKeyDir, plan.keyNames) {
-			return
-		}
 	}
-	if plan.managedNew && r.fs.Unlinkat(int(dir.Fd()), txManagedNew, 0) != nil {
+	if r.suspended && len(plan.configs) > 0 {
+		for _, c := range plan.configs {
+			r.report(path.Join(subject, c), detailInterrupted)
+		}
 		return
 	}
-	for _, c := range plan.configs {
-		slot, err := r.moveToSlot(dir, c, name)
-		if err != nil {
-			r.report(path.Join(subject, c), detailInterrupted)
-			return
-		}
-		r.report(path.Join(privDirName, privDisplaced, slot), detailInterrupted)
-	}
-	if plan.keyPublished {
+	if !r.applyTxPlan(dir, subject, name, &plan) || plan.keyPublished {
 		return
 	}
 	_ = r.fs.Fsync(int(dir.Fd()))
 	_ = r.fs.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
 }
 
-// moveToSlot moves tx/<txid>/<name> into the next free displaced slot of txid, never unlinking it: after an
-// exchange it can hold an editor's save.
-func (r *recovery) moveToSlot(tx *os.File, name, txid string) (string, error) {
-	names, err := readNames(r.p.displaced)
-	if err != nil {
-		return "", err
+// applyTxPlan removes plan's unpublished staging and moves its configs into slots; false means something stayed
+// in tx/<txid> and the directory is kept.
+func (r *recovery) applyTxPlan(dir *os.File, subject, txid string, plan *txPlan) bool {
+	if plan.key != nil {
+		if plan.keyPublished {
+			r.report(path.Join(subject, txKeyDir), detailUnknown)
+		} else if !r.removeDir(dir, plan.key, txKeyDir, plan.keyNames) {
+			return false
+		}
 	}
-	slot := fmt.Sprintf("config.%s.%d", txid, nextSlot(names, txid))
-	if err := r.fs.Renameat2(int(tx.Fd()), name, int(r.p.displaced.Fd()), slot, unix.RENAME_NOREPLACE); err != nil {
-		return "", err
+	for _, n := range plan.unpublished {
+		if r.fs.Unlinkat(int(dir.Fd()), n, 0) != nil {
+			return false
+		}
 	}
-	if err := r.fs.Fsync(int(r.p.displaced.Fd())); err != nil {
-		return slot, err
+	for _, c := range plan.configs {
+		slot, err := r.moveToSlot(dir, c, txid)
+		if err != nil {
+			r.report(path.Join(subject, c), detailInterrupted)
+			return false
+		}
+		r.report(path.Join(privDirName, privDisplaced, slot), detailInterrupted)
 	}
-	return slot, r.fs.Fsync(int(tx.Fd()))
+	return true
 }
 
-// nextSlot is one past the highest slot number txid holds in names, so a slot the person deleted is never reused.
-func nextSlot(names []string, txid string) int {
-	prefix := "config." + txid + "."
-	last := 0
-	for _, n := range names {
-		rest, ok := strings.CutPrefix(n, prefix)
-		if !ok {
-			continue
-		}
-		if v, err := strconv.Atoi(rest); err == nil && v > last && strconv.Itoa(v) == rest {
-			last = v
-		}
+// moveToSlot moves tx/<txid>/<name> into the next free displaced slot of txid ("Displaced copies", Move), never
+// unlinking it: after an exchange it can hold an editor's save.
+func (r *recovery) moveToSlot(tx *os.File, name, txid string) (string, error) {
+	row, err := r.p.moveSlot(r.fs, tx, name, txid, r.rows, originRecovery)
+	if row.Name != "" {
+		r.rows = append(r.rows, row)
+		r.rowsChanged = true
 	}
-	return last + 1
+	return row.Name, err
 }
 
 type txPlan struct {
-	key          *os.File
-	keyNames     []string
-	configs      []string
+	key      *os.File
+	keyNames []string
+	configs  []string
+	// unpublished are marotte's own staging no version of config depends on: a render, T cut short, the probe.
+	unpublished  []string
 	keyPublished bool
-	managedNew   bool
 }
 
 // classifyTx checks a transaction's entries against the tx-name table; an error means it is not marotte's whole.
@@ -302,13 +312,15 @@ func (r *recovery) classifyTx(dir *os.File, names []string) (txPlan, error) {
 				return fail(err)
 			}
 			plan.key, plan.keyNames, plan.keyPublished = k, kn, shared
-		case txManagedNew, txConfigNew, txConfigOut:
+		case txManagedNew, txConfigTmp, txProbe, txConfigNew, txConfigOut, txConfigRestore:
 			if err := r.requireRegular(dir, n); err != nil {
 				return fail(err)
 			}
-			if n == txManagedNew {
-				plan.managedNew = true
-			} else {
+			switch n {
+			case txManagedNew, txConfigTmp, txProbe:
+				plan.unpublished = append(plan.unpublished, n)
+			default:
+				// config.restore is a copy of a slot or, after exchange 2, what came back: kept either way.
 				plan.configs = append(plan.configs, n)
 			}
 		default:
@@ -396,4 +408,71 @@ func readNames(f *os.File) ([]string, error) {
 		return nil, err
 	}
 	return d.Readdirnames(-1)
+}
+
+// reconcile is start-up step 4 ("Displaced copies", Reconcile): it removes marotte's exact regular temps, gives a
+// rowless regular slot a row from its own bytes, drops the row of a slot confirmed absent, and reports every
+// other name. It never renames, links or edits a slot.
+func (r *recovery) reconcile() {
+	names, err := readNames(r.p.displaced)
+	if err != nil {
+		r.report(path.Join(privDirName, privDisplaced), detailUnknown)
+		return
+	}
+	dfd := int(r.p.displaced.Fd())
+	rowOf := make(map[string]int, len(r.rows))
+	for i := range r.rows {
+		rowOf[r.rows[i].Name] = i
+	}
+	for _, name := range names {
+		subject := path.Join(privDirName, privDisplaced, name)
+		_, _, isSlot := parseNumbered(name, "config")
+		_, _, isCopy := parseNumbered(name, "copy")
+		switch {
+		case name == manifestName:
+		case name == manifestTempName || isCopy:
+			if ok, _ := r.regularBeneath(r.p.displaced, name); !ok || r.fs.Unlinkat(dfd, name, 0) != nil {
+				r.report(subject, detailUnknown)
+			}
+		case isSlot:
+			r.reconcileSlot(name, subject, rowOf)
+		default:
+			r.report(subject, detailUnknown)
+		}
+	}
+	kept := r.rows[:0]
+	for _, row := range r.rows {
+		var st unix.Stat_t
+		if errors.Is(unix.Fstatat(dfd, row.Name, &st, unix.AT_SYMLINK_NOFOLLOW), unix.ENOENT) {
+			r.rowsChanged = true
+			continue
+		}
+		kept = append(kept, row)
+	}
+	r.rows = kept
+	if r.rowsChanged && r.p.record(r.fs, r.rows) != nil {
+		r.report(path.Join(privDirName, privDisplaced, manifestName), detailUnknown)
+	}
+}
+
+func (r *recovery) reconcileSlot(name, subject string, rowOf map[string]int) {
+	if ok, _ := r.regularBeneath(r.p.displaced, name); !ok {
+		r.report(subject, detailUnknown)
+		return
+	}
+	if i, found := rowOf[name]; found {
+		if r.rows[i].Origin == originRecovery {
+			r.report(subject, detailInterrupted)
+		}
+		return
+	}
+	row, ok := r.p.baseline(name)
+	if !ok {
+		r.report(subject, detailInterrupted)
+		return
+	}
+	rowOf[name] = len(r.rows)
+	r.rows = append(r.rows, row)
+	r.rowsChanged = true
+	r.report(subject, detailInterrupted)
 }

@@ -9,13 +9,13 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
-	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"golang.org/x/sys/unix"
 )
@@ -29,6 +29,7 @@ var (
 	// errConfigUnreadable is a config file marotte must read before writing, which is not a regular file within
 	// the size cap.
 	errConfigUnreadable = errors.New("an ssh config file is not a regular file under 256 KiB")
+	errConfigTooLarge   = errors.New("the ssh config file would be over 256 KiB")
 )
 
 // invalidError is a request refused field by field. No message echoes the refused value.
@@ -80,7 +81,9 @@ type Service struct {
 	priv     *privDir
 	// keyCache is each pair's derived status, keyed by both halves' identity.
 	keyCache map[statusCacheKey]KeyStatus
-	dir      string
+	// displacedFull is the slot usage the last Include write refused at the Bound, until one is admitted.
+	displacedFull *slotUsage
+	dir           string
 	// recovered is what start-up recovery left for the person under .marotte.
 	recovered []recoveryIssue
 	// mu serializes every write to the directory: keys, config, marotte.conf and known_hosts.
@@ -226,6 +229,11 @@ func (s *Service) view(ctx context.Context, st *state) (View, error) {
 	if s.keysUnsupported {
 		problems = append(problems, Problem{Code: ProblemKeyStorageUnsupported, Subject: keysDirName})
 	}
+	if u := s.displacedFull; u != nil {
+		problems = append(problems, Problem{
+			Code: ProblemDisplacedFull, Subject: privDirName + "/" + privDisplaced, Count: u.Count, Bytes: u.Bytes,
+		})
+	}
 	return View{Keys: keys, Hosts: hosts, Problems: problems}, nil
 }
 
@@ -272,27 +280,50 @@ func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (View, erro
 	if err != nil {
 		return View{}, err
 	}
-	if err := s.keyUsable(ctx, h.Key); err != nil {
+	if kerr := s.keyUsable(ctx, h.Key); kerr != nil {
+		return View{}, kerr
+	}
+	data, err := renderManaged(withHost(st.managed, i, &h))
+	if err != nil {
 		return View{}, err
 	}
-	hosts := slices.Clone(st.managed)
-	if i >= 0 {
-		hosts[i] = h
-	} else {
-		hosts = append(hosts, h)
+	b0, fi, err := readConfigFile(ctx, root, configName)
+	if err != nil {
+		return View{}, fmt.Errorf("%w: %s: %w", errConfigUnreadable, configName, err)
 	}
-	// The Include goes first: a marotte.conf nothing includes would be a silent no-op.
-	if err := ensureInclude(ctx, root, s.dir); err != nil {
-		if !errors.Is(err, errConfigUnreadable) {
-			s.logger.Error("ssh: config write failed", "path", configName, "error", err)
+	needInclude := !hasTopInclude(b0, s.dir)
+	if needInclude && len(includeBlock(b0)) > maxConfigBytes {
+		return View{}, &configTooLargeError{File: configName}
+	}
+	if perr := s.publishManaged(data); perr != nil {
+		return View{}, perr
+	}
+	// After the publication: an Include written first could activate an older marotte.conf.
+	if needInclude {
+		if ierr := s.writeInclude(b0, fi != nil, configMode(fi)); ierr != nil {
+			return View{}, ierr
 		}
-		return View{}, err
-	}
-	if err := s.writeManaged(ctx, root, hosts); err != nil {
-		return View{}, err
 	}
 	st = s.load(ctx, root)
 	return s.view(ctx, &st)
+}
+
+// withHost is a copy of hosts with h at index i, or appended when i is negative.
+func withHost(hosts []Host, i int, h *Host) []Host {
+	out := slices.Clone(hosts)
+	if i >= 0 {
+		out[i] = *h
+		return out
+	}
+	return append(out, *h)
+}
+
+// configMode is config's permission bits, or 0600 for the file marotte creates.
+func configMode(fi os.FileInfo) uint32 {
+	if fi == nil {
+		return 0o600
+	}
+	return uint32(fi.Mode().Perm())
 }
 
 // placeHost returns the index in st.managed a save of alias replaces, or -1 to append it.
@@ -380,12 +411,76 @@ func checkJump(alias, jump string, st *state) error {
 	return nil
 }
 
-func (s *Service) writeManaged(ctx context.Context, root *os.Root, hosts []Host) error {
-	_, err := filesafe.WriteFileInRoot(ctx, root, managedName, renderManaged(hosts),
-		filesafe.WithMode(0o600), filesafe.WithMkdirMode(0o700))
+// publishManaged runs Save step 3: data is staged as tx/<id>/marotte.conf.new and synced, renamed over
+// config.d/marotte.conf in one step, then config.d is synced. The staging is removed whatever happens.
+func (s *Service) publishManaged(data []byte) error {
+	err := s.publishManagedTx(data)
 	if err != nil {
 		s.logger.Error("ssh: managed hosts write failed", "path", managedName, "error", err)
 		return fmt.Errorf("write %s: %w", managedName, err)
+	}
+	return nil
+}
+
+func (s *Service) publishManagedTx(data []byte) error {
+	id, err := newTxID()
+	if err != nil {
+		return err
+	}
+	txfd := int(s.priv.tx.Fd())
+	if err = s.fs.Mkdirat(txfd, id, 0o700); err != nil {
+		return fmt.Errorf("mkdir tx/%s: %w", id, err)
+	}
+	defer func() {
+		_ = s.fs.Unlinkat(txfd, id, unix.AT_REMOVEDIR)
+		_ = s.fs.Fsync(txfd)
+	}()
+	tx, err := openDirAt(s.fs, s.priv.tx, id)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Close() }()
+	if err = s.fs.Fsync(txfd); err != nil {
+		return fmt.Errorf("sync tx: %w", err)
+	}
+	if err = writeSynced(s.fs, tx, txManagedNew, data, 0o600); err != nil {
+		_ = s.fs.Unlinkat(int(tx.Fd()), txManagedNew, 0)
+		return err
+	}
+	confd, err := ensurePublicDir(s.fs, s.d, confDirName)
+	if err != nil {
+		_ = s.fs.Unlinkat(int(tx.Fd()), txManagedNew, 0)
+		return err
+	}
+	defer func() { _ = confd.Close() }()
+	if err := s.fs.Renameat2(int(tx.Fd()), txManagedNew, int(confd.Fd()), path.Base(managedName), 0); err != nil {
+		_ = s.fs.Unlinkat(int(tx.Fd()), txManagedNew, 0)
+		return fmt.Errorf("publish %s: %w", managedName, err)
+	}
+	if err := s.fs.Fsync(int(confd.Fd())); err != nil {
+		return fmt.Errorf("sync %s: %w", confDirName, err)
+	}
+	return nil
+}
+
+// writeSynced creates name in dir O_EXCL with mode perm (fchmod, so the umask cannot narrow it), writes data and
+// fsyncs it.
+func writeSynced(fs fsx, dir *os.File, name string, data []byte, perm uint32) error {
+	fd, err := fs.Openat(int(dir.Fd()), name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, perm)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", name, err)
+	}
+	if err = fs.Fchmod(fd, perm); err == nil {
+		_, err = fs.Write(fd, data)
+	}
+	if err == nil {
+		err = fs.Fsync(fd)
+	}
+	if cerr := fs.Close(fd); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("write %s: %w", name, err)
 	}
 	return nil
 }
@@ -431,7 +526,11 @@ func (s *Service) removeHostLocked(ctx context.Context, alias string) error {
 	if len(usedBy) > 0 {
 		return &inUseError{Err: errJumpInUse, UsedBy: usedBy}
 	}
-	return s.writeManaged(ctx, root, slices.Delete(slices.Clone(st.managed), i, i+1))
+	data, err := renderManaged(slices.Delete(slices.Clone(st.managed), i, i+1))
+	if err != nil {
+		return err
+	}
+	return s.publishManaged(data)
 }
 
 // Hosts lists every alias ssh resolves, managed ones first, reading files only. A missing directory is none.

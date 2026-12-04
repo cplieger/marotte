@@ -136,9 +136,9 @@ export type SSHCheckCode = "ok" | "auth_refused" | "host_key_unknown" | "host_ke
 
 export type SSHKeyStatus = "usable" | "missing" | "mismatched" | "unreadable";
 
-export type SSHProblemCode = "config_unreadable" | "managed_block_skipped" | "recovery_needed" | "key_storage_unsupported";
+export type SSHProblemCode = "config_unreadable" | "managed_block_skipped" | "recovery_needed" | "key_storage_unsupported" | "displaced_full";
 
-export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "key_exists" | "key_storage_unsupported" | "key_write_failed" | "key_write_uncertain" | "key_unusable" | "config_unreadable" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved";
+export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "key_exists" | "key_storage_unsupported" | "key_write_failed" | "key_write_uncertain" | "key_unusable" | "config_unreadable" | "config_too_large" | "config_changed" | "config_conflict" | "include_missing" | "config_write_failed" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved";
 
 export type SSHScanState = "new" | "pinned" | "changed" | "revoked" | "unreachable";
 
@@ -4677,12 +4677,17 @@ export interface SSHProblem {
   code: SSHProblemCode;
   subject: string;
   detail?: string;
+  bytes?: number;
+  count?: number;
 }
 
 /**
  * Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a host removal
  * (jump_in_use); Scan is the fresh scan behind a state_moved trust; Ref and Status name key_unusable's key;
- * Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither".
+ * Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither";
+ * File is config_too_large's file, relative to ~/.ssh. An Include write refusal carries Step, the last step it
+ * completed, Surviving, every place a version of config it touched now lies, ConflictFile, the one to compare, and
+ * Observed, what config held when marotte stopped; paths are relative to ~/.ssh.
  */
 export interface SSHRefusal {
   scan?: SSHScan;
@@ -4691,7 +4696,12 @@ export interface SSHRefusal {
   visible?: string;
   ref?: string;
   status?: SSHKeyStatus;
+  file?: string;
+  step?: string;
+  conflict_file?: string;
+  observed?: string;
   used_by?: string[];
+  surviving?: string[];
 }
 
 /** Scan is the host keys one alias presented. HostPattern is the name ssh looks the host up by in known_hosts. */

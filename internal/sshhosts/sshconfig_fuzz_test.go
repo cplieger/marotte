@@ -1,6 +1,7 @@
 package sshhosts
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +18,13 @@ func FuzzParseManaged_roundtrip(f *testing.F) {
 	f.Add("Host n\n  # marotte-note: x\u202ey\n  HostName n\n  User u\n  Port 22\n  IdentityFile " + fuzzDir + "/k\n")
 	f.Fuzz(func(t *testing.T, data string) {
 		hosts, _ := parseManaged([]byte(data), fuzzDir)
-		out := renderManaged(hosts)
+		out, err := renderManaged(hosts)
+		if errors.Is(err, errConfigTooLarge) {
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 		again, skipped := parseManaged(out, fuzzDir)
 		if len(skipped) > 0 || !slices.Equal(hosts, again) {
 			t.Fatalf("round trip changed hosts:\n%+v\n%+v\nskipped %v\nrendered:\n%s", hosts, again, skipped, out)

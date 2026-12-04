@@ -18,6 +18,7 @@ var errCrash = errors.New("crashfs: process death")
 // crashOp is one change the page cache holds until the fsync of ino makes it durable: the file itself for data
 // and mode changes, the parent directory (the destination's for a rename) for an entry change.
 type crashOp struct {
+	external    func(root string)
 	kind        string
 	path, path2 string
 	data        []byte
@@ -210,6 +211,13 @@ func (c *crashFS) Unlinkat(dirfd int, name string, flags int) error {
 
 func (c *crashFS) Close(fd int) error { return (osFS{}).Close(fd) }
 
+// External runs another program's durable change (an editor's synced save) on the real tree now, and replays it
+// in its place in every PowerLoss tree.
+func (c *crashFS) External(change func(root string)) {
+	change(c.root)
+	c.record(&crashOp{kind: "external", external: change, durable: true})
+}
+
 // Pending is the indexes of the changes a power loss could drop, in the order they happened.
 func (c *crashFS) Pending() []int {
 	var out []int
@@ -260,6 +268,8 @@ func (op *crashOp) apply(root string) {
 		_ = unix.Renameat2(unix.AT_FDCWD, p, unix.AT_FDCWD, p2, op.flags)
 	case "unlink":
 		_ = unix.Unlinkat(unix.AT_FDCWD, p, int(op.flags))
+	case "external":
+		op.external(root)
 	}
 }
 

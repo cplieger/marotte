@@ -257,6 +257,94 @@ describe("key status and storage", () => {
   });
 });
 
+describe("the Include write's answers", () => {
+  async function saveAnswering(status: number, body: unknown): Promise<string> {
+    await load({ keys: [key()] });
+    on("POST", "/api/ssh/hosts", () => ({ status, body }));
+    fill($("#ssh-host-alias") as HTMLInputElement, "web1");
+    fill($("#ssh-host-hostname") as HTMLInputElement, "10.0.0.5");
+    fill($("#ssh-host-user") as HTMLInputElement, "deploy");
+    ($("#ssh-host-form") as HTMLFormElement).requestSubmit();
+    await settle();
+    return $("#ssh-host-error").textContent;
+  }
+
+  it("give the manual Include line with a button that copies only the line", async () => {
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const text = await saveAnswering(409, { error: "x", code: "include_missing" });
+    expect(text).toContain(
+      "Add this line at the top of ~/.ssh/config, then save again: Include config.d/*.conf",
+    );
+    button($("#ssh-host-error"), "Copy line")!.click();
+    await settle();
+    expect(write).toHaveBeenCalledWith("Include config.d/*.conf");
+    write.mockRestore();
+  });
+
+  it("say marotte left the person's save in place when config changed", async () => {
+    expect(await saveAnswering(409, { error: "x", code: "config_changed" })).toBe(
+      "~/.ssh/config changed while marotte was adding its Include line; marotte left your save at ~/.ssh/config without its Include line; try again.",
+    );
+  });
+
+  it("name the file holding the latest save on a conflict", async () => {
+    expect(
+      await saveAnswering(409, {
+        error: "x",
+        code: "config_conflict",
+        conflict_file: ".marotte/displaced/config.ab.2",
+      }),
+    ).toBe(
+      "~/.ssh/config kept changing while marotte was adding its Include line. marotte left one of your earlier saves at ~/.ssh/config, without its Include line; your latest save is in ~/.ssh/.marotte/displaced/config.ab.2: compare the two.",
+    );
+  });
+
+  it("describe what config held and the moved-aside file when the write failed", async () => {
+    expect(
+      await saveAnswering(500, {
+        error: "x",
+        code: "config_write_failed",
+        step: "exchanged",
+        observed: "marotte's Include line on top of the version marotte read",
+        conflict_file: ".marotte/displaced/config.ab.1",
+        surviving: [".marotte/displaced/config.ab.1"],
+      }),
+    ).toBe(
+      "~/.ssh/config held marotte's Include line on top of the version marotte read when marotte stopped; the file it moved aside is ~/.ssh/.marotte/displaced/config.ab.1.",
+    );
+  });
+
+  it("never claim config was unchanged when the write failed before any exchange", async () => {
+    const text = await saveAnswering(500, {
+      error: "could not read displaced/",
+      code: "config_write_failed",
+    });
+    expect(text).toBe(
+      "marotte could not add its Include line to ~/.ssh/config: could not read displaced/",
+    );
+    expect(text).not.toContain("unchanged");
+  });
+
+  it("name the file that would grow past 256 KiB", async () => {
+    expect(
+      await saveAnswering(409, {
+        error: "x",
+        code: "config_too_large",
+        file: "config.d/marotte.conf",
+      }),
+    ).toBe("~/.ssh/config.d/marotte.conf would be over 256 KiB; shorten it in the shell first.");
+  });
+
+  it("ask for displaced copies to be deleted when they are full", async () => {
+    await load({
+      problems: [{ code: "displaced_full", subject: ".marotte/displaced", count: 4, bytes: 16 }],
+    });
+    expect($("#ssh-problems").textContent).toContain(
+      "marotte kept 4 copies of ~/.ssh/config in ~/.ssh/.marotte/displaced; delete the ones you do not need so marotte can add its Include line again.",
+    );
+  });
+});
+
 describe("generate and import", () => {
   it("generates a key by name, clears the name and reads again", async () => {
     await load({});

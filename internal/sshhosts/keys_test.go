@@ -323,9 +323,17 @@ func TestCreateKeyRefusesExisting(t *testing.T) {
 
 func TestKeyStorageUnsupportedDisablesCreate(t *testing.T) {
 	t.Parallel()
-	fs := &hookFS{t: t, rename: func(int, string, int, string, uint) error { return unix.ENOSYS }}
+	// Storage without RENAME_NOREPLACE still renames plainly, as marotte.conf's publication does.
+	fs := &hookFS{t: t, rename: func(olddirfd int, oldname string, newdirfd int, newname string, flags uint) error {
+		if flags&unix.RENAME_NOREPLACE != 0 {
+			return unix.ENOSYS
+		}
+		return unix.Renameat2(olddirfd, oldname, newdirfd, newname, flags)
+	}}
 	s, dir, fake := newKeyService(t, Config{fs: fs})
 	plantKeyFiles(t, dir, "legacy")
+	// The Include is already in place, so the Save below needs no RENAME_NOREPLACE.
+	writeFile(t, filepath.Join(dir, "config"), "Include config.d/*.conf\n", 0o600)
 	v, err := s.list(t.Context())
 	if err != nil {
 		t.Fatalf("list: %v", err)

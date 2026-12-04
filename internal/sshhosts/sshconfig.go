@@ -199,8 +199,21 @@ func (b *managedBlock) host(dir string) (Host, bool) {
 	return h, true
 }
 
-// renderManaged is marotte.conf for hosts, in the grammar parseManaged reads.
-func renderManaged(hosts []Host) []byte {
+// configTooLargeError is a rendered config file over maxConfigBytes; File is its path relative to the SSH
+// directory. Nothing was written.
+type configTooLargeError struct {
+	File string
+}
+
+func (e *configTooLargeError) Error() string {
+	return fmt.Sprintf("%s would be over %d bytes", e.File, maxConfigBytes)
+}
+
+func (e *configTooLargeError) Unwrap() error { return errConfigTooLarge }
+
+// renderManaged is marotte.conf for hosts, in the grammar parseManaged reads. It stops at the first block that
+// takes the output past maxConfigBytes, so the buffer never holds more than one block beyond the cap.
+func renderManaged(hosts []Host) ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteString(managedHeader)
 	for i := range hosts {
@@ -214,8 +227,11 @@ func renderManaged(hosts []Host) []byte {
 		if h.ProxyJump != "" {
 			fmt.Fprintf(&b, "  ProxyJump %s\n", h.ProxyJump)
 		}
+		if b.Len() > maxConfigBytes {
+			return nil, &configTooLargeError{File: managedName}
+		}
 	}
-	return b.Bytes()
+	return b.Bytes(), nil
 }
 
 // hasTopInclude reports whether config's first option is an Include whose first argument is marotte's directory.
@@ -252,26 +268,11 @@ func readConfigFile(ctx context.Context, root *os.Root, name string) ([]byte, fs
 	return data, fi, nil
 }
 
-// ensureInclude puts the Include line at the top of config unless hasTopInclude finds one there. The rest of the
-// file is kept byte for byte, with its mode; a second Include of the same glob further down is harmless.
-func ensureInclude(ctx context.Context, root *os.Root, dir string) error {
-	data, fi, err := readConfigFile(ctx, root, configName)
-	if err != nil {
-		return fmt.Errorf("%w: %s: %w", errConfigUnreadable, configName, err)
-	}
-	if hasTopInclude(data, dir) {
-		return nil
-	}
-	mode := os.FileMode(0o600)
-	if fi != nil {
-		mode = fi.Mode().Perm()
-	}
+// includeBlock is T: the Include line, then a blank line and data when data is not empty.
+func includeBlock(data []byte) []byte {
 	out := []byte(includeLine + "\n")
 	if len(data) > 0 {
 		out = append(append(out, '\n'), data...)
 	}
-	if _, err := filesafe.WriteFileInRoot(ctx, root, configName, out, filesafe.WithMode(mode)); err != nil {
-		return fmt.Errorf("write %s: %w", configName, err)
-	}
-	return nil
+	return out
 }

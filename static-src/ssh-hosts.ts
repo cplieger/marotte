@@ -79,6 +79,8 @@ function names(list: readonly string[]): string {
 }
 
 /** The words for a coded refusal. */
+const INCLUDE_LINE = "Include config.d/*.conf";
+
 function refusalText(r: SSHRefusal): string {
   const users = r.used_by ?? [];
   switch (r.code) {
@@ -104,6 +106,18 @@ function refusalText(r: SSHRefusal): string {
       return keyStatusText(r.ref ?? "", r.status ?? "missing");
     case "config_unreadable":
       return "~/.ssh/config or config.d/marotte.conf could not be read; fix it in the shell first.";
+    case "config_too_large":
+      return `~/.ssh/${r.file ?? "config"} would be over 256 KiB; shorten it in the shell first.`;
+    case "config_changed":
+      return "~/.ssh/config changed while marotte was adding its Include line; marotte left your save at ~/.ssh/config without its Include line; try again.";
+    case "config_conflict":
+      return `~/.ssh/config kept changing while marotte was adding its Include line. marotte left one of your earlier saves at ~/.ssh/config, without its Include line; your latest save is in ~/.ssh/${r.conflict_file ?? ""}: compare the two.`;
+    case "include_missing":
+      return `Add this line at the top of ~/.ssh/config, then save again: ${INCLUDE_LINE}`;
+    case "config_write_failed":
+      return r.observed === undefined
+        ? `marotte could not add its Include line to ~/.ssh/config: ${r.error}`
+        : `~/.ssh/config held ${r.observed} when marotte stopped; the file it moved aside is ~/.ssh/${r.conflict_file ?? ""}.`;
     case "ssh_unavailable":
       return "The OpenSSH client is not installed in this container.";
     case "resolve_failed":
@@ -129,6 +143,8 @@ function problemText(p: SSHProblem): string {
           : `~/.ssh/${p.subject} holds files marotte could not classify at start; move it away once checked.`;
     case "key_storage_unsupported":
       return "~/.ssh's storage cannot publish a key in one step; generate or import keys in the shell instead.";
+    case "displaced_full":
+      return `marotte kept ${String(p.count ?? 0)} copies of ~/.ssh/config in ~/.ssh/.marotte/displaced; delete the ones you do not need so marotte can add its Include line again.`;
   }
 }
 
@@ -759,8 +775,15 @@ async function submitHost(form: HTMLFormElement): Promise<void> {
     resetHostForm();
     apply(o.value);
   } else if (o.status === "error") {
-    const f = failureLine(sshFailureOf(o.error), o.error, "Could not save the host.");
-    hostForm?.setError(f.text, fieldFor(form, f.field));
+    const failure = sshFailureOf(o.error);
+    const f = failureLine(failure, o.error, "Could not save the host.");
+    const copy = smallButton("Copy line", () => {
+      void copyClipboard.dispatch(INCLUDE_LINE);
+    });
+    hostForm?.setError(
+      failure.refusal?.code === "include_missing" ? [f.text, " ", copy] : f.text,
+      fieldFor(form, f.field),
+    );
   }
 }
 

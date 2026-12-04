@@ -45,10 +45,10 @@ export const arbPlanStatus: fc.Arbitrary<PlanStatus> = fc.constantFrom("pending"
 export const arbPressOutcome: fc.Arbitrary<PressOutcome> = fc.constantFrom("fired", "queued", "skipped", "failed");
 export const arbPreviewHintSource: fc.Arbitrary<PreviewHintSource> = fc.constantFrom("meta", "viewport");
 export const arbPreviewPreset: fc.Arbitrary<PreviewPreset> = fc.constantFrom("phone", "tablet", "desktop");
-export const arbSSHProblemCode: fc.Arbitrary<SSHProblemCode> = fc.constantFrom("config_unreadable", "managed_block_skipped", "recovery_needed", "key_storage_unsupported");
+export const arbSSHProblemCode: fc.Arbitrary<SSHProblemCode> = fc.constantFrom("config_unreadable", "managed_block_skipped", "recovery_needed", "key_storage_unsupported", "displaced_full");
 export const arbPushKind: fc.Arbitrary<PushKind> = fc.constantFrom("agent_finished", "permission", "pr_status", "run_outcome", "sign_in", "bot_rule");
 export const arbReadState: fc.Arbitrary<ReadState> = fc.constantFrom("ready", "unavailable");
-export const arbSSHRefusalCode: fc.Arbitrary<SSHRefusalCode> = fc.constantFrom("alias_taken", "hand_written", "unknown_alias", "jump_in_use", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved");
+export const arbSSHRefusalCode: fc.Arbitrary<SSHRefusalCode> = fc.constantFrom("alias_taken", "hand_written", "unknown_alias", "jump_in_use", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "config_too_large", "config_changed", "config_conflict", "include_missing", "config_write_failed", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved");
 export const arbRefusalCode: fc.Arbitrary<RefusalCode> = fc.constantFrom("changed", "too_large", "binary", "invalid_file_id");
 export const arbRegistryFailureReason: fc.Arbitrary<RegistryFailureReason> = fc.constantFrom("rate_limited", "rejected", "unavailable");
 export const arbRejectionNote: fc.Arbitrary<RejectionNote> = fc.constantFrom("reason", "plan_edits");
@@ -3431,6 +3431,8 @@ const arbModel = fc.letrec<{
       code: arbSSHProblemCode,
       subject: fc.string(),
       detail: fc.string(),
+      bytes: fc.double({ noNaN: true, noDefaultInfinity: true }),
+      count: fc.double({ noNaN: true, noDefaultInfinity: true }),
     },
     { requiredKeys: ["code", "subject"] },
   ),
@@ -3442,7 +3444,12 @@ const arbModel = fc.letrec<{
       visible: fc.string(),
       ref: fc.string(),
       status: arbSSHKeyStatus,
+      file: fc.string(),
+      step: fc.string(),
+      conflict_file: fc.string(),
+      observed: fc.string(),
       used_by: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
+      surviving: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
     },
     { requiredKeys: ["error", "code"] },
   ),

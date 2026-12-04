@@ -154,6 +154,11 @@ var refusals = []struct {
 	{errUnknownAlias, ReasonUnknownAlias, http.StatusNotFound},
 	{errJumpInUse, ReasonJumpInUse, http.StatusConflict},
 	{errConfigUnreadable, ReasonConfigUnreadable, http.StatusConflict},
+	{errConfigTooLarge, ReasonConfigTooLarge, http.StatusConflict},
+	{errConfigChanged, ReasonConfigChanged, http.StatusConflict},
+	{errConfigConflict, ReasonConfigConflict, http.StatusConflict},
+	{errIncludeMissing, ReasonIncludeMissing, http.StatusConflict},
+	{errConfigWriteFailed, ReasonConfigWriteFailed, http.StatusInternalServerError},
 	{errSSHUnavailable, ReasonSSHUnavailable, http.StatusServiceUnavailable},
 	{errResolveFailed, ReasonResolveFailed, http.StatusBadGateway},
 	{errKeyMoved, ReasonKeyMoved, http.StatusConflict},
@@ -178,16 +183,7 @@ func (h *HTTPHandler) writeError(w http.ResponseWriter, r *http.Request, err err
 			continue
 		}
 		// The sentinel's own text: a wrapped cause can name a path or carry ssh's output.
-		body := Refusal{Error: ref.err.Error(), Code: ref.code}
-		if inUse, ok := errors.AsType[*inUseError](err); ok {
-			body.UsedBy = inUse.UsedBy
-		}
-		if ku, ok := errors.AsType[*keyUnusableError](err); ok {
-			body.Ref, body.Status = ku.Ref, ku.Status
-		}
-		if moved, ok := errors.AsType[*stateMovedError](err); ok {
-			body.Scan = &moved.Scan
-		}
+		body := refusalBody(ref.err, ref.code, err)
 		if ref.code == ReasonSSHUnavailable {
 			h.svc.logger.Warn("ssh: the OpenSSH client is not installed", "path", logsafe.Field(r.URL.Path))
 		}
@@ -195,6 +191,27 @@ func (h *HTTPHandler) writeError(w http.ResponseWriter, r *http.Request, err err
 		return
 	}
 	httpreply.ServerError(w, "the SSH directory could not be read or written", err)
+}
+
+// refusalBody is the answer for sentinel with the detail fields err's typed errors carry.
+func refusalBody(sentinel error, code Reason, err error) Refusal {
+	body := Refusal{Error: sentinel.Error(), Code: code}
+	if inUse, ok := errors.AsType[*inUseError](err); ok {
+		body.UsedBy = inUse.UsedBy
+	}
+	if big, ok := errors.AsType[*configTooLargeError](err); ok {
+		body.File = big.File
+	}
+	if ie, ok := errors.AsType[*includeError](err); ok {
+		body.Step, body.Surviving, body.ConflictFile, body.Observed = ie.Step, ie.Surviving, ie.ConflictFile, ie.Observed
+	}
+	if ku, ok := errors.AsType[*keyUnusableError](err); ok {
+		body.Ref, body.Status = ku.Ref, ku.Status
+	}
+	if moved, ok := errors.AsType[*stateMovedError](err); ok {
+		body.Scan = &moved.Scan
+	}
+	return body
 }
 
 // keyRefusals is each key publication code's status and message.

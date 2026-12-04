@@ -68,6 +68,9 @@ const (
 	ProblemRecoveryNeeded ProblemCode = "recovery_needed"
 	// ProblemKeyStorageUnsupported is storage that cannot publish a key in one step; Generate and Import are off.
 	ProblemKeyStorageUnsupported ProblemCode = "key_storage_unsupported"
+	// ProblemDisplacedFull is the Bound refusing the last Include write; Count and Bytes are the slots counted,
+	// without the prospective copy. Reported until an Include write is admitted.
+	ProblemDisplacedFull ProblemCode = "displaced_full"
 )
 
 // Problem is one part of the SSH directory a View leaves out.
@@ -75,6 +78,8 @@ type Problem struct {
 	Code    ProblemCode `json:"code"`
 	Subject string      `json:"subject"`
 	Detail  string      `json:"detail,omitempty"`
+	Bytes   int64       `json:"bytes,omitempty"`
+	Count   int         `json:"count,omitempty"`
 }
 
 // ScanState is how the keys a host presents compare with its known_hosts lines.
@@ -154,21 +159,36 @@ const (
 	// ReasonKeyUnusable is a Save or Check of a host whose key is not usable; Refusal.Ref and Status name it.
 	ReasonKeyUnusable      Reason = "key_unusable"
 	ReasonConfigUnreadable Reason = "config_unreadable"
-	ReasonSSHUnavailable   Reason = "ssh_unavailable"
-	ReasonResolveFailed    Reason = "resolve_failed"
-	ReasonKeyMoved         Reason = "key_moved"
-	ReasonStateMoved       Reason = "state_moved"
+	// ReasonConfigTooLarge is a Save or Remove whose rendered file would be over 256 KiB; Refusal.File names it.
+	ReasonConfigTooLarge Reason = "config_too_large"
+	// The Include write's refusals; Refusal.Step, Surviving, ConflictFile and Observed say where it stopped.
+	ReasonConfigChanged     Reason = "config_changed"
+	ReasonConfigConflict    Reason = "config_conflict"
+	ReasonIncludeMissing    Reason = "include_missing"
+	ReasonConfigWriteFailed Reason = "config_write_failed"
+	ReasonSSHUnavailable    Reason = "ssh_unavailable"
+	ReasonResolveFailed     Reason = "resolve_failed"
+	ReasonKeyMoved          Reason = "key_moved"
+	ReasonStateMoved        Reason = "state_moved"
 )
 
 // Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a host removal
 // (jump_in_use); Scan is the fresh scan behind a state_moved trust; Ref and Status name key_unusable's key;
-// Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither".
+// Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither";
+// File is config_too_large's file, relative to ~/.ssh. An Include write refusal carries Step, the last step it
+// completed, Surviving, every place a version of config it touched now lies, ConflictFile, the one to compare, and
+// Observed, what config held when marotte stopped; paths are relative to ~/.ssh.
 type Refusal struct {
-	Scan    *Scan     `json:"scan,omitempty"`
-	Error   string    `json:"error"`
-	Code    Reason    `json:"code"`
-	Visible string    `json:"visible,omitempty"`
-	Ref     string    `json:"ref,omitempty"`
-	Status  KeyStatus `json:"status,omitempty"`
-	UsedBy  []string  `json:"used_by,omitempty"`
+	Scan         *Scan     `json:"scan,omitempty"`
+	Error        string    `json:"error"`
+	Code         Reason    `json:"code"`
+	Visible      string    `json:"visible,omitempty"`
+	Ref          string    `json:"ref,omitempty"`
+	Status       KeyStatus `json:"status,omitempty"`
+	File         string    `json:"file,omitempty"`
+	Step         string    `json:"step,omitempty"`
+	ConflictFile string    `json:"conflict_file,omitempty"`
+	Observed     string    `json:"observed,omitempty"`
+	UsedBy       []string  `json:"used_by,omitempty"`
+	Surviving    []string  `json:"surviving,omitempty"`
 }

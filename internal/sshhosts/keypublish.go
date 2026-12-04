@@ -138,7 +138,7 @@ func (p *privDir) publishKey(ctx context.Context, d *Dir, fs fsx, runner Runner,
 		t.close()
 		return Key{}, err
 	}
-	keys, err := ensureKeysDir(fs, d)
+	keys, err := ensurePublicDir(fs, d, keysDirName)
 	if err != nil {
 		t.close()
 		return Key{}, err
@@ -246,18 +246,19 @@ func deriveStaged(ctx context.Context, runner Runner, k *os.File) ([]byte, error
 // stagedPrivate names k/id from inside the child, whose working directory is k.
 const stagedPrivate = "/proc/self/cwd/" + txKeyPrivate
 
-// ensureKeysDir runs step 5: marotte-keys/ made 0700 when absent, then Dir synced, and opened from Dir's descriptor.
-func ensureKeysDir(fs fsx, d *Dir) (*os.File, error) {
+// ensurePublicDir makes Dir's subdirectory name 0700 when absent, syncs Dir so the new entry is durable before
+// anything is published into it, and opens it from Dir's descriptor (Keys step 5, Save step 3).
+func ensurePublicDir(fs fsx, d *Dir, name string) (*os.File, error) {
 	dirfd := int(d.f.Fd())
-	switch err := fs.Mkdirat(dirfd, keysDirName, 0o700); {
+	switch err := fs.Mkdirat(dirfd, name, 0o700); {
 	case err == nil:
 		if serr := fs.Fsync(dirfd); serr != nil {
 			return nil, fmt.Errorf("sync ~/.ssh: %w", serr)
 		}
 	case !errors.Is(err, unix.EEXIST):
-		return nil, fmt.Errorf("mkdir %s: %w", keysDirName, err)
+		return nil, fmt.Errorf("mkdir %s: %w", name, err)
 	}
-	return openDirAt(fs, d.f, keysDirName)
+	return openDirAt(fs, d.f, name)
 }
 
 // publish runs steps 6 and 7: the rename of tx/<id>/k to marotte-keys/<name>, its classification, then the syncs
