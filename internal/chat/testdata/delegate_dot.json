@@ -43,9 +43,9 @@
       "page_word": "stopped",
       "terminal": true,
       "sites": [
-        "internal/marotte/settlement.go:253",
+        "internal/marotte/settlement.go:270",
+        "internal/marotte/settlement.go:277",
         "internal/marotte/turns.go:114",
-        "internal/translate/streaming_tools.go:747",
         "internal/translate/wire_enums.go:36"
       ]
     },
@@ -57,7 +57,7 @@
       "page_word": "succeeded",
       "terminal": true,
       "sites": [
-        "internal/marotte/settlement.go:250",
+        "internal/marotte/settlement.go:267",
         "internal/translate/hook_status.go:120",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34"
@@ -115,12 +115,12 @@
   ],
   "sites": [
     {
-      "site": "internal/agent/entry_merge.go:1019",
+      "site": "internal/agent/entry_merge.go:1030",
       "form": "compare",
       "status": "aborted"
     },
     {
-      "site": "internal/agent/entry_merge.go:1019",
+      "site": "internal/agent/entry_merge.go:1030",
       "form": "compare",
       "status": "completed"
     },
@@ -150,13 +150,23 @@
       "status": "failed"
     },
     {
-      "site": "internal/marotte/settlement.go:250",
+      "site": "internal/marotte/settlement.go:267",
       "form": "status_assign",
       "status": "completed"
     },
     {
-      "site": "internal/marotte/settlement.go:253",
+      "site": "internal/marotte/settlement.go:270",
       "form": "status_field",
+      "status": "aborted"
+    },
+    {
+      "site": "internal/marotte/settlement.go:276",
+      "form": "compare",
+      "status": "failed"
+    },
+    {
+      "site": "internal/marotte/settlement.go:277",
+      "form": "return",
       "status": "aborted"
     },
     {
@@ -210,17 +220,17 @@
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:292",
+      "site": "internal/translate/streaming_tools.go:303",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:375",
+      "site": "internal/translate/streaming_tools.go:386",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:607",
+      "site": "internal/translate/streaming_tools.go:618",
       "form": "compare",
       "status": "failed"
     },
@@ -230,37 +240,32 @@
       "status": "pending"
     },
     {
-      "site": "internal/translate/streaming_tools.go:722",
+      "site": "internal/translate/streaming_tools.go:733",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:746",
+      "site": "internal/translate/streaming_tools.go:756",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:747",
-      "form": "status_assign",
-      "status": "aborted"
-    },
-    {
-      "site": "internal/translate/streaming_tools.go:769",
+      "site": "internal/translate/streaming_tools.go:779",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:783",
+      "site": "internal/translate/streaming_tools.go:793",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:783",
+      "site": "internal/translate/streaming_tools.go:793",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:805",
+      "site": "internal/translate/streaming_tools.go:815",
       "form": "compare",
       "status": "completed"
     },

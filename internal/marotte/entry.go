@@ -22,6 +22,7 @@ const (
 	EntryKindThinking         EntryKind = "thinking"
 	EntryKindToolCall         EntryKind = "tool_call"
 	EntryKindToolResult       EntryKind = "tool_result"
+	EntryKindToolRan          EntryKind = "tool_ran"
 	EntryKindSteer            EntryKind = "steer"
 	EntryKindSteerAck         EntryKind = "steer_ack"
 	EntryKindSteerDelivered   EntryKind = "steer_delivered"
@@ -508,6 +509,12 @@ const (
 	ContextResetEmptyRetry ContextResetCause = "empty_retry"
 )
 
+// EntryToolRan records that a frame showed its call reach TerminalID, so no hook refused the call; it draws nothing
+// and is filed at most once per (turn, call) (Settlement.Settle).
+type EntryToolRan struct {
+	TerminalID string `json:"terminal_id"`
+}
+
 // EntryReconciled records that a merge looked and had nothing to add, the only fact that
 // stops a reconcile signal. EXACTLY ONE field is set: Turn for a per-turn signal (a
 // synthesized closer, an empty steer), Session for "this record adopted that history".
@@ -688,6 +695,16 @@ func ToolResultID(callID string) string {
 // ToolCallIDOfResult is ToolResultID's inverse.
 func ToolCallIDOfResult(resultID string) string {
 	return strings.TrimSuffix(resultID, ":result")
+}
+
+// ToolRanID is the tool_ran entry id for a call: `<call>:ran`.
+func ToolRanID(callID string) string {
+	return callID + ":ran"
+}
+
+// ToolCallIDOfRan is ToolRanID's inverse.
+func ToolCallIDOfRan(ranID string) string {
+	return strings.TrimSuffix(ranID, ":ran")
 }
 
 // SteeringCallIDPrefix starts every steering card's id. KAS's steering_inclusion carries

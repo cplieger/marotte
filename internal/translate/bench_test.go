@@ -652,9 +652,9 @@ func (tl *turnLogs) appendLate(key string, late *chat.LateResult) []*marotte.Ent
 	}
 	s := tl.settlement(turns[0])
 	id := marotte.ToolCallIDOfResult(late.Result.ID)
-	turn, held := s.Owner(id, turns)
+	turn, held, known := s.LateOwner(id, turns)
 	if !held {
-		if late.Call == nil {
+		if late.Call == nil || known {
 			return nil
 		}
 		turn = turns[len(turns)-1]
@@ -745,7 +745,22 @@ type recordingSink struct {
 	turn string
 }
 
-func (s *recordingSink) NoteRan(turn, callID string) { s.logs.settlement(s.turn).NoteRan(turn, callID) }
+func (s *recordingSink) NoteRan(_ context.Context, turn, callID, terminalID string) (*marotte.Entry, error) {
+	e := &marotte.Entry{
+		ID: marotte.ToolRanID(callID), Turn: turn, Kind: marotte.EntryKindToolRan,
+		Payload: json.RawMessage(`{"terminal_id":"` + terminalID + `"}`),
+	}
+	commit, ok := s.logs.settlement(s.turn).Settle(e)
+	if !ok {
+		return nil, nil
+	}
+	commit()
+	s.logs.sealed[turn] = append(s.logs.sealed[turn], *e)
+	if chat, ok := s.logs.chatOf[turn]; ok {
+		s.logs.chatLog[chat] = append(s.logs.chatLog[chat], *e)
+	}
+	return e, nil
+}
 
 func (s *recordingSink) Ran(turn, callID string) bool {
 	return s.logs.settlement(s.turn).Ran(turn, callID)

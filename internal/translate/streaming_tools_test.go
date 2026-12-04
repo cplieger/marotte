@@ -2387,8 +2387,8 @@ func TestToolCallUpdate_AResultTheCloseBeatFilesLate(t *testing.T) {
 	}
 }
 
-// TestToolCallUpdate_EvidenceBeforeAnyCreateRefusesNothing pins that a terminal id on a create-less update is kept, so
-// a failed intercept that follows is no refusal of a call that ran.
+// TestToolCallUpdate_EvidenceBeforeAnyCreateRefusesNothing pins that a terminal id on a create-less update is filed as
+// the call's tool_ran, so a failed intercept that follows is no refusal of a call that ran.
 func TestToolCallUpdate_EvidenceBeforeAnyCreateRefusesNothing(t *testing.T) {
 	tr, _, _, events, chatID := primeToolCall(t)
 	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
@@ -2398,8 +2398,8 @@ func TestToolCallUpdate_EvidenceBeforeAnyCreateRefusesNothing(t *testing.T) {
 	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
 		"toolCallId": "toolu_ran", "status": "failed", "rawOutput": interceptOf("execute_bash"),
 	}), FrameAttribution{})
-	if got := appendedEntries(events); len(got) != 0 {
-		t.Errorf("appended %d entries, want none for a call that ran", len(got))
+	if got := appendedEntries(events); len(got) != 1 || got[0].Kind != marotte.EntryKindToolRan {
+		t.Errorf("appended %+v, want only the call's tool_ran", got)
 	}
 }
 

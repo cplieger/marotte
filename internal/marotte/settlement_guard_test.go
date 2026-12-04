@@ -10,8 +10,8 @@ import (
 	"testing"
 )
 
-// A call's settlement is Settlement's alone: outside settlement.go no code marks a result provisional, builds the
-// close's aborted result, or clears a hook refusal.
+// A call's settlement is Settlement's alone: outside settlement.go no code marks a result provisional, sets an
+// aborted status, or clears a hook refusal.
 func TestSettlement_NoOtherCodeDecidesACallsSettlement(t *testing.T) {
 	root := filepath.Join("..")
 	var found []string
@@ -51,28 +51,73 @@ func settlementWrite(n ast.Node) string {
 			if !ok {
 				continue
 			}
-			switch sel.Sel.Name {
-			case "Provisional":
-				return "a provisional mark"
-			case "HookRefusal":
-				if i < len(n.Rhs) && isNil(n.Rhs[i]) {
-					return "a cleared hook refusal"
-				}
+			if why := fieldWrite(sel.Sel.Name, rhsAt(n.Rhs, i)); why != "" {
+				return why
 			}
 		}
 	case *ast.KeyValueExpr:
-		key, ok := n.Key.(*ast.Ident)
-		if !ok {
-			return ""
+		if key, ok := n.Key.(*ast.Ident); ok {
+			return fieldWrite(key.Name, n.Value)
 		}
-		if key.Name == "Provisional" {
-			return "a provisional mark"
-		}
-		if key.Name == "Status" && endsIn(n.Value, "ToolAborted") {
-			return "an aborted result literal"
+	case *ast.CallExpr:
+		if fn, ok := n.Fun.(*ast.Ident); ok && fn.Name == "delete" && len(n.Args) == 2 {
+			if lit, ok := n.Args[1].(*ast.BasicLit); ok && lit.Value == `"hook_refusal"` {
+				return "a cleared hook refusal"
+			}
 		}
 	}
 	return ""
+}
+
+// fieldWrite names the settlement decision setting field to value makes, "" for none; value is nil when unknown.
+func fieldWrite(field string, value ast.Expr) string {
+	switch {
+	case field == "Provisional":
+		return "a provisional mark"
+	case field == "HookRefusal" && value != nil && isNil(value):
+		return "a cleared hook refusal"
+	case field == "Status" && value != nil && endsIn(value, "ToolAborted"):
+		return "an aborted status"
+	}
+	return ""
+}
+
+func rhsAt(rhs []ast.Expr, i int) ast.Expr {
+	if i < len(rhs) {
+		return rhs[i]
+	}
+	return nil
+}
+
+func TestSettlementWrite_CatchesEverySpelling(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`r.Provisional = true`, "a provisional mark"},
+		{`_ = EntryToolResult{Provisional: true}`, "a provisional mark"},
+		{`r.HookRefusal = nil`, "a cleared hook refusal"},
+		{`_ = EntryToolResult{HookRefusal: nil}`, "a cleared hook refusal"},
+		{`delete(fields, "hook_refusal")`, "a cleared hook refusal"},
+		{`r.Status = ToolAborted`, "an aborted status"},
+		{`r.Status = marotte.ToolAborted`, "an aborted status"},
+		{`_ = EntryToolResult{Status: marotte.ToolAborted}`, "an aborted status"},
+		{`r.Status = ToolFailed`, ""},
+		{`r.HookRefusal = refusal`, ""},
+		{`delete(fields, "output")`, ""},
+	} {
+		f, err := parser.ParseFile(token.NewFileSet(), "probe.go", "package p\nfunc f() {\n"+tc.src+"\n}\n", 0)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.src, err)
+		}
+		var got string
+		ast.Inspect(f, func(n ast.Node) bool {
+			if why := settlementWrite(n); why != "" && got == "" {
+				got = why
+			}
+			return true
+		})
+		if got != tc.want {
+			t.Errorf("%s: settlementWrite = %q, want %q", tc.src, got, tc.want)
+		}
+	}
 }
 
 func isNil(e ast.Expr) bool {

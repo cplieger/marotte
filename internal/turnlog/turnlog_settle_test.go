@@ -174,7 +174,7 @@ func TestToolCall_ADuplicateCreateReopensNoSettledCall(t *testing.T) {
 func TestNoteRan_OutlivesTheClose(t *testing.T) {
 	turn, rec := open(t)
 	rec.seal(turn.ToolCall(t.Context(), "", &marotte.EntryToolCall{ID: "c1", Status: marotte.ToolInProgress}))
-	turn.NoteRan("c1")
+	rec.seal(turn.NoteRan(t.Context(), "c1", "T"))
 	rec.seal(turn.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
 	if !rec.settle.Ran(turn.ID(), "c1") {
 		t.Error("the close dropped the call's ran evidence")

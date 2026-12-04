@@ -22,7 +22,19 @@ type recorder struct {
 	entries []marotte.Entry
 }
 
-func (r *recorder) NoteRan(turn, callID string) { r.settle.NoteRan(turn, callID) }
+func (r *recorder) NoteRan(ctx context.Context, turn, callID, terminalID string) (*marotte.Entry, error) {
+	e := &marotte.Entry{
+		ID: marotte.ToolRanID(callID), Turn: turn, Kind: marotte.EntryKindToolRan,
+		Payload: json.RawMessage(`{"terminal_id":"` + terminalID + `"}`),
+	}
+	if err := r.Append(ctx, e); err != nil {
+		if errors.Is(err, marotte.ErrSettled) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return e, nil
+}
 
 func (r *recorder) Ran(turn, callID string) bool { return r.settle.Ran(turn, callID) }
 

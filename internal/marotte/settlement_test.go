@@ -141,30 +141,61 @@ func TestSettlement_KeepsTheRefusalOfACallThatNeverRan(t *testing.T) {
 	}
 }
 
-func TestSettlement_Owner(t *testing.T) {
+func TestSettlement_LateOwner(t *testing.T) {
 	s := NewSettlement()
 	settleNow(s, settleCall("t1", "a", EntryToolCall{Status: ToolInProgress}))
 	settleNow(s, settleResult("t1", "a", provisional()))
+	settleNow(s, settleCall("t2", "a", EntryToolCall{Status: ToolInProgress}))
 	s.NoteRan("t3", "b")
+	settleNow(s, settleCall("t1", "c", EntryToolCall{Status: ToolInProgress}))
+	settleNow(s, settleResult("t1", "c", EntryToolResult{Status: ToolCompleted}))
+	settleNow(s, settleCall("t2", "d", EntryToolCall{Status: ToolInProgress}))
 	cases := []struct {
-		name  string
-		id    string
-		turns []string
-		want  string
-		ok    bool
+		name      string
+		id        string
+		turns     []string
+		want      string
+		ok, known bool
 	}{
-		{"the closed turn that holds the call, not a newer one", "a", []string{"t1", "t2"}, "t1", true},
-		{"no turn of the path holds it", "a", []string{"t2"}, "", false},
-		{"evidence alone names its turn", "b", []string{"t1", "t3"}, "t3", true},
-		{"an unknown call", "c", []string{"t1"}, "", false},
+		{"an older aborted call before a newer open reuse", "a", []string{"t1", "t2"}, "t1", true, true},
+		{"the open reuse once the aborted turn is gone", "a", []string{"t2"}, "t2", true, true},
+		{"evidence alone names its turn", "b", []string{"t1", "t3"}, "t3", true, true},
+		{"a call final in every turn", "c", []string{"t1", "t2"}, "", false, true},
+		{"an open call", "d", []string{"t1", "t2"}, "t2", true, true},
+		{"an unknown call", "e", []string{"t1"}, "", false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := s.Owner(tc.id, tc.turns)
-			if got != tc.want || ok != tc.ok {
-				t.Errorf("Owner(%q) = %q, %v, want %q, %v", tc.id, got, ok, tc.want, tc.ok)
+			got, ok, known := s.LateOwner(tc.id, tc.turns)
+			if got != tc.want || ok != tc.ok || known != tc.known {
+				t.Errorf("LateOwner(%q) = %q, %v, %v, want %q, %v, %v", tc.id, got, ok, known, tc.want, tc.ok, tc.known)
 			}
 		})
+	}
+}
+
+func TestSettlement_ToolRanFilesOnceAndRebuildsRan(t *testing.T) {
+	ran := &Entry{Kind: EntryKindToolRan, Turn: "t1", ID: ToolRanID("a"), Payload: json.RawMessage(`{"terminal_id":"T"}`)}
+	s := NewSettlement()
+	settleNow(s, settleCall("t1", "a", EntryToolCall{Status: ToolInProgress}))
+	if !settleNow(s, ran) {
+		t.Fatal("Settle refused a first tool_ran")
+	}
+	if settleNow(s, ran) {
+		t.Error("Settle filed a second tool_ran for the call")
+	}
+	if !s.Ran("t1", "a") {
+		t.Error("Ran = false after a filed tool_ran")
+	}
+	settleNow(s, settleResult("t1", "a", EntryToolResult{Status: ToolCompleted}))
+	if settleNow(s, &Entry{Kind: EntryKindToolRan, Turn: "t1", ID: ToolRanID("b")}); !s.Ran("t1", "b") {
+		t.Error("a tool_ran before any create was not recorded")
+	}
+	final := NewSettlement()
+	settleNow(final, settleCall("t1", "a", EntryToolCall{Status: ToolInProgress}))
+	settleNow(final, settleResult("t1", "a", EntryToolResult{Status: ToolCompleted}))
+	if settleNow(final, ran) {
+		t.Error("Settle filed a tool_ran for a call already final")
 	}
 }
 

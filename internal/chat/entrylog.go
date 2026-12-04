@@ -327,11 +327,26 @@ func (l *EntryLog) Append(ctx context.Context, e *marotte.Entry) error {
 	return l.appendLocked(ctx, e)
 }
 
-// NoteRan records that a frame showed call callID of turn reached a terminal (marotte.Settlement.NoteRan).
-func (l *EntryLog) NoteRan(turn, callID string) {
+// NoteRan files that a frame showed call callID of turn reach terminalID as a tool_ran entry, so a rescan rebuilds
+// Ran; nil with no error when the settlement holds it already.
+func (l *EntryLog) NoteRan(ctx context.Context, turn, callID, terminalID string) (*marotte.Entry, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.settle.NoteRan(turn, callID)
+	payload, err := json.Marshal(marotte.EntryToolRan{TerminalID: terminalID})
+	if err != nil {
+		return nil, fmt.Errorf("entry log: marshal tool_ran: %w", err)
+	}
+	e := &marotte.Entry{ID: marotte.ToolRanID(callID), Turn: turn, Kind: marotte.EntryKindToolRan, Payload: payload}
+	if st := l.turns[turn]; st != nil {
+		e.Lane = laneOrRoot(st, callID)
+	}
+	if err := l.appendLocked(ctx, e); err != nil {
+		if errors.Is(err, marotte.ErrSettled) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return e, nil
 }
 
 // Ran reports whether any frame showed call callID of turn reached a terminal (marotte.Settlement.Ran).
@@ -372,9 +387,10 @@ type LateResult struct {
 	InIssuerLane bool
 }
 
-// AppendLate files late's result, with its call when the turn holds no create for it. The turn is the newest of
-// turns (nil for every turn of the log) holding the call, else, for a call, fallback ("" for the newest surviving
-// turn); a result for a call none of them holds files nothing, and so does a call that turn saw run with no create.
+// AppendLate files late's result, with its call when the turn holds no create for it. The turn is the one of turns
+// (nil for every turn of the log) the call settles in (marotte.Settlement.LateOwner), else, for a call none of them
+// knows, fallback ("" for the newest surviving turn); a result for a call none of them holds files nothing, and so
+// does a call that turn saw run with no create.
 // The result goes in its call's lane. It answers what it filed, in order; the settlement files each half at most
 // once.
 func (l *EntryLog) AppendLate(ctx context.Context, turns []string, fallback string, late *LateResult) ([]*marotte.Entry, error) {
@@ -415,8 +431,9 @@ func (l *EntryLog) lateTurnLocked(id string, turns []string, fallback string, wi
 	if id == "" {
 		return "", false
 	}
-	if turn, held := l.settle.Owner(id, l.survivingLocked(turns)); held {
-		return turn, true
+	turn, ok, known := l.settle.LateOwner(id, l.survivingLocked(turns))
+	if ok || known {
+		return turn, ok
 	}
 	if fallback == "" {
 		fallback, _ = l.newestSurvivingLocked(nil)
@@ -1029,7 +1046,7 @@ func drawnBy(e *marotte.Entry, plans int) bool {
 	}
 	switch e.Kind {
 	case marotte.EntryKindTurnOpen, marotte.EntryKindTurnBind, marotte.EntryKindTurnWake, marotte.EntryKindRunNamed,
-		marotte.EntryKindToolResult, marotte.EntryKindTurnClose,
+		marotte.EntryKindToolResult, marotte.EntryKindToolRan, marotte.EntryKindTurnClose,
 		marotte.EntryKindReconciled, marotte.EntryKindSteerCleared, marotte.EntryKindSteerDelivered,
 		marotte.EntryKindStepGraded:
 		return false

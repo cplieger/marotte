@@ -473,22 +473,36 @@ func (p *EntryProjection) enterTurn() {
 	}
 }
 
-// callTurn is the turn a frame for call id belongs to: the current one when it filed or holds the call, else an
-// earlier projected turn holding it unsettled, else the current one.
+// callTurn is the turn a frame for call id belongs to, as the live fold picks it: the current one while it holds the
+// call's create open or held, else the projected turn the frame settles (marotte.Settlement.PendingOwner), else the
+// current one.
 func (p *EntryProjection) callTurn(id string) string {
-	_, filed := p.calls[id]
 	_, held := p.heldCreates[id]
-	if filed || held {
+	if held || p.ledger.HoldsOpen(p.curID, id) {
 		return p.curID
 	}
 	ids := make([]string, 0, len(p.turns)+1)
 	for i := range p.turns {
 		ids = append(ids, p.turns[i].Entries[0].Turn)
 	}
+	if p.curID != "" {
+		ids = append(ids, p.curID)
+	}
 	if owner, ok := p.ledger.PendingOwner(id, ids); ok {
 		return owner
 	}
 	return p.curID
+}
+
+// fileRan files a progress frame's terminal for call id of turn as its tool_ran, as the live log does; with no turn
+// yet the evidence stays in the ledger.
+func (p *EntryProjection) fileRan(turn, id, terminalID string, ts int64) {
+	if turn == "" {
+		p.ledger.NoteRan(turn, id)
+		return
+	}
+	lane, _, _ := p.callIn(turn, id)
+	p.fileTool(turn, marotte.EntryKindToolRan, marotte.ToolRanID(id), lane, ts, marotte.EntryToolRan{TerminalID: terminalID})
 }
 
 // fileHookRefusal files the call of a failed update a PreToolUse hook refused, from its held create merged with the
@@ -578,8 +592,13 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 	p.enterTurn()
 	content := updateContent(p.relPath, &tu)
 	turn := p.callTurn(tu.ToolCallID)
-	if content.terminalID != "" {
+	switch {
+	case content.terminalID == "":
+	case tu.Status.Terminal():
+		// The frame's result carries the terminal id, as the live fold's does.
 		p.ledger.NoteRan(turn, tu.ToolCallID)
+	default:
+		p.fileRan(turn, tu.ToolCallID, content.terminalID, p.frameTS(tu.Meta.Kiro.Timestamp))
 	}
 	if !tu.Status.Terminal() {
 		p.noteJobProgress(&tu)

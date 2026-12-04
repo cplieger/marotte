@@ -46,8 +46,9 @@ var ErrClosed = errors.New("turnlog: turn is closed")
 type Sink interface {
 	// Append files e, or answers marotte.ErrSettled when the log's settlement refused it.
 	Append(ctx context.Context, e *marotte.Entry) error
-	// NoteRan records that a frame showed call callID of turn reached a terminal (marotte.Settlement.NoteRan).
-	NoteRan(turn, callID string)
+	// NoteRan files that a frame showed call callID of turn reach terminalID as a tool_ran entry, nil when the
+	// settlement holds it already.
+	NoteRan(ctx context.Context, turn, callID, terminalID string) (*marotte.Entry, error)
 	// Ran reports whether any frame showed call callID of turn reached a terminal (marotte.Settlement.Ran).
 	Ran(turn, callID string) bool
 	// PendingOwner is the log's turn holding callID unsettled, the turn a late frame for it settles
@@ -205,9 +206,9 @@ func (t *Turn) OpenCallFor(callID string) (OpenCall, bool) {
 	return *c, true
 }
 
-// NoteRan records that a frame showed call callID reached a terminal: this turn's own call, else the call an earlier
-// turn holds unsettled, else a call this turn has not announced yet.
-func (t *Turn) NoteRan(callID string) {
+// NoteRan files that a frame showed call callID reach terminalID: this turn's own call, else the call an earlier
+// turn holds unsettled, else a call this turn has not announced yet. It answers the tool_ran it filed, if any.
+func (t *Turn) NoteRan(ctx context.Context, callID, terminalID string) ([]Sealed, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	turn := t.id
@@ -216,7 +217,11 @@ func (t *Turn) NoteRan(callID string) {
 			turn = owner
 		}
 	}
-	t.sink.NoteRan(turn, callID)
+	e, err := t.sink.NoteRan(ctx, turn, callID, terminalID)
+	if e == nil {
+		return nil, err
+	}
+	return []Sealed{{Entry: e}}, err
 }
 
 // Ran reports whether any frame showed call callID of this turn reached a terminal, so no hook refused it.

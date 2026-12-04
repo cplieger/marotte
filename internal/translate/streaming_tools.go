@@ -144,9 +144,7 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 		t.lateJobEnd(ctx, chatID, attr, &tu, content)
 		return
 	}
-	if content.terminalID != "" {
-		turn.NoteRan(tu.ToolCallID)
-	}
+	t.fileRan(ctx, sc, turn, &tu, content)
 	open, ok := turn.OpenCallFor(tu.ToolCallID)
 	if !ok {
 		t.unannouncedUpdate(ctx, chatID, sc, turn, &tu, content, attr)
@@ -170,6 +168,19 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	t.fileOpenResult(ctx, chatID, attr, turn, &open, &tc, tu.Meta.Kiro.AgentSubtaskID)
 	if sc.runID == "" {
 		t.jobEndOfCall(ctx, chatID, &tc)
+	}
+}
+
+// fileRan files a progress frame's terminal as its call's tool_ran. A terminal frame is the call's last, and the
+// result it files carries the terminal id itself.
+func (t *Translator) fileRan(ctx context.Context, sc entryScope, turn *turnlog.Turn, tu *acpToolCallUpdateWire, content toolUpdateContent) {
+	if content.terminalID == "" || tu.Status.Terminal() {
+		return
+	}
+	sealed, err := turn.NoteRan(ctx, tu.ToolCallID, content.terminalID)
+	t.publishSealed(ctx, sc, sealed)
+	if err != nil {
+		appendFailed(sc, "tool_ran", err)
 	}
 }
 
@@ -740,11 +751,10 @@ func toolCallContentOutput(tu *acpToolCallUpdateWire, content toolUpdateContent)
 	return content.output
 }
 
-// gradeStoppedCall settles a `failed` that lands after a stop on this turn as `aborted`: KAS maps
-// Canceled and Error both to `failed`, and the stop is marotte's own fact. Never clears.
+// gradeStoppedCall grades a call settling after a stop on this turn (marotte.StopGrade).
 func (t *Translator) gradeStoppedCall(chatID marotte.ChatID, turn *turnlog.Turn, tc *marotte.ToolCall) {
-	if tc.Status == marotte.ToolFailed && t.turns.StopCauseAfter(chatID, turn.ID()) != marotte.TurnStopNone {
-		tc.Status = marotte.ToolAborted
+	if tc.Status == marotte.ToolFailed {
+		tc.Status = marotte.StopGrade(tc.Status, t.turns.StopCauseAfter(chatID, turn.ID()) != marotte.TurnStopNone)
 	}
 }
 

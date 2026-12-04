@@ -711,6 +711,15 @@ func (idx *recordEntryIndex) add(e *marotte.Entry, i int) {
 	}
 }
 
+// ran reports the record holds a tool_ran for the call result e settles.
+func (idx *recordEntryIndex) ran(e *marotte.Entry) bool {
+	if e.Kind != marotte.EntryKindToolResult {
+		return false
+	}
+	_, ok := idx.byID[marotte.ToolRanID(marotte.ToolCallIDOfResult(e.ID))]
+	return ok
+}
+
 func (w *workflowMessageIndex) add(e *marotte.Entry, i int) {
 	if e.Kind == marotte.EntryKindSteerDelivered {
 		var d marotte.EntrySteerDelivered
@@ -801,7 +810,7 @@ func mergeTurn(rec *recordTurn, proj *translate.ProjectedTurn, carried map[strin
 	for i := range rec.Entries {
 		emitted := rec.Entries[i]
 		if j, paired := unioned[i]; paired {
-			emitted = unionEntry(&rec.Entries[i], &proj.Entries[j], sayExcess(rec.Entries, &idx, i, &proj.Entries[j]), watched)
+			emitted = unionEntry(&rec.Entries[i], &proj.Entries[j], sayExcess(rec.Entries, &idx, i, &proj.Entries[j]), watched, idx.ran(&rec.Entries[i]))
 			changed = changed || !sameEntry(&rec.Entries[i], &emitted)
 		}
 		out = append(out, emitted)
@@ -970,7 +979,7 @@ func sayTextOf(e *marotte.Entry) string {
 
 // The record is the base, so new payload fields survive by default; a KAS-observed fact fills an
 // empty record field, and a process-only fact stays the record's.
-func unionEntry(rec, proj *marotte.Entry, excess string, watched bool) marotte.Entry {
+func unionEntry(rec, proj *marotte.Entry, excess string, watched, ran bool) marotte.Entry {
 	out := *rec
 	// The record's lane is the live observation and wins; a disagreement logs.
 	if out.Lane == "" {
@@ -984,7 +993,7 @@ func unionEntry(rec, proj *marotte.Entry, excess string, watched bool) marotte.E
 	case marotte.EntryKindText, marotte.EntryKindThinking:
 		unionSay(&out, excess)
 	case marotte.EntryKindToolResult:
-		unionToolResult(&out, proj, watched)
+		unionToolResult(&out, proj, watched, ran)
 	case marotte.EntryKindSteer:
 		unionSteer(&out, proj)
 	case marotte.EntryKindCompaction:
@@ -1008,7 +1017,9 @@ func unionSay(out *marotte.Entry, excess string) {
 	setPayload(out, marotte.EntryText{Text: text})
 }
 
-func unionToolResult(out, proj *marotte.Entry, watched bool) {
+// unionToolResult folds the replay's result proj into the record's out; ran reports the record holds the call's
+// tool_ran.
+func unionToolResult(out, proj *marotte.Entry, watched, ran bool) {
 	var r, p marotte.EntryToolResult
 	if json.Unmarshal(out.Payload, &r) != nil || json.Unmarshal(proj.Payload, &p) != nil {
 		return
@@ -1017,7 +1028,7 @@ func unionToolResult(out, proj *marotte.Entry, watched bool) {
 	// `completed` replaces it; its `failed` (Canceled maps there too) only where no process
 	// watched the turn end.
 	if r.Status == marotte.ToolAborted && (p.Status == marotte.ToolCompleted || (!watched && p.Status.Terminal())) {
-		marotte.SupersedeResult(&r, &p)
+		marotte.SupersedeResult(&r, &p, ran)
 	}
 	// Filled only where the record states nothing.
 	r.Output = cmp.Or(r.Output, p.Output)

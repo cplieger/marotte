@@ -382,7 +382,9 @@ func TestRunAppendLate_ACallThatRanBeforeTheCloseIsNotRefused(t *testing.T) {
 	step := workflow.PathKey([]string{"wf1", "build"})
 	r := newRunLog(t.TempDir())
 	openStepCall(t, r, step, "call-1")
-	r.turn("wf1", step).NoteRan("call-1")
+	if _, err := r.turn("wf1", step).NoteRan(t.Context(), "call-1", "T"); err != nil {
+		t.Fatal(err)
+	}
 	closeLateStep(t, r, step)
 	refused := marotte.EntryToolResult{Status: marotte.ToolFailed, Output: "refused", HookRefusal: &marotte.HookRefusal{Hook: "g [r]"}}
 	rs := &Runs{log: r, bus: &frameLog{}}

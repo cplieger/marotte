@@ -63,16 +63,19 @@ func (s *Settlement) fate(turn, id string) *callFate {
 	return f
 }
 
-// Settle decides whether e, a tool_call or tool_result entry of turn e.Turn, files; any other kind always does.
-// A create files once per (turn, call); a close's provisional result only over an open create; the first engine
-// result over anything but a final one, replacing a provisional abort. A result for a call that ran has its
-// hook_refusal cleared in e.Payload. The caller runs commit once e is filed, which records the call's new stage.
+// Settle decides whether e, a tool_call, tool_result or tool_ran entry of turn e.Turn, files; any other kind always
+// does. A create files once per (turn, call); a close's provisional result only over an open create; the first engine
+// result over anything but a final one, replacing a provisional abort; a tool_ran once, before the call's final
+// result. A result for a call that ran has its hook_refusal cleared in e.Payload. The caller runs commit once e is
+// filed, which records the call's new stage.
 func (s *Settlement) Settle(e *Entry) (commit func(), ok bool) {
 	switch e.Kind {
 	case EntryKindToolCall:
 		return s.settleCreate(e)
 	case EntryKindToolResult:
 		return s.settleResult(e)
+	case EntryKindToolRan:
+		return s.settleRan(e)
 	default:
 		return func() {}, true
 	}
@@ -98,9 +101,6 @@ func (s *Settlement) settleCreate(e *Entry) (func(), bool) {
 	_ = json.Unmarshal(e.Payload, &c)
 	ran := c.TerminalID != ""
 	if s.stage(e.Turn, e.ID) != stageUnseen {
-		if ran {
-			s.NoteRan(e.Turn, e.ID)
-		}
 		return nil, false
 	}
 	return func() {
@@ -136,6 +136,15 @@ func (s *Settlement) settleResult(e *Entry) (func(), bool) {
 		clearHookRefusal(e)
 	}
 	return func() { s.settle(e.Turn, id, stageFinal, ran) }, true
+}
+
+// settleRan files a call's execution evidence once, so a log rescan rebuilds Ran; a call already final needs none.
+func (s *Settlement) settleRan(e *Entry) (func(), bool) {
+	id := ToolCallIDOfRan(e.ID)
+	if id == "" || s.Ran(e.Turn, id) || s.stage(e.Turn, id) == stageFinal {
+		return nil, false
+	}
+	return func() { s.fate(e.Turn, id).ran = true }, true
 }
 
 // refusedBy reports whether an intercept text refuses the call f's create announced: one f knows nothing of fits.
@@ -176,7 +185,8 @@ func clearHookRefusal(e *Entry) {
 	}
 }
 
-// NoteRan records that a frame showed call id of turn reached a terminal, create or not.
+// NoteRan records that a frame showed call id of turn reached a terminal, create or not, in memory only: a log files
+// a tool_ran entry instead, which Settle records.
 func (s *Settlement) NoteRan(turn, id string) {
 	if id != "" {
 		s.fate(turn, id).ran = true
@@ -194,32 +204,39 @@ func (s *Settlement) Holds(turn, id string) bool {
 	return s.stage(turn, id) != stageUnseen
 }
 
-// Owner is the turn a frame for call id belongs to among turns: the newest that holds the call's create or result,
-// else the newest with evidence for it; false when none of them knows the call.
-func (s *Settlement) Owner(id string, turns []string) (string, bool) {
-	var evidence string
-	for _, turn := range slices.Backward(s.turns[id]) {
-		if !slices.Contains(turns, turn) {
-			continue
-		}
-		if s.Holds(turn, id) {
-			return turn, true
-		}
-		if evidence == "" {
-			evidence = turn
-		}
-	}
-	return evidence, evidence != ""
+// HoldsOpen reports whether turn holds call id's create and no result.
+func (s *Settlement) HoldsOpen(turn, id string) bool {
+	return s.stage(turn, id) == stageOpen
 }
 
-// PendingOwner is the newest of turns holding call id's create with no final result, the turn a late engine frame
-// for it settles; a call final in its turn and seen again in a newer turn is that turn's reused id, so false.
+// PendingOwner is the turn among turns an engine frame for call id settles when no open turn folds it: the newest
+// whose call a close aborted, else the newest holding its create with no result. A final call is never one, so a
+// reused id's newer turn takes no frame of an older turn's aborted call.
 func (s *Settlement) PendingOwner(id string, turns []string) (string, bool) {
+	if turn, ok := s.newestAt(id, turns, stageProvisional); ok {
+		return turn, true
+	}
+	return s.newestAt(id, turns, stageOpen)
+}
+
+// LateOwner is the turn among turns a late frame for call id files in: PendingOwner's, else the newest that saw the
+// call run with no create. known reports any of turns knows the call, so ok false with known true is a call final in
+// each, which no late frame reopens.
+func (s *Settlement) LateOwner(id string, turns []string) (turn string, ok, known bool) {
+	if turn, ok = s.PendingOwner(id, turns); ok {
+		return turn, true, true
+	}
+	if turn, ok = s.newestAt(id, turns, stageUnseen); ok {
+		return turn, true, true
+	}
+	_, known = s.newestAt(id, turns, stageFinal)
+	return "", false, known
+}
+
+// newestAt is the newest of turns where call id stands at stage; a turn with only evidence for the call is unseen.
+func (s *Settlement) newestAt(id string, turns []string, stage settleStage) (string, bool) {
 	for _, turn := range slices.Backward(s.turns[id]) {
-		if !slices.Contains(turns, turn) {
-			continue
-		}
-		if st := s.stage(turn, id); st == stageOpen || st == stageProvisional {
+		if slices.Contains(turns, turn) && s.stage(turn, id) == stage {
 			return turn, true
 		}
 	}
@@ -233,10 +250,10 @@ func (s *Settlement) Open(turn string) []string {
 
 // SupersedeResult replaces a record's aborted result with the engine's own, rec the record's and engine the
 // replay's: its status, and its refusal with the refusal's text as output unless the record saw the call reach a
-// terminal. The caller owns the decision that engine supersedes rec.
-func SupersedeResult(rec, engine *EntryToolResult) {
+// terminal, ran for a tool_ran it holds. The caller owns the decision that engine supersedes rec.
+func SupersedeResult(rec, engine *EntryToolResult, ran bool) {
 	rec.Status, rec.Provisional = engine.Status, false
-	if rec.TerminalID == "" && engine.HookRefusal != nil {
+	if !ran && rec.TerminalID == "" && engine.HookRefusal != nil {
 		rec.HookRefusal, rec.Output = engine.HookRefusal, engine.Output
 	}
 }
@@ -251,6 +268,15 @@ func ClosedResult(fold *ToolCall) EntryToolResult {
 		return r
 	}
 	return EntryToolResult{Title: fold.Title, Kind: fold.Kind, Status: ToolAborted, Disclosed: fold.Disclosed, Provisional: true}
+}
+
+// StopGrade is a settled call's status once marotte stopped its turn: KAS reports a cancelled call failed, and the
+// stop is marotte's own fact. Never clears.
+func StopGrade(status ToolStatus, stopped bool) ToolStatus {
+	if stopped && status == ToolFailed {
+		return ToolAborted
+	}
+	return status
 }
 
 func isSteeringCall(id string) bool {

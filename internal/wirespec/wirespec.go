@@ -55,6 +55,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.EntryThinking](),
 	wiregen.TypeRef[marotte.EntryToolCall](),
 	wiregen.TypeRef[marotte.EntryToolResult](),
+	wiregen.TypeRef[marotte.EntryToolRan](),
 	wiregen.TypeRef[marotte.EntrySteer](),
 	wiregen.TypeRef[marotte.EntrySteerAck](),
 	wiregen.TypeRef[marotte.EntrySteerDelivered](),

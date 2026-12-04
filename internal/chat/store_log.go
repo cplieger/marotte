@@ -162,13 +162,15 @@ func (k EntrySink) Append(ctx context.Context, e *marotte.Entry) error {
 	return k.store.Append(ctx, k.chatID, e)
 }
 
-// NoteRan records execution evidence for a call of the chat's turn (EntryLog.NoteRan); a log that cannot open
-// records nothing.
-func (k EntrySink) NoteRan(turn, callID string) {
-	_ = k.store.withLog(context.Background(), k.chatID, func(l *EntryLog) error {
-		l.NoteRan(turn, callID)
-		return nil
+// NoteRan files execution evidence for a call of the chat's turn (EntryLog.NoteRan), folded into the search filter.
+func (k EntrySink) NoteRan(ctx context.Context, turn, callID, terminalID string) (e *marotte.Entry, err error) {
+	err = k.store.withLog(ctx, k.chatID, func(l *EntryLog) error {
+		if e, err = l.NoteRan(ctx, turn, callID, terminalID); e != nil {
+			k.store.index.extend(k.chatID, e)
+		}
+		return err
 	})
+	return e, err
 }
 
 // Ran reports execution evidence for a call of the chat's turn (EntryLog.Ran).

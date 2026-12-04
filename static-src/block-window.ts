@@ -90,8 +90,8 @@ export function turnSpan(t: Turn): number {
 /**
  * Whether this view renders anything AT THIS ENTRY'S OWN POSITION; the budget and the price
  * must answer identically. `lane` is the VIEW's root; `folds` is that lane's `turnFolds`.
- * `turn_open`, `turn_close`, `tool_result`, `turn_bind`, `turn_wake`, `run_named`, `reconciled` and a
- * sub-agent's `model_fallback` render elsewhere or nowhere.
+ * `turn_open`, `turn_close`, `tool_result`, `tool_ran`, `turn_bind`, `turn_wake`, `run_named`, `reconciled`
+ * and a sub-agent's `model_fallback` render elsewhere or nowhere.
  */
 export function entryRenders(e: Entry, lane: string, folds: TurnFolds): boolean {
   if (e.kind === "steer") {
@@ -116,6 +116,7 @@ export function entryRenders(e: Entry, lane: string, folds: TurnFolds): boolean 
     case "run_named":
     case "tool_result":
     case "reconciled":
+    case "tool_ran":
     case "steer_delivered":
     case "steer_cleared":
       return false;

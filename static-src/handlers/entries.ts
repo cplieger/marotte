@@ -143,6 +143,7 @@ function afterAppend(chatID: string, entry: Entry): void {
     case "turn_revert":
     case "context_reset":
     case "reconciled":
+    case "tool_ran":
     case "turn_close":
     case "step_graded":
       // `steer`'s dock row leaves inside `appendEntry`, in the same store update that seats

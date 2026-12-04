@@ -1175,14 +1175,14 @@ func TestUnionToolResult_FillsAnOffloadOnlyTheReplayHolds(t *testing.T) {
 	}
 
 	rec := mk(marotte.EntryToolResult{Status: marotte.ToolCompleted})
-	unionToolResult(rec, mk(marotte.EntryToolResult{Status: marotte.ToolCompleted, Offload: off}), true)
+	unionToolResult(rec, mk(marotte.EntryToolResult{Status: marotte.ToolCompleted, Offload: off}), true, false)
 	if got := read(rec); got == nil || *got != *off {
 		t.Errorf("record offload after union = %+v, want the replay's %+v", got, off)
 	}
 
 	held := &marotte.ToolOffload{Path: "/k/held.txt", TotalChars: 1}
 	rec = mk(marotte.EntryToolResult{Status: marotte.ToolCompleted, Offload: held})
-	unionToolResult(rec, mk(marotte.EntryToolResult{Status: marotte.ToolCompleted, Offload: off}), true)
+	unionToolResult(rec, mk(marotte.EntryToolResult{Status: marotte.ToolCompleted, Offload: off}), true, false)
 	if got := read(rec); got == nil || *got != *held {
 		t.Errorf("record offload after union = %+v, want the record's own %+v kept", got, held)
 	}
@@ -1198,14 +1198,16 @@ func TestUnionToolResult_TakesTheReplayedHookRefusal(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		record marotte.EntryToolResult
+		ran    bool
 		want   *marotte.HookRefusal
 	}{
 		{name: "an unwatched abort", record: marotte.ClosedResult(&marotte.ToolCall{}), want: refused.HookRefusal},
 		{name: "a call that ran", record: marotte.EntryToolResult{Status: marotte.ToolAborted, TerminalID: "T"}},
+		{name: "an abort beside the call's tool_ran", record: marotte.ClosedResult(&marotte.ToolCall{}), ran: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := toolResultEntry(tt.record)
-			unionToolResult(rec, toolResultEntry(refused), false)
+			unionToolResult(rec, toolResultEntry(refused), false, tt.ran)
 			var got marotte.EntryToolResult
 			decodePayload(t, *rec, &got)
 			if got.Status != marotte.ToolFailed || got.Provisional {
@@ -1236,7 +1238,7 @@ func TestUnionToolResult_FillsAnInteractionOnlyTheReplayHolds(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := toolResultEntry(marotte.EntryToolResult{Status: marotte.ToolCompleted, Interaction: tt.record})
-			unionToolResult(rec, toolResultEntry(marotte.EntryToolResult{Status: marotte.ToolCompleted, Interaction: &proj}), true)
+			unionToolResult(rec, toolResultEntry(marotte.EntryToolResult{Status: marotte.ToolCompleted, Interaction: &proj}), true, false)
 			var got marotte.EntryToolResult
 			decodePayload(t, *rec, &got)
 			if got.Interaction == nil || *got.Interaction != tt.want {

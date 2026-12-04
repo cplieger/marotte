@@ -107,7 +107,14 @@ type runSink struct {
 	now  func() time.Time
 }
 
-func (s runSink) NoteRan(turn, callID string) { s.log.NoteRan(turn, callID) }
+// NoteRan files the call's tool_ran in the run's log, recording the newest seq when it lands in this step's turn.
+func (s runSink) NoteRan(ctx context.Context, turn, callID, terminalID string) (*marotte.Entry, error) {
+	e, err := s.log.NoteRan(ctx, turn, callID, terminalID)
+	if e != nil && turn == s.turn.turn.ID() {
+		s.turn.seq.Store(e.Seq)
+	}
+	return e, err
+}
 
 func (s runSink) Ran(turn, callID string) bool { return s.log.Ran(turn, callID) }
 
