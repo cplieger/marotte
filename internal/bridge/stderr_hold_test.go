@@ -153,30 +153,56 @@ func TestStart_StderrBeforeInitializeIsCountedNotLogged(t *testing.T) {
 }
 
 // A stop marotte starts before initialize (a cancelled Start, a handshake timeout, a shutdown during boot) is not
-// kiro-cli failing on its inputs, so it must not send the operator to them; what was held is still only counted.
+// kiro-cli failing on its inputs, so it must not send the operator to them; what was held is still only counted, and a
+// silent kiro-cli logs nothing.
 func TestStart_AStopBeforeInitializeLogsCountsNotAnEarlyExit(t *testing.T) {
-	setStdinEOFGrace(t, 50*time.Millisecond)
-	setTeardownGrace(t, 50*time.Millisecond)
-	logs := capture.Default(t)
-	cli := stderrFake(t, "echo \"error: unexpected argument '"+rejectedFlag+"' found\" >&2\nexec sleep 30\n", false)
-	e := NewEngine(cli, t.TempDir())
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
-	if err := e.Start(ctx, &marotte.EngineOpts{Lifetime: context.Background()}); err == nil {
-		t.Fatal("Start over a kiro-cli that never answers, with a cancelled ctx = nil, want an error")
+	cases := map[string]struct {
+		head      string
+		wantLines string
+	}{
+		"stderr written": {head: "echo \"error: unexpected argument '" + rejectedFlag + "' found\" >&2\nexec sleep 30\n", wantLines: "1"},
+		"silent":         {head: "exec sleep 30\n"},
 	}
-	e.Stop()
-	deadline := time.Now().Add(5 * time.Second)
-	for !logs.Contains(earlyStderrMsg) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			setStdinEOFGrace(t, 50*time.Millisecond)
+			setTeardownGrace(t, 50*time.Millisecond)
+			logs := capture.Default(t)
+			e := NewEngine(stderrFake(t, tc.head, false), t.TempDir())
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			if err := e.Start(ctx, &marotte.EngineOpts{Lifetime: context.Background()}); err == nil {
+				t.Fatal("Start over a kiro-cli that never answers, with a cancelled ctx = nil, want an error")
+			}
+			e.Stop()
+			awaitHoldEnd(t, &e.earlyStderr)
+			if tc.wantLines == "" {
+				if logs.Contains(earlyStderrMsg) {
+					t.Errorf("logs = %q, want no %q from a kiro-cli that wrote nothing", logs.Messages(), earlyStderrMsg)
+				}
+			} else if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_lines"); !ok || v != tc.wantLines {
+				t.Errorf("stderr_lines = %q (%v), want %s (logs %q)", v, ok, tc.wantLines, logs.Messages())
+			}
+			if logs.Contains(earlyExitMsg) {
+				t.Errorf("logs = %q, want no %q for a stop marotte started", logs.Messages(), earlyExitMsg)
+			}
+			assertNoStderrText(t, logs)
+		})
 	}
-	if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_lines"); !ok || v != "1" {
-		t.Errorf("stderr_lines = %q (%v), want 1 (logs %q)", v, ok, logs.Messages())
+}
+
+// awaitHoldEnd waits for both the stderr drain and the reap, after which the hold has logged all it ever will.
+func awaitHoldEnd(t *testing.T, h *earlyStderr) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		h.mu.Lock()
+		done := h.drained && h.reaped
+		h.mu.Unlock()
+		if done {
+			return
+		}
 	}
-	if logs.Contains(earlyExitMsg) {
-		t.Errorf("logs = %q, want no %q for a stop marotte started", logs.Messages(), earlyExitMsg)
-	}
-	assertNoStderrText(t, logs)
+	t.Fatal("the stderr hold never saw both the drain and the reap")
 }
 
 // A malformed NODE_OPTIONS refuses the start before kiro-cli runs, with or without a heap limit, so Node never echoes
