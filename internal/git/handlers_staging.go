@@ -292,7 +292,11 @@ func (h *Handler) handleStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	defer h.locks.lock(dir)()
+	unlock, locked := h.lockRepo(w, r, dir)
+	if !locked {
+		return
+	}
+	defer unlock()
 	slog.Info("git stage", "repo", body.Repo, "files", len(files))
 	args := append([]string{subAdd, "--"}, literalPaths(files)...)
 	if out, err := gitCmd(r.Context(), dir, args...); err != nil {
@@ -325,7 +329,11 @@ func (h *Handler) handleUnstage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	defer h.locks.lock(dir)()
+	unlock, locked := h.lockRepo(w, r, dir)
+	if !locked {
+		return
+	}
+	defer unlock()
 	slog.Info("git unstage", "repo", body.Repo, "files", len(files))
 	args := append([]string{subReset, refHEAD, "--"}, literalPaths(files)...)
 	if out, err := gitCmd(r.Context(), dir, args...); err != nil {
@@ -395,7 +403,11 @@ func (h *Handler) handleDiscard(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	dir := h.repoDir(body.Repo)
-	defer h.locks.lock(dir)()
+	unlock, locked := h.lockRepo(w, r, dir)
+	if !locked {
+		return
+	}
+	defer unlock()
 	var d discardRun
 	_, refused, err := onClaim(ctx, dir, body.Snapshot, func(st *porcelainStatus) (string, error) {
 		d.run(ctx, dir, st, files)

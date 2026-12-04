@@ -308,6 +308,9 @@ func entryDigest(raw json.RawMessage, asWritten bool) string {
 	if m, ok := entry.(map[string]any); ok {
 		delete(m, "enabled")
 	}
+	if !asWritten {
+		entry = positiveZero(entry)
+	}
 	// encoding/json writes map keys sorted, so equal entries encode to equal bytes.
 	canon, err := json.Marshal(entry)
 	if err != nil {
@@ -315,6 +318,26 @@ func entryDigest(raw json.RawMessage, asWritten bool) string {
 	}
 	sum := sha256.Sum256(canon)
 	return hex.EncodeToString(sum[:16])
+}
+
+// positiveZero is v with every -0 made 0, as JSON.stringify writes it; encoding/json writes the
+// rest of a float64 as ECMAScript does.
+func positiveZero(v any) any {
+	switch t := v.(type) {
+	case float64:
+		if t == 0 {
+			return 0.0
+		}
+	case map[string]any:
+		for k, x := range t {
+			t[k] = positiveZero(x)
+		}
+	case []any:
+		for i, x := range t {
+			t[i] = positiveZero(x)
+		}
+	}
+	return v
 }
 
 // findRepoHooks scans `.kiro/hooks/` for JSON hook documents. Each file

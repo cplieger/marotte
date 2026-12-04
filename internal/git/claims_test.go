@@ -20,10 +20,15 @@ func TestRepoLocks_KeyByTheWorktreeNotItsSpelling(t *testing.T) {
 		t.Fatal(err)
 	}
 	var l repoLocks
-	unlock := l.lock(dir)
+	unlock, err := l.lockContext(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	got := make(chan struct{})
 	go func() {
-		l.lock(link)()
+		if u, err := l.lockContext(t.Context(), link); err == nil {
+			u()
+		}
 		close(got)
 	}()
 	select {
@@ -73,5 +78,37 @@ func TestClaimedStatus_RehashesThePagesSetWhateverTheClock(t *testing.T) {
 	_ = f.Close()
 	if _, ok := claimedStatus(t.Context(), dir, shown); ok {
 		t.Error("a same-size rewrite of a hashed file passed the claim")
+	}
+}
+
+// A write waiting behind another in the same repository gives up after repoLockWait with a
+// sentence, so a hook that calls back into the panel's routes ends instead of waiting forever.
+func TestHandleStage_GivesUpOnAHeldRepositoryLock(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "edited\n")
+	h := newTestHandler(t, filepath.Dir(dir))
+	prev := repoLockWait
+	repoLockWait = 100 * time.Millisecond
+	t.Cleanup(func() { repoLockWait = prev })
+	unlock, err := h.locks.lockContext(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	done := make(chan string, 1)
+	go func() {
+		done <- postClaim(t, h.handleStage, "/api/git/stage", map[string]any{"repo": filepath.Base(dir), "files": []string{"README.md"}})
+	}()
+	select {
+	case got := <-done:
+		if !strings.Contains(got, errRepoBusy.Error()) {
+			t.Errorf("stage behind a held lock = %s, want %q", got, errRepoBusy)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("stage waited on the held lock past repoLockWait")
+	}
+	if staged := runGitOut(t, dir, "diff", "--cached", "--name-only"); staged != "" {
+		t.Errorf("staged = %q, want nothing", staged)
 	}
 }

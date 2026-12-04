@@ -479,7 +479,10 @@ func TestClaimsKey_SeparatesDifferentClaims(t *testing.T) {
 func TestPullOne_GivesUpOnAHeldLock(t *testing.T) {
 	workDir, repoDir := behindClone(t)
 	h := newTestHandler(t, workDir)
-	unlock := h.locks.lock(repoDir)
+	unlock, err := h.locks.lockContext(t.Context(), repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer unlock()
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()

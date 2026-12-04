@@ -652,7 +652,11 @@ func (h *Handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	defer h.locks.lock(dir)()
+	unlock, locked := h.lockRepo(w, r, dir)
+	if !locked {
+		return
+	}
+	defer unlock()
 	args := []string{subSwitch, flagNoOverwriteIgnore, "--create", body.Branch}
 	if !body.Create {
 		var err error
@@ -686,7 +690,11 @@ func (h *Handler) handleRemove(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, errNotListedRepo.Error()+"; that path is not a repository it can remove")
 		return
 	}
-	defer h.locks.lock(e.Dir)()
+	unlock, locked := h.lockRepo(w, r, e.Dir)
+	if !locked {
+		return
+	}
+	defer unlock()
 	if lw, err := readLocalWork(ctx, e.Dir); err != nil || body.Token == "" || lw.Token != body.Token {
 		writeStatusChanged(w)
 		return

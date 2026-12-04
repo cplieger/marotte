@@ -1495,6 +1495,38 @@ describe("the Hooks tab: staying current", () => {
     expect(toggle!.checked).toBe(true);
   });
 
+  it("reads both lists again after a toggle that landed, since kiro-cli's write can move the entry", async () => {
+    const { setHookEnabled } = await import("./actions/hooks.js");
+    const { _setDocsForTest, _setHooksForTest, _renderActiveForTest } = await import("./docs.js");
+    const { apiGetTyped } = await import("./api-client.js");
+    const reads: string[] = [];
+    const serve = serveDocsPage();
+    vi.mocked(apiGetTyped).mockImplementation((path: string, decode: (v: unknown) => unknown) => {
+      reads.push(path);
+      return serve(path, decode);
+    });
+    const landed = Object.assign(Promise.resolve(null), {
+      abort: vi.fn(),
+      outcome: Promise.resolve({ status: "success", value: {} }),
+    });
+    vi.mocked(setHookEnabled.dispatch)
+      .mockClear()
+      .mockReturnValue(landed as never);
+    _setDocsForTest([wsHookDoc()]);
+    _setHooksForTest([wsHook({ enabled: true })]);
+    _renderActiveForTest();
+    const toggle = document
+      .querySelector('[data-docs-panel="hooks"]')
+      ?.querySelector<HTMLInputElement>(".hook-toggle");
+    toggle!.checked = false;
+    toggle!.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(reads).toContain("/api/hooks");
+      expect(reads).toContain(DOCS_PATH);
+    });
+    expect(toggle!.checked).toBe(false);
+  });
+
   it("ignores a change event that is not a hook toggle", async () => {
     const { setHookEnabled } = await import("./actions/hooks.js");
     // The listener is delegated on the whole page, so it must ignore other controls.

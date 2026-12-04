@@ -48,16 +48,22 @@ func (l *Locks[K]) LockContext(ctx context.Context, key K) (unlock func(), err e
 		}
 		l.mu.Unlock()
 	}
+	unlock = func() {
+		<-e.held
+		release()
+	}
 	select {
 	case e.held <- struct{}{}:
 	case <-ctx.Done():
 		release()
 		return nil, ctx.Err()
 	}
-	return func() {
-		<-e.held
-		release()
-	}, nil
+	// select picks at random between two ready cases, so the send can win against an ended ctx.
+	if err := ctx.Err(); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
 }
 
 // Len is how many keys have a holder or a waiter.

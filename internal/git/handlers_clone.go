@@ -102,7 +102,11 @@ func (h *Handler) clone(ctx context.Context, remote string, onProgress func(stri
 	}
 	// One clone per destination at a time, and none beside a remove of it: each one's cleanup
 	// would otherwise take back what the other created.
-	defer h.locks.lock(dir)()
+	unlock, lerr := h.locks.lockWait(ctx, dir)
+	if lerr != nil {
+		return "", lerr
+	}
+	defer unlock()
 	state, inspectErr := inspectCloneDest(ctx, dir)
 	if inspectErr != nil {
 		return "", inspectErr

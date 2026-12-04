@@ -29,7 +29,11 @@ func (h *Handler) handleCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	defer h.locks.lock(dir)()
+	unlock, locked := h.lockRepo(w, r, dir)
+	if !locked {
+		return
+	}
+	defer unlock()
 	slog.Info("git commit", "repo", body.Repo)
 	ctx := r.Context()
 	out, refused, err := onClaim(ctx, dir, body.Snapshot, func(*porcelainStatus) (string, error) {
@@ -60,7 +64,11 @@ func (h *Handler) handlePush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	defer h.locks.lock(dir)()
+	unlock, locked := h.lockRepo(w, r, dir)
+	if !locked {
+		return
+	}
+	defer unlock()
 	slog.Info("git push", "repo", logsafe.Field(body.Repo))
 	out, err := gitCmdWithCreds(r.Context(), h.timeouts.Push, dir, "", "push")
 	writeCmdResult(w, out, err)
@@ -75,7 +83,11 @@ func (h *Handler) handlePull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	defer h.locks.lock(dir)()
+	unlock, locked := h.lockRepo(w, r, dir)
+	if !locked {
+		return
+	}
+	defer unlock()
 	slog.Info("git pull", "repo", logsafe.Field(body.Repo))
 	ctx := r.Context()
 	// The fetch touches no index or worktree, so it runs before the claim is checked.
@@ -118,7 +130,11 @@ func (h *Handler) handleStash(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	defer h.locks.lock(dir)()
+	unlock, locked := h.lockRepo(w, r, dir)
+	if !locked {
+		return
+	}
+	defer unlock()
 	slog.Info("git stash", "repo", body.Repo)
 	ctx := r.Context()
 	out, refused, err := onClaim(ctx, dir, body.Snapshot, func(*porcelainStatus) (string, error) {
@@ -140,7 +156,11 @@ func (h *Handler) handleStashPop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	defer h.locks.lock(dir)()
+	unlock, locked := h.lockRepo(w, r, dir)
+	if !locked {
+		return
+	}
+	defer unlock()
 	slog.Info("git stash-pop", "repo", body.Repo)
 	ctx := r.Context()
 	out, refused, err := popClaimed(ctx, dir, body.Stash)

@@ -5,9 +5,11 @@ package git
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"syscall"
+	"time"
 
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -34,13 +36,38 @@ type repoKey struct {
 	dev, ino uint64
 }
 
-func (l *repoLocks) lock(dir string) func() {
-	return l.l.Lock(repoKeyOf(dir))
-}
-
-// lockContext is lock giving up when ctx ends first.
+// lockContext takes dir's lock, giving up when ctx ends first.
 func (l *repoLocks) lockContext(ctx context.Context, dir string) (func(), error) {
 	return l.l.LockContext(ctx, repoKeyOf(dir))
+}
+
+// repoLockWait bounds how long a write waits behind another in the same repository. A var for tests.
+var repoLockWait = 2 * time.Minute
+
+// errRepoBusy is a write that waited repoLockWait for the repository's lock.
+var errRepoBusy = errors.New("another git action is still running in this repository; try again when it finishes")
+
+// lockWait is lockContext also giving up after repoLockWait, with errRepoBusy. The bound ends the
+// wait of a hook git runs that calls back into a route for the same repository, which would
+// otherwise wait on the action that ran it.
+func (l *repoLocks) lockWait(ctx context.Context, dir string) (func(), error) {
+	wctx, cancel := context.WithTimeout(ctx, repoLockWait)
+	defer cancel()
+	unlock, err := l.lockContext(wctx, dir)
+	if err != nil && ctx.Err() == nil {
+		return nil, errRepoBusy
+	}
+	return unlock, err
+}
+
+// lockRepo takes dir's lock for r (lockWait), answering a failure in the git envelope.
+func (h *Handler) lockRepo(w http.ResponseWriter, r *http.Request, dir string) (func(), bool) {
+	unlock, err := h.locks.lockWait(r.Context(), dir)
+	if err != nil {
+		httpserver.WriteJSON(w, httpreply.ErrorJSON(err.Error()))
+		return nil, false
+	}
+	return unlock, true
 }
 
 func repoKeyOf(dir string) repoKey {

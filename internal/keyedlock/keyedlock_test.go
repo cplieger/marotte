@@ -89,3 +89,19 @@ func TestLocks_AWaiterGivesUpOnItsContext(t *testing.T) {
 	}
 	got()
 }
+
+// An ended context never answers a lock, even when the lock is free and the take would win.
+func TestLocks_AnEndedContextTakesNoFreeLock(t *testing.T) {
+	var l Locks[string]
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 200 {
+		if unlock, err := l.LockContext(ctx, "a"); err == nil {
+			unlock()
+			t.Fatal("LockContext answered the lock for an ended context")
+		}
+	}
+	if n := l.Len(); n != 0 {
+		t.Errorf("Len = %d after the refusals, want 0", n)
+	}
+}
