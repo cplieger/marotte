@@ -28,6 +28,8 @@ const (
 	notePrefix     = "# marotte-note: "
 	kwHost         = "host"
 	kwMatch        = "match"
+	kwInclude      = "include"
+	kwUser         = "user"
 	// revisionLen is how many hex digits of a block's sha256 its revision keeps.
 	revisionLen = 16
 )
@@ -153,7 +155,7 @@ func (p *handWrittenParser) line(kw string, args []string) {
 		}
 	case kwMatch:
 		p.block = nil
-	case "hostname", "user", "port", "identityfile":
+	case "hostname", kwUser, "port", "identityfile":
 		if len(args) == 0 || len(p.block) == 0 || p.got[kw] {
 			return
 		}
@@ -347,7 +349,7 @@ func hasTopInclude(data []byte, dir string) bool {
 		if !ok || kw == "" {
 			continue
 		}
-		return kw == "include" && len(args) > 0 && slices.Contains(targets, args[0])
+		return kw == kwInclude && len(args) > 0 && slices.Contains(targets, args[0])
 	}
 	return false
 }
