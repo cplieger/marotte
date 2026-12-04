@@ -176,8 +176,9 @@ const (
 // KAS hook methods: list/setEnabled are session-less engine requests gated on v2Hooks, didChange a
 // notification. triggerHook and executeHook are deliberately absent: naming one makes it reachable.
 const (
-	methodKiroHooksList      = "_kiro/hooks/list"      // C→A request: {workspacePaths?,trigger?,toolId?,includeDisabled?} → {hooks[]}
-	methodKiroHooksDidChange = "_kiro/hooks/didChange" // A→C notification: {sessionId, hooks[]}, hooks[] being that session's projection (file plus agent-profile hooks)
+	methodKiroHooksList       = "_kiro/hooks/list"       // C→A request: {workspacePaths?,trigger?,toolId?,includeDisabled?} → {hooks[]}
+	methodKiroHooksSetEnabled = "_kiro/hooks/setEnabled" // C→A request: {hookId, enabled} → {success, code?, error?}
+	methodKiroHooksDidChange  = "_kiro/hooks/didChange"  // A→C notification: {sessionId, hooks[]}, hooks[] being that session's projection (file plus agent-profile hooks)
 )
 
 // KAS Infrastructure-Safety notifications fire only with the infrastructureSafety capability and

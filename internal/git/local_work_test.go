@@ -117,3 +117,21 @@ func TestReadLocalWork_CountsDetachedAndTagOnlyCommits(t *testing.T) {
 		t.Errorf("unpushed = %d, want 3", lw.Unpushed)
 	}
 }
+
+// The remove token holds from the confirm to the remove however long the reader takes.
+func TestReadLocalWork_TheTokenHoldsOverTime(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "edited\n")
+	now, err := readLocalWork(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := racyWindow
+	racyWindow = 0
+	t.Cleanup(func() { racyWindow = prev })
+	later, err := readLocalWork(t.Context(), dir)
+	if err != nil || later.Token != now.Token {
+		t.Errorf("token %q then %q (%v), want it unchanged", now.Token, later.Token, err)
+	}
+}

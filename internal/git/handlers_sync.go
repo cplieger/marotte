@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -32,7 +31,10 @@ func (h *Handler) handleCommit(w http.ResponseWriter, r *http.Request) {
 	dir := h.repoDir(body.Repo)
 	defer h.locks.lock(dir)()
 	slog.Info("git commit", "repo", body.Repo)
-	out, refused, err := commitOnClaim(r.Context(), dir, body.Snapshot, body.Message)
+	ctx := r.Context()
+	out, refused, err := onClaim(ctx, dir, body.Snapshot, func(*porcelainStatus) (string, error) {
+		return gitCmd(ctx, dir, "commit", "-m", body.Message)
+	})
 	writeClaimResult(w, out, refused, err)
 }
 
@@ -76,7 +78,7 @@ func (h *Handler) handlePull(w http.ResponseWriter, r *http.Request) {
 	defer h.locks.lock(dir)()
 	slog.Info("git pull", "repo", logsafe.Field(body.Repo))
 	ctx := r.Context()
-	// The fetch touches no index or worktree, so it runs before the index lock is taken.
+	// The fetch touches no index or worktree, so it runs before the claim is checked.
 	if out, err := gitCmdWithCreds(ctx, h.timeouts.Push, dir, "", subFetch, "--quiet"); err != nil {
 		writeCmdResult(w, out, err)
 		return
@@ -86,8 +88,8 @@ func (h *Handler) handlePull(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteJSON(w, httpreply.ErrorJSON("This branch tracks no upstream to pull from."))
 		return
 	}
-	out, refused, err := onClaim(ctx, dir, body.Snapshot, func(_ *porcelainStatus, env []string) (string, error) {
-		return fastForwardTo(ctx, h.timeouts.Push, dir, oid, env)
+	out, refused, err := onClaim(ctx, dir, body.Snapshot, func(*porcelainStatus) (string, error) {
+		return fastForwardTo(ctx, h.timeouts.Push, dir, oid)
 	})
 	writeClaimResult(w, out, refused, err)
 }
@@ -101,10 +103,10 @@ func upstreamCommit(ctx context.Context, dir string) (string, bool) {
 
 // fastForwardTo moves the branch to oid by fast-forward only. --no-overwrite-ignore refuses an
 // oid that starts tracking a file the worktree ignores, which a plain pull writes over.
-func fastForwardTo(ctx context.Context, timeout time.Duration, dir, oid string, env []string) (string, error) {
+func fastForwardTo(ctx context.Context, timeout time.Duration, dir, oid string) (string, error) {
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return gitCmdEnv(tctx, dir, env, "merge", "--ff-only", "--no-overwrite-ignore", oid)
+	return gitCmd(tctx, dir, "merge", "--ff-only", "--no-overwrite-ignore", oid)
 }
 
 func (h *Handler) handleStash(w http.ResponseWriter, r *http.Request) {
@@ -119,8 +121,8 @@ func (h *Handler) handleStash(w http.ResponseWriter, r *http.Request) {
 	defer h.locks.lock(dir)()
 	slog.Info("git stash", "repo", body.Repo)
 	ctx := r.Context()
-	out, refused, err := onClaim(ctx, dir, body.Snapshot, func(_ *porcelainStatus, env []string) (string, error) {
-		return gitCmdEnv(ctx, dir, env, "stash", "push", "-m", "marotte auto-stash")
+	out, refused, err := onClaim(ctx, dir, body.Snapshot, func(*porcelainStatus) (string, error) {
+		return gitCmd(ctx, dir, "stash", "push", "-m", "marotte auto-stash")
 	})
 	writeClaimResult(w, out, refused, err)
 }
@@ -145,68 +147,15 @@ func (h *Handler) handleStashPop(w http.ResponseWriter, r *http.Request) {
 	writeClaimResult(w, out, refused, err)
 }
 
-// popClaimed applies the stash commit claim and drops it, holding git's index lock so no stash
-// push lands in between. The tree snapshot leaves the stash out, so Pop claims the stash it
-// showed by its commit; the stash is dropped only while it is still the newest, else kept.
+// popClaimed pops the newest stash if it is still claim, the stash the page showed by its commit:
+// the tree snapshot leaves the stash out, so one pushed since would otherwise be popped in its
+// place. Call it holding dir's lock.
 func popClaimed(ctx context.Context, dir, claim string) (out string, refused bool, err error) {
-	if claim == "" {
+	if claim == "" || stashTip(ctx, dir) != claim {
 		return "", true, nil
 	}
-	return underIndexLock(ctx, dir, func(env []string) (string, error) {
-		if stashTip(ctx, dir) != claim {
-			return "", errClaimRefused
-		}
-		applied, err := gitCmdEnv(ctx, dir, env, "stash", "apply", claim)
-		if err != nil {
-			// A conflicting apply wrote its markers and recorded the conflict in the index, which
-			// stays; the stash is kept, as git stash pop keeps it.
-			return applied + "\nThe stash was kept.", keepIndexError{err}
-		}
-		return applied + dropStash(ctx, dir, env, claim), nil
-	})
-}
-
-// stashDropping runs before Pop drops the stash it applied. A var for tests, which store another
-// stash there as an outside writer could.
-var stashDropping = func(string) {}
-
-// dropStash drops the newest stash if it is claim, and answers a note for the page when it kept
-// one. git stash drop takes no expected stash, so the entry dropped is read off its answer and put
-// back when it was another writer's.
-func dropStash(ctx context.Context, dir string, env []string, claim string) string {
-	if stashTip(ctx, dir) != claim {
-		return "\nThe stash was applied and kept: a newer one was stashed meanwhile."
-	}
-	stashDropping(dir)
-	// git's own wording, which the dropped commit is read off: a translation can move or reshape it.
-	out, err := gitCmdEnv(ctx, dir, append(slices.Clone(env), "LC_ALL=C"), "stash", "drop", "stash@{0}")
-	if err != nil {
-		return "\nThe stash was applied, and dropping it failed: " + cmdFailure(out, err)
-	}
-	dropped := droppedStash(out)
-	if dropped == "" {
-		return "\nThe stash was applied, and which stash was dropped could not be read: " + out
-	}
-	if strings.HasPrefix(claim, dropped) {
-		return ""
-	}
-	full, err := gitCmd(ctx, dir, "rev-parse", "--verify", dropped+"^{commit}")
-	if err == nil {
-		// The dropped stash's own description: its commit's subject, which git stash wrote.
-		subject, _ := gitCmd(ctx, dir, "log", "-1", "--format=%s", full)
-		_, err = gitCmd(ctx, dir, "stash", "store", "-m", subject, full)
-	}
-	if err != nil {
-		return "\nThe stash was applied, and another stash stored meanwhile was dropped: " + dropped
-	}
-	list, lerr := gitCmd(ctx, dir, "stash", "list", "--format=%H")
-	if lerr != nil {
-		return "\nThe stash was applied; whether it was kept could not be read: " + cmdFailure(list, lerr)
-	}
-	if !strings.Contains(list, claim) {
-		return "\nThe stash was applied; another writer dropped it meanwhile."
-	}
-	return "\nThe stash was applied and kept: a newer one was stashed meanwhile."
+	out, err = gitCmd(ctx, dir, "stash", "pop")
+	return out, false, err
 }
 
 // stashTip is the newest stash's commit, "" when there is none or it cannot be read.
@@ -216,20 +165,4 @@ func stashTip(ctx context.Context, dir string) string {
 		return ""
 	}
 	return tip
-}
-
-// droppedStash is the commit git stash drop's "Dropped <ref> (<oid>)" names, "" for any other line.
-func droppedStash(out string) string {
-	for line := range strings.SplitSeq(out, "\n") {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "Dropped ")
-		if !ok {
-			continue
-		}
-		_, inParens, found := strings.Cut(rest, " (")
-		oid, closed := strings.CutSuffix(inParens, ")")
-		if found && closed && len(oid) >= 4 && strings.Trim(oid, "0123456789abcdef") == "" {
-			return oid
-		}
-	}
-	return ""
 }

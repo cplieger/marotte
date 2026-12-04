@@ -78,6 +78,20 @@ func claimedStatus(ctx context.Context, dir, snapshot string) (porcelainStatus, 
 	return st, err == nil && st.Snapshot == snapshot
 }
 
+// claimAction runs inside onClaim with st, the status the claim was checked against.
+type claimAction func(st *porcelainStatus) (string, error)
+
+// onClaim runs act on dir if its status still has snapshot; refused is true when it does not, and
+// act has not run. Call it holding dir's lock.
+func onClaim(ctx context.Context, dir, snapshot string, act claimAction) (out string, refused bool, err error) {
+	st, ok := claimedStatus(ctx, dir, snapshot)
+	if !ok {
+		return "", true, nil
+	}
+	out, err = act(&st)
+	return out, false, err
+}
+
 // writeStatusChanged answers a refused claim in the git envelope (HTTP 200 with an error), with a
 // code naming the refusal; the page reads the repository again after every press.
 func writeStatusChanged(w http.ResponseWriter) {

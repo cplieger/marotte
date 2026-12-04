@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -243,8 +242,8 @@ func fromFile(info *hookInfo, k *kasHook, d *steering.HookDefinition) {
 		return
 	}
 	info.Entry = d.ID
-	// The flag is the file's, which marotte writes before KAS reloads it; an untrusted workspace
-	// still runs no hook.
+	// The flag is the file's, which KAS writes before it reloads its own listing; an untrusted
+	// workspace still runs no hook.
 	info.Enabled = d.Enabled && k.Meta.DisabledReason == ""
 }
 
@@ -268,8 +267,7 @@ const codeHookChanged = "hook_changed"
 // hookChangedText is what the page shows beside the toggle.
 const hookChangedText = "This hook changed since it was shown. Check the new list, then try again."
 
-// marotte writes the flag itself (writeHookEnabled), and KAS picks the file up as it does a hand
-// edit; hooks_changed is broadcast.
+// KAS writes the flag (_kiro/hooks/setEnabled) and hooks_changed is broadcast.
 func (st *Settings) handleHookSetEnabled(w http.ResponseWriter, r *http.Request) {
 	hookID, ok := hookIDFromPath(w, r)
 	if !ok {
@@ -284,26 +282,53 @@ func (st *Settings) handleHookSetEnabled(w http.ResponseWriter, r *http.Request)
 		httpreply.BadRequest(w, "this hook is not backed by a hook file")
 		return
 	}
-	err := func() error {
-		defer st.hookLocks.lock(file)()
-		return writeHookEnabled(st.lifecycle.workDir, file, index, body.Entry, body.Enabled)
-	}()
-	switch {
-	case errors.Is(err, errHookChanged):
-		writeHookChanged(w)
-	case errors.Is(err, errHookFileOutOfReach):
-		writeHookChanged(w)
-	case err != nil:
-		slog.Warn("hook set enabled: write failed", "error", err)
-		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(err.Error(), codeHookWriteFailed))
-	default:
-		st.broadcastHooksChanged()
-		httpserver.OK(w)
-	}
+	st.lifecycle.answerEngineMutation(w, r, engineMutation{
+		verb:    "hook set enabled",
+		changed: st.broadcastHooksChanged,
+		call: func(ctx context.Context) engineReply {
+			defer st.hookLocks.lock(file)()
+			if _, ok := st.hookEntry(file, index, body.Entry); !ok {
+				return engineReply{write: writeHookChanged}
+			}
+			cctx, cancel := st.engine.stallAware(ctx, hookCallTimeout)
+			defer cancel()
+			raw, err := st.engine.hooksRaw(cctx, methodKiroHooksSetEnabled, map[string]any{
+				"hookId":  hookID,
+				"enabled": body.Enabled,
+			})
+			if err != nil {
+				return engineReply{err: err, write: func(w http.ResponseWriter) { writeHookErr(w, err) }}
+			}
+			res := parseHookResult(raw)
+			if !res.Success {
+				return engineReply{write: func(w http.ResponseWriter) { writeHookResultErr(w, res) }}
+			}
+			// A write outside marotte between the check and KAS's read could have put another
+			// entry at the index, or set the flag back: the page is told, so it reads the list again.
+			if d, ok := st.hookEntry(file, index, body.Entry); !ok || d.Enabled != body.Enabled {
+				return engineReply{write: writeHookChanged, applied: true}
+			}
+			return engineReply{write: httpserver.OK, applied: true}
+		},
+	})
 }
 
-// codeHookWriteFailed answers a toggle whose file could not be written as asked.
-const codeHookWriteFailed = "hook_write_failed"
+// hookEntry is entry index of file as the file holds it now; ok is false unless it has the
+// identity claim, an empty claim never.
+func (st *Settings) hookEntry(file string, index int, claim string) (steering.HookDefinition, bool) {
+	if claim == "" {
+		return steering.HookDefinition{}, false
+	}
+	data, err := readHookFile(st.lifecycle.workDir, file)
+	if err != nil {
+		return steering.HookDefinition{}, false
+	}
+	defs := steering.HookDefinitions(data)
+	if index < 0 || index >= len(defs) || defs[index].ID != claim {
+		return steering.HookDefinition{}, false
+	}
+	return defs[index], true
+}
 
 func writeHookChanged(w http.ResponseWriter) {
 	httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(hookChangedText, codeHookChanged))

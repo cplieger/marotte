@@ -147,10 +147,10 @@ func isBlob(ctx context.Context, dir, oid string) bool {
 }
 
 // run carries out the plan and answers each failure.
-func (plan conflictPlan) run(ctx context.Context, dir string, env []string) []string {
+func (plan conflictPlan) run(ctx context.Context, dir string) []string {
 	var errs []string
 	run := func(what string, args ...string) bool {
-		out, err := gitCmdEnv(ctx, dir, env, args...)
+		out, err := gitCmd(ctx, dir, args...)
 		if err != nil {
 			slog.Warn("git discard conflicted path failed", "step", what, "error", err, "out", logField(out))
 			errs = append(errs, what+": "+cmdFailure(out, err))
@@ -344,7 +344,7 @@ type discardRun struct {
 // run discards files' unstaged side as st lists it. Only the unstaged side goes, as the page's
 // confirm says: `checkout --` restores the worktree from the index, so a staged change, a staged
 // rename the page cannot list included, stays.
-func (d *discardRun) run(ctx context.Context, dir string, st *porcelainStatus, files, env []string) {
+func (d *discardRun) run(ctx context.Context, dir string, st *porcelainStatus, files []string) {
 	tracked, untracked, conflicted := splitTrackedUntracked(st, files)
 	slog.Info("git discard", "tracked_count", len(tracked), "untracked_count", len(untracked),
 		"conflicted_count", len(conflicted))
@@ -353,13 +353,13 @@ func (d *discardRun) run(ctx context.Context, dir string, st *porcelainStatus, f
 		d.refused = why
 		return
 	}
-	d.errs = plan.run(ctx, dir, env)
+	d.errs = plan.run(ctx, dir)
 	step := func(what string, paths []string, args ...string) {
 		if len(paths) == 0 {
 			return
 		}
 		args = append(args, literalPaths(paths)...)
-		if out, err := gitCmdEnv(ctx, dir, env, args...); err != nil {
+		if out, err := gitCmd(ctx, dir, args...); err != nil {
 			slog.Warn("git discard step failed", "step", what, "count", len(paths), "error", err, "out", logField(out))
 			d.errs = append(d.errs, what+": "+cmdFailure(out, err))
 		}
@@ -397,9 +397,8 @@ func (h *Handler) handleDiscard(w http.ResponseWriter, r *http.Request) {
 	dir := h.repoDir(body.Repo)
 	defer h.locks.lock(dir)()
 	var d discardRun
-	_, refused, err := onClaim(ctx, dir, body.Snapshot, func(st *porcelainStatus, env []string) (string, error) {
-		d.run(ctx, dir, st, files, env)
-		// What did run changed the worktree, so its index is installed with the failures named.
+	_, refused, err := onClaim(ctx, dir, body.Snapshot, func(st *porcelainStatus) (string, error) {
+		d.run(ctx, dir, st, files)
 		return "", nil
 	})
 	errs, refusedPaths := d.errs, d.refused

@@ -161,7 +161,7 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, snapshot string) pul
 		return res
 	}
 	var verdict *pullResult
-	out, refused, err := onClaim(ctx, e.Dir, snapshot, func(_ *porcelainStatus, env []string) (string, error) {
+	out, refused, err := onClaim(ctx, e.Dir, snapshot, func(*porcelainStatus) (string, error) {
 		if blocker := preflight(ctx, e.Dir, branch, ahead, oid); blocker != nil {
 			verdict = blocker
 			return "", nil
@@ -174,7 +174,7 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, snapshot string) pul
 			return "", nil
 		}
 		slog.Info("git pull-all: pulling", "repo", logsafe.Field(e.Name), "behind", behind)
-		return fastForwardTo(ctx, budget, e.Dir, oid, env)
+		return fastForwardTo(ctx, budget, e.Dir, oid)
 	})
 	switch {
 	case refused:

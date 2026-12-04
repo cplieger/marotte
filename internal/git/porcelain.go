@@ -34,12 +34,9 @@ var statusArgs = []string{
 // unmerged RECORD TYPE, not from reading XY letters.
 type porcelainStatus struct {
 	// Snapshot names the tree this status read saw (statusSnapshotID); empty for a failed read.
-	Snapshot string
-	Branch   string
-	// head is HEAD's commit, "" on an unborn branch; mergeHeads are MERGE_HEAD's commits.
-	head       string
+	Snapshot   string
+	Branch     string
 	Files      []gitFile
-	mergeHeads []string
 	Ahead      int
 	Behind     int
 	Stashes    int
@@ -71,7 +68,7 @@ func readStatusHashing(ctx context.Context, dir string, hashed map[int]bool) (po
 		return porcelainStatus{Branch: headBranch(dir)}, err
 	}
 	st := parsePorcelainV2(raw)
-	st.mergeHeads = mergeHeads(dir)
+	merging := mergeHeads(dir)
 	facts, set, err := worktreeFacts(ctx, dir, st.Files, hashed)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -81,7 +78,7 @@ func readStatusHashing(ctx context.Context, dir string, hashed map[int]bool) (po
 		slog.Warn("git status: a changed path could not be read", "repo", logsafe.Field(dir), "error", logsafe.Field(err.Error()))
 		return porcelainStatus{Branch: headBranch(dir)}, err
 	}
-	st.Snapshot = statusSnapshotID(raw, facts, st.mergeHeads) + hashedSuffix(set)
+	st.Snapshot = statusSnapshotID(raw, facts, merging) + hashedSuffix(set)
 	return st, nil
 }
 
@@ -115,7 +112,7 @@ func hashedSetOf(snapshot string) (map[int]bool, bool) {
 }
 
 // mergeHeads are the commits MERGE_HEAD names, none outside a merge. git status reports no such
-// header, so a commit's claim reads them here.
+// header, so the snapshot reads them here.
 func mergeHeads(dir string) []string {
 	gd := gitDirOf(dir)
 	if gd == "" {
@@ -425,10 +422,6 @@ func (st *porcelainStatus) applyHeader(rec string) {
 		// git spells a detached HEAD "(detached)"; the wire contract spells it empty.
 		if val != "(detached)" {
 			st.Branch = val
-		}
-	case "branch.oid":
-		if val != "(initial)" {
-			st.head = val
 		}
 	case "branch.ab":
 		st.Ahead, st.Behind = parseAheadBehind(val)
