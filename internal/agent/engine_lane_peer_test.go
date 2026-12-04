@@ -184,3 +184,61 @@ func TestEngineLane_APeerHoldAnswersAnEndedGenerationsRequestsOnItsEngine(t *tes
 		t.Errorf("the live generation's credential = %v, want %q", v, "grant")
 	}
 }
+
+// A turn_end an ended engine generation sent for a session a peer hold covers never reaches the chat the hold makes
+// resident on the next generation: it would close the turn that generation opened.
+func TestEngineLane_APeerHoldDropsAnEndedGenerationsTurnEnd(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.RecordSession(peerTarget)
+		return true
+	}); err != nil {
+		t.Fatalf("Setup: seeding the chat: %s", err)
+	}
+	src := fakeSourceOf(t, h)
+	live := src.current()
+	ended := &endedEngine{fakeEngine: live, gen: live.Generation() - 1}
+
+	h.engineFrame(live, peerNotifyTo(peerTarget))
+	h.engineFrame(live, withSessionID(t, newTurnStartMsg(), peerTarget))
+	h.engineFrame(live, withSessionID(t, newChunkMsg("Picking it up."), peerTarget))
+	h.engineFrame(ended, withSessionID(t, newTurnEndMsg("end_turn"), peerTarget))
+	awaitHoldSettled(t, h, peerTarget)
+
+	if _, open := h.coord.OwnTurn("c1"); !open {
+		t.Error("the live generation's woken turn is not open, want it left to its own generation's close")
+	}
+	var woken string
+	closed := map[string]bool{}
+	for _, e := range logOf(t, cs, "c1") {
+		switch {
+		case e.Kind == marotte.EntryKindTurnOpen && strings.Contains(string(e.Payload), `"source":"wire_turn_start"`):
+			woken = e.ID
+		case e.Kind == marotte.EntryKindTurnClose:
+			closed[strings.TrimSuffix(e.ID, ":close")] = true
+		}
+	}
+	if woken == "" || closed[woken] {
+		t.Errorf("the woken turn %q is closed in the chat's log, want it open: the end was an ended generation's", woken)
+	}
+}
+
+// awaitHoldSettled waits until session's hold has handed every frame it kept to the resident chat: the chat's lane
+// stays in the in-flight group while it is resident, so joinInflight would not return.
+func awaitHoldSettled(t *testing.T, h *Runtime, session marotte.SessionID) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		h.peerHolds.mu.Lock()
+		hold := h.peerHolds.by[session]
+		settled := hold != nil && hold.chat != ""
+		h.peerHolds.mu.Unlock()
+		if settled {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("the hold for %s never handed its frames to the chat", session)
+}

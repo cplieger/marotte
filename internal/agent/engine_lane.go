@@ -176,14 +176,16 @@ func (rt *Runtime) peerHeld(h engineHandle, msg *marotte.RPCResponse) bool {
 	return true
 }
 
-// deliverHeld hands f to the chat the hold made resident on origin. A request another engine generation sent is
-// answered on its own engine as an unknown session's: origin's answer would settle a request of origin's numbering.
+// deliverHeld hands f to the chat the hold made resident on origin when origin's engine generation sent it. Another
+// generation's request is answered on its own engine as an unknown session's, since origin's answer would settle a
+// request of origin's numbering; its notification is dropped, since a turn_end would close the turn origin's
+// generation opened, and that generation's session/load replays the history the chat keeps.
 func (rt *Runtime) deliverHeld(chatID marotte.ChatID, origin acpResponder, f heldFrame) {
-	if f.msg.ID != nil && f.msg.Method != "" {
-		if g, ok := origin.(generationOrigin); !ok || g.Generation() != f.from.Generation() {
+	if g, ok := origin.(generationOrigin); !ok || g.Generation() != f.from.Generation() {
+		if f.msg.ID != nil && f.msg.Method != "" {
 			rt.answerUnknownSession(f.from, f.msg)
-			return
 		}
+		return
 	}
 	rt.translateACPEvent(chatID, origin, f.msg)
 }
