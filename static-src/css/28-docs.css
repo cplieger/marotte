@@ -26,8 +26,7 @@
 /* The New button (docs-new.ts) sits at the switcher's inline end, so a tab that cannot create
    reserves no row and the switcher takes the freed width. */
 [id="docs-header"] {
-  flex-direction: row;
-  flex-wrap: wrap;
+  flex-flow: row wrap;
   align-items: center;
   justify-content: flex-end;
 
