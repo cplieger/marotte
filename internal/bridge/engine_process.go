@@ -93,7 +93,9 @@ func (e *Engine) reapProcess(pgid int, owns, endedItself, closed bool) {
 	if endedItself {
 		e.sidecarSignal = deathSignalOf(e.cmd.ProcessState)
 	}
+	status := e.sidecarExit
 	e.mu.Unlock()
+	e.earlyStderr.reapedWith(status)
 	if endedItself {
 		// The wait status is the only record of why.
 		slog.Warn("kiro-cli ended on its own", "generation", e.generation, "wait", waitStatus(waitErr))
@@ -381,7 +383,6 @@ func (e *Engine) startProcess() error {
 	// Operator flags follow the derived ones, so they are initial values: kiro-cli takes the last spelling. Filtered in
 	// acp_args.go.
 	args := append(buildACPArgs(e.authArgs), e.extraArgs...)
-	e.earlyStderr.hold(len(e.extraArgs) > 0)
 	// Stop owns teardown; lifecycleCtx (the runtime's shutdown context) is the backstop if Stop races or panics. Start
 	// refuses a nil Lifetime.
 	e.cmd = exec.CommandContext(e.lifecycleCtx, e.cliPath, args...) //nolint:gosec // G204: binary path from the install manager, never user input
@@ -429,6 +430,7 @@ func (e *Engine) startProcess() error {
 	e.mu.Lock()
 	e.startedAt = time.Now()
 	e.mu.Unlock()
+	e.earlyStderr.hold()
 	go e.forwardStderr(stderrPipe)
 	e.readLoopStarted.Store(true)
 	go e.readLoop()
@@ -471,8 +473,8 @@ const (
 
 // forwardStderr drains kiro-cli's stderr line by line into slog at the classified level with a source field, so crash
 // traces keep their level and kiro-cli cannot forge slog-shaped JSON into marotte's stderr. It also flags the two lines
-// the engine-exit record names; with operator flags set, lines before initialize are held (earlyStderr). The goroutine
-// ends when cmd.Wait closes the pipe.
+// the engine-exit record names; lines before initialize are counted, never logged (earlyStderr). The goroutine ends
+// when cmd.Wait closes the pipe.
 func (e *Engine) forwardStderr(r io.Reader) {
 	defer e.earlyStderr.exited()
 	br := bufio.NewReaderSize(r, stderrLineCap+1)
@@ -487,11 +489,10 @@ func (e *Engine) forwardStderr(r io.Reader) {
 		if strings.Contains(line, relayWriteTimeoutLine) {
 			e.relayWriteTimeout.Store(true)
 		}
-		level := classifyStderrLevel(line)
-		if e.earlyStderr.keep(level, line) {
+		if e.earlyStderr.keep(line) {
 			continue
 		}
-		logStderrLine(e.lifecycleCtx, level, line)
+		logStderrLine(e.lifecycleCtx, classifyStderrLevel(line), line)
 	}
 }
 

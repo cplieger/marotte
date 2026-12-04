@@ -78,6 +78,20 @@ func TestImport_ANameConflictIsReportedByPositionOnly(t *testing.T) {
 		rec := doJSON(t, mux, http.MethodPost, "/api/mcp/import", paste)
 		assertConflictValueFree(t, rec, logs.String(), "server 2", "entry 2 of marotte's mcp.json")
 	})
+	// An entry whose name does not read holds KAS's other keys too; the named entry keeps its own position.
+	t.Run("held beside an unnamed entry", func(t *testing.T) {
+		record := `{"version":1,"servers":[
+{"id":"aaaa","name":"one","transport":"stdio","command":"c1","enabled":true},
+{"id":"bbbb","name":"` + loadMarker + `","transport":"stdio","command":"cb","args":"x","enabled":true},
+{"id":"cccc","name":5,"transport":"stdio","command":"cc","enabled":true}]}`
+		dir, kas := seedStoreDir(t, record, `{"mcpServers":{"one":{"command":"c1"},"`+strings.ToUpper(loadMarker)+`":{"command":"cb"}}}`)
+		s := openSeeded(t, dir, kas)
+		mux := http.NewServeMux()
+		s.RegisterRoutes(mux)
+		logs := captureSlog(t)
+		rec := doJSON(t, mux, http.MethodPost, "/api/mcp/import", paste)
+		assertConflictValueFree(t, rec, logs.String(), "server 2", "entry 2 of marotte's mcp.json")
+	})
 }
 
 func assertConflictValueFree(t *testing.T, rec *httptest.ResponseRecorder, logs string, wants ...string) {

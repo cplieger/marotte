@@ -146,13 +146,18 @@ func heldName(entry json.RawMessage) (string, bool) {
 
 // holdOrphans holds every key of file, the mcpServers member of the first KAS file readKASDoc reads
 // after boot, that no server load read and no server stored at that read owns: an unreadable entry
-// whose name does not read may own any of them. No save lands before that read (persist reads KAS's
-// file first), so a server deleted since boot is never held; heldNameErr takes the snapshot before a
-// new name joins s.servers. A key added to KAS's file later is not held.
+// whose name does not read may own any of them. A key a named entry already holds keeps its
+// position. No save lands before that read (persist reads KAS's file first), so a server deleted
+// since boot is never held; heldNameErr takes the snapshot before a new name joins s.servers. A key
+// added to KAS's file later is not held.
 func (s *Store) holdOrphans(file json.RawMessage) {
 	current := s.serverKeys()
+	named := make(map[string]bool, len(s.held))
+	for name := range s.held {
+		named[nameKey(name)] = true
+	}
 	for name := range objectOrEmpty(file) {
-		if key := nameKey(name); !s.orphanCheck[key] && !current[key] {
+		if key := nameKey(name); !s.orphanCheck[key] && !current[key] && !named[key] {
 			s.held[name] = 0
 		}
 	}

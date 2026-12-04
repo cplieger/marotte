@@ -308,9 +308,8 @@ func parseServerBlock(blockScope noteScope, block json.RawMessage, req *importRe
 }
 
 // translateServer builds one record; position is its place in the paste (serverAt), namePos is where its name sits
-// and sc is its object. validate is
-// NOT called here: the store calls it on every record it takes, and running it twice would report the same problem
-// in two voices.
+// and sc is its object. validate is NOT called here: the store calls it on every record it takes, and running it
+// twice would report the same problem in two voices.
 func translateServer(rawName string, position int, namePos []int, sc noteScope, obj map[string]json.RawMessage, raw json.RawMessage, req *importRequest) (*Server, error) {
 	where := serverAt(position)
 	name, nameErr := importName(rawName, where, namePos, req)

@@ -363,7 +363,7 @@ func (e *Engine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	if err := e.initialize(hctx); err != nil {
 		return handshakeTimeout(err, "agent engine start", handshakeBudget)
 	}
-	e.earlyStderr.release(e.lifecycleCtx)
+	e.earlyStderr.release()
 	e.mu.Lock()
 	e.contentCollectionApplied, e.contentCollectionKnown = e.spawn.ContentCollection, true
 	e.mu.Unlock()
