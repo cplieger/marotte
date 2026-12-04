@@ -45,8 +45,11 @@ export const STEP_BUDGET: TurnCost = {
   toolCalls: STEP_RESIDENT_TOOL_CALLS,
 };
 
-/** A turn's `tool_result` entries that carry a workflow id, keyed by their OWN entry id. */
-export type RunResults = ReadonlyMap<string, string>;
+/** A turn's `tool_result` entries that carry a workflow id, keyed by their OWN entry id, and those a hook refused. */
+export interface RunResults {
+  readonly runs: ReadonlyMap<string, string>;
+  readonly refused: ReadonlySet<string>;
+}
 
 const DEFAULT_BUDGET: TurnCost = {
   entries: RESIDENT_ENTRIES,
@@ -299,17 +302,21 @@ const results = bodyMemo<RunResults>();
 
 function resultsOfBody(body: readonly Entry[]): RunResults {
   return results(body, "", () => {
-    const out = new Map<string, string>();
+    const runs = new Map<string, string>();
+    const refused = new Set<string>();
     for (const e of body) {
-      if (e.kind !== "tool_result") {
+      const res = e.kind === "tool_result" ? payloadOf(e, "tool_result") : undefined;
+      if (res === undefined) {
         continue;
       }
-      const runID = payloadOf(e, "tool_result")?.workflow_id ?? "";
-      if (runID !== "") {
-        out.set(e.id, runID);
+      if ((res.workflow_id ?? "") !== "") {
+        runs.set(e.id, res.workflow_id ?? "");
+      }
+      if (res.hook_refusal !== undefined) {
+        refused.add(e.id);
       }
     }
-    return out;
+    return { runs, refused };
   });
 }
 
@@ -319,7 +326,13 @@ function resultsOfBody(body: readonly Entry[]): RunResults {
  */
 export function effectiveRunID(e: Entry, results: RunResults): string {
   const own = payloadOf(e, "tool_call")?.workflow_id ?? "";
-  return own !== "" ? own : (results.get(toolResultID(e.id)) ?? "");
+  return own !== "" ? own : (results.runs.get(toolResultID(e.id)) ?? "");
+}
+
+/** Whether a hook refused the `tool_call` entry `e`: it started no run and no delegate, so it hosts no box and owns no
+ *  run card, and mounts as the ordinary card that shows the refusal. */
+export function isHookRefused(e: Entry, results: RunResults): boolean {
+  return results.refused.has(toolResultID(e.id));
 }
 
 /** The `tool_call` entry hosting a run's card, and the turn holding that entry. */
@@ -371,7 +384,7 @@ function runMentionsOf(body: readonly Entry[], lane: string): ReadonlyMap<string
   const out = new Map<string, string>();
   for (const e of body) {
     const call = (e.lane ?? "") === lane ? payloadOf(e, "tool_call") : undefined;
-    if (call === undefined || isInternalToolTitle(call.title)) {
+    if (call === undefined || isInternalToolTitle(call.title) || isHookRefused(e, results)) {
       continue;
     }
     const runID = effectiveRunID(e, results);

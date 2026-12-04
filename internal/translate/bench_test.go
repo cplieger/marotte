@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/buffer"
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
 	"github.com/cplieger/marotte/internal/turnlog"
@@ -433,11 +434,20 @@ func (d *baseDeps) RunOpenTurn(runID, nodePath string) (*turnlog.Turn, bool) {
 	return t, true
 }
 
-func (d *baseDeps) RunAppendRefusalAfterClosed(_ context.Context, runID, nodePath string, call, res *marotte.Entry) error {
-	d.runCalls = append(d.runCalls, runCall{kind: "refusal_after_closed", runID: runID, nodePath: nodePath})
+func (d *baseDeps) RunAppendLate(_ context.Context, runID, nodePath string, late *chat.LateResult) error {
+	d.runCalls = append(d.runCalls, runCall{kind: "late", runID: runID, nodePath: nodePath})
 	k := runPathKey(runID, nodePath)
-	d.runBetween[k] = append(d.runBetween[k], *call, *res)
+	for _, e := range d.turns.appendLate(runID, late) {
+		d.runBetween[k] = append(d.runBetween[k], *e)
+	}
 	return nil
+}
+
+func (d *baseDeps) AppendLate(_ context.Context, chatID marotte.ChatID, late *chat.LateResult) ([]*marotte.Entry, error) {
+	if err := d.turns.refusal("", late.Result); err != nil {
+		return nil, err
+	}
+	return d.turns.appendLate(string(chatID), late), nil
 }
 
 func (d *baseDeps) RunAppendAfterClosed(_ context.Context, runID, nodePath string, e *marotte.Entry) error {
@@ -591,7 +601,12 @@ type turnLogs struct {
 	// refuses, when set, picks the appends the store refuses with errRefused: by the turn the entry
 	// files in, "" for a chat's between-turns append.
 	refuses func(turn string, kind marotte.EntryKind) bool
-	minted  int
+	// settles is each log's settlement by log key (a chat id, or a run's path key), and logTurns its turns in open
+	// order, as chat.EntryLog keeps them.
+	settles  map[string]*marotte.Settlement
+	logTurns map[string][]string
+	logOf    map[string]string
+	minted   int
 }
 
 var errRefused = errors.New("the store refused this append")
@@ -608,13 +623,70 @@ func (tl *turnLogs) refusal(turn string, e *marotte.Entry) error {
 
 func newTurnLogs() *turnLogs {
 	return &turnLogs{
-		chats:   map[marotte.ChatID]*turnlog.Turn{},
-		runs:    map[string]*turnlog.Turn{},
-		sealed:  map[string][]marotte.Entry{},
-		chatLog: map[marotte.ChatID][]marotte.Entry{},
-		chatOf:  map[string]marotte.ChatID{},
-		opens:   map[marotte.ChatID][]int{},
+		chats:    map[marotte.ChatID]*turnlog.Turn{},
+		runs:     map[string]*turnlog.Turn{},
+		sealed:   map[string][]marotte.Entry{},
+		chatLog:  map[marotte.ChatID][]marotte.Entry{},
+		chatOf:   map[string]marotte.ChatID{},
+		opens:    map[marotte.ChatID][]int{},
+		settles:  map[string]*marotte.Settlement{},
+		logTurns: map[string][]string{},
+		logOf:    map[string]string{},
 	}
+}
+
+// settlement is the log's settlement a turn files into.
+func (tl *turnLogs) settlement(turn string) *marotte.Settlement {
+	key := tl.logOf[turn]
+	if tl.settles[key] == nil {
+		tl.settles[key] = marotte.NewSettlement()
+	}
+	return tl.settles[key]
+}
+
+// appendLate is chat.EntryLog.AppendLate over the log key's turns.
+func (tl *turnLogs) appendLate(key string, late *chat.LateResult) []*marotte.Entry {
+	turns := tl.logTurns[key]
+	if len(turns) == 0 {
+		return nil
+	}
+	s := tl.settlement(turns[0])
+	id := marotte.ToolCallIDOfResult(late.Result.ID)
+	turn, held := s.Owner(id, turns)
+	if !held {
+		if late.Call == nil {
+			return nil
+		}
+		turn = turns[len(turns)-1]
+	}
+	var filed []*marotte.Entry
+	file := func(e *marotte.Entry) bool {
+		e.Turn = turn
+		commit, ok := s.Settle(e)
+		if !ok {
+			return false
+		}
+		commit()
+		tl.sealed[turn] = append(tl.sealed[turn], *e)
+		if chatID, ok := tl.chatOf[turn]; ok {
+			tl.chatLog[chatID] = append(tl.chatLog[chatID], *e)
+		}
+		filed = append(filed, e)
+		return true
+	}
+	if late.Call != nil && !s.Holds(turn, id) {
+		if s.Ran(turn, id) {
+			return nil
+		}
+		file(late.Call)
+	}
+	for _, e := range tl.sealed[turn] {
+		if e.Kind == marotte.EntryKindToolCall && e.ID == id {
+			late.Result.Lane = e.Lane
+		}
+	}
+	file(late.Result)
+	return filed
 }
 
 // chatTurn is the chat's open turn, opened on first use and reopened once a
@@ -623,7 +695,7 @@ func (tl *turnLogs) chatTurn(chatID marotte.ChatID) *turnlog.Turn {
 	if t, ok := tl.chats[chatID]; ok && !tl.closed(t) {
 		return t
 	}
-	t := tl.open()
+	t := tl.open(string(chatID))
 	tl.chats[chatID] = t
 	tl.chatOf[t.ID()] = chatID
 	tl.opens[chatID] = append(tl.opens[chatID], len(tl.chatLog[chatID]))
@@ -635,14 +707,16 @@ func (tl *turnLogs) runTurn(runID, nodePath string) *turnlog.Turn {
 	if t, ok := tl.runs[k]; ok {
 		return t
 	}
-	t := tl.open()
+	t := tl.open(runID)
 	tl.runs[k] = t
 	return t
 }
 
-func (tl *turnLogs) open() *turnlog.Turn {
+func (tl *turnLogs) open(logKey string) *turnlog.Turn {
 	tl.minted++
 	id := fmt.Sprintf("t%d", tl.minted)
+	tl.logOf[id] = logKey
+	tl.logTurns[logKey] = append(tl.logTurns[logKey], id)
 	return turnlog.Open(id, &recordingSink{logs: tl, turn: id})
 }
 
@@ -671,10 +745,25 @@ type recordingSink struct {
 	turn string
 }
 
+func (s *recordingSink) NoteRan(turn, callID string) { s.logs.settlement(s.turn).NoteRan(turn, callID) }
+
+func (s *recordingSink) Ran(turn, callID string) bool {
+	return s.logs.settlement(s.turn).Ran(turn, callID)
+}
+
+func (s *recordingSink) PendingOwner(callID string) (string, bool) {
+	return s.logs.settlement(s.turn).PendingOwner(callID, s.logs.logTurns[s.logs.logOf[s.turn]])
+}
+
 func (s *recordingSink) Append(_ context.Context, e *marotte.Entry) error {
 	if err := s.logs.refusal(s.turn, e); err != nil {
 		return err
 	}
+	commit, ok := s.logs.settlement(s.turn).Settle(e)
+	if !ok {
+		return marotte.ErrSettled
+	}
+	defer commit()
 	s.logs.sealed[s.turn] = append(s.logs.sealed[s.turn], *e)
 	if chat, ok := s.logs.chatOf[s.turn]; ok {
 		s.logs.chatLog[chat] = append(s.logs.chatLog[chat], *e)

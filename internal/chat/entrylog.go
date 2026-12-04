@@ -56,12 +56,10 @@ var errEntryLineTooLong = errors.New("chat: entry line exceeds the per-entry cap
 // errEntryLogFailed is the latch a write error leaves: every later append to this log is refused until restart.
 var errEntryLogFailed = errors.New("chat: entry log refused further appends after a write error")
 
-// entryCall is one tool_call in the index: its entry id, its result's lane and whether it was appended settled
-// (a hook's card), all fixed at create.
+// entryCall is one tool_call in the index: its entry id and its result's lane, fixed at create.
 type entryCall struct {
-	id      string
-	lane    string
-	settled bool
+	id   string
+	lane string
 }
 
 type byteRange struct {
@@ -86,7 +84,8 @@ type revertWindow struct {
 // turnState is the offset index's row for one turn: its byte ranges and the facts window reads, rail rows, the
 // reconcile predicate and a synthesized closer need without reopening a payload.
 type turnState struct {
-	results map[string]struct{}
+	// issuer is the lane of the turn's newest text or thinking entry, where a sub-agent invocation is filed.
+	issuer string
 	// wake is the turn's turn_wake, whose rail line RailRows names from the surviving turns' runNamed.
 	wake *marotte.EntryTurnWake
 	// runNamed are the turn's run_named entries in file order, so a rewind of the turn takes its names back.
@@ -136,19 +135,19 @@ func (st *turnState) logBytes() int64 {
 	return n
 }
 
-// unsettled are the turn's tool_calls neither appended settled nor answered by a tool_result, in open order, which a
-// close aborts them in.
-func (st *turnState) unsettled() []entryCall {
-	var out []entryCall
+// laneOf is call id's lane in the turn, where its result belongs; false when the turn holds no create for it.
+func (st *turnState) laneOf(id string) (string, bool) {
 	for _, c := range st.calls {
-		if c.settled {
-			continue
-		}
-		if _, done := st.results[marotte.ToolResultID(c.id)]; !done {
-			out = append(out, c)
+		if c.id == id {
+			return c.lane, true
 		}
 	}
-	return out
+	return "", false
+}
+
+func laneOrRoot(st *turnState, id string) string {
+	lane, _ := st.laneOf(id)
+	return lane
 }
 
 // LogHeader is the header policy a log's root supplies: chat.json for a chat, noHeader for a run, so the log needs no
@@ -198,11 +197,13 @@ type EntryLog struct {
 	// unappliedReverts are windows met but not resolved, drained once their order is complete: after the scan, and after
 	// an append to a built index.
 	unappliedReverts []revertWindow
-	order            []string
-	size             int64
-	cap              chatFileCap
-	mu               sync.Mutex
-	removed          bool
+	// settle is how far each tool call of the log settled, folded from every line in file order (marotte.Settlement).
+	settle  *marotte.Settlement
+	order   []string
+	size    int64
+	cap     chatFileCap
+	mu      sync.Mutex
+	removed bool
 }
 
 // EntryLogOption configures an EntryLog at open. The header policy is positional on OpenEntryLog instead, so it
@@ -324,6 +325,119 @@ func (l *EntryLog) Append(ctx context.Context, e *marotte.Entry) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.appendLocked(ctx, e)
+}
+
+// NoteRan records that a frame showed call callID of turn reached a terminal (marotte.Settlement.NoteRan).
+func (l *EntryLog) NoteRan(turn, callID string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.settle.NoteRan(turn, callID)
+}
+
+// Ran reports whether any frame showed call callID of turn reached a terminal (marotte.Settlement.Ran).
+func (l *EntryLog) Ran(turn, callID string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.settle.Ran(turn, callID)
+}
+
+// PendingOwner is the surviving turn holding callID unsettled, the turn a late frame for it settles
+// (marotte.Settlement.PendingOwner).
+func (l *EntryLog) PendingOwner(callID string) (string, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.settle.PendingOwner(callID, l.survivingLocked(nil))
+}
+
+// survivingLocked is turns, or every turn of the log for nil, without the reverted ones, in file order.
+func (l *EntryLog) survivingLocked(turns []string) []string {
+	if turns == nil {
+		turns = l.order
+	}
+	out := make([]string, 0, len(turns))
+	for _, id := range turns {
+		if st := l.turns[id]; st != nil && !st.reverted {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// LateResult is a call's tool_result that arrived after its turn, with Call for a hook-refused call kiro-cli never
+// announced (nil for any other). InIssuerLane files that call in the lane of the turn's newest text, as a live
+// sub-agent invocation is filed.
+type LateResult struct {
+	Call         *marotte.Entry
+	Result       *marotte.Entry
+	InIssuerLane bool
+}
+
+// AppendLate files late's result, with its call when the turn holds no create for it. The turn is the newest of
+// turns (nil for every turn of the log) holding the call, else, for a call, fallback ("" for the newest surviving
+// turn); a result for a call none of them holds files nothing, and so does a call that turn saw run with no create.
+// The result goes in its call's lane. It answers what it filed, in order; the settlement files each half at most
+// once.
+func (l *EntryLog) AppendLate(ctx context.Context, turns []string, fallback string, late *LateResult) ([]*marotte.Entry, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	res := late.Result
+	id := marotte.ToolCallIDOfResult(res.ID)
+	turn, ok := l.lateTurnLocked(id, turns, fallback, late.Call != nil)
+	if !ok {
+		return nil, nil
+	}
+	var filed []*marotte.Entry
+	if late.Call != nil && !l.settle.Holds(turn, id) {
+		if l.settle.Ran(turn, id) {
+			return nil, nil
+		}
+		if err := l.appendLateCallLocked(ctx, turn, late); err != nil {
+			return filed, err
+		}
+		filed = append(filed, late.Call)
+	}
+	res.Turn = turn
+	if lane, ok := l.turns[turn].laneOf(id); ok {
+		res.Lane = lane
+	}
+	if err := l.appendLocked(ctx, res); err != nil {
+		if errors.Is(err, marotte.ErrSettled) {
+			return filed, nil
+		}
+		return filed, err
+	}
+	return append(filed, res), nil
+}
+
+// lateTurnLocked is the turn a late frame for call id files in (AppendLate); withCall reports the frame brings its
+// own call, so a fallback turn may take it.
+func (l *EntryLog) lateTurnLocked(id string, turns []string, fallback string, withCall bool) (string, bool) {
+	if id == "" {
+		return "", false
+	}
+	if turn, held := l.settle.Owner(id, l.survivingLocked(turns)); held {
+		return turn, true
+	}
+	if fallback == "" {
+		fallback, _ = l.newestSurvivingLocked(nil)
+	}
+	if st := l.turns[fallback]; withCall && st != nil && !st.reverted {
+		return fallback, true
+	}
+	return "", false
+}
+
+// appendLateCallLocked files late's call in turn, in the turn's issuer lane when late asks for it; a create the
+// settlement already holds is no failure.
+func (l *EntryLog) appendLateCallLocked(ctx context.Context, turn string, late *LateResult) error {
+	late.Call.Turn = turn
+	if late.InIssuerLane {
+		late.Call.Lane, late.Result.Lane = l.turns[turn].issuer, l.turns[turn].issuer
+	}
+	if err := l.appendLocked(ctx, late.Call); err != nil && !errors.Is(err, marotte.ErrSettled) {
+		return err
+	}
+	return nil
 }
 
 // appendBetweenTurns files a lane-less entry belonging to no open turn after the newest surviving turn's turn_close,
@@ -530,6 +644,10 @@ func (l *EntryLog) appendLocked(ctx context.Context, e *marotte.Entry) error {
 	if st == nil && e.Kind != marotte.EntryKindTurnOpen {
 		return fmt.Errorf("entry log: %s names turn %q, which this log does not hold", e.Kind, e.Turn)
 	}
+	commit, files := l.settle.Settle(e)
+	if !files {
+		return marotte.ErrSettled
+	}
 	if st != nil {
 		e.Seq = st.nextSeq
 	}
@@ -555,6 +673,7 @@ func (l *EntryLog) appendLocked(ctx context.Context, e *marotte.Entry) error {
 	if err := l.observeLocked(e, start, l.size); err != nil {
 		return err
 	}
+	commit()
 	// The index is complete here, so the window resolves at once through the one drain.
 	l.applyRevertsLocked()
 	return nil
@@ -634,11 +753,11 @@ func (l *EntryLog) observeLocked(e *marotte.Entry, start, end int64) error {
 func (l *EntryLog) foldKindLocked(st *turnState, e *marotte.Entry, start int64) error {
 	switch e.Kind {
 	case marotte.EntryKindToolCall:
-		return foldToolCall(st, e)
-	case marotte.EntryKindToolResult:
-		st.results[e.ID] = struct{}{}
+		foldToolCall(st, e)
 	case marotte.EntryKindPlan:
 		st.plans++
+	case marotte.EntryKindText, marotte.EntryKindThinking:
+		st.issuer = e.Lane
 	case marotte.EntryKindTurnClose:
 		return foldTurnClose(st, e)
 	case marotte.EntryKindSteer:
@@ -772,15 +891,8 @@ func railLineOf(st *turnState, names map[string]string) string {
 	return firstLineOf(label)
 }
 
-func foldToolCall(st *turnState, e *marotte.Entry) error {
-	payload, err := decodeEntry[struct {
-		Status marotte.ToolStatus `json:"status"`
-	}](e)
-	if err != nil {
-		return err
-	}
-	st.calls = append(st.calls, entryCall{id: e.ID, lane: e.Lane, settled: payload.Status.Terminal()})
-	return nil
+func foldToolCall(st *turnState, e *marotte.Entry) {
+	st.calls = append(st.calls, entryCall{id: e.ID, lane: e.Lane})
 }
 
 func foldSteer(st *turnState, e *marotte.Entry) error {
@@ -881,7 +993,6 @@ func newTurnState(e *marotte.Entry, start, end int64) (*turnState, error) {
 		return nil, fmt.Errorf("entry log: parse turn_open of %q: %w", e.Turn, err)
 	}
 	st := &turnState{
-		results: make(map[string]struct{}),
 		source:  payload.Source,
 		ranges:  []byteRange{{from: start, to: end}},
 		openTs:  e.Ts,
@@ -997,6 +1108,7 @@ func (l *EntryLog) rescanLocked() error {
 	l.order = nil
 	l.newestRevert = ""
 	l.unappliedReverts = nil
+	l.settle = marotte.NewSettlement()
 	l.size = 0
 	err := l.scanFileLocked()
 	// After an error too: the index is prefix-consistent, and the dropped tail may have held a carrier's record. A window
@@ -1051,7 +1163,13 @@ func (l *EntryLog) observeLineLocked(line []byte, off int64, rerr error) error {
 	if err := json.Unmarshal(line[:len(line)-1], &e); err != nil {
 		return err
 	}
-	return l.observeLocked(&e, off, off+int64(len(line)))
+	if err := l.observeLocked(&e, off, off+int64(len(line))); err != nil {
+		return err
+	}
+	if commit, ok := l.settle.Settle(&e); ok {
+		commit()
+	}
+	return nil
 }
 
 // unreadableLineLocked decides what an unreadable line at off costs. A write appends a whole line or tears its final
@@ -1132,13 +1250,13 @@ func (l *EntryLog) closeUnterminatedLocked(ctx context.Context, turns []string) 
 // entry's.
 func (l *EntryLog) synthesizeCloseLocked(ctx context.Context, turn, model string) error {
 	st := l.turns[turn]
-	for _, c := range st.unsettled() {
-		res, err := json.Marshal(marotte.EntryToolResult{Status: marotte.ToolAborted})
+	for _, id := range l.settle.Open(turn) {
+		res, err := json.Marshal(marotte.ClosedResult(&marotte.ToolCall{}))
 		if err != nil {
 			return fmt.Errorf("entry log: marshal aborted result: %w", err)
 		}
 		e := &marotte.Entry{
-			ID: marotte.ToolResultID(c.id), Turn: turn, Lane: c.lane,
+			ID: marotte.ToolResultID(id), Turn: turn, Lane: laneOrRoot(st, id),
 			Kind: marotte.EntryKindToolResult, Payload: res,
 		}
 		if err := l.appendLocked(ctx, e); err != nil {

@@ -189,6 +189,7 @@ type EntryToolCall struct {
 	Output         string           `json:"output,omitempty"`
 	CardTitle      string           `json:"card_title,omitempty"`
 	ToolName       string           `json:"tool_name,omitempty"`
+	ToolID         string           `json:"tool_id,omitempty"`
 	AgentSubtaskID string           `json:"agent_subtask_id,omitempty"`
 	WorkflowID     string           `json:"workflow_id,omitempty"`
 	TerminalID     string           `json:"terminal_id,omitempty"`
@@ -257,6 +258,9 @@ type EntryToolResult struct {
 	Declined    bool            `json:"declined,omitempty"`
 	// ClassifierApproved and ClassifierNote are ToolCall's.
 	ClassifierApproved bool `json:"classifier_approved,omitempty"`
+	// Provisional marks a close's aborted result for a call still in flight (ClosedResult), which the engine's own
+	// result for the call replaces (Settlement).
+	Provisional bool `json:"provisional,omitempty"`
 }
 
 // SteerReason is why a steer was never read. A closed enum because the client's
@@ -721,6 +725,7 @@ func EntryToolCallOf(tc *ToolCall) EntryToolCall {
 		Status:         tc.Status,
 		Output:         tc.Output,
 		ToolName:       tc.ToolName,
+		ToolID:         tc.ToolID,
 		AgentSubtaskID: tc.AgentSubtaskID,
 		WorkflowID:     tc.WorkflowID,
 		TerminalID:     tc.TerminalID,
@@ -757,6 +762,7 @@ func ToolCallOfEntry(e *EntryToolCall) ToolCall {
 		Status:         e.Status,
 		Output:         e.Output,
 		ToolName:       e.ToolName,
+		ToolID:         e.ToolID,
 		AgentSubtaskID: e.AgentSubtaskID,
 		WorkflowID:     e.WorkflowID,
 		TerminalID:     e.TerminalID,

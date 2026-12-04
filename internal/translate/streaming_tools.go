@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/buffer"
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/sanitize"
 	"github.com/cplieger/marotte/internal/turnlog"
@@ -26,7 +27,7 @@ import (
 // delegate's uuid in the payload as the lane it opens.
 func (t *Translator) HandleToolCall(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
 	var tc acpToolCallWire
-	if json.Unmarshal(raw, &tc) != nil {
+	if json.Unmarshal(raw, &tc) != nil || tc.ToolCallID == "" {
 		return
 	}
 	tc.gate()
@@ -89,6 +90,7 @@ func toolCallFromWire(
 		ID:             tc.ToolCallID,
 		Title:          displayText(tc.Title),
 		ToolName:       toolName,
+		ToolID:         tc.Meta.Kiro.ToolID,
 		MCP:            mcp,
 		Kind:           tc.Kind,
 		Status:         tc.Status,
@@ -121,12 +123,12 @@ func classifierNote(in *acpTrustClassifier) string {
 // tool_result entry.
 func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
 	var tu acpToolCallUpdateWire
-	if json.Unmarshal(raw, &tu) != nil {
+	if json.Unmarshal(raw, &tu) != nil || tu.ToolCallID == "" {
 		return
 	}
 	tu.gate()
 	// Before the fold target, so an internal call's settle opens no turn and folds into no real call.
-	if t.internalCalls.holds(tu.ToolCallID) {
+	if t.internalCalls.holds(chatID, tu.ToolCallID) {
 		if tu.Status.Terminal() {
 			t.settleInternalCall(ctx, chatID, &tu)
 		}
@@ -138,9 +140,12 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	// for a closed step turn.
 	turn, ok := t.updateTarget(chatID, attr)
 	if !ok {
-		t.lateStepResult(ctx, chatID, attr, &tu, content)
+		t.lateUpdate(ctx, chatID, attr, &tu, content)
 		t.lateJobEnd(ctx, chatID, attr, &tu, content)
 		return
+	}
+	if content.terminalID != "" {
+		turn.NoteRan(tu.ToolCallID)
 	}
 	open, ok := turn.OpenCallFor(tu.ToolCallID)
 	if !ok {
@@ -162,24 +167,39 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 		}
 		return
 	}
-	res := marotte.EntryToolResultOf(&tc)
-	if !bytes.Equal(tc.Input, open.Created.Input) {
-		res.Input = tc.Input
-	}
-	sealed, err := turn.ToolResult(ctx, tu.Meta.Kiro.AgentSubtaskID, tu.ToolCallID, &res)
-	t.publishSealed(ctx, sc, sealed)
-	if err != nil {
-		appendFailed(sc, "tool_result", err)
-	}
+	t.fileOpenResult(ctx, chatID, attr, turn, &open, &tc, tu.Meta.Kiro.AgentSubtaskID)
 	if sc.runID == "" {
 		t.jobEndOfCall(ctx, chatID, &tc)
 	}
 }
 
-// unannouncedUpdate handles an update for a call the open turn holds no create for: a hook refusal kiro-cli never
-// announced, else a background job's late end.
+// fileOpenResult files the settled fold tc of open, an open call of turn, as its tool_result.
+func (t *Translator) fileOpenResult(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, turn *turnlog.Turn, open *turnlog.OpenCall, tc *marotte.ToolCall, updateLane string) {
+	sc := scopeOf(chatID, attr)
+	res := marotte.EntryToolResultOf(tc)
+	if !bytes.Equal(tc.Input, open.Created.Input) {
+		res.Input = tc.Input
+	}
+	sealed, err := turn.ToolResult(ctx, updateLane, tc.ID, &res)
+	t.publishSealed(ctx, sc, sealed)
+	switch {
+	case errors.Is(err, turnlog.ErrClosed):
+		// The close beat this result after OpenCallFor: its provisional abort gives way to this result.
+		e := marotte.Entry{Kind: marotte.EntryKindToolResult, ID: marotte.ToolResultID(tc.ID), Lane: open.Lane}
+		setPayload(&e, res)
+		t.fileLate(ctx, chatID, attr, &chat.LateResult{Result: &e}, &open.Created)
+	case err != nil:
+		appendFailed(sc, "tool_result", err)
+	}
+}
+
+// unannouncedUpdate handles an update for a call the open turn holds no create for: a late frame for an earlier
+// turn's call, a hook refusal kiro-cli never announced, else a background job's late end.
 func (t *Translator) unannouncedUpdate(ctx context.Context, chatID marotte.ChatID, sc entryScope, turn *turnlog.Turn, tu *acpToolCallUpdateWire, content toolUpdateContent, attr FrameAttribution) {
-	if !t.fileUnannouncedRefusal(ctx, sc, turn, tu, content, attr) {
+	// A pending owner with no open call here is an earlier turn's call, or this turn's after its close aborted it.
+	if _, held := turn.CallOwner(tu.ToolCallID); held {
+		t.lateUpdate(ctx, chatID, attr, tu, content)
+	} else if !t.fileUnannouncedRefusal(ctx, chatID, sc, turn, tu, content, attr) {
 		t.lateJobEnd(ctx, chatID, attr, tu, content)
 	}
 }
@@ -187,8 +207,11 @@ func (t *Translator) unannouncedUpdate(ctx context.Context, chatID marotte.ChatI
 // fileUnannouncedRefusal files a call a PreToolUse hook refused before kiro-cli announced it: for a refused
 // invoke_sub_agent or run_workflow, kiro-cli 3.8.0 sends only the failed tool_call_update, while its session record
 // replays a create and that update. The pair is filed as the replay files it, so the live card is the reloaded one;
-// a step turn that closed first takes it after its close.
-func (t *Translator) fileUnannouncedRefusal(ctx context.Context, sc entryScope, turn *turnlog.Turn, tu *acpToolCallUpdateWire, content toolUpdateContent, attr FrameAttribution) bool {
+// a turn that closed first takes it late. A call any frame showed running was not refused.
+func (t *Translator) fileUnannouncedRefusal(ctx context.Context, chatID marotte.ChatID, sc entryScope, turn *turnlog.Turn, tu *acpToolCallUpdateWire, content toolUpdateContent, attr FrameAttribution) bool {
+	if turn.Ran(tu.ToolCallID) {
+		return false
+	}
 	call, res, lane, ok := unannouncedRefusal(tu, content, turn.IssuerLane())
 	if !ok {
 		return false
@@ -196,8 +219,8 @@ func (t *Translator) fileUnannouncedRefusal(ctx context.Context, sc entryScope, 
 	sealed, err := turn.RefusedCall(ctx, lane, &call, &res)
 	t.publishSealed(ctx, sc, sealed)
 	switch {
-	case errors.Is(err, turnlog.ErrClosed) && attr.Step:
-		t.lateRefusal(ctx, attr, &call, &res, lane)
+	case errors.Is(err, turnlog.ErrClosed):
+		t.fileLate(ctx, chatID, attr, lateRefusal(&call, &res, lane, false), nil)
 	case err != nil:
 		appendFailed(sc, "hook refusal", err)
 	}
@@ -211,17 +234,19 @@ func unannouncedRefusal(tu *acpToolCallUpdateWire, content toolUpdateContent, is
 		return call, res, "", false
 	}
 	create := refusedCreate(nil, tu)
-	tool, _ := callIdentity(&create)
-	refusal, text := hookRefusalOf(tu, content, tool, create.Kind)
+	tc := toolCallFromWire(&create, "", toolUpdateContent{}, time.Now().UnixMilli())
+	refusal, text := hookRefusalOf(tu, content, callToolOf(&tc))
 	if refusal == nil {
 		return call, res, "", false
 	}
 	lane = refusedLane(&create, issuerLane)
-	tc := toolCallFromWire(&create, "", toolUpdateContent{}, time.Now().UnixMilli())
 	call = marotte.EntryToolCallOf(&tc)
 	tc.Output, tc.HookRefusal = text, refusal
 	mergeToolMeta(&tc, tu)
-	return call, marotte.EntryToolResultOf(&tc), lane, true
+	res = marotte.EntryToolResultOf(&tc)
+	// The update's own title and kind, so a card the turn already holds keeps its own over the create's defaults.
+	res.Title, res.Kind = displayText(tu.Title), tu.Kind
+	return call, res, lane, true
 }
 
 // refusedCreate is the create a hook-refused call files: held, the replay's create when it sent one, with the update's
@@ -262,15 +287,15 @@ func refusedLane(c *acpToolCallWire, issuerLane string) string {
 
 // hookRefusalOf is the refusal a failed update that reached no terminal states in one of its engine result fields, with
 // that field as the call's output. Each field is read on its own, so a diagnostic block beside the refusal neither
-// hides it nor joins its text. The intercept must name the call's tool (namesTool).
-func hookRefusalOf(tu *acpToolCallUpdateWire, content toolUpdateContent, tool string, kind marotte.ToolKind) (refusal *marotte.HookRefusal, text string) {
+// hides it nor joins its text. The intercept must name the call's tool (marotte.InterceptFits).
+func hookRefusalOf(tu *acpToolCallUpdateWire, content toolUpdateContent, tool callTool) (refusal *marotte.HookRefusal, text string) {
 	if tu.Status != marotte.ToolFailed || content.terminalID != "" {
 		return nil, ""
 	}
 	for _, field := range resultFields(tu) {
 		text = sanitize.Output(field)
 		var named string
-		if refusal, named = marotte.HookRefusalOf(text); refusal != nil && namesTool(named, tool, kind) {
+		if refusal, named = marotte.HookRefusalOf(text); refusal != nil && marotte.InterceptFits(named, tool.id, tool.name, tool.kind) {
 			return refusal, text
 		}
 	}
@@ -280,37 +305,29 @@ func hookRefusalOf(tu *acpToolCallUpdateWire, content toolUpdateContent, tool st
 // refusalOver is an open call's hook refusal and the output its result files: the refusal's own text over output.
 func refusalOver(tu *acpToolCallUpdateWire, content toolUpdateContent, tool callTool, output string) (refusal *marotte.HookRefusal, text string) {
 	if !tool.ran {
-		if refusal, text = hookRefusalOf(tu, content, tool.name, tool.kind); refusal != nil {
+		if refusal, text = hookRefusalOf(tu, content, tool); refusal != nil {
 			return refusal, text
 		}
 	}
 	return nil, output
 }
 
-// callTool is what a call's create says it runs; ran is whether it reached a terminal, which no refused call does.
+// callTool is what a call's create says it runs: the engine's tool id, the transcript's tool name and its kind; ran
+// is whether it reached a terminal, which no refused call does.
 type callTool struct {
+	id   string
 	name string
 	kind marotte.ToolKind
 	ran  bool
 }
 
-// shellToolPrefix opens every kiro-cli shell tool's id (execute_bash, and its Windows sibling).
-const shellToolPrefix = "execute_"
-
-// namesTool reports whether an intercept naming named fits a call running tool, or of kind when its tool is unknown:
-// a shell call's intercept names a shell tool, so a quoted edit intercept on a command card is not its refusal.
-func namesTool(named, tool string, kind marotte.ToolKind) bool {
-	switch {
-	case tool != "":
-		return named == tool
-	case kind == marotte.ToolKindExecute:
-		return strings.HasPrefix(named, shellToolPrefix)
-	default:
-		return true
-	}
+// callToolOf is the identity a call's create states.
+func callToolOf(tc *marotte.ToolCall) callTool {
+	return callTool{id: tc.ToolID, name: tc.ToolName, kind: tc.Kind}
 }
 
-// resultFields is each text an update's result can carry: rawOutput as a string or its message, and each content text.
+// resultFields is each text an update's result can carry: rawOutput as a string, its message and its error, and each
+// content text.
 func resultFields(tu *acpToolCallUpdateWire) []string {
 	var fields []string
 	var text string
@@ -318,8 +335,12 @@ func resultFields(tu *acpToolCallUpdateWire) []string {
 	switch {
 	case json.Unmarshal(tu.RawOutput, &text) == nil:
 		fields = append(fields, text)
-	case json.Unmarshal(tu.RawOutput, &out) == nil && out.Message != "":
-		fields = append(fields, out.Message)
+	case json.Unmarshal(tu.RawOutput, &out) == nil:
+		for _, f := range [...]string{out.Message, out.Error} {
+			if f != "" {
+				fields = append(fields, f)
+			}
+		}
 	}
 	for _, item := range tu.Content {
 		if item.Type == contentTypeContent && item.Content.Text != "" {
@@ -338,14 +359,20 @@ func (t *Translator) updateTarget(chatID marotte.ChatID, attr FrameAttribution) 
 	return t.turns.OwnTurn(chatID)
 }
 
-// lateStepResult files a terminal update for a step path whose turn already closed: KAS's
-// own account of how the aborted call ended. A non-terminal late frame is dropped.
-func (t *Translator) lateStepResult(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, tu *acpToolCallUpdateWire, content toolUpdateContent) {
-	if !attr.Step || !tu.Status.Terminal() {
+// lateUpdate files a terminal update no open turn holds the call of, in the turn that does: KAS's own account of how
+// a call its turn's close aborted ended, or a hook refusal kiro-cli never announced, filed with its call (a refused
+// invocation in that turn's issuer lane). A chat files only a completion or a refusal: its close's abort
+// stands for a call the reader's stop ended. A non-terminal late frame is dropped.
+func (t *Translator) lateUpdate(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, tu *acpToolCallUpdateWire, content toolUpdateContent) {
+	if !tu.Status.Terminal() || tu.ToolCallID == "" {
 		return
 	}
 	if call, res, lane, ok := unannouncedRefusal(tu, content, ""); ok {
-		t.lateRefusal(ctx, attr, &call, &res, lane)
+		invocation := tu.Meta.Kiro.Kind == subagentInvocationKind
+		t.fileLate(ctx, chatID, attr, lateRefusal(&call, &res, lane, invocation), nil)
+		return
+	}
+	if !attr.Step && tu.Status != marotte.ToolCompleted {
 		return
 	}
 	tc := marotte.ToolCall{ID: tu.ToolCallID, Title: displayText(tu.Title), Kind: tu.Kind}
@@ -364,21 +391,51 @@ func (t *Translator) lateStepResult(ctx context.Context, chatID marotte.ChatID, 
 	}
 	e := marotte.Entry{Kind: marotte.EntryKindToolResult, ID: marotte.ToolResultID(tu.ToolCallID), Lane: tu.Meta.Kiro.AgentSubtaskID}
 	setPayload(&e, res)
-	if err := t.runs.RunAppendAfterClosed(ctx, attr.RunID, attr.NodePath, &e); err != nil {
-		appendFailed(runScope(attr.RunID), "late tool_result", err)
-	}
+	t.fileLate(ctx, chatID, attr, &chat.LateResult{Result: &e}, nil)
 }
 
-// lateRefusal files a hook-refused call after its step turn closed: the run log files the result, with the call when
-// the closed turn has no card for it, once.
-func (t *Translator) lateRefusal(ctx context.Context, attr FrameAttribution, call *marotte.EntryToolCall, res *marotte.EntryToolResult, lane string) {
+// lateRefusal is a hook-refused call's late pair, the call filed in lane, or in its turn's issuer lane.
+func lateRefusal(call *marotte.EntryToolCall, res *marotte.EntryToolResult, lane string, inIssuerLane bool) *chat.LateResult {
 	ce := marotte.Entry{Kind: marotte.EntryKindToolCall, ID: call.ID, Lane: lane}
 	setPayload(&ce, call)
 	re := marotte.Entry{Kind: marotte.EntryKindToolResult, ID: marotte.ToolResultID(call.ID), Lane: lane}
 	setPayload(&re, res)
-	if err := t.runs.RunAppendRefusalAfterClosed(ctx, attr.RunID, attr.NodePath, &ce, &re); err != nil {
-		appendFailed(runScope(attr.RunID), "late hook refusal", err)
+	return &chat.LateResult{Call: &ce, Result: &re, InIssuerLane: inIssuerLane}
+}
+
+// fileLate files late in its call's turn, the step path's for a step frame, else the chat's, and announces what it
+// filed; card titles a result filed alone, nil when the log's own call does.
+func (t *Translator) fileLate(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, late *chat.LateResult, card *marotte.EntryToolCall) {
+	if attr.Step {
+		if err := t.runs.RunAppendLate(ctx, attr.RunID, attr.NodePath, late); err != nil {
+			appendFailed(runScope(attr.RunID), "late tool_result", err)
+		}
+		return
 	}
+	sc := entryScope{chatID: chatID}
+	filed, err := t.turns.AppendLate(ctx, chatID, late)
+	sealed := make([]turnlog.Sealed, 0, len(filed))
+	for _, e := range filed {
+		if e.Kind == marotte.EntryKindToolCall {
+			card = nil
+			if c, ok := decodeCall(e); ok {
+				card = &c
+			}
+			sealed = append(sealed, turnlog.Sealed{Entry: e})
+			continue
+		}
+		sealed = append(sealed, turnlog.Sealed{Entry: e, Call: card})
+	}
+	t.publishSealed(ctx, sc, sealed)
+	if err != nil {
+		appendFailed(sc, "late tool_result", err)
+	}
+}
+
+// decodeCall is a tool_call entry's payload.
+func decodeCall(e *marotte.Entry) (marotte.EntryToolCall, bool) {
+	var c marotte.EntryToolCall
+	return c, json.Unmarshal(e.Payload, &c) == nil
 }
 
 // Every omitted field means "unchanged", so applying it to `before` reconstructs `after` exactly;
@@ -575,7 +632,9 @@ type toolUpdateContent struct {
 // status, appended output, replaced locations, appended diffs with line tracking.
 func (t *Translator) applyToolCallUpdate(ctx context.Context, chatID marotte.ChatID, turn *turnlog.Turn, open *turnlog.OpenCall, tc *marotte.ToolCall, tu *acpToolCallUpdateWire, content toolUpdateContent) {
 	// Read off the wire fields before the output choice and the stop grading rewrite either.
-	refusal, refusalText := refusalOver(tu, content, callTool{name: tc.ToolName, kind: open.Created.Kind, ran: tc.TerminalID != ""}, "")
+	tool := callToolOf(tc)
+	tool.kind, tool.ran = open.Created.Kind, tc.TerminalID != ""
+	refusal, refusalText := refusalOver(tu, content, tool, "")
 	// KAS sends title and kind nullish on an update; applying them unconditionally wipes the
 	// initial tool_call's values.
 	if tu.Title != "" {

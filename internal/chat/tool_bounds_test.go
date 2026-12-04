@@ -75,21 +75,49 @@ func TestStoreBound_OversizeOutputIsCutWithItsOriginalSizeRecorded(t *testing.T)
 	}
 }
 
-// A hook refusal is recorded on the result before the output bound cuts its text, so the record and every page of it
-// name the hook the whole text named, whatever the cut dropped.
+// A hook refusal the extractor read off a whole intercept envelope is recorded on the result before the output bound
+// cuts its text, so the record and the served page name the hook the whole text named, whatever the cut dropped.
 func TestStoreBound_AnOversizeRefusalKeepsItsHook(t *testing.T) {
 	full := "Tool \"execute_bash\" was intercepted by PreToolUse hooks before execution.\n\n" +
-		strings.Repeat("\n", 100) + "destructive-guard: blocked [git-commit] no marker\n" +
-		strings.Repeat("x\n", persistBudget.outputBytes) + "\n\nThe tool was NOT executed. Address each hook instruction."
-	refusal := &marotte.HookRefusal{Hook: "destructive-guard [git-commit]"}
-	_, got := persistedTool(t,
-		marotte.EntryToolCall{ID: "tc1", Title: "Run Command", Kind: marotte.ToolKindExecute, Status: marotte.ToolInProgress},
-		marotte.EntryToolResult{Status: marotte.ToolFailed, Output: full, HookRefusal: refusal})
-	if got.Truncated == nil {
-		t.Fatal("truncated = nil, want the fixture over the output bound")
+		"destructive-guard: blocked [git-commit] no marker\n" + strings.Repeat("x\n", persistBudget.outputBytes) +
+		"\n\nThe tool was NOT executed. Address each hook instruction, then decide whether to proceed with the original " +
+		"tool call, modify your approach, or take a different action. If the instructions show an ExitCode that is not " +
+		"0, it means that the hook failed and you should not process with the origin tool call."
+	refusal, tool := marotte.HookRefusalOf(full)
+	if refusal == nil || tool != "execute_bash" {
+		t.Fatalf("Setup: HookRefusalOf = %+v, %q; want the fixture to be a whole envelope", refusal, tool)
 	}
-	if got.HookRefusal == nil || *got.HookRefusal != *refusal {
-		t.Errorf("persisted hook_refusal = %+v, want %+v", got.HookRefusal, refusal)
+	s, _ := newTestStore(t)
+	turn := openPromptTurn(t, s, "c1", "m-1")
+	for _, e := range []*marotte.Entry{
+		entryOf(turn, "", "tc1", marotte.EntryKindToolCall,
+			marotte.EntryToolCall{ID: "tc1", Title: "Run Command", Kind: marotte.ToolKindExecute, Status: marotte.ToolInProgress}),
+		entryOf(turn, "", "tc1:result", marotte.EntryKindToolResult,
+			marotte.EntryToolResult{Status: marotte.ToolFailed, Output: full, HookRefusal: refusal}),
+	} {
+		if err := s.Append(t.Context(), "c1", e); err != nil {
+			t.Fatalf("Setup: Append(%s): %v", e.Kind, err)
+		}
+	}
+	page := getPage(t, s, "c1", "")
+	var served *marotte.EntryToolResult
+	for i := range page.Entries {
+		if page.Entries[i].Kind == marotte.EntryKindToolResult {
+			var r marotte.EntryToolResult
+			if err := json.Unmarshal(page.Entries[i].Payload, &r); err != nil {
+				t.Fatal(err)
+			}
+			served = &r
+		}
+	}
+	if served == nil {
+		t.Fatal("the served page holds no tool_result")
+	}
+	if len(served.Output) >= len(full) {
+		t.Errorf("served output is %d bytes, want the fixture cut below its %d", len(served.Output), len(full))
+	}
+	if served.HookRefusal == nil || *served.HookRefusal != *refusal {
+		t.Errorf("served hook_refusal = %+v, want %+v", served.HookRefusal, refusal)
 	}
 }
 

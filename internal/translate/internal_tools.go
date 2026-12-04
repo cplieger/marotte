@@ -45,11 +45,13 @@ func (c *internalCalls) add(id string, chatID marotte.ChatID) {
 	c.order = append(c.order, id)
 }
 
-func (c *internalCalls) holds(id string) bool {
+// holds reports whether chatID's session announced the internal call id: another chat's update with the same id is
+// that chat's own call.
+func (c *internalCalls) holds(chatID marotte.ChatID, id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, ok := c.by[id]
-	return ok
+	held, ok := c.by[id]
+	return ok && held == chatID
 }
 
 func (c *internalCalls) take(id string) {

@@ -866,7 +866,7 @@ function detailsBody(node: HTMLDivElement, ctx: DeferredCtx): () => void {
     if (pending.length === 0 || chatID === null) {
       return;
     }
-    void toolCallBulk(chatID, opts.id).then((bulk) => {
+    void toolCallBulk(chatID, opts.turnID ?? "", opts.id).then((bulk) => {
       if (bulk === null) {
         return;
       }

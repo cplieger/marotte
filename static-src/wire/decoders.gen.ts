@@ -1809,6 +1809,10 @@ export const decodeEntryToolCall: Decoder<EntryToolCall> = (v) => {
     if ($v !== undefined && $v !== null) out.tool_name = reqStr(o, "tool_name", "$.entry_tool_call");
   }
   {
+    const $v = own(o, "tool_id");
+    if ($v !== undefined && $v !== null) out.tool_id = reqStr(o, "tool_id", "$.entry_tool_call");
+  }
+  {
     const $v = own(o, "agent_subtask_id");
     if ($v !== undefined && $v !== null) out.agent_subtask_id = reqStr(o, "agent_subtask_id", "$.entry_tool_call");
   }
@@ -2007,6 +2011,10 @@ export const decodeEntryToolResult: Decoder<EntryToolResult> = (v) => {
   {
     const $v = own(o, "classifier_approved");
     if ($v !== undefined && $v !== null) out.classifier_approved = reqBool(o, "classifier_approved", "$.entry_tool_result");
+  }
+  {
+    const $v = own(o, "provisional");
+    if ($v !== undefined && $v !== null) out.provisional = reqBool(o, "provisional", "$.entry_tool_result");
   }
   return out;
 };
@@ -6145,6 +6153,10 @@ export const decodeToolCall: Decoder<ToolCall> = (v) => {
   {
     const $v = own(o, "tool_name");
     if ($v !== undefined && $v !== null) out.tool_name = reqStr(o, "tool_name", "$.tool_call");
+  }
+  {
+    const $v = own(o, "tool_id");
+    if ($v !== undefined && $v !== null) out.tool_id = reqStr(o, "tool_id", "$.tool_call");
   }
   {
     const $v = own(o, "agent_subtask_id");

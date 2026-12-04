@@ -1188,6 +1188,39 @@ func TestUnionToolResult_FillsAnOffloadOnlyTheReplayHolds(t *testing.T) {
 	}
 }
 
+// A crash's aborted result for a call a hook refused takes the replay's refusal and its text; a call the record saw
+// reach a terminal ran, so it keeps no refusal.
+func TestUnionToolResult_TakesTheReplayedHookRefusal(t *testing.T) {
+	t.Parallel()
+	refused := marotte.EntryToolResult{
+		Status: marotte.ToolFailed, Output: "Tool \"execute_bash\" was intercepted", HookRefusal: &marotte.HookRefusal{Hook: "guard"},
+	}
+	for _, tt := range []struct {
+		name   string
+		record marotte.EntryToolResult
+		want   *marotte.HookRefusal
+	}{
+		{name: "an unwatched abort", record: marotte.ClosedResult(&marotte.ToolCall{}), want: refused.HookRefusal},
+		{name: "a call that ran", record: marotte.EntryToolResult{Status: marotte.ToolAborted, TerminalID: "T"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := toolResultEntry(tt.record)
+			unionToolResult(rec, toolResultEntry(refused), false)
+			var got marotte.EntryToolResult
+			decodePayload(t, *rec, &got)
+			if got.Status != marotte.ToolFailed || got.Provisional {
+				t.Errorf("status = %q provisional = %v, want failed and final", got.Status, got.Provisional)
+			}
+			if (got.HookRefusal == nil) != (tt.want == nil) || (tt.want != nil && *got.HookRefusal != *tt.want) {
+				t.Errorf("hook_refusal = %+v, want %+v", got.HookRefusal, tt.want)
+			}
+			if tt.want != nil && got.Output != refused.Output {
+				t.Errorf("output = %q, want the refusal text", got.Output)
+			}
+		})
+	}
+}
+
 // A replayed answer fills a crash-lost one; a recorded one stays.
 func TestUnionToolResult_FillsAnInteractionOnlyTheReplayHolds(t *testing.T) {
 	t.Parallel()

@@ -63,13 +63,13 @@ func TestClose_AnAbortKeepsTheFoldsTitleFields(t *testing.T) {
 			},
 			want: marotte.EntryToolResult{
 				Title: "Reading file", Kind: marotte.ToolKindRead, Status: marotte.ToolAborted,
-				Input: json.RawMessage(`{"path":"a.go"}`), Disclosed: disclosed,
+				Input: json.RawMessage(`{"path":"a.go"}`), Disclosed: disclosed, Provisional: true,
 			},
 		},
 		{
 			name: "an input the create already sent",
 			fold: func(*marotte.ToolCall) {},
-			want: marotte.EntryToolResult{Title: "Run Command", Kind: marotte.ToolKindExecute, Status: marotte.ToolAborted},
+			want: marotte.EntryToolResult{Title: "Run Command", Kind: marotte.ToolKindExecute, Status: marotte.ToolAborted, Provisional: true},
 		},
 	}
 	for _, tt := range tests {
@@ -156,4 +156,27 @@ func TestRefusedCall_FilesOneSettledPair(t *testing.T) {
 		}
 		equalShape(t, rec.shape(), []string{"/turn_close"}, "a refusal after the close")
 	})
+}
+
+// A duplicate create of a call the turn settled files nothing, so the close aborts nothing and the completion stands.
+func TestToolCall_ADuplicateCreateReopensNoSettledCall(t *testing.T) {
+	turn, rec := open(t)
+	pending := marotte.EntryToolCall{ID: "c1", Status: marotte.ToolInProgress}
+	rec.seal(turn.ToolCall(t.Context(), "", &pending))
+	rec.seal(turn.ToolResult(t.Context(), "", "c1", &marotte.EntryToolResult{Status: marotte.ToolCompleted}))
+	rec.seal(turn.ToolCall(t.Context(), "", &pending))
+	rec.seal(turn.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
+	equalShape(t, rec.shape(), []string{"/tool_call", "/tool_result", "/turn_close"}, "a create, its completion, a duplicate create and a close")
+}
+
+// A terminal shown on progress of an announced call is evidence the close carries: a refusal for it after the close is
+// no refusal.
+func TestNoteRan_OutlivesTheClose(t *testing.T) {
+	turn, rec := open(t)
+	rec.seal(turn.ToolCall(t.Context(), "", &marotte.EntryToolCall{ID: "c1", Status: marotte.ToolInProgress}))
+	turn.NoteRan("c1")
+	rec.seal(turn.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
+	if !rec.settle.Ran(turn.ID(), "c1") {
+		t.Error("the close dropped the call's ran evidence")
+	}
 }

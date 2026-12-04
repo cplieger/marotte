@@ -321,6 +321,17 @@ describe("settledToolCall carries every member the result sends", () => {
     });
   });
 
+  it("takes the result's preview marks, so opening a card fetches the output the preview cut", () => {
+    const merged = settledToolCall(
+      toolCall("c1"),
+      toolResult({ output: "head", has_full: true, output_bytes: 12_288 }),
+    );
+    expect({ has_full: merged.has_full, output_bytes: merged.output_bytes }).toEqual({
+      has_full: true,
+      output_bytes: 12_288,
+    });
+  });
+
   it("never writes declined false, because the wire only ever sends true", () => {
     // The field is a ONE-WAY latch: `declined: false` on the result would be absent on the wire, so
     // a spread of it would be the one way a later frame could clear the mark.
@@ -478,6 +489,12 @@ describe("paintsTheSame reads every field the card's update reads", () => {
         { ...toolCall("c1"), hook_refusal: { hook: "b" } },
       ),
     ).toBe(false);
+  });
+
+  it("is false when only the preview marks differ, since a reveal reads them", () => {
+    expect(paintsTheSame(toolCall("c1"), toolCall("c1", { has_full: true, output_bytes: 9 }))).toBe(
+      false,
+    );
   });
 
   it("is false when only the card title differs, since the card draws it", () => {

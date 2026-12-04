@@ -589,8 +589,8 @@ export function mountToolCallCard(
   detailsOpen = false,
 ): HTMLDivElement {
   const ended = tc.job === undefined ? undefined : peekJobEnd(chatID, tc.job.id);
-  // A previewed call's bulk is addressed by (chat, call): `GET /api/chats/{id}/tools/{toolCallID}`.
-  const opts = toolCardOptsFor(withJobEnd(tc, ended), true, chatID);
+  // A previewed call's bulk is addressed by (chat, turn, call): `GET /api/chats/{id}/tools/{toolCallID}?turn=`.
+  const opts = toolCardOptsFor(withJobEnd(tc, ended), true, chatID, turnID);
   if (detailsOpen) {
     // Not in `toolCardOptsFor`: an open card is a fact about the render, not the tool call.
     opts.detailsOpen = true;
@@ -657,7 +657,7 @@ export function applyToolCallUpdate(
   if (tc.diffs !== undefined && tc.diffs.length > 0) {
     applyDiffUpdate(el, tc.diffs);
   }
-  syncRestingDiff(el, toolCardOptsFor(tc, true, chatID));
+  syncRestingDiff(el, toolCardOptsFor(tc, true, chatID, turnID));
   syncOffloadLink(el, tc.offload);
   syncInteractionFact(el, tc.interaction);
   syncClassifierMarks(el, tc.classifier_approved === true, tc.classifier_note ?? "");

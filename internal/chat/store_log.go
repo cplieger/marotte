@@ -162,6 +162,46 @@ func (k EntrySink) Append(ctx context.Context, e *marotte.Entry) error {
 	return k.store.Append(ctx, k.chatID, e)
 }
 
+// NoteRan records execution evidence for a call of the chat's turn (EntryLog.NoteRan); a log that cannot open
+// records nothing.
+func (k EntrySink) NoteRan(turn, callID string) {
+	_ = k.store.withLog(context.Background(), k.chatID, func(l *EntryLog) error {
+		l.NoteRan(turn, callID)
+		return nil
+	})
+}
+
+// Ran reports execution evidence for a call of the chat's turn (EntryLog.Ran).
+func (k EntrySink) Ran(turn, callID string) (ran bool) {
+	_ = k.store.withLog(context.Background(), k.chatID, func(l *EntryLog) error {
+		ran = l.Ran(turn, callID)
+		return nil
+	})
+	return ran
+}
+
+// PendingOwner is the chat's turn holding callID unsettled (EntryLog.PendingOwner).
+func (k EntrySink) PendingOwner(callID string) (turn string, ok bool) {
+	_ = k.store.withLog(context.Background(), k.chatID, func(l *EntryLog) error {
+		turn, ok = l.PendingOwner(callID)
+		return nil
+	})
+	return turn, ok
+}
+
+// AppendLate files a call's late result in the chat's log (EntryLog.AppendLate), each filed entry folded into the
+// search filter.
+func (s *Store) AppendLate(ctx context.Context, chatID marotte.ChatID, late *LateResult) (filed []*marotte.Entry, err error) {
+	err = s.withLog(ctx, chatID, func(l *EntryLog) error {
+		filed, err = l.AppendLate(ctx, nil, "", late)
+		for _, e := range filed {
+			s.index.extend(chatID, e)
+		}
+		return err
+	})
+	return filed, err
+}
+
 // Append persists one sealed entry: seq assigned, ts stamped, written and synced,
 // then folded into the chat's search filter; a refused append extends nothing.
 func (s *Store) Append(ctx context.Context, chatID marotte.ChatID, e *marotte.Entry) error {

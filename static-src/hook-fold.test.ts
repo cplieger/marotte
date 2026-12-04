@@ -22,8 +22,14 @@ for (const id of [
   }
 }
 
-const { buildAssistantBody, resetBlockRenders, initBlockRenderer, dropHead, mountHeadRange } =
-  await import("./messages-blocks.js");
+const {
+  buildAssistantBody,
+  updateAssistantBody,
+  resetBlockRenders,
+  initBlockRenderer,
+  dropHead,
+  mountHeadRange,
+} = await import("./messages-blocks.js");
 const { rendersNothing } = await import("./block-window.js");
 const { clearAllEntrySigs, ensureToolCallSig, toolCallSigs } = await import("./store-signals.js");
 const { initToolCallbacks } = await import("./messages-tools.js");
@@ -854,6 +860,11 @@ describe("a hook's refusal shows on the call it refused", () => {
     expect(cards).toHaveLength(1);
     const card = cards[0];
     expect(refusalLine(card)).toBe("Blocked by a hook: destructive-guard [git-commit]");
+    const group = card!.closest<HTMLElement>(".tool-group")!;
+    await userEvent.click(header(group));
+    await userEvent.click(header(group));
+    expect(header(group).getAttribute("aria-expanded")).toBe("true");
+    expect(refusalLine(card)).toBe("Blocked by a hook: destructive-guard [git-commit]");
     // The details body is built on first open.
     await userEvent.click(card!.querySelector<HTMLElement>(".tool-summary")!);
     expect(card?.querySelector(".tool-details")?.textContent).toContain(
@@ -931,6 +942,81 @@ describe("a hook's refusal shows on the call it refused", () => {
         }),
       ];
     });
+    const card = shownRows(r.body).find((c) => c.dataset["title"] === "Run Workflow");
+    expect(refusalLine(card)).toBe("Blocked by a hook: g [r]");
+  });
+
+  // Each host mounts first, the refusal lands on a later pass, and two more passes and a group toggle keep the one
+  // ordinary card that names the hook.
+  it.each([
+    {
+      name: "a delegate invocation",
+      over: { title: "Sub-agent: helper", kind: "other" as const, agent_subtask_id: "sub-x" },
+      result: {},
+      host: ".subagent-card, [data-subtask]",
+    },
+    {
+      name: "a run launch",
+      over: { title: "Run Workflow", kind: "other" as const, workflow_id: "wf_refused" },
+      result: { workflow_id: "wf_refused" },
+      host: ".run-card",
+    },
+  ])(
+    "re-mounts $name a later refusal reached as the ordinary card",
+    async ({ over, result, host }) => {
+      const turnID = "t-hf-remount-" + over.title.replaceAll(" ", "-");
+      const launch = call(turnID, 1, { id: "host-x", status: "in_progress", ...over });
+      const body = document.createElement("div");
+      body.className = "turn-body";
+      document.body.appendChild(body);
+      hosts.push(body);
+      const before = [launch, call(turnID, 2, { id: "cmd-a", title: "git status" })];
+      buildAssistantBody(body, turnOf(turnID, before), CHAT_ID, true);
+      expect(body.querySelector(host), "premise: the host card mounted").not.toBeNull();
+      const refused = settled(turnID, 3, launch, {
+        status: "failed",
+        output: INTERCEPT,
+        hook_refusal: { hook: "g [r]" },
+        ...result,
+      });
+      const after = [...before, refused];
+      for (let pass = 0; pass < 3; pass++) {
+        updateAssistantBody(body, turnOf(turnID, after), CHAT_ID, false);
+      }
+      expect(body.querySelector(host)).toBeNull();
+      const cards = shownRows(body).filter((c) => c.dataset["title"] === over.title);
+      expect(cards).toHaveLength(1);
+      expect(refusalLine(cards[0])).toBe("Blocked by a hook: g [r]");
+      const group = body.querySelector<HTMLElement>(".tool-group");
+      if (group !== null) {
+        await userEvent.click(header(group));
+        await userEvent.click(header(group));
+      }
+      const again = [...body.querySelectorAll<HTMLElement>(".tool-call")].filter(
+        (c) => c.dataset["title"] === over.title,
+      );
+      expect(again).toHaveLength(1);
+      expect(refusalLine(again[0])).toBe("Blocked by a hook: g [r]");
+    },
+  );
+
+  it("gives a run's card to a later launch once a hook refused the first mention", () => {
+    const r = render((t) => {
+      const first = call(t, 1, { id: "wf-refused", title: "Run Workflow", kind: "other" });
+      const second = call(t, 3, { id: "wf-launch", title: "Run Workflow", kind: "other" });
+      return [
+        first,
+        settled(t, 2, first, {
+          status: "failed",
+          output: INTERCEPT,
+          workflow_id: "wf_shared",
+          hook_refusal: { hook: "g [r]" },
+        }),
+        second,
+        settled(t, 4, second, { status: "completed", workflow_id: "wf_shared" }),
+      ];
+    });
+    expect(r.body.querySelectorAll(".run-card")).toHaveLength(1);
     const card = shownRows(r.body).find((c) => c.dataset["title"] === "Run Workflow");
     expect(refusalLine(card)).toBe("Blocked by a hook: g [r]");
   });

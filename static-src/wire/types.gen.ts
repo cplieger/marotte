@@ -1725,6 +1725,7 @@ export interface EntryToolCall {
   output?: string;
   card_title?: string;
   tool_name?: string;
+  tool_id?: string;
   agent_subtask_id?: string;
   workflow_id?: string;
   terminal_id?: string;
@@ -1799,6 +1800,11 @@ export interface EntryToolResult {
   declined?: boolean;
   /** ClassifierApproved and ClassifierNote are ToolCall's. */
   classifier_approved?: boolean;
+  /**
+   * Provisional marks a close's aborted result for a call still in flight (ClosedResult), which the engine's own
+   * result for the call replaces (Settlement).
+   */
+  provisional?: boolean;
 }
 
 /**
@@ -5308,6 +5314,8 @@ export interface ToolCall {
    * could name one the transcript distinguishes, else empty. Fixed at the create frame.
    */
   tool_name?: string;
+  /** ToolID is the tool id the engine stamped on the create (`_meta.kiro.toolId`), whatever the transcript draws. */
+  tool_id?: string;
   /**
    * AgentSubtaskID is _meta.kiro.agentSubtaskId on a subagent's tool_call; it links
    * the card to its nested deltas, which carry the same id.

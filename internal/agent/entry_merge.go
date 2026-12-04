@@ -1017,7 +1017,7 @@ func unionToolResult(out, proj *marotte.Entry, watched bool) {
 	// `completed` replaces it; its `failed` (Canceled maps there too) only where no process
 	// watched the turn end.
 	if r.Status == marotte.ToolAborted && (p.Status == marotte.ToolCompleted || (!watched && p.Status.Terminal())) {
-		r.Status = p.Status
+		marotte.SupersedeResult(&r, &p)
 	}
 	// Filled only where the record states nothing.
 	r.Output = cmp.Or(r.Output, p.Output)

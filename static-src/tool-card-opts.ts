@@ -63,6 +63,8 @@ export interface BuildToolCardOpts {
   outputBytes?: number;
   /** Which chat to fetch the bulk from; absent for a workflow step's card. */
   chatID?: string;
+  /** The turn holding the call, which the bulk is addressed by with the chat. */
+  turnID?: string;
   /** Build the details region ALREADY OPEN, restoring the reader's state across a
    *  re-mount; its only input is that state. A region opened by an EVENT goes through
    *  `expandToolDetails`, which animates. Never set by `toolCardOptsFor`. */
@@ -90,7 +92,12 @@ function toolNameOf(tc: ToolCall): string {
 /** The `BuildToolCardOpts` a domain tool call describes. Guarded assignments, not a
  *  spread, because `exactOptionalPropertyTypes` refuses `undefined` for an optional
  *  property. `chatID` is `""` for work no chat owns (a parentless run's step). */
-export function toolCardOptsFor(tc: ToolCall, live: boolean, chatID = ""): BuildToolCardOpts {
+export function toolCardOptsFor(
+  tc: ToolCall,
+  live: boolean,
+  chatID = "",
+  turnID = "",
+): BuildToolCardOpts {
   const opts: BuildToolCardOpts = {
     id: tc.id,
     title: tc.card_title ?? tc.title,
@@ -103,6 +110,9 @@ export function toolCardOptsFor(tc: ToolCall, live: boolean, chatID = ""): Build
   }
   if (chatID !== "") {
     opts.chatID = chatID;
+  }
+  if (turnID !== "") {
+    opts.turnID = turnID;
   }
   const toolName = toolNameOf(tc);
   if (toolName !== "") {

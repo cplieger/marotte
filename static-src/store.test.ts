@@ -1812,6 +1812,28 @@ describe("applyToolProgress", () => {
     expect(applyToolProgress("a", turn, { turn, tool_call_id: "c1", title: "x" })?.title).toBe("x");
   });
 
+  it("leaves a call the turn's result settled as the result left it", () => {
+    resetStore("a");
+    const turn = openTurnIn("a", "t1");
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
+    appendEntry(
+      "a",
+      sealed(
+        turn,
+        2,
+        "tool_result",
+        toolResult({ status: "failed", hook_refusal: { hook: "g" } }),
+        {
+          id: "c1:result",
+        },
+      ),
+    );
+    const settled = ensureToolCallSig("a", "t1", "c1", { ...toolCall("c1"), status: "failed" });
+    const shown = applyToolProgress("a", turn, { turn, tool_call_id: "c1", status: "in_progress" });
+    expect(shown?.status).toBe("failed");
+    expect(settled.peek().status).toBe("failed");
+  });
+
   it("answers undefined for a call this window does not hold, which is the handler's own gap signal", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");

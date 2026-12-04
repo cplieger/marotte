@@ -1738,3 +1738,116 @@ func TestEntryProjection_AnUnannouncedRefusalAfterTheTurnEndFilesOnePair(t *test
 		t.Errorf("tool_result hook_refusal = nil, want the refusal")
 	}
 }
+
+// TestEntryProjection_ACompletionAfterTheTurnEndReplacesTheAbort pins that the close's abort of a call announced before
+// turn_end is provisional: the call's completion after turn_end replaces it in place, and a refusal after that files
+// nothing.
+func TestEntryProjection_ACompletionAfterTheTurnEndReplacesTheAbort(t *testing.T) {
+	meta := map[string]any{"kiro": map[string]any{"replay": true}}
+	running := pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "title": "Run Command", "kind": "execute", "status": "in_progress", "_meta": meta,
+	}))
+	completed := pair(marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "status": "completed", "rawOutput": "done", "_meta": meta,
+	}))
+	turns := entryProject([][2]any{
+		turnStartFrame(t), running, turnEndFrame(t, "end_turn"), completed, refusalUpdate(t, "call-1", "execute_bash", nil),
+	})
+	got := toolEntriesOf(turns)
+	if len(got) != 2 || got[1].Kind != marotte.EntryKindToolResult {
+		t.Fatalf("projected %d tool entries, want the call and one result:\n%s", len(got), dumpTurns(turns))
+	}
+	res := decodePayload[marotte.EntryToolResult](t, &got[1])
+	if res.Status != marotte.ToolCompleted || res.Output != "done" || res.Provisional || res.HookRefusal != nil {
+		t.Errorf("tool_result = %+v, want the completion", res)
+	}
+	entries := turns[0].Entries
+	if last := entries[len(entries)-1]; last.Kind != marotte.EntryKindTurnClose {
+		t.Errorf("last entry is %s, want turn_close:\n%s", last.Kind, dumpTurns(turns))
+	}
+}
+
+// TestEntryProjection_ADuplicateCreateReopensNoFinalCall pins that a create repeated after the call completed files no
+// second card and the close aborts nothing; and that terminal progress before turn_end keeps a later failed intercept
+// from refusing a call re-announced after it.
+func TestEntryProjection_ADuplicateCreateReopensNoFinalCall(t *testing.T) {
+	meta := map[string]any{"kiro": map[string]any{"replay": true}}
+	running := pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "title": "Run Command", "kind": "execute", "status": "in_progress", "_meta": meta,
+	}))
+	completed := pair(marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "status": "completed", "rawOutput": "done", "_meta": meta,
+	}))
+	progress := pair(marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "status": "in_progress", "_meta": meta,
+		"content": []map[string]any{{"type": "terminal", "terminalId": "term-1"}},
+	}))
+	t.Run("a completed call", func(t *testing.T) {
+		turns := entryProject([][2]any{turnStartFrame(t), running, completed, running, turnEndFrame(t, "end_turn")})
+		got := toolEntriesOf(turns)
+		if len(got) != 2 {
+			t.Fatalf("projected %d tool entries, want the call and its completion:\n%s", len(got), dumpTurns(turns))
+		}
+		if res := decodePayload[marotte.EntryToolResult](t, &got[1]); res.Status != marotte.ToolCompleted {
+			t.Errorf("tool_result status = %q, want completed", res.Status)
+		}
+	})
+	t.Run("a call that ran", func(t *testing.T) {
+		turns := entryProject([][2]any{
+			turnStartFrame(t), progress, turnEndFrame(t, "end_turn"), running, refusalUpdate(t, "call-1", "execute_bash", nil),
+		})
+		for _, e := range toolEntriesOf(turns) {
+			if e.Kind == marotte.EntryKindToolResult {
+				if res := decodePayload[marotte.EntryToolResult](t, &e); res.HookRefusal != nil {
+					t.Errorf("tool_result hook_refusal = %+v, want none for a call that ran:\n%s", res.HookRefusal, dumpTurns(turns))
+				}
+			}
+		}
+	})
+}
+
+// TestEntryProjection_APromptWithNoTurnStartReadsItsOwnAsks pins that a create after a prompt KAS bracketed with no
+// turn_start is read against its own turn: an earlier turn's ask for a reused id restores no card.
+func TestEntryProjection_APromptWithNoTurnStartReadsItsOwnAsks(t *testing.T) {
+	meta := map[string]any{"kiro": map[string]any{"replay": true}}
+	settled := pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "title": "Run Command", "kind": "execute", "status": "completed", "_meta": meta,
+	}))
+	ask := pair(marotte.ACPUpdateSessionInfo, mustJSON(t, map[string]any{
+		"sessionUpdate": string(marotte.ACPUpdateSessionInfo),
+		"_meta": map[string]any{"kiro": map[string]any{
+			"kind": "pending_interaction", "replay": true,
+			"pendingInteraction": map[string]any{"toolCallId": "call-1", "interactionType": "tool_approval"},
+		}},
+	}))
+	turns := entryProject([][2]any{
+		turnStartFrame(t), ask, settled,
+		replayUserRow{id: "u-2", ts: "2026-12-03T00:53:00.000Z", text: "again"}.frame(t),
+		settled,
+	})
+	if len(turns) != 2 {
+		t.Fatalf("turns = %d, want 2:\n%s", len(turns), dumpTurns(turns))
+	}
+	if got := toolEntriesOf(turns[1:]); len(got) != 0 {
+		t.Errorf("turn 2 projected %d tool entries, want none for a settled create it never asked about:\n%s", len(got), dumpTurns(turns))
+	}
+}
+
+// TestEntryProjection_AnIDThatIsOnlyTheInvocationSuffixFilesNothing pins that a replayed id empty once the invocation
+// suffix is trimmed files no card or result.
+func TestEntryProjection_AnIDThatIsOnlyTheInvocationSuffixFilesNothing(t *testing.T) {
+	meta := map[string]any{"kiro": map[string]any{"replay": true}}
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+			"toolCallId": replayInvocationSuffix, "title": "Run Command", "kind": "execute", "status": "in_progress", "_meta": meta,
+		})),
+		pair(marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
+			"toolCallId": replayInvocationSuffix, "status": "completed", "_meta": meta,
+		})),
+		turnEndFrame(t, "end_turn"),
+	})
+	if got := toolEntriesOf(turns); len(got) != 0 {
+		t.Errorf("projected %d tool entries, want none:\n%s", len(got), dumpTurns(turns))
+	}
+}

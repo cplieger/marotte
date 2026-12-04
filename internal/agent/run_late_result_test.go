@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
@@ -124,7 +125,7 @@ func TestRunAppendAfterClosed_TitlesALateResultFromItsCall(t *testing.T) {
 
 // A hook refusal KAS sends after its step turn closed files its call only when the closed turn holds no card for it,
 // its result only when the turn did not settle it, and either once however often the frame repeats.
-func TestRunAppendRefusalAfterClosed_FilesTheMissingHalfOnce(t *testing.T) {
+func TestRunAppendLate_FilesTheMissingHalfOnce(t *testing.T) {
 	t.Parallel()
 	step := workflow.PathKey([]string{"wf1", "build"})
 	call := marotte.EntryToolCall{ID: "call-1", Title: "Run Workflow", Kind: marotte.ToolKindOther, Status: marotte.ToolFailed}
@@ -184,7 +185,7 @@ func TestRunAppendRefusalAfterClosed_FilesTheMissingHalfOnce(t *testing.T) {
 				if re.Payload, err = json.Marshal(res); err != nil {
 					t.Fatal(err)
 				}
-				if err := rs.RunAppendRefusalAfterClosed(t.Context(), "wf1", step, &ce, &re); err != nil {
+				if err := rs.RunAppendLate(t.Context(), "wf1", step, &chat.LateResult{Call: &ce, Result: &re}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -201,7 +202,7 @@ func TestRunAppendRefusalAfterClosed_FilesTheMissingHalfOnce(t *testing.T) {
 
 // A late hook-refusal frame for a call whose closed card reached a terminal files its result without the refusal: the
 // call ran, so no hook refused it.
-func TestRunAppendRefusalAfterClosed_ACallThatRanIsNotRefused(t *testing.T) {
+func TestRunAppendLate_ACallThatRanIsNotRefused(t *testing.T) {
 	t.Parallel()
 	step := workflow.PathKey([]string{"wf1", "build"})
 	r := newRunLog(t.TempDir())
@@ -226,7 +227,7 @@ func TestRunAppendRefusalAfterClosed_ACallThatRanIsNotRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	rs := &Runs{log: r, bus: &frameLog{}}
-	if err := rs.RunAppendRefusalAfterClosed(t.Context(), "wf1", step, &ce, &re); err != nil {
+	if err := rs.RunAppendLate(t.Context(), "wf1", step, &chat.LateResult{Call: &ce, Result: &re}); err != nil {
 		t.Fatal(err)
 	}
 	entries := runLogEntries(t, r, "wf1")
@@ -244,7 +245,7 @@ func TestRunAppendRefusalAfterClosed_ACallThatRanIsNotRefused(t *testing.T) {
 }
 
 // A late hook refusal whose result append fails keeps the call it filed, so the repeated frame files only the result.
-func TestRunAppendRefusalAfterClosed_AFailedResultAppendFilesTheCallOnce(t *testing.T) {
+func TestRunAppendLate_AFailedResultAppendFilesTheCallOnce(t *testing.T) {
 	t.Parallel()
 	step := workflow.PathKey([]string{"wf1", "build"})
 	r := newRunLog(t.TempDir())
@@ -271,12 +272,12 @@ func TestRunAppendRefusalAfterClosed_AFailedResultAppendFilesTheCallOnce(t *test
 		if i == 0 {
 			// A payload that is not JSON fails the result's write and nothing else.
 			re.Payload = json.RawMessage("{")
-			if err := rs.RunAppendRefusalAfterClosed(t.Context(), "wf1", step, &ce, &re); err == nil {
+			if err := rs.RunAppendLate(t.Context(), "wf1", step, &chat.LateResult{Call: &ce, Result: &re}); err == nil {
 				t.Fatal("first append err = nil, want the result's write error")
 			}
 			continue
 		}
-		if err := rs.RunAppendRefusalAfterClosed(t.Context(), "wf1", step, &ce, &re); err != nil {
+		if err := rs.RunAppendLate(t.Context(), "wf1", step, &chat.LateResult{Call: &ce, Result: &re}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -287,4 +288,157 @@ func TestRunAppendRefusalAfterClosed_AFailedResultAppendFilesTheCallOnce(t *test
 	if want := []marotte.EntryKind{marotte.EntryKindToolCall, marotte.EntryKindToolResult}; !reflect.DeepEqual(kinds, want) {
 		t.Errorf("filed after the close %v, want %v", kinds, want)
 	}
+}
+
+// lateEntries is a late frame's call and result entries for id.
+func lateEntries(t *testing.T, id string, call *marotte.EntryToolCall, res marotte.EntryToolResult) *chat.LateResult {
+	t.Helper()
+	late := &chat.LateResult{Result: &marotte.Entry{Kind: marotte.EntryKindToolResult, ID: marotte.ToolResultID(id)}}
+	setPayload(late.Result, res)
+	if call != nil {
+		late.Call = &marotte.Entry{Kind: marotte.EntryKindToolCall, ID: id}
+		setPayload(late.Call, call)
+	}
+	return late
+}
+
+// resultsOf is every tool_result entry the run log holds for call id, in file order.
+func resultsOf(t *testing.T, r *runLog, id string) []marotte.Entry {
+	t.Helper()
+	var out []marotte.Entry
+	for _, e := range runLogEntries(t, r, "wf1") {
+		if e.Kind == marotte.EntryKindToolResult && e.ID == marotte.ToolResultID(id) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// openStepCall opens the step's turn with call id announced in progress and answers the turn.
+func openStepCall(t *testing.T, r *runLog, step, id string) string {
+	t.Helper()
+	turn, _, err := r.open(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "" {
+		pending := marotte.EntryToolCall{ID: id, Title: "Run Command", Kind: marotte.ToolKindExecute, Status: marotte.ToolInProgress}
+		if _, err := turn.ToolCall(t.Context(), "", &pending); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return turn.ID()
+}
+
+func closeLateStep(t *testing.T, r *runLog, step string) {
+	t.Helper()
+	if _, _, err := r.closeNode(t.Context(), "wf1", step, "cancelled", "", nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// After a close aborted a call, the call's first engine result replaces the abort and any later one files nothing,
+// in either order of a completion and a refusal.
+func TestRunAppendLate_TheFirstEngineResultIsFinal(t *testing.T) {
+	t.Parallel()
+	refused := marotte.EntryToolResult{Status: marotte.ToolFailed, Output: "refused", HookRefusal: &marotte.HookRefusal{Hook: "g [r]"}}
+	completed := marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: "done", TerminalID: "term-1"}
+	for _, tt := range []struct {
+		name   string
+		frames []marotte.EntryToolResult
+		want   marotte.ToolStatus
+	}{
+		{name: "a completion then a refusal", frames: []marotte.EntryToolResult{completed, refused}, want: marotte.ToolCompleted},
+		{name: "a refusal then a completion", frames: []marotte.EntryToolResult{refused, completed}, want: marotte.ToolFailed},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			step := workflow.PathKey([]string{"wf1", "build"})
+			r := newRunLog(t.TempDir())
+			openStepCall(t, r, step, "call-1")
+			closeLateStep(t, r, step)
+			rs := &Runs{log: r, bus: &frameLog{}}
+			for _, res := range tt.frames {
+				if err := rs.RunAppendLate(t.Context(), "wf1", step, lateEntries(t, "call-1", nil, res)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := resultsOf(t, r, "call-1")
+			if len(got) != 2 {
+				t.Fatalf("filed %d results, want the close's abort and one engine result", len(got))
+			}
+			var last marotte.EntryToolResult
+			decodePayload(t, got[1], &last)
+			if last.Status != tt.want {
+				t.Errorf("engine result status = %q, want %q", last.Status, tt.want)
+			}
+		})
+	}
+}
+
+// A call a progress frame showed running keeps no refusal from a late intercept after its turn closed.
+func TestRunAppendLate_ACallThatRanBeforeTheCloseIsNotRefused(t *testing.T) {
+	t.Parallel()
+	step := workflow.PathKey([]string{"wf1", "build"})
+	r := newRunLog(t.TempDir())
+	openStepCall(t, r, step, "call-1")
+	r.turn("wf1", step).NoteRan("call-1")
+	closeLateStep(t, r, step)
+	refused := marotte.EntryToolResult{Status: marotte.ToolFailed, Output: "refused", HookRefusal: &marotte.HookRefusal{Hook: "g [r]"}}
+	rs := &Runs{log: r, bus: &frameLog{}}
+	if err := rs.RunAppendLate(t.Context(), "wf1", step, lateEntries(t, "call-1", &marotte.EntryToolCall{ID: "call-1"}, refused)); err != nil {
+		t.Fatal(err)
+	}
+	got := resultsOf(t, r, "call-1")
+	if len(got) != 2 {
+		t.Fatalf("filed %d results, want the abort and the late result", len(got))
+	}
+	var last marotte.EntryToolResult
+	decodePayload(t, got[1], &last)
+	if last.HookRefusal != nil {
+		t.Errorf("late result hook_refusal = %+v, want none for a call that ran", last.HookRefusal)
+	}
+}
+
+// A late result for a call an earlier attempt of the path announced settles that attempt's turn, not the newest one;
+// after a restart the path's persisted turns still take it, and its frame opens no new turn.
+func TestRunAppendLate_SettlesTheTurnThatHoldsTheCall(t *testing.T) {
+	t.Parallel()
+	step := workflow.PathKey([]string{"wf1", "build"})
+	completed := marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: "done"}
+	t.Run("a retried attempt", func(t *testing.T) {
+		t.Parallel()
+		r := newRunLog(t.TempDir())
+		first := openStepCall(t, r, step, "call-1")
+		closeLateStep(t, r, step)
+		openStepCall(t, r, step, "")
+		closeLateStep(t, r, step)
+		rs := &Runs{log: r, bus: &frameLog{}}
+		if err := rs.RunAppendLate(t.Context(), "wf1", step, lateEntries(t, "call-1", nil, completed)); err != nil {
+			t.Fatal(err)
+		}
+		got := resultsOf(t, r, "call-1")
+		if len(got) != 2 || got[1].Turn != first {
+			t.Fatalf("results %+v, want the late one in the first attempt %q", got, first)
+		}
+	})
+	t.Run("a restart", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		r := newRunLog(root)
+		first := openStepCall(t, r, step, "call-1")
+		closeLateStep(t, r, step)
+		r = newRunLog(root)
+		rs := &Runs{log: r, bus: &frameLog{}}
+		if _, ok := rs.RunFoldTarget(t.Context(), &translate.RunStep{RunID: "wf1", NodePath: step}, "c-1"); ok {
+			t.Error("a late frame after a restart opened a new turn for the closed path")
+		}
+		if err := rs.RunAppendLate(t.Context(), "wf1", step, lateEntries(t, "call-1", nil, completed)); err != nil {
+			t.Fatal(err)
+		}
+		got := resultsOf(t, r, "call-1")
+		if len(got) != 2 || got[1].Turn != first {
+			t.Fatalf("results %+v, want the late one in the persisted turn %q", got, first)
+		}
+	})
 }

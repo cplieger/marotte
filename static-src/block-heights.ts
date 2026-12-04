@@ -6,6 +6,7 @@ import {
   entryAt,
   entryRenders,
   hostsRunCard,
+  isHookRefused,
   turnFolds,
   runResults,
   sliceTurn,
@@ -136,7 +137,9 @@ function callEstimate(
   if (runCardHost(e, results)) {
     return est.runCard;
   }
-  return (call.agent_subtask_id ?? "") === "" ? est.toolCard : est.subagentCard;
+  return (call.agent_subtask_id ?? "") === "" || isHookRefused(e, results)
+    ? est.toolCard
+    : est.subagentCard;
 }
 
 /** What one entry mounts as, in pixels, for an entry this view draws. A `text` entry is
@@ -266,7 +269,7 @@ export function spacerOrdinalAt(
 /** Whether `e` mounts its workflow run's card: an unstamped call naming the run, and its owner (`hostsRunCard`). */
 function runCardHost(e: Entry, results: RunResults): boolean {
   const runID = effectiveRunID(e, results);
-  return runID !== "" && hostsRunCard(runID, e.id);
+  return runID !== "" && !isHookRefused(e, results) && hostsRunCard(runID, e.id);
 }
 
 /** How a drawn entry takes part in a tool group: a member, nothing, a box that ends the run, or another break. */
@@ -295,6 +298,7 @@ function repeatedInvocations(
   t: Turn,
   lane: string,
   folds: ReturnType<typeof turnFolds>,
+  results: RunResults,
 ): Set<number> {
   const opened = new Set<string>();
   const out = new Set<number>();
@@ -305,6 +309,7 @@ function repeatedInvocations(
       call === undefined ||
       subtask === "" ||
       !isSubagentInvocation(call) ||
+      isHookRefused(e, results) ||
       !entryRenders(e, lane, folds)
     ) {
       continue;
@@ -318,11 +323,11 @@ function repeatedInvocations(
   return out;
 }
 
-/** Whether a drawn call opens a box of its own: its workflow run's card, or a delegate's. */
+/** Whether a drawn call opens a box of its own: its workflow run's card, or a delegate's no hook refused. */
 function opensBox(e: Entry, call: EntryToolCall, results: RunResults): boolean {
   return (call.agent_subtask_id ?? "") === ""
     ? runCardHost(e, results)
-    : isSubagentInvocation(call);
+    : isSubagentInvocation(call) && !isHookRefused(e, results);
 }
 
 /** The tool run holding member `seq`, its members in order over the turn's `span`, and the box owning it. A box owns
@@ -400,7 +405,7 @@ function* spacerBoxes(
   const per = entryHeights.get(t.id);
   const rows = rowHeights.get(t.id);
   const groups = groupHeights.get(t.id);
-  const repeats = repeatedInvocations(t, lane, folds);
+  const repeats = repeatedInvocations(t, lane, folds, results);
   const roleAt = (at: number): GroupRole => {
     const e = entryAt(t, at);
     return e === undefined || !entryRenders(e, lane, folds)

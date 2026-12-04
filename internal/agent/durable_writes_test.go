@@ -19,7 +19,7 @@ var storeWritePackages = []string{"internal/agent", "internal/translate", "inter
 
 // What the census counts as a write: the entry store's verbs and the run log's appenders.
 var storeWriteNames = []string{
-	"Mutate", "Append", "AppendBetweenTurns", "OpenTurn", "Revert", "Rewrite",
+	"Mutate", "Append", "AppendBetweenTurns", "AppendLate", "OpenTurn", "Revert", "Rewrite",
 	"Reconcile", "SetDraft", "SetAttachments", "WriteCounters",
 	"closeRunTurns", "swapMerged", "dropUnreadSteers", "appendLaneless", "appendBetweenTurns",
 }
@@ -256,6 +256,16 @@ var inheritedWriteSites = []durableSite{{
 	because: "a forwarder for the command path; the command decides",
 }, {
 	file:    "internal/agent/bridge_coord.go",
+	fn:      "AppendLate",
+	calls:   []string{"AppendLate"},
+	because: "a forwarder for the translator's late tool_result; the frame decides",
+}, {
+	file:    "internal/translate/streaming_tools.go",
+	fn:      "fileLate",
+	calls:   []string{"AppendLate"},
+	because: "a late tool_result is the frame's own seal, as the turnlog seal path is; a replay re-derives it",
+}, {
+	file:    "internal/agent/bridge_coord.go",
 	fn:      "persistModelPick",
 	calls:   []string{"Mutate"},
 	because: "applyPendingModel's detach, and the session open's own ctx at its fold",
@@ -291,13 +301,8 @@ var inheritedWriteSites = []durableSite{{
 	because: "the run appender's frame context",
 }, {
 	file:    "internal/agent/run_log.go",
-	fn:      "appendRefusalAfterClosed",
-	calls:   []string{"Append"},
-	because: "the run appender's frame context",
-}, {
-	file:    "internal/agent/run_log.go",
-	fn:      "appendRefusedCall",
-	calls:   []string{"Append"},
+	fn:      "appendLate",
+	calls:   []string{"AppendLate"},
 	because: "the run appender's frame context",
 }, {
 	file:    "internal/agent/run_log.go",

@@ -161,20 +161,32 @@ func TestHandleToolCallUpdate_UnknownToolCallOpensNoTurn(t *testing.T) {
 	}
 }
 
+// Another chat's update with an internal call's id is that chat's own call.
+func TestInternalCalls_HoldsAnIDForItsOwnChatOnly(t *testing.T) {
+	var c internalCalls
+	c.add("cc-1", "c1")
+	if c.holds("c2", "cc-1") {
+		t.Error("another chat's update is taken as the internal call")
+	}
+	if !c.holds("c1", "cc-1") {
+		t.Error("the announcing chat's update is not held")
+	}
+}
+
 // A pull that never settles leaves its id behind; the oldest goes once the set is full.
 func TestInternalCalls_EvictsTheOldestPastTheBound(t *testing.T) {
 	var c internalCalls
 	for i := range maxInternalCalls + 1 {
 		c.add(fmt.Sprintf("cc-%d", i), "c1")
 	}
-	if c.holds("cc-0") {
+	if c.holds("c1", "cc-0") {
 		t.Error("the oldest id is still held past the bound")
 	}
-	if !c.holds(fmt.Sprintf("cc-%d", maxInternalCalls)) {
+	if !c.holds("c1", fmt.Sprintf("cc-%d", maxInternalCalls)) {
 		t.Error("the newest id is not held")
 	}
 	c.take("cc-1")
-	if c.holds("cc-1") {
+	if c.holds("c1", "cc-1") {
 		t.Error("a taken id is still held")
 	}
 }

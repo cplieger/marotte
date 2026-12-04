@@ -465,7 +465,7 @@ function buildBody(
     lane,
     turn,
     folds: NO_FOLDS,
-    results: new Map(),
+    results: { runs: new Map(), refused: new Set() },
     calls: [],
     callByEntry: new Map(),
     callByTool: new Map(),
@@ -779,10 +779,7 @@ function syncFolds(st: TurnRender, live: boolean, idx: GroupIndex): void {
     if (held.seq < st.window.from || held.seq >= st.window.to) {
       continue;
     }
-    if (held.runID === "" || (held.call.agent_subtask_id ?? "") !== "") {
-      continue;
-    }
-    if (isInternalToolTitle(held.call.title) || !ownsRunCard(st, held.runID, held.entryID)) {
+    if (!hostsRun(st, held) || isInternalToolTitle(held.call.title)) {
       continue;
     }
     const el = st.entryEls.get(held.seq);

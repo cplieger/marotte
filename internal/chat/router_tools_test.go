@@ -19,7 +19,14 @@ import (
 func storeWith(t *testing.T, call marotte.EntryToolCall, res *marotte.EntryToolResult) *Store {
 	t.Helper()
 	s, _ := newTestStore(t)
-	turn := openPromptTurn(t, s, "c1", "m-1")
+	appendCallTurn(t, s, "m-1", call, res)
+	return s
+}
+
+// appendCallTurn opens a prompt turn in chat c1 holding call and, if res is non-nil, its result, and answers the turn.
+func appendCallTurn(t *testing.T, s *Store, promptID string, call marotte.EntryToolCall, res *marotte.EntryToolResult) string {
+	t.Helper()
+	turn := openPromptTurn(t, s, "c1", promptID)
 	if err := s.Append(t.Context(), "c1", entryOf(turn, "", call.ID, marotte.EntryKindToolCall, call)); err != nil {
 		t.Fatalf("Setup: append tool_call: %v", err)
 	}
@@ -28,7 +35,17 @@ func storeWith(t *testing.T, call marotte.EntryToolCall, res *marotte.EntryToolR
 			t.Fatalf("Setup: append tool_result: %v", err)
 		}
 	}
-	return s
+	return turn
+}
+
+// toolsPath is the bulk route for call id in the store's only turn.
+func toolsPath(t *testing.T, s *Store, id string) string {
+	t.Helper()
+	all, err := s.All(t.Context(), "c1")
+	if err != nil || len(all) == 0 {
+		t.Fatalf("Setup: read c1: %v", err)
+	}
+	return "/api/chats/c1/tools/" + id + "?turn=" + all[0].Turn
 }
 
 func windowedCall(t *testing.T, call marotte.EntryToolCall, res *marotte.EntryToolResult) (marotte.EntryToolCall, marotte.EntryToolResult) {
@@ -327,7 +344,7 @@ func TestToolBulk_ServesTheWholeCall(t *testing.T) {
 			Diffs:       []marotte.ToolDiff{{Path: "a.go", NewText: "x"}},
 		})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/chats/c1/tools/tc1", nil)
+	req := httptest.NewRequest(http.MethodGet, toolsPath(t, s, "tc1"), nil)
 	rec := httptest.NewRecorder()
 	newRouter(s).handleOne(rec, req)
 	if rec.Code != http.StatusOK {
@@ -360,7 +377,7 @@ func TestToolBulk_ResultInputWins(t *testing.T) {
 	s := storeWith(t, marotte.EntryToolCall{ID: "tc1", Title: "Append", Kind: marotte.ToolKindEdit, Input: json.RawMessage(`{"path":"notes.txt"}`)},
 		&marotte.EntryToolResult{Status: marotte.ToolCompleted, Input: revised})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/chats/c1/tools/tc1", nil)
+	req := httptest.NewRequest(http.MethodGet, toolsPath(t, s, "tc1"), nil)
 	rec := httptest.NewRecorder()
 	newRouter(s).handleOne(rec, req)
 	if rec.Code != http.StatusOK {
@@ -378,18 +395,21 @@ func TestToolBulk_ResultInputWins(t *testing.T) {
 // TestToolBulk_Rejections pins that an unknown call is a miss, a malformed id a bad request.
 func TestToolBulk_Rejections(t *testing.T) {
 	s := storeWith(t, marotte.EntryToolCall{ID: "tc1", Title: "Execute", Kind: marotte.ToolKindExecute}, settled("ok"))
+	turn := "?turn=" + strings.TrimPrefix(toolsPath(t, s, "tc1"), "/api/chats/c1/tools/tc1?turn=")
 	cases := []struct {
 		name string
 		path string
 		want int
 	}{
-		{"an unknown tool call is a miss", "/api/chats/c1/tools/nope", http.StatusNotFound},
-		{"an unknown chat is a miss", "/api/chats/c9/tools/tc1", http.StatusNotFound},
+		{"an unknown tool call is a miss", "/api/chats/c1/tools/nope" + turn, http.StatusNotFound},
+		{"an unknown chat is a miss", "/api/chats/c9/tools/tc1" + turn, http.StatusNotFound},
+		{"a call no turn of that id holds is a miss", "/api/chats/c1/tools/tc1?turn=t-other", http.StatusNotFound},
 		{
 			"a tool id outside the safe character set is refused",
-			"/api/chats/c1/tools/a%20b", http.StatusBadRequest,
+			"/api/chats/c1/tools/a%20b" + turn, http.StatusBadRequest,
 		},
-		{"an empty tool id is refused", "/api/chats/c1/tools/", http.StatusBadRequest},
+		{"an empty tool id is refused", "/api/chats/c1/tools/" + turn, http.StatusBadRequest},
+		{"a missing turn is refused", "/api/chats/c1/tools/tc1", http.StatusBadRequest},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -406,7 +426,7 @@ func TestToolBulk_Rejections(t *testing.T) {
 // TestToolBulk_RejectsNonGet keeps the sub-resource read-only.
 func TestToolBulk_RejectsNonGet(t *testing.T) {
 	s := storeWith(t, marotte.EntryToolCall{ID: "tc1", Title: "Execute", Kind: marotte.ToolKindExecute}, settled("ok"))
-	req := httptest.NewRequest(http.MethodPost, "/api/chats/c1/tools/tc1", nil)
+	req := httptest.NewRequest(http.MethodPost, toolsPath(t, s, "tc1"), nil)
 	rec := httptest.NewRecorder()
 	newRouter(s).handleOne(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
@@ -584,6 +604,27 @@ func TestPreviewOutput_CutsOnARuneBoundary(t *testing.T) {
 	for _, r := range got {
 		if r == '\uFFFD' {
 			t.Fatalf("the preview holds a replacement rune: %q", got[:min(40, len(got))])
+		}
+	}
+}
+
+// A call id reused in two turns serves each turn's own output.
+func TestToolBulk_ServesTheNamedTurnsCall(t *testing.T) {
+	s, _ := newTestStore(t)
+	call := marotte.EntryToolCall{ID: "tc1", Title: "Execute", Kind: marotte.ToolKindExecute}
+	first := appendCallTurn(t, s, "m-1", call, settled("first"))
+	closeTurn(t, s, "c1", first, marotte.TurnOutcomeCompleted)
+	second := appendCallTurn(t, s, "m-2", call, settled("second"))
+	for turn, want := range map[string]string{first: "first", second: "second"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/chats/c1/tools/tc1?turn="+turn, nil)
+		rec := httptest.NewRecorder()
+		newRouter(s).handleOne(rec, req)
+		var got marotte.ToolCallBulk
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal %s: %v", rec.Body.String(), err)
+		}
+		if got.Output != want {
+			t.Errorf("turn %s output = %q, want %q", turn, got.Output, want)
 		}
 	}
 }

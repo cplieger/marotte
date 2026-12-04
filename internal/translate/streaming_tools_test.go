@@ -12,6 +12,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/turnlog"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -1807,6 +1808,7 @@ func TestHandleToolCallUpdate_ALateFailedStepResultKeepsItsError(t *testing.T) {
 	path := []string{"wf_1", "build"}
 	attr := FrameAttribution{Step: true, RunID: "wf_1", NodePath: workflow.PathKey(path)}
 	deps.RunNodeStart(t.Context(), &RunStep{RunID: attr.RunID, NodePath: attr.NodePath}, "c1")
+	announceStepCall(t, tr, attr, "tc-late")
 	deps.RunNodeComplete(t.Context(), attr.RunID, path, "completed", "")
 
 	tr.HandleToolCallUpdate(t.Context(), "c1", mustJSON(t, map[string]any{
@@ -1832,6 +1834,7 @@ func TestLateStepResult_AFailedEditKeepsItsRawOutputText(t *testing.T) {
 	path := []string{"wf_1", "build"}
 	attr := FrameAttribution{Step: true, RunID: "wf_1", NodePath: workflow.PathKey(path)}
 	deps.RunNodeStart(t.Context(), &RunStep{RunID: attr.RunID, NodePath: attr.NodePath}, "c1")
+	announceStepCall(t, tr, attr, "tc-late")
 	deps.RunNodeComplete(t.Context(), attr.RunID, path, "completed", "")
 
 	tr.HandleToolCallUpdate(t.Context(), "c1", mustJSON(t, map[string]any{
@@ -2092,6 +2095,7 @@ func TestLateStepResult_ADelegatesStopGradesTheLateResult(t *testing.T) {
 	path := []string{"wf_1", "build"}
 	attr := FrameAttribution{Step: true, RunID: "wf_1", NodePath: workflow.PathKey(path)}
 	deps.RunNodeStart(t.Context(), &RunStep{RunID: attr.RunID, NodePath: attr.NodePath}, "c1")
+	announceStepCall(t, tr, attr, "tc-late")
 	deps.RunNodeComplete(t.Context(), attr.RunID, path, "completed", "")
 
 	tr.HandleToolCallUpdate(t.Context(), "c1", mustJSON(t, map[string]any{
@@ -2276,10 +2280,12 @@ func TestToolCallUpdate_RefusalNamesTheCallsTool(t *testing.T) {
 			tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
 				"toolCallId": "tc-1", "status": "failed", "rawOutput": c.output, "content": c.content,
 			}), FrameAttribution{})
-			for _, e := range appendedEntries(events) {
-				if res := decodePayload[marotte.EntryToolResult](t, &e); res.HookRefusal != nil {
-					t.Errorf("tool_result refusal %+v, want none", res.HookRefusal)
-				}
+			got := appendedEntries(events)
+			if len(got) != 1 || got[0].Kind != marotte.EntryKindToolResult {
+				t.Fatalf("appended %d entries, want exactly the call's one ordinary result", len(got))
+			}
+			if res := decodePayload[marotte.EntryToolResult](t, &got[0]); res.HookRefusal != nil || res.Status != marotte.ToolFailed {
+				t.Errorf("tool_result status %q refusal %+v, want failed with none", res.Status, res.HookRefusal)
 			}
 		})
 	}
@@ -2335,5 +2341,108 @@ func TestToolCallUpdate_FilesAnUnannouncedRefusalInItsIssuersLane(t *testing.T) 
 	}
 	if !slices.Equal(lanes, []string{"sub-9", "sub-9"}) {
 		t.Errorf("tool entry lanes = %v, want the call and result in sub-9", lanes)
+	}
+}
+
+// announceStepCall sends call id's in-progress create for the step, so the step's close aborts it and a late result
+// has a call to settle.
+func announceStepCall(t *testing.T, tr *Translator, attr FrameAttribution, id string) {
+	t.Helper()
+	tr.HandleToolCall(t.Context(), "c1", mustJSON(t, map[string]any{"toolCallId": id, "status": "in_progress"}), attr)
+}
+
+// staleTurnDeps answers the chat's turn even after its close, as a fold that read its turn just before a close does.
+type staleTurnDeps struct {
+	*baseDeps
+	turn *turnlog.Turn
+}
+
+func (d *staleTurnDeps) OwnTurn(marotte.ChatID) (*turnlog.Turn, bool) { return d.turn, d.turn != nil }
+
+// TestToolCallUpdate_AResultTheCloseBeatFilesLate pins that a result whose turn closed after the fold read it files
+// after the close, replacing the close's abort, instead of being dropped.
+func TestToolCallUpdate_AResultTheCloseBeatFilesLate(t *testing.T) {
+	base, _ := newEventCaptureDeps()
+	deps := &staleTurnDeps{baseDeps: base}
+	tr := New(rolesOf(deps))
+	chatID := marotte.ChatID("c1")
+	tr.HandleToolCall(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "tc-1", "title": "Run Command", "kind": "execute", "status": "in_progress",
+	}), FrameAttribution{})
+	deps.turn, _ = base.OwnTurn(chatID)
+	if _, err := deps.turn.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "tc-1", "status": "completed", "rawOutput": "done",
+	}), FrameAttribution{})
+	var results []marotte.EntryToolResult
+	for _, e := range base.turns.chatLog[chatID] {
+		if e.Kind == marotte.EntryKindToolResult {
+			results = append(results, decodePayload[marotte.EntryToolResult](t, &e))
+		}
+	}
+	if len(results) != 2 || !results[0].Provisional || results[1].Status != marotte.ToolCompleted {
+		t.Errorf("results = %+v, want the close's abort and the completion", results)
+	}
+}
+
+// TestToolCallUpdate_EvidenceBeforeAnyCreateRefusesNothing pins that a terminal id on a create-less update is kept, so
+// a failed intercept that follows is no refusal of a call that ran.
+func TestToolCallUpdate_EvidenceBeforeAnyCreateRefusesNothing(t *testing.T) {
+	tr, _, _, events, chatID := primeToolCall(t)
+	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "toolu_ran", "status": "in_progress",
+		"content": []any{map[string]any{"type": "terminal", "terminalId": "term-1"}},
+	}), FrameAttribution{})
+	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "toolu_ran", "status": "failed", "rawOutput": interceptOf("execute_bash"),
+	}), FrameAttribution{})
+	if got := appendedEntries(events); len(got) != 0 {
+		t.Errorf("appended %d entries, want none for a call that ran", len(got))
+	}
+}
+
+// TestLateStepResult_EvidenceOnProgressOutlivesTheClose pins that a terminal id on an announced call's progress is kept
+// through the step's close, so a late intercept files no refusal for it.
+func TestLateStepResult_EvidenceOnProgressOutlivesTheClose(t *testing.T) {
+	deps, _ := newEventCaptureDeps()
+	tr := New(rolesOf(deps))
+	path := []string{"wf_1", "build"}
+	attr := FrameAttribution{Step: true, RunID: "wf_1", NodePath: workflow.PathKey(path)}
+	deps.RunNodeStart(t.Context(), &RunStep{RunID: attr.RunID, NodePath: attr.NodePath}, "c1")
+	tr.HandleToolCall(t.Context(), "c1", mustJSON(t, map[string]any{
+		"toolCallId": "tc-late", "title": "Run Command", "kind": "execute", "status": "in_progress",
+	}), attr)
+	tr.HandleToolCallUpdate(t.Context(), "c1", mustJSON(t, map[string]any{
+		"toolCallId": "tc-late", "status": "in_progress",
+		"content": []any{map[string]any{"type": "terminal", "terminalId": "term-1"}},
+	}), attr)
+	deps.RunNodeComplete(t.Context(), attr.RunID, path, "completed", "")
+	tr.HandleToolCallUpdate(t.Context(), "c1", mustJSON(t, map[string]any{
+		"toolCallId": "tc-late", "status": "failed", "rawOutput": interceptOf("execute_bash"),
+	}), attr)
+	for _, e := range deps.runBetween[runPathKey(attr.RunID, attr.NodePath)] {
+		if e.Kind == marotte.EntryKindToolCall {
+			t.Error("a late intercept filed a second card for an announced call")
+		}
+		if res := decodePayload[marotte.EntryToolResult](t, &e); e.Kind == marotte.EntryKindToolResult && res.HookRefusal != nil {
+			t.Errorf("late result hook_refusal = %+v, want none for a call that ran", res.HookRefusal)
+		}
+	}
+}
+
+// TestLateStepResult_AnIDLessLateFrameFilesNothing pins that a step's late terminal frame with no call id files no
+// ":result" entry.
+func TestLateStepResult_AnIDLessLateFrameFilesNothing(t *testing.T) {
+	deps, _ := newEventCaptureDeps()
+	tr := New(rolesOf(deps))
+	path := []string{"wf_1", "build"}
+	attr := FrameAttribution{Step: true, RunID: "wf_1", NodePath: workflow.PathKey(path)}
+	deps.RunNodeStart(t.Context(), &RunStep{RunID: attr.RunID, NodePath: attr.NodePath}, "c1")
+	deps.RunNodeComplete(t.Context(), attr.RunID, path, "completed", "")
+	tr.HandleToolCallUpdate(t.Context(), "c1", mustJSON(t, map[string]any{"status": "failed", "rawOutput": "boom"}), attr)
+	if late := deps.runBetween[runPathKey(attr.RunID, attr.NodePath)]; len(late) != 0 {
+		t.Errorf("filed %+v after the close, want nothing for an id-less frame", late)
 	}
 }

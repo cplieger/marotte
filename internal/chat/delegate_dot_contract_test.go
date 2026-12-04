@@ -366,9 +366,26 @@ func delegateDotSitesInFile(t *testing.T, consts map[string]steerConst, path str
 	t.Helper()
 	file, fset := steerParse(t, path)
 	form := map[token.Pos]string{}
+	// internal/marotte spells its own constants bare; their declarations stamp nothing.
+	own := file.Name.Name == "marotte"
+	declared := map[token.Pos]bool{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if spec, ok := n.(*ast.ValueSpec); ok {
+			for _, name := range spec.Names {
+				declared[name.Pos()] = true
+			}
+		}
+		return true
+	})
+	status := func(e ast.Expr) (string, bool) {
+		if declared[e.Pos()] {
+			return "", false
+		}
+		return delegateDotStatus(consts, e, own)
+	}
 
 	mark := func(e ast.Expr, f string) {
-		if _, ok := delegateDotStatus(consts, e); !ok {
+		if _, ok := status(e); !ok {
 			return
 		}
 		if _, seen := form[e.Pos()]; !seen {
@@ -417,7 +434,7 @@ func delegateDotSitesInFile(t *testing.T, consts map[string]steerConst, path str
 		if !ok {
 			return true
 		}
-		status, ok := delegateDotStatus(consts, e)
+		value, ok := status(e)
 		if !ok {
 			return true
 		}
@@ -428,18 +445,22 @@ func delegateDotSitesInFile(t *testing.T, consts map[string]steerConst, path str
 		out = append(out, delegateDotSite{
 			Site:   steerSiteName(fset, path, e.Pos()),
 			Form:   f,
-			Status: status,
+			Status: value,
 		})
 		return true
 	})
 	return out
 }
 
-// delegateDotStatus answers the value of a qualified ToolStatus reference (marotte.ToolAborted). A bare ident is
-// internal/marotte's own spelling, which stamps nothing, and accepting it double-counted each selector's Sel.
-func delegateDotStatus(consts map[string]steerConst, e ast.Expr) (string, bool) {
+// delegateDotStatus answers the value of a ToolStatus reference: qualified (marotte.ToolAborted) outside
+// internal/marotte, bare inside it (own), so no reference is counted twice through a selector's Sel.
+func delegateDotStatus(consts map[string]steerConst, e ast.Expr, own bool) (string, bool) {
+	if id, ok := e.(*ast.Ident); ok && own {
+		c, found := consts[id.Name]
+		return c.Value, found && c.Type == "ToolStatus"
+	}
 	sel, ok := e.(*ast.SelectorExpr)
-	if !ok {
+	if !ok || own {
 		return "", false
 	}
 	pkg, ok := sel.X.(*ast.Ident)

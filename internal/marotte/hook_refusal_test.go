@@ -72,6 +72,12 @@ func TestHookRefusalOf(t *testing.T) {
 			want:     &HookRefusal{Hook: strings.Repeat("é", 80)},
 			wantTool: "str_replace",
 		},
+		{
+			name:     "an envelope ending in a newline",
+			output:   interceptHead + "real-guard: blocked [rule] no" + interceptTail + "\n",
+			want:     &HookRefusal{Hook: "real-guard [rule]"},
+			wantTool: "str_replace",
+		},
 		{name: "a non-zero exit", output: "Output:\n\n\nExit Code: 1\n"},
 		{name: "a tool kiro-cli does not have", output: "Tool \"fs_append\" is not available"},
 		{name: "the intercept text quoted mid-output", output: "log:\n" + interceptHead + "x" + interceptTail},

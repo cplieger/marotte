@@ -1941,6 +1941,11 @@ func (bc *bridgeCoordinator) AppendBetweenTurns(ctx context.Context, chatID maro
 	return bc.chatStore.AppendBetweenTurns(ctx, chatID, e)
 }
 
+// AppendLate files a chat's late tool_result in the turn holding its call (chat.Store.AppendLate).
+func (bc *bridgeCoordinator) AppendLate(ctx context.Context, chatID marotte.ChatID, late *chat.LateResult) ([]*marotte.Entry, error) {
+	return bc.chatStore.AppendLate(ctx, chatID, late)
+}
+
 // closeTurnOnBridgeDeath closes everything the session hosted: the chat's own and pending
 // turns, every hosted run's open step turns (run lock taken after the chat's, never
 // nested), then the unread steers. The second claim on a closed turn loses.

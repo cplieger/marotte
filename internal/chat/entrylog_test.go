@@ -978,3 +978,64 @@ func fileHead(t *testing.T, path string, n int) string {
 	}
 	return string(data[:n])
 }
+
+// toolResultsOf is every tool_result the log holds for call id, in file order.
+func (f *logFixture) toolResultsOf(id string) []marotte.EntryToolResult {
+	f.t.Helper()
+	all, err := f.log.All()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var out []marotte.EntryToolResult
+	for i := range all {
+		if all[i].Kind == marotte.EntryKindToolResult && all[i].ID == marotte.ToolResultID(id) {
+			var r marotte.EntryToolResult
+			if err := json.Unmarshal(all[i].Payload, &r); err != nil {
+				f.t.Fatal(err)
+			}
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// A reopened log rebuilds its settlement from its lines: a crash's abort of an open call is provisional, so a late
+// engine result replaces it once, and a refusal after a completion files nothing.
+func TestEntryLog_AReopenedLogSettlesALateResultOnce(t *testing.T) {
+	f := newLogFixture(t)
+	turn := f.prompt("go")
+	f.append(turn, "", "call-1", marotte.EntryKindToolCall, marotte.EntryToolCall{ID: "call-1", Status: marotte.ToolInProgress})
+	f.reopen()
+	if got := f.toolResultsOf("call-1"); len(got) != 1 || !got[0].Provisional {
+		t.Fatalf("results after the reopen = %+v, want the recovery's provisional abort", got)
+	}
+	late := func(r marotte.EntryToolResult) {
+		t.Helper()
+		e := entryOf("", "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult, r)
+		if _, err := f.log.AppendLate(t.Context(), nil, "", &LateResult{Result: e}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	late(marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: "done"})
+	late(marotte.EntryToolResult{Status: marotte.ToolFailed, HookRefusal: &marotte.HookRefusal{Hook: "g"}})
+	got := f.toolResultsOf("call-1")
+	if len(got) != 2 || got[1].Status != marotte.ToolCompleted {
+		t.Errorf("results = %+v, want the abort and one completion", got)
+	}
+	f.reopen()
+	late(marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: "again"})
+	if got := f.toolResultsOf("call-1"); len(got) != 2 {
+		t.Errorf("a reopened log filed %d results, want the completion final across the reopen", len(got))
+	}
+}
+
+// A duplicate create of a call the turn holds files nothing; an append of it answers marotte.ErrSettled.
+func TestEntryLog_ADuplicateCreateIsSettled(t *testing.T) {
+	f := newLogFixture(t)
+	turn := f.prompt("go")
+	call := marotte.EntryToolCall{ID: "call-1", Status: marotte.ToolInProgress}
+	f.append(turn, "", "call-1", marotte.EntryKindToolCall, call)
+	if err := f.log.Append(t.Context(), entryOf(turn, "", "call-1", marotte.EntryKindToolCall, call)); !errors.Is(err, marotte.ErrSettled) {
+		t.Errorf("duplicate create = %v, want ErrSettled", err)
+	}
+}

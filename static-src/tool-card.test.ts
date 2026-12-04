@@ -47,8 +47,8 @@ const stubBulk = vi.hoisted(() => ({
   calls: [] as string[],
 }));
 vi.mock("./tool-bulk.js", () => ({
-  toolCallBulk: (chatID: string, toolCallID: string) => {
-    stubBulk.calls.push(`${chatID}/${toolCallID}`);
+  toolCallBulk: (chatID: string, turnID: string, toolCallID: string) => {
+    stubBulk.calls.push(`${chatID}/${turnID}/${toolCallID}`);
     return Promise.resolve({ output: stubBulk.output, outputSpans: [], diffs: stubBulk.diffs });
   },
 }));
@@ -1526,6 +1526,7 @@ describe("deferred content a previewed card loads on open", () => {
     live: false,
     hasFull: true,
     chatID: "c1",
+    turnID: "t1",
   };
 
   /** A macrotask, so the bulk's resolved `.then` has certainly run: asserting on
@@ -1574,7 +1575,7 @@ describe("deferred content a previewed card loads on open", () => {
 
     // One request, not one per piece: the bulk carries both, and a second would be
     // a second megabyte on the wire for an answer already in hand.
-    expect(stubBulk.calls).toEqual(["c1/def-both"]);
+    expect(stubBulk.calls).toEqual(["c1/t1/def-both"]);
     expect(card.querySelector(".tool-output pre")?.textContent).toContain("the whole of it");
     expect(card.querySelector(".tool-diff-preview")).not.toBeNull();
     card.remove();
@@ -1606,7 +1607,7 @@ describe("deferred content a previewed card loads on open", () => {
     document.body.appendChild(card);
     // The request went out at CONSTRUCTION, with no click anywhere: how many the
     // card issues is the case above's claim, not this one's.
-    expect(stubBulk.calls[0]).toBe("c1/def-born-open");
+    expect(stubBulk.calls[0]).toBe("c1/t1/def-born-open");
 
     await settle();
     expect(card.querySelector(".tool-diff-preview")).not.toBeNull();

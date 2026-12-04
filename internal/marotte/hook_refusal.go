@@ -38,7 +38,9 @@ const (
 // field is kiro-cli's whole intercept envelope: the header sentence alone on the first line, a non-empty hook
 // message, and the closing paragraph verbatim at the end. The caller owns the failed-status, terminal and
 // tool-identity checks.
-func HookRefusalOf(text string) (refusal *HookRefusal, tool string) {
+func HookRefusalOf(field string) (refusal *HookRefusal, tool string) {
+	// Trailing whitespace is the field's transport, not the envelope's: it is trimmed to validate only.
+	text := strings.TrimRight(field, " \t\r\n")
 	m := interceptHeadRE.FindStringSubmatch(text)
 	if m == nil || !strings.HasSuffix(text, interceptFooter) || len(text)-len(interceptFooter) < len(m[0])-1 {
 		return nil, ""
@@ -56,12 +58,40 @@ func HookRefusalOf(text string) (refusal *HookRefusal, tool string) {
 	return &HookRefusal{Hook: hookNameOf(body)}, m[1]
 }
 
+// InterceptedTool is the tool an intercept text's header names; false when text does not open with the header.
+func InterceptedTool(text string) (string, bool) {
+	m := interceptHeadRE.FindStringSubmatch(text)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// shellToolPrefix opens every kiro-cli shell tool's id (execute_bash, and its Windows sibling).
+const shellToolPrefix = "execute_"
+
+// InterceptFits reports whether an intercept naming named refuses a call the engine stamped toolID on, the transcript
+// names toolName, or of kind when neither is known: a shell call's intercept names a shell tool, so a quoted edit
+// intercept on a command card is not its refusal.
+func InterceptFits(named, toolID, toolName string, kind ToolKind) bool {
+	switch {
+	case toolID != "":
+		return named == toolID
+	case toolName != "":
+		return named == toolName
+	case kind == ToolKindExecute:
+		return strings.HasPrefix(named, shellToolPrefix)
+	default:
+		return true
+	}
+}
+
 // hookNameOf is the refusing hook as its message's first line names it.
 func hookNameOf(text string) string {
 	first, _, _ := strings.Cut(text, "\n")
 	first = strings.TrimSpace(first)
 	if m := guardNameRE.FindStringSubmatch(first); m != nil {
-		return boundedLabel(m[1] + " " + m[2])
+		return boundedLabel(m[1], " ", m[2])
 	}
 	if noReasonRE.MatchString(first) {
 		return ""
@@ -69,17 +99,22 @@ func hookNameOf(text string) string {
 	return boundedLabel(strings.TrimSuffix(first, ":"))
 }
 
-// boundedLabel is s cut to hookNameMax runes with an ellipsis, decoding no further than the cut.
-func boundedLabel(s string) string {
+// boundedLabel is parts joined and cut to hookNameMax runes with an ellipsis, copying and decoding no further than
+// the cut.
+func boundedLabel(parts ...string) string {
+	var b strings.Builder
 	n, cut := 0, 0
-	for i := range s {
-		if n == hookNameMax-1 {
-			cut = i
+	for _, part := range parts {
+		for _, r := range part {
+			if n == hookNameMax-1 {
+				cut = b.Len()
+			}
+			if n == hookNameMax {
+				return b.String()[:cut] + "…"
+			}
+			b.WriteRune(r)
+			n++
 		}
-		if n == hookNameMax {
-			return s[:cut] + "…"
-		}
-		n++
 	}
-	return s
+	return b.String()
 }

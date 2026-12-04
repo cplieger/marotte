@@ -49,6 +49,8 @@ type bridgeChatRecords interface {
 	Sink(chatID marotte.ChatID) chat.EntrySink
 	// AppendBetweenTurns files a lane-less entry after the newest turn's close.
 	AppendBetweenTurns(ctx context.Context, chatID marotte.ChatID, e *marotte.Entry) ([]*marotte.Entry, error)
+	// AppendLate files a late tool_result in the turn holding its call.
+	AppendLate(ctx context.Context, chatID marotte.ChatID, late *chat.LateResult) ([]*marotte.Entry, error)
 	// WriteCounters rewrites the header's turn_count and last_turn_outcome, outside every registry lock.
 	WriteCounters(ctx context.Context, chatID marotte.ChatID) error
 }

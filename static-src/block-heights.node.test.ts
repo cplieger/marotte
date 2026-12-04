@@ -86,11 +86,19 @@ function call(
 
 /** The settled value of `callID`, keyed `<call>:result` — the join `effectiveRunID` makes
  *  with no table behind it. */
-function result(seq: number, callID: string, opts: { readonly run?: string } = {}): Entry {
+function result(
+  seq: number,
+  callID: string,
+  opts: { readonly run?: string; readonly refused?: boolean } = {},
+): Entry {
   return entry(
     seq,
     "tool_result",
-    { status: "completed", ...(opts.run !== undefined && { workflow_id: opts.run }) },
+    {
+      status: opts.refused === true ? "failed" : "completed",
+      ...(opts.run !== undefined && { workflow_id: opts.run }),
+      ...(opts.refused === true && { hook_refusal: { hook: "guard" } }),
+    },
     { id: `${callID}:result` },
   );
 }
@@ -241,6 +249,14 @@ describe("what a tool call MOUNTS AS", () => {
     );
   });
 
+  it("prices a delegate invocation a hook refused as the tool row it mounts as", () => {
+    const refused = turn("t", [
+      call(1, { id: "c1", subtask: "sub-1", title: "invokeSubAgent" }),
+      result(2, "c1", { refused: true }),
+    ]);
+    expect(stood(refused)).toBe(stood(turn("t", [call(1, { id: "c1" }), result(2, "c1")])));
+  });
+
   describe("with the transcript's run-card owners named", () => {
     afterEach(() => {
       setRunCardOwners(new Map());
@@ -254,6 +270,23 @@ describe("what a tool call MOUNTS AS", () => {
       ]);
       setRunCardOwners(runCardOwners([t]));
       const plain = turn("t", [call(1, { id: "launch", run: "wf-1" }), call(2), call(3)]);
+      expect(stood(t)).toBe(stood(plain));
+    });
+
+    it("gives a run's card to its first mention no hook refused", () => {
+      const t = turn("t", [
+        call(1, { id: "refused", run: "wf-1" }),
+        result(2, "refused", { refused: true }),
+        call(3, { id: "launch", run: "wf-1" }),
+      ]);
+      const owners = runCardOwners([t]);
+      expect(owners.get("wf-1")?.entry).toBe("launch");
+      setRunCardOwners(owners);
+      const plain = turn("t", [
+        call(1, { id: "refused" }),
+        result(2, "refused"),
+        call(3, { id: "launch", run: "wf-1" }),
+      ]);
       expect(stood(t)).toBe(stood(plain));
     });
 

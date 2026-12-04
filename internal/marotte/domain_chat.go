@@ -87,6 +87,8 @@ type ToolCall struct {
 	// ToolName is the built-in tool's id (`update_workflow`, `web_search`) when the translator
 	// could name one the transcript distinguishes, else empty. Fixed at the create frame.
 	ToolName string `json:"tool_name,omitempty"`
+	// ToolID is the tool id the engine stamped on the create (`_meta.kiro.toolId`), whatever the transcript draws.
+	ToolID string `json:"tool_id,omitempty"`
 	// AgentSubtaskID is _meta.kiro.agentSubtaskId on a subagent's tool_call; it links
 	// the card to its nested deltas, which carry the same id.
 	AgentSubtaskID string `json:"agent_subtask_id,omitempty"`
