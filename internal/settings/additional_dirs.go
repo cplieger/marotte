@@ -158,10 +158,12 @@ func (d AgentDirs) validatePatch(stored, patch map[string]json.RawMessage) error
 	if decodeInto(&entries, raw) != nil {
 		return fmt.Errorf("%s must be a list of directory paths", KeyAdditionalDirectories)
 	}
-	for i, entry := range entries {
-		if slices.Contains(entries[:i], entry) {
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if _, dup := seen[entry]; dup {
 			return fmt.Errorf("%w %q: it is listed twice", errAdditionalDirectory, entry)
 		}
+		seen[entry] = struct{}{}
 	}
 	var before []string
 	if storedRaw, ok := stored[KeyAdditionalDirectories]; ok && decodeInto(&before, storedRaw) != nil {

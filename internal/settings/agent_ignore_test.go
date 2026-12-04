@@ -1,7 +1,9 @@
 package settings
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -111,5 +113,17 @@ func TestAgentIgnoreList_DropsAnEntryKASWouldSkip(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("AgentIgnoreList = %v, want %v", got, want)
 		}
+	}
+}
+
+// The panel keys its chips by entry, so a stored repeat would paint one chip for two entries.
+func TestCheckPatch_RefusesAnIgnoreEntryListedTwice(t *testing.T) {
+	patch := map[string]json.RawMessage{KeyAgentIgnoreFiles: json.RawMessage(`[".gitignore",".dockerignore",".gitignore"]`)}
+	err := CheckPatch(AgentDirs{}, nil, patch)
+	if err == nil || !strings.Contains(err.Error(), "listed twice") {
+		t.Errorf("CheckPatch = %v, want a refusal naming the entry listed twice", err)
+	}
+	if err != nil && !strings.Contains(err.Error(), `".gitignore"`) {
+		t.Errorf("CheckPatch = %v, want it to name .gitignore", err)
 	}
 }

@@ -146,6 +146,7 @@ const (
 	subFetch    = "fetch"
 	subRemote   = "remote"
 	subReset    = "reset"
+	subSwitch   = "switch"
 )
 
 var allowedSubcommands = map[string]struct{}{
@@ -158,11 +159,11 @@ var allowedSubcommands = map[string]struct{}{
 	"config":       {},
 	"diff":         {},
 	subFetch:       {},
+	"for-each-ref": {},
 	"init":         {},
 	"log":          {},
 	"ls-remote":    {},
 	"merge":        {},
-	"pull":         {},
 	"push":         {},
 	"rebase":       {},
 	subRemote:      {},
@@ -174,7 +175,7 @@ var allowedSubcommands = map[string]struct{}{
 	"stash":        {},
 	"status":       {},
 	"submodule":    {},
-	"switch":       {},
+	subSwitch:      {},
 	"symbolic-ref": {},
 	"tag":          {},
 	"update-ref":   {},
@@ -253,6 +254,13 @@ func gitExec(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		// files on disk still load.
 		"GIT_CONFIG_COUNT=",
 		"GIT_CONFIG_PARAMETERS=",
+		// Every path marotte passes is :(literal) (literalPaths); an inherited pathspec mode would
+		// widen it (icase) or make the prefix part of the name (literal). Empty is false to git, so
+		// hooks see git's ordinary pathspecs too.
+		"GIT_LITERAL_PATHSPECS=",
+		"GIT_GLOB_PATHSPECS=",
+		"GIT_NOGLOB_PATHSPECS=",
+		"GIT_ICASE_PATHSPECS=",
 	)
 	// A repo's hooks and git-remote-https run as git's children: their own session keeps an id a
 	// hook reads off the server's, and a cancel kills them too, not git alone.

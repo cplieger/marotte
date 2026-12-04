@@ -14,7 +14,10 @@ import { rovingFocus, type RovingFocusController } from "./legacy-ui/roving-focu
 import { holdFields } from "./unsaved.js";
 
 interface BranchEntry {
+  /** For display, capped, so two long refs can share it. */
   name: string;
+  /** The whole refname: the row's key and what a checkout names. */
+  ref: string;
   current: boolean;
 }
 interface BranchesResponse {
@@ -127,7 +130,12 @@ export function openBranchSwitcher(repo: string, anchorEl: HTMLElement): void {
       return;
     }
     const render = (q: string): void => {
-      const filtered = data.branches.filter((b) => b.name.toLowerCase().includes(q.toLowerCase()));
+      // The whole ref, namespace included, not only the capped name, so typing the part a long name hides or pasting
+      // a full refs/heads/… finds it.
+      const needle = q.toLowerCase();
+      const filtered = data.branches.filter(
+        (b) => b.name.toLowerCase().includes(needle) || b.ref.toLowerCase().includes(needle),
+      );
       const onRemoveRow = (_: HTMLElement, key: string): void => {
         const u = rowUnbinds.get(key);
         if (u !== undefined) {
@@ -138,7 +146,7 @@ export function openBranchSwitcher(repo: string, anchorEl: HTMLElement): void {
       // One reconcile for both outcomes: the empty-state text lives in the status line, so `textContent =` never wipes
       // keyed rows out from under reconcile.
       reconcile(list, filtered, {
-        key: (b: BranchEntry) => b.name,
+        key: (b: BranchEntry) => b.ref,
         mount: (b: BranchEntry) => {
           const row = el(
             "button",
@@ -153,14 +161,14 @@ export function openBranchSwitcher(repo: string, anchorEl: HTMLElement): void {
             row.setAttribute("data-tooltip", "Current branch");
           }
           row.addEventListener("click", () => {
-            void doCheckout(repo, b.name, false);
+            void doCheckout(repo, b.ref, false, b.name);
           });
           // Undefined once the popover closed: a load answering after that binds nothing.
           const unbind = runWithOwner(root.owner, () =>
             bindLoadingState("git.checkout_branch", row),
           );
           if (unbind !== undefined) {
-            rowUnbinds.set(b.name, unbind);
+            rowUnbinds.set(b.ref, unbind);
           }
           return row;
         },
@@ -241,20 +249,27 @@ function cleanupSwitcher(): void {
   }
 }
 
-async function doCheckout(repo: string, branch: string, create: boolean): Promise<void> {
+async function doCheckout(
+  repo: string,
+  branch: string,
+  create: boolean,
+  label = branch,
+): Promise<void> {
   // Anchor and optimistic state live in the closure, not the action args, so structuredClone-on-retry never sees a
   // DOM element.
   const anchor = activeAnchor;
   const prevText = anchor?.textContent ?? "";
   if (anchor !== null) {
-    anchor.textContent = branch;
+    anchor.textContent = label;
   }
   await checkoutBranch.dispatch(
     { repo, branch, create },
     {
       onSuccess: () => {
+        // Scoped to the repository, so the read waits for a fresh scan instead of answering from the snapshot taken
+        // before the switch, which would repaint the old HEAD.
         void import("./git-changes-tab.js")
-          .then((m) => m.refreshChanges())
+          .then((m) => m.refreshChanges(false, [repo]))
           .catch((e: unknown) => {
             console.error("[git-branch] refresh import failed", e);
           });

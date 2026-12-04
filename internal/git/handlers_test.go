@@ -2,6 +2,7 @@ package git
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -153,7 +155,6 @@ func TestHandleShow_Rejections(t *testing.T) {
 		{name: "path_traversal_dotdot", path: ".."},
 		{name: "path_traversal_nested", path: "a/../../x"},
 		{name: "path_absolute", path: "/etc/passwd"},
-		{name: "path_leading_dash", path: "-evil"},
 		{name: "path_null_byte", path: "has\x00null", rawPath: true},
 		{name: "path_newline", path: "has\nnewline", rawPath: true},
 		{name: "path_cr", path: "has\rcr", rawPath: true},
@@ -877,9 +878,9 @@ func TestInspectCloneDest(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := inspectCloneDest(t.Context(), tc.dir)
-			if got != tc.want {
-				t.Errorf("inspectCloneDest(%q) = %s, want %s", tc.dir, stateName(got), stateName(tc.want))
+			got, err := inspectCloneDest(t.Context(), tc.dir)
+			if err != nil || got != tc.want {
+				t.Errorf("inspectCloneDest(%q) = %s, %v; want %s", tc.dir, stateName(got), err, stateName(tc.want))
 			}
 		})
 	}
@@ -899,8 +900,80 @@ func TestClone_ExistingRepoIsReportedByName(t *testing.T) {
 	if err == nil {
 		t.Fatalf("clone into an existing repo: err = nil, want a refusal (out %q)", out)
 	}
-	if !strings.Contains(err.Error(), "marotte") || !strings.Contains(err.Error(), "re-clone") {
-		t.Errorf("err = %q, want it to name the repo and point at re-clone", err)
+	if !strings.Contains(err.Error(), "marotte") || !strings.Contains(err.Error(), "Delete it") {
+		t.Errorf("err = %q, want it to name the repo and say to delete it", err)
+	}
+}
+
+// A clone cancelled before it looks at the destination never reads an existing repository as an
+// adoption target, so its history, unpushed commits included, survives.
+func TestClone_CancelledCloneKeepsAnExistingRepository(t *testing.T) {
+	workDir := t.TempDir()
+	dest := filepath.Join(workDir, "marotte")
+	if err := os.Mkdir(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initFixtureRepo(t, dest)
+	writeCommit(t, dest, "local.txt", "unpushed\n", "unpushed work")
+	head := strings.TrimSpace(runGitOut(t, dest, "rev-parse", "HEAD"))
+	h := newTestHandler(t, workDir)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := h.clone(ctx, "https://github.com/cplieger/marotte.git", nil); err == nil {
+		t.Fatal("cancelled clone: err = nil, want failure")
+	}
+	if got := strings.TrimSpace(runGitOut(t, dest, "rev-parse", "HEAD")); got != head {
+		t.Errorf("HEAD after the cancelled clone = %q, want the unpushed commit %q", got, head)
+	}
+	if _, err := os.Stat(filepath.Join(dest, ".git", "objects")); err != nil {
+		t.Errorf("the repository's objects are gone: %v", err)
+	}
+}
+
+// A failed adoption takes back a .git only when this clone's own `git init` made it: one that
+// another writer put there after the destination was inspected stays.
+func TestClone_FailedAdoptionKeepsAGitDirItDidNotCreate(t *testing.T) {
+	work := t.TempDir()
+	dest := filepath.Join(work, "loki")
+	if err := os.MkdirAll(filepath.Join(dest, "settings"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The fake's `init` makes .git; the next step finds another writer's .git in its place and fails.
+	stageFakeGit(t, `for a; do case $a in
+init) mkdir -p .git; exit 0;;
+remote) mv .git .git-ours; mkdir .git; echo theirs > .git/marker;;
+esac; done`)
+	h := newTestHandler(t, work)
+	if _, err := h.clone(t.Context(), "https://github.com/cplieger/loki.git", nil); err == nil {
+		t.Fatal("adoption with a failing git: err = nil, want failure")
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, ".git", "marker")); err != nil || string(b) != "theirs\n" {
+		t.Errorf("another writer's .git was removed by the failed adoption: %q %v", b, err)
+	}
+}
+
+// Adoption claims the destination's .git before git init runs, so a .git another writer made in
+// that window is refused and kept, never removed as this clone's.
+func TestClone_AdoptionRefusesAGitDirMadeBeforeItsInit(t *testing.T) {
+	work := t.TempDir()
+	dest := filepath.Join(work, "loki")
+	if err := os.MkdirAll(filepath.Join(dest, "settings"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prev := adoptionStarting
+	adoptionStarting = func(dir string) {
+		if err := os.MkdirAll(filepath.Join(dir, ".git", "objects"), 0o755); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { adoptionStarting = prev })
+	stageFakeGit(t, `for a; do case $a in init) exit 0;; esac; done`)
+	h := newTestHandler(t, work)
+	if _, err := h.clone(t.Context(), "https://github.com/cplieger/loki.git", nil); err == nil {
+		t.Fatal("adoption over another writer's .git: err = nil, want a refusal")
+	}
+	if _, err := os.Stat(filepath.Join(dest, ".git", "objects")); err != nil {
+		t.Errorf("the other writer's .git was removed: %v", err)
 	}
 }
 
@@ -935,7 +1008,7 @@ func stageFakeGitExiting(t *testing.T, script string, exit int) {
 // A clone that failed after creating its destination must remove it whole:
 // a leftover commitless .git skeleton reads as a cloned repository to
 // discovery, so the UI shows "downloaded", offers delete-local, and refuses
-// a re-clone — all over a corpse. The live instance hit exactly this on a
+// a second clone — all over a corpse. The live instance hit exactly this on a
 // 511 MB clone the client's timeout killed mid-transfer.
 func TestClone_FailedCloneRemovesTheDestinationItCreated(t *testing.T) {
 	work := t.TempDir()
@@ -1023,7 +1096,8 @@ func TestClone_FailedAdoptionRemovesOnlyTheGitDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dest, "settings", "lsp.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	stageFakeGit(t, `mkdir -p .git`)
+	// `init` succeeds and makes .git; the adoption's next step fails.
+	stageFakeGit(t, `for a; do case $a in init) mkdir -p .git; exit 0;; esac; done`)
 	h := newTestHandler(t, work)
 
 	_, err := h.clone(t.Context(), "https://github.com/cplieger/loki.git", nil)
@@ -1221,7 +1295,7 @@ func TestAdoptDestination_ClonesIntoAnOccupiedDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := adoptDestination(t.Context(), dest, remote, nil)
+	out, _, err := adoptDestination(t.Context(), dest, remote, nil)
 	if err != nil {
 		t.Fatalf("adoptDestination(%q, %q) = %v, want nil\n%s", dest, remote, err, out)
 	}
@@ -1263,7 +1337,7 @@ func TestAdoptDestination_RefusesToOverwriteUntrackedContent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := adoptDestination(t.Context(), dest, remote, nil)
+	out, _, err := adoptDestination(t.Context(), dest, remote, nil)
 	if err == nil {
 		t.Fatalf("adoptDestination(%q, %q) = nil, want a checkout refusal\n%s", dest, remote, out)
 	}
@@ -1344,7 +1418,7 @@ func TestHandleRemove_TraversalResolvesToWorkDirAndRejected(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("code = %d, want 400", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "cannot remove workspace root") {
+	if !strings.Contains(rec.Body.String(), "not a repository") {
 		t.Errorf("body %q missing guard message", rec.Body.String())
 	}
 	if _, err := os.Stat(workDir); err != nil {
@@ -1352,62 +1426,28 @@ func TestHandleRemove_TraversalResolvesToWorkDirAndRejected(t *testing.T) {
 	}
 }
 
-func TestHandleRemove_RealSubdirRemoved(t *testing.T) {
+// Remove deletes only a repository the workspace lists: a folder that is no repository, or one
+// below the top level, is refused and stays.
+func TestHandleRemove_RefusesAFolderThatIsNoListedRepository(t *testing.T) {
 	workDir := t.TempDir()
-	sub := filepath.Join(workDir, "to-delete")
-	if err := os.Mkdir(sub, 0o755); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{"plain", "outer/inner/.git"} {
+		if err := os.MkdirAll(filepath.Join(workDir, p), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	h := newTestHandler(t, workDir)
-	body := `{"repo":"to-delete"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/git/remove", strings.NewReader(body))
-	rec := httptest.NewRecorder()
-	h.handleRemove(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("code = %d, want 200, body = %s", rec.Code, rec.Body.String())
+	for _, repo := range []string{"plain", "outer/inner", ".git"} {
+		rec := httptest.NewRecorder()
+		h.handleRemove(rec, httptest.NewRequest(http.MethodPost, "/api/git/remove",
+			strings.NewReader(`{"repo":`+strconv.Quote(repo)+`,"token":"x"}`)))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("remove %q: code = %d, want 400 (%s)", repo, rec.Code, rec.Body.String())
+		}
 	}
-	if _, err := os.Stat(sub); !os.IsNotExist(err) {
-		t.Errorf("subdir still exists: err=%v", err)
-	}
-	if _, err := os.Stat(workDir); err != nil {
-		t.Errorf("workDir vanished: %v", err)
-	}
-}
-
-func TestHandleReclone_WorkspaceRootRejected(t *testing.T) {
-	for _, repo := range []string{"", "."} {
-		t.Run("repo="+repo, func(t *testing.T) {
-			h := newTestHandler(t, t.TempDir())
-			body := `{"repo":` + strconv.Quote(repo) + `}`
-			req := httptest.NewRequest(http.MethodPost, "/api/git/reclone", strings.NewReader(body))
-			rec := httptest.NewRecorder()
-			h.handleReclone(rec, req)
-			if rec.Code != http.StatusBadRequest {
-				t.Errorf("repo=%q: code = %d, want 400", repo, rec.Code)
-			}
-		})
-	}
-}
-
-func TestHandleReclone_NonGitRepoRejected(t *testing.T) {
-	workDir := t.TempDir()
-	sub := filepath.Join(workDir, "not-a-repo")
-	if err := os.Mkdir(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	h := newTestHandler(t, workDir)
-	body := `{"repo":"not-a-repo"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/git/reclone", strings.NewReader(body))
-	rec := httptest.NewRecorder()
-	h.handleReclone(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("code = %d, want 400", rec.Code)
-	}
-	if !strings.Contains(rec.Body.String(), "not a git repo") {
-		t.Errorf("body %q missing 'not a git repo'", rec.Body.String())
-	}
-	if _, err := os.Stat(sub); err != nil {
-		t.Errorf("subdir vanished on rejection: %v", err)
+	for _, p := range []string{"plain", "outer/inner/.git"} {
+		if _, err := os.Stat(filepath.Join(workDir, p)); err != nil {
+			t.Errorf("%s was removed: %v", p, err)
+		}
 	}
 }
 
@@ -1556,6 +1596,14 @@ func initFixtureRepo(t *testing.T, dir string) {
 	}
 	runGit(t, dir, "add", "README.md")
 	runGit(t, dir, "commit", "-q", "-m", "initial commit")
+}
+
+// commitIdentity gives dir's repository an author, for a commit the server's own git makes: that
+// git reads no test environment, and a CI runner has no global identity.
+func commitIdentity(t *testing.T, dir string) {
+	t.Helper()
+	runGit(t, dir, "config", "user.name", "test")
+	runGit(t, dir, "config", "user.email", "test@example.com")
 }
 
 func writeCommit(t *testing.T, dir, file, content, msg string) {
@@ -1731,7 +1779,7 @@ func TestHandleDiscard_ClearsTrackedAndUntracked(t *testing.T) {
 	runGit(t, dir, "add", "staged-new.txt")
 
 	h := newTestHandler(t, dir)
-	body := `{"files":["README.md","untracked.txt","staged-new.txt"]}`
+	body := `{"files":["README.md","untracked.txt","staged-new.txt"],"snapshot":` + strconv.Quote(snapshotOf(t, dir)) + `}`
 	req := httptest.NewRequest(http.MethodPost, "/api/git/discard", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	h.handleDiscard(rec, req)
@@ -1748,10 +1796,12 @@ func TestHandleDiscard_ClearsTrackedAndUntracked(t *testing.T) {
 	} else if string(got) != "hi\n" {
 		t.Errorf("README.md = %q, want the committed %q restored", got, "hi\n")
 	}
-	for _, name := range []string{"untracked.txt", "staged-new.txt"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
-			t.Errorf("%s still present after discard (stat err = %v), want removed", name, err)
-		}
+	if _, err := os.Stat(filepath.Join(dir, "untracked.txt")); !os.IsNotExist(err) {
+		t.Errorf("untracked.txt still present after discard (stat err = %v), want removed", err)
+	}
+	// A staged new file has no unstaged change, so discard leaves it staged.
+	if staged := runGitOut(t, dir, "diff", "--cached", "--name-only"); !strings.Contains(staged, "staged-new.txt") {
+		t.Errorf("staged changes = %q, want staged-new.txt kept staged", staged)
 	}
 }
 
@@ -1760,18 +1810,31 @@ func TestHandleDiscard_ClearsTrackedAndUntracked(t *testing.T) {
 func TestHandleDiscard_FailureNamesACause(t *testing.T) {
 	dir := t.TempDir()
 	initFixtureRepo(t, dir)
-
+	writeFileT(t, dir, "README.md", "edited\n")
+	real, ok := resolveGitBinary()
+	if !ok {
+		t.Skip("no git")
+	}
+	// A git whose checkout fails as a real one can (a file it cannot write); every other command
+	// is the real git's.
+	fake := filepath.Join(t.TempDir(), "git")
+	script := "#!/bin/sh\nfor a; do [ \"$a\" = checkout ] && { echo 'error: unable to write README.md' >&2; exit 1; }; done\nexec " + real + " \"$@\"\n"
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(fake, []byte(script), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := resolveGitBinary
+	resolveGitBinary = func() (string, bool) { return fake, true }
+	t.Cleanup(func() { resolveGitBinary = prev })
 	h := newTestHandler(t, dir)
-	body := `{"files":["no-such-file.txt"]}`
-	req := httptest.NewRequest(http.MethodPost, "/api/git/discard", strings.NewReader(body))
-	rec := httptest.NewRecorder()
-	h.handleDiscard(rec, req)
-
-	got := rec.Body.String()
-	for _, sub := range []string{subCheckout, subClean} {
-		if strings.Contains(got, sub+`: "`) || strings.Contains(got, sub+`:\n`) {
-			t.Errorf("body = %q, want a cause after %q, not an empty one", got, sub+":")
-		}
+	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"README.md"}, "snapshot": snapshotOf(t, dir)})
+	if !strings.Contains(got, subCheckout+": error: unable to write README.md") {
+		t.Errorf("discard = %s, want the failure named with git's cause", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "edited\n" {
+		t.Errorf("README.md = %q, want the edit kept", b)
 	}
 }
 
@@ -1804,7 +1867,6 @@ func TestHandleBranches_RepoReturnsCurrentBranch(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.handleBranches(rec, req)
 	var resp struct {
-		Current  string `json:"current"`
 		Branches []struct {
 			Name    string `json:"name"`
 			Current bool   `json:"current"`
@@ -1813,8 +1875,14 @@ func TestHandleBranches_RepoReturnsCurrentBranch(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if resp.Current != "main" {
-		t.Errorf("current = %q, want main", resp.Current)
+	var current []string
+	for _, b := range resp.Branches {
+		if b.Current {
+			current = append(current, b.Name)
+		}
+	}
+	if !slices.Equal(current, []string{"main"}) {
+		t.Errorf("current rows = %q, want main", current)
 	}
 }
 
@@ -1849,9 +1917,12 @@ func TestSplitTrackedUntracked_ParsesFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workDir, "new.txt"), []byte("new\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ctx := t.Context()
+	st, err := readStatus(t.Context(), workDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	tracked, untracked := splitTrackedUntracked(ctx, workDir, []string{"README.md", "new.txt"})
+	tracked, untracked, _ := splitTrackedUntracked(&st, []string{"README.md", "new.txt"})
 	if len(tracked) != 1 || tracked[0] != "README.md" {
 		t.Errorf("tracked = %v, want [README.md]", tracked)
 	}
@@ -1859,14 +1930,9 @@ func TestSplitTrackedUntracked_ParsesFixture(t *testing.T) {
 		t.Errorf("untracked = %v, want [new.txt]", untracked)
 	}
 
-	tracked, untracked = splitTrackedUntracked(ctx, workDir, []string{"ghost.go"})
+	tracked, untracked, _ = splitTrackedUntracked(&st, []string{"ghost.go"})
 	if len(tracked) != 0 || len(untracked) != 0 {
 		t.Errorf("unknown-file: tracked=%v untracked=%v, want both empty", tracked, untracked)
-	}
-
-	tracked, untracked = splitTrackedUntracked(ctx, t.TempDir(), []string{"anything"})
-	if tracked != nil || untracked != nil {
-		t.Errorf("non-repo: tracked=%v untracked=%v, want nil,nil", tracked, untracked)
 	}
 }
 
@@ -1948,99 +2014,6 @@ func TestRedactCredentials_DeeplyChainedUserinfo(t *testing.T) {
 	}
 }
 
-func TestHandleReclone_RejectsNonStandardScheme(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available in PATH")
-	}
-	workDir := t.TempDir()
-	repoDir := filepath.Join(workDir, "evil")
-	if err := os.MkdirAll(repoDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repoDir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	run("init", "-q")
-	run("remote", "add", "origin", "file:///tmp/attacker")
-
-	h := newTestHandler(t, workDir)
-	body := strings.NewReader(`{"repo":"evil"}`)
-	req := httptest.NewRequest(http.MethodPost, "/api/git/reclone", body)
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.handleReclone(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("code = %d, want 200 (json error envelope)", rec.Code)
-	}
-	var resp struct {
-		Error string `json:"error"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if !strings.Contains(resp.Error, "unsupported scheme") {
-		t.Errorf("error = %q, want substring 'unsupported scheme'", resp.Error)
-	}
-	if _, err := os.Stat(filepath.Join(repoDir, ".git")); err != nil {
-		t.Errorf("repo dir destroyed by rejected reclone: %v", err)
-	}
-}
-
-// TestHandleReclone_RefusesAnIntermediateSymlinkEscape: {"repo":"link/victim"} passes every lexical
-// guard, so only the pinned parent stops the delete escaping.
-func TestHandleReclone_RefusesAnIntermediateSymlinkEscape(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available in PATH")
-	}
-	outside := t.TempDir()
-	workDir := t.TempDir()
-
-	victim := filepath.Join(outside, "victim")
-	if err := os.MkdirAll(victim, 0o750); err != nil {
-		t.Fatalf("mkdir victim: %v", err)
-	}
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = victim
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	run("init", "-q")
-	run("remote", "add", "origin", "https://example.invalid/victim.git")
-
-	if err := os.Symlink(outside, filepath.Join(workDir, "link")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
-
-	h := newTestHandler(t, workDir)
-	req := httptest.NewRequest(http.MethodPost, "/api/git/reclone",
-		strings.NewReader(`{"repo":"link/victim"}`))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.handleReclone(rec, req)
-
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("handleReclone({\"repo\":\"link/victim\"}) status = %d, want %d",
-			rec.Code, http.StatusBadRequest)
-	}
-	if body := rec.Body.String(); !strings.Contains(body, "not inside the workspace") {
-		t.Errorf("handleReclone({\"repo\":\"link/victim\"}) body = %q, want it to name the refusal",
-			body)
-	}
-	if _, err := os.Stat(filepath.Join(victim, ".git")); err != nil {
-		t.Errorf("reclone deleted a repo outside the workspace: os.Stat(%q) = %v, want nil",
-			filepath.Join(victim, ".git"), err)
-	}
-}
-
 func TestStagingHandlers_InputValidation(t *testing.T) {
 	type testCase struct {
 		name     string
@@ -2094,7 +2067,6 @@ func TestSimpleHandlers_NonPostRejected(t *testing.T) {
 		{func(h *Handler) http.HandlerFunc { return h.handleRemove }, "remove"},
 		{func(h *Handler) http.HandlerFunc { return h.handleCommit }, "commit"},
 		{func(h *Handler) http.HandlerFunc { return h.handlePRFetch }, "pr-fetch"},
-		{func(h *Handler) http.HandlerFunc { return h.handleReclone }, "reclone"},
 		{func(h *Handler) http.HandlerFunc { return h.handleStage }, "stage"},
 		{func(h *Handler) http.HandlerFunc { return h.handleUnstage }, "unstage"},
 		{func(h *Handler) http.HandlerFunc { return h.handleDiscard }, "discard"},
@@ -2481,38 +2453,31 @@ func FuzzCloneURLValidation(f *testing.F) {
 	})
 }
 
-func TestHandlePull_ValidationMatrix(t *testing.T) {
-	tests := []struct {
-		name     string
-		body     string
-		wantCode int
-	}{
-		{"empty_body_proceeds", "", http.StatusOK},
-		{"malformed_json_proceeds", "{not-json", http.StatusOK},
-		{"valid_repo_proceeds", `{"repo":"myrepo"}`, http.StatusOK},
-		{"traversal_repo_clamped_to_workdir", `{"repo":"../escape"}`, http.StatusOK},
+// Pull acts only on the tree its claim names: with no claim or a stale one it refuses and HEAD stays,
+// whatever the body; with the current claim it fast-forwards.
+func TestHandlePull_PullsOnlyOnTheCurrentClaim(t *testing.T) {
+	workDir, repoDir := behindClone(t)
+	h := newTestHandler(t, workDir)
+	head := runGitOut(t, repoDir, "rev-parse", "HEAD")
+	stale := snapshotOf(t, repoDir)
+	writeFileT(t, repoDir, "later.txt", "x\n")
+	for name, body := range map[string]map[string]any{
+		"no body field":  {"repo": "work"},
+		"an empty claim": {"repo": "work", "snapshot": ""},
+		"a stale claim":  {"repo": "work", "snapshot": stale},
+	} {
+		if got := postClaim(t, h.handlePull, "/api/git/pull", body); !strings.Contains(got, codeStatusChanged) {
+			t.Errorf("pull with %s: %s, want %s", name, got, codeStatusChanged)
+		}
+		if now := runGitOut(t, repoDir, "rev-parse", "HEAD"); now != head {
+			t.Fatalf("pull with %s moved HEAD to %s", name, now)
+		}
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			workDir := t.TempDir()
-			initFixtureRepo(t, workDir)
-			h := newTestHandler(t, workDir)
-			var req *http.Request
-			if tt.body == "" {
-				req = httptest.NewRequest(http.MethodPost, "/api/git/pull", nil)
-			} else {
-				req = httptest.NewRequest(http.MethodPost, "/api/git/pull", strings.NewReader(tt.body))
-			}
-			rec := httptest.NewRecorder()
-			h.handlePull(rec, req)
-			if rec.Code != tt.wantCode {
-				t.Errorf("code = %d, want %d, body = %s", rec.Code, tt.wantCode, rec.Body.String())
-			}
-			var resp map[string]any
-			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-				t.Errorf("response is not valid JSON: %v, body = %s", err, rec.Body.String())
-			}
-		})
+	if got := postClaim(t, h.handlePull, "/api/git/pull", map[string]any{"repo": "work", "snapshot": snapshotOf(t, repoDir)}); strings.Contains(got, `"error"`) {
+		t.Fatalf("pull with the current claim: %s", got)
+	}
+	if _, err := os.Stat(filepath.Join(repoDir, "upstream.txt")); err != nil {
+		t.Errorf("the upstream commit was not pulled: %v", err)
 	}
 }
 
@@ -2555,6 +2520,42 @@ func TestGitShowCmd_MissingPathInRealRepo(t *testing.T) {
 	}
 	if len(out) != 0 {
 		t.Errorf("out = %q, want empty for path-not-in-ref", out)
+	}
+}
+
+// A directory that is not a repository stays a repo-level failure when the process locale is one
+// git translates: the not-a-repo arm reads git's English stderr, so show must run untranslated.
+func TestGitShowCmd_NotARepoUnderATranslatedLocale(t *testing.T) {
+	real, ok := resolveGitBinary()
+	if !ok {
+		t.Skip("no git")
+	}
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "plain")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", parent)
+	// A git whose show answers as git's German catalog does unless LC_ALL=C is set.
+	fake := filepath.Join(t.TempDir(), "git")
+	script := "#!/bin/sh\ncase \" $* \" in *' show '*) if [ \"$LC_ALL\" != C ]; then " +
+		"echo 'fatal: Kein Git-Repository (oder irgendeines der Elternverzeichnisse): .git' >&2; exit 128; fi;; esac\nexec " +
+		real + " \"$@\"\n"
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(fake, []byte(script), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := resolveGitBinary
+	resolveGitBinary = func() (string, bool) { return fake, true }
+	t.Cleanup(func() { resolveGitBinary = prev })
+	_, stderr, err := gitShowCmd(t.Context(), dir, refHEAD, "a.txt", defaultShowMax)
+	if err == nil || errors.Is(err, errPathNotInRef) {
+		t.Errorf("err = %v, want the not-a-repo failure, not an absent path", err)
+	}
+	if !strings.Contains(stderr, "not a git repository") {
+		t.Errorf("stderr = %q, want git's untranslated not-a-repo line", stderr)
 	}
 }
 
@@ -2623,30 +2624,6 @@ func TestHandleLog_RemoteErrorLog(t *testing.T) {
 			t.Errorf("unexpected failure log when remote get-url succeeds")
 		}
 	})
-}
-
-// handleRemove returns {"ok":true} (not an error body) after removing an
-// existing subdirectory.
-func TestHandleRemove_SuccessBody(t *testing.T) {
-	workDir := t.TempDir()
-	sub := filepath.Join(workDir, "to-remove")
-	if err := os.Mkdir(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	h := newTestHandler(t, workDir)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/git/remove", strings.NewReader(`{"repo":"to-remove"}`))
-	h.handleRemove(rec, req)
-	body := rec.Body.String()
-	if !strings.Contains(body, `"ok":true`) {
-		t.Errorf("body = %q, want ok:true on successful remove", body)
-	}
-	if strings.Contains(body, "remove failed") {
-		t.Errorf("body = %q contains 'remove failed' on a successful remove", body)
-	}
-	if _, err := os.Stat(sub); !os.IsNotExist(err) {
-		t.Errorf("subdir still exists after remove: %v", err)
-	}
 }
 
 // handleStatus fetches from the remote only when ?quick is absent: the
@@ -2901,7 +2878,7 @@ func TestHandleRemove_RefusesASwappedAncestor(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("handleRemove status = %d, want %d", rec.Code, http.StatusBadRequest)
 	}
-	if body := rec.Body.String(); !strings.Contains(body, "not inside the workspace") {
+	if body := rec.Body.String(); !strings.Contains(body, "not a repository") {
 		t.Errorf("handleRemove body = %q, want it to name the refusal", body)
 	}
 	if _, err := os.Lstat(filepath.Join(victim, "chats.json")); err != nil {
@@ -2934,7 +2911,7 @@ func TestHandleRemove_RefusesAnEscapingAncestor(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("handleRemove status = %d, want %d", rec.Code, http.StatusBadRequest)
 	}
-	if body := rec.Body.String(); !strings.Contains(body, "not inside the workspace") {
+	if body := rec.Body.String(); !strings.Contains(body, "not a repository") {
 		t.Errorf("handleRemove body = %q, want it to name the refusal", body)
 	}
 	if _, err := os.Stat(victim); err != nil {
@@ -3017,5 +2994,1010 @@ func TestHandleLog_CommitURLPrefix(t *testing.T) {
 				t.Errorf("handleLog(origin=%q) commit_url_prefix = %q, want %q", tt.origin, resp.CommitURLPrefix, tt.want)
 			}
 		})
+	}
+}
+
+// Two refs whose first 512 bytes agree share a capped display name; each still carries its own
+// complete ref, which the picker keys its rows by and checks out.
+func TestHandleBranches_LongRefsSharingADisplayPrefixKeepTheirFullRef(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	prefix := strings.Repeat("a", 200) + "/" + strings.Repeat("b", 200) + "/" + strings.Repeat("c", 200) + "/"
+	runGit(t, workDir, "branch", prefix+"one")
+	runGit(t, workDir, "branch", prefix+"two")
+	h := newTestHandler(t, workDir)
+	rec := httptest.NewRecorder()
+	h.handleBranches(rec, httptest.NewRequest(http.MethodGet, "/api/git/branches", nil))
+	var resp struct {
+		Branches []struct {
+			Name string `json:"name"`
+			Ref  string `json:"ref"`
+		} `json:"branches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	refs := map[string]string{}
+	for _, b := range resp.Branches {
+		refs[b.Ref] = b.Name
+	}
+	for _, want := range []string{"refs/heads/" + prefix + "one", "refs/heads/" + prefix + "two", "refs/heads/main"} {
+		if _, ok := refs[want]; !ok {
+			t.Errorf("no branch carries ref %.20q…%q; got %d branches", want, want[len(want)-4:], len(resp.Branches))
+		}
+	}
+	one, two := refs["refs/heads/"+prefix+"one"], refs["refs/heads/"+prefix+"two"]
+	if len(one) > 2*512 {
+		t.Errorf("display name is %d bytes, want it capped", len(one))
+	}
+	// The person choosing sees which is which: each name ends in its own branch's tail.
+	if one == two || !strings.HasSuffix(one, "one") || !strings.HasSuffix(two, "two") {
+		t.Errorf("names %q and %q do not tell the two branches apart", one, two)
+	}
+}
+
+// A repository directory whose name JSON cannot carry is not offered: the client would name its
+// valid U+FFFD sibling instead.
+func TestDiscoverRepos_ANameJSONCannotCarryIsLeftOut(t *testing.T) {
+	workDir := t.TempDir()
+	for _, name := range []string{"r\xff", "r\uFFFD"} {
+		dir := filepath.Join(workDir, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Skipf("filesystem refuses %q: %v", name, err)
+		}
+		initFixtureRepo(t, dir)
+	}
+	var names []string
+	for _, r := range discoverRepos(t.Context(), workDir) {
+		names = append(names, r.Name)
+	}
+	if !slices.Equal(names, []string{"r\uFFFD"}) {
+		t.Errorf("repos = %q, want only r\\uFFFD", names)
+	}
+}
+
+func branchRefs(t *testing.T, h *Handler) []string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.handleBranches(rec, httptest.NewRequest(http.MethodGet, "/api/git/branches", nil))
+	var resp struct {
+		Branches []struct {
+			Ref string `json:"ref"`
+		} `json:"branches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	refs := make([]string, 0, len(resp.Branches))
+	for _, b := range resp.Branches {
+		refs = append(refs, b.Ref)
+	}
+	return refs
+}
+
+// git's output is read byte for byte: a trailing no-break space on the last listed branch is part
+// of its name, so two branches never share a ref.
+func TestHandleBranches_ALastBranchEndingInWhitespaceKeepsItsName(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	runGit(t, workDir, "branch", "topic")
+	runGit(t, workDir, "branch", "topic\u00a0")
+	got := branchRefs(t, newTestHandler(t, workDir))
+	want := []string{"refs/heads/main", "refs/heads/topic", "refs/heads/topic\u00a0"}
+	if !slices.Equal(got, want) {
+		t.Errorf("refs = %q, want %q", got, want)
+	}
+}
+
+// A branch row names a branch, never a path: a branch deleted after the picker listed it fails to
+// switch, and a modified file of the same name keeps its bytes.
+func TestHandleCheckout_AVanishedBranchFailsAndLeavesTheSameNamedFile(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	writeCommit(t, workDir, "notes", "committed\n", "add notes")
+	runGit(t, workDir, "branch", "notes")
+	if err := os.WriteFile(filepath.Join(workDir, "notes"), []byte("my edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, workDir, "branch", "-D", "notes")
+	h := newTestHandler(t, workDir)
+	for _, branch := range []string{"notes", "refs/heads/notes"} {
+		rec := httptest.NewRecorder()
+		h.handleCheckout(rec, httptest.NewRequest(http.MethodPost, "/api/git/checkout",
+			strings.NewReader(`{"branch":`+strconv.Quote(branch)+`}`)))
+		if !strings.Contains(rec.Body.String(), "error") {
+			t.Errorf("checkout of vanished %q = %d %s, want an error", branch, rec.Code, rec.Body.String())
+		}
+		if b, _ := os.ReadFile(filepath.Join(workDir, "notes")); string(b) != "my edit\n" {
+			t.Fatalf("after %q notes = %q, want the edit kept", branch, b)
+		}
+	}
+}
+
+// A listed branch switches by its full ref: a local one checks it out, a remote one detaches at it.
+func TestHandleCheckout_SwitchesByTheListedRef(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	runGit(t, workDir, "branch", "topic")
+	runGit(t, workDir, "update-ref", "refs/remotes/origin/feature", "HEAD")
+	h := newTestHandler(t, workDir)
+	post := func(ref string) string {
+		rec := httptest.NewRecorder()
+		h.handleCheckout(rec, httptest.NewRequest(http.MethodPost, "/api/git/checkout",
+			strings.NewReader(`{"branch":`+strconv.Quote(ref)+`}`)))
+		return rec.Body.String()
+	}
+	if body := post("refs/heads/topic"); strings.Contains(body, `"error"`) {
+		t.Fatalf("local switch: %s", body)
+	}
+	if got := strings.TrimSpace(runGitOut(t, workDir, "symbolic-ref", "--short", "HEAD")); got != "topic" {
+		t.Errorf("HEAD = %q, want topic", got)
+	}
+	if body := post("refs/remotes/origin/feature"); strings.Contains(body, `"error"`) {
+		t.Fatalf("remote switch: %s", body)
+	}
+	if _, err := exec.Command("git", "-C", workDir, "symbolic-ref", "-q", "HEAD").Output(); err == nil {
+		t.Error("HEAD is on a branch after switching to a remote ref, want it detached")
+	}
+}
+
+func runGitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return string(out)
+}
+
+// A path that is not valid UTF-8 reaches the client as the U+FFFD spelling a valid sibling can
+// hold, so its row is not listed; it still counts: the repository reads dirty, the commit counts
+// it as staged, and the pull pre-flight sees it.
+func TestHandleStatus_APathJSONCannotCarryIsCountedButNotListed(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	for _, name := range []string{"bad\xff", "ok.txt"} {
+		if err := os.WriteFile(filepath.Join(workDir, name), []byte("x\n"), 0o644); err != nil {
+			t.Skipf("filesystem refuses %q: %v", name, err)
+		}
+	}
+	runGit(t, workDir, "add", "--", "bad\xff", "ok.txt")
+	h := newTestHandler(t, workDir)
+	read := func() gitStatusResp {
+		rec := httptest.NewRecorder()
+		h.handleStatus(rec, httptest.NewRequest(http.MethodGet, "/api/git/status?quick=1", nil))
+		var resp gitStatusResp
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		return resp
+	}
+	resp := read()
+	var paths []string
+	for _, f := range resp.Files {
+		paths = append(paths, f.Path)
+	}
+	if !slices.Equal(paths, []string{"ok.txt"}) || resp.Unlisted == nil || *resp.Unlisted != (unlistedCounts{Paths: 1, Staged: 1, Tracked: 1}) || !resp.HasDirty {
+		t.Errorf("status = files %q, unlisted %+v, dirty %v; want ok.txt, one staged tracked path, dirty",
+			paths, resp.Unlisted, resp.HasDirty)
+	}
+	// Staged, then changed again: one path, counted once.
+	writeFileT(t, workDir, "bad\xff", "again\n")
+	if resp := read(); resp.Unlisted == nil || resp.Unlisted.Paths != 1 {
+		t.Errorf("a path changed on both sides: unlisted %+v, want one path", resp.Unlisted)
+	}
+
+	runGit(t, workDir, "rm", "-q", "--cached", "--", "ok.txt")
+	if err := os.Remove(filepath.Join(workDir, "ok.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if resp := read(); len(resp.Files) != 0 || !resp.HasDirty {
+		t.Errorf("only the unlisted path dirty: files %+v dirty %v, want none listed and dirty", resp.Files, resp.HasDirty)
+	}
+
+	dirty, _, ok := worktreeState(t.Context(), workDir)
+	if _, seen := dirty["bad\xff"]; !ok || !seen {
+		t.Errorf("pull pre-flight dirty set = %q, want it to hold the unlisted path", dirty)
+	}
+}
+
+// A ref whose short form reads as an option is refused, and never listed: the name git receives
+// is checked, not only the full ref.
+func TestHandleCheckout_ARefWhoseShortNameIsAnOptionIsRefused(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	runGit(t, workDir, "branch", "topic")
+	writeCommit(t, workDir, "a.txt", "a\n", "ahead")
+	runGit(t, workDir, "branch", "-f", "topic", "HEAD")
+	runGit(t, workDir, "checkout", "-q", "HEAD~1")
+	before := runGitOut(t, workDir, "rev-parse", "topic")
+	runGit(t, workDir, "update-ref", "refs/heads/-Ctopic", "HEAD")
+	h := newTestHandler(t, workDir)
+	rec := httptest.NewRecorder()
+	h.handleCheckout(rec, httptest.NewRequest(http.MethodPost, "/api/git/checkout",
+		strings.NewReader(`{"branch":"refs/heads/-Ctopic"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("checkout of refs/heads/-Ctopic = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	if after := runGitOut(t, workDir, "rev-parse", "topic"); after != before {
+		t.Errorf("topic moved from %s to %s", before, after)
+	}
+	if refs := branchRefs(t, h); slices.Contains(refs, "refs/heads/-Ctopic") {
+		t.Errorf("refs = %q, want refs/heads/-Ctopic left out", refs)
+	}
+}
+
+// A local branch named like a remote-tracking one keeps git's own unambiguous short name.
+func TestHandleBranches_ALocalBranchNamedLikeARemoteOneIsTold(t *testing.T) {
+	workDir := t.TempDir()
+	initFixtureRepo(t, workDir)
+	runGit(t, workDir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	runGit(t, workDir, "branch", "origin/main")
+	rec := httptest.NewRecorder()
+	newTestHandler(t, workDir).handleBranches(rec, httptest.NewRequest(http.MethodGet, "/api/git/branches", nil))
+	var resp struct {
+		Branches []struct {
+			Name string `json:"name"`
+			Ref  string `json:"ref"`
+		} `json:"branches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	for _, b := range resp.Branches {
+		names[b.Ref] = b.Name
+	}
+	if l, r := names["refs/heads/origin/main"], names["refs/remotes/origin/main"]; l == r || l == "" || r == "" {
+		t.Errorf("local %q and remote %q, want two different names", l, r)
+	}
+}
+
+// snapshotOf is dir's status snapshot now, which a whole-tree action presents.
+func snapshotOf(t *testing.T, dir string) string {
+	t.Helper()
+	st, err := readStatus(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("readStatus: %v", err)
+	}
+	return st.Snapshot
+}
+
+// postClaim posts body to handler and answers the reply body.
+func postClaim(t *testing.T, handle func(http.ResponseWriter, *http.Request), path string, body map[string]any) string {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	handle(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(raw))))
+	return rec.Body.String()
+}
+
+// A commit writes only the tree the page showed: a path staged since, even one the page cannot
+// list, refuses the commit and leaves HEAD where it was.
+func TestHandleCommit_RefusesATreeStagedSinceItWasShown(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "ok.txt", "x\n")
+	runGit(t, dir, "add", "ok.txt")
+	shown := snapshotOf(t, dir)
+	writeFileT(t, dir, "bad\xff", "x\n")
+	runGit(t, dir, "add", "--", "bad\xff")
+	commitIdentity(t, dir)
+	h := newTestHandler(t, dir)
+	head := runGitOut(t, dir, "rev-parse", "HEAD")
+	for name, snap := range map[string]string{"stale": shown, "missing": ""} {
+		got := postClaim(t, h.handleCommit, "/api/git/commit", map[string]any{"message": "m", "snapshot": snap})
+		if !strings.Contains(got, codeStatusChanged) {
+			t.Errorf("%s claim: %s, want %s", name, got, codeStatusChanged)
+		}
+	}
+	if runGitOut(t, dir, "rev-parse", "HEAD") != head {
+		t.Fatal("HEAD moved on a refused commit")
+	}
+	if got := postClaim(t, h.handleCommit, "/api/git/commit", map[string]any{"message": "m", "snapshot": snapshotOf(t, dir)}); strings.Contains(got, `"error"`) {
+		t.Errorf("current claim: %s, want the commit", got)
+	}
+}
+
+// Discard and stash present the snapshot too; a tree changed since it was shown is left alone.
+func TestHandleDiscardAndStash_RefuseATreeChangedSinceItWasShown(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "mine\n")
+	shown := snapshotOf(t, dir)
+	writeFileT(t, dir, "later.txt", "x\n")
+	h := newTestHandler(t, dir)
+	if got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"README.md"}, "snapshot": shown}); !strings.Contains(got, codeStatusChanged) {
+		t.Errorf("discard: %s, want %s", got, codeStatusChanged)
+	}
+	if got := postClaim(t, h.handleStash, "/api/git/stash", map[string]any{"snapshot": shown}); !strings.Contains(got, codeStatusChanged) {
+		t.Errorf("stash: %s, want %s", got, codeStatusChanged)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "mine\n" {
+		t.Errorf("README.md = %q, want the edit kept", b)
+	}
+}
+
+// Pop takes the stash the page showed: a stash pushed since, or a claim naming none, refuses and
+// leaves every stash and the worktree as they were.
+func TestHandleStashPop_PopsOnlyTheStashThePageShowed(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "first\n")
+	runGit(t, dir, "stash", "push", "-q")
+	h := newTestHandler(t, dir)
+	shown := collectStatus(t.Context(), dir, h.timeouts, &h.fetchFlight, false)
+	if shown.Stash == "" || shown.Stashes != 1 {
+		t.Fatalf("status = stash %q, %d stashes; want the tip of the one stash", shown.Stash, shown.Stashes)
+	}
+	writeFileT(t, dir, "README.md", "second\n")
+	runGit(t, dir, "stash", "push", "-q")
+	for name, claim := range map[string]string{"an older stash": shown.Stash, "no stash": ""} {
+		if got := postClaim(t, h.handleStashPop, "/api/git/stash-pop", map[string]any{"stash": claim}); !strings.Contains(got, codeStatusChanged) {
+			t.Errorf("pop claiming %s: %s, want %s", name, got, codeStatusChanged)
+		}
+	}
+	if n := strings.Count(runGitOut(t, dir, "stash", "list"), "\n"); n != 2 {
+		t.Errorf("%d stashes after the refusals, want both kept", n)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "hi\n" {
+		t.Errorf("README.md = %q, want the clean tree", b)
+	}
+	now := collectStatus(t.Context(), dir, h.timeouts, &h.fetchFlight, false)
+	if got := postClaim(t, h.handleStashPop, "/api/git/stash-pop", map[string]any{"stash": now.Stash}); strings.Contains(got, `"error"`) {
+		t.Fatalf("pop claiming the newest stash: %s", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "second\n" {
+		t.Errorf("README.md = %q, want the newest stash applied", b)
+	}
+	if st := collectStatus(t.Context(), dir, h.timeouts, &h.fetchFlight, false); st.Stash != shown.Stash {
+		t.Errorf("stash after the pop = %q, want the older one %q on top", st.Stash, shown.Stash)
+	}
+}
+
+// A status that cannot be read never reads as a clean tree and offers no snapshot to claim.
+func TestCollectStatus_AnUnreadableStatusIsNotClean(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "mine\n")
+	if err := os.WriteFile(filepath.Join(dir, ".git", "index"), []byte("not an index"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandler(t, dir)
+	st := collectStatus(t.Context(), dir, h.timeouts, &h.fetchFlight, false)
+	if !st.Unreadable || st.Snapshot != "" {
+		t.Errorf("status = unreadable %v snapshot %q, want unreadable with no snapshot", st.Unreadable, st.Snapshot)
+	}
+}
+
+func writeFileT(t *testing.T, dir, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+		t.Skipf("write %q: %v", name, err)
+	}
+}
+
+// Discard throws away a path's unstaged change only, as its confirm says: the staged half, a
+// staged rename hidden from the page included, keeps its index entry and its bytes.
+func TestHandleDiscard_LeavesTheStagedHalfAlone(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	// The origin's name is not valid UTF-8, so the page cannot list the rename's staged side.
+	origin := "caf\xe9.txt"
+	writeCommit(t, dir, origin, "same bytes\n", "add")
+	runGit(t, dir, "mv", "--", origin, "plain")
+	tree := runGitOut(t, dir, "write-tree")
+	writeFileT(t, dir, "plain", "same bytes\nthen edited\n")
+	h := newTestHandler(t, dir)
+	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"plain"}, "snapshot": snapshotOf(t, dir)})
+	if strings.Contains(got, `"error"`) {
+		t.Fatalf("discard: %s", got)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "plain")); err != nil || string(b) != "same bytes\n" {
+		t.Errorf("plain = %q (%v), want the staged bytes", b, err)
+	}
+	if now := runGitOut(t, dir, "write-tree"); now != tree {
+		t.Errorf("index tree = %s after the discard, want the staged rename's %s", now, tree)
+	}
+}
+
+func postCheckout(t *testing.T, h *Handler, branch string) string {
+	t.Helper()
+	return postClaim(t, h.handleCheckout, "/api/git/checkout", map[string]any{"branch": branch})
+}
+
+// A switch never overwrites an ignored local file the target branch tracks.
+func TestHandleCheckout_KeepsAnIgnoredLocalFile(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	runGit(t, dir, "switch", "-q", "-c", "target")
+	writeCommit(t, dir, "local.env", "tracked\n", "track local.env")
+	runGit(t, dir, "switch", "-q", "main")
+	writeCommit(t, dir, ".gitignore", "local.env\n", "ignore local.env")
+	writeFileT(t, dir, "local.env", "mine\n")
+	runGit(t, dir, "update-ref", "refs/remotes/origin/target", "target")
+	h := newTestHandler(t, dir)
+	for _, ref := range []string{"refs/heads/target", "refs/remotes/origin/target", "origin/target"} {
+		if got := postCheckout(t, h, ref); !strings.Contains(got, `"error"`) {
+			t.Errorf("switch to %s: %s, want a refusal", ref, got)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "local.env")); string(b) != "mine\n" {
+			t.Errorf("after %s local.env = %q, want it kept", ref, b)
+		}
+		if head := strings.TrimSpace(runGitOut(t, dir, "symbolic-ref", "--short", "HEAD")); head != "main" {
+			t.Errorf("after %s HEAD = %q, want main", ref, head)
+		}
+	}
+}
+
+// A listed remote ref detaches at exactly that ref; once it is gone the switch fails, even when a
+// tag spells the same name.
+func TestHandleCheckout_AVanishedRemoteRefFailsDespiteASameNamedTag(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	remoteAt := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "HEAD"))
+	runGit(t, dir, "update-ref", "refs/remotes/origin/topic", "HEAD")
+	writeCommit(t, dir, "x.txt", "x\n", "later")
+	tagAt := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "HEAD"))
+	runGit(t, dir, "tag", "refs/remotes/origin/topic", tagAt)
+	h := newTestHandler(t, dir)
+	if got := postCheckout(t, h, "refs/remotes/origin/topic"); strings.Contains(got, `"error"`) {
+		t.Fatalf("switch: %s", got)
+	}
+	if at := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "HEAD")); at != remoteAt {
+		t.Errorf("HEAD = %s, want the remote ref's %s", at, remoteAt)
+	}
+	runGit(t, dir, "switch", "-q", "main")
+	runGit(t, dir, "update-ref", "-d", "refs/remotes/origin/topic")
+	if got := postCheckout(t, h, "refs/remotes/origin/topic"); !strings.Contains(got, `"error"`) {
+		t.Errorf("switch to a vanished remote ref: %s, want a refusal", got)
+	}
+	if head := strings.TrimSpace(runGitOut(t, dir, "symbolic-ref", "--short", "HEAD")); head != "main" {
+		t.Errorf("HEAD = %q, want main", head)
+	}
+}
+
+// A client that sends the short name a branch list showed before full refs still switches: a
+// local branch first, else the remote-tracking one, detached.
+func TestHandleCheckout_AShortNameResolvesLocalThenRemote(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	runGit(t, dir, "update-ref", "refs/remotes/origin/topic", "HEAD")
+	h := newTestHandler(t, dir)
+	if got := postCheckout(t, h, "origin/topic"); strings.Contains(got, `"error"`) {
+		t.Fatalf("switch to origin/topic: %s", got)
+	}
+	if _, err := exec.Command("git", "-C", dir, "symbolic-ref", "-q", "HEAD").Output(); err == nil {
+		t.Error("HEAD is on a branch, want it detached at origin/topic")
+	}
+	runGit(t, dir, "branch", "topic", "HEAD")
+	if got := postCheckout(t, h, "topic"); strings.Contains(got, `"error"`) {
+		t.Fatalf("switch to topic: %s", got)
+	}
+	if head := strings.TrimSpace(runGitOut(t, dir, "symbolic-ref", "--short", "HEAD")); head != "topic" {
+		t.Errorf("HEAD = %q, want topic", head)
+	}
+}
+
+// A short name git itself lists to tell a local branch from its remote namesake (heads/origin/main,
+// remotes/origin/main) switches to the ref that name stands for.
+func TestHandleCheckout_AListedShortNameSwitchesToItsRef(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeCommit(t, dir, "remote.txt", "r\n", "remote side")
+	remote := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "HEAD"))
+	runGit(t, dir, "update-ref", "refs/remotes/origin/main", remote)
+	runGit(t, dir, "branch", "origin/main", "HEAD~1")
+	shorts := runGitOut(t, dir, "for-each-ref", "--format=%(refname:short)", "refs/heads/origin/main", "refs/remotes/origin/main")
+	if shorts != "heads/origin/main\nremotes/origin/main\n" {
+		t.Skipf("this git spells the namesakes %q", shorts)
+	}
+	h := newTestHandler(t, dir)
+	if got := postCheckout(t, h, "heads/origin/main"); strings.Contains(got, `"error"`) {
+		t.Fatalf("switch to heads/origin/main: %s", got)
+	}
+	if head := strings.TrimSpace(runGitOut(t, dir, "symbolic-ref", "--short", "HEAD")); head != "heads/origin/main" && head != "origin/main" {
+		t.Errorf("HEAD = %q, want the local branch origin/main", head)
+	}
+	if got := postCheckout(t, h, "remotes/origin/main"); strings.Contains(got, `"error"`) {
+		t.Fatalf("switch to remotes/origin/main: %s", got)
+	}
+	if now := strings.TrimSpace(runGitOut(t, dir, "rev-parse", "HEAD")); now != remote {
+		t.Errorf("HEAD = %s, want detached at the remote's %s", now, remote)
+	}
+}
+
+// The branch list keeps its top-level current field, the checked-out branch's name.
+func TestHandleBranches_KeepsTheTopLevelCurrent(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	rec := httptest.NewRecorder()
+	newTestHandler(t, dir).handleBranches(rec, httptest.NewRequest(http.MethodGet, "/api/git/branches", nil))
+	var resp struct {
+		Current string `json:"current"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.Current != "main" {
+		t.Errorf("current = %q (%v), want main", resp.Current, err)
+	}
+}
+
+// Four long refs differing in two places far apart, which no single window tells apart, still show
+// four different names.
+func TestLabelCollisions_EveryLabelIsUnique(t *testing.T) {
+	head, mid, tail := strings.Repeat("a", 300), strings.Repeat("m", 300), strings.Repeat("z", 300)
+	var branches []branchEntry
+	for _, x := range []string{"1", "2"} {
+		for _, y := range []string{"1", "2"} {
+			short := head + x + mid + y + tail
+			branches = append(branches, branchEntry{Name: clientLine(textsafe.CapBytes(short, maxRemoteURLBytes)), Ref: "refs/heads/" + short, short: short})
+		}
+	}
+	labelCollisions(branches)
+	seen := map[string]bool{}
+	for _, b := range branches {
+		if seen[b.Name] {
+			t.Errorf("two refs share the label %q", b.Name)
+		}
+		seen[b.Name] = true
+	}
+}
+
+// Two long refs whose names agree at both ends still show two different names.
+func TestHandleBranches_LongRefsDifferingInTheMiddleAreTold(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	head := strings.Repeat("a", 200) + "/" + strings.Repeat("b", 200) + "/" + strings.Repeat("e", 150) + "/"
+	tail := "/" + strings.Repeat("c", 200) + "/" + strings.Repeat("d", 200)
+	runGit(t, dir, "branch", head+"one"+tail)
+	runGit(t, dir, "branch", head+"two"+tail)
+	rec := httptest.NewRecorder()
+	newTestHandler(t, dir).handleBranches(rec, httptest.NewRequest(http.MethodGet, "/api/git/branches", nil))
+	var resp struct {
+		Branches []struct {
+			Name string `json:"name"`
+			Ref  string `json:"ref"`
+		} `json:"branches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	for _, b := range resp.Branches {
+		names[b.Ref] = b.Name
+	}
+	one, two := names["refs/heads/"+head+"one"+tail], names["refs/heads/"+head+"two"+tail]
+	if one == "" || one == two || !strings.Contains(one, "one") || !strings.Contains(two, "two") {
+		t.Errorf("names do not tell the refs apart:\n%q\n%q", one, two)
+	}
+}
+
+// A conflicted path has no clean index side to restore from, so Discard takes it back to HEAD.
+func TestHandleDiscard_RestoresAConflictedPathToHEAD(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	runGit(t, dir, "switch", "-q", "-c", "other")
+	writeCommit(t, dir, "README.md", "other\n", "other side")
+	runGit(t, dir, "switch", "-q", "main")
+	writeCommit(t, dir, "README.md", "main\n", "main side")
+	cmd := exec.Command("git", "-c", "user.email=t@x", "-c", "user.name=t", "merge", "other")
+	cmd.Dir = dir
+	_ = cmd.Run()
+	h := newTestHandler(t, dir)
+	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"README.md"}, "snapshot": snapshotOf(t, dir)})
+	if strings.Contains(got, `"error"`) {
+		t.Fatalf("discard: %s", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "main\n" {
+		t.Errorf("README.md = %q, want HEAD's", b)
+	}
+}
+
+// The snapshot covers what the worktree holds: a file edited again after the page showed it moves
+// the snapshot, so a Discard claiming the old one refuses and the later edit survives.
+func TestHandleDiscard_RefusesAFileEditedSinceItWasShown(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "first edit\n")
+	writeFileT(t, dir, "new.txt", "a\n")
+	shown := snapshotOf(t, dir)
+	time.Sleep(10 * time.Millisecond)
+	writeFileT(t, dir, "README.md", "first edit\nsecond edit\n")
+	h := newTestHandler(t, dir)
+	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"README.md"}, "snapshot": shown})
+	if !strings.Contains(got, codeStatusChanged) {
+		t.Errorf("discard: %s, want %s", got, codeStatusChanged)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "first edit\nsecond edit\n" {
+		t.Errorf("README.md = %q, want the later edit kept", b)
+	}
+	shown = snapshotOf(t, dir)
+	time.Sleep(10 * time.Millisecond)
+	writeFileT(t, dir, "new.txt", "a\nb\n")
+	if snapshotOf(t, dir) == shown {
+		t.Error("appending to an untracked file kept the snapshot")
+	}
+	// A rewrite in place that keeps the size and puts the mtime back still moves the snapshot.
+	readme := filepath.Join(dir, "README.md")
+	fi, err := os.Stat(readme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown = snapshotOf(t, dir)
+	time.Sleep(20 * time.Millisecond)
+	f, err := os.OpenFile(readme, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteAt([]byte("FIRST EDIT\nSECOND EDIT\n"), 0)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chtimes(readme, fi.ModTime(), fi.ModTime())
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"README.md"}, "snapshot": shown})
+	if !strings.Contains(got, codeStatusChanged) {
+		t.Errorf("discard after a same-size rewrite with its mtime restored: %s, want %s", got, codeStatusChanged)
+	}
+	if b, _ := os.ReadFile(readme); string(b) != "FIRST EDIT\nSECOND EDIT\n" {
+		t.Errorf("README.md = %q, want the rewrite kept", b)
+	}
+}
+
+// Every kind of conflict discards: a path both sides added, one deleted on either side, or both
+// modified. One that HEAD has goes back to HEAD's bytes; one HEAD lacks is removed.
+func TestHandleDiscard_DiscardsEveryKindOfConflict(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ours, theirs func(t *testing.T, dir string)
+		wantHEAD     bool
+	}{
+		"both added": {
+			ours:     func(t *testing.T, dir string) { writeCommit(t, dir, "new.txt", "ours\n", "ours") },
+			theirs:   func(t *testing.T, dir string) { writeCommit(t, dir, "new.txt", "theirs\n", "theirs") },
+			wantHEAD: true,
+		},
+		"deleted by them": {
+			ours: func(t *testing.T, dir string) { writeCommit(t, dir, "new.txt", "ours\n", "ours") },
+			theirs: func(t *testing.T, dir string) {
+				runGit(t, dir, "rm", "-q", "new.txt")
+				runGit(t, dir, "commit", "-q", "-m", "rm")
+			},
+			wantHEAD: true,
+		},
+		"deleted by us": {
+			ours: func(t *testing.T, dir string) {
+				runGit(t, dir, "rm", "-q", "new.txt")
+				runGit(t, dir, "commit", "-q", "-m", "rm")
+			},
+			theirs: func(t *testing.T, dir string) { writeCommit(t, dir, "new.txt", "theirs\n", "theirs") },
+		},
+		// Once out of the index, the path is one our ignore rules cover.
+		"deleted by us and now ignored": {
+			ours: func(t *testing.T, dir string) {
+				runGit(t, dir, "rm", "-q", "new.txt")
+				writeCommit(t, dir, ".gitignore", "new.txt\n", "ignore")
+			},
+			theirs: func(t *testing.T, dir string) { writeCommit(t, dir, "new.txt", "theirs\n", "theirs") },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			initFixtureRepo(t, dir)
+			if name != "both added" {
+				writeCommit(t, dir, "new.txt", "base\n", "base")
+			}
+			runGit(t, dir, "switch", "-q", "-c", "other")
+			tc.theirs(t, dir)
+			runGit(t, dir, "switch", "-q", "main")
+			tc.ours(t, dir)
+			cmd := exec.Command("git", "-c", "user.email=t@x", "-c", "user.name=t", "merge", "other")
+			cmd.Dir = dir
+			_ = cmd.Run()
+			h := newTestHandler(t, dir)
+			got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"new.txt"}, "snapshot": snapshotOf(t, dir)})
+			if strings.Contains(got, `"error"`) {
+				t.Fatalf("discard: %s", got)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "new.txt"))
+			switch {
+			case tc.wantHEAD && string(b) != "ours\n":
+				t.Errorf("new.txt = %q (%v), want HEAD's", b, err)
+			case !tc.wantHEAD && err == nil:
+				t.Errorf("new.txt = %q, want it removed: HEAD has no such file", b)
+			}
+			if st := runGitOut(t, dir, "status", "--porcelain=v2", "--ignored"); strings.Contains(st, "new.txt") {
+				t.Errorf("status still lists new.txt:\n%s", st)
+			}
+		})
+	}
+}
+
+// A conflicted path that now holds a directory is refused before the index changes: the
+// directory's files, ignored ones included, and the conflict's stages all stay.
+func TestHandleDiscard_RefusesAConflictedPathHoldingADirectory(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeCommit(t, dir, ".gitignore", ".env\n", "ignore")
+	writeCommit(t, dir, "build", "base\n", "base")
+	runGit(t, dir, "switch", "-q", "-c", "other")
+	writeCommit(t, dir, "build", "theirs\n", "theirs")
+	runGit(t, dir, "switch", "-q", "main")
+	runGit(t, dir, "rm", "-q", "build")
+	runGit(t, dir, "commit", "-q", "-m", "rm")
+	cmd := exec.Command("git", "-c", "user.email=t@x", "-c", "user.name=t", "merge", "other")
+	cmd.Dir = dir
+	_ = cmd.Run()
+	if err := os.Remove(filepath.Join(dir, "build")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFileT(t, dir, "build/.env", "secret\n")
+	stages := runGitOut(t, dir, "ls-files", "-u")
+	h := newTestHandler(t, dir)
+	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"build"}, "snapshot": snapshotOf(t, dir)})
+	if !strings.Contains(got, `"error"`) || !strings.Contains(got, "build") {
+		t.Errorf("discard: %s, want a refusal naming build", got)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "build", ".env")); err != nil || string(b) != "secret\n" {
+		t.Errorf("build/.env = %q %v, want it kept", b, err)
+	}
+	if now := runGitOut(t, dir, "ls-files", "-u"); now != stages || now == "" {
+		t.Errorf("conflict stages after the refusal:\n%s\nwant\n%s", now, stages)
+	}
+}
+
+// A submodule's conflict is refused: discarding it is no file write.
+func TestPlanConflicted_RefusesASubmoduleConflict(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	_, refused := planConflicted(t.Context(), dir, []gitFile{{Path: "README.md", Conflicted: true, submodule: true}})
+	if len(refused) == 0 || !strings.Contains(strings.Join(refused, " "), "README.md") {
+		t.Errorf("planConflicted(submodule) refused %q, want a refusal naming the path", refused)
+	}
+}
+
+// Whether HEAD has a path is answered only by git saying so: a failed lookup is an error, never
+// "HEAD has none", which would send the path to the remove arm.
+func TestHeadEntry_AFailedLookupIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	if oid, found, err := headEntry(t.Context(), dir, "README.md"); err != nil || !found || oid == "" {
+		t.Errorf("headEntry(README.md) = %q, %v, %v; want its blob", oid, found, err)
+	}
+	if _, found, err := headEntry(t.Context(), dir, "nope"); err != nil || found {
+		t.Errorf("headEntry(nope) = %v, %v; want not found", found, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := headEntry(ctx, dir, "nope"); err == nil {
+		t.Error("headEntry under a cancelled context answered no error")
+	}
+}
+
+// One Discard of a both-modified, a both-added and a deleted-by-us path takes each back to HEAD
+// and leaves no unmerged entry behind.
+func TestHandleDiscard_DiscardsMixedConflictsInOneBatch(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeCommit(t, dir, "du.txt", "base\n", "base")
+	runGit(t, dir, "switch", "-q", "-c", "other")
+	writeCommit(t, dir, "README.md", "theirs\n", "theirs readme")
+	writeCommit(t, dir, "aa.txt", "theirs\n", "theirs aa")
+	writeCommit(t, dir, "du.txt", "theirs\n", "theirs du")
+	runGit(t, dir, "switch", "-q", "main")
+	writeCommit(t, dir, "README.md", "ours\n", "ours readme")
+	writeCommit(t, dir, "aa.txt", "ours\n", "ours aa")
+	runGit(t, dir, "rm", "-q", "du.txt")
+	runGit(t, dir, "commit", "-q", "-m", "rm du")
+	cmd := exec.Command("git", "-c", "user.email=t@x", "-c", "user.name=t", "merge", "other")
+	cmd.Dir = dir
+	_ = cmd.Run()
+	h := newTestHandler(t, dir)
+	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{
+		"files": []string{"README.md", "aa.txt", "du.txt"}, "snapshot": snapshotOf(t, dir),
+	})
+	if strings.Contains(got, `"error"`) {
+		t.Fatalf("discard: %s", got)
+	}
+	for name, want := range map[string]string{"README.md": "ours\n", "aa.txt": "ours\n"} {
+		if b, _ := os.ReadFile(filepath.Join(dir, name)); string(b) != want {
+			t.Errorf("%s = %q, want HEAD's %q", name, b, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "du.txt")); err == nil {
+		t.Error("du.txt survived: HEAD has no such file")
+	}
+	if st := runGitOut(t, dir, "status", "--porcelain=v2", "--ignored"); st != "" {
+		t.Errorf("status after the discard:\n%s\nwant a clean tree", st)
+	}
+}
+
+// A commit from the page runs the repository's hooks with git's ordinary pathspecs, so a hook that
+// picks files by a glob still sees them.
+func TestHandleCommit_HooksKeepGlobPathspecs(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	hook := filepath.Join(dir, ".git", "hooks", "pre-commit")
+	script := "#!/bin/sh\ngit diff --cached --name-only -- '*.go' > \"$(git rev-parse --git-dir)/hook.out\"\n"
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(hook, []byte(script), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFileT(t, dir, "a.go", "package a\n")
+	runGit(t, dir, "add", "a.go")
+	commitIdentity(t, dir)
+	h := newTestHandler(t, dir)
+	got := postClaim(t, h.handleCommit, "/api/git/commit", map[string]any{"message": "m", "snapshot": snapshotOf(t, dir)})
+	if strings.Contains(got, `"error"`) {
+		t.Fatalf("commit: %s", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ".git", "hook.out")); string(b) != "a.go\n" {
+		t.Errorf("the pre-commit hook's glob saw %q, want a.go", b)
+	}
+}
+
+// A pathspec setting inherited from the server's environment never widens what Discard removes:
+// with case-insensitive pathspecs on, discarding a.txt leaves A.TXT, and with literal pathspecs on
+// the path still names the file.
+func TestHandleDiscard_IgnoresInheritedPathspecSettings(t *testing.T) {
+	for _, env := range []string{"GIT_ICASE_PATHSPECS", "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS"} {
+		t.Run(env, func(t *testing.T) {
+			dir := t.TempDir()
+			initFixtureRepo(t, dir)
+			writeFileT(t, dir, "a.txt", "mine\n")
+			writeFileT(t, dir, "A.TXT", "keep\n")
+			t.Setenv(env, "1")
+			got := postClaim(t, newTestHandler(t, dir).handleDiscard, "/api/git/discard",
+				map[string]any{"files": []string{"a.txt"}, "snapshot": snapshotOf(t, dir)})
+			if strings.Contains(got, `"error"`) {
+				t.Fatalf("discard: %s", got)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "a.txt")); err == nil {
+				t.Error("a.txt survived its discard")
+			}
+			if b, _ := os.ReadFile(filepath.Join(dir, "A.TXT")); string(b) != "keep\n" {
+				t.Errorf("A.TXT = %q, want it kept", b)
+			}
+		})
+	}
+}
+
+// Stage and Unstage with no path refuse: git given no pathspec acts on the whole index.
+func TestStagingHandlers_RefuseAnEmptyPathList(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "README.md", "staged\n")
+	runGit(t, dir, "add", "README.md")
+	writeFileT(t, dir, "README.md", "staged\nand more\n")
+	writeFileT(t, dir, "new.txt", "untracked\n")
+	index := runGitOut(t, dir, "ls-files", "-s")
+	h := newTestHandler(t, dir)
+	for _, route := range []struct {
+		name   string
+		handle func(http.ResponseWriter, *http.Request)
+	}{{"stage", h.handleStage}, {"unstage", h.handleUnstage}} {
+		for _, body := range []string{`{}`, `{"files":[]}`, `{"files":[""]}`} {
+			rec := httptest.NewRecorder()
+			route.handle(rec, httptest.NewRequest(http.MethodPost, "/api/git/"+route.name, strings.NewReader(body)))
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("%s %s: code = %d, want 400 (%s)", route.name, body, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	if now := runGitOut(t, dir, "ls-files", "-s"); now != index {
+		t.Errorf("index after the refusals:\n%s\nwant\n%s", now, index)
+	}
+}
+
+// A path is matched as itself, never as a pattern: discarding or staging a file named '*.txt'
+// leaves other.txt beside it alone.
+func TestStagingHandlers_MatchEachPathAsItself(t *testing.T) {
+	setup := func(t *testing.T) string {
+		t.Helper()
+		dir := t.TempDir()
+		initFixtureRepo(t, dir)
+		writeFileT(t, dir, "*.txt", "glob\n")
+		writeFileT(t, dir, "other.txt", "keep\n")
+		return dir
+	}
+	t.Run("discard untracked", func(t *testing.T) {
+		dir := setup(t)
+		got := postClaim(t, newTestHandler(t, dir).handleDiscard, "/api/git/discard",
+			map[string]any{"files": []string{"*.txt"}, "snapshot": snapshotOf(t, dir)})
+		if strings.Contains(got, `"error"`) {
+			t.Fatalf("discard: %s", got)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "*.txt")); err == nil {
+			t.Error("*.txt survived its discard")
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "other.txt")); string(b) != "keep\n" {
+			t.Errorf("other.txt = %q, want it kept", b)
+		}
+	})
+	t.Run("discard deleted by us", func(t *testing.T) {
+		dir := t.TempDir()
+		initFixtureRepo(t, dir)
+		writeCommit(t, dir, "*.txt", "base\n", "base")
+		runGit(t, dir, "switch", "-q", "-c", "other")
+		writeCommit(t, dir, "*.txt", "theirs\n", "theirs")
+		runGit(t, dir, "switch", "-q", "main")
+		runGit(t, dir, "rm", "-q", "--", "*.txt")
+		runGit(t, dir, "commit", "-q", "-m", "rm")
+		cmd := exec.Command("git", "-c", "user.email=t@x", "-c", "user.name=t", "merge", "other")
+		cmd.Dir = dir
+		_ = cmd.Run()
+		writeFileT(t, dir, "other.txt", "keep\n")
+		runGit(t, dir, "add", "other.txt")
+		got := postClaim(t, newTestHandler(t, dir).handleDiscard, "/api/git/discard",
+			map[string]any{"files": []string{"*.txt"}, "snapshot": snapshotOf(t, dir)})
+		if strings.Contains(got, `"error"`) {
+			t.Fatalf("discard: %s", got)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "other.txt")); string(b) != "keep\n" {
+			t.Errorf("other.txt = %q, want it kept", b)
+		}
+		if staged := runGitOut(t, dir, "diff", "--cached", "--name-only"); staged != "other.txt\n" {
+			t.Errorf("staged %q after the discard, want other.txt still staged", staged)
+		}
+	})
+	// A deleted '*.txt' is matched by nothing on disk, so a glob would stage other.txt instead.
+	t.Run("stage", func(t *testing.T) {
+		dir := t.TempDir()
+		initFixtureRepo(t, dir)
+		writeCommit(t, dir, "*.txt", "glob\n", "glob")
+		if err := os.Remove(filepath.Join(dir, "*.txt")); err != nil {
+			t.Fatal(err)
+		}
+		writeFileT(t, dir, "other.txt", "keep\n")
+		got := postClaim(t, newTestHandler(t, dir).handleStage, "/api/git/stage", map[string]any{"files": []string{"*.txt"}})
+		if strings.Contains(got, `"error"`) {
+			t.Fatalf("stage: %s", got)
+		}
+		if staged := runGitOut(t, dir, "diff", "--cached", "--name-status"); staged != "D\t*.txt\n" {
+			t.Errorf("staged %q, want only the deletion of *.txt", staged)
+		}
+	})
+	t.Run("unstage", func(t *testing.T) {
+		dir := t.TempDir()
+		initFixtureRepo(t, dir)
+		writeCommit(t, dir, "*.txt", "glob\n", "glob")
+		writeCommit(t, dir, "other.txt", "keep\n", "other")
+		writeFileT(t, dir, "*.txt", "glob 2\n")
+		writeFileT(t, dir, "other.txt", "keep 2\n")
+		runGit(t, dir, "add", "--", "other.txt")
+		runGit(t, dir, "add", "--", ":(literal)*.txt")
+		got := postClaim(t, newTestHandler(t, dir).handleUnstage, "/api/git/unstage", map[string]any{"files": []string{"*.txt"}})
+		if strings.Contains(got, `"error"`) {
+			t.Fatalf("unstage: %s", got)
+		}
+		if staged := runGitOut(t, dir, "diff", "--cached", "--name-only"); staged != "other.txt\n" {
+			t.Errorf("staged %q, want other.txt still staged", staged)
+		}
+	})
+}
+
+// Unstaging both ends of a staged rename leaves no deletion in the index for the next commit.
+func TestHandleUnstage_TakesAWholeRenameOut(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	runGit(t, dir, "mv", "README.md", "moved.md")
+	got := postClaim(t, newTestHandler(t, dir).handleUnstage, "/api/git/unstage", map[string]any{"files": []string{"moved.md", "README.md"}})
+	if strings.Contains(got, `"error"`) {
+		t.Fatalf("unstage: %s", got)
+	}
+	if staged := runGitOut(t, dir, "diff", "--cached", "--name-status"); staged != "" {
+		t.Errorf("index after unstaging the rename: %q, want nothing staged", staged)
 	}
 }

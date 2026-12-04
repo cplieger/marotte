@@ -289,3 +289,29 @@ describe("additional directories", () => {
     await flush();
   });
 });
+
+// The write path refuses a repeat, but a config.json edited on disk can still hold one.
+describe("a stored list that repeats a directory", () => {
+  it("shows each directory and its refusal once, and leaves no stale chip when the list moves on", () => {
+    applyAgentDirs(
+      settingsPayload({
+        additional_directories: ["/data", "/gone", "/data", "/gone"],
+        additional_directories_refused: { "/gone": GONE_REASON },
+      }),
+    );
+    expect(chipLabels()).toEqual(["/data", "/gone"]);
+    expect(refusalReasons()).toEqual([GONE_REASON]);
+
+    applyAgentDirs(settingsPayload({ additional_directories: ["/data"] }));
+    expect(chipLabels()).toEqual(["/data"]);
+  });
+
+  it("sends a remove without the repeat", async () => {
+    accept({ additional_directories: ["/data"] });
+    applyAgentDirs(settingsPayload({ additional_directories: ["/data", "/srv", "/data"] }));
+    const srv = removeButtons()[chipLabels().indexOf("/srv")];
+    srv?.click();
+    await flush();
+    expect(mocks.dispatch).toHaveBeenCalledWith({ dirs: ["/data"] });
+  });
+});

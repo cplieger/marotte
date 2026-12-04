@@ -3,6 +3,7 @@ package steering
 import (
 	"io/fs"
 	"strings"
+	"unicode/utf8"
 )
 
 // The ONE prefer-`.md` rule for an `agents/` listing, shared by the Kiro docs scan and the
@@ -28,7 +29,9 @@ func DedupeAgentFiles(entries []fs.DirEntry, stat func(name string) (fs.FileInfo
 		name := e.Name()
 		// A dot-prefix also covers a bare ".md" / ".json", whose base would be empty. KAS reads an
 		// agent from a file, so a fifo or a dangling link must not shadow a readable twin.
-		if !isAgentFile(e, stat) || strings.HasPrefix(name, ".") || strings.ContainsRune(name, 0) {
+		// A name that is not valid UTF-8 reaches a client as the U+FFFD spelling a valid sibling
+		// can hold, so its row would act on that sibling.
+		if !utf8.ValidString(name) || !isAgentFile(e, stat) || strings.HasPrefix(name, ".") || strings.ContainsRune(name, 0) {
 			continue
 		}
 		base, ok := agentBaseName(name)

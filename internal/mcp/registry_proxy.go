@@ -284,6 +284,8 @@ func (p *RegistryProxy) doFetch(ctx context.Context, q string, limit int) ([]byt
 		v.Set("search", q)
 	}
 	v.Set("limit", strconv.Itoa(limit+1))
+	// Without it upstream answers one row per published version of a server.
+	v.Set("version", "latest")
 	u.RawQuery = v.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)

@@ -221,6 +221,8 @@ async function refresh(): Promise<void> {
 }
 
 interface Section {
+  /** By kind, because a catalogue category may itself be named like the installed section. */
+  readonly key: string;
   readonly label: string;
   readonly rows: PowerRow[];
 }
@@ -244,10 +246,10 @@ export function powerSections(rows: readonly PowerRow[]): Section[] {
   );
   const out: Section[] = [];
   if (installed.length > 0) {
-    out.push({ label: INSTALLED, rows: installed });
+    out.push({ key: "installed", label: INSTALLED, rows: installed });
   }
   for (const label of labels) {
-    out.push({ label, rows: by.get(label) ?? [] });
+    out.push({ key: joinKey("cat", label), label, rows: by.get(label) ?? [] });
   }
   return out;
 }
@@ -280,7 +282,7 @@ function paint(): void {
     }
   }
   reconcile(container, powerSections(rows), {
-    key: (s: Section) => joinKey("section", s.label),
+    key: (s: Section) => s.key,
     mount: (s: Section) => {
       const node = el(
         "div",

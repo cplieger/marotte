@@ -14,6 +14,9 @@ export interface GitFileEntry {
   staged: boolean;
   display: string;
   orig_path?: string;
+  /** The row comes from an unmerged record: Discard takes the path back to the last commit and
+   *  clears its conflict from the index, or removes it when the last commit has none. */
+  conflicted?: boolean;
 }
 
 /** Per-repo status from /api/git/status-all. */
@@ -24,8 +27,20 @@ export interface GitRepoStatus {
   ahead: number;
   behind: number;
   files: GitFileEntry[];
+  /** Names the tree this status describes; every whole-tree action sends it, and the server refuses one whose tree
+   *  moved. Absent when the status could not be read. */
+  snapshot?: string;
+  /** The status read failed, so the empty `files` says nothing about the tree. */
+  unreadable?: boolean;
+  /** The changed paths the server left out of `files`, because their names are not valid UTF-8, counted once each:
+   *  all of them, those with a staged change (a commit writes them) and those changing a tracked file (Stash saves
+   *  them). Absent when none. */
+  unlisted?: { paths: number; staged: number; tracked: number };
   has_dirty: boolean;
   stashes: number;
+  /** The newest stash's commit, which Pop sends so the server pops only the stash the page showed. Absent when
+   *  there is none. */
+  stash?: string;
 }
 
 /** Subset of GitRepoStatus used by the badge (no files array needed). */
@@ -51,15 +66,49 @@ export function isPullHeld(r: GitPullResult): boolean {
   return r.verdict === "blocked" || r.verdict === "failed";
 }
 
+/** A Pull-all pass's outcome: complete when nothing was left undone, partial when some repositories were pulled and
+ *  others held or the pass ran out of time, refused when nothing was pulled and every repository it could reach was
+ *  held. */
+interface PullAllSummary {
+  kind: "complete" | "partial" | "refused";
+  text: string;
+}
+
+function repos(n: number): string {
+  return n === 1 ? "1 repo" : `${String(n)} repos`;
+}
+
 /** The one-line outcome of a Pull-all pass. Held repos are counted here and named on their own blocks. */
-export function summarizePullAll(results: readonly GitPullResult[]): string {
+export function summarizePullAll(results: readonly GitPullResult[]): PullAllSummary {
   const pulled = results.filter((r) => r.verdict === "pulled").length;
   const held = results.filter(isPullHeld).length;
-  if (pulled === 0 && held === 0) {
-    return "Nothing to pull";
+  const changed = results.filter(
+    (r) => r.verdict === "blocked" && r.reason === "status_changed",
+  ).length;
+  const late = results.filter((r) => r.verdict === "skipped" && r.reason === "out_of_time").length;
+  if (pulled === 0 && held === 0 && late === 0) {
+    return { kind: "complete", text: "Nothing to pull" };
   }
-  const first = pulled === 1 ? "Pulled 1 repo" : `Pulled ${String(pulled)} repos`;
-  return held === 0 ? first : `${first}, ${String(held)} left alone`;
+  if (pulled === 0 && late === 0) {
+    return {
+      kind: "refused",
+      text:
+        held === changed
+          ? `Nothing was pulled: ${repos(changed)} changed since it was shown. Check the new status, then try again.`
+          : `Nothing was pulled: ${repos(held)} left alone.`,
+    };
+  }
+  const parts: string[] = [];
+  if (pulled > 0) {
+    parts.push(`Pulled ${repos(pulled)}`);
+  }
+  if (held > 0) {
+    parts.push(`${String(held)} left alone`);
+  }
+  if (late > 0) {
+    parts.push(`${parts.length === 0 ? "Ran" : "ran"} out of time before ${repos(late)}`);
+  }
+  return { kind: held === 0 && late === 0 ? "complete" : "partial", text: parts.join(", ") };
 }
 
 /** Short enough for a collapsed row, specific enough to name the hazard. An unknown reason falls back to the plain fact. */
@@ -189,6 +238,19 @@ export function distinctPaths(files: readonly GitFileEntry[]): string[] {
   return out;
 }
 
+/** The index paths an Unstage of `files` must name: a rename's destination and its origin, which the rename staged as
+ *  a deletion; a copy's destination only, since its origin is unchanged. */
+export function unstagePaths(files: readonly GitFileEntry[]): string[] {
+  const out = new Set<string>();
+  for (const f of files) {
+    out.add(f.path);
+    if (f.status === "R" && f.orig_path !== undefined && f.orig_path !== "") {
+      out.add(f.orig_path);
+    }
+  }
+  return [...out];
+}
+
 /** How many FILES these entries describe. */
 export function changedPathCount(files: readonly GitFileEntry[]): number {
   return new Set(files.map((f) => f.path)).size;
@@ -211,4 +273,10 @@ export function partiallyStagedPaths(files: readonly GitFileEntry[]): ReadonlySe
     }
   }
   return both;
+}
+
+/** A status-all read's scope: one `paths` parameter per path, each kept verbatim, since a comma or a space can be part
+ *  of a name. */
+export function pathsQuery(paths: readonly string[]): string {
+  return "?" + paths.map((p) => `paths=${encodeURIComponent(p)}`).join("&");
 }

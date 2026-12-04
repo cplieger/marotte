@@ -24,7 +24,9 @@ type Settings struct {
 	// onAdminResolved runs once, when the administrator rules first become known; publishGovernance calls it inline, so it must not block.
 	onAdminResolved func()
 	// kiroAccount reports whether a Kiro account, not an API key, signs the engine in now.
-	kiroAccount  func() bool
+	kiroAccount func() bool
+	// hookLocks orders a hook toggle's checks and write on one hook file (hook_entries.go).
+	hookLocks    hookFileLocks
 	kiroDefaults kiroDefaultsCache
 	adminRefresh adminRefresh
 	// seedMu runs one fallback seeding pass at a time, so two views never write or record one model twice.

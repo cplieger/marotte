@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // Root is one .kiro tree in scope: the workspace root's own, or a first-level
@@ -32,7 +33,9 @@ func Roots(workDir string) []Root {
 		return roots
 	}
 	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		// A name that is not valid UTF-8 reaches the client as the U+FFFD spelling a valid
+		// sibling can hold, so its rows would act on that sibling's files.
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || !utf8.ValidString(e.Name()) {
 			continue
 		}
 		dir := filepath.Join(workDir, e.Name(), ".kiro")

@@ -6,8 +6,11 @@ package git
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/logsafe"
@@ -41,6 +45,8 @@ const (
 	reasonUnreadable   = "unreadable"    // the working tree could not be read
 	reasonDiverged     = "diverged"      // local commits are not on the upstream
 	reasonLocalChanges = "local_changes" // a locally-changed path the incoming commits rewrite
+	// reasonStatusChanged: the tree is not the one the page showed (onClaim).
+	reasonStatusChanged = codeStatusChanged
 
 	reasonNotARepo     = "not_a_repo"
 	reasonDetachedHead = "detached_head"
@@ -57,7 +63,7 @@ type pullResult struct {
 }
 
 // pullAllBudget bounds the whole pass, perRepoPullBudget each repository, and minPullBudget is what
-// a pull needs before it may START: a `git pull --ff-only` killed mid-checkout leaves a
+// a pull needs before it may START: a `git merge --ff-only` killed mid-checkout leaves a
 // half-updated worktree and maybe an index.lock, so a repository the remaining budget cannot cover
 // is reported, not started.
 const (
@@ -74,10 +80,18 @@ func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 	if !requirePOST(w, r) {
 		return
 	}
-	v, _, _ := h.pullFlight.Do("pull-all", func() (any, error) {
+	// Each repository's snapshot, as the page rendered it: a repository is pulled only when its
+	// tree is still that one (onClaim), so a change the page did not show is never pulled over.
+	var body struct {
+		Snapshots map[string]string `json:"snapshots"`
+	}
+	if !decodePostBodyOptional(w, r, &body) {
+		return
+	}
+	// Only presses with the same claims join one pass: each caller's verdicts answer its own claims.
+	v, _, _ := h.pullFlight.Do(claimsKey(body.Snapshots), func() (any, error) {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), pullAllBudget)
 		defer cancel()
-		deadline, _ := sctx.Deadline()
 		repos := h.cachedDiscoverRepos(sctx)
 		results := make([]pullResult, len(repos))
 		g, gctx := errgroup.WithContext(sctx)
@@ -86,7 +100,7 @@ func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 			g.Go(func() error {
 				rctx, rcancel := context.WithTimeout(gctx, perRepoPullBudget)
 				defer rcancel()
-				results[i] = h.pullOne(rctx, e, deadline)
+				results[i] = h.pullOne(rctx, e, body.Snapshots[e.Name])
 				return nil
 			})
 		}
@@ -99,7 +113,7 @@ func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 }
 
 // Every exit carries a verdict, so the zero value is out_of_time rather than empty.
-func (h *Handler) pullOne(ctx context.Context, e repoEntry, deadline time.Time) pullResult {
+func (h *Handler) pullOne(ctx context.Context, e repoEntry, snapshot string) pullResult {
 	res := pullResult{Repo: e.Name, Verdict: verdictSkipped, Reason: reasonOutOfTime}
 	if ctx.Err() != nil {
 		return res
@@ -133,27 +147,51 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, deadline time.Time) 
 		res.Reason = reasonOutOfTime
 		return res
 	}
-	if blocker := preflight(ctx, e.Dir, branch, ahead); blocker != nil {
-		blocker.Repo = e.Name
-		return *blocker
-	}
-	budget := min(time.Until(deadline), h.timeouts.Push)
-	if budget < minPullBudget {
+	unlock, lerr := h.locks.lockContext(ctx, e.Dir)
+	if lerr != nil {
 		res.Reason = reasonOutOfTime
 		return res
 	}
-	slog.Info("git pull-all: pulling", "repo", logsafe.Field(e.Name), "behind", behind)
-	out, perr := gitCmdWithCreds(ctx, budget, e.Dir, "", "pull", "--ff-only")
-	if perr != nil {
-		return pullResult{Repo: e.Name, Verdict: verdictFailed, Detail: clientBlock(cmdFailure(out, perr))}
+	defer unlock()
+	// The commit the fetch above brought, merged as itself: no second fetch moves it after the
+	// checks below.
+	oid, ok := upstreamCommit(ctx, e.Dir)
+	if !ok {
+		res.Reason = reasonNoUpstream
+		return res
+	}
+	var verdict *pullResult
+	out, refused, err := onClaim(ctx, e.Dir, snapshot, func(*porcelainStatus) (string, error) {
+		if blocker := preflight(ctx, e.Dir, branch, ahead, oid); blocker != nil {
+			verdict = blocker
+			return "", nil
+		}
+		// ctx carries the earliest of the pass's and this repository's deadlines.
+		deadline, _ := ctx.Deadline()
+		budget := min(time.Until(deadline), h.timeouts.Push)
+		if budget < minPullBudget {
+			verdict = &pullResult{Verdict: verdictSkipped, Reason: reasonOutOfTime}
+			return "", nil
+		}
+		slog.Info("git pull-all: pulling", "repo", logsafe.Field(e.Name), "behind", behind)
+		return fastForwardTo(ctx, budget, e.Dir, oid)
+	})
+	switch {
+	case refused:
+		return pullResult{Repo: e.Name, Verdict: verdictBlocked, Reason: reasonStatusChanged, Detail: statusChangedText}
+	case err != nil:
+		return pullResult{Repo: e.Name, Verdict: verdictFailed, Detail: clientBlock(cmdFailure(out, err))}
+	case verdict != nil:
+		verdict.Repo = e.Name
+		return *verdict
 	}
 	return pullResult{Repo: e.Name, Verdict: verdictPulled}
 }
 
 // preflight judges whether a fast-forward is safe in a repository already behind, returning the
-// blocking verdict or nil, most severe first. `git pull --ff-only` would refuse these too, but its
+// blocking verdict or nil, most severe first. `git merge --ff-only` would refuse these too, but its
 // message names the symptom, not the cause.
-func preflight(ctx context.Context, dir, branch string, ahead int) *pullResult {
+func preflight(ctx context.Context, dir, branch string, ahead int, oid string) *pullResult {
 	if operationInProgress(ctx, dir) {
 		return blocked(reasonInProgress, "A merge, rebase or cherry-pick is in progress here.")
 	}
@@ -169,7 +207,7 @@ func preflight(ctx context.Context, dir, branch string, ahead int) *pullResult {
 		return blocked(reasonDiverged,
 			fmt.Sprintf("%s has %s the upstream does not, so there is no fast-forward.", branch, commits))
 	}
-	incoming, iok := incomingFiles(ctx, dir)
+	incoming, iok := incomingFiles(ctx, dir, oid)
 	if !iok {
 		return blocked(reasonUnreadable, "The incoming changes could not be read.")
 	}
@@ -250,13 +288,15 @@ func worktreeState(ctx context.Context, dir string) (dirty map[string]struct{}, 
 
 // Only meaningful when HEAD is strictly behind. --no-textconv stops a repo-supplied textconv
 // PROGRAM being run, which --name-only alone does not.
-func incomingFiles(ctx context.Context, dir string) (map[string]struct{}, bool) {
-	out, err := gitCmd(ctx, dir, "diff", "--no-textconv", "--name-only", "-z", "HEAD..@{upstream}")
-	if err != nil {
+func incomingFiles(ctx context.Context, dir, oid string) (map[string]struct{}, bool) {
+	// Raw stdout, never trimmed, since a path may start or end with a space; --no-renames, so a
+	// rename names its source too, which is the path a local edit sits on.
+	raw, err := gitExec(ctx, dir, "diff", "--no-textconv", "--no-renames", "--name-only", "-z", "HEAD.."+oid).Output()
+	if err = gitWaitErr(err); err != nil {
 		return nil, false
 	}
 	files := make(map[string]struct{})
-	for p := range strings.SplitSeq(out, "\x00") {
+	for p := range strings.SplitSeq(string(raw), "\x00") {
 		if p != "" {
 			files[p] = struct{}{}
 		}
@@ -282,11 +322,18 @@ func overlap(dirty, incoming map[string]struct{}) []string {
 const maxNamedPaths = 3
 
 func nameSome(paths []string) string {
-	if len(paths) <= maxNamedPaths {
-		return strings.Join(paths, ", ")
+	shown := make([]string, 0, min(len(paths), maxNamedPaths))
+	for _, p := range paths[:min(len(paths), maxNamedPaths)] {
+		// A path JSON cannot carry is shown escaped, so the reader sees which bytes it holds.
+		if !utf8.ValidString(p) {
+			p = strconv.Quote(p)
+		}
+		shown = append(shown, p)
 	}
-	rest := len(paths) - maxNamedPaths
-	return fmt.Sprintf("%s and %d more", strings.Join(paths[:maxNamedPaths], ", "), rest)
+	if len(paths) <= maxNamedPaths {
+		return strings.Join(shown, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(shown, ", "), len(paths)-maxNamedPaths)
 }
 
 func plural(n int, one, many string) string {
@@ -294,4 +341,14 @@ func plural(n int, one, many string) string {
 		return "1 " + one
 	}
 	return strconv.Itoa(n) + " " + many
+}
+
+// claimsKey names a Pull all's claims, the same for the same map whatever its order.
+func claimsKey(snapshots map[string]string) string {
+	names := slices.Sorted(maps.Keys(snapshots))
+	sum := sha256.New()
+	for _, n := range names {
+		_, _ = fmt.Fprintf(sum, "%d:%s%d:%s", len(n), n, len(snapshots[n]), snapshots[n])
+	}
+	return "pull-all:" + hex.EncodeToString(sum.Sum(nil))
 }

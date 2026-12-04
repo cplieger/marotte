@@ -65,3 +65,19 @@ func TestHandleShow_ServesABlobAtTheCap(t *testing.T) {
 		t.Errorf("show at the cap = %d (%d bytes), want 200 with all 4096", rec.Code, len(got.Content))
 	}
 }
+
+// A file whose name starts with a dash can be changed, so its committed side can be shown: the path
+// reaches git inside the one HEAD:<path> operand, never as an option.
+func TestHandleShow_ShowsADashLeadingFile(t *testing.T) {
+	skipNoGit(t)
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	writeFileT(t, dir, "-notes", "kept\n")
+	runGit(t, dir, "add", "--", "-notes")
+	runGit(t, dir, "commit", "-q", "-m", "add notes")
+	rec := showReq(t, newTestHandler(t, dir), "-notes")
+	var got ShowResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil || got.Content != "kept\n" {
+		t.Errorf("show -notes = %d %s, want 200 with its content", rec.Code, rec.Body.String())
+	}
+}

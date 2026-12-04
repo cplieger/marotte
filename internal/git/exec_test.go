@@ -124,6 +124,10 @@ func TestGitExec_Args(t *testing.T) {
 		"GIT_PROTOCOL_FROM_USER": "0",
 		"GIT_CONFIG_COUNT":       "",
 		"GIT_CONFIG_PARAMETERS":  "",
+		"GIT_LITERAL_PATHSPECS":  "",
+		"GIT_GLOB_PATHSPECS":     "",
+		"GIT_NOGLOB_PATHSPECS":   "",
+		"GIT_ICASE_PATHSPECS":    "",
 	}
 	for k, want := range wantEnv {
 		got, ok := envMap[k]

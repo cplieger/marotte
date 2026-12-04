@@ -446,6 +446,27 @@ func TestRegistryProxy_Search_limitClamping(t *testing.T) {
 	}
 }
 
+// Without version=latest the registry answers one row per published version, and the panel keys
+// its rows by server name.
+func TestRegistryProxy_doFetch_asksForTheLatestVersionOnly(t *testing.T) {
+	var seen string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.URL.Query().Get("version")
+		_, _ = io.WriteString(w, `{"servers":[]}`)
+	}))
+	defer upstream.Close()
+	_, mux := newProxyAgainst(t, upstream)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/mcp/registry/search?q=github", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if seen != "latest" {
+		t.Errorf("upstream version = %q, want latest", seen)
+	}
+}
+
 // CheckRedirect allowlist: upstream tries
 // to redirect us to a non-registry host; http.Client must refuse
 // and the handler must surface 502.
