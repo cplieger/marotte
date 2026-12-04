@@ -1726,6 +1726,36 @@ describe("the range read repairs one turn", () => {
     forgetAllTurnSilence();
   });
 
+  // An open tail moving with no sealed entry is the running turn speaking too.
+  it("restarts the running turn's quiet clock when only its open tail moved", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t1", [turnOpen("t1", 1)], [openTail("t1", "o1", 1)]);
+    startTurnSilence("c1", Date.now() - 3 * 60_000);
+    answerRange({ entries: [], open: [openTail("t1", "o1", 2, { text: "so far, and more" })] });
+
+    requestTurnRange("c1", "t1", 0);
+    await vi.waitFor(() => expect(turnOf("c1", "t1").openEntries.get("")?.n).toBe(2));
+
+    expect(turnSilenceMsFor("c1")).toBeLessThan(60_000);
+    forgetAllTurnSilence();
+  });
+
+  // A settled turn's repair is history, not the running turn speaking: the running turn's clock keeps counting.
+  it("leaves the running turn's quiet clock when the repair seats a historical turn", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t0", [turnOpen("t0", 1)]);
+    seedTurn(s, "t1", [turnOpen("t1", 2)]);
+    s.turns.get("t0")!.closeAt = 2;
+    startTurnSilence("c1", Date.now() - 3 * 60_000);
+    answerRange({ entries: [textEntry("t0", 1), entry("t0", 2, "turn_close")] });
+
+    requestTurnRange("c1", "t0", 0);
+    await vi.waitFor(() => expect(seqsOf("c1", "t0")).toEqual([0, 1, 2]));
+
+    expect(turnSilenceMsFor("c1")).toBeGreaterThanOrEqual(3 * 60_000);
+    forgetAllTurnSilence();
+  });
+
   it("merges the turn's open tails by version: the answer's on a shared lane, a sealed one gone", async () => {
     const s = seedSession("c1");
     seedTurn(

@@ -31,8 +31,8 @@ const scannerLineCap = 16 << 20
 // stdoutBufSize is the ReadSlice window, not the frame cap: a larger frame is assembled across ErrBufferFull reads.
 const stdoutBufSize = 64 * 1024
 
-// stderrLineCap bounds one forwarded kiro-cli stderr line; a longer one is marked truncated and drained through its
-// newline so later diagnostics still reach the log.
+// stderrLineCap bounds how much of one kiro-cli stderr line is classified; a longer one is drained through its newline
+// so later lines still reach the log.
 const stderrLineCap = 64 * 1024
 
 // Aliases, so errors.Is holds at the call sites.

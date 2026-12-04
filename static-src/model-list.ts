@@ -38,9 +38,18 @@ export function getCachedModels(): ModelInfo[] {
   return models;
 }
 
-export function setCatalogModels(next: ModelInfo[]): void {
+/** The `catalog` stamp's version the list came with, "" when none. It moves when the account's served models do,
+ *  hidden ones included, so a verdict judged on hidden models knows to ask again when the list alone does not move. */
+let modelsVersion = "";
+
+export function setCatalogModels(next: ModelInfo[], version = ""): void {
   models = next;
+  modelsVersion = version;
   bump();
+}
+
+export function getCatalogModelsVersion(): string {
+  return modelsVersion;
 }
 
 export function setCatalogPhase(next: CatalogPhase): void {

@@ -260,6 +260,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		}))
 	}
 	mcpStore.SetIdentityProviderChange(h.IdentityProviderChange())
+	mcpStore.SetIdentityProviderSignOut(h.SignOutOrganization)
 	mcpStore.SetIdentityProviderStatus(h.MCPIdentityProviderStatus)
 	mcpStore.SetOnChange(func(ctx context.Context) {
 		h.Broadcast(ctx, marotte.NewEvent(marotte.EventMCPConfigChanged, "", marotte.MCPConfigChangedPayload{}))

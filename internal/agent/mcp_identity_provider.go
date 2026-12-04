@@ -303,6 +303,15 @@ func (reg *mcpRegistry) signOutOrg(ctx context.Context) error {
 	return nil
 }
 
+// SignOutOrganization ends the running engine's organization session and any sign-in in progress, for a provider
+// change: with no engine running there is no live session to end.
+func (rt *Runtime) SignOutOrganization(ctx context.Context) error {
+	if err := rt.mcpRegistry.signOutOrg(ctx); err != nil && !errors.Is(err, errMCPResetNoEngine) {
+		return err
+	}
+	return nil
+}
+
 // handleIdentityProviderSignIn serves POST /api/mcp/identity-provider/sign-in: 202 once the sign-in is queued, 409
 // while one stands, 503 while no engine runs.
 func (reg *mcpRegistry) handleIdentityProviderSignIn(w http.ResponseWriter, r *http.Request) {

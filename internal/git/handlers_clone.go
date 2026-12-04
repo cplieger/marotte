@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -51,7 +52,7 @@ func (h *Handler) handleClone(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		lastSent = time.Now()
-		writeCloneStreamLine(w, rc, map[string]string{"progress": clientBlock(line)})
+		writeCloneStreamLine(w, rc, map[string]string{"progress": progressPercent(line)})
 	}
 	cloneCtx, cancel := context.WithTimeoutCause(r.Context(), cloneCeiling, errCloneCeiling)
 	defer cancel()
@@ -63,6 +64,19 @@ func (h *Handler) handleClone(w http.ResponseWriter, r *http.Request) {
 	}
 	writeCloneStreamLine(w, rc, map[string]string{jsonKeyOutput: clientBlock(out)})
 }
+
+// progressPercent is the one thing a progress frame carries: the line's last percentage ("42%"), or "" when it has
+// none. git's progress stream relays whatever the remote prints, and the browser shows only the percent, so no text
+// of the line crosses; a frame without one still tells the client the transfer is alive.
+func progressPercent(line string) string {
+	m := progressPercentPattern.FindAllString(line, -1)
+	if len(m) == 0 {
+		return ""
+	}
+	return m[len(m)-1]
+}
+
+var progressPercentPattern = regexp.MustCompile(`\b\d{1,3}%`)
 
 // A var so the handler test does not have to pace a fake git in real time.
 var progressInterval = 500 * time.Millisecond

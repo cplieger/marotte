@@ -297,7 +297,8 @@ func TestWriteKiroSetting_AMissingValueIsRefused(t *testing.T) {
 	}
 }
 
-// A refused write answers a fixed sentence: kiro-cli's output, which can hold anything, never reaches the page.
+// A refused write answers a fixed sentence: kiro-cli's output, which can hold anything, reaches neither the page nor
+// the log at any level.
 func TestWriteKiroSetting_ARefusalKeepsKiroCLIsOutput(t *testing.T) {
 	const marker = "SECRET-MARKER-7f3a"
 	for name, body := range map[string]string{
@@ -306,7 +307,7 @@ func TestWriteKiroSetting_ARefusalKeepsKiroCLIsOutput(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
-			cli := &modelSettingCLI{runOut: marker, runErr: errors.New("exit status 1")}
+			cli := &modelSettingCLI{runOut: marker, runErr: errors.New("exit status 1: " + marker)}
 			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts()}
 			rec := httptest.NewRecorder()
 			s.handleKiroSettings(rec, httptest.NewRequest(http.MethodPut, "/api/kiro-settings", strings.NewReader(body)))
@@ -316,10 +317,8 @@ func TestWriteKiroSetting_ARefusalKeepsKiroCLIsOutput(t *testing.T) {
 			if strings.Contains(rec.Body.String(), marker) {
 				t.Errorf("502 body = %s, want no kiro-cli output", rec.Body)
 			}
-			for line := range strings.Lines(logs.String()) {
-				if strings.Contains(line, marker) && !strings.Contains(line, "level=DEBUG") {
-					t.Errorf("kiro-cli output logged above Debug: %s", line)
-				}
+			if strings.Contains(logs.String(), marker) {
+				t.Errorf("kiro-cli output reached the log at Debug or above:\n%s", logs)
 			}
 		})
 	}

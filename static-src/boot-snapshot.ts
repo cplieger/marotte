@@ -446,9 +446,23 @@ function decodeSnapshotChat(v: unknown): SnapshotChat {
  *  repeatedly. Resolves `null` for good once an open has failed. */
 let dbHandle: Promise<IDBDatabase | null> | undefined;
 
+/** Resolves `null` once the open is blocked by an older tab holding the previous version, and never otherwise. */
+let dbBlocked: Promise<null> = neverBlocked();
+
+function neverBlocked(): Promise<null> {
+  return new Promise<null>(() => undefined);
+}
+
 function db(): Promise<IDBDatabase | null> {
   dbHandle ??= openDB();
   return dbHandle;
+}
+
+/** The connection for the boot read, which must not wait on another tab: `null` while an older tab blocks the
+ *  upgrade. The open goes on, so a later write or read gets the connection once that tab lets go. */
+function dbForRead(): Promise<IDBDatabase | null> {
+  const conn = db();
+  return Promise.race([conn, dbBlocked]);
 }
 
 function openDB(): Promise<IDBDatabase | null> {
@@ -458,7 +472,11 @@ function openDB(): Promise<IDBDatabase | null> {
   if (factory === undefined) {
     return Promise.resolve(null);
   }
-  return new Promise((resolve) => {
+  let markBlocked: (v: null) => void = () => undefined;
+  dbBlocked = new Promise<null>((resolve) => {
+    markBlocked = resolve;
+  });
+  const held = new Promise<IDBDatabase | null>((resolve) => {
     let req: IDBOpenDBRequest;
     try {
       req = factory.open(DB_NAME, DB_VERSION);
@@ -474,19 +492,29 @@ function openDB(): Promise<IDBDatabase | null> {
       req.result.createObjectStore(STORE_NAME);
     };
     req.onsuccess = () => {
-      resolve(req.result);
+      const conn = req.result;
+      dbBlocked = neverBlocked();
+      // A newer tab's upgrade waits on this connection: let it go, and the next use opens again.
+      conn.onversionchange = () => {
+        conn.close();
+        if (dbHandle === held) {
+          dbHandle = undefined;
+        }
+      };
+      resolve(conn);
     };
     req.onerror = () => {
       resolve(null);
     };
     req.onblocked = () => {
-      resolve(null);
+      markBlocked(null);
     };
   });
+  return held;
 }
 
 async function readRecord(): Promise<unknown> {
-  const conn = await db();
+  const conn = await dbForRead();
   if (conn === null) {
     return null;
   }
@@ -567,4 +595,5 @@ export function _resetForTest(): void {
   captureAbort?.abort();
   captureAbort = undefined;
   dbHandle = undefined;
+  dbBlocked = neverBlocked();
 }

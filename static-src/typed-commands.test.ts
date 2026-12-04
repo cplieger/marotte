@@ -1,7 +1,8 @@
 // The typed-command table. Small on purpose, and what matters is the BOUNDARY:
 // everything the table does not claim must fall through untouched, or marotte
 // starts silently swallowing text KAS itself parses.
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
+import type * as NoticeSubject from "./notice-subject.js";
 import type * as Persist from "./persist.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
 import { runAt, turnEntry } from "./__test-helpers__/run-order.js";
@@ -63,14 +64,19 @@ const toastLevels: string[] = [];
 
 const toasts: string[] = [];
 const toastChats: string[] = [];
-vi.mock("./notice-subject.js", () => ({
-  chatNotice: (chatID: string, msg: string, level = "info") => {
-    toastChats.push(chatID);
-    toasts.push(msg);
-    toastLevels.push(level);
-    return () => undefined;
-  },
-}));
+// `real` hands the notice on to the real chatNotice too, for a case asserting the rendered toast.
+const notices = vi.hoisted(() => ({ real: false }));
+vi.mock("./notice-subject.js", async (importOriginal) => {
+  const real = await importOriginal<typeof NoticeSubject>();
+  return {
+    chatNotice: (chatID: string, msg: string, level: "info" | "error" | "success" = "info") => {
+      toastChats.push(chatID);
+      toasts.push(msg);
+      toastLevels.push(level);
+      return notices.real ? real.chatNotice(chatID, msg, level) : () => undefined;
+    },
+  };
+});
 
 // `shared` routes loadSettings to the real shared read.
 const memoryMode = vi.hoisted(() => ({ value: "off" as string | null, shared: false }));
@@ -800,9 +806,16 @@ describe("handleTypedCommand /context forms", () => {
         { path: "/context", message: generic, success: false },
       ],
     });
+    notices.real = true;
+    onTestFinished(() => {
+      notices.real = false;
+    });
     expect(handleTypedCommand("c1", "/context add / /context")).toBe(true);
     await vi.waitFor(() => {
       expect(toasts).toEqual([`/: ${generic}; /context: ${generic}`]);
+    });
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(`/: ${generic}; /context: ${generic}`);
     });
   });
 

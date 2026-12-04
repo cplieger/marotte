@@ -202,20 +202,19 @@ function exitWords(exit: string | undefined): string | null {
   return kind === "signal" ? `signal ${value}` : null;
 }
 
-/** The down banner's sentence for the engine's last end, worded from its cause and exit status alone. */
+/** The down banner's sentence for the engine's last end, worded from its cause and exit status alone. A failed
+ *  start names its exit status, then the known cause's remedy. */
 function downText(lastExit: EngineExit | undefined): string {
   const cause = CAUSE_TEXT.get(lastExit?.cause ?? "");
-  if (cause !== undefined) {
-    return cause;
-  }
   if (lastExit?.reason !== "initialize_failed") {
-    return RESTARTING_TEXT;
+    return cause ?? RESTARTING_TEXT;
   }
   const exit = exitWords(lastExit.exit);
   const status = exit === null ? "" : ` (${exit})`;
   const stalled =
     lastExit.cause === "relay_write_timeout" ? " kiro-cli timed out writing to it." : "";
-  return `The agent engine could not start${status}.${stalled}`;
+  const remedy = cause === undefined ? "" : ` ${cause}`;
+  return `The agent engine could not start${status}.${stalled}${remedy}`;
 }
 
 /** Ask what a restart interrupts, confirm it, then request it. The fresh read matters: busy is broadcast only while

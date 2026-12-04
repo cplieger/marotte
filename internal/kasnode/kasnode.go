@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -100,11 +102,11 @@ const (
 
 // compileCacheFolder returns <TMPDIR's real path, else /tmp's>/kiro-agent-compile-cache-<euid>, created 0700 when
 // missing, and whether node may use it: a real directory, not a symlink, owned by euid and writable by no one else,
-// under ancestors no other account can replace (trustedAncestry), since node runs whatever compiled code it finds
-// there. The folder is named under the resolved path: a symlink in TMPDIR is never checked, and its owner could
-// repoint it between the check and node's open. The ancestry is checked before the folder is made and again after
-// it is judged, with the same directories both times, so the folder and its ancestors are judged in one tree. An
-// unresolvable TMPDIR answers its unresolved folder, refused.
+// under ancestors no other account can rename (trustedDir), since node runs whatever compiled code it finds there.
+// The folder is named under the resolved path: a symlink in TMPDIR is never checked, and its owner could repoint it
+// between the check and node's open. The walk goes down from the root through held, no-follow descriptors and makes
+// and judges the folder relative to its judged parent, so every check describes one tree; the path is then resolved
+// once more and must name the folder judged. An unresolvable TMPDIR answers its unresolved folder, refused.
 func compileCacheFolder(environ []string, euid int) (string, bool) {
 	tmp := "/tmp"
 	for _, kv := range environ {
@@ -122,49 +124,79 @@ func compileCacheFolder(environ []string, euid int) (string, bool) {
 		return filepath.Join(tmp, name), false
 	}
 	dir := filepath.Join(resolved, name)
-	before, ok := trustedAncestry(resolved, euid)
+	parent, ok := openTrustedAncestry(resolved, euid)
 	if !ok {
 		return dir, false
 	}
-	_ = os.Mkdir(dir, 0o700) // an existing folder is judged below like a new one
-	fi, err := os.Lstat(dir)
-	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o022 != 0 {
+	defer unix.Close(parent)
+	afterAncestryCheck()
+	_ = unix.Mkdirat(parent, name, 0o700) // an existing folder is judged below like a new one
+	leaf, ok := openDir(parent, name)
+	if !ok {
 		return dir, false
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok || int(st.Uid) != euid {
+	defer unix.Close(leaf)
+	var st unix.Stat_t
+	if unix.Fstat(leaf, &st) != nil || int(st.Uid) != euid || st.Mode&0o022 != 0 {
 		return dir, false
 	}
 	afterLeafCheck()
-	after, ok := trustedAncestry(resolved, euid)
-	return dir, ok && slices.Equal(before, after)
+	var named unix.Stat_t
+	if unix.Lstat(dir, &named) != nil || named.Dev != st.Dev || named.Ino != st.Ino {
+		return dir, false
+	}
+	return dir, true
 }
 
-// afterLeafCheck runs between the folder's check and the ancestry's second one; a test moves a directory there.
-var afterLeafCheck = func() {}
+// afterAncestryCheck runs once the ancestry is judged and held, afterLeafCheck once the folder is; a test swaps a
+// directory at each.
+var (
+	afterAncestryCheck = func() {}
+	afterLeafCheck     = func() {}
+)
 
-// dirID is one directory's identity, so two walks of one path can be told apart when a component was replaced.
-type dirID struct{ dev, ino uint64 }
-
-// trustedAncestry reports whether every directory from the absolute, symlink-free path dir up to the root is owned
-// by root or euid and, when another account may write it, sticky: otherwise that account can rename a path
-// component between the check and node's open. It answers each directory's identity, dir first.
-func trustedAncestry(dir string, euid int) ([]dirID, bool) {
-	var ids []dirID
-	for p := dir; ; p = filepath.Dir(p) {
-		fi, err := os.Lstat(p)
-		if err != nil || !fi.IsDir() {
-			return nil, false
-		}
-		st, ok := fi.Sys().(*syscall.Stat_t)
-		if !ok || st.Uid != 0 && int(st.Uid) != euid || fi.Mode().Perm()&0o022 != 0 && fi.Mode()&os.ModeSticky == 0 {
-			return nil, false
-		}
-		ids = append(ids, dirID{dev: st.Dev, ino: st.Ino})
-		if p == filepath.Dir(p) {
-			return ids, true
-		}
+// openTrustedAncestry walks the absolute, symlink-free path dir down from the root, holding each directory by an
+// O_PATH, no-follow descriptor, and answers dir's descriptor when every directory passes trustedDir.
+func openTrustedAncestry(dir string, euid int) (int, bool) {
+	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, false
 	}
+	if !trustedDir(fd, euid) {
+		unix.Close(fd)
+		return -1, false
+	}
+	for name := range strings.SplitSeq(strings.Trim(dir, "/"), "/") {
+		if name == "" {
+			continue
+		}
+		next, ok := openDir(fd, name)
+		unix.Close(fd)
+		if !ok || !trustedDir(next, euid) {
+			if ok {
+				unix.Close(next)
+			}
+			return -1, false
+		}
+		fd = next
+	}
+	return fd, true
+}
+
+// openDir opens the directory name in parent without following a symlink.
+func openDir(parent int, name string) (int, bool) {
+	fd, err := unix.Openat(parent, name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	return fd, err == nil
+}
+
+// trustedDir reports whether the directory fd holds is owned by root or euid and, when another account may write
+// it, sticky: otherwise that account can rename a path component between the check and node's open.
+func trustedDir(fd, euid int) bool {
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return false
+	}
+	return (st.Uid == 0 || int(st.Uid) == euid) && (st.Mode&0o022 == 0 || st.Mode&unix.S_ISVTX != 0)
 }
 
 // compileCachePreload is the `--import` module that turns on Node's compile cache in dir, or records the refusal.

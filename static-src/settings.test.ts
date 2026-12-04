@@ -841,9 +841,8 @@ describe("initExperimentalToggles", () => {
     expect(box("flag-disable-inherit-resources").checked).toBe(true);
   });
 
-  // The endpoint answers "" for a key `cli.json` does not carry AND for a read it could not make,
-  // and the three rows do not share a polarity, so one blanket rule claims default-resource
-  // inheritance is disabled while it is not.
+  // The endpoint answers "" for a key `cli.json` does not carry, and the three rows do not share a
+  // polarity, so one blanket rule claims default-resource inheritance is disabled while it is not.
   it("renders an absent key at that row's own default, not at one shared rule", async () => {
     const { apiGet } = await import("./api-client.js");
     vi.mocked(apiGet).mockResolvedValueOnce({ settings: {} });
@@ -869,8 +868,8 @@ describe("initExperimentalToggles", () => {
     expect(H.mockKiroDispatch).toHaveBeenCalledTimes(1);
   });
 
-  // A read that failed (a slow catalog past the client's budget) says nothing about the switches, so a value read
-  // earlier stays rather than each row's default.
+  // A read that failed (a 502 when kiro-cli cannot list, a slow catalog past the client's budget) says nothing about
+  // the switches, so a value read earlier stays rather than each row's default.
   it("keeps the switches a failed read cannot speak for", async () => {
     const { apiGet } = await import("./api-client.js");
     vi.mocked(apiGet).mockResolvedValueOnce({ settings: { "telemetry.enabled": "false" } });
@@ -1106,6 +1105,23 @@ describe("the Default model row", () => {
 
     expect(select().value).toBe("m-c");
     expect(select().selectedOptions[0]?.textContent).toBe("Model C");
+  });
+
+  // A hidden model's entitlement moves the catalog version and not the picker list: the verdict is asked again.
+  it("asks again when the catalog version moves with the saved model still hidden", async () => {
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "7");
+    answers({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+    initExperimentalToggles();
+    await flush();
+    expect(select().selectedOptions[0]?.textContent).toContain("not offered");
+    vi.mocked(apiGet).mockResolvedValue({ settings: { "chat.defaultModel": "m-h" } });
+
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "8");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+
+    expect(select().value).toBe("m-h");
+    expect(select().selectedOptions[0]?.textContent).toBe("m-h");
   });
 });
 

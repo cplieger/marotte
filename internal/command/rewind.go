@@ -272,7 +272,7 @@ func cmdSetEffort(
 		recorder.PersistEffortChange(ctx, cmd.ChatID, model, p.Level)
 	}
 	if model != "" {
-		recorder.RememberEffort(ctx, model, p.Level)
+		recorder.RememberEffort(ctx, cmd.ChatID, model, p.Level)
 	}
 	return responseWith(map[string]any{"level": p.Level}), nil
 }

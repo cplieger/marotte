@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -405,6 +406,48 @@ func TestUpdateIdentityProvider_TheResetPrecedesThePublish(t *testing.T) {
 	}
 	if got, _ := s.getIdentityProvider(); got == nil || got.Issuer != next.Issuer || resets != 2 {
 		t.Errorf("provider = %+v after %d resets, want the new one after 2", got, resets)
+	}
+}
+
+// An endpoint-only edit ends the engine's live organization session while KAS's file still names the old endpoint:
+// KAS keeps a signed-in session across an in-place reload. A refused sign-out changes nothing; an unchanged
+// provider and a first one sign nothing out.
+func TestUpdateIdentityProvider_SignsTheEngineOutBeforeThePublish(t *testing.T) {
+	s, kas := newIsolatedStore(t)
+	s.SetIdentityProviderChange(func(context.Context) (func(), error) { return func() {}, nil })
+	var seenAtSignOut []string
+	var refuse error
+	s.SetIdentityProviderSignOut(func(context.Context) error {
+		endpoint, _ := kasIDP(t, kas)["tokenEndpoint"].(string)
+		seenAtSignOut = append(seenAtSignOut, endpoint)
+		return refuse
+	})
+	first := &IdentityProvider{Issuer: "https://idp.example", ClientID: "c", TokenEndpoint: "https://idp.example/old"}
+	if _, err := s.putIdentityProvider(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	if len(seenAtSignOut) != 0 {
+		t.Errorf("a first and an unchanged provider signed the engine out %d times, want none", len(seenAtSignOut))
+	}
+	moved := *first
+	moved.TokenEndpoint = "https://other.example/token"
+	refuse = errors.New("engine did not answer")
+	if _, err := s.putIdentityProvider(t.Context(), &moved); !errors.Is(err, errSessionReset) {
+		t.Fatalf("putIdentityProvider with a refused sign-out = %v, want errSessionReset", err)
+	}
+	if got, _ := s.getIdentityProvider(); got == nil || *got != *first {
+		t.Errorf("provider after a refused sign-out = %+v, want the previous one", got)
+	}
+	refuse = nil
+	if _, err := s.putIdentityProvider(t.Context(), &moved); err != nil {
+		t.Fatalf("the same save once the sign-out works = %v", err)
+	}
+	if want := []string{first.TokenEndpoint, first.TokenEndpoint}; !slices.Equal(seenAtSignOut, want) {
+		t.Errorf("KAS token endpoint at each sign-out = %q, want %q: the engine signs out before the new endpoint is written",
+			seenAtSignOut, want)
+	}
+	if err := s.deleteIdentityProvider(t.Context()); err != nil || len(seenAtSignOut) != 3 {
+		t.Errorf("removal = %v after %d sign-outs, want nil after 3", err, len(seenAtSignOut))
 	}
 }
 

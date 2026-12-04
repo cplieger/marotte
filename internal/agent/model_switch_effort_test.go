@@ -594,6 +594,74 @@ func TestSwitchModel_ABridgelessPickOpensItsSessionAtTheTier(t *testing.T) {
 	}
 }
 
+// A pick on a bridgeless chat before any session or picker read resolves against the template, not an empty catalog:
+// the chat takes the tier and the model's default is saved under the template's schema path.
+func TestSwitchModel_AColdPickReadsTheTemplateBeforeResolving(t *testing.T) {
+	t.Parallel()
+	configDir := t.TempDir()
+	writeKiroCLISettings(t, fixtureKiroSettings(configDir), `{"chat.modelDefaults":{}}`)
+	h, cs, br := newTestHub(WithConfigDir(configDir))
+	t.Cleanup(func() { shutdownHub(t, h) })
+	br.callResults = map[string]json.RawMessage{methodKiroConfigTemplate: json.RawMessage(`{"configOptions":[
+		{"id":"model","currentValue":"m0","options":[
+			{"value":"m0","name":"M0"},
+			{"value":"m1","name":"M1","_meta":{"kiro":{"hasEffort":true,"defaultEffortLevel":"medium",
+				"effortLevels":["low","medium","high"],"effortSchemaPath":"output_config"}}}]}]}`)}
+	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.Model = "A", "m0"
+		return true
+	}); err != nil {
+		t.Fatalf("seed chat: %v", err)
+	}
+
+	postOK(t, h, "switch_model", `{"model":"m1","effort":"high"}`)
+
+	if c, _ := cs.Get(t.Context(), "c1"); c.Model != "m1" || c.Effort != "high" {
+		t.Errorf("header = {Model %q, Effort %q}, want {m1, high}", c.Model, c.Effort)
+	}
+	calls := fakeKiroSettingsOf(t, h).recorded()
+	if len(calls) != 1 || !sameJSON(json.RawMessage(calls[0][3]), json.RawMessage(`{"m1":{"output_config":{"effort":"high"}}}`)) {
+		t.Errorf("kiro-cli calls = %q, want one write saving m1's high under output_config", calls)
+	}
+}
+
+// A tier the chat took whose default kiro-cli could not save tells the chat's user that new chats keep theirs; a
+// saved one tells nothing.
+func TestSetEffort_AnUnsavedDefaultTellsTheChat(t *testing.T) {
+	t.Parallel()
+	d, h := switchFixture(t)
+	notSaved := func(since uint64) int {
+		n := 0
+		for _, e := range h.bus.fanout.Snapshot() {
+			var frame struct {
+				Payload marotte.ErrorPayload `json:"payload"`
+				Type    marotte.EventType    `json:"type"`
+				ChatID  marotte.ChatID       `json:"chat_id"`
+			}
+			if e.Offset > since && json.Unmarshal(e.Event.Data, &frame) == nil && frame.Type == marotte.EventError &&
+				frame.Payload.Code == marotte.ErrCodeEffortDefaultNotSaved && frame.ChatID == "c1" {
+				n++
+			}
+		}
+		return n
+	}
+	if err := replaceFile(fixtureKiroSettings(d.dir), []byte(`{"chat.modelDefaults":`)); err != nil {
+		t.Fatal(err)
+	}
+	since := h.bus.fanout.Position().Head
+	postOK(t, h, "set_effort", `{"level":"high"}`)
+	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "high" || notSaved(since) != 1 {
+		t.Errorf("Effort = %q, effort_default_not_saved frames = %d; want high and 1", c.Effort, notSaved(since))
+	}
+
+	writeEffortSeed(t, d.dir, map[string]string{"fake-model": "medium"})
+	since = h.bus.fanout.Position().Head
+	postOK(t, h, "set_effort", `{"level":"low"}`)
+	if n := notSaved(since); n != 0 {
+		t.Errorf("effort_default_not_saved frames after a saved default = %d, want 0", n)
+	}
+}
+
 // A pair parked with no bridge lands when the next session opens: the open folds it onto the
 // record first, so the session opens on the model at the parked tier.
 func TestSwitchModel_TheSpawnLandsAParkedPair(t *testing.T) {

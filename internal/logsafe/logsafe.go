@@ -131,19 +131,27 @@ func Credentials(s string) string {
 			return s[:lead] + out + s[lead+len(doc):]
 		}
 	}
-	if strings.ContainsAny(s, "{[") {
-		lines := strings.SplitAfter(s, "\n")
-		for i, line := range lines {
-			if doc := strings.TrimSpace(line); isJSONDocument(doc) {
-				if out, ok := redactJSON(doc); ok {
-					lead := strings.Index(line, doc)
-					lines[i] = line[:lead] + out + line[lead+len(doc):]
-				}
+	if !strings.ContainsAny(s, "{[") {
+		return redactText(s)
+	}
+	// Each JSON line is redacted once, structurally; the text rule runs only over the runs of other lines, since it
+	// would read a redacted line's string leaf again and can cut its closing quote and brace.
+	var b strings.Builder
+	var text strings.Builder
+	for line := range strings.Lines(s) {
+		if doc := strings.TrimSpace(line); isJSONDocument(doc) {
+			if out, ok := redactJSON(doc); ok {
+				b.WriteString(redactText(text.String()))
+				text.Reset()
+				lead := strings.Index(line, doc)
+				b.WriteString(line[:lead] + out + line[lead+len(doc):])
+				continue
 			}
 		}
-		s = strings.Join(lines, "")
+		text.WriteString(line)
 	}
-	return redactText(s)
+	b.WriteString(redactText(text.String()))
+	return b.String()
 }
 
 // redactText strips userinfo before the named values too: `https://token:x@host` would otherwise read as a token

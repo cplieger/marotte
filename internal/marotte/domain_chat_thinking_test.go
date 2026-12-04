@@ -151,7 +151,11 @@ func TestChatParkSwitch_APickReplacesAPickAndKeepsAMove(t *testing.T) {
 	c.ParkSwitch(&EntryModelSwitched{From: "m1", To: "m2", Effort: "high"})
 
 	want := []EntryModelSwitched{move, {From: "m1", To: "m2", Effort: "high"}}
-	if len(c.ParkedSwitches) != len(want) || c.ParkedSwitches[0] != want[0] || c.ParkedSwitches[1] != want[1] {
+	if len(c.ParkedSwitches) != len(want) || c.ParkedSwitches[0].EntryModelSwitched != want[0] ||
+		c.ParkedSwitches[1].EntryModelSwitched != want[1] {
 		t.Errorf("ParkedSwitches = %+v, want %+v", c.ParkedSwitches, want)
+	}
+	if id0, id1 := c.ParkedSwitches[0].ID, c.ParkedSwitches[1].ID; id0 == "" || id1 == "" || id0 == id1 {
+		t.Errorf("parked ids = %q, %q, want two distinct ids", id0, id1)
 	}
 }

@@ -120,6 +120,19 @@ describe("save-indicator", () => {
     expect(slot("chat.defaultModel").textContent).toBe("Saved");
   });
 
+  // A write refused before the revealed region could announce anything still has its reason announced, in the span on
+  // screen, and the superseded "Saving" never lands.
+  it("announces a refusal that settles inside the reveal's delay", () => {
+    const slot = mountSlots("chat.defaultModel")("chat.defaultModel");
+
+    showSaving("chat.defaultModel");
+    showError("chat.defaultModel", "This account is not offered the model m-x.");
+    expect(slot.textContent).toBe("");
+    vi.advanceTimersByTime(100);
+
+    expect(slot.textContent).toBe("This account is not offered the model m-x.");
+  });
+
   it("shows the failure face on the slot that failed", () => {
     const slot = mountSlots("debug_logs");
 

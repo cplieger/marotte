@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
+
+	"github.com/cplieger/marotte/internal/ids"
 )
 
 // ToolKind identifies the category of a tool invocation, assigned by kiro-cli and
@@ -485,6 +487,9 @@ type ConfigTemplateResponse struct {
 	Modes        []SessionMode  `json:"modes"`
 	Models       []SessionModel `json:"models"`
 	OutputStyles []OutputStyle  `json:"output_styles"`
+	// ModelsAllHidden marks an empty Models as the answer: the account was advertised models and the picker hides
+	// every one. Otherwise an empty Models is a catalog not known yet, which never replaces a landed one.
+	ModelsAllHidden bool `json:"models_all_hidden,omitempty"`
 }
 
 // OutputStyle is one choice of the template's outputStyle select; ID is the value
@@ -542,7 +547,7 @@ type Chat struct {
 	// ParkedSwitches are the model_switched rows made before the chat's first turn, written into that turn when
 	// it opens: a between-turns row would render the empty chat as a conversation. A row KAS's move made (Reason
 	// set) is kept beside the user's newest pick, which replaces an earlier pick. Persisted, so a restart keeps it.
-	ParkedSwitches []EntryModelSwitched `json:"parked_switches,omitempty"`
+	ParkedSwitches []ParkedSwitch `json:"parked_switches,omitempty"`
 	// PriorACPSessionIDs are the KAS sessions this chat USED to run on, oldest first.
 	// Never trimmed: each still holds history on disk, so the reaper spares the whole
 	// chain. Maintained by RecordSession.
@@ -782,13 +787,26 @@ func (c *Chat) MoveToModel(model string) {
 	c.EffortLevels = nil
 }
 
-// ParkSwitch keeps sw for the first turn (ParkedSwitches): a pick replaces the parked pick, and a row KAS's
-// move made is added.
+// ParkedSwitch is one model_switched row parked for the first turn. ID is minted when it is parked and names the
+// entry it is written as (ParkedSwitchEntryID), so a write the take-off did not follow, a crash between them, is
+// recognised in the log and not written twice.
+type ParkedSwitch struct {
+	ID string `json:"id"`
+	EntryModelSwitched
+}
+
+// ParkedSwitchEntryID is the log entry id a parked row with id is written as.
+func ParkedSwitchEntryID(id string) string {
+	return "parked-switch-" + id
+}
+
+// ParkSwitch keeps sw for the first turn (ParkedSwitches) under a fresh id: a pick replaces the parked pick, and a
+// row KAS's move made is added.
 func (c *Chat) ParkSwitch(sw *EntryModelSwitched) {
 	if sw.Reason == "" {
-		c.ParkedSwitches = slices.DeleteFunc(c.ParkedSwitches, func(p EntryModelSwitched) bool { return p.Reason == "" })
+		c.ParkedSwitches = slices.DeleteFunc(c.ParkedSwitches, func(p ParkedSwitch) bool { return p.Reason == "" })
 	}
-	c.ParkedSwitches = append(c.ParkedSwitches, *sw)
+	c.ParkedSwitches = append(c.ParkedSwitches, ParkedSwitch{ID: ids.New(10, ids.StdLower), EntryModelSwitched: *sw})
 }
 
 // NextModel is the model the chat's next turn runs on: a pick parked behind a turn, else Model.

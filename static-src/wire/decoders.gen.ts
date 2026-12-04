@@ -20,7 +20,7 @@ const DECISION_KINDS = ["permission", "elicitation", "user_input"] as const;
 const DENIAL_BASISS = ["unparseable", "cedar-unavailable", "not-loaded", "permissions-invalid", "check-failed"] as const;
 const ENGINE_STATES = ["starting", "ready", "restarting", "down"] as const;
 const ENTRY_KINDS = ["turn_open", "turn_bind", "turn_wake", "run_named", "text", "thinking", "tool_call", "tool_result", "steer", "steer_ack", "steer_delivered", "steer_cleared", "plan", "compaction", "compaction_failed", "safety_blocked", "model_switched", "model_routed", "model_fallback", "mode_switched", "profile_switched", "turn_revert", "context_reset", "reconciled", "turn_close", "step_graded", "job_ended"] as const;
-const ERROR_CODES = ["recovery_failed", "bridge_start_failed", "prompt_failed", "agent_not_found", "agent_config_error", "rate_limit", "switch_failed", "compaction_failed", "mode_not_applied", "supervised_not_applied", "memory_not_loaded", "model_not_served", "auth_token_unavailable", "tangent_merge_failed"] as const;
+const ERROR_CODES = ["recovery_failed", "bridge_start_failed", "prompt_failed", "agent_not_found", "agent_config_error", "rate_limit", "switch_failed", "compaction_failed", "mode_not_applied", "supervised_not_applied", "memory_not_loaded", "model_not_served", "auth_token_unavailable", "tangent_merge_failed", "effort_default_not_saved"] as const;
 const FAILURE_KINDS = ["context_limit", "model_call_limit", "empty_answer", "sign_in", "sign_in_unreachable", "api_key_refused"] as const;
 const FIELD_OPS = ["is", "one_of", "contains", "starts_with", "matches", "above", "below", "is_set"] as const;
 const FILE_MATCH_KINDS = ["content", "name", "dir"] as const;
@@ -870,6 +870,10 @@ export const decodeConfigTemplateResponse: Decoder<ConfigTemplateResponse> = (v)
   {
     const $v = own(o, "catalog_reason");
     if ($v !== undefined && $v !== null) out.catalog_reason = reqOneOf(o, "catalog_reason", CATALOG_REASONS, "$.config_template_response");
+  }
+  {
+    const $v = own(o, "models_all_hidden");
+    if ($v !== undefined && $v !== null) out.models_all_hidden = reqBool(o, "models_all_hidden", "$.config_template_response");
   }
   return out;
 };

@@ -223,6 +223,18 @@ describe("engine banner", () => {
     expect(mockedShow.mock.calls[0]![2]).toBe("The agent engine could not start (exit code 2).");
   });
 
+  it("words a failed start's exit status before its known cause's remedy", () => {
+    adoptEngineStatus(
+      status({
+        state: "down",
+        last_exit: { at, reason: "initialize_failed", exit: "exit_code=2", cause: "no_space" },
+      }),
+    );
+    expect(mockedShow.mock.calls[0]![2]).toBe(
+      "The agent engine could not start (exit code 2). A disk the agent engine writes to is full (no space left on device). Free space, then choose Restart now in Settings.",
+    );
+  });
+
   it("words a crash with a cause it does not know as restarting", () => {
     adoptEngineStatus(
       status({

@@ -873,7 +873,9 @@ type unservedSelection struct {
 
 // holdUnservedModel takes the model off the record before the session opens so a racing
 // config_option_update reads a first pin, not KAS's repin, leaving commitUnservedModel the
-// switch's one writer. The effort stays for a rollback or a same-model commit.
+// switch's one writer. The effort stays for a rollback or a same-model commit. The thinking choice
+// leaves the record with the model, so any choice there at the commit is a pick made during the
+// open, whatever its value.
 func (bc *bridgeCoordinator) holdUnservedModel(
 	ctx context.Context, chatID marotte.ChatID, model string, reason marotte.ModelSwitchReason,
 ) unservedSelection {
@@ -886,7 +888,7 @@ func (bc *bridgeCoordinator) holdUnservedModel(
 			return false
 		}
 		held.effort, held.thinking, held.onRecord = c.Effort, c.Thinking, true
-		c.Model = ""
+		c.Model, c.Thinking = "", ""
 		return true
 	}); err != nil {
 		slog.Error("unserved model: take it off the record", "chat_id", chatID, "model", model, "error", err)
@@ -901,14 +903,28 @@ func (bc *bridgeCoordinator) restoreUnservedModel(ctx context.Context, chatID ma
 		return
 	}
 	if _, err := bc.chatStore.Mutate(durable.Context(ctx), chatID, func(c *marotte.Chat, ex bool) bool {
-		if !ex || c.Model != "" {
+		if !ex {
 			return false
 		}
-		c.Model, c.Effort = held.model, held.effort
-		return true
+		changed := restoreHeldThinking(c, held)
+		if c.Model == "" {
+			c.Model, c.Effort = held.model, held.effort
+			changed = true
+		}
+		return changed
 	}); err != nil {
 		slog.Error("unserved model: restore the record", "chat_id", chatID, "model", held.model, "error", err)
 	}
+}
+
+// restoreHeldThinking puts held's thinking choice back when no pick landed since the hold took it, reporting whether
+// it wrote.
+func restoreHeldThinking(c *marotte.Chat, held unservedSelection) bool {
+	if c.Thinking != "" || held.thinking == "" {
+		return false
+	}
+	c.Thinking = held.thinking
+	return true
 }
 
 // commitUnservedModel settles a held or load-dropped selection against the running model. The
@@ -933,14 +949,17 @@ func (bc *bridgeCoordinator) commitUnservedModel(ctx context.Context, chatID mar
 		effort = held.effort
 	}
 	if _, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
-		// Another value is a pick that landed during the session open.
-		if !ex || (c.Model != "" && c.Model != held.model && c.Model != to) {
+		if !ex {
 			return false
+		}
+		// Another value is a model pick that landed during the session open, which keeps the held thinking choice.
+		if c.Model != "" && c.Model != held.model && c.Model != to {
+			return restoreHeldThinking(c, held)
 		}
 		c.MoveToModel(to)
 		c.Effort = effort
-		if to != held.model && c.Thinking == held.thinking {
-			c.Thinking = ""
+		if to == held.model {
+			restoreHeldThinking(c, held)
 		}
 		return true
 	}); err != nil {
@@ -1192,8 +1211,7 @@ func dropUnservedModel(c *marotte.Chat) unservedSelection {
 		model: c.Model, effort: c.Effort, thinking: c.Thinking,
 		reason: marotte.ModelSwitchReasonUnavailable, onRecord: true,
 	}
-	c.Model = ""
-	c.Effort = ""
+	c.Model, c.Effort, c.Thinking = "", "", ""
 	return dropped
 }
 
@@ -1806,7 +1824,7 @@ func (bc *bridgeCoordinator) persistModelSwitch(ctx context.Context, chatID maro
 		slog.Error("switch_model: persist model", "chat_id", chatID, "error", err)
 		return
 	}
-	bc.rememberPick(ctx, mv)
+	bc.rememberPick(ctx, chatID, mv)
 }
 
 // ThinkingDefaultOff reports the catalog's default-thinking fact for model.
@@ -1866,34 +1884,53 @@ func (bc *bridgeCoordinator) parkSwitch(ctx context.Context, chatID marotte.Chat
 }
 
 // flushParkedSwitch writes the switches parked before the chat's first turn into t, which just opened, and
-// takes each off the record once its entry is written; one that failed stays for the next turn.
+// takes each off the record once its entry is written; one that failed stays for the next turn. Each is written
+// under its parked id, so one whose entry an earlier flush wrote before the take-off was lost is only taken off.
+// Detached from the start: a caller's end after turn_open must not skip the read and leave the rows for a later
+// turn.
 func (bc *bridgeCoordinator) flushParkedSwitch(ctx context.Context, chatID marotte.ChatID, t *activeTurn) {
+	ctx = durable.Context(ctx)
 	c, ok := bc.chatStore.Get(ctx, chatID)
 	if !ok || len(c.ParkedSwitches) == 0 || t == nil || t.Log == nil {
 		return
 	}
-	ctx = durable.Context(ctx)
-	var written []marotte.EntryModelSwitched
+	entries, err := bc.chatStore.All(ctx, chatID)
+	if err != nil {
+		slog.Error("read the log before writing the parked model_switched entries", "chat_id", chatID, "error", err)
+		return
+	}
+	logged := make(map[string]bool, len(entries))
+	for i := range entries {
+		logged[entries[i].ID] = true
+	}
+	var written []string
 	for i := range c.ParkedSwitches {
 		sw := c.ParkedSwitches[i]
-		sealed, err := t.Log.ModelSwitched(ctx, &sw)
-		translate.PublishSealed(ctx, broadcastFunc(bc.broadcast), chatID, "", sealed)
-		if err != nil {
-			slog.Error("record the model_switched entry parked before the first turn", "chat_id", chatID, "error", err)
-			break
+		if id := marotte.ParkedSwitchEntryID(sw.ID); !logged[id] {
+			sealed, err := t.Log.ModelSwitchedAs(ctx, id, &sw.EntryModelSwitched)
+			translate.PublishSealed(ctx, broadcastFunc(bc.broadcast), chatID, "", sealed)
+			if err != nil {
+				slog.Error("record the model_switched entry parked before the first turn", "chat_id", chatID, "error", err)
+				break
+			}
 		}
-		written = append(written, sw)
+		written = append(written, sw.ID)
 	}
+	bc.unparkSwitches(ctx, chatID, written)
+}
+
+// unparkSwitches takes the parked rows whose ids are written off chatID's record.
+func (bc *bridgeCoordinator) unparkSwitches(ctx context.Context, chatID marotte.ChatID, written []string) {
 	if len(written) == 0 {
 		return
 	}
-	if _, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
+	if _, err := bc.chatStore.Mutate(durable.Context(ctx), chatID, func(c *marotte.Chat, ex bool) bool {
 		if !ex {
 			return false
 		}
 		n := len(c.ParkedSwitches)
-		c.ParkedSwitches = slices.DeleteFunc(c.ParkedSwitches, func(p marotte.EntryModelSwitched) bool {
-			return slices.Contains(written, p)
+		c.ParkedSwitches = slices.DeleteFunc(c.ParkedSwitches, func(p marotte.ParkedSwitch) bool {
+			return slices.Contains(written, p.ID)
 		})
 		return len(c.ParkedSwitches) != n
 	}); err != nil {
@@ -1959,7 +1996,7 @@ func (bc *bridgeCoordinator) persistModelPick(ctx context.Context, chatID marott
 		slog.Error("switch_model: persist pick", "chat_id", chatID, "error", err)
 		return
 	}
-	bc.rememberPick(ctx, &mv)
+	bc.rememberPick(ctx, chatID, &mv)
 }
 
 // abandonInFlightTurn closes a turn its prompt call could not finish. It waits for no

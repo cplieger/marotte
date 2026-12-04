@@ -79,13 +79,17 @@ func (rt *Runtime) handleConfigTemplate(w http.ResponseWriter, r *http.Request) 
 	// No early return: a template outage still serves the live catalog.
 	out := readTemplate(cctx, u)
 	rt.catalog.setTemplate(out.advertised)
-	modes, models, stamp := rt.catalog.modesModelsStamped()
+	modes, models, stamp, live := rt.catalog.liveStamped()
 	if len(modes) > 0 {
 		out.response.Modes = modes
 	}
 	out.response.Modes = mergeCustomAgents(out.response.Modes, workspaceAgents(cctx, u, rt.lifecycle.workDir))
-	if len(models) > 0 {
-		out.response.Models = models
+	if live {
+		out.response.Models, out.modelOptionPresent = models, true
+		out.response.ModelsAllHidden = len(models) == 0
+		if models == nil {
+			out.response.Models = []marotte.SessionModel{}
+		}
 	}
 	// One read for both lists and their version.
 	stamp.Epoch = rt.Epoch()
@@ -113,13 +117,17 @@ func readTemplate(ctx context.Context, o *engineOwner) *configTemplateAssembly {
 // has no catalog to serve (CatalogReady unmet). The template is read only when no session has
 // reported a live list, since the live one wins.
 func (rt *Runtime) servedModels(ctx context.Context) ([]marotte.SessionModel, bool) {
-	if _, models, _ := rt.catalog.modesModelsStamped(); len(models) > 0 {
+	if _, models, _, live := rt.catalog.liveStamped(); live {
 		return models, true
 	}
 	cctx, cancel := context.WithTimeout(ctx, configTemplateTimeout)
 	defer cancel()
 	read := readTemplate(cctx, rt.engine)
 	rt.catalog.setTemplate(read.advertised)
+	// A session can have advertised its list during the read; the live one wins.
+	if _, models, _, live := rt.catalog.liveStamped(); live {
+		return models, true
+	}
 	out := withCatalogVerdict(read)
 	return out.Models, out.Catalog == marotte.CatalogReady
 }
@@ -135,6 +143,9 @@ func (rt *Runtime) ServedModelIDs(ctx context.Context) ([]string, bool) {
 	defer cancel()
 	out := readTemplate(cctx, rt.engine)
 	rt.catalog.setTemplate(out.advertised)
+	if ids := rt.catalog.servedIDs(); len(ids) > 0 {
+		return ids, true
+	}
 	if withCatalogVerdict(out).Catalog != marotte.CatalogReady {
 		return nil, false
 	}
@@ -247,6 +258,7 @@ func templateToResponse(tpl *kasConfigTemplate) *configTemplateAssembly {
 			out.response.Models = slices.DeleteFunc(slices.Clone(out.advertised), func(m marotte.SessionModel) bool {
 				return modeltext.Hidden(m.Description)
 			})
+			out.response.ModelsAllHidden = len(out.advertised) > 0 && len(out.response.Models) == 0
 		case marotte.ConfigOptionOutputStyle:
 			out.response.OutputStyles = templateOutputStyles(opt.Options)
 		}

@@ -32,7 +32,7 @@ var versionSources = []string{
 	"AppendTextDelta", "AppendThinkingDelta", "AppendToolUseBlock",
 	"TrackFileChanges", "RecordToolStart", "ComputeDuration", "MarkInFlightToolsAborted",
 	"mergeStamped", "snapshotStamped", "pendingSnapshotStamped", "pendingSnapshot",
-	"liveRunRowsStamped", "modesModelsStamped", "listStamped", "statusRowsStamped", "identityProviderStamped",
+	"liveRunRowsStamped", "liveStamped", "listStamped", "statusRowsStamped", "identityProviderStamped",
 	"ListStamped",
 }
 
@@ -41,7 +41,7 @@ var versionSources = []string{
 var mintingBodies = []string{
 	"Mutate", "announceCreated", "publishHeader", "setComposer", "Remove",
 	"mergeStamped", "snapshotStamped", "registry", "statusStamp",
-	"pendingSnapshot", "liveRunRowsStamped", "modesModelsStamped", "mintPending", "statusRowsStamped", "commitLocked",
+	"pendingSnapshot", "liveRunRowsStamped", "liveStamped", "mintPending", "statusRowsStamped", "commitLocked",
 	"commitIdentityProviderLocked", "identityProviderStamped",
 	"clearWaiting", "clear", "setModes", "SetModels",
 	"page", "TurnPage", "stepTurns", "turnRange",

@@ -58,7 +58,7 @@ import { compactionPolicy } from "./context-indicator.js";
 import { onGovernanceChange, paintSettingLocks, writeSwitch } from "./governance.js";
 import { paintOutputStyle, paintOutputStyleHint } from "./output-style.js";
 import { resetAccountUsage } from "./account-usage.js";
-import { getCachedModels } from "./model-list.js";
+import { getCachedModels, getCatalogModelsVersion } from "./model-list.js";
 import { BUS_CATALOG_MODELS, onBus } from "./bus.js";
 import { bindLoadingSpinner } from "./spinner.js";
 
@@ -804,15 +804,29 @@ function paintDefaultModel(): void {
   pin.hidden = file === "";
 }
 
+/** The catalog version the shown verdict was asked against. */
+let defaultModelVerdictVersion = "";
+
 /** Whether the catalog now disagrees with the server's verdict on the saved default: a model judged not offered
- *  that the catalog lists, or one judged offered that a non-empty catalog lacks. */
+ *  that the catalog lists, one judged offered that a non-empty catalog lacks, or a catalog whose version moved since
+ *  the verdict was asked, which a hidden model's entitlement changes without moving the list. */
 function defaultModelVerdictStale(): boolean {
   const { model, unavailable } = defaultModelShown;
   const models = getCachedModels();
-  if (defaultModelPending !== null || model === "" || models.length === 0) {
+  if (defaultModelPending !== null || model === "") {
     return false;
   }
-  return unavailable === models.some((m) => m.model_id === model);
+  // A verdict asked before any catalog had a version is judged by the list alone: asking again on the first catalog
+  // would add a read to every Settings open.
+  const version = getCatalogModelsVersion();
+  if (
+    defaultModelVerdictVersion !== "" &&
+    version !== "" &&
+    version !== defaultModelVerdictVersion
+  ) {
+    return true;
+  }
+  return models.length > 0 && unavailable === models.some((m) => m.model_id === model);
 }
 
 /** Adopt a read's saved default and the workspace's pin, unless a newer read or write superseded it. */
@@ -832,6 +846,7 @@ function adoptDefaultModel(gen: number, payload: KiroSettingsPayload | null): vo
  *  settings_updated or a stream gap, so another tab's change reaches an open page. */
 export function loadDefaultModel(): void {
   const gen = ++defaultModelGen;
+  defaultModelVerdictVersion = getCatalogModelsVersion();
   void apiGet<KiroSettingsPayload>(`/api/kiro-settings?keys=${DEFAULT_MODEL_KEY}`).then(
     (payload) => {
       adoptDefaultModel(gen, payload);
@@ -936,6 +951,7 @@ export function initExperimentalToggles(): void {
   const wanted = [...experimentalFlags.map((flag) => flag.key), DEFAULT_MODEL_KEY].join(",");
   const gen = ++togglesGen;
   const modelGen = ++defaultModelGen;
+  defaultModelVerdictVersion = getCatalogModelsVersion();
   togglesAC?.abort();
   togglesAC = new AbortController();
   const { signal } = togglesAC;

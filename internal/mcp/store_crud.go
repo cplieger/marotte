@@ -527,7 +527,7 @@ func (s *Store) putIdentityProvider(ctx context.Context, in *IdentityProvider) (
 		return &cp, nil
 	}
 	if prev == nil || prevHeld != nil || !sameGrantRecipient(prev, rec) {
-		end, err := s.beginGrantChangeLocked(ctx)
+		end, err := s.beginRecipientChangeLocked(ctx, prev != nil || prevHeld != nil)
 		if err != nil {
 			s.mu.Unlock()
 			return nil, err
@@ -574,6 +574,10 @@ func (s *Store) deleteIdentityProvider(ctx context.Context) error {
 		s.mu.Unlock()
 		return nil
 	}
+	if err := s.signOutEngineLocked(ctx); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	s.identityProvider, s.heldIdentityProvider = nil, nil
 	if err := s.persist(ctx); err != nil {
 		s.identityProvider, s.heldIdentityProvider = prev, prevHeld
@@ -583,6 +587,39 @@ func (s *Store) deleteIdentityProvider(ctx context.Context) error {
 	s.mu.Unlock()
 	slog.Info("mcp: organization identity provider removed")
 	s.notifyChange()
+	return nil
+}
+
+// beginRecipientChangeLocked is beginGrantChangeLocked, then, when a provider was configured or held, the engine's
+// sign-out; a failed sign-out lowers the fence again. Caller holds the write turn and s.mu.
+func (s *Store) beginRecipientChangeLocked(ctx context.Context, hadProvider bool) (end func(), err error) {
+	end, err = s.beginGrantChangeLocked(ctx)
+	if err != nil || !hadProvider {
+		return end, err
+	}
+	if err := s.signOutEngineLocked(ctx); err != nil {
+		end()
+		return nil, err
+	}
+	return end, nil
+}
+
+// signOutEngineLocked ends the running engine's organization session before a provider change is written, with s.mu
+// released for the call: the engine's answers on the way can read the store. The write turn keeps the provider still
+// meanwhile. A refused or unanswered sign-out answers errSessionReset and nothing is written. Caller holds the write
+// turn and s.mu, and holds s.mu again on return.
+func (s *Store) signOutEngineLocked(ctx context.Context) error {
+	signOut := s.signOutIdentityProvider
+	if signOut == nil {
+		return nil
+	}
+	s.mu.Unlock()
+	err := signOut(context.WithoutCancel(ctx))
+	s.mu.Lock()
+	if err != nil {
+		slog.Warn("mcp: the engine did not end its organization session; the provider is unchanged", "error", err)
+		return fmt.Errorf("%w: %w", errSessionReset, err)
+	}
 	return nil
 }
 

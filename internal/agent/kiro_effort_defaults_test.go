@@ -314,7 +314,7 @@ func TestRememberEffort_WritesKiroCLIModelDefaults(t *testing.T) {
 	}
 
 	since := h.bus.fanout.Position().Head
-	h.coord.RememberEffort(t.Context(), "m1", "high")
+	h.coord.RememberEffort(t.Context(), "c1", "m1", "high")
 
 	calls := fake.recorded()
 	if len(calls) != 1 {
@@ -338,7 +338,7 @@ func TestRememberEffort_WritesKiroCLIModelDefaults(t *testing.T) {
 	}
 
 	since = h.bus.fanout.Position().Head
-	h.coord.RememberEffort(t.Context(), "m1", "high")
+	h.coord.RememberEffort(t.Context(), "c1", "m1", "high")
 	if got := len(fake.recorded()); got != 1 {
 		t.Errorf("kiro-cli calls after repeating the saved level = %d, want still 1", got)
 	}
@@ -352,7 +352,7 @@ func TestRememberEffort_SkipsWhatKiroCLIWouldNotSave(t *testing.T) {
 	t.Run("a tier the listed model lacks", func(t *testing.T) {
 		t.Parallel()
 		h, _, _ := rememberFixture(t)
-		h.coord.RememberEffort(t.Context(), "m1", "max")
+		h.coord.RememberEffort(t.Context(), "c1", "m1", "max")
 		if calls := fakeKiroSettingsOf(t, h).recorded(); len(calls) != 0 {
 			t.Errorf("kiro-cli calls = %q, want none", calls)
 		}
@@ -360,7 +360,7 @@ func TestRememberEffort_SkipsWhatKiroCLIWouldNotSave(t *testing.T) {
 	t.Run("an empty model", func(t *testing.T) {
 		t.Parallel()
 		h, _, _ := rememberFixture(t)
-		h.coord.RememberEffort(t.Context(), "", "high")
+		h.coord.RememberEffort(t.Context(), "c1", "", "high")
 		if calls := fakeKiroSettingsOf(t, h).recorded(); len(calls) != 0 {
 			t.Errorf("kiro-cli calls = %q, want none", calls)
 		}
@@ -368,7 +368,7 @@ func TestRememberEffort_SkipsWhatKiroCLIWouldNotSave(t *testing.T) {
 	t.Run("a model with no schema path and no saved leaf", func(t *testing.T) {
 		t.Parallel()
 		h, _, _ := rememberFixture(t)
-		h.coord.RememberEffort(t.Context(), "m3", "high")
+		h.coord.RememberEffort(t.Context(), "c1", "m3", "high")
 		if calls := fakeKiroSettingsOf(t, h).recorded(); len(calls) != 0 {
 			t.Errorf("kiro-cli calls = %q, want none: kiro-cli applies such a level to the session only", calls)
 		}
@@ -383,7 +383,7 @@ func TestRememberEffort_SkipsWhatKiroCLIWouldNotSave(t *testing.T) {
 			t.Parallel()
 			h, configDir, _ := rememberFixture(t)
 			writeKiroCLISettings(t, fixtureKiroSettings(configDir), global)
-			h.coord.RememberEffort(t.Context(), "m1", "high")
+			h.coord.RememberEffort(t.Context(), "c1", "m1", "high")
 			if calls := fakeKiroSettingsOf(t, h).recorded(); len(calls) != 0 {
 				t.Errorf("kiro-cli calls = %q, want none over an unread map", calls)
 			}
@@ -402,7 +402,7 @@ func TestRememberEffort_SkipsWhatKiroCLIWouldNotSave(t *testing.T) {
 		}
 		done := make(chan struct{})
 		go func() {
-			h.coord.RememberEffort(t.Context(), "m1", "high")
+			h.coord.RememberEffort(t.Context(), "c1", "m1", "high")
 			close(done)
 		}()
 		select {
@@ -420,7 +420,7 @@ func TestRememberEffort_SkipsWhatKiroCLIWouldNotSave(t *testing.T) {
 		fake := fakeKiroSettingsOf(t, h)
 		w := &effortDefaultsWriter{run: fake, path: func() string { return "" }}
 		pick := &effortPick{model: "m1", level: "high", schemaPath: "output_config"}
-		if w.remember(t.Context(), h.lifecycle.kiroModelDefaults, pick) {
+		if w.remember(t.Context(), h.lifecycle.kiroModelDefaults, pick) != effortSaveSkipped {
 			t.Error("remember with no kiro-cli path reported a write")
 		}
 		if calls := fake.recorded(); len(calls) != 0 {

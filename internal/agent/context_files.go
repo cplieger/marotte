@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,11 +68,15 @@ func runContextCalls(
 	ctx context.Context, sb *sharedBridge, workDir, subcommand string, calls []contextCall, res *marotte.EditContextResult,
 ) {
 	sessionID := sb.SessionID()
-	if subcommand == marotte.SessionContextRemove && !matchStoredPaths(ctx, sb, sessionID, workDir, calls) {
-		for _, c := range calls {
-			res.Lines[c.line].Message = contextListFailed
+	if subcommand == marotte.SessionContextRemove {
+		matched, ok := matchStoredPaths(ctx, sb, sessionID, workDir, calls, res)
+		if !ok {
+			for _, c := range calls {
+				res.Lines[c.line].Message = contextListFailed
+			}
+			return
 		}
-		return
+		calls = matched
 	}
 	for _, c := range calls {
 		c.params.SessionID = sessionID
@@ -108,31 +113,66 @@ type contextCall struct {
 	line   int
 }
 
+// Lines of a remove matchStoredPaths sends nothing for.
+const (
+	contextRemoveRepeated  = "Not removed again: an earlier line of this change already names this pin."
+	contextRemoveAmbiguous = "Not removed: this chat pins this file under more than one spelling. Name the one /context show lists."
+)
+
 // matchStoredPaths points each remove call at the string the session stored for its path, read from one show: KAS
-// removes by that exact string, and a pin added before marotte resolved paths is stored as typed. A stored string
-// equal to the typed or resolved path wins; else one that resolves to the same path, when only one does. Each stored
-// string is claimed once. A path with no match keeps its resolved path; a failed show answers false.
-func matchStoredPaths(ctx context.Context, sb acpCaller, sessionID marotte.SessionID, workDir string, calls []contextCall) bool {
+// removes by that exact string, and a pin added before marotte resolved paths is stored as typed. The stored strings
+// equal to a line as typed are reserved first, across the whole batch, so a later line resolving to the same file
+// never takes one an earlier line named exactly; a second line naming a reserved string is refused. A line with no
+// exact match takes the one unreserved string that resolves to its path, and is refused when several do. A path with
+// no match keeps its resolved path. It answers the calls to send, the refused lines written into res; a failed show
+// answers false.
+func matchStoredPaths(
+	ctx context.Context, sb acpCaller, sessionID marotte.SessionID, workDir string, calls []contextCall,
+	res *marotte.EditContextResult,
+) ([]contextCall, bool) {
 	r, err := sessionContext(ctx, sb, &marotte.SessionContextParams{SessionID: sessionID, Subcommand: marotte.SessionContextShow})
 	if err != nil || !r.Success {
-		return false
+		return nil, false
 	}
 	pins := storedPins{entries: r.Entries, claimed: make([]bool, len(r.Entries))}
+	exact := make([]int, len(calls))
+	for i := range calls {
+		exact[i] = slices.IndexFunc(r.Entries, func(e marotte.ContextFileEntry) bool { return e.Path == calls[i].typed })
+	}
+	refused := make([]string, len(calls))
+	for i, j := range exact {
+		switch {
+		case j < 0:
+		case pins.claimed[j]:
+			refused[i] = contextRemoveRepeated
+		default:
+			pins.claimed[j] = true
+			calls[i].params.Path = r.Entries[j].Path
+		}
+	}
 	for i := range calls {
 		c := &calls[i]
-		j, ok := pins.pick(func(p string) bool { return p == c.typed })
-		if !ok {
-			j, ok = pins.pick(func(p string) bool { return p == c.params.Path })
+		if exact[i] >= 0 {
+			continue
 		}
-		if !ok {
-			j, ok = pins.pick(func(p string) bool { return workspacePath(workDir, p) == c.params.Path })
-		}
-		if ok {
+		j, n := pins.pick(func(p string) bool { return workspacePath(workDir, p) == c.params.Path })
+		switch {
+		case n > 1:
+			refused[i] = contextRemoveAmbiguous
+		case n == 1:
 			pins.claimed[j] = true
 			c.params.Path = r.Entries[j].Path
 		}
 	}
-	return true
+	sent := calls[:0:0]
+	for i := range calls {
+		if refused[i] != "" {
+			res.Lines[calls[i].line].Message = refused[i]
+			continue
+		}
+		sent = append(sent, calls[i])
+	}
+	return sent, true
 }
 
 // storedPins is one show's pinned entries and which of them a remove has claimed.
@@ -141,19 +181,19 @@ type storedPins struct {
 	claimed []bool
 }
 
-// pick is the one unclaimed entry whose stored string match accepts; none, or more than one, picks nothing.
-func (s storedPins) pick(match func(string) bool) (int, bool) {
-	found := -1
+// pick is the first unclaimed entry whose stored string match accepts, and how many unclaimed entries it accepts.
+func (s storedPins) pick(match func(string) bool) (found, n int) {
+	found = -1
 	for j, e := range s.entries {
 		if s.claimed[j] || !match(e.Path) {
 			continue
 		}
-		if found >= 0 {
-			return -1, false
+		if found < 0 {
+			found = j
 		}
-		found = j
+		n++
 	}
-	return found, found >= 0
+	return found, n
 }
 
 // contextEditCalls is edit's result lines, a refused path's already written, and the calls that answer the rest. Add and

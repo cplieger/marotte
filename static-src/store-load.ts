@@ -806,11 +806,13 @@ async function fetchPage(
   }
   // The byte comparison is the refetch-outcome measurement, bounded by the resident window.
   const heldBefore = beforeTurnID === undefined ? snapshotWindow(session) : "";
+  const runningBefore = beforeTurnID === undefined ? snapshotRunningTurn(session) : "";
   const pageStartsWindow = applyPage(session, page, beforeTurnID !== undefined, heldAtRequest);
   if (beforeTurnID === undefined) {
     const changed = snapshotWindow(session) !== heldBefore;
     reportLoadOutcome(chatID, changed ? "changed" : "unchanged", path);
-    if (changed) {
+    const running = snapshotRunningTurn(session);
+    if (running !== "" && running !== runningBefore) {
       // A same-epoch refetch can land output a stream gap kept from this client: the running turn spoke.
       noteTurnActivity(chatID);
     }
@@ -884,14 +886,36 @@ async function fetchPage(
 function snapshotWindow(session: Session): string {
   const parts: string[] = [];
   for (const id of session.turn_order) {
-    const state = session.turns.get(id);
-    if (state === undefined) {
-      continue;
+    const turn = snapshotTurn(session, id);
+    if (turn !== "") {
+      parts.push(turn);
     }
-    const open = [...state.openEntries.values()].map((o) => `${o.id}@${String(o.n)}`);
-    parts.push(`${id}:${state.entries.map((e) => e.id).join(",")}|${open.join(",")}`);
   }
   return parts.join(";");
+}
+
+/** One held turn's sealed entry ids and open tails with their versions, "" when the store holds no such turn. */
+function snapshotTurn(session: Session, id: string): string {
+  const state = session.turns.get(id);
+  if (state === undefined) {
+    return "";
+  }
+  const open = [...state.openEntries.values()].map((o) => `${o.id}@${String(o.n)}`);
+  return `${id}:${state.entries.map((e) => e.id).join(",")}|${open.join(",")}`;
+}
+
+/** The running turn's snapshot: the newest held turn with no close, "" when none runs. A repair restarts the turn's
+ *  clock only when this moves, so a historical turn's repair or an unrelated window change leaves the clock, and
+ *  progress in an open tail alone restarts it. */
+function snapshotRunningTurn(session: Session): string {
+  for (let i = session.turn_order.length - 1; i >= 0; i--) {
+    const id = session.turn_order[i];
+    const state = id === undefined ? undefined : session.turns.get(id);
+    if (id !== undefined && state !== undefined && state.closeAt === undefined) {
+      return snapshotTurn(session, id);
+    }
+  }
+  return "";
 }
 
 /** The repair reads in flight, one per `(chat, turn)`: a burst of holes on one turn asks once,
@@ -988,6 +1012,7 @@ function applyTurnRange(
     // `insertTurnByOrdinal` below would put it back.
     return;
   }
+  const runningBefore = snapshotRunningTurn(session);
   const held = session.turns.get(turnID);
   const state = held ?? { entries: [], openEntries: new Map<string, OpenEntry>() };
   let applied = 0;
@@ -1016,8 +1041,9 @@ function applyTurnRange(
     insertTurnByOrdinal(session, turnID, state);
   }
   settleWorkflowMessages(turnsInOrder(session.turn_order, session.turns));
-  if (applied > 0) {
-    // Entries past the newest this client held: output the gap kept from it, so the running turn's clock restarts.
+  const running = snapshotRunningTurn(session);
+  if (running !== "" && running !== runningBefore) {
+    // Output the gap kept from this client, sealed or in an open tail, on the running turn: its clock restarts.
     noteTurnActivity(chatID);
   }
   if (applied < entries.length) {

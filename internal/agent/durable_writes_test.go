@@ -38,7 +38,7 @@ type durableSite struct {
 // Sites carrying a conversational record. finalizeTurn is absent: its closers sit below one seam, tested below.
 var durableWriteSites = []durableSite{{
 	file:    "internal/agent/bridge_coord.go",
-	fn:      "flushParkedSwitch",
+	fn:      "unparkSwitches",
 	calls:   []string{"Mutate"},
 	because: "the take-off of a parked switch already written into the turn, whose loss writes it again into the next turn",
 }, {

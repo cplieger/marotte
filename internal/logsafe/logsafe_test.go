@@ -20,6 +20,10 @@ func TestCredentials_RedactsEveryShape(t *testing.T) {
 		{name: "json_document_array_of_objects", in: `[{"token":"S3NT1NEL"},{"note":"keep"}]`, want: `[{"token":"[REDACTED]"},{"note":"keep"}]`},
 		{name: "json_document_string_leaf", in: `{"msg":"Authorization: Bearer S3NT1NEL"}`, want: `{"msg":"Authorization: Bearer [REDACTED]"}`},
 		{name: "json_document_null_kept", in: `{"token":null,"password":""}`, want: `{"token":null,"password":""}`},
+		{
+			name: "json_line_redacted_once_in_text", in: "Cookie: a=S3NT1NEL\n{\"msg\":\"Authorization: Bearer S3NT1NEL\"}\nnext",
+			want: "Cookie: [REDACTED]\n{\"msg\":\"Authorization: Bearer [REDACTED]\"}\nnext",
+		},
 		{name: "json_line_in_text", in: "starting\n  {\"apiKey\": \"S3NT1NEL\"}\ndone", want: "starting\n  {\"apiKey\": \"[REDACTED]\"}\ndone"},
 		{name: "single_quoted", in: `{'x-api-key': 'S3NT1NEL', 'n': 1}`, want: `{'x-api-key': '[REDACTED]', 'n': 1}`},
 		{name: "camel_case_name", in: `{"apiKey":"S3NT1NEL"`, want: `{"apiKey":"[REDACTED]"`},

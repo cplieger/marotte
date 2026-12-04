@@ -680,6 +680,14 @@ func (t *Turn) ModelSwitched(ctx context.Context, p *marotte.EntryModelSwitched)
 	return t.laneless(ctx, marotte.EntryKindModelSwitched, t.mintID(), *p)
 }
 
+// ModelSwitchedAs is ModelSwitched under the caller's entry id, for a row whose write must be recognisable when
+// repeated (marotte.ParkedSwitchEntryID).
+func (t *Turn) ModelSwitchedAs(ctx context.Context, id string, p *marotte.EntryModelSwitched) ([]Sealed, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.laneless(ctx, marotte.EntryKindModelSwitched, id, *p)
+}
+
 // ModelRouted appends KAS's in-turn Auto routing notice at its position in the turn.
 func (t *Turn) ModelRouted(ctx context.Context, p marotte.EntryModelRouted) ([]Sealed, error) {
 	t.mu.Lock()

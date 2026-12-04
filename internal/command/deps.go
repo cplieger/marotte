@@ -789,8 +789,9 @@ type effortRecorder interface {
 	// chat has not chosen, which decides whether a tier pick must turn it back on.
 	ThinkingDefaultOff(model string) bool
 	// RememberEffort saves level as model's kiro-cli per-model default when the
-	// catalog offers model that tier; an empty model saves nothing. A failure only logs.
-	RememberEffort(ctx context.Context, model string, level marotte.EffortLevel)
+	// catalog offers model that tier; an empty model saves nothing. A save that left the default unchanged tells
+	// chatID's user that only the chat took the level.
+	RememberEffort(ctx context.Context, chatID marotte.ChatID, model string, level marotte.EffortLevel)
 }
 
 // modeRecorder is what set_mode needs to leave a transcript record: one write of the mode_switched

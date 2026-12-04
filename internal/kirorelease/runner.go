@@ -2,19 +2,19 @@ package kirorelease
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
 
-	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/procgroup"
 	"github.com/cplieger/marotte/internal/procout"
 )
 
 const (
-	// stderrCap bounds stderr capture in RunStdoutCapped (logged, never returned).
+	// stderrCap bounds stderr capture in RunStdoutCapped (counted in the log, never returned).
 	stderrCap = 32 * 1024
 
 	// outputCap bounds Run's combined capture: a settings write answers a line or two.
@@ -53,7 +53,7 @@ func (r *Runner) command(ctx context.Context, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// Run executes kiro-cli and returns its combined stdout and stderr, the last outputCap bytes of it.
+// Run executes kiro-cli and returns its combined stdout and stderr, the first outputCap bytes of it.
 func (r *Runner) Run(ctx context.Context, args ...string) ([]byte, error) {
 	out := procout.NewBuffer(outputCap)
 	cmd := r.command(ctx, args...)
@@ -63,7 +63,7 @@ func (r *Runner) Run(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 // RunStdoutCapped executes kiro-cli capturing stdout only, stopping at limit bytes and reporting whether it
-// truncated. stderr is captured separately, bounded and logged at Debug, never returned.
+// truncated. stderr is captured separately and bounded; the Debug log gets its byte count, never its text.
 func (r *Runner) RunStdoutCapped(ctx context.Context, limit int, args ...string) (out []byte, truncated bool, err error) {
 	stdout := procout.NewBuffer(limit)
 	stderr := procout.NewBuffer(stderrCap)
@@ -72,7 +72,22 @@ func (r *Runner) RunStdoutCapped(ctx context.Context, limit int, args ...string)
 	cmd.Stderr = stderr
 	err = cmd.Run()
 	if stderr.Len() > 0 {
-		slog.Debug("cli stderr captured", "args", args, "stderr", logsafe.Field(stderr.String()))
+		slog.Debug("cli stderr captured", "command", args[0], "bytes", stderr.Len())
 	}
 	return stdout.Bytes(), stdout.Truncated(), err
+}
+
+// ExitDetail names how a failed run ended from the process state alone (an exit status, a signal, a deadline or a
+// failed start), so a log line can carry it where kiro-cli's own text, which can echo a credential, must not go.
+func ExitDetail(err error) string {
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline exceeded"
+	case errors.As(err, &exit):
+		return exit.String()
+	}
+	return "start failed"
 }

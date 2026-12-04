@@ -166,8 +166,8 @@ func (d *effortDecision) landOn(c *marotte.Chat) {
 }
 
 // rememberPick saves a landed pick as its model's kiro-cli default, as set_effort does.
-func (bc *bridgeCoordinator) rememberPick(ctx context.Context, d *effortDecision) {
+func (bc *bridgeCoordinator) rememberPick(ctx context.Context, chatID marotte.ChatID, d *effortDecision) {
 	if d.seedFor != "" {
-		bc.RememberEffort(ctx, d.seedFor, marotte.EffortLevel(d.pref))
+		bc.RememberEffort(ctx, chatID, d.seedFor, marotte.EffortLevel(d.pref))
 	}
 }

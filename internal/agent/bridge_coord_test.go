@@ -330,7 +330,7 @@ func TestModelDefaults_OneModelsPickDoesNotRetractAnother(t *testing.T) {
 		catalogModel(t, "m1", `{"kiro":{"effortSchemaPath":"output_config","effortLevels":["low","high","max"]}}`),
 	})
 
-	h.coord.RememberEffort(t.Context(), "m1", "high")
+	h.coord.RememberEffort(t.Context(), "c1", "m1", "high")
 
 	for model, want := range map[string]string{"m1": "high", "m2": "low"} {
 		if got := h.lifecycle.kiroModelDefaults.effortFor(model); got != want {
@@ -1603,6 +1603,59 @@ func TestFlushParkedSwitch_WritesARowAnEarlierProcessParked(t *testing.T) {
 	}
 }
 
+// A row whose entry an earlier flush wrote before a crash lost its take-off is taken off without a second entry.
+func TestFlushParkedSwitch_ARowAlreadyWrittenIsNotWrittenAgain(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newRecordingStartHub(t)
+	ctx := t.Context()
+	parked := marotte.EntryModelSwitched{From: "m-default", To: "fake-model", Reason: marotte.ModelSwitchReasonDefaultUnavailable}
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.Model = "A", "fake-model"
+		c.ParkSwitch(&parked)
+		return true
+	})
+	if _, err := h.coord.openTurnNow(ctx, "c1", command.TurnOpen{Source: marotte.TurnSourcePrompt, Prompt: &marotte.EntryPrompt{ID: "m-1", Text: "hi"}}); err != nil {
+		t.Fatalf("openTurn: %v", err)
+	}
+	// The crash: the entry is in the log, and the record still holds the row.
+	c, _ := cs.Get(ctx, "c1")
+	if len(c.ParkedSwitches) != 0 {
+		t.Fatalf("ParkedSwitches after the flush = %+v, want none", c.ParkedSwitches)
+	}
+	id := parkedIDOf(t, cs)
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.ParkedSwitches = append(c.ParkedSwitches, marotte.ParkedSwitch{ID: id, EntryModelSwitched: parked})
+		return true
+	})
+	lc, ok := h.coord.turns.lookup("c1")
+	if !ok {
+		t.Fatal("no chat lifecycle for c1")
+	}
+	lc.mu.Lock()
+	open := lc.own
+	lc.mu.Unlock()
+	h.coord.flushParkedSwitch(ctx, "c1", open)
+
+	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, []marotte.EntryModelSwitched{parked}) {
+		t.Errorf("model_switched entries = %+v, want one %+v", got, parked)
+	}
+	if c, _ := cs.Get(ctx, "c1"); len(c.ParkedSwitches) != 0 {
+		t.Errorf("ParkedSwitches after the repeat = %+v, want none", c.ParkedSwitches)
+	}
+}
+
+// parkedIDOf answers the parked id the log's one parked-switch entry was written under.
+func parkedIDOf(t *testing.T, cs *testChatStore) string {
+	t.Helper()
+	for _, e := range logOf(t, cs, "c1") {
+		if id, ok := strings.CutPrefix(e.ID, marotte.ParkedSwitchEntryID("")); ok {
+			return id
+		}
+	}
+	t.Fatal("no parked-switch entry in the log")
+	return ""
+}
+
 // A withheld model's level and thinking are its own, so the replacement KAS picks is sent neither.
 func TestSessionChoices_AWithheldModelSendsNoLevel(t *testing.T) {
 	t.Parallel()
@@ -1661,6 +1714,63 @@ func TestCommitUnservedModel_KeepsAThinkingPickMadeDuringTheOpen(t *testing.T) {
 
 	if c, _ := cs.Get(ctx, "c1"); c.Model != "fake-model" || c.Thinking != marotte.ThinkingOn {
 		t.Errorf("header = {Model %q, Thinking %q}, want {fake-model, on}", c.Model, c.Thinking)
+	}
+}
+
+// Picks of on then off during the open end on off: the hold took the old off, so the commit tells the final off,
+// equal to it, from no pick. With no pick the same-model commit and a failed open's restore put the old choice back.
+func TestCommitUnservedModel_TellsAPickEqualToTheHeldChoiceFromNoPick(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newRecordingStartHub(t)
+	ctx := t.Context()
+	seed := func() {
+		_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+			c.Name, c.Model, c.Thinking = "A", "m-a", marotte.ThinkingOff
+			return true
+		})
+	}
+	pick := func(choice string) {
+		_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.Thinking = choice; return true })
+	}
+
+	seed()
+	held := h.coord.holdUnservedModel(ctx, "c1", "m-a", marotte.ModelSwitchReasonUnavailable)
+	pick(marotte.ThinkingOn)
+	pick(marotte.ThinkingOff)
+	h.coord.commitUnservedModel(ctx, "c1", held, "m-b")
+	if c, _ := cs.Get(ctx, "c1"); c.Model != "m-b" || c.Thinking != marotte.ThinkingOff {
+		t.Errorf("after on, off: header = {Model %q, Thinking %q}, want {m-b, off}", c.Model, c.Thinking)
+	}
+
+	seed()
+	held = h.coord.holdUnservedModel(ctx, "c1", "m-a", marotte.ModelSwitchReasonUnavailable)
+	h.coord.commitUnservedModel(ctx, "c1", held, "m-b")
+	if c, _ := cs.Get(ctx, "c1"); c.Thinking != "" {
+		t.Errorf("no pick, another model: Thinking = %q, want cleared", c.Thinking)
+	}
+
+	seed()
+	held = h.coord.holdUnservedModel(ctx, "c1", "m-a", marotte.ModelSwitchReasonUnavailable)
+	h.coord.commitUnservedModel(ctx, "c1", held, "m-a")
+	if c, _ := cs.Get(ctx, "c1"); c.Model != "m-a" || c.Thinking != marotte.ThinkingOff {
+		t.Errorf("no pick, same model: header = {Model %q, Thinking %q}, want {m-a, off}", c.Model, c.Thinking)
+	}
+
+	seed()
+	held = h.coord.holdUnservedModel(ctx, "c1", "m-a", marotte.ModelSwitchReasonUnavailable)
+	h.coord.restoreUnservedModel(ctx, "c1", held)
+	if c, _ := cs.Get(ctx, "c1"); c.Model != "m-a" || c.Thinking != marotte.ThinkingOff {
+		t.Errorf("failed open: header = {Model %q, Thinking %q}, want {m-a, off}", c.Model, c.Thinking)
+	}
+
+	seed()
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.ServedModelIDs = []string{"m-b"}; return true })
+	var dropped unservedSelection
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { dropped = dropUnservedModel(c); return true })
+	pick(marotte.ThinkingOff)
+	h.coord.commitUnservedModel(ctx, "c1", dropped, "m-b")
+	if c, _ := cs.Get(ctx, "c1"); c.Model != "m-b" || c.Thinking != marotte.ThinkingOff {
+		t.Errorf("load-dropped, off picked: header = {Model %q, Thinking %q}, want {m-b, off}", c.Model, c.Thinking)
 	}
 }
 

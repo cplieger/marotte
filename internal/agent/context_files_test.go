@@ -176,6 +176,50 @@ func TestEditContext_RemoveTellsTwoSpellingsApart(t *testing.T) {
 	}
 }
 
+// With a pin stored under two spellings, a line naming neither exactly is refused rather than guessed, and a batch
+// naming one spelling twice removes it once and never falls through to the other.
+func TestEditContext_RemoveRefusesAGuessAndARepeat(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		remove []string
+		want   []string
+		kept   []string
+	}{
+		{"a third spelling", []string{"./docs/a.md"}, []string{contextRemoveAmbiguous}, []string{"docs/a.md", "/tmp/work/docs/a.md"}},
+		{
+			"one spelling twice",
+			[]string{"/tmp/work/docs/a.md", "/tmp/work/docs/a.md"},
+			[]string{"Removed '/tmp/work/docs/a.md' from context", contextRemoveRepeated},
+			[]string{"docs/a.md"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			br := newFakeBridge()
+			contextStore(br, "docs/a.md", "/tmp/work/docs/a.md")
+			h, cs := botRuntime(t, br)
+			seedModeChat(t, cs, "c1", false, true)
+
+			res := editContext(t, h, marotte.EditContextCommand{Subcommand: "remove", Paths: tc.remove})
+			shown := editContext(t, h, marotte.EditContextCommand{Subcommand: "show"})
+
+			for i, want := range tc.want {
+				if i >= len(res.Lines) || res.Lines[i].Message != want {
+					t.Errorf("lines = %+v, want %q at %d", res.Lines, want, i)
+				}
+			}
+			var kept []string
+			for _, e := range shown.Entries {
+				kept = append(kept, e.Path)
+			}
+			slices.Sort(kept)
+			want := slices.Sorted(slices.Values(tc.kept))
+			if !slices.Equal(kept, want) {
+				t.Errorf("pins left = %v, want %v", kept, want)
+			}
+		})
+	}
+}
+
 // A remove whose list read fails sends nothing and says so, never a guessed spelling.
 func TestEditContext_RemoveAfterAFailedListSendsNothing(t *testing.T) {
 	br := newFakeBridge()

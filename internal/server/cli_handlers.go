@@ -7,7 +7,6 @@ import (
 	"maps"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/cplieger/go/httpserver"
@@ -45,11 +44,11 @@ func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), s.cliTimeouts.Diagnostics)
 	defer cancel()
-	// STDOUT only (stderr is logged) and capped so a runaway dump cannot bloat the response.
+	// STDOUT only (stderr is counted in the log) and capped so a runaway dump cannot bloat the response.
 	out, truncated, err := s.cliRunner.RunStdoutCapped(ctx, diagnosticsMaxBytes, "diagnostic", "--force", "--format", "json-pretty")
 	if err != nil {
 		// 502, not 200-with-an-error-body: the client's action framework classifies by STATUS.
-		slog.Warn("diagnostics: kiro-cli exec failed", "error", logsafe.Field(err.Error()))
+		slog.Warn("diagnostics: kiro-cli exec failed", "exit", kirorelease.ExitDetail(err))
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
 			httpreply.ErrorJSON("diagnostic command failed"))
 		return
@@ -75,8 +74,9 @@ func (s *Server) handleKiroSettings(w http.ResponseWriter, r *http.Request) {
 // readKiroSettings answers GET /api/kiro-settings?keys=a,b,c (every allowlisted key when
 // absent) as {"settings": {key: value}} from the cached `settings list` document, plus
 // {"pinned": {key: file}} for a requested key the workspace's own settings file decides. A key
-// the document omits is unset and answers "", rendered as the default, as does every key when
-// kiro-cli cannot list.
+// the document omits is unset and answers "", rendered as the default. When kiro-cli cannot list,
+// the answer is a 502: an empty document would read as every key unset, and the page would paint
+// defaults over values it showed before.
 func (s *Server) readKiroSettings(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if unknownKiroSettingsQuery(q) {
@@ -89,6 +89,10 @@ func (s *Server) readKiroSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	listed := s.cachedKiroSettings(r.Context())
+	if listed == nil {
+		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("kiro-cli could not list its settings."))
+		return
+	}
 	out := make(map[string]string, len(keys))
 	for _, key := range keys {
 		out[key] = listed[key]
@@ -153,7 +157,7 @@ func (s *Server) overlayHeldKiroPrefs(ctx context.Context, out map[string]string
 func (s *Server) readKiroSettingsList(ctx context.Context) map[string]string {
 	out, truncated, err := s.cliRunner.RunStdoutCapped(ctx, settingsListMaxBytes, settingsListArgs...)
 	if err != nil {
-		slog.Debug("kiro-cli settings list failed", "error", logsafe.Field(err.Error()))
+		slog.Debug("kiro-cli settings list failed", "exit", kirorelease.ExitDetail(err))
 		return nil
 	}
 	if truncated {
@@ -292,10 +296,10 @@ func (s *Server) refusedModelWrite(ctx context.Context, w http.ResponseWriter, v
 }
 
 // refuseKiroSettingsWrite answers a failed kiro-cli settings write with a fixed sentence naming key. kiro-cli's own
-// output, which can echo the value, is logged at Debug only: neither the browser nor the default log reads it.
+// output can echo the value, so no log level gets it: the log carries the exit and the output's byte count.
 func refuseKiroSettingsWrite(w http.ResponseWriter, key string, out []byte, err error) {
-	slog.Warn("kiro-cli settings write refused", "key", logsafe.Field(key), "error", logsafe.Field(err.Error()))
-	slog.Debug("kiro-cli settings write output", "key", logsafe.Field(key), "output", logsafe.Field(strings.TrimSpace(string(out))))
+	slog.Warn("kiro-cli settings write refused", "key", logsafe.Field(key),
+		"exit", kirorelease.ExitDetail(err), "output_bytes", len(out))
 	httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("kiro-cli could not save "+key+"."))
 }
 

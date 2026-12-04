@@ -616,6 +616,30 @@ func TestWriteCmdResult_ScrubsPrivateHeaders(t *testing.T) {
 	}
 }
 
+// A failed git show answers show_failed with git's own text redacted: a credential URL, a token and a private header
+// planted in its stderr reach neither the detail nor the body.
+func TestHandleShow_AFailedShowRedactsItsDetail(t *testing.T) {
+	const token, header, userinfo = "f41l3dsh0wt0k3n", "sh0whe4d3rs3cr3t", "us3r:pa55w0rd"
+	work := t.TempDir()
+	stageFakeGit(t, `echo "fatal: unable to read https://`+userinfo+`@example.com/r.git" >&2
+echo "remote: retry with token=`+token+`" >&2
+echo "< x-api-key: `+header+`" >&2
+exit 1`)
+	h := newTestHandler(t, work)
+	rec := httptest.NewRecorder()
+	h.handleShow(rec, httptest.NewRequest(http.MethodGet, "/api/git/show?repo=.&path=a.txt", nil))
+
+	body := rec.Body.String()
+	if !strings.Contains(body, string(kindShowFailed)) || !strings.Contains(body, "unable to read") {
+		t.Fatalf("body = %s, want show_failed carrying git's redacted text", body)
+	}
+	for _, secret := range []string{token, header, "pa55w0rd"} {
+		if strings.Contains(body, secret) {
+			t.Errorf("body %s holds %q", body, secret)
+		}
+	}
+}
+
 // TestGitExec_ScrubsInheritedEnv pins gitExec's env scrub and its cmdline -c hardening against
 // prompt hijacking and runtime gitconfig injection.
 func TestGitExec_ScrubsInheritedEnv(t *testing.T) {
@@ -1160,7 +1184,8 @@ mkdir -p loki/.git`, 0)
 	}
 }
 
-// A streamed progress frame passes the same redaction as the final envelope.
+// A streamed progress frame carries only the percent: a remote's line, which can hold a cookie or a value whose key
+// was on the line before, never reaches the browser.
 func TestHandleClone_ProgressFrameScrubsPrivateHeaders(t *testing.T) {
 	prevInterval := progressInterval
 	progressInterval = 0
@@ -1168,6 +1193,7 @@ func TestHandleClone_ProgressFrameScrubsPrivateHeaders(t *testing.T) {
 	const secret = "pr0gr3sss3nt1n3l"
 	work := t.TempDir()
 	stageFakeGitExiting(t, `echo 'remote: Cookie: sid=`+secret+`' >&2
+printf '"Set-Cookie": [\n  "`+secret+`"\nReceiving objects: 7%% `+secret+`\n' >&2
 mkdir -p loki/.git`, 0)
 	h := newTestHandler(t, work)
 
@@ -1176,9 +1202,9 @@ mkdir -p loki/.git`, 0)
 	rec := httptest.NewRecorder()
 	h.handleClone(rec, req)
 
-	first, _, _ := strings.Cut(rec.Body.String(), "\n")
-	if !strings.Contains(first, `"progress"`) || !strings.Contains(first, "Cookie: [REDACTED]") {
-		t.Errorf("first line = %q, want the progress frame with the cookie redacted", first)
+	lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n")
+	if len(lines) < 5 || lines[0] != `{"progress":""}` || lines[3] != `{"progress":"7%"}` {
+		t.Errorf("stream = %q, want an empty progress frame per line without a percent, then {\"progress\":\"7%%\"}", lines)
 	}
 	if strings.Contains(rec.Body.String(), secret) {
 		t.Errorf("stream %q leaked the cookie", rec.Body.String())

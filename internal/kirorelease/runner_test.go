@@ -68,7 +68,7 @@ func TestRunner_RunStdoutCapped_Truncates(t *testing.T) {
 	}
 }
 
-// Run keeps at most outputCap bytes of a command's combined output.
+// Run keeps the first outputCap bytes of a command's combined output: a byte written after the cap is gone.
 func TestRunner_Run_CapsTheOutput(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -79,8 +79,8 @@ func TestRunner_Run_CapsTheOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if len(out) != outputCap {
-		t.Errorf("len(out) = %d, want %d", len(out), outputCap)
+	if len(out) != outputCap || bytes.Contains(out, []byte("E")) {
+		t.Errorf("len(out) = %d, holds the late E %v; want the first %d bytes only", len(out), bytes.Contains(out, []byte("E")), outputCap)
 	}
 }
 
@@ -93,13 +93,13 @@ func TestRunner_RunStdoutCapped_LogsCapturedStderr(t *testing.T) {
 	}
 	r := &Runner{Path: func() string { return sh }}
 
-	t.Run("stderr_is_logged", func(t *testing.T) {
+	t.Run("stderr_is_counted_never_logged", func(t *testing.T) {
 		logs := captureLogs(t)
 		if _, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", "printf OUT; printf ERRLINE 1>&2"); err != nil {
 			t.Fatalf("RunStdoutCapped: %v", err)
 		}
-		if !strings.Contains(logs.String(), "ERRLINE") {
-			t.Errorf("captured stderr never reached the log:\n%s", logs.String())
+		if !strings.Contains(logs.String(), "bytes=7") || strings.Contains(logs.String(), "ERRLINE") {
+			t.Errorf("log = %s, want stderr's byte count and none of its text", logs.String())
 		}
 	})
 

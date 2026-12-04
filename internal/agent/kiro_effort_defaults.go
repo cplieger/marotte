@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
@@ -224,10 +225,26 @@ type effortDefaultsWriter struct {
 	mu sync.Mutex
 }
 
-// remember saves pick, reporting whether kiro-cli wrote a changed map. A failure only logs.
-func (w *effortDefaultsWriter) remember(ctx context.Context, fields modelDefaultsFields, pick *effortPick) bool {
+// effortSave is how a pick's default save ended.
+type effortSave int
+
+const (
+	// effortSaveSkipped: no kiro-cli to write with, or no level to save.
+	effortSaveSkipped effortSave = iota
+	// effortSaveUnchanged: the saved map already held the level.
+	effortSaveUnchanged
+	// effortSaveWritten: kiro-cli wrote the changed map.
+	effortSaveWritten
+	// effortSaveChatOnly: the model names no effort path to save under, so only the chat took the level.
+	effortSaveChatOnly
+	// effortSaveFailed: the saved map could not be read or kiro-cli refused the write; only the chat took the level.
+	effortSaveFailed
+)
+
+// remember saves pick and answers how the save ended. A failure logs, and the caller tells the user.
+func (w *effortDefaultsWriter) remember(ctx context.Context, fields modelDefaultsFields, pick *effortPick) effortSave {
 	if w == nil || w.run == nil || w.path == nil || w.path() == "" {
-		return false
+		return effortSaveSkipped
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -244,29 +261,29 @@ func (w *effortDefaultsWriter) remember(ctx context.Context, fields modelDefault
 	if err != nil {
 		slog.Warn("effort default not saved: kiro-cli's saved defaults could not be read", "model", pick.model,
 			"level", pick.level, "error", logsafe.Field(err.Error()))
-		return false
+		return effortSaveFailed
 	}
 	path := pick.leafPath(global[pick.model])
 	if path == "" {
 		slog.Debug("effort default not saved: the model names no effort path", "model", pick.model, "level", pick.level)
-		return false
+		return effortSaveChatOnly
 	}
 	merged, changed := mergeEffortDefault(global, pick, path)
 	if !changed {
-		return false
+		return effortSaveUnchanged
 	}
 	value, err := json.Marshal(merged)
 	if err != nil {
-		return false
+		return effortSaveFailed
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), effortWriteTimeout)
 	defer cancel()
 	if out, err := w.run.Run(ctx, "settings", "--global", kiroModelDefaultsKey, string(value)); err != nil {
-		slog.Warn("effort default not saved", "model", pick.model, "level", pick.level, "error", logsafe.Field(err.Error()))
-		slog.Debug("effort default write output", "model", pick.model, "output", logsafe.Field(string(out)))
-		return false
+		slog.Warn("effort default not saved", "model", pick.model, "level", pick.level,
+			"exit", kirorelease.ExitDetail(err), "output_bytes", len(out))
+		return effortSaveFailed
 	}
-	return true
+	return effortSaveWritten
 }
 
 // EffortDefaults is kiro-cli's saved effort level per model, workspace file over global.
@@ -275,8 +292,9 @@ func (st *Settings) EffortDefaults() map[string]string {
 }
 
 // RememberEffort saves level as model's kiro-cli default when the catalog offers it the tier, and announces the
-// change. An empty model saves nothing.
-func (bc *bridgeCoordinator) RememberEffort(ctx context.Context, model string, level marotte.EffortLevel) {
+// change. An empty model saves nothing. A save that left the default as it was, the model naming no effort path or
+// kiro-cli refusing the write, tells chatID's user that only the chat took the level, as kiro-cli's picker does.
+func (bc *bridgeCoordinator) RememberEffort(ctx context.Context, chatID marotte.ChatID, model string, level marotte.EffortLevel) {
 	if model == "" {
 		return
 	}
@@ -287,7 +305,21 @@ func (bc *bridgeCoordinator) RememberEffort(ctx context.Context, model string, l
 		model: model, level: string(level), schemaPath: bc.catalog.effortSchemaPathOf(model),
 		toggleable: bc.catalog.thinkingToggleable(model), defaultOff: bc.catalog.thinkingDefaultOff(model),
 	}
-	if bc.lifecycle.effortDefaults.remember(ctx, bc.lifecycle.kiroModelDefaults, pick) {
+	var message string
+	switch bc.lifecycle.effortDefaults.remember(ctx, bc.lifecycle.kiroModelDefaults, pick) {
+	case effortSaveWritten:
 		settings.Announce(ctx, bc.lifecycle.configDir, bc.broadcast)
+		return
+	case effortSaveChatOnly:
+		message = "This chat uses " + string(level) + ". Kiro has no saved default for " + model +
+			"'s effort, so new chats keep theirs."
+	case effortSaveFailed:
+		message = "This chat uses " + string(level) + ", but Kiro could not save it as " + model +
+			"'s default, so new chats keep the previous one."
+	default:
+		return
 	}
+	bc.broadcast(ctx, marotte.NewEvent(marotte.EventError, chatID, marotte.ErrorPayload{
+		Code: marotte.ErrCodeEffortDefaultNotSaved, Message: message,
+	}))
 }

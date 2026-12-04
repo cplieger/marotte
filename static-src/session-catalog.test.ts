@@ -159,6 +159,14 @@ describe("the one catalog reader", () => {
     expect(mockSetCatalogModels).not.toHaveBeenCalled();
   });
 
+  it("replaces the model list with an empty one when the server says every model is hidden", async () => {
+    reply = catalog({ models_all_hidden: true });
+
+    await fetchCatalog();
+
+    expect(mockSetCatalogModels).toHaveBeenCalledWith([], "");
+  });
+
   it("hands the served output styles to the Settings select, and never an empty list", async () => {
     const styles = [{ id: "learning", name: "Learning", description: "Leaves code for you." }];
     reply = catalog({ output_styles: styles });

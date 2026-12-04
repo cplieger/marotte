@@ -247,7 +247,7 @@ func (d *benchDeps) PersistEffortChange(_ context.Context, chatID marotte.ChatID
 
 func (d *benchDeps) ThinkingDefaultOff(model string) bool { return d.thinkingDefaultOff[model] }
 
-func (d *benchDeps) RememberEffort(_ context.Context, model string, level marotte.EffortLevel) {
+func (d *benchDeps) RememberEffort(_ context.Context, _ marotte.ChatID, model string, level marotte.EffortLevel) {
 	d.remembered = append(d.remembered, effortRecord{model: model, level: level})
 }
 

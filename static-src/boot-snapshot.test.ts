@@ -294,6 +294,39 @@ describe("readBootSnapshot", () => {
     expect(await readBootSnapshot()).toBeNull();
   });
 
+  // An older tab holding version 1 open blocks the upgrade: the boot read skips the hint, and once that tab lets go
+  // the same page's connection opens, so a later read sees what was written.
+  it("skips the hint while an older tab blocks the upgrade, then uses the connection once it lets go", async () => {
+    _resetForTest();
+    await new Promise<void>((resolve, reject) => {
+      const del = indexedDB.deleteDatabase(DB_NAME);
+      del.onsuccess = () => {
+        resolve();
+      };
+      del.onerror = () => {
+        reject(new Error("delete failed"));
+      };
+    });
+    const v1 = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        req.result.createObjectStore(STORE_NAME);
+      };
+      req.onsuccess = () => {
+        resolve(req.result);
+      };
+      req.onerror = () => {
+        reject(new Error("open failed"));
+      };
+    });
+
+    expect(await readBootSnapshot()).toBeNull();
+
+    v1.close();
+    await plantRecord({ tabs: [chatTab("t1", "c1")], chats: [snapChat("c1")], window: null });
+    expect((await readBootSnapshot())?.chats).toHaveLength(1);
+  });
+
   it("resolves null when this screen has never been captured", async () => {
     expect(await readBootSnapshot()).toBeNull();
   });

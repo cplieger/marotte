@@ -38,20 +38,24 @@ type configStanding struct {
 	lstat     func(name string) (fs.FileInfo, error)
 	now       func() time.Time
 	errors    map[string]agentLoadError
-	loadedAt  time.Time
-	scope     string
-	standing  []marotte.ConfigStanding
-	loaded    []string
-	mu        sync.Mutex
-	running   bool
-	again     bool
+	// retryTimer is the one owed retry's timer, nil when none is armed, and retryGen the generation it fires for:
+	// any read requested since supersedes it, so an outage keeps one retry chain.
+	retryTimer *time.Timer `wiring:"optional"`
+	loadedAt   time.Time
+	scope      string
+	standing   []marotte.ConfigStanding
+	loaded     []string
+	// retry is the delay of the next owed retry, 0 after a read that landed; retryMin and retryMax bound it.
+	retry, retryMin, retryMax time.Duration
+	retryGen                  uint64
+	mu                        sync.Mutex
+	running                   bool
+	again                     bool
 	// scanned is a KAS rescan announced since the last read began: that read publishes even when nothing moved,
 	// because its newer read_at is what judges a file edited since the previous read.
 	scanned bool
 	// loadedKnown is false until a read decoded, so an empty loaded set is never mistaken for "nothing loaded".
 	loadedKnown bool
-	// retry is the delay of the next owed retry, 0 after a read that landed; retryMin and retryMax bound it.
-	retry, retryMin, retryMax time.Duration
 }
 
 // agentLoadError is one cached load error with the file's size and mtime when it was reported.
@@ -79,9 +83,11 @@ func (c *configStanding) scanMoved() {
 	c.refetchSoon()
 }
 
-// refetchSoon coalesces standing reads: one in flight, at most one more queued.
+// refetchSoon coalesces standing reads: one in flight, at most one more queued. It supersedes an armed retry: the
+// read it requests owes its own if it fails.
 func (c *configStanding) refetchSoon() {
 	c.mu.Lock()
+	c.cancelRetryLocked()
 	if c.running {
 		c.again = true
 		c.mu.Unlock()
@@ -109,13 +115,41 @@ func (c *configStanding) refetchLoop() {
 			delay, owed := c.nextRetryLocked(landed)
 			c.mu.Unlock()
 			if owed && ctx.Err() == nil {
-				c.lifetime.afterUnlessDraining(delay, c.refetchSoon)
+				c.armRetry(delay)
 			}
 			return
 		}
 		c.again = false
 		c.mu.Unlock()
 	}
+}
+
+// armRetry arms the owed retry after delay, unless a read requested meanwhile superseded it.
+func (c *configStanding) armRetry(delay time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.running || c.retryTimer != nil {
+		return
+	}
+	gen := c.retryGen
+	c.retryTimer = c.lifetime.afterUnlessDraining(delay, func() {
+		c.mu.Lock()
+		current := gen == c.retryGen
+		c.mu.Unlock()
+		if current {
+			c.refetchSoon()
+		}
+	})
+}
+
+// cancelRetryLocked stops the armed retry and retires its generation, so one already firing does nothing. Caller
+// holds mu.
+func (c *configStanding) cancelRetryLocked() {
+	if c.retryTimer != nil {
+		c.retryTimer.Stop()
+		c.retryTimer = nil
+	}
+	c.retryGen++
 }
 
 // nextRetryLocked is the delay of the retry a failed read owes when an announced rescan is still unpublished, and

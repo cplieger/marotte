@@ -197,6 +197,8 @@ type Store struct {
 	// beginIdentityProviderChange deletes every stored organization session and fences it until the returned end;
 	// nil leaves them.
 	beginIdentityProviderChange func(context.Context) (func(), error)
+	// signOutIdentityProvider ends the running engine's organization session; nil when there is none to end.
+	signOutIdentityProvider func(context.Context) error
 	// identityProviderStatus answers the organization sign-in's live status; nil serves a zero one.
 	identityProviderStatus IdentityProviderStatusFunc
 	path                   string
@@ -332,6 +334,15 @@ func (s *Store) SetOnChange(fn func(context.Context)) {
 func (s *Store) SetIdentityProviderChange(fn func(context.Context) (end func(), err error)) {
 	s.mu.Lock()
 	s.beginIdentityProviderChange = fn
+	s.mu.Unlock()
+}
+
+// SetIdentityProviderSignOut installs what ends the running engine's organization session, run after the stored one
+// is deleted and before a provider change is written: KAS keeps a live session across an in-place reload, and an
+// endpoint-only edit would hand its token to the new endpoint.
+func (s *Store) SetIdentityProviderSignOut(fn func(context.Context) error) {
+	s.mu.Lock()
+	s.signOutIdentityProvider = fn
 	s.mu.Unlock()
 }
 

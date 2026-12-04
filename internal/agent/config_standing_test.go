@@ -214,6 +214,31 @@ func TestConfigStanding_AFailedAnnouncedRescanRetriesUntilItLands(t *testing.T) 
 	}
 }
 
+// A second failed read before the first's retry fires supersedes that retry, and a recovery before it would have
+// fired leaves no retry behind: an outage keeps one retry chain.
+func TestConfigStanding_ARetrySupersededByAFreshReadNeverFires(t *testing.T) {
+	t.Parallel()
+	f := newStandingFixture(t)
+	f.c.retryMin, f.c.retryMax = 50*time.Millisecond, 50*time.Millisecond
+	f.mu.Lock()
+	f.fail = errors.New("timed out")
+	f.mu.Unlock()
+	f.c.scanMoved()
+	f.lt.inflight.Wait()
+	f.c.scanMoved()
+	f.lt.inflight.Wait()
+	f.mu.Lock()
+	f.fail = nil
+	f.mu.Unlock()
+	f.answer(standingReply())
+	f.refetch()
+	n := f.fetches.Load()
+	time.Sleep(150 * time.Millisecond)
+	if got := f.fetches.Load(); n != 3 || got != n {
+		t.Errorf("fetches = %d after two failures and a recovery, then %d, want 3 and no more", n, got)
+	}
+}
+
 // A failed read with no announced rescan owes nothing, so it schedules no retry.
 func TestConfigStanding_AFailedUnannouncedReadSchedulesNoRetry(t *testing.T) {
 	t.Parallel()

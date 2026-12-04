@@ -31,6 +31,10 @@ interface SlotState {
   fadeTimer: ReturnType<typeof setTimeout> | undefined;
   hideTimer: ReturnType<typeof setTimeout> | undefined;
   pendingSuccessTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The pending write of a paint's words, while the slot is too newly revealed to announce them. */
+  wordsTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When a slot revealed from hidden may first take words, or 0. */
+  announceAt: number;
   /** When this slot last painted a ✗, or 0. Drives the credit above. */
   lastErrorAt: number;
 }
@@ -46,6 +50,8 @@ function stateOf(target: HTMLElement): SlotState {
       fadeTimer: undefined,
       hideTimer: undefined,
       pendingSuccessTimer: undefined,
+      wordsTimer: undefined,
+      announceAt: 0,
       lastErrorAt: 0,
     };
     slotStates.set(target, s);
@@ -74,26 +80,36 @@ function clearTimers(s: SlotState): void {
   clearTimeout(s.fadeTimer);
   clearTimeout(s.hideTimer);
   clearTimeout(s.pendingSuccessTimer);
+  clearTimeout(s.wordsTimer);
   s.fadeTimer = undefined;
   s.hideTimer = undefined;
   s.pendingSuccessTimer = undefined;
+  s.wordsTimer = undefined;
 }
 
-/** face with the words a screen reader announces for it, in the slot's live region. A slot revealed from hidden gets
- *  its words ANNOUNCE_DELAY_MS later; a later paint replaces them, so a late write of superseded words lands nowhere. */
-function paint(target: HTMLElement, face: Node, words: string): void {
+/** face with the words a screen reader announces for it, in the slot's live region. A slot revealed from hidden takes
+ *  words only ANNOUNCE_DELAY_MS after the reveal, every paint in that window included, and each paint drops the words
+ *  an earlier one still had pending, so they land in the span on screen. */
+function paint(target: HTMLElement, s: SlotState, face: Node, words: string): void {
   const said = document.createElement("span");
   said.className = "sr-only";
-  const revealed = target.classList.contains("hidden");
+  const now = Date.now();
+  if (target.classList.contains("hidden")) {
+    s.announceAt = now + ANNOUNCE_DELAY_MS;
+  }
   target.classList.remove("hidden", "fade-out");
   target.replaceChildren(face, said);
-  if (!revealed) {
+  clearTimeout(s.wordsTimer);
+  s.wordsTimer = undefined;
+  const wait = s.announceAt - now;
+  if (wait <= 0) {
     said.textContent = words;
     return;
   }
-  setTimeout(() => {
+  s.wordsTimer = setTimeout(() => {
+    s.wordsTimer = undefined;
     said.textContent = words;
-  }, ANNOUNCE_DELAY_MS);
+  }, wait);
 }
 
 /** Paint a settled face, then fade it out after `holdMs`. */
@@ -105,7 +121,7 @@ function settle(
   holdMs: number,
 ): void {
   clearTimers(s);
-  paint(target, face, words);
+  paint(target, s, face, words);
   s.fadeTimer = setTimeout(() => {
     s.fadeTimer = undefined;
     target.classList.add("fade-out");
@@ -128,7 +144,7 @@ export function showSaving(keys: SaveKeys): void {
     // A new write for this setting supersedes the last error, so it no longer holds the next
     // success back: the spinner already says something changed.
     s.lastErrorAt = 0;
-    paint(target, spinnerEl(), "Saving");
+    paint(target, s, spinnerEl(), "Saving");
   }
 }
 

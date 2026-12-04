@@ -2930,38 +2930,44 @@ func TestForwardStderr_TruncatesOneLineAndContinues(t *testing.T) {
 
 	b.forwardStderr(strings.NewReader(first + "\nsecond line\n"))
 
-	lines := logs.AttrValuesExact("kiro-cli stderr", "line")
-	if len(lines) != 2 {
-		t.Fatalf("forwardStderr logged %d lines, want 2", len(lines))
+	sizes := logs.AttrValuesExact("kiro-cli stderr", "bytes")
+	if len(sizes) != 2 {
+		t.Fatalf("forwardStderr logged %d records, want 2", len(sizes))
 	}
-	const marker = "... [truncated]"
-	if len(lines[0]) > stderrLineCap || !strings.HasSuffix(lines[0], marker) {
-		t.Errorf("first forwarded line has length %d and suffix %q, want at most %d bytes ending in %q",
-			len(lines[0]), lines[0][max(0, len(lines[0])-len(marker)):], stderrLineCap, marker)
+	if sizes[0] != strconv.Itoa(stderrLineCap+128) || sizes[1] != "11" {
+		t.Errorf("logged byte counts = %v, want [%d 11]", sizes, stderrLineCap+128)
 	}
-	if lines[1] != "second line" {
-		t.Errorf("second forwarded line = %q, want %q", lines[1], "second line")
+	if got := logs.AttrValuesExact("kiro-cli stderr", "truncated"); len(got) != 2 || got[0] != "true" || got[1] != "false" {
+		t.Errorf("logged truncated flags = %v, want [true false]", got)
 	}
 }
 
-// The operator log keeps kiro-cli's stderr line with its credentials redacted.
-func TestForwardStderr_RedactsCredentialsInTheLog(t *testing.T) {
+// The operator log gets a fixed record per stderr line, never its text: a value on the line after its key and a URL
+// cut at the cap both lose what a redactor needs to recognise them.
+func TestForwardStderr_LogsNoStderrText(t *testing.T) {
 	logs := capture.Default(t)
 	b := NewEngine("/nonexistent", "/work")
 	b.lifecycleCtx = t.Context()
+	cut := "fetch https://user:" + strings.Repeat("c", stderrLineCap) + "@host/x\n"
 
 	b.forwardStderr(strings.NewReader(`error {"x-api-key":"x4p1k3y","authorization":"Bearer j50nb34r3r"}` + "\n" +
-		"fetch https://u:urlt0k3n@host/x failed\n" + "env KIRO_API_KEY=k1r0s3cr3t\n"))
+		"fetch https://u:urlt0k3n@host/x failed\n" + "env KIRO_API_KEY=k1r0s3cr3t\n" +
+		`{"Set-Cookie": [` + "\n" + `  "s3ss10nc00k13"` + "\n]}\n" + cut + "No space left on device\n"))
 
-	lines := logs.AttrValuesExact("kiro-cli stderr", "line")
-	if len(lines) != 3 {
-		t.Fatalf("forwardStderr logged %d lines, want 3", len(lines))
+	if n := len(logs.AttrValuesExact("kiro-cli stderr", "bytes")); n != 8 {
+		t.Fatalf("forwardStderr logged %d records, want 8", n)
 	}
-	for _, line := range lines {
-		for _, secret := range []string{"x4p1k3y", "j50nb34r3r", "urlt0k3n", "k1r0s3cr3t"} {
-			if strings.Contains(line, secret) {
-				t.Errorf("logged line %q, want %q redacted", line, secret)
-			}
+	if got := logs.AttrValuesExact("kiro-cli stderr", "cause"); got[len(got)-1] != string(stderrNoSpace) {
+		t.Errorf("last record's cause = %q, want %q", got[len(got)-1], stderrNoSpace)
+	}
+	var rendered strings.Builder
+	for _, r := range logs.Records() {
+		rendered.WriteString(r.Message)
+		r.Attrs(func(a slog.Attr) bool { rendered.WriteString(" " + a.String()); return true })
+	}
+	for _, secret := range []string{"x4p1k3y", "j50nb34r3r", "urlt0k3n", "k1r0s3cr3t", "s3ss10nc00k13", "user:ccc"} {
+		if strings.Contains(rendered.String(), secret) {
+			t.Errorf("the log holds %q, want no stderr text", secret)
 		}
 	}
 }

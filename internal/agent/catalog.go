@@ -53,23 +53,25 @@ func (c *catalog) setModes(modes []marotte.SessionMode) bool {
 	return true
 }
 
-// SetModels installs an advertised catalog, hidden models included, reporting whether the picker's list changed:
-// the picker list (hidden ones dropped, modeltext.Hidden) and the served ids change together, so an entitlement is
-// never judged on an older catalog than the picker shows. Empty is ignored as in SetModes.
+// SetModels installs an advertised catalog, hidden models included, reporting whether it changed: the picker list
+// (hidden ones dropped, modeltext.Hidden) and the served ids change together, so an entitlement is never judged on an
+// older catalog than the picker shows. An advertisement whose every model is hidden is installed with an empty picker
+// list, and a change to the hidden models alone moves the version too, since it moves the entitlement. Empty is
+// ignored as in SetModes.
 func (c *catalog) SetModels(advertised []marotte.SessionModel) bool {
+	if len(advertised) == 0 {
+		return false
+	}
 	models := slices.DeleteFunc(slices.Clone(advertised), func(m marotte.SessionModel) bool {
 		return modeltext.Hidden(m.Description)
 	})
-	if len(models) == 0 {
-		return false
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.advertised = slices.Clone(advertised)
 	// DeepEqual: EffortTiers makes SessionModel incomparable.
-	if reflect.DeepEqual(c.models, models) {
+	if reflect.DeepEqual(c.advertised, advertised) {
 		return false
 	}
+	c.advertised = slices.Clone(advertised)
 	c.models = models
 	c.registry().BumpCounter(subject.KindCatalog, "")
 	return true
@@ -94,6 +96,13 @@ func (c *catalog) lookupLocked() []marotte.SessionModel {
 	return c.template
 }
 
+// cold reports whether the catalog holds neither a live list nor the template's, so a metadata lookup knows nothing.
+func (c *catalog) cold() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.lookupLocked()) == 0
+}
+
 // servedIDs is every model id the last session advertised, nil before one has.
 func (c *catalog) servedIDs() []string {
 	c.mu.Lock()
@@ -101,12 +110,14 @@ func (c *catalog) servedIDs() []string {
 	return sessionModelIDs(c.advertised)
 }
 
-// modesModelsStamped returns both lists with the `catalog` stamp (counter read first) under one lock.
-func (c *catalog) modesModelsStamped() (modes []marotte.SessionMode, models []marotte.SessionModel, stamp *marotte.SubjectStamp) {
+// liveStamped returns both lists with the `catalog` stamp (counter read first) under one lock, and whether a session
+// has advertised models: then the picker list is the catalog's answer even when empty, every advertised model hidden.
+func (c *catalog) liveStamped() (modes []marotte.SessionMode, models []marotte.SessionModel, stamp *marotte.SubjectStamp, live bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	version, _ := c.registry().Current(subject.KindCatalog, "")
-	return slices.Clone(c.modes), slices.Clone(c.models), marotte.NewSubjectStamp(string(subject.KindCatalog), "", version)
+	return slices.Clone(c.modes), slices.Clone(c.models), marotte.NewSubjectStamp(string(subject.KindCatalog), "", version),
+		len(c.advertised) > 0
 }
 
 // tierKnowledge is how much the catalog knows of a model's effort tiers.

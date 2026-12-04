@@ -100,18 +100,15 @@ func TestReadKiroSettings_OneSubprocessAnswersEveryKey(t *testing.T) {
 	}
 }
 
-// TestReadKiroSettings_AnUnreadableKeyAnswersEmptyRatherThanFailing pins that an unreadable
-// key answers "" (the control's default) rather than failing the panel.
-func TestReadKiroSettings_AnUnreadableKeyAnswersEmptyRatherThanFailing(t *testing.T) {
+// TestReadKiroSettings_AnUnlistableDocumentFailsTheRead pins that a settings list kiro-cli cannot answer is a 502,
+// never a 200 reading every key as unset: the page keeps the values it painted.
+func TestReadKiroSettings_AnUnlistableDocumentFailsTheRead(t *testing.T) {
 	f := &settingsCLI{}
 
 	code, got := getKiroSettings(t, f, "?keys=hooks.showStatus")
 
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: an unreadable setting must not fail the panel", code)
-	}
-	if want := map[string]string{"hooks.showStatus": ""}; !maps.Equal(got, want) {
-		t.Errorf("settings = %v, want %v", got, want)
+	if code != http.StatusBadGateway || got != nil {
+		t.Errorf("status = %d, settings = %v; want 502 and none", code, got)
 	}
 }
 

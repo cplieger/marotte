@@ -368,6 +368,9 @@ const (
 	// ErrCodeTangentMergeFailed means a tangent merge stopped after it was accepted: the summary
 	// turn did not finish cleanly, or its summary could not be delivered.
 	ErrCodeTangentMergeFailed ErrorCode = "tangent_merge_failed"
+	// ErrCodeEffortDefaultNotSaved means a reasoning tier the chat took was not saved as its model's kiro-cli
+	// default, so new chats keep theirs.
+	ErrCodeEffortDefaultNotSaved ErrorCode = "effort_default_not_saved"
 )
 
 // ErrorPayload is the payload for type="error"; Code lets clients react per-class.

@@ -19,7 +19,6 @@ import (
 	"github.com/cplieger/marotte/internal/kascap"
 	"github.com/cplieger/marotte/internal/kasnode"
 	"github.com/cplieger/marotte/internal/kirorelease"
-	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/nodeopts"
 	"github.com/cplieger/marotte/internal/procgroup"
@@ -520,8 +519,7 @@ func classifyStderrCause(line string) stderrCause {
 // name a later, unrelated end.
 const stderrWindow = 20
 
-// stderrTail is the last stderrWindow lines' causes, a ring. It keeps no text: the exit record reaches the browser,
-// and logsafe.Credentials is a deny list a credential on a cause line can pass.
+// stderrTail is the last stderrWindow lines' causes, a ring. It keeps no text: the exit record reaches the browser.
 type stderrTail struct {
 	causes [stderrWindow]stderrCause
 	next   int
@@ -541,14 +539,15 @@ func (t *stderrTail) cause() stderrCause {
 	return ""
 }
 
-// forwardStderr drains kiro-cli's stderr line by line into slog at the classified level with a source field, so crash
-// traces keep their level and kiro-cli cannot forge slog-shaped JSON into marotte's stderr. It records each line for
-// the engine-exit record and closes stderrDrained on return, at EOF or when cmd.Wait closes the pipe.
+// forwardStderr drains kiro-cli's stderr line by line and logs one fixed record per line: its classified level, cause
+// and byte count, never its text. A redactor over arbitrary process output loses to the next shape (a value on the
+// line after its key, a URL cut at the cap), so no level gets the raw line. It records each line for the engine-exit
+// record and closes stderrDrained on return, at EOF or when cmd.Wait closes the pipe.
 func (e *Engine) forwardStderr(r io.Reader) {
 	defer close(e.stderrDrained)
 	br := bufio.NewReaderSize(r, stderrLineCap+1)
 	for {
-		line, ok, err := readStderrLine(br)
+		line, n, ok, err := readStderrLine(br)
 		if err != nil || !ok {
 			return
 		}
@@ -557,41 +556,35 @@ func (e *Engine) forwardStderr(r io.Reader) {
 		e.mu.Unlock()
 		slog.Log(e.lifecycleCtx, classifyStderrLevel(line), "kiro-cli stderr",
 			"source", "kiro_cli_stderr",
-			"line", logsafe.Credentials(line))
+			"cause", string(classifyStderrCause(line)),
+			"bytes", n,
+			"truncated", n > len(line))
 	}
 }
 
-const stderrTruncationMarker = "... [truncated]"
-
-func readStderrLine(r *bufio.Reader) (line string, ok bool, err error) {
+// readStderrLine returns at most stderrLineCap bytes of the next line and the line's full length, draining a longer
+// line through its newline.
+func readStderrLine(r *bufio.Reader) (line string, n int, ok bool, err error) {
 	buf := make([]byte, 0, 4096)
-	truncated := false
 	for {
 		fragment, readErr := r.ReadSlice('\n')
 		if readErr != bufio.ErrBufferFull {
 			fragment = bytes.TrimSuffix(fragment, []byte{'\n'})
 			fragment = bytes.TrimSuffix(fragment, []byte{'\r'})
 		}
-		remaining := stderrLineCap - len(buf)
-		if len(fragment) > remaining {
-			fragment = fragment[:remaining]
-			truncated = true
-		}
-		buf = append(buf, fragment...)
+		n += len(fragment)
+		keep := min(len(fragment), stderrLineCap-len(buf))
+		buf = append(buf, fragment[:keep]...)
 		if readErr == bufio.ErrBufferFull {
 			continue
 		}
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return "", false, readErr
+			return "", 0, false, readErr
 		}
-		if errors.Is(readErr, io.EOF) && len(buf) == 0 && len(fragment) == 0 {
-			return "", false, nil
+		if errors.Is(readErr, io.EOF) && n == 0 {
+			return "", 0, false, nil
 		}
-		if truncated {
-			buf = buf[:stderrLineCap-len(stderrTruncationMarker)]
-			buf = append(buf, stderrTruncationMarker...)
-		}
-		return string(buf), true, nil
+		return string(buf), n, true, nil
 	}
 }
 

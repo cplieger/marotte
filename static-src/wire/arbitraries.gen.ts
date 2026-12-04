@@ -20,7 +20,7 @@ export const arbDecisionKind: fc.Arbitrary<DecisionKind> = fc.constantFrom("perm
 export const arbDenialBasis: fc.Arbitrary<DenialBasis> = fc.constantFrom("unparseable", "cedar-unavailable", "not-loaded", "permissions-invalid", "check-failed");
 export const arbEngineState: fc.Arbitrary<EngineState> = fc.constantFrom("starting", "ready", "restarting", "down");
 export const arbEntryKind: fc.Arbitrary<EntryKind> = fc.constantFrom("turn_open", "turn_bind", "turn_wake", "run_named", "text", "thinking", "tool_call", "tool_result", "steer", "steer_ack", "steer_delivered", "steer_cleared", "plan", "compaction", "compaction_failed", "safety_blocked", "model_switched", "model_routed", "model_fallback", "mode_switched", "profile_switched", "turn_revert", "context_reset", "reconciled", "turn_close", "step_graded", "job_ended");
-export const arbErrorCode: fc.Arbitrary<ErrorCode> = fc.constantFrom("recovery_failed", "bridge_start_failed", "prompt_failed", "agent_not_found", "agent_config_error", "rate_limit", "switch_failed", "compaction_failed", "mode_not_applied", "supervised_not_applied", "memory_not_loaded", "model_not_served", "auth_token_unavailable", "tangent_merge_failed");
+export const arbErrorCode: fc.Arbitrary<ErrorCode> = fc.constantFrom("recovery_failed", "bridge_start_failed", "prompt_failed", "agent_not_found", "agent_config_error", "rate_limit", "switch_failed", "compaction_failed", "mode_not_applied", "supervised_not_applied", "memory_not_loaded", "model_not_served", "auth_token_unavailable", "tangent_merge_failed", "effort_default_not_saved");
 export const arbFailureKind: fc.Arbitrary<FailureKind> = fc.constantFrom("context_limit", "model_call_limit", "empty_answer", "sign_in", "sign_in_unreachable", "api_key_refused");
 export const arbFieldOp: fc.Arbitrary<FieldOp> = fc.constantFrom("is", "one_of", "contains", "starts_with", "matches", "above", "below", "is_set");
 export const arbFileMatchKind: fc.Arbitrary<FileMatchKind> = fc.constantFrom("content", "name", "dir");
@@ -875,6 +875,7 @@ const arbModel = fc.letrec<{
       modes: fc.array(tie("SessionMode"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       models: fc.array(tie("SessionModel"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       output_styles: fc.array(tie("OutputStyle"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
+      models_all_hidden: fc.boolean(),
     },
     { requiredKeys: ["catalog", "modes", "models", "output_styles"] },
   ),
