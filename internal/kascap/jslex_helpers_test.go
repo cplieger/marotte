@@ -39,8 +39,8 @@ var regexKeywords = map[string]bool{
 	"throw": true, "case": true, "do": true, "else": true, "yield": true, "await": true,
 }
 
-// headKeywords open a parenthesised head that a statement follows.
-var headKeywords = map[string]bool{"if": true, "while": true, "for": true, "with": true, "switch": true, "catch": true}
+// headKeywords open a parenthesised head that a statement follows; a for head is openForHead.
+var headKeywords = map[string]bool{"if": true, "while": true, "with": true, "switch": true, "catch": true}
 
 // statementKeywords are the words a statement follows.
 var statementKeywords = map[string]bool{
@@ -63,7 +63,9 @@ type jsOpen byte
 
 const (
 	openParen   jsOpen = '('
-	openHead    jsOpen = 'k' // an if, for, while, with, switch or catch head
+	openHead    jsOpen = 'k' // an if, while, with, switch or catch head
+	openForHead jsOpen = 'f' // a for or for await head before its own `of`, if any
+	openForOf   jsOpen = 'g' // a for-of head after its `of`
 	openFnDecl  jsOpen = 'd' // a function declaration's parameters
 	openFnExpr  jsOpen = 'e' // a function expression's parameters
 	openFnOther jsOpen = 'x' // the parameters of a function whose position is unsure
@@ -77,8 +79,10 @@ const (
 )
 
 func (o jsOpen) paren() bool {
-	return o == openParen || o == openHead || o == openFnDecl || o == openFnExpr || o == openFnOther
+	return o == openParen || o.head() || o == openFnDecl || o == openFnExpr || o == openFnOther
 }
+
+func (o jsOpen) head() bool { return o == openHead || o == openForHead || o == openForOf }
 
 func (o jsOpen) brace() bool {
 	return o == braceBlock || o == braceFnExpr || o == braceObject || o == braceBody || o == braceUnsure
@@ -225,8 +229,23 @@ func (lx *jsLexer) pushTok(tok jsToken, end int) {
 	}
 	lx.regexOK = regexAfter(tok, lx.last)
 	lx.slashUnsure, lx.lineStart = false, false
+	if tok.kind == jsName && tok.text == "of" && len(lx.stack) > 0 && lx.stack[len(lx.stack)-1] == openForHead {
+		lx.forOf()
+	}
 	lx.prev, lx.last = lx.last, tok
 	lx.i = end
+}
+
+// forOf reads an `of` after lx.last at a for head's own level: after a left-hand side's name or closing bracket it is
+// the keyword a regex may follow, after a reserved word (`var of of`, `x in of`) it may be either, else a name.
+func (lx *jsLexer) forOf() {
+	switch t := lx.last; {
+	case t.kind == jsName && escapeRefusedWords[t.text]:
+		lx.slashUnsure = true
+	case t.kind == jsName, t.is(")"), t.is("]"), t.is("}"):
+		lx.stack[len(lx.stack)-1] = openForOf
+		lx.regexOK = true
+	}
 }
 
 // regexAfter reports whether a `/` after tok, which follows before, opens a regular expression.
@@ -267,7 +286,7 @@ func (lx *jsLexer) position(t, before jsToken) jsPos {
 		}
 		return posUnsure
 	case t.is(")"):
-		if lx.closedParen == openHead {
+		if lx.closedParen.head() {
 			return posStatement
 		}
 		return posUnsure
@@ -303,10 +322,10 @@ func (lx *jsLexer) fnParams() jsOpen {
 func (lx *jsLexer) braceKind() jsOpen {
 	switch {
 	case lx.last.is(")"):
-		switch lx.closedParen {
-		case openHead, openFnDecl:
+		switch {
+		case lx.closedParen.head(), lx.closedParen == openFnDecl:
 			return braceBlock
-		case openFnExpr:
+		case lx.closedParen == openFnExpr:
 			return braceFnExpr
 		}
 		return braceBody
@@ -487,6 +506,9 @@ func (lx *jsLexer) punct(i int, c, next byte) error {
 			open = lx.fn
 		case w.kind == jsName && headKeywords[w.text] && !isMemberAccess(lx.prev):
 			open = openHead
+		case w.kind == jsName && w.text == "for" && !isMemberAccess(lx.prev),
+			w.kind == jsName && w.text == "await" && lx.prev.kind == jsName && lx.prev.text == "for":
+			open = openForHead
 		}
 		lx.stack = append(lx.stack, open)
 	case '[':
@@ -539,7 +561,7 @@ func (lx *jsLexer) closer(i int, c byte) error {
 	switch c {
 	case ')':
 		lx.closedParen = top
-		lx.regexOK = top == openHead
+		lx.regexOK = top.head()
 	case '}':
 		lx.closedBrace = top
 		lx.regexOK = top == braceBlock

@@ -90,15 +90,19 @@ func TestLexJS_ReportsASourceItCannotEnd(t *testing.T) {
 // The lexical context decides what a token is, each case beside an ordinary call: a `/` after an object literal's or
 // a function expression's `}` divides, also inside a template substitution, while one after a block opens a regex; an
 // escaped identifier names its decoded name; a CR, a line separator, a string's CRLF continuation and a no-break
-// space end what they end.
+// space end what they end; a `/` after a for or for await head's `of`, or after its `)`, opens a regex, while one
+// after `of` anywhere else divides.
 func TestLiteralArgKeys_ReadsTheCallsTheLexicalContextMakes(t *testing.T) {
 	src := `flag(r,"plain");let q={} / flag(r,"afterObject") / 2;h=function(){} / flag(r,"afterFunction") / 2;` +
 		"s=`${ {} / flag(r,\"inSubstitution\") / 2 }`;if(a){}/flag(r,\"ghostRegex\")/.test(s);" +
 		`fl\u0061g(r,"escapedName");` + "// c\rflag(r,\"afterCR\");// c\u2028flag(r,\"afterLS\");" +
-		"v=\"a\\\r\nb\";flag(r,\"afterContinuation\");x;\u00a0flag(r,\"afterNBSP\")"
+		"v=\"a\\\r\nb\";flag(r,\"afterContinuation\");x;\u00a0flag(r,\"afterNBSP\");" +
+		`for(const m of /flag(r,"ghostOfOperand")/.exec(s)||[]){}for(const[k]of/flag(r,"ghostOfPattern")/g);` +
+		`async function g(){for await(const m of /flag(r,"ghostAwaitOf")/g){}for await(x of y)/flag(r,"ghostAwaitHead")/.test(s)}` +
+		`z=of/flag(r,"ofDivides")/2;w=a.of/flag(r,"memberOfDivides")/2`
 	want := []string{
 		"afterCR", "afterContinuation", "afterFunction", "afterLS", "afterNBSP", "afterObject", "escapedName",
-		"inSubstitution", "plain",
+		"inSubstitution", "memberOfDivides", "ofDivides", "plain",
 	}
 	if got := literalArgKeys(t, src, "flag", 1); !slices.Equal(got, want) {
 		t.Errorf("literalArgKeys(%q) = %v, want %v", src, got, want)
@@ -106,8 +110,8 @@ func TestLiteralArgKeys_ReadsTheCallsTheLexicalContextMakes(t *testing.T) {
 }
 
 // What the lexer cannot read for certain is an error beside an ordinary call: an HTML-like comment, a comment in a
-// script and code in a module; a `/` after a `}` that may close a block or an object; an escape or a character no
-// identifier holds.
+// script and code in a module; a `/` after a `}` that may close a block or an object, or after an `of` that may be a
+// for head's keyword or a name; an escape or a character no identifier holds.
 func TestLexJS_RejectsWhatItCannotReadForCertain(t *testing.T) {
 	for _, src := range []string{
 		"flag(r,\"plain\");<!-- flag(r,\"ghost\")",
@@ -117,6 +121,7 @@ func TestLexJS_RejectsWhatItCannotReadForCertain(t *testing.T) {
 		`flag(r,"plain");fl\x61g(r,"x")`,
 		`flag(r,"plain");fl\u006(r,"x")`,
 		"flag(r,\"plain\");x\u2192flag(r,\"x\")",
+		`flag(r,"plain");for(var x in of/flag(r,"x")/2);`,
 	} {
 		if err := lexJS(src, func(jsToken) {}); err == nil {
 			t.Errorf("lexJS(%q) = nil, want an error", src)
