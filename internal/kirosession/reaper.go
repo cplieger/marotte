@@ -61,6 +61,9 @@ const stateParentKey = "parentSessionId"
 // stateStatusKey is the top-level member of a run's state that holds its status.
 const stateStatusKey = "status"
 
+// stateWorkspaceKey is the state's top-level workspace root, the only proof of which workspace a bucket run is.
+const stateWorkspaceKey = "workspacePath"
+
 // Reaper removes on-disk KAS session state under sessionsDir, for the one
 // workspace it is entitled to reap.
 type Reaper struct {
@@ -472,7 +475,19 @@ type RunState struct {
 	Status          string
 	// StopInitiator is who stopped an aborted run ("user" for marotte's cancel).
 	StopInitiator string
+	workspacePath string
+	workspace     member
 }
+
+// member is how a state file carries one optional member.
+type member int
+
+const (
+	memberAbsent member = iota
+	memberString
+	// memberOther is present and not a JSON string (null included).
+	memberOther
+)
 
 // FinishedStatus reports whether status is in KAS's terminal set (isTerminalWorkflowStatus): completed, failed or
 // aborted. cancelled is not, since KAS keeps such a run registered and resumable.
@@ -604,8 +619,9 @@ func (r *Reaper) RunCandidates(cutoff time.Time) (RunCandidates, error) {
 	return out, nil
 }
 
-// decodeRunState reads stateParentKey, stateStatusKey, stopInitiator and root.endedAt off a run state, ok false when
-// the file is not a JSON object, root is present and not an object, or any of those members is not a string.
+// decodeRunState reads stateParentKey, stateStatusKey, stopInitiator, stateWorkspaceKey and root.endedAt off a run
+// state, ok false when the file is not a JSON object, root is present and not an object, or any of those members but
+// stateWorkspaceKey is not a string; a non-string stateWorkspaceKey is recorded as memberOther.
 // Members are looked up by their exact keys: a struct tag cannot name a constant, and its decode would also match a
 // differently-cased key KAS's reader ignores. An endedAt that is not RFC 3339 leaves EndedAt zero.
 func decodeRunState(data []byte) (s RunState, ok bool) {
@@ -617,6 +633,12 @@ func decodeRunState(data []byte) (s RunState, ok bool) {
 		stateParentKey: &s.ParentSessionID, stateStatusKey: &s.Status, "stopInitiator": &s.StopInitiator,
 	}) {
 		return RunState{}, false
+	}
+	if raw, present := m[stateWorkspaceKey]; present {
+		s.workspace = memberOther
+		if len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &s.workspacePath) == nil {
+			s.workspace = memberString
+		}
 	}
 	raw, present := m["root"]
 	if !present {

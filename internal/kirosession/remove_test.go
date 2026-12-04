@@ -20,10 +20,16 @@ type fixtureRun struct {
 	parent        string
 	stopInitiator string
 	steps         []string
+	// workspace is the state's workspacePath: nil takes writeRun's ws, omitted drops the member, any other value is
+	// written as is.
+	workspace any
 	// cleanup, when set, is written as checkpoint-cleanup.json's phase, with cleanupAt as its mtime.
 	cleanup   string
 	cleanupAt time.Time
 }
+
+// omitted is fixtureRun.workspace's value for a state with no workspacePath.
+type omitted struct{}
 
 // store is a temp KIRO_HOME: sessions/ under it, so the trash and leases sit beside it as on a real home.
 func store(t *testing.T) (home, sessions string) {
@@ -53,6 +59,9 @@ func stateBody(f fixtureRun) string {
 	if f.stopInitiator != "" {
 		m["stopInitiator"] = f.stopInitiator
 	}
+	if _, omit := f.workspace.(omitted); f.workspace != nil && !omit {
+		m["workspacePath"] = f.workspace
+	}
 	data, _ := json.MarshalIndent(m, "", "  ")
 	return string(data)
 }
@@ -63,6 +72,9 @@ func writeRun(t *testing.T, sessions, ws string, f fixtureRun) string {
 	base := filepath.Join(sessions, f.bucket)
 	if f.bucket == "" {
 		base = filepath.Join(ws, ".kiro")
+	}
+	if f.workspace == nil {
+		f.workspace = ws
 	}
 	statePath := writeRunState(t, base, f.id, stateBody(f))
 	dir := filepath.Dir(statePath)
@@ -521,7 +533,10 @@ func TestRemoveFinishedRun_ATombstoneOfAnotherProgramIsNotOurs(t *testing.T) {
 func TestRemoveFinishedRun_WorkDirRunGetsNoTombstone(t *testing.T) {
 	_, sessions := store(t)
 	work := t.TempDir()
-	writeRun(t, sessions, work, fixtureRun{id: "wf_a", status: "failed", ended: longAgo, steps: []string{"sess_s1"}})
+	makeSessionIn(t, sessions, "b0", "sess_launch", time.Hour, `{}`)
+	writeRun(t, sessions, work, fixtureRun{
+		id: "wf_a", status: "failed", ended: longAgo, parent: "sess_launch", steps: []string{"sess_s1"},
+	})
 
 	got, err := New(sessions, work).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
 

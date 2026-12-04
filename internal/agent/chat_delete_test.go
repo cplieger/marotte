@@ -136,12 +136,14 @@ func newDeleteRig(t *testing.T, runs json.RawMessage, opts ...Option) (*Runtime,
 	return h, cs, rig
 }
 
-// writeKASRunState writes the state file KAS persists for a run, under sessionsDir's one bucket.
+// writeKASRunState writes the state file KAS persists for a run of testReaperWorkDir, under sessionsDir's one bucket.
 func writeKASRunState(t *testing.T, sessionsDir, workflowID string, status marotte.RunStatus, parent string) {
 	t.Helper()
 	dir := filepath.Join(sessionsDir, "hash01", "workflows", workflowID)
 	mkdirAll(t, dir)
-	raw, err := json.Marshal(map[string]any{"workflowId": workflowID, "status": status, "parentSessionId": parent})
+	raw, err := json.Marshal(map[string]any{
+		"workflowId": workflowID, "status": status, "parentSessionId": parent, "workspacePath": testReaperWorkDir,
+	})
 	if err != nil {
 		t.Fatalf("Setup: marshal run state: %v", err)
 	}

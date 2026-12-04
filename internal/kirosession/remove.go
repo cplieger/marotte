@@ -74,7 +74,24 @@ var (
 	ErrStepResident = errors.New("kirosession: a step session of the run is open in an engine")
 	// ErrRunReclaimed means the engine re-created the run dir while it was being removed, and the removal restored it.
 	ErrRunReclaimed = errors.New("kirosession: the engine re-created the run while it was being removed")
+	// ErrRunForeign means every copy of the run belongs to another workspace; nothing was touched.
+	ErrRunForeign = errors.New("kirosession: the run belongs to another workspace")
+	// ErrRunAmbiguous means a copy of the run cannot be proved this workspace's; errors.As a *PathError for which.
+	ErrRunAmbiguous = errors.New("kirosession: a copy of the run cannot be proved this workspace's")
+	// ErrRunUnproved means a copy of the run cannot be read as a run; errors.As a *PathError for which.
+	ErrRunUnproved = errors.New("kirosession: a copy of the run cannot be read")
 )
+
+// PathError is ErrRunAmbiguous or ErrRunUnproved for the copy at Path.
+type PathError struct {
+	Err  error
+	Path string
+	Why  string
+}
+
+func (e *PathError) Error() string { return e.Err.Error() + ": " + e.Path + ": " + e.Why }
+
+func (e *PathError) Unwrap() error { return e.Err }
 
 // KeptError is RemoveOptions.Keep's answer: Why names the keep, Until is when it lapses by itself (zero: never).
 type KeptError struct {
@@ -103,6 +120,9 @@ type RunRemoval struct {
 	State RunState
 	// Steps counts the step folders moved out of the buckets, StepFailures those it could not move.
 	Steps, StepFailures int
+	// Foreign and Unproved count the copies left as another workspace's and as unprovable; set on every answer
+	// after the run was located.
+	Foreign, Unproved int
 	// UnsettledCleanup: the checkpoint cleanup never settled and SettleBound let the run go anyway.
 	UnsettledCleanup bool
 }
@@ -110,6 +130,14 @@ type RunRemoval struct {
 // runLoc is one directory holding a run's state; bucket is empty for <workDir>/.kiro/workflows.
 type runLoc struct {
 	dir, bucket string
+}
+
+// ownedLoc is a location proved this workspace's, with the state that proved it.
+type ownedLoc struct {
+	mod  time.Time
+	data []byte
+	runLoc
+	state RunState
 }
 
 // RemoveFinishedRun removes a finished run that ended before endedBefore, on disk: its run dir first, so KAS stops
@@ -132,35 +160,38 @@ func (r *Reaper) remove(workflowID string, endedBefore time.Time, opts RemoveOpt
 	if err != nil {
 		return RunRemoval{}, err
 	}
+	owned, counts, err := r.classify(locs)
+	if err != nil {
+		return counts, err
+	}
 	// Checked before the claim too: KAS's own settlement takes a fresh run.claim right after the terminal write, and
 	// a claim of ours there would make it fail.
-	if _, _, _, jErr := r.judge(locs, endedBefore, opts.SettleBound, false); jErr != nil {
-		return RunRemoval{}, jErr
+	if _, jErr := r.judge(owned, endedBefore, opts.SettleBound, false); jErr != nil {
+		return counts, jErr
 	}
-	c, err := r.claim(locs[0].dir)
+	claims, err := r.claimAll(owned)
 	if err != nil {
-		return RunRemoval{}, err
+		return counts, err
 	}
-	defer c.release()
-	res, steps, err := r.checkClaimed(workflowID, locs, endedBefore, opts)
+	defer releaseAll(claims)
+	res, steps, err := r.checkClaimed(owned, endedBefore, opts)
+	res.Foreign, res.Unproved = counts.Foreign, counts.Unproved
 	if err != nil {
-		return RunRemoval{}, err
+		return counts, err
 	}
 	entry, err := r.newEntry(workflowID)
 	if err != nil {
-		return RunRemoval{}, err
+		return counts, err
 	}
 	defer r.dropEntry(entry)
 	var removing []string
 	if whole {
-		if time.Since(c.at) > runClaimBudget {
-			return RunRemoval{}, fmt.Errorf("%w: the checks outlasted the claim budget", ErrRunOwned)
+		if time.Since(claims[0].at) > runClaimBudget {
+			return counts, fmt.Errorf("%w: the checks outlasted the claim budget", ErrRunOwned)
 		}
-		var claimGone bool
-		removing, claimGone, err = r.moveRunDirs(workflowID, locs, entry)
-		c.held = !claimGone
+		removing, err = r.moveRunDirs(workflowID, owned, claims, entry)
 		if err != nil {
-			return RunRemoval{}, err
+			return counts, err
 		}
 	}
 	res.Steps, res.StepFailures = r.moveSteps(workflowID, steps, entry)
@@ -216,26 +247,131 @@ func (c *heldClaim) release() {
 	}
 }
 
-// checkClaimed re-judges the run under the claim, runs the caller's keep set on the fresh state, and answers the
-// step ids to remove.
-func (r *Reaper) checkClaimed(workflowID string, locs []runLoc, endedBefore time.Time, opts RemoveOptions) (RunRemoval, []string, error) {
-	s, data, unsettled, err := r.judge(locs, endedBefore, opts.SettleBound, true)
+// claimAll claims every owned location in order; on a refusal it puts down the claims already taken.
+func (r *Reaper) claimAll(owned []ownedLoc) ([]*heldClaim, error) {
+	claims := make([]*heldClaim, 0, len(owned))
+	for i := range owned {
+		c, err := r.claim(owned[i].dir)
+		if err != nil {
+			releaseAll(claims)
+			return nil, err
+		}
+		claims = append(claims, c)
+	}
+	return claims, nil
+}
+
+func releaseAll(claims []*heldClaim) {
+	for _, c := range claims {
+		c.release()
+	}
+}
+
+// checkClaimed re-reads every owned location under its claim, refuses when one no longer proves itself this
+// workspace's, re-judges them, runs the caller's keep set on each fresh state, and answers the step ids to remove.
+func (r *Reaper) checkClaimed(owned []ownedLoc, endedBefore time.Time, opts RemoveOptions) (RunRemoval, []string, error) {
+	fresh := make([]ownedLoc, 0, len(owned))
+	for i := range owned {
+		o, class, err := r.classifyLoc(owned[i].runLoc)
+		switch class {
+		case classForeign:
+			return RunRemoval{}, nil, &PathError{Err: ErrRunAmbiguous, Path: owned[i].dir, Why: "its workspace changed under the claim"}
+		case classDoubtful:
+			return RunRemoval{}, nil, err
+		}
+		fresh = append(fresh, o)
+	}
+	unsettled, err := r.judge(fresh, endedBefore, opts.SettleBound, true)
 	if err != nil {
 		return RunRemoval{}, nil, err
 	}
 	if opts.Keep != nil {
-		if why, until := opts.Keep(s); why != "" {
-			return RunRemoval{}, nil, &KeptError{Why: why, Until: until}
+		for i := range fresh {
+			if why, until := opts.Keep(fresh[i].state); why != "" {
+				return RunRemoval{}, nil, &KeptError{Why: why, Until: until}
+			}
 		}
 	}
-	steps, err := r.removableSteps(workflowID, locs[0].dir, data, &s, opts.Held)
+	steps, err := r.removableSteps(fresh, opts.Held)
 	if err != nil {
 		return RunRemoval{}, nil, err
 	}
 	if r.anyResident(steps) {
 		return RunRemoval{}, nil, ErrStepResident
 	}
-	return RunRemoval{State: s, UnsettledCleanup: unsettled}, steps, nil
+	return RunRemoval{State: fresh[0].state, UnsettledCleanup: unsettled}, steps, nil
+}
+
+// locClass is one location's ownership: proved this workspace's, another workspace's, or neither.
+type locClass int
+
+const (
+	classOwned locClass = iota
+	classForeign
+	classDoubtful
+)
+
+// classify judges every location's ownership before any answer: a doubtful one refuses the whole removal with its
+// PathError, and with none owned the answer is ErrRunForeign. The counts are set on every answer.
+func (r *Reaper) classify(locs []runLoc) (owned []ownedLoc, counts RunRemoval, err error) {
+	var refusal error
+	for _, loc := range locs {
+		o, class, cErr := r.classifyLoc(loc)
+		switch class {
+		case classForeign:
+			counts.Foreign++
+		case classDoubtful:
+			counts.Unproved++
+			if refusal == nil {
+				refusal = cErr
+			}
+		default:
+			owned = append(owned, o)
+		}
+	}
+	switch {
+	case refusal != nil:
+		return nil, counts, refusal
+	case len(owned) == 0:
+		return nil, counts, ErrRunForeign
+	}
+	return owned, counts, nil
+}
+
+// classifyLoc reads loc's state and answers its class; a doubtful location's error is its PathError.
+func (r *Reaper) classifyLoc(loc runLoc) (ownedLoc, locClass, error) {
+	s, mod, data, err := readState(loc.dir)
+	if err != nil {
+		return ownedLoc{}, classDoubtful, err
+	}
+	o := ownedLoc{runLoc: loc, state: s, mod: mod, data: data}
+	var why string
+	switch {
+	case s.workspace == memberString && filepath.IsAbs(s.workspacePath) &&
+		filepath.Clean(s.workspacePath) != r.workspaceRoot:
+		return ownedLoc{}, classForeign, nil
+	case s.workspace == memberString && !filepath.IsAbs(s.workspacePath), s.workspace == memberOther:
+		why = "its workspacePath is not an absolute path"
+	case loc.bucket != "" && s.workspace == memberAbsent:
+		why = "it records no workspacePath"
+	case loc.bucket == "" && !r.launchedHere(s.ParentSessionID):
+		why = "it names no launching session in this kiro-cli home"
+	default:
+		return o, classOwned, nil
+	}
+	return ownedLoc{}, classDoubtful, &PathError{Err: ErrRunAmbiguous, Path: loc.dir, Why: why}
+}
+
+// launchedHere reports whether id names a session folder in one of this home's buckets: a legacy work-dir run's
+// only proof of its home, since a work dir can be shared by installations with separate homes.
+func (r *Reaper) launchedHere(id string) bool {
+	if !validSessionID(id) {
+		return false
+	}
+	return slices.ContainsFunc(sessionDirs(r.sessionsDir, id), func(d string) bool {
+		info, err := os.Lstat(d)
+		return err == nil && info.IsDir()
+	})
 }
 
 // locate answers the run's state directories, bucket ones first, and whether a bucket holds its tombstone.
@@ -273,44 +409,48 @@ func (r *Reaper) bucketOf(base string) string {
 	return filepath.Base(bucketDir)
 }
 
-// judge reads the primary state and applies the finished and released tests. With ownClaim, the primary dir's
-// run.claim is the caller's own and is not read.
-func (r *Reaper) judge(locs []runLoc, endedBefore, settleBound time.Time, ownClaim bool) (s RunState, data []byte, unsettled bool, err error) {
-	primary := locs[0]
-	s, mod, data, err := readState(primary.dir)
-	if err != nil {
-		return RunState{}, nil, false, err
-	}
-	if !FinishedStatus(s.Status) {
-		return RunState{}, nil, false, fmt.Errorf("%w: status %q", ErrRunNotFinished, s.Status)
-	}
-	if !s.EndedAt.Before(endedBefore) {
-		return RunState{}, nil, false, fmt.Errorf("%w: it ended at %s", ErrRunNotFinished, s.EndedAt.Format(time.RFC3339))
-	}
+// judge applies the finished and released tests to every owned location; the first that fails answers. With
+// ownClaim, each location's run.claim is the caller's own and is not read.
+func (r *Reaper) judge(owned []ownedLoc, endedBefore, settleBound time.Time, ownClaim bool) (unsettled bool, err error) {
 	now := time.Now()
-	for i, loc := range locs {
-		if ownerLive(filepath.Join(loc.dir, runBeatName), now) {
-			return RunState{}, nil, false, fmt.Errorf("%w: a live run.beat", ErrRunOwned)
+	for i := range owned {
+		u, err := judgeLoc(&owned[i], endedBefore, settleBound, now, ownClaim)
+		if err != nil {
+			return false, err
 		}
-		if (i > 0 || !ownClaim) && claimLive(filepath.Join(loc.dir, runClaimName), now) {
-			return RunState{}, nil, false, fmt.Errorf("%w: a live run.claim", ErrRunOwned)
-		}
+		unsettled = unsettled || u
 	}
-	switch cleanupSettledFor(primary.dir, &s, mod) {
-	case cleanupDone:
-	case cleanupUnreadable:
-		return RunState{}, nil, false, fmt.Errorf("%w: its checkpoint cleanup cannot be read", ErrRunOwned)
-	case cleanupPending:
-		if settleBound.IsZero() || !s.EndedAt.Before(settleBound) {
-			return RunState{}, nil, false, fmt.Errorf("%w: its checkpoint cleanup is not settled", ErrRunOwned)
-		}
-		unsettled = true
-	}
-	return s, data, unsettled, nil
+	return unsettled, nil
 }
 
-// readState reads and decodes a run dir's state. A missing or undecodable file answers ErrRunNotFinished, since
-// nothing proves the run finished; any other read failure answers its error.
+func judgeLoc(loc *ownedLoc, endedBefore, settleBound, now time.Time, ownClaim bool) (unsettled bool, err error) {
+	s := &loc.state
+	if !FinishedStatus(s.Status) {
+		return false, fmt.Errorf("%w: status %q", ErrRunNotFinished, s.Status)
+	}
+	if !s.EndedAt.Before(endedBefore) {
+		return false, fmt.Errorf("%w: it ended at %s", ErrRunNotFinished, s.EndedAt.Format(time.RFC3339))
+	}
+	if ownerLive(filepath.Join(loc.dir, runBeatName), now) {
+		return false, fmt.Errorf("%w: a live run.beat", ErrRunOwned)
+	}
+	if !ownClaim && claimLive(filepath.Join(loc.dir, runClaimName), now) {
+		return false, fmt.Errorf("%w: a live run.claim", ErrRunOwned)
+	}
+	switch cleanupSettledFor(loc.dir, s, loc.mod) {
+	case cleanupUnreadable:
+		return false, fmt.Errorf("%w: its checkpoint cleanup cannot be read", ErrRunOwned)
+	case cleanupPending:
+		if settleBound.IsZero() || !s.EndedAt.Before(settleBound) {
+			return false, fmt.Errorf("%w: its checkpoint cleanup is not settled", ErrRunOwned)
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+// readState reads and decodes a run dir's state. A missing, unreadable or undecodable file answers ErrRunUnproved,
+// since an unidentified directory is uncertainty, never absence.
 func readState(dir string) (s RunState, mod time.Time, data []byte, err error) {
 	path := filepath.Join(dir, runStateFileName)
 	info, err := os.Stat(path)
@@ -318,14 +458,14 @@ func readState(dir string) (s RunState, mod time.Time, data []byte, err error) {
 		data, err = os.ReadFile(path)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return RunState{}, time.Time{}, nil, fmt.Errorf("%w: no state file", ErrRunNotFinished)
+		return RunState{}, time.Time{}, nil, &PathError{Err: ErrRunUnproved, Path: dir, Why: "no state file"}
 	}
 	if err != nil {
-		return RunState{}, time.Time{}, nil, fmt.Errorf("reading run state %s: %w", path, err)
+		return RunState{}, time.Time{}, nil, &PathError{Err: ErrRunUnproved, Path: dir, Why: err.Error()}
 	}
 	s, ok := decodeRunState(data)
 	if !ok {
-		return RunState{}, time.Time{}, nil, fmt.Errorf("%w: %s does not decode", ErrRunNotFinished, path)
+		return RunState{}, time.Time{}, nil, &PathError{Err: ErrRunUnproved, Path: dir, Why: "its state does not decode"}
 	}
 	s.WorkflowID = filepath.Base(dir)
 	s.EndedAt = laterOf(s.EndedAt, info.ModTime())
@@ -402,29 +542,36 @@ func releaseClaim(dir, token string) {
 	}
 }
 
-// removableSteps answers the run's step session ids: sessions.json's and every sessionId in the state's root tree,
-// minus its launching session, held ids, and any id another run on disk names as its parent.
-func (r *Reaper) removableSteps(workflowID, runDir string, state []byte, s *RunState, held map[string]struct{}) ([]string, error) {
+// removableSteps answers the owned locations' step session ids: each one's sessions.json and every sessionId in its
+// state's root tree, minus every location's launching session, held ids, and any id another run directory on disk
+// names as its parent.
+func (r *Reaper) removableSteps(owned []ownedLoc, held map[string]struct{}) ([]string, error) {
 	set := map[string]struct{}{}
-	for _, id := range sessionsListIDs(runDir) {
-		set[id] = struct{}{}
-	}
-	var m map[string]any
-	if json.Unmarshal(state, &m) == nil {
-		collectSessionIDs(m[stateRootKey], set)
+	launchers := map[string]struct{}{}
+	moving := map[string]struct{}{}
+	for i := range owned {
+		loc := &owned[i]
+		for _, id := range sessionsListIDs(loc.dir) {
+			set[id] = struct{}{}
+		}
+		var m map[string]any
+		if json.Unmarshal(loc.data, &m) == nil {
+			collectSessionIDs(m[stateRootKey], set)
+		}
+		launchers[loc.state.ParentSessionID] = struct{}{}
+		moving[loc.dir] = struct{}{}
 	}
 	for id := range set {
-		if !validSessionID(id) || id == s.ParentSessionID {
-			delete(set, id)
-		}
-		if _, h := held[id]; h {
+		_, launcher := launchers[id]
+		_, h := held[id]
+		if !validSessionID(id) || launcher || h {
 			delete(set, id)
 		}
 	}
 	if len(set) == 0 {
 		return nil, nil
 	}
-	parents, err := r.parentsNaming(workflowID)
+	parents, err := r.parentsNaming(moving)
 	if err != nil {
 		return nil, err
 	}
@@ -478,21 +625,22 @@ func collectSessionIDs(v any, into map[string]struct{}) {
 	}
 }
 
-// parentsNaming answers every value of a stateParentKey member anywhere in another run's state file: a superset of
-// the runs' launching sessions, found without decoding each state whole. A state that cannot be read is an error.
-func (r *Reaper) parentsNaming(exceptID string) (map[string]struct{}, error) {
+// parentsNaming answers every value of a stateParentKey member anywhere in a run state file outside the except dirs: a
+// superset of the runs' launching sessions, found without decoding each state whole. A state that cannot be read is
+// an error.
+func (r *Reaper) parentsNaming(except map[string]struct{}) (map[string]struct{}, error) {
 	r.parentsMu.Lock()
 	defer r.parentsMu.Unlock()
 	out := map[string]struct{}{}
 	seen := map[string]stateParents{}
-	err := r.eachRunState(func(workflowID, dir string) error {
+	err := r.eachRunState(func(_, dir string) error {
 		path := filepath.Join(dir, runStateFileName)
 		sp, found, err := r.stateParentsOf(path)
 		if err != nil || !found {
 			return err
 		}
 		seen[path] = sp
-		if workflowID != exceptID {
+		if _, moving := except[dir]; !moving {
 			for _, id := range sp.ids {
 				out[id] = struct{}{}
 			}
@@ -653,23 +801,26 @@ func (r *Reaper) trashFolder(path string) (moved bool, err error) {
 	return true, nil
 }
 
-// moveRunDirs moves each of the run's dirs out of KAS's view: a bucket one into the trash entry, followed by its
-// tombstone, a work-dir one to .removing-<id> beside it, answered in removing for the caller to delete. claimGone
-// is true once the primary dir, which holds the caller's claim, has moved.
-func (r *Reaper) moveRunDirs(workflowID string, locs []runLoc, e trashEntry) (removing []string, claimGone bool, err error) {
-	for i, loc := range locs {
+// moveRunDirs moves each owned dir out of KAS's view: a bucket one into the trash entry, followed by its
+// tombstone, a work-dir one to .removing-<id> beside it, answered in removing for the caller to delete. A dir that
+// moved carried its claim away, so claims[i] is no longer released.
+func (r *Reaper) moveRunDirs(workflowID string, owned []ownedLoc, claims []*heldClaim, e trashEntry) (removing []string, err error) {
+	for i := range owned {
+		loc := &owned[i]
 		if loc.bucket == "" {
 			dst := filepath.Join(filepath.Dir(loc.dir), removingPrefix+workflowID)
 			if err := os.Rename(loc.dir, dst); err != nil {
-				return removing, i > 0, err
+				return removing, err
 			}
+			claims[i].held = false
 			removing = append(removing, dst)
 			continue
 		}
 		dst := filepath.Join(e.path, "run-"+loc.bucket)
 		if err := os.Rename(loc.dir, dst); err != nil {
-			return removing, i > 0, err
+			return removing, err
 		}
+		claims[i].held = false
 		if r.hook != nil {
 			r.hook(stageRunMoved)
 		}
@@ -680,13 +831,13 @@ func (r *Reaper) moveRunDirs(workflowID string, locs []runLoc, e trashEntry) (re
 			restoreRun(dst, loc.dir)
 			slog.Warn("run retention: the engine re-created a run while it was being removed; restoring it",
 				"workflow_id", workflowID)
-			return removing, true, ErrRunReclaimed
+			return removing, ErrRunReclaimed
 		}
 		if tErr != nil {
 			slog.Warn("kirosession: write a removed run's tombstone", "path", loc.dir, "error", tErr)
 		}
 	}
-	return removing, true, nil
+	return removing, nil
 }
 
 // restoreRun moves each entry of a trashed run dir back into the run dir the engine re-created, where that name is

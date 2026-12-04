@@ -99,7 +99,9 @@ func (d *diskRig) write(t *testing.T, r diskRun) {
 	if r.status == "completed" {
 		root["endedAt"] = r.ended.UTC().Format(time.RFC3339Nano)
 	}
-	state := map[string]any{"workflowId": r.id, "status": r.status, "parentSessionId": r.parent, "root": root}
+	state := map[string]any{
+		"workflowId": r.id, "status": r.status, "parentSessionId": r.parent, "root": root, "workspacePath": d.workDir,
+	}
 	if r.stopInitiator != "" {
 		state["stopInitiator"] = r.stopInitiator
 	}
