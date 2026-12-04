@@ -12,9 +12,10 @@ const (
 
 // earlyStderr counts kiro-cli's stderr until initialize answers and never keeps the text: kiro-cli quotes a flag it
 // rejects and Node quotes NODE_OPTIONS (an option it refuses, a size out of bounds, after which it may run on), and
-// either may hold a miswired credential. Initialize answering logs earlyStderrMsg with the counts; an exit before it
-// logs earlyExitMsg with the exit status and byte count once both the pipe drained and the reap recorded the status.
-// The zero value holds nothing.
+// either may hold a miswired credential. Initialize answering logs earlyStderrMsg with the counts. Once both the pipe
+// drained and the reap recorded the status, an exit kiro-cli made on its own logs earlyExitMsg with the status and
+// byte count; a stop marotte made (a cancelled Start, a handshake timeout, a shutdown) logs only earlyStderrMsg, and
+// only when something was held, since the operator's inputs did not cause it. The zero value holds nothing.
 type earlyStderr struct {
 	status  string
 	mu      sync.Mutex
@@ -23,13 +24,13 @@ type earlyStderr struct {
 	holding bool
 	drained bool
 	reaped  bool
+	ownEnd  bool
 }
 
 func (h *earlyStderr) hold() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.status, h.lines, h.bytes = "", 0, 0
-	h.holding, h.drained, h.reaped = true, false, false
+	h.holding = true
 }
 
 // keep counts line and reports true while holding; false means the caller logs it.
@@ -65,11 +66,11 @@ func (h *earlyStderr) exited() {
 	h.logExitLocked()
 }
 
-// reapedWith records the reaped process's status (sidecarExitOf).
-func (h *earlyStderr) reapedWith(status string) {
+// reapedWith records the reaped process's status (sidecarExitOf) and whether it ended on its own (endedOnItsOwn).
+func (h *earlyStderr) reapedWith(status string, endedItself bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.reaped, h.status = true, status
+	h.reaped, h.status, h.ownEnd = true, status, endedItself
 	h.logExitLocked()
 }
 
@@ -77,6 +78,10 @@ func (h *earlyStderr) logExitLocked() {
 	if !h.holding || !h.drained || !h.reaped {
 		return
 	}
-	slog.Error(earlyExitMsg, "source", "kiro_cli_stderr", "status", h.status, "stderr_bytes", h.bytes)
 	h.holding = false
+	if h.ownEnd {
+		slog.Error(earlyExitMsg, "source", "kiro_cli_stderr", "status", h.status, "stderr_bytes", h.bytes)
+	} else if h.lines > 0 {
+		slog.Info(earlyStderrMsg, "source", "kiro_cli_stderr", "stderr_lines", h.lines, "stderr_bytes", h.bytes)
+	}
 }

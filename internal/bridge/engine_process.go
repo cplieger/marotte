@@ -95,7 +95,7 @@ func (e *Engine) reapProcess(pgid int, owns, endedItself, closed bool) {
 	}
 	status := e.sidecarExit
 	e.mu.Unlock()
-	e.earlyStderr.reapedWith(status)
+	e.earlyStderr.reapedWith(status, endedItself)
 	if endedItself {
 		// The wait status is the only record of why.
 		slog.Warn("kiro-cli ended on its own", "generation", e.generation, "wait", waitStatus(waitErr))

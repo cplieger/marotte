@@ -152,6 +152,33 @@ func TestStart_StderrBeforeInitializeIsCountedNotLogged(t *testing.T) {
 	}
 }
 
+// A stop marotte starts before initialize (a cancelled Start, a handshake timeout, a shutdown during boot) is not
+// kiro-cli failing on its inputs, so it must not send the operator to them; what was held is still only counted.
+func TestStart_AStopBeforeInitializeLogsCountsNotAnEarlyExit(t *testing.T) {
+	setStdinEOFGrace(t, 50*time.Millisecond)
+	setTeardownGrace(t, 50*time.Millisecond)
+	logs := capture.Default(t)
+	cli := stderrFake(t, "echo \"error: unexpected argument '"+rejectedFlag+"' found\" >&2\nexec sleep 30\n", false)
+	e := NewEngine(cli, t.TempDir())
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if err := e.Start(ctx, &marotte.EngineOpts{Lifetime: context.Background()}); err == nil {
+		t.Fatal("Start over a kiro-cli that never answers, with a cancelled ctx = nil, want an error")
+	}
+	e.Stop()
+	deadline := time.Now().Add(5 * time.Second)
+	for !logs.Contains(earlyStderrMsg) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_lines"); !ok || v != "1" {
+		t.Errorf("stderr_lines = %q (%v), want 1 (logs %q)", v, ok, logs.Messages())
+	}
+	if logs.Contains(earlyExitMsg) {
+		t.Errorf("logs = %q, want no %q for a stop marotte started", logs.Messages(), earlyExitMsg)
+	}
+	assertNoStderrText(t, logs)
+}
+
 // A malformed NODE_OPTIONS refuses the start before kiro-cli runs, with or without a heap limit, so Node never echoes
 // the option. Not parallel: it sets an environment variable.
 func TestStart_AMalformedNodeOptionsRefusesTheStartBeforeSpawning(t *testing.T) {
