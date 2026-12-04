@@ -75,6 +75,11 @@ const PAIRS: readonly (readonly [
   ["docs tab Powers", 'data-docs-tab="powers"', loadIcon("overview")],
   ["docs tab Specs", 'data-docs-tab="specs"', ICON_TAB_SPEC],
   ["docs tab Workflows", 'data-docs-tab="workflows"', ICON_TAB_RUN],
+  [
+    "docs tab Memories",
+    'data-docs-tab="memories"',
+    toolIcon({ kind: "other", toolName: "memory" }),
+  ],
   // History's panes name what a chat tab and a run tab draw.
   ["history tab Chats", 'data-history-tab="chats"', ICON_TAB_CHAT],
   ["history tab Runs", 'data-history-tab="runs"', ICON_TAB_RUN],

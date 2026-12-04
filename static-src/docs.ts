@@ -398,7 +398,7 @@ function initDocsView(): void {
   });
 
   const syncNewDoc = mountNewDocButton(
-    byId("docs-new-slot"),
+    byId("docs-header"),
     (path) => {
       loadDocs();
       openFile(`/${path}`);

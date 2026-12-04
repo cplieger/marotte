@@ -465,6 +465,13 @@ export const ICON_SUBAGENT_INTROSPECT = svg(
   '<path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>',
 );
 
+/** Lucide "lightbulb": the Memory tool, and the docs page's Memories tab as static markup there (pinned by
+ *  `menu-icons.test.ts`). */
+const ICON_TOOL_MEMORY = svg(
+  "ui",
+  '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
+);
+
 /** The docs page's Powers tab glyph, duplicated as static markup there (pinned by `menu-icons.test.ts`). */
 const ICON_TAB_POWER = svg(
   "ui",
@@ -500,6 +507,7 @@ const ICON_BY_TOOL_NAME: ReadonlyMap<string, string> = new Map([
   ["send_message", workflowIcon("message")],
   ["web_search", ICON_TOOL_FETCH],
   ["disclose_context", ICON_TOOL_READ],
+  ["memory", ICON_TOOL_MEMORY],
 ]);
 
 /** What a load draws per thing it loaded: an MCP tool its plug, a built-in tool the wrench, a document the glyph of

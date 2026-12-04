@@ -119,6 +119,7 @@ func TestToolIdentity_RecordedFramesNameTheirTool(t *testing.T) {
 		"tool_load":                          {tool: "tool_load"},
 		"tool_load server ids":               {tool: "tool_load"},
 		"save_workflow_definition":           {tool: "save_workflow_definition"},
+		"memory":                             {tool: "memory"},
 		"disclose_context skill":             {tool: "disclose_context"},
 		"disclose_context steering":          {tool: "disclose_context"},
 		"disclose_context skill id":          {tool: "disclose_context"},

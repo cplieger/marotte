@@ -34,14 +34,14 @@ interface NewDocForm {
 }
 
 /**
- * Mount the button into `slot`. The returned function follows the active tab: the button is
- * present only on a creatable one, with the tab's usage note before it when it has one, and a
- * tab switch closes its form. `onCreated` gets the new
+ * Mount the button at the end of the page header `header`. The returned function follows the
+ * active tab: the button is present only on a creatable one, the tab's usage note (when it has
+ * one) is the line right after the header, and a tab switch closes its form. `onCreated` gets the new
  * file's path in the inventory rows' spelling; `startSpec` gets the spec chat's prompt and the
  * message shown for it.
  */
 export function mountNewDocButton(
-  slot: HTMLElement,
+  header: HTMLElement,
   onCreated: (path: string) => void,
   startSpec: (prompt: string, shown: string) => void,
 ): (tab: DocsTab) => void {
@@ -104,12 +104,12 @@ export function mountNewDocButton(
       hint.remove();
     } else {
       hint.textContent = usage;
-      slot.prepend(hint);
+      header.after(hint);
     }
     btn.setAttribute("aria-label", NEW_LABEL[tab]);
     btn.setAttribute("data-tooltip", NEW_LABEL[tab]);
     if (!btn.isConnected) {
-      slot.append(btn);
+      header.append(btn);
     }
   };
 }

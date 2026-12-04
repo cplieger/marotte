@@ -23,6 +23,7 @@ var builtinToolByTitle = map[string]string{
 	"Send Message":             "send_message",
 	"Tool Load":                "tool_load",
 	"Load Resource":            "load_resource",
+	"Memory":                   "memory",
 	webSearchTool:              webSearchTool,
 }
 

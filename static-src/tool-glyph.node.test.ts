@@ -30,6 +30,8 @@ type Want =
   | { workflow: WorkflowBadge }
   | { library: true }
   | { mcp: string }
+  // The docs page's Memories tab glyph (menu-icons.test.ts pins the pair).
+  | { memory: true }
   // A load draws what it loaded: an MCP tool's plug, a built-in's wrench, a document its docs tab's glyph.
   | { load: "mcp" | "tool" | "skill" | "steering" };
 
@@ -39,6 +41,9 @@ function wantGlyph(w: Want): string {
   }
   if ("library" in w) {
     return ICON_TAB_DOCS;
+  }
+  if ("memory" in w) {
+    return toolIcon({ kind: "other", toolName: "memory" });
   }
   if ("load" in w) {
     switch (w.load) {
@@ -66,6 +71,7 @@ const WANT: Record<string, Want> = {
   run_workflow: { workflow: "run" },
   send_message: { workflow: "message" },
   save_workflow_definition: { workflow: "save" },
+  memory: { memory: true },
   "web_search direct": { kind: "fetch" },
   "web_search via tool_call": { kind: "fetch" },
   "mailbox send_message via tool_call": { mcp: "mailbox" },

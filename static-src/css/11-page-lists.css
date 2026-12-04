@@ -49,10 +49,9 @@
 }
 
 /* --- The page toolbar ---------------------------------------------------- *
- * Page-level actions in one row (Docs, Git, Settings sections), as `.action-pill`s at
- * the inline end. The row keeps a pill's height when it holds none: Docs fills it only on
- * the tabs that can create something, and a row that collapsed would move the list up
- * when the reader switches tab. */
+ * Page-level actions in one row (Git and Settings sections), as `.action-pill`s at the
+ * inline end. The row keeps a pill's height when it holds none, so a row whose actions
+ * come and go never moves the list under it. */
 .page-toolbar {
   display: flex;
   flex-wrap: wrap;

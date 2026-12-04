@@ -709,7 +709,7 @@ function plantDocs(): void {
   }
   q('[data-docs-panel="steering"]').appendChild(list);
   mountNewDocButton(
-    q("#docs-new-slot"),
+    q("#docs-header"),
     () => undefined,
     () => undefined,
   )("steering");

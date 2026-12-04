@@ -1,7 +1,8 @@
 // The page chrome the Settings, Docs, Git and History pages share: ONE toolbar row (full width,
-// actions at the inline end, filled buttons), a page switcher a rung taller than a control with a
-// mouse, one width for a short select and a small number field, and a row action that hovers in a
-// single paint. Measured against the shipped markup and stylesheet at both pointer tiers.
+// actions at the inline end, filled buttons), Docs' New button beside its switcher instead of a
+// row, a page switcher a rung taller than a control with a mouse, one width for a short select and
+// a small number field, and a row action that hovers in a single paint. Measured against the
+// shipped markup and stylesheet at both pointer tiers.
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 
 import indexHtml from "../static/index.html?raw";
@@ -53,19 +54,17 @@ function rect(e: Element): DOMRect {
   return e.getBoundingClientRect();
 }
 
-/** The docs slot is empty on a tab that cannot create anything; a button stands in for the creatable ones. */
+/** The docs header holds no button on a tab that cannot create anything; one stands in for the creatable ones. */
 function withDocsButton(): HTMLButtonElement {
-  const slot = el("#docs-new-slot");
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "action-pill docs-new-btn";
   btn.innerHTML = '<svg class="ic-ui" viewBox="0 0 24 24"></svg>';
-  slot.append(btn);
+  el("#docs-header").append(btn);
   return btn;
 }
 
 const TOOLBARS: readonly { name: string; toolbar: string; bar: string | null }[] = [
-  { name: "docs", toolbar: "#docs-new-slot", bar: "#docs-tab-bar" },
   { name: "git changes", toolbar: '[data-git-panel="changes"] .page-toolbar', bar: "#git-tab-bar" },
   {
     name: "git pull requests",
@@ -89,28 +88,24 @@ describe("the page toolbar markup", () => {
 
   it.each(TOOLBARS)("$name holds filled pills, never bare icon buttons", ({ toolbar }) => {
     const row = el(toolbar);
-    withDocsButton();
     const buttons = [...row.querySelectorAll("button")];
     expect(buttons.length).toBeGreaterThan(0);
     for (const b of buttons) {
       expect(b.classList.contains("action-pill"), b.id || b.className).toBe(true);
       expect(b.classList.contains("icon-btn"), b.id || b.className).toBe(false);
     }
-    el("#docs-new-slot").replaceChildren();
   });
 
-  it("Docs' slot sits under the switcher, not beside it", () => {
-    const slot = el("#docs-new-slot");
-    const header = el("#docs-view .page-header");
-    expect(header.contains(slot)).toBe(false);
-    expect(header.nextElementSibling).toBe(slot);
+  it("Docs has no toolbar row: its header is followed by the first panel", () => {
+    const header = el("#docs-header");
+    expect(el("#docs-view").querySelector(".page-toolbar")).toBeNull();
+    expect(header.nextElementSibling?.hasAttribute("data-docs-panel")).toBe(true);
   });
 });
 
 describe.each(TIERS)("the page toolbar at the %s tier", (tier) => {
   it.each(TOOLBARS)("$name: buttons end at the row's inline end, one height, filled", (t) => {
     document.documentElement.dataset["pointer"] = tier;
-    const added = t.toolbar === "#docs-new-slot" ? withDocsButton() : null;
     const row = el(t.toolbar);
     const buttons = [...row.querySelectorAll<HTMLElement>("button")].filter(
       (b) => rect(b).width > 0,
@@ -123,16 +118,13 @@ describe.each(TIERS)("the page toolbar at the %s tier", (tier) => {
       expect(getComputedStyle(b).backgroundColor, b.id || b.className).not.toBe("rgba(0, 0, 0, 0)");
     }
     expect(getComputedStyle(row).display).toBe("flex");
-    added?.remove();
   });
 
   it.each(TOOLBARS.filter((t) => t.bar !== null))(
     "$name: the toolbar and the switcher are the same width",
     (t) => {
       document.documentElement.dataset["pointer"] = tier;
-      const added = t.toolbar === "#docs-new-slot" ? withDocsButton() : null;
       expect(rect(el(t.toolbar)).width).toBeCloseTo(rect(el(t.bar!)).width, 0);
-      added?.remove();
     },
   );
 
@@ -144,18 +136,32 @@ describe.each(TIERS)("the page toolbar at the %s tier", (tier) => {
   });
 });
 
-describe.each(TIERS)("the empty Docs slot at the %s tier", (tier) => {
-  it("keeps a filled slot's block size, so switching to a tab that cannot create moves nothing", () => {
+describe.each(TIERS)("Docs' New button at the %s tier", (tier) => {
+  const gap = (): number => parseFloat(getComputedStyle(el("#docs-view .page-shell")).rowGap);
+
+  it("sits at the switcher's inline end, filled, at a control's height", () => {
     document.documentElement.dataset["pointer"] = tier;
-    const slot = el("#docs-new-slot");
-    expect(slot.childElementCount).toBe(0);
-    const emptyHeight = rect(slot).height;
-    const next = slot.nextElementSibling;
-    const emptyTop = next ? rect(next).top : 0;
     const added = withDocsButton();
-    expect(emptyHeight).toBeGreaterThan(0);
-    expect(rect(slot).height).toBe(emptyHeight);
-    expect(next ? rect(next).top : 0).toBe(emptyTop);
+    const header = el("#docs-header");
+    const bar = rect(el("#docs-tab-bar"));
+    const btn = rect(added);
+    expect(btn.right).toBeCloseTo(rect(header).right, 0);
+    expect(btn.left).toBeGreaterThan(bar.right);
+    expect(btn.height).toBe(BTN_H[tier]);
+    expect(btn.top + btn.height / 2).toBeCloseTo(bar.top + bar.height / 2, 0);
+    expect(getComputedStyle(added).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    added.remove();
+  });
+
+  it("reserves nothing: without it the switcher spans the header, and the panel is one gap below either way", () => {
+    document.documentElement.dataset["pointer"] = tier;
+    const header = el("#docs-header");
+    const panel = el('[data-docs-panel="steering"]');
+    expect(rect(el("#docs-tab-bar")).width).toBeCloseTo(rect(header).width, 0);
+    const emptyTop = rect(panel).top;
+    expect(emptyTop - rect(header).bottom).toBeCloseTo(gap(), 0);
+    const added = withDocsButton();
+    expect(rect(panel).top).toBe(emptyTop);
     added.remove();
   });
 });
