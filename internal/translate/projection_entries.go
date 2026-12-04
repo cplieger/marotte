@@ -838,6 +838,17 @@ func (p *EntryProjection) settle() {
 	for _, id := range p.callOrder {
 		p.settled[id] = true
 	}
+	// The reset below drops the ran evidence fileHookRefusal reads, so a call that ran stays settled past turn_end.
+	for id, ct := range p.callTools {
+		if ct.ran {
+			p.settled[id] = true
+		}
+	}
+	for id, held := range p.heldCreates {
+		if parseToolContent(p.relPath, held.ToolCallID, held.Content).terminalID != "" {
+			p.settled[id] = true
+		}
+	}
 	p.calls, p.callOrder, p.jobCalls = map[string]string{}, nil, map[string]*marotte.BackgroundJob{}
 	p.callTools, p.heldCreates = map[string]callTool{}, map[string]*acpToolCallWire{}
 }

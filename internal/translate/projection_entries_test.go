@@ -1693,6 +1693,35 @@ func TestEntryProjection_ACallAfterTheTurnEndSettlesInThatTurn(t *testing.T) {
 	}
 }
 
+// TestEntryProjection_ACallThatRanBeforeTheTurnEndIsNotRefusedAfterIt pins that the close keeps a call that reached a
+// terminal settled, so a failed intercept update after turn_end files no refusal for a call that ran.
+func TestEntryProjection_ACallThatRanBeforeTheTurnEndIsNotRefusedAfterIt(t *testing.T) {
+	meta := map[string]any{"kiro": map[string]any{"replay": true}}
+	terminal := []map[string]any{{"type": "terminal", "terminalId": "term-1"}}
+	progress := pair(marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "status": "in_progress", "content": terminal, "_meta": meta,
+	}))
+	heldRan := pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "title": "Run Command", "kind": "execute", "status": "failed", "content": terminal, "_meta": meta,
+	}))
+	refused := refusalUpdate(t, "call-1", "execute_bash", nil)
+	cases := []struct {
+		name  string
+		frame [2]any
+	}{
+		{name: "a create-less update with a terminal id", frame: progress},
+		{name: "a held create with a terminal id", frame: heldRan},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			turns := entryProject([][2]any{turnStartFrame(t), c.frame, turnEndFrame(t, "end_turn"), refused})
+			if got := toolEntriesOf(turns); len(got) != 0 {
+				t.Errorf("projected %d tool entries, want none:\n%s", len(got), dumpTurns(turns))
+			}
+		})
+	}
+}
+
 // TestEntryProjection_AnUnannouncedRefusalAfterTheTurnEndFilesOnePair pins that a hook refusal whose failed update is
 // the call's only frame, landing after turn_end, files one card and result, as the live step path does after a close.
 func TestEntryProjection_AnUnannouncedRefusalAfterTheTurnEndFilesOnePair(t *testing.T) {
