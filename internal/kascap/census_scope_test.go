@@ -182,7 +182,9 @@ func TestAliasedMetaKeys_ReadsTheDestructuredLocal(t *testing.T) {
 func TestAliasedMetaKeys_ANestedVarHidesTheLocalInItsWholeFunction(t *testing.T) {
 	src := `function A(t){let{clientMeta:x}=t;function inner(){if(ok){var x={}}return x.decoy}` +
 		`items.map(()=>{for(var x of y){}return x.decoy2});class K{static{if(a){var x}x.decoy3}}` +
-		`function h(b=x.init){try{}catch(e){var x}return x.decoy4}return x.real}`
+		`function h(b=x.init){try{}catch(e){var x}return x.decoy4}items.map(async()=>{for await(var x of ys){}return x.decoy5});` +
+		`async function m(){for await(const q of ys){var x}return x.decoy6}async function n(){for await(var[x]of ys);x.decoy7}` +
+		`return x.real}`
 	if got, want := aliasedMetaKeys(t, src), []string{"init", "real"}; !slices.Equal(got, want) {
 		t.Errorf("aliasedMetaKeys(%q) = %v, want %v", src, got, want)
 	}
@@ -194,8 +196,8 @@ func TestAliasedMetaKeys_ANestedVarHidesTheLocalInItsWholeFunction(t *testing.T)
 func TestAliasedMetaKeys_ResolvesTheReceiverToItsBinding(t *testing.T) {
 	src := `function A(t){let{clientMeta:x}=t;items.map((y=x)=>x.real);obj.x.decoy;s="x.ghost";x?.["actual"];x[` + "`templ`" + `];` +
 		`items.map(({k:x})=>x.decoy2);items.map(({x:k})=>x.kept);items.map(([,x=1])=>x.decoy3);items.map((a,b=x.init)=>a);` +
-		`for(const[a=x.loopInit]of y){}{x.decoy4;let x=1}}`
-	want := []string{"actual", "init", "kept", "loopInit", "real", "templ"}
+		`for(const[a=x.loopInit]of y){}{x.decoy4;let x=1}async function g(){for await(const[a=x.awaitInit]of ys){}for await(const x of ys){x.decoy5}}}`
+	want := []string{"actual", "awaitInit", "init", "kept", "loopInit", "real", "templ"}
 	if got := aliasedMetaKeys(t, src); !slices.Equal(got, want) {
 		t.Errorf("aliasedMetaKeys(%q) = %v, want %v", src, got, want)
 	}

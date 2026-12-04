@@ -193,9 +193,12 @@ func (s *jsScope) paramScope(close int, name string) ([2]int, bool) {
 	case next.is("=>"):
 		end = s.bodyEnd(close+2, true)
 	case next.is("{"):
+		if s.forHead(open) {
+			return [2]int{}, false
+		}
 		if open > 0 && s.toks[open-1].kind == jsName {
 			switch s.toks[open-1].text {
-			case "if", "while", "switch", "with", "for":
+			case "if", "while", "switch", "with":
 				return [2]int{}, false
 			}
 		}
@@ -222,7 +225,7 @@ func (s *jsScope) declScope(i int, name string) ([2]int, bool) {
 	switch {
 	case s.toks[p].is("{"):
 		span = [2]int{p, s.match[p]}
-	case s.toks[p].is("(") && p > 0 && s.toks[p-1].kind == jsName && s.toks[p-1].text == "for":
+	case s.toks[p].is("(") && s.forHead(p):
 		span, head = [2]int{p, s.bodyEnd(s.match[p]+1, false)}, true
 	default:
 		return [2]int{}, false
@@ -271,14 +274,26 @@ func (s *jsScope) varScope(p int) int {
 
 // statementHead reports whether the `(` at open heads a statement or catch clause, not a parameter list.
 func (s *jsScope) statementHead(open int) bool {
+	if s.forHead(open) {
+		return true
+	}
 	if open == 0 || s.toks[open-1].kind != jsName {
 		return false
 	}
 	switch s.toks[open-1].text {
-	case "if", "while", "switch", "with", "for", "catch":
+	case "if", "while", "switch", "with", "catch":
 		return true
 	}
 	return false
+}
+
+// forHead reports whether the `(` at open heads a for statement, `for await` included.
+func (s *jsScope) forHead(open int) bool {
+	k := open - 1
+	if k > 0 && s.toks[k].kind == jsName && s.toks[k].text == "await" && !s.isMember(k) {
+		k--
+	}
+	return k >= 0 && s.toks[k].kind == jsName && s.toks[k].text == "for" && !s.isMember(k)
 }
 
 func (s *jsScope) loopKeyword(j int) bool {
