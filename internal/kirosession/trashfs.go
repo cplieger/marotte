@@ -45,6 +45,7 @@ var (
 	ErrNoReplaceUnsupported = errors.New("this filesystem cannot rename without replacing")
 	ErrMountInside          = errors.New("another filesystem is mounted inside the folder")
 	ErrNotDurable           = errors.New("the disk did not confirm a change")
+	ErrMovedUnsynced        = errors.New("the rename landed but the disk did not confirm it")
 	ErrLost                 = errors.New("the name no longer holds this file")
 	ErrUnproven             = errors.New("the folder is not proven to be on a local filesystem")
 )
@@ -420,7 +421,7 @@ func replaceKept(dir *Dir, name string, b []byte) (*Replaced, error) {
 	}
 	if err := syncFd(dir.fd); err != nil {
 		s.close()
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrMovedUnsynced, err)
 	}
 	return &Replaced{f: s.f}, nil
 }
