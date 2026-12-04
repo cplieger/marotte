@@ -10,8 +10,9 @@ import (
 
 // KAS replays a blocked attempt's UserPromptSubmit run (it has no KAS turn) ahead of the next accepted prompt, or
 // after the last turn. The recorded blocked attempts there, plus the accepted turn for a pre-prompt run, own the
-// cards only when they form one run per owner, a repeated hook ID starting the next, that agrees with every card the
-// record holds. Any other lost card goes into its own closed carrier, never under a neighbouring turn.
+// cards only when they are at least two and the cards form one run per owner, a repeated hook ID starting the next,
+// that agrees with every card the record holds. Any other lost card goes into its own closed carrier, never under a
+// neighbouring turn.
 
 // hookCarrierSuffix derives a carrier's turn id from its first card, so a second merge of the same replay is a no-op.
 const hookCarrierSuffix = ":hooks"
@@ -152,7 +153,7 @@ func (plan *hookPlan) noteRuns(hooks []translate.ReplayedHook, runs, owners []in
 }
 
 // hookRuns answers each card's run when hooks form exactly n runs of one identical hook-ID sequence, a run ending
-// where a hook ID repeats.
+// where a hook ID repeats. n below 2 proves nothing: any window is one run, a lost attempt's cards included.
 func hookRuns(hooks []translate.ReplayedHook, n int) ([]int, bool) {
 	size := len(hooks)
 	for k := 1; k < len(hooks); k++ {
@@ -161,7 +162,7 @@ func hookRuns(hooks []translate.ReplayedHook, n int) ([]int, bool) {
 			break
 		}
 	}
-	if n == 0 || size == 0 || len(hooks) != n*size {
+	if n < 2 || size == 0 || len(hooks) != n*size {
 		return nil, false
 	}
 	runs := make([]int, len(hooks))
