@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -74,8 +75,45 @@ func TestMergeTangent_AnUnreadTangentIsRetryableNeverNotFound(t *testing.T) {
 	if len(f.host.opened) != 0 {
 		t.Errorf("prompts opened = %d, want none", len(f.host.opened))
 	}
-	if got := f.merges.status(t.Context(), tangentOp1); got.State != mergeAbsent {
-		t.Errorf("status after the unread refusal = %+v, want absent so a retry runs afresh", got)
+	if c, _, _ := f.host.Lookup(t.Context(), "c-tangent"); len(c.TangentMerges) != 0 {
+		t.Errorf("merge records after the unread refusal = %+v, want none so a retry runs afresh", c.TangentMerges)
+	}
+}
+
+// The page forgets a merge whose status answers absent, so an unread tangent header must answer a retryable
+// 5xx: the merge may still be running.
+func TestServeMergeStatus_AnUnreadTangentIsAServerErrorNeverAbsent(t *testing.T) {
+	f := newMergeFixture(t)
+	if err := f.merges.admit(t.Context(), tangentOp1, "c-parent", "msg-1", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.roles.chats = unreadRecord{chatStore: f.roles.chats, id: "c-tangent"}
+	d := &Dispatcher{merges: f.merges}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/chats/{id}/merges/{op}", d.ServeMergeStatus)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/chats/c-tangent/merges/op-1", nil))
+
+	if rec.Code < http.StatusInternalServerError {
+		t.Fatalf("GET merge status over an unread header = %d (%s), want a 5xx", rec.Code, rec.Body.String())
+	}
+}
+
+// A repeat of an op_id whose claim is held reads the record for its answer; an unread record is a 503, never the
+// 409 in_progress an absent record answers.
+func TestMergeTangent_ARepeatOverAnUnreadTangentIsRetryable(t *testing.T) {
+	f := newMergeFixture(t)
+	if err := f.merges.admit(t.Context(), tangentOp1, "c-parent", "msg-1", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.merges.claim(tangentOp1)
+	f.roles.chats = unreadRecord{chatStore: f.roles.chats, id: "c-tangent"}
+
+	_, err := f.merge(t, &fakeTangents{parent: "c-parent"})
+
+	if statusOf(err) != http.StatusServiceUnavailable || !errors.Is(err, errChatUnread) {
+		t.Fatalf("status = %d (%s), want 503 errChatUnread", statusOf(err), errText(err))
 	}
 }
 

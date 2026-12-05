@@ -89,17 +89,20 @@ func (m *tangentMerges) claimed(k mergeKey) bool {
 	return m.claims[k]
 }
 
-// record answers false for an unreadable header too: admitMerge reads it again and refuses 503.
-func (m *tangentMerges) record(ctx context.Context, k mergeKey) (marotte.TangentMerge, bool) {
+// record's error is an unread tangent header, which says nothing about the merge: never answer it as absent.
+func (m *tangentMerges) record(ctx context.Context, k mergeKey) (marotte.TangentMerge, bool, error) {
 	c, found, err := m.roles.chats.Lookup(ctx, k.tangent)
-	if err != nil || !found {
-		return marotte.TangentMerge{}, false
+	if err != nil {
+		return marotte.TangentMerge{}, false, err
+	}
+	if !found {
+		return marotte.TangentMerge{}, false, nil
 	}
 	i := slices.IndexFunc(c.TangentMerges, func(r marotte.TangentMerge) bool { return r.OpID == k.op })
 	if i < 0 || m.expired(&c.TangentMerges[i]) {
-		return marotte.TangentMerge{}, false
+		return marotte.TangentMerge{}, false, nil
 	}
-	return c.TangentMerges[i], true
+	return c.TangentMerges[i], true, nil
 }
 
 func (m *tangentMerges) expired(r *marotte.TangentMerge) bool {
@@ -151,17 +154,19 @@ func (m *tangentMerges) settle(ctx context.Context, k mergeKey, state marotte.Ta
 	return settled && err == nil, err
 }
 
-func (m *tangentMerges) status(ctx context.Context, k mergeKey) mergeStatus {
-	rec, ok := m.record(ctx, k)
+func (m *tangentMerges) status(ctx context.Context, k mergeKey) (mergeStatus, error) {
+	rec, ok, err := m.record(ctx, k)
 	switch {
+	case err != nil:
+		return mergeStatus{}, err
 	case !ok && m.claimed(k):
-		return mergeStatus{State: mergeAdmitting}
+		return mergeStatus{State: mergeAdmitting}, nil
 	case !ok:
-		return mergeStatus{State: mergeAbsent}
+		return mergeStatus{State: mergeAbsent}, nil
 	case rec.State == marotte.TangentMergeRunning && m.claim(k):
 		m.resume(ctx, k, &rec)
 	}
-	return mergeStatusOf(&rec)
+	return mergeStatusOf(&rec), nil
 }
 
 // resume settles a running record an ended process left, holding k's claim (the caller's) until it
@@ -356,5 +361,11 @@ func (d *Dispatcher) ServeMergeStatus(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "invalid op_id")
 		return
 	}
-	httpserver.WriteJSON(w, d.merges.status(r.Context(), mergeKey{tangent: marotte.ChatID(id), op: op}))
+	s, err := d.merges.status(r.Context(), mergeKey{tangent: marotte.ChatID(id), op: op})
+	if err != nil {
+		// The page keeps a merge whose status read failed and asks again on its next connection.
+		httpreply.ServerError(w, errChatUnread.Error(), err)
+		return
+	}
+	httpserver.WriteJSON(w, s)
 }

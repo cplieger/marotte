@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -69,5 +70,43 @@ func TestChatRoutes_AnUnreadableHeaderIsAServerErrorNeverNotFound(t *testing.T) 
 				t.Errorf("after the fault cleared: Lookup = %+v, found %v, err %v; want the chat intact", c, found, err)
 			}
 		})
+	}
+}
+
+// An older-page read over an unreadable header is the server's failure too: only a cursor the log does not hold is
+// the caller's 400, so a transient fault never ends the client's scroll.
+func TestChatRoutes_AnOlderPageOverAnUnreadableHeaderIsAServerError(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("Setup: NewStore: %v", err)
+	}
+	const id marotte.ChatID = "c-unread"
+	turn := openPromptTurn(t, s, id, "m-1")
+	restore := unreadableHeader(t, dir, id)
+	defer restore()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/chats/"+string(id)+"?before="+turn, nil)
+	rec := httptest.NewRecorder()
+	newRouter(s).handleOne(rec, req)
+	if rec.Code < 500 || rec.Code > 599 {
+		t.Errorf("GET ?before=%s with an unreadable header = %d, want a retryable 5xx; body = %s",
+			turn, rec.Code, rec.Body.String())
+	}
+}
+
+func TestChatRoutes_ACursorTheLogDoesNotHoldIsABadRequest(t *testing.T) {
+	s, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("Setup: NewStore: %v", err)
+	}
+	const id marotte.ChatID = "c-held"
+	openPromptTurn(t, s, id, "m-1")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/chats/"+string(id)+"?before=m-unheld", nil)
+	rec := httptest.NewRecorder()
+	newRouter(s).handleOne(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "unknown before turn id") {
+		t.Errorf("GET ?before=m-unheld = %d %s, want 400 unknown before turn id", rec.Code, rec.Body.String())
 	}
 }

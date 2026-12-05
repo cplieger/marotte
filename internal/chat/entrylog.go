@@ -1381,13 +1381,13 @@ func (l *EntryLog) window(turns int, before string, maxBytes int64) (window, err
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// One slice for resolution, selection and HasMore: resolving `before` against l.order would accept a reverted id
-	// and mix in reverted turns. The error is unchanged, so the route's 400 still answers a stale cursor.
+	// and mix in reverted turns. A reverted cursor gets errTurnNotInLog too, so the route's 400 answers a stale one.
 	order := l.survivingOrderLocked()
 	upper := len(order)
 	if before != "" {
 		i := slices.Index(order, before)
 		if i < 0 {
-			return window{}, fmt.Errorf("entry log: window before turn %q, which this log does not hold", before)
+			return window{}, fmt.Errorf("entry log: window before %w: %q", errTurnNotInLog, before)
 		}
 		upper = i
 	}
@@ -1610,8 +1610,8 @@ func (l *EntryLog) unadoptedSessionLocked() string {
 	return s
 }
 
-// errTurnNotInLog is the one TurnPage failure a caller can cause: an id with no turn here. Other errors mean the log
-// is unreadable, a 500.
+// errTurnNotInLog is the one TurnPage or window failure a caller can cause: an id with no turn here. Other errors
+// mean the log is unreadable, a 500.
 var errTurnNotInLog = errors.New("chat: turn is not in this log")
 
 // turnRangeLocked returns turn's entries from seq from inclusive, in seq order; from == 0 is the whole turn. The

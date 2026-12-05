@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -352,6 +353,45 @@ func TestOpenTab_ForAChatThatIsGoneIsRefused(t *testing.T) {
 	}
 	if open, _ := st.List(); len(open) != 0 {
 		t.Errorf("the refused open left %d tabs behind, want none", len(open))
+	}
+}
+
+// goneAfterHold is a chat store whose record reads as absent once the tab hold's write lands: a delete
+// racing a successful Hold, which openTab's own record read must still refuse.
+type goneAfterHold struct {
+	*testsupport.InMemoryChatStore
+	gone atomic.Bool
+}
+
+func (g *goneAfterHold) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
+	if g.gone.Load() {
+		return nil, false, nil
+	}
+	return g.InMemoryChatStore.Lookup(ctx, id)
+}
+
+func (g *goneAfterHold) Mutate(ctx context.Context, id marotte.ChatID, fn func(*marotte.Chat, bool) bool) (string, error) {
+	version, err := g.InMemoryChatStore.Mutate(ctx, id, fn)
+	g.gone.Store(true)
+	return version, err
+}
+
+func TestOpenTab_AChatDeletedAfterItsHoldIsRefused(t *testing.T) {
+	inner := testsupport.NewInMemoryChatStore()
+	seedRecord(t, inner, "c-raced")
+	store := &goneAfterHold{InMemoryChatStore: inner}
+	mem, st, bus := newTabbedMembership(t, store)
+
+	_, err := mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-raced"}, "op-a")
+
+	if statusOf(err) != http.StatusNotFound || !errors.Is(err, errOpenChatUnknown) {
+		t.Fatalf("OpenTab = %v (status %d), want the 404 errOpenChatUnknown", err, statusOf(err))
+	}
+	if open, _ := st.List(); len(open) != 0 {
+		t.Errorf("the refused open left tabs %v, want none", open)
+	}
+	if got := len(bus.frames(t)); got != 0 {
+		t.Errorf("bus saw %d frames, want none: nothing was committed", got)
 	}
 }
 
@@ -993,6 +1033,49 @@ func TestDeleteChatAndCloseTabs_ACloseThatKeepsFailingStopsRetryingAtTheBound(t 
 	mem.mu.Unlock()
 	if left != 0 {
 		t.Errorf("failedCloses holds %d entries after the bound, want none", left)
+	}
+}
+
+// A close retry whose timer fires after Shutdown began runs nothing: it would write the tab store the stop is
+// closing, and the next boot's prune drops the tab instead.
+func TestDeleteChatAndCloseTabs_ARetryDueAfterShutdownBeganRunsNothing(t *testing.T) {
+	store := testsupport.NewInMemoryChatStore()
+	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
+	if err != nil {
+		t.Fatalf("open tab store: %v", err)
+	}
+	flaky := &flakyTabs{Store: st}
+	bus := &tabBus{}
+	life := &fakeLife{}
+	t.Cleanup(life.wg.Wait)
+	mem := newMembership(&membershipDeps{
+		Chats: withKeep(store), Tabs: flaky, Bus: bus, Teardown: &recordingTeardown{}, Lifecycle: life,
+	})
+	retries := make(chan func(), 1)
+	mem.afterFunc = func(_ time.Duration, f func()) { retries <- f }
+	opened := createChat(t, mem, "op-a")
+	chatID := marotte.ChatID(opened.Chat.ID)
+	flaky.openFails(0)
+	flaky.setFailCloses(2)
+
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); err != nil {
+		t.Fatalf("DeleteChatAndCloseTabs = %v", err)
+	}
+	var retry func()
+	select {
+	case retry = <-retries:
+	default:
+		t.Fatal("no retry scheduled for the failed close")
+	}
+	life.draining.Store(true)
+	retry()
+	life.wg.Wait()
+
+	if got := tabIDsFor(flaky.Store, chatID); len(got) != 1 {
+		t.Errorf("tabs for the deleted chat = %v, want the one tab left for the boot prune", got)
+	}
+	if got := bus.removedIDs(t); len(got) != 0 {
+		t.Errorf("removed %v after shutdown began, want nothing written or announced", got)
 	}
 }
 

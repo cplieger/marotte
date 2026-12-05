@@ -226,6 +226,9 @@ type Membership struct {
 	failedCloses map[marotte.ChatID]int
 	// afterFunc is time.AfterFunc, a field so a test can hold a scheduled close retry.
 	afterFunc func(time.Duration, func())
+	// life is the runtime lifetime a close retry runs on, so Shutdown cancels a running one and none starts after
+	// it began; nil runs each retry on its own budget alone.
+	life lifecycleAccess
 	// recentWake tells RunRecentExpiry the list or the window changed, so it re-reads the oldest expiry. Coalescing, buffer 1.
 	recentWake chan struct{}
 	// historyWindow reads the History window setting; nil keeps the window the tab store was opened with.
@@ -295,6 +298,7 @@ func newMembership(deps *membershipDeps) *Membership {
 		impact:            deps.Impact,
 		notices:           deps.Notices,
 		historyWindow:     deps.HistoryWindow,
+		life:              deps.Lifecycle,
 	}
 	m.windowStale.Store(m.historyWindow != nil)
 	if m.teardowns == nil {
@@ -1870,17 +1874,32 @@ func (m *Membership) scheduleCloseRetry(chatID marotte.ChatID) {
 	}
 	m.failedCloses[chatID] = n + 1
 	m.afterFunc(m.closeRetries[n], func() {
-		ctx, done := context.WithTimeout(context.Background(), closeTeardownBudget)
-		defer done()
-		m.mu.Lock()
-		jobs := m.closeTabsFor(ctx, chatID, "", m.holdDescendants(chatID))
-		if open, _ := m.tabs.List(); len(tabsForChat(open, chatID)) == 0 {
-			delete(m.failedCloses, chatID)
+		if m.life == nil {
+			m.retryClose(context.Background(), chatID)
+			return
 		}
-		after := m.enqueueAll(jobs)
-		m.mu.Unlock()
-		runAll(after)
+		if !m.life.GoUnlessDraining(func() {
+			base, release := m.life.TurnContext(context.Background())
+			defer release()
+			m.retryClose(base, chatID)
+		}) {
+			slog.Info("tab close retry skipped: shutdown began; the next boot's prune drops the tab", "chat_id", chatID)
+		}
 	})
+}
+
+// retryClose is one scheduled retry of chatID's tab close, on a budget counted under base.
+func (m *Membership) retryClose(base context.Context, chatID marotte.ChatID) {
+	ctx, done := context.WithTimeout(base, closeTeardownBudget)
+	defer done()
+	m.mu.Lock()
+	jobs := m.closeTabsFor(ctx, chatID, "", m.holdDescendants(chatID))
+	if open, _ := m.tabs.List(); len(tabsForChat(open, chatID)) == 0 {
+		delete(m.failedCloses, chatID)
+	}
+	after := m.enqueueAll(jobs)
+	m.mu.Unlock()
+	runAll(after)
 }
 
 // noticeClosed tells the notice ledger each closed subject no open tab still shows. Caller holds mu.

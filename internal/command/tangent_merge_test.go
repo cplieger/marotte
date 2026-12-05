@@ -217,6 +217,25 @@ func newMergeFixture(t *testing.T) *mergeFixture {
 	return &mergeFixture{host: h, roles: roles, mem: mem, merges: newTangentMerges(roles, mem, h), queue: q, tabs: st}
 }
 
+// readMerge and mergeStatusNow read a readable tangent: any read error fails the test.
+func readMerge(t *testing.T, m *tangentMerges, ctx context.Context, k mergeKey) (marotte.TangentMerge, bool) {
+	t.Helper()
+	rec, ok, err := m.record(ctx, k)
+	if err != nil {
+		t.Errorf("merge record read: %v", err)
+	}
+	return rec, ok
+}
+
+func mergeStatusNow(t *testing.T, m *tangentMerges, ctx context.Context, k mergeKey) mergeStatus {
+	t.Helper()
+	s, err := m.status(ctx, k)
+	if err != nil {
+		t.Errorf("merge status read: %v", err)
+	}
+	return s
+}
+
 func (f *mergeFixture) merge(t *testing.T, tangents TangentAccess) (any, error) {
 	t.Helper()
 	return f.mergeWith(t, tangents, `{"op_id":"op-1"}`)
@@ -264,7 +283,7 @@ func TestMergeTangent_SummarizesThenPromptsTheIdleParent(t *testing.T) {
 		opened[1].Label != `Merging findings from tangent "Try the cache"` {
 		t.Errorf("findings prompt = %+v, want the summary under the tangent-named label", opened[1])
 	}
-	rec, ok := f.merges.record(t.Context(), tangentOp1)
+	rec, ok := readMerge(t, f.merges, t.Context(), tangentOp1)
 	if !ok || rec.State != marotte.TangentMergeSucceeded || rec.DeliveryID != opened[1].ID {
 		t.Errorf("merge record = %+v (found %v), want succeeded under the findings prompt's id %q", rec, ok, opened[1].ID)
 	}
@@ -377,7 +396,7 @@ func TestMergeTangent_FailsWhenKASNeverBindsTheParentsFindingsPrompt(t *testing.
 	f.host.waitInflight(t)
 
 	want := deliveryFailure("The agent could not start.")
-	if rec, _ := f.merges.record(t.Context(), tangentOp1); rec.State != marotte.TangentMergeFailed || rec.Message != want {
+	if rec, _ := readMerge(t, f.merges, t.Context(), tangentOp1); rec.State != marotte.TangentMergeFailed || rec.Message != want {
 		t.Errorf("merge record = %+v, want failed with %q", rec, want)
 	}
 	frames := f.host.mergeFrames()
@@ -412,7 +431,7 @@ func TestMergeTangent_AnUnfinishedSummaryMergesNothing(t *testing.T) {
 func TestMergeTangent_RecordsTheOutcomeBeforeItsFrame(t *testing.T) {
 	f := newMergeFixture(t)
 	var atFrame mergeStatus
-	f.host.onMergeEvt = func(marotte.ServerEvent) { atFrame = f.merges.status(t.Context(), tangentOp1) }
+	f.host.onMergeEvt = func(marotte.ServerEvent) { atFrame = mergeStatusNow(t, f.merges, t.Context(), tangentOp1) }
 	if _, err := f.merge(t, &fakeTangents{parent: "c-parent", reply: "Found it."}); err != nil {
 		t.Fatalf("CmdMergeTangent = %v, want accepted", err)
 	}
@@ -449,7 +468,7 @@ func TestMergeTangent_RefusesBeforeSendingAnything(t *testing.T) {
 			if len(f.host.opened) != 0 {
 				t.Errorf("prompts opened = %d, want none", len(f.host.opened))
 			}
-			if got := f.merges.status(t.Context(), tangentOp1); got.State != mergeAbsent {
+			if got := mergeStatusNow(t, f.merges, t.Context(), tangentOp1); got.State != mergeAbsent {
 				t.Errorf("status after the refusal = %+v, want absent so a retry runs afresh", got)
 			}
 		})
@@ -462,7 +481,7 @@ func TestMergeTangent_ARefusedSummaryTurnLeavesNoRecord(t *testing.T) {
 	if _, err := f.merge(t, &fakeTangents{parent: "c-parent"}); err == nil {
 		t.Fatal("CmdMergeTangent = nil, want the open's refusal")
 	}
-	if got := f.merges.status(t.Context(), tangentOp1); got.State != mergeAbsent {
+	if got := mergeStatusNow(t, f.merges, t.Context(), tangentOp1); got.State != mergeAbsent {
 		t.Errorf("status after the refused open = %+v, want absent", got)
 	}
 }
@@ -529,7 +548,7 @@ func TestMergeTangent_AReplacementProcessAnswersTheFinishedMerge(t *testing.T) {
 	f.host.waitInflight(t)
 	next := f.restarted()
 
-	if got := next.merges.status(t.Context(), tangentOp1); got.State != string(marotte.TangentMergeSucceeded) {
+	if got := mergeStatusNow(t, next.merges, t.Context(), tangentOp1); got.State != string(marotte.TangentMergeSucceeded) {
 		t.Errorf("status after the restart = %+v, want succeeded", got)
 	}
 	reply, err := next.merge(t, tangents)
@@ -620,7 +639,7 @@ func orphanedMerge(t *testing.T, tc orphanCase) *mergeFixture {
 func checkResumed(t *testing.T, f *mergeFixture, tc orphanCase) {
 	t.Helper()
 	f.host.waitInflight(t)
-	if rec, _ := f.merges.record(t.Context(), tangentOp1); rec.State != tc.wantState || rec.Message != tc.wantMessage {
+	if rec, _ := readMerge(t, f.merges, t.Context(), tangentOp1); rec.State != tc.wantState || rec.Message != tc.wantMessage {
 		t.Errorf("record after the resume = %+v, want state %q, message %q", rec, tc.wantState, tc.wantMessage)
 	}
 	frames := f.host.mergeFrames()
@@ -648,7 +667,7 @@ func TestMergeStatus_ResumesAMergeAnEndedProcessLeftRunning(t *testing.T) {
 			f := orphanedMerge(t, tc)
 
 			want := mergeStatus{State: string(marotte.TangentMergeRunning), ParentChatID: "c-parent"}
-			if got := f.merges.status(t.Context(), tangentOp1); got != want {
+			if got := mergeStatusNow(t, f.merges, t.Context(), tangentOp1); got != want {
 				t.Errorf("status of the orphaned merge = %+v, want %+v until its resume settles", got, want)
 			}
 			checkResumed(t, f, tc)
@@ -681,7 +700,7 @@ func TestMergeTangent_ARunningMergeThisProcessOwnsStaysRunning(t *testing.T) {
 	f.merges.claim(tangentOp1)
 
 	want := mergeStatus{State: string(marotte.TangentMergeRunning), ParentChatID: "c-parent"}
-	if got := f.merges.status(t.Context(), tangentOp1); got != want {
+	if got := mergeStatusNow(t, f.merges, t.Context(), tangentOp1); got != want {
 		t.Errorf("status of a claimed running merge = %+v, want %+v", got, want)
 	}
 }
@@ -696,7 +715,7 @@ func TestTangentMerges_ForgetsATerminalRecordAfterItsTTL(t *testing.T) {
 	}
 	now = now.Add(24 * time.Hour)
 	f.merges.claim(tangentOp1)
-	if got := f.merges.status(ctx, tangentOp1).State; got != string(marotte.TangentMergeRunning) {
+	if got := mergeStatusNow(t, f.merges, ctx, tangentOp1).State; got != string(marotte.TangentMergeRunning) {
 		t.Errorf("status of a long-running merge = %q, want running: only a settled merge expires", got)
 	}
 	if _, err := f.merges.settle(ctx, tangentOp1, marotte.TangentMergeSucceeded, ""); err != nil {
@@ -704,11 +723,11 @@ func TestTangentMerges_ForgetsATerminalRecordAfterItsTTL(t *testing.T) {
 	}
 	f.merges.release(tangentOp1)
 	now = now.Add(mergeTerminalTTL - time.Second)
-	if got := f.merges.status(ctx, tangentOp1).State; got != string(marotte.TangentMergeSucceeded) {
+	if got := mergeStatusNow(t, f.merges, ctx, tangentOp1).State; got != string(marotte.TangentMergeSucceeded) {
 		t.Errorf("status inside the TTL = %q, want succeeded", got)
 	}
 	now = now.Add(time.Second)
-	if got := f.merges.status(ctx, tangentOp1).State; got != mergeAbsent {
+	if got := mergeStatusNow(t, f.merges, ctx, tangentOp1).State; got != mergeAbsent {
 		t.Errorf("status at the TTL = %q, want absent", got)
 	}
 	if err := f.merges.admit(ctx, mergeKey{tangent: "c-tangent", op: "op-2"}, "c-parent", "msg-2", nil); err != nil {
@@ -759,12 +778,12 @@ func TestMergeStatus_DecidesAnOrphanOnlyOnceTheParentsReplayMerged(t *testing.T)
 	f := orphanedMerge(t, orphanCase{seed: seedReceipt(marotte.PromptReceipt{Text: "findings", Label: orphanLabel, Opened: true})})
 	f.host.loadGate, f.host.loading = make(chan struct{}), make(chan struct{}, 1)
 
-	f.merges.status(t.Context(), tangentOp1)
+	mergeStatusNow(t, f.merges, t.Context(), tangentOp1)
 	<-f.host.loading
 	if got := f.host.readsSoFar(); !slices.Equal(got, []string{"load c-parent"}) {
 		t.Errorf("parent reads while its replay is still merging = %v, want the load alone", got)
 	}
-	if rec, _ := f.merges.record(t.Context(), tangentOp1); rec.State != marotte.TangentMergeRunning {
+	if rec, _ := readMerge(t, f.merges, t.Context(), tangentOp1); rec.State != marotte.TangentMergeRunning {
 		t.Errorf("record while the parent's replay is still merging = %+v, want running", rec)
 	}
 	if n := f.host.promptCount(); n != 0 {
@@ -781,9 +800,9 @@ func TestMergeStatus_LeavesAnOrphanRunningWhileTheParentCannotBeReconciled(t *te
 	f := orphanedMerge(t, orphanCase{seed: seedReceipt(marotte.PromptReceipt{Text: "findings", Label: orphanLabel, Opened: true, Bound: true})})
 	f.host.loadErr = errors.New("replay swap failed")
 
-	f.merges.status(t.Context(), tangentOp1)
+	mergeStatusNow(t, f.merges, t.Context(), tangentOp1)
 	f.host.waitInflight(t)
-	if rec, _ := f.merges.record(t.Context(), tangentOp1); rec.State != marotte.TangentMergeRunning {
+	if rec, _ := readMerge(t, f.merges, t.Context(), tangentOp1); rec.State != marotte.TangentMergeRunning {
 		t.Errorf("record after an unreconciled load = %+v, want running", rec)
 	}
 	if got := f.host.readsSoFar(); !slices.Equal(got, []string{"load c-parent"}) {
@@ -794,7 +813,7 @@ func TestMergeStatus_LeavesAnOrphanRunningWhileTheParentCannotBeReconciled(t *te
 	}
 
 	f.host.loadErr, f.host.reads = nil, nil
-	f.merges.status(t.Context(), tangentOp1)
+	mergeStatusNow(t, f.merges, t.Context(), tangentOp1)
 	checkResumed(t, f, orphanCase{wantState: marotte.TangentMergeSucceeded})
 }
 
@@ -802,12 +821,12 @@ func TestMergeStatus_FailsAnOrphanWhoseParentWasDeleted(t *testing.T) {
 	f := orphanedMerge(t, orphanCase{seed: seedReceipt(marotte.PromptReceipt{Text: "findings", Label: orphanLabel, Opened: true})})
 	f.host.loadErr = fmt.Errorf("%w: c-parent", ErrChatGone)
 
-	f.merges.status(t.Context(), tangentOp1)
+	mergeStatusNow(t, f.merges, t.Context(), tangentOp1)
 	checkResumed(t, f, orphanCase{wantState: marotte.TangentMergeFailed, wantMessage: mergeParentGone})
 
 	// A second read finds the terminal record and resumes nothing.
 	f.host.reads = nil
-	if got := f.merges.status(t.Context(), tangentOp1).State; got != string(marotte.TangentMergeFailed) {
+	if got := mergeStatusNow(t, f.merges, t.Context(), tangentOp1).State; got != string(marotte.TangentMergeFailed) {
 		t.Errorf("status after the parent's deletion settled it = %q, want failed", got)
 	}
 	if frames := f.host.mergeFrames(); len(frames) != 1 {
@@ -829,7 +848,7 @@ func TestMergeStatus_FailsAnOrphanWhoseParentWasDeletedAfterItsLoad(t *testing.T
 			f := orphanedMerge(t, orphanCase{seed: seedReceipt(marotte.PromptReceipt{Text: "findings", Label: orphanLabel, Opened: true})})
 			f.host.receiptErr = err
 
-			f.merges.status(t.Context(), tangentOp1)
+			mergeStatusNow(t, f.merges, t.Context(), tangentOp1)
 			checkResumed(t, f, orphanCase{wantState: marotte.TangentMergeFailed, wantMessage: mergeParentGone})
 		})
 	}
@@ -843,7 +862,7 @@ func TestMergeTangent_PublishesNothingUntilItsOutcomeIsRecorded(t *testing.T) {
 	}
 	f.host.waitInflight(t)
 
-	rec, _ := f.merges.record(t.Context(), tangentOp1)
+	rec, _ := readMerge(t, f.merges, t.Context(), tangentOp1)
 	if rec.State != marotte.TangentMergeRunning {
 		t.Errorf("record after its settlement failed to write = %+v, want running", rec)
 	}
@@ -857,9 +876,9 @@ func TestMergeTangent_PublishesNothingUntilItsOutcomeIsRecorded(t *testing.T) {
 	// Storage recovers; the next reader resumes the merge from the findings KAS bound.
 	f.host.writeErr, f.host.failWrites = nil, nil
 	f.host.receipts[promptKey{chat: "c-parent", id: rec.DeliveryID}] = marotte.PromptReceipt{Opened: true, Bound: true}
-	f.merges.status(t.Context(), tangentOp1)
+	mergeStatusNow(t, f.merges, t.Context(), tangentOp1)
 	f.host.waitInflight(t)
-	if rec, _ := f.merges.record(t.Context(), tangentOp1); rec.State != marotte.TangentMergeSucceeded {
+	if rec, _ := readMerge(t, f.merges, t.Context(), tangentOp1); rec.State != marotte.TangentMergeSucceeded {
 		t.Errorf("record after the recovered resume = %+v, want succeeded", rec)
 	}
 	frames := f.host.mergeFrames()
@@ -879,7 +898,7 @@ func TestTangentMerges_PublishesOnlyTheOutcomeItCommitted(t *testing.T) {
 	f.merges.conclude(t.Context(), tangentOp1, "c-parent", nil, "")
 	f.merges.conclude(t.Context(), tangentOp1, "c-parent", nil, mergeInterrupted)
 
-	if rec, _ := f.merges.record(t.Context(), tangentOp1); rec.State != marotte.TangentMergeSucceeded {
+	if rec, _ := readMerge(t, f.merges, t.Context(), tangentOp1); rec.State != marotte.TangentMergeSucceeded {
 		t.Errorf("record after a second conclude = %+v, want the first outcome, succeeded", rec)
 	}
 	frames := f.host.mergeFrames()
@@ -899,9 +918,9 @@ func TestTangentMergeReconcile_AClosedParentStaysRunningWithoutAWarn(t *testing.
 	f := orphanedMerge(t, orphanCase{seed: seedReceipt(marotte.PromptReceipt{Text: "findings", Label: orphanLabel, Opened: true, Bound: true})})
 	f.host.loadErr = fmt.Errorf("load: %w", marotte.ErrChatClosedDuringCall)
 
-	f.merges.status(t.Context(), tangentOp1)
+	mergeStatusNow(t, f.merges, t.Context(), tangentOp1)
 	f.host.waitInflight(t)
-	if rec, _ := f.merges.record(t.Context(), tangentOp1); rec.State != marotte.TangentMergeRunning {
+	if rec, _ := readMerge(t, f.merges, t.Context(), tangentOp1); rec.State != marotte.TangentMergeRunning {
 		t.Errorf("record after the parent's close ended its load = %+v, want running", rec)
 	}
 	if frames := f.host.mergeFrames(); len(frames) != 0 {

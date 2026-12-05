@@ -90,8 +90,9 @@ func (rt *router) serveChatPage(w http.ResponseWriter, r *http.Request, id marot
 	}
 	page, ok, err := rt.store.page(r.Context(), id, parseLimitParam(r), before)
 	if err != nil {
-		if before != "" {
-			// The one caller-caused failure: a cursor naming a turn this log lacks, which a rewind can cause mid-scroll.
+		// A cursor naming a turn this log lacks, which a rewind can cause mid-scroll, is the caller's; a read fault is
+		// the server's, and a 4xx there would end the client's scroll on a transient fault.
+		if before != "" && errors.Is(err, errTurnNotInLog) {
 			httpreply.BadRequest(w, "unknown before turn id")
 			return
 		}

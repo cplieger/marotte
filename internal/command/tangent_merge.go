@@ -60,12 +60,14 @@ func cmdMergeTangent(ctx context.Context, tangents TangentAccess, merges *tangen
 	}
 	key := mergeKey{tangent: cmd.ChatID, op: req.OpID}
 	if !merges.claim(key) {
-		if s := merges.status(ctx, key); s.State != mergeAdmitting && s.State != mergeAbsent {
-			return mergeReply(s), nil
-		}
-		return nil, StatusErrorReason(http.StatusConflict, reasonInProgress, errMergeInProgress)
+		return repeatMerge(ctx, merges, key)
 	}
-	if rec, ok := merges.record(ctx, key); ok {
+	rec, ok, err := merges.record(ctx, key)
+	if err != nil {
+		merges.release(key)
+		return nil, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+	}
+	if ok {
 		if rec.State == marotte.TangentMergeRunning {
 			merges.resume(ctx, key, &rec)
 		} else {
@@ -81,6 +83,18 @@ func cmdMergeTangent(ctx context.Context, tangents TangentAccess, merges *tangen
 	reply := mergeReply(mergeStatus{State: string(marotte.TangentMergeRunning), ParentChatID: parent})
 	reply["message_id"] = messageID
 	return reply, nil
+}
+
+// repeatMerge answers a merge command whose key another call already claimed.
+func repeatMerge(ctx context.Context, merges *tangentMerges, key mergeKey) (any, error) {
+	s, err := merges.status(ctx, key)
+	if err != nil {
+		return nil, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+	}
+	if s.State != mergeAdmitting && s.State != mergeAbsent {
+		return mergeReply(s), nil
+	}
+	return nil, StatusErrorReason(http.StatusConflict, reasonInProgress, errMergeInProgress)
 }
 
 func mergeReply(s mergeStatus) map[string]any {
