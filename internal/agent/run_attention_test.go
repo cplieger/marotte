@@ -519,6 +519,17 @@ func TestRunAttention_ARepark(t *testing.T) {
 	}
 }
 
+// stepOutput is a model output frame from step nodeID of run id, the run's progress.
+func (g *attnRig) stepOutput(t *testing.T, id, nodeID string) {
+	t.Helper()
+	g.h.handleSessionUpdate(t.Context(), parkChat, stepUpdate(t, "sess-"+nodeID, map[string]any{
+		"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "working"},
+		"_meta": map[string]any{"kiro": map[string]any{"workflow": map[string]any{
+			"workflowId": id, "nodeId": nodeID, "nodePath": []string{id, nodeID},
+		}}},
+	}))
+}
+
 // pausedBranch launches branchRun and pauses its media-build branch inside the running parallel, which reaches
 // marotte only as a node_paused frame and the read it kicks, whose ask list does not change.
 func (g *attnRig) pausedBranch(t *testing.T) workflow.StepHealth {
@@ -539,7 +550,7 @@ func (g *attnRig) pausedBranch(t *testing.T) workflow.StepHealth {
 }
 
 // throttledBranch is pausedBranch with the branch's turn failed on a model throttle first, as the run log records it.
-func (g *attnRig) throttledBranch(t *testing.T) {
+func (g *attnRig) throttledBranch(t *testing.T) workflow.StepHealth {
 	t.Helper()
 	step := g.pausedBranch(t)
 	g.h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: branchRun, NodePath: step.PathKey, SessionID: "sess-media"}, parkChat)
@@ -553,6 +564,7 @@ func (g *attnRig) throttledBranch(t *testing.T) {
 	}
 	// The step's throttled turn holds every marotte-started turn for the gate's quiet.
 	g.clk.advance(modelGateQuiet)
+	return step
 }
 
 func TestRunAttention_AnEnginePausedBranch(t *testing.T) {
@@ -621,7 +633,8 @@ func TestRunAttention_AThrottledBranch(t *testing.T) {
 		g.after(workflow.ThrottledStuckAfter)
 		g.deliver()
 		g.awaitWakes(t, 1)
-		g.stepSays(t, branchRun, g.openStep(t, branchRun, "docs-build"), "Built the docs.")
+		g.openStep(t, branchRun, "docs-build")
+		g.stepOutput(t, branchRun, "docs-build")
 		readNow(t, g.h, branchRun)
 		if got := g.health(t, branchRun).State; got != workflow.HealthThrottled {
 			t.Fatalf("after a sibling's output the run reads %q, want throttled", got)
@@ -650,6 +663,60 @@ func TestRunAttention_AThrottledBranch(t *testing.T) {
 			t.Fatalf("c1 got %d wakes, want a second for the stop: %q", len(wakes), wakes)
 		}
 		wantWakeNames(t, wakes[1], branchRun, stateWords(workflow.HealthEnginePaused), "stopped resuming")
+	})
+	t.Run("a sibling's output before it closes", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		path := g.openStep(t, branchRun, "docs-build")
+		g.after(workflow.ThrottledStuckAfter - 10*time.Minute)
+		g.stepOutput(t, branchRun, "docs-build")
+		if !g.h.runs.RunStopReason(branchRun, path, marotte.StopReasonEndTurn) {
+			t.Fatal("Setup: RunStopReason refused on the sibling's open turn")
+		}
+		g.h.runs.RunNodeComplete(t.Context(), branchRun, []string{branchRun, "docs-build"}, "completed", "")
+		joinInflight(g.h)
+		g.after(20 * time.Minute)
+		g.deliver()
+		g.noWake(t, 0, "a throttled branch 20 minutes after a closed sibling's output")
+	})
+	t.Run("an output-free retry", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		step := g.throttledBranch(t)
+		path := step.PathKey
+		g.after(workflow.ThrottledStuckAfter / 2)
+		if !g.h.runs.RunTurnStart(branchRun, path) || !g.h.runs.RunStepError(branchRun, path, clientThrottle) ||
+			!g.h.runs.RunStopReason(branchRun, path, marotte.StopReasonError) {
+			t.Fatal("Setup: the retry found no open turn")
+		}
+		g.h.runs.RunNodePaused(t.Context(), branchRun, step.Path)
+		g.after(workflow.ThrottledStuckAfter / 2)
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 {
+			t.Fatalf("c1 got %d wakes, want one: a retry with no output is no progress: %q", len(wakes), wakes)
+		}
+		if !g.h.runs.RunTurnStart(branchRun, path) || !g.h.runs.RunStepError(branchRun, path, clientThrottle) ||
+			!g.h.runs.RunStopReason(branchRun, path, marotte.StopReasonError) {
+			t.Fatal("Setup: the second retry found no open turn")
+		}
+		g.h.runs.RunNodePaused(t.Context(), branchRun, step.Path)
+		g.after(modelGateQuiet)
+		g.deliver()
+		g.noWake(t, 1, "another output-free retry of the same stall")
+	})
+	t.Run("an incoming steer", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		step := g.throttledBranch(t)
+		g.after(workflow.ThrottledStuckAfter / 2)
+		g.h.runs.RunSteer(t.Context(), branchRun, step.PathKey, "wfm-note", &marotte.EntrySteer{
+			Text: "Carry on.", Origin: marotte.SteerOriginParent, Severity: "info",
+		})
+		g.after(workflow.ThrottledStuckAfter / 2)
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 {
+			t.Fatalf("c1 got %d wakes, want one: a steer is no progress: %q", len(wakes), wakes)
+		}
 	})
 	t.Run("then another state", func(t *testing.T) {
 		g := newAttnRig(t, nil)

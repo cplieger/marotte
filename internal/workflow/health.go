@@ -83,9 +83,11 @@ type StepFacts struct {
 	// PausedAt is the step's node_paused, zero when none since its last turn_start.
 	PausedAt time.Time
 	// LastAt is the step's last activity, zero when the run log holds none.
-	LastAt   time.Time
-	OpenCall *OpenCall
-	Grade    *StepGrade
+	LastAt time.Time
+	// ThrottledAt is the turn's first pause after a throttle; a retry's re-pause does not move it.
+	ThrottledAt time.Time
+	OpenCall    *OpenCall
+	Grade       *StepGrade
 	// TransientFailure is the engine error code of a turn that ended on a transient failure, "" for none.
 	TransientFailure string
 	// Throttle: that failure is the account's model rate limit (rpcerr.Mapped.Throttle).
@@ -101,6 +103,8 @@ type HealthFacts struct {
 	HealingSince time.Time
 	// Steps is keyed by the step's PathKey.
 	Steps map[string]StepFacts
+	// ProgressAt is the run's newest model output, a closed turn's included; steers, turn starts and pauses are none.
+	ProgressAt time.Time
 	// Asks is the run's open asks from the same reply (OpenAsks).
 	Asks    []Ask
 	HealTry int
@@ -126,15 +130,13 @@ const DefaultHungAfter = 35 * time.Minute
 const ThrottledStuckAfter = 50 * time.Minute
 
 // stalled reports whether the run has shown no progress for ThrottledStuckAfter since a throttle pause at pausedAt
-// or the newest step activity after it, so a branch held while its siblings work is not stalled; key names that
-// progress time, so a later stall after new progress is a new notice. why gives no age when nothing dates the pause,
+// or its newest output after it (ProgressAt), so a branch held while its siblings work is not stalled; key names
+// that time, so a later stall after new progress is a new notice. why gives no age when nothing dates the pause,
 // since now.Sub of a zero time saturates.
 func stalled(f *HealthFacts, pausedAt, now time.Time) (why, key string, ok bool) {
 	last := pausedAt
-	for _, st := range f.Steps {
-		if st.LastAt.After(last) {
-			last = st.LastAt
-		}
+	if f.ProgressAt.After(last) {
+		last = f.ProgressAt
 	}
 	key = "\x00stall " + stamp(last)
 	switch d := now.Sub(last); {
@@ -434,13 +436,14 @@ func (c *stepClassifier) throttledStep(st *StepHealth, facts *StepFacts) {
 	if !facts.Throttle {
 		return
 	}
-	switch why, key, stuck := stalled(c.f, facts.PausedAt, c.now); {
+	// Keyed by the episode, not PausedAt, which each retry's re-pause moves.
+	switch why, key, stuck := stalled(c.f, facts.ThrottledAt, c.now); {
 	case !c.f.AutoResumeStoppedAt.IsZero():
 		st.Why += "; marotte stopped resuming it: it kept pausing with no progress between resumes"
-		st.Key += stopKey(c.f)
+		st.Key = stamp(facts.ThrottledAt) + stopKey(c.f)
 	case stuck:
 		st.Why += "; " + why
-		st.Key += key
+		st.Key = stamp(facts.ThrottledAt) + key
 	default:
 		st.State = HealthThrottled
 		return

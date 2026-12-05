@@ -611,7 +611,7 @@ func (a *runAttention) reclassifyLocked(r *attnRun, now time.Time) {
 	f := workflow.HealthFacts{
 		AutoResumeStoppedAt: r.stoppedAt, HealingSince: r.healingSince, HealTry: r.healTry,
 		Asks: r.in.asks, Reachable: r.in.reachable, ReadFailed: r.in.readFailed, Gone: r.in.gone, Launched: r.chat != "",
-		Steps: map[string]workflow.StepFacts{},
+		Steps: map[string]workflow.StepFacts{}, ProgressAt: r.steps.progressAt,
 	}
 	if s := r.in.reply.State; s != nil {
 		f.InterruptedPause = resumablePause(s.PauseReason, nil)

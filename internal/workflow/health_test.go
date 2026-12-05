@@ -188,7 +188,9 @@ func TestHealth_EnginePausedBranch(t *testing.T) {
 		{
 			name: "a throttled turn past the ceiling",
 			facts: func(path string) map[string]StepFacts {
-				return map[string]StepFacts{path: {TransientFailure: "ClientThrottleError", Throttle: true, PausedAt: healthNow.Add(-time.Hour)}}
+				return map[string]StepFacts{path: {
+					TransientFailure: "ClientThrottleError", Throttle: true, PausedAt: healthNow.Add(-time.Hour), ThrottledAt: healthNow.Add(-time.Hour),
+				}}
 			},
 			wantWhy: "ClientThrottleError", since: healthNow.Add(-time.Hour),
 		},
@@ -237,13 +239,13 @@ func TestHealth_EnginePausedBranch(t *testing.T) {
 // run or the run shows no progress for ThrottledStuckAfter, measured from the pause or a step's newer activity.
 func TestHealth_ThrottledBranch(t *testing.T) {
 	t.Parallel()
-	const paused, sibling = "media-build", "search-build"
+	const paused = "media-build"
 	ago := func(d time.Duration) time.Time { return healthNow.Add(-d) }
 	cases := []struct {
 		name        string
 		code        string
 		pausedAt    time.Time
-		siblingAt   time.Time
+		progressAt  time.Time
 		stopped     bool
 		want        HealthState
 		wantRunWhy  string
@@ -257,11 +259,11 @@ func TestHealth_ThrottledBranch(t *testing.T) {
 		},
 		{
 			name: "a branch held while its sibling works", code: "ClientThrottleError",
-			pausedAt: ago(3 * time.Hour), siblingAt: ago(time.Minute), want: HealthThrottled,
+			pausedAt: ago(3 * time.Hour), progressAt: ago(time.Minute), want: HealthThrottled,
 		},
 		{
 			name: "a throttle past the ceiling with no progress", code: "ClientThrottleError",
-			pausedAt: ago(ThrottledStuckAfter), siblingAt: ago(2 * time.Hour),
+			pausedAt: ago(ThrottledStuckAfter), progressAt: ago(2 * time.Hour),
 			want: HealthEnginePaused, wantRunWhy: "no progress for 50 minutes", wantStepWhy: "no progress for 50 minutes",
 		},
 		{
@@ -283,15 +285,14 @@ func TestHealth_ThrottledBranch(t *testing.T) {
 			in := overlaid(t, "branch-engine-paused", nil)
 			f := HealthFacts{Reachable: true, Launched: true, Steps: map[string]StepFacts{}}
 			for _, st := range Steps(in.State) {
-				switch {
-				case st.NodeID == paused && st.Status == statusPaused:
+				if st.NodeID == paused && st.Status == statusPaused {
 					f.Steps[PathKey(st.Path)] = StepFacts{
-						TransientFailure: c.code, Throttle: strings.Contains(c.code, "Throttle"), PausedAt: c.pausedAt, LastAt: c.pausedAt,
+						TransientFailure: c.code, Throttle: strings.Contains(c.code, "Throttle"), PausedAt: c.pausedAt, ThrottledAt: c.pausedAt,
+						LastAt: c.pausedAt,
 					}
-				case st.NodeID == sibling:
-					f.Steps[PathKey(st.Path)] = StepFacts{LastAt: c.siblingAt}
 				}
 			}
+			f.ProgressAt = c.progressAt
 			if c.stopped {
 				f.AutoResumeStoppedAt = ago(time.Minute)
 			}
