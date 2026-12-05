@@ -78,3 +78,40 @@ func mkdir(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+// TestSymlinkedSourceRead checks that a known-hosts database or revocation file reached through a symlink is read
+// from its regular target, as ssh's fopen reads it: packaged systems ship /etc/ssh files as links.
+func TestSymlinkedSourceRead(t *testing.T) {
+	a, b := newHostKey(t, "ed25519"), newHostKey(t, "ed25519")
+	const h = "192.168.1.77"
+	cases := []struct {
+		name, target, directive string
+		want                    ScanState
+	}{
+		{name: "global database", target: h + " " + b.line + "\n", directive: "globalknownhostsfile", want: ScanChanged},
+		{name: "revocation list", target: a.line + "\n", directive: "revokedhostkeys", want: ScanRevoked},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sys := t.TempDir()
+			target := filepath.Join(sys, "real")
+			writeFile(t, target, tc.target, 0o644)
+			link := filepath.Join(sys, "link")
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			s, dir, fake := newKeyService(t, Config{}, sys)
+			writeFile(t, filepath.Join(dir, "config"), handConfig, 0o600)
+			scriptSSH(fake, resolvedAs(h, "22", "userknownhostsfile "+knownHostsPath(dir), tc.directive+" "+link), nil)
+			scriptKeyscan(fake, h, a)
+
+			scan, err := s.scan(t.Context(), "borgcube")
+			if err != nil {
+				t.Fatalf("scan: %v, want the link's target read", err)
+			}
+			if scan.State != tc.want {
+				t.Errorf("state = %q, want %q", scan.State, tc.want)
+			}
+		})
+	}
+}

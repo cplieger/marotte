@@ -50,6 +50,8 @@ const (
 	unsupportedUnresolved = "unresolved"
 	// unsupportedRelativePath is a source ssh opens against its caller's working directory, so no one answer holds.
 	unsupportedRelativePath = "relative_path"
+	// unsupportedPersonalShared is a ~/.ssh/known_hosts the global known-hosts list also reaches.
+	unsupportedPersonalShared = "personal_shared"
 )
 
 var errConfigUnsupported = errors.New("your ssh config uses something marotte cannot evaluate without running it")

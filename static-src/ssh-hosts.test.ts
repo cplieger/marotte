@@ -510,6 +510,17 @@ describe("the Include write's answers", () => {
     ).toBe(
       "ssh's revokedhostkeys setting for borgcube is a relative path, which ssh opens from whatever directory it runs in; make it absolute in the shell first.",
     );
+    expect(
+      await saveAnswering(409, {
+        error: "x",
+        code: "config_unsupported",
+        alias: "borgcube",
+        directive: "globalknownhostsfile",
+        detail: "personal_shared",
+      }),
+    ).toBe(
+      "ssh's globalknownhostsfile setting for borgcube also reaches ~/.ssh/known_hosts, so a key marotte adds there would not count as yours; remove that file from the global list in the shell first.",
+    );
   });
 
   it("name the host-key source marotte cannot read and why", async () => {

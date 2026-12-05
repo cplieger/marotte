@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"strings"
 
 	"github.com/cplieger/go/filesafe"
@@ -52,16 +53,30 @@ type revocations struct {
 }
 
 // readSource reads path whole with the descriptor's FileInfo, mapping each way ssh's read can fail to a
-// lookup_incomplete reason.
+// lookup_incomplete reason. ssh's fopen follows a link, so a symlinked source is resolved once.
 func readSource(ctx context.Context, path string) ([]byte, fs.FileInfo, error) {
-	f, fi, err := filesafe.OpenRegularNoFollow(path)
-	if err == nil {
-		defer f.Close()
-		var data []byte
-		if data, err = filesafe.ReadBoundedFile(ctx, f, maxSourceBytes); err == nil {
-			return data, fi, nil
-		}
+	open, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, nil, sourceError(path, err)
 	}
+	return readTarget(ctx, path, open)
+}
+
+// readTarget reads open, opened without following a link, and names path in its refusal.
+func readTarget(ctx context.Context, path, open string) ([]byte, fs.FileInfo, error) {
+	f, fi, err := filesafe.OpenRegularNoFollow(open)
+	if err != nil {
+		return nil, nil, sourceError(path, err)
+	}
+	defer f.Close()
+	data, err := filesafe.ReadBoundedFile(ctx, f, maxSourceBytes)
+	if err != nil {
+		return nil, nil, sourceError(path, err)
+	}
+	return data, fi, nil
+}
+
+func sourceError(path string, err error) *lookupIncompleteError {
 	reason := sourceUnreadable
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -71,7 +86,7 @@ func readSource(ctx context.Context, path string) ([]byte, fs.FileInfo, error) {
 	case errors.Is(err, filesafe.ErrFileTooLarge):
 		reason = sourceTooLarge
 	}
-	return nil, nil, &lookupIncompleteError{Source: path, Reason: reason}
+	return &lookupIncompleteError{Source: path, Reason: reason}
 }
 
 // readRevocations reads r's RevokedHostKeys, nil when ssh reads none. Native ssh fails host authentication on a

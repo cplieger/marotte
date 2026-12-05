@@ -54,6 +54,7 @@ const (
 
 // resolved is the part of ssh -G's answer for an alias that host-key checks use.
 type resolved struct {
+	alias    string
 	hostname string
 	jump     string
 	pattern  string
@@ -145,6 +146,7 @@ func (s *Service) resolve(ctx context.Context, alias string) (resolved, error) {
 		s.logger.Info("ssh: alias did not resolve", "alias", alias, "error", err)
 		return resolved{}, fmt.Errorf("%w: %w", errResolveFailed, err)
 	}
+	r.alias = alias
 	if directive := relativeSource(&r); directive != "" {
 		return resolved{}, &unsupportedError{Alias: alias, Directive: directive, Reason: unsupportedRelativePath}
 	}
@@ -301,20 +303,35 @@ type hostLines struct {
 
 // lookupSources reads the token's lines from <Dir>/known_hosts and every other member of r's known-hosts lists,
 // each database read once and looked up from a memfd copy. An absent database is empty, as ssh treats it; one that
-// exists but cannot be read whole is a *lookupIncompleteError, since ssh would skip it silently.
+// exists but cannot be read whole is a *lookupIncompleteError, since ssh would skip it silently. A personal file the
+// global list also reaches is refused: a pin Trust appended there would count as global, so it would never read
+// pinned and every Trust would append again.
 func (s *Service) lookupSources(ctx context.Context, r *resolved) (hostLines, error) {
 	var hl hostLines
 	personal := s.dir + "/" + knownHostsName
-	pdata, pfi, err := readDatabase(ctx, personal)
+	shared := &unsupportedError{Alias: r.alias, Directive: "globalknownhostsfile", Reason: unsupportedPersonalShared}
+	if slices.Contains(r.globalKH, personal) {
+		return hl, shared
+	}
+	// Trust appends only to a plain file, so the personal file is read without following a link.
+	pdata, pfi, err := absentIsEmpty(readTarget(ctx, personal, personal))
 	if err != nil {
 		return hl, err
 	}
-	others, personalIsGlobal, err := otherDatabases(ctx, r, personal, pfi)
+	others, err := otherDatabases(ctx, r, personal)
 	if err != nil {
 		return hl, err
 	}
-	for _, data := range others {
-		pins, revoked, lerr := s.lookup(ctx, r.pattern, data)
+	for _, db := range others {
+		if db.global && pfi != nil && os.SameFile(db.fi, pfi) {
+			return hl, shared
+		}
+	}
+	for _, db := range others {
+		if pfi != nil && os.SameFile(db.fi, pfi) {
+			continue
+		}
+		pins, revoked, lerr := s.lookup(ctx, r.pattern, db.data)
 		if lerr != nil {
 			return hl, lerr
 		}
@@ -328,39 +345,39 @@ func (s *Service) lookupSources(ctx context.Context, r *resolved) (hostLines, er
 	if err != nil {
 		return hl, err
 	}
-	if personalIsGlobal {
-		hl.other = append(hl.other, pins...)
-	} else {
-		hl.personal = pins
-	}
+	hl.personal = pins
 	hl.revoked = append(hl.revoked, revoked...)
 	return hl, nil
 }
 
-// otherDatabases are the contents of the existing members of r's lists other than the personal file pfi, and
-// whether one of them is pfi under another name: then the personal file is not one only this Dir confirmed.
-func otherDatabases(ctx context.Context, r *resolved, personal string, pfi fs.FileInfo) (data [][]byte, personalIsGlobal bool, err error) {
-	for _, path := range slices.Concat(r.userKH, r.globalKH) {
+// database is one existing known-hosts file as read, and whether the global list names it.
+type database struct {
+	fi     fs.FileInfo
+	data   []byte
+	global bool
+}
+
+// otherDatabases are the existing members of r's lists other than the path personal. A member that is the personal
+// file under another name is returned too, so the caller can tell a second user path from a global one.
+func otherDatabases(ctx context.Context, r *resolved, personal string) ([]database, error) {
+	var dbs []database
+	for i, path := range slices.Concat(r.userKH, r.globalKH) {
 		if path == personal || path == sshNone {
 			continue
 		}
-		d, fi, err := readDatabase(ctx, path)
-		switch {
-		case err != nil:
-			return nil, false, err
-		case fi == nil:
-		case pfi != nil && os.SameFile(fi, pfi):
-			personalIsGlobal = true
-		default:
-			data = append(data, d)
+		d, fi, err := absentIsEmpty(readSource(ctx, path))
+		if err != nil {
+			return nil, err
+		}
+		if fi != nil {
+			dbs = append(dbs, database{data: d, fi: fi, global: i >= len(r.userKH)})
 		}
 	}
-	return data, personalIsGlobal, nil
+	return dbs, nil
 }
 
-// readDatabase is readSource with an absent file answering a nil FileInfo and no error.
-func readDatabase(ctx context.Context, path string) ([]byte, fs.FileInfo, error) {
-	data, fi, err := readSource(ctx, path)
+// absentIsEmpty is a source read with an absent file answering a nil FileInfo and no error, as ssh skips it.
+func absentIsEmpty(data []byte, fi fs.FileInfo, err error) ([]byte, fs.FileInfo, error) {
 	if li, ok := errors.AsType[*lookupIncompleteError](err); ok && li.Reason == sourceAbsent {
 		return nil, nil, nil
 	}
