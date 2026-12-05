@@ -93,7 +93,7 @@ func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid 
 	// order, else at the head. Only a paired turn has a KAS position, which puts a resumed
 	// session's history ahead of the prompt that opened it. A record turn holding one of the
 	// turn's pre-prompt hook cards ran before it too: a blocked attempt has no KAS turn.
-	buckets, anchors := projectedAnchors(projected, projPartner, dropped, recorded)
+	buckets, anchors := projectedAnchors(record, projected, projPartner, dropped, recorded)
 	hooks := planReplayedHooks(&hookWindow{
 		record: record, projected: projected, recPartner: recPartner,
 		projPartner: projPartner, anchors: anchors, recorded: recorded, dropped: dropped,
@@ -206,7 +206,7 @@ const headAnchor = -1
 
 // projectedAnchors buckets each unpaired projected turn not dropped under the record turn it follows, and answers each
 // one's anchor.
-func projectedAnchors(projected []translate.ProjectedTurn, projPartner map[int]int, dropped map[int]bool, recorded map[string]int) (buckets map[int][]int, anchors []int) {
+func projectedAnchors(record []recordTurn, projected []translate.ProjectedTurn, projPartner map[int]int, dropped map[int]bool, recorded map[string]int) (buckets map[int][]int, anchors []int) {
 	buckets = make(map[int][]int, len(projected))
 	anchors = make([]int, len(projected))
 	anchor := headAnchor
@@ -218,7 +218,7 @@ func projectedAnchors(projected []translate.ProjectedTurn, projPartner map[int]i
 		if dropped[j] {
 			continue
 		}
-		anchor = max(anchor, hookAnchor(projected[j].HooksBefore, recorded))
+		anchor = max(anchor, hookAnchor(projected[j].HooksBefore, recorded, record))
 		anchors[j] = anchor
 		buckets[anchor] = append(buckets[anchor], j)
 	}

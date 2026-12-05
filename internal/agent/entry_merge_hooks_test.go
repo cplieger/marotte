@@ -147,3 +147,45 @@ func TestMergeEntries_ALostAttemptsHookNeverJoinsTheAcceptedTurn(t *testing.T) {
 		})
 	}
 }
+
+// TestSwapMerged_ANewWakeWhoseHookARevertedTurnHoldsSurvivesTheRewrite pins a genuinely new wake whose pre-open hook
+// card the record holds only in the first of two reverted turns: the wake goes after the surviving turn ahead of the
+// revert window, never inside it, so the reopened log still shows it and a second load changes nothing.
+func TestSwapMerged_ANewWakeWhoseHookARevertedTurnHoldsSurvivesTheRewrite(t *testing.T) {
+	t.Parallel()
+	f := newSwapFixture(t)
+	f.oneClosedTurn("S")
+	r1 := f.promptTurn("undo me")
+	f.append(r1, marotte.EntryKindToolCall, "hook-0",
+		marotte.EntryToolCall{ID: "hook-0", Title: "Hook fired: gate", Kind: marotte.ToolKindHook, Status: marotte.ToolCompleted})
+	f.append(r1, marotte.EntryKindText, "SR1", marotte.EntryText{Text: "rewound words"})
+	f.closeTurn(r1, marotte.TurnOutcomeCompleted, "end_turn")
+	r2 := f.promptTurn("and this")
+	f.append(r2, marotte.EntryKindText, "SR2", marotte.EntryText{Text: "more rewound words"})
+	f.closeTurn(r2, marotte.TurnOutcomeCompleted, "end_turn")
+	f.revert(r1)
+
+	done := closeRow("P:close", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"})
+	wake := projTurn(t, "P2",
+		hookRow("hook-0", marotte.ToolCompleted),
+		openRow("P2", 0, nil),
+		entryRow{kind: marotte.EntryKindTurnWake, id: "P2:wake", payload: marotte.EntryTurnWake{Reason: marotte.WakeReasonJobCheckIn}},
+		textRow("W2", "", "checked in again"),
+		done,
+	)
+	wake.HooksBefore = []translate.ReplayedHook{{CardID: "hook-0", HookID: "/w/.kiro/hooks/gate.json#hook-0"}}
+	projected := []translate.ProjectedTurn{
+		projTurn(t, "P0", openRow("P0", 0, nil), textRow("S", "", "half an answer"), done),
+		wake,
+	}
+	if !f.swap(projected) {
+		t.Fatalf("the load changed nothing, want the wake inserted")
+	}
+	if got, want := f.survivingTexts(), []string{"half an answer", "checked in again"}; !slices.Equal(got, want) {
+		t.Fatalf("the reopened log shows texts %q, want %q:\n%s", got, want, f.bytes())
+	}
+	before := f.bytes()
+	if f.swap(projected) || string(f.bytes()) != string(before) {
+		t.Errorf("a second load moved the log; texts now %q", f.survivingTexts())
+	}
+}

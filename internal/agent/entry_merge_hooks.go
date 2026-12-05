@@ -200,11 +200,12 @@ func recordedHookTurns(record []recordTurn) map[string]int {
 	return at
 }
 
-// hookAnchor is the newest record turn holding one of hooks' cards, or -1.
-func hookAnchor(hooks []translate.ReplayedHook, recorded map[string]int) int {
+// hookAnchor is the newest surviving record turn holding one of hooks' cards, or -1. A reverted owner is skipped: a
+// turn placed after it lands inside its revert window, which the rewrite reapplies and hides.
+func hookAnchor(hooks []translate.ReplayedHook, recorded map[string]int, record []recordTurn) int {
 	anchor := -1
 	for _, h := range hooks {
-		if at, held := recorded[h.CardID]; held {
+		if at, held := recorded[h.CardID]; held && !record[at].Reverted {
 			anchor = max(anchor, at)
 		}
 	}
