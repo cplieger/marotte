@@ -11,7 +11,30 @@ type View struct {
 	Keys     []Key     `json:"keys"`
 	Hosts    []Host    `json:"hosts"`
 	Problems []Problem `json:"problems"`
+	// Backups lists the displaced copies of config under .marotte/displaced, metadata only.
+	Backups []Backup `json:"backups"`
 }
+
+// Backup is one displaced copy of config. Size and Origin are its manifest row's, zero for a slot with no row;
+// Observed is the slot's size now.
+type Backup struct {
+	Path     string      `json:"path"`
+	Origin   string      `json:"origin"`
+	State    BackupState `json:"state"`
+	Size     int64       `json:"size"`
+	Observed int64       `json:"observed"`
+}
+
+// BackupState is how a displaced copy compares with the bytes its row recorded.
+type BackupState string
+
+// The BackupState values.
+const (
+	BackupVerified   BackupState = "verified"
+	BackupPending    BackupState = "pending"
+	BackupDiffers    BackupState = "differs"
+	BackupUnrecorded BackupState = "unrecorded"
+)
 
 // Key is one key pair in the SSH directory, described by its public half only. Ref is the private half's path
 // relative to the SSH directory, "marotte-keys/<name>/id" for a managed pair or "<name>" for a legacy flat one;
@@ -131,6 +154,9 @@ const (
 	// ProblemDisplacedFull is the Bound refusing the last Include write; Count and Bytes are the slots counted,
 	// without the prospective copy. Reported until an Include write is admitted.
 	ProblemDisplacedFull ProblemCode = "displaced_full"
+	// ProblemConfigBackup is a displaced copy whose bytes differ from its row: an editor wrote into it through a
+	// file it had open across the Include exchange. Subject is its path relative to the SSH directory.
+	ProblemConfigBackup ProblemCode = "config_backup"
 )
 
 // Problem is one part of the SSH directory a View leaves out.

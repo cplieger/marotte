@@ -27,6 +27,7 @@ import {
 import type { SSHFailure } from "./actions/ssh.js";
 import { decodeSSHView } from "./wire/decoders.gen.js";
 import type {
+  SSHBackup,
   SSHCheck,
   SSHHost,
   SSHKey,
@@ -132,7 +133,7 @@ function refusalText(r: SSHRefusal): string {
       }
       return "~/.ssh/config changed while marotte was adding its Include line; marotte left your save at ~/.ssh/config without its Include line; try again.";
     case "config_conflict":
-      return `~/.ssh/config kept changing while marotte was adding its Include line. marotte left one of your earlier saves at ~/.ssh/config, without its Include line; your latest save is in ~/.ssh/${r.conflict_file ?? ""}: compare the two.`;
+      return `~/.ssh/config kept changing while marotte was adding its Include line. marotte left one save at ~/.ssh/config, without its Include line, and another in ~/.ssh/${r.conflict_file ?? ""}; marotte cannot tell which is newer: compare the two.`;
     case "include_missing":
       return `Add this line at the top of ~/.ssh/config, then save again: ${INCLUDE_LINE}`;
     case "config_write_failed":
@@ -186,8 +187,29 @@ function problemText(p: SSHProblem): string {
           : `~/.ssh/${p.subject} holds files marotte could not classify at start; move it away once checked.`;
     case "key_storage_unsupported":
       return "~/.ssh's storage cannot publish a key in one step; generate or import keys in the shell instead.";
+    case "config_backup":
+      return `~/.ssh/${p.subject} changed after marotte saved it: an editor that kept ~/.ssh/config open while marotte added its Include line wrote there, or it was changed in the shell. Compare it with ~/.ssh/config.`;
     case "displaced_full":
       return `marotte kept ${String(p.count ?? 0)} copies of ~/.ssh/config in ~/.ssh/.marotte/displaced; delete the ones you do not need so marotte can add its Include line again.`;
+  }
+}
+
+/** The words for one displaced copy of config: where it is, its size now, where it came from and its state. */
+function backupText(b: SSHBackup): string {
+  const head = `~/.ssh/${b.path}, ${String(b.observed)} bytes: `;
+  const origin =
+    b.origin === "recovery"
+      ? "config contents recovered at start after an interrupted save; what it held earlier, and whether it is newer than ~/.ssh/config, is unknown"
+      : "the config marotte moved aside to add its Include line";
+  switch (b.state) {
+    case "verified":
+      return `${head}${origin}, unchanged since.`;
+    case "pending":
+      return `${head}${origin}; checking it.`;
+    case "differs":
+      return `${head}${origin}; it changed since marotte saved its ${String(b.size)} bytes.`;
+    case "unrecorded":
+      return `${head}a copy of config from an interrupted save, not yet recorded.`;
   }
 }
 
@@ -330,6 +352,11 @@ function render(): void {
   if (problems !== null) {
     problems.replaceChildren(...v.problems.map((p) => el("li", {}, problemText(p))));
     problems.hidden = v.problems.length === 0;
+  }
+  const backups = maybeEl("ssh-backups");
+  if (backups !== null) {
+    backups.replaceChildren(...v.backups.map((b) => el("li", {}, backupText(b))));
+    backups.hidden = v.backups.length === 0;
   }
   const keys = maybeEl("ssh-keys-list");
   if (keys !== null) {

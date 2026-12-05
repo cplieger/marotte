@@ -107,6 +107,8 @@ type Config struct {
 	afterPublish func()
 	// beforeRecheck runs just before each re-check, in tests.
 	beforeRecheck func()
+	// beforeVerify runs at the start of each displaced copy's verification job with its slot name, in tests.
+	beforeVerify func(string)
 	// nss defaults to processNSS().
 	nss nssFiles
 }
@@ -130,6 +132,7 @@ type Service struct {
 	nss           nssFiles
 	// recovered is what start-up recovery left for the person under .marotte.
 	recovered []recoveryIssue
+	checks    backupChecks
 	// mu serializes every write to the directory: keys, config, marotte.conf and known_hosts.
 	mu         sync.Mutex
 	keyCacheMu sync.Mutex
@@ -171,7 +174,22 @@ func New(cfg *Config) (*Service, error) {
 		d: cfg.Dir, priv: priv, fs: fsys, dir: cfg.Dir.Path, logger: logger, onChange: onChange, runner: runner,
 		keyCache: map[statusCacheKey]KeyStatus{}, system: cfg.system, nss: cfg.nss, uid: os.Getuid(),
 		afterPublish: cfg.afterPublish, beforeRecheck: cfg.beforeRecheck,
+		checks: newBackupChecks(cfg.beforeVerify),
 	}
+	s.defaults()
+	s.recovered = priv.recoverPrivate(cfg.Dir, fsys)
+	for _, issue := range s.recovered {
+		logger.Warn("ssh: recovery left data under .marotte", "subject", issue.subject, "detail", issue.detail)
+	}
+	if perr := priv.probePublish(cfg.Dir, fsys); perr != nil {
+		s.keysUnsupported = true
+		logger.Warn("ssh: key generation and import disabled", "reason", ReasonKeyStorageUnsupported, "error", perr)
+	}
+	return s, nil
+}
+
+// defaults fills the seams Config left zero.
+func (s *Service) defaults() {
 	if s.afterPublish == nil {
 		s.afterPublish = func() {}
 	}
@@ -184,19 +202,14 @@ func New(cfg *Config) (*Service, error) {
 	if s.nss == (nssFiles{}) {
 		s.nss = processNSS()
 	}
-	s.recovered = priv.recoverPrivate(cfg.Dir, fsys)
-	for _, issue := range s.recovered {
-		logger.Warn("ssh: recovery left data under .marotte", "subject", issue.subject, "detail", issue.detail)
-	}
-	if perr := priv.probePublish(cfg.Dir, fsys); perr != nil {
-		s.keysUnsupported = true
-		logger.Warn("ssh: key generation and import disabled", "reason", ReasonKeyStorageUnsupported, "error", perr)
-	}
-	return s, nil
 }
 
-// Close releases the private directory's descriptors. The SSH directory object stays its opener's.
-func (s *Service) Close() error { return s.priv.Close() }
+// Close waits for the running verification jobs and releases the private directory's descriptors. The SSH
+// directory object stays its opener's.
+func (s *Service) Close() error {
+	s.checks.jobs.Wait()
+	return s.priv.Close()
+}
 
 // openRoot is an os.Root on the locked directory object, reached through its descriptor so a renamed ~/.ssh is
 // never followed by name.
@@ -264,7 +277,8 @@ func (st *state) unreadable() error {
 	return nil
 }
 
-func (s *Service) view(ctx context.Context, st *state) (View, error) {
+// view answers st with backups and backupProblems, the inventory taken under s.mu.
+func (s *Service) view(ctx context.Context, st *state, backups []Backup, backupProblems []Problem) (View, error) {
 	hosts := make([]Host, 0, len(st.managed)+len(st.hand))
 	hosts = append(append(hosts, st.managed...), st.hand...)
 	for i := range hosts {
@@ -277,11 +291,14 @@ func (s *Service) view(ctx context.Context, st *state) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	problems := slices.Clone(st.problems)
+	problems := append(slices.Clone(st.problems), backupProblems...)
 	for _, issue := range s.recovered {
 		// Reported until the person moves the kept data away.
 		var fst unix.Stat_t
-		if unix.Fstatat(int(s.d.f.Fd()), issue.subject, &fst, unix.AT_SYMLINK_NOFOLLOW) == nil {
+		dup := slices.ContainsFunc(problems, func(p Problem) bool {
+			return p.Code == ProblemRecoveryNeeded && p.Subject == issue.subject
+		})
+		if !dup && unix.Fstatat(int(s.d.f.Fd()), issue.subject, &fst, unix.AT_SYMLINK_NOFOLLOW) == nil {
 			problems = append(problems, Problem{Code: ProblemRecoveryNeeded, Subject: issue.subject, Detail: issue.detail})
 		}
 	}
@@ -293,7 +310,7 @@ func (s *Service) view(ctx context.Context, st *state) (View, error) {
 			Code: ProblemDisplacedFull, Subject: privDirName + "/" + privDisplaced, Count: u.Count, Bytes: u.Bytes,
 		})
 	}
-	return View{Keys: keys, Hosts: hosts, Problems: problems}, nil
+	return View{Keys: keys, Hosts: hosts, Problems: problems, Backups: backups}, nil
 }
 
 // list reads the directory. A missing directory is an empty View.
@@ -306,7 +323,10 @@ func (s *Service) list(ctx context.Context) (View, error) {
 		defer root.Close()
 	}
 	st := s.load(ctx, root)
-	return s.view(ctx, &st)
+	s.mu.Lock()
+	backups, problems := s.inventoryLocked()
+	s.mu.Unlock()
+	return s.view(ctx, &st, backups, problems)
 }
 
 // SaveHost adds in as a managed host, or with in.Replace changes the managed host of that alias whose stored block
@@ -375,7 +395,8 @@ func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (Save, erro
 	s.afterPublish()
 	verification := s.verifySaved(ctx, &h)
 	st = s.load(ctx, root)
-	v, err := s.view(ctx, &st)
+	backups, problems := s.inventoryLocked()
+	v, err := s.view(ctx, &st, backups, problems)
 	return Save{View: v, Verification: verification}, err
 }
 

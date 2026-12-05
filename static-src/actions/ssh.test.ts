@@ -120,7 +120,7 @@ describe("ssh.create_key", () => {
 describe("the other /api/ssh actions", () => {
   it("saves a host with the whole input and decodes the view and its verification", async () => {
     const saved = {
-      view: { keys: [KEY], hosts: [], problems: [] },
+      view: { keys: [KEY], hosts: [], problems: [], backups: [] },
       verification: { state: "verified" },
     };
     answer(200, saved);

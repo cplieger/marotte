@@ -78,7 +78,10 @@ function on(method: string, url: string, route: Route): void {
 }
 
 function view(v: Partial<SSHView>): void {
-  on("GET", "/api/ssh", () => ({ status: 200, body: { keys: [], hosts: [], problems: [], ...v } }));
+  on("GET", "/api/ssh", () => ({
+    status: 200,
+    body: { keys: [], hosts: [], problems: [], backups: [], ...v },
+  }));
 }
 
 function callsTo(method: string, url: string): unknown[] {
@@ -293,7 +296,7 @@ describe("a save ssh may not use", () => {
     await load({ keys: [key()] });
     on("POST", "/api/ssh/hosts", () => ({
       status: 200,
-      body: { view: { keys: [key()], hosts: [host()], problems: [] }, verification },
+      body: { view: { keys: [key()], hosts: [host()], problems: [], backups: [] }, verification },
     }));
     fill($("#ssh-host-alias") as HTMLInputElement, "web1");
     fill($("#ssh-host-hostname") as HTMLInputElement, "10.0.0.5");
@@ -381,7 +384,7 @@ describe("the Include write's answers", () => {
     );
   });
 
-  it("name the file holding the latest save on a conflict", async () => {
+  it("name the other save on a conflict without calling either the latest", async () => {
     expect(
       await saveAnswering(409, {
         error: "x",
@@ -389,7 +392,7 @@ describe("the Include write's answers", () => {
         conflict_file: ".marotte/displaced/config.ab.2",
       }),
     ).toBe(
-      "~/.ssh/config kept changing while marotte was adding its Include line. marotte left one of your earlier saves at ~/.ssh/config, without its Include line; your latest save is in ~/.ssh/.marotte/displaced/config.ab.2: compare the two.",
+      "~/.ssh/config kept changing while marotte was adding its Include line. marotte left one save at ~/.ssh/config, without its Include line, and another in ~/.ssh/.marotte/displaced/config.ab.2; marotte cannot tell which is newer: compare the two.",
     );
   });
 
@@ -495,6 +498,42 @@ describe("the Include write's answers", () => {
       }),
     ).toBe(
       "The ssh config reached from ~/.ssh/config is too large for marotte to evaluate; trim its Include lines in the shell first.",
+    );
+  });
+
+  it("list every displaced copy of config with its size, origin and state", async () => {
+    const at = ".marotte/displaced/config.ab.";
+    await load({
+      backups: [
+        { path: `${at}1`, size: 5, observed: 5, origin: "include", state: "verified" },
+        { path: `${at}2`, size: 9, observed: 9, origin: "include", state: "pending" },
+        { path: `${at}3`, size: 5, observed: 15, origin: "include", state: "differs" },
+        { path: `${at}4`, size: 7, observed: 7, origin: "recovery", state: "verified" },
+        { path: `${at}5`, size: 0, observed: 3, origin: "", state: "unrecorded" },
+      ],
+    });
+    const items = [...document.querySelectorAll("#ssh-backups li")].map((li) => li.textContent);
+    expect(items).toEqual([
+      "~/.ssh/.marotte/displaced/config.ab.1, 5 bytes: the config marotte moved aside to add its Include line, unchanged since.",
+      "~/.ssh/.marotte/displaced/config.ab.2, 9 bytes: the config marotte moved aside to add its Include line; checking it.",
+      "~/.ssh/.marotte/displaced/config.ab.3, 15 bytes: the config marotte moved aside to add its Include line; it changed since marotte saved its 5 bytes.",
+      "~/.ssh/.marotte/displaced/config.ab.4, 7 bytes: config contents recovered at start after an interrupted save; what it held earlier, and whether it is newer than ~/.ssh/config, is unknown, unchanged since.",
+      "~/.ssh/.marotte/displaced/config.ab.5, 3 bytes: a copy of config from an interrupted save, not yet recorded.",
+    ]);
+    expect($("#ssh-backups").hidden).toBe(false);
+  });
+
+  it("hide the backup list when there is no displaced copy", async () => {
+    await load({});
+    expect($("#ssh-backups").hidden).toBe(true);
+  });
+
+  it("say a displaced copy changed without blaming an editor alone", async () => {
+    await load({
+      problems: [{ code: "config_backup", subject: ".marotte/displaced/config.ab.3" }],
+    });
+    expect($("#ssh-problems").textContent).toContain(
+      "~/.ssh/.marotte/displaced/config.ab.3 changed after marotte saved it: an editor that kept ~/.ssh/config open while marotte added its Include line wrote there, or it was changed in the shell. Compare it with ~/.ssh/config.",
     );
   });
 
@@ -640,7 +679,7 @@ describe("the host form", () => {
     on("POST", "/api/ssh/hosts", () => ({
       status: 200,
       body: {
-        view: { keys: [key()], hosts: [host(), BORGCUBE], problems: [] },
+        view: { keys: [key()], hosts: [host(), BORGCUBE], problems: [], backups: [] },
         verification: { state: "verified" },
       },
     }));
@@ -701,7 +740,12 @@ describe("the host form", () => {
     on("POST", "/api/ssh/hosts", () => ({
       status: 200,
       body: {
-        view: { keys: [key()], hosts: [host({ user: "ops", port: 2222 })], problems: [] },
+        view: {
+          keys: [key()],
+          hosts: [host({ user: "ops", port: 2222 })],
+          problems: [],
+          backups: [],
+        },
         verification: { state: "verified" },
       },
     }));

@@ -132,13 +132,15 @@ export type RunWaitAfter = "running" | "starting" | "next" | "turns" | "held" | 
 
 export type RunWant = "either" | "prompt";
 
+export type SSHBackupState = "verified" | "pending" | "differs" | "unrecorded";
+
 export type SSHCheckCode = "ok" | "auth_refused" | "host_key_unknown" | "host_key_changed" | "unreachable" | "failed";
 
 export type SSHKeyStatus = "usable" | "missing" | "mismatched" | "unreadable";
 
 export type SSHMappingState = "verified" | "overridden" | "unverified";
 
-export type SSHProblemCode = "config_unreadable" | "managed_block_skipped" | "recovery_needed" | "key_storage_unsupported" | "displaced_full";
+export type SSHProblemCode = "config_unreadable" | "managed_block_skipped" | "recovery_needed" | "key_storage_unsupported" | "displaced_full" | "config_backup";
 
 export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "host_moved" | "remove_unverified" | "key_exists" | "key_storage_unsupported" | "key_write_failed" | "key_write_uncertain" | "key_unusable" | "config_unreadable" | "overridden" | "config_unsupported" | "config_too_large" | "config_changed" | "config_conflict" | "include_missing" | "config_write_failed" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved" | "ssh_dir_moved" | "config_changed_during_check";
 
@@ -4620,6 +4622,18 @@ export interface RunsHealthResponse {
   runs: RunHealthRow[];
 }
 
+/**
+ * Backup is one displaced copy of config. Size and Origin are its manifest row's, zero for a slot with no row;
+ * Observed is the slot's size now.
+ */
+export interface SSHBackup {
+  path: string;
+  origin: string;
+  state: SSHBackupState;
+  size: number;
+  observed: number;
+}
+
 /** CheckResult is the result of a test login; Detail is ssh's last stderr line. */
 export interface SSHCheck {
   code: SSHCheckCode;
@@ -4770,6 +4784,8 @@ export interface SSHView {
   keys: SSHKey[];
   hosts: SSHHost[];
   problems: SSHProblem[];
+  /** Backups lists the displaced copies of config under .marotte/displaced, metadata only. */
+  backups: SSHBackup[];
 }
 
 /**

@@ -426,6 +426,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[sshhosts.Key](),
 	wiregen.TypeRef[sshhosts.Host](),
 	wiregen.TypeRef[sshhosts.Problem](),
+	wiregen.TypeRef[sshhosts.Backup](),
 	wiregen.TypeRef[sshhosts.Scan](),
 	wiregen.TypeRef[sshhosts.HostKey](),
 	wiregen.TypeRef[sshhosts.CheckResult](),
@@ -586,6 +587,7 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[sshhosts.CheckCode](),
 	wiregen.StringEnum[sshhosts.Reason](),
 	wiregen.StringEnum[sshhosts.KeyStatus](),
+	wiregen.StringEnum[sshhosts.BackupState](),
 	wiregen.StringEnum[sshhosts.VerificationState](),
 	wiregen.StringEnum[sshhosts.MappingState](),
 	wiregen.StringEnum[sshhosts.VerificationReason](),
@@ -597,6 +599,7 @@ var enumTSNames = map[string]string{
 	"Anchor": "RuleAnchor",
 	// sshhosts' bare names read ambiguously in TS's one namespace.
 	"ProblemCode": "SSHProblemCode", "ScanState": "SSHScanState", "CheckCode": "SSHCheckCode", "Reason": "SSHRefusalCode", "KeyStatus": "SSHKeyStatus",
+	"BackupState":       "SSHBackupState",
 	"VerificationState": "SSHVerificationState", "MappingState": "SSHMappingState", "VerificationReason": "SSHVerificationReason",
 }
 
@@ -609,7 +612,7 @@ var typeTSNames = map[string]string{
 	"LeafEntry": "RuleLeafEntry", "OpEntry": "RuleOpEntry", "LimitBounds": "RuleLimitBounds",
 	"View": "SSHView", "Key": "SSHKey", "Host": "SSHHost", "Problem": "SSHProblem", "Scan": "SSHScan",
 	"HostKey": "SSHHostKey", "CheckResult": "SSHCheck", "HostInput": "SSHHostInput", "Refusal": "SSHRefusal",
-	"FieldError": "SSHFieldError", "Save": "SSHSave", "Verification": "SSHVerification",
+	"FieldError": "SSHFieldError", "Save": "SSHSave", "Verification": "SSHVerification", "Backup": "SSHBackup",
 }
 
 // pathNameOverrides pins the snake_case path for a name whose acronym cluster
