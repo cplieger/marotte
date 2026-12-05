@@ -609,9 +609,9 @@ func TestPurgeFinishedRuns_KeepForeverStillRecordsEnds(t *testing.T) {
 
 	d.h.PurgeFinishedRuns(t.Context(), RunRetention{})
 
-	runs, err := d.h.sessionReaper.FinishedRunSteps()
-	if err != nil || len(runs) != 1 || runs[0].State.WorkflowID != "wf_1" {
-		t.Errorf("FinishedRunSteps() after a Keep forever pass = %+v, %v; want wf_1 with its recorded end", runs, err)
+	inv, err := d.h.sessionReaper.FinishedRunSteps()
+	if runs := inv.Runs; err != nil || len(runs) != 1 || runs[0].State.WorkflowID != "wf_1" {
+		t.Errorf("FinishedRunSteps() after a Keep forever pass = %+v, %v; want wf_1 with its recorded end", inv.Runs, err)
 	}
 }
 

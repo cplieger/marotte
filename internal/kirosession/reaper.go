@@ -75,6 +75,9 @@ type Reaper struct {
 	// pass decodes every state for the end ledger.
 	parents map[string]stateParents
 	states  map[string]cachedState
+	// gen and genAll are the floor generations (floor.go); membership counts open BeginMembership calls. All three
+	// are read and written under removeMu.
+	gen map[string]uint64
 	// auth answers whether this process may remove anything; nil refuses everything.
 	auth *Authority
 	// journal, ledger, roots, refs, clock and releaseLease are recovery's inputs (attachRecovery); settling,
@@ -97,6 +100,8 @@ type Reaper struct {
 	workspaceRoot string
 	guard         time.Duration
 	parentsMu     sync.Mutex
+	genAll        uint64
+	membership    int
 	// removeMu orders every journal append and every move into or out of KAS's store.
 	removeMu   sync.Mutex
 	inflightMu sync.Mutex

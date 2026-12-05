@@ -139,7 +139,7 @@ type runDiskStore interface {
 	Clock() (kirosession.R, bool)
 	Settle() (kirosession.SettleReport, error)
 	Resolve(workflowID string) kirosession.RunPresence
-	FinishedRunSteps() ([]kirosession.RunSteps, error)
+	FinishedRunSteps() (kirosession.StepInventory, error)
 	SessionFolders() (map[string]int, error)
 }
 

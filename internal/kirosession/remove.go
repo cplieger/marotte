@@ -61,6 +61,11 @@ var (
 	ErrRunUnproved = errors.New("kirosession: a copy of the run cannot be read")
 	// ErrOverBudget means a trim's run has more step folders in its bucket than RemoveOptions.Budget; nothing moved.
 	ErrOverBudget = errors.New("kirosession: the run's step folders exceed the trim's budget")
+	// ErrBelowFloor means a trim would leave its bucket's finished step folders under FloorGuard.Floor; nothing moved.
+	ErrBelowFloor = errors.New("kirosession: the trim would take the bucket under its floor")
+	// ErrMembershipChanging means a bucket's finished step folders changed since the inventory, or a membership
+	// change is open; a trim answering it moves no further folder.
+	ErrMembershipChanging = errors.New("kirosession: the bucket's finished runs are changing")
 )
 
 // PathError is ErrRunAmbiguous or ErrRunUnproved for the copy at Path.
@@ -92,6 +97,8 @@ type RemoveOptions struct {
 	Held map[string]struct{}
 	// Keep runs on the fresh state under the claim; a non-empty why keeps the run. Nil keeps nothing.
 	Keep func(RunState) (why string, until R)
+	// Floor, when set, guards Bucket's finished step folders for a trim; the trim advances it by what it moved.
+	Floor *FloorGuard
 	// Bucket is the one bucket a trim moves step folders from; a whole removal ignores it.
 	Bucket string
 	// Budget is the most folders of Bucket a trim may move, counted on the fresh state; zero sets no limit.
@@ -173,6 +180,9 @@ func (r *Reaper) remove(workflowID string, endedBefore R, opts RemoveOptions, wh
 	defer r.endSettle(name)
 	d := &decision{name: name, workflowID: workflowID, bucket: opts.Bucket, whole: whole}
 	done, err := r.decide(d, owned, endedBefore, opts)
+	if opts.Floor != nil && !whole {
+		opts.Floor.Moved += done.Steps
+	}
 	if err != nil && !d.committed {
 		r.abandon(name)
 	}
@@ -193,15 +203,19 @@ func (r *Reaper) decide(d *decision, owned []ownedLoc, endedBefore R, opts Remov
 	if err != nil {
 		return RunRemoval{}, err
 	}
-	if !d.whole && opts.Budget > 0 {
-		if n := r.foldersIn(d.bucket, steps); n > opts.Budget {
+	if !d.whole {
+		n := r.foldersIn(d.bucket, steps)
+		if opts.Budget > 0 && n > opts.Budget {
 			return RunRemoval{}, fmt.Errorf("%w: %d folders, %d left", ErrOverBudget, n, opts.Budget)
+		}
+		if g := opts.Floor; g != nil && g.Finished-g.Moved-n < g.Floor {
+			return RunRemoval{}, fmt.Errorf("%w: %d finished, %d moved, %d more", ErrBelowFloor, g.Finished, g.Moved, n)
 		}
 	}
 	if eerr := ensureAll(claims); eerr != nil {
 		return RunRemoval{}, eerr
 	}
-	d.owned, d.claims, d.steps = fresh, claims, steps
+	d.owned, d.claims, d.steps, d.floor = fresh, claims, steps, opts.Floor
 	done, err := r.commit(d, handles)
 	done.State, done.UnsettledCleanup = res.State, res.UnsettledCleanup
 	return done, err

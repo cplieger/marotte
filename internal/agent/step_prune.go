@@ -239,11 +239,16 @@ func (rt *Runtime) finishedRunSteps() []kirosession.RunSteps {
 		slog.Warn("step-log prune: the run ends could not be recorded, pruning nothing", "error", err)
 		return nil
 	}
-	runs, err := rt.runs.store.FinishedRunSteps()
+	inv, err := rt.runs.store.FinishedRunSteps()
+	if errors.Is(err, kirosession.ErrMembershipChanging) {
+		slog.Info("step-log prune: a run is being retried; judging later", "error", err)
+		return nil
+	}
 	if err != nil {
 		slog.Warn("step-log prune: the run states on disk could not be listed, pruning nothing", "error", err)
 		return nil
 	}
+	runs := inv.Runs
 	slices.SortStableFunc(runs, func(a, b kirosession.RunSteps) int { return cmp.Compare(a.State.EndedAt, b.State.EndedAt) })
 	return runs
 }

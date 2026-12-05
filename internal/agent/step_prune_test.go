@@ -83,10 +83,10 @@ type countedStore struct {
 	mu   sync.Mutex
 }
 
-func (s *countedStore) FinishedRunSteps() ([]kirosession.RunSteps, error) {
+func (s *countedStore) FinishedRunSteps() (kirosession.StepInventory, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Clone(s.runs), nil
+	return kirosession.StepInventory{Runs: slices.Clone(s.runs)}, nil
 }
 
 func (s *countedStore) left() int {
@@ -169,9 +169,10 @@ type paddedStore struct {
 	pad kirosession.RunSteps
 }
 
-func (s *paddedStore) FinishedRunSteps() ([]kirosession.RunSteps, error) {
-	runs, err := s.runDiskStore.FinishedRunSteps()
-	return append(runs, s.pad), err
+func (s *paddedStore) FinishedRunSteps() (kirosession.StepInventory, error) {
+	inv, err := s.runDiskStore.FinishedRunSteps()
+	inv.Runs = append(inv.Runs, s.pad)
+	return inv, err
 }
 
 var tenDaysAgo = func() time.Time { return time.Now().Add(-10 * 24 * time.Hour) }

@@ -156,7 +156,9 @@ type settler struct {
 	dirs    map[string]*Dir
 	parked  map[int]bool
 	visited map[int]bool
-	held    []Row
+	// bumped counts the floor generation bumps this settler made per bucket.
+	bumped map[string]uint64
+	held   []Row
 	// pending is set while a step of the run is still owed: a copy retains it, its references cannot be read, or a
 	// fault stopped its move.
 	pending bool
@@ -175,7 +177,10 @@ func (r *Reaper) settleEntry(name string, rep *SettleReport) error {
 }
 
 func (r *Reaper) newSettler(e *Entry, rep *SettleReport) *settler {
-	return &settler{r: r, e: e, rep: rep, dirs: map[string]*Dir{}, parked: map[int]bool{}, visited: map[int]bool{}}
+	return &settler{
+		r: r, e: e, rep: rep, dirs: map[string]*Dir{}, parked: map[int]bool{}, visited: map[int]bool{},
+		bumped: map[string]uint64{},
+	}
 }
 
 // run advances the entry by the table, frees what is decided, and closes it once every object is settled.
@@ -513,6 +518,7 @@ func (s *settler) retry(n int, o *Object, src, trash *Dir) error {
 	case verdictFail:
 		return s.append(&Row{Op: opBack, N: n})
 	}
+	s.bump(n)
 	err := moveNoReplace(src, name, trash, tname)
 	if errors.Is(err, ErrMovedUnsynced) || errors.Is(err, ErrNotMoved) {
 		s.fault(n, "run retention: a recorded object could not be moved; it will be retried", err)
@@ -530,6 +536,7 @@ func (s *settler) putBack(n int, src, trash *Dir, name, tname string) error {
 		s.hold(n, "the source folder is gone", trash, tname)
 		return nil
 	}
+	s.bump(n)
 	err := moveNoReplace(trash, tname, src, name)
 	switch {
 	case err == nil:

@@ -35,8 +35,8 @@ func TestFinishedRunSteps(t *testing.T) {
 	makeSessionIn(t, sessions, "fourth", "sess_s3", time.Hour, stepRecordIn(testWorkspace, "wf_done"))
 
 	r := testReaper(t, sessions, testWorkspace)
-	if got, err := r.FinishedRunSteps(); err != nil || len(got) != 0 {
-		t.Errorf("FinishedRunSteps() before any pass = %v, %v; want no run, since none has a recorded end", got, err)
+	if got, err := r.FinishedRunSteps(); err != nil || len(got.Runs) != 0 {
+		t.Errorf("FinishedRunSteps() before any pass = %v, %v; want no run, since none has a recorded end", got.Runs, err)
 	}
 	if _, err := r.RunCandidates(time.Hour); err != nil {
 		t.Fatal(err)
@@ -46,7 +46,7 @@ func TestFinishedRunSteps(t *testing.T) {
 		t.Fatalf("FinishedRunSteps() error = %v", err)
 	}
 	byID := map[string]RunSteps{}
-	for _, rs := range got {
+	for _, rs := range got.Runs {
 		byID[rs.State.WorkflowID] = rs
 	}
 	if len(byID) != 2 {

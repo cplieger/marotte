@@ -17,6 +17,7 @@ type decision struct {
 	name       string
 	workflowID string
 	bucket     string
+	floor      *FloorGuard
 	owned      []ownedLoc
 	claims     []*heldClaim
 	steps      []StepRef
@@ -44,6 +45,10 @@ func (r *Reaper) commit(d *decision, handles []locHandle) (RunRemoval, error) {
 	if err := r.journal.Err(); err != nil {
 		return RunRemoval{}, err
 	}
+	// One check covers every folder: the trim holds removeMu from here to its last folder.
+	if g := d.floor; g != nil && r.genOf(d.bucket) != g.Gen {
+		return RunRemoval{}, fmt.Errorf("%w: bucket %s", ErrMembershipChanging, d.bucket)
+	}
 	begin, err := r.beginRow(d, handles)
 	if err != nil {
 		return RunRemoval{}, err
@@ -57,6 +62,9 @@ func (r *Reaper) commit(d *decision, handles []locHandle) (RunRemoval, error) {
 	var rep SettleReport
 	s := r.newSettler(e, &rep)
 	defer s.closeDirs()
+	if d.floor != nil {
+		defer func() { d.floor.Gen += s.bumped[d.bucket] }()
+	}
 	var moveErr error
 	if d.whole {
 		moveErr = s.moveRuns(d, handles)
@@ -213,6 +221,7 @@ func (s *settler) moveRuns(d *decision, hs []locHandle) error {
 		}
 		trash, err := s.trash(hs[i].base)
 		if err == nil {
+			s.bump(n)
 			err = moveNoReplace(hs[i].dir, d.workflowID, trash, trashName(s.e.Name, n))
 		}
 		if err != nil && !errors.Is(err, ErrMovedUnsynced) {
@@ -285,6 +294,7 @@ func (s *settler) trimFolder(claims []*heldClaim, src, trash *Dir, srcID FileID,
 		return err
 	}
 	n, tname := row.N, trashName(s.e.Name, row.N)
+	s.bump(n)
 	if err := moveNoReplace(src, id, trash, tname); err != nil {
 		if errors.Is(err, ErrNotMoved) {
 			s.fault(n, "run retention: a step folder could not be moved; leaving it", err)

@@ -19,27 +19,33 @@ type RunSteps struct {
 }
 
 // FinishedRunSteps answers every finished run (FinishedStatus) whose step folders are still on disk and whose end
-// the ledger records, with their count per bucket. A state file that cannot be read or decoded is left out, as is a run with no step folder left.
-// A listing failure but a missing directory is an error. A nil reaper answers none.
-func (r *Reaper) FinishedRunSteps() ([]RunSteps, error) {
+// the ledger records, with their count per bucket. A state file that cannot be read or decoded is left out, as is a
+// run with no step folder left. It answers ErrMembershipChanging while a BeginMembership is open; a change while
+// the states are read stales the inventory's guards instead. A listing failure but a missing directory is an error.
+// A nil reaper answers none.
+func (r *Reaper) FinishedRunSteps() (StepInventory, error) {
 	if r == nil {
-		return nil, nil
+		return StepInventory{}, nil
+	}
+	gen, all, err := r.gens()
+	if err != nil {
+		return StepInventory{}, err
 	}
 	where, err := r.sessionFolderBuckets()
 	if err != nil {
-		return nil, err
+		return StepInventory{}, err
 	}
-	var out []RunSteps
+	inv := StepInventory{gen: gen, all: all}
 	err = r.eachRunState(func(workflowID, dir string) error {
 		if rs, ok := r.runSteps(workflowID, dir, where); ok {
-			out = append(out, rs)
+			inv.Runs = append(inv.Runs, rs)
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return StepInventory{}, err
 	}
-	return out, nil
+	return inv, nil
 }
 
 func (r *Reaper) runSteps(workflowID, dir string, where map[string][]string) (RunSteps, bool) {
