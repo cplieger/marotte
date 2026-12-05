@@ -56,6 +56,9 @@ type resolved struct {
 	hostname string
 	jump     string
 	pattern  string
+	// userKH and globalKH are the known-hosts databases ssh reads for the host.
+	userKH   []string
+	globalKH []string
 	port     int
 	proxied  bool
 }
@@ -159,7 +162,10 @@ func parseResolved(stdout []byte) (resolved, error) {
 	if err != nil || validPort(port) != nil {
 		return resolved{}, errors.New("port: not a port from 1 to 65535")
 	}
-	r := resolved{hostname: hostname, port: port, jump: values["proxyjump"], pattern: hostname}
+	r := resolved{
+		hostname: hostname, port: port, jump: values["proxyjump"], pattern: hostname,
+		userKH: strings.Fields(values["userknownhostsfile"]), globalKH: strings.Fields(values["globalknownhostsfile"]),
+	}
 	if pc := values["proxycommand"]; r.jump != "" || (pc != "" && pc != sshNone) {
 		r.proxied = true
 	}
@@ -194,7 +200,7 @@ func parseHostKeyLines(data []byte) []presentedKey {
 
 // presented reads the keys the host behind r offers. A host behind a proxy cannot be reached by ssh-keyscan, so
 // its key is captured by a login that authenticates with nothing and records the key in a throwaway file.
-func (s *Service) presented(ctx context.Context, alias string, r resolved) ([]presentedKey, string, error) {
+func (s *Service) presented(ctx context.Context, alias string, r *resolved) ([]presentedKey, string, error) {
 	if r.proxied {
 		return s.capture(ctx, alias, r)
 	}
@@ -211,7 +217,7 @@ func (s *Service) presented(ctx context.Context, alias string, r resolved) ([]pr
 	return parseHostKeyLines(out.Stdout), lastLine(out.Stderr), nil
 }
 
-func (s *Service) capture(ctx context.Context, alias string, r resolved) ([]presentedKey, string, error) {
+func (s *Service) capture(ctx context.Context, alias string, r *resolved) ([]presentedKey, string, error) {
 	tmp, err := os.MkdirTemp("", "marotte-ssh-scan-")
 	if err != nil {
 		return nil, "", err
@@ -250,27 +256,100 @@ func (s *Service) capture(ctx context.Context, alias string, r resolved) ([]pres
 	return keys, detail, nil
 }
 
-// pinnedLines is ssh-keygen -F's answer for pattern in known_hosts, hashed lines included: the plain key lines
-// and the @revoked ones. @cert-authority lines are left out.
-func (s *Service) pinnedLines(ctx context.Context, pattern string) (pinned, revoked []presentedKey, err error) {
+// hostLines are ssh-keygen -F's answers for one token over every known-hosts database ssh reads for the host.
+// Only lines from <Dir>/known_hosts are personal: Trust appends there, and a pin elsewhere was never confirmed here.
+type hostLines struct {
+	personal, other, revoked []presentedKey
+}
+
+// lookupSources reads the token's lines from <Dir>/known_hosts and every other member of r's known-hosts lists.
+// An absent database is empty, as ssh treats it.
+func (s *Service) lookupSources(ctx context.Context, r *resolved) (hostLines, error) {
+	var hl hostLines
+	pfi, err := s.personalKnownHosts()
+	if err != nil {
+		return hl, err
+	}
+	others, personalIsGlobal, err := s.otherDatabases(r, pfi)
+	if err != nil {
+		return hl, err
+	}
+	if pfi != nil {
+		pins, revoked, err := s.lookup(ctx, r.pattern, s.dir+"/"+knownHostsName)
+		if err != nil {
+			return hl, err
+		}
+		// A personal file that is also reached through another list is not one only this Dir confirmed.
+		if personalIsGlobal {
+			hl.other = pins
+		} else {
+			hl.personal = pins
+		}
+		hl.revoked = revoked
+	}
+	for _, path := range others {
+		pins, revoked, err := s.lookup(ctx, r.pattern, path)
+		if err != nil {
+			return hl, err
+		}
+		hl.other = append(hl.other, pins...)
+		hl.revoked = append(hl.revoked, revoked...)
+	}
+	return hl, nil
+}
+
+// personalKnownHosts is <Dir>/known_hosts's lstat, nil when it is absent.
+func (s *Service) personalKnownHosts() (fs.FileInfo, error) {
 	root, err := s.openRoot()
 	if err != nil || root == nil {
-		return nil, nil, err
+		return nil, err
 	}
 	fi, err := root.Lstat(knownHostsName)
 	root.Close()
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, nil
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case !fi.Mode().IsRegular():
+		return nil, fmt.Errorf("%s is not a regular file", knownHostsName)
 	}
-	if err != nil {
-		return nil, nil, err
+	return fi, nil
+}
+
+// otherDatabases are the existing members of r's lists other than the personal file pfi, and whether one of
+// them is pfi under another name.
+func (s *Service) otherDatabases(r *resolved, pfi fs.FileInfo) (paths []string, personalIsGlobal bool, err error) {
+	personal := s.dir + "/" + knownHostsName
+	for _, path := range slices.Concat(r.userKH, r.globalKH) {
+		if path == personal {
+			continue
+		}
+		fi, err := os.Stat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		if !fi.Mode().IsRegular() {
+			return nil, false, fmt.Errorf("%s is not a regular file", path)
+		}
+		if pfi != nil && os.SameFile(fi, pfi) {
+			personalIsGlobal = true
+			continue
+		}
+		paths = append(paths, path)
 	}
-	if !fi.Mode().IsRegular() {
-		return nil, nil, fmt.Errorf("%s is not a regular file", knownHostsName)
-	}
+	return paths, personalIsGlobal, nil
+}
+
+// lookup is ssh-keygen -F's answer for pattern in the database at path, hashed lines included: the plain key
+// lines and the @revoked ones. @cert-authority lines are left out.
+func (s *Service) lookup(ctx context.Context, pattern, path string) (pinned, revoked []presentedKey, err error) {
 	kctx, cancel := context.WithTimeout(ctx, keygenTimeout)
 	defer cancel()
-	out, err := s.runner.Run(kctx, &Cmd{Bin: binKeygen, Args: []string{"-F", pattern, "-f", s.dir + "/" + knownHostsName}})
+	out, err := s.runner.Run(kctx, &Cmd{Bin: binKeygen, Args: []string{"-F", pattern, "-f", path}})
 	if err != nil {
 		return nil, nil, fmt.Errorf("ssh-keygen -F: %w", err)
 	}
@@ -288,16 +367,18 @@ func (s *Service) pinnedLines(ctx context.Context, pattern string) (pinned, revo
 	return pinned, revoked, nil
 }
 
-// compare is the state of the presented keys against known_hosts, by ssh's own rule: a revoked key or a presented
-// type pinned only with other keys is a changed host, and one matching key with no such mismatch is pinned.
-func compare(keys, pinned, revoked []presentedKey) ScanState {
-	matched, mismatched := false, false
+// compare is the state of the presented keys by ssh's own rule over every database it reads: a revoked key, or a
+// presented type that has lines but none matching it, is a changed host. With no such conflict, a key is pinned
+// only when a personal line matches it; a match found only in another database still needs confirming here.
+func compare(keys []presentedKey, hl hostLines) ScanState {
+	all := slices.Concat(hl.personal, hl.other)
+	matched, mismatched, personal := false, false, false
 	for _, k := range keys {
-		if slices.ContainsFunc(revoked, func(r presentedKey) bool { return bytes.Equal(r.blob, k.blob) }) {
+		if slices.ContainsFunc(hl.revoked, func(r presentedKey) bool { return bytes.Equal(r.blob, k.blob) }) {
 			return ScanRevoked
 		}
 		sameType, match := false, false
-		for _, p := range pinned {
+		for _, p := range all {
 			if p.typ == k.typ {
 				sameType = true
 				match = match || bytes.Equal(p.blob, k.blob)
@@ -305,18 +386,21 @@ func compare(keys, pinned, revoked []presentedKey) ScanState {
 		}
 		matched = matched || match
 		mismatched = mismatched || (sameType && !match)
+		personal = personal || slices.ContainsFunc(hl.personal, func(p presentedKey) bool { return bytes.Equal(p.blob, k.blob) })
 	}
 	switch {
-	case len(pinned) == 0:
+	case len(all) == 0:
 		return ScanNew
-	case matched && !mismatched:
+	case !matched || mismatched:
+		return ScanChanged
+	case personal:
 		return ScanPinned
 	}
-	return ScanChanged
+	return ScanNew
 }
 
 // scanResolved scans the host behind r, returning the keys it presented for Trust to append.
-func (s *Service) scanResolved(ctx context.Context, alias string, r resolved) (Scan, []presentedKey, error) {
+func (s *Service) scanResolved(ctx context.Context, alias string, r *resolved) (Scan, []presentedKey, error) {
 	keys, detail, err := s.presented(ctx, alias, r)
 	if err != nil {
 		return Scan{}, nil, err
@@ -329,11 +413,11 @@ func (s *Service) scanResolved(ctx context.Context, alias string, r resolved) (S
 		scan.State, scan.Detail = ScanUnreachable, textsafe.SanitizeSingleLineBounded(detail, maxDetailBytes)
 		return scan, nil, nil
 	}
-	pinned, revoked, err := s.pinnedLines(ctx, r.pattern)
+	hl, err := s.lookupSources(ctx, r)
 	if err != nil {
 		return Scan{}, nil, err
 	}
-	scan.State = compare(keys, pinned, revoked)
+	scan.State = compare(keys, hl)
 	return scan, keys, nil
 }
 
@@ -347,7 +431,7 @@ func (s *Service) scan(ctx context.Context, alias string) (Scan, error) {
 	if err != nil {
 		return Scan{}, err
 	}
-	scan, _, err := s.scanResolved(ctx, alias, r)
+	scan, _, err := s.scanResolved(ctx, alias, &r)
 	return scan, err
 }
 
@@ -377,7 +461,7 @@ func (s *Service) trust(ctx context.Context, alias string, fps []string) (Scan, 
 	if err != nil {
 		return Scan{}, err
 	}
-	scan, keys, err := s.scanResolved(ctx, alias, r)
+	scan, keys, err := s.scanResolved(ctx, alias, &r)
 	if err != nil {
 		return Scan{}, err
 	}
@@ -397,11 +481,11 @@ func (s *Service) trust(ctx context.Context, alias string, fps []string) (Scan, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// The scan ran unlocked; another trust or ssh itself may have pinned the host since.
-	pinned, revoked, err := s.pinnedLines(ctx, r.pattern)
+	hl, err := s.lookupSources(ctx, &r)
 	if err != nil {
 		return Scan{}, err
 	}
-	if state := compare(keys, pinned, revoked); state != ScanNew {
+	if state := compare(keys, hl); state != ScanNew {
 		scan.State = state
 		return Scan{}, &stateMovedError{Scan: scan}
 	}
