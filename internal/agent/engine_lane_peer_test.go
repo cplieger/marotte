@@ -242,3 +242,104 @@ func awaitHoldSettled(t *testing.T, h *Runtime, session marotte.SessionID) {
 	}
 	t.Fatalf("the hold for %s never handed its frames to the chat", session)
 }
+
+// peerChatReattached settles a peer hold for c1 on the first engine, crashes it, and reopens c1 on the same session
+// on the next engine. It returns the first engine and the second engine's session of c1.
+func peerChatReattached(t *testing.T) (h *Runtime, cs *testChatStore, first *fakeEngine, again *fakeBridge) {
+	t.Helper()
+	h, cs, _ = newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.RecordSession(peerTarget)
+		return true
+	}); err != nil {
+		t.Fatalf("Setup: seeding the chat: %s", err)
+	}
+	src := fakeSourceOf(t, h)
+	src.setFactory(func() engineSession { return newFakeBridge() })
+	first = src.current()
+	h.engineFrame(first, peerNotifyTo(peerTarget))
+	awaitHoldSettled(t, h, peerTarget)
+	crash(t, h)
+	waitGenerations(t, src, 2)
+	waitReady(t, h.engine, 2)
+	sb, err := h.coord.openReleased(t.Context(), "c1", "")
+	if err != nil {
+		t.Fatalf("Setup: reopening the chat on the next engine: %v", err)
+	}
+	if got := sb.SessionID(); got != peerTarget {
+		t.Fatalf("Setup: the chat reopened on %s, want %s", got, peerTarget)
+	}
+	return h, cs, first, fakeOf(sb)
+}
+
+// A turn_end the first engine queued for a session its settled peer hold covers never closes the turn the chat's
+// next attachment, on the next engine, opened on that session.
+func TestEngineLane_ASettledPeerHoldDropsTheFirstEnginesEndAfterTheChatReattaches(t *testing.T) {
+	t.Parallel()
+	h, _, first, again := peerChatReattached(t)
+	again.deliver(withSessionID(t, newTurnStartMsg(), peerTarget))
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, open := h.coord.OwnTurn("c1"); open {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if _, open := h.coord.OwnTurn("c1"); !open {
+		t.Fatal("Setup: the next engine's turn never opened")
+	}
+
+	h.engineFrame(first, withSessionID(t, newTurnEndMsg("end_turn"), peerTarget))
+
+	if _, open := h.coord.OwnTurn("c1"); !open {
+		t.Error("the next engine's turn was closed by the first engine's queued turn_end")
+	}
+}
+
+// A frame the next engine sent on its engine lane for a session a settled peer hold covers reaches the chat once
+// the chat is attached on that engine, never dropped as the first engine's.
+func TestEngineLane_ASettledPeerHoldDeliversTheNextEnginesFrameToTheChat(t *testing.T) {
+	t.Parallel()
+	h, _, _, _ := peerChatReattached(t)
+
+	h.engineFrame(fakeSourceOf(t, h).current(), withSessionID(t, newTurnStartMsg(), peerTarget))
+
+	if _, open := h.coord.OwnTurn("c1"); !open {
+		t.Error("the next engine's turn_start never reached the chat attached on that engine")
+	}
+}
+
+// A step's request held while its run's host became resident is answered on the engine it came from when the host
+// is resident on another engine generation: the host's answer would settle a request of the host's numbering.
+func TestEngineLane_AHeldStepRequestFromAnEndedEngineIsAnsweredOnIt(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	leaseParentless(t, h, "wf_1")
+	br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", ""))
+	if err := h.runs.resume(t.Context(), "wf_1", callerPage); err != nil {
+		t.Fatalf("Setup: resuming the run: %v", err)
+	}
+	h.router.seedSteps("wf_1", []string{"sess_step"})
+	live := fakeSourceOf(t, h).current()
+	ended := &endedEngine{fakeEngine: live, gen: live.Generation() - 1}
+
+	askID := int64(7)
+	params, _ := json.Marshal(map[string]any{"sessionId": "sess_step", "toolCall": map[string]any{"toolCallId": "t-step"}})
+	h.engineFrame(ended, &marotte.RPCResponse{Method: marotte.MethodRequestPermission, ID: &askID, Params: params})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := ended.responseTo(askID); ok {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if r, ok := ended.responseTo(askID); !ok || !isCancelledOutcome(r.result) {
+		t.Errorf("the ended engine's step ask = %+v (answered on its engine %v), want cancelled there", r, ok)
+	}
+	if ids := h.bus.pendingPerms.idsForChat(marotte.RunHostChatID("wf_1")); len(ids) != 0 {
+		t.Errorf("pending asks for the run's host = %v, want none: the ask was another engine's", ids)
+	}
+}
