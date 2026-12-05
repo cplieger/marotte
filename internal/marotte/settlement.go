@@ -164,10 +164,11 @@ func (f *callFate) abortStandsOver(r *settleFacts, ran bool) bool {
 	return f != nil && f.stage == stageProvisional && r.Status == ToolFailed && !ran && f.interceptsAnother(r.Output)
 }
 
-// interceptsAnother reports whether output is an intercept text refusing another tool than f's create announced.
+// interceptsAnother reports whether output is kiro-cli's whole intercept envelope (HookRefusalOf) refusing another tool
+// than f's create announced. A header alone is no proof: an ordinary failure quoting one keeps its diagnostic.
 func (f *callFate) interceptsAnother(output string) bool {
-	named, ok := InterceptedTool(output)
-	return ok && !InterceptFits(named, f.tool.id, f.tool.name, f.tool.kind)
+	refusal, named := HookRefusalOf(output)
+	return refusal != nil && !InterceptFits(named, f.tool.id, f.tool.name, f.tool.kind)
 }
 
 func (s *Settlement) stage(turn, id string) settleStage {

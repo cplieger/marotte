@@ -34,7 +34,7 @@ func (t *Translator) HandleToolCall(ctx context.Context, chatID marotte.ChatID, 
 	// Dropped before the fold target, which would open a wire turn and split the user's own
 	// (the cloud-config fetch runs during session creation).
 	if isInternalTool(tc.Meta.Kiro.ToolID) {
-		t.internalCalls.add(tc.ToolCallID, chatID)
+		t.internalCalls.add(chatID, tc.ToolCallID)
 		return
 	}
 	turn, sc, ok := t.foldTarget(ctx, chatID, attr)

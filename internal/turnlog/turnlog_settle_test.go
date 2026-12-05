@@ -1,6 +1,7 @@
 package turnlog
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -179,4 +180,18 @@ func TestNoteRan_OutlivesTheClose(t *testing.T) {
 	if !rec.settle.Ran(turn.ID(), "c1") {
 		t.Error("the close dropped the call's ran evidence")
 	}
+}
+
+// A close whose abort append fails keeps the call, so the retried close files its abort before the turn_close.
+func TestClose_AFailedAbortAppendKeepsTheCall(t *testing.T) {
+	ctx := t.Context()
+	turn, rec := open(t)
+	rec.seal(turn.ToolCall(ctx, "", &marotte.EntryToolCall{ID: "a"}))
+	rec.fail = context.Canceled
+	if _, err := turn.Close(ctx, marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}); err == nil {
+		t.Fatal("Close on a failing sink = nil, want its error")
+	}
+	rec.fail = nil
+	rec.seal(turn.Close(ctx, marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
+	equalShape(t, rec.shape(), []string{"/tool_call", "/tool_result", "/turn_close"}, "a retried close")
 }

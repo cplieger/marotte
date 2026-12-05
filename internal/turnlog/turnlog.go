@@ -794,13 +794,15 @@ func (t *Turn) Close(ctx context.Context, c marotte.TurnConclusion) ([]Sealed, e
 		open := t.calls[id]
 		res := t.agg.facts.WithInteraction(id, closedResult(open))
 		s, aerr := t.append(ctx, open.Lane, marotte.EntryKindToolResult, marotte.ToolResultID(id), res, "")
-		t.settleCall(id)
 		if errors.Is(aerr, marotte.ErrSettled) {
+			t.settleCall(id)
 			continue
 		}
 		if aerr != nil {
+			// The call stays held, so a retried close still aborts it.
 			return sealed, aerr
 		}
+		t.settleCall(id)
 		s.Call = &open.Created
 		sealed = append(sealed, s)
 	}

@@ -286,7 +286,8 @@ func TestSettlement_ARefusalNamingAnotherToolIsNone(t *testing.T) {
 // intercept text its output quotes.
 func TestSettlement_AnotherToolsInterceptKeepsTheAbort(t *testing.T) {
 	intercept := func(tool string) string {
-		return "Tool \"" + tool + "\" was intercepted by PreToolUse hooks before execution.\nx"
+		return "Tool \"" + tool + "\" was intercepted by PreToolUse hooks before execution.\n\n" +
+			interceptPreamble + "\n\nguard: blocked [rule] no" + interceptFooter
 	}
 	for _, c := range []struct {
 		name   string
@@ -302,6 +303,13 @@ func TestSettlement_AnotherToolsInterceptKeepsTheAbort(t *testing.T) {
 			name:   "the call's own tool",
 			result: EntryToolResult{Status: ToolFailed, Output: intercept("execute_bash")},
 			want:   true,
+		},
+		{
+			name: "a failure quoting another tool's intercept header with no envelope",
+			result: EntryToolResult{
+				Status: ToolFailed, Output: "Tool \"str_replace\" was intercepted by PreToolUse hooks before execution.\nx",
+			},
+			want: true,
 		},
 		{
 			name:   "a run that failed quoting another tool's intercept, terminal on the result",
