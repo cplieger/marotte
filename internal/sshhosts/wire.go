@@ -243,6 +243,11 @@ const (
 	ReasonResolveFailed     Reason = "resolve_failed"
 	ReasonKeyMoved          Reason = "key_moved"
 	ReasonStateMoved        Reason = "state_moved"
+	// ReasonSSHDirMoved is an operation stopped because the pathname ~/.ssh names another directory than marotte's.
+	ReasonSSHDirMoved Reason = "ssh_dir_moved"
+	// ReasonConfigChangedDuringCheck is a walked file that changed before the act; Refusal.File names it, and Step
+	// is published when marotte.conf was already published and config left untouched.
+	ReasonConfigChangedDuringCheck Reason = "config_changed_during_check"
 )
 
 // Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a host removal

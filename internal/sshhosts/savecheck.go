@@ -58,46 +58,53 @@ func (s *Service) evalTree(ctx context.Context, overlay map[string][]byte, alias
 // Include is missing (t nil when it is present), must map h's alias to h. With t set, the intermediate tree that
 // exists between the two publications (the original config with only managed overlaid) must map it to h or to what
 // the current tree already gives, else the Save stops before either publication.
-func (s *Service) checkProposed(ctx context.Context, h *Host, managed, t []byte) error {
+// It returns the proposed tree's snapshot, which the re-check before each publication compares against.
+func (s *Service) checkProposed(ctx context.Context, h *Host, overlay map[string][]byte) (*snapshot, error) {
 	managedPath := s.dir + "/" + managedName
-	overlay := map[string][]byte{managedPath: managed}
-	if t != nil {
-		overlay[s.dir+"/"+configName] = t
-	}
 	snap, g, err := s.evalTree(ctx, overlay, h.Alias)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	home := filepath.Dir(s.dir)
 	winner := func(kw string) string { return snap.winnerFile(h.Alias, kw, s.dir) }
 	if fields := mappingMismatches(h, g, home, winner); len(fields) > 0 {
-		return &overriddenError{Fields: fields}
+		return nil, &overriddenError{Fields: fields}
 	}
-	if t == nil {
-		return nil
+	if len(overlay) == 1 {
+		return snap, nil
 	}
-	_, mid, err := s.evalTree(ctx, map[string][]byte{managedPath: managed}, h.Alias)
+	_, mid, err := s.evalTree(ctx, map[string][]byte{managedPath: overlay[managedPath]}, h.Alias)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(mappingMismatches(h, mid, home, func(string) string { return "" })) == 0 {
-		return nil
+		return snap, nil
 	}
 	_, cur, err := s.evalTree(ctx, nil, h.Alias)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if sameMapping(mid, cur) {
-		return nil
+		return snap, nil
 	}
-	return &includeError{Err: errIncludeMissing, Cause: errThirdMapping, Step: stepNone}
+	return nil, &includeError{Err: errIncludeMissing, Cause: errThirdMapping, Step: stepNone}
+}
+
+// proposedOverlay is the proposed bytes by path: managed at marotte.conf, and t at config when the Include is
+// missing (t nil when it is present).
+func (s *Service) proposedOverlay(managed, t []byte) map[string][]byte {
+	overlay := map[string][]byte{s.dir + "/" + managedName: managed}
+	if t != nil {
+		overlay[s.dir+"/"+configName] = t
+	}
+	return overlay
 }
 
 // walkProposed is Remove step 3: the tree with managed at marotte.conf must walk as a Save's does; no row remains
 // to evaluate.
-func (s *Service) walkProposed(ctx context.Context, managed []byte) error {
-	_, err := walkSnapshot(ctx, s.walkInput(map[string][]byte{s.dir + "/" + managedName: managed}))
-	return s.relativeFile(err)
+func (s *Service) walkProposed(ctx context.Context, overlay map[string][]byte) (*snapshot, error) {
+	snap, err := walkSnapshot(ctx, s.walkInput(overlay))
+	return snap, s.relativeFile(err)
 }
 
 // verifySaved is Save step 5: the published tree, walked again, must map h's alias to h.
@@ -222,17 +229,19 @@ func sameMapping(a, b gValues) bool {
 // relativeFile rewrites the file a walk refusal names to its path relative to ~/.ssh when it lies there, the form
 // every answer uses; a file elsewhere, such as the system ssh_config, keeps its absolute path.
 func (s *Service) relativeFile(err error) error {
-	rel := func(p string) string {
-		if r, ok := strings.CutPrefix(p, s.dir+"/"); ok {
-			return r
-		}
-		return p
-	}
 	if un, ok := errors.AsType[*unsupportedError](err); ok {
-		un.File = rel(un.File)
+		un.File = s.rel(un.File)
 	}
 	if ur, ok := errors.AsType[*unreadableFileError](err); ok {
-		ur.File = rel(ur.File)
+		ur.File = s.rel(ur.File)
 	}
 	return err
+}
+
+// rel is p relative to ~/.ssh when it lies there, else p.
+func (s *Service) rel(p string) string {
+	if r, ok := strings.CutPrefix(p, s.dir+"/"); ok {
+		return r
+	}
+	return p
 }

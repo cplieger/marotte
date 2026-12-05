@@ -140,7 +140,7 @@ export type SSHMappingState = "verified" | "overridden" | "unverified";
 
 export type SSHProblemCode = "config_unreadable" | "managed_block_skipped" | "recovery_needed" | "key_storage_unsupported" | "displaced_full";
 
-export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "host_moved" | "remove_unverified" | "key_exists" | "key_storage_unsupported" | "key_write_failed" | "key_write_uncertain" | "key_unusable" | "config_unreadable" | "overridden" | "config_unsupported" | "config_too_large" | "config_changed" | "config_conflict" | "include_missing" | "config_write_failed" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved";
+export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "host_moved" | "remove_unverified" | "key_exists" | "key_storage_unsupported" | "key_write_failed" | "key_write_uncertain" | "key_unusable" | "config_unreadable" | "overridden" | "config_unsupported" | "config_too_large" | "config_changed" | "config_conflict" | "include_missing" | "config_write_failed" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved" | "ssh_dir_moved" | "config_changed_during_check";
 
 export type SSHScanState = "new" | "pinned" | "changed" | "revoked" | "unreachable";
 

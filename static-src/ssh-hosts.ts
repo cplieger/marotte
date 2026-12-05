@@ -147,6 +147,14 @@ function refusalText(r: SSHRefusal): string {
       return "The host presented other keys than the ones shown; test again.";
     case "state_moved":
       return "The host's keys changed since the test; test again.";
+    case "ssh_dir_moved":
+      return "~/.ssh now points somewhere else; reload Settings.";
+    case "config_changed_during_check":
+      return `~/.ssh/${r.file ?? "config"} changed while marotte was checking it; ${
+        r.step === "published"
+          ? "marotte saved the host in config.d/marotte.conf and left your config without its Include line"
+          : "nothing was written"
+      }; try again.`;
   }
 }
 

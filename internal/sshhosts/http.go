@@ -173,6 +173,8 @@ var refusals = []struct {
 	{errKeyMoved, ReasonKeyMoved, http.StatusConflict},
 	{errKeyUnusable, ReasonKeyUnusable, http.StatusConflict},
 	{errStateMoved, ReasonStateMoved, http.StatusConflict},
+	{errSSHDirMoved, ReasonSSHDirMoved, http.StatusConflict},
+	{errChangedDuringCheck, ReasonConfigChangedDuringCheck, http.StatusConflict},
 }
 
 func (h *HTTPHandler) writeError(w http.ResponseWriter, r *http.Request, err error) {
@@ -234,6 +236,12 @@ func refusalBody(sentinel error, code Reason, err error) Refusal {
 	}
 	if ku, ok := errors.AsType[*keyUnusableError](err); ok {
 		body.Ref, body.Status = ku.Ref, ku.Status
+	}
+	if cd, ok := errors.AsType[*changedDuringCheckError](err); ok {
+		body.File = cd.File
+		if cd.Published {
+			body.Step = stepPublished
+		}
 	}
 	if moved, ok := errors.AsType[*stateMovedError](err); ok {
 		body.Scan = &moved.Scan

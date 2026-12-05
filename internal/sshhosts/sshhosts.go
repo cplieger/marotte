@@ -105,6 +105,8 @@ type Config struct {
 	system string
 	// afterPublish runs between a Save's publication and its verification, in tests.
 	afterPublish func()
+	// beforeRecheck runs just before each re-check, in tests.
+	beforeRecheck func()
 	// nss defaults to processNSS().
 	nss nssFiles
 }
@@ -115,10 +117,10 @@ type Service struct {
 	fs       fsx
 	logger   *slog.Logger
 	onChange func(context.Context)
-	// afterPublish is Config.afterPublish, a no-op by default.
-	afterPublish func()
-	d            *Dir
-	priv         *privDir
+	// afterPublish and beforeRecheck are Config's, no-ops by default.
+	afterPublish, beforeRecheck func()
+	d                           *Dir
+	priv                        *privDir
 	// keyCache is each pair's derived status, keyed by both halves' identity.
 	keyCache map[statusCacheKey]KeyStatus
 	// displacedFull is the slot usage the last Include write refused at the Bound, until one is admitted.
@@ -168,10 +170,13 @@ func New(cfg *Config) (*Service, error) {
 	s := &Service{
 		d: cfg.Dir, priv: priv, fs: fsys, dir: cfg.Dir.Path, logger: logger, onChange: onChange, runner: runner,
 		keyCache: map[statusCacheKey]KeyStatus{}, system: cfg.system, nss: cfg.nss, uid: os.Getuid(),
-		afterPublish: cfg.afterPublish,
+		afterPublish: cfg.afterPublish, beforeRecheck: cfg.beforeRecheck,
 	}
 	if s.afterPublish == nil {
 		s.afterPublish = func() {}
+	}
+	if s.beforeRecheck == nil {
+		s.beforeRecheck = func() {}
 	}
 	if s.system == "" {
 		s.system = systemConfig
@@ -353,15 +358,15 @@ func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (Save, erro
 	if err != nil {
 		return Save{}, err
 	}
-	needInclude := t != nil
-	if cerr := s.checkProposed(ctx, &h, data, t); cerr != nil {
+	overlay := s.proposedOverlay(data, t)
+	snap, cerr := s.checkProposed(ctx, &h, overlay)
+	if cerr != nil {
 		return Save{}, cerr
 	}
-	if perr := s.publishManaged(data); perr != nil {
+	if perr := s.publishSave(ctx, root, snap, overlay); perr != nil {
 		return Save{}, perr
 	}
-	// After the publication: an Include written first could activate an older marotte.conf.
-	if needInclude {
+	if t != nil {
 		if ierr := s.writeInclude(b0, fi != nil, configMode(fi)); ierr != nil {
 			s.raceMapping(ctx, &h, ierr)
 			return Save{}, ierr
@@ -372,6 +377,22 @@ func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (Save, erro
 	st = s.load(ctx, root)
 	v, err := s.view(ctx, &st)
 	return Save{View: v, Verification: verification}, err
+}
+
+// publishSave re-checks the tree and publishes marotte.conf; when overlay also holds config, it re-checks again
+// before the caller's Include write, which must come after: an Include written first could activate an older
+// marotte.conf.
+func (s *Service) publishSave(ctx context.Context, root *os.Root, snap *snapshot, overlay map[string][]byte) error {
+	if err := s.recheck(ctx, snap, overlay); err != nil {
+		return err
+	}
+	if err := s.publishManaged(overlay[s.dir+"/"+managedName]); err != nil {
+		return err
+	}
+	if len(overlay) == 1 {
+		return nil
+	}
+	return s.recheckPublished(ctx, root, snap, overlay)
 }
 
 // proposedConfig is the config bytes T a Save publishes when b0 lacks the top Include line, or nil when it has it.
@@ -622,7 +643,12 @@ func (s *Service) removeHostLocked(ctx context.Context, alias, revision string) 
 	if err != nil {
 		return err
 	}
-	if err := s.walkProposed(ctx, data); err != nil {
+	overlay := s.proposedOverlay(data, nil)
+	snap, err := s.walkProposed(ctx, overlay)
+	if err != nil {
+		return err
+	}
+	if err := s.recheck(ctx, snap, overlay); err != nil {
 		return err
 	}
 	if err := s.publishManaged(data); err != nil {

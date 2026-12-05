@@ -419,6 +419,37 @@ describe("the Include write's answers", () => {
     expect(text).not.toContain("unchanged");
   });
 
+  it("ask for a reload when ~/.ssh points elsewhere", async () => {
+    expect(await saveAnswering(409, { error: "x", code: "ssh_dir_moved" })).toBe(
+      "~/.ssh now points somewhere else; reload Settings.",
+    );
+  });
+
+  it("name the file that changed while marotte checked it", async () => {
+    expect(
+      await saveAnswering(409, {
+        error: "x",
+        code: "config_changed_during_check",
+        file: "config.d/10-a.conf",
+      }),
+    ).toBe(
+      "~/.ssh/config.d/10-a.conf changed while marotte was checking it; nothing was written; try again.",
+    );
+  });
+
+  it("say marotte.conf was saved when the check after it stopped the Include line", async () => {
+    expect(
+      await saveAnswering(409, {
+        error: "x",
+        code: "config_changed_during_check",
+        file: "config.d/10-a.conf",
+        step: "published",
+      }),
+    ).toBe(
+      "~/.ssh/config.d/10-a.conf changed while marotte was checking it; marotte saved the host in config.d/marotte.conf and left your config without its Include line; try again.",
+    );
+  });
+
   it("name the file that would grow past 256 KiB", async () => {
     expect(
       await saveAnswering(409, {
