@@ -999,6 +999,10 @@ func TestEntryProjection_ACapturedWakeKeepsItsShapeWhenItsThoughtBeatsItsBracket
 			t.Errorf("turn %d: %d entries and %d wakes, want %d and %d:\n%s", i, len(got[i].Entries), len(wakesOf(got[i])),
 				len(want[i].Entries), len(wakesOf(want[i])), dumpTurns(got))
 		}
+		g, w := got[i].Entries[0], want[i].Entries[0]
+		if g.Ts != w.Ts || !bytes.Equal(g.Payload, w.Payload) {
+			t.Errorf("turn %d: turn_open at %d with %s, want at %d with %s", i, g.Ts, g.Payload, w.Ts, w.Payload)
+		}
 	}
 }
 

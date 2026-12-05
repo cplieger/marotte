@@ -762,26 +762,30 @@ func (p *EntryProjection) ingestInfo(raw json.RawMessage) {
 // steer to the new turn. A held end that ended before the bracket is filed in the turn it ended after.
 func (p *EntryProjection) ingestTurnStart(k *replayInfoKiro) {
 	kasTurn := cmp.Or(k.TurnID, k.ExecutionID)
-	if p.adoptBracket(kasTurn, k.UserMessageTag) {
+	ts := replayTS(k.Timestamp)
+	if p.adoptBracket(kasTurn, k.UserMessageTag, ts) {
 		return
 	}
 	p.closeTurn()
-	if ts := replayTS(k.Timestamp); ts != 0 {
+	if ts != 0 {
 		p.fileHeldEnds(ts)
 	}
 	p.flushUser()
-	p.openTurnAt(kasTurn, replayTS(k.Timestamp))
+	p.openTurnAt(kasTurn, ts)
 	p.curTag = k.UserMessageTag
 	p.bracketed = true
 }
 
 // adoptBracket makes a late turn_start the bracket of the open turn its content already opened under the same KAS turn
-// id, which keeps that turn's header and wake.
-func (p *EntryProjection) adoptBracket(kasTurn, tag string) bool {
+// id, which keeps that turn's header and wake; an opener its content left undated takes the bracket's time.
+func (p *EntryProjection) adoptBracket(kasTurn, tag string, ts int64) bool {
 	if kasTurn == "" || p.cur == nil || p.closed || p.bracketed || p.prompt != nil || p.userPending || p.curKASTurn != kasTurn {
 		return false
 	}
 	p.stampKASTurn(kasTurn)
+	if p.cur[0].Ts == 0 {
+		p.cur[0].Ts = ts
+	}
 	p.curTag, p.bracketed = tag, true
 	return true
 }
