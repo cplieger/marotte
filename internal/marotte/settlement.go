@@ -128,11 +128,11 @@ func (s *Settlement) settleResult(e *Entry) (func(), bool) {
 	if f != nil && f.stage == stageFinal {
 		return nil, false
 	}
-	ran := r.TerminalID != ""
-	if f.abortStandsOver(&r, ran || s.Ran(e.Turn, id)) {
+	ran := r.TerminalID != "" || s.Ran(e.Turn, id)
+	if f.abortStandsOver(&r, ran) {
 		return nil, false
 	}
-	if r.HookRefusal != nil && (ran || s.Ran(e.Turn, id) || !f.refusedBy(r.Output)) {
+	if r.HookRefusal != nil && (ran || !f.refusedBy(r.Output)) {
 		clearHookRefusal(e)
 	}
 	return func() { s.settle(e.Turn, id, stageFinal, ran) }, true

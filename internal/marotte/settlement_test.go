@@ -304,14 +304,19 @@ func TestSettlement_AnotherToolsInterceptKeepsTheAbort(t *testing.T) {
 			want:   true,
 		},
 		{
-			name:   "a completion quoting another tool's intercept, terminal on the result",
-			result: EntryToolResult{Status: ToolCompleted, TerminalID: "term-1", Output: intercept("str_replace")},
+			name:   "a run that failed quoting another tool's intercept, terminal on the result",
+			result: EntryToolResult{Status: ToolFailed, TerminalID: "term-1", Output: intercept("str_replace")},
 			want:   true,
 		},
 		{
-			name:   "a completion quoting another tool's intercept, evidence filed earlier",
-			result: EntryToolResult{Status: ToolCompleted, Output: intercept("str_replace")},
+			name:   "a failed result quoting another tool's intercept, evidence filed earlier",
+			result: EntryToolResult{Status: ToolFailed, Output: intercept("str_replace")},
 			ran:    true,
+			want:   true,
+		},
+		{
+			name:   "a completion with no terminal quoting another tool's intercept",
+			result: EntryToolResult{Status: ToolCompleted, Output: intercept("str_replace")},
 			want:   true,
 		},
 	} {
