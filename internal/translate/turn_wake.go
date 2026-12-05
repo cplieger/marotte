@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"slices"
@@ -18,7 +19,7 @@ func (t *Translator) recordWake(ctx context.Context, chatID marotte.ChatID, turn
 	if turn.Woken() {
 		return
 	}
-	w := t.wakeOf(ctx, chatID, kasTurn, reason.wakeReason())
+	w := t.wakeOf(ctx, chatID, turn.ID(), kasTurn, reason.wakeReason())
 	t.nameWake(chatID, &w)
 	sealed, err := turn.TurnWake(ctx, &w)
 	t.publishSealed(ctx, chatScope(chatID), sealed)
@@ -35,7 +36,7 @@ func (t *Translator) recordWake(ctx context.Context, chatID marotte.ChatID, turn
 // turn opened and KAS could wake for: KAS reserves the wake for the first one reaching the idle
 // session and buffers the rest behind it. A finished run's is the run_complete this chat saw while
 // idle (wakeMemory.takeFinished). A job's end names nothing.
-func (t *Translator) wakeOf(ctx context.Context, chatID marotte.ChatID, kasTurn string, reason marotte.WakeReason) marotte.EntryTurnWake {
+func (t *Translator) wakeOf(ctx context.Context, chatID marotte.ChatID, local, kasTurn string, reason marotte.WakeReason) marotte.EntryTurnWake {
 	w := marotte.EntryTurnWake{Reason: reason}
 	switch reason {
 	case marotte.WakeReasonRunFinished:
@@ -45,7 +46,7 @@ func (t *Translator) wakeOf(ctx context.Context, chatID marotte.ChatID, kasTurn 
 		return w
 	case marotte.WakeReasonStepMessage, marotte.WakeReasonRewake:
 	case marotte.WakeReasonJobEnded:
-		if t.wakeMem.takeCheckIn(chatID, kasTurn) {
+		if t.wakeMem.takeCheckIn(chatID, kasTurn, local) {
 			w.Reason = marotte.WakeReasonJobCheckIn
 		}
 		return w
@@ -129,6 +130,17 @@ func (t *Translator) chatBusy(chatID marotte.ChatID) bool {
 	return ok
 }
 
+// openTurnID is the chat's open turn chatBusy sees, "" for none.
+func (t *Translator) openTurnID(chatID marotte.ChatID) string {
+	if turn, ok := t.turns.OwnTurn(chatID); ok {
+		return turn.ID()
+	}
+	if turn, ok := t.turns.PromptTurn(chatID); ok {
+		return turn.ID()
+	}
+	return ""
+}
+
 // maxFinishedPerChat bounds a chat's queue against completions no wake ever claims.
 const maxFinishedPerChat = 16
 
@@ -162,9 +174,11 @@ type finishQueue struct {
 
 // checkInState is a chat's check-in rows still waiting for a wake and its current KAS turn, which takes the oldest
 // at its first open (a bracket or any content) and holds it until its wake content or the turn's end. A turn of
-// another id ends the current one; an id-less open turn takes the first id named in it.
+// another id ends the current one; an id-less open turn takes the first id named in it. local is the chat's turn the
+// KAS turn opened in: once marotte closes that turn with no turn_end (a hook-refused prompt), the next frame opens anew.
 type checkInState struct {
 	turn    string
+	local   string
 	pending checkInQueue
 	open    bool
 	held    bool
@@ -237,10 +251,11 @@ func (w *wakeMemory) checkInOf(chatID marotte.ChatID) *checkInState {
 
 // openCheckInTurn makes kasTurn the chat's current turn, binding the oldest waiting check-in when that opens it; a
 // later frame of the open turn, or its late bracket, binds nothing. Content without an id is the open turn's; a
-// bracket without one opens a turn. The caller holds mu.
-func (w *wakeMemory) openCheckInTurn(chatID marotte.ChatID, kasTurn string, bracket bool) *checkInState {
+// bracket without one opens a turn. local is the chat's open turn, "" for none. The caller holds mu.
+func (w *wakeMemory) openCheckInTurn(chatID marotte.ChatID, kasTurn, local string, bracket bool) *checkInState {
 	s := w.checkInOf(chatID)
-	if s.open {
+	if s.open && (s.local == "" || s.local == local) {
+		s.local = cmp.Or(s.local, local)
 		switch {
 		case kasTurn == "" && !bracket, kasTurn != "" && s.turn == kasTurn:
 			return s
@@ -249,7 +264,7 @@ func (w *wakeMemory) openCheckInTurn(chatID marotte.ChatID, kasTurn string, brac
 			return s
 		}
 	}
-	s.turn, s.open = kasTurn, true
+	s.turn, s.local, s.open = kasTurn, local, true
 	s.held = s.pending.take()
 	return s
 }
@@ -274,22 +289,22 @@ func (w *wakeMemory) jobEndNoticed(chatID marotte.ChatID) {
 
 // takeCheckIn reports, once, that kasTurn's job-end-wake is a check-in's: KAS sends both under that reason. Only the
 // check-in the turn bound at its first open counts; one filed after it waits for the wake KAS starts for it.
-func (w *wakeMemory) takeCheckIn(chatID marotte.ChatID, kasTurn string) bool {
+func (w *wakeMemory) takeCheckIn(chatID marotte.ChatID, kasTurn, local string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	defer w.tidyCheckIn(chatID)
-	s := w.openCheckInTurn(chatID, kasTurn, false)
+	s := w.openCheckInTurn(chatID, kasTurn, local, false)
 	held := s.held
 	s.held = false
 	return held
 }
 
-// contentOpened is a chat frame folded into the chat's turn under kasTurn: content ahead of its turn's bracket opens
-// that turn here as its turn_start would.
-func (w *wakeMemory) contentOpened(chatID marotte.ChatID, kasTurn string) {
+// contentOpened is a chat frame folded into the chat's turn local under kasTurn: content ahead of its turn's bracket
+// opens that turn here as its turn_start would.
+func (w *wakeMemory) contentOpened(chatID marotte.ChatID, kasTurn, local string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.openCheckInTurn(chatID, kasTurn, false)
+	w.openCheckInTurn(chatID, kasTurn, local, false)
 	w.tidyCheckIn(chatID)
 }
 
@@ -301,7 +316,7 @@ func (w *wakeMemory) turnEnded(chatID marotte.ChatID, kasTurn string) {
 	if s == nil || (kasTurn != "" && s.turn != "" && s.turn != kasTurn) {
 		return
 	}
-	s.turn, s.open, s.held = "", false, false
+	s.turn, s.local, s.open, s.held = "", "", false, false
 	w.tidyCheckIn(chatID)
 }
 
@@ -320,11 +335,11 @@ func (w *wakeMemory) runFinished(chatID marotte.ChatID, f *runFinish) {
 }
 
 // turnStarted makes the completions seen since the last turn_start, and the oldest waiting check-in, kasTurn's
-// candidates.
-func (w *wakeMemory) turnStarted(chatID marotte.ChatID, kasTurn string) {
+// candidates; local is the chat's open turn, "" for none.
+func (w *wakeMemory) turnStarted(chatID marotte.ChatID, kasTurn, local string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.openCheckInTurn(chatID, kasTurn, true)
+	w.openCheckInTurn(chatID, kasTurn, local, true)
 	w.tidyCheckIn(chatID)
 	q := w.finished[chatID]
 	if q == nil {

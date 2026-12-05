@@ -498,6 +498,23 @@ func TestTurnWake_ACheckInAnotherTurnOpenedOverExpiresWithIt(t *testing.T) {
 	}
 }
 
+// A prompt a blocking hook refused closes locally with no turn_end, after its id-less hook card opened it here; the
+// next bracket opens a new turn, which takes the check-in filed after that close.
+func TestTurnWake_ACheckInAfterALocallyClosedPromptNamesTheNextWake(t *testing.T) {
+	h := newWakeHarness(t)
+	blocked := hookUpdateFrame(t, "no-secrets", "error")
+	hookBlock(blocked)["output"] = map[string]any{"result": map[string]any{"output": "prompt names a secret\n", "exitCode": 2}}
+	h.tr.HandleSessionInfoUpdate(t.Context(), testChat, mustJSON(t, blocked), FrameAttribution{})
+	closeChatTurn(t, h.deps, testChat)
+	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.wireTurnStart("turn-wake")
+	h.jobWakeChunk("turn-wake")
+
+	if w := h.onlyWake(); w.Reason != marotte.WakeReasonJobCheckIn {
+		t.Errorf("turn_wake = %+v, want job_check_in", w)
+	}
+}
+
 // A turn taking the check-in it opened over leaves a newer check-in for the wake KAS starts for it.
 func TestTurnWake_ATurnTakingItsCheckInLeavesANewerOneForItsOwnWake(t *testing.T) {
 	h := newWakeHarness(t)

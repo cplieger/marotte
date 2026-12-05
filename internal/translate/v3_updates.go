@@ -173,7 +173,7 @@ func (t *Translator) turnStarted(ctx context.Context, sc steerScope, kasTurn str
 		t.settleWaker(ctx, sc, wakeOpen)
 	}
 	if sc.run == "" {
-		t.wakeMem.turnStarted(sc.key, kasTurn)
+		t.wakeMem.turnStarted(sc.key, kasTurn, t.openTurnID(sc.key))
 	}
 }
 

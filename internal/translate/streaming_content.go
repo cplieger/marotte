@@ -164,7 +164,7 @@ func (t *Translator) foldTarget(ctx context.Context, chatID marotte.ChatID, attr
 	if turn == nil {
 		return nil, sc, false
 	}
-	t.wakeMem.contentOpened(chatID, kasTurn)
+	t.wakeMem.contentOpened(chatID, kasTurn, turn.ID())
 	return turn, sc, true
 }
 
