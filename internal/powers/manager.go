@@ -38,8 +38,8 @@ var ErrPolicyUnknown = errors.New("powers: the administrator rules are not known
 var ErrPowersLocked = errors.New("powers: an administrator lock forbids installing powers")
 
 // CLIError is a `kiro-cli powers` run that exited non-zero. Verb is the run's
-// subcommand; Message is its last output line, for the operator's Debug log
-// only: kiro-cli's output can carry anything, so no client reads it.
+// subcommand; Message is its last output line, which no client or log reads:
+// kiro-cli's output can carry anything.
 type CLIError struct {
 	Verb    string
 	Message string

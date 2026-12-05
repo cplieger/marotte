@@ -387,6 +387,19 @@ func TestHandlePowerInstall_Refusals(t *testing.T) {
 	}
 }
 
+func TestHandlePowerInstall_AKiroCLIRefusalLogsNoOutput(t *testing.T) {
+	logs := captureLogs(t)
+	h, _ := newPowersHub(t, &fakePowers{verbErr: &powers.CLIError{Verb: "install", Message: "x-api-key: SECRET-MARKER"}})
+	rec := httptest.NewRecorder()
+	h.powers.handleInstall(rec, installReq(http.MethodPost, "/api/powers/postman/install", "postman"))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("install = %d, want 502", rec.Code)
+	}
+	if got := logs.String(); strings.Contains(got, "SECRET-MARKER") || !strings.Contains(got, `"output_bytes":24`) {
+		t.Errorf("logs at Debug = %s, want the output's length and never its text", got)
+	}
+}
+
 func TestHandlePowerVerbs_ARenderFailureStillConvergesAndSaysTheChangeWasMade(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

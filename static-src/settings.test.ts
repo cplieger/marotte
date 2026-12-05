@@ -1123,6 +1123,44 @@ describe("the Default model row", () => {
     expect(select().value).toBe("m-h");
     expect(select().selectedOptions[0]?.textContent).toBe("m-h");
   });
+
+  // An all-hidden first catalog lists nothing to judge a verdict asked before any version by: it is asked once.
+  it("asks once when the first versioned catalog hides every model", async () => {
+    answers({ settings: { "chat.defaultModel": "m-h" } });
+    initExperimentalToggles();
+    await flush();
+    expect(select().selectedOptions[0]?.textContent).toBe("m-h");
+    answers({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+    const reads = vi.mocked(apiGet).mock.calls.length;
+
+    setCatalogModels([], "7");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+    expect(select().selectedOptions[0]?.textContent).toContain("not offered");
+  });
+
+  // The first list agreeing with a verdict asked before any version adopts it, so a later move asks again.
+  it("asks again when the version moves after a first catalog agreed with the verdict", async () => {
+    answers({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+    initExperimentalToggles();
+    await flush();
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "7");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    const reads = vi.mocked(apiGet).mock.calls.length;
+    answers({ settings: { "chat.defaultModel": "m-h" } });
+
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "8");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+    expect(select().selectedOptions[0]?.textContent).toBe("m-h");
+  });
 });
 
 describe("the mid-turn send choice", () => {

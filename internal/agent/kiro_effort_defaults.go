@@ -292,8 +292,9 @@ func (st *Settings) EffortDefaults() map[string]string {
 }
 
 // RememberEffort saves level as model's kiro-cli default when the catalog offers it the tier, and announces the
-// change. An empty model saves nothing. A save that left the default as it was, the model naming no effort path or
-// kiro-cli refusing the write, tells chatID's user that only the chat took the level, as kiro-cli's picker does.
+// change. An empty model or a level equal to the saved one writes nothing and says nothing. A save kiro-cli could not
+// make (the model names no effort path, or kiro-cli refuses the write) tells chatID's user that only the chat took the
+// level, as kiro-cli's picker does.
 func (bc *bridgeCoordinator) RememberEffort(ctx context.Context, chatID marotte.ChatID, model string, level marotte.EffortLevel) {
 	if model == "" {
 		return

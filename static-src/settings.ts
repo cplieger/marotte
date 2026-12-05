@@ -816,17 +816,16 @@ function defaultModelVerdictStale(): boolean {
   if (defaultModelPending !== null || model === "") {
     return false;
   }
-  // A verdict asked before any catalog had a version is judged by the list alone: asking again on the first catalog
-  // would add a read to every Settings open.
   const version = getCatalogModelsVersion();
-  if (
-    defaultModelVerdictVersion !== "" &&
-    version !== "" &&
-    version !== defaultModelVerdictVersion
-  ) {
-    return true;
+  if (version === "" || version === defaultModelVerdictVersion) {
+    return models.length > 0 && unavailable === models.some((m) => m.model_id === model);
   }
-  return models.length > 0 && unavailable === models.some((m) => m.model_id === model);
+  // A verdict asked before any catalog had a version is judged by the first list, which an all-hidden catalog
+  // leaves nothing to judge by: asking on every first catalog would add a read to every Settings open.
+  if (defaultModelVerdictVersion === "" && models.length > 0) {
+    return unavailable === models.some((m) => m.model_id === model);
+  }
+  return true;
 }
 
 /** Adopt a read's saved default and the workspace's pin, unless a newer read or write superseded it. */
@@ -864,6 +863,9 @@ function initDefaultModelControl(): void {
     paintDefaultModel();
     if (defaultModelVerdictStale()) {
       loadDefaultModel();
+    } else if (defaultModelVerdictVersion === "") {
+      // A first list agreeing with a verdict asked before any version stands for asking at it, so its move asks again.
+      defaultModelVerdictVersion = getCatalogModelsVersion();
     }
   });
   select.addEventListener("change", () => {
