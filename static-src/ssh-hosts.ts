@@ -157,6 +157,9 @@ function refusalText(r: SSHRefusal): string {
           : "nothing was written"
       }; try again.`;
     case "lookup_incomplete":
+      if (r.detail === "lookup_too_large") {
+        return `The lines ${r.source ?? "a host-key file"} holds for this host exceed what marotte reads. Inspect that source before retrying.`;
+      }
       return `${r.source ?? "A host-key file"}, which ssh reads to check this host's key, ${sourceWords(r.detail)}; fix it or remove it from the ssh config in the shell first.`;
   }
 }

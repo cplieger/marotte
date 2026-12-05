@@ -141,6 +141,10 @@ func (s *Service) resolve(ctx context.Context, alias string) (resolved, error) {
 		s.logger.Info("ssh: alias did not resolve", "alias", alias, "exit", out.Exit, "stderr", lastLine(out.Stderr))
 		return resolved{}, fmt.Errorf("%w: ssh -G exited %d", errResolveFailed, out.Exit)
 	}
+	if out.Truncated {
+		s.logger.Info("ssh: alias did not resolve", "alias", alias, "error", "ssh -G output reached its cap")
+		return resolved{}, fmt.Errorf("%w: ssh -G output reached its cap", errResolveFailed)
+	}
 	r, err := parseResolved(out.Stdout)
 	if err != nil {
 		s.logger.Info("ssh: alias did not resolve", "alias", alias, "error", err)
@@ -253,6 +257,9 @@ func (s *Service) presented(ctx context.Context, alias string, r *resolved) ([]p
 		}
 		return nil, detailTimedOut, nil
 	}
+	if out.Truncated {
+		return nil, "ssh's answer for " + alias + " was longer than marotte reads", nil
+	}
 	return parseHostKeyLines(out.Stdout), lastLine(out.Stderr), nil
 }
 
@@ -331,7 +338,7 @@ func (s *Service) lookupSources(ctx context.Context, r *resolved) (hostLines, er
 		if pfi != nil && os.SameFile(db.fi, pfi) {
 			continue
 		}
-		pins, revoked, lerr := s.lookup(ctx, r.pattern, db.data)
+		pins, revoked, lerr := s.lookup(ctx, db.path, r.pattern, db.data)
 		if lerr != nil {
 			return hl, lerr
 		}
@@ -341,7 +348,7 @@ func (s *Service) lookupSources(ctx context.Context, r *resolved) (hostLines, er
 	if pfi == nil {
 		return hl, nil
 	}
-	pins, revoked, err := s.lookup(ctx, r.pattern, pdata)
+	pins, revoked, err := s.lookup(ctx, personal, r.pattern, pdata)
 	if err != nil {
 		return hl, err
 	}
@@ -353,6 +360,7 @@ func (s *Service) lookupSources(ctx context.Context, r *resolved) (hostLines, er
 // database is one existing known-hosts file as read, and whether the global list names it.
 type database struct {
 	fi     fs.FileInfo
+	path   string
 	data   []byte
 	global bool
 }
@@ -370,7 +378,7 @@ func otherDatabases(ctx context.Context, r *resolved, personal string) ([]databa
 			return nil, err
 		}
 		if fi != nil {
-			dbs = append(dbs, database{data: d, fi: fi, global: i >= len(r.userKH)})
+			dbs = append(dbs, database{data: d, fi: fi, path: path, global: i >= len(r.userKH)})
 		}
 	}
 	return dbs, nil
@@ -384,9 +392,9 @@ func absentIsEmpty(data []byte, fi fs.FileInfo, err error) ([]byte, fs.FileInfo,
 	return data, fi, err
 }
 
-// lookup is ssh-keygen -F's answer for pattern in a memfd copy of the database data, hashed lines included: the
-// plain key lines and the @revoked ones. @cert-authority lines are left out.
-func (s *Service) lookup(ctx context.Context, pattern string, data []byte) (pinned, revoked []presentedKey, err error) {
+// lookup is ssh-keygen -F's answer for pattern in a memfd copy of the database data read from source, hashed
+// lines included. Any answer outside parseLookup's grammar is a *lookupIncompleteError naming source.
+func (s *Service) lookup(ctx context.Context, source, pattern string, data []byte) (pinned, revoked []presentedKey, err error) {
 	fd, err := memfdCopy("marotte-kh", data)
 	if err != nil {
 		return nil, nil, err
@@ -394,22 +402,94 @@ func (s *Service) lookup(ctx context.Context, pattern string, data []byte) (pinn
 	defer func() { _ = unix.Close(fd) }()
 	kctx, cancel := context.WithTimeout(ctx, keygenTimeout)
 	defer cancel()
-	out, err := s.runner.Run(kctx, &Cmd{Bin: binKeygen, Args: []string{"-F", pattern, "-f", procFdPath(fd)}})
+	out, err := s.runner.Run(kctx, &Cmd{Bin: binKeygen, Args: []string{"-F", pattern, "-f", procFdPath(fd)}, OutputCap: maxLookupBytes})
 	if err != nil {
 		return nil, nil, fmt.Errorf("ssh-keygen -F: %w", err)
 	}
-	// Exit 1 is no line found.
-	if out.Exit != 0 && out.Exit != 1 {
-		return nil, nil, fmt.Errorf("ssh-keygen -F exited %d: %s", out.Exit, lastLine(out.Stderr))
+	if out.Truncated {
+		return nil, nil, &lookupIncompleteError{Source: source, Reason: sourceLookupTooLarge}
 	}
-	for line := range strings.SplitSeq(string(out.Stdout), "\n") {
-		if rest, ok := strings.CutPrefix(line, "@revoked "); ok {
-			revoked = append(revoked, parseHostKeyLines([]byte(rest))...)
-		} else if !strings.HasPrefix(line, "@") {
-			pinned = append(pinned, parseHostKeyLines([]byte(line))...)
-		}
+	pinned, revoked, ok := parseLookup(pattern, out)
+	if !ok {
+		s.logger.Info("ssh: unexpected ssh-keygen -F answer", "source", source, "exit", out.Exit, "stderr", lastLine(out.Stderr))
+		return nil, nil, &lookupIncompleteError{Source: source, Reason: sourceUnreadable}
 	}
 	return pinned, revoked, nil
+}
+
+// parseLookup reads ssh-keygen -F's answer as alternating "# Host <pattern> found: line <n> <suffix>" headers and
+// matched lines. The header, not the line's spelling, classifies a record: OpenSSH 10.0 accepts whitespace around
+// a marker, so "  @revoked" is a revocation, while ssh-keygen prints a line as found. A REVOKED or CA record must
+// carry its marker and a plain one none; a CA record is neither a pin nor a revocation. A line whose key does not
+// parse is dropped, as ssh skips it. Exit 1 with no output is no match; anything else is not ok.
+func parseLookup(pattern string, out Output) (pinned, revoked []presentedKey, ok bool) {
+	lines, ok := lookupLines(out)
+	if !ok {
+		return nil, nil, false
+	}
+	prefix := "# Host " + pattern + " found: line "
+	for i := 0; i < len(lines); i += 2 {
+		rest, isHeader := strings.CutPrefix(lines[i], prefix)
+		num, suffix, spaced := strings.Cut(rest, " ")
+		if !isHeader || !spaced || !lineNumber(num) {
+			return nil, nil, false
+		}
+		marker, key := lookupRecord(lines[i+1])
+		switch {
+		case suffix == "" && marker == "":
+			pinned = append(pinned, key...)
+		case suffix == "REVOKED" && marker == "@revoked":
+			revoked = append(revoked, key...)
+		case suffix == "CA" && marker == "@cert-authority":
+		default:
+			return nil, nil, false
+		}
+	}
+	return pinned, revoked, true
+}
+
+// lookupLines are the header and record lines of a successful answer, an even count; exit 1 with no output is
+// no match.
+func lookupLines(out Output) ([]string, bool) {
+	if len(out.Stderr) != 0 {
+		return nil, false
+	}
+	if out.Exit == 1 {
+		return nil, len(out.Stdout) == 0
+	}
+	body, found := bytes.CutSuffix(out.Stdout, []byte("\n"))
+	if out.Exit != 0 || !found {
+		return nil, false
+	}
+	lines := strings.Split(string(body), "\n")
+	return lines, len(lines)%2 == 0
+}
+
+// lookupRecord is a matched line's marker, empty when it has none, and its key when the key parses.
+func lookupRecord(line string) (marker string, key []presentedKey) {
+	f := strings.Fields(line)
+	if len(f) > 0 && strings.HasPrefix(f[0], "@") {
+		marker, f = f[0], f[1:]
+	}
+	if len(f) >= 3 {
+		if typ, blob, parsed := parsePublicKey(f[1] + " " + f[2]); parsed {
+			key = []presentedKey{{typ: typ, blob: blob}}
+		}
+	}
+	return marker, key
+}
+
+// lineNumber reports whether n is a decimal line number as ssh-keygen prints it: no sign, no leading zero.
+func lineNumber(n string) bool {
+	if n == "" || n[0] == '0' {
+		return false
+	}
+	for _, c := range n {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // compare is the state of the presented keys by ssh's own rule over every database it reads: a revoked key, or a

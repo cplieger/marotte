@@ -275,7 +275,8 @@ const (
 	// is published when marotte.conf was already published and config left untouched.
 	ReasonConfigChangedDuringCheck Reason = "config_changed_during_check"
 	// ReasonLookupIncomplete is a host-key source ssh reads that marotte cannot read whole; Refusal.Source names
-	// it and Detail says why: absent, unreadable, not_regular, too_large or malformed.
+	// it and Detail says why: absent, unreadable, not_regular, too_large, malformed, or lookup_too_large when
+	// ssh-keygen's answer for the host passed its cap.
 	ReasonLookupIncomplete Reason = "lookup_incomplete"
 )
 

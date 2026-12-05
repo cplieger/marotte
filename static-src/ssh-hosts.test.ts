@@ -545,6 +545,19 @@ describe("the Include write's answers", () => {
     }
   });
 
+  it("say a host-key lookup past the limit needs the source inspected, with no deletion advice", async () => {
+    const text = await saveAnswering(409, {
+      error: "x",
+      code: "lookup_incomplete",
+      source: "/etc/ssh/ssh_known_hosts",
+      detail: "lookup_too_large",
+    });
+    expect(text).toBe(
+      "The lines /etc/ssh/ssh_known_hosts holds for this host exceed what marotte reads. Inspect that source before retrying.",
+    );
+    expect(text).not.toMatch(/ssh-keygen -R|delete|remove/i);
+  });
+
   it("list every displaced copy of config with its size, origin and state", async () => {
     const at = ".marotte/displaced/config.ab.";
     await load({

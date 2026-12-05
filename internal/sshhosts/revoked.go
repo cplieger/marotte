@@ -24,10 +24,16 @@ const (
 	sourceNotRegular = "not_regular"
 	sourceTooLarge   = "too_large"
 	sourceMalformed  = "malformed"
+	// sourceLookupTooLarge is ssh-keygen -F's answer for one host past maxLookupBytes, from a source under its cap.
+	sourceLookupTooLarge = "lookup_too_large"
 )
 
 // maxSourceBytes caps one known-hosts or revocation source.
 const maxSourceBytes = 1 << 20
+
+// maxLookupBytes caps ssh-keygen -F's answer: each matched line comes back with a header of about 40 bytes, so a
+// source near maxSourceBytes can answer more than it holds.
+const maxLookupBytes = 1 << 20
 
 // krlMagic is the 8-byte header of a binary KRL (OpenSSH PROTOCOL.krl); ssh reads any other file as a text list.
 var krlMagic = []byte("SSHKRL\n\x00")
