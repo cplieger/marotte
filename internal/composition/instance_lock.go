@@ -50,10 +50,9 @@ func ownedRoots(cfg *Config) []ownedRoot {
 // heldRoots keeps the claimed folders and lock files open. It must stay reachable for the process lifetime:
 // an unreachable *os.File is closed by its finalizer, and closing the fd drops the flock.
 type heldRoots struct {
-	// claimed maps each role whose folder is locked to its dir; full, each whose marotte.lock is too.
-	claimed map[string]string
-	full    map[string]string
-	files   []*os.File
+	// full maps each role whose folder and marotte.lock are both locked to its dir.
+	full  map[string]string
+	files []*os.File
 }
 
 func (h *heldRoots) release() {
@@ -62,7 +61,6 @@ func (h *heldRoots) release() {
 		_ = f.Close()
 	}
 	h.files = nil
-	h.claimed = nil
 	h.full = nil
 }
 
@@ -75,9 +73,6 @@ func (h *heldRoots) fullyHeldKiroHome() (string, bool) {
 
 // share gives role the claim first took on the same folder, full only when first's is.
 func (h *heldRoots) share(first string, r ownedRoot) {
-	if _, ok := h.claimed[first]; ok {
-		h.claimed[r.role] = r.dir
-	}
 	if _, ok := h.full[first]; ok {
 		h.full[r.role] = r.dir
 	}
@@ -104,7 +99,7 @@ func (e *rootHeldError) Error() string {
 // claim; a later lock-file failure warns and keeps the folder claim. The kernel drops a flock when
 // its holder exits, SIGKILL included.
 func claimRoots(roots []ownedRoot) (*heldRoots, error) {
-	held := &heldRoots{claimed: make(map[string]string, len(roots)), full: make(map[string]string, len(roots))}
+	held := &heldRoots{full: make(map[string]string, len(roots))}
 	// A second flock on another fd of the same file conflicts inside one process, so a folder
 	// reached under two roles or through a symlink is claimed once, and shares that claim.
 	claimedBy := make(map[string]string, len(roots))
@@ -135,7 +130,6 @@ func claimRoots(roots []ownedRoot) (*heldRoots, error) {
 			continue
 		}
 		held.files = append(held.files, files...)
-		held.claimed[r.role] = r.dir
 		if full {
 			held.full[r.role] = r.dir
 		}

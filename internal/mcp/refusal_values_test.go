@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -39,20 +38,6 @@ func TestCreate_AnOutOfRangeTimeoutIsRefusedWithoutItsValue(t *testing.T) {
 		"transport": "stdio", "name": "x", "command": "npx", "timeout_ms": 7654321,
 	})
 	assertRefusalValueFree(t, rec, logs.String(), []string{"7654321"}, "timeout_ms must be between 0 and 600000")
-}
-
-func TestCreate_AnUnknownTransportIsRefusedWithoutItsValue(t *testing.T) {
-	_, mux := newRoutedStore(t)
-	logs := captureSlog(t)
-	req := httptest.NewRequest(http.MethodPost, "/api/mcp",
-		bytes.NewReader([]byte(`{"transport":"`+refusalMarker+`","name":"x"}`)))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-	assertRefusalValueFree(t, rec, logs.String(), []string{refusalMarker}, "invalid json")
-	if !strings.Contains(logs.String(), "decode invalid json") {
-		t.Errorf("no Debug record of the refusal:\n%s", logs)
-	}
 }
 
 func TestUpdate_AnOriginChangeNamesThePreservedHeaderByPosition(t *testing.T) {

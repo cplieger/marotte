@@ -112,37 +112,6 @@ type App struct {
 	roots *heldRoots
 }
 
-// logBootPaths logs the three paths a boot's blast radius derives from, on one line. KIRO_HOME decides whose KAS
-// session trees a sweep may delete and does not follow the config dir. A root is printed only once its claim took
-// it, and a KIRO_HOME kiro-cli ignores is named by its fallback: HOME can sit below the ignored value.
-func logBootPaths(cfg *Config, roots *heldRoots) {
-	configDir, ok := roots.claimed[roleConfigDir]
-	if !ok {
-		configDir = unclaimedRoot
-	}
-	kiroHome, ok := roots.claimed[roleKiroHome]
-	switch {
-	case !ok:
-		kiroHome = unclaimedRoot
-	case kiroHomeIgnored():
-		kiroHome = "HOME/.kiro"
-	}
-	slog.Info("boot paths resolved", "config_dir", configDir, "work_dir", cfg.WorkDir, "kiro_home", kiroHome)
-}
-
-// unclaimedRoot stands in the boot summary for a root claimRoots warned it could not lock.
-const unclaimedRoot = "unclaimed"
-
-// kiroHomeIgnored reports whether kiro-cli, and so workspace.KiroHome, falls back from the KIRO_HOME value.
-func kiroHomeIgnored() bool {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return false
-	}
-	_, ignored := workspace.ResolveKiroHome(os.Getenv("KIRO_HOME"), home)
-	return ignored != ""
-}
-
 // Build constructs all services and wires them together. staticFS is the embedded
 // web UI; cfg must be treated as read-only from here on.
 func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
@@ -158,6 +127,11 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	logctl.Install(ctx, cfg.ConfigDir)
 
+	// The three paths a boot's blast radius derives from, on one line. KIRO_HOME decides whose KAS
+	// session trees a sweep may delete and does not follow the config dir. After Install, or it
+	// bypasses logfmt.
+	slog.Info("boot paths resolved",
+		"config_dir", cfg.ConfigDir, "work_dir", cfg.WorkDir, "kiro_home", workspace.KiroHome())
 	logBridgeEnvPosture(cfg)
 	logNotifyPosture(cfg)
 
@@ -167,7 +141,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	if claimErr != nil {
 		return nil, fmt.Errorf("refusing to start: %w", claimErr)
 	}
-	logBootPaths(cfg, roots)
 	// Before the first engine start, whose own leases carry the same stamp.
 	sweepOwnSessionLeases(roots)
 
@@ -617,7 +590,7 @@ func runRetention(ctx context.Context, configDir string) agent.RunRetention {
 		days = settings.DefaultChatRetentionDays
 	}
 	window, ok := settings.RetentionWindow(days)
-	if days < 0 || !ok {
+	if !ok {
 		return agent.RunRetention{}
 	}
 	return agent.RunRetention{Window: window, Enabled: true, ChatRuns: days > 0}

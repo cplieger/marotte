@@ -68,7 +68,7 @@ rc=$?
   || no "flock missing" "rc=$rc: $(cat "$WORK/err.log")"
 
 call=$(grep -n '^refuse_held_roots KIRO_CONFIG_DIR "$CONFIG_DIR" KIRO_HOME "$KIRO_HOME" ${TOOLS:+MAROTTE_TOOLS_DIR "$TOOLS"} || exit 1$' "$ENTRYPOINT" | cut -d: -f1)
-migrate=$(grep -n '^migrate_legacy_kiro_home /config/kiro "$KIRO_HOME"$' "$ENTRYPOINT" | cut -d: -f1)
+migrate=$(grep -n '^if \[ -d /config/kiro \]' "$ENTRYPOINT" | cut -d: -f1)
 [ -n "$call" ] && [ -n "$migrate" ] && [ "$call" -lt "$migrate" ] \
   && ok "the boot refuses on all three roots before the legacy migration's deletions" \
   || no "call site" "refuse_held_roots call at line '${call}', migration at '${migrate}'"

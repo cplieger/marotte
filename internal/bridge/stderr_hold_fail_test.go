@@ -1,112 +1,60 @@
 package bridge
 
 import (
-	"context"
-	"errors"
-	"io"
-	"log/slog"
+	"bytes"
 	"os"
-	"strings"
-	"sync"
-	"syscall"
+	"strconv"
 	"testing"
-	"time"
 
 	"github.com/cplieger/go/slogx/capture"
 )
 
-// failingPipe is a stderr pipe read end with no descriptor whose deadline fails as the case asks; a deadline set to
-// now wakes a blocked Read.
-type failingPipe struct {
-	chunks              chan []byte
-	wake                chan struct{}
-	failWake, failClear bool
+type fixedStdout struct {
+	n  int64
+	ok bool
 }
 
-func (p *failingPipe) Read(b []byte) (int, error) {
-	select {
-	case c, ok := <-p.chunks:
-		if !ok {
-			return 0, io.EOF
-		}
-		return copy(b, c), nil
-	case <-p.wake:
-		return 0, os.ErrDeadlineExceeded
+func (s fixedStdout) written() (int64, bool) { return s.n, s.ok }
+
+// heldWith is a hold over an empty real stderr pipe whose stdout count is stdout, recording what it forwards.
+func heldWith(t *testing.T, stdout fixedStdout) (h *earlyStderr, emitted *[]string) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
+	h, emitted = &earlyStderr{}, &[]string{}
+	h.hold(r, stdout, 3)
+	h.attach(stderrLines{emit: func(line string) { *emitted = append(*emitted, line) }})
+	return h, emitted
 }
 
-func (p *failingPipe) SetReadDeadline(t time.Time) error {
-	if t.IsZero() {
-		if p.failClear {
-			return errors.New("deadline not cleared")
-		}
-		return nil
-	}
-	if p.failWake {
-		return errors.New("deadline not set")
-	}
-	select {
-	case p.wake <- struct{}{}:
-	default:
-	}
-	return nil
-}
-
-func (p *failingPipe) SyscallConn() (syscall.RawConn, error) {
-	return nil, errors.New("no descriptor")
-}
-
-// A release the reader cannot complete keeps the hold: release returns at once, warns once, later chunks stay held,
-// no held text reaches the log, and a later exit is not blamed on the operator's inputs.
-func TestEarlyStderr_AReleaseThatCannotCompleteStaysHeld(t *testing.T) {
+// Text the hold cannot order against the reply (a stdout count the descriptor does not give, or more than the hold
+// keeps waiting) stays unlogged and is counted, and what it reads after the answer is still forwarded.
+func TestEarlyStderr_TextItCannotOrderStaysUnlogged(t *testing.T) {
 	cases := map[string]struct {
-		pipe *failingPipe
-		warn string
+		stdout fixedStdout
+		held   []byte
 	}{
-		"the reader cannot be woken":   {&failingPipe{failWake: true}, "kiro-cli stderr stays unlogged: the reader could not be woken"},
-		"the deadline cannot be reset": {&failingPipe{failClear: true}, "kiro-cli stderr stays unlogged: its unread length is unknown"},
-		"the descriptor is unknown":    {&failingPipe{}, "kiro-cli stderr stays unlogged: its unread length is unknown"},
+		"an unknown stdout count": {stdout: fixedStdout{n: 5}, held: []byte("held-marker line\n")},
+		"past the pending bound":  {stdout: fixedStdout{n: 5, ok: true}, held: append(bytes.Repeat([]byte("x"), maxPendingStderr), '\n')},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			logs := capture.Default(t)
-			p := tc.pipe
-			p.chunks, p.wake = make(chan []byte), make(chan struct{}, 1)
-			e := &Engine{lifecycleCtx: context.Background()}
-			e.earlyStderr.hold(p)
-			var wg sync.WaitGroup
-			wg.Go(func() { e.forwardStderr(p) })
-			p.chunks <- []byte("held-marker first line\n")
-			p.chunks <- []byte("held-marker partial")
-
-			start := time.Now()
-			e.earlyStderr.release()
-			if d := time.Since(start); d >= releaseAckWait/2 {
-				t.Errorf("release took %v, want well under %v", d, releaseAckWait)
+			h, emitted := heldWith(t, tc.stdout)
+			h.took(tc.held)
+			h.answer(1)
+			h.took([]byte("after the answer\n"))
+			if len(*emitted) != 1 || (*emitted)[0] != "after the answer" {
+				t.Errorf("emitted %d lines, want only the line read after the answer", len(*emitted))
 			}
-			if got := logs.CountExact(tc.warn); got != 1 {
-				t.Errorf("%q logged %d times, want once; logs = %q", tc.warn, got, logs.Messages())
+			if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_bytes"); !ok || v != strconv.Itoa(len(tc.held)) {
+				t.Errorf("stderr_bytes = %q (%v), want %d", v, ok, len(tc.held))
 			}
-			if held, kept := e.earlyStderr.split([]byte("held-marker direct")); string(held) != "held-marker direct" || kept != nil {
-				t.Errorf("split after release = held %q kept %q, want the chunk held", held, kept)
-			}
-			p.chunks <- []byte(" rest\nheld-marker after release\n")
-			close(p.chunks)
-			wg.Wait()
-			e.earlyStderr.reapedWith("exit status 1", true)
-
-			if logs.CountExact(earlyExitMsg) != 0 {
-				t.Errorf("an exit after initialize answered was logged as %q", earlyExitMsg)
-			}
-			for _, r := range logs.Records() {
-				text := r.Message
-				r.Attrs(func(a slog.Attr) bool {
-					text += " " + a.Value.String()
-					return true
-				})
-				if strings.Contains(text, "held-marker") {
-					t.Errorf("held stderr text reached the log: %s", text)
-				}
+			if v, ok := logs.AttrValue(earlyStderrMsg, "generation"); !ok || v != "3" {
+				t.Errorf("generation = %q (%v), want 3", v, ok)
 			}
 		})
 	}

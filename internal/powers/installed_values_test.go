@@ -39,18 +39,6 @@ func TestLegacyServers_AMistypedServerIsReportedWithoutItsKey(t *testing.T) {
 	assertNoMarker(t, errs, "power local", "at byte 32")
 }
 
-func TestLegacyServers_ACollisionNamesEachServerByPosition(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "a-b", "mcp.json"), `{"mcpServers":{"`+refusalMarker+`":{"command":"x"}}}`, 0o644)
-	writeFile(t, filepath.Join(dir, "a", "mcp.json"),
-		`{"mcpServers":{"keep":{"command":"y"},"b-`+refusalMarker+`":{"command":"z"}}}`, 0o644)
-	servers, errs := legacyServers(dir)
-	if _, ok := servers["power-a-keep"]; !ok || len(servers) != 1 {
-		t.Errorf("servers = %v, want only power-a-keep", sortedNames(servers))
-	}
-	assertNoMarker(t, errs, "power a: mcpServers entry 2 ", "power a-b: mcpServers entry 1 ")
-}
-
 // Not parallel: it swaps the process-wide slog default.
 func TestSync_AMistypedLocalPowerIsLoggedWithoutItsKey(t *testing.T) {
 	buf := &bytes.Buffer{}

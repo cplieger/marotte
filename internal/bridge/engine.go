@@ -128,12 +128,14 @@ type Engine struct {
 	contentCollection func(context.Context) (enabled, readable bool)
 	// stdin is the process's write end, published atomically: startProcess assigns it, writeFrame writes, teardown and
 	// cmd.Cancel close it, on different goroutines.
-	stdin      atomic.Pointer[stdinPipe]
-	kasLog     atomic.Pointer[kasLogging]
-	stdout     *frameReader
-	onDetach   func(DetachedSession)
-	engineLane *lane
-	background func(func()) bool
+	stdin  atomic.Pointer[stdinPipe]
+	kasLog atomic.Pointer[kasLogging]
+	stdout *frameReader
+	// stdoutOrder is what stdout reads through, nil in a test that sets stdout alone.
+	stdoutOrder *stdoutOrder
+	onDetach    func(DetachedSession)
+	engineLane  *lane
+	background  func(func()) bool
 	// cpuTicks is the engine's CPU-progress probe (engineCPU); a field so a test can stub it.
 	cpuTicks func() (ticks uint64, ok bool)
 	sessions map[marotte.SessionID]*Session
@@ -141,11 +143,15 @@ type Engine struct {
 	envAllow map[string]struct{}
 	// done closes once the engine has ended: lanes closed, pending failed, process reaped. stopping closes at the
 	// first teardown; exited closes when the exit path finished.
-	done        chan struct{}
-	stopping    chan struct{}
-	exited      chan struct{}
-	onExit      func(ExitInfo)
-	sidecarExit string
+	done     chan struct{}
+	stopping chan struct{}
+	exited   chan struct{}
+	onExit   func(ExitInfo)
+	// stderrPipe is the read end of kiro-cli's stderr, which marotte owns through the final drain. Guarded by mu.
+	stderrPipe *os.File
+	// stderrRedactor is set before forwardStderr starts and read only by it.
+	stderrRedactor *operandRedactor
+	sidecarExit    string
 	// exitReason is the first engine-scoped evidence recorded. Guarded by mu.
 	exitReason exitReason
 	workDir    string
@@ -161,12 +167,8 @@ type Engine struct {
 	startIgnoreFiles []string
 	// engineGroups are the process groups below kiro-cli's own (noteEngineGroups). Guarded by mu.
 	engineGroups []procgroup.Group
+	spawn        kascap.EngineSpawn
 	earlyStderr  earlyStderr
-	// stderrPipe is the read end of kiro-cli's stderr, which marotte owns through the final drain. Guarded by mu.
-	stderrPipe *os.File
-	// stderrRedactor is set before forwardStderr starts and read only by it.
-	stderrRedactor *operandRedactor
-	spawn          kascap.EngineSpawn
 	// startTerminalTimeoutMs: see startIgnoreFiles.
 	startTerminalTimeoutMs int
 	nextID                 atomic.Int64
@@ -177,8 +179,10 @@ type Engine struct {
 	rssPeakMiB   int
 	heapLimitMiB int
 	// sidecarSignal is ExitInfo.SidecarSignal. Guarded by mu.
-	sidecarSignal       syscall.Signal
-	generation          uint64
+	sidecarSignal syscall.Signal
+	generation    uint64
+	// initializeID is the id of the initialize request, whose reply ends the stderr hold.
+	initializeID        atomic.Int64
 	stopOnce            sync.Once
 	exitOnce            sync.Once
 	lanesMu             sync.Mutex
@@ -368,7 +372,6 @@ func (e *Engine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	if err := e.initialize(hctx); err != nil {
 		return handshakeTimeout(err, "agent engine start", handshakeBudget)
 	}
-	e.earlyStderr.release()
 	e.mu.Lock()
 	e.contentCollectionApplied, e.contentCollectionKnown = e.spawn.ContentCollection, true
 	e.mu.Unlock()

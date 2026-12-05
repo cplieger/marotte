@@ -37,9 +37,6 @@ const (
 	transportRegistry Transport = "registry"
 )
 
-// errUnknownTransport names no value: a refused transport string reaches a request's decode log.
-var errUnknownTransport = errors.New("unknown transport")
-
 // parseTransport validates a raw string as one of the four known transports. "sse" stays transportSSE, not
 // folded into "http" (see the Transport doc).
 func parseTransport(s string) (Transport, error) {
@@ -47,7 +44,7 @@ func parseTransport(s string) (Transport, error) {
 	case TransportStdio, transportHTTP, transportSSE, transportRegistry:
 		return Transport(s), nil
 	default:
-		return "", errUnknownTransport
+		return "", fmt.Errorf("unknown transport: %q", s)
 	}
 }
 

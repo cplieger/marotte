@@ -88,9 +88,10 @@ func validateRetentionPatch(patch map[string]json.RawMessage) error {
 // MaxChatRetentionDays is the largest chat_retention_days whose window fits a time.Duration.
 const MaxChatRetentionDays = int(math.MaxInt64 / int64(24*time.Hour))
 
-// RetentionWindow is days as a duration; ok is false for a count past MaxChatRetentionDays, which would wrap.
+// RetentionWindow is days as a duration; ok is false for a negative (keep-forever) count, which has no window, and
+// for a count past MaxChatRetentionDays, which would wrap.
 func RetentionWindow(days int) (window time.Duration, ok bool) {
-	if days > MaxChatRetentionDays {
+	if days < 0 || days > MaxChatRetentionDays {
 		return 0, false
 	}
 	return time.Duration(days) * 24 * time.Hour, true
