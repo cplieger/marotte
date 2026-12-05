@@ -166,6 +166,18 @@ func (s *Service) currentCopies(ctx context.Context) (*snapshot, *snapCopies, st
 	return snap, c, ""
 }
 
+// raceMapping fills a race_stopped error with h's mapping in the tree the editor left, so the answer says whether
+// ssh uses the published marotte.conf.
+func (s *Service) raceMapping(ctx context.Context, h *Host, err error) {
+	ie, ok := errors.AsType[*includeError](err)
+	if !ok || ie.Step != stepRaceStopped {
+		return
+	}
+	observed := []Host{*h}
+	s.setMappings(ctx, observed)
+	ie.Mapping, ie.MappingDetail = observed[0].Mapping, observed[0].MappingDetail
+}
+
 // setMapping evaluates h's alias over c and compares it with h's row.
 func (s *Service) setMapping(ctx context.Context, snap *snapshot, c *snapCopies, h *Host) {
 	g, err := c.evalAlias(ctx, s.runner, h.Alias)

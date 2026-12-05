@@ -53,7 +53,10 @@ type includeError struct {
 	Step         string
 	ConflictFile string
 	Observed     string
-	Surviving    []string
+	// Mapping and MappingDetail are the observed tree's mapping for the alias after race_stopped.
+	Mapping       MappingState
+	MappingDetail string
+	Surviving     []string
 }
 
 func (e *includeError) Error() string {

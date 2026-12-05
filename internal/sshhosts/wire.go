@@ -253,24 +253,27 @@ const (
 // Detail name config_unsupported's line, Detail being too_large or unresolved when the closure, not one directive,
 // is the cause. An Include write refusal carries Step, the last step it
 // completed, Surviving, every place a version of config it touched now lies, ConflictFile, the one to compare, and
-// Observed, what config held when marotte stopped; paths are relative to ~/.ssh.
+// Observed, what config held when marotte stopped; paths are relative to ~/.ssh. After race_stopped, Mapping and
+// MappingDetail are the alias's mapping in the tree the editor left, as on SSHHost.
 type Refusal struct {
-	Scan         *Scan        `json:"scan,omitempty"`
-	Error        string       `json:"error"`
-	Code         Reason       `json:"code"`
-	Visible      string       `json:"visible,omitempty"`
-	Ref          string       `json:"ref,omitempty"`
-	Status       KeyStatus    `json:"status,omitempty"`
-	File         string       `json:"file,omitempty"`
-	Revision     string       `json:"revision,omitempty"`
-	Step         string       `json:"step,omitempty"`
-	ConflictFile string       `json:"conflict_file,omitempty"`
-	Observed     string       `json:"observed,omitempty"`
-	Directive    string       `json:"directive,omitempty"`
-	Criterion    string       `json:"criterion,omitempty"`
-	Detail       string       `json:"detail,omitempty"`
-	UsedBy       []string     `json:"used_by,omitempty"`
-	Surviving    []string     `json:"surviving,omitempty"`
-	Fields       []FieldError `json:"fields,omitempty"`
-	Line         int          `json:"line,omitempty"`
+	Scan          *Scan        `json:"scan,omitempty"`
+	Error         string       `json:"error"`
+	Code          Reason       `json:"code"`
+	Visible       string       `json:"visible,omitempty"`
+	Ref           string       `json:"ref,omitempty"`
+	Status        KeyStatus    `json:"status,omitempty"`
+	File          string       `json:"file,omitempty"`
+	Revision      string       `json:"revision,omitempty"`
+	Step          string       `json:"step,omitempty"`
+	ConflictFile  string       `json:"conflict_file,omitempty"`
+	Observed      string       `json:"observed,omitempty"`
+	Mapping       MappingState `json:"mapping,omitempty"`
+	MappingDetail string       `json:"mapping_detail,omitempty"`
+	Directive     string       `json:"directive,omitempty"`
+	Criterion     string       `json:"criterion,omitempty"`
+	Detail        string       `json:"detail,omitempty"`
+	UsedBy        []string     `json:"used_by,omitempty"`
+	Surviving     []string     `json:"surviving,omitempty"`
+	Fields        []FieldError `json:"fields,omitempty"`
+	Line          int          `json:"line,omitempty"`
 }

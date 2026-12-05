@@ -4714,7 +4714,8 @@ export interface SSHProblem {
  * Detail name config_unsupported's line, Detail being too_large or unresolved when the closure, not one directive,
  * is the cause. An Include write refusal carries Step, the last step it
  * completed, Surviving, every place a version of config it touched now lies, ConflictFile, the one to compare, and
- * Observed, what config held when marotte stopped; paths are relative to ~/.ssh.
+ * Observed, what config held when marotte stopped; paths are relative to ~/.ssh. After race_stopped, Mapping and
+ * MappingDetail are the alias's mapping in the tree the editor left, as on SSHHost.
  */
 export interface SSHRefusal {
   scan?: SSHScan;
@@ -4728,6 +4729,8 @@ export interface SSHRefusal {
   step?: string;
   conflict_file?: string;
   observed?: string;
+  mapping?: SSHMappingState;
+  mapping_detail?: string;
   directive?: string;
   criterion?: string;
   detail?: string;

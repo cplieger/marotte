@@ -357,6 +357,30 @@ describe("the Include write's answers", () => {
     );
   });
 
+  it("say marotte.conf was published and whether ssh uses it when an editor created config first", async () => {
+    expect(
+      await saveAnswering(409, {
+        error: "x",
+        code: "config_changed",
+        step: "race_stopped",
+        mapping: "overridden",
+        mapping_detail: "user: ssh uses user backup from config",
+      }),
+    ).toBe(
+      "~/.ssh/config was created while marotte was adding its Include line; marotte saved the host in config.d/marotte.conf and left your config untouched. ssh may not use this entry: user: ssh uses user backup from config",
+    );
+    expect(
+      await saveAnswering(409, {
+        error: "x",
+        code: "config_changed",
+        step: "race_stopped",
+        mapping: "verified",
+      }),
+    ).toBe(
+      "~/.ssh/config was created while marotte was adding its Include line; marotte saved the host in config.d/marotte.conf and left your config untouched. ssh uses this entry.",
+    );
+  });
+
   it("name the file holding the latest save on a conflict", async () => {
     expect(
       await saveAnswering(409, {

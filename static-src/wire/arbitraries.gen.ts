@@ -3466,6 +3466,8 @@ const arbModel = fc.letrec<{
       step: fc.string(),
       conflict_file: fc.string(),
       observed: fc.string(),
+      mapping: arbSSHMappingState,
+      mapping_detail: fc.string(),
       directive: fc.string(),
       criterion: fc.string(),
       detail: fc.string(),

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -393,6 +394,51 @@ func TestIncludeCreateRaceStopsActivation(t *testing.T) {
 		t.Error("marotte.conf not published")
 	}
 	assertTxEmpty(t, dir)
+}
+
+func TestRaceStoppedReportsObservedMapping(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, editor, detail string
+		want                 MappingState
+	}{
+		{name: "without the Include", editor: "User backup\n", want: MappingOverridden, detail: "user"},
+		{name: "with the Include", editor: "Include config.d/*.conf\n", want: MappingVerified},
+		{name: "unevaluable", editor: "Match exec true\n", want: MappingUnverified, detail: "marotte cannot evaluate config"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var dir string
+			fs := &hookFS{t: t, rename: func(olddirfd int, oldname string, newdirfd int, newname string, flags uint) error {
+				if oldname == txConfigNew && flags&unix.RENAME_NOREPLACE != 0 {
+					writeFile(t, filepath.Join(dir, "config"), tc.editor, 0o600)
+				}
+				return unix.Renameat2(olddirfd, oldname, newdirfd, newname, flags)
+			}}
+			s, d := newTestService(t, Config{fs: fs})
+			dir = d
+			plantKeyFiles(t, dir, "web1_ed25519")
+			_, err := s.SaveHost(t.Context(), web1())
+			ie := includeErr(t, err)
+			if ie.Step != stepRaceStopped {
+				t.Fatalf("step = %q, want race_stopped", ie.Step)
+			}
+			if ie.Mapping != tc.want {
+				t.Errorf("mapping = %q, want %q (detail %q)", ie.Mapping, tc.want, ie.MappingDetail)
+			}
+			if !strings.Contains(ie.MappingDetail, tc.detail) {
+				t.Errorf("mapping_detail = %q, want it to name %q", ie.MappingDetail, tc.detail)
+			}
+			body := refusalBody(errConfigChanged, ReasonConfigChanged, err)
+			if body.Mapping != tc.want || body.MappingDetail != ie.MappingDetail {
+				t.Errorf("answer mapping = %q %q, want %q %q", body.Mapping, body.MappingDetail, tc.want, ie.MappingDetail)
+			}
+			if got := readFile(t, filepath.Join(dir, "config")); got != tc.editor {
+				t.Errorf("config = %q, want the editor's file untouched", got)
+			}
+		})
+	}
 }
 
 func TestIncludeBoundRefusesBeforeExchange(t *testing.T) {

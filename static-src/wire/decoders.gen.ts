@@ -5687,6 +5687,14 @@ export const decodeSSHRefusal: Decoder<SSHRefusal> = (v) => {
     if ($v !== undefined && $v !== null) out.observed = reqStr(o, "observed", "$.ssh_refusal");
   }
   {
+    const $v = own(o, "mapping");
+    if ($v !== undefined && $v !== null) out.mapping = reqOneOf(o, "mapping", SSH_MAPPING_STATES, "$.ssh_refusal");
+  }
+  {
+    const $v = own(o, "mapping_detail");
+    if ($v !== undefined && $v !== null) out.mapping_detail = reqStr(o, "mapping_detail", "$.ssh_refusal");
+  }
+  {
     const $v = own(o, "directive");
     if ($v !== undefined && $v !== null) out.directive = reqStr(o, "directive", "$.ssh_refusal");
   }

@@ -123,6 +123,13 @@ function refusalText(r: SSHRefusal): string {
     case "config_too_large":
       return `~/.ssh/${r.file ?? "config"} would be over 256 KiB; shorten it in the shell first.`;
     case "config_changed":
+      if (r.step === "race_stopped") {
+        return `~/.ssh/config was created while marotte was adding its Include line; marotte saved the host in config.d/marotte.conf and left your config untouched. ${
+          r.mapping === "verified"
+            ? "ssh uses this entry."
+            : `ssh may not use this entry: ${r.mapping_detail ?? "marotte could not check it"}`
+        }`;
+      }
       return "~/.ssh/config changed while marotte was adding its Include line; marotte left your save at ~/.ssh/config without its Include line; try again.";
     case "config_conflict":
       return `~/.ssh/config kept changing while marotte was adding its Include line. marotte left one of your earlier saves at ~/.ssh/config, without its Include line; your latest save is in ~/.ssh/${r.conflict_file ?? ""}: compare the two.`;

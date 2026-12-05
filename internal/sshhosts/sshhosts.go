@@ -363,6 +363,7 @@ func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (Save, erro
 	// After the publication: an Include written first could activate an older marotte.conf.
 	if needInclude {
 		if ierr := s.writeInclude(b0, fi != nil, configMode(fi)); ierr != nil {
+			s.raceMapping(ctx, &h, ierr)
 			return Save{}, ierr
 		}
 	}

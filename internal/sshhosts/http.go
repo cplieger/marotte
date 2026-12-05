@@ -219,6 +219,7 @@ func refusalBody(sentinel error, code Reason, err error) Refusal {
 	}
 	if ie, ok := errors.AsType[*includeError](err); ok {
 		body.Step, body.Surviving, body.ConflictFile, body.Observed = ie.Step, ie.Surviving, ie.ConflictFile, ie.Observed
+		body.Mapping, body.MappingDetail = ie.Mapping, ie.MappingDetail
 	}
 	if ov, ok := errors.AsType[*overriddenError](err); ok {
 		for _, f := range ov.Fields {
