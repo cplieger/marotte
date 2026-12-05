@@ -185,22 +185,43 @@ type checkInState struct {
 }
 
 // checkInQueue is KAS's check-in rows waiting for a wake, by notice id oldest first, in both readers: KAS appends
-// each row, then wakes once for it, so a row delivered twice waits once.
-type checkInQueue []string
+// each row, then wakes once for it, so a row delivered twice waits once, even when its copy comes after a turn took
+// it or a job end superseded it (done).
+type checkInQueue struct {
+	waiting []string
+	done    []string
+}
+
+// maxDoneCheckIns bounds the rows a queue remembers as taken or superseded; a copy arrives within a wake or two.
+const maxDoneCheckIns = 8
 
 func (q *checkInQueue) add(id string) {
-	if !slices.Contains(*q, id) {
-		*q = append(*q, id)
+	if !slices.Contains(q.waiting, id) && !slices.Contains(q.done, id) {
+		q.waiting = append(q.waiting, id)
 	}
 }
 
 // take removes the oldest row, reporting whether there was one.
 func (q *checkInQueue) take() bool {
-	if len(*q) == 0 {
+	if len(q.waiting) == 0 {
 		return false
 	}
-	*q = (*q)[1:]
+	q.retire(q.waiting[:1])
+	q.waiting = q.waiting[1:]
 	return true
+}
+
+// drop supersedes every waiting row.
+func (q *checkInQueue) drop() {
+	q.retire(q.waiting)
+	q.waiting = nil
+}
+
+func (q *checkInQueue) retire(ids []string) {
+	q.done = append(q.done, ids...)
+	if len(q.done) > maxDoneCheckIns {
+		q.done = slices.Clone(q.done[len(q.done)-maxDoneCheckIns:])
+	}
 }
 
 type runFinish struct {
@@ -271,9 +292,16 @@ func (w *wakeMemory) openCheckInTurn(chatID marotte.ChatID, kasTurn, local strin
 
 // tidyCheckIn drops a chat's state once it holds nothing; the caller holds mu.
 func (w *wakeMemory) tidyCheckIn(chatID marotte.ChatID) {
-	if s := w.checkIns[chatID]; s != nil && len(s.pending) == 0 && !s.open {
+	if s := w.checkIns[chatID]; s != nil && len(s.pending.waiting) == 0 && len(s.pending.done) == 0 && !s.open {
 		delete(w.checkIns, chatID)
 	}
+}
+
+// forgetChat drops a deleted chat's check-in state.
+func (w *wakeMemory) forgetChat(chatID marotte.ChatID) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.checkIns, chatID)
 }
 
 // jobEndNoticed is a waking job end's row, which KAS appends before its own wake: a check-in whose wake
@@ -282,7 +310,7 @@ func (w *wakeMemory) jobEndNoticed(chatID marotte.ChatID) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if s := w.checkIns[chatID]; s != nil {
-		s.pending = nil
+		s.pending.drop()
 	}
 	w.tidyCheckIn(chatID)
 }

@@ -280,7 +280,7 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 		// KAS appends a waking job end's row before its own wake: a check-in before it was never woken for.
 		// A buffered end (bufferOnly) wakes nothing.
 		if !c.Meta.Kiro.Notification.BufferOnly {
-			p.checkIns = nil
+			p.checkIns.drop()
 		}
 		end.ToolCallID = p.jobCards[end.JobID]
 		if p.endsFiled[end.JobID] {

@@ -520,7 +520,7 @@ func TestTurnWake_ATurnTakingItsCheckInLeavesANewerOneForItsOwnWake(t *testing.T
 	h := newWakeHarness(t)
 	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
 	h.wireTurnStart("turn-1")
-	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, 2), FrameAttribution{})
 	h.jobWakeChunk("turn-1")
 	h.wireTurnEnd("turn-1")
 	h.jobWakeChunk("turn-2")
@@ -574,25 +574,43 @@ func TestTurnWake_ACheckInInsideAContentOpenedTurnWaitsForItsWake(t *testing.T) 
 }
 
 // KAS wakes once for each distinct check-in row, so two rows ahead of two wakes make both wakes check-ins, and one
-// row delivered twice names only the first, as on replay.
+// row delivered twice names only the first, as on replay, whether the copy comes before or after that wake opened.
 func TestTurnWake_EachCheckInRowNamesOneWake(t *testing.T) {
 	cases := []struct {
-		name   string
-		second int
-		want   marotte.WakeReason
+		name       string
+		second     int
+		afterOpen  bool
+		superseded bool
+		want       marotte.WakeReason
 	}{
-		{"two rows", 2, marotte.WakeReasonJobCheckIn},
-		{"one row twice", 1, marotte.WakeReasonJobEnded},
+		{"two rows", 2, false, false, marotte.WakeReasonJobCheckIn},
+		{"one row twice", 1, false, false, marotte.WakeReasonJobEnded},
+		{"one row again after its wake opened", 1, true, false, marotte.WakeReasonJobEnded},
+		{"one row again after a job end superseded it", 1, true, true, marotte.WakeReasonJobEnded},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h := newWakeHarness(t)
 			h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, 1), FrameAttribution{})
-			h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, c.second), FrameAttribution{})
+			if c.superseded {
+				h.tr.HandleJobNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
+			}
+			if !c.afterOpen {
+				h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, c.second), FrameAttribution{})
+			}
 			for _, kasTurn := range []string{"turn-1", "turn-2"} {
 				h.wireTurnStart(kasTurn)
+				if c.afterOpen && kasTurn == "turn-1" {
+					h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, c.second), FrameAttribution{})
+				}
 				h.jobWakeChunk(kasTurn)
 				h.wireTurnEnd(kasTurn)
+			}
+			if c.superseded {
+				if w := h.wakes(); len(w) != 2 || w[0].Reason != marotte.WakeReasonJobEnded || w[1].Reason != c.want {
+					t.Errorf("turn_wake entries = %+v, want two job ends", w)
+				}
+				return
 			}
 
 			w := h.wakes()
@@ -600,6 +618,21 @@ func TestTurnWake_EachCheckInRowNamesOneWake(t *testing.T) {
 				t.Errorf("turn_wake entries = %+v, want a check-in, then %s", w, c.want)
 			}
 		})
+	}
+}
+
+// The taken rows a chat remembers against copies go with the chat.
+func TestTurnWake_ForgettingAChatDropsItsCheckIns(t *testing.T) {
+	h := newWakeHarness(t)
+	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.wake("chunk_job_end_wake")
+	closeChatTurn(t, h.deps, testChat)
+	h.tr.ForgetChatJobs(testChat)
+
+	h.tr.wakeMem.mu.Lock()
+	defer h.tr.wakeMem.mu.Unlock()
+	if s, ok := h.tr.wakeMem.checkIns[testChat]; ok {
+		t.Errorf("check-in state = %+v after the chat was forgotten, want none", s)
 	}
 }
 

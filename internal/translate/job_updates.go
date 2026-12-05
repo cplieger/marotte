@@ -187,8 +187,11 @@ func (t *Translator) DropJob(ctx context.Context, chatID marotte.ChatID, jobID s
 	}
 }
 
-// ForgetChatJobs drops a deleted chat's job state.
-func (t *Translator) ForgetChatJobs(chatID marotte.ChatID) { t.jobs.forget(chatID) }
+// ForgetChatJobs drops a deleted chat's job state, its check-ins included.
+func (t *Translator) ForgetChatJobs(chatID marotte.ChatID) {
+	t.jobs.forget(chatID)
+	t.wakeMem.forgetChat(chatID)
+}
 
 func sortedJobs(m map[string]marotte.BackgroundJobPayload) []marotte.BackgroundJobPayload {
 	out := make([]marotte.BackgroundJobPayload, 0, len(m))

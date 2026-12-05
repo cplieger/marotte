@@ -765,24 +765,35 @@ func TestEntryProjection_AnAgentInitiatedTurnIsWoken(t *testing.T) {
 }
 
 // KAS wakes once for each distinct check-in row, so two rows replayed ahead of two wakes make both wakes check-ins,
-// and one row replayed twice names only the first, as live.
+// and one row replayed twice names only the first, as live, whether the copy comes before or after that wake opened.
 func TestEntryProjection_EachCheckInRowNamesOneWake(t *testing.T) {
 	cases := []struct {
-		name   string
-		second int
-		want   marotte.WakeReason
+		name      string
+		second    int
+		afterOpen bool
+		want      marotte.WakeReason
 	}{
-		{"two rows", 2, marotte.WakeReasonJobCheckIn},
-		{"one row twice", 1, marotte.WakeReasonJobEnded},
+		{"two rows", 2, false, marotte.WakeReasonJobCheckIn},
+		{"one row twice", 1, false, marotte.WakeReasonJobEnded},
+		{"one row again after its wake opened", 1, true, marotte.WakeReasonJobEnded},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			before, inside := []([2]any){pair(UserChunkKind, jobCheckInNth(t, c.second))}, []([2]any)(nil)
+			if c.afterOpen {
+				before, inside = nil, before
+			}
 			frames := [][2]any{
 				turnStartFrame(t), agentChunkFrame(t, "started"), turnEndFrame(t, "end_turn"),
-				pair(UserChunkKind, jobCheckInNth(t, 1)), pair(UserChunkKind, jobCheckInNth(t, c.second)),
-				turnStartFrame(t), wakeChunkFrame(t, "job-end-wake", "still running"), turnEndFrame(t, "end_turn"),
-				turnStartFrame(t), wakeChunkFrame(t, "job-end-wake", "still running"), turnEndFrame(t, "end_turn"),
+				pair(UserChunkKind, jobCheckInNth(t, 1)),
 			}
+			frames = append(frames, before...)
+			frames = append(frames, turnStartFrame(t))
+			frames = append(frames, inside...)
+			frames = append(frames,
+				wakeChunkFrame(t, "job-end-wake", "still running"), turnEndFrame(t, "end_turn"),
+				turnStartFrame(t), wakeChunkFrame(t, "job-end-wake", "still running"), turnEndFrame(t, "end_turn"),
+			)
 			p := NewEntryProjection(seqIDs(), "").ForChat()
 			for _, f := range frames {
 				p.Ingest(f[0].(marotte.ACPUpdateKind), f[1].(json.RawMessage))
