@@ -1,7 +1,8 @@
 // A touch screen's layout by its shape: narrow (a phone upright) or short (a phone on its side) gets the phone
 // layout, the sidebar a drawer behind the header's menu button. There the turn map is not drawn, the chat's text runs
-// to the composer's end and its resume control floats in the end corner over it; the run page's control and a
-// tablet's, at the map's foot, cover no text.
+// to the composer's end and its resume control floats in the end corner over it; the run page reserves no end strip
+// either, its control over the text. A tablet's controls, at the map's foot and in the run page's gutter, cover no
+// text.
 
 import { describe, it, expect, afterEach } from "vitest";
 import { paintViewportHeight } from "./dock-ask.js";
@@ -12,11 +13,15 @@ import {
   coversNoText,
   drawer,
   drawerLayout,
+  endLinkUnderControl,
   endsOnComposer,
   frames,
   inEndCorner,
+  inRunPageCorner,
   lastActionReachable,
   mountShell,
+  noEndStrip,
+  overlaps,
   RUN_PAGE,
   showResume,
   showRunTab,
@@ -28,6 +33,7 @@ import {
   unmountShell,
   visibleBox,
 } from "./__test-helpers__/phone-shell.js";
+import { createFollowScroller } from "./scroll-controller.js";
 import { phoneLayout } from "./screen-shape.js";
 
 afterEach(async () => {
@@ -81,17 +87,27 @@ describe("a touch screen", () => {
     coversNoText(await showResume());
   });
 
-  // A phone on its side, a small one, a phone upright, and a tablet whose chat area sits beside the sidebar.
+  it("keeps the run tab's resume control off the run page's text on a tablet (1180x820)", async () => {
+    await mountShell(1180, 820, "coarse");
+    await showRunTab();
+    coversNoText(await showResume("run-scroll-bottom", RUN_PAGE), RUN_PAGE);
+  });
+
+  // A phone on its side, a small one and a phone upright.
   for (const [w, h] of [
     [844, 390],
     [667, 375],
     [390, 844],
-    [1180, 820],
   ] as const) {
-    it(`keeps the run tab's resume control off the run page's text at ${String(w)}x${String(h)}`, async () => {
+    it(`reserves no strip at the run page's end at the live edge and scrolled up, its control in the corner, at ${String(w)}x${String(h)}`, async () => {
       await mountShell(w, h, "coarse");
       await showRunTab();
-      coversNoText(await showResume("run-scroll-bottom", RUN_PAGE), RUN_PAGE);
+      await atLiveEdge("run-scroll-bottom", RUN_PAGE);
+      noEndStrip(RUN_PAGE);
+      const btn = await showResume("run-scroll-bottom", RUN_PAGE);
+      noEndStrip(RUN_PAGE);
+      inRunPageCorner(btn);
+      takesTapOverText(btn, RUN_PAGE, w === 390);
     });
   }
 
@@ -111,8 +127,55 @@ describe("a touch screen", () => {
     endsOnComposer();
   });
 
+  it("shows the run tab's control off the live edge and hides it back there, the last line clear, at 390x844", async () => {
+    await mountShell(390, 844, "coarse");
+    await showRunTab();
+    const scroller = document.querySelector<HTMLElement>(RUN_PAGE.scroller)!;
+    const body = document.querySelector<HTMLElement>(RUN_PAGE.text)!;
+    const btn = document.getElementById("run-scroll-bottom")!;
+    const f = createFollowScroller(body, scroller, btn);
+    f.attach({ el: body, scrollTop: 0, readingState: "following" });
+    await frames();
+    expect(btn.checkVisibility(), "hidden at the live edge").toBe(false);
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
+    scroller.scrollTop = scroller.scrollHeight / 2;
+    await frames();
+    expect(btn.checkVisibility(), "shown off the live edge").toBe(true);
+    noEndStrip(RUN_PAGE);
+    btn.click();
+    await frames();
+    expect(btn.checkVisibility(), "hidden back at the live edge").toBe(false);
+    const last = body.lastElementChild!.getBoundingClientRect();
+    const s = scroller.getBoundingClientRect();
+    expect(last.bottom, "the last line inside the scroller").toBeLessThanOrEqual(s.bottom + 0.5);
+    noEndStrip(RUN_PAGE);
+    f.detach();
+  });
+
+  // Focus brings its target into view clear of the floating control, as a Tab to a link or a code block's button does.
+  for (const dir of ["ltr", "rtl"] as const) {
+    for (const what of ["the chat", "the run page"] as const) {
+      it(`scrolls a focused link at the end of a line clear of ${what}'s control in a ${dir} page at 390x844`, async () => {
+        await mountShell(390, 844, "coarse");
+        document.documentElement.dir = dir;
+        if (what === "the run page") {
+          await showRunTab();
+        }
+        const btn =
+          what === "the run page"
+            ? await showResume("run-scroll-bottom", RUN_PAGE)
+            : await showResume();
+        const link = await endLinkUnderControl(btn, what === "the run page" ? RUN_PAGE : undefined);
+        link.focus();
+        await frames();
+        expect(document.activeElement, "the link focused").toBe(link);
+        expect(overlaps(link, btn), "the link clear of the control").toBe(false);
+      });
+    }
+  }
+
   // An iPhone on its side reports its notch on both inline edges (`safe-area-inset.test.ts` INSET_SIDE).
-  it("keeps both resume controls clear of a 59px notch inset, and the run page's text clear of its control, at 844x390", async () => {
+  it("keeps both resume controls and the run page's text clear of a 59px notch inset at 844x390", async () => {
     await mountShell(844, 390, "coarse");
     await sideInsets(59);
     const chat = await showResume();
@@ -130,43 +193,69 @@ describe("a touch screen", () => {
       document.querySelector("#run-body")!.getBoundingClientRect().left,
       "the run page's start",
     ).toBeGreaterThanOrEqual(59 - 0.5);
-    coversNoText(run, RUN_PAGE);
+    noEndStrip(RUN_PAGE);
+    inRunPageCorner(run);
+    takesTapOverText(run, RUN_PAGE);
   });
 
   // The insets are physical and the control, the transcript and the run page lay out by inline edge, so each edge takes
-  // its own side's inset in either direction: one notch, the other edge bare.
-  for (const dir of ["ltr", "rtl"] as const) {
-    for (const notch of ["left", "right"] as const) {
-      it(`spends a ${notch} notch on the ${notch} edge in a ${dir} page at 844x390`, async () => {
-        await mountShell(844, 390, "coarse");
-        document.documentElement.dir = dir;
-        await sideInsets(notch === "left" ? 59 : 0, notch === "right" ? 59 : 0);
-        const bare = notch === "left" ? "right" : "left";
-        const chat = (await showResume()).getBoundingClientRect();
-        const fromEdge = { left: chat.left, right: innerWidth - chat.right };
-        const end = dir === "ltr" ? "right" : "left";
-        expect(fromEdge[end], "the chat's control at the inline end").toBeLessThan(innerWidth / 2);
-        if (end === notch) {
-          expect(fromEdge[end], "the chat's control clear of the notch").toBeGreaterThanOrEqual(
-            59 - 0.5,
+  // its own side's inset in either direction: one notch, the other edge bare. A phone on its side, and a narrow
+  // window taller than the short-screen bound.
+  for (const [w, h] of [
+    [844, 390],
+    [740, 500],
+  ] as const) {
+    for (const dir of ["ltr", "rtl"] as const) {
+      for (const notch of ["left", "right"] as const) {
+        it(`spends a ${notch} notch on the ${notch} edge in a ${dir} page at ${String(w)}x${String(h)}`, async () => {
+          await mountShell(w, h, "coarse");
+          document.documentElement.dir = dir;
+          await sideInsets(notch === "left" ? 59 : 0, notch === "right" ? 59 : 0);
+          const bare = notch === "left" ? "right" : "left";
+          const chat = (await showResume()).getBoundingClientRect();
+          const fromEdge = { left: chat.left, right: innerWidth - chat.right };
+          const end = dir === "ltr" ? "right" : "left";
+          expect(fromEdge[end], "the chat's control at the inline end").toBeLessThan(
+            innerWidth / 2,
           );
-        }
-        for (const [what, sel] of [
-          ["the transcript", "#messages-wrap"],
-          ["the run page", "#run-view > .page-content"],
-        ] as const) {
-          if (what === "the run page") {
-            await showRunTab();
+          if (end === notch) {
+            expect(fromEdge[end], "the chat's control clear of the notch").toBeGreaterThanOrEqual(
+              59 - 0.5,
+            );
           }
-          const pad = getComputedStyle(document.querySelector(sel)!);
-          const padOf = { left: parseFloat(pad.paddingLeft), right: parseFloat(pad.paddingRight) };
-          expect(
-            padOf[notch],
-            `${what}'s ${notch} padding clears the notch`,
-          ).toBeGreaterThanOrEqual(59 - 0.5);
-          expect(padOf[bare], `${what}'s ${bare} padding takes no notch`).toBeLessThanOrEqual(16.5);
-        }
-      });
+          for (const [what, sel] of [
+            ["the transcript", "#messages-wrap"],
+            ["the run page", "#run-view > .page-content"],
+          ] as const) {
+            if (what === "the run page") {
+              await showRunTab();
+              const run = (await showResume("run-scroll-bottom", RUN_PAGE)).getBoundingClientRect();
+              const runFromEdge = { left: run.left, right: innerWidth - run.right };
+              expect(runFromEdge[end], "the run tab's control at the inline end").toBeLessThan(
+                innerWidth / 2,
+              );
+              if (end === notch) {
+                expect(
+                  runFromEdge[end],
+                  "the run tab's control clear of the notch",
+                ).toBeGreaterThanOrEqual(59 - 0.5);
+              }
+            }
+            const pad = getComputedStyle(document.querySelector(sel)!);
+            const padOf = {
+              left: parseFloat(pad.paddingLeft),
+              right: parseFloat(pad.paddingRight),
+            };
+            expect(
+              padOf[notch],
+              `${what}'s ${notch} padding clears the notch`,
+            ).toBeGreaterThanOrEqual(59 - 0.5);
+            expect(padOf[bare], `${what}'s ${bare} padding takes no notch`).toBeLessThanOrEqual(
+              16.5,
+            );
+          }
+        });
+      }
     }
   }
 

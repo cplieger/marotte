@@ -1052,6 +1052,13 @@ code[data-math] {
   bottom: var(--sp-2);
 }
 
+/* While it floats there, a focus scroll stops above it rather than under it (WCAG 2.4.11). */
+@media (width <= 48rem), (height <= 30rem) {
+  [id="messages-wrap"]:has(~ [id="scroll-bottom"]:not(.hidden)) {
+    scroll-padding-block-end: calc(var(--btn-h) + 2 * var(--sp-2));
+  }
+}
+
 /* DOCKED AT THE FOOT OF THE TURN MAP, on every pointer and chat area the map draws in: anywhere
  * else in the reading area it would sit over the last lines the reader is behind on. Pinned by its
  * inline-START edge, so a label grows toward the end, into the gutter, rather than back over the cards, and

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { platformScroll, scrollEnds, touchEvent } from "./__test-helpers__/scroll-scene.js";
 import { framesDrained } from "./__test-helpers__/frame-queue.js";
 
@@ -84,6 +85,36 @@ describe("createFollowScroller", () => {
     await frames();
     expect(box.scrollTop).toBe(300);
     expect(resume.classList.contains("hidden")).toBe(false);
+  });
+
+  // HTML's sequential focus navigation starting point stays where a hidden control was, so Tab goes on after it.
+  it("sends the next Tab past the resume control and keeps the live edge once it hides", async () => {
+    box.tabIndex = -1;
+    const link = document.createElement("a");
+    link.href = "#top";
+    link.textContent = "first";
+    view.append(link, block(1000));
+    const after = document.createElement("button");
+    after.textContent = "after";
+    const sheet = document.createElement("style");
+    sheet.textContent = ".hidden { display: none }";
+    document.head.append(sheet);
+    document.body.append(after);
+    try {
+      const f = scroll.createFollowScroller(view, box, resume);
+      f.attach({ el: view, scrollTop: 300, readingState: "reading" });
+      await frames();
+      resume.focus();
+      await userEvent.keyboard("{Enter}");
+      await drained();
+      expect(resume.checkVisibility(), "the control hides").toBe(false);
+      await userEvent.tab();
+      expect(document.activeElement, "the control after Latest").toBe(after);
+      expect(box.scrollTop, "still at the live edge").toBe(box.scrollHeight - box.clientHeight);
+    } finally {
+      after.remove();
+      sheet.remove();
+    }
   });
 
   // Two controllers share the document's keys; only the one whose scroller is on screen acts.
