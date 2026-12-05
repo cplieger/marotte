@@ -1037,11 +1037,26 @@ label.toggle-inline:has(> .toggle) {
      padding edge, so padding above the band showed scrolled content above it. */
   padding-block-start: 0;
 
-  /* A phone on its side reports its notch as a side inset: spent on both edges, so the resume
-     control and the body's text clear it, as the chat's scroller does. */
+  /* A side inset is spent on its own edge, so the resume control and the body's text clear a notch,
+     as the chat's scroller does: on a narrow screen past the phone's `--sp-3` (50-mobile.css), and
+     on a short one, which wins where both match, past `--sp-4`. */
+  @media (width <= 48rem) {
+    padding-inline: max(var(--sp-3), var(--safe-inline-start))
+      max(var(--sp-3), var(--safe-inline-end));
+  }
+
   @media (height <= 30rem) {
     padding-inline: max(var(--sp-4), var(--safe-inline-start))
       max(var(--sp-4), var(--safe-inline-end));
+  }
+
+  /* While the run tab's resume control floats over the text, a focus scroll stops above it rather
+     than under it (WCAG 2.4.11): its sticky offset, its height and a `--sp-2` gap over the
+     scroller's block-end padding, at most `--sp-4`. */
+  @media (width <= 48rem), (height <= 30rem) {
+    &:has(> [id="run-scroll-bottom"]:not(.hidden)) {
+      scroll-padding-block-end: calc(2 * var(--sp-4) + var(--btn-h) + var(--sp-2));
+    }
   }
 
   /* A sticky band of page colour, so scrolled content stops `--sp-2` under the

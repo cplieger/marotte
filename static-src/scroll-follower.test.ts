@@ -86,6 +86,19 @@ describe("createFollowScroller", () => {
     expect(resume.classList.contains("hidden")).toBe(false);
   });
 
+  it("hands focus to its scroller when the focused resume control hides on return to the live edge", async () => {
+    box.tabIndex = -1;
+    view.appendChild(block(1000));
+    const f = scroll.createFollowScroller(view, box, resume);
+    f.attach({ el: view, scrollTop: 300, readingState: "reading" });
+    await frames();
+    resume.focus();
+    resume.click();
+    await drained();
+    expect(resume.classList.contains("hidden"), "the control hides").toBe(true);
+    expect(document.activeElement, "focus on the scroller").toBe(box);
+  });
+
   // Two controllers share the document's keys; only the one whose scroller is on screen acts.
   it("leaves a hidden scroller's reader parked when End is pressed elsewhere", async () => {
     view.appendChild(block(1000));

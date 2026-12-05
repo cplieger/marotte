@@ -1880,7 +1880,12 @@ export class ScrollController {
     if (this.read !== null) {
       this.read.base = this.clampedTop();
     }
-    this.resumeBtn().classList.toggle("hidden", next === "following");
+    const btn = this.resumeBtn();
+    // Hiding a focused control drops focus to the body; the scroller is where a keyboard reader goes on.
+    if (next === "following" && document.activeElement === btn) {
+      this.scrollEl.focus({ preventScroll: true });
+    }
+    btn.classList.toggle("hidden", next === "following");
     if (next === "following") {
       this.flushDeferred();
     } else if (this.topNear && this.pageIn !== null) {
