@@ -59,6 +59,8 @@ var (
 	ErrRunAmbiguous = errors.New("kirosession: a copy of the run cannot be proved this workspace's")
 	// ErrRunUnproved means a copy of the run cannot be read as a run; errors.As a *PathError for which.
 	ErrRunUnproved = errors.New("kirosession: a copy of the run cannot be read")
+	// ErrOverBudget means a trim's run has more step folders in its bucket than RemoveOptions.Budget; nothing moved.
+	ErrOverBudget = errors.New("kirosession: the run's step folders exceed the trim's budget")
 )
 
 // PathError is ErrRunAmbiguous or ErrRunUnproved for the copy at Path.
@@ -92,6 +94,8 @@ type RemoveOptions struct {
 	Keep func(RunState) (why string, until R)
 	// Bucket is the one bucket a trim moves step folders from; a whole removal ignores it.
 	Bucket string
+	// Budget is the most folders of Bucket a trim may move, counted on the fresh state; zero sets no limit.
+	Budget int
 	// SettleBound: an unsettled checkpoint cleanup stops keeping a run whose end is before it. Zero never lets it go.
 	SettleBound R
 }
@@ -189,6 +193,11 @@ func (r *Reaper) decide(d *decision, owned []ownedLoc, endedBefore R, opts Remov
 	if err != nil {
 		return RunRemoval{}, err
 	}
+	if !d.whole && opts.Budget > 0 {
+		if n := r.foldersIn(d.bucket, steps); n > opts.Budget {
+			return RunRemoval{}, fmt.Errorf("%w: %d folders, %d left", ErrOverBudget, n, opts.Budget)
+		}
+	}
 	if eerr := ensureAll(claims); eerr != nil {
 		return RunRemoval{}, eerr
 	}
@@ -196,6 +205,17 @@ func (r *Reaper) decide(d *decision, owned []ownedLoc, endedBefore R, opts Remov
 	done, err := r.commit(d, handles)
 	done.State, done.UnsettledCleanup = res.State, res.UnsettledCleanup
 	return done, err
+}
+
+// foldersIn counts the steps with a session folder in bucket.
+func (r *Reaper) foldersIn(bucket string, steps []StepRef) int {
+	n := 0
+	for _, ref := range steps {
+		if info, err := os.Lstat(filepath.Join(r.sessionsDir, bucket, ref.ID)); err == nil && info.IsDir() {
+			n++
+		}
+	}
+	return n
 }
 
 // abandon closes an entry that recorded only claim stages, freeing them; an entry with no row is left alone.
