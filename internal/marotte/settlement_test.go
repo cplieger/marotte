@@ -341,3 +341,32 @@ func TestSettlement_AnotherToolsInterceptKeepsTheAbort(t *testing.T) {
 		})
 	}
 }
+
+// A late engine result that omits the card fields keeps the ones its close's abort carried from the fold; fields the
+// result states win.
+func TestSettlement_ALateResultKeepsTheAbortsCardFields(t *testing.T) {
+	s := NewSettlement()
+	settleNow(s, settleCall("t1", "a", EntryToolCall{Status: ToolPending, Input: json.RawMessage(`{"command":"go"}`)}))
+	settleNow(s, settleResult("t1", "a", closedResultWithInput()))
+	e := settleResult("t1", "a", EntryToolResult{Status: ToolCompleted, Output: "ok", Kind: ToolKindRead})
+	if !settleNow(s, e) {
+		t.Fatal("Settle refused the engine result")
+	}
+	var r EntryToolResult
+	if err := json.Unmarshal(e.Payload, &r); err != nil {
+		t.Fatal(err)
+	}
+	if string(r.Input) != `{"command":"go test ./..."}` || r.Title != "Run Command" {
+		t.Errorf("result input %s title %q, want the abort's full command and title", r.Input, r.Title)
+	}
+	if r.Kind != ToolKindRead || r.Status != ToolCompleted || r.Output != "ok" {
+		t.Errorf("result %+v, want its own kind, status and output", r)
+	}
+}
+
+// closedResultWithInput is a close's abort for a fold whose progress revised the input.
+func closedResultWithInput() EntryToolResult {
+	r := ClosedResult(&ToolCall{Title: "Run Command", Kind: ToolKindExecute})
+	r.Input = json.RawMessage(`{"command":"go test ./..."}`)
+	return r
+}

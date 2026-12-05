@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -652,6 +653,9 @@ func (tl *turnLogs) appendLate(key string, late *chat.LateResult) []*marotte.Ent
 	}
 	s := tl.settlement(turns[0])
 	id := marotte.ToolCallIDOfResult(late.Result.ID)
+	if late.Result.Kind == marotte.EntryKindToolRan {
+		id = marotte.ToolCallIDOfRan(late.Result.ID)
+	}
 	turn, final, known := s.Owner(id, turns)
 	switch {
 	case final:
@@ -660,7 +664,10 @@ func (tl *turnLogs) appendLate(key string, late *chat.LateResult) []*marotte.Ent
 		if late.Call == nil {
 			return nil
 		}
-		turn = turns[len(turns)-1]
+		turn = cmp.Or(late.Turn, turns[len(turns)-1])
+	}
+	if late.Call == nil && !s.Holds(turn, id) {
+		return nil
 	}
 	var filed []*marotte.Entry
 	file := func(e *marotte.Entry) bool {

@@ -195,7 +195,7 @@ func (k EntrySink) Owner(callID string) (turn string, final, ok bool) {
 // search filter.
 func (s *Store) AppendLate(ctx context.Context, chatID marotte.ChatID, late *LateResult) (filed []*marotte.Entry, err error) {
 	err = s.withLog(ctx, chatID, func(l *EntryLog) error {
-		filed, err = l.AppendLate(ctx, nil, "", late)
+		filed, err = l.AppendLate(ctx, nil, late.Turn, late)
 		for _, e := range filed {
 			s.index.extend(chatID, e)
 		}

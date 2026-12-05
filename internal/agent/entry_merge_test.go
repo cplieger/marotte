@@ -1580,3 +1580,40 @@ func TestMergeEntries_AJobEndIsAddedOnlyWhenTheRecordLacksIt(t *testing.T) {
 		}
 	})
 }
+
+// The record saw a call reach a terminal through a tool_ran or a create carrying the terminal id, so a crash's abort
+// takes no replayed refusal for it.
+func TestIndexRecordEntries_ACallRanByItsToolRanOrItsCreate(t *testing.T) {
+	t.Parallel()
+	abort := func(id string) marotte.Entry {
+		e := toolResultEntry(marotte.ClosedResult(&marotte.ToolCall{}))
+		e.ID = marotte.ToolResultID(id)
+		return *e
+	}
+	create := func(id, terminal string) marotte.Entry {
+		e := marotte.Entry{Kind: marotte.EntryKindToolCall, ID: id}
+		setPayload(&e, marotte.EntryToolCall{ID: id, Status: marotte.ToolInProgress, TerminalID: terminal})
+		return e
+	}
+	ran := marotte.Entry{Kind: marotte.EntryKindToolRan, ID: marotte.ToolRanID("b"), Payload: json.RawMessage(`{"terminal_id":"T"}`)}
+	entries := []marotte.Entry{create("a", "T"), abort("a"), create("b", ""), ran, abort("b"), create("c", ""), abort("c")}
+	idx := indexRecordEntries(entries)
+	for i, want := range map[int]bool{1: true, 4: true, 6: false} {
+		if got := idx.callRan(&entries[i]); got != want {
+			t.Errorf("callRan(%s) = %v, want %v", entries[i].ID, got, want)
+		}
+	}
+}
+
+// A replay that ended before the call's engine result supplies its own close's abort: the record's provisional abort
+// stays provisional, so the call's genuine late result still replaces it after the rewrite.
+func TestUnionToolResult_AReplayedAbortLeavesTheRecordsAbortProvisional(t *testing.T) {
+	t.Parallel()
+	rec := toolResultEntry(marotte.ClosedResult(&marotte.ToolCall{}))
+	unionToolResult(rec, toolResultEntry(marotte.ClosedResult(&marotte.ToolCall{})), false, false)
+	var got marotte.EntryToolResult
+	decodePayload(t, *rec, &got)
+	if got.Status != marotte.ToolAborted || !got.Provisional {
+		t.Errorf("status = %q provisional = %v, want a provisional abort", got.Status, got.Provisional)
+	}
+}

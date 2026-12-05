@@ -2359,8 +2359,8 @@ type staleTurnDeps struct {
 
 func (d *staleTurnDeps) OwnTurn(marotte.ChatID) (*turnlog.Turn, bool) { return d.turn, d.turn != nil }
 
-// TestToolCallUpdate_AResultTheCloseBeatFilesLate pins that a result whose turn closed after the fold read it files
-// after the close, replacing the close's abort, instead of being dropped.
+// TestToolCallUpdate_AResultTheCloseBeatFilesLate pins that a result read by a turn already closed, as a stale OwnTurn
+// answers it, files after the close, replacing the close's abort, instead of being dropped.
 func TestToolCallUpdate_AResultTheCloseBeatFilesLate(t *testing.T) {
 	base, _ := newEventCaptureDeps()
 	deps := &staleTurnDeps{baseDeps: base}
@@ -2564,5 +2564,149 @@ func TestLateStepResult_AnIDLessLateFrameFilesNothing(t *testing.T) {
 	tr.HandleToolCallUpdate(t.Context(), "c1", mustJSON(t, map[string]any{"status": "failed", "rawOutput": "boom"}), attr)
 	if late := deps.runBetween[runPathKey(attr.RunID, attr.NodePath)]; len(late) != 0 {
 		t.Errorf("filed %+v after the close, want nothing for an id-less frame", late)
+	}
+}
+
+// closingDeps closes its turn when the fold records a completed edit's lines, which runs after the update read the
+// open call and before its result files: the order a turn_end racing the result takes.
+type closingDeps struct {
+	*baseDeps
+	t    *testing.T
+	turn *turnlog.Turn
+}
+
+func (d *closingDeps) RecordFromDiffs(marotte.ChatID, []marotte.ToolDiff, int, string) {
+	if _, err := d.turn.Close(d.t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+// TestToolCallUpdate_AResultACloseRacesFilesOverItsAbort pins the retry of a result whose turn closed after the
+// update read its open call: the completion replaces the close's abort.
+func TestToolCallUpdate_AResultACloseRacesFilesOverItsAbort(t *testing.T) {
+	base, _ := newEventCaptureDeps()
+	deps := &closingDeps{baseDeps: base, t: t}
+	tr := New(rolesOf(deps))
+	chatID := marotte.ChatID("c1")
+	tr.HandleToolCall(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "tc-1", "title": "Edit a.go", "kind": "edit", "status": "in_progress",
+	}), FrameAttribution{})
+	deps.turn, _ = base.OwnTurn(chatID)
+	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "tc-1", "status": "completed",
+		"content": []map[string]any{{"type": "diff", "path": "a.go", "oldText": "a", "newText": "b"}},
+	}), FrameAttribution{})
+	var results []marotte.EntryToolResult
+	for _, e := range base.turns.chatLog[chatID] {
+		if e.Kind == marotte.EntryKindToolResult {
+			results = append(results, decodePayload[marotte.EntryToolResult](t, &e))
+		}
+	}
+	if len(results) != 2 || !results[0].Provisional || results[1].Status != marotte.ToolCompleted {
+		t.Errorf("results = %+v, want the close's abort and the completion", results)
+	}
+}
+
+// Execution evidence on a frame that files no result is the call's tool_ran: progress after its turn closed, or a
+// create-less terminal frame, so a matching intercept after it labels no call that ran.
+func TestToolCallUpdate_EvidenceNoResultCarriesRefusesNothing(t *testing.T) {
+	term := []any{map[string]any{"type": "terminal", "terminalId": "T"}}
+	refused := map[string]any{"toolCallId": "A", "status": "failed", "rawOutput": interceptOf("execute_bash")}
+	bash := map[string]any{
+		"toolCallId": "A", "title": "executeBash", "kind": "execute", "status": "in_progress",
+		"_meta": map[string]any{"kiro": map[string]any{"toolId": "execute_bash"}},
+	}
+	other := map[string]any{"toolCallId": "B", "title": "Run Command", "kind": "execute", "status": "in_progress"}
+	for _, c := range []struct {
+		name     string
+		closeA   bool
+		create   map[string]any
+		evidence map[string]any
+	}{
+		{
+			name: "progress after the close", closeA: true, create: bash,
+			evidence: map[string]any{"toolCallId": "A", "status": "in_progress", "content": term},
+		},
+		{
+			name: "a create-less terminal completion", create: other,
+			evidence: map[string]any{"toolCallId": "A", "status": "completed", "content": term, "rawOutput": "ok"},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			base, _ := newEventCaptureDeps()
+			tr := New(rolesOf(base))
+			chatID := marotte.ChatID("c1")
+			tr.HandleToolCall(t.Context(), chatID, mustJSON(t, c.create), FrameAttribution{})
+			if c.closeA {
+				turn, _ := base.OwnTurn(chatID)
+				if _, err := turn.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, c.evidence), FrameAttribution{})
+			tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, refused), FrameAttribution{})
+			ran := false
+			for _, e := range base.turns.chatLog[chatID] {
+				switch e.Kind {
+				case marotte.EntryKindToolRan:
+					ran = ran || e.ID == marotte.ToolRanID("A")
+				case marotte.EntryKindToolResult:
+					if r := decodePayload[marotte.EntryToolResult](t, &e); r.HookRefusal != nil {
+						t.Errorf("filed a refusal %+v for a call that ran", r)
+					}
+				}
+			}
+			if !ran {
+				t.Error("filed no tool_ran for A")
+			}
+		})
+	}
+}
+
+// staleOwnTurnDeps answers a turn the log already closed, as OwnTurn can across a close and the next open.
+type staleOwnTurnDeps struct {
+	*baseDeps
+	stale *turnlog.Turn
+}
+
+func (d *staleOwnTurnDeps) OwnTurn(chatID marotte.ChatID) (*turnlog.Turn, bool) {
+	if d.stale != nil {
+		return d.stale, true
+	}
+	return d.baseDeps.OwnTurn(chatID)
+}
+
+// TestToolCallUpdate_AnUnannouncedRefusalAClosedTurnReadFilesThere pins that a refusal read by a turn that closed
+// before it filed lands in that turn, not in the turn opened since.
+func TestToolCallUpdate_AnUnannouncedRefusalAClosedTurnReadFilesThere(t *testing.T) {
+	base, _ := newEventCaptureDeps()
+	deps := &staleOwnTurnDeps{baseDeps: base}
+	tr := New(rolesOf(deps))
+	chatID := marotte.ChatID("c1")
+	tr.HandleToolCall(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "B", "title": "Run Command", "kind": "execute", "status": "in_progress",
+	}), FrameAttribution{})
+	older, _ := base.OwnTurn(chatID)
+	if _, err := older.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	tr.HandleToolCall(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "C", "title": "Run Command", "kind": "execute", "status": "in_progress",
+	}), FrameAttribution{})
+	newer, _ := base.OwnTurn(chatID)
+	deps.stale = older
+	tr.HandleToolCallUpdate(t.Context(), chatID, refusedDelegateUpdate(t), FrameAttribution{})
+	filed := 0
+	for _, e := range base.turns.chatLog[chatID] {
+		if e.ID != "B" && e.ID != "C" && (e.Kind == marotte.EntryKindToolCall || e.Kind == marotte.EntryKindToolResult) &&
+			!strings.HasPrefix(e.ID, "B:") && !strings.HasPrefix(e.ID, "C:") {
+			filed++
+			if e.Turn != older.ID() {
+				t.Errorf("%s %s filed in %s, want the turn that read it %s (not %s)", e.Kind, e.ID, e.Turn, older.ID(), newer.ID())
+			}
+		}
+	}
+	if filed != 2 {
+		t.Errorf("filed %d refusal entries, want the call and its result", filed)
 	}
 }

@@ -386,28 +386,37 @@ func (l *EntryLog) survivingLocked(turns []string) []string {
 	return out
 }
 
-// LateResult is a call's tool_result that arrived after its turn, with Call for a hook-refused call kiro-cli never
-// announced (nil for any other). InIssuerLane files that call in the lane of the turn's newest text, as a live
-// sub-agent invocation is filed.
+// LateResult is a call's tool_result, or its tool_ran, that arrived after its turn, with Call for a hook-refused call
+// kiro-cli never announced (nil for any other). InIssuerLane files that call in the lane of the turn's newest text, as
+// a live sub-agent invocation is filed. Turn is the turn that read the frame, which a call no turn knows files in.
 type LateResult struct {
 	Call         *marotte.Entry
 	Result       *marotte.Entry
+	Turn         string
 	InIssuerLane bool
+}
+
+// lateCallID is the call a late tool_result or tool_ran settles.
+func lateCallID(e *marotte.Entry) string {
+	if e.Kind == marotte.EntryKindToolRan {
+		return marotte.ToolCallIDOfRan(e.ID)
+	}
+	return marotte.ToolCallIDOfResult(e.ID)
 }
 
 // AppendLate files late's result, with its call when the turn holds no create for it. The turn is the one of turns
 // (nil for every turn of the log) the call belongs to (marotte.Settlement.Owner), filing nothing when its call is
 // final, else, for a call none of them knows, fallback ("" for the newest surviving turn); a result for a call none
-// of them holds files nothing, and so does a call that turn saw run with no create.
+// of them holds a create for files nothing, and so does a call that turn saw run with no create.
 // The result goes in its call's lane. It answers what it filed, in order; the settlement files each half at most
 // once.
 func (l *EntryLog) AppendLate(ctx context.Context, turns []string, fallback string, late *LateResult) ([]*marotte.Entry, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	res := late.Result
-	id := marotte.ToolCallIDOfResult(res.ID)
+	id := lateCallID(res)
 	turn, ok := l.lateTurnLocked(id, turns, fallback, late.Call != nil)
-	if !ok {
+	if !ok || late.Call == nil && !l.settle.Holds(turn, id) {
 		slog.Debug("entry log: late tool_result for no unsettled call dropped", "turn", turn, "tool_call", id)
 		return nil, nil
 	}

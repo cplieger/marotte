@@ -21,6 +21,8 @@ type Settlement struct {
 type settleKey struct{ turn, call string }
 
 type callFate struct {
+	// carry is the provisional abort's card fields (provisionalCarry), which an engine result omitting them keeps.
+	carry map[string]json.RawMessage
 	// tool is what the create says it runs, which a refusal's intercept must name (InterceptFits).
 	tool  callIdentity
 	stage settleStage
@@ -29,6 +31,10 @@ type callFate struct {
 	// settledCreate is a create filed with a terminal status (a hook's card), which a close never aborts.
 	settledCreate bool
 }
+
+// provisionalCarry are the fields a close's abort records from the call's fold (ClosedResult) and a late engine
+// result may omit: without them the reloaded card joins the create's partial input and title.
+var provisionalCarry = []string{"title", "kind", "input", "disclosed"}
 
 type callIdentity struct {
 	id, name string
@@ -123,7 +129,10 @@ func (s *Settlement) settleResult(e *Entry) (func(), bool) {
 		if f == nil || f.stage != stageOpen || f.settledCreate {
 			return nil, false
 		}
-		return func() { s.settle(e.Turn, id, stageProvisional, false) }, true
+		return func() {
+			s.settle(e.Turn, id, stageProvisional, false)
+			f.carry = carriedFields(e.Payload)
+		}, true
 	}
 	if f != nil && f.stage == stageFinal {
 		return nil, false
@@ -135,7 +144,54 @@ func (s *Settlement) settleResult(e *Entry) (func(), bool) {
 	if r.HookRefusal != nil && (ran || !f.refusedBy(r.Output)) {
 		clearHookRefusal(e)
 	}
-	return func() { s.settle(e.Turn, id, stageFinal, ran) }, true
+	if f != nil && f.stage == stageProvisional {
+		carryOnto(e, f.carry)
+	}
+	return func() {
+		s.settle(e.Turn, id, stageFinal, ran)
+		s.fate(e.Turn, id).carry = nil
+	}, true
+}
+
+// carriedFields is payload's provisionalCarry fields, nil for none.
+func carriedFields(payload json.RawMessage) map[string]json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(payload, &fields) != nil {
+		return nil
+	}
+	var out map[string]json.RawMessage
+	for _, k := range provisionalCarry {
+		if v, ok := fields[k]; ok {
+			if out == nil {
+				out = make(map[string]json.RawMessage, len(provisionalCarry))
+			}
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// carryOnto adds to e's payload each carry field it omits.
+func carryOnto(e *Entry, carry map[string]json.RawMessage) {
+	if len(carry) == 0 {
+		return
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(e.Payload, &fields) != nil {
+		return
+	}
+	added := false
+	for k, v := range carry {
+		if _, ok := fields[k]; !ok {
+			fields[k], added = v, true
+		}
+	}
+	if !added {
+		return
+	}
+	if raw, err := json.Marshal(fields); err == nil {
+		e.Payload = raw
+	}
 }
 
 // settleRan files a call's execution evidence once, so a log rescan rebuilds Ran; a call already final needs none.

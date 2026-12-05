@@ -646,6 +646,8 @@ func setPayload(e *marotte.Entry, payload any) {
 
 type recordEntryIndex struct {
 	byID map[string]int
+	// ran is every call the record saw reach a terminal: a tool_ran, or a create carrying the terminal id.
+	ran map[string]bool
 	// bySay holds every segment of a say in seq order: projected S pairs with every S and S#k,
 	// and the record's segment boundaries are never merged.
 	bySay    map[string][]int
@@ -671,6 +673,7 @@ type workflowMessageIndex struct {
 func indexRecordEntries(entries []marotte.Entry) recordEntryIndex {
 	idx := recordEntryIndex{
 		byID:      make(map[string]int, len(entries)),
+		ran:       make(map[string]bool),
 		bySay:     make(map[string][]int),
 		notices:   make(map[marotte.EntryKind][]int, 2),
 		messages:  &workflowMessageIndex{byWords: map[workflowMessageKey][]int{}, deliveredAs: map[string]string{}},
@@ -703,6 +706,14 @@ func (idx *recordEntryIndex) add(e *marotte.Entry, i int) {
 		if marotte.IsSteeringCallID(e.ID) {
 			idx.steering = append(idx.steering, i)
 		}
+		var c struct {
+			TerminalID string `json:"terminal_id"`
+		}
+		if json.Unmarshal(e.Payload, &c) == nil && c.TerminalID != "" {
+			idx.ran[e.ID] = true
+		}
+	case marotte.EntryKindToolRan:
+		idx.ran[marotte.ToolCallIDOfRan(e.ID)] = true
 	case marotte.EntryKindSteer, marotte.EntryKindSteerDelivered:
 		idx.messages.add(e, i)
 	case marotte.EntryKindText, marotte.EntryKindThinking:
@@ -711,13 +722,9 @@ func (idx *recordEntryIndex) add(e *marotte.Entry, i int) {
 	}
 }
 
-// ran reports the record holds a tool_ran for the call result e settles.
-func (idx *recordEntryIndex) ran(e *marotte.Entry) bool {
-	if e.Kind != marotte.EntryKindToolResult {
-		return false
-	}
-	_, ok := idx.byID[marotte.ToolRanID(marotte.ToolCallIDOfResult(e.ID))]
-	return ok
+// callRan reports the record saw the call result e settles reach a terminal.
+func (idx *recordEntryIndex) callRan(e *marotte.Entry) bool {
+	return e.Kind == marotte.EntryKindToolResult && idx.ran[marotte.ToolCallIDOfResult(e.ID)]
 }
 
 func (w *workflowMessageIndex) add(e *marotte.Entry, i int) {
@@ -781,7 +788,7 @@ type entryPairing struct {
 func mergeTurn(rec *recordTurn, proj *translate.ProjectedTurn, carried map[string]struct{}) (mergedTurn, bool) {
 	turn := rec.Entries[0].Turn
 	idx := indexRecordEntries(rec.Entries)
-	pairing := pairEntries(rec.Entries, proj.Entries, idx)
+	pairing := pairEntries(rec.Entries, proj.Entries, &idx)
 
 	// Consecutive projected-only entries off one predecessor are emitted in KAS order.
 	head := max(idx.turnOpen, 0)
@@ -810,7 +817,7 @@ func mergeTurn(rec *recordTurn, proj *translate.ProjectedTurn, carried map[strin
 	for i := range rec.Entries {
 		emitted := rec.Entries[i]
 		if j, paired := unioned[i]; paired {
-			emitted = unionEntry(&rec.Entries[i], &proj.Entries[j], sayExcess(rec.Entries, &idx, i, &proj.Entries[j]), watched, idx.ran(&rec.Entries[i]))
+			emitted = unionEntry(&rec.Entries[i], &proj.Entries[j], sayExcess(rec.Entries, &idx, i, &proj.Entries[j]), watched, idx.callRan(&rec.Entries[i]))
 			changed = changed || !sameEntry(&rec.Entries[i], &emitted)
 		}
 		out = append(out, emitted)
@@ -838,7 +845,7 @@ func watchedEnd(entries []marotte.Entry, at int) bool {
 }
 
 // pairEntries answers each projected entry's record twin, claiming each record entry once.
-func pairEntries(rec, proj []marotte.Entry, idx recordEntryIndex) []entryPairing {
+func pairEntries(rec, proj []marotte.Entry, idx *recordEntryIndex) []entryPairing {
 	c := entryClaims{
 		claimed: make(map[int]bool, len(rec)),
 		pairing: make([]entryPairing, len(proj)),
@@ -1027,7 +1034,8 @@ func unionToolResult(out, proj *marotte.Entry, watched, ran bool) {
 	// The record's `aborted` is the process seeing the call stopped or left unsettled. KAS's
 	// `completed` replaces it; its `failed` (Canceled maps there too) only where no process
 	// watched the turn end.
-	if r.Status == marotte.ToolAborted && (p.Status == marotte.ToolCompleted || (!watched && p.Status.Terminal())) {
+	// A projected provisional abort is the replay's own close, no engine result.
+	if r.Status == marotte.ToolAborted && !p.Provisional && (p.Status == marotte.ToolCompleted || (!watched && p.Status.Terminal())) {
 		marotte.SupersedeResult(&r, &p, ran)
 	}
 	// Filled only where the record states nothing.

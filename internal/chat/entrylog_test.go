@@ -1171,3 +1171,50 @@ func TestEntryLog_ALateResultOfAReissuedIDWithNoOpenCallFilesNothing(t *testing.
 		t.Errorf("Owner = final %v, ok %v, want a frame for the reissued id to file nothing", final, ok)
 	}
 }
+
+// A late result for a call its turn knows only by execution evidence files nothing: with no create the persisted
+// result would have no card, and the call's own delayed create still files.
+func TestEntryLog_ALateResultWithNoCreateFilesNothing(t *testing.T) {
+	f := newLogFixture(t)
+	turn := f.prompt("go")
+	if ran, err := f.log.NoteRan(t.Context(), turn, "call-1", "T"); err != nil || ran == nil {
+		t.Fatalf("premise: NoteRan = %+v, %v", ran, err)
+	}
+	late := entryOf("", "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult,
+		marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: "ok"})
+	filed, err := f.log.AppendLate(t.Context(), nil, "", &LateResult{Result: late})
+	if err != nil || len(filed) != 0 {
+		t.Errorf("AppendLate filed %d entries (%v), want none", len(filed), err)
+	}
+	f.append(turn, "", "call-1", marotte.EntryKindToolCall, marotte.EntryToolCall{ID: "call-1", Status: marotte.ToolInProgress})
+}
+
+// A refused call no turn knows files in the turn that read its frame, not the newest one.
+func TestStoreAppendLate_AnUnannouncedRefusalFilesInTheTurnThatReadIt(t *testing.T) {
+	s, _ := newTestStore(t)
+	const id = marotte.ChatID("c1")
+	var turns []string
+	for _, prompt := range []string{"one", "two"} {
+		opened, err := s.OpenTurn(t.Context(), id, &TurnSpec{
+			Source: marotte.TurnOpenNamePrompt, Prompt: &marotte.EntryPrompt{ID: "m-" + prompt, Text: prompt},
+		}, func(c *marotte.Chat) { c.Name = "Late" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		turns = append(turns, opened.Turn)
+		if prompt == "one" {
+			closeTurn(t, s, id, opened.Turn, marotte.TurnOutcomeCompleted)
+		}
+	}
+	call := entryOf("", "", "call-1", marotte.EntryKindToolCall, marotte.EntryToolCall{ID: "call-1", Status: marotte.ToolFailed})
+	res := entryOf("", "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult, marotte.EntryToolResult{Status: marotte.ToolFailed})
+	filed, err := s.AppendLate(t.Context(), id, &LateResult{Call: call, Result: res, Turn: turns[0]})
+	if err != nil || len(filed) != 2 {
+		t.Fatalf("AppendLate filed %d entries (%v), want the call and its result", len(filed), err)
+	}
+	for _, e := range filed {
+		if e.Turn != turns[0] {
+			t.Errorf("%s filed in %s, want the turn that read the frame %s", e.Kind, e.Turn, turns[0])
+		}
+	}
+}

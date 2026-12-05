@@ -140,12 +140,13 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	// for a closed step turn.
 	turn, ok := t.updateTarget(chatID, attr)
 	if !ok {
+		t.lateRan(ctx, chatID, attr, &tu, content)
 		t.lateUpdate(ctx, chatID, attr, &tu, content)
 		t.lateJobEnd(ctx, chatID, attr, &tu, content)
 		return
 	}
-	t.fileRan(ctx, sc, turn, &tu, content)
 	open, ok := turn.OpenCallFor(tu.ToolCallID)
+	t.fileRan(ctx, sc, turn, &tu, content, ok)
 	if !ok {
 		t.unannouncedUpdate(ctx, chatID, sc, turn, &tu, content, attr)
 		return
@@ -171,10 +172,10 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	}
 }
 
-// fileRan files a progress frame's terminal as its call's tool_ran. A terminal frame is the call's last, and the
-// result it files carries the terminal id itself.
-func (t *Translator) fileRan(ctx context.Context, sc entryScope, turn *turnlog.Turn, tu *acpToolCallUpdateWire, content toolUpdateContent) {
-	if content.terminalID == "" || tu.Status.Terminal() {
+// fileRan files a frame's terminal as its call's tool_ran. A terminal frame for an open call is its last, and the
+// result it files carries the terminal id itself; one for no open call files no result.
+func (t *Translator) fileRan(ctx context.Context, sc entryScope, turn *turnlog.Turn, tu *acpToolCallUpdateWire, content toolUpdateContent, open bool) {
+	if content.terminalID == "" || open && tu.Status.Terminal() {
 		return
 	}
 	sealed, err := turn.NoteRan(ctx, tu.ToolCallID, content.terminalID)
@@ -232,7 +233,9 @@ func (t *Translator) fileUnannouncedRefusal(ctx context.Context, chatID marotte.
 	t.publishSealed(ctx, sc, sealed)
 	switch {
 	case errors.Is(err, turnlog.ErrClosed):
-		t.fileLate(ctx, chatID, attr, lateRefusal(&call, &res, lane, false), nil)
+		late := lateRefusal(&call, &res, lane, false)
+		late.Turn = turn.ID()
+		t.fileLate(ctx, chatID, attr, late, nil)
 	case err != nil:
 		appendFailed(sc, "hook refusal", err)
 	}
@@ -376,7 +379,7 @@ func (t *Translator) updateTarget(chatID marotte.ChatID, attr FrameAttribution) 
 // invocation in that turn's issuer lane). A chat files only a completion or a refusal: its close's abort
 // stands for a call the reader's stop ended. A non-terminal late frame is dropped.
 func (t *Translator) lateUpdate(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, tu *acpToolCallUpdateWire, content toolUpdateContent) {
-	if !tu.Status.Terminal() || tu.ToolCallID == "" {
+	if !tu.Status.Terminal() {
 		return
 	}
 	if call, res, lane, ok := unannouncedRefusal(tu, content, ""); ok {
@@ -403,6 +406,16 @@ func (t *Translator) lateUpdate(ctx context.Context, chatID marotte.ChatID, attr
 	}
 	e := marotte.Entry{Kind: marotte.EntryKindToolResult, ID: marotte.ToolResultID(tu.ToolCallID), Lane: tu.Meta.Kiro.AgentSubtaskID}
 	setPayload(&e, res)
+	t.fileLate(ctx, chatID, attr, &chat.LateResult{Result: &e}, nil)
+}
+
+// lateRan files a late progress frame's terminal as its call's tool_ran, so a refusal after it labels no call that ran.
+func (t *Translator) lateRan(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, tu *acpToolCallUpdateWire, content toolUpdateContent) {
+	if content.terminalID == "" || tu.Status.Terminal() {
+		return
+	}
+	e := marotte.Entry{Kind: marotte.EntryKindToolRan, ID: marotte.ToolRanID(tu.ToolCallID), Lane: tu.Meta.Kiro.AgentSubtaskID}
+	setPayload(&e, marotte.EntryToolRan{TerminalID: content.terminalID})
 	t.fileLate(ctx, chatID, attr, &chat.LateResult{Result: &e}, nil)
 }
 

@@ -1664,8 +1664,8 @@ func TestEntryProjection_ACallThatReachedATerminalIsNotRefused(t *testing.T) {
 	}
 }
 
-// TestEntryProjection_ARefusalAfterTheTurnEndFilesNothing pins that a call the close aborted is settled, so a failed
-// intercept update after turn_end files no second pair and turn_close stays the turn's last entry.
+// TestEntryProjection_ARefusalAfterTheTurnEndFilesNothing pins that a failed intercept update after turn_end files no
+// second pair: it replaces the close's abort in place, and turn_close stays the turn's last entry.
 func TestEntryProjection_ARefusalAfterTheTurnEndFilesNothing(t *testing.T) {
 	running := pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
 		"toolCallId": "call-1", "title": "Run Command", "kind": "execute", "status": "in_progress",
@@ -1677,8 +1677,14 @@ func TestEntryProjection_ARefusalAfterTheTurnEndFilesNothing(t *testing.T) {
 	if len(turns) != 1 {
 		t.Fatalf("turns = %d, want 1:\n%s", len(turns), dumpTurns(turns))
 	}
-	if got := toolEntriesOf(turns); len(got) != 2 {
-		t.Errorf("projected %d tool entries, want the call and its aborted result:\n%s", len(got), dumpTurns(turns))
+	got := toolEntriesOf(turns)
+	if len(got) != 2 || got[1].Kind != marotte.EntryKindToolResult {
+		t.Fatalf("projected %d tool entries, want the call and its one result:\n%s", len(got), dumpTurns(turns))
+	}
+	res := decodePayload[marotte.EntryToolResult](t, &got[1])
+	if res.Status != marotte.ToolFailed || res.Provisional || res.HookRefusal == nil ||
+		!strings.Contains(res.Output, "destructive-guard: blocked [git-commit]") {
+		t.Errorf("result = %+v, want the hook's refusal with its text, replacing the abort", res)
 	}
 	entries := turns[0].Entries
 	if last := entries[len(entries)-1]; last.Kind != marotte.EntryKindTurnClose {
