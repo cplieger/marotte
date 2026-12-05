@@ -85,7 +85,6 @@ func cmdMergeTangent(ctx context.Context, tangents TangentAccess, merges *tangen
 	return reply, nil
 }
 
-// repeatMerge answers a merge command whose key another call already claimed.
 func repeatMerge(ctx context.Context, merges *tangentMerges, key mergeKey) (any, error) {
 	s, err := merges.status(ctx, key)
 	if err != nil {

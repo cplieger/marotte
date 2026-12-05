@@ -72,6 +72,9 @@ func TestMergeTangent_AnUnreadTangentIsRetryableNeverNotFound(t *testing.T) {
 	if statusOf(err) != http.StatusServiceUnavailable || !errors.Is(err, errChatUnread) {
 		t.Fatalf("status = %d (%s), want 503 errChatUnread", statusOf(err), errText(err))
 	}
+	if f.merges.claimed(tangentOp1) {
+		t.Error("the unread refusal kept the op's claim, want it released so a retry runs afresh")
+	}
 	if len(f.host.opened) != 0 {
 		t.Errorf("prompts opened = %d, want none", len(f.host.opened))
 	}
