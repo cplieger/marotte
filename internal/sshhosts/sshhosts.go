@@ -622,6 +622,9 @@ func (s *Service) removeHostLocked(ctx context.Context, alias, revision string) 
 	if err != nil {
 		return err
 	}
+	if err := s.walkProposed(ctx, data); err != nil {
+		return err
+	}
 	if err := s.publishManaged(data); err != nil {
 		return err
 	}

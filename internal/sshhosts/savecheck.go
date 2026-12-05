@@ -93,6 +93,13 @@ func (s *Service) checkProposed(ctx context.Context, h *Host, managed, t []byte)
 	return &includeError{Err: errIncludeMissing, Cause: errThirdMapping, Step: stepNone}
 }
 
+// walkProposed is Remove step 3: the tree with managed at marotte.conf must walk as a Save's does; no row remains
+// to evaluate.
+func (s *Service) walkProposed(ctx context.Context, managed []byte) error {
+	_, err := walkSnapshot(ctx, s.walkInput(map[string][]byte{s.dir + "/" + managedName: managed}))
+	return s.relativeFile(err)
+}
+
 // verifySaved is Save step 5: the published tree, walked again, must map h's alias to h.
 func (s *Service) verifySaved(ctx context.Context, h *Host) Verification {
 	snap, g, err := s.evalTree(ctx, nil, h.Alias)
