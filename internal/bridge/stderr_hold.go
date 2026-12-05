@@ -2,7 +2,6 @@ package bridge
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"log/slog"
 	"math"
@@ -16,12 +15,6 @@ import (
 const (
 	earlyExitMsg   = "kiro-cli exited before initialize; check MAROTTE_KIRO_ACP_ARGS and NODE_OPTIONS"
 	earlyStderrMsg = "kiro-cli wrote to stderr before initialize; the text is not logged, check MAROTTE_KIRO_ACP_ARGS and NODE_OPTIONS if the engine misbehaves"
-)
-
-// Bounds on what waits for the initialize reply's offset; past either, what was read counts as early (sampleLocked).
-const (
-	maxOrderSamples  = 4096
-	maxPendingStderr = 1 << 20
 )
 
 // fdConn is a pipe end whose unread length the hold asks the kernel for (FIONREAD, which Linux names TIOCINQ).
@@ -38,107 +31,21 @@ func unreadOf(rc syscall.RawConn) (n int, ok bool) {
 	return n, ioctlErr == nil
 }
 
-// stdoutOrder reads kiro-cli's stdout and counts each read in the same step as the read syscall, so written is the
-// exact number of bytes kiro-cli had written to stdout at the instant it answers.
-type stdoutOrder struct {
-	rc    syscall.RawConn
-	mu    sync.Mutex
-	taken int64
-	eof   bool
-}
-
-func stdoutOrderOf(r io.Reader) (*stdoutOrder, error) {
-	f, ok := r.(fdConn)
-	if !ok {
-		return nil, errors.New("not a file")
-	}
-	rc, err := f.SyscallConn()
-	if err != nil {
-		return nil, err
-	}
-	return &stdoutOrder{rc: rc}, nil
-}
-
-func (o *stdoutOrder) Read(p []byte) (int, error) {
-	if len(p) == 0 {
-		return 0, nil
-	}
-	var n int
-	var readErr error
-	if err := o.rc.Read(func(fd uintptr) bool {
-		o.mu.Lock()
-		defer o.mu.Unlock()
-		for {
-			n, readErr = unix.Read(int(fd), p)
-			if readErr != unix.EINTR {
-				break
-			}
-		}
-		if readErr == unix.EAGAIN {
-			return false
-		}
-		o.taken += int64(max(n, 0))
-		o.eof = readErr == nil && n == 0
-		return true
-	}); err != nil {
-		// RawConn.Read fails only once the file is closed: no deadline is ever set on it.
-		return 0, os.ErrClosed
-	}
-	switch {
-	case readErr != nil:
-		return 0, os.NewSyscallError("read", readErr)
-	case n == 0:
-		return 0, io.EOF
-	}
-	return n, nil
-}
-
-// written is final once stdout reached its end, when Wait may already have closed the descriptor.
-func (o *stdoutOrder) written() (int64, bool) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.eof {
-		return o.taken, true
-	}
-	n, ok := unreadOf(o.rc)
-	return o.taken + int64(n), ok
-}
-
-// frameEnd is the stdout offset just past the frame readLoop last read, when buffered bytes still wait in its buffer.
-func (o *stdoutOrder) frameEnd(buffered int) int64 {
-	if o == nil {
-		return 0
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.taken - int64(buffered)
-}
-
-// stdoutCount is how many bytes kiro-cli had written to stdout at the instant it answers; ok is false when unknown.
-type stdoutCount interface {
-	written() (n int64, ok bool)
-}
-
-// orderSample is one instant seen from both pipes: stderr's end (bytes read plus unread) taken before stdout's count.
-type orderSample struct {
-	stderrEnd, stdoutEnd int64
-}
-
 // earlyStderr keeps kiro-cli's stderr written before its initialize reply out of the log: kiro-cli quotes a flag it
-// rejects and Node quotes NODE_OPTIONS, and either may hold a miswired credential. After each stderr read it samples
-// stderr's end, then stdout's written count; a sample whose stdout count is below the reply's end proves every stderr
-// byte before its stderr end was written before the reply, read now or later. Those bytes are counted, never logged,
-// and neither is the rest of a line they begin. Every other byte is post-initialize and goes to lines. While the
-// reply's end is unknown, read bytes wait in pending. The zero value holds nothing and forwards every byte.
+// rejects and Node quotes NODE_OPTIONS, and either may hold a miswired credential. Every byte written before marotte
+// dispatched the reply is counted and hidden, and so is the rest of a line such a byte begins: answer marks stderr's
+// end at dispatch (bytes read plus bytes still unread in the pipe), or every byte when the pipe cannot say. Only bytes
+// past that end reach lines. The zero value holds nothing and forwards every byte.
 type earlyStderr struct {
-	pipe       fdConn
-	stdout     stdoutCount
+	// rc is the held pipe's descriptor, nil when hold could not reach it.
+	rc         syscall.RawConn
 	status     string
-	samples    []orderSample
-	pending    []byte
 	lines      stderrLines
 	generation uint64
 	mu         sync.Mutex
+	// read counts bytes off the pipe in the same step as the read syscall, so answer's mark covers a chunk read but
+	// not yet passed to took.
+	read       int64
 	taken      int64
 	proved     int64
 	bytes      int
@@ -153,16 +60,63 @@ type earlyStderr struct {
 	ownEnd     bool
 }
 
-func (h *earlyStderr) hold(pipe fdConn, stdout stdoutCount, generation uint64) {
+func (h *earlyStderr) hold(pipe fdConn, generation uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.holding, h.pipe, h.stdout, h.generation = true, pipe, stdout, generation
+	h.holding, h.generation = true, generation
+	if rc, err := pipe.SyscallConn(); err == nil {
+		h.rc = rc
+	}
 }
 
 func (h *earlyStderr) attach(lines stderrLines) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.lines = lines
+}
+
+// reader is what forwardStderr reads r through: the held pipe, counted, or r itself when nothing is held or the
+// descriptor is out of reach (answer then marks every byte).
+func (h *earlyStderr) reader(r io.Reader) func([]byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.holding || h.rc == nil {
+		return r.Read
+	}
+	return h.readPipe
+}
+
+func (h *earlyStderr) readPipe(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	var n int
+	var readErr error
+	if err := h.rc.Read(func(fd uintptr) bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for {
+			n, readErr = unix.Read(int(fd), p)
+			if readErr != unix.EINTR {
+				break
+			}
+		}
+		if readErr == unix.EAGAIN {
+			return false
+		}
+		h.read += int64(max(n, 0))
+		return true
+	}); err != nil {
+		// RawConn.Read fails only once the file is closed: no deadline is ever set on it.
+		return 0, os.ErrClosed
+	}
+	switch {
+	case readErr != nil:
+		return 0, os.NewSyscallError("read", readErr)
+	case n == 0:
+		return 0, io.EOF
+	}
+	return n, nil
 }
 
 // took routes one chunk read from the pipe.
@@ -172,68 +126,54 @@ func (h *earlyStderr) took(b []byte) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	start := h.taken
 	h.taken += int64(len(b))
 	if !h.holding {
 		h.lines.feed(b, false)
 		return
 	}
-	h.pending = append(h.pending, b...)
-	if !h.decided {
-		h.sampleLocked()
+	hidden := len(b)
+	if h.answered {
+		hidden = int(min(int64(len(b)), max(0, h.proved-start)))
 	}
-	h.settleLocked()
-}
-
-// sampleLocked records one instant. An instant with nothing on stdout yet, one the descriptors cannot give, or one past
-// the hold's bounds counts every stderr byte up to it as early: unordered text fails closed.
-func (h *earlyStderr) sampleLocked() {
-	n, ok := h.unread()
-	end := h.taken + int64(n)
-	w, wok := h.stdout.written()
-	if !ok || !wok || w == 0 || len(h.samples) >= maxOrderSamples || len(h.pending) > maxPendingStderr {
-		h.proved = max(h.proved, end)
-		return
+	if early := b[:hidden]; len(early) > 0 {
+		h.bytes += len(early)
+		h.newlines += bytes.Count(early, []byte{'\n'})
+		h.midLine = early[len(early)-1] != '\n'
+		h.lines.feed(early, true)
 	}
-	h.samples = append(h.samples, orderSample{stderrEnd: end, stdoutEnd: w})
+	h.lines.feed(b[hidden:], false)
+	h.summarizeLocked()
 }
 
 // unread is how many bytes the stderr pipe holds unread.
 func (h *earlyStderr) unread() (n int, ok bool) {
-	if h.pipe == nil {
+	if h.rc == nil {
 		return 0, false
 	}
-	rc, err := h.pipe.SyscallConn()
-	if err != nil {
-		return 0, false
-	}
-	return unreadOf(rc)
+	return unreadOf(h.rc)
 }
 
-// answer records that kiro-cli answered initialize with a reply ending at stdout offset replyEnd; it is called at
-// dispatch, before any caller sees the answer and before the reap.
-func (h *earlyStderr) answer(replyEnd int64) {
+// answer records that kiro-cli answered initialize; it is called at dispatch, after the reply was read off stdout and
+// before any caller sees it or the reap runs, so every stderr byte written before the reply is read or unread then.
+func (h *earlyStderr) answer() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.answered {
+	if h.decided {
 		return
 	}
-	h.answered = true
-	for _, s := range h.samples {
-		if s.stdoutEnd < replyEnd {
-			h.proved = max(h.proved, s.stderrEnd)
-		}
+	h.answered, h.proved = true, math.MaxInt64
+	if n, ok := h.unread(); ok {
+		h.proved = h.read + int64(n)
 	}
+	h.summarizeLocked()
 	h.decideLocked()
 }
 
-// stdoutEnded is readLoop's end: with no answer before it, every stderr byte read or still to come was written before
-// one.
+// stdoutEnded is readLoop's end: with no answer before it, every stderr byte read or still to come stays hidden.
 func (h *earlyStderr) stdoutEnded() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.answered {
-		h.proved = math.MaxInt64
-	}
 	h.decideLocked()
 }
 
@@ -241,34 +181,16 @@ func (h *earlyStderr) decideLocked() {
 	if h.decided {
 		return
 	}
-	h.decided, h.samples = true, nil
-	if h.holding {
-		h.settleLocked()
-	}
+	h.decided = true
 	h.finishLocked()
 }
 
-// settleLocked passes on the pending bytes it can decide: those before proved are counted and hidden, and once the
-// reply's end is known the rest is forwarded.
-func (h *earlyStderr) settleLocked() {
-	start := h.taken - int64(len(h.pending))
-	early := h.pending[:min(int64(len(h.pending)), max(0, h.proved-start))]
-	if len(early) > 0 {
-		h.bytes += len(early)
-		h.newlines += bytes.Count(early, []byte{'\n'})
-		h.midLine = early[len(early)-1] != '\n'
-		h.lines.feed(early, true)
-	}
-	h.pending = h.pending[len(early):]
-	if !h.decided {
-		return
-	}
-	if h.answered && h.taken >= h.proved && !h.summarized {
+// summarizeLocked logs the counts once every byte answer marked has been routed.
+func (h *earlyStderr) summarizeLocked() {
+	if h.holding && h.answered && h.taken >= h.proved && !h.summarized {
 		h.summarized = true
 		h.logCountsLocked()
 	}
-	h.lines.feed(h.pending, false)
-	h.pending = nil
 }
 
 func (h *earlyStderr) logCountsLocked() {

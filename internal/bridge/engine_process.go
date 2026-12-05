@@ -412,13 +412,6 @@ func (e *Engine) startProcess() error {
 		_ = stdin.Close()
 		return fmt.Errorf("stdout pipe: %w", err)
 	}
-	order, err := stdoutOrderOf(stdoutPipe)
-	if err != nil {
-		_ = stdin.Close()
-		_ = stdoutPipe.Close()
-		return fmt.Errorf("stdout pipe: %w", err)
-	}
-	e.stdoutOrder = order
 	// Not StderrPipe: Wait closes that under the reader, losing what a writer that outlives kiro-cli still sends.
 	stderrPipe, stderrWrite, err := os.Pipe()
 	if err != nil {
@@ -428,7 +421,7 @@ func (e *Engine) startProcess() error {
 	}
 	e.cmd.Stderr = stderrWrite
 	// A frameReader, because an oversize frame must be survivable (bridge_frame.go).
-	e.stdout = newFrameReader(bufio.NewReaderSize(order, stdoutBufSize))
+	e.stdout = newFrameReader(bufio.NewReaderSize(stdoutPipe, stdoutBufSize))
 	startErr := e.cmd.Start()
 	_ = stderrWrite.Close()
 	if startErr != nil {
@@ -443,7 +436,7 @@ func (e *Engine) startProcess() error {
 	e.startedAt = time.Now()
 	e.stderrPipe = stderrPipe
 	e.mu.Unlock()
-	e.earlyStderr.hold(stderrPipe, order, e.generation)
+	e.earlyStderr.hold(stderrPipe, e.generation)
 	go func() {
 		e.forwardStderr(stderrPipe)
 		_ = stderrPipe.Close()
@@ -487,7 +480,7 @@ const (
 	relayWriteTimeoutLine = "timed out writing to the v3 engine's stdin"
 )
 
-// stderrReadSize is one read from kiro-cli's stderr pipe; the hold samples both pipes after each.
+// stderrReadSize is one read from kiro-cli's stderr pipe.
 const stderrReadSize = 32 * 1024
 
 // stderrDrainGrace is how long the stderr reader may go on after the reap: a process kiro-cli started outside its
@@ -507,15 +500,17 @@ func (e *Engine) closeStderrAfter(grace time.Duration) {
 
 // forwardStderr drains kiro-cli's stderr line by line into slog at the classified level with a source field, so crash
 // traces keep their level and kiro-cli cannot forge slog-shaped JSON into marotte's stderr. Every raw line is checked
-// for the two lines the engine-exit record names; what kiro-cli wrote before initialize answered is counted, never
-// logged (earlyStderr). The goroutine ends at the pipe's end, on a read error, or when closeStderrAfter closes the pipe.
+// for the two lines the engine-exit record names; what kiro-cli wrote before marotte dispatched the initialize reply is
+// counted, never logged (earlyStderr). The goroutine ends at the pipe's end, on a read error, or when closeStderrAfter
+// closes the pipe.
 func (e *Engine) forwardStderr(r io.Reader) {
 	h := &e.earlyStderr
 	h.attach(stderrLines{redact: e.stderrRedactor, flag: e.flagStderrLine, emit: e.forwardStderrLine})
 	defer h.exited()
+	read := h.reader(r)
 	buf := make([]byte, stderrReadSize)
 	for {
-		n, err := r.Read(buf)
+		n, err := read(buf)
 		h.took(buf[:n])
 		if err != nil {
 			return

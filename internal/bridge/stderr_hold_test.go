@@ -391,9 +391,9 @@ func runSteps(t *testing.T, e *Engine, dir string, steps int) {
 	}
 }
 
-// Text kiro-cli wrote before answering initialize stays unlogged even when marotte reads it after the answer: a line
-// it finishes after answering, in the same write as a later line or in writes of its own, and lines still unread in
-// the pipe. A line it writes after answering is still logged, and each engine generation holds on its own.
+// Text kiro-cli wrote before marotte dispatched its initialize reply stays unlogged even when marotte reads it later: a
+// line it finishes afterwards, in the same write as a later line or in writes of its own, and lines still unread in the
+// pipe. A line it writes afterwards is still logged, and each engine generation holds on its own.
 func TestStart_StderrWrittenBeforeInitializeStaysUnloggedAfterIt(t *testing.T) {
 	backlogLine := "error: unexpected argument 'review-marker' found\r\n"
 	cases := map[string]struct {

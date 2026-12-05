@@ -93,7 +93,7 @@ func (e *Engine) readLoop() {
 // noteInitializeReply ends the stderr hold at a successful initialize reply, before dispatch hands it to Start.
 func (e *Engine) noteInitializeReply(msg *marotte.RPCResponse) {
 	if msg.ID != nil && msg.Method == "" && msg.Error == nil && *msg.ID == e.initializeID.Load() {
-		e.earlyStderr.answer(e.stdoutOrder.frameEnd(e.stdout.r.Buffered()))
+		e.earlyStderr.answer()
 	}
 }
 

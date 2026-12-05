@@ -1,57 +1,53 @@
 package bridge
 
 import (
-	"bytes"
-	"os"
+	"errors"
+	"slices"
 	"strconv"
+	"syscall"
 	"testing"
 
 	"github.com/cplieger/go/slogx/capture"
 )
 
-type fixedStdout struct {
-	n  int64
-	ok bool
+type unreachablePipe struct{}
+
+func (unreachablePipe) SyscallConn() (syscall.RawConn, error) {
+	return nil, errors.New("no descriptor")
 }
 
-func (s fixedStdout) written() (int64, bool) { return s.n, s.ok }
+type silentConn struct{}
 
-// heldWith is a hold over an empty real stderr pipe whose stdout count is stdout, recording what it forwards.
-func heldWith(t *testing.T, stdout fixedStdout) (h *earlyStderr, emitted *[]string) {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
-	h, emitted = &earlyStderr{}, &[]string{}
-	h.hold(r, stdout, 3)
-	h.attach(stderrLines{emit: func(line string) { *emitted = append(*emitted, line) }})
-	return h, emitted
-}
+func (silentConn) Control(func(uintptr)) error             { return errors.New("closed") }
+func (silentConn) Read(func(uintptr) bool) error           { return errors.New("closed") }
+func (silentConn) Write(func(uintptr) bool) error          { return errors.New("closed") }
+func (s silentConn) SyscallConn() (syscall.RawConn, error) { return s, nil }
 
-// Text the hold cannot order against the reply (a stdout count the descriptor does not give, or more than the hold
-// keeps waiting) stays unlogged and is counted, and what it reads after the answer is still forwarded.
+// When the pipe cannot say how much it holds unread at the answer, no stderr byte can be placed after the reply, so
+// every byte, read before or after the answer, is counted and none is logged.
 func TestEarlyStderr_TextItCannotOrderStaysUnlogged(t *testing.T) {
-	cases := map[string]struct {
-		stdout fixedStdout
-		held   []byte
-	}{
-		"an unknown stdout count": {stdout: fixedStdout{n: 5}, held: []byte("held-marker line\n")},
-		"past the pending bound":  {stdout: fixedStdout{n: 5, ok: true}, held: append(bytes.Repeat([]byte("x"), maxPendingStderr), '\n')},
+	cases := map[string]fdConn{
+		"a pipe without a descriptor":       unreachablePipe{},
+		"a descriptor that cannot say more": silentConn{},
 	}
-	for name, tc := range cases {
+	for name, pipe := range cases {
 		t.Run(name, func(t *testing.T) {
 			logs := capture.Default(t)
-			h, emitted := heldWith(t, tc.stdout)
-			h.took(tc.held)
-			h.answer(1)
-			h.took([]byte("after the answer\n"))
-			if len(*emitted) != 1 || (*emitted)[0] != "after the answer" {
-				t.Errorf("emitted %d lines, want only the line read after the answer", len(*emitted))
+			var emitted []string
+			var h earlyStderr
+			h.hold(pipe, 3)
+			h.attach(stderrLines{emit: func(line string) { emitted = append(emitted, line) }})
+			held, after := []byte("held-marker line\n"), []byte("after the answer\n")
+			h.took(held)
+			h.answer()
+			h.took(after)
+			h.exited()
+			h.reapedWith("exit_code=0", false)
+			if !slices.Equal(emitted, nil) {
+				t.Errorf("emitted %q, want nothing", emitted)
 			}
-			if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_bytes"); !ok || v != strconv.Itoa(len(tc.held)) {
-				t.Errorf("stderr_bytes = %q (%v), want %d", v, ok, len(tc.held))
+			if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_bytes"); !ok || v != strconv.Itoa(len(held)+len(after)) {
+				t.Errorf("stderr_bytes = %q (%v), want %d", v, ok, len(held)+len(after))
 			}
 			if v, ok := logs.AttrValue(earlyStderrMsg, "generation"); !ok || v != "3" {
 				t.Errorf("generation = %q (%v), want 3", v, ok)

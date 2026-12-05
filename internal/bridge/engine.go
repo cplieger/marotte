@@ -128,14 +128,12 @@ type Engine struct {
 	contentCollection func(context.Context) (enabled, readable bool)
 	// stdin is the process's write end, published atomically: startProcess assigns it, writeFrame writes, teardown and
 	// cmd.Cancel close it, on different goroutines.
-	stdin  atomic.Pointer[stdinPipe]
-	kasLog atomic.Pointer[kasLogging]
-	stdout *frameReader
-	// stdoutOrder is what stdout reads through, nil in a test that sets stdout alone.
-	stdoutOrder *stdoutOrder
-	onDetach    func(DetachedSession)
-	engineLane  *lane
-	background  func(func()) bool
+	stdin      atomic.Pointer[stdinPipe]
+	kasLog     atomic.Pointer[kasLogging]
+	stdout     *frameReader
+	onDetach   func(DetachedSession)
+	engineLane *lane
+	background func(func()) bool
 	// cpuTicks is the engine's CPU-progress probe (engineCPU); a field so a test can stub it.
 	cpuTicks func() (ticks uint64, ok bool)
 	sessions map[marotte.SessionID]*Session
