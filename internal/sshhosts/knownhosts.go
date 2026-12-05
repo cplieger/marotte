@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"golang.org/x/sys/unix"
 )
 
 // Refusals a host-key operation answers with, besides errUnknownAlias and *invalidError.
@@ -298,94 +299,85 @@ type hostLines struct {
 	personal, other, revoked []presentedKey
 }
 
-// lookupSources reads the token's lines from <Dir>/known_hosts and every other member of r's known-hosts lists.
-// An absent database is empty, as ssh treats it.
+// lookupSources reads the token's lines from <Dir>/known_hosts and every other member of r's known-hosts lists,
+// each database read once and looked up from a memfd copy. An absent database is empty, as ssh treats it; one that
+// exists but cannot be read whole is a *lookupIncompleteError, since ssh would skip it silently.
 func (s *Service) lookupSources(ctx context.Context, r *resolved) (hostLines, error) {
 	var hl hostLines
-	pfi, err := s.personalKnownHosts()
+	personal := s.dir + "/" + knownHostsName
+	pdata, pfi, err := readDatabase(ctx, personal)
 	if err != nil {
 		return hl, err
 	}
-	others, personalIsGlobal, err := s.otherDatabases(r, pfi)
+	others, personalIsGlobal, err := otherDatabases(ctx, r, personal, pfi)
 	if err != nil {
 		return hl, err
 	}
-	if pfi != nil {
-		pins, revoked, err := s.lookup(ctx, r.pattern, s.dir+"/"+knownHostsName)
-		if err != nil {
-			return hl, err
-		}
-		// A personal file that is also reached through another list is not one only this Dir confirmed.
-		if personalIsGlobal {
-			hl.other = pins
-		} else {
-			hl.personal = pins
-		}
-		hl.revoked = revoked
-	}
-	for _, path := range others {
-		pins, revoked, err := s.lookup(ctx, r.pattern, path)
-		if err != nil {
-			return hl, err
+	for _, data := range others {
+		pins, revoked, lerr := s.lookup(ctx, r.pattern, data)
+		if lerr != nil {
+			return hl, lerr
 		}
 		hl.other = append(hl.other, pins...)
 		hl.revoked = append(hl.revoked, revoked...)
 	}
+	if pfi == nil {
+		return hl, nil
+	}
+	pins, revoked, err := s.lookup(ctx, r.pattern, pdata)
+	if err != nil {
+		return hl, err
+	}
+	if personalIsGlobal {
+		hl.other = append(hl.other, pins...)
+	} else {
+		hl.personal = pins
+	}
+	hl.revoked = append(hl.revoked, revoked...)
 	return hl, nil
 }
 
-// personalKnownHosts is <Dir>/known_hosts's lstat, nil when it is absent.
-func (s *Service) personalKnownHosts() (fs.FileInfo, error) {
-	root, err := s.openRoot()
-	if err != nil || root == nil {
-		return nil, err
-	}
-	fi, err := root.Lstat(knownHostsName)
-	root.Close()
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil, nil
-	case err != nil:
-		return nil, err
-	case !fi.Mode().IsRegular():
-		return nil, fmt.Errorf("%s is not a regular file", knownHostsName)
-	}
-	return fi, nil
-}
-
-// otherDatabases are the existing members of r's lists other than the personal file pfi, and whether one of
-// them is pfi under another name.
-func (s *Service) otherDatabases(r *resolved, pfi fs.FileInfo) (paths []string, personalIsGlobal bool, err error) {
-	personal := s.dir + "/" + knownHostsName
+// otherDatabases are the contents of the existing members of r's lists other than the personal file pfi, and
+// whether one of them is pfi under another name: then the personal file is not one only this Dir confirmed.
+func otherDatabases(ctx context.Context, r *resolved, personal string, pfi fs.FileInfo) (data [][]byte, personalIsGlobal bool, err error) {
 	for _, path := range slices.Concat(r.userKH, r.globalKH) {
-		if path == personal {
+		if path == personal || path == sshNone {
 			continue
 		}
-		fi, err := os.Stat(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
+		d, fi, err := readDatabase(ctx, path)
+		switch {
+		case err != nil:
 			return nil, false, err
-		}
-		if !fi.Mode().IsRegular() {
-			return nil, false, fmt.Errorf("%s is not a regular file", path)
-		}
-		if pfi != nil && os.SameFile(fi, pfi) {
+		case fi == nil:
+		case pfi != nil && os.SameFile(fi, pfi):
 			personalIsGlobal = true
-			continue
+		default:
+			data = append(data, d)
 		}
-		paths = append(paths, path)
 	}
-	return paths, personalIsGlobal, nil
+	return data, personalIsGlobal, nil
 }
 
-// lookup is ssh-keygen -F's answer for pattern in the database at path, hashed lines included: the plain key
-// lines and the @revoked ones. @cert-authority lines are left out.
-func (s *Service) lookup(ctx context.Context, pattern, path string) (pinned, revoked []presentedKey, err error) {
+// readDatabase is readSource with an absent file answering a nil FileInfo and no error.
+func readDatabase(ctx context.Context, path string) ([]byte, fs.FileInfo, error) {
+	data, fi, err := readSource(ctx, path)
+	if li, ok := errors.AsType[*lookupIncompleteError](err); ok && li.Reason == sourceAbsent {
+		return nil, nil, nil
+	}
+	return data, fi, err
+}
+
+// lookup is ssh-keygen -F's answer for pattern in a memfd copy of the database data, hashed lines included: the
+// plain key lines and the @revoked ones. @cert-authority lines are left out.
+func (s *Service) lookup(ctx context.Context, pattern string, data []byte) (pinned, revoked []presentedKey, err error) {
+	fd, err := memfdCopy("marotte-kh", data)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = unix.Close(fd) }()
 	kctx, cancel := context.WithTimeout(ctx, keygenTimeout)
 	defer cancel()
-	out, err := s.runner.Run(kctx, &Cmd{Bin: binKeygen, Args: []string{"-F", pattern, "-f", path}})
+	out, err := s.runner.Run(kctx, &Cmd{Bin: binKeygen, Args: []string{"-F", pattern, "-f", procFdPath(fd)}})
 	if err != nil {
 		return nil, nil, fmt.Errorf("ssh-keygen -F: %w", err)
 	}
@@ -437,6 +429,11 @@ func compare(keys []presentedKey, hl hostLines) ScanState {
 
 // scanResolved scans the host behind r, returning the keys it presented for Trust to append.
 func (s *Service) scanResolved(ctx context.Context, alias string, r *resolved) (Scan, []presentedKey, error) {
+	// A source marotte cannot read refuses before any connection.
+	hl, err := s.lookupSources(ctx, r)
+	if err != nil {
+		return Scan{}, nil, err
+	}
 	keys, detail, err := s.presented(ctx, alias, r)
 	if err != nil {
 		return Scan{}, nil, err
@@ -448,10 +445,6 @@ func (s *Service) scanResolved(ctx context.Context, alias string, r *resolved) (
 	if len(keys) == 0 {
 		scan.State, scan.Detail = ScanUnreachable, textsafe.SanitizeSingleLineBounded(detail, maxDetailBytes)
 		return scan, nil, nil
-	}
-	hl, err := s.lookupSources(ctx, r)
-	if err != nil {
-		return Scan{}, nil, err
 	}
 	scan.State = compare(keys, hl)
 	revoked, err := s.revokes(ctx, r.revocations, keys)
@@ -612,7 +605,12 @@ func (s *Service) check(ctx context.Context, alias string) (CheckResult, error) 
 	if err := s.managedKeyUsable(ctx, alias); err != nil {
 		return CheckResult{}, err
 	}
-	if _, err := s.resolve(ctx, alias); err != nil {
+	r, err := s.resolve(ctx, alias)
+	if err != nil {
+		return CheckResult{}, err
+	}
+	// ssh would skip a database it cannot read, so the login's answer would not be the one the sources give.
+	if _, err = s.lookupSources(ctx, &r); err != nil {
 		return CheckResult{}, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, loginTimeout)

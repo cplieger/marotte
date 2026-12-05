@@ -51,14 +51,15 @@ type revocations struct {
 	keys []presentedKey
 }
 
-// readSource reads path whole, mapping each way ssh's read can fail to a lookup_incomplete reason.
-func readSource(ctx context.Context, path string) ([]byte, error) {
-	f, _, err := filesafe.OpenRegularNoFollow(path)
+// readSource reads path whole with the descriptor's FileInfo, mapping each way ssh's read can fail to a
+// lookup_incomplete reason.
+func readSource(ctx context.Context, path string) ([]byte, fs.FileInfo, error) {
+	f, fi, err := filesafe.OpenRegularNoFollow(path)
 	if err == nil {
 		defer f.Close()
 		var data []byte
 		if data, err = filesafe.ReadBoundedFile(ctx, f, maxSourceBytes); err == nil {
-			return data, nil
+			return data, fi, nil
 		}
 	}
 	reason := sourceUnreadable
@@ -70,7 +71,7 @@ func readSource(ctx context.Context, path string) ([]byte, error) {
 	case errors.Is(err, filesafe.ErrFileTooLarge):
 		reason = sourceTooLarge
 	}
-	return nil, &lookupIncompleteError{Source: path, Reason: reason}
+	return nil, nil, &lookupIncompleteError{Source: path, Reason: reason}
 }
 
 // readRevocations reads r's RevokedHostKeys, nil when ssh reads none. Native ssh fails host authentication on a
@@ -79,7 +80,7 @@ func readRevocations(ctx context.Context, r *resolved) (*revocations, error) {
 	if r.revoked == "" || r.revoked == sshNone {
 		return nil, nil
 	}
-	data, err := readSource(ctx, r.revoked)
+	data, _, err := readSource(ctx, r.revoked)
 	if err != nil {
 		return nil, err
 	}
