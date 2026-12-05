@@ -269,6 +269,10 @@ func TestHealth_ThrottledBranch(t *testing.T) {
 			stopped: true, want: HealthEnginePaused, wantStepWhy: "stopped resuming",
 		},
 		{
+			name: "a throttle with no recorded time", code: "ClientThrottleError",
+			want: HealthEnginePaused, wantStepWhy: "whose time was not recorded",
+		},
+		{
 			name: "a transient failure that is not a throttle", code: "StreamIdleTimeoutError",
 			pausedAt: ago(10 * time.Minute), want: HealthEnginePaused,
 		},
@@ -310,6 +314,9 @@ func TestHealth_ThrottledBranch(t *testing.T) {
 			}
 			if c.wantRunWhy != "" && !strings.Contains(h.Why, c.wantRunWhy) {
 				t.Errorf("run Why = %q, want it to contain %q", h.Why, c.wantRunWhy)
+			}
+			if wantStalled := c.want == HealthEnginePaused && strings.Contains(c.code, "Throttle"); s.Stalled != wantStalled {
+				t.Errorf("step Stalled = %v, want %v", s.Stalled, wantStalled)
 			}
 		})
 	}
@@ -449,6 +456,12 @@ func TestHealth_RunOrder(t *testing.T) {
 			edit:  throttlePause(healthNow.Add(-ThrottledStuckAfter)),
 			facts: HealthFacts{Launched: true},
 			want:  HealthEnginePaused, wantWhy: "no progress for 50 minutes",
+		},
+		{
+			name: "a throttle pause with no recorded time is engine paused", fixture: "at-cap",
+			edit:  throttlePause(time.Time{}),
+			facts: HealthFacts{Launched: true},
+			want:  HealthEnginePaused, wantWhy: "whose time was not recorded",
 		},
 		{
 			name: "a throttle pause marotte stopped resuming is engine paused", fixture: "at-cap",

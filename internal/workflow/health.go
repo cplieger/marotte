@@ -125,23 +125,23 @@ const DefaultHungAfter = 35 * time.Minute
 // within 45 minutes, except a run that sat paused 10 hours until its parent resumed it: 50 minutes flags that one.
 const ThrottledStuckAfter = 50 * time.Minute
 
-// stuckFor is how long the run has shown no progress since a throttle pause at pausedAt: since the pause or the
-// newest step activity after it, so a branch held while its siblings work is not stuck. Zero short of the ceiling.
-func stuckFor(f *HealthFacts, pausedAt, now time.Time) time.Duration {
+// stalled reports whether the run has shown no progress for ThrottledStuckAfter since a throttle pause at pausedAt
+// or the newest step activity after it, so a branch held while its siblings work is not stalled; why gives no age
+// when nothing dates the pause, since now.Sub of a zero time saturates.
+func stalled(f *HealthFacts, pausedAt, now time.Time) (why string, ok bool) {
 	last := pausedAt
 	for _, st := range f.Steps {
 		if st.LastAt.After(last) {
 			last = st.LastAt
 		}
 	}
-	if d := now.Sub(last); d >= ThrottledStuckAfter {
-		return d
+	switch d := now.Sub(last); {
+	case last.IsZero():
+		return "the run has shown no progress since its pause, whose time was not recorded", true
+	case d >= ThrottledStuckAfter:
+		return "the run has shown no progress for " + strconv.Itoa(int(d/time.Minute)) + " minutes", true
 	}
-	return 0
-}
-
-func noProgressWhy(d time.Duration) string {
-	return "the run has shown no progress for " + strconv.Itoa(int(d/time.Minute)) + " minutes"
+	return "", false
 }
 
 // StepHealth is one step's state. Key is the discriminator of the state entry: it changes only with a new
@@ -165,6 +165,9 @@ type StepHealth struct {
 	Path    []string
 	// Blocked: the step's ask cannot be answered while a sibling runs (marotte.RunAskBranchRunning).
 	Blocked bool
+	// Stalled: an engine-paused throttled step marotte stopped resuming or past ThrottledStuckAfter, so no sibling
+	// is progressing and waiting for them moves nothing.
+	Stalled bool
 }
 
 // RunHealth is a run's state and its steps that are not healthy, are running, or carry a Why (a told unfinished
@@ -239,7 +242,6 @@ func Health(in Inspect, f *HealthFacts, now time.Time) RunHealth {
 	return h
 }
 
-// unreadHealth is the unknown state of a run marotte holds no successful read of.
 func unreadHealth(f *HealthFacts) RunHealth {
 	why := "marotte has not read this run since it started"
 	switch {
@@ -282,8 +284,8 @@ func pauseRecordState(s *State, f *HealthFacts, h *RunHealth, now time.Time) boo
 	case p.HasDetail:
 		h.Why, h.Key = detailWhy(p, f), p.DetailAt
 		h.Since = parseTime(p.DetailAt)
-		if d := stuckFor(f, h.Since, now); d > 0 && ThrottleCode(p.DetailCode) && f.AutoResumeStoppedAt.IsZero() {
-			h.Why += "; " + noProgressWhy(d)
+		if why, ok := stalled(f, h.Since, now); ok && throttleRecord(p) && f.AutoResumeStoppedAt.IsZero() {
+			h.Why += "; " + why
 		}
 	case !f.AutoResumeStoppedAt.IsZero():
 		h.Why = "marotte stopped resuming it: it kept pausing with no progress between resumes"
@@ -315,9 +317,13 @@ func pausedState(s *State, f *HealthFacts, h *RunHealth, throttled bool) {
 // throttledRun reports a paused run whose own record is a model throttle, while marotte has not stopped resuming it
 // and the run shows progress within ThrottledStuckAfter; it reads throttled unless a step state outranks it.
 func throttledRun(s *State, f *HealthFacts, now time.Time) bool {
-	p := &s.Pause
-	return p.HasDetail && p.DetailClass == "transient-error" && ThrottleCode(p.DetailCode) &&
-		f.AutoResumeStoppedAt.IsZero() && stuckFor(f, parseTime(p.DetailAt), now) == 0
+	_, stuck := stalled(f, parseTime(s.Pause.DetailAt), now)
+	return throttleRecord(&s.Pause) && f.AutoResumeStoppedAt.IsZero() && !stuck
+}
+
+// throttleRecord reports a run pause record of a step that failed on a model throttle after kiro-cli's retries.
+func throttleRecord(p *RunPause) bool {
+	return p.HasDetail && p.DetailClass == "transient-error" && ThrottleCode(p.DetailCode)
 }
 
 // ThrottleCode reports whether a kiro-cli error code is a model throttle; the run view's autoResumeStopSentence
@@ -417,14 +423,16 @@ func (c *stepClassifier) throttledStep(st *StepHealth, facts *StepFacts) {
 	if !facts.Throttle {
 		return
 	}
-	switch d := stuckFor(c.f, facts.PausedAt, c.now); {
+	switch why, stuck := stalled(c.f, facts.PausedAt, c.now); {
 	case !c.f.AutoResumeStoppedAt.IsZero():
 		st.Why += "; marotte stopped resuming it: it kept pausing with no progress between resumes"
-	case d > 0:
-		st.Why += "; " + noProgressWhy(d)
+	case stuck:
+		st.Why += "; " + why
 	default:
 		st.State = HealthThrottled
+		return
 	}
+	st.Stalled = true
 }
 
 func (c *stepClassifier) hung(n *node, facts *StepFacts) bool {

@@ -592,6 +592,7 @@ func TestRunAttention_AThrottledBranch(t *testing.T) {
 			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
 		}
 		wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthEnginePaused), "media-build", throttleCode, "no progress")
+		wantStalledNext(t, g, "Resume the run")
 		g.after(time.Hour)
 		g.deliver()
 		g.noWake(t, 1, "the same stuck throttle an hour later")
@@ -612,6 +613,7 @@ func TestRunAttention_AThrottledBranch(t *testing.T) {
 			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
 		}
 		wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthEnginePaused), "media-build", "stopped resuming")
+		wantStalledNext(t, g, "stopped resuming")
 	})
 	t.Run("then another state", func(t *testing.T) {
 		g := newAttnRig(t, nil)
@@ -643,6 +645,16 @@ func TestRunAttention_AThrottledBranch(t *testing.T) {
 			t.Errorf("wake %q does not count one run", wakes[0])
 		}
 	})
+}
+
+// wantStalledNext checks a stalled throttled branch's next move: no sibling is progressing, so it says want and never
+// to wait for them.
+func wantStalledNext(t *testing.T, g *attnRig, want string) {
+	t.Helper()
+	s, ok := stepRowOf(healthRow(t, g.h, branchRun), "media-build")
+	if !ok || !strings.Contains(s.Next, want) || strings.Contains(s.Next, "Wait for its siblings") {
+		t.Errorf("the stalled branch's next = %q, want %q and no wait for its siblings", s.Next, want)
+	}
 }
 
 // A run-level pause the heal does not take wakes the chat: a continuation budget spent, and the heal's own budget

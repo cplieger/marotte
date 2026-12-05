@@ -1328,6 +1328,8 @@ func nextOf(r *attnRun, h *workflow.RunHealth) map[string]string {
 		switch {
 		case st.Grade != "":
 			put(st.PathKey, gradeNext(r, st.PathKey))
+		case st.State == workflow.HealthEnginePaused && st.Stalled:
+			put(st.PathKey, enginePausedNext(r))
 		case st.State == workflow.HealthEnginePaused:
 			put(st.PathKey, branchPausedNext)
 		case !st.Blocked || st.State == workflow.HealthPaused: // A paused step is resumed, not answered.
@@ -1356,7 +1358,7 @@ func gradeNext(r *attnRun, path string) string {
 	return stepEmptyAnswerNoteText(r.in.workflowID, r.name, path, g.sessionID, false)
 }
 
-// enginePausedNext is a run-level engine pause's next move. stopThrottled is lost on a restart, so a stop is also read
+// enginePausedNext is a run-level engine pause's next move, and a stalled throttled step's. stopThrottled is lost on a restart, so a stop is also read
 // as throttled from the pause the cell holds.
 func enginePausedNext(r *attnRun) string {
 	if !r.stoppedAt.IsZero() {
