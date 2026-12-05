@@ -839,6 +839,24 @@ function adoptDefaultModel(gen: number, payload: KiroSettingsPayload | null): vo
     unavailable: payload.unavailable?.includes(DEFAULT_MODEL_KEY) === true,
   };
   paintDefaultModel();
+  // A catalog that landed during the read was heard while the verdict was still unknown, so it is judged now.
+  if (getCatalogModelsVersion() !== defaultModelVerdictVersion) {
+    judgeDefaultModelVerdict();
+  }
+}
+
+/** Ask the server again when the catalog disagrees with the shown verdict, else record that this catalog judged it. */
+function judgeDefaultModelVerdict(): void {
+  if (defaultModelVerdictStale()) {
+    loadDefaultModel();
+  } else if (
+    defaultModelVerdictVersion === "" &&
+    defaultModelPending === null &&
+    defaultModelShown.model !== ""
+  ) {
+    // A first list agreeing with a verdict asked before any version stands for asking at it, so its move asks again.
+    defaultModelVerdictVersion = getCatalogModelsVersion();
+  }
 }
 
 /** Read the saved default and the workspace's pin alone, then repaint the row: after a refused write, and on
@@ -861,12 +879,7 @@ function initDefaultModelControl(): void {
   // A changed catalog can offer or withdraw the saved model, so the server judges it again (loadDefaultModel).
   onBus(BUS_CATALOG_MODELS, () => {
     paintDefaultModel();
-    if (defaultModelVerdictStale()) {
-      loadDefaultModel();
-    } else if (defaultModelVerdictVersion === "") {
-      // A first list agreeing with a verdict asked before any version stands for asking at it, so its move asks again.
-      defaultModelVerdictVersion = getCatalogModelsVersion();
-    }
+    judgeDefaultModelVerdict();
   });
   select.addEventListener("change", () => {
     const model = select.value;

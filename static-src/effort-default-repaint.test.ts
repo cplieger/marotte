@@ -1,6 +1,6 @@
 // A saved effort level adopted from another tab or the kiro-cli terminal reaches a chat that has not chosen a level:
-// a settings_updated frame through handlers/system.ts repaints the mounted pill (inside the active-session effect
-// chat.ts installStoreSubscribers runs) and the open model card's slider, the real seed store between them.
+// a settings_updated frame through handlers/system.ts repaints the mounted pill (this file's effect calls
+// refreshContextUI on the active session) and the open model card's slider, the real seed store between them.
 
 import { vi, describe, it, expect, beforeAll } from "vitest";
 // First: the bus mock's factory reads this helper while the imports below are still evaluating.

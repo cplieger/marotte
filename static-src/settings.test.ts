@@ -1143,6 +1143,36 @@ describe("the Default model row", () => {
     expect(select().selectedOptions[0]?.textContent).toContain("not offered");
   });
 
+  // An all-hidden first catalog landing while the first read is out judges nothing: the read's verdict is asked again.
+  it("asks once when an all-hidden first catalog lands during the first read", async () => {
+    answers({ settings: {} });
+    initExperimentalToggles();
+    await flush();
+    let answerRead = (_: unknown): void => {
+      /* replaced below */
+    };
+    vi.mocked(apiGet).mockReturnValueOnce(
+      new Promise<unknown>((resolve) => {
+        answerRead = resolve;
+      }) as Promise<never>,
+    );
+    initExperimentalToggles();
+    const reads = vi.mocked(apiGet).mock.calls.length;
+    answers({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+
+    setCatalogModels([], "7");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    answerRead({ settings: { "chat.defaultModel": "m-h" } });
+    await flush();
+    await flush();
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+    expect(select().selectedOptions[0]?.textContent).toContain("not offered");
+  });
+
   // The first list agreeing with a verdict asked before any version adopts it, so a later move asks again.
   it("asks again when the version moves after a first catalog agreed with the verdict", async () => {
     answers({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
