@@ -78,8 +78,7 @@ func (rt *Runtime) handleConfigTemplate(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	// No early return: a template outage still serves the live catalog.
 	out := readTemplate(cctx, u)
-	rt.catalog.setTemplate(out.advertised)
-	modes, models, stamp, live := rt.catalog.liveStamped()
+	modes, models, stamp, live := rt.catalog.templateStamped(out.advertised)
 	if len(modes) > 0 {
 		out.response.Modes = modes
 	}
@@ -102,7 +101,7 @@ func (rt *Runtime) handleConfigTemplate(w http.ResponseWriter, r *http.Request) 
 func readTemplate(ctx context.Context, o *engineOwner) *configTemplateAssembly {
 	raw, err := o.configTemplateRaw(ctx)
 	if err != nil {
-		slog.Warn("config template failed", "error", err)
+		slog.Warn("config template failed", rpcFailureAttrs(err)...)
 		return unavailableTemplate(marotte.CatalogReasonRPC)
 	}
 	var tpl kasConfigTemplate
@@ -170,7 +169,7 @@ func workspaceAgents(ctx context.Context, o *engineOwner, workDir string) []maro
 	defer cancel()
 	raw, err := o.workspaceConfigurationRaw(ctx, []string{workDir})
 	if err != nil {
-		slog.Warn("workspace configuration failed", "error", err)
+		slog.Warn("workspace configuration failed", rpcFailureAttrs(err)...)
 		return nil
 	}
 	agents, ok := translate.DecodeCustomAgents(raw)

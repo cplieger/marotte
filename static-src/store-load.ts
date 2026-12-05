@@ -33,7 +33,7 @@ import {
   setTurnOpen,
 } from "./store.js";
 import { clearTurnState } from "./turn-teardown.js";
-import { newerRun } from "./run-order.js";
+import { liveTurnID, newerRun } from "./run-order.js";
 import { framedSince, headerFrameMark } from "./header-frames.js";
 import { observeStamp } from "./subject-versions.js";
 import { mergeOpenTails } from "./open-tails.js";
@@ -904,10 +904,15 @@ function snapshotTurn(session: Session, id: string): string {
   return `${id}:${state.entries.map((e) => e.id).join(",")}|${open.join(",")}`;
 }
 
-/** The running turn's snapshot: the newest held turn with no close, "" when none runs. A repair restarts the turn's
- *  clock only when this moves, so a historical turn's repair or an unrelated window change leaves the clock, and
- *  progress in an open tail alone restarts it. */
+/** The running turn's snapshot: the server's live turn when its list names one, else the newest held turn with no
+ *  close, "" when none runs. The list decides because a newer starting prompt's turn can open beside a running wire
+ *  turn. A repair restarts the turn's clock only when this moves, so a historical turn's repair or an unrelated window
+ *  change leaves the clock, and progress in an open tail alone restarts it. */
 function snapshotRunningTurn(session: Session): string {
+  const live = session.run === undefined ? "" : liveTurnID(session.run);
+  if (live !== "") {
+    return snapshotTurn(session, live);
+  }
   for (let i = session.turn_order.length - 1; i >= 0; i--) {
     const id = session.turn_order[i];
     const state = id === undefined ? undefined : session.turns.get(id);

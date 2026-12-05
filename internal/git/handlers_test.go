@@ -21,7 +21,6 @@ import (
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/go/textsafe"
-	"github.com/cplieger/marotte/internal/logsafe"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -640,6 +639,97 @@ exit 1`)
 	}
 }
 
+// Each Git diagnostic shape logsafe's spans stop short of reaches neither a failed show's body nor its log record.
+func TestHandleShow_AFailedShowRedactsGitShapes(t *testing.T) {
+	const marker = "M4RK3R"
+	for name, stderr := range map[string]string{
+		"userinfo in a JSON member name": `echo "error: fetch failed" >&2
+echo '{"https://u:` + marker + `@host/x":1}' >&2`,
+		"a JSON line inside an open secret": `echo 'secret=[' >&2
+echo '{"v":"` + marker + `"}' >&2
+echo ']' >&2`,
+		"a query value past a quote":    `echo "fatal: https://host/r?token=a'` + marker + `&x=1" >&2`,
+		"an Authorization folded value": `printf 'Authorization: Bearer\r\n ` + marker + `\n' >&2`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			work := t.TempDir()
+			stageFakeGit(t, stderr+"\nexit 1")
+			h := newTestHandler(t, work)
+			rec := httptest.NewRecorder()
+			h.handleShow(rec, httptest.NewRequest(http.MethodGet, "/api/git/show?repo=.&path=a.txt", nil))
+			if body := rec.Body.String(); !strings.Contains(body, string(kindShowFailed)) || strings.Contains(body, marker) {
+				t.Errorf("body = %s, want show_failed without %q", body, marker)
+			}
+			if strings.Contains(logs.String(), marker) {
+				t.Errorf("log = %s, holds %q", logs.String(), marker)
+			}
+		})
+	}
+}
+
+// The clone Info log takes a query value whole, through a quote, to the next pair.
+func TestHandleClone_LogsAQuotedQueryValueRedacted(t *testing.T) {
+	const marker = "M4RK3R"
+	logs := captureLogs(t)
+	work := t.TempDir()
+	stageFakeGitExiting(t, "mkdir -p r/.git", 0)
+	h := newTestHandler(t, work)
+	body := `{"url":"https://example.com/r.git?token=a'` + marker + `&x=1"}`
+	h.handleClone(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/git/clone", strings.NewReader(body)))
+	if strings.Contains(logs.String(), marker) || !strings.Contains(logs.String(), "git clone") {
+		t.Errorf("log = %s, want the clone record without %q", logs.String(), marker)
+	}
+}
+
+// gitMarkers are independent credential markers: one in URL userinfo, one under a named token key, one in an
+// authorization header, so a route keeping any one of them fails on its own marker.
+var gitMarkers = map[string]string{
+	"userinfo": "https://alice:U53R1NF0M4RK@github.com/org/repo.git",
+	"token":    "https://github.com/org/repo.git?access_token=T0K3NM4RK&x=1",
+	"header":   "Authorization: Bearer H34D3RM4RK",
+}
+
+func assertNoGitMarker(t *testing.T, where, text string) {
+	t.Helper()
+	for _, m := range []string{"U53R1NF0M4RK", "T0K3NM4RK", "H34D3RM4RK"} {
+		if strings.Contains(text, m) {
+			t.Errorf("%s holds %q: %s", where, m, text)
+		}
+	}
+}
+
+// Every ruled route carries each marker out redacted: a command result's body, and a failed clone's final envelope
+// and log.
+func TestGitRoutes_RedactEachIndependentMarker(t *testing.T) {
+	for name, line := range gitMarkers {
+		t.Run(name+" in a command result", func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			writeCmdResult(rec, "fatal: unable to access '"+line+"': denied", errors.New("exit 128"))
+			assertNoGitMarker(t, "body", rec.Body.String())
+		})
+		t.Run(name+" in a failed clone", func(t *testing.T) {
+			prevInterval := progressInterval
+			progressInterval = 0
+			t.Cleanup(func() { progressInterval = prevInterval })
+			logs := captureLogs(t)
+			work := t.TempDir()
+			stageFakeGitExiting(t, `echo "fatal: unable to access '`+line+`': denied" >&2`, 128)
+			h := newTestHandler(t, work)
+			rec := httptest.NewRecorder()
+			h.handleClone(rec, httptest.NewRequest(http.MethodPost, "/api/git/clone",
+				strings.NewReader(`{"url":"https://github.com/cplieger/loki.git"}`)))
+			lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n")
+			last := lines[len(lines)-1]
+			if !strings.Contains(last, "unable to access") {
+				t.Errorf("final envelope = %q, want git's failure kept", last)
+			}
+			assertNoGitMarker(t, "the clone stream", rec.Body.String())
+			assertNoGitMarker(t, "the log", logs.String())
+		})
+	}
+}
+
 // TestGitExec_ScrubsInheritedEnv pins gitExec's env scrub and its cmdline -c hardening against
 // prompt hijacking and runtime gitconfig injection.
 func TestGitExec_ScrubsInheritedEnv(t *testing.T) {
@@ -720,8 +810,8 @@ func TestRedactCredentials_Idempotent(t *testing.T) {
 		"Authorization: Bearer abc",
 	}
 	for _, in := range inputs {
-		once := logsafe.Credentials(in)
-		twice := logsafe.Credentials(once)
+		once := redactCredentials(in)
+		twice := redactCredentials(once)
 		if once != twice {
 			t.Errorf("redactCredentials not idempotent: f(%q)=%q, f(f(x))=%q", in, once, twice)
 		}
@@ -1159,7 +1249,7 @@ func TestHandleClone_StreamsProgressAndAFinalEnvelope(t *testing.T) {
 	progressInterval = 0
 	t.Cleanup(func() { progressInterval = prevInterval })
 	work := t.TempDir()
-	stageFakeGitExiting(t, `echo 'Receiving objects: 42%' >&2
+	stageFakeGitExiting(t, `echo 'Receiving objects:  42% (21/50)' >&2
 mkdir -p loki/.git`, 0)
 	h := newTestHandler(t, work)
 
@@ -1193,7 +1283,7 @@ func TestHandleClone_ProgressFrameScrubsPrivateHeaders(t *testing.T) {
 	const secret = "pr0gr3sss3nt1n3l"
 	work := t.TempDir()
 	stageFakeGitExiting(t, `echo 'remote: Cookie: sid=`+secret+`' >&2
-printf '"Set-Cookie": [\n  "`+secret+`"\nReceiving objects: 7%% `+secret+`\n' >&2
+printf '"Set-Cookie": [\n  "`+secret+`"\nReceiving objects:   7%% (1/14) `+secret+`\n' >&2
 mkdir -p loki/.git`, 0)
 	h := newTestHandler(t, work)
 
@@ -1208,6 +1298,22 @@ mkdir -p loki/.git`, 0)
 	}
 	if strings.Contains(rec.Body.String(), secret) {
 		t.Errorf("stream %q leaked the cookie", rec.Body.String())
+	}
+}
+
+// A percent outside a progress record's own position, such as a masked query's `%25`, is not progress.
+func TestProgressPercent_ReadsOnlyAProgressRecord(t *testing.T) {
+	for line, want := range map[string]string{
+		"Receiving objects:  42% (21/50), 1.2 MiB | 3 MiB/s": "42%",
+		"remote: Counting objects: 100% (8/8), done.":        "100%",
+		"Resolving deltas:   7% (1/14)":                      "7%",
+		"fatal: https://host/r?token=42%25":                  "",
+		"remote: see https://host/r?token=42%25 (1/2)":       "",
+		"Receiving objects: 42%":                             "",
+	} {
+		if got := progressPercent(line); got != want {
+			t.Errorf("progressPercent(%q) = %q, want %q", line, got, want)
+		}
 	}
 }
 
@@ -2004,10 +2110,10 @@ func TestIsValidGitRef(t *testing.T) {
 func TestRedactCredentials_LongUserInfoChain(t *testing.T) {
 	in := "http://a@b@c@d@e@f@g@h@i@j@k@l@m@n@o@p@host/path"
 	want := "http://host/path"
-	if got := logsafe.Credentials(in); got != want {
-		t.Errorf("logsafe.Credentials(long chain) = %q, want %q", got, want)
+	if got := redactCredentials(in); got != want {
+		t.Errorf("redactCredentials(long chain) = %q, want %q", got, want)
 	}
-	if got := logsafe.Credentials(logsafe.Credentials(in)); got != want {
+	if got := redactCredentials(redactCredentials(in)); got != want {
 		t.Errorf("redactCredentials idempotent = %q, want %q", got, want)
 	}
 }
@@ -2015,8 +2121,8 @@ func TestRedactCredentials_LongUserInfoChain(t *testing.T) {
 func TestRedactCredentials_DeeplyChainedUserinfo(t *testing.T) {
 	in := "http://a@b@c@d@e@host/path"
 	want := "http://host/path"
-	if got := logsafe.Credentials(in); got != want {
-		t.Errorf("logsafe.Credentials(%q) = %q, want %q", in, got, want)
+	if got := redactCredentials(in); got != want {
+		t.Errorf("redactCredentials(%q) = %q, want %q", in, got, want)
 	}
 }
 
@@ -2264,14 +2370,14 @@ func FuzzRedactCredentials(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, data string) {
-		result := logsafe.Credentials(data)
-		if twice := logsafe.Credentials(result); twice != result {
+		result := redactCredentials(data)
+		if twice := redactCredentials(result); twice != result {
 			t.Errorf("redactCredentials not idempotent: f(%q)=%q, f(f(x))=%q", data, result, twice)
 		}
 		if _, rest, ok := strings.Cut(result, "://"); ok {
 			if hostPart, _, hasSlash := strings.Cut(rest, "/"); hasSlash {
 				if strings.Contains(hostPart, "@") {
-					t.Errorf("logsafe.Credentials(%q) = %q: userinfo '@' remains between :// and /", data, result)
+					t.Errorf("redactCredentials(%q) = %q: userinfo '@' remains between :// and /", data, result)
 				}
 			}
 		}
@@ -2336,7 +2442,7 @@ func BenchmarkScrubAuth(b *testing.B) {
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			for b.Loop() {
-				_ = logsafe.Credentials(tc.input)
+				_ = redactCredentials(tc.input)
 			}
 		})
 	}

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -204,12 +205,21 @@ func censusMembers(label string, raw json.RawMessage, target reflect.Type, msg s
 		if !novel {
 			continue
 		}
-		slog.Warn(msg,
-			"frame", label,
-			"field", textsafe.SanitizeSingleLineBounded(name, maxCensusNameBytes),
-			"type", kind)
+		key, val := censusField(name)
+		slog.Warn(msg, "frame", label, key, val, "type", kind)
 	}
 }
+
+// censusField is the log key and value naming an unknown field: the name when it has a field's shape; any other name
+// is a value a peer keyed an object by, which can be a header line or a credential, so only its length is logged.
+func censusField(name string) (key string, value any) {
+	if censusFieldName.MatchString(name) {
+		return "field", name
+	}
+	return "field_name_bytes", len(name)
+}
+
+var censusFieldName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 
 // declines reports whether name is one the caller deliberately does not read. Scanned, not
 // merged into the cached set, because that set is SHARED by every caller.

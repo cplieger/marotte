@@ -45,6 +45,8 @@ func TestCredentials_RedactsEveryShape(t *testing.T) {
 		{name: "query_escaped_quoted_value", in: `?token=\"S3NT1NEL\"&x=1`, want: `?token=\"[REDACTED]\"&x=1`},
 		{name: "query_backslash_value", in: `?token=\S3NT1NEL&x=1`, want: `?token=[REDACTED]&x=1`},
 		{name: "vendor_key", in: "x STRIPE_KEY=S3NT1NEL", want: "x STRIPE_KEY=[REDACTED]"},
+		{name: "json_line_inside_open_secret", in: "secret=[\n{\"v\":\"S3NT1NEL\"}\n]\nnext", want: "secret=[REDACTED]\nnext"},
+		{name: "json_line_after_closed_secret", in: "secret=[1]\n{\"token\":\"S3NT1NEL\"}", want: "secret=[REDACTED]\n{\"token\":\"[REDACTED]\"}"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

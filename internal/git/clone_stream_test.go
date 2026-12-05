@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/cplieger/marotte/internal/logsafe"
 )
 
 // TestCappedBuffer_CutsOnALineBoundarySoARedactionPatternCannotStraddleIt tests the leak class
@@ -21,7 +19,7 @@ func TestCappedBuffer_CutsOnALineBoundarySoARedactionPatternCannotStraddleIt(t *
 		t.Fatal(err)
 	}
 
-	got := logsafe.Credentials(c.String())
+	got := redactCredentials(c.String())
 	// Asserts no USERINFO survives, not the whole secret: a byte cut leaks a PREFIX of the
 	// credential.
 	if strings.Contains(got, "user:") {

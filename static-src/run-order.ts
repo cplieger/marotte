@@ -64,6 +64,19 @@ export function liveTurnState(run: RunView): RunEntryView["state"] | undefined {
   return undefined;
 }
 
+/** The turn id of the turn `runLive` finds, "" when none runs or its turn has not opened. */
+export function liveTurnID(run: RunView): string {
+  for (const e of run.entries) {
+    if (!entryLive(e)) {
+      return "";
+    }
+    if (turnKind(e)) {
+      return e.turn ?? "";
+    }
+  }
+  return "";
+}
+
 /** A row handed to kiro-cli as a steer of the running turn, answered or not: its dock row names it. */
 function handedToAgent(e: RunEntryView): boolean {
   return e.state === "offered" || e.state === "in_kas";

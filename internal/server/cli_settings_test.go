@@ -112,6 +112,20 @@ func TestReadKiroSettings_AnUnlistableDocumentFailsTheRead(t *testing.T) {
 	}
 }
 
+// A successful list printing JSON null is no document, a 502; `{}` is a document with no keys, a 200 reading each
+// key as unset.
+func TestReadKiroSettings_ANullDocumentFailsAndAnEmptyOneAnswers(t *testing.T) {
+	code, got := getKiroSettings(t, &settingsCLI{list: "null"}, "?keys=hooks.showStatus")
+	if code != http.StatusBadGateway || got != nil {
+		t.Errorf("null: status = %d, settings = %v; want 502 and none", code, got)
+	}
+
+	code, got = getKiroSettings(t, &settingsCLI{list: "{}"}, "?keys=hooks.showStatus")
+	if code != http.StatusOK || !maps.Equal(got, map[string]string{"hooks.showStatus": ""}) {
+		t.Errorf("{}: status = %d, settings = %v; want 200 and the key unset", code, got)
+	}
+}
+
 // No selection means the whole document, still in one spawn.
 func TestReadKiroSettings_AbsentKeysAnswersTheWholeAllowlist(t *testing.T) {
 	// The measured document plus a set chat.defaultModel, so the list holds every allowlisted key.

@@ -97,9 +97,10 @@ describe("per-setting save slots (static/index.html)", () => {
     for (const slot of slots()) {
       const key = slot.dataset["saveStatus"];
       expect(slot.classList.contains("settings-save-status"), `${key}: class`).toBe(true);
-      // Hidden until a write starts, or every settings panel opens with a row of empty boxes
-      // reserving space for a state nothing is in.
-      expect(slot.classList.contains("hidden"), `${key}: starts hidden`).toBe(true);
+      // Idle until a write starts: out of the layout, or every settings panel opens with a row of empty boxes
+      // reserving space for a state nothing is in, yet never display:none, so the live region is mounted.
+      expect(slot.classList.contains("sr-only"), `${key}: starts idle`).toBe(true);
+      expect(slot.classList.contains("hidden"), `${key}: never display:none`).toBe(false);
       expect(slot.getAttribute("aria-live"), `${key}: aria-live`).toBe("polite");
       expect(slot.closest(".section-title-status-row"), `${key}: title row`).not.toBeNull();
     }

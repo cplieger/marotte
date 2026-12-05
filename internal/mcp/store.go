@@ -194,9 +194,8 @@ type Store struct {
 	// identityProvider is the configured organization provider, nil when none. It and heldIdentityProvider change
 	// only on the write turn under mu.
 	identityProvider *IdentityProvider
-	// beginIdentityProviderChange deletes every stored organization session and fences it until the returned end;
-	// nil leaves them.
-	beginIdentityProviderChange func(context.Context) (func(), error)
+	// beginIdentityProviderChange fences every stored organization session for a provider change; nil leaves them.
+	beginIdentityProviderChange func() GrantChange
 	// signOutIdentityProvider ends the running engine's organization session; nil when there is none to end.
 	signOutIdentityProvider func(context.Context) error
 	// identityProviderStatus answers the organization sign-in's live status; nil serves a zero one.
@@ -328,17 +327,24 @@ func (s *Store) SetOnChange(fn func(context.Context)) {
 	s.mu.Unlock()
 }
 
-// SetIdentityProviderChange installs what deletes and fences every stored organization session, run before a save
+// GrantChange is the stored organization sign-in fenced for a provider change: no grant is read or stored until End,
+// and DeleteSessions deletes it (secretstore.IdentityProviderChange).
+type GrantChange interface {
+	DeleteSessions(ctx context.Context) error
+	End()
+}
+
+// SetIdentityProviderChange installs what fences and deletes every stored organization session, run before a save
 // that moves the grant recipient (sameGrantRecipient) or removes the provider, so no grant reaches a recipient it was
 // not issued for.
-func (s *Store) SetIdentityProviderChange(fn func(context.Context) (end func(), err error)) {
+func (s *Store) SetIdentityProviderChange(fn func() GrantChange) {
 	s.mu.Lock()
 	s.beginIdentityProviderChange = fn
 	s.mu.Unlock()
 }
 
-// SetIdentityProviderSignOut installs what ends the running engine's organization session, run after the stored one
-// is deleted and before a provider change is written: KAS keeps a live session across an in-place reload, and an
+// SetIdentityProviderSignOut installs what ends the running engine's organization session, run while the stored one
+// is fenced and before it is deleted and a provider change is written: KAS keeps a live session across an in-place reload, and an
 // endpoint-only edit would hand its token to the new endpoint.
 func (s *Store) SetIdentityProviderSignOut(fn func(context.Context) error) {
 	s.mu.Lock()

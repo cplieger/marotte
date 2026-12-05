@@ -2942,6 +2942,26 @@ func TestForwardStderr_TruncatesOneLineAndContinues(t *testing.T) {
 	}
 }
 
+// A CRLF split across the read buffer is the line's ending: a line of exactly the cap is counted at the cap and not
+// truncated, and a CR inside a longer line stays its text.
+func TestForwardStderr_ACRLFAtTheCapEndsTheLine(t *testing.T) {
+	logs := capture.Default(t)
+	b := NewEngine("/nonexistent", "/work")
+	b.lifecycleCtx = t.Context()
+	atCap := strings.Repeat("x", stderrLineCap)
+
+	b.forwardStderr(strings.NewReader(atCap + "\r\n" + atCap + "\ry\n"))
+
+	sizes := logs.AttrValuesExact("kiro-cli stderr", "bytes")
+	truncated := logs.AttrValuesExact("kiro-cli stderr", "truncated")
+	if len(sizes) != 2 || sizes[0] != strconv.Itoa(stderrLineCap) || sizes[1] != strconv.Itoa(stderrLineCap+2) {
+		t.Errorf("logged byte counts = %v, want [%d %d]", sizes, stderrLineCap, stderrLineCap+2)
+	}
+	if len(truncated) != 2 || truncated[0] != "false" || truncated[1] != "true" {
+		t.Errorf("logged truncated flags = %v, want [false true]", truncated)
+	}
+}
+
 // The operator log gets a fixed record per stderr line, never its text: a value on the line after its key and a URL
 // cut at the cap both lose what a redactor needs to recognise them.
 func TestForwardStderr_LogsNoStderrText(t *testing.T) {

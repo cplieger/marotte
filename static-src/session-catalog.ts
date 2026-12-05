@@ -61,7 +61,7 @@ export function fetchCatalog(
           setCatalogModes(d.modes);
         }
         if (d.models.length > 0 || d.models_all_hidden === true) {
-          populateModels(d.models.map(toModelInfo), d.subject?.version ?? "");
+          populateModels(d.models.map(toModelInfo), catalogStamp(d.subject));
         }
         if (d.output_styles.length > 0) {
           setCatalogOutputStyles(d.output_styles);
@@ -89,6 +89,16 @@ export function rereadRefusedCatalog(): void {
   if (catalogRefused()) {
     void fetchCatalog({ reset: true });
   }
+}
+
+/** The catalog stamp a verdict is asked at: the version qualified by the process epoch, because a restarted server
+ *  counts again from its own start and an equal counter from another process is another catalog. "" when none. */
+function catalogStamp(subject: ConfigTemplateResponse["subject"]): string {
+  const version = subject?.version ?? "";
+  if (version === "") {
+    return "";
+  }
+  return `${subject?.epoch ?? ""}/${version}`;
 }
 
 function populateModels(models: ModelInfo[], version: string): void {

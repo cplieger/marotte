@@ -15,7 +15,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/rpcerr"
 )
 
 // contextEditTimeout bounds one _kiro/session/context call.
@@ -86,7 +85,7 @@ func runContextCalls(
 			line.Message = contextCallFailed(err)
 			continue
 		}
-		line.Success, line.Message = r.Success, r.Message
+		line.Success, line.Message = r.Success, contextOutcome(subcommand, r)
 		if subcommand == marotte.SessionContextShow && r.Success {
 			res.Entries = r.Entries
 		}
@@ -96,10 +95,43 @@ func runContextCalls(
 // contextCallFailed is the line for a call that failed: KAS's own refusal, else the call's loss, after which an add
 // may still have landed.
 func contextCallFailed(err error) string {
-	if _, ok := errors.AsType[*marotte.RPCError](err); ok {
-		return "kiro-cli refused this change: " + rpcerr.Text(err)
+	if e, ok := errors.AsType[*marotte.RPCError](err); ok {
+		return fmt.Sprintf("kiro-cli refused this change (error %d).", e.Code)
 	}
 	return "kiro-cli did not answer this change, so it may not have landed. /context show lists what the chat holds."
+}
+
+// The lines of a context call KAS answered, in marotte's words.
+const (
+	contextAdded       = "Pinned to this chat's context."
+	contextAlreadyHeld = "Already pinned to this chat's context."
+	contextRemoved     = "Removed from this chat's context."
+	contextNotHeld     = "Not pinned to this chat's context, so nothing was removed."
+	contextCleared     = "Cleared this chat's pinned files."
+	contextNotFound    = "Not pinned: no file or folder is at this path."
+	contextRefused     = "kiro-cli refused this change."
+)
+
+// contextOutcome is a line's message in marotte's words: KAS's message can echo what it was sent, so it is only
+// matched against the shapes kiro-cli words, never shown.
+func contextOutcome(subcommand string, r marotte.SessionContextResult) string {
+	switch {
+	case !r.Success && strings.HasPrefix(r.Message, "Path not found"):
+		return contextNotFound
+	case !r.Success:
+		return contextRefused
+	case subcommand == marotte.SessionContextAdd && strings.HasSuffix(r.Message, " is already in context"):
+		return contextAlreadyHeld
+	case subcommand == marotte.SessionContextAdd:
+		return contextAdded
+	case subcommand == marotte.SessionContextRemove && strings.HasSuffix(r.Message, " is not in context"):
+		return contextNotHeld
+	case subcommand == marotte.SessionContextRemove:
+		return contextRemoved
+	case subcommand == marotte.SessionContextClear:
+		return contextCleared
+	}
+	return ""
 }
 
 // contextListFailed is a remove's line when the session's pins could not be listed to find the stored string.
@@ -115,7 +147,7 @@ type contextCall struct {
 
 // Lines of a remove matchStoredPaths sends nothing for.
 const (
-	contextRemoveRepeated  = "Not removed again: an earlier line of this change already names this pin."
+	contextRemoveRepeated  = "Not removed again: another line of this change already names this pin."
 	contextRemoveAmbiguous = "Not removed: this chat pins this file under more than one spelling. Name the one /context show lists."
 )
 
@@ -123,8 +155,8 @@ const (
 // removes by that exact string, and a pin added before marotte resolved paths is stored as typed. The stored strings
 // equal to a line as typed are reserved first, across the whole batch, so a later line resolving to the same file
 // never takes one an earlier line named exactly; a second line naming a reserved string is refused. A line with no
-// exact match takes the one unreserved string that resolves to its path, and is refused when several do. A path with
-// no match keeps its resolved path. It answers the calls to send, the refused lines written into res; a failed show
+// exact match takes the one unreserved string that resolves to its path, is refused when several do, and is refused
+// as a repeat when only reserved ones do. A path with no stored match keeps its resolved path. It answers the calls to send, the refused lines written into res; a failed show
 // answers false.
 func matchStoredPaths(
 	ctx context.Context, sb acpCaller, sessionID marotte.SessionID, workDir string, calls []contextCall,
@@ -155,13 +187,16 @@ func matchStoredPaths(
 		if exact[i] >= 0 {
 			continue
 		}
-		j, n := pins.pick(func(p string) bool { return workspacePath(workDir, p) == c.params.Path })
+		resolves := func(p string) bool { return workspacePath(workDir, p) == c.params.Path }
+		j, n := pins.pick(resolves)
 		switch {
 		case n > 1:
 			refused[i] = contextRemoveAmbiguous
 		case n == 1:
 			pins.claimed[j] = true
 			c.params.Path = r.Entries[j].Path
+		case pins.anyClaimed(resolves):
+			refused[i] = contextRemoveRepeated
 		}
 	}
 	sent := calls[:0:0]
@@ -179,6 +214,16 @@ func matchStoredPaths(
 type storedPins struct {
 	entries []marotte.ContextFileEntry
 	claimed []bool
+}
+
+// anyClaimed reports whether a claimed entry's stored string match accepts.
+func (s storedPins) anyClaimed(match func(string) bool) bool {
+	for j, e := range s.entries {
+		if s.claimed[j] && match(e.Path) {
+			return true
+		}
+	}
+	return false
 }
 
 // pick is the first unclaimed entry whose stored string match accepts, and how many unclaimed entries it accepts.
@@ -261,7 +306,7 @@ func sessionContext(ctx context.Context, s acpCaller, params *marotte.SessionCon
 		return r, errors.New("kiro-cli answered the context call with no result")
 	}
 	if err := json.Unmarshal(resp.Result, &r); err != nil {
-		return marotte.SessionContextResult{}, fmt.Errorf("decode the context reply %s: %w", resp.Result, err)
+		return marotte.SessionContextResult{}, fmt.Errorf("the context reply (%d bytes) is not a context result", len(resp.Result))
 	}
 	return r, nil
 }

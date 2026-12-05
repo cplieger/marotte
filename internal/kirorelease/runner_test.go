@@ -84,6 +84,48 @@ func TestRunner_Run_CapsTheOutput(t *testing.T) {
 	}
 }
 
+// A failed Run counts every byte kiro-cli wrote, past the capture cap and for a silent run alike.
+func TestRunner_Run_AFailureCountsTheBytesWritten(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	r := &Runner{Path: func() string { return sh }}
+	for name, tc := range map[string]struct {
+		script string
+		want   int
+	}{
+		"silent":    {script: "exit 3", want: 0},
+		"multiline": {script: `printf 'one\ntwo\n' 1>&2; exit 3`, want: 8},
+		"over cap":  {script: "head -c " + strconv.Itoa(outputCap+8*1024) + " /dev/zero; exit 3", want: outputCap + 8*1024},
+	} {
+		out, err := r.Run(t.Context(), "-c", tc.script)
+		if err == nil {
+			t.Fatalf("%s: Run succeeded, want exit 3", name)
+		}
+		if got := OutputBytes(err, out); got != tc.want {
+			t.Errorf("%s: OutputBytes = %d, want %d (captured %d)", name, got, tc.want, len(out))
+		}
+	}
+}
+
+// A call with no arguments logs its captured stderr under a fixed label, and does not panic.
+func TestRunner_RunStdoutCapped_AZeroArgumentCallLogsAFixedLabel(t *testing.T) {
+	dir := t.TempDir()
+	cli := filepath.Join(dir, "kiro-cli")
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\nprintf ERRLINE 1>&2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logs := captureLogs(t)
+	r := &Runner{Path: func() string { return cli }}
+	if _, _, err := r.RunStdoutCapped(t.Context(), 1024); err != nil {
+		t.Fatalf("RunStdoutCapped: %v", err)
+	}
+	if got := logs.String(); !strings.Contains(got, `command="(no verb)"`) || !strings.Contains(got, "bytes=7") {
+		t.Errorf("log = %s, want the fixed label and the stderr byte count", got)
+	}
+}
+
 // TestRunner_RunStdoutCapped_LogsCapturedStderr pins that captured stderr is logged,
 // and that an empty stderr logs nothing. Not parallel: it swaps the slog default.
 func TestRunner_RunStdoutCapped_LogsCapturedStderr(t *testing.T) {

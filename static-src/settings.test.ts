@@ -1166,11 +1166,119 @@ describe("the Default model row", () => {
     answerRead({ settings: { "chat.defaultModel": "m-h" } });
     await flush();
     await flush();
+    // The answer's own arrival judges it: the reread and the corrected label come before any further catalog event.
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+    expect(select().selectedOptions[0]?.textContent).toContain("not offered");
+
     emitBus(BUS_CATALOG_MODELS);
     await flush();
 
     expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+  });
+
+  /** A read of the saved default whose answer the test gives later. */
+  function heldRead(): (payload: unknown) => void {
+    let answer = (_: unknown): void => {
+      /* replaced below */
+    };
+    vi.mocked(apiGet).mockReturnValueOnce(
+      new Promise<unknown>((resolve) => {
+        answer = resolve;
+      }) as Promise<never>,
+    );
+    return (payload) => {
+      answer(payload);
+    };
+  }
+
+  // Catalogs landing while a read is out leave its verdict asked at an older stamp: the answer is asked again at the
+  // latest stamp, whose full list serves the hidden model.
+  it("asks again at the latest stamp when catalogs land while a read is out", async () => {
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "6");
+    const answerRead = heldRead();
+    initExperimentalToggles();
+    const reads = vi.mocked(apiGet).mock.calls.length;
+    setCatalogModels([], "7");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "8");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(0);
+    vi.mocked(apiGet).mockResolvedValue({ settings: { "chat.defaultModel": "m-h" } });
+
+    answerRead({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+    await flush();
+    await flush();
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+    expect(select().selectedOptions[0]?.textContent).toBe("m-h");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+  });
+
+  // A failed reread keeps the last good paint and leaves the stamp unjudged, so the next event at that stamp retries,
+  // within a bound.
+  it("retries a failed reread at the same stamp, a bounded number of times", async () => {
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "6");
+    answers({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+    initExperimentalToggles();
+    await flush();
+    vi.mocked(apiGet).mockResolvedValue(null);
+    const reads = vi.mocked(apiGet).mock.calls.length;
+
+    setCatalogModels([], "7");
+    for (let i = 0; i < 5; i++) {
+      emitBus(BUS_CATALOG_MODELS);
+      await flush();
+    }
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(3);
     expect(select().selectedOptions[0]?.textContent).toContain("not offered");
+    vi.mocked(apiGet).mockResolvedValue({ settings: { "chat.defaultModel": "m-h" } });
+    setCatalogModels([], "8");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(4);
+    expect(select().selectedOptions[0]?.textContent).toBe("m-h");
+  });
+
+  // A first read that failed leaves the saved default unknown, so the next catalog asks for it.
+  it("asks again on the next catalog after a failed first read", async () => {
+    vi.mocked(apiGet).mockResolvedValueOnce(null);
+    initExperimentalToggles();
+    await flush();
+    const reads = vi.mocked(apiGet).mock.calls.length;
+    vi.mocked(apiGet).mockResolvedValue({
+      settings: { "chat.defaultModel": "m-h" },
+      unavailable: ["chat.defaultModel"],
+    });
+
+    setCatalogModels([], "c/7");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBeGreaterThanOrEqual(1);
+    expect(select().selectedOptions[0]?.textContent).toContain("not offered");
+  });
+
+  // A restarted server counts its catalog from its own start: an equal counter under another epoch is another
+  // catalog, so a verdict asked under the old epoch is asked again.
+  it("asks again when an equal catalog version arrives under another epoch", async () => {
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "e1/7");
+    answers({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+    initExperimentalToggles();
+    await flush();
+    const reads = vi.mocked(apiGet).mock.calls.length;
+    vi.mocked(apiGet).mockResolvedValue({ settings: { "chat.defaultModel": "m-h" } });
+
+    setCatalogModels([], "e2/7");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+    expect(select().selectedOptions[0]?.textContent).toBe("m-h");
   });
 
   // The first list agreeing with a verdict asked before any version adopts it, so a later move asks again.

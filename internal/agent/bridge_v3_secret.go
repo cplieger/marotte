@@ -14,6 +14,7 @@ import (
 	"log/slog"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/secretstore"
 )
 
@@ -31,12 +32,13 @@ func openSecretStore(configDir string) *secretstore.Store {
 	return s
 }
 
-// IdentityProviderChange is what deletes and fences every stored organization session, nil without a secret store.
-func (rt *Runtime) IdentityProviderChange() func(context.Context) (func(), error) {
+// IdentityProviderChange is what fences every stored organization session for a provider change, nil without a secret
+// store.
+func (rt *Runtime) IdentityProviderChange() func() mcp.GrantChange {
 	if rt.inbound.secrets == nil {
 		return nil
 	}
-	return rt.inbound.secrets.BeginIdentityProviderChange
+	return func() mcp.GrantChange { return rt.inbound.secrets.BeginIdentityProviderChange() }
 }
 
 // secretKeyParams is the shape of a get/delete request: `{key}`.

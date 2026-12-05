@@ -299,7 +299,7 @@ func (s *Server) refusedModelWrite(ctx context.Context, w http.ResponseWriter, v
 // output can echo the value, so no log level gets it: the log carries the exit and the output's byte count.
 func refuseKiroSettingsWrite(w http.ResponseWriter, key string, out []byte, err error) {
 	slog.Warn("kiro-cli settings write refused", "key", logsafe.Field(key),
-		"exit", kirorelease.ExitDetail(err), "output_bytes", len(out))
+		"exit", kirorelease.ExitDetail(err), "output_bytes", kirorelease.OutputBytes(err, out))
 	httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("kiro-cli could not save "+key+"."))
 }
 

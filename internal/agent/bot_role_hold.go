@@ -168,14 +168,14 @@ func (bc *bridgeCoordinator) holdBotMemory(ctx context.Context, rec *marotte.Cha
 	switch {
 	case err == nil:
 	case params.Subcommand == marotte.SessionContextRemove:
-		slog.Warn("a Bot's session kept a memory file marotte asked it to drop", "chat_id", chatID, "error", err)
+		slog.Warn("a Bot's session kept a memory file marotte asked it to drop", rpcFailureAttrs(err, "chat_id", chatID)...)
 	default:
 		bc.warnBotMemory(ctx, chatID, err)
 	}
 }
 
 func (bc *bridgeCoordinator) warnBotMemory(ctx context.Context, chatID marotte.ChatID, err error) {
-	slog.Warn("a Bot's session opened without its memory file", "chat_id", chatID, "error", err)
+	slog.Warn("a Bot's session opened without its memory file", rpcFailureAttrs(err, "chat_id", chatID)...)
 	bc.broadcast(ctx, marotte.NewEvent(marotte.EventError, chatID, marotte.ErrorPayload{
 		Code: marotte.ErrCodeMemoryNotLoaded, Message: botMemoryNotLoaded,
 	}))
@@ -188,7 +188,7 @@ func callSessionContext(ctx context.Context, s acpCaller, params *marotte.Sessio
 		return err
 	}
 	if !r.Success {
-		return fmt.Errorf("%w: %s", errBotMemoryRefused, r.Message)
+		return fmt.Errorf("%w (its message is %d bytes)", errBotMemoryRefused, len(r.Message))
 	}
 	return nil
 }

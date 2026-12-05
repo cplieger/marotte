@@ -87,14 +87,27 @@ func (c *configStanding) scanMoved() {
 // read it requests owes its own if it fails.
 func (c *configStanding) refetchSoon() {
 	c.mu.Lock()
+	start := c.claimReadLocked()
+	c.mu.Unlock()
+	if start {
+		c.startLoop()
+	}
+}
+
+// claimReadLocked supersedes an armed retry and claims a read: true when it starts the loop, false when it queues
+// behind the read in flight. Caller holds mu.
+func (c *configStanding) claimReadLocked() bool {
 	c.cancelRetryLocked()
 	if c.running {
 		c.again = true
-		c.mu.Unlock()
-		return
+		return false
 	}
 	c.running = true
-	c.mu.Unlock()
+	return true
+}
+
+// startLoop runs the loop claimReadLocked claimed, releasing the claim when the runtime is draining.
+func (c *configStanding) startLoop() {
 	if !c.lifetime.goUnlessDraining(c.refetchLoop) {
 		c.mu.Lock()
 		c.running = false
@@ -111,12 +124,12 @@ func (c *configStanding) refetchLoop() {
 			c.retry = 0
 		}
 		if !c.again || ctx.Err() != nil {
+			// Armed under the lock that ends the loop, so a read requested after it supersedes the retry.
 			c.running = false
-			delay, owed := c.nextRetryLocked(landed)
-			c.mu.Unlock()
-			if owed && ctx.Err() == nil {
-				c.armRetry(delay)
+			if delay, owed := c.nextRetryLocked(landed); owed && ctx.Err() == nil {
+				c.armRetryLocked(delay)
 			}
+			c.mu.Unlock()
 			return
 		}
 		c.again = false
@@ -124,20 +137,19 @@ func (c *configStanding) refetchLoop() {
 	}
 }
 
-// armRetry arms the owed retry after delay, unless a read requested meanwhile superseded it.
-func (c *configStanding) armRetry(delay time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.running || c.retryTimer != nil {
+// armRetryLocked arms the owed retry after delay. Its firing checks its generation and claims the read in one critical
+// section, so a read requested in between either retired it or queues behind it. Caller holds mu.
+func (c *configStanding) armRetryLocked(delay time.Duration) {
+	if c.retryTimer != nil {
 		return
 	}
 	gen := c.retryGen
 	c.retryTimer = c.lifetime.afterUnlessDraining(delay, func() {
 		c.mu.Lock()
-		current := gen == c.retryGen
+		start := gen == c.retryGen && c.claimReadLocked()
 		c.mu.Unlock()
-		if current {
-			c.refetchSoon()
+		if start {
+			c.startLoop()
 		}
 	})
 }
@@ -183,7 +195,7 @@ func (c *configStanding) refetch(ctx context.Context) bool {
 	raw, err := c.fetch(ctx)
 	if err != nil {
 		keepScan()
-		slog.Warn("configuration standing: the workspace read failed; the previous standing stands", "error", err)
+		slog.Warn("configuration standing: the workspace read failed; the previous standing stands", rpcFailureAttrs(err)...)
 		return false
 	}
 	next, ok := translate.DecodeConfigurationStanding(raw)

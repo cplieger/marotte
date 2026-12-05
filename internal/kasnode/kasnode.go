@@ -19,8 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -31,6 +29,8 @@ const (
 	LaunchVar = "MAROTTE_KAS_NODE"
 	// HeapLimitVar carries the JavaScript heap limit in MiB to the launcher, which puts it on node's argv.
 	HeapLimitVar = "MAROTTE_KAS_NODE_HEAP_MIB"
+	// CacheVar carries the compile cache folder PrepareCompileCache made to the launcher; unset turns the cache off.
+	CacheVar = "MAROTTE_KAS_NODE_CACHE"
 )
 
 // ValidatedNodeVersion is the Node.js Flags were measured on, the one kiro-cli 2.37.1 and 3.0.0 bundle. A kiro-cli bump that
@@ -61,13 +61,16 @@ func HeapLimitArg(mib int) string {
 // spawns (a nested kiro-cli in a shell command) starts marotte as its node or inherits the engine's heap limit or
 // compile cache.
 func launch(environ, args []string) (node string, argv, env []string, err error) {
-	heap, heapSet := "", false
+	heap, heapSet, cache := "", false, ""
 	for _, kv := range environ {
 		if v, ok := strings.CutPrefix(kv, LaunchVar+"="); ok {
 			node = v
 		}
 		if v, ok := strings.CutPrefix(kv, HeapLimitVar+"="); ok {
 			heap, heapSet = v, true
+		}
+		if v, ok := strings.CutPrefix(kv, CacheVar+"="); ok {
+			cache = v
 		}
 	}
 	if node == "" {
@@ -81,10 +84,10 @@ func launch(environ, args []string) (node string, argv, env []string, err error)
 		}
 		argv = append(argv, HeapLimitArg(mib))
 	}
-	argv = append(argv, "--import", compileCachePreload(compileCacheFolder(environ, os.Geteuid())))
+	argv = append(argv, "--import", compileCachePreload(cache, cache != "" && privateDir(cache, os.Geteuid())))
 	env = slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
 		return strings.HasPrefix(kv, LaunchVar+"=") || strings.HasPrefix(kv, NodePathVar+"=") ||
-			strings.HasPrefix(kv, HeapLimitVar+"=")
+			strings.HasPrefix(kv, HeapLimitVar+"=") || strings.HasPrefix(kv, CacheVar+"=")
 	})
 	if len(args) > 1 {
 		argv = append(argv, args[1:]...)
@@ -92,114 +95,40 @@ func launch(environ, args []string) (node string, argv, env []string, err error)
 	return node, argv, env, nil
 }
 
-// The folder KAS's own standalone launcher picks, and the global KAS's startup reads to log kas.server.compile_cache
-// (only kind and reason). internal/kascap's TestBundleReadsTheLauncherCompileCacheRecord fails a kiro-cli bump that
-// stops reading it.
-const (
-	compileCacheDirPrefix    = "kiro-agent-compile-cache-"
-	compileCacheRecordSymbol = "kiro.agent.standaloneLauncher.compileCache"
-)
+// compileCacheRecordSymbol is the global KAS's startup reads to log kas.server.compile_cache (only kind and reason).
+// internal/kascap's TestBundleReadsTheLauncherCompileCacheRecord fails a kiro-cli bump that stops reading it.
+const compileCacheRecordSymbol = "kiro.agent.standaloneLauncher.compileCache"
 
-// compileCacheFolder returns <TMPDIR's real path, else /tmp's>/kiro-agent-compile-cache-<euid>, created 0700 when
-// missing, and whether node may use it: a real directory, not a symlink, owned by euid and writable by no one else,
-// under ancestors no other account can rename (trustedDir), since node runs whatever compiled code it finds there.
-// The folder is named under the resolved path: a symlink in TMPDIR is never checked, and its owner could repoint it
-// between the check and node's open. The walk goes down from the root through held, no-follow descriptors and makes
-// and judges the folder relative to its judged parent, so every check describes one tree; the path is then resolved
-// once more and must name the folder judged. An unresolvable TMPDIR answers its unresolved folder, refused.
-func compileCacheFolder(environ []string, euid int) (string, bool) {
-	tmp := "/tmp"
-	for _, kv := range environ {
-		if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok && v != "" {
-			tmp = v
-			break
-		}
+// compileCacheDirName is the compile cache folder's name under marotte's state directory.
+const compileCacheDirName = "kas-compile-cache"
+
+// PrepareCompileCache makes the compile cache folder under stateDir, marotte's own state directory, and returns it,
+// or why the cache stays off. Node runs whatever compiled code it finds there, so the folder lives only where marotte
+// is the sole writer, never in a shared directory such as /tmp, and must be a real 0700 folder euid owns.
+func PrepareCompileCache(stateDir string) (string, error) {
+	if !filepath.IsAbs(stateDir) {
+		return "", fmt.Errorf("the state directory %q is not absolute", stateDir)
 	}
-	name := compileCacheDirPrefix + strconv.Itoa(euid)
-	resolved, err := filepath.EvalSymlinks(tmp)
-	if err == nil {
-		resolved, err = filepath.Abs(resolved)
+	dir := filepath.Join(stateDir, compileCacheDirName)
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", err
 	}
-	if err != nil {
-		return filepath.Join(tmp, name), false
+	if !privateDir(dir, os.Geteuid()) {
+		return "", fmt.Errorf("%s is not a folder only this account can write", dir)
 	}
-	dir := filepath.Join(resolved, name)
-	parent, ok := openTrustedAncestry(resolved, euid)
-	if !ok {
-		return dir, false
-	}
-	defer unix.Close(parent)
-	afterAncestryCheck()
-	_ = unix.Mkdirat(parent, name, 0o700) // an existing folder is judged below like a new one
-	leaf, ok := openDir(parent, name)
-	if !ok {
-		return dir, false
-	}
-	defer unix.Close(leaf)
-	var st unix.Stat_t
-	if unix.Fstat(leaf, &st) != nil || int(st.Uid) != euid || st.Mode&0o022 != 0 {
-		return dir, false
-	}
-	afterLeafCheck()
-	var named unix.Stat_t
-	if unix.Lstat(dir, &named) != nil || named.Dev != st.Dev || named.Ino != st.Ino {
-		return dir, false
-	}
-	return dir, true
+	return dir, nil
 }
 
-// afterAncestryCheck runs once the ancestry is judged and held, afterLeafCheck once the folder is; a test swaps a
-// directory at each.
-var (
-	afterAncestryCheck = func() {}
-	afterLeafCheck     = func() {}
-)
-
-// openTrustedAncestry walks the absolute, symlink-free path dir down from the root, holding each directory by an
-// O_PATH, no-follow descriptor, and answers dir's descriptor when every directory passes trustedDir.
-func openTrustedAncestry(dir string, euid int) (int, bool) {
-	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return -1, false
-	}
-	if !trustedDir(fd, euid) {
-		unix.Close(fd)
-		return -1, false
-	}
-	for name := range strings.SplitSeq(strings.Trim(dir, "/"), "/") {
-		if name == "" {
-			continue
-		}
-		next, ok := openDir(fd, name)
-		unix.Close(fd)
-		if !ok || !trustedDir(next, euid) {
-			if ok {
-				unix.Close(next)
-			}
-			return -1, false
-		}
-		fd = next
-	}
-	return fd, true
-}
-
-// openDir opens the directory name in parent without following a symlink.
-func openDir(parent int, name string) (int, bool) {
-	fd, err := unix.Openat(parent, name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	return fd, err == nil
-}
-
-// trustedDir reports whether the directory fd holds is owned by root or euid and, when another account may write
-// it, sticky: otherwise that account can rename a path component between the check and node's open.
-func trustedDir(fd, euid int) bool {
-	var st unix.Stat_t
-	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+// privateDir reports whether dir is a directory, not a symlink, that euid owns and no other account can write.
+func privateDir(dir string, euid int) bool {
+	var st syscall.Stat_t
+	if syscall.Lstat(dir, &st) != nil {
 		return false
 	}
-	return (st.Uid == 0 || int(st.Uid) == euid) && (st.Mode&0o022 == 0 || st.Mode&unix.S_ISVTX != 0)
+	return st.Mode&syscall.S_IFMT == syscall.S_IFDIR && int(st.Uid) == euid && st.Mode&0o022 == 0
 }
 
-// compileCachePreload is the `--import` module that turns on Node's compile cache in dir, or records the refusal.
+// compileCachePreload is the `--import` module that turns on Node's compile cache in dir, or records it off.
 // module.enableCompileCache affects only the calling process, so nothing the engine spawns inherits the cache, and an
 // operator's NODE_COMPILE_CACHE or NODE_DISABLE_COMPILE_CACHE wins: the call answers ALREADY_ENABLED or DISABLED.
 func compileCachePreload(dir string, ok bool) string {
@@ -207,6 +136,9 @@ func compileCachePreload(dir string, ok bool) string {
 	quotedDir, _ := json.Marshal(dir)
 	quotedSymbol, _ := json.Marshal(compileCacheRecordSymbol)
 	src := fmt.Sprintf(`Reflect.set(globalThis, Symbol.for(%s), {kind: "refused", directory: %s});`, quotedSymbol, quotedDir)
+	if dir == "" {
+		src = fmt.Sprintf(`Reflect.set(globalThis, Symbol.for(%s), {kind: "unavailable"});`, quotedSymbol)
+	}
 	if ok {
 		src = fmt.Sprintf(`import * as m from "node:module";
 const dir = %s;

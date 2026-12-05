@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -425,7 +425,7 @@ func TestLoad_AnOversizedRecordKeepsTheOrganizationSignIn(t *testing.T) {
 	dir, kas := seedStoreDir(t, record, `{"mcpServers":{}}`)
 	s := openSeeded(t, dir, kas)
 	deleted := 0
-	s.SetIdentityProviderChange(func(context.Context) (func(), error) { deleted++; return func() {}, nil })
+	s.SetIdentityProviderChange(func() GrantChange { deleted++; return fakeGrant{} })
 
 	if _, err := s.putIdentityProvider(t.Context(), acme()); !errors.Is(err, errRecordOversized) {
 		t.Errorf("putIdentityProvider = %v, want errRecordOversized", err)
@@ -438,6 +438,36 @@ func TestLoad_AnOversizedRecordKeepsTheOrganizationSignIn(t *testing.T) {
 	}
 	if deleted != 0 {
 		t.Errorf("the stored sign-in was deleted %d times, want none", deleted)
+	}
+}
+
+// A save whose KAS rendering would pass the cap, with KAS's own keys filling the file, is refused before marotte's
+// record is written: a crash between the two writes must never leave a record the next boot cannot render.
+func TestPersist_RendersKASBeforeTheRecordWrite(t *testing.T) {
+	s, kas := newIsolatedStore(t)
+	if _, err := s.Create(t.Context(), &Server{Transport: TransportStdio, Name: "first", Command: "c", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	doc := readKAS(t, kas)
+	cur, _ := json.Marshal(doc)
+	pad := kasFileMaxBytes - len(cur) - 64
+	doc["foreign"] = json.RawMessage(strconv.Quote(strings.Repeat("f", pad)))
+	data, _ := json.Marshal(doc)
+	if err := os.WriteFile(kas, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = s.Create(t.Context(), &Server{Transport: TransportStdio, Name: "second", Command: "c", Args: []string{strings.Repeat("a", argMax)}, Enabled: true})
+
+	if !errors.Is(err, errRecordTooLarge) {
+		t.Fatalf("Create = %v, want errRecordTooLarge", err)
+	}
+	if after, err := os.Stat(s.path); err != nil || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("the record was rewritten before the KAS rendering was checked: %v", err)
 	}
 }
 

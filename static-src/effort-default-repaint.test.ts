@@ -12,7 +12,6 @@ import { setCatalogModels } from "./model-list.js";
 import type { Session } from "./types.js";
 
 const mocks = vi.hoisted(() => ({
-  updateContextBar: vi.fn(),
   syncSettings: vi.fn(),
   onExpand: { fn: null as null | (() => void) },
 }));
@@ -26,7 +25,6 @@ vi.mock("./bus.js", () =>
     BUS_CATALOG_MODELS: "catalog:models",
   }),
 );
-vi.mock("./status.js", () => ({ updateContextBar: mocks.updateContextBar }));
 vi.mock("./settings.js", () => ({
   syncSettings: mocks.syncSettings,
   adoptThemeFromSettings: vi.fn(),
@@ -106,9 +104,15 @@ function session(): Session {
   };
 }
 
-function lastEffort(): string {
-  const calls = mocks.updateContextBar.mock.calls;
-  return String((calls[calls.length - 1]?.[0] as Record<string, unknown> | undefined)?.["effort"]);
+/** The real context bar paints on its next frame: wait for the pill to name level, in its text and in the button's
+ *  accessible name. */
+async function pillShows(level: string): Promise<void> {
+  await vi.waitFor(() => {
+    expect(document.getElementById("ctx-effort-pill")?.textContent).toBe(`· ${level}`);
+  });
+  expect(document.getElementById("switch-model-btn")?.getAttribute("aria-label")).toBe(
+    `Switch model, currently m1 at ${level} reasoning effort`,
+  );
 }
 
 function slider(): HTMLElement {
@@ -127,11 +131,17 @@ async function savedElsewhere(level: string): Promise<void> {
 }
 
 beforeAll(() => {
-  const pill = document.createElement("button");
-  pill.id = "switch-model-btn";
-  const card = document.createElement("div");
-  card.id = "model-switch-list";
-  document.body.append(pill, card);
+  // The context bar's own elements, as index.html mounts them, so the real renderer paints the pill.
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<button id="context-indicator"><span id="context-label"></span></button>
+     <span id="ctx-tokens"></span><span id="ctx-credits"></span><span id="ctx-turns"></span>
+     <span id="ctx-last-turn"></span><span id="ctx-entries"></span><span id="ctx-tools"></span>
+     <span id="ctx-compact-row"><span id="ctx-compact-at"></span></span>
+     <span id="ctx-metering" class="hidden" role="group"></span>
+     <button id="switch-model-btn"><span id="ctx-model-pill"></span><span id="ctx-effort-pill" class="hidden"></span></button>
+     <div id="model-switch-list"></div>`,
+  );
   setCatalogModels([
     {
       model_id: "m1",
@@ -155,11 +165,11 @@ describe("a saved effort level adopted from elsewhere", () => {
     });
     mocks.onExpand.fn?.();
     await savedElsewhere("low");
-    expect(lastEffort()).toMatch(/low/i);
+    await pillShows("low");
 
     await savedElsewhere("high");
 
-    expect(lastEffort()).toMatch(/high/i);
+    await pillShows("high");
     expect(slider().getAttribute("aria-valuetext")).toMatch(/high/i);
     stop();
   });

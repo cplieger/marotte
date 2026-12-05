@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/url"
 	"slices"
@@ -131,12 +132,18 @@ const kiroSettingsCommand = "settings"
 // settingsListArgs reads every kiro-cli setting in ONE invocation (one flat JSON object).
 var settingsListArgs = []string{kiroSettingsCommand, "list", "--format", "json"}
 
+// errSettingsListNotObject is a settings list that decoded to JSON null: no document, where `{}` is one with no keys.
+var errSettingsListNotObject = errors.New("settings list is not a JSON object")
+
 // parseKiroSettingsList maps the settings-list document to string values, keeping only
 // allowlisted keys.
 func parseKiroSettingsList(raw []byte) (map[string]string, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, err
+	}
+	if obj == nil {
+		return nil, errSettingsListNotObject
 	}
 	out := make(map[string]string, len(allowedKiroSettings))
 	for k, v := range obj {

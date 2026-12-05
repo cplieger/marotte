@@ -229,7 +229,7 @@ type effortDefaultsWriter struct {
 type effortSave int
 
 const (
-	// effortSaveSkipped: no kiro-cli to write with, or no level to save.
+	// effortSaveSkipped: no writer is wired, as in a runtime built without one.
 	effortSaveSkipped effortSave = iota
 	// effortSaveUnchanged: the saved map already held the level.
 	effortSaveUnchanged
@@ -237,14 +237,19 @@ const (
 	effortSaveWritten
 	// effortSaveChatOnly: the model names no effort path to save under, so only the chat took the level.
 	effortSaveChatOnly
-	// effortSaveFailed: the saved map could not be read or kiro-cli refused the write; only the chat took the level.
+	// effortSaveFailed: kiro-cli is not installed, the saved map could not be read or kiro-cli refused the write; only
+	// the chat took the level.
 	effortSaveFailed
 )
 
 // remember saves pick and answers how the save ended. A failure logs, and the caller tells the user.
 func (w *effortDefaultsWriter) remember(ctx context.Context, fields modelDefaultsFields, pick *effortPick) effortSave {
-	if w == nil || w.run == nil || w.path == nil || w.path() == "" {
+	if w == nil || w.run == nil || w.path == nil {
 		return effortSaveSkipped
+	}
+	if w.path() == "" {
+		slog.Warn("effort default not saved: kiro-cli is not installed", "model", pick.model, "level", pick.level)
+		return effortSaveFailed
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -280,7 +285,7 @@ func (w *effortDefaultsWriter) remember(ctx context.Context, fields modelDefault
 	defer cancel()
 	if out, err := w.run.Run(ctx, "settings", "--global", kiroModelDefaultsKey, string(value)); err != nil {
 		slog.Warn("effort default not saved", "model", pick.model, "level", pick.level,
-			"exit", kirorelease.ExitDetail(err), "output_bytes", len(out))
+			"exit", kirorelease.ExitDetail(err), "output_bytes", kirorelease.OutputBytes(err, out))
 		return effortSaveFailed
 	}
 	return effortSaveWritten

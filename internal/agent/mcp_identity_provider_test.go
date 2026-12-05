@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -244,6 +246,78 @@ func TestMCPIdentityProviderSignOut(t *testing.T) {
 	if code := postIDP(h.mcpRegistry.handleIdentityProviderSignOut); code != http.StatusBadGateway {
 		t.Errorf("refused sign-out = %d, want 502", code)
 	}
+}
+
+// A refused sign-out answers the classified error and logs one record with the RPC code and size, never the engine's
+// text.
+func TestSignOutOrganization_ARefusalLogsNoEngineText(t *testing.T) {
+	h, _, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	joinInflight(h)
+	lane := fakeSourceOf(t, h).lane
+	lane.setCallRPCErr(methodKiroMCPIdPSignOut, &marotte.RPCError{Code: -32603, Message: "x-api-key: M4RK3R"})
+	logs := captureLogs(t)
+
+	err := h.SignOutOrganization(t.Context())
+
+	if !errors.Is(err, errOrgSignOutFailed) || strings.Contains(err.Error(), "M4RK3R") {
+		t.Errorf("SignOutOrganization = %v, want errOrgSignOutFailed with no engine text", err)
+	}
+	out := logs.String()
+	if strings.Contains(out, "M4RK3R") || strings.Count(out, "organization sign-out") != 1 || !strings.Contains(out, `"rpc_code":-32603`) {
+		t.Errorf("log = %s, want one sign-out record with the RPC code and no engine text", out)
+	}
+}
+
+// A sign-out during a restart's drain waits it out: a cancelled restart takes the sign-out on the engine that stays,
+// and an engine that exits ends its session, which is no engine to sign out.
+func TestSignOutDoor_WaitsOutARestartDrain(t *testing.T) {
+	drain := func(o *engineOwner) {
+		o.mu.Lock()
+		o.state = marotte.EngineRestarting
+		o.ready = make(chan struct{})
+		o.mu.Unlock()
+	}
+	wait := func(t *testing.T, reg *mcpRegistry) <-chan error {
+		t.Helper()
+		got := make(chan error, 1)
+		go func() {
+			_, release, err := reg.signOutDoor(t.Context())
+			if release != nil {
+				release()
+			}
+			got <- err
+		}()
+		select {
+		case err := <-got:
+			t.Fatalf("signOutDoor answered %v while the engine drained, want it to wait", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		return got
+	}
+	t.Run("a cancelled restart", func(t *testing.T) {
+		o, _, _ := heldOwner(t)
+		reg := &mcpRegistry{engine: o}
+		drain(o)
+		got := wait(t, reg)
+		o.cancelRestart()
+		if err := <-got; err != nil {
+			t.Errorf("signOutDoor after the restart was cancelled = %v, want a door on the kept engine", err)
+		}
+	})
+	t.Run("an engine that exits", func(t *testing.T) {
+		o, _, _ := heldOwner(t)
+		reg := &mcpRegistry{engine: o}
+		drain(o)
+		got := wait(t, reg)
+		o.mu.Lock()
+		o.engine = nil
+		close(o.retired)
+		o.mu.Unlock()
+		if err := <-got; !errors.Is(err, errMCPResetNoEngine) {
+			t.Errorf("signOutDoor after the exit = %v, want errMCPResetNoEngine", err)
+		}
+	})
 }
 
 // identityProviderPage is KAS's openExternalUrl for the organization's page, the flag its two callers set.

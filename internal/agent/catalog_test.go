@@ -46,6 +46,29 @@ func TestCatalog_AnAllHiddenAdvertisementIsInstalled(t *testing.T) {
 	}
 }
 
+// Before any live list the template is the entitlement: a template response gaining a hidden model moves the
+// version, an equal one does not, and each answer carries the stamp of the list it installed.
+func TestCatalog_ATemplateChangeMovesTheVersionBeforeALiveList(t *testing.T) {
+	t.Parallel()
+	c := &catalog{}
+	_, _, first, _ := c.templateStamped([]marotte.SessionModel{{ID: "a"}})
+	_, _, same, _ := c.templateStamped([]marotte.SessionModel{{ID: "a"}})
+	if same.Version != first.Version {
+		t.Errorf("an equal template moved the version %q to %q", first.Version, same.Version)
+	}
+	_, _, moved, live := c.templateStamped([]marotte.SessionModel{{ID: "a"}, {ID: "h", Description: "[Legacy] h"}})
+	if live || moved.Version == first.Version {
+		t.Errorf("a template gaining a hidden model: version %q, was %q, live %v; want a moved version", moved.Version, first.Version, live)
+	}
+
+	c.SetModels([]marotte.SessionModel{{ID: "a"}})
+	_, _, liveStamp, _ := c.liveStamped()
+	_, _, after, _ := c.templateStamped([]marotte.SessionModel{{ID: "b"}})
+	if after.Version != liveStamp.Version {
+		t.Errorf("a template change under a live list moved the version %q to %q", liveStamp.Version, after.Version)
+	}
+}
+
 // A hidden model joining the advertisement moves the catalog version though the picker list is unchanged: it
 // moves the entitlement Settings judges a saved model by.
 func TestCatalog_AHiddenModelAloneMovesTheVersion(t *testing.T) {

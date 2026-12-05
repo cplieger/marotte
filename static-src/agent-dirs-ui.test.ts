@@ -79,7 +79,7 @@ function add(value: string): void {
 beforeEach(() => {
   vi.clearAllMocks();
   document.body.innerHTML = `
-    <span class="settings-save-status hidden" data-save-status="additional_directories"></span>
+    <span class="settings-save-status sr-only" data-save-status="additional_directories" aria-live="polite"></span>
     <div id="agent-dirs-chips"></div>
     <ul id="agent-dirs-refused" class="hidden"></ul>
     <p id="agent-dirs-empty-hint" class="hidden"></p>`;

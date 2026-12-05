@@ -557,6 +557,74 @@ describe("the capture", () => {
     expect(await readBootSnapshot()).toBeNull();
   });
 
+  /** Holds version 1 open from an older tab, so this page's upgrade blocks until the returned connection closes. */
+  async function olderTabHoldsTheStore(): Promise<IDBDatabase> {
+    _resetForTest();
+    await new Promise<void>((resolve, reject) => {
+      const del = indexedDB.deleteDatabase(DB_NAME);
+      del.onsuccess = () => {
+        resolve();
+      };
+      del.onerror = () => {
+        reject(new Error("delete failed"));
+      };
+    });
+    return new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        req.result.createObjectStore(STORE_NAME);
+      };
+      req.onsuccess = () => {
+        resolve(req.result);
+      };
+      req.onerror = () => {
+        reject(new Error("open failed"));
+      };
+    });
+  }
+
+  // Flushes while an older tab blocks the upgrade keep no projection each: one write lands once it lets go, the
+  // newest state's.
+  it("writes once, the newest projection, after a blocked upgrade clears", async () => {
+    const v1 = await olderTabHoldsTheStore();
+    m.openTabSubjects.mockReturnValue([chatTab("t1", "c1"), chatTab("t2", "c2")]);
+    setSessions([session("c1", "One"), session("c2", "Two")]);
+    settledTurn("c1", "turn-1", 1);
+    settledTurn("c2", "turn-1", 1);
+    const put = vi.spyOn(IDBObjectStore.prototype, "put");
+    startBootSnapshot();
+    for (const id of ["c1", "c2", "c1", "c2"]) {
+      setActive(id);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+
+    v1.close();
+    await vi.waitFor(() => expect(put).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(put).toHaveBeenCalledTimes(1);
+    expect((put.mock.calls[0]?.[0] as BootSnapshot).window?.chat_id).toBe("c2");
+    put.mockRestore();
+  });
+
+  // A sign-out while the write waits on a blocked upgrade drops it: nothing is written once the older tab lets go.
+  it("drops a write waiting on a blocked upgrade at a sign-out", async () => {
+    const v1 = await olderTabHoldsTheStore();
+    oneOpenChat();
+    const put = vi.spyOn(IDBObjectStore.prototype, "put");
+    startBootSnapshot();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const cleared = clearBootSnapshot();
+    v1.close();
+    await cleared;
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(put).not.toHaveBeenCalled();
+    expect(await readBootSnapshot()).toBeNull();
+    put.mockRestore();
+  });
+
   it("does not resurrect the record when the page hides after a sign-out", async () => {
     oneOpenChat();
     startBootSnapshot();

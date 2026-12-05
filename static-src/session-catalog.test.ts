@@ -167,6 +167,18 @@ describe("the one catalog reader", () => {
     expect(mockSetCatalogModels).toHaveBeenCalledWith([], "");
   });
 
+  // A restarted server counts its catalog from its own start, so the stamp carries the epoch beside the version.
+  it("stamps the model list with the epoch and the version", async () => {
+    reply = catalog({
+      models_all_hidden: true,
+      subject: { kind: "catalog", ref: "", version: "7", epoch: "e2" },
+    });
+
+    await fetchCatalog();
+
+    expect(mockSetCatalogModels).toHaveBeenCalledWith([], "e2/7");
+  });
+
   it("hands the served output styles to the Settings select, and never an empty list", async () => {
     const styles = [{ id: "learning", name: "Learning", description: "Leaves code for you." }];
     reply = catalog({ output_styles: styles });

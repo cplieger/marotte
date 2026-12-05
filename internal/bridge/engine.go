@@ -150,8 +150,10 @@ type Engine struct {
 	exitReason exitReason
 	workDir    string
 	cliPath    string
-	extraArgs  []string
-	authArgs   []string
+	// stateDir is EngineOpts.StateDir, where the launcher keeps Node's compile cache.
+	stateDir  string
+	extraArgs []string
+	authArgs  []string
 	// extraEnv is appended to the engine's environment so the active install directory leads PATH. Empty leaves the
 	// screened inherited env.
 	extraEnv []string
@@ -335,6 +337,7 @@ func (e *Engine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	e.heapMiB = o.HeapMiB
 	e.debugLogs = o.DebugLogs
 	e.highThroughput = o.HighThroughput
+	e.stateDir = o.StateDir
 	e.spawn = kascap.EngineSpawn{
 		InfraSafety:              o.Features.InfraSafety,
 		AutoRouting:              o.Features.AutoRouting,

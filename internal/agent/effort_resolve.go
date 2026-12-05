@@ -161,7 +161,7 @@ func (d *effortDecision) landOn(c *marotte.Chat) {
 	c.PendingModel, c.PendingEffort = "", ""
 	c.Effort = d.pref
 	if d.thinkingOn {
-		c.Thinking = marotte.ThinkingOn
+		c.PickThinking(marotte.ThinkingOn)
 	}
 }
 

@@ -38,8 +38,9 @@ export function getCachedModels(): ModelInfo[] {
   return models;
 }
 
-/** The `catalog` stamp's version the list came with, "" when none. It moves when the account's served models do,
- *  hidden ones included, so a verdict judged on hidden models knows to ask again when the list alone does not move. */
+/** The `catalog` stamp the list came with, epoch and version, "" when none. It moves when the account's served
+ *  models do, hidden ones included, so a verdict judged on hidden models knows to ask again when the list alone does
+ *  not move. */
 let modelsVersion = "";
 
 export function setCatalogModels(next: ModelInfo[], version = ""): void {

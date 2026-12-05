@@ -16,6 +16,7 @@ vi.mock("./icons.js", () => ({
 }));
 
 import { showSaving, showSaved, showError, _resetForTest } from "./save-indicator.js";
+import indexHtml from "../static/index.html?raw";
 
 /** Mount one slot per key; the returned lookup throws on a key it did not mount, so a renamed
  *  key in a test fails there rather than silently asserting on nothing. */
@@ -23,7 +24,8 @@ function mountSlots(...keys: string[]): (key: string) => HTMLElement {
   const byKey = new Map<string, HTMLElement>();
   for (const key of keys) {
     const slot = document.createElement("span");
-    slot.className = "settings-save-status hidden";
+    slot.className = "settings-save-status sr-only";
+    slot.setAttribute("aria-live", "polite");
     slot.dataset["saveStatus"] = key;
     document.body.append(slot);
     byKey.set(key, slot);
@@ -73,7 +75,7 @@ describe("save-indicator", () => {
 
   it("serves one slot that names several keys", () => {
     const shared = document.createElement("span");
-    shared.className = "settings-save-status hidden";
+    shared.className = "settings-save-status sr-only";
     shared.dataset["saveStatus"] = "chat_retention_days chat_retention_forever";
     document.body.append(shared);
 
@@ -105,10 +107,7 @@ describe("save-indicator", () => {
     const slot = mountSlots("chat.defaultModel");
 
     showSaving("chat.defaultModel");
-    // Revealed from hidden, the live region is shown empty first, so its words are announced as a change.
-    expect(slot("chat.defaultModel").classList.contains("hidden")).toBe(false);
-    expect(slot("chat.defaultModel").textContent).toBe("");
-    vi.advanceTimersByTime(100);
+    expect(slot("chat.defaultModel").classList.contains("sr-only")).toBe(false);
     expect(slot("chat.defaultModel").textContent).toBe("Saving");
     showError("chat.defaultModel", "This account is not offered the model m-x.");
     expect(slot("chat.defaultModel").textContent).toBe(
@@ -116,21 +115,41 @@ describe("save-indicator", () => {
     );
     showSaving("chat.defaultModel");
     showSaved("chat.defaultModel");
-    vi.advanceTimersByTime(2_000);
     expect(slot("chat.defaultModel").textContent).toBe("Saved");
   });
 
-  // A write refused before the revealed region could announce anything still has its reason announced, in the span on
-  // screen, and the superseded "Saving" never lands.
-  it("announces a refusal that settles inside the reveal's delay", () => {
+  // The live region is in the accessibility tree before any write: idle, it is empty and only visually hidden, so a
+  // refusal landing at once is a change to a mounted region, and going idle again empties it.
+  it("keeps an empty live region mounted while idle", () => {
     const slot = mountSlots("chat.defaultModel")("chat.defaultModel");
+    expect(slot.classList.contains("hidden")).toBe(false);
+    expect(slot.textContent).toBe("");
+
+    showError("chat.defaultModel", "This account is not offered the model m-x.");
+    expect(slot.textContent).toBe("This account is not offered the model m-x.");
+
+    vi.advanceTimersByTime(2_400 + 400);
+    expect(slot.classList.contains("sr-only")).toBe(true);
+    expect(slot.classList.contains("hidden")).toBe(false);
+    expect(slot.textContent).toBe("");
+  });
+
+  // The Default model row as index.html ships it: a write refused at once lands its reason in the row's mounted live
+  // region in the same task, with no reveal in between.
+  it("announces an immediate refusal in the shipped Default model row", () => {
+    const host = document.createElement("div");
+    host.innerHTML = indexHtml;
+    const row = host.querySelector("#default-model-row");
+    expect(row).not.toBeNull();
+    document.body.append(row as Element);
+    const slot = document.querySelector<HTMLElement>('[data-save-status="chat.defaultModel"]');
+    expect(slot?.getAttribute("aria-live")).toBe("polite");
+    expect(slot?.classList.contains("hidden")).toBe(false);
 
     showSaving("chat.defaultModel");
     showError("chat.defaultModel", "This account is not offered the model m-x.");
-    expect(slot.textContent).toBe("");
-    vi.advanceTimersByTime(100);
 
-    expect(slot.textContent).toBe("This account is not offered the model m-x.");
+    expect(slot?.textContent).toBe("This account is not offered the model m-x.");
   });
 
   it("shows the failure face on the slot that failed", () => {
@@ -147,14 +166,15 @@ describe("save-indicator", () => {
 
     showSaving("debug_logs");
     showSaved("debug_logs");
-    expect(slot.classList.contains("hidden")).toBe(false);
+    expect(slot.classList.contains("sr-only")).toBe(false);
 
     vi.advanceTimersByTime(1200);
     expect(slot.classList.contains("fade-out")).toBe(true);
-    expect(slot.classList.contains("hidden")).toBe(false);
+    expect(slot.classList.contains("sr-only")).toBe(false);
 
     vi.advanceTimersByTime(400);
-    expect(slot.classList.contains("hidden")).toBe(true);
+    expect(slot.classList.contains("sr-only")).toBe(true);
+    expect(slot.children.length).toBe(0);
   });
 
   it("holds the failure face longer than the success face", () => {
@@ -210,15 +230,15 @@ describe("save-indicator", () => {
     expect(ok(slot)).not.toBeNull();
   });
 
-  it("re-showing a settled slot brings it back from hidden", () => {
+  it("re-showing a settled slot brings it back from idle", () => {
     const slot = mountSlots("debug_logs")("debug_logs");
 
     showSaved("debug_logs");
     vi.advanceTimersByTime(1600);
-    expect(slot.classList.contains("hidden")).toBe(true);
+    expect(slot.classList.contains("sr-only")).toBe(true);
 
     showSaving("debug_logs");
-    expect(slot.classList.contains("hidden")).toBe(false);
+    expect(slot.classList.contains("sr-only")).toBe(false);
     expect(slot.classList.contains("fade-out")).toBe(false);
     expect(spinner(slot)).not.toBeNull();
   });
@@ -230,6 +250,6 @@ describe("save-indicator", () => {
     vi.advanceTimersByTime(10000);
 
     expect(spinner(slot)).not.toBeNull();
-    expect(slot.classList.contains("hidden")).toBe(false);
+    expect(slot.classList.contains("sr-only")).toBe(false);
   });
 });

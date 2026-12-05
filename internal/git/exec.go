@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os/exec"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -50,7 +51,18 @@ func defaultTimeouts() gitTimeouts {
 
 // --- Credential scrubbing ---
 
-// logsafe.Credentials is UNBOUNDED and NOT single-line, so in this package its only callers are the three helpers
+// urlCredPattern matches `scheme://user:pwd@host` or `scheme://token@host` anywhere in a line, a JSON member name
+// included. Any RFC 3986 scheme, so ssh and git:// URLs with credential-helper rewrites are scrubbed too.
+var urlCredPattern = regexp.MustCompile(`(://)[^/]*@`)
+
+// urlQueryTokenPattern matches the secret-bearing query parameters self-hosted Gitea/Forgejo and GitHub's legacy
+// OAuth flow emit. The value runs to the next `&` or blank, quotes included; the key name is kept for context.
+var urlQueryTokenPattern = regexp.MustCompile(`([?&](?:token|access_token|private_token|api_key|apikey)=)[^&\s]+`)
+
+// authHeaderPattern matches an echoed Authorization header; `\s` spans a folded continuation line (RFC 9112 obs-fold).
+var authHeaderPattern = regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|token|basic)\s+)\S+`)
+
+// redactCredentials is UNBOUNDED and NOT single-line, so its only callers are the three helpers
 // below, and the order inside each is the substance: a transform before or after the byte-exact
 // redactor can defeat it. Redaction stays at the EMIT site because `git remote get-url` output is
 // also parsed (commitURLPrefix, prRemoteHost).
@@ -71,7 +83,7 @@ const clientOutputTruncated = "\n[output truncated]"
 // preset and cap. One pass: the preset replaces unsafe runes with a space, so it cannot build a
 // `://`.
 func logField(s string) string {
-	return logsafe.Field(logsafe.Credentials(s))
+	return logsafe.Field(redactCredentials(s))
 }
 
 // clientBlock prepares multi-line git output for a client transcript: redact, sanitize.Output,
@@ -79,8 +91,8 @@ func logField(s string) string {
 // hidden runes and can construct a match (`https:/<U+200B>/user:tok@host`). Each helper's pass
 // count follows from its sanitizer; do not align them. Multi-line is preserved.
 func clientBlock(s string) string {
-	out := sanitize.Output(logsafe.Credentials(s))
-	out = logsafe.Credentials(out)
+	out := sanitize.Output(redactCredentials(s))
+	out = redactCredentials(out)
 	if len(out) <= maxClientOutputBytes {
 		return out
 	}
@@ -93,7 +105,27 @@ func clientBlock(s string) string {
 // One pass, for logField's reason: textsafe's single-line preset replaces rather
 // than deletes.
 func clientLine(s string) string {
-	return textsafe.SanitizeSingleLineBounded(logsafe.Credentials(s), maxRemoteURLBytes)
+	return textsafe.SanitizeSingleLineBounded(redactCredentials(s), maxRemoteURLBytes)
+}
+
+// redactCredentials strips credentials from git output: the URL, query and Authorization patterns first, repeating
+// until chained userinfo (`http://a@b@c@host`) stabilises (each match shrinks the string), then logsafe.Credentials
+// for the named headers and fields. The patterns run first because they consume what logsafe's spans stop short of:
+// a query value past a quote, an Authorization value across a fold, userinfo inside a JSON member name.
+func redactCredentials(s string) string {
+	if s == "" {
+		return ""
+	}
+	for {
+		out := urlCredPattern.ReplaceAllString(s, "${1}")
+		if out == s {
+			break
+		}
+		s = out
+	}
+	s = urlQueryTokenPattern.ReplaceAllString(s, "${1}[REDACTED]")
+	s = authHeaderPattern.ReplaceAllString(s, "${1}[REDACTED]")
+	return logsafe.Credentials(s)
 }
 
 // --- Hardened subprocess execution ---

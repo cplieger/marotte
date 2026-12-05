@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -64,12 +63,17 @@ func TestLaunch_PutsTheHeapLimitOnArgv(t *testing.T) {
 	}
 }
 
-// recordSymbol and cacheFolder are KAS 3.5.0's own launcher contract: the global its startup logs as
-// kas.server.compile_cache, and the folder its standalone launcher names under os.tmpdir().
+// recordSymbol is KAS 3.5.0's own launcher contract: the global its startup logs as kas.server.compile_cache.
 const recordSymbol = "kiro.agent.standaloneLauncher.compileCache"
 
-func cacheFolder(tmp string) string {
-	return filepath.Join(tmp, "kiro-agent-compile-cache-"+strconv.Itoa(os.Geteuid()))
+// cacheFolder is PrepareCompileCache's folder under a fresh state directory.
+func cacheFolder(t *testing.T) string {
+	t.Helper()
+	dir, err := PrepareCompileCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 // cutPreload checks that argv[at:at+2] is the compile cache `--import` pair and returns argv without it and the
@@ -90,10 +94,10 @@ func cutPreload(t *testing.T, argv []string, at int) (rest []string, src string)
 	return slices.Delete(slices.Clone(argv), at, at+2), string(raw)
 }
 
-// launchPreload runs launch with TMPDIR=tmp and returns the preload's source.
-func launchPreload(t *testing.T, tmp string) string {
+// launchPreload runs launch with the cache folder dir and returns the preload's source.
+func launchPreload(t *testing.T, dir string) string {
 	t.Helper()
-	_, argv, _, err := launch([]string{"TMPDIR=" + tmp, LaunchVar + "=/data/kiro-cli/node"}, []string{"/app/marotte", "acp-server.js"})
+	_, argv, _, err := launch([]string{CacheVar + "=" + dir, LaunchVar + "=/data/kiro-cli/node"}, []string{"/app/marotte", "acp-server.js"})
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
@@ -102,15 +106,18 @@ func launchPreload(t *testing.T, tmp string) string {
 }
 
 func TestLaunch_ImportsTheCompileCachePreload(t *testing.T) {
-	tmp := t.TempDir()
-	dir := cacheFolder(tmp)
-	quoted, err := json.Marshal(dir)
+	state := t.TempDir()
+	quoted, err := json.Marshal(filepath.Join(state, compileCacheDirName))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The second launch finds the folder the first created.
+	// The second start finds the folder the first created.
 	for _, run := range []string{"first", "second"} {
-		src := launchPreload(t, tmp)
+		dir, err := PrepareCompileCache(state)
+		if err != nil {
+			t.Fatalf("%s start: %v", run, err)
+		}
+		src := launchPreload(t, dir)
 		if !strings.Contains(src, "const dir = "+string(quoted)+";") || !strings.Contains(src, "m.enableCompileCache(dir)") {
 			t.Errorf("%s launch: preload = %q, want it to enable the compile cache in %s", run, src, dir)
 		}
@@ -118,7 +125,7 @@ func TestLaunch_ImportsTheCompileCachePreload(t *testing.T) {
 			t.Errorf("%s launch: preload = %q, want it to record the result under Symbol.for(%q)", run, src, recordSymbol)
 		}
 	}
-	fi, err := os.Lstat(dir)
+	fi, err := os.Lstat(filepath.Join(state, compileCacheDirName))
 	if err != nil {
 		t.Fatalf("the cache folder was not created: %v", err)
 	}
@@ -130,7 +137,7 @@ func TestLaunch_ImportsTheCompileCachePreload(t *testing.T) {
 // The cache reaches the engine through argv alone: a variable would reach every MCP server, hook and shell command.
 func TestLaunch_SetsNoCompileCacheVariable(t *testing.T) {
 	tmp := "TMPDIR=" + t.TempDir()
-	environ := []string{"PATH=/bin", tmp, LaunchVar + "=/data/kiro-cli/node", NodePathVar + "=/app/marotte", HeapLimitVar + "=512"}
+	environ := []string{"PATH=/bin", tmp, LaunchVar + "=/data/kiro-cli/node", NodePathVar + "=/app/marotte", HeapLimitVar + "=512", CacheVar + "=/state/c"}
 	_, _, env, err := launch(environ, []string{"/app/marotte"})
 	if err != nil {
 		t.Fatalf("launch: %v", err)
@@ -146,15 +153,11 @@ func TestLaunch_RefusesAFolderOthersCanWrite(t *testing.T) {
 		mode os.FileMode
 	}{{"group writable", 0o770}, {"other writable", 0o707}} {
 		t.Run(tc.name, func(t *testing.T) {
-			tmp := t.TempDir()
-			dir := cacheFolder(tmp)
-			if err := os.Mkdir(dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			dir := cacheFolder(t)
 			if err := os.Chmod(dir, tc.mode); err != nil {
 				t.Fatal(err)
 			}
-			src := launchPreload(t, tmp)
+			src := launchPreload(t, dir)
 			if !strings.Contains(src, `kind: "refused"`) || strings.Contains(src, "enableCompileCache") {
 				t.Errorf("preload = %q, want a refused record and no enableCompileCache call for a %#o folder", src, tc.mode)
 			}
@@ -163,155 +166,62 @@ func TestLaunch_RefusesAFolderOthersCanWrite(t *testing.T) {
 }
 
 func TestLaunch_RefusesASymlinkedFolder(t *testing.T) {
-	tmp := t.TempDir()
-	if err := os.Symlink(t.TempDir(), cacheFolder(tmp)); err != nil {
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(cacheFolder(t), link); err != nil {
 		t.Fatal(err)
 	}
-	src := launchPreload(t, tmp)
+	src := launchPreload(t, link)
 	if !strings.Contains(src, `kind: "refused"`) || strings.Contains(src, "enableCompileCache") {
 		t.Errorf("preload = %q, want a refused record for a symlinked folder", src)
 	}
 }
 
 // The folder is named for the uid it must belong to, so a fake euid stands in for a folder another user created.
-func TestCompileCacheFolder_RefusesAFolderAnotherUserOwns(t *testing.T) {
-	tmp := t.TempDir()
-	other := os.Geteuid() + 1
-	dir, ok := compileCacheFolder([]string{"TMPDIR=" + tmp}, other)
-	if want := filepath.Join(tmp, "kiro-agent-compile-cache-"+strconv.Itoa(other)); dir != want {
-		t.Errorf("dir = %q, want %q", dir, want)
+// The cache folder is made only under an absolute state directory, and an existing one any other account can write
+// or that is a symlink keeps the cache off.
+func TestPrepareCompileCache(t *testing.T) {
+	if _, err := PrepareCompileCache("state"); err == nil {
+		t.Error("PrepareCompileCache(relative) = nil error, want a refusal")
 	}
-	if ok {
-		t.Errorf("compileCacheFolder accepted %s, owned by uid %d, for uid %d", dir, os.Geteuid(), other)
-	}
-}
-
-// A parent another account may write without the sticky bit lets it swap the folder after the check.
-func TestCompileCacheFolder_RefusesASharedNonStickyParent(t *testing.T) {
-	shared := filepath.Join(t.TempDir(), "shared")
-	if err := os.Mkdir(shared, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(shared, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	if dir, ok := compileCacheFolder([]string{"TMPDIR=" + shared}, os.Geteuid()); ok {
-		t.Errorf("compileCacheFolder accepted %s under a world-writable, non-sticky parent", dir)
-	}
-	if err := os.Chmod(shared, 0o777|os.ModeSticky); err != nil {
-		t.Fatal(err)
-	}
-	if dir, ok := compileCacheFolder([]string{"TMPDIR=" + shared}, os.Geteuid()); !ok {
-		t.Errorf("compileCacheFolder refused %s under a sticky parent", dir)
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+	}{
+		{"group writable", func(t *testing.T, dir string) { mkdirMode(t, dir, 0o770) }},
+		{"a symlink", func(t *testing.T, dir string) {
+			if err := os.Symlink(t.TempDir(), dir); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := t.TempDir()
+			tc.setup(t, filepath.Join(state, compileCacheDirName))
+			if dir, err := PrepareCompileCache(state); err == nil {
+				t.Errorf("PrepareCompileCache = %q, nil error; want the cache off", dir)
+			}
+		})
 	}
 }
 
-// A symlink in TMPDIR is resolved before the check, and the folder is named under its target, so repointing the link
-// after the check moves nothing node opens.
-func TestCompileCacheFolder_NamesTheFolderUnderTMPDIRsRealPath(t *testing.T) {
-	root := t.TempDir()
-	real := filepath.Join(root, "real")
-	if err := os.Mkdir(real, 0o700); err != nil {
+func mkdirMode(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	shared := filepath.Join(root, "shared")
-	if err := os.Mkdir(shared, 0o700); err != nil {
+	if err := os.Chmod(dir, mode); err != nil {
 		t.Fatal(err)
-	}
-	if err := os.Chmod(shared, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(shared, "tmp")
-	if err := os.Symlink(real, link); err != nil {
-		t.Fatal(err)
-	}
-	dir, ok := compileCacheFolder([]string{"TMPDIR=" + link}, os.Geteuid())
-	if want := cacheFolder(real); dir != want || !ok {
-		t.Errorf("compileCacheFolder(TMPDIR=%s) = %q, %v, want %q, true", link, dir, ok, want)
-	}
-	if dir, ok := compileCacheFolder([]string{"TMPDIR=" + filepath.Join(root, "missing")}, os.Geteuid()); ok {
-		t.Errorf("compileCacheFolder accepted %s under a TMPDIR that does not resolve", dir)
 	}
 }
 
-// A parent replaced while the folder is judged leaves the folder and its ancestry checked in different trees: refused.
-func TestCompileCacheFolder_RefusesAParentReplacedDuringTheCheck(t *testing.T) {
-	root := t.TempDir()
-	tmp := filepath.Join(root, "a", "b")
-	if err := os.MkdirAll(tmp, 0o700); err != nil {
-		t.Fatal(err)
+// With no folder named, the preload records the cache unavailable and enables nothing.
+func TestLaunch_WithNoCacheFolderTheCacheIsOff(t *testing.T) {
+	_, argv, _, err := launch([]string{LaunchVar + "=/data/kiro-cli/node"}, []string{"/app/marotte"})
+	if err != nil {
+		t.Fatalf("launch: %v", err)
 	}
-	orig := afterLeafCheck
-	t.Cleanup(func() { afterLeafCheck = orig })
-	afterLeafCheck = func() {
-		if err := os.Rename(filepath.Join(root, "a"), filepath.Join(root, "a-old")); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(tmp, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if dir, ok := compileCacheFolder([]string{"TMPDIR=" + tmp}, os.Geteuid()); ok {
-		t.Errorf("compileCacheFolder accepted %s after its parent was replaced during the check", dir)
-	}
-}
-
-// A tree swapped for a scratch one after the ancestry is judged and restored after the folder is judged leaves the
-// path naming the original folder: the folder is judged through the held parent, so the original's mode decides.
-func TestCompileCacheFolder_JudgesTheFolderInTheTreeItsAncestryWasJudgedIn(t *testing.T) {
-	root := t.TempDir()
-	tmp := filepath.Join(root, "a", "b")
-	if err := os.MkdirAll(tmp, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(cacheFolder(tmp), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(cacheFolder(tmp), 0o777); err != nil {
-		t.Fatal(err)
-	}
-	origAncestry, origLeaf := afterAncestryCheck, afterLeafCheck
-	t.Cleanup(func() { afterAncestryCheck, afterLeafCheck = origAncestry, origLeaf })
-	rename := func(from, to string) {
-		if err := os.Rename(filepath.Join(root, from), filepath.Join(root, to)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	afterAncestryCheck = func() {
-		rename("a", "a-orig")
-		if err := os.MkdirAll(tmp, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	afterLeafCheck = func() {
-		rename("a", "a-scratch")
-		rename("a-orig", "a")
-	}
-	if dir, ok := compileCacheFolder([]string{"TMPDIR=" + tmp}, os.Geteuid()); ok {
-		t.Errorf("compileCacheFolder accepted %s, a 0777 folder, after its tree was swapped and restored", dir)
-	}
-}
-
-// An ancestry refused before the folder exists gets no folder made in it.
-func TestCompileCacheFolder_MakesNoFolderUnderARefusedAncestry(t *testing.T) {
-	shared := filepath.Join(t.TempDir(), "shared")
-	if err := os.Mkdir(shared, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(shared, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	dir, ok := compileCacheFolder([]string{"TMPDIR=" + shared}, os.Geteuid())
-	if _, err := os.Lstat(dir); ok || !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("compileCacheFolder = %v and made %s (%v), want refused with no folder", ok, dir, err)
-	}
-}
-
-func TestCompileCacheFolder_DefaultsToTmp(t *testing.T) {
-	for _, environ := range [][]string{nil, {"TMPDIR="}} {
-		if dir, _ := compileCacheFolder(environ, os.Geteuid()); dir != cacheFolder("/tmp") {
-			t.Errorf("compileCacheFolder(%q) = %q, want %q", environ, dir, cacheFolder("/tmp"))
-		}
+	if _, src := cutPreload(t, argv, 1+len(Flags)); !strings.Contains(src, `kind: "unavailable"`) || strings.Contains(src, "enableCompileCache") {
+		t.Errorf("preload = %q, want an unavailable record and no enableCompileCache call", src)
 	}
 }
 
@@ -322,8 +232,8 @@ func TestPreload_EnablesTheCacheOnlyInTheEngine(t *testing.T) {
 	if err != nil {
 		t.Skip("no node on PATH")
 	}
-	tmp := t.TempDir()
-	_, argv, _, err := launch([]string{"TMPDIR=" + tmp, LaunchVar + "=" + node}, []string{"/app/marotte"})
+	dir := cacheFolder(t)
+	_, argv, _, err := launch([]string{CacheVar + "=" + dir, LaunchVar + "=" + node}, []string{"/app/marotte"})
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
@@ -365,7 +275,6 @@ console.log(JSON.stringify({api, dir: api ? m.getCompileCacheDir() ?? "" : "", e
 	if got.Rec.Kind == "unavailable" || !got.API {
 		t.Skipf("node %s has no compile cache API", got.Version)
 	}
-	dir := cacheFolder(tmp)
 	if got.Rec.Kind != "enabled" || got.Rec.Directory != dir {
 		t.Errorf("record = %+v, want enabled in %s", *got.Rec, dir)
 	}

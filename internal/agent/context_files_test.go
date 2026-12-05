@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -37,10 +38,13 @@ func recordContext(b *fakeBridge) func() []map[string]any {
 }
 
 // contextStore answers _kiro/session/context as KAS's handleContext does: paths kept as the exact strings added
-// (seed is what the session already holds), removed only by that same string, listed by show.
-func contextStore(b *fakeBridge, seed ...string) {
+// (seed is what the session already holds), removed only by that same string, listed by show. It answers the remove
+// requests sent so far, each the string named; failRemove makes every remove a refusal KAS handled.
+func contextStore(b *fakeBridge, seed ...string) (removes func() []string, failRemove func()) {
 	var mu sync.Mutex
 	held := map[string]bool{}
+	var removed []string
+	refuse := false
 	for _, p := range seed {
 		held[p] = true
 	}
@@ -60,8 +64,11 @@ func contextStore(b *fakeBridge, seed ...string) {
 			}
 			held[path] = true
 		case marotte.SessionContextRemove:
+			removed = append(removed, path)
 			r = marotte.SessionContextResult{Success: true, Message: "'" + path + "' is not in context"}
-			if held[path] {
+			if refuse {
+				r = marotte.SessionContextResult{Message: "Failed to remove '" + path + "'"}
+			} else if held[path] {
 				r.Message = "Removed '" + path + "' from context"
 				delete(held, path)
 			}
@@ -74,6 +81,17 @@ func contextStore(b *fakeBridge, seed ...string) {
 		raw, _ := json.Marshal(r)
 		return raw, nil, true
 	})
+	removes = func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(removed)
+	}
+	failRemove = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		refuse = true
+	}
+	return removes, failRemove
 }
 
 func editContext(t *testing.T, h *Runtime, edit marotte.EditContextCommand) marotte.EditContextResult {
@@ -117,7 +135,7 @@ func TestEditContext_RemoveMatchesARelativeAdd(t *testing.T) {
 			editContext(t, h, marotte.EditContextCommand{Subcommand: "add", Paths: []string{"docs/a.md"}})
 			res := editContext(t, h, marotte.EditContextCommand{Subcommand: "remove", Paths: []string{tc.remove}})
 
-			want := marotte.ContextFileLine{Path: "/tmp/work/docs/a.md", Message: "Removed '/tmp/work/docs/a.md' from context", Success: true}
+			want := marotte.ContextFileLine{Path: "/tmp/work/docs/a.md", Message: contextRemoved, Success: true}
 			if len(res.Lines) != 1 || res.Lines[0] != want {
 				t.Errorf("lines = %+v, want %+v", res.Lines, want)
 			}
@@ -135,14 +153,14 @@ func TestEditContext_RemoveSendsTheStoredPath(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			br := newFakeBridge()
-			contextStore(br, tc.stored)
+			removes, _ := contextStore(br, tc.stored)
 			h, cs := botRuntime(t, br)
 			seedModeChat(t, cs, "c1", false, true)
 
 			res := editContext(t, h, marotte.EditContextCommand{Subcommand: "remove", Paths: []string{tc.remove}})
 
-			if len(res.Lines) != 1 || !res.Lines[0].Success || res.Lines[0].Message != "Removed '"+tc.stored+"' from context" {
-				t.Errorf("lines = %+v, want %q removed", res.Lines, tc.stored)
+			if sent := removes(); len(res.Lines) != 1 || res.Lines[0].Message != contextRemoved || !slices.Equal(sent, []string{tc.stored}) {
+				t.Errorf("lines = %+v, removes sent %q; want %q removed", res.Lines, sent, tc.stored)
 			}
 		})
 	}
@@ -161,15 +179,18 @@ func TestEditContext_RemoveTellsTwoSpellingsApart(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			br := newFakeBridge()
-			contextStore(br, "docs/a.md", "/tmp/work/docs/a.md")
+			removes, _ := contextStore(br, "docs/a.md", "/tmp/work/docs/a.md")
 			h, cs := botRuntime(t, br)
 			seedModeChat(t, cs, "c1", false, true)
 
 			res := editContext(t, h, marotte.EditContextCommand{Subcommand: "remove", Paths: tc.remove})
 
-			for i, want := range tc.want {
-				if i >= len(res.Lines) || res.Lines[i].Message != "Removed '"+want+"' from context" {
-					t.Errorf("lines = %+v, want %q removed at %d", res.Lines, want, i)
+			if sent := removes(); !slices.Equal(sent, tc.want) {
+				t.Errorf("removes sent %q, want %q", sent, tc.want)
+			}
+			for i := range tc.want {
+				if i >= len(res.Lines) || res.Lines[i].Message != contextRemoved {
+					t.Errorf("lines = %+v, want line %d removed", res.Lines, i)
 				}
 			}
 		})
@@ -189,7 +210,7 @@ func TestEditContext_RemoveRefusesAGuessAndARepeat(t *testing.T) {
 		{
 			"one spelling twice",
 			[]string{"/tmp/work/docs/a.md", "/tmp/work/docs/a.md"},
-			[]string{"Removed '/tmp/work/docs/a.md' from context", contextRemoveRepeated},
+			[]string{contextRemoved, contextRemoveRepeated},
 			[]string{"docs/a.md"},
 		},
 	} {
@@ -215,6 +236,87 @@ func TestEditContext_RemoveRefusesAGuessAndARepeat(t *testing.T) {
 			want := slices.Sorted(slices.Values(tc.kept))
 			if !slices.Equal(kept, want) {
 				t.Errorf("pins left = %v, want %v", kept, want)
+			}
+		})
+	}
+}
+
+// A line resolving to a pin an earlier exact line of the batch already claimed is a repeat, in either order, and is
+// never sent, whether the first remove lands or is refused.
+func TestEditContext_RemoveRefusesAnAliasOfAClaimedPin(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		remove []string
+		want   []string
+	}{
+		{"alias after the exact line", []string{"/tmp/work/a", "./a"}, []string{contextRemoved, contextRemoveRepeated}},
+		{"alias before the exact line", []string{"./docs/a.md", "/tmp/work/docs/a.md"}, []string{contextRemoveRepeated, contextRemoved}},
+	} {
+		for _, fail := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, first remove refused %v", tc.name, fail), func(t *testing.T) {
+				br := newFakeBridge()
+				exact := tc.remove[slices.IndexFunc(tc.remove, filepath.IsAbs)]
+				removes, failRemove := contextStore(br, exact)
+				if fail {
+					failRemove()
+				}
+				h, cs := botRuntime(t, br)
+				seedModeChat(t, cs, "c1", false, true)
+
+				res := editContext(t, h, marotte.EditContextCommand{Subcommand: "remove", Paths: tc.remove})
+
+				if sent := removes(); !slices.Equal(sent, []string{exact}) {
+					t.Errorf("removes sent %q, want only %q", sent, exact)
+				}
+				want := slices.Clone(tc.want)
+				if fail {
+					want[slices.Index(want, contextRemoved)] = contextRefused
+				}
+				for i, w := range want {
+					if i >= len(res.Lines) || res.Lines[i].Message != w {
+						t.Errorf("lines = %+v, want %q at %d", res.Lines, w, i)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A KAS reply is shown in marotte's words: a refusal's message, an RPC error's text and data, and an undecodable reply
+// reach no line.
+func TestEditContext_LinesCarryNoEngineText(t *testing.T) {
+	const marker = "x-api-key: M4RK3R"
+	for name, answer := range map[string]func() (json.RawMessage, error){
+		"a handled refusal": func() (json.RawMessage, error) {
+			return json.RawMessage(`{"success":false,"message":"` + marker + `"}`), nil
+		},
+		"an RPC error": func() (json.RawMessage, error) {
+			return nil, &marotte.RPCError{Code: -32603, Message: marker, Data: json.RawMessage(`{"details":"` + marker + `"}`)}
+		},
+		"an undecodable reply": func() (json.RawMessage, error) {
+			return json.RawMessage(`{"success":true,"message":{"v":"` + marker + `"}}`), nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			br := newFakeBridge()
+			br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
+				if method != marotte.MethodSessionContext {
+					return nil, nil, false, nil
+				}
+				raw, err := answer()
+				return raw, nil, err == nil, err
+			}
+			h, cs := botRuntime(t, br)
+			seedModeChat(t, cs, "c1", false, true)
+			logs := captureLogs(t)
+
+			res := editContext(t, h, marotte.EditContextCommand{Subcommand: "add", Paths: []string{"a.md"}})
+
+			if len(res.Lines) != 1 || res.Lines[0].Success || strings.Contains(res.Lines[0].Message, "M4RK3R") {
+				t.Errorf("lines = %+v, want one failed line without the marker", res.Lines)
+			}
+			if strings.Contains(logs.String(), "M4RK3R") {
+				t.Errorf("log holds the marker: %s", logs.String())
 			}
 		})
 	}

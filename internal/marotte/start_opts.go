@@ -44,6 +44,8 @@ type EngineOpts struct {
 	// initialize sends the answer anyway, a live sync keeps the value KAS holds. Nil sends
 	// disabled at initialize and nothing live.
 	ContentCollection func(context.Context) (enabled, readable bool)
+	// StateDir is marotte's own state directory, where the launcher keeps Node's compile cache; empty turns it off.
+	StateDir string
 	// ExtraArgs are the operator's kiro-cli flags (MAROTTE_KIRO_ACP_ARGS, bridge.ParseACPArgs),
 	// appended after marotte's own.
 	ExtraArgs []string

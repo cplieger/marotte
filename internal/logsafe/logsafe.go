@@ -139,7 +139,8 @@ func Credentials(s string) string {
 	var b strings.Builder
 	var text strings.Builder
 	for line := range strings.Lines(s) {
-		if doc := strings.TrimSpace(line); isJSONDocument(doc) {
+		// A JSON line inside a secret's still-open bracketed value (`secret=[`) is part of that value, not a document.
+		if doc := strings.TrimSpace(line); isJSONDocument(doc) && !secretValueOpen(text.String()) {
 			if out, ok := redactJSON(doc); ok {
 				b.WriteString(redactText(text.String()))
 				text.Reset()
@@ -285,6 +286,21 @@ func jsonString(s string) string {
 // redactNamedValues redacts the value of every secretName-named candidate in text. It walks candidates left to right
 // and resumes after each redacted value, so a value's own text is never read as a further name.
 func redactNamedValues(s string) string {
+	out, _ := scanNamedValues(s)
+	return out
+}
+
+// secretValueOpen reports whether text ends inside a secret's bracketed value that has not closed yet.
+func secretValueOpen(text string) bool {
+	if !strings.ContainsAny(text, "[{") {
+		return false
+	}
+	_, open := scanNamedValues(text)
+	return open
+}
+
+// scanNamedValues is redactNamedValues, also reporting whether the last redacted value is a bracket left open.
+func scanNamedValues(s string) (out string, open bool) {
 	var b strings.Builder
 	pos, done := 0, 0
 	for pos < len(s) {
@@ -297,27 +313,31 @@ func redactNamedValues(s string) string {
 		if !secretName(name) {
 			continue
 		}
-		var vStart, vEnd, next int
-		// A quoted query value (?token="S", ?token=\"S\") takes valueSpan: querySpan stops at the opening quote. The
-		// quote test is valueSpan's, so a bare value starting with a backslash still ends at the next `&`.
-		if m[2] == m[3] && start > 0 && (s[start-1] == '?' || s[start-1] == '&') && strings.Contains(sep, "=") &&
-			!opensQuote(s, sepEnd) {
-			vStart, vEnd, next = querySpan(s, sepEnd)
-		} else {
-			vStart, vEnd, next = valueSpan(s, sepEnd)
-		}
+		vStart, vEnd, next := namedSpan(s, start, sepEnd, sep, m[2] == m[3])
 		if vEnd == vStart {
 			continue
 		}
 		b.WriteString(s[done:vStart])
 		b.WriteString(secretValue(name, s[vStart:vEnd]))
+		open = vEnd == len(s) && (s[vStart] == '[' || s[vStart] == '{') && !bracketCloses(s, vStart)
 		done, pos = vEnd, next
 	}
 	if done == 0 {
-		return s
+		return s, false
 	}
 	b.WriteString(s[done:])
-	return b.String()
+	return b.String(), open
+}
+
+// namedSpan is the value a name matched at start names, its separator sep ending at sepEnd; bare is a name with no
+// quote of its own. A quoted query value (?token="S", ?token=\"S\") takes valueSpan: querySpan stops at the opening
+// quote. The quote test is valueSpan's, so a bare value starting with a backslash still ends at the next `&`.
+func namedSpan(s string, start, sepEnd int, sep string, bare bool) (vStart, vEnd, next int) {
+	if bare && start > 0 && (s[start-1] == '?' || s[start-1] == '&') && strings.Contains(sep, "=") &&
+		!opensQuote(s, sepEnd) {
+		return querySpan(s, sepEnd)
+	}
+	return valueSpan(s, sepEnd)
 }
 
 // querySpan is a query parameter's value starting at i, up to the next pair, fragment, quote or blank.
@@ -378,6 +398,16 @@ func quotedSpan(s string, i int, quote string) (start, end, next int) {
 // bracketEnd is the index after the bracket at i's match, skipping quoted text, or the text's end: a bracketed value
 // may span lines, and an unclosed one redacts the rest.
 func bracketEnd(s string, i int) int {
+	end, _ := bracketMatch(s, i)
+	return end
+}
+
+func bracketCloses(s string, i int) bool {
+	_, closed := bracketMatch(s, i)
+	return closed
+}
+
+func bracketMatch(s string, i int) (end int, closed bool) {
 	depth := 0
 	var quote byte
 	for j := i; j < len(s); j++ {
@@ -399,9 +429,9 @@ func bracketEnd(s string, i int) int {
 		case ']', '}':
 			depth--
 			if depth == 0 {
-				return j + 1
+				return j + 1, true
 			}
 		}
 	}
-	return len(s)
+	return len(s), false
 }

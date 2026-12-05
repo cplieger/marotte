@@ -126,6 +126,7 @@ func (rt *Runtime) resolveEngine(ctx context.Context, path string) engineSpec {
 		DisableTelemetry:  telemetryOff,
 		DebugLogs:         e.debugLogs,
 		HighThroughput:    e.throughput,
+		StateDir:          rt.lifecycle.configDir,
 	}
 	fp := map[marotte.EngineReason]string{
 		reasonKnowledge:                    strconv.FormatBool(e.knowledge),

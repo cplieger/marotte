@@ -389,13 +389,14 @@ func TestHandlePowerInstall_Refusals(t *testing.T) {
 
 func TestHandlePowerInstall_AKiroCLIRefusalLogsNoOutput(t *testing.T) {
 	logs := captureLogs(t)
-	h, _ := newPowersHub(t, &fakePowers{verbErr: &powers.CLIError{Verb: "install", Message: "x-api-key: SECRET-MARKER"}})
+	h, _ := newPowersHub(t, &fakePowers{verbErr: &powers.CLIError{Verb: "install", Message: "x-api-key: SECRET-MARKER", OutputBytes: 4096}})
 	rec := httptest.NewRecorder()
 	h.powers.handleInstall(rec, installReq(http.MethodPost, "/api/powers/postman/install", "postman"))
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("install = %d, want 502", rec.Code)
 	}
-	if got := logs.String(); strings.Contains(got, "SECRET-MARKER") || !strings.Contains(got, `"output_bytes":24`) {
+	// The count is what kiro-cli wrote, not the length of the last line kept as Message.
+	if got := logs.String(); strings.Contains(got, "SECRET-MARKER") || !strings.Contains(got, `"output_bytes":4096`) {
 		t.Errorf("logs at Debug = %s, want the output's length and never its text", got)
 	}
 }

@@ -80,12 +80,33 @@ func (c *catalog) SetModels(advertised []marotte.SessionModel) bool {
 // setTemplate holds the template's advertised models, hidden ones included, for the lookups and the served ids while
 // no live list is known.
 func (c *catalog) setTemplate(models []marotte.SessionModel) {
-	if len(models) == 0 {
+	c.mu.Lock()
+	c.setTemplateLocked(models)
+	c.mu.Unlock()
+}
+
+// setTemplateLocked is setTemplate's body. A changed template moves the `catalog` counter while no live list is
+// known: it is then the entitlement Settings judges a saved model by, hidden models included. Caller holds mu.
+func (c *catalog) setTemplateLocked(models []marotte.SessionModel) {
+	// DeepEqual: EffortTiers makes SessionModel incomparable.
+	if len(models) == 0 || reflect.DeepEqual(c.template, models) {
 		return
 	}
-	c.mu.Lock()
 	c.template = slices.Clone(models)
-	c.mu.Unlock()
+	if len(c.advertised) == 0 {
+		c.registry().BumpCounter(subject.KindCatalog, "")
+	}
+}
+
+// templateStamped installs the template's models as setTemplate does and returns liveStamped's answer under the same
+// lock, so a template-only answer carries the stamp of the list it installed, not a later reader's.
+func (c *catalog) templateStamped(
+	models []marotte.SessionModel,
+) (modes []marotte.SessionMode, live []marotte.SessionModel, stamp *marotte.SubjectStamp, isLive bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.setTemplateLocked(models)
+	return c.liveStampedLocked()
 }
 
 // lookupLocked is the list a metadata lookup reads: the live one, else the template's. Caller holds mu.
@@ -115,6 +136,11 @@ func (c *catalog) servedIDs() []string {
 func (c *catalog) liveStamped() (modes []marotte.SessionMode, models []marotte.SessionModel, stamp *marotte.SubjectStamp, live bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.liveStampedLocked()
+}
+
+// liveStampedLocked is liveStamped's body. Caller holds mu.
+func (c *catalog) liveStampedLocked() (modes []marotte.SessionMode, models []marotte.SessionModel, stamp *marotte.SubjectStamp, live bool) {
 	version, _ := c.registry().Current(subject.KindCatalog, "")
 	return slices.Clone(c.modes), slices.Clone(c.models), marotte.NewSubjectStamp(string(subject.KindCatalog), "", version),
 		len(c.advertised) > 0

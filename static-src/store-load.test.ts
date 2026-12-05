@@ -1756,6 +1756,29 @@ describe("the range read repairs one turn", () => {
     forgetAllTurnSilence();
   });
 
+  // A running wire turn with a newer starting prompt's turn open beside it: the server's list names the running one,
+  // so a repair of the wire turn's tail restarts the clock though the newer turn did not move.
+  it("restarts the clock for the list's running turn when a newer turn is open beside it", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t-w", [turnOpen("t-w", 1)], [openTail("t-w", "o1", 1)]);
+    seedTurn(s, "t-p", [turnOpen("t-p", 2)]);
+    s.run = {
+      version: 1,
+      entries: [
+        { id: "t-w", kind: "turn", state: "running", turn: "t-w" },
+        { id: "m-p", kind: "row", state: "starting", turn: "t-p" },
+      ],
+    } as unknown as NonNullable<Session["run"]>;
+    startTurnSilence("c1", Date.now() - 3 * 60_000);
+    answerRange({ entries: [], open: [openTail("t-w", "o1", 2, { text: "so far, and more" })] });
+
+    requestTurnRange("c1", "t-w", 0);
+    await vi.waitFor(() => expect(turnOf("c1", "t-w").openEntries.get("")?.n).toBe(2));
+
+    expect(turnSilenceMsFor("c1")).toBeLessThan(60_000);
+    forgetAllTurnSilence();
+  });
+
   it("merges the turn's open tails by version: the answer's on a shared lane, a sealed one gone", async () => {
     const s = seedSession("c1");
     seedTurn(

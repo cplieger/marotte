@@ -43,6 +43,11 @@ var durableWriteSites = []durableSite{{
 	because: "the take-off of a parked switch already written into the turn, whose loss writes it again into the next turn",
 }, {
 	file:    "internal/agent/bridge_coord.go",
+	fn:      "parkedBeforeOpenLocked",
+	calls:   []string{"AppendBetweenTurns"},
+	because: "a parked model_switched entry an exited process left for its first turn, which is on no KAS wire",
+}, {
+	file:    "internal/agent/bridge_coord.go",
 	fn:      "persistModelSwitch",
 	calls:   []string{"Mutate"},
 	because: "the model_switched entry and the header's pick, which are on no KAS wire",

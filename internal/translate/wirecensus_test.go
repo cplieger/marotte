@@ -123,6 +123,20 @@ func TestCensusMeta_NeverLogsAValue(t *testing.T) {
 	}
 }
 
+// A member name without a field's shape, such as a header line, is logged by its length only.
+func TestCensusPromptResult_AHeaderShapedNameIsLoggedByLength(t *testing.T) {
+	resetCensus(t)
+	var logbuf bytes.Buffer
+	captureSlog(t, &logbuf)
+
+	CensusPromptResult(json.RawMessage(`{"stopReason":"end_turn","X-Api-Key: M4RK3R":1}`), reflect.TypeFor[promptResultReader]())
+
+	out := logbuf.String()
+	if strings.Contains(out, "M4RK3R") || !strings.Contains(out, "field_name_bytes=17") {
+		t.Errorf("log = %s, want the name's length and not the name", out)
+	}
+}
+
 // TestCensusMeta_FoldsCase pins the case fold: encoding/json consumes `MessageId` with the
 // `messageId` field, so a case-sensitive compare reports a false finding.
 func TestCensusMeta_FoldsCase(t *testing.T) {

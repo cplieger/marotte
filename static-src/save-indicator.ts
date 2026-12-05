@@ -1,5 +1,7 @@
 // Per-setting save indicators: a spinner while a write is in flight, then a tick or a cross, in a
-// slot next to the setting's own label.
+// slot next to the setting's own label. An idle slot is empty and `.sr-only`: out of the layout, so no
+// row reserves space for it, yet still in the accessibility tree, so the live region is mounted before
+// its first words and a change to it is announced however soon after page load it comes.
 
 import { ICON_SAVE_OK, ICON_SAVE_FAIL } from "./icons.js";
 import { iconEl } from "./icon-el.js";
@@ -17,24 +19,17 @@ type SaveKeys = string | readonly string[];
  *  user has to notice. */
 const SAVED_HOLD_MS = 1200;
 const ERROR_HOLD_MS = 2400;
-/** Matches `.settings-save-status`'s opacity transition in 17-settings.css; the element is
- *  hidden once the fade it starts has finished. */
+/** Matches `.settings-save-status`'s opacity transition in 17-settings.css; the slot goes idle once
+ *  the fade it starts has finished. */
 const FADE_MS = 400;
 /** A success arriving on an error's heels waits this long, so a retry does not blink the ✗ away
  *  before it was read. */
 const MIN_ERROR_DISPLAY_MS = 1500;
-/** How long a slot revealed from hidden stays empty before its words land: a live region that enters the
- *  accessibility tree already holding text can go unannounced, so it is shown empty first. */
-const ANNOUNCE_DELAY_MS = 100;
 
 interface SlotState {
   fadeTimer: ReturnType<typeof setTimeout> | undefined;
   hideTimer: ReturnType<typeof setTimeout> | undefined;
   pendingSuccessTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The pending write of a paint's words, while the slot is too newly revealed to announce them. */
-  wordsTimer: ReturnType<typeof setTimeout> | undefined;
-  /** When a slot revealed from hidden may first take words, or 0. */
-  announceAt: number;
   /** When this slot last painted a ✗, or 0. Drives the credit above. */
   lastErrorAt: number;
 }
@@ -50,8 +45,6 @@ function stateOf(target: HTMLElement): SlotState {
       fadeTimer: undefined,
       hideTimer: undefined,
       pendingSuccessTimer: undefined,
-      wordsTimer: undefined,
-      announceAt: 0,
       lastErrorAt: 0,
     };
     slotStates.set(target, s);
@@ -80,36 +73,18 @@ function clearTimers(s: SlotState): void {
   clearTimeout(s.fadeTimer);
   clearTimeout(s.hideTimer);
   clearTimeout(s.pendingSuccessTimer);
-  clearTimeout(s.wordsTimer);
   s.fadeTimer = undefined;
   s.hideTimer = undefined;
   s.pendingSuccessTimer = undefined;
-  s.wordsTimer = undefined;
 }
 
-/** face with the words a screen reader announces for it, in the slot's live region. A slot revealed from hidden takes
- *  words only ANNOUNCE_DELAY_MS after the reveal, every paint in that window included, and each paint drops the words
- *  an earlier one still had pending, so they land in the span on screen. */
-function paint(target: HTMLElement, s: SlotState, face: Node, words: string): void {
+/** face with the words a screen reader announces for it, in the slot's live region, which shows. */
+function paint(target: HTMLElement, face: Node, words: string): void {
   const said = document.createElement("span");
   said.className = "sr-only";
-  const now = Date.now();
-  if (target.classList.contains("hidden")) {
-    s.announceAt = now + ANNOUNCE_DELAY_MS;
-  }
-  target.classList.remove("hidden", "fade-out");
+  said.textContent = words;
+  target.classList.remove("sr-only", "fade-out");
   target.replaceChildren(face, said);
-  clearTimeout(s.wordsTimer);
-  s.wordsTimer = undefined;
-  const wait = s.announceAt - now;
-  if (wait <= 0) {
-    said.textContent = words;
-    return;
-  }
-  s.wordsTimer = setTimeout(() => {
-    s.wordsTimer = undefined;
-    said.textContent = words;
-  }, wait);
 }
 
 /** Paint a settled face, then fade it out after `holdMs`. */
@@ -121,13 +96,15 @@ function settle(
   holdMs: number,
 ): void {
   clearTimers(s);
-  paint(target, s, face, words);
+  paint(target, face, words);
   s.fadeTimer = setTimeout(() => {
     s.fadeTimer = undefined;
     target.classList.add("fade-out");
     s.hideTimer = setTimeout(() => {
       s.hideTimer = undefined;
-      target.classList.add("hidden");
+      target.classList.remove("fade-out");
+      target.classList.add("sr-only");
+      target.replaceChildren();
     }, FADE_MS);
   }, holdMs);
 }
@@ -144,7 +121,7 @@ export function showSaving(keys: SaveKeys): void {
     // A new write for this setting supersedes the last error, so it no longer holds the next
     // success back: the spinner already says something changed.
     s.lastErrorAt = 0;
-    paint(target, s, spinnerEl(), "Saving");
+    paint(target, spinnerEl(), "Saving");
   }
 }
 

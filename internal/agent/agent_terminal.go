@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/cplieger/marotte/internal/ansitext"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/kirorelease"
+	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/procgroup"
@@ -543,6 +545,17 @@ func permissionFilesRefusal(kiroHome string) string {
 		"or by answering a request with Always allow. To read one, run a single plain command such as `cat " + user + "`."
 }
 
+// refusedProgram names a refused line's program for the log: the line can carry what the guard refused it for, so
+// only the base name of its first word that is not a variable assignment (`TOKEN=x tee …`) is kept.
+func refusedProgram(words []string) string {
+	for _, w := range words {
+		if !strings.Contains(w, "=") {
+			return logsafe.Field(filepath.Base(w))
+		}
+	}
+	return ""
+}
+
 // failCreate answers and logs a terminal/create that could not start; without it a failed exec leaves no server-side trace.
 func (at *agentTerminals) failCreate(
 	ctx context.Context, chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse, line, reason string,
@@ -606,7 +619,10 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 		KiroHome: home, Cwd: dir, Line: params.Command, Args: params.Args,
 	})
 	if refused {
-		at.failCreate(ctx, chatID, origin, msg, params.Command, permissionFilesRefusal(home))
+		words := strings.Fields(params.Command)
+		slog.Warn("agent terminal create refused: the command names a permission file", "chat_id", chatID,
+			"program", refusedProgram(words), "args", len(words)-1+len(derefArgs(params.Args)))
+		at.fail(ctx, chatID, origin, msg, permissionFilesRefusal(home))
 		return
 	}
 	limit := outputBufferLimit

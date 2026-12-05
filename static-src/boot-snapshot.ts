@@ -106,6 +106,7 @@ export async function readBootSnapshot(): Promise<BootSnapshot | null> {
 export async function clearBootSnapshot(): Promise<void> {
   clearTimeout(pending);
   pending = undefined;
+  captureGen++;
   disposeCapture?.();
   disposeCapture = undefined;
   captureAbort?.abort();
@@ -199,10 +200,27 @@ function schedule(): void {
   pending = setTimeout(flush, SNAPSHOT_DEBOUNCE_MS);
 }
 
+/** Whether a write waits on the database: a later flush rides it, and it captures once the connection opens, so an
+ *  older tab blocking the upgrade holds one projection, not one per flush. */
+let writeWaiting = false;
+/** Moved by a sign-out (clearBootSnapshot), so a write waiting from before it captures nothing. */
+let captureGen = 0;
+
 function flush(): void {
   clearTimeout(pending);
   pending = undefined;
-  void writeRecord(captureBootSnapshot());
+  if (writeWaiting) {
+    return;
+  }
+  writeWaiting = true;
+  const gen = captureGen;
+  void db().then((conn) => {
+    writeWaiting = false;
+    if (conn === null || gen !== captureGen) {
+      return;
+    }
+    return writeRecord(conn, captureBootSnapshot());
+  });
 }
 
 /** Project the live state into a snapshot. Exported for the capture test, which
@@ -557,11 +575,7 @@ async function deleteRecord(): Promise<void> {
   });
 }
 
-async function writeRecord(snap: BootSnapshot): Promise<void> {
-  const conn = await db();
-  if (conn === null) {
-    return;
-  }
+function writeRecord(conn: IDBDatabase, snap: BootSnapshot): Promise<void> {
   return new Promise<void>((resolve) => {
     try {
       const tx = conn.transaction(STORE_NAME, "readwrite");
@@ -590,6 +604,8 @@ async function writeRecord(snap: BootSnapshot): Promise<void> {
 export function _resetForTest(): void {
   clearTimeout(pending);
   pending = undefined;
+  writeWaiting = false;
+  captureGen++;
   disposeCapture?.();
   disposeCapture = undefined;
   captureAbort?.abort();

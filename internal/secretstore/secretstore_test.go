@@ -731,11 +731,11 @@ func TestBeginIdentityProviderChangeDeletesOnlyThem(t *testing.T) {
 		}
 	}
 
-	end, err := s.BeginIdentityProviderChange(t.Context())
-	if err != nil {
-		t.Fatalf("BeginIdentityProviderChange() error = %v", err)
+	change := s.BeginIdentityProviderChange()
+	if err := change.DeleteSessions(t.Context()); err != nil {
+		t.Fatalf("DeleteSessions() error = %v", err)
 	}
-	end()
+	change.End()
 
 	slices.Sort(kept)
 	if got := storedKeys(t, dir); !slices.Equal(got, kept) {
@@ -771,9 +771,9 @@ func TestBeginIdentityProviderChangeFencesALateStore(t *testing.T) {
 	if _, ok := s.Get(idpKey); !ok {
 		t.Fatal("Get() before the change missed the stored grant")
 	}
-	end, err := s.BeginIdentityProviderChange(t.Context())
-	if err != nil {
-		t.Fatalf("BeginIdentityProviderChange() error = %v", err)
+	change := s.BeginIdentityProviderChange()
+	if err := change.DeleteSessions(t.Context()); err != nil {
+		t.Fatalf("DeleteSessions() error = %v", err)
 	}
 	if err := s.Set(t.Context(), idpKey, "renewed-under-old"); !errors.Is(err, errIdentityProviderChanged) {
 		t.Errorf("Set() during the change = %v, want errIdentityProviderChanged", err)
@@ -781,7 +781,7 @@ func TestBeginIdentityProviderChangeFencesALateStore(t *testing.T) {
 	if _, ok := s.Get(idpKey); ok {
 		t.Error("Get() during the change found a grant, want none")
 	}
-	end()
+	change.End()
 	if err := s.Set(t.Context(), idpKey, "renewed-under-old"); !errors.Is(err, errIdentityProviderChanged) {
 		t.Errorf("Set() after the change by a sign-in read before it = %v, want errIdentityProviderChanged", err)
 	}
@@ -793,6 +793,40 @@ func TestBeginIdentityProviderChangeFencesALateStore(t *testing.T) {
 	}
 	if v, _ := s.Get(idpKey); v != "new-grant" {
 		t.Errorf("Get() = %q, want the new grant", v)
+	}
+}
+
+// A change ended without deleting its sessions, as on a refused sign-out, leaves the grant stored and usable: it reads
+// as absent only while fenced, and a sign-in that read it before may store again.
+func TestIdentityProviderChangeAbandonedKeepsTheGrant(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if err := s.Set(t.Context(), idpKey, "grant"); err != nil {
+		t.Fatalf("Set() error = %v", err)
+	}
+	if _, ok := s.Get(idpKey); !ok {
+		t.Fatal("Get() missed the stored grant")
+	}
+	change := s.BeginIdentityProviderChange()
+	if _, ok := s.Get(idpKey); ok {
+		t.Error("Get() while fenced found the grant, want it hidden")
+	}
+	change.End()
+	if v, ok := s.Get(idpKey); !ok || v != "grant" {
+		t.Errorf("Get() after an abandoned change = %q, %v; want the grant", v, ok)
+	}
+	if err := s.Set(t.Context(), idpKey, "renewed"); err != nil {
+		t.Errorf("Set() after an abandoned change = %v, want it stored", err)
+	}
+	reopened, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() reopen error = %v", err)
+	}
+	if v, ok := reopened.Get(idpKey); !ok || v != "renewed" {
+		t.Errorf("reopened Get() = %q, %v; want the grant kept on disk", v, ok)
 	}
 }
 

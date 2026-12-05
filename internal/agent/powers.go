@@ -481,7 +481,7 @@ func writePowerErr(w http.ResponseWriter, err error) {
 		return
 	}
 	if cliErr, ok := errors.AsType[*powers.CLIError](err); ok {
-		slog.Warn("powers: kiro-cli refused", "verb", cliErr.Verb, "output_bytes", len(cliErr.Message))
+		slog.Warn("powers: kiro-cli refused", "verb", cliErr.Verb, "output_bytes", cliErr.OutputBytes)
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
 			httpreply.ErrorJSON("kiro-cli could not "+cliErr.Verb+" the power."))
 		return

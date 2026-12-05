@@ -53,13 +53,42 @@ func (r *Runner) command(ctx context.Context, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// Run executes kiro-cli and returns its combined stdout and stderr, the first outputCap bytes of it.
+// Run executes kiro-cli and returns its combined stdout and stderr, the first outputCap bytes of it. A failed run's
+// error is a *runError carrying how many bytes kiro-cli wrote (OutputBytes).
 func (r *Runner) Run(ctx context.Context, args ...string) ([]byte, error) {
 	out := procout.NewBuffer(outputCap)
 	cmd := r.command(ctx, args...)
 	cmd.Stdout, cmd.Stderr = out, out
-	err := cmd.Run()
-	return out.Bytes(), err
+	if err := cmd.Run(); err != nil {
+		return out.Bytes(), &runError{Err: err, OutputBytes: out.Written()}
+	}
+	return out.Bytes(), nil
+}
+
+// runError is a failed Run: the process's own error and every byte kiro-cli wrote, counted before the capture cap.
+type runError struct {
+	Err         error
+	OutputBytes int
+}
+
+func (e *runError) Error() string { return e.Err.Error() }
+
+func (e *runError) Unwrap() error { return e.Err }
+
+// OutputBytes is how many bytes a failed run wrote: a *runError's count, else the length of the out it returned.
+func OutputBytes(err error, out []byte) int {
+	if re, ok := errors.AsType[*runError](err); ok {
+		return re.OutputBytes
+	}
+	return len(out)
+}
+
+// commandLabel names a run's verb for a log line, a fixed label when it was given none.
+func commandLabel(args []string) string {
+	if len(args) == 0 {
+		return "(no verb)"
+	}
+	return args[0]
 }
 
 // RunStdoutCapped executes kiro-cli capturing stdout only, stopping at limit bytes and reporting whether it
@@ -71,8 +100,8 @@ func (r *Runner) RunStdoutCapped(ctx context.Context, limit int, args ...string)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	err = cmd.Run()
-	if stderr.Len() > 0 {
-		slog.Debug("cli stderr captured", "command", args[0], "bytes", stderr.Len())
+	if stderr.Written() > 0 {
+		slog.Debug("cli stderr captured", "command", commandLabel(args), "bytes", stderr.Written())
 	}
 	return stdout.Bytes(), stdout.Truncated(), err
 }

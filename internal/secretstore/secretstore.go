@@ -90,7 +90,7 @@ type Store struct {
 	// idpReadAt is the idpEpoch each persisted organization key was last read at, at most maxEntries keys.
 	idpReadAt map[string]uint64
 	path      string
-	// idpEpoch advances at both ends of a provider change (BeginIdentityProviderChange).
+	// idpEpoch advances at both ends of a provider change that deleted its sessions (IdentityProviderChange).
 	idpEpoch uint64
 	mu       sync.Mutex
 	// idpFenced is true while a provider change is under way: organization keys read as absent and refuse a store.
@@ -359,10 +359,27 @@ func (s *Store) identityProviderStoreErrLocked(key string) error {
 	return nil
 }
 
-// BeginIdentityProviderChange deletes every organization provider key, persisted or in memory, and fences them
-// until end runs, which the caller does once the new provider is published. A grant read under the old provider can
-// never be stored after it. On error nothing changed and there is no fence.
-func (s *Store) BeginIdentityProviderChange(ctx context.Context) (end func(), err error) {
+// IdentityProviderChange is an organization provider change under way (BeginIdentityProviderChange).
+type IdentityProviderChange struct {
+	s       *Store
+	epoch   uint64
+	deleted bool
+}
+
+// BeginIdentityProviderChange fences every organization provider key until End: they read as absent and refuse a
+// store. Nothing is deleted before DeleteSessions, so a change abandoned before it keeps the stored sign-in.
+func (s *Store) BeginIdentityProviderChange() *IdentityProviderChange {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := &IdentityProviderChange{s: s, epoch: s.idpEpoch}
+	s.idpEpoch++
+	s.idpFenced = true
+	return c
+}
+
+// DeleteSessions deletes every organization provider key, persisted or in memory. On error nothing changed.
+func (c *IdentityProviderChange) DeleteSessions(ctx context.Context) error {
+	s := c.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	removed := map[string]string{}
@@ -375,18 +392,27 @@ func (s *Store) BeginIdentityProviderChange(ctx context.Context) (end func(), er
 	if len(removed) > 0 {
 		if err := s.persistLocked(ctx); err != nil {
 			maps.Copy(s.secrets, removed)
-			return nil, err
+			return err
 		}
 	}
 	maps.DeleteFunc(s.signIn, func(k, _ string) bool { return strings.HasPrefix(k, identityProviderKeyPrefix) })
-	s.idpEpoch++
-	s.idpFenced = true
-	return func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
+	c.deleted = true
+	return nil
+}
+
+// End lifts the fence. After DeleteSessions a key read before the change still refuses a store, since that sign-in
+// ran against the previous provider; without it the change did not happen, and those reads stand again (no read is
+// stamped while fenced).
+func (c *IdentityProviderChange) End() {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.idpFenced = false
+	if c.deleted {
 		s.idpEpoch++
-		s.idpFenced = false
-	}, nil
+	} else {
+		s.idpEpoch = c.epoch
+	}
 }
 
 // Caller holds s.mu.

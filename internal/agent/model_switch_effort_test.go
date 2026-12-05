@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -659,6 +661,52 @@ func TestSetEffort_AnUnsavedDefaultTellsTheChat(t *testing.T) {
 	postOK(t, h, "set_effort", `{"level":"low"}`)
 	if n := notSaved(since); n != 0 {
 		t.Errorf("effort_default_not_saved frames after a saved default = %d, want 0", n)
+	}
+
+	// No kiro-cli installed: the pick lands on the chat and its user is told the default was not saved.
+	writer := h.lifecycle.effortDefaults
+	h.lifecycle.effortDefaults = &effortDefaultsWriter{run: writer.run, path: func() string { return "" }}
+	since = h.bus.fanout.Position().Head
+	postOK(t, h, "set_effort", `{"level":"high"}`)
+	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "high" || notSaved(since) != 1 {
+		t.Errorf("no kiro-cli: Effort = %q, effort_default_not_saved frames = %d; want high and 1", c.Effort, notSaved(since))
+	}
+}
+
+// refusingKiroSettings is a kiro-cli whose settings write fails after echoing a credential-shaped line.
+type refusingKiroSettings struct{}
+
+func (refusingKiroSettings) Run(context.Context, ...string) ([]byte, error) {
+	return []byte("error: x-api-key: EFFORT-WRITER-MARKER rejected\n"), errors.New("exit status 1")
+}
+
+// A write kiro-cli refuses after a valid merge tells the chat and logs the refusal by exit and byte count, never the
+// output it printed. Not parallel: it swaps the slog default.
+func TestSetEffort_ARefusedDefaultWriteLogsNoOutput(t *testing.T) {
+	d, h := switchFixture(t)
+	logs := captureLogs(t)
+	writer := h.lifecycle.effortDefaults
+	h.lifecycle.effortDefaults = &effortDefaultsWriter{run: refusingKiroSettings{}, path: writer.path}
+	since := h.bus.fanout.Position().Head
+
+	postOK(t, h, "set_effort", `{"level":"high"}`)
+
+	notices := 0
+	for _, e := range h.bus.fanout.Snapshot() {
+		var frame struct {
+			Payload marotte.ErrorPayload `json:"payload"`
+			Type    marotte.EventType    `json:"type"`
+		}
+		if e.Offset > since && json.Unmarshal(e.Event.Data, &frame) == nil && frame.Type == marotte.EventError &&
+			frame.Payload.Code == marotte.ErrCodeEffortDefaultNotSaved {
+			notices++
+		}
+	}
+	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "high" || notices != 1 {
+		t.Errorf("Effort = %q, effort_default_not_saved frames = %d; want high and 1", c.Effort, notices)
+	}
+	if got := logs.String(); strings.Contains(got, "EFFORT-WRITER-MARKER") || !strings.Contains(got, "effort default not saved") {
+		t.Errorf("logs = %s, want the refusal recorded without kiro-cli's output", got)
 	}
 }
 

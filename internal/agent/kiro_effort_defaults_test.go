@@ -420,8 +420,9 @@ func TestRememberEffort_SkipsWhatKiroCLIWouldNotSave(t *testing.T) {
 		fake := fakeKiroSettingsOf(t, h)
 		w := &effortDefaultsWriter{run: fake, path: func() string { return "" }}
 		pick := &effortPick{model: "m1", level: "high", schemaPath: "output_config"}
-		if w.remember(t.Context(), h.lifecycle.kiroModelDefaults, pick) != effortSaveSkipped {
-			t.Error("remember with no kiro-cli path reported a write")
+		// A valid pick with no kiro-cli to save it is a failed save, which tells the chat's user.
+		if got := w.remember(t.Context(), h.lifecycle.kiroModelDefaults, pick); got != effortSaveFailed {
+			t.Errorf("remember with no kiro-cli path = %v, want effortSaveFailed", got)
 		}
 		if calls := fake.recorded(); len(calls) != 0 {
 			t.Errorf("kiro-cli calls = %q, want none", calls)

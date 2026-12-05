@@ -52,10 +52,12 @@ func standingReplyWithSkills(skills []string, uris ...string) json.RawMessage {
 
 // standingFixture is a configStanding whose fetch answers reply and records the roots it was asked for.
 type standingFixture struct {
-	c          *configStanding
-	lt         *lifetime
-	fail       error
-	reply      json.RawMessage
+	c     *configStanding
+	lt    *lifetime
+	fail  error
+	reply json.RawMessage
+	// hold, when set, holds each fetch until it is closed.
+	hold       chan struct{}
 	broadcasts atomic.Int32
 	fetches    atomic.Int32
 	mu         sync.Mutex
@@ -68,11 +70,15 @@ func newStandingFixture(t *testing.T) *standingFixture {
 	f.c = newConfigStanding(f.lt, "work/.kiro", func(context.Context) (json.RawMessage, error) {
 		f.fetches.Add(1)
 		f.mu.Lock()
-		defer f.mu.Unlock()
-		if f.fail != nil {
-			return nil, f.fail
+		hold, fail, reply := f.hold, f.fail, f.reply
+		f.mu.Unlock()
+		if hold != nil {
+			<-hold
 		}
-		return f.reply, nil
+		if fail != nil {
+			return nil, fail
+		}
+		return reply, nil
 	}, func(context.Context) { f.broadcasts.Add(1) })
 	t.Cleanup(func() { cancel(); f.lt.inflight.Wait() })
 	return f
@@ -236,6 +242,86 @@ func TestConfigStanding_ARetrySupersededByAFreshReadNeverFires(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	if got := f.fetches.Load(); n != 3 || got != n {
 		t.Errorf("fetches = %d after two failures and a recovery, then %d, want 3 and no more", n, got)
+	}
+}
+
+// armFailedRescan leaves an announced rescan whose read failed with its retry armed an hour out, and returns that
+// retry's timer; the next fetch is held until the returned release and then answers.
+func armFailedRescan(t *testing.T, f *standingFixture) (armed *time.Timer, release func()) {
+	t.Helper()
+	f.c.retryMin, f.c.retryMax = time.Hour, time.Hour
+	f.mu.Lock()
+	f.fail = errors.New("timed out")
+	f.mu.Unlock()
+	f.c.scanMoved()
+	f.lt.inflight.Wait()
+	f.c.mu.Lock()
+	armed = f.c.retryTimer
+	f.c.mu.Unlock()
+	if armed == nil {
+		t.Fatal("no retry armed after a failed announced read")
+	}
+	hold := make(chan struct{})
+	f.mu.Lock()
+	f.fail, f.hold = nil, hold
+	f.mu.Unlock()
+	f.answer(standingReply())
+	return armed, func() { close(hold) }
+}
+
+// waitFetches waits until the fixture has seen n fetches.
+func waitFetches(t *testing.T, f *standingFixture, n int32) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for f.fetches.Load() < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("fetches = %d, want %d", f.fetches.Load(), n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// A read requested after the retry was armed retires it: the retry firing while that read runs claims nothing, so
+// the outage ends with one read and no retry left.
+func TestConfigStanding_ARetryFiringAfterAFreshReadClaimsNothing(t *testing.T) {
+	t.Parallel()
+	f := newStandingFixture(t)
+	armed, release := armFailedRescan(t, f)
+
+	f.c.refetchSoon()
+	waitFetches(t, f, 2)
+	armed.Reset(0)
+	time.Sleep(20 * time.Millisecond)
+	release()
+	f.lt.inflight.Wait()
+	time.Sleep(20 * time.Millisecond)
+	f.lt.inflight.Wait()
+
+	f.c.mu.Lock()
+	timer, again := f.c.retryTimer, f.c.again
+	f.c.mu.Unlock()
+	if n := f.fetches.Load(); n != 2 || timer != nil || again {
+		t.Errorf("fetches = %d, retry armed %v, read queued %v; want 2 and neither", n, timer != nil, again)
+	}
+}
+
+// A retry that fired claims its read before a read requested meanwhile, which queues behind it once.
+func TestConfigStanding_AReadRequestedDuringAFiredRetryQueuesOnce(t *testing.T) {
+	t.Parallel()
+	f := newStandingFixture(t)
+	armed, release := armFailedRescan(t, f)
+
+	armed.Reset(0)
+	waitFetches(t, f, 2)
+	f.c.refetchSoon()
+	release()
+	f.lt.inflight.Wait()
+
+	f.c.mu.Lock()
+	timer := f.c.retryTimer
+	f.c.mu.Unlock()
+	if n := f.fetches.Load(); n != 3 || timer != nil {
+		t.Errorf("fetches = %d, retry armed %v; want the retry's read, the queued one, and no retry", n, timer != nil)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -1627,20 +1628,99 @@ func TestFlushParkedSwitch_ARowAlreadyWrittenIsNotWrittenAgain(t *testing.T) {
 		c.ParkedSwitches = append(c.ParkedSwitches, marotte.ParkedSwitch{ID: id, EntryModelSwitched: parked})
 		return true
 	})
-	lc, ok := h.coord.turns.lookup("c1")
-	if !ok {
-		t.Fatal("no chat lifecycle for c1")
-	}
-	lc.mu.Lock()
-	open := lc.own
-	lc.mu.Unlock()
-	h.coord.flushParkedSwitch(ctx, "c1", open)
+	_ = h.coord.turns.withLifecycle(ctx, "c1", func(lc *chatLifecycle) error {
+		p := h.coord.parkedBeforeOpenLocked(ctx, "c1")
+		h.coord.writeParkedLocked(ctx, "c1", lc.own, &p)
+		return nil
+	})
 
 	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, []marotte.EntryModelSwitched{parked}) {
 		t.Errorf("model_switched entries = %+v, want one %+v", got, parked)
 	}
 	if c, _ := cs.Get(ctx, "c1"); len(c.ParkedSwitches) != 0 {
 		t.Errorf("ParkedSwitches after the repeat = %+v, want none", c.ParkedSwitches)
+	}
+}
+
+// A process that exited after the first turn's turn_open and before its parked rows were written leaves them on the
+// record: the next open files them after that first turn's close, never into the turn it opens.
+func TestOpenTurn_ARowParkedForAnEarlierFirstTurnStaysOutOfTheNextTurn(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newRecordingStartHub(t)
+	ctx := t.Context()
+	parked := marotte.EntryModelSwitched{From: "m-default", To: "fake-model", Reason: marotte.ModelSwitchReasonDefaultUnavailable}
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.Model = "A", "fake-model"
+		c.ParkSwitch(&parked)
+		return true
+	})
+	first, err := cs.OpenTurn(ctx, "c1", &chat.TurnSpec{Source: marotte.TurnOpenNamePrompt}, nil)
+	if err != nil {
+		t.Fatalf("the earlier process's turn_open: %v", err)
+	}
+	closed, _ := json.Marshal(marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted})
+	if err := cs.Append(ctx, "c1", &marotte.Entry{ID: first.ID + ":close", Turn: first.ID, Kind: marotte.EntryKindTurnClose, Payload: closed}); err != nil {
+		t.Fatalf("the store-open closer's turn_close: %v", err)
+	}
+
+	second, err := h.coord.openTurnNow(ctx, "c1", command.TurnOpen{Source: marotte.TurnSourcePrompt, Prompt: &marotte.EntryPrompt{ID: "m-2", Text: "hi"}})
+	if err != nil {
+		t.Fatalf("openTurn: %v", err)
+	}
+
+	var turns []string
+	for _, e := range logOf(t, cs, "c1") {
+		if e.Kind == marotte.EntryKindModelSwitched {
+			turns = append(turns, e.Turn)
+		}
+	}
+	if !slices.Equal(turns, []string{first.ID}) {
+		t.Errorf("model_switched entries in turns %v, want one in the first turn %s (second %s)", turns, first.ID, second)
+	}
+	if c, _ := cs.Get(ctx, "c1"); len(c.ParkedSwitches) != 0 {
+		t.Errorf("ParkedSwitches after the open = %+v, want none", c.ParkedSwitches)
+	}
+}
+
+// A prompt open and a wire open racing on a chat with a parked row write it once, and the next process's log holds
+// that one entry.
+func TestOpenTurn_OverlappingOpensWriteAParkedRowOnce(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newRecordingStartHub(t)
+	ctx := t.Context()
+	parked := marotte.EntryModelSwitched{From: "m-default", To: "fake-model", Reason: marotte.ModelSwitchReasonDefaultUnavailable}
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.Model = "A", "fake-model"
+		c.ParkSwitch(&parked)
+		return true
+	})
+	h.coord.turns.testLifecycle("c1")
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = h.coord.openTurn(ctx, "c1", command.TurnOpen{Source: marotte.TurnSourcePrompt, Prompt: &marotte.EntryPrompt{ID: "m-1", Text: "hi"}})
+	}()
+	go func() {
+		defer wg.Done()
+		_ = h.coord.openWireTurn(ctx, "c1", "k-1", false)
+	}()
+	wg.Wait()
+
+	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, []marotte.EntryModelSwitched{parked}) {
+		t.Errorf("model_switched entries = %+v, want one %+v", got, parked)
+	}
+	next, err := chat.NewStore(cs.Dir())
+	if err != nil {
+		t.Fatalf("the next process's store: %v", err)
+	}
+	entries, err := next.All(ctx, "c1")
+	if err != nil {
+		t.Fatalf("the next process's read: %v", err)
+	}
+	if got := switchesOf(t, entries); len(got) != 1 {
+		t.Errorf("model_switched entries after a reopen = %+v, want one", got)
 	}
 }
 
@@ -1705,10 +1785,11 @@ func TestCommitUnservedModel_KeepsAThinkingPickMadeDuringTheOpen(t *testing.T) {
 	h, cs, _ := newRecordingStartHub(t)
 	ctx := t.Context()
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
-		c.Name, c.Thinking = "A", marotte.ThinkingOn
+		c.Name, c.Model, c.Thinking = "A", "m-gone", marotte.ThinkingOff
 		return true
 	})
-	held := unservedSelection{model: "m-gone", thinking: marotte.ThinkingOff, reason: marotte.ModelSwitchReasonUnavailable, onRecord: true}
+	held := h.coord.holdUnservedModel(ctx, "c1", "m-gone", marotte.ModelSwitchReasonUnavailable)
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.PickThinking(marotte.ThinkingOn); return true })
 
 	h.coord.commitUnservedModel(ctx, "c1", held, "fake-model")
 
@@ -1717,8 +1798,8 @@ func TestCommitUnservedModel_KeepsAThinkingPickMadeDuringTheOpen(t *testing.T) {
 	}
 }
 
-// Picks of on then off during the open end on off: the hold took the old off, so the commit tells the final off,
-// equal to it, from no pick. With no pick the same-model commit and a failed open's restore put the old choice back.
+// Picks of on then off during the open end on off, equal to the choice the hold found: the pick count tells the
+// final off from no pick. With no pick the same-model commit and a failed open's restore keep the old choice.
 func TestCommitUnservedModel_TellsAPickEqualToTheHeldChoiceFromNoPick(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newRecordingStartHub(t)
@@ -1730,7 +1811,7 @@ func TestCommitUnservedModel_TellsAPickEqualToTheHeldChoiceFromNoPick(t *testing
 		})
 	}
 	pick := func(choice string) {
-		_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.Thinking = choice; return true })
+		_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.PickThinking(choice); return true })
 	}
 
 	seed()
@@ -1762,15 +1843,58 @@ func TestCommitUnservedModel_TellsAPickEqualToTheHeldChoiceFromNoPick(t *testing
 	if c, _ := cs.Get(ctx, "c1"); c.Model != "m-a" || c.Thinking != marotte.ThinkingOff {
 		t.Errorf("failed open: header = {Model %q, Thinking %q}, want {m-a, off}", c.Model, c.Thinking)
 	}
+}
 
-	seed()
-	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { c.ServedModelIDs = []string{"m-b"}; return true })
+// The thinking choice stays on disk while the open holds the model: the next process's record still carries it.
+func TestHoldUnservedModel_KeepsTheThinkingChoiceOnDisk(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newRecordingStartHub(t)
+	ctx := t.Context()
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.Model, c.Thinking = "A", "m-a", marotte.ThinkingOff
+		return true
+	})
+	_ = h.coord.holdUnservedModel(ctx, "c1", "m-a", marotte.ModelSwitchReasonUnavailable)
+
+	next, err := chat.NewStore(cs.Dir())
+	if err != nil {
+		t.Fatalf("the next process's store: %v", err)
+	}
+	if c, ok := next.Get(ctx, "c1"); !ok || c.Thinking != marotte.ThinkingOff {
+		t.Errorf("reopened record = %+v (found %v), want Thinking off", c, ok)
+	}
+}
+
+// A drop found only after session/load answers counts picks from the record read before the load: on then off picked
+// during the load stays off on the replacement, and the next door sends it.
+func TestTryLoadSession_KeepsAThinkingPickMadeDuringTheLoad(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newRecordingStartHub(t)
+	h.catalog.SetModels([]marotte.SessionModel{{ID: "fake-model", ThinkingToggleable: true}})
+	ctx := t.Context()
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.Model, c.Thinking = "A", "m-a", marotte.ThinkingOff
+		return true
+	})
+	rec, _ := cs.Get(ctx, "c1")
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.PickThinking(marotte.ThinkingOn)
+		c.PickThinking(marotte.ThinkingOff)
+		c.ServedModelIDs = []string{"fake-model"}
+		return true
+	})
 	var dropped unservedSelection
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { dropped = dropUnservedModel(c); return true })
-	pick(marotte.ThinkingOff)
-	h.coord.commitUnservedModel(ctx, "c1", dropped, "m-b")
-	if c, _ := cs.Get(ctx, "c1"); c.Model != "m-b" || c.Thinking != marotte.ThinkingOff {
-		t.Errorf("load-dropped, off picked: header = {Model %q, Thinking %q}, want {m-b, off}", c.Model, c.Thinking)
+	dropped.thinkingPicks = rec.ThinkingPicks
+
+	h.coord.commitUnservedModel(ctx, "c1", dropped, "fake-model")
+
+	c, _ := cs.Get(ctx, "c1")
+	if c.Model != "fake-model" || c.Thinking != marotte.ThinkingOff {
+		t.Fatalf("header = {Model %q, Thinking %q}, want {fake-model, off}", c.Model, c.Thinking)
+	}
+	if ask := h.coord.sessionChoices(ctx, "c1", c, ""); ask.thinking != marotte.ThinkingOff {
+		t.Errorf("next door sessionChoices thinking = %q, want off", ask.thinking)
 	}
 }
 

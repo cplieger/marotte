@@ -563,29 +563,54 @@ func (e *Engine) forwardStderr(r io.Reader) {
 }
 
 // readStderrLine returns at most stderrLineCap bytes of the next line and the line's full length, draining a longer
-// line through its newline.
+// line through its newline. A CR ending a full buffer is held for the next fragment: it is the line's CRLF ending when
+// only the newline follows, and line text otherwise.
 func readStderrLine(r *bufio.Reader) (line string, n int, ok bool, err error) {
-	buf := make([]byte, 0, 4096)
+	var acc stderrLine
 	for {
 		fragment, readErr := r.ReadSlice('\n')
-		if readErr != bufio.ErrBufferFull {
-			fragment = bytes.TrimSuffix(fragment, []byte{'\n'})
-			fragment = bytes.TrimSuffix(fragment, []byte{'\r'})
-		}
-		n += len(fragment)
-		keep := min(len(fragment), stderrLineCap-len(buf))
-		buf = append(buf, fragment[:keep]...)
-		if readErr == bufio.ErrBufferFull {
+		full := readErr == bufio.ErrBufferFull
+		acc.take(fragment, full)
+		if full {
 			continue
 		}
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			return "", 0, false, readErr
 		}
-		if errors.Is(readErr, io.EOF) && n == 0 {
+		if errors.Is(readErr, io.EOF) && acc.n == 0 {
 			return "", 0, false, nil
 		}
-		return string(buf), n, true, nil
+		return string(acc.buf), acc.n, true, nil
 	}
+}
+
+// stderrLine accumulates one stderr line's fragments: at most stderrLineCap bytes kept, n counted in full.
+type stderrLine struct {
+	buf    []byte
+	n      int
+	heldCR bool
+}
+
+func (l *stderrLine) add(fragment []byte) {
+	l.n += len(fragment)
+	keep := min(len(fragment), stderrLineCap-len(l.buf))
+	l.buf = append(l.buf, fragment[:keep]...)
+}
+
+// take adds one ReadSlice fragment; full is a fragment the buffer cut before its newline.
+func (l *stderrLine) take(fragment []byte, full bool) {
+	if !full {
+		fragment = bytes.TrimSuffix(fragment, []byte{'\n'})
+		fragment = bytes.TrimSuffix(fragment, []byte{'\r'})
+	}
+	if l.heldCR && (full || len(fragment) > 0) {
+		l.add([]byte{'\r'})
+	}
+	l.heldCR = false
+	if full && bytes.HasSuffix(fragment, []byte{'\r'}) {
+		fragment, l.heldCR = fragment[:len(fragment)-1], true
+	}
+	l.add(fragment)
 }
 
 var jsonLevelMap = map[string]slog.Level{

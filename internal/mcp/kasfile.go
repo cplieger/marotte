@@ -211,17 +211,31 @@ func setKASMember(doc *kasDoc, key string, value json.RawMessage) {
 // keeping every top-level key it does not own. MUST be called on the write turn, or before New
 // returns: it records the wait value the file now holds.
 func (s *Store) writeKASConfigWith(ctx context.Context, doc *kasDoc, servers []*Server, policy kasRenderPolicy) error {
-	rendered, err := s.renderServersKey(servers, doc.members[kasServerKey], policy)
+	data, err := s.renderKASConfig(doc, servers, policy)
 	if err != nil {
 		return err
+	}
+	return s.writeKASBytes(ctx, data, policy)
+}
+
+// renderKASConfig is writeKASConfigWith's file bytes, size-checked, with nothing written.
+func (s *Store) renderKASConfig(doc *kasDoc, servers []*Server, policy kasRenderPolicy) ([]byte, error) {
+	rendered, err := s.renderServersKey(servers, doc.members[kasServerKey], policy)
+	if err != nil {
+		return nil, err
 	}
 	idp, err := s.renderKASIdentityProvider(doc.members[kasIdentityProviderKey])
 	if err != nil {
-		return err
+		return nil, err
 	}
 	doc.members[kasServerKey] = rendered
 	setKASMember(doc, kasIdentityProviderKey, idp)
-	if err := s.writeKASDoc(ctx, doc); err != nil {
+	return renderKASDocBytes(doc)
+}
+
+// writeKASBytes writes a renderKASConfig result and records the wait value the file now holds.
+func (s *Store) writeKASBytes(ctx context.Context, data []byte, policy kasRenderPolicy) error {
+	if err := s.writeKASFile(ctx, data); err != nil {
 		return err
 	}
 	s.rendered.Store(&renderedWait{waitForReady: policy.waitAll, known: true})
@@ -261,13 +275,26 @@ func (s *Store) renderServersKey(servers []*Server, file json.RawMessage, policy
 // writeKASDoc writes doc with only marotte's own keys changed. 0600: the file holds header values
 // and OAuth client secrets, and KAS reads it as the same user.
 func (s *Store) writeKASDoc(ctx context.Context, doc *kasDoc) error {
-	data, err := doc.render()
+	data, err := renderKASDocBytes(doc)
 	if err != nil {
 		return err
 	}
-	if len(data) > kasFileMaxBytes {
-		return errRecordTooLarge
+	return s.writeKASFile(ctx, data)
+}
+
+// renderKASDocBytes is doc's file bytes, refused past the size readKASDoc accepts back.
+func renderKASDocBytes(doc *kasDoc) ([]byte, error) {
+	data, err := doc.render()
+	if err != nil {
+		return nil, err
 	}
+	if len(data) > kasFileMaxBytes {
+		return nil, errRecordTooLarge
+	}
+	return data, nil
+}
+
+func (s *Store) writeKASFile(ctx context.Context, data []byte) error {
 	if _, err := filesafe.WriteFile(ctx, s.kasPath, data,
 		filesafe.WithMode(0o600), filesafe.WithMkdirMode(0o700)); err != nil {
 		return fmt.Errorf("%w: %w", errPersistWrite, err)

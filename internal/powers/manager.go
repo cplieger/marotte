@@ -43,6 +43,8 @@ var ErrPowersLocked = errors.New("powers: an administrator lock forbids installi
 type CLIError struct {
 	Verb    string
 	Message string
+	// OutputBytes is every byte kiro-cli wrote, counted before the tail cap and Message's last-line cut.
+	OutputBytes int
 }
 
 func (e *CLIError) Error() string { return "kiro-cli powers: " + e.Message }
@@ -246,7 +248,7 @@ func (m *Manager) run(ctx context.Context, verb, name string) error {
 			return fmt.Errorf("kiro-cli powers %s: %w", verb, cctx.Err())
 		}
 		if _, ok := errors.AsType[*exec.ExitError](err); ok {
-			return &CLIError{Verb: verb, Message: lastLine(out.String())}
+			return &CLIError{Verb: verb, Message: lastLine(out.String()), OutputBytes: out.written}
 		}
 		return fmt.Errorf("kiro-cli powers %s: %w", verb, err)
 	}
@@ -254,11 +256,15 @@ func (m *Manager) run(ctx context.Context, verb, name string) error {
 	return nil
 }
 
-// cappedBuffer keeps the LAST maxCLIOutput bytes, where a failing run's reason is.
-type cappedBuffer struct{ b bytes.Buffer }
+// cappedBuffer keeps the LAST maxCLIOutput bytes, where a failing run's reason is, and counts every byte written.
+type cappedBuffer struct {
+	b       bytes.Buffer
+	written int
+}
 
 func (c *cappedBuffer) Write(p []byte) (int, error) {
 	n := len(p)
+	c.written += n
 	c.b.Write(p)
 	if over := c.b.Len() - maxCLIOutput; over > 0 {
 		c.b.Next(over)

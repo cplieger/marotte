@@ -14,6 +14,7 @@ package procout
 type Buffer struct {
 	data      []byte
 	limit     int
+	written   int
 	truncated bool
 }
 
@@ -27,6 +28,7 @@ func NewBuffer(limit int) *Buffer {
 // io.ErrShortWrite on a command that succeeded. It never returns an error.
 func (b *Buffer) Write(p []byte) (int, error) {
 	n := len(p)
+	b.written += n
 	switch room := b.limit - len(b.data); {
 	case room <= 0:
 		if n > 0 {
@@ -48,8 +50,8 @@ func (b *Buffer) Bytes() []byte { return b.data }
 // String returns the captured prefix as a string.
 func (b *Buffer) String() string { return string(b.data) }
 
-// Len returns how many bytes were captured, which is at most the limit.
-func (b *Buffer) Len() int { return len(b.data) }
+// Written returns how many bytes the process wrote, the dropped ones included, for a log that counts its output.
+func (b *Buffer) Written() int { return b.written }
 
 // Truncated reports whether any byte written to the Buffer was dropped, so a
 // caller can label the output it captured as partial. It is the only channel

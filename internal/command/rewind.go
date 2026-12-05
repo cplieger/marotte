@@ -315,7 +315,7 @@ func persistEffortPick(
 		model = c.Model
 		thinkingChanged := false
 		if thinkingOff && c.Thinking != marotte.ThinkingOn {
-			c.Thinking = marotte.ThinkingOn
+			c.PickThinking(marotte.ThinkingOn)
 			thinkingChanged = true
 		}
 		if !exists {

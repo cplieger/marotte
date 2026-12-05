@@ -620,6 +620,22 @@ func (o *engineOwner) tryDoorOrDrain() (release func(), drain *engineDrain) {
 	return nil, nil
 }
 
+// doorOrDrain is tryDoorOrDrain that also hands back the ready engine.
+func (o *engineOwner) doorOrDrain() (h engineHandle, release func(), drain *engineDrain) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	switch {
+	case o.unavailable || o.engine == nil:
+		return nil, nil, nil
+	case o.state == marotte.EngineReady:
+		o.doors++
+		return o.engine, o.releaseDoor, nil
+	case o.state == marotte.EngineRestarting:
+		return nil, nil, &engineDrain{ready: o.ready, retired: o.retired}
+	}
+	return nil, nil, nil
+}
+
 func (o *engineOwner) releaseDoor() {
 	o.mu.Lock()
 	o.doors--

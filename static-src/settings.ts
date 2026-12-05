@@ -804,33 +804,74 @@ function paintDefaultModel(): void {
   pin.hidden = file === "";
 }
 
-/** The catalog version the shown verdict was asked against. */
-let defaultModelVerdictVersion = "";
+/** The catalog stamp the shown verdict was asked at, committed when its read succeeds; "" before any. */
+let defaultModelVerdictStamp = "";
+/** Whether a read of the saved default was asked, and whether one succeeded: an asked read that never succeeded
+ *  leaves an empty model unknown, not Kiro default. A page that never showed the row asks nothing. */
+let defaultModelAsked = false;
+let defaultModelRead = false;
+/** The read whose answer judges the verdict next, 0 when none is out. */
+let defaultModelReadOut = 0;
+/** Failed reads at defaultModelFailedStamp: a catalog event at that stamp asks again only below the bound. */
+let defaultModelFailures = 0;
+let defaultModelFailedStamp = "";
+const DEFAULT_MODEL_RETRIES = 3;
 
-/** Whether the catalog now disagrees with the server's verdict on the saved default: a model judged not offered
- *  that the catalog lists, one judged offered that a non-empty catalog lacks, or a catalog whose version moved since
- *  the verdict was asked, which a hidden model's entitlement changes without moving the list. */
+/** Whether the shown verdict on the saved default needs the server again. A model the picker lists is judged
+ *  locally: listed means served, so only a not-offered verdict disagrees. A model the picker lacks may be served
+ *  hidden, which only the full list knows: its verdict is asked once per catalog stamp. An unversioned catalog keeps
+ *  the local rule that a non-empty list lacking the model disagrees with an offered verdict. */
 function defaultModelVerdictStale(): boolean {
-  const { model, unavailable } = defaultModelShown;
-  const models = getCachedModels();
-  if (defaultModelPending !== null || model === "") {
+  if (defaultModelPending !== null) {
     return false;
   }
-  const version = getCatalogModelsVersion();
-  if (version === "" || version === defaultModelVerdictVersion) {
-    return models.length > 0 && unavailable === models.some((m) => m.model_id === model);
+  if (!defaultModelRead) {
+    return defaultModelAsked;
   }
-  // A verdict asked before any catalog had a version is judged by the first list, which an all-hidden catalog
-  // leaves nothing to judge by: asking on every first catalog would add a read to every Settings open.
-  if (defaultModelVerdictVersion === "" && models.length > 0) {
-    return unavailable === models.some((m) => m.model_id === model);
+  const { model, unavailable } = defaultModelShown;
+  if (model === "") {
+    return false;
   }
-  return true;
+  const models = getCachedModels();
+  const stamp = getCatalogModelsVersion();
+  if (models.some((m) => m.model_id === model)) {
+    return unavailable && (stamp === "" || stamp !== defaultModelVerdictStamp);
+  }
+  if (stamp === "") {
+    return models.length > 0 && !unavailable;
+  }
+  return stamp !== defaultModelVerdictStamp;
 }
 
-/** Adopt a read's saved default and the workspace's pin, unless a newer read or write superseded it. */
-function adoptDefaultModel(gen: number, payload: KiroSettingsPayload | null): void {
-  if (gen !== defaultModelGen || payload === null || defaultModelPending !== null) {
+/** One read of the saved default: its generation and the catalog stamp it is asked at. */
+interface DefaultModelRead {
+  readonly gen: number;
+  readonly stamp: string;
+}
+
+function beginDefaultModelRead(): DefaultModelRead {
+  const read = { gen: ++defaultModelGen, stamp: getCatalogModelsVersion() };
+  defaultModelReadOut = read.gen;
+  defaultModelAsked = true;
+  return read;
+}
+
+/** Adopt a read's saved default, the workspace's pin and the stamp it was asked at, unless a newer read or write
+ *  superseded it. A failed read keeps the last good paint and counts toward the retry bound at its stamp. */
+function adoptDefaultModel(read: DefaultModelRead, payload: KiroSettingsPayload | null): void {
+  const settles = read.gen === defaultModelReadOut;
+  if (settles) {
+    defaultModelReadOut = 0;
+  }
+  if (read.gen !== defaultModelGen || defaultModelPending !== null) {
+    return;
+  }
+  if (payload === null) {
+    if (defaultModelFailedStamp !== read.stamp) {
+      defaultModelFailedStamp = read.stamp;
+      defaultModelFailures = 0;
+    }
+    defaultModelFailures++;
     return;
   }
   defaultModelShown = {
@@ -838,35 +879,38 @@ function adoptDefaultModel(gen: number, payload: KiroSettingsPayload | null): vo
     pin: payload.pinned?.[DEFAULT_MODEL_KEY] ?? "",
     unavailable: payload.unavailable?.includes(DEFAULT_MODEL_KEY) === true,
   };
+  defaultModelRead = true;
+  defaultModelVerdictStamp = read.stamp;
+  defaultModelFailures = 0;
   paintDefaultModel();
   // A catalog that landed during the read was heard while the verdict was still unknown, so it is judged now.
-  if (getCatalogModelsVersion() !== defaultModelVerdictVersion) {
+  if (getCatalogModelsVersion() !== read.stamp) {
     judgeDefaultModelVerdict();
   }
 }
 
-/** Ask the server again when the catalog disagrees with the shown verdict, else record that this catalog judged it. */
+/** Ask the server again when the shown verdict is stale and no read is out, within the retry bound at a stamp whose
+ *  reads failed. */
 function judgeDefaultModelVerdict(): void {
-  if (defaultModelVerdictStale()) {
-    loadDefaultModel();
-  } else if (
-    defaultModelVerdictVersion === "" &&
-    defaultModelPending === null &&
-    defaultModelShown.model !== ""
-  ) {
-    // A first list agreeing with a verdict asked before any version stands for asking at it, so its move asks again.
-    defaultModelVerdictVersion = getCatalogModelsVersion();
+  if (defaultModelReadOut !== 0 || !defaultModelVerdictStale()) {
+    return;
   }
+  if (
+    defaultModelFailedStamp === getCatalogModelsVersion() &&
+    defaultModelFailures >= DEFAULT_MODEL_RETRIES
+  ) {
+    return;
+  }
+  loadDefaultModel();
 }
 
 /** Read the saved default and the workspace's pin alone, then repaint the row: after a refused write, and on
  *  settings_updated or a stream gap, so another tab's change reaches an open page. */
 export function loadDefaultModel(): void {
-  const gen = ++defaultModelGen;
-  defaultModelVerdictVersion = getCatalogModelsVersion();
+  const read = beginDefaultModelRead();
   void apiGet<KiroSettingsPayload>(`/api/kiro-settings?keys=${DEFAULT_MODEL_KEY}`).then(
     (payload) => {
-      adoptDefaultModel(gen, payload);
+      adoptDefaultModel(read, payload);
     },
   );
 }
@@ -965,14 +1009,13 @@ export function initExperimentalToggles(): void {
   // The Default model row rides the same read.
   const wanted = [...experimentalFlags.map((flag) => flag.key), DEFAULT_MODEL_KEY].join(",");
   const gen = ++togglesGen;
-  const modelGen = ++defaultModelGen;
-  defaultModelVerdictVersion = getCatalogModelsVersion();
+  const modelRead = beginDefaultModelRead();
   togglesAC?.abort();
   togglesAC = new AbortController();
   const { signal } = togglesAC;
   void apiGet<KiroSettingsPayload>(`/api/kiro-settings?keys=${encodeURIComponent(wanted)}`).then(
     (payload) => {
-      adoptDefaultModel(modelGen, payload);
+      adoptDefaultModel(modelRead, payload);
       if (gen !== togglesGen) {
         return;
       }
