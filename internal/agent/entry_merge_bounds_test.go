@@ -81,6 +81,38 @@ func TestMergeEntries_ATwinPastTheCloserLeavesALostEntryBetweenItsNeighbours(t *
 	assertStableMerge(t, merged, projected)
 }
 
+// TestMergeEntries_AnInTurnTwinOutOfOrderLeavesALostEntryBetweenItsNeighbours pins that a twin KAS replayed out of
+// record order inside the turn never moves a lost entry past the surviving neighbours it sits between.
+func TestMergeEntries_AnInTurnTwinOutOfOrderLeavesALostEntryBetweenItsNeighbours(t *testing.T) {
+	t.Parallel()
+	record := []recordTurn{recTurn(t, "T1",
+		openRow("T1", 1, &marotte.EntryPrompt{ID: "m-1", Text: "go"}),
+		bindRow("T1:e1", "kas-1", "sid-1"),
+		textRow("A", "", "first"),
+		textRow("B", "", "second"),
+		textRow("C", "", "third"),
+		liveClose("T1:e2", marotte.TurnOutcomeCompleted, "end_turn"),
+	)}
+	projected := []translate.ProjectedTurn{projTurn(t, "P1",
+		openRow("P1", 0, &marotte.EntryPrompt{ID: "kas-1", Text: "go"}),
+		textRow("C", "", "third"),
+		textRow("A", "", "first"),
+		textRow("X", "", "lost"),
+		textRow("B", "", "second"),
+		closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+	)}
+
+	merged, _ := mergeEntries(record, projected, "sid-1")
+	if len(merged) != 1 {
+		t.Fatalf("merged %d turns, want 1:\n%s", len(merged), dumpMerged(merged))
+	}
+	want := []string{"T1", "T1:e1", "A", "X", "B", "C", "T1:e2"}
+	if got := idsOf(merged[0]); !slices.Equal(got, want) {
+		t.Errorf("merged order = %q, want %q:\n%s", got, want, dumpMerged(merged))
+	}
+	assertStableMerge(t, merged, projected)
+}
+
 // TestMergeEntries_ALostWakeLandsAheadOfTheSettlementItCaused pins the opening prefix: a lost turn_wake goes right
 // after the turn's opening metadata, ahead of the live-only steer_delivered its wake settled, as the live path files it.
 func TestMergeEntries_ALostWakeLandsAheadOfTheSettlementItCaused(t *testing.T) {
