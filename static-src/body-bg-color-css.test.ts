@@ -1,5 +1,5 @@
-// Safari 26+ tints its toolbar from the root background colour, so the body's gradient must sit
-// over a flat page colour on every layout, not over transparent.
+// Safari 26+ falls back to body's background colour for its toolbar tint, so the body's gradient
+// must sit over a flat page colour on every layout, not over transparent.
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";

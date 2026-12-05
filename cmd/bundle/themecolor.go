@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -16,15 +17,17 @@ const (
 	// themeColorDarkDefine and themeColorLightDefine are the identifiers static-src/globals.d.ts declares.
 	themeColorDarkDefine  = "__THEME_COLOR_DARK__"
 	themeColorLightDefine = "__THEME_COLOR_LIGHT__"
-	// lightThemeSelector opens the light block of 01-tokens.css; every declaration before it is dark.
+	// darkThemeSelector and lightThemeSelector are the two rules of 01-tokens.css that declare
+	// --c-bg-primary: the dark theme is :root's default, the light one overrides it.
+	darkThemeSelector  = ":root"
 	lightThemeSelector = `:root[data-theme="light"]`
+	bgPrimaryProperty  = "--c-bg-primary"
 )
 
 var (
-	// cssComment is stripped first: 01-tokens.css names the light selector in prose.
-	cssComment    = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	bgPrimaryDecl = regexp.MustCompile(`--c-bg-primary:\s*([^;]+);`)
-	oklchValue    = regexp.MustCompile(`^oklch\(([0-9.]+)%\s+([0-9.]+)\s+([0-9.]+)deg\)$`)
+	// cssComment is stripped first: 01-tokens.css prose holds braces, semicolons and selector names.
+	cssComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	oklchValue = regexp.MustCompile(`^oklch\(([0-9.]+)%\s+([0-9.]+)\s+([0-9.]+)deg\)$`)
 )
 
 // defines is the esbuild Define entries for both colours.
@@ -35,30 +38,22 @@ func (c themeColors) defines() map[string]string {
 	}
 }
 
-// readThemeColors reads the one --c-bg-primary declaration on each side of the light block in the
-// tokens file at path. Any other count, or a value that is not `oklch(L% C Hdeg)`, is an error.
+// readThemeColors reads the one --c-bg-primary declared directly in `:root` (dark) and in
+// `:root[data-theme="light"]` in the tokens file at path. A declaration anywhere else, another
+// count, or a value that is not `oklch(L% C Hdeg)` is an error.
 func readThemeColors(path string) (themeColors, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return themeColors{}, fmt.Errorf("theme colors: %w", err)
 	}
-	css := cssComment.ReplaceAllString(string(raw), "")
-	split := strings.Index(css, lightThemeSelector)
-	if split < 0 {
-		return themeColors{}, fmt.Errorf("theme colors: %s has no %s block", path, lightThemeSelector)
+	decls, err := bgPrimaryDecls(cssComment.ReplaceAllString(string(raw), ""))
+	if err != nil {
+		return themeColors{}, fmt.Errorf("theme colors: %s: %w", path, err)
 	}
-	var dark, light []string
-	for _, m := range bgPrimaryDecl.FindAllStringSubmatchIndex(css, -1) {
-		value := strings.TrimSpace(css[m[2]:m[3]])
-		if m[0] < split {
-			dark = append(dark, value)
-		} else {
-			light = append(light, value)
-		}
-	}
+	dark, light := decls[darkThemeSelector], decls[lightThemeSelector]
 	if len(dark) != 1 || len(light) != 1 {
-		return themeColors{}, fmt.Errorf("theme colors: %s has %d dark and %d light --c-bg-primary declarations, want 1 each",
-			path, len(dark), len(light))
+		return themeColors{}, fmt.Errorf("theme colors: %s has %d dark and %d light %s declarations, want 1 each",
+			path, len(dark), len(light), bgPrimaryProperty)
 	}
 	var colors themeColors
 	if colors.Dark, err = oklchHex(dark[0]); err != nil {
@@ -68,6 +63,61 @@ func readThemeColors(path string) (themeColors, error) {
 		return themeColors{}, err
 	}
 	return colors, nil
+}
+
+// bgPrimaryDecls maps each theme selector to the --c-bg-primary values declared directly in it. One
+// under another selector or inside a conditional group (@media, @supports) is an error: CSS would
+// apply it on some pages while the bundle kept the unconditional value. Strings are not scanned, so
+// a brace inside one fails as unbalanced rather than misplacing a declaration.
+func bgPrimaryDecls(css string) (map[string][]string, error) {
+	decls := map[string][]string{}
+	var blocks []string
+	start := 0
+	for i, c := range css {
+		switch c {
+		case '{':
+			blocks = append(blocks, strings.TrimSpace(css[start:i]))
+		case ';', '}':
+			if err := addBgPrimaryDecl(decls, blocks, css[start:i]); err != nil {
+				return nil, err
+			}
+			if c == '}' {
+				if len(blocks) == 0 {
+					return nil, errors.New("unbalanced braces")
+				}
+				blocks = blocks[:len(blocks)-1]
+			}
+		default:
+			continue
+		}
+		start = i + 1
+	}
+	if len(blocks) != 0 {
+		return nil, errors.New("unbalanced braces")
+	}
+	return decls, nil
+}
+
+// addBgPrimaryDecl records decl under its rule's selector when it declares --c-bg-primary.
+func addBgPrimaryDecl(decls map[string][]string, blocks []string, decl string) error {
+	name, value, ok := strings.Cut(decl, ":")
+	if !ok || strings.TrimSpace(name) != bgPrimaryProperty {
+		return nil
+	}
+	if len(blocks) == 0 {
+		return fmt.Errorf("%s outside a rule", bgPrimaryProperty)
+	}
+	selector := blocks[len(blocks)-1]
+	for _, outer := range blocks[:len(blocks)-1] {
+		if !strings.HasPrefix(outer, "@layer") {
+			return fmt.Errorf("%s in %q inside %q", bgPrimaryProperty, selector, outer)
+		}
+	}
+	if selector != darkThemeSelector && selector != lightThemeSelector {
+		return fmt.Errorf("%s in %q, want %s or %s", bgPrimaryProperty, selector, darkThemeSelector, lightThemeSelector)
+	}
+	decls[selector] = append(decls[selector], strings.TrimSpace(value))
+	return nil
 }
 
 // oklchHex converts `oklch(L% C Hdeg)` to #rrggbb with the CSS Color 4 conversion

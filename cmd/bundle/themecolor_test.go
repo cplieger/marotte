@@ -32,6 +32,11 @@ func TestThemeColors_Rejects(t *testing.T) {
 		"a non-oklch value":    ":root {\n  --c-bg-primary: #0a0a14;\n}\n" + light + "  --c-bg-primary: oklch(98.5% 0.005 283.9deg);\n}\n",
 		"a third declaration":  ":root {\n  --c-bg-primary: oklch(15% 0.022 283.9deg);\n}\n" + light + "  --c-bg-primary: oklch(98.5% 0.005 283.9deg);\n  --c-bg-primary: oklch(90% 0.005 283.9deg);\n}\n",
 		"an unparseable value": ":root {\n  --c-bg-primary: oklch(15% 0.0.22 283.9deg);\n}\n" + light + "  --c-bg-primary: oklch(98.5% 0.005 283.9deg);\n}\n",
+		"a suffixed name":      ":root {\n  --c-bg-primary: oklch(15% 0.022 283.9deg);\n}\n" + light + "  --unused--c-bg-primary: oklch(98.5% 0.005 283.9deg);\n}\n",
+		"another selector":     ":root {\n  --c-bg-primary: oklch(15% 0.022 283.9deg);\n}\n" + light + "}\n.panel {\n  --c-bg-primary: oklch(98.5% 0.005 283.9deg);\n}\n",
+		"a nested rule":        ":root {\n  --c-bg-primary: oklch(15% 0.022 283.9deg);\n}\n" + light + "  --c-bg-primary: oklch(98.5% 0.005 283.9deg);\n}\n@media (width <= 48rem) {\n  :root {\n    --c-bg-primary: oklch(20% 0.022 283.9deg);\n  }\n}\n",
+		"a stray brace":        ":root {\n  --c-bg-primary: oklch(15% 0.022 283.9deg);\n}\n}\n" + light + "  --c-bg-primary: oklch(98.5% 0.005 283.9deg);\n}\n",
+		"an unclosed block":    ":root {\n  --c-bg-primary: oklch(15% 0.022 283.9deg);\n}\n" + light + "  --c-bg-primary: oklch(98.5% 0.005 283.9deg);\n",
 	}
 	for name, css := range cases {
 		t.Run(name, func(t *testing.T) {

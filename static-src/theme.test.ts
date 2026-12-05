@@ -4,7 +4,7 @@
 // storage behaviour a reader would notice, siblings preserved.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 
-import { initThemeToggle } from "./theme.js";
+import { applyThemeChoice, initThemeToggle } from "./theme.js";
 import { LS_UI_STATE_KEY } from "./ls-keys.js";
 import { cacheTheme, cachedTheme } from "./device-view.js";
 import type { ThemeChoice } from "./device-view.js";
@@ -173,5 +173,15 @@ describe("initThemeToggle", () => {
 
     btn.click(); // system -> light
     expect(meta.content).toBe(__THEME_COLOR_LIGHT__);
+  });
+
+  it("moves the theme-color meta to the server's choice on a device with no cached one", () => {
+    stubMatchMedia(false); // OS = light
+    setupButton();
+    initThemeToggle(cacheStorage);
+    expect(meta.content).toBe(__THEME_COLOR_LIGHT__);
+
+    applyThemeChoice("dark");
+    expect(meta.content).toBe(__THEME_COLOR_DARK__);
   });
 });
