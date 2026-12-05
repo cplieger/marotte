@@ -16,6 +16,7 @@ import {
 import { edgeSlack, GestureTracker, type Aim } from "./scroll-gesture.js";
 import { loadMoreSkeleton } from "./skeleton.js";
 import { maybeEl } from "./dom.js";
+import { liftResumeOverScrollbars } from "./resume-lift.js";
 
 /** Air under the live block's bottom when Following pins it above the scrollport's bottom edge. */
 const LIVE_ANCHOR_AIR_PX = 50;
@@ -265,6 +266,7 @@ export class ScrollController {
     this.scrollEl.style.overflowAnchor = "none";
     this.scrollEl.setAttribute("data-scroll-owner", "");
     this.publishScrollbarWidth();
+    liftResumeOverScrollbars(this.scrollEl, this.resumeBtn());
     this.gesture.listen();
     this.scrollEl.addEventListener(
       "scroll",
@@ -1880,12 +1882,9 @@ export class ScrollController {
     if (this.read !== null) {
       this.read.base = this.clampedTop();
     }
-    const btn = this.resumeBtn();
-    // Hiding a focused control drops focus to the body; the scroller is where a keyboard reader goes on.
-    if (next === "following" && document.activeElement === btn) {
-      this.scrollEl.focus({ preventScroll: true });
-    }
-    btn.classList.toggle("hidden", next === "following");
+    // A focused control that hides leaves the focus navigation starting point in place, so the next Tab goes on
+    // after it (HTML "sequential focus navigation"); moving focus here would send that Tab back into the transcript.
+    this.resumeBtn().classList.toggle("hidden", next === "following");
     if (next === "following") {
       this.flushDeferred();
     } else if (this.topNear && this.pageIn !== null) {

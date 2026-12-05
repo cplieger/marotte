@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { platformScroll, scrollEnds, touchEvent } from "./__test-helpers__/scroll-scene.js";
 import { framesDrained } from "./__test-helpers__/frame-queue.js";
 
@@ -26,6 +27,17 @@ function block(height: number): HTMLElement {
   const b = document.createElement("div");
   b.style.height = `${String(height)}px`;
   return b;
+}
+
+/** Whether this engine draws a scrollbar that takes layout: an overlay bar (a touch screen, Playwright's headless
+ *  Chromium) leaves the resume control nothing to clear. */
+function drawsClassicBar(): boolean {
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:absolute;width:100px;height:100px;overflow-x:scroll";
+  document.body.append(probe);
+  const bar = probe.offsetHeight - probe.clientHeight;
+  probe.remove();
+  return bar > 0;
 }
 
 let box: HTMLElement;
@@ -86,18 +98,61 @@ describe("createFollowScroller", () => {
     expect(resume.classList.contains("hidden")).toBe(false);
   });
 
-  it("hands focus to its scroller when the focused resume control hides on return to the live edge", async () => {
+  // HTML's sequential focus navigation starting point stays where a hidden control was, so Tab goes on after it.
+  it("sends the next Tab past the resume control and keeps the live edge once it hides", async () => {
     box.tabIndex = -1;
-    view.appendChild(block(1000));
-    const f = scroll.createFollowScroller(view, box, resume);
-    f.attach({ el: view, scrollTop: 300, readingState: "reading" });
-    await frames();
-    resume.focus();
-    resume.click();
-    await drained();
-    expect(resume.classList.contains("hidden"), "the control hides").toBe(true);
-    expect(document.activeElement, "focus on the scroller").toBe(box);
+    const link = document.createElement("a");
+    link.href = "#top";
+    link.textContent = "first";
+    view.append(link, block(1000));
+    const after = document.createElement("button");
+    after.textContent = "after";
+    document.body.append(after);
+    try {
+      const f = scroll.createFollowScroller(view, box, resume);
+      f.attach({ el: view, scrollTop: 300, readingState: "reading" });
+      await frames();
+      resume.focus();
+      await userEvent.keyboard("{Enter}");
+      await drained();
+      expect(resume.classList.contains("hidden"), "the control hides").toBe(true);
+      await userEvent.tab();
+      expect(document.activeElement, "the control after Latest").toBe(after);
+      expect(box.scrollTop, "still at the live edge").toBe(box.scrollHeight - box.clientHeight);
+    } finally {
+      after.remove();
+    }
   });
+
+  it.skipIf(!drawsClassicBar())(
+    "lets a code block's horizontal scrollbar under the resume control take the pointer",
+    async () => {
+      const code = document.createElement("div");
+      code.className = "cp-code";
+      const pre = document.createElement("pre");
+      pre.style.cssText = "margin:0;overflow-x:auto";
+      pre.textContent = "x".repeat(400);
+      code.appendChild(pre);
+      view.append(block(300), code, block(1000));
+      resume.style.cssText =
+        "position:sticky;bottom:8px;display:block;margin-left:auto;width:40px;height:40px";
+      box.appendChild(resume);
+      const f = scroll.createFollowScroller(view, box, resume);
+      // The bar's band 20px over the scroller's foot, inside the control's 8..48px.
+      const bar = pre.offsetHeight - pre.clientHeight;
+      const top = pre.offsetTop + pre.offsetHeight - box.clientHeight + 20;
+      f.attach({ el: view, scrollTop: top, readingState: "reading" });
+      await frames();
+      expect(resume.classList.contains("hidden")).toBe(false);
+      const p = pre.getBoundingClientRect();
+      const b = resume.getBoundingClientRect();
+      expect(
+        document.elementFromPoint(b.left + 10, p.bottom - bar / 2),
+        "the thumb under the control",
+      ).toBe(pre);
+      expect(b.bottom, "the control above the bar").toBeLessThanOrEqual(p.bottom - bar);
+    },
+  );
 
   // Two controllers share the document's keys; only the one whose scroller is on screen acts.
   it("leaves a hidden scroller's reader parked when End is pressed elsewhere", async () => {
