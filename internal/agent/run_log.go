@@ -921,7 +921,7 @@ func (r *runLog) attentionSteps(workflowID string) attnSteps {
 		code, _ := t.transientFailure()
 		out.live[path] = workflow.StepFacts{
 			PausedAt: t.pausedAt, LastAt: t.lastActivity(), OpenCall: t.oldestCall(),
-			TransientFailure: code, CountsTowardSilence: t.countsTowardSilence(),
+			TransientFailure: code, Throttle: t.throttled(), CountsTowardSilence: t.countsTowardSilence(),
 		}
 	}
 	return out
@@ -950,7 +950,11 @@ func newestLocked(rec *runRecord, path string) attnTurn {
 func (r *runLog) throttledStop(workflowID, nodePath string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	t := r.openLocked(workflowID, nodePath)
+	return r.openLocked(workflowID, nodePath).throttled()
+}
+
+// throttled reports a turn whose current KAS turn ended `error` on a model throttle; false for nil.
+func (t *runTurn) throttled() bool {
 	return t != nil && t.errStop && rpcerr.Mapped{ErrorType: t.lastError.ErrorType, RetryErrorType: t.lastError.RetryErrorType}.Throttle()
 }
 

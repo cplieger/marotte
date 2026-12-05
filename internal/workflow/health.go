@@ -23,14 +23,15 @@ const (
 	HealthPaused          HealthState = "paused"
 	HealthAtCap           HealthState = "at_cap"
 	HealthHealing         HealthState = "healing"
+	HealthThrottled       HealthState = "throttled"
 	HealthUnknown         HealthState = "unknown"
 )
 
 // stepPrecedence orders the step states a run reads when no run-level state takes it: first what the parent must
-// act on and nobody else will.
+// act on and nobody else will, last a throttle marotte resumes on its own.
 var stepPrecedence = []HealthState{
 	HealthParkedSilently, HealthEnginePaused, HealthHung, HealthUnfinishedStep,
-	HealthWaitingOnParent, HealthWaitingOnPerson, HealthPaused,
+	HealthWaitingOnParent, HealthWaitingOnPerson, HealthPaused, HealthThrottled,
 }
 
 // Precedence is s's rank in the step precedence, lower first; len(precedence) for a state outside it.
@@ -86,6 +87,8 @@ type StepFacts struct {
 	Grade    *StepGrade
 	// TransientFailure is the engine error code of a turn that ended on a transient failure, "" for none.
 	TransientFailure string
+	// Throttle: that failure is the account's model rate limit (rpcerr.Mapped.Throttle).
+	Throttle bool
 	// CountsTowardSilence: the step's open turn is model work, neither parked nor waiting on an ask.
 	CountsTowardSilence bool
 }
@@ -115,6 +118,30 @@ type HealthFacts struct {
 // never past 31 minutes in 512,294 measured calls, while every longer gap inside a counted step turn was a hung
 // search, another stuck call or a stalled model response, so 35 minutes flags no live shell call.
 const DefaultHungAfter = 35 * time.Minute
+
+// ThrottledStuckAfter is how long a throttled run may show no progress before it reads engine_paused.
+// Across 11,363 measured throttle pauses the longest run-wide silence was 45 minutes (p99 5), so 50 minutes
+// passes every recovering storm and still flags a stuck run within the hour.
+const ThrottledStuckAfter = 50 * time.Minute
+
+// stuckFor is how long the run has shown no progress since a throttle pause at pausedAt: since the pause or the
+// newest step activity after it, so a branch held while its siblings work is not stuck. Zero short of the ceiling.
+func stuckFor(f *HealthFacts, pausedAt, now time.Time) time.Duration {
+	last := pausedAt
+	for _, st := range f.Steps {
+		if st.LastAt.After(last) {
+			last = st.LastAt
+		}
+	}
+	if d := now.Sub(last); !last.IsZero() && d >= ThrottledStuckAfter {
+		return d
+	}
+	return 0
+}
+
+func noProgressWhy(d time.Duration) string {
+	return "the run has shown no progress for " + strconv.Itoa(int(d/time.Minute)) + " minutes"
+}
 
 // StepHealth is one step's state. Key is the discriminator of the state entry: it changes only with a new
 // occurrence ("" when the entry has none and its first sight dates it).
@@ -332,6 +359,7 @@ func (c *stepClassifier) classify(st *StepHealth, n *node, facts *StepFacts, ask
 	case n.Status == statusPaused && n.parkWait() == nil && n.CompletionSignal == "" && !runPaused:
 		st.State, st.Since, st.Why = HealthEnginePaused, facts.PausedAt, enginePausedWhy(n, facts)
 		st.Key = stamp(facts.PausedAt)
+		c.throttledStep(st, facts)
 	case facts.Grade.pending():
 		g := facts.Grade
 		st.State, st.Since, st.Key, st.Grade, st.Why = HealthUnfinishedStep, g.At, g.TurnID, g.Kind, unfinishedWhy(g.Kind)
@@ -345,6 +373,22 @@ func (c *stepClassifier) classify(st *StepHealth, n *node, facts *StepFacts, ask
 		// It calls on nobody, but its work may still be unfinished.
 		g := facts.Grade
 		st.Grade, st.ToldAt, st.Why = g.Kind, g.ToldAt, unfinishedWhy(g.Kind)+"; its launching chat was told"
+	}
+}
+
+// throttledStep turns an engine-paused step whose turn failed on a model throttle throttled while marotte still
+// resumes the run and the run shows progress within ThrottledStuckAfter; else it names why it stays engine_paused.
+func (c *stepClassifier) throttledStep(st *StepHealth, facts *StepFacts) {
+	if !facts.Throttle {
+		return
+	}
+	switch d := stuckFor(c.f, facts.PausedAt, c.now); {
+	case !c.f.AutoResumeStoppedAt.IsZero():
+		st.Why += "; marotte stopped resuming it: it kept pausing with no progress between resumes"
+	case d > 0:
+		st.Why += "; " + noProgressWhy(d)
+	default:
+		st.State = HealthThrottled
 	}
 }
 

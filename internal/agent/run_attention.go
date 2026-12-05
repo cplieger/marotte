@@ -553,7 +553,8 @@ func (a *runAttention) facts(workflowID, name string) runAttentionFacts {
 	return f
 }
 
-// leadItem is the state a run's line names, its lead step's or its own, and how many other steps call on the chat.
+// leadItem is the state a run's line names, its lead step's or its own, and how many other steps call on the chat;
+// a throttled step calls on nobody.
 func leadItem(h *workflow.RunHealth) (it attnItem, more int) {
 	it = attnItem{state: h.State, since: h.Since}
 	if h.Lead >= 0 {
@@ -562,7 +563,7 @@ func leadItem(h *workflow.RunHealth) (it attnItem, more int) {
 	}
 	if !h.Owner && h.State != workflow.HealthUnknown {
 		for i := range h.Steps {
-			if i != h.Lead && h.Steps[i].State != workflow.HealthHealthy {
+			if s := h.Steps[i].State; i != h.Lead && s != workflow.HealthHealthy && s != workflow.HealthThrottled {
 				more++
 			}
 		}
@@ -1290,7 +1291,9 @@ var stateNext = map[workflow.HealthState]string{
 	workflow.HealthAtCap: "A repeat reached its iteration cap: grant it more with update_workflow extend_repeat " +
 		"(its nodeId and additionalIterations), or end the loop with update_workflow update_status completed and its nodeId.",
 	workflow.HealthHealing: "marotte is resuming the run; read it again in a minute.",
-	workflow.HealthPaused:  "Whoever paused it resumes it (" + runResume + ").",
+	workflow.HealthThrottled: "The model is rate-limiting the account and marotte resumes the run on its own; nothing to do " +
+		"unless it reads engine_paused.",
+	workflow.HealthPaused: "Whoever paused it resumes it (" + runResume + ").",
 }
 
 // stepEndHeld is what ending a step held in a live parallel does (kirodotdev/Kiro#12281).

@@ -519,11 +519,10 @@ func TestRunAttention_ARepark(t *testing.T) {
 	}
 }
 
-// A branch kiro-cli paused inside a running parallel reaches marotte only as a node_paused frame and the read it
-// kicks, whose ask list does not change; the launching chat is still woken, with the cause the run log holds.
-func TestRunAttention_AnEnginePausedBranch(t *testing.T) {
-	t.Parallel()
-	g := newAttnRig(t, nil)
+// pausedBranch launches branchRun and pauses its media-build branch inside the running parallel, which reaches
+// marotte only as a node_paused frame and the read it kicks, whose ask list does not change.
+func (g *attnRig) pausedBranch(t *testing.T) workflow.StepHealth {
+	t.Helper()
 	g.launch(t, branchRun, "lanes")
 	g.serve(branchRun, recordedReply(t, "branch-engine-paused"))
 	frame := g.h.runs.asksOnFrame(func(context.Context, marotte.ChatID, *marotte.RPCResponse) {})
@@ -536,22 +535,114 @@ func TestRunAttention_AnEnginePausedBranch(t *testing.T) {
 	if !ok || step.State != workflow.HealthEnginePaused {
 		t.Fatalf("step media-build = %+v, want engine_paused", step)
 	}
+	return step
+}
 
+// throttledBranch is pausedBranch with the branch's turn failed on a model throttle first, as the run log records it.
+func (g *attnRig) throttledBranch(t *testing.T) {
+	t.Helper()
+	step := g.pausedBranch(t)
 	g.h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: branchRun, NodePath: step.PathKey, SessionID: "sess-media"}, parkChat)
 	if !g.h.runs.RunStepError(branchRun, step.PathKey, clientThrottle) || !g.h.runs.RunStopReason(branchRun, step.PathKey, marotte.StopReasonError) {
 		t.Fatal("Setup: the step's throttled turn found no open turn")
 	}
 	g.h.runs.RunNodePaused(t.Context(), branchRun, step.Path)
 	readNow(t, g.h, branchRun)
+	if got := g.health(t, branchRun).State; got != workflow.HealthThrottled {
+		t.Fatalf("the run reads %q, want throttled", got)
+	}
 	// The step's throttled turn holds every marotte-started turn for the gate's quiet.
 	g.clk.advance(modelGateQuiet)
-	g.deliver()
+}
 
+func TestRunAttention_AnEnginePausedBranch(t *testing.T) {
+	t.Parallel()
+	g := newAttnRig(t, nil)
+	g.pausedBranch(t)
+	g.deliver()
 	wakes := g.awaitWakes(t, 1)
 	if len(wakes) != 1 {
 		t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
 	}
-	wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthEnginePaused), "media-build", throttleCode)
+	wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthEnginePaused), "media-build", "recorded no reason")
+}
+
+// A throttle pause marotte still resumes recovers on its own and wakes nobody; it wakes the chat once marotte stops
+// resuming the run, or once the run shows no progress for workflow.ThrottledStuckAfter, and then only once.
+func TestRunAttention_AThrottledBranch(t *testing.T) {
+	t.Parallel()
+	t.Run("marotte resumes it", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		g.deliver()
+		g.noWake(t, 0, "a throttled branch marotte resumes")
+		g.after(workflow.ThrottledStuckAfter / 2)
+		g.deliver()
+		g.noWake(t, 0, "a throttled branch short of the ceiling")
+	})
+	t.Run("past the ceiling", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		g.deliver()
+		g.noWake(t, 0, "a throttled branch marotte resumes")
+		g.after(workflow.ThrottledStuckAfter)
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 {
+			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthEnginePaused), "media-build", throttleCode, "no progress")
+		g.after(time.Hour)
+		g.deliver()
+		g.noWake(t, 1, "the same stuck throttle an hour later")
+	})
+	t.Run("marotte stopped resuming it", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		g.deliver()
+		g.noWake(t, 0, "a throttled branch marotte resumes")
+		if err := g.h.runs.leaseStore().SetAutoResumeStoppedAt(t.Context(), branchRun, g.clk.now()); err != nil {
+			t.Fatalf("Setup: record the stop: %v", err)
+		}
+		// As notifyAutoResumeStop has the ledger read the run again.
+		g.h.runs.attention.recompute(branchRun)
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 {
+			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthEnginePaused), "media-build", "stopped resuming")
+	})
+	t.Run("then another state", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		g.deliver()
+		g.noWake(t, 0, "a throttled branch marotte resumes")
+		g.read(t, branchRun, retarget(t, reparkFixture, branchRun))
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 {
+			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthParkedSilently))
+		g.deliver()
+		g.noWake(t, 1, "the same re-park read again")
+	})
+	t.Run("beside a run that wakes", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		const id = "wf_00000000000000a2"
+		g.launch(t, id, "perf")
+		g.read(t, id, retarget(t, reparkFixture, id))
+		g.throttledBranch(t)
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 || len(runLines(wakes[0])) != 1 || strings.Contains(wakes[0], branchRun) {
+			t.Fatalf("c1 got %q, want one wake naming the re-park alone", wakes)
+		}
+		if !strings.HasPrefix(wakes[0], wakeOpening+"1 of your workflow runs needs attention.") {
+			t.Errorf("wake %q does not count one run", wakes[0])
+		}
+	})
 }
 
 // A run-level pause the heal does not take wakes the chat: a continuation budget spent, and the heal's own budget

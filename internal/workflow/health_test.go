@@ -186,9 +186,9 @@ func TestHealth_EnginePausedBranch(t *testing.T) {
 	}{
 		{name: "no cause recorded", wantWhy: "recorded no reason"},
 		{
-			name: "a throttled turn",
+			name: "a throttled turn past the ceiling",
 			facts: func(path string) map[string]StepFacts {
-				return map[string]StepFacts{path: {TransientFailure: "ClientThrottleError", PausedAt: healthNow.Add(-time.Hour)}}
+				return map[string]StepFacts{path: {TransientFailure: "ClientThrottleError", Throttle: true, PausedAt: healthNow.Add(-time.Hour)}}
 			},
 			wantWhy: "ClientThrottleError", since: healthNow.Add(-time.Hour),
 		},
@@ -228,6 +228,88 @@ func TestHealth_EnginePausedBranch(t *testing.T) {
 			}
 			if running, ok := stepState(h, "search-build"); !ok || running.State != HealthHealthy {
 				t.Errorf("the running sibling = %+v, want a healthy listed step", running)
+			}
+		})
+	}
+}
+
+// A throttle pause marotte still resumes recovers on its own: it reads throttled until marotte stops resuming the
+// run or the run shows no progress for ThrottledStuckAfter, measured from the pause or a step's newer activity.
+func TestHealth_ThrottledBranch(t *testing.T) {
+	t.Parallel()
+	const paused, sibling = "media-build", "search-build"
+	ago := func(d time.Duration) time.Time { return healthNow.Add(-d) }
+	cases := []struct {
+		name        string
+		code        string
+		pausedAt    time.Time
+		siblingAt   time.Time
+		stopped     bool
+		want        HealthState
+		wantRunWhy  string
+		wantStepWhy string
+	}{
+		{name: "a client throttle marotte resumes", code: "ClientThrottleError", pausedAt: ago(10 * time.Minute), want: HealthThrottled},
+		{name: "a model throttle marotte resumes", code: "ModelThrottleError", pausedAt: ago(10 * time.Minute), want: HealthThrottled},
+		{
+			name: "a throttle just short of the ceiling", code: "ClientThrottleError",
+			pausedAt: ago(ThrottledStuckAfter - time.Minute), want: HealthThrottled,
+		},
+		{
+			name: "a branch held while its sibling works", code: "ClientThrottleError",
+			pausedAt: ago(3 * time.Hour), siblingAt: ago(time.Minute), want: HealthThrottled,
+		},
+		{
+			name: "a throttle past the ceiling with no progress", code: "ClientThrottleError",
+			pausedAt: ago(ThrottledStuckAfter), siblingAt: ago(2 * time.Hour),
+			want: HealthEnginePaused, wantRunWhy: "no progress for 50 minutes", wantStepWhy: "no progress for 50 minutes",
+		},
+		{
+			name: "a throttle marotte stopped resuming", code: "ClientThrottleError", pausedAt: ago(10 * time.Minute),
+			stopped: true, want: HealthEnginePaused, wantStepWhy: "stopped resuming",
+		},
+		{
+			name: "a transient failure that is not a throttle", code: "StreamIdleTimeoutError",
+			pausedAt: ago(10 * time.Minute), want: HealthEnginePaused,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			in := overlaid(t, "branch-engine-paused", nil)
+			f := HealthFacts{Reachable: true, Launched: true, Steps: map[string]StepFacts{}}
+			for _, st := range Steps(in.State) {
+				switch {
+				case st.NodeID == paused && st.Status == statusPaused:
+					f.Steps[PathKey(st.Path)] = StepFacts{
+						TransientFailure: c.code, Throttle: strings.Contains(c.code, "Throttle"), PausedAt: c.pausedAt, LastAt: c.pausedAt,
+					}
+				case st.NodeID == sibling:
+					f.Steps[PathKey(st.Path)] = StepFacts{LastAt: c.siblingAt}
+				}
+			}
+			if c.stopped {
+				f.AutoResumeStoppedAt = ago(time.Minute)
+			}
+			h := healthOf(in, f)
+			if h.State != c.want {
+				t.Fatalf("run state = %q (%s), want %q", h.State, h.Why, c.want)
+			}
+			s, ok := stepState(h, paused)
+			if !ok || s.State != c.want {
+				t.Fatalf("step %s = %+v, want %q", paused, s, c.want)
+			}
+			if !strings.Contains(s.Why, c.code) {
+				t.Errorf("step Why = %q, want it to name %s", s.Why, c.code)
+			}
+			if !s.Since.Equal(c.pausedAt) {
+				t.Errorf("step Since = %v, want the pause %v", s.Since, c.pausedAt)
+			}
+			if c.wantStepWhy != "" && !strings.Contains(s.Why, c.wantStepWhy) {
+				t.Errorf("step Why = %q, want it to contain %q", s.Why, c.wantStepWhy)
+			}
+			if c.wantRunWhy != "" && !strings.Contains(h.Why, c.wantRunWhy) {
+				t.Errorf("run Why = %q, want it to contain %q", h.Why, c.wantRunWhy)
 			}
 		})
 	}
