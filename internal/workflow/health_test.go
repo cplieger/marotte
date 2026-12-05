@@ -325,7 +325,12 @@ func TestHealth_SettledParallelPause(t *testing.T) {
 		want  HealthState
 		owner bool
 	}{
-		{name: "the heal declines it", facts: HealthFacts{Reachable: true, Launched: true}, want: HealthEnginePaused},
+		{name: "a throttle marotte resumes", facts: HealthFacts{Reachable: true, Launched: true}, want: HealthThrottled},
+		{
+			name:  "a throttle marotte stopped resuming",
+			facts: HealthFacts{Reachable: true, Launched: true, AutoResumeStoppedAt: healthNow.Add(-time.Minute)},
+			want:  HealthEnginePaused,
+		},
 		{
 			name:  "the heal takes it",
 			facts: HealthFacts{Reachable: true, Launched: true, HealingSince: healthNow.Add(-time.Minute), HealTry: 1},
@@ -360,6 +365,13 @@ func pausedWith(fields map[string]any) func(map[string]any) {
 		s["status"] = "paused"
 		maps.Copy(s, fields)
 	}
+}
+
+// throttlePause overlays a run-level model throttle pause recorded at at.
+func throttlePause(at time.Time) func(map[string]any) {
+	return pausedWith(map[string]any{"pause": nil, "pauseDetail": map[string]any{
+		"class": "transient-error", "code": "ClientThrottleError", "occurredAt": at.Format(time.RFC3339Nano),
+	}})
 }
 
 const parentStopReason = "Pause requested by owning parent/orchestrator; human intent not verified."
@@ -425,6 +437,29 @@ func TestHealth_RunOrder(t *testing.T) {
 				stateOf(doc)["pauseDetail"] = detail("transient-error")
 			},
 			want: HealthEnginePaused,
+		},
+		{
+			name: "a throttle pause marotte resumes is throttled", fixture: "at-cap",
+			edit:  throttlePause(healthNow.Add(-10 * time.Minute)),
+			facts: HealthFacts{Launched: true},
+			want:  HealthThrottled, wantWhy: "ClientThrottleError",
+		},
+		{
+			name: "a throttle pause past the ceiling is engine paused", fixture: "at-cap",
+			edit:  throttlePause(healthNow.Add(-ThrottledStuckAfter)),
+			facts: HealthFacts{Launched: true},
+			want:  HealthEnginePaused, wantWhy: "no progress for 50 minutes",
+		},
+		{
+			name: "a throttle pause marotte stopped resuming is engine paused", fixture: "at-cap",
+			edit:  throttlePause(healthNow.Add(-10 * time.Minute)),
+			facts: HealthFacts{Launched: true, AutoResumeStoppedAt: healthNow.Add(-time.Minute)},
+			want:  HealthEnginePaused, wantWhy: "marotte stopped resuming it",
+		},
+		{
+			name: "a step question outranks a throttle pause", fixture: "parked",
+			edit:  throttlePause(healthNow.Add(-10 * time.Minute)),
+			facts: HealthFacts{Launched: true}, want: HealthWaitingOnParent,
 		},
 		{
 			name: "a pause marotte stopped resuming says so", fixture: "at-cap",

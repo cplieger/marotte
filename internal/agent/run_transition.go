@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -570,7 +569,7 @@ func (rs *Runs) healSpent(
 		slog.Warn("a run keeps pausing for a cause nobody chose; marotte stopped resuming it, so it waits for a resume by hand",
 			"workflow_id", workflowID, "chat_id", req.chatID, "attempts", attempts)
 	}
-	throttled := throttledPause(r.res.State.PauseDetail) || strings.Contains(strings.ToLower(r.transientCode), "throttl")
+	throttled := throttledPause(r.res.State.PauseDetail) || workflow.ThrottleCode(r.transientCode)
 	if err := rs.stopAutoResume(ctx, workflowID, throttled); err != nil {
 		// On a failed write the store keeps the stamp in memory, so only a restart loses it. With no lease, the spent
 		// budget alone stops this process's resumes.

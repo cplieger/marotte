@@ -1291,7 +1291,7 @@ var stateNext = map[workflow.HealthState]string{
 	workflow.HealthAtCap: "A repeat reached its iteration cap: grant it more with update_workflow extend_repeat " +
 		"(its nodeId and additionalIterations), or end the loop with update_workflow update_status completed and its nodeId.",
 	workflow.HealthHealing: "marotte is resuming the run; read it again in a minute.",
-	workflow.HealthThrottled: "The model is rate-limiting the account and marotte resumes the run on its own; nothing to do " +
+	workflow.HealthThrottled: "The model is rate-limiting the account and the run recovers on its own; nothing to do " +
 		"unless it reads engine_paused.",
 	workflow.HealthPaused: "Whoever paused it resumes it (" + runResume + ").",
 }
@@ -1361,7 +1361,7 @@ func gradeNext(r *attnRun, path string) string {
 func enginePausedNext(r *attnRun) string {
 	if !r.stoppedAt.IsZero() {
 		s := r.in.reply.State
-		throttled := r.stopThrottled || (s != nil && throttledCode(s.Pause.DetailCode))
+		throttled := r.stopThrottled || (s != nil && workflow.ThrottleCode(s.Pause.DetailCode))
 		return autoResumeStopNoteText(r.in.workflowID, r.name, throttled)
 	}
 	return "Resume the run (" + runResume + ") once its cause is cleared, or stop it (update_status aborted)."

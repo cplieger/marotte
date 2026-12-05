@@ -646,7 +646,8 @@ func TestRunAttention_AThrottledBranch(t *testing.T) {
 }
 
 // A run-level pause the heal does not take wakes the chat: a continuation budget spent, and the heal's own budget
-// spent (marotte stopped its automatic resumes), which no longer steers a notice the idle chat never reads.
+// spent (marotte stopped its automatic resumes), which no longer steers a notice the idle chat never reads. A
+// throttle pause wakes it only once the run shows no progress for ThrottledStuckAfter.
 func TestRunAttention_RunLevelPauses(t *testing.T) {
 	t.Parallel()
 	t.Run("continuation exhausted", func(t *testing.T) {
@@ -670,6 +671,27 @@ func TestRunAttention_RunLevelPauses(t *testing.T) {
 			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
 		}
 		wantWakeNames(t, wakes[0], capRun, stateWords(workflow.HealthEnginePaused), "continuing")
+	})
+	t.Run("a throttle marotte resumes", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.launch(t, capRun, "publish")
+		raw := edited(t, retarget(t, "parallel-settled-paused", capRun), func(doc map[string]any) {
+			st := doc["state"].(map[string]any)
+			st["pauseDetail"].(map[string]any)["occurredAt"] = g.clk.now().UTC().Format(time.RFC3339Nano)
+		})
+		g.read(t, capRun, raw)
+		if got := g.health(t, capRun).State; got != workflow.HealthThrottled {
+			t.Fatalf("Setup: the run reads %q, want throttled", got)
+		}
+		g.deliver()
+		g.noWake(t, 0, "a run-level throttle marotte resumes")
+		g.after(workflow.ThrottledStuckAfter)
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 {
+			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[0], capRun, stateWords(workflow.HealthEnginePaused), "ModelThrottleError", "no progress")
 	})
 	t.Run("automatic resumes stopped", func(t *testing.T) {
 		g := newThrottleRig(t, nil)
