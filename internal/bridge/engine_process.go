@@ -96,6 +96,7 @@ func (e *Engine) reapProcess(pgid int, owns, endedItself, closed bool) {
 	status := e.sidecarExit
 	e.mu.Unlock()
 	e.earlyStderr.reapedWith(status, endedItself)
+	e.closeStderrAfter(stderrDrainGrace)
 	if endedItself {
 		// The wait status is the only record of why.
 		slog.Warn("kiro-cli ended on its own", "generation", e.generation, "wait", waitStatus(waitErr))
@@ -394,6 +395,7 @@ func (e *Engine) startProcess() error {
 		return err
 	}
 	e.cmd.Env = env
+	e.stderrRedactor = newOperandRedactor(e.extraArgs, nodeOptionsOf(env))
 	// Backstop when lifecycleCtx ends before Stop: the same staged stop Stop runs, recorded as one marotte asked for.
 	// fail tears down on its own goroutine, so os/exec's watcher never blocks on it.
 	e.cmd.Cancel = func() error {
@@ -411,15 +413,19 @@ func (e *Engine) startProcess() error {
 		_ = stdin.Close()
 		return fmt.Errorf("stdout pipe: %w", err)
 	}
-	stderrPipe, err := e.cmd.StderrPipe()
+	// Not StderrPipe: Wait closes that under the reader, losing what a writer that outlives kiro-cli still sends.
+	stderrPipe, stderrWrite, err := os.Pipe()
 	if err != nil {
 		_ = stdin.Close()
 		_ = stdoutPipe.Close()
 		return fmt.Errorf("stderr pipe: %w", err)
 	}
+	e.cmd.Stderr = stderrWrite
 	// A frameReader, because an oversize frame must be survivable (bridge_frame.go).
 	e.stdout = newFrameReader(bufio.NewReaderSize(stdoutPipe, stdoutBufSize))
-	if startErr := e.cmd.Start(); startErr != nil {
+	startErr := e.cmd.Start()
+	_ = stderrWrite.Close()
+	if startErr != nil {
 		_ = stdin.Close()
 		_ = stdoutPipe.Close()
 		_ = stderrPipe.Close()
@@ -429,9 +435,13 @@ func (e *Engine) startProcess() error {
 	e.stdin.Store(&stdinPipe{w: stdin})
 	e.mu.Lock()
 	e.startedAt = time.Now()
+	e.stderrPipe = stderrPipe
 	e.mu.Unlock()
-	e.earlyStderr.hold()
-	go e.forwardStderr(stderrPipe)
+	e.earlyStderr.hold(stderrPipe)
+	go func() {
+		e.forwardStderr(stderrPipe)
+		_ = stderrPipe.Close()
+	}()
 	e.readLoopStarted.Store(true)
 	go e.readLoop()
 	return nil
@@ -471,29 +481,87 @@ const (
 	relayWriteTimeoutLine = "timed out writing to the v3 engine's stdin"
 )
 
+// stderrReadSize is one read from kiro-cli's stderr pipe; the hold counts raw bytes per read.
+const stderrReadSize = 32 * 1024
+
+// stderrDrainGrace is how long the stderr reader may go on after the reap: a process kiro-cli started outside its
+// group can hold the pipe open for good.
+const stderrDrainGrace = 2 * time.Second
+
+// closeStderrAfter closes the stderr pipe once grace passes, ending a reader still waiting on a writer that outlived
+// kiro-cli; a reader that already ended closed it itself.
+func (e *Engine) closeStderrAfter(grace time.Duration) {
+	e.mu.Lock()
+	pipe := e.stderrPipe
+	e.mu.Unlock()
+	if pipe != nil {
+		time.AfterFunc(grace, func() { _ = pipe.Close() })
+	}
+}
+
 // forwardStderr drains kiro-cli's stderr line by line into slog at the classified level with a source field, so crash
 // traces keep their level and kiro-cli cannot forge slog-shaped JSON into marotte's stderr. It also flags the two lines
-// the engine-exit record names; lines before initialize are counted, never logged (earlyStderr). The goroutine ends
-// when cmd.Wait closes the pipe.
+// the engine-exit record names; what kiro-cli wrote before initialize is counted, never logged (earlyStderr). The
+// goroutine ends at the pipe's end, on a read error, or when closeStderrAfter closes the pipe.
 func (e *Engine) forwardStderr(r io.Reader) {
 	defer e.earlyStderr.exited()
-	br := bufio.NewReaderSize(r, stderrLineCap+1)
+	var held stderrLines
+	kept := stderrLines{redact: e.stderrRedactor}
+	buf := make([]byte, stderrReadSize)
 	for {
-		line, ok, err := readStderrLine(br)
-		if err != nil || !ok {
+		n, err := r.Read(buf)
+		heldPart, keptPart := e.earlyStderr.split(buf[:n])
+		held.feed(heldPart, e.flagStderrLine)
+		kept.feed(keptPart, e.forwardStderrLine)
+		if e.earlyStderr.releaseDue() {
+			e.settleHold(r, buf, &held)
+		}
+		if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+			held.flush(e.flagStderrLine)
+			kept.flush(e.forwardStderrLine)
 			return
 		}
-		if strings.Contains(line, jsHeapOOMLine) {
-			e.jsHeapOOM.Store(true)
-		}
-		if strings.Contains(line, relayWriteTimeoutLine) {
-			e.relayWriteTimeout.Store(true)
-		}
-		if e.earlyStderr.keep(line) {
-			continue
-		}
-		logStderrLine(e.lifecycleCtx, classifyStderrLevel(line), line)
 	}
+}
+
+// settleHold ends the hold at initialize's answer. kiro-cli wrote its pre-answer text before the answer marotte read,
+// so what the pipe holds unread now is pre-answer text too, and is dropped with the held count.
+func (e *Engine) settleHold(r io.Reader, buf []byte, held *stderrLines) {
+	h := &e.earlyStderr
+	if err := h.pipe.SetReadDeadline(time.Time{}); err != nil {
+		h.stayHeld()
+		return
+	}
+	n, ok := h.unread()
+	if !ok {
+		h.stayHeld()
+		return
+	}
+	for n > 0 {
+		k, err := r.Read(buf[:min(n, len(buf))])
+		h.count(buf[:k])
+		held.feed(buf[:k], e.flagStderrLine)
+		n -= k
+		if err != nil {
+			break
+		}
+	}
+	held.flush(e.flagStderrLine)
+	h.endHold()
+}
+
+func (e *Engine) flagStderrLine(line string) {
+	if strings.Contains(line, jsHeapOOMLine) {
+		e.jsHeapOOM.Store(true)
+	}
+	if strings.Contains(line, relayWriteTimeoutLine) {
+		e.relayWriteTimeout.Store(true)
+	}
+}
+
+func (e *Engine) forwardStderrLine(line string) {
+	e.flagStderrLine(line)
+	logStderrLine(e.lifecycleCtx, classifyStderrLevel(line), line)
 }
 
 func logStderrLine(ctx context.Context, level slog.Level, line string) {
@@ -502,35 +570,49 @@ func logStderrLine(ctx context.Context, level slog.Level, line string) {
 
 const stderrTruncationMarker = "... [truncated]"
 
-func readStderrLine(r *bufio.Reader) (line string, ok bool, err error) {
-	buf := make([]byte, 0, 4096)
-	truncated := false
-	for {
-		fragment, readErr := r.ReadSlice('\n')
-		if readErr != bufio.ErrBufferFull {
-			fragment = bytes.TrimSuffix(fragment, []byte{'\n'})
-			fragment = bytes.TrimSuffix(fragment, []byte{'\r'})
+// stderrLines assembles a byte stream into LF or CRLF terminated lines of at most stderrLineCap bytes; a longer line
+// keeps its head and ends in stderrTruncationMarker. redact runs before the cut, and the cut drops an operand's head.
+type stderrLines struct {
+	redact    *operandRedactor
+	buf       []byte
+	truncated bool
+}
+
+func (s *stderrLines) feed(b []byte, emit func(string)) {
+	for len(b) > 0 {
+		i := bytes.IndexByte(b, '\n')
+		if i < 0 {
+			s.add(b)
+			return
 		}
-		remaining := stderrLineCap - len(buf)
-		if len(fragment) > remaining {
-			fragment = fragment[:remaining]
-			truncated = true
-		}
-		buf = append(buf, fragment...)
-		if readErr == bufio.ErrBufferFull {
-			continue
-		}
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return "", false, readErr
-		}
-		if errors.Is(readErr, io.EOF) && len(buf) == 0 && len(fragment) == 0 {
-			return "", false, nil
-		}
-		if truncated {
-			buf = buf[:stderrLineCap-len(stderrTruncationMarker)]
-			buf = append(buf, stderrTruncationMarker...)
-		}
-		return string(buf), true, nil
+		s.add(b[:i])
+		s.end(emit)
+		b = b[i+1:]
+	}
+}
+
+func (s *stderrLines) add(p []byte) {
+	if room := stderrLineCap - len(s.buf); len(p) > room {
+		p = p[:room]
+		s.truncated = true
+	}
+	s.buf = append(s.buf, p...)
+}
+
+func (s *stderrLines) end(emit func(string)) {
+	line := s.redact.apply(bytes.TrimSuffix(s.buf, []byte{'\r'}))
+	if s.truncated {
+		head := s.redact.trimCutOperand(line[:min(len(line), stderrLineCap-len(stderrTruncationMarker))])
+		line = append(slices.Clip(head), stderrTruncationMarker...)
+	}
+	emit(string(line))
+	s.buf, s.truncated = s.buf[:0], false
+}
+
+// flush emits an unterminated last line.
+func (s *stderrLines) flush(emit func(string)) {
+	if len(s.buf) > 0 || s.truncated {
+		s.end(emit)
 	}
 }
 

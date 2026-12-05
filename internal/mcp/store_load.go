@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -63,9 +65,11 @@ func (s *Store) load() error {
 		return nil
 	}
 	s.unreadable = unreadable
-	s.held = make(map[string]int, len(unreadable))
+	s.unreadableAt = make([]int, len(unreadable))
+	s.held = make(map[string][]int, len(unreadable))
 	owned := s.serverKeys()
 	for i, entry := range unreadable {
+		s.unreadableAt[i] = errs[i].position
 		name, named := heldName(entry)
 		slog.Warn("mcp: an mcp.json entry is unreadable; it stays in the file and out of the server list until it is fixed",
 			"path", s.path, "position", errs[i].position, "error", jsonfault.Reason(errs[i].err))
@@ -73,7 +77,7 @@ func (s *Store) load() error {
 		case !named:
 			s.orphanCheck = owned
 		case !owned[nameKey(name)]:
-			s.held[name] = errs[i].position
+			s.held[name] = append(s.held[name], i)
 		}
 	}
 	s.copyAside(raw)
@@ -147,7 +151,7 @@ func heldName(entry json.RawMessage) (string, bool) {
 // holdOrphans holds every key of file, the mcpServers member of the first KAS file readKASDoc reads
 // after boot, that no server load read and no server stored at that read owns: an unreadable entry
 // whose name does not read may own any of them. A key a named entry already holds keeps its
-// position. No save lands before that read (persist reads KAS's file first), so a server deleted
+// entries. No save lands before that read (persist reads KAS's file first), so a server deleted
 // since boot is never held; heldNameErr takes the snapshot before a new name joins s.servers. A key
 // added to KAS's file later is not held.
 func (s *Store) holdOrphans(file json.RawMessage) {
@@ -158,7 +162,7 @@ func (s *Store) holdOrphans(file json.RawMessage) {
 	}
 	for name := range objectOrEmpty(file) {
 		if key := nameKey(name); !s.orphanCheck[key] && !current[key] && !named[key] {
-			s.held[name] = 0
+			s.held[name] = nil
 		}
 	}
 	s.orphanCheck = nil
@@ -175,18 +179,43 @@ func (s *Store) heldNameErr(name string) error {
 		}
 	}
 	key := nameKey(name)
-	for held, position := range s.held {
+	var positions []int
+	matched := false
+	for held, entries := range s.held {
 		if nameKey(held) != key {
 			continue
 		}
-		entry := "an entry of marotte's mcp.json whose name could not be read"
-		if position > 0 {
-			entry = fmt.Sprintf("entry %d of marotte's mcp.json, which could not be read", position)
+		matched = true
+		for _, i := range entries {
+			positions = append(positions, s.unreadableAt[i])
 		}
-		return fmt.Errorf("%w: the name may belong to %s. Fix or delete that entry in the file, then restart marotte",
-			errNameConflict, entry)
 	}
-	return nil
+	if !matched {
+		return nil
+	}
+	entry, that := "an entry of marotte's mcp.json whose name could not be read", "that entry"
+	if len(positions) > 0 {
+		slices.Sort(positions)
+		entry = entryPositions(positions) + " of marotte's mcp.json, which could not be read"
+	}
+	if len(positions) > 1 {
+		that = "those entries"
+	}
+	return fmt.Errorf("%w: the name may belong to %s. Fix or delete %s in the file, then restart marotte",
+		errNameConflict, entry, that)
+}
+
+// entryPositions words sorted one-based record positions: "entry 2", "entries 2 and 3", "entries 1, 2 and 4".
+func entryPositions(positions []int) string {
+	if len(positions) == 1 {
+		return fmt.Sprintf("entry %d", positions[0])
+	}
+	parts := make([]string, len(positions))
+	for i, p := range positions {
+		parts[i] = strconv.Itoa(p)
+	}
+	last := len(parts) - 1
+	return "entries " + strings.Join(parts[:last], ", ") + " and " + parts[last]
 }
 
 func (s *Store) asidePath() string {

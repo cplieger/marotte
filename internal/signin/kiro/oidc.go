@@ -41,8 +41,7 @@ const (
 	textExpired         = "The sign-in code expired before it was approved. Start the sign-in again."
 	textOIDCRefused     = "The AWS sign-in service refused the sign-in."
 	textStartURLRefused = "AWS did not accept this start URL. Use your organization's AWS access portal URL, which looks like https://your-company.awsapps.com/start."
-	// textRegionRefused takes the region the portal was looked up in.
-	textRegionRefused = "AWS did not find this start URL in the %s region. Check the region of your organization's AWS access portal."
+	textRegionRefused   = "AWS did not find this start URL in the chosen region. Check the region of your organization's AWS access portal."
 )
 
 // newHTTPClient never follows a redirect: a 3xx is the response, classified as a transport failure,

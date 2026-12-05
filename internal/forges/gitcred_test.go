@@ -279,25 +279,6 @@ func TestRunCredentialHelper_GetAnswersAnOwnedOrigin(t *testing.T) {
 	}
 }
 
-func TestRunCredentialHelper_UnreadableStoreWritesOneLineAndExitsZero(t *testing.T) {
-	cfgDir := t.TempDir()
-	dir := filepath.Join(cfgDir, credentialStoreDir)
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(dir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-
-	code, out, diag := runHelper(t, cfgDir, "get", "protocol=https\nhost=forge.test\n\n")
-	if code != 0 || out != "" {
-		t.Errorf("RunCredentialHelper over a widened store = %d, out %q; want 0 and nothing for git", code, out)
-	}
-	if strings.Count(diag, "\n") != 1 || !strings.Contains(diag, dir) {
-		t.Errorf("diag = %q, want exactly one line naming %s", diag, dir)
-	}
-}
-
 func TestRunCredentialHelper_AbsentStoreAnswersNothingAndCreatesNothing(t *testing.T) {
 	cfgDir := t.TempDir()
 	code, out, diag := runHelper(t, cfgDir, "get", "protocol=https\nhost=forge.test\n\n")

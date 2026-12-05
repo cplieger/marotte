@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/launchrule"
 )
 
@@ -106,24 +107,24 @@ func decodeState(st *launchrule.State) (eventState, error) {
 	es := eventState{raw: *st, cursor: cursor{}}
 	if len(st.Cursor) > 0 {
 		if err := json.Unmarshal(st.Cursor, &es.cursor); err != nil {
-			return eventState{}, fmt.Errorf("cursor: %w", err)
+			return eventState{}, fmt.Errorf("cursor: %s", jsonfault.Reason(err))
 		}
 	}
 	for i, raw := range st.Queue {
 		var e queueEntry
 		if err := json.Unmarshal(raw, &e); err != nil {
-			return eventState{}, fmt.Errorf("queue entry %d: %w", i, err)
+			return eventState{}, fmt.Errorf("queue entry %d: %s", i+1, jsonfault.Reason(err))
 		}
 		es.queue = append(es.queue, e)
 	}
 	if len(st.Launched) > 0 {
 		if err := json.Unmarshal(st.Launched, &es.launched); err != nil {
-			return eventState{}, fmt.Errorf("launched: %w", err)
+			return eventState{}, fmt.Errorf("launched: %s", jsonfault.Reason(err))
 		}
 	}
 	if len(st.Superseded) > 0 {
 		if err := json.Unmarshal(st.Superseded, &es.superseded); err != nil {
-			return eventState{}, fmt.Errorf("superseded: %w", err)
+			return eventState{}, fmt.Errorf("superseded: %s", jsonfault.Reason(err))
 		}
 	}
 	return es, nil

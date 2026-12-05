@@ -98,3 +98,26 @@ func TestNewStore_AMistypedStoredInputIsRefusedWithoutItsName(t *testing.T) {
 		t.Errorf("NewStore() error = %v, want the byte offset and no input name", err)
 	}
 }
+
+func TestNormalize_ARefusedRunListEntryIsNamedByPosition(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit func(f *Filter)
+		want string
+	}{
+		"result":       {func(f *Filter) { f.Result = []string{"success", ruleMarker} }, "filter.result entry 2 "},
+		"run_triggers": {func(f *Filter) { f.RunTriggers = []string{"push", "manual", ruleMarker} }, "filter.run_triggers entry 3 "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := clockRule("bundled://a")
+			r.When = When{Event: runSpec()}
+			tc.edit(&r.When.Event.Filter)
+			err := r.Normalize()
+			if err == nil {
+				t.Fatal("Normalize() = nil, want a refusal")
+			}
+			if strings.Contains(err.Error(), ruleMarker) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Normalize() error = %q, want %q and no submitted value", err, tc.want)
+			}
+		})
+	}
+}

@@ -769,8 +769,7 @@ func (bc *bridgeCoordinator) sessionChoices(
 	// Withhold a model the account cannot run: it is inherited, not a fresh pick (refused in
 	// cmdSwitchModel). An empty advertised set allows.
 	if !marotte.ModelServed(ask.model, rec.ServedModelIDs) {
-		slog.Warn("withholding a model this account does not serve; using the backend default",
-			"chat_id", chatID, "model", ask.model)
+		slog.Warn("withholding a model this account does not serve; using the backend default", "chat_id", chatID)
 		ask.withheld, ask.model = ask.model, ""
 	}
 
@@ -846,7 +845,7 @@ func (bc *bridgeCoordinator) holdUnservedModel(ctx context.Context, chatID marot
 		c.Model = ""
 		return true
 	}); err != nil {
-		slog.Error("unserved model: take it off the record", "chat_id", chatID, "model", model, "error", err)
+		slog.Error("unserved model: take it off the record", "chat_id", chatID, "error", err)
 	}
 	return held
 }
@@ -864,7 +863,7 @@ func (bc *bridgeCoordinator) restoreUnservedModel(ctx context.Context, chatID ma
 		c.Model, c.Effort = held.model, held.effort
 		return true
 	}); err != nil {
-		slog.Error("unserved model: restore the record", "chat_id", chatID, "model", held.model, "error", err)
+		slog.Error("unserved model: restore the record", "chat_id", chatID, "error", err)
 	}
 }
 
@@ -1139,8 +1138,7 @@ func dropUnservedModel(c *marotte.Chat) unservedSelection {
 	if marotte.ModelServed(c.Model, c.ServedModelIDs) {
 		return unservedSelection{}
 	}
-	slog.Info("clearing a saved model the served catalogue no longer offers",
-		"chat_id", c.ID, "model", c.Model)
+	slog.Info("clearing a saved model the served catalogue no longer offers", "chat_id", c.ID)
 	dropped := unservedSelection{model: c.Model, effort: c.Effort, onRecord: true}
 	c.Model = ""
 	c.Effort = ""
@@ -1561,14 +1559,14 @@ func (bc *bridgeCoordinator) applyModelSwitch(ctx context.Context, chatID marott
 func applyModelSwitchOn(ctx context.Context, chatID marotte.ChatID, s engineSession, mv *effortDecision) error {
 	if err := s.SetModel(ctx, mv.to); err != nil {
 		slog.Info("model switch: the session refused the swap",
-			"chat_id", chatID, "model", mv.to, "error", err)
+			"chat_id", chatID, "error", marotte.RefusalCause(err))
 		return err
 	}
 	// Thinking before the level: KAS caps a high tier while thinking is off. Best-effort.
 	if mv.thinkingOn {
 		if err := s.EnsureThinking(ctx, marotte.ThinkingOn); err != nil {
 			slog.Warn("model switch: thinking not turned back on after the swap",
-				"chat_id", chatID, "model", mv.to, "error", err)
+				"chat_id", chatID, "error", marotte.RefusalCause(err))
 		}
 	}
 	// Re-assert the level: KAS reconciles against the new model's tiers (2.19.1: a swap to
@@ -1576,7 +1574,7 @@ func applyModelSwitchOn(ctx context.Context, chatID marotte.ChatID, s engineSess
 	if mv.sent != "" {
 		if err := s.EnsureEffort(ctx, mv.sent); err != nil {
 			slog.Warn("model switch: reasoning effort not re-applied after the swap",
-				"chat_id", chatID, "model", mv.to, "effort", mv.sent, "error", err)
+				"chat_id", chatID, "error", marotte.RefusalCause(err))
 		}
 	}
 	slog.Info("model switch: fast path succeeded (session/set_config_option)",
@@ -1601,7 +1599,7 @@ func (bc *bridgeCoordinator) repairEffort(ctx context.Context, chatID marotte.Ch
 		if thinking != "" {
 			if err := s.EnsureThinking(ctx, thinking); err != nil {
 				slog.Warn("thinking choice not re-applied on the open session",
-					"chat_id", chatID, "thinking", thinking, "error", err)
+					"chat_id", chatID, "thinking", thinking, "error", marotte.RefusalCause(err))
 			}
 		}
 		if level == "" {
@@ -1609,7 +1607,7 @@ func (bc *bridgeCoordinator) repairEffort(ctx context.Context, chatID marotte.Ch
 		}
 		if err := s.EnsureEffort(ctx, level); err != nil {
 			slog.Warn("reasoning effort not re-applied on the open session",
-				"chat_id", chatID, "effort", level, "error", err)
+				"chat_id", chatID, "error", marotte.RefusalCause(err))
 		}
 		return nil
 	})

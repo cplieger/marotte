@@ -1,10 +1,15 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +25,7 @@ const rejectedFlag = "--ghp_s3cr3t"
 func echoFlagFake(t *testing.T, serve bool) string {
 	t.Helper()
 	return stderrFake(t, `for a; do last=$a; done
-echo "error: unexpected argument '$last' found" >&2
+say "error: unexpected argument '$last' found"
 `, serve)
 }
 
@@ -28,10 +33,22 @@ echo "error: unexpected argument '$last' found" >&2
 // or a size it bounds.
 func echoNodeOptionsFake(t *testing.T, serve bool) string {
 	t.Helper()
-	return stderrFake(t, "echo \"node: $NODE_OPTIONS is not allowed in NODE_OPTIONS\" >&2\n", serve)
+	return stderrFake(t, "say \"node: $NODE_OPTIONS is not allowed in NODE_OPTIONS\"\n", serve)
 }
 
-// stderrFake is a kiro-cli that runs head, then exits 2, or answers initialize when serve is true.
+// realNodeFake is a kiro-cli whose node is the real one, so its stderr is what Node writes for the NODE_OPTIONS it
+// inherits; it then serves.
+func realNodeFake(t *testing.T, serve bool) string {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	return stderrFake(t, "'"+node+"' -e 1 2>>\"$W\"; cat \"$W\" >&2\n", serve)
+}
+
+// stderrFake is a kiro-cli that runs head, then exits 2, or answers initialize when serve is true. head's say writes a
+// line to stderr and records it in the file writtenOf reads, so a test compares exact raw totals.
 func stderrFake(t *testing.T, head string, serve bool) string {
 	t.Helper()
 	tail := "exit 2\n"
@@ -47,18 +64,42 @@ func stderrFake(t *testing.T, head string, serve bool) string {
 done
 `
 	}
-	script := "#!/bin/sh\n" + head + tail
-	path := filepath.Join(t.TempDir(), "stderr-kiro-cli")
+	dir := t.TempDir()
+	script := "#!/bin/sh\nW='" + filepath.Join(dir, "written") + "'\nsay() { printf '%s\\n' \"$1\" | tee -a \"$W\" >&2; }\n" + head + tail
+	path := filepath.Join(dir, "stderr-kiro-cli")
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return path
 }
 
+// writtenOf is what the stderrFake at cli wrote to stderr through say: raw bytes and lines, a cut last line counting.
+func writtenOf(t *testing.T, cli string) (n, lines int) {
+	t.Helper()
+	b, err := readWritten(cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines = bytes.Count(b, []byte{'\n'})
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		lines++
+	}
+	return len(b), lines
+}
+
+func readWritten(cli string) ([]byte, error) {
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(cli), "written"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
+}
+
 func TestStart_AnExitBeforeInitializeWithOperatorFlagsLogsNoStderrText(t *testing.T) {
 	logs := capture.Default(t)
-	startExitingFake(t, echoFlagFake(t, false), []string{rejectedFlag})
-	assertEarlyExitLogged(t, logs)
+	cli := echoFlagFake(t, false)
+	startExitingFake(t, cli, []string{rejectedFlag})
+	assertEarlyExitLogged(t, logs, cli)
 }
 
 // Node quotes an option it rejects by name, so NODE_OPTIONS alone, with no operator flags and no heap limit, must not
@@ -66,8 +107,9 @@ func TestStart_AnExitBeforeInitializeWithOperatorFlagsLogsNoStderrText(t *testin
 func TestStart_AnExitBeforeInitializeOverNodeOptionsLogsNoStderrText(t *testing.T) {
 	t.Setenv(nodeOptionsVar, rejectedFlag+"Marker")
 	logs := capture.Default(t)
-	startExitingFake(t, echoNodeOptionsFake(t, false), nil)
-	assertEarlyExitLogged(t, logs)
+	cli := echoNodeOptionsFake(t, false)
+	startExitingFake(t, cli, nil)
+	assertEarlyExitLogged(t, logs, cli)
 }
 
 func startExitingFake(t *testing.T, cli string, extraArgs []string) {
@@ -79,7 +121,7 @@ func startExitingFake(t *testing.T, cli string, extraArgs []string) {
 	}
 }
 
-func assertEarlyExitLogged(t *testing.T, logs *capture.Recorder) {
+func assertEarlyExitLogged(t *testing.T, logs *capture.Recorder, cli string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for !logs.Contains(earlyExitMsg) && time.Now().Before(deadline) {
@@ -88,8 +130,10 @@ func assertEarlyExitLogged(t *testing.T, logs *capture.Recorder) {
 	if !logs.Contains(earlyExitMsg) || !strings.Contains(earlyExitMsg, nodeOptionsVar) {
 		t.Errorf("logs = %q, want %q naming %s", logs.Messages(), earlyExitMsg, nodeOptionsVar)
 	}
-	if v, ok := logs.AttrValue(earlyExitMsg, "stderr_bytes"); !ok || v == "0" {
-		t.Errorf("stderr_bytes = %q (%v), want the held byte count", v, ok)
+	if n, _ := writtenOf(t, cli); n == 0 {
+		t.Fatal("the fake wrote nothing to stderr")
+	} else if v, ok := logs.AttrValue(earlyExitMsg, "stderr_bytes"); !ok || v != strconv.Itoa(n) {
+		t.Errorf("stderr_bytes = %q (%v), want %d", v, ok, n)
 	}
 	if v, ok := logs.AttrValue(earlyExitMsg, "status"); !ok || v != "exit_code=2" {
 		t.Errorf("status = %q (%v), want exit_code=2", v, ok)
@@ -97,16 +141,19 @@ func assertEarlyExitLogged(t *testing.T, logs *capture.Recorder) {
 	assertNoStderrText(t, logs)
 }
 
-func assertNoStderrText(t *testing.T, logs *capture.Recorder) {
+func assertNoStderrText(t *testing.T, logs *capture.Recorder, markers ...string) {
 	t.Helper()
+	markers = append(markers, "s3cr3t", "unexpected argument")
 	for _, r := range logs.Records() {
 		text := r.Message
 		r.Attrs(func(a slog.Attr) bool {
 			text += " " + a.Value.String()
 			return true
 		})
-		if strings.Contains(text, "s3cr3t") || strings.Contains(text, "unexpected argument") {
-			t.Errorf("stderr text from before initialize reached the log: %s", text)
+		for _, m := range markers {
+			if strings.Contains(text, m) {
+				t.Errorf("stderr text from before initialize reached the log: %s", text)
+			}
 		}
 	}
 }
@@ -118,11 +165,12 @@ func TestStart_StderrBeforeInitializeIsCountedNotLogged(t *testing.T) {
 	cases := map[string]struct {
 		cli         func(*testing.T, bool) string
 		nodeOptions string
+		marker      string
 		extraArgs   []string
 	}{
-		"operator flag":       {cli: echoFlagFake, extraArgs: []string{"-v"}},
-		"node options":        {cli: echoNodeOptionsFake, nodeOptions: "--require=ghp_s3cr3t"},
-		"out-of-bounds value": {cli: echoNodeOptionsFake, nodeOptions: "--max-old-space-size=18446744073709551615 --ghp_s3cr3t"},
+		"operator flag":           {cli: echoFlagFake, extraArgs: []string{"-v"}, marker: "unexpected argument"},
+		"a preload node refuses":  {cli: realNodeFake, nodeOptions: "--require=ghp_s3cr3t", marker: "s3cr3t"},
+		"a size node bounds, run": {cli: realNodeFake, nodeOptions: "--max-old-space-size=18446744073709551615", marker: "18446744073709551615"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -130,16 +178,21 @@ func TestStart_StderrBeforeInitializeIsCountedNotLogged(t *testing.T) {
 				t.Setenv(nodeOptionsVar, tc.nodeOptions)
 			}
 			logs := capture.Default(t)
-			e := NewEngine(tc.cli(t, true), t.TempDir())
+			cli := tc.cli(t, true)
+			e := NewEngine(cli, t.TempDir())
 			t.Cleanup(e.Stop)
 			if err := e.Start(context.Background(), &marotte.EngineOpts{Lifetime: context.Background(), ExtraArgs: tc.extraArgs}); err != nil {
 				t.Fatalf("Start: %v", err)
 			}
-			if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_lines"); !ok || v != "1" {
-				t.Errorf("stderr_lines = %q (%v), want 1 (logs %q)", v, ok, logs.Messages())
+			n, lines := writtenOf(t, cli)
+			if n == 0 {
+				t.Fatal("the fake wrote nothing to stderr")
 			}
-			if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_bytes"); !ok || v == "0" {
-				t.Errorf("stderr_bytes = %q (%v), want the held byte count", v, ok)
+			if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_lines"); !ok || v != strconv.Itoa(lines) {
+				t.Errorf("stderr_lines = %q (%v), want %d (logs %q)", v, ok, lines, logs.Messages())
+			}
+			if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_bytes"); !ok || v != strconv.Itoa(n) {
+				t.Errorf("stderr_bytes = %q (%v), want %d", v, ok, n)
 			}
 			if logs.Contains(earlyExitMsg) {
 				t.Error("an engine that initialized logged the early-exit message")
@@ -147,7 +200,7 @@ func TestStart_StderrBeforeInitializeIsCountedNotLogged(t *testing.T) {
 			if logs.Contains("kiro-cli stderr") {
 				t.Errorf("logs = %q, want no stderr line from before initialize", logs.Messages())
 			}
-			assertNoStderrText(t, logs)
+			assertNoStderrText(t, logs, tc.marker)
 		})
 	}
 }
@@ -160,17 +213,19 @@ func TestStart_AStopBeforeInitializeLogsCountsNotAnEarlyExit(t *testing.T) {
 		head      string
 		wantLines string
 	}{
-		"stderr written": {head: "echo \"error: unexpected argument '" + rejectedFlag + "' found\" >&2\nexec sleep 30\n", wantLines: "1"},
-		"silent":         {head: "exec sleep 30\n"},
+		"stderr written": {head: "say \"error: unexpected argument '" + rejectedFlag + "' found\"\ntouch \"$W.ready\"\nexec sleep 30\n", wantLines: "1"},
+		"silent":         {head: "touch \"$W.ready\"\nexec sleep 30\n"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			setStdinEOFGrace(t, 50*time.Millisecond)
 			setTeardownGrace(t, 50*time.Millisecond)
 			logs := capture.Default(t)
-			e := NewEngine(stderrFake(t, tc.head, false), t.TempDir())
-			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			cli := stderrFake(t, tc.head, false)
+			e := NewEngine(cli, t.TempDir())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			go cancelOnceHeld(cancel, cli, &e.earlyStderr)
 			if err := e.Start(ctx, &marotte.EngineOpts{Lifetime: context.Background()}); err == nil {
 				t.Fatal("Start over a kiro-cli that never answers, with a cancelled ctx = nil, want an error")
 			}
@@ -182,12 +237,35 @@ func TestStart_AStopBeforeInitializeLogsCountsNotAnEarlyExit(t *testing.T) {
 				}
 			} else if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_lines"); !ok || v != tc.wantLines {
 				t.Errorf("stderr_lines = %q (%v), want %s (logs %q)", v, ok, tc.wantLines, logs.Messages())
+			} else if n, _ := writtenOf(t, cli); n == 0 {
+				t.Error("the fake wrote nothing to stderr")
+			} else if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_bytes"); !ok || v != strconv.Itoa(n) {
+				t.Errorf("stderr_bytes = %q (%v), want %d", v, ok, n)
 			}
 			if logs.Contains(earlyExitMsg) {
 				t.Errorf("logs = %q, want no %q for a stop marotte started", logs.Messages(), earlyExitMsg)
 			}
 			assertNoStderrText(t, logs)
 		})
+	}
+}
+
+// cancelOnceHeld cancels the start once the fake at cli is ready and the hold has counted all it wrote, so the stop
+// lands after the stderr and never races it.
+func cancelOnceHeld(cancel context.CancelFunc, cli string, h *earlyStderr) {
+	defer cancel()
+	ready := filepath.Join(filepath.Dir(cli), "written.ready")
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(ready); err != nil {
+			continue
+		}
+		b, err := readWritten(cli)
+		h.mu.Lock()
+		held := h.bytes
+		h.mu.Unlock()
+		if err == nil && held == len(b) {
+			return
+		}
 	}
 }
 
@@ -239,5 +317,156 @@ func startOverMalformedNodeOptions(t *testing.T, heapMiB int) {
 	}
 	if logs.AttrContains("kiro-cli stderr", "line", "s3cr3t") {
 		t.Error("Node's echo of NODE_OPTIONS reached the log")
+	}
+}
+
+// A writer that outlives kiro-cli's own exit still holds the stderr pipe; what it writes before its end is counted, so
+// the reap must not close the pipe under the reader.
+func TestStart_AnEarlyExitCountsStderrAWriterWritesAfterTheReap(t *testing.T) {
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("setsid not available")
+	}
+	const head, tail = "head without newline", "tail from a lingering writer\n"
+	logs := capture.Default(t)
+	// The fake exits only once the writer has left its group, so the reap's group kill cannot reach it first.
+	ready := filepath.Join(t.TempDir(), "ready")
+	cli := stderrFake(t, "printf '"+head+"' >&2\nsetsid sh -c \"touch '"+ready+"'; sleep 0.3; printf '"+
+		strings.TrimSuffix(tail, "\n")+"\\\\n' >&2\" </dev/null >/dev/null &\nwhile [ ! -e '"+ready+"' ]; do sleep 0.01; done\n", false)
+	startExitingFake(t, cli, nil)
+	deadline := time.Now().Add(5 * time.Second)
+	for !logs.Contains(earlyExitMsg) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if v, ok := logs.AttrValue(earlyExitMsg, "stderr_bytes"); !ok || v != strconv.Itoa(len(head)+len(tail)) {
+		t.Errorf("stderr_bytes = %q (%v), want %d (logs %q)", v, ok, len(head)+len(tail), logs.Messages())
+	}
+	assertNoStderrText(t, logs)
+}
+
+// boundaryFake is a kiro-cli that runs head and answers initialize, then runs each step once dir/gate.N exists and
+// touches dir/done.N after it.
+func boundaryFake(t *testing.T, head string, steps []string, dir string) string {
+	t.Helper()
+	var after strings.Builder
+	for i, step := range steps {
+		fmt.Fprintf(&after, "while [ ! -e '%[1]s/gate.%[2]d' ]; do sleep 0.01; done; %[3]s; touch '%[1]s/done.%[2]d'; ", dir, i, step)
+	}
+	script := "#!/bin/sh\n" + head + `while IFS= read -r line; do
+  id=$(echo "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  method=$(echo "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
+  if [ "$method" = initialize ]; then
+    printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"serverInfo":{"name":"fake"}}}\n' "$id"
+    ( ` + after.String() + ` ) &
+  elif [ -n "$id" ]; then
+    printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+  fi
+done
+`
+	path := filepath.Join(t.TempDir(), "boundary-kiro-cli")
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// runSteps opens each gate in turn and waits until the fake ran the step and marotte read all it wrote, so every step
+// reaches the reader in its own read.
+func runSteps(t *testing.T, e *Engine, dir string, steps int) {
+	t.Helper()
+	for i := range steps {
+		if err := os.WriteFile(filepath.Join(dir, "gate."+strconv.Itoa(i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			_, err := os.Stat(filepath.Join(dir, "done."+strconv.Itoa(i)))
+			if n, ok := e.earlyStderr.unread(); err == nil && ok && n == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("step %d never ran or was never read", i)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
+
+// Text kiro-cli wrote before answering initialize stays unlogged even when marotte reads it after the answer: a line
+// it finishes after answering, in the same write as a later line or in writes of its own, and lines still unread in
+// the pipe. A line it writes after answering is still logged, and each engine generation holds on its own.
+func TestStart_StderrWrittenBeforeInitializeStaysUnloggedAfterIt(t *testing.T) {
+	backlogLine := "error: unexpected argument 'review-marker' found\r\n"
+	cases := map[string]struct {
+		steps     func(later string) []string
+		head      string
+		wantBytes int
+		wantLines string
+	}{
+		"a line spanning the answer": {
+			head:      "printf 'review-marker partial' >&2\n",
+			steps:     func(later string) []string { return []string{"printf ' review-marker rest\\n" + later + "\\n' >&2"} },
+			wantBytes: len("review-marker partial"), wantLines: "1",
+		},
+		"a line ended in writes of its own": {
+			head: "printf 'review-marker partial' >&2\n",
+			steps: func(later string) []string {
+				return []string{"printf ' review-marker rest' >&2", "printf '\\n' >&2", "printf '" + later + "\\n' >&2"}
+			},
+			wantBytes: len("review-marker partial"), wantLines: "1",
+		},
+		"a line past the forwarding cap": {
+			head:      "head -c 70000 /dev/zero | tr '\\0' x >&2; printf '\\n' >&2\n",
+			steps:     func(later string) []string { return []string{"printf '" + later + "\\n' >&2"} },
+			wantBytes: 70001, wantLines: "1",
+		},
+		"lines unread at the answer": {
+			head:      "i=0; while [ $i -lt 2000 ]; do printf \"error: unexpected argument 'review-marker' found\\r\\n\" >&2; i=$((i+1)); done\n",
+			steps:     func(later string) []string { return []string{"printf '" + later + "\\n' >&2"} },
+			wantBytes: 2000 * len(backlogLine), wantLines: "2000",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			for gen := 1; gen <= 2; gen++ {
+				later := "later crash line " + strconv.Itoa(gen)
+				assertGenerationHolds(t, tc.head, tc.steps(later), later, tc.wantBytes, tc.wantLines)
+			}
+		})
+	}
+}
+
+func assertGenerationHolds(t *testing.T, head string, steps []string, laterLine string, wantBytes int, wantLines string) {
+	t.Helper()
+	logs := capture.Default(t)
+	dir := t.TempDir()
+	e := NewEngine(boundaryFake(t, head, steps, dir), t.TempDir())
+	defer e.Stop()
+	if err := e.Start(context.Background(), &marotte.EngineOpts{Lifetime: context.Background()}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	runSteps(t, e, dir, len(steps))
+	deadline := time.Now().Add(5 * time.Second)
+	for !logs.AttrContains("kiro-cli stderr", "line", laterLine) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !logs.AttrContains("kiro-cli stderr", "line", laterLine) {
+		t.Errorf("logs = %q, want the line %q written after initialize", logs.Messages(), laterLine)
+	}
+	if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_bytes"); !ok || v != strconv.Itoa(wantBytes) {
+		t.Errorf("stderr_bytes = %q (%v), want %d", v, ok, wantBytes)
+	}
+	if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_lines"); !ok || v != wantLines {
+		t.Errorf("stderr_lines = %q (%v), want %s", v, ok, wantLines)
+	}
+	for _, r := range logs.Records() {
+		text := r.Message
+		r.Attrs(func(a slog.Attr) bool {
+			text += " " + a.Value.String()
+			return true
+		})
+		if strings.Contains(text, "review-marker") {
+			t.Errorf("stderr text written before initialize reached the log: %s", text)
+			break
+		}
 	}
 }

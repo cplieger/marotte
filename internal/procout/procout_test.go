@@ -285,3 +285,15 @@ func FuzzBufferAccumulatesAcrossWrites(f *testing.F) {
 		}
 	})
 }
+
+func TestCounter_CountsEveryByteAndKeepsNone(t *testing.T) {
+	var c Counter
+	for _, p := range []string{"ab", "", "cde"} {
+		if n, err := c.Write([]byte(p)); n != len(p) || err != nil {
+			t.Fatalf("Write(%q) = %d, %v; want %d, nil", p, n, err, len(p))
+		}
+	}
+	if c.N() != 5 {
+		t.Errorf("N() = %d, want 5", c.N())
+	}
+}

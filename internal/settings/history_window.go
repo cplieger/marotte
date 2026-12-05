@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,7 +48,7 @@ func HistoryWindow(ctx context.Context, configDir string) time.Duration {
 // historyWindowFor caps hours at days when days is above 0. Days 0 caps nothing, since the client
 // hides the section there.
 func historyWindowFor(hours, days int) time.Duration {
-	if days > 0 {
+	if days > 0 && days <= MaxChatRetentionDays {
 		hours = min(hours, days*24)
 	}
 	return time.Duration(hours) * time.Hour
@@ -78,7 +79,21 @@ func validateRetentionPatch(patch map[string]json.RawMessage) error {
 	if decodeInto(&days, raw) != nil {
 		return fmt.Errorf("%s must be a whole number of days", KeyChatRetentionDays)
 	}
+	if days > MaxChatRetentionDays {
+		return fmt.Errorf("%s must be at most %d days", KeyChatRetentionDays, MaxChatRetentionDays)
+	}
 	return nil
+}
+
+// MaxChatRetentionDays is the largest chat_retention_days whose window fits a time.Duration.
+const MaxChatRetentionDays = int(math.MaxInt64 / int64(24*time.Hour))
+
+// RetentionWindow is days as a duration; ok is false for a count past MaxChatRetentionDays, which would wrap.
+func RetentionWindow(days int) (window time.Duration, ok bool) {
+	if days > MaxChatRetentionDays {
+		return 0, false
+	}
+	return time.Duration(days) * 24 * time.Hour, true
 }
 
 var errHistoryWindowChoice = fmt.Errorf("%s must be one of %s", KeyHistoryWindowHours, choiceList(historyWindowChoices))

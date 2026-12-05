@@ -56,3 +56,17 @@ func (b *Buffer) Len() int { return len(b.data) }
 // for that fact: Write cannot signal it without breaking the os/exec contract
 // documented on this package.
 func (b *Buffer) Truncated() bool { return b.truncated }
+
+// Counter is an io.Writer that keeps nothing and counts every byte written, for a child whose
+// output may quote operator input and so is reported by size only. The same sharing rules as
+// Buffer apply.
+type Counter struct{ n int64 }
+
+// Write counts p and reports a full write.
+func (c *Counter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	return len(p), nil
+}
+
+// N returns how many bytes were written.
+func (c *Counter) N() int64 { return c.n }

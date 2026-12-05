@@ -37,6 +37,9 @@ const (
 	transportRegistry Transport = "registry"
 )
 
+// errUnknownTransport names no value: a refused transport string reaches a request's decode log.
+var errUnknownTransport = errors.New("unknown transport")
+
 // parseTransport validates a raw string as one of the four known transports. "sse" stays transportSSE, not
 // folded into "http" (see the Transport doc).
 func parseTransport(s string) (Transport, error) {
@@ -44,7 +47,7 @@ func parseTransport(s string) (Transport, error) {
 	case TransportStdio, transportHTTP, transportSSE, transportRegistry:
 		return Transport(s), nil
 	default:
-		return "", fmt.Errorf("unknown transport: %q", s)
+		return "", errUnknownTransport
 	}
 }
 
@@ -182,10 +185,13 @@ type Store struct {
 	// while the store is alive.
 	waitForReady func(context.Context) (waitForReady, readable bool)
 	// held maps the KAS mcpServers keys the unreadable record entries may own (renderServersKey) to
-	// the one-based mcp.json position of the entry, 0 for a key held for an entry whose name does not
-	// read (holdOrphans). It and orphanCheck are written by load and on the write turn, and read only
-	// on it or before New returns, so without mu.
-	held map[string]int
+	// the indexes in unreadable of every entry under that key, none for a key held for an entry whose
+	// name does not read (holdOrphans). It, unreadableAt and orphanCheck are written by load and on
+	// the write turn, and read only on it or before New returns, so without mu.
+	held map[string][]int
+	// unreadableAt is each unreadable entry's one-based position in the record as it is on disk:
+	// a landed persist writes them after the servers, so it moves them (persist).
+	unreadableAt []int
 	// orphanCheck is non-nil while an unreadable entry whose name does not read waits for the
 	// first readable KAS file (holdOrphans): the nameKey of every server load read.
 	orphanCheck map[string]bool

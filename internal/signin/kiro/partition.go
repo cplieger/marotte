@@ -6,14 +6,14 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/signin"
 )
 
-// User text for a refused region; the first %q is the sanitized region.
+// User text for a refused region. It never quotes the region, which is operator input; the %s is
+// marotte's own partition name.
 const (
-	textRegionUnknown     = "marotte cannot sign in to Kiro in the region %q: it is not a known AWS region."
-	textPartitionUnserved = "marotte cannot sign in to Kiro in the region %q: Kiro is not offered in the AWS partition %s."
+	textRegionUnknown     = "marotte cannot sign in to Kiro in this region: it is not a known AWS region."
+	textPartitionUnserved = "marotte cannot sign in to Kiro in this region: Kiro is not offered in the AWS partition %s."
 )
 
 var (
@@ -95,11 +95,11 @@ var partitions = []partition{
 }
 
 // endpointsFor returns region's hosts. A refusal wraps signin.ErrInvalidParams and either
-// errUnknownRegion or errPartitionUnserved, and its *signin.FailureError text names the region.
+// errUnknownRegion or errPartitionUnserved, and its *signin.FailureError text names the reason.
 func endpointsFor(region string) (endpoints, error) {
 	if p := partitionOf(region); p != nil {
 		if p.management == nil {
-			return endpoints{}, regionRefusal(fmt.Sprintf(textPartitionUnserved, safeRegion(region), p.name), errPartitionUnserved)
+			return endpoints{}, regionRefusal(fmt.Sprintf(textPartitionUnserved, p.name), errPartitionUnserved)
 		}
 		mgmt, ok := p.management[region]
 		if !ok {
@@ -107,7 +107,7 @@ func endpointsFor(region string) (endpoints, error) {
 		}
 		return endpoints{oidc: "https://oidc." + region + "." + p.dnsSuffix, management: mgmt}, nil
 	}
-	return endpoints{}, regionRefusal(fmt.Sprintf(textRegionUnknown, safeRegion(region)), errUnknownRegion)
+	return endpoints{}, regionRefusal(textRegionUnknown, errUnknownRegion)
 }
 
 // partitionOf is the partition holding region, or nil. The SDK patterns use \w, which also takes
@@ -124,10 +124,6 @@ func partitionOf(region string) *partition {
 		}
 	}
 	return nil
-}
-
-func safeRegion(region string) string {
-	return textsafe.SanitizeSingleLineBounded(region, maxRegionBytes)
 }
 
 func regionRefusal(text string, cause error) error {

@@ -398,7 +398,7 @@ func TestHandlePowerInstall_Refusals(t *testing.T) {
 	}{
 		{name: "../x", wantCode: http.StatusBadRequest, wantBody: "invalid power name"},
 		{name: "nope", err: powers.ErrUnknownPower, wantCode: http.StatusNotFound},
-		{name: "postman", err: &powers.CLIError{Message: "tar not found"}, wantCode: http.StatusBadGateway, wantBody: "tar not found"},
+		{name: "postman", err: &powers.CLIError{Verb: "install", ExitCode: 3}, wantCode: http.StatusBadGateway, wantBody: "kiro-cli powers install failed (exit code 3)"},
 		{name: "postman", err: errors.New("disk /secret/path full"), wantCode: http.StatusBadGateway, wantBody: "powers request failed"},
 	} {
 		backend := &fakePowers{verbErr: tc.err}

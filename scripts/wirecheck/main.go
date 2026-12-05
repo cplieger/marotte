@@ -9,45 +9,77 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/web-terminal-engine/v6/terminal"
 )
 
 // readManifest resolves the client half from the engine artifact's published manifest
 // via the engine's decoder (scraping the vendored TS breaks on any reformat). Every
 // failure is exit 2: an unreadable manifest means the gate is broken. An unknown schema
-// is named separately: its remedy is to bump this gate.
+// is named separately: its remedy is to bump this gate. Neither line quotes the path or
+// the decoder's text, which carry the build's own arguments.
 func readManifest(path string, stderr io.Writer) (clientRev, clientMinServer int, ok bool) {
 	m, err := terminal.ReadWireManifest(path)
 	if err != nil {
 		if errors.Is(err, terminal.ErrWireManifestSchema) {
-			fmt.Fprintf(stderr, "wirecheck: %s: the manifest format moved ahead of this gate (fix the gate, do not bump a pin): %v\n", path, err)
+			fmt.Fprintln(stderr, "wirecheck: the -manifest format moved ahead of this gate (fix the gate, do not bump a pin)")
 		} else {
-			fmt.Fprintf(stderr, "wirecheck: cannot read the engine's wire-compatibility manifest at %s (fix the gate, do not bump a pin): %v\n", path, err)
+			fmt.Fprintf(stderr, "wirecheck: cannot read the engine's wire-compatibility manifest given by -manifest (fix the gate, do not bump a pin): %s\n", manifestFault(err))
 		}
 		return 0, 0, false
 	}
 	return m.ProtocolVersion, m.MinimumServerProtocolVersion, true
 }
 
+func manifestFault(err error) string {
+	var syntax *json.SyntaxError
+	var mistyped *json.UnmarshalTypeError
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "it does not exist"
+	case errors.Is(err, fs.ErrPermission):
+		return "permission denied"
+	case errors.As(err, &syntax), errors.As(err, &mistyped):
+		return jsonfault.Reason(err)
+	}
+	if _, ok := errors.AsType[*fs.PathError](err); ok {
+		return "the read failed"
+	}
+	return "it carries no usable wire revisions"
+}
+
 func main() {
-	manifest := flag.String("manifest", "", "path to the vendored engine artifact's wire-compatibility.json (preferred over the -client-* flags)")
-	clientRev := flag.Int("client-rev", 0, "client WIRE_PROTOCOL_VERSION from the vendored npm artifact")
-	clientMinServer := flag.Int("client-min-server", 0, "client MIN_SUPPORTED_SERVER_WIRE_VERSION from the vendored npm artifact")
-	flag.Parse()
+	os.Exit(parseAndRun(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// parseAndRun is the gate over its command line. A refused flag is reported by
+// the usage line alone: the flag package's own refusal quotes the value.
+func parseAndRun(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("wirecheck", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	manifest := flags.String("manifest", "", "path to the vendored engine artifact's wire-compatibility.json (preferred over the -client-* flags)")
+	clientRev := flags.Int("client-rev", 0, "client WIRE_PROTOCOL_VERSION from the vendored npm artifact")
+	clientMinServer := flags.Int("client-min-server", 0, "client MIN_SUPPORTED_SERVER_WIRE_VERSION from the vendored npm artifact")
+	if err := flags.Parse(args); err != nil {
+		fmt.Fprintln(stderr, "usage: wirecheck -manifest <wire-compatibility.json> | -client-rev <n> -client-min-server <n>")
+		return 2
+	}
 	rev, minServer := *clientRev, *clientMinServer
 	if *manifest != "" {
 		var ok bool
-		if rev, minServer, ok = readManifest(*manifest, os.Stderr); !ok {
-			os.Exit(2)
+		if rev, minServer, ok = readManifest(*manifest, stderr); !ok {
+			return 2
 		}
 	}
-	os.Exit(run(rev, minServer, os.Stdout, os.Stderr))
+	return run(rev, minServer, stdout, stderr)
 }
 
 // run performs the wire-floor gate and returns the exit code (0 compatible, 1 floor

@@ -111,12 +111,46 @@ refuse_held_roots() {
 
 refuse_held_roots KIRO_CONFIG_DIR "$CONFIG_DIR" KIRO_HOME "$KIRO_HOME" ${TOOLS:+MAROTTE_TOOLS_DIR "$TOOLS"} || exit 1
 
+# Succeeds when the existing folder $1 resolves to a tree sharing nothing with the resolved folder
+# $2, in either direction.
+outside_tree() {
+  local r
+  r=$(realpath -e -- "$1" 2>/dev/null) || return 1
+  case "$r/" in "$2"/*) return 1 ;; esac
+  case "$2/" in "$r"/*) return 1 ;; esac
+  return 0
+}
+
+# Copies file $1 to $2 through a temporary name beside $2, so an interrupted copy never leaves
+# a partial $2. The rename replaces a link at $2 instead of writing through it.
+publish_file() {
+  local tmp="$2.marotte-migrating"
+  cp -L --remove-destination -- "$1" "$tmp" && mv -fT -- "$tmp" "$2"
+}
+
+# Moves each entry of the staged tree $1 to the same place under $2 unless $2 already has one;
+# every folder it moves into must stay outside the resolved legacy folder $3 (exit 2 otherwise).
+publish_tree() {
+  local stage=$1 to=$2 rsrc=$3 rel
+  while IFS= read -r -d '' rel; do
+    rel=${rel#./}
+    if [ -d "$stage/$rel" ] && [ ! -L "$stage/$rel" ]; then
+      mkdir -p -- "$to/$rel" || return 1
+      outside_tree "$to/$rel" "$rsrc" || return 2
+    elif [ ! -e "$to/$rel" ] && [ ! -L "$to/$rel" ]; then
+      mv -T -- "$stage/$rel" "$to/$rel" || return 1
+    fi
+  done < <(cd -- "$stage" && find . -mindepth 1 -print0)
+}
+
 # One-time migration from the legacy KIRO_HOME (/config/kiro) to the current one; only the
 # settings, the custom steering doc and the agents carry over. A destination inside the source,
-# or the source inside the destination, is refused: the copy would land in the tree it then
-# removes. The source is removed only once every copy succeeded, so a failed one retries next boot.
+# the source inside the destination, or a destination folder linked into the source, is refused:
+# the copy would land in the tree it then removes. Each file is published under its final name
+# only once complete, and the source is removed only once every copy succeeded, so a failed or
+# interrupted one is redone whole next boot.
 migrate_legacy_kiro_home() {
-  local src=$1 dest=$2 rsrc rdest
+  local src=$1 dest=$2 rsrc rdest stage rc=0
   [ -d "$src" ] || return 0
   rsrc=$(realpath -m -- "$src") && rdest=$(realpath -m -- "$dest") || return 0
   [ "$rsrc" = "$rdest" ] && return 0
@@ -131,17 +165,36 @@ migrate_legacy_kiro_home() {
     ;;
   esac
   printf 'level=info msg="migrating legacy kiro state to KIRO_HOME" component=entrypoint\n'
-  # Legacy copies are newer than anything at the destination; agents already there are kept.
-  if ! { mkdir -p "$dest/settings" "$dest/steering" "$dest/agents" \
-    && { [ ! -f "$src/settings/cli.json" ] || cp -f "$src/settings/cli.json" "$dest/settings/cli.json"; } \
-    && { [ ! -f "$src/steering/custom.md" ] || cp -f "$src/steering/custom.md" "$dest/steering/custom.md"; } \
-    && { [ ! -d "$src/agents" ] || cp -r --update=none "$src/agents/." "$dest/agents/"; }; } 2>/dev/null; then
+  stage="$dest/agents.marotte-migrating"
+  {
+    mkdir -p -- "$dest/settings" "$dest/steering" "$dest/agents" || rc=1
+    if [ "$rc" -eq 0 ]; then
+      outside_tree "$dest/settings" "$rsrc" && outside_tree "$dest/steering" "$rsrc" \
+        && outside_tree "$dest/agents" "$rsrc" || rc=2
+    fi
+    # Legacy copies are newer than anything at the destination; agents already there are kept.
+    if [ "$rc" -eq 0 ]; then
+      { [ ! -f "$src/settings/cli.json" ] || publish_file "$src/settings/cli.json" "$dest/settings/cli.json"; } \
+        && { [ ! -f "$src/steering/custom.md" ] || publish_file "$src/steering/custom.md" "$dest/steering/custom.md"; } || rc=1
+    fi
+    if [ "$rc" -eq 0 ] && [ -d "$src/agents" ]; then
+      rm -rf -- "$stage" && mkdir -- "$stage" && cp -rL -- "$src/agents/." "$stage/" || rc=1
+      [ "$rc" -ne 0 ] || publish_tree "$stage" "$dest/agents" "$rsrc" || rc=$?
+      rm -rf -- "$stage" || rc=1
+    fi
+  } 2>/dev/null
+  if [ "$rc" -eq 2 ]; then
+    printf 'level=warn msg="a KIRO_HOME folder links into the legacy kiro state folder, so it was not migrated and the legacy state was kept" component=entrypoint\n' >&2
+    return 0
+  fi
+  if [ "$rc" -ne 0 ]; then
     printf 'level=warn msg="the legacy kiro state could not be copied to KIRO_HOME; it was kept and the next boot tries again" component=entrypoint\n' >&2
     return 0
   fi
-  # A stale environment.md would load before marotte regenerates it.
-  rm -f "$dest/steering/environment.md"
-  rm -rf -- "$src"
+  # A stale environment.md would load before marotte regenerates it. rm's own stderr names the path.
+  if ! { rm -f -- "$dest/steering/environment.md" && rm -rf -- "$src"; } 2>/dev/null; then
+    printf 'level=warn msg="the legacy kiro state was copied to KIRO_HOME but could not be removed" component=entrypoint\n' >&2
+  fi
 }
 
 migrate_legacy_kiro_home /config/kiro "$KIRO_HOME"
@@ -149,7 +202,7 @@ migrate_legacy_kiro_home /config/kiro "$KIRO_HOME"
 # on the volume, so a bare `kiro-cli` could resolve to an unpinned copy. It lives
 # here because it is outside $TOOLS, the server's tree. An unmatched glob returns 0,
 # so a failure is real.
-if ! rm -rf "$HOME/.local/bin"/kiro-cli*; then
+if ! rm -rf "$HOME/.local/bin"/kiro-cli* 2>/dev/null; then
   printf "WARNING: failed to remove legacy kiro-cli residue from HOME/.local/bin; an unpinned copy may stay resolvable by bare name\n" >&2
 fi
 

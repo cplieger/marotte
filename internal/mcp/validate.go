@@ -272,7 +272,7 @@ func validate(s *Server) error {
 	errs.merge(validateTransportChain(s))
 	errs.merge(validateToolNames(fieldDisabledTools, s.DisabledTools))
 	if s.TimeoutMS < 0 || s.TimeoutMS > maxTimeoutMS {
-		errs.addf(fieldTimeoutMS, "timeout_ms must be between 0 and %d, got %d", maxTimeoutMS, s.TimeoutMS)
+		errs.addf(fieldTimeoutMS, "timeout_ms must be between 0 and %d", maxTimeoutMS)
 	}
 	if !s.VersionNegotiation.valid() {
 		errs.addf(fieldVersionNegotiation, "version_negotiation must be %q or %q",

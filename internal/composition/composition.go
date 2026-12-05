@@ -112,6 +112,37 @@ type App struct {
 	roots *heldRoots
 }
 
+// logBootPaths logs the three paths a boot's blast radius derives from, on one line. KIRO_HOME decides whose KAS
+// session trees a sweep may delete and does not follow the config dir. A root is printed only once its claim took
+// it, and a KIRO_HOME kiro-cli ignores is named by its fallback: HOME can sit below the ignored value.
+func logBootPaths(cfg *Config, roots *heldRoots) {
+	configDir, ok := roots.claimed[roleConfigDir]
+	if !ok {
+		configDir = unclaimedRoot
+	}
+	kiroHome, ok := roots.claimed[roleKiroHome]
+	switch {
+	case !ok:
+		kiroHome = unclaimedRoot
+	case kiroHomeIgnored():
+		kiroHome = "HOME/.kiro"
+	}
+	slog.Info("boot paths resolved", "config_dir", configDir, "work_dir", cfg.WorkDir, "kiro_home", kiroHome)
+}
+
+// unclaimedRoot stands in the boot summary for a root claimRoots warned it could not lock.
+const unclaimedRoot = "unclaimed"
+
+// kiroHomeIgnored reports whether kiro-cli, and so workspace.KiroHome, falls back from the KIRO_HOME value.
+func kiroHomeIgnored() bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	_, ignored := workspace.ResolveKiroHome(os.Getenv("KIRO_HOME"), home)
+	return ignored != ""
+}
+
 // Build constructs all services and wires them together. staticFS is the embedded
 // web UI; cfg must be treated as read-only from here on.
 func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
@@ -136,10 +167,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	if claimErr != nil {
 		return nil, fmt.Errorf("refusing to start: %w", claimErr)
 	}
-	// The three paths a boot's blast radius derives from, on one line, once the claim accepted them. KIRO_HOME decides
-	// whose KAS session trees a sweep may delete and does not follow the config dir.
-	slog.Info("boot paths resolved",
-		"config_dir", cfg.ConfigDir, "work_dir", cfg.WorkDir, "kiro_home", workspace.KiroHome())
+	logBootPaths(cfg, roots)
 	// Before the first engine start, whose own leases carry the same stamp.
 	sweepOwnSessionLeases(roots)
 
@@ -567,13 +595,19 @@ func chatRetention(ctx context.Context, configDir string) time.Duration {
 	if days <= 0 {
 		return 0
 	}
-	return time.Duration(days) * 24 * time.Hour
+	window, ok := settings.RetentionWindow(days)
+	if !ok {
+		slog.Error("chat retention: the stored day count is past the largest one; purged nothing this pass",
+			"key", settings.KeyChatRetentionDays, "max_days", settings.MaxChatRetentionDays)
+	}
+	return window
 }
 
 // runRetention resolves how the run purge and the run-log sweep treat finished runs: disabled for
-// keep-forever and for a config.json that cannot be read; a zero window purges an
-// unclaimed run once no tab shows it and leaves a chat's runs to the chat; N days ages out every
-// finished run N days after its last update. An absent key takes the default, as chatRetention does.
+// keep-forever, for a config.json that cannot be read and for a day count past
+// settings.MaxChatRetentionDays; a zero window purges an unclaimed run once no tab shows it and
+// leaves a chat's runs to the chat; N days ages out every finished run N days after its last update.
+// An absent key takes the default, as chatRetention does.
 func runRetention(ctx context.Context, configDir string) agent.RunRetention {
 	days, ok, err := settings.FieldStrict[int](ctx, configDir, settings.KeyChatRetentionDays)
 	if err != nil {
@@ -582,10 +616,11 @@ func runRetention(ctx context.Context, configDir string) agent.RunRetention {
 	if !ok {
 		days = settings.DefaultChatRetentionDays
 	}
-	if days < 0 {
+	window, ok := settings.RetentionWindow(days)
+	if days < 0 || !ok {
 		return agent.RunRetention{}
 	}
-	return agent.RunRetention{Window: time.Duration(days) * 24 * time.Hour, Enabled: true, ChatRuns: days > 0}
+	return agent.RunRetention{Window: window, Enabled: true, ChatRuns: days > 0}
 }
 
 // sweepStaleTemps removes orphan temps left by SIGKILL between CreateTemp and Rename, sparing

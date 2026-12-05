@@ -56,8 +56,10 @@ describe("a Power change whose servers could not be configured", () => {
   });
 
   it("still says the change failed for an ordinary kiro-cli failure", async () => {
-    m.reply = { status: 502, body: { error: "tar not found" } };
+    m.reply = { status: 502, body: { error: "kiro-cli powers install failed (exit code 3)" } };
     await installPower.dispatch({ name: "postman" });
-    expect(m.errors).toEqual(["Couldn't install postman: tar not found"]);
+    expect(m.errors).toEqual([
+      "Couldn't install postman: kiro-cli powers install failed (exit code 3)",
+    ]);
   });
 });

@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/slogx/capture"
 )
@@ -89,5 +92,33 @@ func TestParseObject_AJSONRefusalQuotesNoCharacter(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "'g'") || strings.Contains(err.Error(), "s3cr3t") || !strings.Contains(err.Error(), "at byte 15") {
 		t.Errorf("parseObject() error = %q, want the byte offset without the offending character", err)
+	}
+}
+
+// A day count whose nanosecond duration overflows int64 would wrap negative where the purge converts it, so a write
+// refuses it; the largest representable count is accepted.
+func TestCheckPatch_RetentionBeyondADurationIsRefused(t *testing.T) {
+	dirs := AgentDirs{Workspace: t.TempDir(), Config: t.TempDir()}
+	maxDays := math.MaxInt64 / int64(24*time.Hour)
+	patch := func(days int64) map[string]json.RawMessage {
+		return map[string]json.RawMessage{KeyChatRetentionDays: json.RawMessage(strconv.FormatInt(days, 10))}
+	}
+	if err := CheckPatch(dirs, map[string]json.RawMessage{}, patch(maxDays+1)); err == nil {
+		t.Errorf("CheckPatch(chat_retention_days: %d) = nil, want a refusal", maxDays+1)
+	} else if strings.Contains(err.Error(), strconv.FormatInt(maxDays+1, 10)) || !strings.Contains(err.Error(), KeyChatRetentionDays) {
+		t.Errorf("CheckPatch() error = %q, want the key without the refused value", err)
+	}
+	if err := CheckPatch(dirs, map[string]json.RawMessage{}, patch(maxDays)); err != nil {
+		t.Errorf("CheckPatch(chat_retention_days: %d) = %v, want nil", maxDays, err)
+	}
+}
+
+func TestHistoryWindow_AnUnrepresentableRetentionCapsNothing(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, Filename), []byte(`{"chat_retention_days":384307168202282326}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := HistoryWindow(t.Context(), dir), time.Duration(defaultHistoryWindowHours)*time.Hour; got != want {
+		t.Errorf("HistoryWindow over an unrepresentable retention = %v, want the uncapped %v", got, want)
 	}
 }

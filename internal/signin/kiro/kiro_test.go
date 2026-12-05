@@ -646,8 +646,8 @@ func TestBegin_RefusalAdvice(t *testing.T) {
 			if !ok {
 				t.Fatalf("Begin = %v, want a FailureError", err)
 			}
-			if tc.wantRegion && (!strings.Contains(fe.Text, tc.params.Region) || fe.Text == textOIDCRefused) {
-				t.Errorf("text = %q, want the region advice naming %s", fe.Text, tc.params.Region)
+			if tc.wantRegion && fe.Text != textRegionRefused {
+				t.Errorf("text = %q, want the region advice %q", fe.Text, textRegionRefused)
 			}
 			if !tc.wantRegion && fe.Text != tc.want {
 				t.Errorf("text = %q, want %q", fe.Text, tc.want)

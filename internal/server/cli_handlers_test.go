@@ -242,6 +242,16 @@ func TestExecCLIRunner_RunStdoutCapped_LogsCapturedStderr(t *testing.T) {
 		}
 	})
 
+	t.Run("every_stderr_byte_is_counted", func(t *testing.T) {
+		logs := captureLogs(t)
+		if _, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", "head -c 32769 /dev/zero >&2"); err != nil {
+			t.Fatalf("RunStdoutCapped: %v", err)
+		}
+		if got := logs.String(); !strings.Contains(got, "stderr_bytes=32769") {
+			t.Errorf("logs = %q, want stderr_bytes=32769", got)
+		}
+	})
+
 	t.Run("a_silent_run_logs_nothing", func(t *testing.T) {
 		logs := captureLogs(t)
 		if _, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", "printf OUT"); err != nil {

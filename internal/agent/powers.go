@@ -472,7 +472,7 @@ func powerName(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return name, true
 }
 
-// writePowerErr maps an unknown name to 404, a kiro-cli refusal to its own sentence, anything else to a generic 502.
+// writePowerErr maps an unknown name to 404, a kiro-cli refusal to its verb and exit code, anything else to a generic 502.
 func writePowerErr(w http.ResponseWriter, err error) {
 	if errors.Is(err, powers.ErrUnknownPower) {
 		httpreply.NotFound(w, "no such power in the catalogue")
@@ -483,7 +483,9 @@ func writePowerErr(w http.ResponseWriter, err error) {
 		return
 	}
 	if cliErr, ok := errors.AsType[*powers.CLIError](err); ok {
-		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(cliErr.Message))
+		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(
+			fmt.Sprintf("kiro-cli powers %s failed (exit code %d)", cliErr.Verb, cliErr.ExitCode),
+		))
 		return
 	}
 	slog.Warn("powers op failed", "error", err)

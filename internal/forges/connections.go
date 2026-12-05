@@ -22,6 +22,7 @@ import (
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/keyenc"
 	"github.com/cplieger/marotte/internal/filemode"
+	"github.com/cplieger/marotte/internal/jsonfault"
 )
 
 const (
@@ -94,6 +95,28 @@ const maxOwnerScopes = 20
 // errTooManyOwners refuses an owner list over maxOwnerScopes once deduplicated.
 var errTooManyOwners = fmt.Errorf("forges: at most %d owners, each one more list request a cycle", maxOwnerScopes)
 
+// ownerError is a refused owner by its one-based position and a reason in
+// marotte's words: the owner may be a pasted credential. It unwraps to
+// forgeapi's error, so the response keeps its structured code.
+type ownerError struct {
+	cause    error
+	reason   string
+	position int
+}
+
+func (e *ownerError) Error() string { return fmt.Sprintf("owners entry %d %s", e.position, e.reason) }
+func (e *ownerError) Unwrap() error { return e.cause }
+
+// refuseOwner words why ValidateOwner refused owner: GitLab's form admits a
+// path, so an owner it admits was refused only for being one.
+func refuseOwner(position int, owner string, cause error) error {
+	reason := "is outside the owner form: segments of letters, digits, '-', '_' and '.' joined by '/', at most 255 bytes"
+	if forgeapi.ValidateOwner(forgeapi.FamilyGitLab, owner) == nil {
+		reason = "is not a single user or organization name"
+	}
+	return &ownerError{cause: cause, reason: reason, position: position}
+}
+
 // ownerScopes is owners as a connection of kind signed in as login stores them:
 // each in the form WithOwner states for the family, the first spelling of an
 // owner kept and later ones dropped case-insensitively, and at most
@@ -125,7 +148,7 @@ func foldOwners(kind Kind, login string, owners []string, strict bool) (kept []s
 	for i, o := range owners {
 		if verr := forgeapi.ValidateOwner(family, o); verr != nil {
 			if strict {
-				return nil, nil, fmt.Errorf("owners entry %d: %w", i+1, verr)
+				return nil, nil, refuseOwner(i+1, o, verr)
 			}
 			refused = append(refused, i+1)
 			continue
@@ -290,11 +313,17 @@ func (f recordsFile) read() ([]connectionRecord, error) {
 	}
 	var doc connectionsDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", f.path, err)
+		return nil, fmt.Errorf("parse %s: %w", f.path, recordsDecodeError{reason: jsonfault.Reason(err)})
 	}
 	kept, _ := admitRecords(doc.Connections)
 	return kept, nil
 }
+
+// recordsDecodeError is a records file that did not decode, worded by
+// jsonfault so the git helper can report it without the file's path.
+type recordsDecodeError struct{ reason string }
+
+func (e recordsDecodeError) Error() string { return e.reason }
 
 func (f recordsFile) readBytes() ([]byte, error) {
 	fh, _, err := filesafe.OpenRegularNoFollow(f.path)
@@ -326,14 +355,15 @@ func (f recordsFile) write(ctx context.Context, recs []connectionRecord) error {
 // moveAside renames an unparseable record file to a timestamped name, the
 // pattern internal/mcp's store uses, so a second corruption cannot destroy the
 // first copy. A failed rename is returned: the file must not be overwritten in
-// place.
+// place. The decode failure is worded by jsonfault, never its own text.
 func (f recordsFile) moveAside(cause error) error {
 	aside := fmt.Sprintf("%s.corrupt.%s.%d", f.path, time.Now().UTC().Format("20060102-150405"), os.Getpid())
+	reason := jsonfault.Reason(cause)
 	if err := os.Rename(f.path, aside); err != nil {
-		return fmt.Errorf("%s is unparseable (%v) and could not be moved aside: %w", f.path, cause, err)
+		return fmt.Errorf("%s is unparseable (%s) and could not be moved aside: %w", f.path, reason, err)
 	}
 	slog.Warn("forges: connection record file unparseable, moved aside; its connections must be reconnected",
-		"from", f.path, "to", aside, "parse_error", cause)
+		"from", f.path, "to", aside, "parse_error", reason)
 	return nil
 }
 

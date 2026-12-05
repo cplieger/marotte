@@ -612,7 +612,7 @@ func TestEventRuleSaveAnswersTheForgeCheck(t *testing.T) {
 		err  error
 		code int
 	}{
-		{"a refusal answers 400", &launchrule.ForgeCheckError{Text: "github.com can't read cplieger/animap-source"}, http.StatusBadRequest},
+		{"a refusal answers 400", &launchrule.ForgeCheckError{Text: "The connection can't read this repository"}, http.StatusBadRequest},
 		{"an unavailable forge answers 503", &launchrule.ForgeCheckError{Text: "github.com did not answer; try again", Unavailable: true}, http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

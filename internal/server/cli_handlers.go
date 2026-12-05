@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"os/exec"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/cplieger/go/httpserver"
@@ -173,12 +175,10 @@ func (s *Server) writeKiroSetting(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), s.cliTimeouts.Settings)
 	defer cancel()
-	out, err := s.runKiroSettingsWrite(ctx, "settings", key, value)
-	if err != nil {
+	if err := s.runKiroSettingsWrite(ctx, "settings", key, value); err != nil {
 		// 502, not 200: the client classifies by STATUS, so a 200 read every refusal as success.
 		slog.Warn("kiro-cli settings write refused", "key", logsafe.Field(key), "error", logsafe.Field(err.Error()))
-		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
-			httpreply.ErrorJSON(strings.TrimSpace(string(out))))
+		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(settingsWriteRefusal(err)))
 		return
 	}
 	// The user's write is kiro-cli's value now, so a restore still pending from
@@ -295,22 +295,29 @@ func (s *Server) restoreKiroSetting(ctx context.Context, setting, pref string) e
 	}
 	cctx, cancel := context.WithTimeout(ctx, s.cliTimeouts.Settings)
 	defer cancel()
-	_, err := s.runKiroSettingsWrite(cctx, "settings", "--delete", setting)
-	return err
+	return s.runKiroSettingsWrite(cctx, "settings", "--delete", setting)
 }
 
 func (s *Server) runKiroSetting(ctx context.Context, setting, value string) error {
 	cctx, cancel := context.WithTimeout(ctx, s.cliTimeouts.Settings)
 	defer cancel()
-	_, err := s.runKiroSettingsWrite(cctx, "settings", setting, value)
-	return err
+	return s.runKiroSettingsWrite(cctx, "settings", setting, value)
 }
 
 // runKiroSettingsWrite is every write marotte makes through kiro-cli's settings command. It drops
 // the cache even on a refusal, which may have written part of the change, so a read that follows
-// it lists again, whether or not a watch saw the file move.
-func (s *Server) runKiroSettingsWrite(ctx context.Context, args ...string) ([]byte, error) {
-	out, err := s.cliRunner.Run(ctx, args...)
+// it lists again, whether or not a watch saw the file move. The output is dropped: kiro-cli, or a
+// launcher on PATH, can quote an inherited option it refuses.
+func (s *Server) runKiroSettingsWrite(ctx context.Context, args ...string) error {
+	_, err := s.cliRunner.Run(ctx, args...)
 	s.invalidateKiroSettings()
-	return out, err
+	return err
+}
+
+// settingsWriteRefusal is the client's text for a refused write: the exit code, never kiro-cli's words.
+func settingsWriteRefusal(err error) string {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() >= 0 {
+		return fmt.Sprintf("kiro-cli refused the setting change (exit code %d)", exitErr.ExitCode())
+	}
+	return "kiro-cli could not change the setting"
 }

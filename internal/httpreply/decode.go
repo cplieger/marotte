@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/logsafe"
 )
 
@@ -30,7 +31,7 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 			return false
 		}
 		slog.Debug("httpreply: decode invalid json",
-			"method", r.Method, "path", logsafe.Field(r.URL.Path), "error", logsafe.Field(err.Error()))
+			"method", r.Method, "path", logsafe.Field(r.URL.Path), "error", jsonfault.Reason(err))
 		BadRequest(w, "invalid json")
 		return false
 	}

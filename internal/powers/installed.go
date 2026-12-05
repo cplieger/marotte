@@ -1,6 +1,7 @@
 package powers
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/userjson"
 )
 
@@ -35,7 +37,7 @@ func legacyServers(installedDir string) (map[string]json.RawMessage, []error) {
 		return out, []error{err}
 	}
 	var errs []error
-	owners := map[string][]string{}
+	owners := map[string][]serverOwner{}
 	for _, d := range dirents {
 		name := d.Name()
 		if !d.IsDir() || !ValidName(name) {
@@ -52,8 +54,8 @@ func legacyServers(installedDir string) (map[string]json.RawMessage, []error) {
 		}
 		for _, server := range sortedNames(servers) {
 			key := "power-" + name + "-" + server
-			owners[key] = append(owners[key], name)
-			out[key] = servers[server]
+			owners[key] = append(owners[key], serverOwner{power: name, position: servers[server].position})
+			out[key] = servers[server].raw
 		}
 	}
 	return out, append(errs, dropCollisions(out, owners)...)
@@ -61,23 +63,37 @@ func legacyServers(installedDir string) (map[string]json.RawMessage, []error) {
 
 // dropCollisions removes every key two Powers derive (`a-b`+`c` and `a`+`b-c` both
 // give `power-a-b-c`), because keeping either would run one Power's server under
-// the other's name; each such Power is reported as a *scanError.
-func dropCollisions(out map[string]json.RawMessage, owners map[string][]string) []error {
+// the other's name; each such Power is reported as a *scanError naming its server by position.
+func dropCollisions(out map[string]json.RawMessage, owners map[string][]serverOwner) []error {
 	var errs []error
 	for _, key := range sortedNames(owners) {
-		powers := owners[key]
-		if len(powers) < 2 {
+		claims := owners[key]
+		if len(claims) < 2 {
 			continue
 		}
 		delete(out, key)
-		for _, p := range powers {
-			errs = append(errs, &scanError{Power: p, Err: fmt.Errorf("server key %s is also derived by another power", key)})
+		for _, c := range claims {
+			errs = append(errs, &scanError{
+				Power: c.power,
+				Err:   fmt.Errorf("mcpServers entry %d derives the same server key as another power's", c.position),
+			})
 		}
 	}
 	return errs
 }
 
-func readServers(path string) (map[string]json.RawMessage, error) {
+type serverOwner struct {
+	power    string
+	position int
+}
+
+// powerServer is one mcpServers member as rendered, with its one-based position in the file's object.
+type powerServer struct {
+	raw      json.RawMessage
+	position int
+}
+
+func readServers(path string) (map[string]powerServer, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -95,13 +111,21 @@ func readServers(path string) (map[string]json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	body := userjson.Body(data)
 	var doc struct {
 		MCPServers map[string]map[string]json.RawMessage `json:"mcpServers"`
 	}
-	if err := json.Unmarshal(userjson.Body(data), &doc); err != nil {
-		return nil, fmt.Errorf("mcp.json: %w", err)
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, errors.New("mcp.json: " + jsonfault.Reason(err))
 	}
-	out := make(map[string]json.RawMessage, len(doc.MCPServers))
+	var order struct {
+		MCPServers json.RawMessage `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(body, &order); err != nil {
+		return nil, errors.New("mcp.json: " + jsonfault.Reason(err))
+	}
+	positions := memberPositions(order.MCPServers)
+	out := make(map[string]powerServer, len(doc.MCPServers))
 	for server, entry := range doc.MCPServers {
 		if server == "" || entry == nil {
 			continue
@@ -113,9 +137,33 @@ func readServers(path string) (map[string]json.RawMessage, error) {
 		if err != nil {
 			return nil, err
 		}
-		out[server] = raw
+		out[server] = powerServer{raw: raw, position: positions[server]}
 	}
 	return out, nil
+}
+
+// memberPositions is each member name of the JSON object raw with its one-based position: the last for a repeated
+// name, the one encoding/json keeps.
+func memberPositions(raw json.RawMessage) map[string]int {
+	positions := map[string]int{}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := dec.Token(); err != nil {
+		return positions
+	}
+	for i := 1; dec.More(); i++ {
+		tok, err := dec.Token()
+		if err != nil {
+			return positions
+		}
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return positions
+		}
+		if name, ok := tok.(string); ok {
+			positions[name] = i
+		}
+	}
+	return positions
 }
 
 func sortedNames[V any](m map[string]V) []string {
