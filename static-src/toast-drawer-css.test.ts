@@ -1,10 +1,9 @@
 // The toast stack's place on the shipped shell under the shipped stylesheet: under the notice band whether the
 // phone drawer is open or not, every action reachable on a short or keyboard-reduced screen, clear of a notch on
-// either inline edge, and placed in an engine with no anchor positioning.
+// either inline edge.
 
 import { describe, it, expect, afterEach } from "vitest";
 import { paintViewportInsets } from "./viewport-frame.js";
-import { manifestSheets } from "./__test-helpers__/css-rules.js";
 import {
   bannersUp,
   drawer,
@@ -96,6 +95,18 @@ describe("a stack taller than the screen", () => {
     toastOnBand(stack, "docked");
     await lastActionReachable(stack, visibleBox(844, 390));
   });
+
+  // An engine without anchor() (Firefox before 147) reads every anchor() declaration as invalid at computed time.
+  it("scrolls to its last action at 844x390 on an engine without anchor positioning", async () => {
+    await mountShell(844, 390, "fine");
+    const sheet = [...document.head.querySelectorAll("style")].find((s) =>
+      s.textContent.includes(".uip-toast-stack"),
+    )!;
+    sheet.textContent = sheet.textContent.replaceAll("anchor(", "no-such-anchor(");
+    await bannersUp(2);
+    const stack = await toastsUp(6, true);
+    await lastActionReachable(stack, visibleBox(844, 390));
+  });
 });
 
 describe("a toast beside a notch", () => {
@@ -119,53 +130,4 @@ describe("a toast beside a notch", () => {
       }
     }
   }
-});
-
-/** Every declaration in `css` with its enclosing at-rule preludes, comments dropped. */
-function declarations(css: string): { decl: string; within: string[] }[] {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const out: { decl: string; within: string[] }[] = [];
-  const preludes: string[] = [];
-  let buf = "";
-  let depth = 0;
-  for (const ch of text) {
-    if (ch === "(") {
-      depth++;
-    } else if (ch === ")") {
-      depth--;
-    }
-    if (depth > 0) {
-      buf += ch;
-      continue;
-    }
-    if (ch === "{") {
-      preludes.push(buf.trim());
-      buf = "";
-    } else if (ch === ";" || ch === "}") {
-      if (buf.trim() !== "") {
-        out.push({ decl: buf.trim(), within: [...preludes] });
-      }
-      buf = "";
-      if (ch === "}") {
-        preludes.pop();
-      }
-    } else {
-      buf += ch;
-    }
-  }
-  return out;
-}
-
-describe("anchor positioning in an engine without it", () => {
-  // A declaration holding `var()` is valid at parse time, so it wins the cascade over the declaration before it,
-  // and in an engine that has no `anchor()` it then resolves invalid and falls to the property's initial value.
-  it("puts every anchor() that holds a var() inside an @supports for anchor()", () => {
-    const bare = manifestSheets().flatMap(({ name, css }) =>
-      declarations(css)
-        .filter(({ decl }) => /\banchor\(/.test(decl) && /\bvar\(/.test(decl))
-        .filter(({ within }) => !within.some((p) => /^@supports\b.*\banchor\(/.test(p)))
-        .map(({ decl }) => `${name}: ${decl.replace(/\s+/g, " ")}`),
-    );
-    expect(bare).toEqual([]);
-  });
 });

@@ -1009,10 +1009,7 @@ function motionOff(): boolean {
   if (document.hidden) {
     return true;
   }
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 /** The queue behind the head, as a count. Scoped to a DIRECT child: a stale row inside `.dock-outgoing` sits earlier

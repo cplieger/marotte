@@ -126,11 +126,11 @@ export function createTheme(opts: ThemeOptions): ThemeController {
   // try/catch-wrapped below, so blocked or absent storage degrades to
   // in-memory rather than throwing at construction.
   const storage: ThemeStorage = opts.storage ?? defaultStorage(opts.storageKey);
-  const mql = typeof window.matchMedia === "function" ? window.matchMedia(DARK_QUERY) : null;
+  const mql = window.matchMedia(DARK_QUERY);
 
   let choice: ThemeChoice = readChoice(storage);
 
-  const getSystem = (): Resolved => (mql?.matches === true ? "dark" : "light");
+  const getSystem = (): Resolved => (mql.matches ? "dark" : "light");
   const resolved = (): Resolved => resolve(choice, getSystem());
 
   const apply = (): void => {
@@ -159,7 +159,7 @@ export function createTheme(opts: ThemeOptions): ThemeController {
     }
     opts.onSystemChange?.(getSystem());
   };
-  mql?.addEventListener("change", onSystemChange);
+  mql.addEventListener("change", onSystemChange);
 
   // Another tab's choice re-applies here without writing it back, so two tabs
   // never echo each other.
@@ -177,7 +177,7 @@ export function createTheme(opts: ThemeOptions): ThemeController {
     cycle,
     getSystem,
     dispose: () => {
-      mql?.removeEventListener("change", onSystemChange);
+      mql.removeEventListener("change", onSystemChange);
       unsubscribe?.();
     },
   };

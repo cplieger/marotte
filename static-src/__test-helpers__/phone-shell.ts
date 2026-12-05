@@ -45,7 +45,7 @@ export async function sideInsets(left: number, right = left): Promise<void> {
 }
 
 /** The mounted sheet rewritten by `edit`, laid out again. */
-export async function rewriteSheet(edit: (css: string) => string): Promise<void> {
+async function rewriteSheet(edit: (css: string) => string): Promise<void> {
   style!.textContent = edit(style!.textContent);
   await frames();
   publishScrollbar();

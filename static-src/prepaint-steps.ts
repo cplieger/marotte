@@ -23,8 +23,7 @@ export function applyStoredTheme(): void {
     }).dispose();
   } catch {
     // Every stylesheet token keys off `data-theme`, so even a failed controller leaves one set.
-    const g = globalThis as { readonly matchMedia?: (q: string) => MediaQueryList };
-    const dark = g.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
     document.documentElement.setAttribute(THEME_ATTRIBUTE, dark ? "dark" : "light");
   }
 }

@@ -89,11 +89,9 @@
 .uip-toast-stack {
   /* BELOW any banner, or the toolbar while the band's view is hidden: the band
      (`.banner-stack`, 13-messages.css) carries the `anchor-name` and keeps a
-     zero-height box while empty. Without anchor positioning (Firefox before 147)
-     the start reads `notice-band-fallback.ts`'s measure; `anchor()` is behind
-     `@supports` because one holding `var()` would win the cascade there and
-     resolve invalid. Every edge stays inside the visible viewport, and the stack
-     scrolls; the padding keeps focus rings and the enter/leave shift inside the clip. */
+     zero-height box while empty. Every edge stays inside the visible viewport,
+     and the stack scrolls; the padding keeps focus rings and the enter/leave shift
+     inside the clip. */
   --toast-stack-pad: var(--sp-2);
   --toast-stack-top: calc(var(--viewport-inset-top, 0px) + var(--sp-2));
   --toast-stack-end: max(
@@ -102,11 +100,22 @@
     var(--viewport-inset-inline-end) + var(--sp-4)
   );
 
-  inset-block: calc(
-      max(var(--notice-band-bottom, var(--below-chat-toolbar)), var(--toast-stack-top)) -
-        var(--toast-stack-pad)
-    )
-    calc(var(--toast-floor) - var(--toast-stack-pad));
+  /* Apart from the anchored start, and capped, because an engine without anchor() voids the whole
+     declaration holding it: the stack then keeps its floor and stays scrollable inside the screen. */
+  /* stylelint-disable-next-line declaration-block-no-redundant-longhand-properties -- the shorthand would void the end too */
+  inset-block-start: calc(
+    max(
+        anchor(--notice-band bottom, 0px),
+        anchor(--chat-toolbar bottom, calc(var(--titlebar-h) + env(safe-area-inset-top, 0px))) +
+          var(--sp-2),
+        var(--toast-stack-top)
+      ) -
+      var(--toast-stack-pad)
+  );
+  inset-block-end: calc(var(--toast-floor) - var(--toast-stack-pad));
+  max-block-size: calc(
+    100% - var(--toast-stack-top) - var(--toast-floor) + 2 * var(--toast-stack-pad)
+  );
   inset-inline: auto calc(var(--toast-stack-end) - var(--toast-stack-pad));
   max-inline-size: min(
     calc(var(--uip-toast-max-width) + 2 * var(--toast-stack-pad)),
@@ -124,20 +133,6 @@
      bottom-anchored stack's rule and inverts here: it would put the newest at the
      top and shift every older one down. */
   flex-direction: column;
-}
-
-@supports (top: anchor(--notice-band bottom)) {
-  .uip-toast-stack {
-    inset-block-start: calc(
-      max(
-          anchor(--notice-band bottom, 0px),
-          anchor(--chat-toolbar bottom, calc(var(--titlebar-h) + env(safe-area-inset-top, 0px))) +
-            var(--sp-2),
-          var(--toast-stack-top)
-        ) -
-        var(--toast-stack-pad)
-    );
-  }
 }
 
 .uip-toast {

@@ -2,6 +2,7 @@
 // lifecycle. Extracted from settings.ts.
 
 import {
+  refusalHint,
   requestPermission,
   setNotificationsEnabled,
   areNotificationsEnabled,
@@ -118,9 +119,9 @@ export function initNotificationToggles(): void {
     syncRowInputs(rows, shown);
     updateSub();
     notifyHint.classList.add("hidden");
-    if (notifyToggle.checked && "Notification" in window && Notification.permission === "denied") {
-      notifyHint.textContent =
-        "Notifications were blocked on this device. Allow them in your browser settings.";
+    const refused = notifyToggle.checked ? refusalHint() : null;
+    if (refused !== null) {
+      notifyHint.textContent = refused;
       notifyHint.classList.remove("hidden");
     }
   });

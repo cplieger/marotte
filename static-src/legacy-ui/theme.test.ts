@@ -243,18 +243,6 @@ describe("createTheme — custom storage adapter", () => {
   });
 });
 
-describe("createTheme: an engine with no matchMedia", () => {
-  it("degrades to light and attaches no OS listener", () => {
-    vi.stubGlobal("matchMedia", undefined);
-    const t = createTheme({ storageKey: "k", storage: memoryStorage() });
-    // No matchMedia means nothing to subscribe to; consulting it would throw.
-    expect(t.getSystem()).toBe("light");
-    expect(t.resolved()).toBe("light");
-    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
-    t.dispose();
-  });
-});
-
 describe("createTheme: other tabs", () => {
   const KEY = "theme-tabs-test";
   afterEach(() => {

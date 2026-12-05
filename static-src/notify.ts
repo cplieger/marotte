@@ -110,14 +110,8 @@ function notifyAsk(): NotifyAsk {
       if (typeof fn !== "function") {
         return "denied";
       }
-      // Modern browsers return a promise; older Safari takes a callback and leaves the
-      // answer on `permission`.
       const answer: unknown = await (fn as () => unknown).call(api);
-      if (typeof answer === "string") {
-        return answer;
-      }
-      const settled = notificationCtor()?.permission;
-      return typeof settled === "string" ? settled : "denied";
+      return typeof answer === "string" ? answer : "denied";
     },
     // Access throws when site data is blocked: an unreadable marker reads as NOT
     // spent, so the per-page flag is then the only bound.
@@ -198,10 +192,26 @@ async function adoptGrant(): Promise<void> {
   await registerPushViaAction();
 }
 
+/** Why this page cannot show notifications whatever the reader answers, or null when it may ask. Notifications
+ *  need a secure context, and a plain-HTTP LAN origin reads "denied" there, so that case is named first. */
+export function refusalHint(): string | null {
+  if ((globalThis as { readonly isSecureContext?: boolean }).isSecureContext === false) {
+    return "Notifications need HTTPS. Open marotte over HTTPS to turn them on.";
+  }
+  if ("Notification" in window && Notification.permission === "denied") {
+    return "Notifications were blocked on this device. Allow them in your browser settings.";
+  }
+  return null;
+}
+
 export function requestPermission(): string | null {
   // The Settings door raises the prompt itself, so the automatic one has nothing
   // left to do on this device whichever way the answer goes.
   spendNotifyAsk();
+  const refused = refusalHint();
+  if (refused !== null) {
+    return refused;
+  }
   if (!("Notification" in window)) {
     if (isIOS && !isStandalone) {
       return "Add this app to your Home Screen first, then enable notifications.";
@@ -211,9 +221,6 @@ export function requestPermission(): string | null {
   if (Notification.permission === "granted") {
     void registerPushViaAction();
     return null;
-  }
-  if (Notification.permission === "denied") {
-    return "Notifications were blocked. Allow them in your browser settings.";
   }
   Notification.requestPermission()
     .then((result) => {

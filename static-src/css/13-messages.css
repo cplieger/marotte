@@ -792,7 +792,7 @@
  * banner. Nothing painted that box, so there is no `background` to remove.
  * A child of `#chat-view` for both halves of its placement: the containing block is
  * `#chat-area`, whose content box starts ABOVE the in-flow title bar — which is what
- * the `--below-chat-toolbar` clearance below is for — and `showView` hides a
+ * the toolbar clearance below is for — and `showView` hides a
  * non-active `[data-tab-view]`, which keeps a per-chat banner off Settings. */
 .banner-stack {
   position: absolute;
@@ -800,20 +800,11 @@
   /* `--sp-2` under the toolbar's RENDERED bottom edge, not the one-row
    * `--below-chat-toolbar`, because the bar wraps on a narrow touch screen (12-chat.css).
    * `.chat-toolbar` carries the `anchor-name` and sits outside the views, so it renders on
-   * every route. Without anchor positioning (Firefox before 147) the edge is
-   * `notice-band-fallback.ts`'s measure; `anchor()` is behind `@supports` because one
-   * holding `var()` would win the cascade there and resolve invalid. */
+   * every route. */
   inset-block-start: calc(
-    var(--chat-toolbar-bottom, calc(var(--titlebar-h) + env(safe-area-inset-top, 0))) + var(--sp-2)
+    anchor(--chat-toolbar bottom, calc(var(--titlebar-h) + env(safe-area-inset-top, 0))) +
+      var(--sp-2)
   );
-
-  @supports (top: anchor(--chat-toolbar bottom)) {
-    inset-block-start: calc(
-      anchor(--chat-toolbar bottom, calc(var(--titlebar-h) + env(safe-area-inset-top, 0))) +
-        var(--sp-2)
-    );
-  }
-
   inset-inline: var(--sp-3) calc(var(--chat-toolbar-w, 0px) + var(--sp-3) + var(--sp-2));
   z-index: 9;
   display: flex;
