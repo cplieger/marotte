@@ -262,12 +262,11 @@ func TestInterceptFits(t *testing.T) {
 	}
 }
 
-// A late refusal whose intercept names another tool than the turn's create keeps its status and output and loses the
-// refusal, whichever path files it.
+// A refusal whose intercept names another tool than an open call's create keeps its status and output and loses the
+// refusal.
 func TestSettlement_ARefusalNamingAnotherToolIsNone(t *testing.T) {
 	s := NewSettlement()
 	settleNow(s, settleCall("t1", "a", EntryToolCall{Status: ToolInProgress, ToolName: "run_workflow", Kind: ToolKindOther}))
-	settleNow(s, settleResult("t1", "a", provisional()))
 	e := settleResult("t1", "a", EntryToolResult{
 		Status: ToolFailed, Output: "Tool \"str_replace\" was intercepted by PreToolUse hooks before execution.\nx",
 		HookRefusal: &HookRefusal{Hook: "g"},
@@ -279,5 +278,29 @@ func TestSettlement_ARefusalNamingAnotherToolIsNone(t *testing.T) {
 	_ = json.Unmarshal(e.Payload, &r)
 	if r.HookRefusal != nil || r.Status != ToolFailed {
 		t.Errorf("filed %+v, want the failure with no refusal", r)
+	}
+}
+
+// A closed call's late intercept naming another tool than its create is another call's refusal: the close's abort
+// stands; one naming the call's own tool replaces it.
+func TestSettlement_AnotherToolsInterceptKeepsTheAbort(t *testing.T) {
+	for _, c := range []struct {
+		name, tool string
+		want       bool
+	}{
+		{"another tool", "str_replace", false},
+		{"the call's own tool", "execute_bash", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := NewSettlement()
+			settleNow(s, settleCall("t1", "a", EntryToolCall{Status: ToolInProgress, Kind: ToolKindExecute}))
+			settleNow(s, settleResult("t1", "a", provisional()))
+			late := settleResult("t1", "a", EntryToolResult{
+				Status: ToolFailed, Output: "Tool \"" + c.tool + "\" was intercepted by PreToolUse hooks before execution.\nx",
+			})
+			if got := settleNow(s, late); got != c.want {
+				t.Errorf("Settle filed the late intercept = %v, want %v", got, c.want)
+			}
+		})
 	}
 }

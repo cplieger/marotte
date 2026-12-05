@@ -62,9 +62,9 @@ func (s *Settlement) fate(turn, id string) *callFate {
 
 // Settle decides whether e, a tool_call, tool_result or tool_ran entry of turn e.Turn, files; any other kind always
 // does. A create files once per (turn, call); a close's provisional result only over an open create; the first engine
-// result over anything but a final one, replacing a provisional abort; a tool_ran once, before the call's final
-// result. A result for a call that ran has its hook_refusal cleared in e.Payload. The caller runs commit once e is
-// filed, which records the call's new stage.
+// result over anything but a final one, replacing a provisional abort unless it refuses another tool; a tool_ran
+// once, before the call's final result. A result for a call that ran has its hook_refusal cleared in e.Payload. The
+// caller runs commit once e is filed, which records the call's new stage.
 func (s *Settlement) Settle(e *Entry) (commit func(), ok bool) {
 	switch e.Kind {
 	case EntryKindToolCall:
@@ -128,6 +128,11 @@ func (s *Settlement) settleResult(e *Entry) (func(), bool) {
 	if f != nil && f.stage == stageFinal {
 		return nil, false
 	}
+	if f != nil && f.stage == stageProvisional && f.interceptsAnother(r.Output) {
+		// A closed call's late frame refusing a tool its create never announced is another call's: the card keeps its
+		// close's abort.
+		return nil, false
+	}
 	ran := r.TerminalID != ""
 	if r.HookRefusal != nil && (ran || s.Ran(e.Turn, id) || !f.refusedBy(r.Output)) {
 		clearHookRefusal(e)
@@ -151,6 +156,12 @@ func (f *callFate) refusedBy(output string) bool {
 	}
 	named, ok := InterceptedTool(output)
 	return ok && InterceptFits(named, f.tool.id, f.tool.name, f.tool.kind)
+}
+
+// interceptsAnother reports whether output is an intercept text refusing another tool than f's create announced.
+func (f *callFate) interceptsAnother(output string) bool {
+	named, ok := InterceptedTool(output)
+	return ok && !InterceptFits(named, f.tool.id, f.tool.name, f.tool.kind)
 }
 
 func (s *Settlement) stage(turn, id string) settleStage {

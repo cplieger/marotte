@@ -2388,8 +2388,8 @@ func TestToolCallUpdate_AResultTheCloseBeatFilesLate(t *testing.T) {
 }
 
 // TestToolCallUpdate_AReusedIDsFrameBelongsToTheNewestTurn pins that a live frame for a call id two turns hold
-// belongs to the newer: its open call takes the frame, a repeat of its final result files nothing, and the older
-// turn's card keeps its close's abort.
+// belongs to the newer: its open call takes the frame, the older turn's late completion too since a live frame names
+// no turn, a repeat of its final result files nothing, and the older turn's card keeps its close's abort.
 func TestToolCallUpdate_AReusedIDsFrameBelongsToTheNewestTurn(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -2433,6 +2433,75 @@ func TestToolCallUpdate_AReusedIDsFrameBelongsToTheNewestTurn(t *testing.T) {
 			}
 			if !slices.Equal(outputs, tc.want) {
 				t.Errorf("newer turn's outputs = %q, want %q", outputs, tc.want)
+			}
+		})
+	}
+}
+
+// TestToolCallUpdate_AnOlderTurnsCallTakesNothingFromTheOpenTurn pins live frames for a call id only an older turn
+// holds, arriving while a newer turn is open: a progress terminal and completion after its final file nothing on the
+// newer turn; an intercept refusing another tool than an aborted create leaves that abort; a refusal after the older
+// call's final files nothing, the frame naming no turn to file it in.
+func TestToolCallUpdate_AnOlderTurnsCallTakesNothingFromTheOpenTurn(t *testing.T) {
+	completed := map[string]any{"toolCallId": "tc-1", "status": "completed", "rawOutput": "done"}
+	for _, tc := range []struct {
+		name string
+		// older is the older turn's frames after its create; later is the frames after the newer turn opens.
+		older, later []map[string]any
+		olderWant    []marotte.ToolStatus
+	}{
+		{
+			name:  "progress and a completion after the final",
+			older: []map[string]any{completed},
+			later: []map[string]any{
+				{"toolCallId": "tc-1", "status": "in_progress", "content": []any{map[string]any{"type": "terminal", "terminalId": "term-1"}}},
+				{"toolCallId": "tc-1", "status": "completed", "rawOutput": "repeat-or-new"},
+			},
+			olderWant: []marotte.ToolStatus{marotte.ToolCompleted},
+		},
+		{
+			name:      "another tool's refusal after the close's abort",
+			later:     []map[string]any{{"toolCallId": "tc-1", "status": "failed", "rawOutput": interceptOf("execute")}},
+			olderWant: []marotte.ToolStatus{marotte.ToolAborted},
+		},
+		{
+			name:      "a refusal after the final",
+			older:     []map[string]any{completed},
+			later:     []map[string]any{{"toolCallId": "tc-1", "status": "failed", "rawOutput": interceptOf("execute")}},
+			olderWant: []marotte.ToolStatus{marotte.ToolCompleted},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, _ := newEventCaptureDeps()
+			tr := New(rolesOf(base))
+			chatID := marotte.ChatID("c1")
+			create := func(id string) []byte {
+				return mustJSON(t, map[string]any{"toolCallId": id, "title": "Run", "kind": "execute", "status": "in_progress"})
+			}
+			tr.HandleToolCall(t.Context(), chatID, create("tc-1"), FrameAttribution{})
+			for _, f := range tc.older {
+				tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, f), FrameAttribution{})
+			}
+			older, _ := base.OwnTurn(chatID)
+			if _, err := older.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}); err != nil {
+				t.Fatal(err)
+			}
+			tr.HandleToolCall(t.Context(), chatID, create("other"), FrameAttribution{})
+			newer, _ := base.OwnTurn(chatID)
+			for _, f := range tc.later {
+				tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, f), FrameAttribution{})
+			}
+			var olderGot []marotte.ToolStatus
+			for _, e := range base.turns.chatLog[chatID] {
+				switch {
+				case e.Turn == newer.ID() && e.ID != "other":
+					t.Errorf("the newer turn filed %s %s", e.Kind, e.ID)
+				case e.Turn == older.ID() && e.Kind == marotte.EntryKindToolResult:
+					olderGot = append(olderGot, decodePayload[marotte.EntryToolResult](t, &e).Status)
+				}
+			}
+			if !slices.Equal(olderGot, tc.olderWant) {
+				t.Errorf("older turn's result statuses = %v, want %v", olderGot, tc.olderWant)
 			}
 		})
 	}

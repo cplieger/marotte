@@ -207,13 +207,19 @@ func (t *Turn) OpenCallFor(callID string) (OpenCall, bool) {
 }
 
 // NoteRan files that a frame showed call callID reach terminalID: this turn's own call, else its owner's unsettled
-// call (Sink.Owner), else a call this turn has not announced yet. It answers the tool_ran it filed, if any.
+// call (Sink.Owner), else a call this turn has not announced yet; a call final in its owner takes none. It answers
+// the tool_ran it filed, if any.
 func (t *Turn) NoteRan(ctx context.Context, callID, terminalID string) ([]Sealed, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	turn := t.id
 	if _, open := t.calls[callID]; !open {
-		if owner, final, known := t.sink.Owner(callID); known && !final {
+		owner, final, known := t.sink.Owner(callID)
+		switch {
+		case known && final:
+			// Filed here, the evidence would make this turn the call's owner and its next result file on it.
+			return nil, nil
+		case known:
 			turn = owner
 		}
 	}

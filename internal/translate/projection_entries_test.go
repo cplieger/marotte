@@ -1848,6 +1848,36 @@ func TestEntryProjection_AReusedIDsFrameFilesInItsOwnTurn(t *testing.T) {
 	}
 }
 
+// TestEntryProjection_AnotherToolsRefusalLeavesAnAbortedCall pins that a replayed intercept naming no turn, for a call
+// id only a closed turn holds aborted, refusing another tool than its create, leaves that abort and files nothing.
+func TestEntryProjection_AnotherToolsRefusalLeavesAnAbortedCall(t *testing.T) {
+	start := func() [2]any {
+		return pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_start", map[string]any{"turnStart": true}))
+	}
+	turns := entryProject([][2]any{
+		start(),
+		pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+			"toolCallId": "call-1", "title": "Run Command", "kind": "execute", "status": "in_progress",
+			"_meta": map[string]any{"kiro": map[string]any{"replay": true}},
+		})),
+		turnEndFrame(t, "end_turn"), start(),
+		refusalUpdate(t, "call-1", "execute", nil),
+	})
+	if len(turns) != 2 {
+		t.Fatalf("turns = %d, want 2:\n%s", len(turns), dumpTurns(turns))
+	}
+	got := toolEntriesOf(turns[:1])
+	if len(got) != 2 {
+		t.Fatalf("turn 1 projected %d tool entries, want the call and its abort:\n%s", len(got), dumpTurns(turns))
+	}
+	if res := decodePayload[marotte.EntryToolResult](t, &got[1]); res.Status != marotte.ToolAborted {
+		t.Errorf("turn 1 tool_result = %+v, want the close's abort", res)
+	}
+	if got := toolEntriesOf(turns[1:]); len(got) != 0 {
+		t.Errorf("turn 2 projected %d tool entries, want none:\n%s", len(got), dumpTurns(turns))
+	}
+}
+
 // repeatAfterFinal is turn 2 completing its reuse, KAS repeating that frame, then turn 1's own late completion.
 var repeatAfterFinal = []struct {
 	out  string
