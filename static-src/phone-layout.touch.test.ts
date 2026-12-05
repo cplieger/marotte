@@ -1,7 +1,8 @@
 // A touch screen's layout by its shape: narrow (a phone upright) or short (a phone on its side) gets the phone
 // layout, the sidebar a drawer behind the header's menu button. There the turn map is not drawn, the chat's text runs
-// to the composer's end and its resume control floats in the end corner over it; the run page's control and a
-// tablet's, at the map's foot, cover no text.
+// to the composer's end and its resume control floats in the end corner over it; the run page reserves no end strip
+// either, its control over the text. A tablet's controls, at the map's foot and in the run page's gutter, cover no
+// text.
 
 import { describe, it, expect, afterEach } from "vitest";
 import { paintViewportHeight } from "./dock-ask.js";
@@ -15,8 +16,10 @@ import {
   endsOnComposer,
   frames,
   inEndCorner,
+  inRunPageCorner,
   lastActionReachable,
   mountShell,
+  noEndStrip,
   RUN_PAGE,
   showResume,
   showRunTab,
@@ -81,17 +84,27 @@ describe("a touch screen", () => {
     coversNoText(await showResume());
   });
 
-  // A phone on its side, a small one, a phone upright, and a tablet whose chat area sits beside the sidebar.
+  it("keeps the run tab's resume control off the run page's text on a tablet (1180x820)", async () => {
+    await mountShell(1180, 820, "coarse");
+    await showRunTab();
+    coversNoText(await showResume("run-scroll-bottom", RUN_PAGE), RUN_PAGE);
+  });
+
+  // A phone on its side, a small one and a phone upright.
   for (const [w, h] of [
     [844, 390],
     [667, 375],
     [390, 844],
-    [1180, 820],
   ] as const) {
-    it(`keeps the run tab's resume control off the run page's text at ${String(w)}x${String(h)}`, async () => {
+    it(`reserves no strip at the run page's end at the live edge and scrolled up, its control in the corner, at ${String(w)}x${String(h)}`, async () => {
       await mountShell(w, h, "coarse");
       await showRunTab();
-      coversNoText(await showResume("run-scroll-bottom", RUN_PAGE), RUN_PAGE);
+      await atLiveEdge("run-scroll-bottom", RUN_PAGE);
+      noEndStrip(RUN_PAGE);
+      const btn = await showResume("run-scroll-bottom", RUN_PAGE);
+      noEndStrip(RUN_PAGE);
+      inRunPageCorner(btn);
+      takesTapOverText(btn, RUN_PAGE, w === 390);
     });
   }
 
@@ -112,7 +125,7 @@ describe("a touch screen", () => {
   });
 
   // An iPhone on its side reports its notch on both inline edges (`safe-area-inset.test.ts` INSET_SIDE).
-  it("keeps both resume controls clear of a 59px notch inset, and the run page's text clear of its control, at 844x390", async () => {
+  it("keeps both resume controls and the run page's text clear of a 59px notch inset at 844x390", async () => {
     await mountShell(844, 390, "coarse");
     await sideInsets(59);
     const chat = await showResume();
@@ -130,7 +143,9 @@ describe("a touch screen", () => {
       document.querySelector("#run-body")!.getBoundingClientRect().left,
       "the run page's start",
     ).toBeGreaterThanOrEqual(59 - 0.5);
-    coversNoText(run, RUN_PAGE);
+    noEndStrip(RUN_PAGE);
+    inRunPageCorner(run);
+    takesTapOverText(run, RUN_PAGE);
   });
 
   // The insets are physical and the control, the transcript and the run page lay out by inline edge, so each edge takes
@@ -157,6 +172,17 @@ describe("a touch screen", () => {
         ] as const) {
           if (what === "the run page") {
             await showRunTab();
+            const run = (await showResume("run-scroll-bottom", RUN_PAGE)).getBoundingClientRect();
+            const runFromEdge = { left: run.left, right: innerWidth - run.right };
+            expect(runFromEdge[end], "the run tab's control at the inline end").toBeLessThan(
+              innerWidth / 2,
+            );
+            if (end === notch) {
+              expect(
+                runFromEdge[end],
+                "the run tab's control clear of the notch",
+              ).toBeGreaterThanOrEqual(59 - 0.5);
+            }
           }
           const pad = getComputedStyle(document.querySelector(sel)!);
           const padOf = { left: parseFloat(pad.paddingLeft), right: parseFloat(pad.paddingRight) };

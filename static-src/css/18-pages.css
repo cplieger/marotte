@@ -1140,7 +1140,7 @@ label.toggle-inline:has(> .toggle) {
 }
 
 /* The resume control (`.scroll-resume`, 13-messages.css) at this scroller's inline
-   end, where the chat's sits; the scroller's own `--sp-4` inset is its gap. Sticky
+   end, where the chat's sits; the scroller's own padding is its gap. Sticky
    rather than absolute: this scroller has no positioned box around it. It may not
    shrink, or the column under 3000px of content crushes it to its borders. */
 [id="run-scroll-bottom"] {
@@ -1153,12 +1153,15 @@ label.toggle-inline:has(> .toggle) {
 
 /* The body's end gives up only what the control reaches of it, so its start stays on the
    composer's: the control and its `--sp-2` gap, less the gutter the column leaves (`50%` is half
-   of the scroller's content box). */
-[id="run-body"] {
-  padding-inline-end: max(
-    0px,
-    calc(var(--btn-h) + var(--sp-2) - max(0px, 50% - var(--content-max-w) / 2))
-  );
+   of the scroller's content box). A phone-shaped screen reserves nothing, as the chat's column
+   (13-messages.css): the control floats over the text's end corner while it shows. */
+@media (width > 48rem) and (height > 30rem) {
+  [id="run-body"] {
+    padding-inline-end: max(
+      0px,
+      calc(var(--btn-h) + var(--sp-2) - max(0px, 50% - var(--content-max-w) / 2))
+    );
+  }
 }
 
 /* ---------------------------------------------------------------------------
