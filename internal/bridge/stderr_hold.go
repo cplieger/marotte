@@ -50,8 +50,6 @@ type earlyStderr struct {
 	ownEnd    bool
 }
 
-// hold starts holding; pipe is nil when the stream is no pipe, and then the hold never ends, since nothing can tell
-// what it still holds unread.
 func (h *earlyStderr) hold(pipe heldPipe) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -62,7 +60,7 @@ func (h *earlyStderr) hold(pipe heldPipe) {
 // written after the answer.
 func (h *earlyStderr) release() {
 	h.mu.Lock()
-	if !h.holding || h.releasing || h.pipe == nil {
+	if !h.holding || h.releasing {
 		h.mu.Unlock()
 		return
 	}
@@ -72,6 +70,7 @@ func (h *earlyStderr) release() {
 		return
 	}
 	if err := h.pipe.SetReadDeadline(time.Now()); err != nil {
+		h.answered = true
 		h.mu.Unlock()
 		slog.Warn("kiro-cli stderr stays unlogged: the reader could not be woken", "error", err)
 		return
