@@ -192,13 +192,25 @@ async function adoptGrant(): Promise<void> {
   await registerPushViaAction();
 }
 
+/** Why this page cannot show notifications whatever the reader answers, or null when it may ask. Notifications
+ *  need a secure context, and a plain-HTTP LAN origin reads "denied" there, so that case is named first. */
+export function refusalHint(): string | null {
+  if ((globalThis as { readonly isSecureContext?: boolean }).isSecureContext === false) {
+    return "Notifications need HTTPS. Open marotte over HTTPS to turn them on.";
+  }
+  if ("Notification" in window && Notification.permission === "denied") {
+    return "Notifications were blocked on this device. Allow them in your browser settings.";
+  }
+  return null;
+}
+
 export function requestPermission(): string | null {
   // The Settings door raises the prompt itself, so the automatic one has nothing
   // left to do on this device whichever way the answer goes.
   spendNotifyAsk();
-  // Notifications and push need a secure context; a plain-HTTP LAN origin reads "denied" or lacks the API.
-  if ((globalThis as { readonly isSecureContext?: boolean }).isSecureContext === false) {
-    return "Notifications need HTTPS. Open marotte over HTTPS to turn them on.";
+  const refused = refusalHint();
+  if (refused !== null) {
+    return refused;
   }
   if (!("Notification" in window)) {
     if (isIOS && !isStandalone) {
@@ -209,9 +221,6 @@ export function requestPermission(): string | null {
   if (Notification.permission === "granted") {
     void registerPushViaAction();
     return null;
-  }
-  if (Notification.permission === "denied") {
-    return "Notifications were blocked. Allow them in your browser settings.";
   }
   Notification.requestPermission()
     .then((result) => {

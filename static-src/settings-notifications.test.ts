@@ -149,6 +149,21 @@ describe("the master switch going on", () => {
   });
 });
 
+// A plain-HTTP LAN origin is not a secure context, where an engine reports the permission "denied".
+describe("the hint on an insecure origin", () => {
+  it("keeps saying notifications need HTTPS when the settings repaint the panel", async () => {
+    vi.stubGlobal("isSecureContext", false);
+    vi.stubGlobal("Notification", { permission: "denied" });
+    await turnMasterOn();
+    notify.restoreNotifications(settingsPayload({ notifications_enabled: true }));
+    const hint = document.getElementById("notify-hint");
+    expect(hint?.classList.contains("hidden"), "the hint shows").toBe(false);
+    expect(hint?.textContent).toBe(
+      "Notifications need HTTPS. Open marotte over HTTPS to turn them on.",
+    );
+  });
+});
+
 describe("a refused write tears the feature down", () => {
   it("turns notifications off and leaves the kinds as they were", async () => {
     mocks.patchResult = { outcome: "failed" };
