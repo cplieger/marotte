@@ -111,6 +111,9 @@ func (rt *Runtime) PurgeFinishedRuns(ctx context.Context, p RunRetention) RunPur
 		pass.res.wakeAt(clock.toWall(cands.Clock.TrustedAt))
 	}
 	for _, s := range distinctRuns(cands.Runs) {
+		if pass.stopped {
+			break
+		}
 		if ctx.Err() != nil {
 			// The scheduler's budget ended the pass; the rest is due at once.
 			pass.res.wakeAt(time.Now())
@@ -144,6 +147,9 @@ type runRetentionPass struct {
 	res         RunPurgeResult
 	cutoff      kirosession.R
 	steps       int
+	// stopped is set by an answer that refuses every removal of the pass (the storage authority, the trash, the
+	// journal), so the rest of the candidates are not tried.
+	stopped bool
 }
 
 // retainStep judges one finished run read from disk and removes it unless something keeps it.
@@ -189,11 +195,94 @@ func (pass *runRetentionPass) settle(rs *Runs, workflowID string, rem *kirosessi
 		pass.res.wakeAt(time.Now())
 	case removalWaitable(err), errors.Is(err, errRunDeleting):
 		pass.res.keep(time.Now().Add(runOwnedRetry))
+	case errors.Is(err, kirosession.ErrRunUnproved):
+		slog.Debug("run retention: a copy of a run cannot be read yet; keeping the run", "workflow_id", workflowID,
+			"path", pathOf(err))
+		pass.res.keep(time.Now().Add(runOwnedRetry))
+	case errors.Is(err, kirosession.ErrRunForeign):
+		slog.Debug("run retention: leaving a run this workspace does not own", "workflow_id", workflowID)
+		pass.res.keep(time.Time{})
+	case errors.Is(err, kirosession.ErrRunAmbiguous):
+		if path := pathOf(err); rs.warned.first("ambiguous:" + path) {
+			slog.Warn("run retention: a copy of this run cannot be judged as this workspace's; keeping the run",
+				"workflow_id", workflowID, "path", path)
+		}
+		pass.res.keep(time.Time{})
+	case removalRefusedHere(err):
+		pass.stop(rs, err)
 	default:
 		pass.res.Errors++
+		obs.RetentionRemovalFailed(1)
 		rs.purgeFailed.record(workflowID, time.Now())
 		slog.Warn("run retention: removal failed", "workflow_id", workflowID, "error", err)
 	}
+}
+
+// removalRefusedHere reports an answer that refuses every removal on this host until something outside the run
+// changes, so a pass stops at it.
+func removalRefusedHere(err error) bool {
+	return errors.Is(err, kirosession.ErrNotExclusive) || errors.Is(err, kirosession.ErrTrashRedirected) ||
+		errors.Is(err, kirosession.ErrNoReplaceUnsupported) || errors.Is(err, kirosession.ErrCrossMount) ||
+		errors.Is(err, kirosession.ErrJournalUnread)
+}
+
+// stop keeps the run err refused and ends the pass's removals. A refusal that can lapse by itself wakes the next
+// pass when it can: a foreign beat's watch at its RetryIn, an unread journal at runOwnedRetry.
+func (pass *runRetentionPass) stop(rs *Runs, err error) {
+	pass.stopped = true
+	var until time.Time
+	if ne, ok := errors.AsType[*kirosession.NotExclusiveError](err); ok && ne.RetryIn > 0 {
+		until = time.Now().Add(ne.RetryIn)
+	}
+	if errors.Is(err, kirosession.ErrJournalUnread) {
+		until = time.Now().Add(runOwnedRetry)
+	}
+	pass.res.keep(until)
+	// The authority logs its own refusal once per process.
+	if !errors.Is(err, kirosession.ErrNotExclusive) && rs.warned.first(refusalKey(err)) {
+		slog.Warn("run retention: removals cannot run on this host; removing nothing", "error", err)
+	}
+}
+
+// refusalKey is the sentinel err matches, so each kind of host refusal warns once per process.
+func refusalKey(err error) string {
+	for _, s := range []error{
+		kirosession.ErrTrashRedirected, kirosession.ErrNoReplaceUnsupported, kirosession.ErrCrossMount,
+		kirosession.ErrJournalUnread,
+	} {
+		if errors.Is(err, s) {
+			return s.Error()
+		}
+	}
+	return err.Error()
+}
+
+// pathOf is the copy a *kirosession.PathError names, "" for none.
+func pathOf(err error) string {
+	if pe, ok := errors.AsType[*kirosession.PathError](err); ok {
+		return pe.Path
+	}
+	return ""
+}
+
+// warnedOnce is the set of WARN keys a process has already logged.
+type warnedOnce struct {
+	seen map[string]bool
+	mu   sync.Mutex
+}
+
+// first reports whether key is new, and records it.
+func (w *warnedOnce) first(key string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.seen[key] {
+		return false
+	}
+	if w.seen == nil {
+		w.seen = map[string]bool{}
+	}
+	w.seen[key] = true
+	return true
 }
 
 func (pass *runRetentionPass) report(took, window time.Duration) {

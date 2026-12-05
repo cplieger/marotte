@@ -83,6 +83,8 @@ type Runs struct {
 	owners runOwners
 	// purgeFailed holds the runs whose retention removal failed recently (run_purge.go).
 	purgeFailed purgeFailures
+	// warned holds the retention WARNs logged once per process (run_purge.go).
+	warned warnedOnce
 	// logSweep is the orphaned run-log sweep's poison set and pace (run_log_sweep.go).
 	logSweep logSweepState
 	// recorded is the keep-state reconcile's runs/ attribution, which RunsParentedBy reads (run_owner.go).
