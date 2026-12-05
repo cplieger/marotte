@@ -563,7 +563,7 @@ func TestCheckClassifies(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s, dir, fake := newScanService(t)
-			fake.script[binSSH] = func([]string) (Output, error) { return tc.out, tc.err }
+			scriptSSH(fake, resolvedAs("192.168.1.77", "22"), func([]string) (Output, error) { return tc.out, tc.err })
 			got, err := s.check(t.Context(), "borgcube")
 			if err != nil {
 				t.Fatalf("check: %v", err)
@@ -578,7 +578,8 @@ func TestCheckClassifies(t *testing.T) {
 				"-F", dir + "/config", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes",
 				"-o", "UserKnownHostsFile=" + dir + "/known_hosts", "--", "borgcube", "true",
 			}
-			if calls := fake.callsOf(binSSH); len(calls) != 1 || !slices.Equal(calls[0], want) {
+			calls := slices.DeleteFunc(fake.callsOf(binSSH), func(c []string) bool { return slices.Contains(c, "-G") })
+			if len(calls) != 1 || !slices.Equal(calls[0], want) {
 				t.Errorf("check argv = %q, want %q", calls, want)
 			}
 		})

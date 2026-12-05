@@ -57,6 +57,8 @@ type resolved struct {
 	jump     string
 	pattern  string
 	revoked  string
+	// revocations is the RevokedHostKeys file as read, nil when ssh reads none.
+	revocations *revocations
 	// userKH and globalKH are the known-hosts databases ssh reads for the host.
 	userKH   []string
 	globalKH []string
@@ -144,6 +146,9 @@ func (s *Service) resolve(ctx context.Context, alias string) (resolved, error) {
 	}
 	if directive := relativeSource(&r); directive != "" {
 		return resolved{}, &unsupportedError{Alias: alias, Directive: directive, Reason: unsupportedRelativePath}
+	}
+	if r.revocations, err = readRevocations(ctx, &r); err != nil {
+		return resolved{}, err
 	}
 	return r, nil
 }
@@ -449,6 +454,13 @@ func (s *Service) scanResolved(ctx context.Context, alias string, r *resolved) (
 		return Scan{}, nil, err
 	}
 	scan.State = compare(keys, hl)
+	revoked, err := s.revokes(ctx, r.revocations, keys)
+	if err != nil {
+		return Scan{}, nil, err
+	}
+	if revoked {
+		scan.State = ScanRevoked
+	}
 	return scan, keys, nil
 }
 
@@ -591,12 +603,16 @@ func classify(stderr string) CheckCode {
 }
 
 // check runs "true" on alias in batch mode against the pinned known_hosts only. A refused or failed login is a
-// CheckResult with a nil error. It answers errUnknownAlias, errConfigUnreadable or errSSHUnavailable.
+// CheckResult with a nil error. It answers errUnknownAlias, errConfigUnreadable, errSSHUnavailable or a
+// *lookupIncompleteError.
 func (s *Service) check(ctx context.Context, alias string) (CheckResult, error) {
 	if err := s.requireAlias(ctx, alias); err != nil {
 		return CheckResult{}, err
 	}
 	if err := s.managedKeyUsable(ctx, alias); err != nil {
+		return CheckResult{}, err
+	}
+	if _, err := s.resolve(ctx, alias); err != nil {
 		return CheckResult{}, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, loginTimeout)

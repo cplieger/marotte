@@ -175,6 +175,7 @@ var refusals = []struct {
 	{errStateMoved, ReasonStateMoved, http.StatusConflict},
 	{errSSHDirMoved, ReasonSSHDirMoved, http.StatusConflict},
 	{errChangedDuringCheck, ReasonConfigChangedDuringCheck, http.StatusConflict},
+	{errLookupIncomplete, ReasonLookupIncomplete, http.StatusConflict},
 }
 
 func (h *HTTPHandler) writeError(w http.ResponseWriter, r *http.Request, err error) {
@@ -228,6 +229,12 @@ func refusalBody(sentinel error, code Reason, err error) Refusal {
 			body.Fields = append(body.Fields, FieldError{Field: f.Field, Error: f.Error})
 		}
 	}
+	checkRefusalDetail(&body, err)
+	return body
+}
+
+// checkRefusalDetail fills body with the detail fields of the config and host-key check errors err carries.
+func checkRefusalDetail(body *Refusal, err error) {
 	if un, ok := errors.AsType[*unsupportedError](err); ok {
 		body.Alias, body.File, body.Line, body.Directive = un.Alias, un.File, un.Line, un.Directive
 		body.Criterion, body.Detail = un.Criterion, un.Reason
@@ -247,7 +254,9 @@ func refusalBody(sentinel error, code Reason, err error) Refusal {
 	if moved, ok := errors.AsType[*stateMovedError](err); ok {
 		body.Scan = &moved.Scan
 	}
-	return body
+	if li, ok := errors.AsType[*lookupIncompleteError](err); ok {
+		body.Source, body.Detail = li.Source, li.Reason
+	}
 }
 
 // keyRefusals is each key publication code's status and message.

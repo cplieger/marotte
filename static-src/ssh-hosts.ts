@@ -156,6 +156,24 @@ function refusalText(r: SSHRefusal): string {
           ? "marotte saved the host in config.d/marotte.conf and left your config without its Include line"
           : "nothing was written"
       }; try again.`;
+    case "lookup_incomplete":
+      return `${r.source ?? "A host-key file"}, which ssh reads to check this host's key, ${sourceWords(r.detail)}; fix it or remove it from the ssh config in the shell first.`;
+  }
+}
+
+/** Why marotte could not read a host-key source, from lookup_incomplete's detail. */
+function sourceWords(detail: string | undefined): string {
+  switch (detail) {
+    case "absent":
+      return "does not exist";
+    case "not_regular":
+      return "is not a regular file";
+    case "too_large":
+      return "is over 1 MiB";
+    case "malformed":
+      return "is not a key list ssh can parse";
+    default:
+      return "cannot be read";
   }
 }
 

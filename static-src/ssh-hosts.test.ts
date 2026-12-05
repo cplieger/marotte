@@ -512,6 +512,28 @@ describe("the Include write's answers", () => {
     );
   });
 
+  it("name the host-key source marotte cannot read and why", async () => {
+    const cases: [string, string][] = [
+      ["absent", "does not exist"],
+      ["unreadable", "cannot be read"],
+      ["not_regular", "is not a regular file"],
+      ["too_large", "is over 1 MiB"],
+      ["malformed", "is not a key list ssh can parse"],
+    ];
+    for (const [detail, words] of cases) {
+      expect(
+        await saveAnswering(409, {
+          error: "x",
+          code: "lookup_incomplete",
+          source: "/etc/ssh/revoked",
+          detail,
+        }),
+      ).toBe(
+        `/etc/ssh/revoked, which ssh reads to check this host's key, ${words}; fix it or remove it from the ssh config in the shell first.`,
+      );
+    }
+  });
+
   it("list every displaced copy of config with its size, origin and state", async () => {
     const at = ".marotte/displaced/config.ab.";
     await load({

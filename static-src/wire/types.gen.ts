@@ -142,7 +142,7 @@ export type SSHMappingState = "verified" | "overridden" | "unverified";
 
 export type SSHProblemCode = "config_unreadable" | "managed_block_skipped" | "recovery_needed" | "key_storage_unsupported" | "displaced_full" | "config_backup";
 
-export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "host_moved" | "remove_unverified" | "key_exists" | "key_storage_unsupported" | "key_write_failed" | "key_write_uncertain" | "key_unusable" | "config_unreadable" | "overridden" | "config_unsupported" | "config_too_large" | "config_changed" | "config_conflict" | "include_missing" | "config_write_failed" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved" | "ssh_dir_moved" | "config_changed_during_check";
+export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "host_moved" | "remove_unverified" | "key_exists" | "key_storage_unsupported" | "key_write_failed" | "key_write_uncertain" | "key_unusable" | "config_unreadable" | "overridden" | "config_unsupported" | "config_too_large" | "config_changed" | "config_conflict" | "include_missing" | "config_write_failed" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved" | "ssh_dir_moved" | "config_changed_during_check" | "lookup_incomplete";
 
 export type SSHScanState = "new" | "pinned" | "changed" | "revoked" | "unreachable";
 
@@ -4726,7 +4726,7 @@ export interface SSHProblem {
  * File is config_too_large's and remove_unverified's file, relative to ~/.ssh; Revision is host_moved's stored
  * revision, empty when the alias is gone. Fields are overridden's fields; File, Line, Directive, Criterion and
  * Detail name config_unsupported's line, Detail being too_large or unresolved when the closure, not one directive,
- * is the cause. An Include write refusal carries Step, the last step it
+ * is the cause. Source and Detail name lookup_incomplete's source and why. An Include write refusal carries Step, the last step it
  * completed, Surviving, every place a version of config it touched now lies, ConflictFile, the one to compare, and
  * Observed, what config held when marotte stopped; paths are relative to ~/.ssh. After race_stopped, Mapping and
  * MappingDetail are the alias's mapping in the tree the editor left, as on SSHHost.
@@ -4749,6 +4749,7 @@ export interface SSHRefusal {
   directive?: string;
   criterion?: string;
   detail?: string;
+  source?: string;
   used_by?: string[];
   surviving?: string[];
   fields?: SSHFieldError[];

@@ -274,6 +274,9 @@ const (
 	// ReasonConfigChangedDuringCheck is a walked file that changed before the act; Refusal.File names it, and Step
 	// is published when marotte.conf was already published and config left untouched.
 	ReasonConfigChangedDuringCheck Reason = "config_changed_during_check"
+	// ReasonLookupIncomplete is a host-key source ssh reads that marotte cannot read whole; Refusal.Source names
+	// it and Detail says why: absent, unreadable, not_regular, too_large or malformed.
+	ReasonLookupIncomplete Reason = "lookup_incomplete"
 )
 
 // Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a host removal
@@ -282,7 +285,7 @@ const (
 // File is config_too_large's and remove_unverified's file, relative to ~/.ssh; Revision is host_moved's stored
 // revision, empty when the alias is gone. Fields are overridden's fields; File, Line, Directive, Criterion and
 // Detail name config_unsupported's line, Detail being too_large or unresolved when the closure, not one directive,
-// is the cause. An Include write refusal carries Step, the last step it
+// is the cause. Source and Detail name lookup_incomplete's source and why. An Include write refusal carries Step, the last step it
 // completed, Surviving, every place a version of config it touched now lies, ConflictFile, the one to compare, and
 // Observed, what config held when marotte stopped; paths are relative to ~/.ssh. After race_stopped, Mapping and
 // MappingDetail are the alias's mapping in the tree the editor left, as on SSHHost.
@@ -304,6 +307,7 @@ type Refusal struct {
 	Directive     string       `json:"directive,omitempty"`
 	Criterion     string       `json:"criterion,omitempty"`
 	Detail        string       `json:"detail,omitempty"`
+	Source        string       `json:"source,omitempty"`
 	UsedBy        []string     `json:"used_by,omitempty"`
 	Surviving     []string     `json:"surviving,omitempty"`
 	Fields        []FieldError `json:"fields,omitempty"`
