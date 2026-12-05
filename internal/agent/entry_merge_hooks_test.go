@@ -189,3 +189,52 @@ func TestSwapMerged_ANewWakeWhoseHookARevertedTurnHoldsSurvivesTheRewrite(t *tes
 		t.Errorf("a second load moved the log; texts now %q", f.survivingTexts())
 	}
 }
+
+// TestMergeEntries_AnUncorroboratedRunNeverJoinsTheAcceptedTurn pins definition D blocking two attempts and then
+// disabled for the accepted third prompt, with the record keeping the first attempt and the accepted turn: KAS
+// replays both D cards ahead of the third prompt, the two read as two runs, and the second run has no surviving card
+// in the accepted turn to prove it is that turn's, so its card goes into a closed carrier, never under the prompt.
+func TestMergeEntries_AnUncorroboratedRunNeverJoinsTheAcceptedTurn(t *testing.T) {
+	t.Parallel()
+	record := []recordTurn{
+		recTurn(t, "T0",
+			openRow("T0", 1, &marotte.EntryPrompt{ID: "m-0", Text: "first"}),
+			hookRow("hook-1", marotte.ToolFailed),
+			closeRow("T0:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeFailed, FailureKind: marotte.FailureKindPromptBlocked}),
+		),
+		recTurn(t, "T2",
+			openRow("T2", 3, &marotte.EntryPrompt{ID: "m-2", Text: "third"}),
+			bindRow("T2:e1", "kas-2", "sid-1"),
+			textRow("S", "", "answer"),
+			liveClose("T2:e2", marotte.TurnOutcomeCompleted, "end_turn"),
+		),
+	}
+	proj := projTurn(t, "P2",
+		hookRow("hook-1", marotte.ToolFailed),
+		hookRow("hook-2", marotte.ToolFailed),
+		openRow("P2", 0, &marotte.EntryPrompt{ID: "kas-2", Text: "third"}),
+		textRow("S", "", "answer"),
+		closeRow("P2:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+	)
+	const gate = "/w/.kiro/hooks/gate.json#hook-0"
+	proj.HooksBefore = []translate.ReplayedHook{{CardID: "hook-1", HookID: gate}, {CardID: "hook-2", HookID: gate}}
+	projected := []translate.ProjectedTurn{proj}
+
+	merged, _ := mergeEntries(record, projected, "sid-1")
+	if len(merged) != 3 {
+		t.Fatalf("merged %d turns, want the attempt, a carrier and the accepted turn:\n%s", len(merged), dumpMerged(merged))
+	}
+	if got := idsOfKind(merged[0].Entries, marotte.EntryKindToolCall); !slices.Equal(got, []string{"hook-1"}) {
+		t.Errorf("the blocked attempt holds cards %q, want its own", got)
+	}
+	if c := closesOf(t, merged[1].Entries); len(c) != 1 || !c[0].Carrier {
+		t.Errorf("the second turn's close = %+v, want one carrier close:\n%s", c, dumpMerged(merged))
+	}
+	if got := idsOfKind(merged[1].Entries, marotte.EntryKindToolCall); !slices.Equal(got, []string{"hook-2"}) {
+		t.Errorf("the carrier holds cards %q, want the lost attempt's", got)
+	}
+	if got := idsOfKind(merged[2].Entries, marotte.EntryKindToolCall); len(got) != 0 {
+		t.Errorf("the accepted turn holds cards %q, want none:\n%s", got, dumpMerged(merged))
+	}
+	assertStableMerge(t, merged, projected)
+}

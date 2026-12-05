@@ -11,8 +11,8 @@ import (
 // KAS replays a blocked attempt's UserPromptSubmit run (it has no KAS turn) ahead of the next accepted prompt, or
 // after the last turn. The recorded blocked attempts there, plus the accepted turn for a pre-prompt run, own the
 // cards only when they are at least two and the cards form one run per owner, a repeated hook ID starting the next,
-// that agrees with every card the record holds. Any other lost card goes into its own closed carrier, never under a
-// neighbouring turn.
+// that agrees with every card the record holds; the accepted turn's run must hold no failed card. Any other lost card
+// goes into its own closed carrier, never under a neighbouring turn.
 
 // hookCarrierSuffix derives a carrier's turn id from its first card, so a second merge of the same replay is a no-op.
 const hookCarrierSuffix = ":hooks"
@@ -104,9 +104,10 @@ func (w *hookWindow) blockedRun(from, step int) []int {
 // place files p's lost cards among owners and answers those no split can own, which the caller puts in a carrier.
 func (w *hookWindow) place(p *translate.ProjectedTurn, hooks []translate.ReplayedHook, owners []int, self int, plan *hookPlan) []marotte.Entry {
 	runs, ok := hookRuns(hooks, len(owners))
-	ok = ok && w.agrees(hooks, runs, owners)
-	if ok {
-		plan.noteRuns(hooks, runs, owners, self)
+	var ownable []bool
+	if ok && w.agrees(hooks, runs, owners) {
+		ownable = acceptedRunClean(p, hooks, runs, owners, self)
+		plan.noteRuns(hooks, runs, owners, ownable, self)
 	}
 	var unowned []marotte.Entry
 	for k := range hooks {
@@ -114,7 +115,7 @@ func (w *hookWindow) place(p *translate.ProjectedTurn, hooks []translate.Replaye
 			continue
 		}
 		owner := -1
-		if ok {
+		if len(ownable) > 0 && ownable[runs[k]] {
 			owner = owners[runs[k]]
 		}
 		if owner == self {
@@ -144,9 +145,24 @@ func (w *hookWindow) agrees(hooks []translate.ReplayedHook, runs, owners []int) 
 	return true
 }
 
-func (plan *hookPlan) noteRuns(hooks []translate.ReplayedHook, runs, owners []int, self int) {
+// acceptedRunClean reports, per run, whether its owner can have run it: kiro-cli sends a failed hook status only for a
+// UserPromptSubmit hook that blocked its prompt (kirodotdev/Kiro#11369), so a failed card is never the accepted turn's.
+func acceptedRunClean(p *translate.ProjectedTurn, hooks []translate.ReplayedHook, runs, owners []int, self int) []bool {
+	clean := make([]bool, len(owners))
+	for r := range owners {
+		clean[r] = true
+	}
 	for k := range hooks {
-		if owner := owners[runs[k]]; owner != self {
+		if owners[runs[k]] == self && failedCard(p.Entries, hooks[k].CardID) {
+			clean[runs[k]] = false
+		}
+	}
+	return clean
+}
+
+func (plan *hookPlan) noteRuns(hooks []translate.ReplayedHook, runs, owners []int, ownable []bool, self int) {
+	for k := range hooks {
+		if owner := owners[runs[k]]; ownable[runs[k]] && owner != self {
 			plan.runs[owner] = append(plan.runs[owner], hooks[k].CardID)
 		}
 	}
@@ -210,6 +226,12 @@ func hookAnchor(hooks []translate.ReplayedHook, recorded map[string]int, record 
 		}
 	}
 	return anchor
+}
+
+func failedCard(entries []marotte.Entry, id string) bool {
+	card, found := cardIn(entries, id)
+	var call marotte.EntryToolCall
+	return found && json.Unmarshal(card.Payload, &call) == nil && call.Status == marotte.ToolFailed
 }
 
 func cardIn(entries []marotte.Entry, id string) (marotte.Entry, bool) {
