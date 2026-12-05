@@ -38,14 +38,14 @@ func (r *recorder) NoteRan(ctx context.Context, turn, callID, terminalID string)
 
 func (r *recorder) Ran(turn, callID string) bool { return r.settle.Ran(turn, callID) }
 
-func (r *recorder) PendingOwner(callID string) (string, bool) {
+func (r *recorder) Owner(callID string) (turn string, final, ok bool) {
 	var turns []string
 	for _, e := range r.entries {
 		if !slices.Contains(turns, e.Turn) {
 			turns = append(turns, e.Turn)
 		}
 	}
-	return r.settle.PendingOwner(callID, turns)
+	return r.settle.Owner(callID, turns)
 }
 
 // seal fails the test on an operation error and answers what it sealed; a method because

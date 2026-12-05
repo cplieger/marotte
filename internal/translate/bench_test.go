@@ -652,9 +652,12 @@ func (tl *turnLogs) appendLate(key string, late *chat.LateResult) []*marotte.Ent
 	}
 	s := tl.settlement(turns[0])
 	id := marotte.ToolCallIDOfResult(late.Result.ID)
-	turn, held, known := s.LateOwner(id, turns)
-	if !held {
-		if late.Call == nil || known {
+	turn, final, known := s.Owner(id, turns)
+	switch {
+	case final:
+		return nil
+	case !known:
+		if late.Call == nil {
 			return nil
 		}
 		turn = turns[len(turns)-1]
@@ -766,8 +769,8 @@ func (s *recordingSink) Ran(turn, callID string) bool {
 	return s.logs.settlement(s.turn).Ran(turn, callID)
 }
 
-func (s *recordingSink) PendingOwner(callID string) (string, bool) {
-	return s.logs.settlement(s.turn).PendingOwner(callID, s.logs.logTurns[s.logs.logOf[s.turn]])
+func (s *recordingSink) Owner(callID string) (turn string, final, ok bool) {
+	return s.logs.settlement(s.turn).Owner(callID, s.logs.logTurns[s.logs.logOf[s.turn]])
 }
 
 func (s *recordingSink) Append(_ context.Context, e *marotte.Entry) error {

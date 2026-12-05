@@ -141,34 +141,34 @@ func TestSettlement_KeepsTheRefusalOfACallThatNeverRan(t *testing.T) {
 	}
 }
 
-func TestSettlement_LateOwner(t *testing.T) {
+func TestSettlement_Owner(t *testing.T) {
 	s := NewSettlement()
 	settleNow(s, settleCall("t1", "a", EntryToolCall{Status: ToolInProgress}))
 	settleNow(s, settleResult("t1", "a", provisional()))
 	settleNow(s, settleCall("t2", "a", EntryToolCall{Status: ToolInProgress}))
 	s.NoteRan("t3", "b")
 	settleNow(s, settleCall("t1", "c", EntryToolCall{Status: ToolInProgress}))
-	settleNow(s, settleResult("t1", "c", EntryToolResult{Status: ToolCompleted}))
-	settleNow(s, settleCall("t2", "d", EntryToolCall{Status: ToolInProgress}))
+	settleNow(s, settleResult("t1", "c", provisional()))
+	settleNow(s, settleCall("t2", "c", EntryToolCall{Status: ToolInProgress}))
+	settleNow(s, settleResult("t2", "c", EntryToolResult{Status: ToolCompleted}))
 	cases := []struct {
 		name      string
 		id        string
 		turns     []string
 		want      string
-		ok, known bool
+		final, ok bool
 	}{
-		{"an older aborted call before a newer open reuse", "a", []string{"t1", "t2"}, "t1", true, true},
-		{"the open reuse once the aborted turn is gone", "a", []string{"t2"}, "t2", true, true},
-		{"evidence alone names its turn", "b", []string{"t1", "t3"}, "t3", true, true},
-		{"a call final in every turn", "c", []string{"t1", "t2"}, "", false, true},
-		{"an open call", "d", []string{"t1", "t2"}, "t2", true, true},
+		{"a newer open reuse shadows an older abort", "a", []string{"t1", "t2"}, "t2", false, true},
+		{"the abort once the reuse's turn is gone", "a", []string{"t1"}, "t1", false, true},
+		{"evidence alone names its turn", "b", []string{"t1", "t3"}, "t3", false, true},
+		{"a newer final reuse shadows an older abort", "c", []string{"t1", "t2"}, "t2", true, true},
 		{"an unknown call", "e", []string{"t1"}, "", false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok, known := s.LateOwner(tc.id, tc.turns)
-			if got != tc.want || ok != tc.ok || known != tc.known {
-				t.Errorf("LateOwner(%q) = %q, %v, %v, want %q, %v, %v", tc.id, got, ok, known, tc.want, tc.ok, tc.known)
+			got, final, ok := s.Owner(tc.id, tc.turns)
+			if got != tc.want || final != tc.final || ok != tc.ok {
+				t.Errorf("Owner(%q) = %q, %v, %v, want %q, %v, %v", tc.id, got, final, ok, tc.want, tc.final, tc.ok)
 			}
 		})
 	}

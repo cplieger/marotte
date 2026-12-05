@@ -1554,26 +1554,41 @@ func TestEntryProjection_FilesARepeatedRefusalOfAKnownCallOnce(t *testing.T) {
 }
 
 // TestEntryProjection_AReusedIDAfterAPromptIsItsOwnRefusal pins that a prompt KAS bracketed with no turn_start opens
-// its turn before the update reads the call maps, so the previous turn's settled id does not hide the new refusal.
+// its turn before the update reads the call maps, so a refusal naming that turn's KAS id files there; one naming no
+// turn belongs to the earlier turn holding the id final, a repeat that files nothing.
 func TestEntryProjection_AReusedIDAfterAPromptIsItsOwnRefusal(t *testing.T) {
-	refused := refusalUpdate(t, "toolu_wf", "run_workflow", nil)
-	turns := entryProject([][2]any{
-		turnStartFrame(t),
-		refused,
-		replayUserRow{id: "u-2", ts: "2026-12-03T00:53:00.000Z", text: "again"}.frame(t),
-		refused,
-	})
-	if len(turns) != 2 {
-		t.Fatalf("turns = %d, want 2:\n%s", len(turns), dumpTurns(turns))
-	}
-	for i := range turns {
-		got := toolEntriesOf(turns[i : i+1])
-		if len(got) != 2 {
-			t.Fatalf("turn %d projected %d tool entries, want the refused call and its result:\n%s", i, len(got), dumpTurns(turns))
-		}
-		if call := decodePayload[marotte.EntryToolCall](t, &got[0]); call.Kind != marotte.ToolKindOther {
-			t.Errorf("turn %d tool_call kind = %q, want the create default %q", i, call.Kind, marotte.ToolKindOther)
-		}
+	for _, tc := range []struct {
+		name  string
+		kiro  [2]map[string]any
+		turn2 int
+	}{
+		{name: "the refusal names its turn", kiro: [2]map[string]any{{"turnId": "kas-1"}, {"turnId": "kas-2"}}, turn2: 2},
+		{name: "the refusal names no turn"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start := pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_start", map[string]any{"turnStart": true, "turnId": "kas-1"}))
+			turns := entryProject([][2]any{
+				start,
+				refusalUpdate(t, "toolu_wf", "run_workflow", tc.kiro[0]),
+				replayUserRow{id: "u-2", ts: "2026-12-03T00:53:00.000Z", text: "again"}.frame(t),
+				refusalUpdate(t, "toolu_wf", "run_workflow", tc.kiro[1]),
+			})
+			if len(turns) != 2 {
+				t.Fatalf("turns = %d, want 2:\n%s", len(turns), dumpTurns(turns))
+			}
+			for i, want := range []int{2, tc.turn2} {
+				got := toolEntriesOf(turns[i : i+1])
+				if len(got) != want {
+					t.Fatalf("turn %d projected %d tool entries, want %d:\n%s", i+1, len(got), want, dumpTurns(turns))
+				}
+				if want == 0 {
+					continue
+				}
+				if call := decodePayload[marotte.EntryToolCall](t, &got[0]); call.Kind != marotte.ToolKindOther {
+					t.Errorf("turn %d tool_call kind = %q, want the create default %q", i+1, call.Kind, marotte.ToolKindOther)
+				}
+			}
+		})
 	}
 }
 
@@ -1767,35 +1782,83 @@ func TestEntryProjection_ACompletionAfterTheTurnEndReplacesTheAbort(t *testing.T
 	}
 }
 
-// TestEntryProjection_ALateCompletionSettlesTheAbortedTurnOfAReusedID pins that a completion for a call an earlier
-// turn's close aborted settles that turn's card, though a newer turn reusing the id already settled its own.
-func TestEntryProjection_ALateCompletionSettlesTheAbortedTurnOfAReusedID(t *testing.T) {
-	meta := map[string]any{"kiro": map[string]any{"replay": true}}
-	running := pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
-		"toolCallId": "call-1", "title": "Run Command", "kind": "execute", "status": "in_progress", "_meta": meta,
-	}))
-	completed := func(out string) [2]any {
-		return pair(marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
-			"toolCallId": "call-1", "status": "completed", "rawOutput": out, "_meta": meta,
-		}))
-	}
-	turns := entryProject([][2]any{
-		turnStartFrame(t), running, turnEndFrame(t, "end_turn"),
-		turnStartFrame(t), running, completed("two"), completed("one-done"),
-	})
-	if len(turns) != 2 {
-		t.Fatalf("turns = %d, want 2:\n%s", len(turns), dumpTurns(turns))
-	}
-	for i, want := range []string{"one-done", "two"} {
-		got := toolEntriesOf(turns[i : i+1])
-		if len(got) != 2 || got[1].Kind != marotte.EntryKindToolResult {
-			t.Fatalf("turn %d projected %d tool entries, want the call and one result:\n%s", i, len(got), dumpTurns(turns))
+// TestEntryProjection_AReusedIDsFrameFilesInItsOwnTurn pins a reused call id's terminal frames: one naming its KAS
+// turn settles that turn's card; one naming none belongs to the newest turn holding the id, a repeat of its final
+// result filing nothing, so the older card keeps its close's abort rather than another turn's output.
+func TestEntryProjection_AReusedIDsFrameFilesInItsOwnTurn(t *testing.T) {
+	const aborted = "aborted"
+	for _, tc := range []struct {
+		name   string
+		turnID bool
+		// order lists the completions after turn 2's create, each as its output and the turn it ran in.
+		order []struct {
+			out  string
+			turn int
 		}
-		if res := decodePayload[marotte.EntryToolResult](t, &got[1]); res.Status != marotte.ToolCompleted || res.Output != want {
-			t.Errorf("turn %d tool_result = %+v, want completed %q", i, res, want)
-		}
+		want [2]string
+	}{
+		{name: "repeat after the newer final, live", order: repeatAfterFinal, want: [2]string{aborted, "two"}},
+		{name: "older completion while the newer call runs, live", order: olderWhileOpen, want: [2]string{aborted, "one-done"}},
+		{name: "repeat after the newer final, replay", turnID: true, order: repeatAfterFinal, want: [2]string{"one-done", "two"}},
+		{name: "older completion while the newer call runs, replay", turnID: true, order: olderWhileOpen, want: [2]string{"one-done", "two"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			meta := func(turn int) map[string]any {
+				kiro := map[string]any{"replay": true}
+				if tc.turnID {
+					kiro["turnId"] = fmt.Sprintf("kas-%d", turn)
+				}
+				return map[string]any{"kiro": kiro}
+			}
+			start := func(turn int) [2]any {
+				extra := map[string]any{"turnStart": true}
+				maps.Copy(extra, meta(turn)["kiro"].(map[string]any))
+				return pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_start", extra))
+			}
+			running := func(turn int) [2]any {
+				return pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+					"toolCallId": "call-1", "title": "Run Command", "kind": "execute", "status": "in_progress", "_meta": meta(turn),
+				}))
+			}
+			frames := [][2]any{start(1), running(1), turnEndFrame(t, "end_turn"), start(2), running(2)}
+			for _, c := range tc.order {
+				frames = append(frames, pair(marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
+					"toolCallId": "call-1", "status": "completed", "rawOutput": c.out, "_meta": meta(c.turn),
+				})))
+			}
+			turns := entryProject(frames)
+			if len(turns) != 2 {
+				t.Fatalf("turns = %d, want 2:\n%s", len(turns), dumpTurns(turns))
+			}
+			for i, want := range tc.want {
+				got := toolEntriesOf(turns[i : i+1])
+				if len(got) != 2 || got[1].Kind != marotte.EntryKindToolResult {
+					t.Fatalf("turn %d projected %d tool entries, want the call and one result:\n%s", i+1, len(got), dumpTurns(turns))
+				}
+				res := decodePayload[marotte.EntryToolResult](t, &got[1])
+				if want == aborted {
+					if res.Status != marotte.ToolAborted || !res.Provisional {
+						t.Errorf("turn %d tool_result = %+v, want the close's abort", i+1, res)
+					}
+				} else if res.Status != marotte.ToolCompleted || res.Output != want {
+					t.Errorf("turn %d tool_result = %+v, want completed %q", i+1, res, want)
+				}
+			}
+		})
 	}
 }
+
+// repeatAfterFinal is turn 2 completing its reuse, KAS repeating that frame, then turn 1's own late completion.
+var repeatAfterFinal = []struct {
+	out  string
+	turn int
+}{{"two", 2}, {"two", 2}, {"one-done", 1}}
+
+// olderWhileOpen is turn 1's late completion while turn 2's reuse runs, then turn 2's completion.
+var olderWhileOpen = []struct {
+	out  string
+	turn int
+}{{"one-done", 1}, {"two", 2}}
 
 // TestEntryProjection_ADuplicateCreateReopensNoFinalCall pins that a create repeated after the call completed files no
 // second card and the close aborts nothing; and that terminal progress before turn_end keeps a later failed intercept

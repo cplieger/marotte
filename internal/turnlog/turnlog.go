@@ -51,9 +51,9 @@ type Sink interface {
 	NoteRan(ctx context.Context, turn, callID, terminalID string) (*marotte.Entry, error)
 	// Ran reports whether any frame showed call callID of turn reached a terminal (marotte.Settlement.Ran).
 	Ran(turn, callID string) bool
-	// PendingOwner is the log's turn holding callID unsettled, the turn a late frame for it settles
-	// (marotte.Settlement.PendingOwner).
-	PendingOwner(callID string) (turn string, ok bool)
+	// Owner is the log's turn a frame for callID belongs to, final when that turn's call holds its engine result
+	// (marotte.Settlement.Owner).
+	Owner(callID string) (turn string, final, ok bool)
 }
 
 // Sealed is one entry a step froze, with the steer carry that seal released into it (Delta,
@@ -206,14 +206,14 @@ func (t *Turn) OpenCallFor(callID string) (OpenCall, bool) {
 	return *c, true
 }
 
-// NoteRan files that a frame showed call callID reach terminalID: this turn's own call, else the call an earlier
-// turn holds unsettled, else a call this turn has not announced yet. It answers the tool_ran it filed, if any.
+// NoteRan files that a frame showed call callID reach terminalID: this turn's own call, else its owner's unsettled
+// call (Sink.Owner), else a call this turn has not announced yet. It answers the tool_ran it filed, if any.
 func (t *Turn) NoteRan(ctx context.Context, callID, terminalID string) ([]Sealed, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	turn := t.id
 	if _, open := t.calls[callID]; !open {
-		if owner, held := t.sink.PendingOwner(callID); held {
+		if owner, final, known := t.sink.Owner(callID); known && !final {
 			turn = owner
 		}
 	}
@@ -229,9 +229,9 @@ func (t *Turn) Ran(callID string) bool {
 	return t.sink.Ran(t.id, callID)
 }
 
-// CallOwner is the log's turn holding callID unsettled, this one or an earlier one; false when none does.
-func (t *Turn) CallOwner(callID string) (string, bool) {
-	return t.sink.PendingOwner(callID)
+// CallOwner is the log's turn a frame for callID belongs to (Sink.Owner).
+func (t *Turn) CallOwner(callID string) (turn string, final, ok bool) {
+	return t.sink.Owner(callID)
 }
 
 // HasCallSince reports an unsettled tool call whose tool_call entry was stamped at

@@ -182,13 +182,13 @@ func (k EntrySink) Ran(turn, callID string) (ran bool) {
 	return ran
 }
 
-// PendingOwner is the chat's turn holding callID unsettled (EntryLog.PendingOwner).
-func (k EntrySink) PendingOwner(callID string) (turn string, ok bool) {
+// Owner is the chat's turn a frame for callID belongs to (EntryLog.Owner).
+func (k EntrySink) Owner(callID string) (turn string, final, ok bool) {
 	_ = k.store.withLog(context.Background(), k.chatID, func(l *EntryLog) error {
-		turn, ok = l.PendingOwner(callID)
+		turn, final, ok = l.Owner(callID)
 		return nil
 	})
-	return turn, ok
+	return turn, final, ok
 }
 
 // AppendLate files a call's late result in the chat's log (EntryLog.AppendLate), each filed entry folded into the

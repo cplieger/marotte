@@ -204,13 +204,14 @@ func (t *Translator) fileOpenResult(ctx context.Context, chatID marotte.ChatID, 
 	}
 }
 
-// unannouncedUpdate handles an update for a call the open turn holds no create for: a late frame for an earlier
-// turn's call, a hook refusal kiro-cli never announced, else a background job's late end.
+// unannouncedUpdate handles an update for a call the open turn holds no create for: a late frame for the call's
+// owner (turnlog.Turn.CallOwner), a hook refusal kiro-cli never announced, else a background job's late end. A call
+// final in its owner takes only a job's end: the frame repeats its result.
 func (t *Translator) unannouncedUpdate(ctx context.Context, chatID marotte.ChatID, sc entryScope, turn *turnlog.Turn, tu *acpToolCallUpdateWire, content toolUpdateContent, attr FrameAttribution) {
-	// A pending owner with no open call here is an earlier turn's call, or this turn's after its close aborted it.
-	if _, held := turn.CallOwner(tu.ToolCallID); held {
+	switch _, final, known := turn.CallOwner(tu.ToolCallID); {
+	case known && !final:
 		t.lateUpdate(ctx, chatID, attr, tu, content)
-	} else if !t.fileUnannouncedRefusal(ctx, chatID, sc, turn, tu, content, attr) {
+	case known || !t.fileUnannouncedRefusal(ctx, chatID, sc, turn, tu, content, attr):
 		t.lateJobEnd(ctx, chatID, attr, tu, content)
 	}
 }

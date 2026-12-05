@@ -1060,15 +1060,16 @@ func (f *logFixture) resultsIn(turn, id string) []marotte.EntryToolResult {
 	return out
 }
 
-// A late engine result for a call a close aborted settles that turn's card, whether a newer turn reusing the id
-// settled it or still runs it.
-func TestEntryLog_ALateResultSettlesTheAbortedTurnOfAReusedID(t *testing.T) {
+// A late engine result for a reused call id belongs to the newest turn holding it: an open call there takes it, a
+// final one makes it a repeat that files nothing, and the older turn's card keeps its close's abort either way.
+func TestEntryLog_ALateResultOfAReusedIDBelongsToTheNewestTurn(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		newer []marotte.EntryToolResult
+		name      string
+		newer     []marotte.EntryToolResult
+		wantNewer []string
 	}{
-		{name: "the newer turn settled the reuse", newer: []marotte.EntryToolResult{{Status: marotte.ToolCompleted, Output: "two"}}},
-		{name: "the newer turn still runs the reuse"},
+		{name: "a repeat after the newer turn's completion", newer: []marotte.EntryToolResult{{Status: marotte.ToolCompleted, Output: "two"}}, wantNewer: []string{"two"}},
+		{name: "the older completion while the newer call runs", wantNewer: []string{"late"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newLogFixture(t)
@@ -1083,22 +1084,23 @@ func TestEntryLog_ALateResultSettlesTheAbortedTurnOfAReusedID(t *testing.T) {
 				f.append(newer, "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult, r)
 			}
 			late := entryOf("", "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult,
-				marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: "one-done"})
-			filed, err := f.log.AppendLate(t.Context(), nil, "", &LateResult{Result: late})
-			if err != nil {
+				marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: "late"})
+			if _, err := f.log.AppendLate(t.Context(), nil, "", &LateResult{Result: late}); err != nil {
 				t.Fatal(err)
 			}
-			if len(filed) != 1 || filed[0].Turn != older {
-				t.Fatalf("filed %+v, want the late result in the older turn %s", filed, older)
+			if got := f.resultsIn(older, "call-1"); len(got) != 1 || !got[0].Provisional {
+				t.Errorf("older turn's results = %+v, want only the close's abort", got)
 			}
-			if got := f.resultsIn(older, "call-1"); len(got) != 2 || got[1].Output != "one-done" {
-				t.Errorf("older turn's results = %+v, want the abort and the late completion", got)
+			got := f.resultsIn(newer, "call-1")
+			outputs := make([]string, 0, len(got))
+			for i := range got {
+				outputs = append(outputs, got[i].Output)
 			}
-			if got := f.resultsIn(newer, "call-1"); len(got) != len(tc.newer) {
-				t.Errorf("newer turn's results = %+v, want only its own %d", got, len(tc.newer))
+			if !slices.Equal(outputs, tc.wantNewer) {
+				t.Errorf("newer turn's outputs = %q, want %q", outputs, tc.wantNewer)
 			}
-			if owner, ok := f.log.PendingOwner("call-1"); ok != (len(tc.newer) == 0) || (ok && owner != newer) {
-				t.Errorf("PendingOwner = %q, %v after the late result", owner, ok)
+			if owner, final, ok := f.log.Owner("call-1"); !ok || !final || owner != newer {
+				t.Errorf("Owner = %q, %v, %v, want the newer turn, final", owner, final, ok)
 			}
 		})
 	}

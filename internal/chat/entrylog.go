@@ -356,12 +356,11 @@ func (l *EntryLog) Ran(turn, callID string) bool {
 	return l.settle.Ran(turn, callID)
 }
 
-// PendingOwner is the surviving turn holding callID unsettled, the turn a late frame for it settles
-// (marotte.Settlement.PendingOwner).
-func (l *EntryLog) PendingOwner(callID string) (string, bool) {
+// Owner is the surviving turn a frame for callID belongs to (marotte.Settlement.Owner).
+func (l *EntryLog) Owner(callID string) (turn string, final, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.settle.PendingOwner(callID, l.survivingLocked(nil))
+	return l.settle.Owner(callID, l.survivingLocked(nil))
 }
 
 // survivingLocked is turns, or every turn of the log for nil, without the reverted ones, in file order.
@@ -388,9 +387,9 @@ type LateResult struct {
 }
 
 // AppendLate files late's result, with its call when the turn holds no create for it. The turn is the one of turns
-// (nil for every turn of the log) the call settles in (marotte.Settlement.LateOwner), else, for a call none of them
-// knows, fallback ("" for the newest surviving turn); a result for a call none of them holds files nothing, and so
-// does a call that turn saw run with no create.
+// (nil for every turn of the log) the call belongs to (marotte.Settlement.Owner), filing nothing when its call is
+// final, else, for a call none of them knows, fallback ("" for the newest surviving turn); a result for a call none
+// of them holds files nothing, and so does a call that turn saw run with no create.
 // The result goes in its call's lane. It answers what it filed, in order; the settlement files each half at most
 // once.
 func (l *EntryLog) AppendLate(ctx context.Context, turns []string, fallback string, late *LateResult) ([]*marotte.Entry, error) {
@@ -400,6 +399,7 @@ func (l *EntryLog) AppendLate(ctx context.Context, turns []string, fallback stri
 	id := marotte.ToolCallIDOfResult(res.ID)
 	turn, ok := l.lateTurnLocked(id, turns, fallback, late.Call != nil)
 	if !ok {
+		slog.Debug("entry log: late tool_result for no unsettled call dropped", "turn", turn, "tool_call", id)
 		return nil, nil
 	}
 	var filed []*marotte.Entry
@@ -431,9 +431,8 @@ func (l *EntryLog) lateTurnLocked(id string, turns []string, fallback string, wi
 	if id == "" {
 		return "", false
 	}
-	turn, ok, known := l.settle.LateOwner(id, l.survivingLocked(turns))
-	if ok || known {
-		return turn, ok
+	if turn, final, known := l.settle.Owner(id, l.survivingLocked(turns)); known {
+		return turn, !final
 	}
 	if fallback == "" {
 		fallback, _ = l.newestSurvivingLocked(nil)

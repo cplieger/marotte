@@ -101,6 +101,8 @@ type EntryProjection struct {
 	jobCalls map[string]*marotte.BackgroundJob
 	// jobCards maps every job the replay saw to its tool call, across turns, so a notice names its card.
 	jobCards map[string]string
+	// kasTurns maps each KAS turn id a bracket opened to its projected turn, which a tool frame naming it files in.
+	kasTurns map[string]string
 	// laneOpen is the say each lane is accumulating, so an id-less delta extends it; cleared when
 	// another kind seals the lane.
 	laneOpen map[string]laneSay
@@ -118,6 +120,8 @@ type EntryProjection struct {
 	curID string
 	// curTag is the newest turn's ProjectedTurn.Tag.
 	curTag string
+	// curKAS is the newest turn's KAS turn id, "" until a bracket or a tool frame names it.
+	curKAS string
 	// lane is the lane the newest text or thinking delta arrived in, which is the
 	// ISSUER's lane for a subagent invocation: the lane whose text was open when the
 	// frame arrived.
@@ -151,7 +155,7 @@ type EntryProjection struct {
 func NewEntryProjection(newID func() string, workDir string) *EntryProjection {
 	return &EntryProjection{
 		newID: newID, workDir: workDir, compactAt: -1,
-		jobCards: map[string]string{}, callTools: map[string]callTool{}, heldCreates: map[string]*acpToolCallWire{}, ledger: marotte.NewSettlement(),
+		jobCards: map[string]string{}, kasTurns: map[string]string{}, callTools: map[string]callTool{}, heldCreates: map[string]*acpToolCallWire{}, ledger: marotte.NewSettlement(),
 	}
 }
 
@@ -473,25 +477,35 @@ func (p *EntryProjection) enterTurn() {
 	}
 }
 
-// callTurn is the turn a frame for call id belongs to, as the live fold picks it: the current one while it holds the
-// call's create open or held, else the projected turn the frame settles (marotte.Settlement.PendingOwner), else the
-// current one.
-func (p *EntryProjection) callTurn(id string) string {
-	_, held := p.heldCreates[id]
-	if held || p.ledger.HoldsOpen(p.curID, id) {
-		return p.curID
+// callTurn is the turn a frame for call id belongs to: the one kasTurn, the frame's KAS turn id, opened, else as the
+// live fold picks it, the newest knowing the call (marotte.Settlement.Owner), else the current one. ok is false for a
+// frame that files nothing: its named turn never held the call, or the call is final there and the frame repeats it.
+func (p *EntryProjection) callTurn(id, kasTurn string) (turn string, ok bool) {
+	turn, named := p.kasTurns[kasTurn]
+	if !named && kasTurn != "" && p.curID != "" && p.curKAS == "" {
+		// A prompt KAS bracketed with no turn_start opened the current turn under no id, so the frame names it.
+		turn, named, p.curKAS = p.curID, true, kasTurn
+		p.kasTurns[kasTurn] = turn
 	}
-	ids := make([]string, 0, len(p.turns)+1)
-	for i := range p.turns {
-		ids = append(ids, p.turns[i].Entries[0].Turn)
+	if !named {
+		if _, held := p.heldCreates[id]; held {
+			return p.curID, true
+		}
+		ids := make([]string, 0, len(p.turns)+1)
+		for i := range p.turns {
+			ids = append(ids, p.turns[i].Entries[0].Turn)
+		}
+		if p.curID != "" {
+			ids = append(ids, p.curID)
+		}
+		owner, final, known := p.ledger.Owner(id, ids)
+		if !known {
+			return p.curID, true
+		}
+		return owner, !final
 	}
-	if p.curID != "" {
-		ids = append(ids, p.curID)
-	}
-	if owner, ok := p.ledger.PendingOwner(id, ids); ok {
-		return owner
-	}
-	return p.curID
+	_, final, known := p.ledger.Owner(id, []string{turn})
+	return turn, !final && (known || turn == p.curID)
 }
 
 // fileRan files a progress frame's terminal for call id of turn as its tool_ran, as the live log does; with no turn
@@ -503,6 +517,18 @@ func (p *EntryProjection) fileRan(turn, id, terminalID string, ts int64) {
 	}
 	lane, _, _ := p.callIn(turn, id)
 	p.fileTool(turn, marotte.EntryKindToolRan, marotte.ToolRanID(id), lane, ts, marotte.EntryToolRan{TerminalID: terminalID})
+}
+
+// noteRan records an update's terminal id as its call's execution evidence in turn.
+func (p *EntryProjection) noteRan(turn string, tu *acpToolCallUpdateWire, content toolUpdateContent) {
+	switch {
+	case content.terminalID == "":
+	case tu.Status.Terminal():
+		// The frame's result carries the terminal id, as the live fold's does.
+		p.ledger.NoteRan(turn, tu.ToolCallID)
+	default:
+		p.fileRan(turn, tu.ToolCallID, content.terminalID, p.frameTS(tu.Meta.Kiro.Timestamp))
+	}
 }
 
 // fileHookRefusal files the call of a failed update a PreToolUse hook refused, from its held create merged with the
@@ -591,15 +617,13 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 	}
 	p.enterTurn()
 	content := updateContent(p.relPath, &tu)
-	turn := p.callTurn(tu.ToolCallID)
-	switch {
-	case content.terminalID == "":
-	case tu.Status.Terminal():
-		// The frame's result carries the terminal id, as the live fold's does.
-		p.ledger.NoteRan(turn, tu.ToolCallID)
-	default:
-		p.fileRan(turn, tu.ToolCallID, content.terminalID, p.frameTS(tu.Meta.Kiro.Timestamp))
+	turn, ok := p.callTurn(tu.ToolCallID, cmp.Or(tu.Meta.Kiro.TurnID, tu.Meta.Kiro.ExecutionID))
+	if !ok {
+		slog.Debug("entry projection: tool_call_update for no unsettled call of its turn dropped",
+			"turn", turn, "tool_call", tu.ToolCallID, "status", tu.Status)
+		return
 	}
+	p.noteRan(turn, &tu, content)
 	if !tu.Status.Terminal() {
 		p.noteJobProgress(&tu)
 		return
@@ -839,7 +863,7 @@ func (p *EntryProjection) openTurnAt(kasTurn string, bracketTs int64) {
 // `n` stays zero: the merged log numbers turns.
 func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *marotte.EntryPrompt, ts int64, kasTurn string) {
 	p.curID = p.newID()
-	p.curTag = ""
+	p.curTag, p.curKAS = "", kasTurn
 	p.cur = nil
 	p.sayAt = map[string]int{}
 	p.sayText = map[string]string{}
@@ -855,6 +879,9 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	p.closed = false
 	p.compactAt = -1
 	p.facts = projectedFacts{}
+	if kasTurn != "" {
+		p.kasTurns[kasTurn] = p.curID
+	}
 	p.appendEntry(marotte.EntryKindTurnOpen, p.curID, "", ts, marotte.EntryTurnOpen{
 		Prompt:    prompt,
 		Source:    source,

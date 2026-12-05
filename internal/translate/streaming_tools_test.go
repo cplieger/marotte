@@ -2387,6 +2387,57 @@ func TestToolCallUpdate_AResultTheCloseBeatFilesLate(t *testing.T) {
 	}
 }
 
+// TestToolCallUpdate_AReusedIDsFrameBelongsToTheNewestTurn pins that a live frame for a call id two turns hold
+// belongs to the newer: its open call takes the frame, a repeat of its final result files nothing, and the older
+// turn's card keeps its close's abort.
+func TestToolCallUpdate_AReusedIDsFrameBelongsToTheNewestTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		outputs []string
+		want    []string
+	}{
+		{name: "a repeat after the newer final", outputs: []string{"two", "two", "one-done"}, want: []string{"two"}},
+		{name: "the older completion while the newer call runs", outputs: []string{"one-done", "two"}, want: []string{"one-done"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, _ := newEventCaptureDeps()
+			tr := New(rolesOf(base))
+			chatID := marotte.ChatID("c1")
+			create := mustJSON(t, map[string]any{
+				"toolCallId": "tc-1", "title": "Run Command", "kind": "execute", "status": "in_progress",
+			})
+			tr.HandleToolCall(t.Context(), chatID, create, FrameAttribution{})
+			older, _ := base.OwnTurn(chatID)
+			if _, err := older.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}); err != nil {
+				t.Fatal(err)
+			}
+			tr.HandleToolCall(t.Context(), chatID, create, FrameAttribution{})
+			newer, _ := base.OwnTurn(chatID)
+			for _, out := range tc.outputs {
+				tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+					"toolCallId": "tc-1", "status": "completed", "rawOutput": out,
+				}), FrameAttribution{})
+			}
+			results := map[string][]marotte.EntryToolResult{}
+			for _, e := range base.turns.chatLog[chatID] {
+				if e.Kind == marotte.EntryKindToolResult {
+					results[e.Turn] = append(results[e.Turn], decodePayload[marotte.EntryToolResult](t, &e))
+				}
+			}
+			if got := results[older.ID()]; len(got) != 1 || !got[0].Provisional {
+				t.Errorf("older turn's results = %+v, want only the close's abort", got)
+			}
+			var outputs []string
+			for _, r := range results[newer.ID()] {
+				outputs = append(outputs, r.Output)
+			}
+			if !slices.Equal(outputs, tc.want) {
+				t.Errorf("newer turn's outputs = %q, want %q", outputs, tc.want)
+			}
+		})
+	}
+}
+
 // TestToolCallUpdate_EvidenceBeforeAnyCreateRefusesNothing pins that a terminal id on a create-less update is filed as
 // the call's tool_ran, so a failed intercept that follows is no refusal of a call that ran.
 func TestToolCallUpdate_EvidenceBeforeAnyCreateRefusesNothing(t *testing.T) {

@@ -14,8 +14,6 @@ var ErrSettled = errors.New("tool call already settled")
 // decision on what a call's next create or result files, whichever path writes it; not safe for concurrent use.
 type Settlement struct {
 	calls map[settleKey]*callFate
-	// turns is each call id's turns in the order they first held it, which Owner reads newest first.
-	turns map[string][]string
 	// open is each turn's calls in create order, the order a close aborts them in.
 	open map[string][]string
 }
@@ -49,7 +47,7 @@ const (
 
 // NewSettlement is an empty record.
 func NewSettlement() *Settlement {
-	return &Settlement{calls: make(map[settleKey]*callFate), turns: make(map[string][]string), open: make(map[string][]string)}
+	return &Settlement{calls: make(map[settleKey]*callFate), open: make(map[string][]string)}
 }
 
 func (s *Settlement) fate(turn, id string) *callFate {
@@ -58,7 +56,6 @@ func (s *Settlement) fate(turn, id string) *callFate {
 	if f == nil {
 		f = &callFate{}
 		s.calls[k] = f
-		s.turns[id] = append(s.turns[id], turn)
 	}
 	return f
 }
@@ -204,43 +201,17 @@ func (s *Settlement) Holds(turn, id string) bool {
 	return s.stage(turn, id) != stageUnseen
 }
 
-// HoldsOpen reports whether turn holds call id's create and no result.
-func (s *Settlement) HoldsOpen(turn, id string) bool {
-	return s.stage(turn, id) == stageOpen
-}
-
-// PendingOwner is the turn among turns an engine frame for call id settles when no open turn folds it: the newest
-// whose call a close aborted, else the newest holding its create with no result. A final call is never one, so a
-// reused id's newer turn takes no frame of an older turn's aborted call.
-func (s *Settlement) PendingOwner(id string, turns []string) (string, bool) {
-	if turn, ok := s.newestAt(id, turns, stageProvisional); ok {
-		return turn, true
-	}
-	return s.newestAt(id, turns, stageOpen)
-}
-
-// LateOwner is the turn among turns a late frame for call id files in: PendingOwner's, else the newest that saw the
-// call run with no create. known reports any of turns knows the call, so ok false with known true is a call final in
-// each, which no late frame reopens.
-func (s *Settlement) LateOwner(id string, turns []string) (turn string, ok, known bool) {
-	if turn, ok = s.PendingOwner(id, turns); ok {
-		return turn, true, true
-	}
-	if turn, ok = s.newestAt(id, turns, stageUnseen); ok {
-		return turn, true, true
-	}
-	_, known = s.newestAt(id, turns, stageFinal)
-	return "", false, known
-}
-
-// newestAt is the newest of turns where call id stands at stage; a turn with only evidence for the call is unseen.
-func (s *Settlement) newestAt(id string, turns []string, stage settleStage) (string, bool) {
-	for _, turn := range slices.Backward(s.turns[id]) {
-		if slices.Contains(turns, turn) && s.stage(turn, id) == stage {
-			return turn, true
+// Owner is the turn of turns, in file order, a frame for call id belongs to when the frame names no turn: the newest
+// knowing the call by a create, a result or its execution evidence. final reports that turn's call holds its engine
+// result, so the frame repeats it and files nothing; ok is false when none of turns knows the call. An older turn a
+// newer reuse of the id shadows takes no such frame: its card keeps a close's abort rather than another turn's data.
+func (s *Settlement) Owner(id string, turns []string) (turn string, final, ok bool) {
+	for _, turn := range slices.Backward(turns) {
+		if f := s.calls[settleKey{turn, id}]; f != nil {
+			return turn, f.stage == stageFinal, true
 		}
 	}
-	return "", false
+	return "", false, false
 }
 
 // Open is turn's calls with a create and no result, in create order: what a close aborts.
