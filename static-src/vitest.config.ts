@@ -302,9 +302,13 @@ export default defineConfig({
   // cmd/bundle injects the SSE worker's content-hashed URL into the page bundle; a test
   // build ships no worker, and the empty string is the adapter's "run the per-tab
   // stream" reading (static-src/globals.d.ts). The build stamp is any 16 hex no server sends.
+  // The theme colours are values no token produces, so a test can tell them from index.html's
+  // static fallback.
   define: {
     __SSE_WORKER_URL__: JSON.stringify(""),
     __BUILD_STAMP__: JSON.stringify("7e57000000000000"),
+    __THEME_COLOR_DARK__: JSON.stringify("#010203"),
+    __THEME_COLOR_LIGHT__: JSON.stringify("#fdfeff"),
   },
   // Vite discovers a dependency on the first test file that imports it and then
   // reloads the browser mid-run, which fails whichever file is loading at that

@@ -152,6 +152,12 @@
       var(--c-border) calc(var(--sidebar-w) - 1px) var(--sidebar-w),
       var(--c-bg-primary) var(--sidebar-w)
     );
+
+    /* After the shorthand, which resets it to transparent. The gradient paints over it; it is the
+       root background colour Safari 26+ tints its toolbar and status bar from, since it ignores
+       theme-color (https://jahir.dev/blog/safari-toolbar), and a transparent one gives a white bar.
+       Body's background propagates to the root (https://www.w3.org/TR/css-backgrounds-3/#body-background). */
+    background-color: var(--c-bg-primary);
     color: var(--c-text-primary);
 
     /* dvh tracks the visual viewport on mobile (100vh includes the region
