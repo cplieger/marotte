@@ -127,9 +127,9 @@ func (s runSink) Append(ctx context.Context, e *marotte.Entry) error {
 	return nil
 }
 
-// marotteCard reports marotte's own hook or steering card, which is no model or tool activity.
+// marotteCard reports marotte's own hook or steering card or its result, which is no model or tool activity.
 func marotteCard(e *marotte.Entry) bool {
-	if e.Kind != marotte.EntryKindToolCall {
+	if e.Kind != marotte.EntryKindToolCall && e.Kind != marotte.EntryKindToolResult {
 		return false
 	}
 	var c struct {

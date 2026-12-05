@@ -81,15 +81,23 @@ func TestHandleSessionInfoUpdate_HookUpdateCard(t *testing.T) {
 		}
 	})
 
-	t.Run("FailsOnAnyOtherStatus", func(t *testing.T) {
-		for _, status := range []string{"", "running", "failed", "canceled", "awaiting_approval", "Success"} {
+	t.Run("StatusFromWire", func(t *testing.T) {
+		cases := map[string]marotte.ToolStatus{
+			"":                  marotte.ToolInProgress,
+			"running":           marotte.ToolInProgress,
+			"awaiting_approval": marotte.ToolInProgress,
+			"Success":           marotte.ToolInProgress,
+			"failed":            marotte.ToolFailed,
+			"canceled":          marotte.ToolAborted,
+		}
+		for status, want := range cases {
 			t.Run("status_"+status, func(t *testing.T) {
 				_, calls := hookCardCase(t, hookUpdateFrame(t, "probe", status), FrameAttribution{})
 				if len(calls) != 1 {
 					t.Fatalf("buffered tool calls = %d, want 1", len(calls))
 				}
-				if calls[0].Status != marotte.ToolFailed {
-					t.Errorf("hookToolStatus(%q) = %q, want %q", status, calls[0].Status, marotte.ToolFailed)
+				if calls[0].Status != want {
+					t.Errorf("hookToolStatus(%q) = %q, want %q", status, calls[0].Status, want)
 				}
 			})
 		}
@@ -302,6 +310,35 @@ func TestHandleSessionInfoUpdate_HookOutcome(t *testing.T) {
 				t.Errorf("status %q output %q, want %q %q", calls[0].Status, calls[0].Output, tc.wantStatus, tc.wantOutput)
 			}
 		})
+	}
+}
+
+// KAS sends a runCommand hook's frame twice under one operation id, `running` then its outcome: the pair is one
+// card that opens running and settles by its result in the same lane.
+func TestHandleSessionInfoUpdate_HookRunSettlesItsOneCard(t *testing.T) {
+	base, _ := newEventCaptureDeps()
+	tr := New(rolesOf(&hookTriggerDeps{baseDeps: base}))
+	running := hookUpdateFrame(t, "grelot unread mail", "running")
+	running["_meta"].(map[string]any)["kiro"].(map[string]any)["agentSubtaskId"] = "sub-1"
+	done := hookUpdateFrame(t, "grelot unread mail", hookStatusCompleted)
+	done["_meta"].(map[string]any)["kiro"].(map[string]any)["agentSubtaskId"] = "sub-1"
+	hookBlock(done)["output"] = map[string]any{"result": map[string]any{"output": "1 unread\n", "exitCode": 0}}
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", mustJSON(t, running), FrameAttribution{})
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", mustJSON(t, running), FrameAttribution{})
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", mustJSON(t, done), FrameAttribution{})
+
+	entries := base.chatEntries("c1")
+	calls, results := toolCallsOf(t, entries), toolResultsOf(t, entries)
+	if len(calls) != 1 || calls[0].ID != "hook-op-1" || calls[0].Status != marotte.ToolInProgress {
+		t.Fatalf("tool calls = %+v, want one in_progress card hook-op-1", calls)
+	}
+	if len(results) != 1 || results[0].Status != marotte.ToolCompleted || results[0].Output != "1 unread\n" {
+		t.Fatalf("tool results = %+v, want one completed result carrying the output", results)
+	}
+	for i := range entries {
+		if k := entries[i].Kind; (k == marotte.EntryKindToolCall || k == marotte.EntryKindToolResult) && entries[i].Lane != "sub-1" {
+			t.Errorf("%s lane = %q, want sub-1", k, entries[i].Lane)
+		}
 	}
 }
 

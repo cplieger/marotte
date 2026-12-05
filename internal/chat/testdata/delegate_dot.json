@@ -44,6 +44,7 @@
       "terminal": true,
       "sites": [
         "internal/chat/entrylog.go:1136",
+        "internal/translate/hook_status.go:141",
         "internal/translate/projection_entries.go:759",
         "internal/translate/streaming_tools.go:512",
         "internal/translate/wire_enums.go:36",
@@ -58,7 +59,7 @@
       "page_word": "succeeded",
       "terminal": true,
       "sites": [
-        "internal/translate/hook_status.go:120",
+        "internal/translate/hook_status.go:137",
         "internal/translate/projection_entries.go:761",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34",
@@ -73,8 +74,8 @@
       "page_word": "failed",
       "terminal": true,
       "sites": [
-        "internal/translate/hook_status.go:122",
-        "internal/translate/hook_status.go:75",
+        "internal/translate/hook_status.go:139",
+        "internal/translate/hook_status.go:91",
         "internal/translate/wire_enums.go:35"
       ]
     },
@@ -86,6 +87,7 @@
       "page_word": "running",
       "terminal": false,
       "sites": [
+        "internal/translate/hook_status.go:143",
         "internal/translate/wire_enums.go:33",
         "internal/translate/wire_enums.go:64"
       ]
@@ -161,17 +163,27 @@
       "status": "failed"
     },
     {
-      "site": "internal/translate/hook_status.go:120",
+      "site": "internal/translate/hook_status.go:137",
       "form": "return",
       "status": "completed"
     },
     {
-      "site": "internal/translate/hook_status.go:122",
+      "site": "internal/translate/hook_status.go:139",
       "form": "return",
       "status": "failed"
     },
     {
-      "site": "internal/translate/hook_status.go:75",
+      "site": "internal/translate/hook_status.go:141",
+      "form": "return",
+      "status": "aborted"
+    },
+    {
+      "site": "internal/translate/hook_status.go:143",
+      "form": "return",
+      "status": "in_progress"
+    },
+    {
+      "site": "internal/translate/hook_status.go:91",
       "form": "status_assign",
       "status": "failed"
     },
