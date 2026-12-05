@@ -152,6 +152,13 @@
       var(--c-border) calc(var(--sidebar-w) - 1px) var(--sidebar-w),
       var(--c-bg-primary) var(--sidebar-w)
     );
+
+    /* After the shorthand, which resets it to transparent; the gradient paints over it. Safari 26+
+       ignores theme-color; with no eligible fixed edge colour it tints its bars from body's
+       background-color, white on a light OS when transparent
+       (https://github.com/andesco/safari-color-tinting). It can also keep an earlier edge sample
+       after a live theme change (https://bugs.webkit.org/show_bug.cgi?id=333402). */
+    background-color: var(--c-bg-primary);
     color: var(--c-text-primary);
 
     /* dvh tracks the visual viewport on mobile (100vh includes the region

@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 import { LS_UI_STATE_KEY } from "./ls-keys.js";
-import { PREPAINT_STEPS, applyStoredTheme, runPrepaint } from "./prepaint-steps.js";
+import {
+  PREPAINT_STEPS,
+  applyStoredTheme,
+  applyStoredThemeColor,
+  runPrepaint,
+} from "./prepaint-steps.js";
 
 const root = document.documentElement;
 const ROOT_ATTRS = ["data-theme", "data-pointer", "data-shell-open"];
@@ -56,10 +61,27 @@ function stubScheme(dark: boolean): void {
   }));
 }
 
-beforeEach(reset);
+/** The static fallback index.html ships, a value neither build define takes. */
+const STATIC_THEME_COLOR = "#0a0a14";
+
+function themeColorMeta(): HTMLMetaElement {
+  const meta = document.createElement("meta");
+  meta.name = "theme-color";
+  meta.content = STATIC_THEME_COLOR;
+  document.head.append(meta);
+  return meta;
+}
+
+let meta: HTMLMetaElement;
+
+beforeEach(() => {
+  reset();
+  meta = themeColorMeta();
+});
 afterEach(() => {
   vi.unstubAllGlobals();
   reset();
+  meta.remove();
 });
 
 describe("runPrepaint", () => {
@@ -115,7 +137,33 @@ describe("runPrepaint", () => {
 
   it("runs the theme step first, so the stylesheet resolves the right tokens", () => {
     expect(PREPAINT_STEPS[0]).toBe(applyStoredTheme);
-    expect(PREPAINT_STEPS).toHaveLength(5);
+    expect(PREPAINT_STEPS[1]).toBe(applyStoredThemeColor);
+    expect(PREPAINT_STEPS).toHaveLength(6);
+  });
+});
+
+describe("the theme-color meta follows the resolved theme before first paint", () => {
+  it.each([
+    ["light, OS dark", { theme: "light" }, true, __THEME_COLOR_LIGHT__],
+    ["dark, OS light", { theme: "dark" }, false, __THEME_COLOR_DARK__],
+    ["system, OS dark", { theme: "system" }, true, __THEME_COLOR_DARK__],
+    ["system, OS light", { theme: "system" }, false, __THEME_COLOR_LIGHT__],
+    ["a corrupt blob, OS light", "{not json", false, __THEME_COLOR_LIGHT__],
+  ] as const)("%s", (_name, blob, osDark, want) => {
+    stubScheme(osDark);
+    seed(blob);
+    runPrepaint();
+    expect(meta.content).toBe(want);
+  });
+
+  it("leaves a page with no theme-color meta alone", () => {
+    meta.remove();
+    stubScheme(true);
+    seed({ theme: "light" });
+    expect(() => {
+      applyStoredThemeColor();
+    }).not.toThrow();
+    expect(document.querySelector('meta[name="theme-color"]')).toBeNull();
   });
 });
 

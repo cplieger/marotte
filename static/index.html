@@ -10,9 +10,11 @@
        the status bar, where iPadOS draws a Liquid Glass blur over it. -->
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Marotte">
-  <!-- sRGB copies of `--c-bg-primary` per theme; 01-tokens.css owns the value. -->
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f9fafd">
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a14">
+  <!-- The dark `--c-bg-primary` (01-tokens.css owns it; cmd/bundle/themecolor_test.go pins this
+       copy). /prepaint.js rewrites it before first paint to the theme this device last cached, so
+       dark is what a client that never runs the script or ignores the change shows. With no cached
+       choice it follows the OS until the server's setting arrives and repaints both. -->
+  <meta name="theme-color" content="#0a0a14">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="apple-touch-icon" sizes="152x152" href="/apple-touch-icon-152.png">

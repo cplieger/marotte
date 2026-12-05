@@ -6,6 +6,7 @@
 import { $, forceReflow } from "./dom.js";
 import { LS_UI_STATE_KEY, THEME_ATTRIBUTE } from "./ls-keys.js";
 import { createTheme } from "./legacy-ui/theme.js";
+import { applyThemeColor } from "./theme-color.js";
 import type { ThemeController, ThemeStorage } from "./legacy-ui/theme.js";
 // The vocabulary is declared where the paint cache stores it, so the two
 // cannot drift; a type import couples nothing at runtime.
@@ -121,9 +122,10 @@ export function initThemeToggle(storage: ThemeStorage): void {
     storageKey: LS_UI_STATE_KEY,
     storage,
     attribute: THEME_ATTRIBUTE,
-    // The resolved theme drives the <html> attribute (legacy-ui's job); the
-    // icon follows the CHOICE, read back from the controller.
-    onChange: () => {
+    // The resolved theme drives the <html> attribute (legacy-ui's job) and the
+    // theme-color meta; the icon follows the CHOICE, read back from the controller.
+    onChange: (resolved) => {
+      applyThemeColor(resolved);
       current = controller?.get() ?? "system";
       updateIcon();
     },

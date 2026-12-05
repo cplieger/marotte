@@ -11,3 +11,10 @@ declare const __SSE_WORKER_URL__: string;
  * embedding the same bundle sends it back as `connected.build`.
  */
 declare const __BUILD_STAMP__: string;
+
+/**
+ * The sRGB hex of each theme's `--c-bg-primary`, which cmd/bundle reads from css/01-tokens.css. The
+ * pre-paint script and the theme toggle write the resolved one to `<meta name="theme-color">`.
+ */
+declare const __THEME_COLOR_DARK__: string;
+declare const __THEME_COLOR_LIGHT__: string;
