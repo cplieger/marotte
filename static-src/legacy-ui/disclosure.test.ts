@@ -416,53 +416,6 @@ describe("createDisclosure: which keys activate a non-button trigger", () => {
     expect(other.defaultPrevented).toBe(false);
     d.dispose();
   });
-
-  it("activates on the legacy Spacebar key value", () => {
-    // Older engines report Space as "Spacebar"; the trigger stays operable there.
-    const { trigger, region } = mount("div");
-    const d = createDisclosure(trigger, region, { animate: false });
-    trigger.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Spacebar", bubbles: true, cancelable: true }),
-    );
-    expect(d.isOpen).toBe(true);
-    d.dispose();
-  });
-});
-
-describe("createDisclosure: engine capability guards", () => {
-  // Each capability is stubbed away to exercise the degrade-instead-of-throw
-  // guards; the real engine here provides all of them by default.
-
-  it("treats an engine without matchMedia as expressing no motion preference", () => {
-    vi.stubGlobal("CSS", { supports: () => true });
-    vi.stubGlobal("matchMedia", undefined);
-    const { trigger, region } = mount();
-    const d = createDisclosure(trigger, region);
-    d.open();
-    // No matchMedia to ask ⇒ no reduce claim ⇒ the tween runs.
-    expect(region.style.height).toBe("auto");
-    d.dispose();
-  });
-
-  it("falls back to a measured pixel height when CSS is absent entirely", () => {
-    vi.stubGlobal("CSS", undefined);
-    const { trigger, region } = mount();
-    Object.defineProperty(region, "scrollHeight", { value: 90, configurable: true });
-    const d = createDisclosure(trigger, region);
-    d.open();
-    expect(region.style.height).toBe("90px");
-    d.dispose();
-  });
-
-  it("falls back to a measured pixel height when CSS exists without supports()", () => {
-    vi.stubGlobal("CSS", {});
-    const { trigger, region } = mount();
-    Object.defineProperty(region, "scrollHeight", { value: 90, configurable: true });
-    const d = createDisclosure(trigger, region);
-    d.open();
-    expect(region.style.height).toBe("90px");
-    d.dispose();
-  });
 });
 
 describe("createDisclosure: the committed start height between the two writes", () => {

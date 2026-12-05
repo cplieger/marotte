@@ -212,14 +212,12 @@ export function mountTurnRail(host: HTMLElement): void {
   onTranscriptMutate(repick);
   onContentResize(repick);
   onAttach(repick);
-  if (typeof ResizeObserver === "function") {
-    new ResizeObserver((entries) => {
-      for (const e of entries) {
-        trackPx = e.contentRect.height;
-      }
-      scheduleRailRender();
-    }).observe(root.track);
-  }
+  new ResizeObserver((entries) => {
+    for (const e of entries) {
+      trackPx = e.contentRect.height;
+    }
+    scheduleRailRender();
+  }).observe(root.track);
 }
 
 function stepButton(dir: "prev" | "next"): HTMLButtonElement {
@@ -1243,12 +1241,8 @@ function clearRailTarget(): void {
 
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => {
-    if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => {
-        resolve();
-      });
-      return;
-    }
-    setTimeout(resolve, 0);
+    requestAnimationFrame(() => {
+      resolve();
+    });
   });
 }

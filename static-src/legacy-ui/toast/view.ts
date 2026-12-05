@@ -130,7 +130,7 @@ export function createToastView(host?: HTMLElement): ToastView<ToastHandle> {
         if (e.target !== node) {
           return;
         }
-        if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+        if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           ctx.dismiss();
         }

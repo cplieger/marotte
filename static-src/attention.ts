@@ -381,8 +381,7 @@ export function pageVisible(): boolean {
  * second test.
  */
 function surfaceVisible(el: HTMLElement): boolean {
-  const probe = (el as { checkVisibility?: () => boolean }).checkVisibility;
-  if (typeof probe === "function" && !probe.call(el)) {
+  if (!el.checkVisibility()) {
     return false;
   }
   const rect = el.getBoundingClientRect();
