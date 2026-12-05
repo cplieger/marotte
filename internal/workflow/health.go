@@ -124,9 +124,10 @@ type HealthFacts struct {
 // search, another stuck call or a stalled model response, so 35 minutes flags no live shell call.
 const DefaultHungAfter = 35 * time.Minute
 
-// ThrottledStuckAfter is how long a throttled run may show no progress before it reads engine_paused. Across
-// 32,899 measured throttle episodes a run's longest silence had p99 13 minutes, and every episode tied to one run
-// ended within 45 minutes, so 50 minutes flags none of them.
+// ThrottledStuckAfter is how long a throttled run may show no progress before it reads engine_paused. In 32,905
+// measured throttle episodes (one pass; 733 more saw no later output on their step) the run-wide silence had p99 13
+// minutes; on a node id no other run shared it never passed 45.1 minutes but in one run its parent paused, which
+// reads paused. Shared-id episodes, counted for each run, bound it at 876.4 minutes. 50 minutes flags no unshared one.
 const ThrottledStuckAfter = 50 * time.Minute
 
 // stalled reports whether the run has shown no progress for ThrottledStuckAfter since a throttle pause at pausedAt
