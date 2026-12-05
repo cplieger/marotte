@@ -196,6 +196,10 @@ export function requestPermission(): string | null {
   // The Settings door raises the prompt itself, so the automatic one has nothing
   // left to do on this device whichever way the answer goes.
   spendNotifyAsk();
+  // Notifications and push need a secure context; a plain-HTTP LAN origin reads "denied" or lacks the API.
+  if ((globalThis as { readonly isSecureContext?: boolean }).isSecureContext === false) {
+    return "Notifications need HTTPS. Open marotte over HTTPS to turn them on.";
+  }
   if (!("Notification" in window)) {
     if (isIOS && !isStandalone) {
       return "Add this app to your Home Screen first, then enable notifications.";
