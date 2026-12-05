@@ -342,3 +342,40 @@ func TestSwapMerged_ACleanChatTakesTheWakeFactsOnlyTheReplayProves(t *testing.T)
 		}
 	})
 }
+
+// A clean chat's merge that only a new wake opened takes that wake alone: the replay of a surviving turn copies no
+// reverted turn's say into it, and an unpaired turn whose only ids the projection minted stays out.
+func TestSwapMerged_AWakeOpenedMergeTakesOnlyTheWake(t *testing.T) {
+	t.Parallel()
+	f := newSwapFixture(t)
+	a := f.oneClosedTurn("S")
+	r := f.promptTurn("undo me")
+	f.append(r, marotte.EntryKindText, "SR", marotte.EntryText{Text: "rewound words"})
+	f.closeTurn(r, marotte.TurnOutcomeCompleted, "end_turn")
+	f.revert(r)
+	if f.log.NeedsReconcile() {
+		t.Fatalf("the fixture's log already holds evidence of loss, so the wake gate is bypassed")
+	}
+
+	done := closeRow("P:close", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"})
+	replayA := projTurn(t, "P0", openRow("P0", 0, nil),
+		textRow("S", "", "half an answer"), textRow("SR", "", "rewound words"), done)
+	replayA.Tag = a
+	minted := projTurn(t, "P1", openRow("P1", 0, nil), textRow("M", "", "minted prose"), done)
+	minted.Minted = map[string]bool{"M": true}
+	wake := projTurn(t, "P2", openRow("P2", 0, nil),
+		entryRow{kind: marotte.EntryKindTurnWake, id: "P2:wake", payload: marotte.EntryTurnWake{Reason: marotte.WakeReasonJobCheckIn}},
+		textRow("W2", "", "checked in again"), done)
+	projected := []translate.ProjectedTurn{replayA, minted, wake}
+
+	if !f.swap(projected) {
+		t.Fatalf("the load changed nothing, want the wake inserted")
+	}
+	if got, want := f.survivingTexts(), []string{"half an answer", "checked in again"}; !slices.Equal(got, want) {
+		t.Fatalf("the reopened log shows texts %q, want %q:\n%s", got, want, f.bytes())
+	}
+	before := f.bytes()
+	if f.swap(projected) || string(f.bytes()) != string(before) {
+		t.Errorf("a second load moved the log; texts now %q", f.survivingTexts())
+	}
+}
