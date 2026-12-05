@@ -478,3 +478,50 @@ func TestClaim_AStageOnlyEntryIsAbandonedByRecovery(t *testing.T) {
 		t.Error("the claim stage was left in the trash")
 	}
 }
+
+func TestClaim_NoMarkerIsStaleDuringAJumpQuarantine(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		jump time.Duration
+		want error
+	}{
+		{name: "the wall stepped back an hour", jump: -time.Hour, want: ErrRunOwned},
+		{name: "the wall stepped forward an hour", jump: time.Hour, want: ErrRunOwned},
+		{name: "slew inside the tolerance", jump: time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newFakeClock(t)
+			prevID := bootIDNow
+			bootIDNow = func() (string, error) { return "boot-1", nil }
+			t.Cleanup(func() { bootIDNow = prevID })
+			sessions, runDir, claim := staleRun(t, 40*time.Second)
+			ino, mtime := inode(t, claim)
+			r := testReaper(t, sessions, testWorkspace)
+			for _, step := range []time.Duration{0, tc.jump} {
+				c.wall = c.wall.Add(step)
+				if _, _, err := r.ledger.Pass(nil); err != nil {
+					t.Fatalf("Pass: %v", err)
+				}
+			}
+
+			_, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+
+			if tc.want == nil {
+				if err != nil || exists(t, runDir) {
+					t.Fatalf("RemoveFinishedRun() error = %v, run dir kept = %v; want the stale marker's run removed",
+						err, exists(t, runDir))
+				}
+				return
+			}
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("RemoveFinishedRun() error = %v, want %v while the jump is quarantined", err, tc.want)
+			}
+			if gotIno, gotMtime := inode(t, claim); gotIno != ino || !gotMtime.Equal(mtime) {
+				t.Errorf("run.claim = inode %d mtime %v, want the marker left as found (%d, %v)", gotIno, gotMtime, ino, mtime)
+			}
+			if !exists(t, runDir) {
+				t.Error("the run dir left its bucket")
+			}
+		})
+	}
+}

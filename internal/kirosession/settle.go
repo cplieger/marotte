@@ -49,18 +49,24 @@ type SettleReport struct {
 type Recovery struct {
 	Authority *Authority
 	Journal   *Journal
+	// Ledger is the end ledger; nil judges no claim marker stale.
+	Ledger *EndLedger
 	// Work maps each configured legacy work dir's path to its handle.
 	Work map[string]*Dir
 	// Refs answers whether a chat or a run references a session; an error leaves the step owed.
 	Refs func(sessionID string) (bool, error)
-	// Clock answers R_now, false while it cannot be computed.
+	// Clock answers R_now, false while it cannot be computed; nil reads the Ledger's.
 	Clock func() (R, bool)
 	// ReleaseLease forgets a run's lease row only while it is the start the removal recorded.
 	ReleaseLease func(workflowID string, startedAt time.Time) error
 }
 
 func (r *Reaper) attachRecovery(rc *Recovery) {
-	r.auth, r.journal, r.refs, r.clock, r.releaseLease = rc.Authority, rc.Journal, rc.Refs, rc.Clock, rc.ReleaseLease
+	r.auth, r.journal, r.ledger, r.refs, r.clock = rc.Authority, rc.Journal, rc.Ledger, rc.Refs, rc.Clock
+	r.releaseLease = rc.ReleaseLease
+	if r.clock == nil && rc.Ledger != nil {
+		r.clock = rc.Ledger.Clock
+	}
 	r.roots = Roots{Config: rc.Authority.cfg, Home: rc.Authority.home, Work: rc.Work}
 	r.settling = map[string]struct{}{}
 }

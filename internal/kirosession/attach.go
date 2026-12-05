@@ -12,14 +12,15 @@ import (
 type AttachOptions struct {
 	// Refs answers whether a chat or a run references a session; nil leaves every step owed.
 	Refs func(sessionID string) (bool, error)
-	// Clock answers R_now, false while it cannot be computed; nil closes entries with a null r.
+	// Clock answers R_now, false while it cannot be computed; nil reads the end ledger's.
 	Clock func() (R, bool)
 	// ReleaseLease forgets a run's lease row only while it is the start the removal recorded.
 	ReleaseLease func(workflowID string, startedAt time.Time) error
 }
 
-// Attach gives the reaper its storage authority and opens the removal journal in the authority's config root;
-// every removal and Settle answers ErrNotExclusive or ErrJournalUnread until it has. The sessions dir must be the
+// Attach gives the reaper its storage authority and opens the end ledger, then the removal journal, in the
+// authority's config root: the ledger first, so a journal with no ledger beside it proves a ledger existed. Every
+// removal and Settle answers ErrNotExclusive or ErrJournalUnread until it has. The sessions dir must be the
 // authority's KIRO_HOME/sessions, and the workspace root, when it exists, is the one legacy work dir. Detach closes
 // what Attach opened.
 func (r *Reaper) Attach(a *Authority, o AttachOptions) error {
@@ -37,12 +38,19 @@ func (r *Reaper) Attach(a *Authority, o AttachOptions) error {
 			return err
 		}
 	}
+	l, err := OpenEndLedger(a.cfg)
+	if err != nil {
+		closeWork(work)
+		return err
+	}
 	j, err := OpenJournal(a.cfg, names)
 	if err != nil {
 		closeWork(work)
 		return err
 	}
-	r.attachRecovery(&Recovery{Authority: a, Journal: j, Work: work, Refs: o.Refs, Clock: o.Clock, ReleaseLease: o.ReleaseLease})
+	r.attachRecovery(&Recovery{
+		Authority: a, Journal: j, Ledger: l, Work: work, Refs: o.Refs, Clock: o.Clock, ReleaseLease: o.ReleaseLease,
+	})
 	return nil
 }
 
@@ -56,6 +64,7 @@ func (r *Reaper) Detach() {
 	}
 	closeWork(r.roots.Work)
 	r.roots.Work = nil
+	r.ledger, r.clock = nil, nil
 }
 
 func closeWork(work map[string]*Dir) {

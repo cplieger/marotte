@@ -39,7 +39,8 @@ type heldClaim struct {
 // takeClaim claims wf, the run dir in h, for the entry: a marker already there is judged on one descriptor's
 // fstat, stale by mtime alone as KAS's claimMarker judges it, and recorded; a vacant name gets a journaled stage
 // in the trash root on wf's mount, linked at run.claim. A marker that is not stale or cannot be judged answers
-// ErrRunOwned.
+// ErrRunOwned, and so does every marker while a same-boot wall jump's quarantine is open, since the wall that
+// dated it may have jumped forward.
 func (r *Reaper) takeClaim(entry string, h locHandle, wf *Dir) (*heldClaim, error) {
 	now := claimNow()
 	c := &heldClaim{taken: now, renewed: now, wf: wf}
@@ -47,6 +48,8 @@ func (r *Reaper) takeClaim(entry string, h locHandle, wf *Dir) (*heldClaim, erro
 	switch {
 	case err == nil && !markerStale(&st, time.Now()):
 		return nil, fmt.Errorf("%w: a live run.claim", ErrRunOwned)
+	case err == nil && r.ledger.JumpOpen():
+		return nil, fmt.Errorf("%w: run.claim cannot be judged while the system clock's jump is quarantined", ErrRunOwned)
 	case err == nil:
 		id := statID(&st)
 		c.claim = Claim{Kind: claimStale, Dev: id.Dev, Ino: id.Ino, MtimeNs: st.Mtim.Nano()}

@@ -74,9 +74,10 @@ type Reaper struct {
 	parents map[string]stateParents
 	// auth answers whether this process may remove anything; nil refuses everything.
 	auth *Authority
-	// journal, roots, refs, clock and releaseLease are recovery's inputs (attachRecovery); settling, guarded by
-	// inflightMu, holds the journal entries a caller is working, which no second caller works.
+	// journal, ledger, roots, refs, clock and releaseLease are recovery's inputs (attachRecovery); settling,
+	// guarded by inflightMu, holds the journal entries a caller is working, which no second caller works.
 	journal      *Journal
+	ledger       *EndLedger
 	refs         func(sessionID string) (bool, error)
 	clock        func() (R, bool)
 	releaseLease func(workflowID string, startedAt time.Time) error

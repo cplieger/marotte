@@ -30,6 +30,10 @@ func testReaper(t *testing.T, sessions, ws string) *Reaper {
 	}
 	asLocal(t, append([]string{cfg, home}, work...)...)
 	a := openTestAuthority(t, authRoots{cfg: cfg, home: home}, true)
+	l, err := OpenEndLedger(a.cfg)
+	if err != nil {
+		t.Fatalf("OpenEndLedger: %v", err)
+	}
 	j, err := OpenJournal(a.cfg, work)
 	if err != nil {
 		t.Fatalf("OpenJournal: %v", err)
@@ -41,7 +45,7 @@ func testReaper(t *testing.T, sessions, ws string) *Reaper {
 		dirs[w] = d
 	}
 	rc := &Recovery{
-		Authority: a, Journal: j, Work: dirs, Refs: func(string) (bool, error) { return false, nil },
+		Authority: a, Journal: j, Ledger: l, Work: dirs, Refs: func(string) (bool, error) { return false, nil },
 		Clock: func() (R, bool) { return 100, true },
 	}
 	testRecoveries.Store(key, rc)

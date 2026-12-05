@@ -316,7 +316,8 @@ func (l *EndLedger) Clock() (R, bool) {
 	return b.R0 + R(bootNow()-b.BT0), true
 }
 
-// JumpOpen reports whether a same-boot wall jump's quarantine is open; while it is, no claim marker is stale.
+// JumpOpen reports whether a same-boot wall jump's quarantine is open; while it is, no claim marker is stale. A
+// nil ledger or an unreadable boot id answers true, the keep direction.
 func (l *EndLedger) JumpOpen() bool {
 	if l == nil {
 		return true
