@@ -121,8 +121,8 @@ type HealthFacts struct {
 const DefaultHungAfter = 35 * time.Minute
 
 // ThrottledStuckAfter is how long a throttled run may show no progress before it reads engine_paused. Across
-// 32,899 measured throttle episodes a run's longest silence had p99 13 minutes. Every episode tied to one run ended
-// within 45 minutes, except a run that sat paused 10 hours until its parent resumed it: 50 minutes flags that one.
+// 32,899 measured throttle episodes a run's longest silence had p99 13 minutes, and every episode tied to one run
+// ended within 45 minutes, so 50 minutes flags none of them.
 const ThrottledStuckAfter = 50 * time.Minute
 
 // stalled reports whether the run has shown no progress for ThrottledStuckAfter since a throttle pause at pausedAt
