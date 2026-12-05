@@ -7,12 +7,16 @@ import type { Entry } from "./wire/types.gen.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import type * as Toast from "./toast.js";
 import type * as StoreLoad from "./store-load.js";
+import type * as RewindConfirm from "./rewind-confirm.js";
 
 const mocks = vi.hoisted(() => ({
   confirm: vi.fn((_anchor: HTMLElement, _returnTo?: HTMLElement) => Promise.resolve(true)),
 }));
 
-vi.mock("./rewind-confirm.js", () => ({ confirmRewind: mocks.confirm }));
+vi.mock("./rewind-confirm.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof RewindConfirm>()),
+  confirmRewind: mocks.confirm,
+}));
 vi.mock("./toast.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Toast>()),
   ...(await import("./__test-helpers__/toast-mock.js")).toastMock(),
