@@ -510,7 +510,7 @@ func unrecordedTurn(proj *translate.ProjectedTurn, held map[string]struct{}) boo
 }
 
 // ownedElsewhere is each unpaired projected turn the record already holds under another turn, never inserted: one
-// sharing a stable id with a surviving record turn is a pairing miss, and one a reverted turn owns (by tag, KAS turn
+// sharing a stable id with a surviving record turn pairOnOwner could not pair is a duplicate, and one a reverted turn owns (by tag, KAS turn
 // id, prompt id or a stable id) was rewound, which a replay taken after the rewind still holds.
 func ownedElsewhere(record []recordTurn, projected []translate.ProjectedTurn, projPartner map[int]int, sid string) map[int]bool {
 	surviving := recordedIDs(record, func(r *recordTurn) bool { return !r.Reverted })
@@ -539,39 +539,47 @@ func ownedElsewhere(record []recordTurn, projected []translate.ProjectedTurn, pr
 	return dropped
 }
 
-// heldContent reports whether held names a projected turn's KAS turn id or one of its content ids, and whether the turn
-// carries an id KAS issued: a KAS turn id or a content id the projection did not mint. Steering boxes and hook cards
-// are skipped as in firstContentKey.
+// heldContent reports whether held names a projected turn's KAS turn id or one of its issued content ids, and whether
+// the turn carries an id KAS issued at all.
 func heldContent(proj *translate.ProjectedTurn, held map[string]struct{}) (shares, evidence bool) {
-	entries := proj.Entries
-	if open, ok := turnOpenOf(entries); ok && open.KASTurnID != "" {
+	if open, ok := turnOpenOf(proj.Entries); ok && open.KASTurnID != "" {
 		if _, found := held[open.KASTurnID]; found {
 			return true, true
 		}
 		evidence = true
 	}
-	for i := range entries {
-		var id string
-		switch entries[i].Kind {
-		case marotte.EntryKindText, marotte.EntryKindThinking:
-			id = marotte.SayIDOf(entries[i].ID)
-		case marotte.EntryKindToolCall:
-			if marotte.IsSteeringCallID(entries[i].ID) || hookCard(&entries[i]) {
-				continue
-			}
-			id = entries[i].ID
-		default:
-			continue
-		}
-		if proj.Minted[id] {
-			continue
-		}
+	for _, id := range issuedContentIDs(proj) {
 		if _, found := held[id]; found {
 			return true, true
 		}
 		evidence = true
 	}
 	return false, evidence
+}
+
+// issuedContentIDs is a projected turn's text, thinking and tool_call ids the projection did not mint, a say's by
+// SayIDOf. Steering boxes and hook cards are skipped as in firstContentKey.
+func issuedContentIDs(proj *translate.ProjectedTurn) []string {
+	var ids []string
+	for i := range proj.Entries {
+		e := &proj.Entries[i]
+		var id string
+		switch e.Kind {
+		case marotte.EntryKindText, marotte.EntryKindThinking:
+			id = marotte.SayIDOf(e.ID)
+		case marotte.EntryKindToolCall:
+			if marotte.IsSteeringCallID(e.ID) || hookCard(e) {
+				continue
+			}
+			id = e.ID
+		default:
+			continue
+		}
+		if !proj.Minted[id] {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // A failure is returned: swallowing it recreates the loop.
@@ -738,7 +746,47 @@ func pairTurns(record []recordTurn, projected []translate.ProjectedTurn, sid str
 	pairOnKey(recKeys, projKeys, recPartner, projPartner, func(k turnKeys) string { return k.kasTurn })
 	pairOnKey(recKeys, projKeys, recPartner, projPartner, func(k turnKeys) string { return k.prompt })
 	pairOnKey(recKeys, projKeys, recPartner, projPartner, func(k turnKeys) string { return k.content })
+	pairOnOwner(record, projected, recPartner, projPartner)
 	return recPartner, projPartner
+}
+
+// pairOnOwner pairs each turn still unpaired whose KAS-issued content ids the record holds under one surviving
+// unpaired turn and no other: KAS's first content can be a say the record lost, which rule two misses. A turn naming
+// a reverted, an already paired or a second record turn stays unpaired for ownedElsewhere.
+func pairOnOwner(record []recordTurn, projected []translate.ProjectedTurn, recPartner, projPartner map[int]int) {
+	owners := make(map[string][]int)
+	for i := range record {
+		for id := range recordedIDs(record[i:i+1], func(*recordTurn) bool { return true }) {
+			owners[id] = append(owners[id], i)
+		}
+	}
+	for j := range projected {
+		if _, paired := projPartner[j]; paired {
+			continue
+		}
+		owner, ok := soleOwner(&projected[j], owners)
+		if !ok || record[owner].Reverted {
+			continue
+		}
+		if _, taken := recPartner[owner]; !taken {
+			recPartner[owner], projPartner[j] = j, owner
+		}
+	}
+}
+
+// soleOwner is the one record turn owners names for any of a projected turn's issued content ids, false when none or
+// two do.
+func soleOwner(proj *translate.ProjectedTurn, owners map[string][]int) (int, bool) {
+	owner := -1
+	for _, id := range issuedContentIDs(proj) {
+		for _, i := range owners[id] {
+			if owner >= 0 && owner != i {
+				return 0, false
+			}
+			owner = i
+		}
+	}
+	return owner, owner >= 0
 }
 
 func recordTurnKeys(record []recordTurn, sid string) []turnKeys {
