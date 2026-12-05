@@ -698,6 +698,14 @@ func TestEntryProjection_AJobCheckInRowIsDropped(t *testing.T) {
 	}
 }
 
+// sayIDOf is a wake say's KAS message id by its kind: KAS gives a thought and an answer their own ids.
+func sayIDOf(kind marotte.ACPUpdateKind) string {
+	if kind == marotte.ACPUpdateThoughtChunk {
+		return "wake-think"
+	}
+	return "wake-say"
+}
+
 // wakeChunkFrame is a replayed say of a turn KAS started itself: its records keep the prompt's agentInitiated meta.
 func wakeChunkFrame(t *testing.T, reason, text string) [2]any {
 	t.Helper()
@@ -861,7 +869,7 @@ func TestEntryProjection_ALateBracketJoinsTheWakeItNames(t *testing.T) {
 func TestEntryProjection_ALateBracketAfterACompletedTurnJoinsTheWakeItNames(t *testing.T) {
 	chunk := func(kind marotte.ACPUpdateKind, text string) [2]any {
 		return pair(replayFrame(t, kind, text, "", map[string]any{
-			"agentInitiated": true, "agentInitiatedReason": "job-end-wake", "messageId": "wake-say", "turnId": "kas-wake",
+			"agentInitiated": true, "agentInitiatedReason": "job-end-wake", "messageId": sayIDOf(kind), "turnId": "kas-wake",
 		}))
 	}
 	frames := [][2]any{
@@ -893,6 +901,10 @@ func TestEntryProjection_ALateBracketAfterACompletedTurnJoinsTheWakeItNames(t *t
 	if open.KASTurnID != "kas-wake" {
 		t.Errorf("the wake's turn_open.kas_turn_id = %q, want kas-wake", open.KASTurnID)
 	}
+	if th, says := thinkingTextsOf(t, turns[1].Entries), saysOf(t, turns[1]); !slices.Equal(th, []string{"still running"}) ||
+		!slices.Equal(says, []string{"leaving it"}) {
+		t.Errorf("the wake's thoughts %q and says %q, want [still running] and [leaving it]:\n%s", th, says, dumpTurns(turns))
+	}
 }
 
 // A completed turn whose bracket names no KAS turn takes no content naming one: that content is the next turn's, so
@@ -910,7 +922,7 @@ func TestEntryProjection_ALateBracketAfterAnUnnamedTurnJoinsTheWakeItNames(t *te
 		t.Run(c.name, func(t *testing.T) {
 			chunk := func(kind marotte.ACPUpdateKind, text string) [2]any {
 				return pair(replayFrame(t, kind, text, "", map[string]any{
-					"agentInitiated": true, "agentInitiatedReason": "job-end-wake", "messageId": "wake-say", "turnId": "kas-wake",
+					"agentInitiated": true, "agentInitiatedReason": "job-end-wake", "messageId": sayIDOf(kind), "turnId": "kas-wake",
 				}))
 			}
 			frames := [][2]any{
@@ -939,6 +951,10 @@ func TestEntryProjection_ALateBracketAfterAnUnnamedTurnJoinsTheWakeItNames(t *te
 			payloadOf(t, turns[1].Entries[0], &open)
 			if open.KASTurnID != "kas-wake" {
 				t.Errorf("the wake's turn_open.kas_turn_id = %q, want kas-wake", open.KASTurnID)
+			}
+			if th, says := thinkingTextsOf(t, turns[1].Entries), saysOf(t, turns[1]); !slices.Equal(th, []string{"still running"}) ||
+				!slices.Equal(says, []string{"leaving it"}) {
+				t.Errorf("the wake's thoughts %q and says %q, want [still running] and [leaving it]:\n%s", th, says, dumpTurns(turns))
 			}
 		})
 	}
