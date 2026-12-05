@@ -31,7 +31,8 @@ const {
   mountHeadRange,
 } = await import("./messages-blocks.js");
 const { rendersNothing } = await import("./block-window.js");
-const { clearAllEntrySigs, ensureToolCallSig, toolCallSigs } = await import("./store-signals.js");
+const { clearAllEntrySigs, ensureToolCallSig, toolCallSigKey, toolCallSigs } =
+  await import("./store-signals.js");
 const { initToolCallbacks } = await import("./messages-tools.js");
 const { refreshGroupHeader, groupBody } = await import("./tool-group.js");
 const { setActive } = await import("./store.js");
@@ -840,6 +841,21 @@ describe("a hook's refusal shows on the call it refused", () => {
     return card?.querySelector(".tool-summary .tool-hook-refusal")?.textContent ?? null;
   }
 
+  /** A launch card's danger notices, each as its head and paragraphs. */
+  function launchNotices(card: HTMLElement | undefined): { head: string; paras: string[] }[] {
+    return [...(card?.querySelectorAll<HTMLElement>('.cp-notice[data-tone="danger"]') ?? [])].map(
+      (n) => ({
+        head: n.querySelector("strong")?.textContent ?? "",
+        paras: [...n.querySelectorAll("p")].map((p) => p.textContent ?? ""),
+      }),
+    );
+  }
+
+  const NOTICE = {
+    head: "Blocked by a hook: g [r]",
+    paras: INTERCEPT.split("\n\n"),
+  };
+
   it("names the refusing hook on the refused card's claim row, its full text in the body", async () => {
     let refused: Entry | undefined;
     const r = render((t) => {
@@ -920,7 +936,8 @@ describe("a hook's refusal shows on the call it refused", () => {
     });
     expect(r.body.querySelector(".subagent-card, [data-subtask]")).toBeNull();
     const card = shownRows(r.body).find((c) => c.dataset["title"] === "Sub-agent: helper");
-    expect(refusalLine(card)).toBe("Blocked by a hook: g [r]");
+    expect(launchNotices(card)).toEqual([NOTICE]);
+    expect(r.body.querySelectorAll('.cp-notice[data-tone="danger"]')).toHaveLength(1);
   });
 
   it("draws a refused run launch carrying a workflow id as the ordinary card", () => {
@@ -931,6 +948,7 @@ describe("a hook's refusal shows on the call it refused", () => {
         title: "Run Workflow",
         kind: "other",
         status: "in_progress",
+        tool_name: "run_workflow",
       });
       return [
         refused,
@@ -943,7 +961,8 @@ describe("a hook's refusal shows on the call it refused", () => {
       ];
     });
     const card = shownRows(r.body).find((c) => c.dataset["title"] === "Run Workflow");
-    expect(refusalLine(card)).toBe("Blocked by a hook: g [r]");
+    expect(launchNotices(card)).toEqual([NOTICE]);
+    expect(r.body.querySelectorAll('.cp-notice[data-tone="danger"]')).toHaveLength(1);
   });
 
   // Each host mounts first, the refusal lands on a later pass, and two more passes and a group toggle keep the one
@@ -957,7 +976,12 @@ describe("a hook's refusal shows on the call it refused", () => {
     },
     {
       name: "a run launch",
-      over: { title: "Run Workflow", kind: "other" as const, workflow_id: "wf_refused" },
+      over: {
+        title: "Run Workflow",
+        kind: "other" as const,
+        tool_name: "run_workflow",
+        workflow_id: "wf_refused",
+      },
       result: { workflow_id: "wf_refused" },
       host: ".run-card",
     },
@@ -980,13 +1004,18 @@ describe("a hook's refusal shows on the call it refused", () => {
         ...result,
       });
       const after = [...before, refused];
+      // The store's republish of the settled call, which reaches a host that armed the call's signal.
+      const sig = toolCallSigs.get(toolCallSigKey(CHAT_ID, turnID, "host-x"));
+      if (sig !== undefined) {
+        sig.value = { ...sig.peek(), ...(refused.payload as EntryToolResult) };
+      }
       for (let pass = 0; pass < 3; pass++) {
         updateAssistantBody(body, turnOf(turnID, after), CHAT_ID, false);
       }
       expect(body.querySelector(host)).toBeNull();
       const cards = shownRows(body).filter((c) => c.dataset["title"] === over.title);
       expect(cards).toHaveLength(1);
-      expect(refusalLine(cards[0])).toBe("Blocked by a hook: g [r]");
+      expect(launchNotices(cards[0])).toEqual([NOTICE]);
       const group = body.querySelector<HTMLElement>(".tool-group");
       if (group !== null) {
         await userEvent.click(header(group));
@@ -996,13 +1025,19 @@ describe("a hook's refusal shows on the call it refused", () => {
         (c) => c.dataset["title"] === over.title,
       );
       expect(again).toHaveLength(1);
-      expect(refusalLine(again[0])).toBe("Blocked by a hook: g [r]");
+      expect(launchNotices(again[0])).toEqual([NOTICE]);
+      expect(body.querySelectorAll('.cp-notice[data-tone="danger"]')).toHaveLength(1);
     },
   );
 
   it("gives a run's card to a later launch once a hook refused the first mention", () => {
     const r = render((t) => {
-      const first = call(t, 1, { id: "wf-refused", title: "Run Workflow", kind: "other" });
+      const first = call(t, 1, {
+        id: "wf-refused",
+        title: "Run Workflow",
+        kind: "other",
+        tool_name: "run_workflow",
+      });
       const second = call(t, 3, { id: "wf-launch", title: "Run Workflow", kind: "other" });
       return [
         first,
@@ -1018,7 +1053,7 @@ describe("a hook's refusal shows on the call it refused", () => {
     });
     expect(r.body.querySelectorAll(".run-card")).toHaveLength(1);
     const card = shownRows(r.body).find((c) => c.dataset["title"] === "Run Workflow");
-    expect(refusalLine(card)).toBe("Blocked by a hook: g [r]");
+    expect(launchNotices(card)).toEqual([NOTICE]);
   });
 
   it("marks no refusal on a command that exited non-zero", () => {

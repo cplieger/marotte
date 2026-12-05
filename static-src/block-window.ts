@@ -3,7 +3,7 @@
 
 import { MessageRun, callIDOfToolResult, toolResultID } from "./entry-ids.js";
 import { bodyMemo } from "./body-memo.js";
-import { hookRenders, hookStatusShown } from "./hook-fold.js";
+import { hookRenders, hookStatusShown, settledHookFacts } from "./hook-fold.js";
 import { isInternalToolTitle } from "./tool-schema.js";
 import { isWakingRow } from "./waking-rows.js";
 import type { Entry, EntryToolResult } from "./types.js";
@@ -141,15 +141,7 @@ function hookCallRenders(e: Entry, folds: TurnFolds): boolean {
   if (call?.kind !== "hook") {
     return true;
   }
-  const result = folds.hookResults.get(e.id);
-  return hookRenders(
-    {
-      status: result?.status ?? call.status,
-      output: result?.output ?? call.output,
-      hook_trigger: call.hook_trigger,
-    },
-    hookStatusShown(),
-  );
+  return hookRenders(settledHookFacts(call, folds.hookResults.get(e.id)), hookStatusShown());
 }
 
 /** The one entry of each folding kind that renders in a lane, by `seq`, -1 for none: the FIRST

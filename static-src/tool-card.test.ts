@@ -792,11 +792,54 @@ describe("disclose_context and policy denials", () => {
     const facts = (): (string | null)[] =>
       [...card.querySelectorAll(".tool-summary > .tool-fact")].map((e) => e.textContent);
     syncInteractionFact(card, { type: "tool_approval", outcome: "selected", choice: "allow_once" });
-    syncHookRefusal(card, { hook: "first" });
+    syncHookRefusal(card, { hook: "first" }, undefined);
     expect(facts()).toEqual(["Blocked by a hook: first", "Allowed"]);
-    syncHookRefusal(card, { hook: "second" });
+    syncHookRefusal(card, { hook: "second" }, undefined);
     expect(facts()).toEqual(["Blocked by a hook: second", "Allowed"]);
+    syncHookRefusal(card, undefined, undefined);
+    expect(facts()).toEqual(["Allowed"]);
   });
+
+  it.each([
+    { name: "a run launch", title: "Run Workflow", toolName: "run_workflow" },
+    { name: "a delegate invocation", title: "Sub-agent: helper", toolName: undefined },
+  ])(
+    "holds one danger notice with the full text on $name a hook refused",
+    async ({ title, toolName }) => {
+      const { buildToolCard, syncHookRefusal } = await import("./tool-card.js");
+      const long = `destructive-guard: blocked [git-commit] ${"a commit needs a landing marker. ".repeat(30)}`;
+      const output = `Tool "run_workflow" was intercepted <b>x</b>\n\n${long}\n\nThe tool was NOT executed.`;
+      const card = buildToolCard({
+        id: "t-hook-launch",
+        title,
+        kind: "other",
+        status: "failed",
+        live: false,
+        output,
+        hookRefusal: { hook: "destructive-guard [git-commit]" },
+        ...(toolName !== undefined && { toolName }),
+      });
+      const notices = (): HTMLElement[] => [
+        ...card.querySelectorAll<HTMLElement>('.cp-notice[data-tone="danger"]'),
+      ];
+      expect(notices()).toHaveLength(1);
+      const n = notices()[0]!;
+      expect(n.querySelector("strong")?.textContent).toBe(
+        "Blocked by a hook: destructive-guard [git-commit]",
+      );
+      expect([...n.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
+        'Tool "run_workflow" was intercepted <b>x</b>',
+        long.trim(),
+        "The tool was NOT executed.",
+      ]);
+      expect(n.querySelector("b")).toBeNull();
+      syncHookRefusal(card, { hook: "destructive-guard [git-commit]" }, output);
+      expect(notices()).toHaveLength(1);
+      expect(notices()[0]).toBe(n);
+      syncHookRefusal(card, undefined, output);
+      expect(notices()).toHaveLength(0);
+    },
+  );
 
   it("gives a refused read built claim-only a details region when the refusal lands", async () => {
     const { buildToolCard, syncHookRefusal } = await import("./tool-card.js");
@@ -808,7 +851,7 @@ describe("disclose_context and policy denials", () => {
       live: true,
     });
     expect(card.querySelector(".tool-details")).toBeNull();
-    syncHookRefusal(card, { hook: "g" });
+    syncHookRefusal(card, { hook: "g" }, undefined);
     expect(card.querySelector(".tool-details .tool-output")).not.toBeNull();
     expect(card.querySelector(".tool-disclosure")).not.toBeNull();
   });

@@ -1897,6 +1897,10 @@ export const decodeEntryToolCall: Decoder<EntryToolCall> = (v) => {
     if ($v !== undefined && $v !== null) out.declined = reqBool(o, "declined", "$.entry_tool_call");
   }
   {
+    const $v = own(o, "printed");
+    if ($v !== undefined && $v !== null) out.printed = reqBool(o, "printed", "$.entry_tool_call");
+  }
+  {
     const $v = own(o, "classifier_approved");
     if ($v !== undefined && $v !== null) out.classifier_approved = reqBool(o, "classifier_approved", "$.entry_tool_call");
   }
@@ -2015,6 +2019,10 @@ export const decodeEntryToolResult: Decoder<EntryToolResult> = (v) => {
   {
     const $v = own(o, "declined");
     if ($v !== undefined && $v !== null) out.declined = reqBool(o, "declined", "$.entry_tool_result");
+  }
+  {
+    const $v = own(o, "printed");
+    if ($v !== undefined && $v !== null) out.printed = reqBool(o, "printed", "$.entry_tool_result");
   }
   {
     const $v = own(o, "classifier_approved");
@@ -6269,6 +6277,10 @@ export const decodeToolCall: Decoder<ToolCall> = (v) => {
   {
     const $v = own(o, "declined");
     if ($v !== undefined && $v !== null) out.declined = reqBool(o, "declined", "$.tool_call");
+  }
+  {
+    const $v = own(o, "printed");
+    if ($v !== undefined && $v !== null) out.printed = reqBool(o, "printed", "$.tool_call");
   }
   {
     const $v = own(o, "classifier_approved");

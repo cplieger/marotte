@@ -628,3 +628,22 @@ func TestToolBulk_ServesTheNamedTurnsCall(t *testing.T) {
 		}
 	}
 }
+
+// TestPreviewEntry_MarksAHookThatPrintedBeforeTheCut pins that a word the preview window drops still marks the
+// result printed, so the transcript keeps the hook's row.
+func TestPreviewEntry_MarksAHookThatPrintedBeforeTheCut(t *testing.T) {
+	pad := strings.Repeat(" ", 6<<10)
+	e := entryOf("t-1", "", "h1:result", marotte.EntryKindToolResult,
+		marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: pad + "warning" + pad})
+	previewEntry(e, nil)
+	var got marotte.EntryToolResult
+	if err := json.Unmarshal(e.Payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got.Output, "warning") || !got.HasFull {
+		t.Fatalf("premise: the preview kept the word or cut nothing (has_full %v)", got.HasFull)
+	}
+	if !got.Printed {
+		t.Error("preview of a hook that printed past the window is not marked printed")
+	}
+}

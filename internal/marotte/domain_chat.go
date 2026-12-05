@@ -157,6 +157,9 @@ type ToolCall struct {
 	// whether a call is over (`isToolDone`, the ToolFailed gates) must read it as over.
 	// The reason is the tool's own Output.
 	Declined bool `json:"declined,omitempty"`
+	// Printed says Output held more than whitespace before a bound cut it, so a hook whose one word the cut dropped
+	// still reads as one that printed. Set only with a cut; one-way.
+	Printed bool `json:"printed,omitempty"`
 	// ClassifierApproved is _meta.kiro.trustClassifierApproved: Kiro's safety check let the call
 	// run with no ask. One-way.
 	ClassifierApproved bool `json:"classifier_approved,omitempty"`

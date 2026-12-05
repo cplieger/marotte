@@ -648,7 +648,7 @@ export function applyToolCallUpdate(
   // Status is applied last: the bare-disclosure predicate reads `.tool-output` back from the DOM, and a terminal
   // frame often carries both. The output check below trims, like the predicate.
   // Before the output, which needs the details region a refused claim-only card gains here.
-  syncHookRefusal(el, tc.hook_refusal);
+  syncHookRefusal(el, tc.hook_refusal, tc.output);
   if (tc.output !== undefined && tc.output.trim() !== "") {
     applyOutputUpdate(el, tc.output, tc.output_spans ?? []);
   }

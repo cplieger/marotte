@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -161,6 +162,14 @@ func TestSearch_HookStatusOffSkipsTheHooksTheTranscriptHides(t *testing.T) {
 			calls:   []marotte.EntryToolCall{guard("h1", "PostToolUse"), command("c1")},
 			results: []marotte.EntryToolResult{{Status: marotte.ToolCompleted, Output: "run the linter next"}, completed()},
 			want:    1,
+		},
+		{
+			name:  "switch off keeps a hook whose one printed word the store's bound cut",
+			calls: []marotte.EntryToolCall{guard("h1", "PostToolUse"), command("c1")},
+			results: []marotte.EntryToolResult{{
+				Status: marotte.ToolCompleted, Output: strings.Repeat(" ", 20<<10) + "warning" + strings.Repeat(" ", 20<<10),
+			}, completed()},
+			want: 1,
 		},
 		{
 			name:    "switch off keeps a failed hook",

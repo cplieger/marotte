@@ -127,14 +127,15 @@ func settledResults(entries []marotte.Entry) map[callKey]*marotte.EntryToolResul
 	return out
 }
 
-// hookQuiet is a hook that settled completed and printed nothing.
+// hookQuiet is a hook that settled completed and printed nothing, its whole output read through Printed where a bound
+// cut it: the twin of static-src/hook-fold.ts hookQuiet.
 func hookQuiet(call *marotte.EntryToolCall, res *marotte.EntryToolResult) bool {
-	status, output := call.Status, call.Output
+	status, output, printed := call.Status, call.Output, call.Printed
 	if res != nil {
 		status = res.Status
 		if res.Output != "" {
-			output = res.Output
+			output, printed = res.Output, res.Printed
 		}
 	}
-	return status == marotte.ToolCompleted && strings.TrimSpace(output) == ""
+	return status == marotte.ToolCompleted && !printed && strings.TrimSpace(output) == ""
 }

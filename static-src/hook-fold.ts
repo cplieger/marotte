@@ -10,7 +10,29 @@ import type { HookRefusal } from "./wire/types.gen.js";
 interface HookFacts {
   readonly status: ToolStatus;
   readonly output?: string | undefined;
+  /** The server's mark that the output printed before a bound cut it. */
+  readonly printed?: boolean | undefined;
   readonly hook_trigger?: string | undefined;
+}
+
+/** A hook's settled facts: the result's status, and its output with its printed mark where it has one, else the
+ *  call's (the twin of internal/chat/hook_visibility.go hookQuiet's read). */
+export function settledHookFacts(
+  call: HookFacts,
+  result:
+    | { readonly status: ToolStatus; readonly output?: string; readonly printed?: boolean }
+    | undefined,
+): HookFacts {
+  if (result === undefined) {
+    return call;
+  }
+  const own = (result.output ?? "") !== "";
+  return {
+    status: result.status,
+    output: own ? result.output : call.output,
+    printed: own ? result.printed : call.printed,
+    hook_trigger: call.hook_trigger,
+  };
 }
 
 // kiro-cli's default for hooks.showStatus, held until the settings read answers.
@@ -43,7 +65,7 @@ export function onHookVisibility(fn: () => void): () => void {
 
 /** A hook that ran, passed and printed nothing. Every other hook keeps its row whatever the switch says. */
 export function hookQuiet(call: HookFacts): boolean {
-  return call.status === "completed" && (call.output ?? "").trim() === "";
+  return call.status === "completed" && call.printed !== true && (call.output ?? "").trim() === "";
 }
 
 /** Where a hook that fires for one tool call sits beside that call's card: before it runs, or once its card exists. */
@@ -78,7 +100,7 @@ export function stampHookCard(card: HTMLElement, call: Partial<HookFacts>): void
     return;
   }
   // One-way: a later frame carrying no output does not make a hook that printed quiet.
-  if ((call.output ?? "").trim() !== "") {
+  if (call.printed === true || (call.output ?? "").trim() !== "") {
     card.dataset["hookPrinted"] = "1";
   }
   if (call.hook_trigger !== undefined) {

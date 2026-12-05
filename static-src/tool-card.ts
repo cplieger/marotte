@@ -32,6 +32,7 @@ import {
   cardDepth1,
   isToolActive,
   isToolDone,
+  isSubagentInvocation,
   type ToolRenderInfo,
 } from "./tool-schema.js";
 import type { ToolDenial, ToolInteraction, ToolOffload } from "./types.js";
@@ -156,7 +157,7 @@ export function buildToolCard(opts: BuildToolCardOpts): HTMLDivElement {
   wireFileLink(node, info.filePath, depth1 === "diff");
   syncOffloadLink(node, opts.offload);
   syncInteractionFact(node, opts.interaction);
-  syncHookRefusal(node, opts.hookRefusal);
+  syncHookRefusal(node, opts.hookRefusal, opts.output);
   syncClassifierMarks(node, opts.classifierApproved === true, opts.classifierNote ?? "");
 
   // An edit's diff IS its depth 1, so it is inserted here, not deferred.
@@ -229,26 +230,57 @@ export function syncInteractionFact(
 }
 
 /** Put the refusing hook's line on a refused card's claim row, rewritten in place, and give a claim-only card the
- *  details its output, the refusal's full text, opens in. Call it before the output lands. An absent refusal leaves
- *  the line standing, like the field. */
-export function syncHookRefusal(card: HTMLElement, refusal: HookRefusal | undefined): void {
+ *  details its output, the refusal's full text, opens in. Call it before the output lands. A launch's card holds
+ *  @cplieger/ui's danger notice instead, `output` in full under the line, since a refused launch has no page of its
+ *  own. A snapshot with no refusal removes it. */
+export function syncHookRefusal(
+  card: HTMLElement,
+  refusal: HookRefusal | undefined,
+  output: string | undefined,
+): void {
   const summary = card.querySelector(".tool-summary");
-  if (refusal === undefined || summary === null) {
+  if (summary === null) {
+    return;
+  }
+  const line = summary.querySelector<HTMLElement>(":scope > .tool-hook-refusal");
+  if (refusal === undefined) {
+    line?.remove();
     return;
   }
   const text = hookRefusalLine(refusal);
-  const line = summary.querySelector<HTMLElement>(":scope > .tool-hook-refusal");
+  const next = isLaunchCard(card)
+    ? refusalNotice(text, output ?? "")
+    : el("div", { className: "tool-fact tool-hook-refusal" }, text);
   if (line === null) {
-    summary.insertBefore(
-      el("div", { className: "tool-fact tool-hook-refusal" }, text),
-      summary.querySelector(":scope > .tool-fact"),
-    );
-  } else if (line.textContent !== text) {
-    line.textContent = text;
+    summary.insertBefore(next, summary.querySelector(":scope > .tool-fact"));
+  } else if (line.outerHTML !== next.outerHTML) {
+    line.replaceWith(next);
   }
   if (card.querySelector(".tool-details") === null) {
     giveDetails(card, summary);
   }
+}
+
+/** Whether the card is a call that would have started a run or a delegate. */
+function isLaunchCard(card: HTMLElement): boolean {
+  return (
+    card.dataset["toolName"] === "run_workflow" ||
+    isSubagentInvocation({ title: card.dataset["title"] ?? "" })
+  );
+}
+
+/** The danger notice: `head` in `<strong>`, then each blank-line paragraph of `text` as a `<p>`, every part written
+ *  as text so a hook's markup stays text. */
+function refusalNotice(head: string, text: string): HTMLElement {
+  const body = el("div", {}, el("strong", {}, head));
+  for (const para of text.trim().split(/\n\s*\n/)) {
+    if (para.trim() !== "") {
+      body.append(el("p", {}, para.trim()));
+    }
+  }
+  const notice = el("div", { className: "cp-notice tool-hook-refusal" }, body);
+  notice.dataset["tone"] = "danger";
+  return notice;
 }
 
 /** Give a built claim-only card the details shell and chevron `buildToolCard` gives a card with a toggle. Its output

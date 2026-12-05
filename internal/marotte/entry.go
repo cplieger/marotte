@@ -213,6 +213,7 @@ type EntryToolCall struct {
 	OutputBytes    int              `json:"output_bytes,omitempty"`
 	HasFull        bool             `json:"has_full,omitempty"`
 	Declined       bool             `json:"declined,omitempty"`
+	Printed        bool             `json:"printed,omitempty"`
 	// ClassifierApproved, ClassifierNote, CardTitle and Loaded are ToolCall's.
 	ClassifierApproved bool `json:"classifier_approved,omitempty"`
 }
@@ -257,6 +258,8 @@ type EntryToolResult struct {
 	OutputBytes int             `json:"output_bytes,omitempty"`
 	HasFull     bool            `json:"has_full,omitempty"`
 	Declined    bool            `json:"declined,omitempty"`
+	// Printed is ToolCall's.
+	Printed bool `json:"printed,omitempty"`
 	// ClassifierApproved and ClassifierNote are ToolCall's.
 	ClassifierApproved bool `json:"classifier_approved,omitempty"`
 	// Provisional marks a close's aborted result for a call still in flight (ClosedResult), which the engine's own
@@ -763,6 +766,7 @@ func EntryToolCallOf(tc *ToolCall) EntryToolCall {
 		OutputBytes:    tc.OutputBytes,
 		HasFull:        tc.HasFull,
 		Declined:       tc.Declined,
+		Printed:        tc.Printed,
 
 		ClassifierApproved: tc.ClassifierApproved,
 		ClassifierNote:     tc.ClassifierNote,
@@ -800,6 +804,7 @@ func ToolCallOfEntry(e *EntryToolCall) ToolCall {
 		OutputBytes:    e.OutputBytes,
 		HasFull:        e.HasFull,
 		Declined:       e.Declined,
+		Printed:        e.Printed,
 
 		ClassifierApproved: e.ClassifierApproved,
 		ClassifierNote:     e.ClassifierNote,
@@ -831,6 +836,7 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		OutputBytes: tc.OutputBytes,
 		HasFull:     tc.HasFull,
 		Declined:    tc.Declined,
+		Printed:     tc.Printed,
 
 		ClassifierApproved: tc.ClassifierApproved,
 		ClassifierNote:     tc.ClassifierNote,

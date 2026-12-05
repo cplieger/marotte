@@ -1748,6 +1748,7 @@ export interface EntryToolCall {
   output_bytes?: number;
   has_full?: boolean;
   declined?: boolean;
+  printed?: boolean;
   /** ClassifierApproved, ClassifierNote, CardTitle and Loaded are ToolCall's. */
   classifier_approved?: boolean;
 }
@@ -1806,6 +1807,8 @@ export interface EntryToolResult {
   output_bytes?: number;
   has_full?: boolean;
   declined?: boolean;
+  /** Printed is ToolCall's. */
+  printed?: boolean;
   /** ClassifierApproved and ClassifierNote are ToolCall's. */
   classifier_approved?: boolean;
   /**
@@ -5422,6 +5425,11 @@ export interface ToolCall {
    * The reason is the tool's own Output.
    */
   declined?: boolean;
+  /**
+   * Printed says Output held more than whitespace before a bound cut it, so a hook whose one word the cut dropped
+   * still reads as one that printed. Set only with a cut; one-way.
+   */
+  printed?: boolean;
   /**
    * ClassifierApproved is _meta.kiro.trustClassifierApproved: Kiro's safety check let the call
    * run with no ask. One-way.

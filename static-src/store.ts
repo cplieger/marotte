@@ -1609,6 +1609,7 @@ export function settledToolCall(
     ...(result.job !== undefined && { job: result.job }),
     ...(result.interaction !== undefined && { interaction: result.interaction }),
     ...(result.declined === true && { declined: true }),
+    ...(result.printed === true && { printed: true }),
     ...(result.hook_refusal !== undefined && { hook_refusal: result.hook_refusal }),
     ...(result.classifier_approved === true && { classifier_approved: true }),
     ...(result.classifier_note !== undefined && { classifier_note: result.classifier_note }),
@@ -1624,7 +1625,7 @@ export function settledToolCall(
  *  loaded ids, the output and the spans that style it, the diffs and the input a resting diff is drawn from, the
  *  status with its duration, a delegate's stop, the terminal id `linkTerminal` claims, the offload link, the
  *  refusal marks (declined, whether a denial is held: the card adopts the first one only, and the hook refusal), the
- *  answered fact, the safety check's marks and the preview marks a reveal reads. */
+ *  answered fact, the safety check's marks, the preview marks a reveal reads and a hook's printed mark. */
 export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
   return (
     shown.title === next.title &&
@@ -1642,6 +1643,7 @@ export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
     shown.job?.id === next.job?.id &&
     (shown.job?.end === undefined) === (next.job?.end === undefined) &&
     (shown.declined === true) === (next.declined === true) &&
+    (shown.printed === true) === (next.printed === true) &&
     (shown.denial === undefined) === (next.denial === undefined) &&
     shown.hook_refusal?.hook === next.hook_refusal?.hook &&
     (shown.hook_refusal === undefined) === (next.hook_refusal === undefined) &&

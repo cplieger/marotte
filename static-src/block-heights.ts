@@ -14,7 +14,13 @@ import {
   type EntryRange,
   type RunResults,
 } from "./block-window.js";
-import { hookCallSeat, hookQuiet, hookStatusShown, isToolTriggerHook } from "./hook-fold.js";
+import {
+  hookCallSeat,
+  hookQuiet,
+  hookStatusShown,
+  isToolTriggerHook,
+  settledHookFacts,
+} from "./hook-fold.js";
 import { isInternalToolTitle, isSubagentInvocation } from "./tool-schema.js";
 import type { Entry, EntryToolCall } from "./types.js";
 import { payloadOf, type Turn } from "./turns.js";
@@ -440,10 +446,7 @@ function* spacerBoxes(
       return known ?? est.toolCard;
     }
     const result = folds.hookResults.get(entryAt(t, m)?.id ?? "");
-    const quiet = hookQuiet({
-      status: result?.status ?? call.status,
-      output: result?.output ?? call.output,
-    });
+    const quiet = hookQuiet(settledHookFacts(call, result));
     const shown = hookStatusShown();
     const row =
       !quiet || (box === undefined && shown && !runWork && (isToolTriggerHook(call) || !laneWork));
