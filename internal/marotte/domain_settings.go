@@ -128,6 +128,9 @@ type EffectiveSettings struct {
 	AdditionalDirectories []string `json:"additional_directories"`
 	// RejectedKeys are the stored keys whose value did not fit, each served as its default; never stored.
 	RejectedKeys []string `json:"rejected_keys"`
+	// RejectedValues maps each of RejectedKeys to its stored JSON text, cut to 40 runes; display
+	// text only, never stored.
+	RejectedValues map[string]string `json:"rejected_values"`
 	// ModelFallbacks is kiro-cli's fallback for each model it serves, empty until the engine reported a view.
 	ModelFallbacks []ModelFallback `json:"model_fallbacks"`
 	// HistoryWindowChoices are the hours HistoryWindowHours accepts, ascending; never stored.

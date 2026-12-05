@@ -27,7 +27,8 @@ func validHistoryWindowHours(h int) bool {
 
 // HistoryWindow answers how long a closed chat stays in the sidebar's History: the stored hours,
 // capped at Days kept when that is above 0. A config.json that cannot be read, or an hours value
-// off the choices, reads as DefaultHistoryWindow.
+// off the choices, reads as DefaultHistoryWindow; a Days kept RetentionDays refuses caps at
+// DefaultChatRetentionDays.
 func HistoryWindow(ctx context.Context, configDir string) time.Duration {
 	d, _, err := Read(ctx, configDir)
 	if err != nil {
@@ -37,8 +38,8 @@ func HistoryWindow(ctx context.Context, configDir string) time.Duration {
 	if err != nil || !found || !validHistoryWindowHours(hours) {
 		hours = defaultHistoryWindowHours
 	}
-	days, found, err := Lookup[int](d, KeyChatRetentionDays)
-	if err != nil || !found {
+	days, refused := retentionDaysOf(d)
+	if refused != "" {
 		days = DefaultChatRetentionDays
 	}
 	return historyWindowFor(hours, days)

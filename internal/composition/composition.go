@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/filesafe"
@@ -563,11 +564,12 @@ func cancelUnless(built *bool, cancel context.CancelFunc) {
 }
 
 // chatRetention resolves the purge window on every pass: 0 = off, -1 = forever, N > 0 = purge after
-// N days. FieldStrict, so a config.json that cannot be read answers 0 rather than the default,
-// which a malformed file could otherwise use to override a stored -1; an absent key, or a file
-// the config watch settled as absent, keeps the default.
+// N days. A config.json that cannot be read answers 0 rather than the default, which a malformed
+// file could otherwise use to override a stored -1, and so does a value settings.RetentionDays
+// refuses (runRetention warns about it); an absent key, or a file the config watch settled as
+// absent, keeps the default.
 func chatRetention(ctx context.Context, configDir string) time.Duration {
-	days, ok, err := settings.FieldStrict[int](ctx, configDir, settings.KeyChatRetentionDays)
+	days, refused, err := settings.ReadRetentionDays(ctx, configDir)
 	if err != nil {
 		if !isCtxErr(err) {
 			slog.Error("chat retention: config.json cannot be read; purged nothing this pass rather than applying the default window",
@@ -576,10 +578,7 @@ func chatRetention(ctx context.Context, configDir string) time.Duration {
 		}
 		return 0
 	}
-	if !ok {
-		days = settings.DefaultChatRetentionDays
-	}
-	if days <= 0 {
+	if refused != "" || days <= 0 {
 		return 0
 	}
 	return time.Duration(days) * 24 * time.Hour
@@ -588,19 +587,33 @@ func chatRetention(ctx context.Context, configDir string) time.Duration {
 // runRetention resolves how the run purge and the run-log sweep treat finished runs: disabled for
 // keep-forever and for a config.json that cannot be read; otherwise every finished run, whatever its chat, ages out
 // N days after its end (agent.PurgeFinishedRuns owns the settle a zero window still waits). An absent key takes the
-// default, as chatRetention does.
+// default, as chatRetention does. A value settings.RetentionDays refuses removes nothing by age.
 func runRetention(ctx context.Context, configDir string) agent.RunRetention {
-	days, ok, err := settings.FieldStrict[int](ctx, configDir, settings.KeyChatRetentionDays)
+	days, refused, err := settings.ReadRetentionDays(ctx, configDir)
 	if err != nil {
 		return agent.RunRetention{}
 	}
-	if !ok {
-		days = settings.DefaultChatRetentionDays
-	}
-	if days < 0 {
+	warnRefusedDays(refused)
+	if refused != "" || days < 0 {
 		return agent.RunRetention{}
 	}
 	return agent.RunRetention{Window: time.Duration(days) * 24 * time.Hour, Enabled: true}
+}
+
+// refusedDaysWarned is the refused Days kept text last warned about, so a pass every few minutes
+// warns once per stored value; nil while the stored value is valid.
+var refusedDaysWarned atomic.Pointer[string]
+
+func warnRefusedDays(refused string) {
+	if refused == "" {
+		refusedDaysWarned.Store(nil)
+		return
+	}
+	if last := refusedDaysWarned.Swap(&refused); last == nil || *last != refused {
+		// The key, never the value: settings logs no stored value.
+		slog.Warn("run retention: Days kept in config.json is not a valid number of days; removing nothing by age",
+			"key", settings.KeyChatRetentionDays)
+	}
 }
 
 // pruneStepLogs reads the step-log prune's switch on every evaluation: an absent key is on

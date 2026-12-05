@@ -89,6 +89,9 @@ func TestRunRetention_MapsEverySetting(t *testing.T) {
 			want: agent.RunRetention{Window: 14 * 24 * time.Hour, Enabled: true},
 		},
 		{desc: "unreadable", config: `{`, want: agent.RunRetention{}},
+		{desc: "null", config: `{"chat_retention_days":null}`, want: agent.RunRetention{}},
+		{desc: "past a time.Duration", config: `{"chat_retention_days":106752}`, want: agent.RunRetention{}},
+		{desc: "under keep forever", config: `{"chat_retention_days":-2}`, want: agent.RunRetention{}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.desc, func(t *testing.T) {
@@ -166,5 +169,30 @@ func TestChatRetention_ACtxStopLogsNothing(t *testing.T) {
 					tc.name, n, tc.wantLog, rec.Messages())
 			}
 		})
+	}
+}
+
+// An invalid Days kept warns once per stored value, not on every pass, again once a valid value
+// came between, and purges no chat.
+// Serial: slog's default is process-global.
+func TestRunRetention_AnInvalidValueWarnsOncePerValue(t *testing.T) {
+	const msg = "run retention: Days kept in config.json is not a valid number of days; removing nothing by age"
+	refusedDaysWarned.Store(nil)
+	rec := capture.Default(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, settings.Filename)
+	for _, config := range []string{
+		`{"chat_retention_days":null}`, `{"chat_retention_days":null}`,
+		`{"chat_retention_days":7}`, `{"chat_retention_days":null}`,
+		`{"chat_retention_days":106752}`, `{"chat_retention_days":106752}`,
+	} {
+		writeConfig(t, path, config)
+		runRetention(t.Context(), dir)
+		if got := chatRetention(t.Context(), dir); got != 0 && config != `{"chat_retention_days":7}` {
+			t.Errorf("chatRetention(%s) = %v, want 0 (purge nothing)", config, got)
+		}
+	}
+	if n := rec.CountExact(msg); n != 3 {
+		t.Errorf("logged %q %d times, want 3 (null, null again after a valid 7, then 106752); messages: %v", msg, n, rec.Messages())
 	}
 }

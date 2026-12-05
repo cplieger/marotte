@@ -84,6 +84,7 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		AutoCompactPct:        DefaultAutoCompactPct,
 		AutoCompactPctRange:   AutoCompactPctRange(),
 		RejectedKeys:          []string{},
+		RejectedValues:        map[string]string{},
 		ChatRetentionDays:     DefaultChatRetentionDays,
 		PruneStepLogs:         DefaultPruneStepLogs,
 		HistoryWindowHours:    defaultHistoryWindowHours,
@@ -138,11 +139,11 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 }
 
 // RetentionEnabled reports whether chat retention keeps a closed chat's record. It FAILS
-// TOWARD KEEPING: a config.json that cannot be read answers ON, one the config watch settled as
-// absent takes the default, only 0 answers OFF. It must
+// TOWARD KEEPING: a config.json that cannot be read, or a value RetentionDays refuses, answers ON,
+// one the config watch settled as absent takes the default, only 0 answers OFF. It must
 // never share a reader with the purge, whose 0-sentinel's safe direction is the inverse.
 func RetentionEnabled(ctx context.Context, configDir string) bool {
-	days, ok, err := FieldStrict[int](ctx, configDir, KeyChatRetentionDays)
+	days, refused, err := ReadRetentionDays(ctx, configDir)
 	if err != nil {
 		if !readStopped(err) {
 			slog.Error("chat retention: config.json cannot be read; treating retention as ON so this close deletes nothing",
@@ -150,10 +151,7 @@ func RetentionEnabled(ctx context.Context, configDir string) bool {
 		}
 		return true
 	}
-	if !ok {
-		days = DefaultChatRetentionDays
-	}
-	return days != 0
+	return refused != "" || days != 0
 }
 
 // MCPWaitForReady reports whether KAS's rendered MCP file carries waitForReady; anything but a
@@ -171,8 +169,8 @@ func DebugLogs(ctx context.Context, configDir string) bool {
 
 // EffectiveFrom resolves the stored document into the client's view: EffectiveDefaults with
 // every stored value that FITS ITS TYPE overlaid, plus the keys that did not fit, sorted and also
-// served as RejectedKeys. Value validity is the client's (theme "purple" passes). A nil or empty
-// map yields the defaults.
+// served as RejectedKeys with their stored text in RejectedValues. Value validity is the client's
+// (theme "purple" passes). A nil or empty map yields the defaults.
 func EffectiveFrom(stored map[string]json.RawMessage) (effective marotte.EffectiveSettings, rejected []string) {
 	out := EffectiveDefaults()
 	for key, set := range effectiveSetters(&out) {
@@ -182,6 +180,7 @@ func EffectiveFrom(stored map[string]json.RawMessage) (effective marotte.Effecti
 		}
 		if err := set(raw); err != nil {
 			rejected = append(rejected, key)
+			out.RejectedValues[key] = rejectedValueText(raw)
 		}
 	}
 	slices.Sort(rejected)
@@ -199,7 +198,7 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		KeyAdditionalDirectories: func(r json.RawMessage) error { return decodeInto(&out.AdditionalDirectories, r) },
 		KeyAutoCompactionEnabled: func(r json.RawMessage) error { return decodeInto(&out.AutoCompactionEnabled, r) },
 		KeyAutoCompactPct:        func(r json.RawMessage) error { return decodeAutoCompactPct(&out.AutoCompactPct, r) },
-		KeyChatRetentionDays:     func(r json.RawMessage) error { return decodeInto(&out.ChatRetentionDays, r) },
+		KeyChatRetentionDays:     func(r json.RawMessage) error { return decodeRetentionDays(&out.ChatRetentionDays, r) },
 		KeyPruneStepLogs:         func(r json.RawMessage) error { return decodeInto(&out.PruneStepLogs, r) },
 		KeyHistoryWindowHours: func(r json.RawMessage) error {
 			return decodeChecked(&out.HistoryWindowHours, r, KeyHistoryWindowHours, validHistoryWindowHours)
@@ -287,6 +286,15 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		KeySettingsEpoch:    func(r json.RawMessage) error { return decodeStampField(&out.SettingsEpoch, r) },
 		KeySettingsRevision: func(r json.RawMessage) error { return decodeStampField(&out.SettingsRevision, r) },
 	}
+}
+
+func decodeRetentionDays(dst *int, raw json.RawMessage) error {
+	days, ok := RetentionDays(raw)
+	if !ok {
+		return errRetentionDays
+	}
+	*dst = days
+	return nil
 }
 
 // decodeAutoCompactPct is decodeInto plus the value check the effective view
