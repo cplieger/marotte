@@ -44,7 +44,7 @@
       "terminal": true,
       "sites": [
         "internal/chat/entrylog.go:1136",
-        "internal/translate/projection_entries.go:1080",
+        "internal/translate/projection_entries.go:1084",
         "internal/translate/streaming_tools.go:512",
         "internal/translate/wire_enums.go:36",
         "internal/turnlog/turnlog.go:936"
@@ -59,8 +59,8 @@
       "terminal": true,
       "sites": [
         "internal/translate/hook_status.go:147",
-        "internal/translate/projection_entries.go:1043",
-        "internal/translate/projection_entries.go:1082",
+        "internal/translate/projection_entries.go:1047",
+        "internal/translate/projection_entries.go:1086",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34",
         "internal/turnlog/turnlog.go:940"
@@ -117,14 +117,19 @@
   ],
   "sites": [
     {
-      "site": "internal/agent/entry_merge.go:1326",
+      "site": "internal/agent/entry_merge.go:1428",
       "form": "compare",
       "status": "aborted"
     },
     {
-      "site": "internal/agent/entry_merge.go:1326",
+      "site": "internal/agent/entry_merge.go:1428",
       "form": "compare",
       "status": "completed"
+    },
+    {
+      "site": "internal/agent/entry_merge_hooks.go:234",
+      "form": "compare",
+      "status": "failed"
     },
     {
       "site": "internal/agent/run_step_tail.go:93",
@@ -187,17 +192,17 @@
       "status": "failed"
     },
     {
-      "site": "internal/translate/projection_entries.go:1043",
+      "site": "internal/translate/projection_entries.go:1047",
       "form": "status_field",
       "status": "completed"
     },
     {
-      "site": "internal/translate/projection_entries.go:1080",
+      "site": "internal/translate/projection_entries.go:1084",
       "form": "status_field",
       "status": "aborted"
     },
     {
-      "site": "internal/translate/projection_entries.go:1082",
+      "site": "internal/translate/projection_entries.go:1086",
       "form": "status_field",
       "status": "completed"
     },

@@ -167,7 +167,10 @@ type EntryProjection struct {
 	emptySummaries int
 	// closed reports that cur's close already ran, so a second turn_end appends no
 	// second turn_close — the merge requires one turn_open and one turn_close per turn.
-	closed      bool
+	closed bool
+	// ended is that a turn_end reached cur, a recovered one included, so later rows are between turns; closed also
+	// needs the outcome a recovered end lacks.
+	ended       bool
 	userSteer   bool
 	userPending bool
 	// chat files each agent-initiated turn's turn_wake and each job's job_ended row, as the live chat path does: a
@@ -400,19 +403,19 @@ func (p *EntryProjection) ingestAgentText(raw json.RawMessage, kind marotte.Entr
 }
 
 // ensureFrameTurn opens the turn a content frame of KAS turn turnID lands in. Content naming another KAS turn than
-// a closed newest turn, or than a bracketless one, opens its own, so a late bracket for it is adopted (adoptBracket)
-// and the content never lands under the turn before it; an open bracket keeps its content. A closed turn whose
+// an ended newest turn, or than a bracketless one, opens its own, so a late bracket for it is adopted (adoptBracket)
+// and the content never lands under the turn before it; an open bracket keeps its content. An ended turn whose
 // bracket and content named no KAS turn takes no named content.
 func (p *EntryProjection) ensureFrameTurn(turnID string) {
 	own := cmp.Or(p.curKASTurn, p.contentKASTurn)
 	switch {
 	case p.prompt != nil:
 		p.openTurn()
-	case p.cur == nil || (turnID != "" && turnID != own && (p.closed || (!p.bracketed && own != ""))):
+	case p.cur == nil || (turnID != "" && turnID != own && (p.ended || (!p.bracketed && own != ""))):
 		p.openTurnAt(turnID, 0)
 		return
 	}
-	if p.closed || turnID == "" {
+	if p.ended || turnID == "" {
 		return
 	}
 	if p.contentKASTurn == "" {
@@ -779,7 +782,7 @@ func (p *EntryProjection) ingestTurnStart(k *replayInfoKiro) {
 // adoptBracket makes a late turn_start the bracket of the open turn its content already opened under the same KAS turn
 // id, which keeps that turn's header and wake; an opener its content left undated takes the bracket's time.
 func (p *EntryProjection) adoptBracket(kasTurn, tag string, ts int64) bool {
-	if kasTurn == "" || p.cur == nil || p.closed || p.bracketed || p.prompt != nil || p.userPending || p.curKASTurn != kasTurn {
+	if kasTurn == "" || p.cur == nil || p.ended || p.bracketed || p.prompt != nil || p.userPending || p.curKASTurn != kasTurn {
 		return false
 	}
 	p.stampKASTurn(kasTurn)
@@ -797,6 +800,7 @@ func (p *EntryProjection) ingestTurnEnd(k *replayInfoKiro) {
 		p.noteTurnEnd(k.TurnEnd)
 		p.facts.endTs = replayTS(k.Timestamp)
 	}
+	p.ended = true
 	p.closeTurn()
 }
 
@@ -816,7 +820,7 @@ func (p *EntryProjection) ingestHook(h *hookUpdateBlock, lane string) {
 	}
 	wire := hookToolCall(h, p.frameTS(""), p.workDir, trigger)
 	hook := heldHook{call: marotte.EntryToolCallOf(&wire), lane: lane, hookID: h.HookID}
-	if p.cur == nil || p.closed {
+	if p.cur == nil || p.ended {
 		p.heldHooks = append(p.heldHooks, hook)
 		return
 	}
@@ -956,7 +960,7 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	p.jobCalls = map[string]*marotte.BackgroundJob{}
 	p.callOrder = nil
 	p.lane = ""
-	p.closed = false
+	p.closed, p.ended = false, false
 	p.curKASTurn, p.contentKASTurn, p.bracketed = kasTurn, "", false
 	// A wake's turn binds the check-in at its first open, a bracket or its first content (KAS replays either first).
 	p.curCheckIn, p.woke = false, false
