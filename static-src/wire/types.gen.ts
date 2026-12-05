@@ -4745,6 +4745,7 @@ export interface SSHRefusal {
   observed?: string;
   mapping?: SSHMappingState;
   mapping_detail?: string;
+  alias?: string;
   directive?: string;
   criterion?: string;
   detail?: string;

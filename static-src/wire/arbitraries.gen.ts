@@ -3480,6 +3480,7 @@ const arbModel = fc.letrec<{
       observed: fc.string(),
       mapping: arbSSHMappingState,
       mapping_detail: fc.string(),
+      alias: fc.string(),
       directive: fc.string(),
       criterion: fc.string(),
       detail: fc.string(),

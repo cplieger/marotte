@@ -164,6 +164,9 @@ function unsupportedText(r: SSHRefusal): string {
   if (r.detail === "too_large") {
     return "The ssh config reached from ~/.ssh/config is too large for marotte to evaluate; trim its Include lines in the shell first.";
   }
+  if (r.detail === "relative_path") {
+    return `ssh's ${r.directive ?? "known-hosts"} setting for ${r.alias ?? "this host"} is a relative path, which ssh opens from whatever directory it runs in; make it absolute in the shell first.`;
+  }
   const where =
     r.file === undefined ? "~/.ssh/config" : r.file.startsWith("/") ? r.file : `~/.ssh/${r.file}`;
   const at = r.line === undefined ? where : `${where} line ${String(r.line)}`;

@@ -48,6 +48,8 @@ const (
 const (
 	unsupportedTooLarge   = "too_large"
 	unsupportedUnresolved = "unresolved"
+	// unsupportedRelativePath is a source ssh opens against its caller's working directory, so no one answer holds.
+	unsupportedRelativePath = "relative_path"
 )
 
 var errConfigUnsupported = errors.New("your ssh config uses something marotte cannot evaluate without running it")
@@ -58,6 +60,7 @@ var errBadPermissions = errors.New("ssh refuses it: bad owner or permissions")
 // unsupportedError is a config line marotte will not hand to ssh -G: a Match criterion other than the allow-list, an
 // Include it cannot resolve as ssh would, or a closure past the walk budget.
 type unsupportedError struct {
+	Alias     string
 	File      string
 	Directive string
 	Criterion string

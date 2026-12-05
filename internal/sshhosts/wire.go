@@ -300,6 +300,7 @@ type Refusal struct {
 	Observed      string       `json:"observed,omitempty"`
 	Mapping       MappingState `json:"mapping,omitempty"`
 	MappingDetail string       `json:"mapping_detail,omitempty"`
+	Alias         string       `json:"alias,omitempty"`
 	Directive     string       `json:"directive,omitempty"`
 	Criterion     string       `json:"criterion,omitempty"`
 	Detail        string       `json:"detail,omitempty"`

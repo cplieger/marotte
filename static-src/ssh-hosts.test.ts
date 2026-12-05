@@ -499,6 +499,17 @@ describe("the Include write's answers", () => {
     ).toBe(
       "The ssh config reached from ~/.ssh/config is too large for marotte to evaluate; trim its Include lines in the shell first.",
     );
+    expect(
+      await saveAnswering(409, {
+        error: "x",
+        code: "config_unsupported",
+        alias: "borgcube",
+        directive: "revokedhostkeys",
+        detail: "relative_path",
+      }),
+    ).toBe(
+      "ssh's revokedhostkeys setting for borgcube is a relative path, which ssh opens from whatever directory it runs in; make it absolute in the shell first.",
+    );
   });
 
   it("list every displaced copy of config with its size, origin and state", async () => {

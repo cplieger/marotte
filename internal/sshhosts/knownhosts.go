@@ -56,6 +56,7 @@ type resolved struct {
 	hostname string
 	jump     string
 	pattern  string
+	revoked  string
 	// userKH and globalKH are the known-hosts databases ssh reads for the host.
 	userKH   []string
 	globalKH []string
@@ -141,7 +142,36 @@ func (s *Service) resolve(ctx context.Context, alias string) (resolved, error) {
 		s.logger.Info("ssh: alias did not resolve", "alias", alias, "error", err)
 		return resolved{}, fmt.Errorf("%w: %w", errResolveFailed, err)
 	}
+	if directive := relativeSource(&r); directive != "" {
+		return resolved{}, &unsupportedError{Alias: alias, Directive: directive, Reason: unsupportedRelativePath}
+	}
 	return r, nil
+}
+
+// relativeSource names the first trust-source directive of r with a relative member. ssh -G prints
+// globalknownhostsfile unexpanded and ssh opens it literally, so a "~/" member there is relative too.
+func relativeSource(r *resolved) string {
+	lists := []struct {
+		directive string
+		members   []string
+	}{
+		{"userknownhostsfile", r.userKH},
+		{"globalknownhostsfile", r.globalKH},
+	}
+	if r.revoked != "" && r.revoked != sshNone {
+		lists = append(lists, struct {
+			directive string
+			members   []string
+		}{"revokedhostkeys", []string{r.revoked}})
+	}
+	for _, l := range lists {
+		for _, m := range l.members {
+			if m != sshNone && !filepath.IsAbs(m) {
+				return l.directive
+			}
+		}
+	}
+	return ""
 }
 
 // parseResolved reads ssh -G's "keyword value" lines. The pattern is the name ssh records the host under in
@@ -165,6 +195,7 @@ func parseResolved(stdout []byte) (resolved, error) {
 	r := resolved{
 		hostname: hostname, port: port, jump: values["proxyjump"], pattern: hostname,
 		userKH: strings.Fields(values["userknownhostsfile"]), globalKH: strings.Fields(values["globalknownhostsfile"]),
+		revoked: values["revokedhostkeys"],
 	}
 	if pc := values["proxycommand"]; r.jump != "" || (pc != "" && pc != sshNone) {
 		r.proxied = true

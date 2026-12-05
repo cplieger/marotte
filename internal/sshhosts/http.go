@@ -229,7 +229,8 @@ func refusalBody(sentinel error, code Reason, err error) Refusal {
 		}
 	}
 	if un, ok := errors.AsType[*unsupportedError](err); ok {
-		body.File, body.Line, body.Directive, body.Criterion, body.Detail = un.File, un.Line, un.Directive, un.Criterion, un.Reason
+		body.Alias, body.File, body.Line, body.Directive = un.Alias, un.File, un.Line, un.Directive
+		body.Criterion, body.Detail = un.Criterion, un.Reason
 	}
 	if ur, ok := errors.AsType[*unreadableFileError](err); ok {
 		body.File = ur.File
