@@ -126,46 +126,43 @@ func oneShotDecodesIn(body *ast.BlockStmt, pkg string) []token.Pos {
 }
 
 // eofChecked is each decoder name whose Token error is tested against io.EOF where it is read, by the if that
-// assigns it or by an if right after the assignment, and whose non-EOF arm leaves (leavesUnlessEOF). A later
-// test can read an err reassigned in between.
+// assigns it or by an if right after the assignment, and whose non-EOF arm returns a failure (leavesUnlessEOF).
+// A check inside a function literal is not counted, since its return does not leave the decoding function.
 func eofChecked(body *ast.BlockStmt) map[string]bool {
 	checked := map[string]bool{}
-	bareLoop := map[*ast.BlockStmt]bool{}
-	check := func(dec, errName string, ifs *ast.IfStmt, inLoop bool) {
-		if positive, ok := eofTest(ifs.Cond, errName); ok && leavesUnlessEOF(ifs, positive, inLoop) {
+	check := func(dec, errName string, ifs *ast.IfStmt) {
+		if positive, ok := eofTest(ifs.Cond, errName); ok && leavesUnlessEOF(ifs, positive, errName) {
 			checked[dec] = true
 		}
 	}
-	inList := func(list []ast.Stmt, inLoop bool) {
+	inList := func(list []ast.Stmt) {
 		for i, s := range list {
 			if ifs, ok := s.(*ast.IfStmt); ok {
 				if dec, errName, ok := tokenErr(ifs.Init); ok {
-					check(dec, errName, ifs, inLoop)
+					check(dec, errName, ifs)
 				}
 			}
 			if dec, errName, ok := tokenErr(s); ok && i+1 < len(list) {
 				if next, ok := list[i+1].(*ast.IfStmt); ok && next.Init == nil {
-					check(dec, errName, next, inLoop)
+					check(dec, errName, next)
 				}
 			}
 		}
 	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch n := n.(type) {
-		case *ast.ForStmt:
-			if n.Init == nil && n.Cond == nil && n.Post == nil {
-				bareLoop[n.Body] = true
-			}
+		case *ast.FuncLit:
+			return false
 		case *ast.IfStmt:
 			if next, ok := n.Else.(*ast.IfStmt); ok {
-				inList([]ast.Stmt{next}, false)
+				inList([]ast.Stmt{next})
 			}
 		case *ast.BlockStmt:
-			inList(n.List, bareLoop[n])
+			inList(n.List)
 		case *ast.CaseClause:
-			inList(n.Body, false)
+			inList(n.Body)
 		case *ast.CommClause:
-			inList(n.Body, false)
+			inList(n.Body)
 		}
 		return true
 	})
@@ -228,26 +225,27 @@ func eofTest(cond ast.Expr, errName string) (positive, ok bool) {
 	return false, false
 }
 
-// leavesUnlessEOF reports whether ifs leaves the function when the token is not io.EOF: a negated test's body,
-// or a positive test's else, ends in return. In a bare `for {}` a positive test may instead break, since its
-// non-EOF arm goes on to read the next token.
-func leavesUnlessEOF(ifs *ast.IfStmt, positive, inLoop bool) bool {
-	last := func(b *ast.BlockStmt) ast.Stmt {
-		if b == nil || len(b.List) == 0 {
-			return nil
+// leavesUnlessEOF reports whether ifs returns a failure when the token is not io.EOF: a negated test's body, or a
+// positive test's else, ends in a return whose last result is neither nil nor the Token error, which is nil when a
+// second value follows the first.
+func leavesUnlessEOF(ifs *ast.IfStmt, positive bool, errName string) bool {
+	arm := ifs.Body
+	if positive {
+		els, ok := ifs.Else.(*ast.BlockStmt)
+		if !ok {
+			return false
 		}
-		return b.List[len(b.List)-1]
+		arm = els
 	}
-	if !positive {
-		_, ok := last(ifs.Body).(*ast.ReturnStmt)
-		return ok
+	if len(arm.List) == 0 {
+		return false
 	}
-	if els, ok := ifs.Else.(*ast.BlockStmt); ok {
-		_, ok := last(els).(*ast.ReturnStmt)
-		return ok
+	ret, ok := arm.List[len(arm.List)-1].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) == 0 {
+		return false
 	}
-	br, ok := last(ifs.Body).(*ast.BranchStmt)
-	return inLoop && ok && br.Tok == token.BREAK && br.Label == nil
+	id, isIdent := ret.Results[len(ret.Results)-1].(*ast.Ident)
+	return !isIdent || (id.Name != "nil" && id.Name != errName)
 }
 
 func TestOneShotDecodes_ReadsHowEachDecoderIsUsed(t *testing.T) {
@@ -276,7 +274,13 @@ func TestOneShotDecodes_ReadsHowEachDecoderIsUsed(t *testing.T) {
 		{"a decode then a positive EOF check with no else", `dec := json.NewDecoder(r); _ = dec.Decode(&v); if _, err := dec.Token(); errors.Is(err, io.EOF) { return nil }`, 1},
 		{"a decode then an EOF test in a wider condition", `dec := json.NewDecoder(r); _ = dec.Decode(&v); if _, err := dec.Token(); !errors.Is(err, io.EOF) && strict { return errTrailing }`, 1},
 		{"an EOF break in a loop with a condition", `dec := json.NewDecoder(r); for i := 0; i < 1; i++ { _, err := dec.Token(); if errors.Is(err, io.EOF) { break } }; readOne(dec)`, 1},
-		{"a token loop to EOF", `dec := json.NewDecoder(r); for { _, err := dec.Token(); if errors.Is(err, io.EOF) { break } }; readOne(dec)`, 0},
+		{"a decode then an EOF check that returns nil", `dec := json.NewDecoder(r); _ = dec.Decode(&v); if _, err := dec.Token(); !errors.Is(err, io.EOF) { return nil }`, 1},
+		{"a decode then an EOF check that returns the token error", `dec := json.NewDecoder(r); _ = dec.Decode(&v); if _, err := dec.Token(); !errors.Is(err, io.EOF) { return err }`, 1},
+		{"a decode then a positive EOF check whose else returns nil", `dec := json.NewDecoder(r); _ = dec.Decode(&v); if _, err := dec.Token(); errors.Is(err, io.EOF) { return errTrailing } else { return nil }`, 1},
+		{"a decode then an EOF check in a nested function", `dec := json.NewDecoder(r); _ = dec.Decode(&v); _ = func() error { if _, err := dec.Token(); !errors.Is(err, io.EOF) { return errTrailing }; return nil }()`, 1},
+		{"a decode then a bare return in a nested function", `dec := json.NewDecoder(r); _ = dec.Decode(&v); func() { if _, err := dec.Token(); !errors.Is(err, io.EOF) { return } }()`, 1},
+		{"a decode then tokens discarded to EOF", `dec := json.NewDecoder(r); _ = dec.Decode(&v); for { _, err := dec.Token(); if errors.Is(err, io.EOF) { break } }`, 1},
+		{"a token loop to EOF handed on", `dec := json.NewDecoder(r); for { _, err := dec.Token(); if errors.Is(err, io.EOF) { break } }; readOne(dec)`, 1},
 		{"a token walk", `dec := json.NewDecoder(r); for dec.More() { _ = dec.Decode(&v) }`, 0},
 	}
 	for _, c := range cases {
