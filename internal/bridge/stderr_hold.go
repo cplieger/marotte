@@ -32,10 +32,11 @@ func unreadOf(rc syscall.RawConn) (n int, ok bool) {
 }
 
 // earlyStderr keeps kiro-cli's stderr written before its initialize reply out of the log: kiro-cli quotes a flag it
-// rejects and Node quotes NODE_OPTIONS, and either may hold a miswired credential. Every byte written before marotte
-// dispatched the reply is counted and hidden, and so is the rest of a line such a byte begins: answer marks stderr's
-// end at dispatch (bytes read plus bytes still unread in the pipe), or every byte when the pipe cannot say. Only bytes
-// past that end reach lines. The zero value holds nothing and forwards every byte.
+// rejects and Node quotes NODE_OPTIONS, and either may hold a miswired credential. answer marks stderr's end at
+// dispatch (bytes read plus bytes still unread in the pipe), or every byte when the pipe cannot say. Every byte before
+// that mark is counted and hidden; the rest of a line such a byte begins is hidden too but not counted. took feeds both
+// slices to lines, whose per-line hidden flag decides what is emitted. The zero value holds nothing and forwards every
+// byte.
 type earlyStderr struct {
 	// rc is the held pipe's descriptor, nil when hold could not reach it.
 	rc         syscall.RawConn
@@ -107,7 +108,7 @@ func (h *earlyStderr) readPipe(p []byte) (int, error) {
 		h.read += int64(max(n, 0))
 		return true
 	}); err != nil {
-		// RawConn.Read fails only once the file is closed: no deadline is ever set on it.
+		// RawConn.Read fails once the file is closed or the poller cannot wait on it; either ends the drain.
 		return 0, os.ErrClosed
 	}
 	switch {
