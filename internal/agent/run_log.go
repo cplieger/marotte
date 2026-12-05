@@ -118,7 +118,9 @@ func (s runSink) NoteRan(ctx context.Context, turn, callID, terminalID string) (
 
 func (s runSink) Ran(turn, callID string) bool { return s.log.Ran(turn, callID) }
 
-func (s runSink) Owner(callID string) (turn string, final, ok bool) { return s.log.Owner(callID) }
+func (s runSink) Owner(callID string) (turn string, final, ok bool) {
+	return s.log.PathOwner(s.turn.path, callID)
+}
 
 func (s runSink) Append(ctx context.Context, e *marotte.Entry) error {
 	if err := s.log.Append(ctx, e); err != nil {

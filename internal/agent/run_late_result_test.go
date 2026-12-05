@@ -444,3 +444,39 @@ func TestRunAppendLate_SettlesTheTurnThatHoldsTheCall(t *testing.T) {
 		}
 	})
 }
+
+// A step's create-less frame for its own call id finds no owner in another step that holds the same id: step Y's
+// execution evidence lands nowhere in step X, whose late refusal keeps its label.
+func TestRunAppendLate_AnotherStepsEvidenceLeavesTheCallAlone(t *testing.T) {
+	t.Parallel()
+	x, y := workflow.PathKey([]string{"wf1", "build"}), workflow.PathKey([]string{"wf1", "test"})
+	r := newRunLog(t.TempDir())
+	openStepCall(t, r, x, "call-1")
+	closeLateStep(t, r, x)
+	openStepCall(t, r, y, "other")
+	if _, _, known := r.turn("wf1", y).CallOwner("call-1"); known {
+		t.Error("step Y's frame for call-1 finds an owner in step X")
+	}
+	if _, err := r.turn("wf1", y).NoteRan(t.Context(), "call-1", "T"); err != nil {
+		t.Fatal(err)
+	}
+	intercept := "Tool \"execute_bash\" was intercepted by PreToolUse hooks before execution.\n\n" +
+		"Each <HOOK_INSTRUCTION> block below is a separate request that you must address:\n\n" +
+		"g: blocked [r] no\n\nThe tool was NOT executed. Address each hook instruction, then decide whether to proceed " +
+		"with the original tool call, modify your approach, or take a different action. If the instructions show an " +
+		"ExitCode that is not 0, it means that the hook failed and you should not process with the origin tool call."
+	refused := marotte.EntryToolResult{Status: marotte.ToolFailed, Output: intercept, HookRefusal: &marotte.HookRefusal{Hook: "g [r]"}}
+	rs := &Runs{log: r, bus: &frameLog{}}
+	if err := rs.RunAppendLate(t.Context(), "wf1", x, lateEntries(t, "call-1", nil, refused)); err != nil {
+		t.Fatal(err)
+	}
+	got := resultsOf(t, r, "call-1")
+	if len(got) != 2 {
+		t.Fatalf("filed %d results, want step X's abort and its late refusal", len(got))
+	}
+	var last marotte.EntryToolResult
+	decodePayload(t, got[1], &last)
+	if last.HookRefusal == nil {
+		t.Error("step X's refusal lost its label to step Y's evidence")
+	}
+}

@@ -220,16 +220,23 @@ func (s *Settlement) Holds(turn, id string) bool {
 }
 
 // Owner is the turn of turns, in file order, a frame for call id belongs to when the frame names no turn: the newest
-// knowing the call by a create, a result or its execution evidence. final reports that turn's call holds its engine
-// result, so the frame repeats it and files nothing; ok is false when none of turns knows the call. An older turn a
-// newer reuse of the id shadows takes no such frame: its card keeps a close's abort rather than another turn's data.
+// knowing the call by a create, a result or its execution evidence. final reports the frame files nothing: that
+// turn's call holds its engine result, so the frame repeats it, or an older turn knows the id too and the newest's
+// call is not open, so the frame cannot say which issuance it settles. ok is false when none of turns knows the call.
+// An older turn a newer reuse of the id shadows takes no such frame: its card keeps a close's abort rather than
+// another turn's data.
 func (s *Settlement) Owner(id string, turns []string) (turn string, final, ok bool) {
-	for _, turn := range slices.Backward(turns) {
+	for i, turn := range slices.Backward(turns) {
 		if f := s.calls[settleKey{turn, id}]; f != nil {
-			return turn, f.stage == stageFinal, true
+			return turn, f.stage == stageFinal || f.stage != stageOpen && s.knownBefore(id, turns[:i]), true
 		}
 	}
 	return "", false, false
+}
+
+// knownBefore reports whether any of turns knows call id.
+func (s *Settlement) knownBefore(id string, turns []string) bool {
+	return slices.ContainsFunc(turns, func(turn string) bool { return s.calls[settleKey{turn, id}] != nil })
 }
 
 // Open is turn's calls with a create and no result, in create order: what a close aborts.

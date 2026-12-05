@@ -91,6 +91,7 @@ type turnState struct {
 	// runNamed are the turn's run_named entries in file order, so a rewind of the turn takes its names back.
 	runNamed  []marotte.EntryRunNamed
 	firstLine string
+	nodePath  string
 	source    marotte.TurnOpenSourceName
 	outcome   marotte.TurnOutcome
 	calls     []entryCall
@@ -361,6 +362,14 @@ func (l *EntryLog) Owner(callID string) (turn string, final, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.settle.Owner(callID, l.survivingLocked(nil))
+}
+
+// PathOwner is Owner over the surviving turns opened for nodePath: a run step's frame belongs to its own step.
+func (l *EntryLog) PathOwner(nodePath, callID string) (turn string, final, ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	turns := slices.DeleteFunc(l.survivingLocked(nil), func(id string) bool { return l.turns[id].nodePath != nodePath })
+	return l.settle.Owner(callID, turns)
 }
 
 // survivingLocked is turns, or every turn of the log for nil, without the reverted ones, in file order.
@@ -1009,12 +1018,13 @@ func newTurnState(e *marotte.Entry, start, end int64) (*turnState, error) {
 		return nil, fmt.Errorf("entry log: parse turn_open of %q: %w", e.Turn, err)
 	}
 	st := &turnState{
-		source:  payload.Source,
-		ranges:  []byteRange{{from: start, to: end}},
-		openTs:  e.Ts,
-		lastTs:  e.Ts,
-		n:       payload.N,
-		nextSeq: e.Seq + 1,
+		source:   payload.Source,
+		nodePath: payload.NodePath,
+		ranges:   []byteRange{{from: start, to: end}},
+		openTs:   e.Ts,
+		lastTs:   e.Ts,
+		n:        payload.N,
+		nextSeq:  e.Seq + 1,
 	}
 	if drawnSource(payload.Source) {
 		st.drawing = 1

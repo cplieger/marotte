@@ -1138,3 +1138,36 @@ func TestEntryLog_AReopenedLogKeepsACallsRanEvidence(t *testing.T) {
 		t.Errorf("results = %+v, want the recovery abort and a failure with no hook refusal", got)
 	}
 }
+
+// Two turns each announced call-1 and closed with it in flight: a late result naming no turn cannot say which
+// issuance it settles, so it files nothing and both cards keep their close's abort.
+func TestEntryLog_ALateResultOfAReissuedIDWithNoOpenCallFilesNothing(t *testing.T) {
+	f := newLogFixture(t)
+	call := marotte.EntryToolCall{ID: "call-1", Status: marotte.ToolInProgress}
+	var turns []string
+	for _, prompt := range []string{"one", "two"} {
+		turn := f.prompt(prompt)
+		f.append(turn, "", "call-1", marotte.EntryKindToolCall, call)
+		f.append(turn, "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult, marotte.ClosedResult(&marotte.ToolCall{}))
+		f.closeTurn(turn, marotte.TurnOutcomeCompleted)
+		turns = append(turns, turn)
+	}
+	for _, out := range []string{"one-done", "two"} {
+		late := entryOf("", "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult,
+			marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: out})
+		if _, err := f.log.AppendLate(t.Context(), nil, "", &LateResult{Result: late}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, turn := range turns {
+		if got := f.resultsIn(turn, "call-1"); len(got) != 1 || !got[0].Provisional {
+			t.Errorf("turn %s's results = %+v, want only the close's abort", turn, got)
+		}
+	}
+	if ran, err := f.log.NoteRan(t.Context(), turns[1], "call-1", "T"); err != nil || ran == nil {
+		t.Fatalf("premise: NoteRan = %+v, %v", ran, err)
+	}
+	if _, final, ok := f.log.Owner("call-1"); !ok || !final {
+		t.Errorf("Owner = final %v, ok %v, want a frame for the reissued id to file nothing", final, ok)
+	}
+}
