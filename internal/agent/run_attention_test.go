@@ -604,7 +604,7 @@ func TestRunAttention_AThrottledBranch(t *testing.T) {
 			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
 		}
 		wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthEnginePaused), "media-build", throttleCode, "no progress")
-		wantStalledNext(t, g, "Resume the run")
+		wantStalledNext(t, g, "")
 		g.after(time.Hour)
 		g.deliver()
 		g.noWake(t, 1, "the same stuck throttle an hour later")
@@ -750,13 +750,18 @@ func TestRunAttention_AThrottledBranch(t *testing.T) {
 	})
 }
 
-// wantStalledNext checks a stalled throttled branch's next move: no sibling is progressing, so it says want and never
-// to wait for them.
-func wantStalledNext(t *testing.T, g *attnRig, want string) {
+// wantStalledNext checks a stalled throttled branch's next move in its running run: no sibling is progressing, so it
+// names cause, then a pause before a resume and that the pause interrupts the siblings, and never waits for them.
+func wantStalledNext(t *testing.T, g *attnRig, cause string) {
 	t.Helper()
 	s, ok := stepRowOf(healthRow(t, g.h, branchRun), "media-build")
-	if !ok || !strings.Contains(s.Next, want) || strings.Contains(s.Next, "Wait for its siblings") {
-		t.Errorf("the stalled branch's next = %q, want %q and no wait for its siblings", s.Next, want)
+	if !ok {
+		t.Fatal("the health read lists no media-build step")
+	}
+	pause, resume := strings.Index(s.Next, "update_status paused"), strings.Index(s.Next, "then running")
+	if !strings.Contains(s.Next, cause) || pause < 0 || resume < pause || !strings.Contains(s.Next, "interrupts every sibling") ||
+		strings.Contains(s.Next, "Wait for its siblings") {
+		t.Errorf("the stalled branch's next = %q, want %q, a pause then a resume that interrupts the siblings, and no wait", s.Next, cause)
 	}
 }
 
@@ -807,6 +812,9 @@ func TestRunAttention_RunLevelPauses(t *testing.T) {
 			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
 		}
 		wantWakeNames(t, wakes[0], capRun, stateWords(workflow.HealthEnginePaused), "ModelThrottleError", "no progress")
+		if next := healthRow(t, g.h, capRun).Next; !strings.Contains(next, runResume) || strings.Contains(next, "update_status paused") {
+			t.Errorf("the paused run's next = %q, want a resume alone", next)
+		}
 	})
 	t.Run("automatic resumes stopped", func(t *testing.T) {
 		g := newThrottleRig(t, nil)

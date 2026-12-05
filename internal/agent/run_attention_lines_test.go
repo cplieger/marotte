@@ -320,7 +320,7 @@ func TestNextMoves_NameCallsKiroCliTakes(t *testing.T) {
 	}
 	resumes := []string{
 		steps["s/"+string(workflow.HealthPaused)], steps["s/"+string(workflow.HealthEnginePaused)],
-		enginePausedNext(&attnRun{}), autoResumeStopNoteText(id, "", false),
+		enginePausedNext(&attnRun{}, string(marotte.RunStatusPaused)), autoResumeStopNoteText(id, "", false),
 	}
 	for _, s := range resumes {
 		if !strings.Contains(s, "update_workflow update_status running, nodeId omitted") {

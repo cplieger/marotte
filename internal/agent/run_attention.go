@@ -1272,6 +1272,9 @@ func attnTime(t, now time.Time) string {
 // runResume is how the launching agent resumes a run: kiro-cli's update_workflow has no resume action.
 const runResume = "update_workflow update_status running, nodeId omitted"
 
+// runPauseResume is how the launching agent moves a running run's held or stuck step: kiro-cli retries it on resume.
+const runPauseResume = "update_workflow update_status paused, then running, nodeId omitted"
+
 // stepEnd is how the launching agent ends a paused step; kiro-cli refuses update_status on a step that is not paused.
 const stepEnd = "update_workflow update_status completed or failed and its nodeId"
 
@@ -1284,7 +1287,7 @@ var stateNext = map[workflow.HealthState]string{
 	workflow.HealthWaitingOnParent: "Answer it with " + stepAnswer + ", or end the step with " + stepEnd + ".",
 	workflow.HealthWaitingOnPerson: "A person answers it, in the Run tab or on the request's card; tell the user it waits.",
 	workflow.HealthHung: "Read the step's tail; if its open call is stuck, pause then resume the run " +
-		"(update_workflow update_status paused, then running, nodeId omitted), which retries the step; the pause also " +
+		"(" + runPauseResume + "), which retries the step; the pause also " +
 		"cancels every other step's in-flight turn, which goes on when the run resumes, and rolls back no work already " +
 		"done. Or stop the run (update_status aborted).",
 	workflow.HealthUnknown: "Read the run with inspect_workflow; if kiro-cli no longer has it, start it again with run_workflow.",
@@ -1319,7 +1322,7 @@ func nextOf(r *attnRun, h *workflow.RunHealth) map[string]string {
 		}
 	}
 	if h.Lead < 0 && h.State == workflow.HealthEnginePaused {
-		put("", enginePausedNext(r))
+		put("", enginePausedNext(r, h.Status))
 	} else if h.Lead < 0 {
 		put("", stateNext[h.State])
 	}
@@ -1329,7 +1332,7 @@ func nextOf(r *attnRun, h *workflow.RunHealth) map[string]string {
 		case st.Grade != "":
 			put(st.PathKey, gradeNext(r, st.PathKey))
 		case st.State == workflow.HealthEnginePaused && st.Stalled:
-			put(st.PathKey, enginePausedNext(r))
+			put(st.PathKey, enginePausedNext(r, h.Status))
 		case st.State == workflow.HealthEnginePaused:
 			put(st.PathKey, branchPausedNext)
 		case !st.Blocked || st.State == workflow.HealthPaused: // A paused step is resumed, not answered.
@@ -1358,9 +1361,21 @@ func gradeNext(r *attnRun, path string) string {
 	return stepEmptyAnswerNoteText(r.in.workflowID, r.name, path, g.sessionID, false)
 }
 
-// enginePausedNext is a run-level engine pause's next move, and a stalled throttled step's. stopThrottled is lost on a restart, so a stop is also read
-// as throttled from the pause the cell holds.
-func enginePausedNext(r *attnRun) string {
+// stalledBranchNext is a stalled throttled step's next move while its run runs: only a pause and a resume move it.
+const stalledBranchNext = "No sibling is progressing: pause then resume the run (" + runPauseResume + "), which retries " +
+	"the step; the pause interrupts every sibling's in-flight turn, which goes on when the run resumes. Or end the step " +
+	"now with " + stepEndHeld + "."
+
+// enginePausedNext is the next move of an engine pause, the run's own or a stalled throttled step's, by the run's
+// status. stopThrottled is lost on a restart, so a stop is also read as throttled from the pause the cell holds.
+func enginePausedNext(r *attnRun, status string) string {
+	if status == string(marotte.RunStatusRunning) {
+		if !r.stoppedAt.IsZero() {
+			return "marotte stopped resuming the run on its own: it kept pausing with no progress between resumes. " +
+				stalledBranchNext
+		}
+		return stalledBranchNext
+	}
 	if !r.stoppedAt.IsZero() {
 		s := r.in.reply.State
 		throttled := r.stopThrottled || (s != nil && workflow.ThrottleCode(s.Pause.DetailCode))
