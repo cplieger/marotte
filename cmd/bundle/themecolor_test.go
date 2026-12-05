@@ -83,6 +83,29 @@ func TestThemeColors_StaticCopiesMatchToken(t *testing.T) {
 	}
 }
 
+func TestBundleScripts_InjectsTheThemeColorsIntoTheApp(t *testing.T) {
+	dir := stageScripts(t, "self.onconnect = () => {};\n")
+	writeSource(t, dir, "app.ts", "declare const __THEME_COLOR_DARK__: string;\n"+
+		"declare const __THEME_COLOR_LIGHT__: string;\n"+
+		"document.title = __THEME_COLOR_DARK__ + __THEME_COLOR_LIGHT__;\n")
+
+	if _, err := bundleScripts(themeColors{Dark: "#123456", Light: "#abcdef"}); err != nil {
+		t.Fatalf("bundleScripts() = %v", err)
+	}
+	code, err := os.ReadFile(filepath.Join(dir, outDir, "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"#123456", "#abcdef"} {
+		if !strings.Contains(string(code), want) {
+			t.Errorf("static/app.js lacks %s:\n%s", want, code)
+		}
+	}
+	if strings.Contains(string(code), "__THEME_COLOR_") {
+		t.Errorf("static/app.js still names a theme-color define:\n%s", code)
+	}
+}
+
 func TestBundlePrepaint_InjectsTheThemeColors(t *testing.T) {
 	dir := t.TempDir()
 	for _, d := range []string{filepath.Join(dir, srcDir), filepath.Join(dir, outDir)} {

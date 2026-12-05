@@ -48,7 +48,7 @@ describe("index.html loads /prepaint.js before first paint", () => {
     expect(meta?.parentElement?.tagName).toBe("HEAD");
     expect(meta?.hasAttribute("media")).toBe(false);
     if (meta === undefined || script === null) {
-      return;
+      throw new Error("index.html lacks the theme-color meta or /prepaint.js");
     }
     expect(meta.compareDocumentPosition(script) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
