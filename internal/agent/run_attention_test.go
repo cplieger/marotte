@@ -615,6 +615,42 @@ func TestRunAttention_AThrottledBranch(t *testing.T) {
 		wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthEnginePaused), "media-build", "stopped resuming")
 		wantStalledNext(t, g, "stopped resuming")
 	})
+	t.Run("stalls again after progress", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		g.after(workflow.ThrottledStuckAfter)
+		g.deliver()
+		g.awaitWakes(t, 1)
+		g.stepSays(t, branchRun, g.openStep(t, branchRun, "docs-build"), "Built the docs.")
+		readNow(t, g.h, branchRun)
+		if got := g.health(t, branchRun).State; got != workflow.HealthThrottled {
+			t.Fatalf("after a sibling's output the run reads %q, want throttled", got)
+		}
+		g.after(workflow.ThrottledStuckAfter)
+		g.deliver()
+		wakes := g.awaitWakes(t, 2)
+		if len(wakes) != 2 {
+			t.Fatalf("c1 got %d wakes, want a second for the second stall: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[1], branchRun, stateWords(workflow.HealthEnginePaused), "no progress")
+	})
+	t.Run("stopped after the ceiling", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		g.after(workflow.ThrottledStuckAfter)
+		g.deliver()
+		g.awaitWakes(t, 1)
+		if err := g.h.runs.leaseStore().SetAutoResumeStoppedAt(t.Context(), branchRun, g.clk.now()); err != nil {
+			t.Fatalf("Setup: record the stop: %v", err)
+		}
+		g.h.runs.attention.recompute(branchRun)
+		g.deliver()
+		wakes := g.awaitWakes(t, 2)
+		if len(wakes) != 2 {
+			t.Fatalf("c1 got %d wakes, want a second for the stop: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[1], branchRun, stateWords(workflow.HealthEnginePaused), "stopped resuming")
+	})
 	t.Run("then another state", func(t *testing.T) {
 		g := newAttnRig(t, nil)
 		g.throttledBranch(t)

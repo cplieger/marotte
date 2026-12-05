@@ -126,22 +126,29 @@ const DefaultHungAfter = 35 * time.Minute
 const ThrottledStuckAfter = 50 * time.Minute
 
 // stalled reports whether the run has shown no progress for ThrottledStuckAfter since a throttle pause at pausedAt
-// or the newest step activity after it, so a branch held while its siblings work is not stalled; why gives no age
-// when nothing dates the pause, since now.Sub of a zero time saturates.
-func stalled(f *HealthFacts, pausedAt, now time.Time) (why string, ok bool) {
+// or the newest step activity after it, so a branch held while its siblings work is not stalled; key names that
+// progress time, so a later stall after new progress is a new notice. why gives no age when nothing dates the pause,
+// since now.Sub of a zero time saturates.
+func stalled(f *HealthFacts, pausedAt, now time.Time) (why, key string, ok bool) {
 	last := pausedAt
 	for _, st := range f.Steps {
 		if st.LastAt.After(last) {
 			last = st.LastAt
 		}
 	}
+	key = "\x00stall " + stamp(last)
 	switch d := now.Sub(last); {
 	case last.IsZero():
-		return "the run has shown no progress since its pause, whose time was not recorded", true
+		return "the run has shown no progress since its pause, whose time was not recorded", key, true
 	case d >= ThrottledStuckAfter:
-		return "the run has shown no progress for " + strconv.Itoa(int(d/time.Minute)) + " minutes", true
+		return "the run has shown no progress for " + strconv.Itoa(int(d/time.Minute)) + " minutes", key, true
 	}
-	return "", false
+	return "", "", false
+}
+
+// stopKey keys marotte's stop of a run's automatic resumes, so a give-up after a delivered notice is a new one.
+func stopKey(f *HealthFacts) string {
+	return "\x00stop " + stamp(f.AutoResumeStoppedAt)
 }
 
 // StepHealth is one step's state. Key is the discriminator of the state entry: it changes only with a new
@@ -284,8 +291,12 @@ func pauseRecordState(s *State, f *HealthFacts, h *RunHealth, now time.Time) boo
 	case p.HasDetail:
 		h.Why, h.Key = detailWhy(p, f), p.DetailAt
 		h.Since = parseTime(p.DetailAt)
-		if why, ok := stalled(f, h.Since, now); ok && throttleRecord(p) && f.AutoResumeStoppedAt.IsZero() {
+		switch why, key, ok := stalled(f, h.Since, now); {
+		case !f.AutoResumeStoppedAt.IsZero():
+			h.Key += stopKey(f)
+		case ok && throttleRecord(p):
 			h.Why += "; " + why
+			h.Key += key
 		}
 	case !f.AutoResumeStoppedAt.IsZero():
 		h.Why = "marotte stopped resuming it: it kept pausing with no progress between resumes"
@@ -317,7 +328,7 @@ func pausedState(s *State, f *HealthFacts, h *RunHealth, throttled bool) {
 // throttledRun reports a paused run whose own record is a model throttle, while marotte has not stopped resuming it
 // and the run shows progress within ThrottledStuckAfter; it reads throttled unless a step state outranks it.
 func throttledRun(s *State, f *HealthFacts, now time.Time) bool {
-	_, stuck := stalled(f, parseTime(s.Pause.DetailAt), now)
+	_, _, stuck := stalled(f, parseTime(s.Pause.DetailAt), now)
 	return throttleRecord(&s.Pause) && f.AutoResumeStoppedAt.IsZero() && !stuck
 }
 
@@ -423,11 +434,13 @@ func (c *stepClassifier) throttledStep(st *StepHealth, facts *StepFacts) {
 	if !facts.Throttle {
 		return
 	}
-	switch why, stuck := stalled(c.f, facts.PausedAt, c.now); {
+	switch why, key, stuck := stalled(c.f, facts.PausedAt, c.now); {
 	case !c.f.AutoResumeStoppedAt.IsZero():
 		st.Why += "; marotte stopped resuming it: it kept pausing with no progress between resumes"
+		st.Key += stopKey(c.f)
 	case stuck:
 		st.Why += "; " + why
+		st.Key += key
 	default:
 		st.State = HealthThrottled
 		return
