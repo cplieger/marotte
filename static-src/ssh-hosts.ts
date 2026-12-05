@@ -34,6 +34,8 @@ import type {
   SSHProblem,
   SSHRefusal,
   SSHScan,
+  SSHVerification,
+  SSHVerificationReason,
   SSHView,
 } from "./wire/types.gen.js";
 
@@ -793,6 +795,22 @@ function editHost(h: SSHHost): void {
   input("ssh-host-hostname")?.focus();
 }
 
+const VERIFICATION_REASON: Record<SSHVerificationReason, string> = {
+  interference: "another config line wins",
+  unreadable: "a file marotte cannot read",
+  unevaluated: "ssh could not evaluate the config",
+};
+
+// verificationLine is the words under the form for a published Save ssh was not seen to use, or null when it was.
+function verificationLine(v: SSHVerification): string | null {
+  if (v.state === "verified") {
+    return null;
+  }
+  const where = v.file === undefined ? "" : ` in ${v.file}`;
+  const why = v.reason === undefined ? "unknown reason" : VERIFICATION_REASON[v.reason];
+  return `Saved, but marotte could not confirm ssh uses it: ${why}${where}.`;
+}
+
 async function submitHost(form: HTMLFormElement): Promise<void> {
   const value = (id: string): string => (input(id) ?? select(id))?.value ?? "";
   const o = await saveHost.dispatch({
@@ -808,7 +826,11 @@ async function submitHost(form: HTMLFormElement): Promise<void> {
   }).outcome;
   if (o.status === "success") {
     resetHostForm();
-    apply(o.value);
+    apply(o.value.view);
+    const line = verificationLine(o.value.verification);
+    if (line !== null) {
+      hostForm?.setError(line);
+    }
   } else if (o.status === "error") {
     const failure = sshFailureOf(o.error);
     const f = failureLine(failure, o.error, "Could not save the host.");

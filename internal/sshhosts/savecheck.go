@@ -93,6 +93,33 @@ func (s *Service) checkProposed(ctx context.Context, h *Host, managed, t []byte)
 	return &includeError{Err: errIncludeMissing, Cause: errThirdMapping, Step: stepNone}
 }
 
+// verifySaved is Save step 5: the published tree, walked again, must map h's alias to h.
+func (s *Service) verifySaved(ctx context.Context, h *Host) Verification {
+	snap, g, err := s.evalTree(ctx, nil, h.Alias)
+	if ur, ok := errors.AsType[*unreadableFileError](err); ok {
+		return Verification{State: VerificationUnverified, File: ur.File, Reason: VerificationUnreadable}
+	}
+	if un, ok := errors.AsType[*unsupportedError](err); ok {
+		return Verification{State: VerificationUnverified, File: un.File, Reason: VerificationUnreadable}
+	}
+	if err != nil {
+		s.logger.Warn("ssh: could not evaluate the saved host", "alias", h.Alias, "error", err)
+		return Verification{State: VerificationUnverified, Reason: VerificationUnevaluated}
+	}
+	var file string
+	winner := func(kw string) string {
+		f := snap.winnerFile(h.Alias, kw, s.dir)
+		if file == "" {
+			file = f
+		}
+		return f
+	}
+	if len(mappingMismatches(h, g, filepath.Dir(s.dir), winner)) > 0 {
+		return Verification{State: VerificationUnverified, File: file, Reason: VerificationInterference}
+	}
+	return Verification{State: VerificationVerified}
+}
+
 // mappingKeywords are the -G keywords the mapping rule compares, besides the identityfile list.
 var mappingKeywords = []string{kwHostName, kwUser, kwPort, "identitiesonly", "identityagent", "proxyjump"}
 

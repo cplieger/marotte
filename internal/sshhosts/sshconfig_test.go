@@ -92,7 +92,8 @@ func TestSaveRoundTripsThroughList(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	v, err := s.SaveHost(t.Context(), web1())
+	sv, err := s.SaveHost(t.Context(), web1())
+	v := sv.View
 	if err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
@@ -118,7 +119,8 @@ func TestSaveCanonicalisesHostName(t *testing.T) {
 	plantKeyFiles(t, dir, "web1_ed25519")
 	in := web1()
 	in.HostName = "Web1.Example.COM"
-	v, err := s.SaveHost(t.Context(), in)
+	sv, err := s.SaveHost(t.Context(), in)
+	v := sv.View
 	if err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
@@ -480,7 +482,8 @@ func TestReplaceEditsInPlace(t *testing.T) {
 	in := web1()
 	in.Replace, in.Revision = true, revisionOf(t, s, "web1")
 	in.User = "ops"
-	v, err := s.SaveHost(t.Context(), in)
+	sv, err := s.SaveHost(t.Context(), in)
+	v := sv.View
 	if err != nil {
 		t.Fatalf("replace: %v", err)
 	}
@@ -578,7 +581,8 @@ func TestSaveAcceptsHandWrittenJump(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  HostName 192.168.1.77\n", 0o600)
 	in := web1()
 	in.ProxyJump = "borgcube"
-	v, err := s.SaveHost(t.Context(), in)
+	sv, err := s.SaveHost(t.Context(), in)
+	v := sv.View
 	if err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}

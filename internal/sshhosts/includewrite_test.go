@@ -447,7 +447,8 @@ func TestDisplacedFullReportedUntilAdmitted(t *testing.T) {
 	in := web1()
 	in.Replace = false
 	in.Alias = "web2"
-	v, err = s.SaveHost(t.Context(), in)
+	sv, err := s.SaveHost(t.Context(), in)
+	v = sv.View
 	if err != nil {
 		t.Fatalf("second save after deleting a slot: %v", err)
 	}

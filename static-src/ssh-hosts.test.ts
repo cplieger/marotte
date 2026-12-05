@@ -258,6 +258,45 @@ describe("key status and storage", () => {
   });
 });
 
+describe("a save ssh may not use", () => {
+  async function saveVerified(verification: unknown): Promise<void> {
+    await load({ keys: [key()] });
+    on("POST", "/api/ssh/hosts", () => ({
+      status: 200,
+      body: { view: { keys: [key()], hosts: [host()], problems: [] }, verification },
+    }));
+    fill($("#ssh-host-alias") as HTMLInputElement, "web1");
+    fill($("#ssh-host-hostname") as HTMLInputElement, "10.0.0.5");
+    fill($("#ssh-host-user") as HTMLInputElement, "deploy");
+    ($("#ssh-host-form") as HTMLFormElement).requestSubmit();
+    await settle();
+  }
+
+  it("says the save is published but unconfirmed, with the reason and the file", async () => {
+    await saveVerified({
+      state: "unverified",
+      file: "config.d/00-new.conf",
+      reason: "interference",
+    });
+    expect($("#ssh-host-error").textContent).toBe(
+      "Saved, but marotte could not confirm ssh uses it: another config line wins in config.d/00-new.conf.",
+    );
+    expect(document.querySelector("#ssh-hosts-list [data-alias='web1']")).not.toBeNull();
+  });
+
+  it("names an unreadable file", async () => {
+    await saveVerified({ state: "unverified", file: "config.d/zz.conf", reason: "unreadable" });
+    expect($("#ssh-host-error").textContent).toBe(
+      "Saved, but marotte could not confirm ssh uses it: a file marotte cannot read in config.d/zz.conf.",
+    );
+  });
+
+  it("says nothing more for a verified save", async () => {
+    await saveVerified({ state: "verified" });
+    expect($("#ssh-host-error").textContent).toBe("");
+  });
+});
+
 describe("the Include write's answers", () => {
   async function saveAnswering(status: number, body: unknown): Promise<string> {
     await load({ keys: [key()] });
@@ -515,7 +554,10 @@ describe("the host form", () => {
     await load({ keys: [key()], hosts: [BORGCUBE] });
     on("POST", "/api/ssh/hosts", () => ({
       status: 200,
-      body: { keys: [key()], hosts: [host(), BORGCUBE], problems: [] },
+      body: {
+        view: { keys: [key()], hosts: [host(), BORGCUBE], problems: [] },
+        verification: { state: "verified" },
+      },
     }));
     fill($("#ssh-host-alias") as HTMLInputElement, "web1");
     fill($("#ssh-host-hostname") as HTMLInputElement, "10.0.0.5");
@@ -573,7 +615,10 @@ describe("the host form", () => {
 
     on("POST", "/api/ssh/hosts", () => ({
       status: 200,
-      body: { keys: [key()], hosts: [host({ user: "ops", port: 2222 })], problems: [] },
+      body: {
+        view: { keys: [key()], hosts: [host({ user: "ops", port: 2222 })], problems: [] },
+        verification: { state: "verified" },
+      },
     }));
     fill($("#ssh-host-user") as HTMLInputElement, "ops");
     ($("#ssh-host-form") as HTMLFormElement).requestSubmit();

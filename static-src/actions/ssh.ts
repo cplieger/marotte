@@ -8,8 +8,8 @@ import {
   decodeSSHCheck,
   decodeSSHKey,
   decodeSSHRefusal,
+  decodeSSHSave,
   decodeSSHScan,
-  decodeSSHView,
 } from "../wire/decoders.gen.js";
 import type {
   SSHCheck,
@@ -17,8 +17,8 @@ import type {
   SSHHostInput,
   SSHKey,
   SSHRefusal,
+  SSHSave,
   SSHScan,
-  SSHView,
 } from "../wire/types.gen.js";
 
 /** What a failed /api/ssh dispatch carries beyond its message: a 400's fields, or a coded refusal. */
@@ -107,11 +107,11 @@ export const createKey = apiAction<CreateKeyArgs, SSHKey>({
   error: false,
 });
 
-export const saveHost = apiAction<SSHHostInput, SSHView>({
+export const saveHost = apiAction<SSHHostInput, SSHSave>({
   name: "ssh.save_host",
   effect: "write",
   request: (input) => ({ method: "POST", path: "/api/ssh/hosts", body: input }),
-  decode: (data) => decodeSSHView(data),
+  decode: (data) => decodeSSHSave(data),
   decodeError: decodeFailure,
   error: false,
 });

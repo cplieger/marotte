@@ -103,6 +103,8 @@ type Config struct {
 	fs fsx
 	// system is the system ssh_config the walk reads, systemConfig by default; tests name a fixture.
 	system string
+	// afterPublish runs between a Save's publication and its verification, in tests.
+	afterPublish func()
 	// nss defaults to processNSS().
 	nss nssFiles
 }
@@ -113,8 +115,10 @@ type Service struct {
 	fs       fsx
 	logger   *slog.Logger
 	onChange func(context.Context)
-	d        *Dir
-	priv     *privDir
+	// afterPublish is Config.afterPublish, a no-op by default.
+	afterPublish func()
+	d            *Dir
+	priv         *privDir
 	// keyCache is each pair's derived status, keyed by both halves' identity.
 	keyCache map[statusCacheKey]KeyStatus
 	// displacedFull is the slot usage the last Include write refused at the Bound, until one is admitted.
@@ -164,6 +168,10 @@ func New(cfg *Config) (*Service, error) {
 	s := &Service{
 		d: cfg.Dir, priv: priv, fs: fsys, dir: cfg.Dir.Path, logger: logger, onChange: onChange, runner: runner,
 		keyCache: map[statusCacheKey]KeyStatus{}, system: cfg.system, nss: cfg.nss, uid: os.Getuid(),
+		afterPublish: cfg.afterPublish,
+	}
+	if s.afterPublish == nil {
+		s.afterPublish = func() {}
 	}
 	if s.system == "" {
 		s.system = systemConfig
@@ -296,9 +304,9 @@ func (s *Service) list(ctx context.Context) (View, error) {
 }
 
 // SaveHost adds in as a managed host, or with in.Replace changes the managed host of that alias whose stored block
-// has in.Revision, and returns the new View. It answers *invalidError, errAliasTaken, errHandWritten,
-// errUnknownAlias, a *hostMovedError or errConfigUnreadable.
-func (s *Service) SaveHost(ctx context.Context, in *HostInput) (View, error) {
+// has in.Revision, and returns the new View with the published tree's verification. It answers *invalidError,
+// errAliasTaken, errHandWritten, errUnknownAlias, a *hostMovedError or errConfigUnreadable.
+func (s *Service) SaveHost(ctx context.Context, in *HostInput) (Save, error) {
 	s.mu.Lock()
 	v, err := s.saveHostLocked(ctx, in)
 	s.mu.Unlock()
@@ -308,57 +316,60 @@ func (s *Service) SaveHost(ctx context.Context, in *HostInput) (View, error) {
 	return v, err
 }
 
-func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (View, error) {
+func (s *Service) saveHostLocked(ctx context.Context, in *HostInput) (Save, error) {
 	root, err := s.openRoot()
 	if err != nil {
-		return View{}, err
+		return Save{}, err
 	}
 	defer root.Close()
 	st := s.load(ctx, root)
 	if st.managedErr != nil {
-		return View{}, fmt.Errorf("%w: %s: %w", errConfigUnreadable, managedName, st.managedErr)
+		return Save{}, fmt.Errorf("%w: %s: %w", errConfigUnreadable, managedName, st.managedErr)
 	}
 	h, fields := s.checkHost(ctx, in, &st)
 	if len(fields) > 0 {
-		return View{}, &invalidError{Fields: fields}
+		return Save{}, &invalidError{Fields: fields}
 	}
 	i, err := placeHost(h.Alias, in.Replace, &st)
 	if err != nil {
-		return View{}, err
+		return Save{}, err
 	}
 	if i >= 0 && st.managed[i].Revision != in.Revision {
-		return View{}, &hostMovedError{Revision: st.managed[i].Revision}
+		return Save{}, &hostMovedError{Revision: st.managed[i].Revision}
 	}
 	if kerr := s.keyUsable(ctx, h.Key); kerr != nil {
-		return View{}, kerr
+		return Save{}, kerr
 	}
 	data, err := renderManaged(withHost(st.managed, i, &h))
 	if err != nil {
-		return View{}, err
+		return Save{}, err
 	}
 	b0, fi, err := readConfigFile(ctx, root, configName)
 	if err != nil {
-		return View{}, fmt.Errorf("%w: %s: %w", errConfigUnreadable, configName, err)
+		return Save{}, fmt.Errorf("%w: %s: %w", errConfigUnreadable, configName, err)
 	}
 	t, err := s.proposedConfig(b0)
 	if err != nil {
-		return View{}, err
+		return Save{}, err
 	}
 	needInclude := t != nil
 	if cerr := s.checkProposed(ctx, &h, data, t); cerr != nil {
-		return View{}, cerr
+		return Save{}, cerr
 	}
 	if perr := s.publishManaged(data); perr != nil {
-		return View{}, perr
+		return Save{}, perr
 	}
 	// After the publication: an Include written first could activate an older marotte.conf.
 	if needInclude {
 		if ierr := s.writeInclude(b0, fi != nil, configMode(fi)); ierr != nil {
-			return View{}, ierr
+			return Save{}, ierr
 		}
 	}
+	s.afterPublish()
+	verification := s.verifySaved(ctx, &h)
 	st = s.load(ctx, root)
-	return s.view(ctx, &st)
+	v, err := s.view(ctx, &st)
+	return Save{View: v, Verification: verification}, err
 }
 
 // proposedConfig is the config bytes T a Save publishes when b0 lacks the top Include line, or nil when it has it.

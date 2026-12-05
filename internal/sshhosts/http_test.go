@@ -109,10 +109,13 @@ func TestNoAnswerCarriesPrivateKey(t *testing.T) {
 		t.Errorf("view = %+v, want two keys and the hand-written borgcube", view)
 	}
 
-	saved := decodeAs[View](t, step(http.MethodPost, "/api/ssh/hosts", jsonBody(t, HostInput{
+	saved := decodeAs[Save](t, step(http.MethodPost, "/api/ssh/hosts", jsonBody(t, HostInput{
 		Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: managedKeyRef("web1_ed25519"), ProxyJump: "borgcube", Note: "Staging",
 	}), http.StatusOK))
-	if h := findHost(t, saved, "web1"); h.IdentityFile != dir+"/"+managedKeyRef("web1_ed25519") || h.KeyStatus != KeyUsable || h.ProxyJump != "borgcube" {
+	if saved.Verification.State != VerificationVerified {
+		t.Errorf("saved verification = %+v, want verified", saved.Verification)
+	}
+	if h := findHost(t, saved.View, "web1"); h.IdentityFile != dir+"/"+managedKeyRef("web1_ed25519") || h.KeyStatus != KeyUsable || h.ProxyJump != "borgcube" {
 		t.Errorf("saved web1 = %+v", h)
 	}
 
@@ -129,7 +132,7 @@ func TestNoAnswerCarriesPrivateKey(t *testing.T) {
 		t.Errorf("check = %+v, want ok", check)
 	}
 
-	step(http.MethodDelete, "/api/ssh/hosts/web1?revision="+findHost(t, saved, "web1").Revision, "", http.StatusNoContent)
+	step(http.MethodDelete, "/api/ssh/hosts/web1?revision="+findHost(t, saved.View, "web1").Revision, "", http.StatusNoContent)
 
 	for i, rec := range answers {
 		if got := rec.Header().Get("Cache-Control"); got != "no-store" {

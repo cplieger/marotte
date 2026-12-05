@@ -60,6 +60,42 @@ type Host struct {
 	HandWritten  bool      `json:"hand_written"`
 }
 
+// Save is a host Save's answer: the View after it and whether ssh was seen to use the saved mapping.
+type Save struct {
+	Verification Verification `json:"verification"`
+	View         View         `json:"view"`
+}
+
+// Verification is Save step 5's walk of the published tree. File is the file, relative to the SSH directory when
+// it lies there, whose value won or that could not be read.
+type Verification struct {
+	State  VerificationState  `json:"state"`
+	File   string             `json:"file,omitempty"`
+	Reason VerificationReason `json:"reason,omitempty"`
+}
+
+// VerificationState is whether the published tree maps the saved alias to the saved row.
+type VerificationState string
+
+// The VerificationState values.
+const (
+	VerificationVerified   VerificationState = "verified"
+	VerificationUnverified VerificationState = "unverified"
+)
+
+// VerificationReason is why a published Save is unverified.
+type VerificationReason string
+
+// The VerificationReason values.
+const (
+	// VerificationInterference is another config line winning a mapped field; File names it.
+	VerificationInterference VerificationReason = "interference"
+	// VerificationUnreadable is a reachable file marotte cannot read or ssh's mode rule refuses; File names it.
+	VerificationUnreadable VerificationReason = "unreadable"
+	// VerificationUnevaluated is ssh -G failing on the published tree; no File.
+	VerificationUnevaluated VerificationReason = "unevaluated"
+)
+
 // ProblemCode names why part of the SSH directory is missing from a View.
 type ProblemCode string
 

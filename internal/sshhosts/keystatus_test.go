@@ -41,7 +41,8 @@ func TestLegacyPairsListed(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "id_ed25519")
-	v, err := s.SaveHost(t.Context(), &HostInput{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "id_ed25519"})
+	sv, err := s.SaveHost(t.Context(), &HostInput{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "id_ed25519"})
+	v := sv.View
 	if err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
@@ -71,7 +72,8 @@ func TestKeyNameCollisionListedTwice(t *testing.T) {
 	if managed.Location != keyLocationManaged || legacy.Location != keyLocationLegacy || managed.Fingerprint == legacy.Fingerprint {
 		t.Errorf("managed %+v, legacy %+v: want two distinct listings", managed, legacy)
 	}
-	v, err = s.SaveHost(t.Context(), &HostInput{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: managedKeyRef("deploy")})
+	sv, err := s.SaveHost(t.Context(), &HostInput{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: managedKeyRef("deploy")})
+	v = sv.View
 	if err != nil {
 		t.Fatalf("SaveHost by ref: %v", err)
 	}
@@ -104,7 +106,8 @@ func TestUnrelatedSaveKeepsHostWithMissingKey(t *testing.T) {
 			if err := os.Rename(filepath.Join(dir, c.removed), kept); err != nil {
 				t.Fatal(err)
 			}
-			v, err := s.SaveHost(t.Context(), &HostInput{Alias: "second", HostName: "10.0.0.6", User: "deploy", Port: 22, Key: "other"})
+			sv, err := s.SaveHost(t.Context(), &HostInput{Alias: "second", HostName: "10.0.0.6", User: "deploy", Port: 22, Key: "other"})
+			v := sv.View
 			if err != nil {
 				t.Fatalf("SaveHost second: %v", err)
 			}

@@ -421,6 +421,8 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[server.KiroDocsResponse](),
 	// The /api/ssh answers, the host save body and the coded refusal.
 	wiregen.TypeRef[sshhosts.View](),
+	wiregen.TypeRef[sshhosts.Save](),
+	wiregen.TypeRef[sshhosts.Verification](),
 	wiregen.TypeRef[sshhosts.Key](),
 	wiregen.TypeRef[sshhosts.Host](),
 	wiregen.TypeRef[sshhosts.Problem](),
@@ -584,6 +586,8 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[sshhosts.CheckCode](),
 	wiregen.StringEnum[sshhosts.Reason](),
 	wiregen.StringEnum[sshhosts.KeyStatus](),
+	wiregen.StringEnum[sshhosts.VerificationState](),
+	wiregen.StringEnum[sshhosts.VerificationReason](),
 }
 
 var enumTSNames = map[string]string{
@@ -592,6 +596,7 @@ var enumTSNames = map[string]string{
 	"Anchor": "RuleAnchor",
 	// sshhosts' bare names read ambiguously in TS's one namespace.
 	"ProblemCode": "SSHProblemCode", "ScanState": "SSHScanState", "CheckCode": "SSHCheckCode", "Reason": "SSHRefusalCode", "KeyStatus": "SSHKeyStatus",
+	"VerificationState": "SSHVerificationState", "VerificationReason": "SSHVerificationReason",
 }
 
 // typeTSNames prefixes the rule and sshhosts packages' types, whose bare names read ambiguously in TypeScript's one
@@ -603,7 +608,7 @@ var typeTSNames = map[string]string{
 	"LeafEntry": "RuleLeafEntry", "OpEntry": "RuleOpEntry", "LimitBounds": "RuleLimitBounds",
 	"View": "SSHView", "Key": "SSHKey", "Host": "SSHHost", "Problem": "SSHProblem", "Scan": "SSHScan",
 	"HostKey": "SSHHostKey", "CheckResult": "SSHCheck", "HostInput": "SSHHostInput", "Refusal": "SSHRefusal",
-	"FieldError": "SSHFieldError",
+	"FieldError": "SSHFieldError", "Save": "SSHSave", "Verification": "SSHVerification",
 }
 
 // pathNameOverrides pins the snake_case path for a name whose acronym cluster

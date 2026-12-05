@@ -118,9 +118,12 @@ describe("ssh.create_key", () => {
 });
 
 describe("the other /api/ssh actions", () => {
-  it("saves a host with the whole input and decodes the view", async () => {
-    const view = { keys: [KEY], hosts: [], problems: [] };
-    answer(200, view);
+  it("saves a host with the whole input and decodes the view and its verification", async () => {
+    const saved = {
+      view: { keys: [KEY], hosts: [], problems: [] },
+      verification: { state: "verified" },
+    };
+    answer(200, saved);
     const input = {
       alias: "web1",
       hostname: "10.0.0.5",
@@ -132,7 +135,7 @@ describe("the other /api/ssh actions", () => {
       replace: false,
     };
     const o = await saveHost.dispatch(input).outcome;
-    expect(o).toMatchObject({ status: "success", value: view });
+    expect(o).toMatchObject({ status: "success", value: saved });
     expect(sent()).toEqual({ url: "/api/ssh/hosts", method: "POST", body: input });
   });
 

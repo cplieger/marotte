@@ -142,6 +142,10 @@ export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | 
 
 export type SSHScanState = "new" | "pinned" | "changed" | "revoked" | "unreachable";
 
+export type SSHVerificationReason = "interference" | "unreadable" | "unevaluated";
+
+export type SSHVerificationState = "verified" | "unverified";
+
 export type SafetyStatus = "idle" | "formalizing" | "evaluating" | "blocked" | "error";
 
 export type SegmentKind = "content" | "reasoning" | "tool_title" | "tool_diff" | "tool_denial" | "tool_input" | "tool_output" | "steer" | "prompt" | "plan" | "attachment" | "turn_failure" | "wake";
@@ -4725,6 +4729,12 @@ export interface SSHRefusal {
   line?: number;
 }
 
+/** Save is a host Save's answer: the View after it and whether ssh was seen to use the saved mapping. */
+export interface SSHSave {
+  verification: SSHVerification;
+  view: SSHView;
+}
+
 /** Scan is the host keys one alias presented. HostPattern is the name ssh looks the host up by in known_hosts. */
 export interface SSHScan {
   state: SSHScanState;
@@ -4732,6 +4742,16 @@ export interface SSHScan {
   /** Detail is ssh's last stderr line when no key was read. */
   detail: string;
   keys: SSHHostKey[];
+}
+
+/**
+ * Verification is Save step 5's walk of the published tree. File is the file, relative to the SSH directory when
+ * it lies there, whose value won or that could not be read.
+ */
+export interface SSHVerification {
+  state: SSHVerificationState;
+  file?: string;
+  reason?: SSHVerificationReason;
 }
 
 /** View is everything Settings → Integrations → SSH hosts shows. No field carries private key bytes. */
