@@ -22,7 +22,15 @@ export function liftResumeOverScrollbars(scroller: HTMLElement, btn: HTMLElement
     frame ||= requestAnimationFrame(place);
   };
   scroller.addEventListener("scroll", queue, { passive: true });
+  window.addEventListener("resize", queue, { passive: true });
   new MutationObserver(queue).observe(btn, { attributes: true, attributeFilter: ["class"] });
+  // A block growing or rendering under a parked reader moves its bar without a scroll.
+  new MutationObserver(queue).observe(scroller, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
+  queue();
 }
 
 /** How far `btn` must rise to clear the highest scrollbar band it covers; 0 while hidden or covering none. */
@@ -34,7 +42,6 @@ function liftFor(scroller: HTMLElement, btn: HTMLElement, lifted: number): numbe
   // The rect carries the current lift; the bands are judged against the resting box.
   const top = r.top + lifted;
   const bottom = r.bottom + lifted;
-  const gap = parseFloat(getComputedStyle(btn).getPropertyValue("--sp-2")) || 0;
   let lift = 0;
   for (const el of scroller.querySelectorAll<HTMLElement>(SCROLLERS)) {
     if (el.scrollWidth <= el.clientWidth) {
@@ -51,8 +58,19 @@ function liftFor(scroller: HTMLElement, btn: HTMLElement, lifted: number): numbe
     const barBottom = e.bottom - borderEnd;
     const barTop = barBottom - bar;
     if (barTop < bottom && barBottom > top && e.left < r.right && e.right > r.left) {
-      lift = Math.max(lift, bottom - barTop + gap);
+      lift = Math.max(lift, bottom - barTop + spacing());
     }
   }
   return lift;
+}
+
+/** `--sp-2` as a used length: an unregistered custom property computes to its specified text ("0.5rem"). Measured
+ *  on the body, outside every observed scroller, so the probe queues no recompute. */
+function spacing(): number {
+  const probe = document.createElement("span");
+  probe.style.cssText = "position:absolute;visibility:hidden;inline-size:var(--sp-2)";
+  document.body.appendChild(probe);
+  const px = probe.getBoundingClientRect().width;
+  probe.remove();
+  return px;
 }

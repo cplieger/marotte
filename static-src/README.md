@@ -40,6 +40,9 @@ Six vitest projects, and the DEFAULT is the browser (the sixth, `e2e-sse`, runs 
   its own, so the real mouse it moves (a `userEvent` click or hover) reaches no
   later file: once a real mouse event reaches a page, Chromium keeps tracking
   hover there, which changes when layout runs in every file after it.
+- **browser-scrollbars**: the `*.scrollbars.test.ts` suffix, for a test that
+  needs scrollbars that take layout and the pointer: the same Chromium without
+  Playwright's `--hide-scrollbars`.
 - **browser-align-dpr2**: `text-alignment.test.ts` again in Chromium at a real
   device scale of 2, where Chromium rounds text metrics to device pixels and
   some rows are off only there. `ALIGN_ENGINES=1` adds WebKit at 1 and 2.
