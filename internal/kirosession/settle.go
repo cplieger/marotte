@@ -158,7 +158,11 @@ type settler struct {
 	visited map[int]bool
 	// bumped counts the floor generation bumps this settler made per bucket.
 	bumped map[string]uint64
-	held   []Row
+	// synced names the objects whose move this settler saw land with both parents synced.
+	synced map[int]bool
+	// cliNames is sessions/cli's listing, sorted, read by the settler's first sidecarSet.
+	cliNames []string
+	held     []Row
 	// pending is set while a step of the run is still owed: a copy retains it, its references cannot be read, or a
 	// fault stopped its move.
 	pending bool
@@ -179,7 +183,7 @@ func (r *Reaper) settleEntry(name string, rep *SettleReport) error {
 func (r *Reaper) newSettler(e *Entry, rep *SettleReport) *settler {
 	return &settler{
 		r: r, e: e, rep: rep, dirs: map[string]*Dir{}, parked: map[int]bool{}, visited: map[int]bool{},
-		bumped: map[string]uint64{},
+		bumped: map[string]uint64{}, synced: map[int]bool{},
 	}
 }
 
@@ -493,11 +497,13 @@ func (s *settler) byPresence(n int, o *Object, src, trash *Dir, at, tat presence
 }
 
 // landed finishes an intent whose move reached the trash name: both parents are synced before the check is
-// trusted, since the remover may have stopped on a failed sync.
+// trusted, since the remover may have stopped on a failed sync, unless this settler saw the move land synced.
 func (s *settler) landed(n int, o *Object, src, trash *Dir) error {
-	if err := syncDirs(src, trash); err != nil {
-		s.fault(n, "run retention: the disk did not confirm a change; stopping this removal", err)
-		return nil
+	if !s.synced[n] {
+		if err := syncDirs(src, trash); err != nil {
+			s.fault(n, "run retention: the disk did not confirm a change; stopping this removal", err)
+			return nil
+		}
 	}
 	v := s.check(n, o, trash, trashName(s.e.Name, n))
 	switch v {
@@ -527,6 +533,7 @@ func (s *settler) retry(n int, o *Object, src, trash *Dir) error {
 	if err != nil {
 		return err
 	}
+	s.synced[n] = true
 	return s.landed(n, o, src, trash)
 }
 

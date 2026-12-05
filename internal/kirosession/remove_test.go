@@ -203,6 +203,95 @@ func TestRemoveFinishedRun_RemovesTheSidecarsOfMovedFolders(t *testing.T) {
 	}
 }
 
+// TestRemoveFinishedRun_SyncsEachMoveOnce counts the directory syncs of a removal's moves: each source parent is
+// synced once by the move that left it, never again by the check that follows a move this process saw land.
+func TestRemoveFinishedRun_SyncsEachMoveOnce(t *testing.T) {
+	_, sessions := store(t)
+	runDir := writeRun(t, sessions, testWorkspace, fixtureRun{
+		id: "wf_a", bucket: "b1", status: "completed", ended: longAgo, steps: []string{"sess_s1", "sess_s2"},
+	})
+	r := testReaper(t, sessions, testWorkspace)
+	var mu sync.Mutex
+	syncs := map[string]int{}
+	prev := fsync
+	fsync = func(fd int) error {
+		if p, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd)); err == nil {
+			mu.Lock()
+			syncs[p]++
+			mu.Unlock()
+		}
+		return prev(fd)
+	}
+	t.Cleanup(func() { fsync = prev })
+
+	if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); err != nil {
+		t.Fatalf("RemoveFinishedRun() error = %v", err)
+	}
+	for dir, want := range map[string]int{
+		filepath.Join(sessions, "steps"): 2, filepath.Join(sessions, "cli"): 2, filepath.Dir(runDir): 1,
+	} {
+		if got := syncs[dir]; got != want {
+			t.Errorf("%s synced %d times; want %d, one per object moved out of it", dir, got, want)
+		}
+	}
+}
+
+// TestRemoveFinishedRun_AnUnsyncedRunMoveIsSyncedBeforeMoved: a run-dir move that landed while its parent's sync
+// failed is not recorded moved until a later sync of that parent succeeds.
+func TestRemoveFinishedRun_AnUnsyncedRunMoveIsSyncedBeforeMoved(t *testing.T) {
+	_, sessions := store(t)
+	runDir := writeRun(t, sessions, testWorkspace, fixtureRun{
+		id: "wf_a", bucket: "b1", status: "completed", ended: longAgo, steps: []string{"sess_s1"},
+	})
+	r := testReaper(t, sessions, testWorkspace)
+	failSyncOf(t, filepath.Dir(runDir))
+
+	_, _ = r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
+	for _, row := range journalOps(t, sessions) {
+		if row.Op == opMoved && row.N == runIntentN {
+			t.Fatal("the run dir was recorded moved while its parent's sync kept failing")
+		}
+	}
+}
+
+// TestRemoveFinishedRun_ListsSessionsCLIOnce counts a removal's listings of sessions/cli: one for the run, however
+// many steps it moves, and every moved step's sidecars still go, a same-prefix session's stay.
+func TestRemoveFinishedRun_ListsSessionsCLIOnce(t *testing.T) {
+	_, sessions := store(t)
+	writeRun(t, sessions, testWorkspace, fixtureRun{
+		id: "wf_a", bucket: "b1", status: "completed", ended: longAgo,
+		steps: []string{"sess_s1", "sess_s2", "sess_s3"},
+	})
+	writeFile(t, filepath.Join(sessions, "cli", "sess_s1.json"), "{}")
+	writeFile(t, filepath.Join(sessions, "cli", "sess_s10.history"), "x")
+	r := testReaper(t, sessions, testWorkspace)
+	cli := filepath.Join(sessions, "cli")
+	listings := 0
+	prev := listNames
+	listNames = func(d *Dir) ([]string, error) {
+		if d.path == cli {
+			listings++
+		}
+		return prev(d)
+	}
+	t.Cleanup(func() { listNames = prev })
+
+	if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); err != nil {
+		t.Fatalf("RemoveFinishedRun() error = %v", err)
+	}
+	if listings != 1 {
+		t.Errorf("sessions/cli listed %d times; want once for the removal's 3 steps", listings)
+	}
+	for _, name := range []string{"sess_s1.history", "sess_s1.json", "sess_s2.history", "sess_s3.history"} {
+		if exists(t, filepath.Join(cli, name)) {
+			t.Errorf("%s stayed; want every moved step's sidecar gone", name)
+		}
+	}
+	if !exists(t, filepath.Join(cli, "sess_s10.history")) {
+		t.Error("sess_s10.history went with sess_s1; want only a step's own sidecars")
+	}
+}
+
 func TestRemoveFinishedRun_SessionsJSONAbsentOrUnreadable(t *testing.T) {
 	for _, tc := range []struct {
 		name, list string

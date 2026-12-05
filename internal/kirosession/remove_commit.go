@@ -227,6 +227,7 @@ func (s *settler) moveRuns(d *decision, hs []locHandle) error {
 		if err != nil && !errors.Is(err, ErrMovedUnsynced) {
 			return s.notMoved(i, d, err)
 		}
+		s.synced[n] = err == nil
 	}
 	return nil
 }

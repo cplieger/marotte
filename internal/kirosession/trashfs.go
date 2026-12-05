@@ -58,12 +58,14 @@ var (
 )
 
 // fsync and linkat are seams so a test can fail a sync or a link; mountOf is one so a test can place a folder on another
-// mount where mount(2) is refused; bootNow is one so a test can advance CLOCK_BOOTTIME.
+// mount where mount(2) is refused; bootNow is one so a test can advance CLOCK_BOOTTIME; listNames is one so a test
+// can count a directory's listings.
 var (
-	fsync   = unix.Fsync
-	linkat  = unix.Linkat
-	mountOf = mountID
-	bootNow = bootTime
+	fsync     = unix.Fsync
+	linkat    = unix.Linkat
+	mountOf   = mountID
+	bootNow   = bootTime
+	listNames = listNamesAt
 )
 
 // crashAt names the operation after which a crash test's child process ends by SIGKILL; empty outside those tests.
@@ -696,9 +698,9 @@ func freeChildren(parent *Dir, name string) error {
 	return nil
 }
 
-// listNames reads d's entries through a fresh open of ".": a dup(2) shares d's directory offset, so a second
+// listNamesAt reads d's entries through a fresh open of ".": a dup(2) shares d's directory offset, so a second
 // listing through one would start at the end and see nothing.
-func listNames(d *Dir) ([]string, error) {
+func listNamesAt(d *Dir) ([]string, error) {
 	fd, err := unix.Openat(d.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, &fs.PathError{Op: opOpenat, Path: d.path, Err: err}

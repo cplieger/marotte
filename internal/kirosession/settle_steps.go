@@ -3,6 +3,7 @@ package kirosession
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -142,17 +143,30 @@ func (s *settler) hasStep(dir, id string) bool {
 	return false
 }
 
-// sidecarSet answers the regular files in sessions/cli named for session id, as they are now.
+// sidecarSet answers the regular files in sessions/cli named for session id, each stamped as it is now. sessions/cli
+// holds a file or more per session, so the settler lists it once and searches the sorted names: a listing per step
+// costs a removal its steps times the store's sessions. A sidecar created after the listing stays, as one created
+// after the intent would.
 func (s *settler) sidecarSet(id string) ([]Sidecar, error) {
 	cli, err := s.walk(baseHome, storeDirName+"/"+cliDirName)
 	if cli == nil || err != nil {
 		return nil, err
 	}
-	names, err := listNames(cli)
-	if err != nil {
-		return nil, err
+	if s.cliNames == nil {
+		names, lerr := listNames(cli)
+		if lerr != nil {
+			return nil, lerr
+		}
+		slices.Sort(names)
+		s.cliNames = names
 	}
-	return cliStamps(cli, id, names)
+	prefix := id + "."
+	i, _ := slices.BinarySearch(s.cliNames, prefix)
+	j := i
+	for j < len(s.cliNames) && strings.HasPrefix(s.cliNames[j], prefix) {
+		j++
+	}
+	return cliStamps(cli, id, s.cliNames[i:j])
 }
 
 // sidecarIntents records an object for each sidecar a decided step's or folder's intent names and no row records
