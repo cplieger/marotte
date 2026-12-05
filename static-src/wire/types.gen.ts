@@ -136,6 +136,8 @@ export type SSHCheckCode = "ok" | "auth_refused" | "host_key_unknown" | "host_ke
 
 export type SSHKeyStatus = "usable" | "missing" | "mismatched" | "unreadable";
 
+export type SSHMappingState = "verified" | "overridden" | "unverified";
+
 export type SSHProblemCode = "config_unreadable" | "managed_block_skipped" | "recovery_needed" | "key_storage_unsupported" | "displaced_full";
 
 export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "host_moved" | "remove_unverified" | "key_exists" | "key_storage_unsupported" | "key_write_failed" | "key_write_uncertain" | "key_unusable" | "config_unreadable" | "overridden" | "config_unsupported" | "config_too_large" | "config_changed" | "config_conflict" | "include_missing" | "config_write_failed" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved";
@@ -4645,6 +4647,12 @@ export interface SSHHost {
   identity_file: string;
   proxy_jump: string;
   note: string;
+  /**
+   * Mapping is, for a managed host, whether the current tree maps its alias to its row; MappingDetail says why
+   * it does not. Both are empty on a hand-written host, which has no row to compare.
+   */
+  mapping?: SSHMappingState;
+  mapping_detail?: string;
   port: number;
   hand_written: boolean;
 }

@@ -267,6 +267,7 @@ func (s *Service) view(ctx context.Context, st *state) (View, error) {
 			hosts[i].KeyStatus, _ = s.keyStatus(ctx, hosts[i].Key)
 		}
 	}
+	s.setMappings(ctx, hosts)
 	keys, err := s.listKeys(ctx, hosts)
 	if err != nil {
 		return View{}, err

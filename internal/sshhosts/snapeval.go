@@ -3,7 +3,6 @@ package sshhosts
 import (
 	"context"
 	"fmt"
-	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -98,12 +97,12 @@ func (c *snapCopies) Close() {
 	}
 }
 
-// evalAlias is ssh -G for alias over the copies, in dir (nil: the server's directory): ssh's keyword lines, the
-// first value of each and every identityfile in order.
-func (c *snapCopies) evalAlias(ctx context.Context, runner Runner, dir *os.File, alias string) (gValues, error) {
+// evalAlias is ssh -G for alias over the copies: ssh's keyword lines, the first value of each and every
+// identityfile in order.
+func (c *snapCopies) evalAlias(ctx context.Context, runner Runner, alias string) (gValues, error) {
 	rctx, cancel := context.WithTimeout(ctx, resolveTimeout)
 	defer cancel()
-	out, err := runner.Run(rctx, &Cmd{Bin: binSSH, Args: []string{"-F", c.evalPath(), "-G", "--", alias}, Dir: dir})
+	out, err := runner.Run(rctx, &Cmd{Bin: binSSH, Args: []string{"-F", c.evalPath(), "-G", "--", alias}})
 	if err != nil {
 		if timedOut, ferr := runFailure(ctx, err); !timedOut {
 			return gValues{}, ferr

@@ -89,7 +89,7 @@ func TestSnapshotMatchesNativeBoundary(t *testing.T) {
 			}
 		})
 	}
-	g, err := c.evalAlias(t.Context(), r, nil, "web1")
+	g, err := c.evalAlias(t.Context(), r, "web1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestSnapshotEvalMatchAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	g, err := c.evalAlias(t.Context(), homeRunner{home: f.home}, nil, "a")
+	g, err := c.evalAlias(t.Context(), homeRunner{home: f.home}, "a")
 	if err != nil {
 		t.Fatal(err)
 	}

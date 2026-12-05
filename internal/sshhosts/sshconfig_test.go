@@ -104,6 +104,7 @@ func TestSaveRoundTripsThroughList(t *testing.T) {
 	want := Host{
 		Alias: "web1", Revision: hex.EncodeToString(sum[:8]), HostName: "10.0.0.5", User: "deploy", Port: 22,
 		Key: "web1_ed25519", KeyStatus: KeyUsable, IdentityFile: filepath.Join(dir, "web1_ed25519"), Note: "Staging box",
+		Mapping: MappingVerified,
 	}
 	if h != want {
 		t.Errorf("listed host = %+v, want %+v", h, want)

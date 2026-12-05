@@ -55,6 +55,7 @@ function host(over: Partial<SSHHost> = {}): SSHHost {
     proxy_jump: "",
     note: "",
     hand_written: false,
+    mapping: "verified",
     ...over,
   };
 }
@@ -212,6 +213,35 @@ describe("key status and storage", () => {
     );
     expect($("#ssh-hosts-list [data-alias='web1']").textContent).toContain(
       "The key's files are missing (gone); restore them or pick another key.",
+    );
+  });
+
+  it("say when ssh may not use a managed host's entry, and stay quiet when it does", async () => {
+    await load({
+      hosts: [
+        host({
+          alias: "web1",
+          mapping: "overridden",
+          mapping_detail: "user: ssh uses user other from config.d/00-new.conf",
+        }),
+        host({
+          alias: "web2",
+          mapping: "unverified",
+          mapping_detail: "marotte cannot read config.d/zz.conf",
+        }),
+        host({ alias: "web3" }),
+        BORGCUBE,
+      ],
+    });
+    expect($("#ssh-hosts-list [data-alias='web1']").textContent).toContain(
+      "ssh may not use this entry: user: ssh uses user other from config.d/00-new.conf",
+    );
+    expect($("#ssh-hosts-list [data-alias='web2']").textContent).toContain(
+      "ssh may not use this entry: marotte cannot read config.d/zz.conf",
+    );
+    expect($("#ssh-hosts-list [data-alias='web3']").textContent).not.toContain("ssh may not use");
+    expect($("#ssh-hosts-list [data-alias='borgcube']").textContent).not.toContain(
+      "ssh may not use",
     );
   });
 

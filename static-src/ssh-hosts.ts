@@ -413,6 +413,10 @@ function hostRow(h: SSHHost): HTMLElement {
   if (h.hand_written) {
     meta.push(el("span", { className: "ssh-row-tag" }, "managed in ~/.ssh/config"));
   }
+  const mappingProblem =
+    h.mapping === undefined || h.mapping === "verified"
+      ? ""
+      : `ssh may not use this entry: ${h.mapping_detail ?? "marotte could not check it"}`;
   const row = el(
     "div",
     { className: "ssh-row", "data-alias": h.alias },
@@ -425,6 +429,7 @@ function hostRow(h: SSHHost): HTMLElement {
     ),
     ...(h.note === "" ? [] : [el("p", { className: "ssh-row-note" }, h.note)]),
     ...(keyProblem === "" ? [] : [el("p", { className: "ssh-row-meta" }, keyProblem)]),
+    ...(mappingProblem === "" ? [] : [el("p", { className: "ssh-row-meta" }, mappingProblem)]),
     actions,
     line,
   );

@@ -56,9 +56,25 @@ type Host struct {
 	IdentityFile string    `json:"identity_file"`
 	ProxyJump    string    `json:"proxy_jump"`
 	Note         string    `json:"note"`
-	Port         int       `json:"port"`
-	HandWritten  bool      `json:"hand_written"`
+	// Mapping is, for a managed host, whether the current tree maps its alias to its row; MappingDetail says why
+	// it does not. Both are empty on a hand-written host, which has no row to compare.
+	Mapping       MappingState `json:"mapping,omitempty"`
+	MappingDetail string       `json:"mapping_detail,omitempty"`
+	Port          int          `json:"port"`
+	HandWritten   bool         `json:"hand_written"`
 }
+
+// MappingState is what GET /api/ssh found when it evaluated a managed alias over the current tree.
+type MappingState string
+
+// The MappingState values.
+const (
+	MappingVerified MappingState = "verified"
+	// MappingOverridden is another config line winning a mapped field.
+	MappingOverridden MappingState = "overridden"
+	// MappingUnverified is a reachable file marotte cannot read or evaluate, or ssh -G failing.
+	MappingUnverified MappingState = "unverified"
+)
 
 // Save is a host Save's answer: the View after it and whether ssh was seen to use the saved mapping.
 type Save struct {

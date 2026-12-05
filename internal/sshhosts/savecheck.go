@@ -50,7 +50,7 @@ func (s *Service) evalTree(ctx context.Context, overlay map[string][]byte, alias
 		return nil, gValues{}, err
 	}
 	defer c.Close()
-	g, err := c.evalAlias(ctx, s.runner, nil, alias)
+	g, err := c.evalAlias(ctx, s.runner, alias)
 	return snap, g, err
 }
 
@@ -118,6 +118,73 @@ func (s *Service) verifySaved(ctx context.Context, h *Host) Verification {
 		return Verification{State: VerificationUnverified, File: file, Reason: VerificationInterference}
 	}
 	return Verification{State: VerificationVerified}
+}
+
+// setMappings fills Mapping on every managed host from one walk of the current tree, the walk Save step 5 does,
+// so a mapping Save could not confirm, or a file added since, shows after a reload.
+func (s *Service) setMappings(ctx context.Context, hosts []Host) {
+	if !slices.ContainsFunc(hosts, func(h Host) bool { return !h.HandWritten }) {
+		return
+	}
+	snap, c, detail := s.currentCopies(ctx)
+	if c == nil {
+		for i := range hosts {
+			if !hosts[i].HandWritten {
+				hosts[i].Mapping, hosts[i].MappingDetail = MappingUnverified, detail
+			}
+		}
+		return
+	}
+	defer c.Close()
+	for i := range hosts {
+		if !hosts[i].HandWritten {
+			s.setMapping(ctx, snap, c, &hosts[i])
+		}
+	}
+}
+
+// currentCopies walks the current tree and copies it, or says why it could not, for a reader.
+func (s *Service) currentCopies(ctx context.Context) (*snapshot, *snapCopies, string) {
+	const failed = "marotte could not read ssh's config"
+	snap, err := walkSnapshot(ctx, s.walkInput(nil))
+	if err != nil {
+		err = s.relativeFile(err)
+		if ur, ok := errors.AsType[*unreadableFileError](err); ok {
+			return nil, nil, "marotte cannot read " + ur.File
+		}
+		if un, ok := errors.AsType[*unsupportedError](err); ok {
+			return nil, nil, "marotte cannot evaluate " + un.File
+		}
+		s.logger.Warn("ssh: could not walk the config", "error", err)
+		return nil, nil, failed
+	}
+	c, err := snap.copies()
+	if err != nil {
+		s.logger.Warn("ssh: could not copy the config", "error", err)
+		return nil, nil, failed
+	}
+	return snap, c, ""
+}
+
+// setMapping evaluates h's alias over c and compares it with h's row.
+func (s *Service) setMapping(ctx context.Context, snap *snapshot, c *snapCopies, h *Host) {
+	g, err := c.evalAlias(ctx, s.runner, h.Alias)
+	if err != nil {
+		s.logger.Warn("ssh: could not evaluate a managed host", "alias", h.Alias, "error", err)
+		h.Mapping, h.MappingDetail = MappingUnverified, "ssh -G failed"
+		return
+	}
+	winner := func(kw string) string { return snap.winnerFile(h.Alias, kw, s.dir) }
+	fields := mappingMismatches(h, g, filepath.Dir(s.dir), winner)
+	if len(fields) == 0 {
+		h.Mapping = MappingVerified
+		return
+	}
+	parts := make([]string, 0, len(fields))
+	for _, f := range fields {
+		parts = append(parts, f.Field+": "+f.Error)
+	}
+	h.Mapping, h.MappingDetail = MappingOverridden, strings.Join(parts, "; ")
 }
 
 // mappingKeywords are the -G keywords the mapping rule compares, besides the identityfile list.

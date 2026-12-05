@@ -36,6 +36,7 @@ const KNOWLEDGE_INDEXING_STATUSS = ["success", "failed"] as const;
 const LEAF_KINDS = ["event_field", "triggered_by", "time_window", "bot_busy", "bot_waiting", "rule_last_ran"] as const;
 const LOADED_TYPES = ["mcp", "tool", "skill", "steering", "overview", "unknown"] as const;
 const MCP_PREWARM_STATES = ["installing", "done", "failed"] as const;
+const SSH_MAPPING_STATES = ["verified", "overridden", "unverified"] as const;
 const MODE_SWITCH_SOURCES = ["user", "agent"] as const;
 const MODEL_SWITCH_REASONS = ["unavailable", "repinned", "default_unavailable"] as const;
 const NOTICE_LEVELS = ["info", "warning", "error"] as const;
@@ -5567,6 +5568,14 @@ export const decodeSSHHost: Decoder<SSHHost> = (v) => {
   {
     const $v = own(o, "key_status");
     if ($v !== undefined && $v !== null) out.key_status = reqOneOf(o, "key_status", SSH_KEY_STATUSS, "$.ssh_host");
+  }
+  {
+    const $v = own(o, "mapping");
+    if ($v !== undefined && $v !== null) out.mapping = reqOneOf(o, "mapping", SSH_MAPPING_STATES, "$.ssh_host");
+  }
+  {
+    const $v = own(o, "mapping_detail");
+    if ($v !== undefined && $v !== null) out.mapping_detail = reqStr(o, "mapping_detail", "$.ssh_host");
   }
   return out;
 };

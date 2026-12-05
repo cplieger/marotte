@@ -587,6 +587,7 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[sshhosts.Reason](),
 	wiregen.StringEnum[sshhosts.KeyStatus](),
 	wiregen.StringEnum[sshhosts.VerificationState](),
+	wiregen.StringEnum[sshhosts.MappingState](),
 	wiregen.StringEnum[sshhosts.VerificationReason](),
 }
 
@@ -596,7 +597,7 @@ var enumTSNames = map[string]string{
 	"Anchor": "RuleAnchor",
 	// sshhosts' bare names read ambiguously in TS's one namespace.
 	"ProblemCode": "SSHProblemCode", "ScanState": "SSHScanState", "CheckCode": "SSHCheckCode", "Reason": "SSHRefusalCode", "KeyStatus": "SSHKeyStatus",
-	"VerificationState": "SSHVerificationState", "VerificationReason": "SSHVerificationReason",
+	"VerificationState": "SSHVerificationState", "MappingState": "SSHMappingState", "VerificationReason": "SSHVerificationReason",
 }
 
 // typeTSNames prefixes the rule and sshhosts packages' types, whose bare names read ambiguously in TypeScript's one
