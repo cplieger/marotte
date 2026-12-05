@@ -281,24 +281,48 @@ func TestSettlement_ARefusalNamingAnotherToolIsNone(t *testing.T) {
 	}
 }
 
-// A closed call's late intercept naming another tool than its create is another call's refusal: the close's abort
-// stands; one naming the call's own tool replaces it.
+// A closed call's late failed intercept naming another tool than its create is another call's refusal: the close's
+// abort stands; one naming the call's own tool replaces it, and so does a result that completed or ran whatever
+// intercept text its output quotes.
 func TestSettlement_AnotherToolsInterceptKeepsTheAbort(t *testing.T) {
+	intercept := func(tool string) string {
+		return "Tool \"" + tool + "\" was intercepted by PreToolUse hooks before execution.\nx"
+	}
 	for _, c := range []struct {
-		name, tool string
-		want       bool
+		name   string
+		result EntryToolResult
+		ran    bool
+		want   bool
 	}{
-		{"another tool", "str_replace", false},
-		{"the call's own tool", "execute_bash", true},
+		{
+			name:   "another tool",
+			result: EntryToolResult{Status: ToolFailed, Output: intercept("str_replace")},
+		},
+		{
+			name:   "the call's own tool",
+			result: EntryToolResult{Status: ToolFailed, Output: intercept("execute_bash")},
+			want:   true,
+		},
+		{
+			name:   "a completion quoting another tool's intercept, terminal on the result",
+			result: EntryToolResult{Status: ToolCompleted, TerminalID: "term-1", Output: intercept("str_replace")},
+			want:   true,
+		},
+		{
+			name:   "a completion quoting another tool's intercept, evidence filed earlier",
+			result: EntryToolResult{Status: ToolCompleted, Output: intercept("str_replace")},
+			ran:    true,
+			want:   true,
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := NewSettlement()
-			settleNow(s, settleCall("t1", "a", EntryToolCall{Status: ToolInProgress, Kind: ToolKindExecute}))
+			settleNow(s, settleCall("t1", "a", EntryToolCall{Status: ToolInProgress, ToolID: "execute_bash", Kind: ToolKindExecute}))
+			if c.ran {
+				s.NoteRan("t1", "a")
+			}
 			settleNow(s, settleResult("t1", "a", provisional()))
-			late := settleResult("t1", "a", EntryToolResult{
-				Status: ToolFailed, Output: "Tool \"" + c.tool + "\" was intercepted by PreToolUse hooks before execution.\nx",
-			})
-			if got := settleNow(s, late); got != c.want {
+			if got := settleNow(s, settleResult("t1", "a", c.result)); got != c.want {
 				t.Errorf("Settle filed the late intercept = %v, want %v", got, c.want)
 			}
 		})
