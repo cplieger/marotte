@@ -30,6 +30,10 @@ const (
 	seedReseed = "reseed"
 )
 
+// ErrClockUnknown means the recorded clock cannot be read: no pass has set this boot's base, or the boot id is
+// unreadable. A decision that reads an end keeps the run.
+var ErrClockUnknown = errors.New("kirosession: the recorded retention clock is unknown")
+
 // bootIDNow is a seam so a test can reboot the host.
 var bootIDNow = bootIdentity
 
@@ -102,6 +106,7 @@ type PassClock struct {
 // EndLedger records each run location's end on the recorded clock (run-ends.json in the config root). One writer,
 // under mu, a leaf.
 type EndLedger struct {
+	boot func() time.Duration
 	dir  *Dir
 	file ledgerFile
 	mu   sync.Mutex
@@ -111,7 +116,11 @@ type EndLedger struct {
 // set-aside or journal) and reseeding one that is missing or unreadable otherwise. It must run before the journal is
 // first created, so a later start that finds the journal and no ledger knows a ledger existed.
 func OpenEndLedger(cfg *Dir) (*EndLedger, error) {
-	l := &EndLedger{dir: cfg}
+	return openEndLedger(cfg, func() time.Duration { return bootNow() })
+}
+
+func openEndLedger(cfg *Dir, boot func() time.Duration) (*EndLedger, error) {
+	l := &EndLedger{dir: cfg, boot: boot}
 	names, err := listNames(cfg)
 	if err != nil {
 		return nil, err
@@ -183,7 +192,7 @@ func (l *EndLedger) writeFirst() error {
 	if err != nil {
 		return err
 	}
-	bt, wall := bootNow(), wallNow().UnixNano()
+	bt, wall := l.boot(), wallNow().UnixNano()
 	f := ledgerFile{Version: ledgerVersion, Seed: seedFirst, Runs: map[string]*LedgerEntry{}}
 	f.Clock.Boot = Boot{ID: id, R0: R(wall), BT0: bt, Offset: wall - int64(bt)}
 	f.Clock.RLast = R(wall)
@@ -206,7 +215,7 @@ func (l *EndLedger) reseed(names []string, aside bool) error {
 	if err != nil {
 		return err
 	}
-	bt, wall := bootNow(), wallNow().UnixNano()
+	bt, wall := l.boot(), wallNow().UnixNano()
 	f := ledgerFile{Version: ledgerVersion, Seed: seedReseed, Runs: map[string]*LedgerEntry{}}
 	src := l.readAside(newestAside(names))
 	if aside {
@@ -313,7 +322,7 @@ func (l *EndLedger) Clock() (R, bool) {
 	if b.ID != id {
 		return 0, false
 	}
-	return b.R0 + R(bootNow()-b.BT0), true
+	return b.R0 + R(l.boot()-b.BT0), true
 }
 
 // JumpOpen reports whether a same-boot wall jump's quarantine is open; while it is, no claim marker is stale. A
@@ -329,7 +338,7 @@ func (l *EndLedger) JumpOpen() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	b := l.file.Clock.Boot
-	return b.ID == id && bootNow() < b.JumpUntil
+	return b.ID == id && l.boot() < b.JumpUntil
 }
 
 // Pass advances the recorded clock, records every read's end and drops the entries of locations not in reads, then
@@ -344,14 +353,9 @@ func (l *EndLedger) Pass(reads []LocationRead) (PassClock, map[string]End, error
 	defer l.mu.Unlock()
 	f := l.file
 	f.Runs = maps.Clone(l.file.Runs)
-	bt, wall := bootNow(), wallNow()
+	bt, wall := l.boot(), wallNow()
 	rNow := f.advance(id, bt, wall.UnixNano())
-	pc := PassClock{RNow: rNow, Seeded: f.Seed}
-	quiet := max(f.Clock.Boot.WindowUntil, f.Clock.Boot.JumpUntil)
-	pc.Trusted = bt >= quiet
-	if !pc.Trusted {
-		pc.TrustedAt = f.Clock.Boot.R0 + R(quiet-f.Clock.Boot.BT0)
-	}
+	pc := f.clockAt(bt, rNow)
 	ends := map[string]End{}
 	seen := map[string]bool{}
 	for i := range reads {
@@ -384,6 +388,73 @@ func (l *EndLedger) Pass(reads []LocationRead) (PassClock, map[string]End, error
 	}
 	l.file = f
 	return pc, ends, nil
+}
+
+// clockAt is the pass clock at boottime bt: trusted once both quarantines have closed.
+func (f *ledgerFile) clockAt(bt time.Duration, rNow R) PassClock {
+	pc := PassClock{RNow: rNow, Seeded: f.Seed}
+	quiet := max(f.Clock.Boot.WindowUntil, f.Clock.Boot.JumpUntil)
+	pc.Trusted = bt >= quiet
+	if !pc.Trusted {
+		pc.TrustedAt = f.Clock.Boot.R0 + R(quiet-f.Clock.Boot.BT0)
+	}
+	return pc
+}
+
+// Observe records one location read between passes, by Pass's rule for one read, and answers its end with the
+// clock. It drops no other entry, converts no pending one and compares no wall, so it answers ErrClockUnknown until
+// this boot's first pass. A read that is not finished answers a zero End.
+func (l *EndLedger) Observe(rd LocationRead) (End, PassClock, error) {
+	if l == nil || rd.State == nil {
+		return End{}, PassClock{}, ErrClockUnknown
+	}
+	id, err := bootIDNow()
+	if err != nil {
+		return End{}, PassClock{}, fmt.Errorf("%w: %w", ErrClockUnknown, err)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.file.Clock.Boot
+	if b.ID != id {
+		return End{}, PassClock{}, ErrClockUnknown
+	}
+	bt := l.boot()
+	pc := l.file.clockAt(bt, b.R0+R(bt-b.BT0))
+	prev := l.file.Runs[rd.Key]
+	e := l.file.observe(prev, &rd, pc.RNow, wallNow(), id)
+	if !FinishedStatus(rd.State.Status) {
+		return End{}, pc, nil
+	}
+	if prev != nil && sameEntry(prev, e) {
+		return endOf(prev), pc, nil
+	}
+	f := l.file
+	f.Runs = maps.Clone(l.file.Runs)
+	f.Runs[rd.Key] = e
+	if err := replacePrivate(l.dir, ledgerName, encodeLedger(&f)); err != nil {
+		return End{}, PassClock{}, err
+	}
+	l.file = f
+	return endOf(e), pc, nil
+}
+
+// Lookup answers a location's recorded end, false when the ledger holds none for it. It writes nothing.
+func (l *EndLedger) Lookup(key string) (End, bool) {
+	if l == nil {
+		return End{}, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.file.Runs[key]
+	if !ok || (e.End == nil && !e.Pending) {
+		return End{}, false
+	}
+	return endOf(e), true
+}
+
+func sameEntry(a, b *LedgerEntry) bool {
+	return a.Pending == b.Pending && (a.End == nil) == (b.End == nil) && (a.End == nil || *a.End == *b.End) &&
+		a.Exec == b.Exec && maps.Equal(a.Content, b.Content)
 }
 
 func anyPending(runs map[string]*LedgerEntry) bool {
@@ -520,4 +591,12 @@ func nodeContent(path string, v any, out map[string]string) {
 			nodeContent(path+"["+strconv.Itoa(i)+"]", child, out)
 		}
 	}
+}
+
+// Clock answers the reaper's R_now (EndLedger.Clock), false with no ledger attached.
+func (r *Reaper) Clock() (R, bool) {
+	if r == nil {
+		return 0, false
+	}
+	return r.ledger.Clock()
 }

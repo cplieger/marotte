@@ -67,18 +67,18 @@ func TestClaim_AMarkerMarotteLeftIsStaleAfter30s(t *testing.T) {
 		id: "wf_a", bucket: "b1", status: "completed", ended: longAgo, steps: []string{"sess_s1"},
 	})
 	r := testReaper(t, sessions, testWorkspace)
-	if _, err := r.TrimRunSteps("wf_a", cutoff, RemoveOptions{Bucket: "steps"}); err != nil {
+	if _, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "steps"}); err != nil {
 		t.Fatalf("TrimRunSteps() error = %v", err)
 	}
 	claim := filepath.Join(runDir, runClaimName)
 	ino, _ := inode(t, claim)
 
 	setMtime(t, claim, time.Now().Add(-10*time.Second))
-	if _, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{}); !errors.Is(err, ErrRunOwned) {
+	if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); !errors.Is(err, ErrRunOwned) {
 		t.Fatalf("10 s after the trim: error = %v, want ErrRunOwned", err)
 	}
 	setMtime(t, claim, time.Now().Add(-31*time.Second))
-	if _, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{}); err != nil {
+	if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); err != nil {
 		t.Fatalf("31 s after the trim: error = %v, want the run removed", err)
 	}
 
@@ -94,7 +94,7 @@ func TestClaim_AStaleKASClaimWithALivePidIsStale(t *testing.T) {
 	sessions, runDir, claim := staleRun(t, 40*time.Second)
 	ino, mtime := inode(t, claim)
 
-	got, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+	got, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 	if err != nil || got.Steps != 1 {
 		t.Fatalf("RemoveFinishedRun() = %+v, %v; want a 40 s old claim of a live pid judged stale", got, err)
@@ -114,7 +114,7 @@ func TestClaim_AMarkerThatIsNotStaleRefuses(t *testing.T) {
 			sessions, runDir, claim := staleRun(t, age)
 			ino, mtime := inode(t, claim)
 
-			_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+			_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 			if !errors.Is(err, ErrRunOwned) {
 				t.Fatalf("error = %v, want ErrRunOwned", err)
@@ -155,7 +155,7 @@ func TestClaim_NeverTakesAMarkerOver(t *testing.T) {
 			var wantIno uint64
 			var wantBytes []byte
 
-			_, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+			_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 			if !changed {
 				t.Fatal("the removal never reached the change")
@@ -191,9 +191,9 @@ func TestClaim_NeverTakesAMarkerOver(t *testing.T) {
 		sessions, _, claim := staleRun(t, 40*time.Second)
 		ino, mtime := inode(t, claim)
 		before, _ := os.ReadFile(claim)
-		keep := func(RunState) (string, time.Time) { return "kept", time.Time{} }
+		keep := func(RunState) (string, R) { return "kept", 0 }
 
-		_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{Keep: keep})
+		_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{Keep: keep})
 
 		after, _ := os.ReadFile(claim)
 		if gi, gm := inode(t, claim); !errors.Is(err, ErrRunKept) || gi != ino || !gm.Equal(mtime) || string(after) != string(before) {
@@ -219,7 +219,7 @@ func TestClaim_AClaimLinkThatFailsMovesNothing(t *testing.T) {
 			}
 			t.Cleanup(func() { linkat = unix.Linkat })
 
-			_, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+			_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 			if !errors.Is(err, errno) {
 				t.Errorf("error = %v, want %v reported", err, errno)
@@ -257,7 +257,7 @@ func TestClaim_ARecoveryFinishesARunThatLeftWithItsStaleMarker(t *testing.T) {
 		}
 		return nil
 	}
-	if _, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{}); !errors.Is(err, errSettleStop) {
+	if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); !errors.Is(err, errSettleStop) {
 		t.Fatalf("RemoveFinishedRun() error = %v, want the stop after the run moved", err)
 	}
 	if exists(t, runDir) {
@@ -318,7 +318,7 @@ func TestClaim_EnsureKeepsTheClaimInsideItsBudget(t *testing.T) {
 		}
 		r.hook = setMtimeOnClaim
 
-		got, err := r.TrimRunSteps("wf_a", cutoff, RemoveOptions{Bucket: "steps"})
+		got, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "steps"})
 
 		if !errors.Is(err, ErrRunOwned) || got.Steps != 2 {
 			t.Fatalf("TrimRunSteps() = %+v, %v; want two folders trimmed, then ErrRunOwned", got, err)
@@ -364,7 +364,7 @@ func TestClaim_AMarkerJudgedOnTheDescriptorItOpens(t *testing.T) {
 				}
 			}
 
-			_, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+			_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 			if !errors.Is(err, ErrRunOwned) {
 				t.Errorf("error = %v, want ErrRunOwned", err)
@@ -403,7 +403,7 @@ func TestClaim_ARunDirReplacedUnderTheClaimRefuses(t *testing.T) {
 		setMtime(t, filepath.Join(runDir, runStateFileName), longAgo)
 	}
 
-	_, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+	_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 	if !errors.Is(err, ErrRunOwned) {
 		t.Errorf("error = %v, want ErrRunOwned", err)
@@ -435,7 +435,7 @@ func TestClaim_ALaterLocationPastTheBudgetStaysWhereItIs(t *testing.T) {
 		}
 	}
 
-	_, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+	_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 	if !errors.Is(err, ErrRunPartial) || moves != 1 {
 		t.Errorf("error = %v after %d moves, want ErrRunPartial after one", err, moves)
@@ -491,6 +491,7 @@ func TestClaim_NoMarkerIsStaleDuringAJumpQuarantine(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newFakeClock(t)
+			c.boot = 2 * day
 			prevID := bootIDNow
 			bootIDNow = func() (string, error) { return "boot-1", nil }
 			t.Cleanup(func() { bootIDNow = prevID })
@@ -499,12 +500,12 @@ func TestClaim_NoMarkerIsStaleDuringAJumpQuarantine(t *testing.T) {
 			r := testReaper(t, sessions, testWorkspace)
 			for _, step := range []time.Duration{0, tc.jump} {
 				c.wall = c.wall.Add(step)
-				if _, _, err := r.ledger.Pass(nil); err != nil {
-					t.Fatalf("Pass: %v", err)
+				if _, err := r.RunCandidates(time.Hour); err != nil {
+					t.Fatalf("RunCandidates: %v", err)
 				}
 			}
 
-			_, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+			_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 			if tc.want == nil {
 				if err != nil || exists(t, runDir) {

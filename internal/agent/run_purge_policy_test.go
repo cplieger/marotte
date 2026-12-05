@@ -169,7 +169,7 @@ type hookedStore struct {
 	before func(workflowID string, opts *kirosession.RemoveOptions)
 }
 
-func (s *hookedStore) RemoveFinishedRun(id string, endedBefore time.Time, opts kirosession.RemoveOptions) (kirosession.RunRemoval, error) {
+func (s *hookedStore) RemoveFinishedRun(id string, endedBefore kirosession.R, opts kirosession.RemoveOptions) (kirosession.RunRemoval, error) {
 	if s.before != nil {
 		s.before(id, &opts)
 	}

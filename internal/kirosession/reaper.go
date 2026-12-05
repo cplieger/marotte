@@ -15,12 +15,14 @@
 package kirosession
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,10 +70,11 @@ const stateWorkspaceKey = "workspacePath"
 // Reaper removes on-disk KAS session state under sessionsDir, for the one
 // workspace it is entitled to reap.
 type Reaper struct {
-	// parents, guarded by parentsMu, is parentsNaming's scan of each run state file, reused while the file's size
-	// and mtime are unchanged: every removal reads every other run's parents, so a pass that removes many runs would
-	// otherwise read every state once per removal.
+	// parents and states, guarded by parentsMu, cache parentsNaming's scan and RunCandidates' decode of each run
+	// state file while its stamp is unchanged and settled: every removal reads every other run's parents, and every
+	// pass decodes every state for the end ledger.
 	parents map[string]stateParents
+	states  map[string]cachedState
 	// auth answers whether this process may remove anything; nil refuses everything.
 	auth *Authority
 	// journal, ledger, roots, refs, clock and releaseLease are recovery's inputs (attachRecovery); settling,
@@ -546,22 +549,24 @@ func (r *Reaper) RunStates() (map[string]struct{}, error) {
 
 // RunState is one run as the state file KAS keeps for it records it.
 type RunState struct {
-	// EndedAt is the later of root.endedAt and the state file's mtime: KAS stamps endedAt only on completion, and
-	// its terminal write is its last write of the file, so a failed or aborted run ends at its mtime.
-	EndedAt         time.Time
+	// rootEnded is root.endedAt, zero when absent or not RFC 3339.
+	rootEnded time.Time
+	// content is the status and timestamp strings of every node under root, by JSON path (nodeContent).
+	content         map[string]string
 	WorkflowID      string
 	ParentSessionID string
 	Status          string
 	// StopInitiator is who stopped an aborted run ("user" for marotte's cancel).
 	StopInitiator string
 	workspacePath string
-	// rootEnded is root.endedAt, zero when absent or not RFC 3339.
-	rootEnded time.Time
-	// content is the status and timestamp strings of every node under root, by JSON path (nodeContent).
-	content map[string]string
 	// Exec is the execution the state shows (ExecOf's rule in NewExecution).
-	Exec      Exec
-	workspace member
+	Exec Exec
+	// EndedAt is the location's end on the recorded clock, from the end ledger; zero where no read recorded one
+	// (RunsOnDisk, a live run). EndPending is a young first ledger's backlog, whose end is unknown until a trusted
+	// pass.
+	EndedAt    R
+	workspace  member
+	EndPending bool
 }
 
 // member is how a state file carries one optional member.
@@ -633,9 +638,6 @@ func (r *Reaper) eachDecodedRunState(fn func(RunState)) (corrupt []string, err e
 			return nil
 		}
 		s.WorkflowID = workflowID
-		if info, sErr := os.Stat(path); sErr == nil {
-			s.EndedAt = laterOf(s.EndedAt, info.ModTime())
-		}
 		fn(s)
 		return nil
 	})
@@ -649,66 +651,141 @@ func laterOf(a, b time.Time) time.Time {
 	return a
 }
 
-// RunCandidates is one read of every run state on disk for the retention passes.
+// AnyEnd is an endedBefore and a SettleBound that every end passes, a recorded or pending one alike: a person's
+// delete reads no age.
+const AnyEnd = R(math.MaxInt64)
+
+// RunCandidates is one pass's read of every run location on disk, recorded in the end ledger.
 type RunCandidates struct {
-	// Runs are the states whose file was last written before the cutoff, decoded.
+	// Waiting maps each finished run whose end is at or after Cutoff to its latest location's end.
+	Waiting map[string]R
+	// Runs are the finished locations whose end is before Cutoff, oldest end first.
 	Runs []RunState
-	// Skipped maps each run whose state file was written at or after the cutoff to that mtime, undecoded.
-	Skipped map[string]time.Time
+	// Pending names the finished runs a young first ledger holds with no end yet.
+	Pending []string
 	// Unreadable names the state files that could not be stat'ed or read, and Corrupt those that did not decode.
 	Unreadable, Corrupt []string
+	// Clock is the pass's reading of the recorded clock; Cutoff is Clock.RNow less the window.
+	Clock     PassClock
+	Cutoff    R
+	Locations int
 }
 
-// RunCandidates stats every run state file and decodes only those last written before cutoff (a zero cutoff
-// decodes all): KAS's terminal write is its last write of a finished run's state, and engine start, list and
-// inspect leave the mtime alone, so a file written since the cutoff cannot hold a run that ended before it. A
-// listing failure but a missing directory is an error. A nil reaper answers none.
-func (r *Reaper) RunCandidates(cutoff time.Time) (RunCandidates, error) {
-	out := RunCandidates{Skipped: map[string]time.Time{}}
+// cachedState is one state file's decode at its stamp; ok is false for a file that did not decode.
+type cachedState struct {
+	state RunState
+	stamp stateStamp
+	racy  bool
+	ok    bool
+}
+
+// RunCandidates reads every run location on disk, records each in the end ledger (EndLedger.Pass), and answers the
+// finished locations whose end is more than window before the pass's R_now. A location that cannot be read or
+// decoded is recorded as doubtful, which keeps its entry. A listing failure but a missing directory is an error,
+// and so is a ledger that cannot be written: that pass has no clock. A nil reaper answers none.
+func (r *Reaper) RunCandidates(window time.Duration) (RunCandidates, error) {
+	out := RunCandidates{Waiting: map[string]R{}}
 	if r == nil {
 		return out, nil
 	}
+	if r.ledger == nil {
+		return RunCandidates{}, ErrClockUnknown
+	}
+	var reads []LocationRead
 	err := r.eachRunState(func(workflowID, dir string) error {
-		path := filepath.Join(dir, runStateFileName)
-		info, err := os.Stat(path)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			return nil
-		case err != nil:
-			out.Unreadable = append(out.Unreadable, path)
-			return nil
-		case !cutoff.IsZero() && !info.ModTime().Before(cutoff):
-			out.Skipped[workflowID] = info.ModTime()
-			return nil
+		rd := LocationRead{Key: dir}
+		s, mod, why := r.decodedState(filepath.Join(dir, runStateFileName))
+		switch why {
+		case stateUnreadable:
+			out.Unreadable = append(out.Unreadable, filepath.Join(dir, runStateFileName))
+		case stateCorrupt:
+			out.Corrupt = append(out.Corrupt, filepath.Join(dir, runStateFileName))
+		case stateRead:
+			s.WorkflowID = workflowID
+			rd.State, rd.Mtime = &s, mod
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			if !errors.Is(err, fs.ErrNotExist) {
-				out.Unreadable = append(out.Unreadable, path)
-			}
-			return nil
-		}
-		s, ok := decodeRunState(data)
-		if !ok {
-			out.Corrupt = append(out.Corrupt, path)
-			return nil
-		}
-		s.WorkflowID = workflowID
-		s.EndedAt = laterOf(s.EndedAt, info.ModTime())
-		out.Runs = append(out.Runs, s)
+		reads = append(reads, rd)
 		return nil
 	})
 	if err != nil {
 		return RunCandidates{}, err
 	}
+	pc, ends, err := r.ledger.Pass(reads)
+	if err != nil {
+		return RunCandidates{}, err
+	}
+	out.Clock, out.Cutoff, out.Locations = pc, pc.RNow-R(max(window, 0)), len(reads)
+	for i := range reads {
+		e, finished := ends[reads[i].Key]
+		if !finished {
+			continue
+		}
+		s := *reads[i].State
+		switch {
+		case e.Pending:
+			out.Pending = append(out.Pending, s.WorkflowID)
+		case e.R < out.Cutoff:
+			s.EndedAt = e.R
+			out.Runs = append(out.Runs, s)
+		default:
+			out.Waiting[s.WorkflowID] = max(out.Waiting[s.WorkflowID], e.R)
+		}
+	}
+	slices.SortStableFunc(out.Runs, func(a, b RunState) int { return cmp.Compare(a.EndedAt, b.EndedAt) })
 	return out, nil
+}
+
+// stateRead and its siblings are how decodedState found a state file.
+const (
+	stateRead = iota
+	stateMissing
+	stateUnreadable
+	stateCorrupt
+)
+
+// decodedState answers path's decode from the cache while its stamp is unchanged and settled (stateParentsOf's
+// rule), else from a fresh read, with the file's mtime.
+func (r *Reaper) decodedState(path string) (s RunState, mod time.Time, why int) {
+	at := time.Now()
+	stamp, err := statState(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return RunState{}, time.Time{}, stateMissing
+	case err != nil:
+		return RunState{}, time.Time{}, stateUnreadable
+	}
+	mod = time.Unix(0, stamp.mtimeNs)
+	r.parentsMu.Lock()
+	c, hit := r.states[path]
+	r.parentsMu.Unlock()
+	if !hit || c.racy || c.stamp != stamp {
+		data, rErr := os.ReadFile(path)
+		switch {
+		case errors.Is(rErr, fs.ErrNotExist):
+			return RunState{}, time.Time{}, stateMissing
+		case rErr != nil:
+			return RunState{}, time.Time{}, stateUnreadable
+		}
+		c = cachedState{stamp: stamp, racy: stamp.ctimeNs > at.Add(-stampSettle).UnixNano()}
+		c.state, c.ok = decodeRunState(data)
+		r.parentsMu.Lock()
+		if r.states == nil {
+			r.states = map[string]cachedState{}
+		}
+		r.states[path] = c
+		r.parentsMu.Unlock()
+	}
+	if !c.ok {
+		return RunState{}, time.Time{}, stateCorrupt
+	}
+	return c.state, mod, stateRead
 }
 
 // decodeRunState reads stateParentKey, stateStatusKey, stopInitiator, stateWorkspaceKey and root.endedAt off a run
 // state, ok false when the file is not a JSON object, root is present and not an object, or any of those members but
 // stateWorkspaceKey is not a string; a non-string stateWorkspaceKey is recorded as memberOther.
 // Members are looked up by their exact keys: a struct tag cannot name a constant, and its decode would also match a
-// differently-cased key KAS's reader ignores. An endedAt that is not RFC 3339 leaves EndedAt zero.
+// differently-cased key KAS's reader ignores. An endedAt that is not RFC 3339 leaves rootEnded zero.
 func decodeRunState(data []byte) (s RunState, ok bool) {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(data, &m) != nil || m == nil {
@@ -738,7 +815,7 @@ func decodeRunState(data []byte) (s RunState, ok bool) {
 		return RunState{}, false
 	}
 	if t, err := time.Parse(time.RFC3339Nano, ended); err == nil {
-		s.EndedAt, s.rootEnded = t, t
+		s.rootEnded = t
 	}
 	var tree any
 	_ = json.Unmarshal(raw, &tree)

@@ -104,11 +104,11 @@ type fakeTrims struct {
 	answer  map[string]error
 	store   *countedStore
 	trimmed []string
-	cutoffs []time.Time
+	cutoffs []kirosession.R
 	mu      sync.Mutex
 }
 
-func (f *fakeTrims) trim(_ context.Context, id string, cutoff time.Time, _ string, _ map[string]struct{}) (kirosession.RunRemoval, error) {
+func (f *fakeTrims) trim(_ context.Context, id string, cutoff kirosession.R, _ string, _ map[string]struct{}) (kirosession.RunRemoval, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cutoffs = append(f.cutoffs, cutoff)
@@ -138,7 +138,7 @@ func finishedRuns(prefix string, n, steps int, from time.Time) []kirosession.Run
 	out := make([]kirosession.RunSteps, n)
 	for i := range out {
 		out[i] = kirosession.RunSteps{
-			State:    kirosession.RunState{WorkflowID: fmt.Sprintf("wf_%s%04d", prefix, i), Status: "completed", EndedAt: from.Add(time.Duration(i) * time.Minute)},
+			State:    kirosession.RunState{WorkflowID: fmt.Sprintf("wf_%s%04d", prefix, i), Status: "completed", EndedAt: rOf(from.Add(time.Duration(i) * time.Minute))},
 			InBucket: map[string]int{stepBucket: steps},
 		}
 	}
@@ -158,7 +158,7 @@ func (p *pruneRig) faked(runs ...[]kirosession.RunSteps) (*countedStore, *fakeTr
 // handful of real runs on disk clears the floor.
 func (p *pruneRig) padded(n int) {
 	pad := kirosession.RunSteps{
-		State:    kirosession.RunState{WorkflowID: "wf_pad", Status: "completed", EndedAt: p.now.Add(-time.Hour)},
+		State:    kirosession.RunState{WorkflowID: "wf_pad", Status: "completed", EndedAt: rOf(p.now.Add(-time.Hour))},
 		InBucket: map[string]int{stepBucket: n},
 	}
 	p.h.runs.store = &paddedStore{runDiskStore: p.h.runs.store, pad: pad}

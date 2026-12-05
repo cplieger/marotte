@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 // testReaper is New with a storage authority and a journal attached, as composition attaches them: the config
@@ -29,6 +30,12 @@ func testReaper(t *testing.T, sessions, ws string) *Reaper {
 		work = append(work, filepath.Clean(ws))
 	}
 	asLocal(t, append([]string{cfg, home}, work...)...)
+	// A first ledger on a boot under a day old holds every backlog run pending; the tests run on an old boot unless
+	// they set the clock themselves.
+	if prev := bootNow; !clockFaked && prev() < runClockQuarantine {
+		bootNow = func() time.Duration { return prev() + runClockQuarantine }
+		t.Cleanup(func() { bootNow = prev })
+	}
 	a := openTestAuthority(t, authRoots{cfg: cfg, home: home}, true)
 	l, err := OpenEndLedger(a.cfg)
 	if err != nil {
@@ -54,5 +61,12 @@ func testReaper(t *testing.T, sessions, ws string) *Reaper {
 	return r
 }
 
+// clockFaked is set while a test's fakeClock stands in for CLOCK_BOOTTIME and the wall.
+var clockFaked bool
+
 // testRecoveries shares one authority and journal among a test's reapers over one store, as one process would.
 var testRecoveries sync.Map
+
+// rAt is wall instant t on the recorded clock of a test reaper's first ledger: on a host booted more than a day ago
+// that ledger starts R at the wall, so R and the wall agree to within the test's runtime.
+func rAt(t time.Time) R { return R(t.UnixNano()) }

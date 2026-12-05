@@ -633,7 +633,7 @@ func (rs *Runs) deleteSteps(ctx context.Context, workflowID string, stop runStop
 			"workflow_id", workflowID)
 	}
 	try := func(opts kirosession.RemoveOptions) error {
-		rem, err := rs.store.RemoveFinishedRun(workflowID, time.Now(), opts)
+		rem, err := rs.store.RemoveFinishedRun(workflowID, kirosession.AnyEnd, opts)
 		if err == nil {
 			logRemoved(&rem, via, len(scan.Owners.Of(rem.State.ParentSessionID)) > 0)
 		}
@@ -642,7 +642,7 @@ func (rs *Runs) deleteSteps(ctx context.Context, workflowID string, stop runStop
 	opts := kirosession.RemoveOptions{Held: chatHeld(scan)}
 	err := try(opts)
 	if removalWaitable(err) && via != viaStop {
-		err = rs.awaitRemoval(durable.Context(ctx), workflowID, stop, err, func(bound time.Time) error {
+		err = rs.awaitRemoval(durable.Context(ctx), workflowID, stop, err, func(bound kirosession.R) error {
 			opts.SettleBound = bound
 			return try(opts)
 		})
@@ -672,7 +672,7 @@ func (rs *Runs) deleteWindow() time.Duration { return cmp.Or(rs.deleteStopWindow
 // again at 1, 2, 4 and 8 s and then every 10 s until the stop window ends; the window's last attempt lets an unsettled
 // checkpoint cleanup go, logged by logRemoved. It answers the last attempt's error, or the runtime's shutdown.
 func (rs *Runs) awaitRemoval(
-	ctx context.Context, workflowID string, stop runStop, first error, attempt func(settleBound time.Time) error,
+	ctx context.Context, workflowID string, stop runStop, first error, attempt func(settleBound kirosession.R) error,
 ) error {
 	deadline := time.Now().Add(rs.deleteWindow())
 	wait := cmp.Or(rs.deleteRetryBase, defaultDeleteRetryBase)
@@ -691,7 +691,7 @@ func (rs *Runs) awaitRemoval(
 		}
 		left := time.Until(deadline)
 		if left <= 0 {
-			return attempt(time.Now())
+			return attempt(kirosession.AnyEnd)
 		}
 		t := time.NewTimer(min(wait, left))
 		select {
@@ -701,7 +701,7 @@ func (rs *Runs) awaitRemoval(
 			return rs.lifecycle.shutdownCtx.Err()
 		}
 		wait = min(wait*2, deleteRetryCeiling)
-		if err := attempt(time.Time{}); !removalWaitable(err) {
+		if err := attempt(0); !removalWaitable(err) {
 			return err
 		}
 	}
@@ -976,7 +976,8 @@ func (rs *Runs) retryCall(
 	ctx context.Context, host *drivenHost, workflowID string,
 ) (marotte.RunRetriedResponse, error) {
 	none := marotte.RunRetriedResponse{}
-	rs.retries.mark(workflowID, time.Now())
+	r, known := rs.recordedNow()
+	rs.retries.mark(workflowID, time.Now(), r, known)
 	resp, err := host.call(ctx, rs, workflowID, methodKiroWorkflowRetry, map[string]any{keyWorkflowID: workflowID})
 	if err != nil && ctx.Err() == nil && verdictOf(err) == kasUnconfirmed {
 		return none, fmt.Errorf("%w: %w", errRetryOutcomeUnreadable, err)

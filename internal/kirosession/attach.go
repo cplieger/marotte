@@ -16,6 +16,8 @@ type AttachOptions struct {
 	Clock func() (R, bool)
 	// ReleaseLease forgets a run's lease row only while it is the start the removal recorded.
 	ReleaseLease func(workflowID string, startedAt time.Time) error
+	// Boottime is the end ledger's CLOCK_BOOTTIME; nil reads the kernel's. A test sets it to stand on an old boot.
+	Boottime func() time.Duration
 }
 
 // Attach gives the reaper its storage authority and opens the end ledger, then the removal journal, in the
@@ -38,7 +40,11 @@ func (r *Reaper) Attach(a *Authority, o AttachOptions) error {
 			return err
 		}
 	}
-	l, err := OpenEndLedger(a.cfg)
+	boot := o.Boottime
+	if boot == nil {
+		boot = func() time.Duration { return bootNow() }
+	}
+	l, err := openEndLedger(a.cfg, boot)
 	if err != nil {
 		closeWork(work)
 		return err

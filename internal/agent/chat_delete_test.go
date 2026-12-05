@@ -291,7 +291,7 @@ func TestDeleteForSessions_ARunTheListStillNamesAfterItsRemovalGetsNoEngineDelet
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", time.Now(), kirosession.RemoveOptions{}); err != nil {
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
 	d.h.runs.useLog(newRunLog(t.TempDir()))

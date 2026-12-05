@@ -34,7 +34,14 @@ func TestFinishedRunSteps(t *testing.T) {
 	makeSessionIn(t, sessions, "third", "sess_s3", time.Hour, stepRecordIn(testWorkspace, "wf_other"))
 	makeSessionIn(t, sessions, "fourth", "sess_s3", time.Hour, stepRecordIn(testWorkspace, "wf_done"))
 
-	got, err := New(sessions, testWorkspace).FinishedRunSteps()
+	r := testReaper(t, sessions, testWorkspace)
+	if got, err := r.FinishedRunSteps(); err != nil || len(got) != 0 {
+		t.Errorf("FinishedRunSteps() before any pass = %v, %v; want no run, since none has a recorded end", got, err)
+	}
+	if _, err := r.RunCandidates(time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.FinishedRunSteps()
 	if err != nil {
 		t.Fatalf("FinishedRunSteps() error = %v", err)
 	}
@@ -52,8 +59,8 @@ func TestFinishedRunSteps(t *testing.T) {
 	if want := map[string]int{"steps": 1}; !maps.Equal(byID["wf_failed"].InBucket, want) {
 		t.Errorf("wf_failed InBucket = %v, want %v", byID["wf_failed"].InBucket, want)
 	}
-	if got := byID["wf_failed"].State.EndedAt; !got.Equal(longAgo.Add(time.Hour)) {
-		t.Errorf("wf_failed EndedAt = %v, want its state's mtime %v", got, longAgo.Add(time.Hour))
+	if got := byID["wf_failed"].State.EndedAt; time.Duration(got-rAt(longAgo.Add(time.Hour))).Abs() > time.Second {
+		t.Errorf("wf_failed EndedAt = %d, want the ledger's end, its state's mtime %d", got, rAt(longAgo.Add(time.Hour)))
 	}
 }
 

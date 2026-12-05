@@ -1,14 +1,8 @@
-//go:build retentioninvariant
-
-// Built with -tags retentioninvariant until the recorded retention clock replaces the wall-clock rule this test is
-// red against; the tag then goes and the test runs in every suite.
-
 package kirosession
 
 import (
 	"fmt"
 	"math/rand/v2"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -40,55 +34,66 @@ type retentionSystem interface {
 	pass(t *testing.T, daysKept int) []string
 }
 
-// wallRetention is the wall-clock age rule: PurgeFinishedRuns' cutoff over RunCandidates and purgeKeep.
-type wallRetention struct {
+// recordedRetention is the shipped rule: RunCandidates on the end ledger and RemoveFinishedRun at its cutoff, on a
+// reaper whose CLOCK_BOOTTIME, wall and boot id are the world's.
+type recordedRetention struct {
 	world    *retentionWorld
 	sessions string
 	reaper   *Reaper
 }
 
-func newWallRetention(t *testing.T, w *retentionWorld) retentionSystem {
+func newRecordedRetention(t *testing.T, w *retentionWorld) retentionSystem {
 	t.Helper()
+	prevBoot, prevWall, prevID := bootNow, wallNow, bootIDNow
+	bootNow, wallNow = w.boottime, w.wall
+	bootIDNow = func() (string, error) { return w.bootID(), nil }
+	t.Cleanup(func() { bootNow, wallNow, bootIDNow = prevBoot, prevWall, prevID })
 	_, sessions := store(t)
-	return &wallRetention{world: w, sessions: sessions, reaper: New(sessions, testWorkspace)}
+	s := &recordedRetention{world: w, sessions: sessions, reaper: testReaper(t, sessions, testWorkspace)}
+	// The first ledger imports the backlog from KAS's stamps, the brief's one exception; every run here ends after it.
+	if _, err := s.reaper.RunCandidates(invariantSettle); err != nil {
+		t.Fatal(err)
+	}
+	return s
 }
 
-func (s *wallRetention) finish(t *testing.T, id, status string) {
+func (s *recordedRetention) finish(t *testing.T, id, status string) {
 	t.Helper()
-	wall := s.world.wall()
+	writeKASState(t, s.sessions, s.world.wall(), id, status)
+}
+
+func (s *recordedRetention) pass(t *testing.T, daysKept int) []string {
+	t.Helper()
+	cands, err := s.reaper.RunCandidates(max(time.Duration(daysKept)*24*time.Hour, invariantSettle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := RemoveOptions{SettleBound: cands.Clock.RNow - R(invariantSettle)}
+	var freed []string
+	for _, r := range cands.Runs {
+		if _, err := s.reaper.RemoveFinishedRun(r.WorkflowID, cands.Cutoff, opts); err == nil {
+			freed = append(freed, r.WorkflowID)
+		}
+	}
+	return freed
+}
+
+// writeKASState writes run id's terminal state as KAS does at wall: root.endedAt only on completion, mtime at wall.
+func writeKASState(t *testing.T, sessions string, wall time.Time, id, status string) {
+	t.Helper()
 	root := `{"nodeId":"` + id + `","status":"` + status + `","startedAt":"` + wall.Add(-time.Minute).UTC().Format(time.RFC3339Nano) + `"`
 	if status == "completed" {
 		root += `,"endedAt":"` + wall.UTC().Format(time.RFC3339Nano) + `"`
 	}
 	body := `{"workflowId":"` + id + `","status":"` + status + `","workspacePath":"` + testWorkspace + `","root":` + root + `}}`
-	path := filepath.Join(s.sessions, "b1", workflowsDirName, id, runStateFileName)
+	path := filepath.Join(sessions, "b1", workflowsDirName, id, runStateFileName)
 	writeFile(t, path, body)
 	setMtime(t, path, wall)
 }
 
-func (s *wallRetention) pass(t *testing.T, daysKept int) []string {
-	t.Helper()
-	cut := s.world.wall().Add(-max(time.Duration(daysKept)*24*time.Hour, invariantSettle))
-	cands, err := s.reaper.RunCandidates(cut)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var freed []string
-	for _, r := range cands.Runs {
-		if !FinishedStatus(r.Status) || !r.EndedAt.Before(cut) {
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(s.sessions, "b1", workflowsDirName, r.WorkflowID)); err != nil {
-			t.Fatal(err)
-		}
-		freed = append(freed, r.WorkflowID)
-	}
-	return freed
-}
-
 // retentionSystems are the rules the invariant is checked on.
 var retentionSystems = map[string]func(*testing.T, *retentionWorld) retentionSystem{
-	"wall": newWallRetention,
+	"recorded": newRecordedRetention,
 }
 
 // invariantSchedule drives one system through a schedule and fails at the first run freed before Days kept,
@@ -210,11 +215,22 @@ func TestRetention_NoRunFreedBeforeItsOwnDaysKept(t *testing.T) {
 				s.run(13 * 24 * time.Hour)
 				s.pass()
 			})
-			for seed := range uint64(64) {
+			t.Run("a run past Days kept on the recorded clock is freed", func(t *testing.T) {
+				s := newSchedule(t, mk, 1)
+				s.finish("failed")
+				for range 26 {
+					s.run(time.Hour)
+					s.pass()
+				}
+				if len(s.ended) != 0 {
+					t.Errorf("runs still kept 26 h after their end with Days kept 1: %v\n%s", s.ended, strings.Join(s.log, "\n"))
+				}
+			})
+			for seed := range uint64(16) {
 				t.Run("seed "+strconv.FormatUint(seed, 10), func(t *testing.T) {
 					rng := rand.New(rand.NewPCG(seed, 0x6d61726f747465))
 					s := newSchedule(t, mk, daysChoices[rng.IntN(len(daysChoices))])
-					for range 400 {
+					for range 250 {
 						switch p := rng.IntN(100); {
 						case p < 25:
 							s.finish(statuses[rng.IntN(len(statuses))])

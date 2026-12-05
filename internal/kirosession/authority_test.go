@@ -72,7 +72,8 @@ func newFakeClock(t *testing.T) *fakeClock {
 	prevBoot, prevWall := bootNow, wallNow
 	bootNow = func() time.Duration { return c.boot }
 	wallNow = func() time.Time { return c.wall }
-	t.Cleanup(func() { bootNow, wallNow = prevBoot, prevWall })
+	clockFaked = true
+	t.Cleanup(func() { bootNow, wallNow, clockFaked = prevBoot, prevWall, false })
 	return c
 }
 

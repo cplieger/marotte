@@ -18,8 +18,8 @@ type RunSteps struct {
 	State    RunState
 }
 
-// FinishedRunSteps answers every finished run (FinishedStatus) whose step folders are still on disk, with their
-// count per bucket. A state file that cannot be read or decoded is left out, as is a run with no step folder left.
+// FinishedRunSteps answers every finished run (FinishedStatus) whose step folders are still on disk and whose end
+// the ledger records, with their count per bucket. A state file that cannot be read or decoded is left out, as is a run with no step folder left.
 // A listing failure but a missing directory is an error. A nil reaper answers none.
 func (r *Reaper) FinishedRunSteps() ([]RunSteps, error) {
 	if r == nil {
@@ -43,12 +43,7 @@ func (r *Reaper) FinishedRunSteps() ([]RunSteps, error) {
 }
 
 func (r *Reaper) runSteps(workflowID, dir string, where map[string][]string) (RunSteps, bool) {
-	path := filepath.Join(dir, runStateFileName)
-	info, err := os.Stat(path)
-	if err != nil {
-		return RunSteps{}, false
-	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(filepath.Join(dir, runStateFileName))
 	if err != nil {
 		return RunSteps{}, false
 	}
@@ -57,7 +52,11 @@ func (r *Reaper) runSteps(workflowID, dir string, where map[string][]string) (Ru
 		return RunSteps{}, false
 	}
 	s.WorkflowID = workflowID
-	s.EndedAt = laterOf(s.EndedAt, info.ModTime())
+	end, recorded := r.ledger.Lookup(dir)
+	if !recorded || end.Pending {
+		return RunSteps{}, false
+	}
+	s.EndedAt = end.R
 	in := map[string]int{}
 	for _, id := range stepIDs(dir, data, s.ParentSessionID) {
 		for _, b := range where[id] {

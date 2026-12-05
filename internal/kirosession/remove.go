@@ -72,10 +72,11 @@ func (e *PathError) Error() string { return e.Err.Error() + ": " + e.Path + ": "
 
 func (e *PathError) Unwrap() error { return e.Err }
 
-// KeptError is RemoveOptions.Keep's answer: Why names the keep, Until is when it lapses by itself (zero: never).
+// KeptError is RemoveOptions.Keep's answer: Why names the keep, Until is when it lapses by itself on the recorded
+// clock (zero: never).
 type KeptError struct {
-	Until time.Time
 	Why   string
+	Until R
 }
 
 func (e *KeptError) Error() string { return ErrRunKept.Error() + ": " + e.Why }
@@ -85,14 +86,14 @@ func (e *KeptError) Is(target error) bool { return target == ErrRunKept }
 
 // RemoveOptions are a removal's caller-owned checks.
 type RemoveOptions struct {
-	// SettleBound: an unsettled checkpoint cleanup stops keeping a run whose end is before it. Zero never lets it go.
-	SettleBound time.Time
 	// Held are session ids a chat's chain holds; none of them is removed as a step.
 	Held map[string]struct{}
 	// Keep runs on the fresh state under the claim; a non-empty why keeps the run. Nil keeps nothing.
-	Keep func(RunState) (why string, until time.Time)
+	Keep func(RunState) (why string, until R)
 	// Bucket is the one bucket a trim moves step folders from; a whole removal ignores it.
 	Bucket string
+	// SettleBound: an unsettled checkpoint cleanup stops keeping a run whose end is before it. Zero never lets it go.
+	SettleBound R
 }
 
 // RunRemoval is what one removal did.
@@ -123,22 +124,22 @@ type ownedLoc struct {
 	state RunState
 }
 
-// RemoveFinishedRun removes a finished run that ended before endedBefore, on disk: its run dir first, so KAS stops
+// RemoveFinishedRun removes a finished run whose ledger end is before endedBefore (AnyEnd for any), on disk: its run dir first, so KAS stops
 // listing it in one rename, then its step folders, each renamed into marotte's trash before it is deleted. It
 // holds KAS's run.claim from its checks to the run dir's rename, re-reads the state under it, and answers an Err*
 // sentinel for every run it keeps. The run's launching session, ids in opts.Held and ids another run names as its
 // parent are never removed.
-func (r *Reaper) RemoveFinishedRun(workflowID string, endedBefore time.Time, opts RemoveOptions) (RunRemoval, error) {
+func (r *Reaper) RemoveFinishedRun(workflowID string, endedBefore R, opts RemoveOptions) (RunRemoval, error) {
 	return r.remove(workflowID, endedBefore, opts, true)
 }
 
 // TrimRunSteps removes a finished run's step folders by RemoveFinishedRun's checks and leaves its run dir, so the
 // run keeps its status, result and timeline.
-func (r *Reaper) TrimRunSteps(workflowID string, endedBefore time.Time, opts RemoveOptions) (RunRemoval, error) {
+func (r *Reaper) TrimRunSteps(workflowID string, endedBefore R, opts RemoveOptions) (RunRemoval, error) {
 	return r.remove(workflowID, endedBefore, opts, false)
 }
 
-func (r *Reaper) remove(workflowID string, endedBefore time.Time, opts RemoveOptions, whole bool) (RunRemoval, error) {
+func (r *Reaper) remove(workflowID string, endedBefore R, opts RemoveOptions, whole bool) (RunRemoval, error) {
 	locs, err := r.locateRun(workflowID)
 	if err != nil {
 		return RunRemoval{}, err
@@ -177,7 +178,7 @@ func (r *Reaper) remove(workflowID string, endedBefore time.Time, opts RemoveOpt
 
 // decide claims every owned location, re-judges them under the claims and commits. Each claim stays where it
 // was taken whatever the answer: it leaves with its run dir or lapses after KAS's TTL.
-func (r *Reaper) decide(d *decision, owned []ownedLoc, endedBefore time.Time, opts RemoveOptions) (RunRemoval, error) {
+func (r *Reaper) decide(d *decision, owned []ownedLoc, endedBefore R, opts RemoveOptions) (RunRemoval, error) {
 	handles, claims, err := r.claimAll(d.name, owned)
 	defer closeHandles(handles)
 	defer closeClaims(claims)
@@ -267,7 +268,7 @@ func (r *Reaper) claimAll(entry string, owned []ownedLoc) ([]locHandle, []*heldC
 
 // checkClaimed re-reads every owned location under its claim, refuses when the claim changed or the location no
 // longer proves itself this workspace's, re-judges them, runs the caller's keep set on each fresh state, and answers the step ids to remove.
-func (r *Reaper) checkClaimed(owned []ownedLoc, claims []*heldClaim, endedBefore time.Time, opts RemoveOptions) (RunRemoval, []ownedLoc, []StepRef, error) {
+func (r *Reaper) checkClaimed(owned []ownedLoc, claims []*heldClaim, endedBefore R, opts RemoveOptions) (RunRemoval, []ownedLoc, []StepRef, error) {
 	fresh := make([]ownedLoc, 0, len(owned))
 	for i := range owned {
 		if err := claims[i].holds(); err != nil {
@@ -408,9 +409,15 @@ func (r *Reaper) bucketOf(base string) string {
 
 // judge applies the finished and released tests to every owned location; the first that fails answers. With
 // ownClaim, each location's run.claim is the caller's own and is not read.
-func (r *Reaper) judge(owned []ownedLoc, endedBefore, settleBound time.Time, ownClaim bool) (unsettled bool, err error) {
+func (r *Reaper) judge(owned []ownedLoc, endedBefore, settleBound R, ownClaim bool) (unsettled bool, err error) {
 	now := time.Now()
 	for i := range owned {
+		if !FinishedStatus(owned[i].state.Status) {
+			return false, fmt.Errorf("%w: status %q", ErrRunNotFinished, owned[i].state.Status)
+		}
+		if err := r.endOf(&owned[i], endedBefore, settleBound); err != nil {
+			return false, err
+		}
 		u, err := judgeLoc(&owned[i], endedBefore, settleBound, now, ownClaim)
 		if err != nil {
 			return false, err
@@ -420,13 +427,29 @@ func (r *Reaper) judge(owned []ownedLoc, endedBefore, settleBound time.Time, own
 	return unsettled, nil
 }
 
-func judgeLoc(loc *ownedLoc, endedBefore, settleBound, now time.Time, ownClaim bool) (unsettled bool, err error) {
-	s := &loc.state
-	if !FinishedStatus(s.Status) {
-		return false, fmt.Errorf("%w: status %q", ErrRunNotFinished, s.Status)
+// endOf records a finished location's read in the end ledger and sets its state's end. A bound of AnyEnd needs no
+// end, so a person's delete never waits for the clock; any other refuses while the clock or the end is unknown.
+func (r *Reaper) endOf(loc *ownedLoc, endedBefore, settleBound R) error {
+	needEnd := endedBefore != AnyEnd || (settleBound != 0 && settleBound != AnyEnd)
+	end, pc, err := r.ledger.Observe(LocationRead{Key: loc.dir, State: &loc.state, Mtime: loc.mod})
+	switch {
+	case err != nil && !needEnd:
+		return nil
+	case errors.Is(err, ErrClockUnknown):
+		return &KeptError{Why: "clock"}
+	case err != nil:
+		return err
+	case end.Pending && needEnd:
+		return &KeptError{Why: "end unknown until the clock is trusted", Until: pc.TrustedAt}
 	}
-	if !s.EndedAt.Before(endedBefore) {
-		return false, fmt.Errorf("%w: it ended at %s", ErrRunNotFinished, s.EndedAt.Format(time.RFC3339))
+	loc.state.EndedAt, loc.state.EndPending = end.R, end.Pending
+	return nil
+}
+
+func judgeLoc(loc *ownedLoc, endedBefore, settleBound R, now time.Time, ownClaim bool) (unsettled bool, err error) {
+	s := &loc.state
+	if endedBefore != AnyEnd && s.EndedAt >= endedBefore {
+		return false, fmt.Errorf("%w: it ended at R %d", ErrRunNotFinished, s.EndedAt)
 	}
 	if ownerLive(filepath.Join(loc.dir, runBeatName), now) {
 		return false, fmt.Errorf("%w: a live run.beat", ErrRunOwned)
@@ -438,7 +461,7 @@ func judgeLoc(loc *ownedLoc, endedBefore, settleBound, now time.Time, ownClaim b
 	case cleanupUnreadable:
 		return false, fmt.Errorf("%w: its checkpoint cleanup cannot be read", ErrRunOwned)
 	case cleanupPending:
-		if settleBound.IsZero() || !s.EndedAt.Before(settleBound) {
+		if settleBound == 0 || (settleBound != AnyEnd && (s.EndPending || s.EndedAt >= settleBound)) {
 			return false, fmt.Errorf("%w: its checkpoint cleanup is not settled", ErrRunOwned)
 		}
 		return true, nil
@@ -465,7 +488,6 @@ func readState(dir string) (s RunState, mod time.Time, data []byte, err error) {
 		return RunState{}, time.Time{}, nil, &PathError{Err: ErrRunUnproved, Path: dir, Why: "its state does not decode"}
 	}
 	s.WorkflowID = filepath.Base(dir)
-	s.EndedAt = laterOf(s.EndedAt, info.ModTime())
 	return s, info.ModTime(), data, nil
 }
 

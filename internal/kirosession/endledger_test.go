@@ -737,3 +737,27 @@ func TestEndLedger_DropsOnlyLocationsGoneFromDisk(t *testing.T) {
 		t.Errorf("after a reopen: age %s, want 3h", got)
 	}
 }
+
+// A read between passes that proves a new execution records R_now and writes it, so the next open reads it; an
+// unchanged read keeps the recorded end.
+func TestEndLedger_ObserveRecordsANewExecution(t *testing.T) {
+	h, l := freshLedger(t)
+	h.pass(l, h.read("wf_a", state("failed", h.now.Add(-time.Hour), time.Time{}, "")))
+	first, ok := l.Lookup("wf_a")
+	if !ok {
+		t.Fatal("Setup: no end recorded for wf_a")
+	}
+	h.run(2 * day)
+
+	same, _, err := l.Observe(h.read("wf_a", state("failed", h.now.Add(-2*day-time.Hour), time.Time{}, "")))
+	if err != nil || same != first {
+		t.Errorf("Observe(unchanged) = %+v, %v; want the recorded end %+v", same, err, first)
+	}
+	got, pc, err := l.Observe(h.read("wf_a", state("failed", h.now.Add(-time.Minute), time.Time{}, "")))
+	if err != nil || got.R != pc.RNow {
+		t.Fatalf("Observe(retried) = %+v, %v; want the end at R_now %d", got, err, pc.RNow)
+	}
+	if again, ok := h.open().Lookup("wf_a"); !ok || again != got {
+		t.Errorf("reopened Lookup = %+v, %v; want the observed end %+v written", again, ok, got)
+	}
+}

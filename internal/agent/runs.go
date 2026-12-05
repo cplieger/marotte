@@ -83,8 +83,6 @@ type Runs struct {
 	owners runOwners
 	// purgeFailed holds the runs whose retention removal failed recently (run_purge.go).
 	purgeFailed purgeFailures
-	// skipped is the run state files the last retention pass skipped, by mtime (run_purge.go).
-	skipped skippedStates
 	// logSweep is the orphaned run-log sweep's poison set and pace (run_log_sweep.go).
 	logSweep logSweepState
 	// recorded is the keep-state reconcile's runs/ attribution, which RunsParentedBy reads (run_owner.go).
@@ -135,9 +133,10 @@ type Runs struct {
 // runDiskStore is kiro-cli's run store on disk as the run surface reads and removes it.
 type runDiskStore interface {
 	RunsOnDisk() ([]kirosession.RunState, error)
-	RunCandidates(cutoff time.Time) (kirosession.RunCandidates, error)
-	RemoveFinishedRun(workflowID string, endedBefore time.Time, opts kirosession.RemoveOptions) (kirosession.RunRemoval, error)
-	TrimRunSteps(workflowID string, endedBefore time.Time, opts kirosession.RemoveOptions) (kirosession.RunRemoval, error)
+	RunCandidates(window time.Duration) (kirosession.RunCandidates, error)
+	RemoveFinishedRun(workflowID string, endedBefore kirosession.R, opts kirosession.RemoveOptions) (kirosession.RunRemoval, error)
+	TrimRunSteps(workflowID string, endedBefore kirosession.R, opts kirosession.RemoveOptions) (kirosession.RunRemoval, error)
+	Clock() (kirosession.R, bool)
 	Settle() (kirosession.SettleReport, error)
 	Resolve(workflowID string) kirosession.RunPresence
 	FinishedRunSteps() ([]kirosession.RunSteps, error)

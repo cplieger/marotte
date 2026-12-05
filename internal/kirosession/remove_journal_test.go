@@ -47,7 +47,7 @@ func TestRemoveFinishedRun_RecordsEveryMoveBeforeItLands(t *testing.T) {
 		}
 	}
 
-	got, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+	got, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 	if err != nil || got.Steps != 1 {
 		t.Fatalf("RemoveFinishedRun() = %+v, %v; want the run and its step removed", got, err)
@@ -78,7 +78,7 @@ func TestRemoveFinishedRun_AnUnreadableJournalMovesNothing(t *testing.T) {
 	r := testReaper(t, sessions, testWorkspace)
 	r.journal.fail(errors.New("a failed sync"))
 
-	_, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+	_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 	if !errors.Is(err, ErrJournalUnread) {
 		t.Errorf("RemoveFinishedRun() error = %v, want ErrJournalUnread", err)
@@ -107,7 +107,7 @@ func TestRemoveFinishedRun_AFirstMoveThatNeverLandsIsAbandoned(t *testing.T) {
 		}
 	}
 
-	if _, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{}); !errors.Is(err, ErrTrashRedirected) {
+	if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); !errors.Is(err, ErrTrashRedirected) {
 		t.Fatalf("RemoveFinishedRun() error = %v, want ErrTrashRedirected", err)
 	}
 	if !exists(t, filepath.Join(runDir, runStateFileName)) {
@@ -136,7 +136,7 @@ func TestResolve_ANewExecutionAtARemovedRunsNameIsReal(t *testing.T) {
 	f := fixtureRun{id: "wf_a", bucket: "b1", status: "completed", ended: longAgo}
 	runDir := writeRun(t, sessions, testWorkspace, f)
 	r := testReaper(t, sessions, testWorkspace)
-	if _, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{}); err != nil {
+	if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun: %v", err)
 	}
 	for _, tc := range []struct {
@@ -176,7 +176,7 @@ func TestTrimRunSteps_AClaimTakenDuringTheTrimPutsTheFolderBack(t *testing.T) {
 		return false, nil
 	}
 
-	_, err := r.TrimRunSteps("wf_a", cutoff, RemoveOptions{Bucket: "steps"})
+	_, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "steps"})
 
 	if !errors.Is(err, ErrRunOwned) {
 		t.Errorf("TrimRunSteps() error = %v, want ErrRunOwned", err)

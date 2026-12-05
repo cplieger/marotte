@@ -66,7 +66,7 @@ func TestDelete_ARemovedRunTearsDownWithNoEngineCall(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", time.Now(), kirosession.RemoveOptions{}); err != nil {
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
@@ -112,7 +112,7 @@ func TestRunGet_ARemovedRunAnswers404(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", time.Now(), kirosession.RemoveOptions{}); err != nil {
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
@@ -142,7 +142,7 @@ func TestRunGet_ARemovedRunTheEngineStillHoldsAnswers404(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", time.Now(), kirosession.RemoveOptions{}); err != nil {
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {

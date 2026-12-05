@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -156,7 +157,7 @@ func TestRemoveFinishedRun_RemovesTheRunDirThenItsStepFolders(t *testing.T) {
 	makeSessionIn(t, sessions, "foreign", "sess_s1", time.Hour, stepRecordIn("/other", "wf_a"))
 	makeSessionIn(t, sessions, "other", "sess_s2", time.Hour, stepRecordIn(testWorkspace, "wf_other"))
 
-	got, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+	got, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 	if err != nil {
 		t.Fatalf("RemoveFinishedRun() error = %v", err)
 	}
@@ -194,7 +195,7 @@ func TestRemoveFinishedRun_RemovesTheSidecarsOfMovedFolders(t *testing.T) {
 		steps: []string{"sess_s1"},
 	})
 
-	if _, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{}); err != nil {
+	if _, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); err != nil {
 		t.Fatalf("RemoveFinishedRun() error = %v", err)
 	}
 	if exists(t, filepath.Join(sessions, "cli", "sess_s1.history")) {
@@ -226,7 +227,7 @@ func TestRemoveFinishedRun_SessionsJSONAbsentOrUnreadable(t *testing.T) {
 			}
 			logs := captureLogs(t)
 
-			got, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+			got, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 			if err != nil || got.Steps != 1 {
 				t.Errorf("RemoveFinishedRun() = %+v, %v; want the state tree's one step removed", got, err)
 			}
@@ -246,7 +247,7 @@ func TestRemoveFinishedRun_NeverRemovesALiveRun(t *testing.T) {
 				ended: longAgo, steps: []string{"sess_s1"},
 			})
 
-			_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", time.Now(), RemoveOptions{})
+			_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(time.Now()), RemoveOptions{})
 
 			if !errors.Is(err, ErrRunNotFinished) {
 				t.Errorf("RemoveFinishedRun() error = %v, want ErrRunNotFinished", err)
@@ -268,7 +269,7 @@ func TestRemoveFinishedRun_KeepsARunThatEndedAfterTheCutoff(t *testing.T) {
 		ended: time.Now().Add(-2 * 24 * time.Hour), steps: []string{"sess_s1"},
 	})
 
-	_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+	_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 	if !errors.Is(err, ErrRunNotFinished) {
 		t.Errorf("RemoveFinishedRun() error = %v, want ErrRunNotFinished for a run that ended inside the window", err)
@@ -299,7 +300,7 @@ func TestRemoveFinishedRun_KeepsWhatKASStillHolds(t *testing.T) {
 			})
 			tc.plant(t, home, runDir)
 
-			_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+			_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 			if !errors.Is(err, tc.wantErr) {
 				t.Errorf("RemoveFinishedRun() error = %v, want %v", err, tc.wantErr)
@@ -317,9 +318,9 @@ func TestRemoveFinishedRun_KeepRunsOnTheFreshStateUnderTheClaim(t *testing.T) {
 		id: "wf_a", bucket: "b1", status: "failed",
 		ended: longAgo, steps: []string{"sess_s1"},
 	})
-	until := time.Now().Add(time.Hour)
+	until := rAt(time.Now().Add(time.Hour))
 	var sawClaim bool
-	keep := func(s RunState) (string, time.Time) {
+	keep := func(s RunState) (string, R) {
 		sawClaim = exists(t, filepath.Join(runDir, runClaimName))
 		if s.WorkflowID != "wf_a" || s.Status != "failed" {
 			t.Errorf("Keep got %+v, want the fresh state of wf_a", s)
@@ -327,10 +328,10 @@ func TestRemoveFinishedRun_KeepRunsOnTheFreshStateUnderTheClaim(t *testing.T) {
 		return "a retry is in flight", until
 	}
 
-	_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{Keep: keep})
+	_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{Keep: keep})
 
 	var kept *KeptError
-	if !errors.As(err, &kept) || !errors.Is(err, ErrRunKept) || kept.Why != "a retry is in flight" || !kept.Until.Equal(until) {
+	if !errors.As(err, &kept) || !errors.Is(err, ErrRunKept) || kept.Why != "a retry is in flight" || kept.Until != until {
 		t.Errorf("RemoveFinishedRun() error = %v, want a KeptError carrying why and until", err)
 	}
 	if !sawClaim {
@@ -355,7 +356,7 @@ func TestRemoveFinishedRun_PreChecksBeforeTheClaim(t *testing.T) {
 		claimed := false
 		r.hook = func(st removalStage) { claimed = claimed || st == stageClaimed }
 
-		_, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+		_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 		if !errors.Is(err, ErrRunOwned) {
 			t.Errorf("RemoveFinishedRun() error = %v, want ErrRunOwned", err)
@@ -367,6 +368,20 @@ func TestRemoveFinishedRun_PreChecksBeforeTheClaim(t *testing.T) {
 			t.Errorf("KAS's settlement claim after the refusal: %v, want it free", err)
 		}
 	})
+	t.Run("with SettleBound before the end the pending cleanup keeps the run", func(t *testing.T) {
+		_, sessions := store(t)
+		writeRun(t, sessions, testWorkspace, fixtureRun{
+			id: "wf_a", bucket: "b1", status: "completed",
+			ended: longAgo, cleanup: "pending", cleanupAt: longAgo.Add(-time.Second),
+		})
+
+		_, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff),
+			RemoveOptions{SettleBound: rAt(longAgo.Add(-time.Minute))})
+
+		if !errors.Is(err, ErrRunOwned) {
+			t.Errorf("RemoveFinishedRun() error = %v, want ErrRunOwned: the bound is a minute before the run's end", err)
+		}
+	})
 	t.Run("with SettleBound after the end the pending cleanup lets the run go", func(t *testing.T) {
 		_, sessions := store(t)
 		writeRun(t, sessions, testWorkspace, fixtureRun{
@@ -374,8 +389,8 @@ func TestRemoveFinishedRun_PreChecksBeforeTheClaim(t *testing.T) {
 			ended: longAgo, cleanup: "pending", cleanupAt: longAgo.Add(-time.Second),
 		})
 
-		got, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff,
-			RemoveOptions{SettleBound: time.Now().Add(-10 * time.Minute)})
+		got, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff),
+			RemoveOptions{SettleBound: rAt(time.Now().Add(-10 * time.Minute))})
 
 		if err != nil || !got.UnsettledCleanup {
 			t.Errorf("RemoveFinishedRun() = %+v, %v; want removed with UnsettledCleanup", got, err)
@@ -426,7 +441,7 @@ func TestRemoveFinishedRun_ReleasesAfterTheSettledCleanup(t *testing.T) {
 		ended: longAgo, cleanup: "settled", cleanupAt: longAgo.Add(50 * time.Millisecond),
 	})
 
-	if _, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{}); err != nil {
+	if _, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); err != nil {
 		t.Errorf("RemoveFinishedRun() error = %v, want a user-cancelled run with a settled cleanup removed", err)
 	}
 }
@@ -437,13 +452,13 @@ func TestRemoveFinishedRun_ARemovedRunReadsAsRemoved(t *testing.T) {
 		writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_a", bucket: "b1", status: "failed", ended: longAgo})
 		r := testReaper(t, sessions, testWorkspace)
 
-		if _, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{}); err != nil {
+		if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); err != nil {
 			t.Fatalf("RemoveFinishedRun() error = %v", err)
 		}
 		if got := r.Resolve("wf_a"); got != PresenceRemoved {
 			t.Errorf("Resolve() = %v, want PresenceRemoved", got)
 		}
-		if _, err := r.RemoveFinishedRun("wf_a", time.Now(), RemoveOptions{}); !errors.Is(err, ErrRunRemoved) {
+		if _, err := r.RemoveFinishedRun("wf_a", rAt(time.Now()), RemoveOptions{}); !errors.Is(err, ErrRunRemoved) {
 			t.Errorf("second RemoveFinishedRun() error = %v, want ErrRunRemoved", err)
 		}
 	})
@@ -459,7 +474,7 @@ func TestRemoveFinishedRun_ARemovedRunReadsAsRemoved(t *testing.T) {
 			return nil
 		}
 
-		got, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+		got, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 		if err != nil || got.Steps != 0 {
 			t.Fatalf("RemoveFinishedRun() = %+v, %v; want the run removed and its step kept", got, err)
@@ -481,7 +496,7 @@ func TestRemoveFinishedRun_ANonDirectoryAtTheNameIsUnproved(t *testing.T) {
 	if got := r.Resolve("wf_a"); got != PresenceUnknown {
 		t.Errorf("Resolve() = %v, want PresenceUnknown", got)
 	}
-	if _, err := r.RemoveFinishedRun("wf_a", time.Now(), RemoveOptions{}); !errors.Is(err, ErrRunUnproved) {
+	if _, err := r.RemoveFinishedRun("wf_a", rAt(time.Now()), RemoveOptions{}); !errors.Is(err, ErrRunUnproved) {
 		t.Errorf("RemoveFinishedRun() error = %v, want ErrRunUnproved", err)
 	}
 }
@@ -494,7 +509,7 @@ func TestRemoveFinishedRun_RemovesAWorkDirRun(t *testing.T) {
 		id: "wf_a", status: "failed", ended: longAgo, parent: "sess_launch", steps: []string{"sess_s1"},
 	})
 
-	got, err := testReaper(t, sessions, work).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+	got, err := testReaper(t, sessions, work).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 	if err != nil || got.Steps != 1 {
 		t.Fatalf("RemoveFinishedRun() = %+v, %v; want the run and its step removed", got, err)
@@ -519,7 +534,7 @@ func TestRemoveFinishedRun_KeepsAStepAnotherRunLaunchedFrom(t *testing.T) {
 		ended: time.Now(),
 	})
 
-	got, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", cutoff, RemoveOptions{Held: map[string]struct{}{"sess_s1": {}}})
+	got, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{Held: map[string]struct{}{"sess_s1": {}}})
 
 	if err != nil || got.Steps != 0 {
 		t.Errorf("RemoveFinishedRun() = %+v, %v; want no step removed", got, err)
@@ -539,13 +554,13 @@ func TestRemoveFinishedRun_KeepsAStepALaterRunNamesAfterAnEarlierRemoval(t *test
 		id: "wf_b", bucket: "b1", status: "completed", ended: longAgo, steps: []string{"sess_b1", "sess_b2", "sess_b3"},
 	})
 	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_other", bucket: "b1", status: "running", parent: "sess_x", ended: time.Now().Add(-time.Hour)})
-	if _, err := r.RemoveFinishedRun("wf_old", cutoff, RemoveOptions{}); err != nil {
+	if _, err := r.RemoveFinishedRun("wf_old", rAt(cutoff), RemoveOptions{}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun(wf_old) = %v", err)
 	}
 	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_child", bucket: "b1", status: "running", parent: "sess_b2", ended: time.Now()})
 	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_other", bucket: "b1", status: "running", parent: "sess_b3", ended: time.Now()})
 
-	got, err := r.RemoveFinishedRun("wf_b", cutoff, RemoveOptions{})
+	got, err := r.RemoveFinishedRun("wf_b", rAt(cutoff), RemoveOptions{})
 
 	if err != nil || got.Steps != 1 {
 		t.Errorf("RemoveFinishedRun(wf_b) = %+v, %v; want only sess_b1 removed", got, err)
@@ -566,7 +581,7 @@ func TestTrimRunSteps_KeepsTheRunState(t *testing.T) {
 	before, _ := os.ReadFile(filepath.Join(runDir, runStateFileName))
 	r := testReaper(t, sessions, testWorkspace)
 
-	got, err := r.TrimRunSteps("wf_a", cutoff, RemoveOptions{Bucket: "steps"})
+	got, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "steps"})
 
 	if err != nil || got.Steps != 2 {
 		t.Fatalf("TrimRunSteps() = %+v, %v; want both steps removed", got, err)
@@ -576,7 +591,7 @@ func TestTrimRunSteps_KeepsTheRunState(t *testing.T) {
 		t.Error("the trim changed the run state")
 	}
 	setMtime(t, filepath.Join(runDir, runClaimName), time.Now().Add(-claimTTL-time.Second))
-	if got, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{}); err != nil || got.Steps != 0 {
+	if got, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); err != nil || got.Steps != 0 {
 		t.Errorf("a later RemoveFinishedRun() = %+v, %v; want the run dir removed with no steps left", got, err)
 	}
 	if exists(t, filepath.Join(runDir, runStateFileName)) {
@@ -599,7 +614,7 @@ func TestRemoveFinishedRun_AStepAnotherRemoverTookIsNoFailure(t *testing.T) {
 	}
 	logs := captureLogs(t)
 
-	got, err := r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+	got, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 
 	if err != nil || got.Steps != 0 || got.StepFailures != 0 {
 		t.Errorf("RemoveFinishedRun() = %+v, %v; want nothing moved and no failure", got, err)
@@ -624,7 +639,7 @@ func TestRemovers_ConcurrentOnOneStepFolder(t *testing.T) {
 		start := make(chan struct{})
 		wg.Go(func() {
 			<-start
-			got, err = r.RemoveFinishedRun("wf_a", cutoff, RemoveOptions{})
+			got, err = r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
 		})
 		wg.Go(func() {
 			<-start
@@ -678,45 +693,91 @@ func TestRunCandidates(t *testing.T) {
 	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_failed", bucket: "b1", status: "failed", ended: failedEnd})
 	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_done", bucket: "b1", status: "completed", ended: longAgo})
 	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_live", bucket: "b1", status: "running", ended: time.Now()})
+	writeFile(t, filepath.Join(sessions, "b1", workflowsDirName, "wf_torn", runStateFileName), "{")
 
-	got, err := r.RunCandidates(time.Now().Add(-3 * 24 * time.Hour))
+	got, err := r.RunCandidates(3 * 24 * time.Hour)
 	if err != nil {
 		t.Fatalf("RunCandidates() error = %v", err)
 	}
 	if len(got.Runs) != 1 || got.Runs[0].WorkflowID != "wf_done" {
-		t.Fatalf("RunCandidates().Runs = %+v, want only wf_done decoded", got.Runs)
+		t.Fatalf("RunCandidates().Runs = %+v, want only wf_done past the window", got.Runs)
 	}
-	if !got.Runs[0].EndedAt.Equal(longAgo) {
-		t.Errorf("EndedAt = %v, want %v", got.Runs[0].EndedAt, longAgo)
+	if d := time.Duration(got.Runs[0].EndedAt - rAt(longAgo)); d < -time.Second || d > time.Second {
+		t.Errorf("EndedAt = %d, want the first ledger's backlog seed, its mtime %d", got.Runs[0].EndedAt, rAt(longAgo))
 	}
-	if _, ok := got.Skipped["wf_live"]; !ok {
-		t.Errorf("Skipped = %v, want wf_live", got.Skipped)
+	if end, ok := got.Waiting["wf_failed"]; !ok || time.Duration(end-rAt(failedEnd)).Abs() > time.Second {
+		t.Errorf("Waiting = %v, want wf_failed at its mtime %d", got.Waiting, rAt(failedEnd))
 	}
-	if ts, ok := got.Skipped["wf_failed"]; !ok || !ts.Equal(failedEnd) {
-		t.Errorf("Skipped[wf_failed] = %v, want its mtime %v", ts, failedEnd)
+	if _, ok := got.Waiting["wf_live"]; ok {
+		t.Error("a live run is waiting; only finished runs have an end")
+	}
+	if got.Locations != 4 || len(got.Corrupt) != 1 {
+		t.Errorf("Locations = %d, Corrupt = %v; want every location read and the torn state listed", got.Locations, got.Corrupt)
+	}
+	if d := time.Duration(got.Cutoff - (got.Clock.RNow - R(3*24*time.Hour))); d != 0 {
+		t.Errorf("Cutoff = %d, want R_now less the window", got.Cutoff)
 	}
 
-	later := longAgo.Add(time.Hour)
-	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_skew", bucket: "b2", status: "completed", ended: later})
-	setMtime(t, filepath.Join(sessions, "b2", workflowsDirName, "wf_skew", runStateFileName), longAgo)
-	skew, err := New(filepath.Join(sessions), testWorkspace).RunCandidates(time.Now().Add(-3 * 24 * time.Hour))
-	for _, s := range skew.Runs {
-		if s.WorkflowID == "wf_skew" && (err != nil || !s.EndedAt.Equal(later)) {
-			t.Errorf("EndedAt = %v, %v; want root.endedAt %v, the later of it and the mtime", s.EndedAt, err, later)
-		}
-	}
-	if err := os.RemoveAll(filepath.Join(sessions, "b2")); err != nil {
+	// After the first pass an end is the first observation's R_now, whatever KAS stamped.
+	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_new", bucket: "b2", status: "completed", ended: longAgo})
+	next, err := r.RunCandidates(3 * 24 * time.Hour)
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	all, err := r.RunCandidates(time.Time{})
-	if err != nil || len(all.Runs) != 3 {
-		t.Fatalf("RunCandidates(zero) = %+v, %v; want every run decoded", all.Runs, err)
+	if end, ok := next.Waiting["wf_new"]; !ok || end < got.Clock.RNow {
+		t.Errorf("Waiting[wf_new] = %d, %v; want an end at or after the last pass's R_now %d", end, ok, got.Clock.RNow)
 	}
-	for _, s := range all.Runs {
-		if s.WorkflowID == "wf_failed" && !s.EndedAt.Equal(failedEnd) {
-			t.Errorf("a failed run's EndedAt = %v, want its state mtime %v: it carries no root.endedAt", s.EndedAt, failedEnd)
-		}
+	if len(next.Runs) != 1 || next.Runs[0].EndedAt != got.Runs[0].EndedAt {
+		t.Errorf("Runs = %+v, want wf_done at its recorded end %d", next.Runs, got.Runs[0].EndedAt)
+	}
+
+	if _, err := New(sessions, testWorkspace).RunCandidates(time.Hour); !errors.Is(err, ErrClockUnknown) {
+		t.Errorf("RunCandidates() with no ledger error = %v, want ErrClockUnknown", err)
+	}
+}
+
+// The end ledger keys a location by its run dir, so two locations of one id keep their own ends, and a run whose
+// copies end apart is a candidate by each.
+func TestRunCandidates_EachLocationKeepsItsOwnEnd(t *testing.T) {
+	_, sessions := store(t)
+	r := testReaper(t, sessions, testWorkspace)
+	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_a", bucket: "b1", status: "completed", ended: longAgo})
+	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_a", bucket: "b2", status: "completed", ended: time.Now().Add(-time.Hour)})
+
+	got, err := r.RunCandidates(3 * 24 * time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Runs) != 1 || got.Runs[0].WorkflowID != "wf_a" {
+		t.Fatalf("Runs = %+v, want the old copy", got.Runs)
+	}
+	if _, ok := got.Waiting["wf_a"]; !ok {
+		t.Errorf("Waiting = %v, want the recent copy of wf_a", got.Waiting)
+	}
+}
+
+// A state rewritten with its stamp unchanged inside one timestamp tick is decoded again: the cache serves a stamp
+// only once it has settled.
+func TestRunCandidates_ARecentStampIsDecodedAgain(t *testing.T) {
+	_, sessions := store(t)
+	r := testReaper(t, sessions, testWorkspace)
+	path := filepath.Join(sessions, "b1", workflowsDirName, "wf_a", runStateFileName)
+	writeFile(t, path, `{"status":"running","workspacePath":"`+testWorkspace+`"}`)
+	held, err := statStamp(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := statState
+	statState = func(string) (stateStamp, error) { return held, nil }
+	t.Cleanup(func() { statState = prev })
+	if _, err := r.RunCandidates(time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, `{"status":"failed","workspacePath":"`+testWorkspace+`"}`)
+
+	got, err := r.RunCandidates(time.Hour)
+	if _, ok := got.Waiting["wf_a"]; err != nil || !ok {
+		t.Errorf("RunCandidates() = %+v, %v; want the rewritten failed state read, not the cached running one", got, err)
 	}
 }
 
@@ -736,8 +797,8 @@ func TestDecodeRunState_RootMembers(t *testing.T) {
 			if ok != tc.ok {
 				t.Errorf("decodeRunState() ok = %v, want %v", ok, tc.ok)
 			}
-			if tc.name == "an endedAt string" && !s.EndedAt.Equal(time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)) {
-				t.Errorf("EndedAt = %v, want 2026-11-01T10:00Z", s.EndedAt)
+			if tc.name == "an endedAt string" && !s.rootEnded.Equal(time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)) {
+				t.Errorf("rootEnded = %v, want 2026-11-01T10:00Z", s.rootEnded)
 			}
 		})
 	}
@@ -751,5 +812,65 @@ func TestFinishedStatus(t *testing.T) {
 		if got := FinishedStatus(status); got != want {
 			t.Errorf("FinishedStatus(%q) = %v, want %v", status, got, want)
 		}
+	}
+}
+
+// youngReaper is a test reaper whose first ledger lands on a boot an hour old, so the backlog waits for a trusted
+// pass; the boot id is boot-1 until the test changes *id.
+func youngReaper(t *testing.T, sessions string) (*Reaper, *fakeClock, *string) {
+	t.Helper()
+	c := newFakeClock(t)
+	id := "boot-1"
+	prevID := bootIDNow
+	bootIDNow = func() (string, error) { return id, nil }
+	t.Cleanup(func() { bootIDNow = prevID })
+	return testReaper(t, sessions, testWorkspace), c, &id
+}
+
+// A young first ledger holds the backlog pending: no candidate, no aged removal until the clock is trusted, while a
+// person's delete, which reads no age, removes it.
+func TestRunCandidates_AYoungFirstLedgerHoldsTheBacklogPending(t *testing.T) {
+	_, sessions := store(t)
+	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_old", bucket: "b1", status: "failed", ended: longAgo})
+	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_del", bucket: "b1", status: "failed", ended: longAgo})
+	r, _, _ := youngReaper(t, sessions)
+
+	got, err := r.RunCandidates(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got.Pending)
+	if len(got.Runs) != 0 || !slices.Equal(got.Pending, []string{"wf_del", "wf_old"}) || got.Clock.Trusted {
+		t.Errorf("Runs = %+v, Pending = %v, Trusted = %v; want both runs pending on an untrusted clock",
+			got.Runs, got.Pending, got.Clock.Trusted)
+	}
+
+	_, err = r.RemoveFinishedRun("wf_old", got.Cutoff, RemoveOptions{})
+	var kept *KeptError
+	if !errors.As(err, &kept) || kept.Until != got.Clock.TrustedAt {
+		t.Errorf("aged removal of a pending run = %v, want ErrRunKept until the clock is trusted at %d", err, got.Clock.TrustedAt)
+	}
+	if _, err := r.RemoveFinishedRun("wf_del", AnyEnd, RemoveOptions{}); err != nil {
+		t.Errorf("a person's delete of a pending run = %v, want it removed", err)
+	}
+}
+
+// After a reboot no pass has set the new boot's base, so an aged removal keeps the run and a person's delete still
+// removes.
+func TestRemoveFinishedRun_AnUnknownClockKeepsAnAgedRemoval(t *testing.T) {
+	_, sessions := store(t)
+	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_a", bucket: "b1", status: "failed", ended: longAgo})
+	r, c, id := youngReaper(t, sessions)
+	c.boot = 2 * day
+	*id = "boot-2"
+
+	_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
+
+	var kept *KeptError
+	if !errors.As(err, &kept) || kept.Why != "clock" {
+		t.Errorf("aged removal with no clock = %v, want ErrRunKept for the clock", err)
+	}
+	if _, err := r.RemoveFinishedRun("wf_a", AnyEnd, RemoveOptions{}); err != nil {
+		t.Errorf("a person's delete with no clock = %v, want it removed", err)
 	}
 }

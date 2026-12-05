@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -51,7 +52,7 @@ type stepPruner struct {
 	now func() time.Time
 	// engine answers the ready engine's log dir and when it became ready; ready false while none is.
 	engine  func() (logDir string, since time.Time, ready bool)
-	trim    func(ctx context.Context, workflowID string, cutoff time.Time, bucket string, held map[string]struct{}) (kirosession.RunRemoval, error)
+	trim    func(ctx context.Context, workflowID string, cutoff kirosession.R, bucket string, held map[string]struct{}) (kirosession.RunRemoval, error)
 	samples *indexcost.Reader
 	buckets map[string]*bucketPrune
 	// folders is each bucket's session folder count at the last evaluation, for the signal-missing gauge.
@@ -233,12 +234,17 @@ func (p *stepPruner) signal(store runDiskStore, now, since time.Time) {
 
 // finishedRunSteps is every finished run's step folders per bucket, nil when the run states cannot be listed.
 func (rt *Runtime) finishedRunSteps() []kirosession.RunSteps {
+	// The ledger pass first, so a run that ended since the last purge pass has its end.
+	if _, err := rt.runs.store.RunCandidates(runSettle); err != nil {
+		slog.Warn("step-log prune: the run ends could not be recorded, pruning nothing", "error", err)
+		return nil
+	}
 	runs, err := rt.runs.store.FinishedRunSteps()
 	if err != nil {
 		slog.Warn("step-log prune: the run states on disk could not be listed, pruning nothing", "error", err)
 		return nil
 	}
-	slices.SortStableFunc(runs, func(a, b kirosession.RunSteps) int { return a.State.EndedAt.Compare(b.State.EndedAt) })
+	slices.SortStableFunc(runs, func(a, b kirosession.RunSteps) int { return cmp.Compare(a.State.EndedAt, b.State.EndedAt) })
 	return runs
 }
 
@@ -265,8 +271,13 @@ func (rt *Runtime) pruneBucket(ctx context.Context, bucket string, jc judgedCost
 		slog.Warn("step-log prune: a chat file could not be read, pruning nothing", "bucket", bucket)
 		return 0
 	}
+	rNow, known := rt.runs.recordedNow()
+	if !known {
+		slog.Warn("step-log prune: the recorded retention clock is unknown, pruning nothing", "bucket", bucket)
+		return 0
+	}
 	walk := pruneWalk{budget: int(pruneMaxBatchShare * float64(finished)), finished: finished}
-	walk.run(ctx, rt.prune.trim, bucket, runs, now.Add(-pruneRecentWindow), chatHeld(scan))
+	walk.run(ctx, rt.prune.trim, bucket, runs, rNow-kirosession.R(pruneRecentWindow), chatHeld(scan))
 	if walk.removed > 0 {
 		obs.RetentionPruned(now, walk.removed)
 	}
@@ -297,8 +308,8 @@ type pruneWalk struct {
 }
 
 func (w *pruneWalk) run(
-	ctx context.Context, trim func(context.Context, string, time.Time, string, map[string]struct{}) (kirosession.RunRemoval, error),
-	bucket string, runs []kirosession.RunSteps, recentCut time.Time, held map[string]struct{},
+	ctx context.Context, trim func(context.Context, string, kirosession.R, string, map[string]struct{}) (kirosession.RunRemoval, error),
+	bucket string, runs []kirosession.RunSteps, recentCut kirosession.R, held map[string]struct{},
 ) {
 	if w.budget == 0 {
 		w.passedBound = true
@@ -312,7 +323,7 @@ func (w *pruneWalk) run(
 			continue
 		case ctx.Err() != nil || w.removed >= w.budget:
 			return
-		case !r.State.EndedAt.Before(recentCut):
+		case r.State.EndedAt >= recentCut:
 			// Oldest end first, so every later run ended within the window too.
 			w.passedRecent = true
 			return
@@ -368,9 +379,14 @@ func laterOf(a, b time.Time) time.Time {
 }
 
 // trimHeld removes one finished run's step folders in bucket, under its delete hold, with keepFor's keep set at
-// cutoff (pruneRecentWindow, never Days kept), and leaves its run state.
-func (rt *Runtime) trimHeld(ctx context.Context, workflowID string, cutoff time.Time, bucket string, held map[string]struct{}) (kirosession.RunRemoval, error) {
+// cutoff on R (pruneRecentWindow, never Days kept), and leaves its run state.
+func (rt *Runtime) trimHeld(ctx context.Context, workflowID string, cutoff kirosession.R, bucket string, held map[string]struct{}) (kirosession.RunRemoval, error) {
 	rs := rt.runs
+	rNow, known := rs.recordedNow()
+	if !known {
+		return kirosession.RunRemoval{}, &kirosession.KeptError{Why: "clock"}
+	}
+	c := rClock{at: time.Now(), r: rNow}
 	d, err := rs.life.beginDelete(ctx, workflowID)
 	if err != nil {
 		return kirosession.RunRemoval{}, err
@@ -379,6 +395,6 @@ func (rt *Runtime) trimHeld(ctx context.Context, workflowID string, cutoff time.
 	var adm purgeAdmission
 	defer adm.end()
 	return rs.store.TrimRunSteps(workflowID, cutoff, kirosession.RemoveOptions{
-		SettleBound: time.Now().Add(-runSettle), Held: held, Keep: rt.keepFor(ctx, cutoff, &adm), Bucket: bucket,
+		SettleBound: rNow - kirosession.R(runSettle), Held: held, Keep: rt.keepFor(ctx, c, &adm), Bucket: bucket,
 	})
 }

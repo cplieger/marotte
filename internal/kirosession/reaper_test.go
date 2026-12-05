@@ -899,12 +899,6 @@ func TestRunsOnDisk_ReadsEachRunsParentAndStatusInEveryPlace(t *testing.T) {
 		t.Fatalf("RunsOnDisk() error = %v", err)
 	}
 	slices.SortFunc(got, func(a, b RunState) int { return strings.Compare(a.WorkflowID, b.WorkflowID) })
-	for i := range got {
-		if got[i].EndedAt.IsZero() {
-			t.Errorf("RunsOnDisk()[%d].EndedAt is zero, want the state file's mtime", i)
-		}
-		got[i].EndedAt = time.Time{}
-	}
 	want := []RunState{
 		{WorkflowID: "wf_a", ParentSessionID: "sess_a", Status: "running"},
 		{WorkflowID: "wf_b", ParentSessionID: "sess_b", Status: "completed"},

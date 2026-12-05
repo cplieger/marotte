@@ -250,75 +250,81 @@ func ownerTurnUsers(h *Runtime, workflowID string) int {
 	return 0
 }
 
-// A retry mark keeps its run until KAS shows activity of the run at or after the send, to KAS's millisecond, or until
-// retryInFlightBound passes.
+// A retry mark keeps its run until a read shows the run's end on the recorded clock at or after the send, or until
+// retryInFlightBound passes on the monotonic clock.
 func TestRetryMarks_HoldUntilTheRunMovesOrTheBoundPasses(t *testing.T) {
 	t.Parallel()
-	sentMilli := time.UnixMilli(1_800_000_000_000)
-	sent := sentMilli.Add(400 * time.Microsecond)
-	before := sent.Add(-time.Hour)
+	sent := time.Now()
+	const sentR = kirosession.R(5_000_000_000_000)
+	before := sentR - kirosession.R(time.Hour)
 	cases := map[string]struct {
-		last, now    time.Time
+		now          time.Time
+		end          kirosession.R
 		marked, want bool
+		unknownClock bool
 	}{
-		"no retry sent":                                {last: before, now: sent},
-		"KAS shows nothing since the send":             {marked: true, last: before, now: sentMilli.Add(retryInFlightBound - time.Millisecond), want: true},
-		"KAS shows activity in the send's millisecond": {marked: true, last: sentMilli, now: sent.Add(time.Second)},
-		"KAS shows activity after the send":            {marked: true, last: sent.Add(time.Second), now: sent.Add(2 * time.Second)},
-		"the bound passed":                             {marked: true, last: before, now: sentMilli.Add(retryInFlightBound)},
+		"no retry sent":                        {end: before, now: sent},
+		"the run shows nothing since the send": {marked: true, end: before, now: sent.Add(retryInFlightBound - time.Millisecond), want: true},
+		"the run ended at the send":            {marked: true, end: sentR, now: sent.Add(time.Second)},
+		"the run ended after the send":         {marked: true, end: sentR + kirosession.R(time.Second), now: sent.Add(2 * time.Second)},
+		"the bound passed":                     {marked: true, end: before, now: sent.Add(retryInFlightBound)},
+		"sent while the clock was unknown":     {marked: true, unknownClock: true, end: sentR + kirosession.R(time.Hour), now: sent.Add(time.Second), want: true},
+		"sent unknown, then the bound passed":  {marked: true, unknownClock: true, end: sentR, now: sent.Add(retryInFlightBound)},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var m retryMarks
 			if tc.marked {
-				m.mark("wf_1", sent)
+				m.mark("wf_1", sent, sentR, !tc.unknownClock)
 			}
 
-			until, got := m.inFlight("wf_1", tc.last, tc.now)
+			until, got := m.inFlight("wf_1", tc.end, tc.now)
 
 			if got != tc.want {
 				t.Errorf("inFlight = %v, want %v", got, tc.want)
 			}
-			if tc.want && !until.Equal(sentMilli.Add(retryInFlightBound)) {
-				t.Errorf("inFlight lapses at %v, want %v", until, sentMilli.Add(retryInFlightBound))
+			if tc.want && !until.Equal(sent.Add(retryInFlightBound)) {
+				t.Errorf("inFlight lapses at %v, want %v", until, sent.Add(retryInFlightBound))
 			}
 		})
 	}
 }
 
-// A fresh read drops the mark only once it shows activity at or after the send; once dropped, a later read of older
-// activity does not bring it back.
-func TestRetryMarks_DropOvertakenNeedsActivitySinceTheSend(t *testing.T) {
+// A fresh read drops the mark only once its end is at or after the send; once dropped, a later read of an older end
+// does not bring it back.
+func TestRetryMarks_DropOvertakenNeedsAnEndSinceTheSend(t *testing.T) {
 	t.Parallel()
-	sent := time.UnixMilli(1_800_000_000_000)
+	sent := time.Now()
+	const sentR = kirosession.R(5_000_000_000_000)
 	var m retryMarks
-	m.mark("wf_1", sent)
+	m.mark("wf_1", sent, sentR, true)
 
-	m.dropOvertaken("wf_1", sent.Add(-time.Millisecond))
-	if _, ok := m.inFlight("wf_1", sent.Add(-time.Hour), sent.Add(time.Second)); !ok {
-		t.Fatal("dropOvertaken on activity before the send dropped the mark, want it held")
+	m.dropOvertaken("wf_1", sentR-1)
+	if _, ok := m.inFlight("wf_1", sentR-kirosession.R(time.Hour), sent.Add(time.Second)); !ok {
+		t.Fatal("dropOvertaken on an end before the send dropped the mark, want it held")
 	}
-	m.dropOvertaken("wf_1", sent)
+	m.dropOvertaken("wf_1", sentR)
 
-	if _, ok := m.inFlight("wf_1", sent.Add(-time.Hour), sent.Add(time.Second)); ok {
-		t.Error("inFlight after activity in the send's millisecond = true, want the mark dropped")
+	if _, ok := m.inFlight("wf_1", sentR-kirosession.R(time.Hour), sent.Add(time.Second)); ok {
+		t.Error("inFlight after an end at the send = true, want the mark dropped")
 	}
 }
 
-// inFlight is a read: a read of activity since the send answers not in flight without dropping the mark, which only
+// inFlight is a read: a read of an end since the send answers not in flight without dropping the mark, which only
 // dropOvertaken and the bound do.
 func TestRetryMarks_InFlightNeverDropsAMark(t *testing.T) {
 	t.Parallel()
-	sent := time.UnixMilli(1_800_000_000_000)
+	sent := time.Now()
+	const sentR = kirosession.R(5_000_000_000_000)
 	var m retryMarks
-	m.mark("wf_1", sent)
-	if _, ok := m.inFlight("wf_1", sent.Add(time.Second), sent.Add(time.Second)); ok {
-		t.Fatal("Setup: inFlight on activity since the send = true, want false")
+	m.mark("wf_1", sent, sentR, true)
+	if _, ok := m.inFlight("wf_1", sentR+kirosession.R(time.Second), sent.Add(time.Second)); ok {
+		t.Fatal("Setup: inFlight on an end since the send = true, want false")
 	}
 
-	if _, ok := m.inFlight("wf_1", sent.Add(-time.Hour), sent.Add(time.Second)); !ok {
-		t.Error("inFlight after an earlier read of newer activity = false, want the mark still held")
+	if _, ok := m.inFlight("wf_1", sentR-kirosession.R(time.Hour), sent.Add(time.Second)); !ok {
+		t.Error("inFlight after an earlier read of a newer end = false, want the mark still held")
 	}
 }
 
@@ -580,7 +586,8 @@ func TestPurgeFinishedRuns_KeepsARunWhoseRetryTimedOut(t *testing.T) {
 	var marked time.Time
 	d.hook(func(id string, _ *kirosession.RemoveOptions) {
 		marked = time.Now()
-		d.h.runs.retries.mark(id, marked)
+		r, known := d.h.runs.recordedNow()
+		d.h.runs.retries.mark(id, marked, r, known)
 	})
 
 	res := d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention)
@@ -588,8 +595,23 @@ func TestPurgeFinishedRuns_KeepsARunWhoseRetryTimedOut(t *testing.T) {
 	if d.runRemoved(t, "wf_1") || !d.stepExists(t, "sess_s1") {
 		t.Error("a run whose retry is in flight was removed, want it kept")
 	}
-	if want := time.UnixMilli(marked.UnixMilli()).Add(retryInFlightBound); !res.NextDeadline.Equal(want) {
+	if want := marked.Add(retryInFlightBound); res.NextDeadline.Sub(want).Abs() > time.Second {
 		t.Errorf("NextDeadline = %v, want the mark's lapse %v", res.NextDeadline, want)
+	}
+}
+
+// Keep forever still records every run's end, so a later Days kept ages a run from when it ended and the cost prune
+// can order it.
+func TestPurgeFinishedRuns_KeepForeverStillRecordsEnds(t *testing.T) {
+	t.Parallel()
+	d := newDiskRig(t)
+	d.write(t, diskRun{id: "wf_1", status: "failed", parent: "sess_host", ended: daysAgo(2), steps: []string{"sess_s1"}})
+
+	d.h.PurgeFinishedRuns(t.Context(), RunRetention{})
+
+	runs, err := d.h.sessionReaper.FinishedRunSteps()
+	if err != nil || len(runs) != 1 || runs[0].State.WorkflowID != "wf_1" {
+		t.Errorf("FinishedRunSteps() after a Keep forever pass = %+v, %v; want wf_1 with its recorded end", runs, err)
 	}
 }
 
@@ -618,7 +640,7 @@ func TestPurgeFinishedRuns_KeepForeverFinishesAnInterruptedRemoval(t *testing.T)
 	copyDir := filepath.Join(d.sessions, "b2", "workflows", "wf_1")
 	writeTestFile(t, filepath.Join(copyDir, "workflow-state.json"),
 		`{"status":"completed","workspacePath":"/elsewhere","root":{"children":[{"sessionId":"sess_s1"}]}}`)
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", time.Now(), kirosession.RemoveOptions{}); err != nil {
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
 	if !d.stepExists(t, "sess_s1") {
@@ -681,7 +703,7 @@ func TestPurgeFinishedRuns_ARunTabCannotOpenWhileItsRemovalIsInFlight(t *testing
 	var openErr error
 	d.hook(func(id string, opts *kirosession.RemoveOptions) {
 		keep := opts.Keep
-		opts.Keep = func(s kirosession.RunState) (string, time.Time) {
+		opts.Keep = func(s kirosession.RunState) (string, kirosession.R) {
 			why, until := keep(s)
 			_, openErr = d.h.Membership().OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindRun, Ref: id}, "op-race")
 			return why, until
@@ -806,25 +828,17 @@ func TestPurgeFinishedRuns_LiveRunsDoNotWakeThePass(t *testing.T) {
 	}
 }
 
-// A state file skipped as young whose mtime did not move since the last pass is a run that stopped; the pass arms
-// on its due time.
-func TestPurgeFinishedRuns_ArmsOnAnUnmovedSkippedFile(t *testing.T) {
+// A finished run inside the window arms the pass on its due time, its end plus the window.
+func TestPurgeFinishedRuns_ArmsOnAWaitingRunsDueTime(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
-	ended := time.Now().Add(-sevenDays + time.Hour).Truncate(time.Second)
+	ended := time.Now().Add(-sevenDays + time.Hour)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: ended})
-	if first := d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention); !first.NextDeadline.IsZero() {
-		t.Fatalf("Setup: the first pass armed %v with no previous mtime", first.NextDeadline)
-	}
 
 	res := d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention)
 
-	if want := ended.Add(sevenDays); !res.NextDeadline.Equal(want) {
-		t.Errorf("NextDeadline = %v, want %v, the unmoved file's due time", res.NextDeadline, want)
-	}
-	setTestMtime(t, filepath.Join(d.runDir("wf_1"), "workflow-state.json"), ended.Add(time.Minute))
-	if moved := d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention); !moved.NextDeadline.IsZero() {
-		t.Errorf("NextDeadline after the mtime moved = %v, want zero", moved.NextDeadline)
+	if want := ended.Add(sevenDays); res.NextDeadline.Sub(want).Abs() > time.Second {
+		t.Errorf("NextDeadline = %v, want %v, the run's due time", res.NextDeadline, want)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/kirosession"
 )
@@ -37,9 +38,16 @@ func attachedReaper(t *testing.T, sessionsDir, workDir string) *kirosession.Reap
 	}
 	t.Cleanup(a.Close)
 	r := kirosession.New(sessionsDir, workDir)
-	if err := r.Attach(a, kirosession.AttachOptions{Refs: r.RunNamesParent}); err != nil {
+	// A first ledger on a boot under a day old holds every backlog run pending; the rig stands on a two-day-old boot.
+	start := time.Now()
+	boot := func() time.Duration { return 48*time.Hour + time.Since(start) }
+	if err := r.Attach(a, kirosession.AttachOptions{Refs: r.RunNamesParent, Boottime: boot}); err != nil {
 		t.Fatalf("Setup: Attach: %v", err)
 	}
 	t.Cleanup(r.Detach)
 	return r
 }
+
+// rOf is wall instant t on an attached reaper's recorded clock: its first ledger, on a host booted more than a day
+// ago, starts R at the wall, so the two agree to within the test's runtime.
+func rOf(t time.Time) kirosession.R { return kirosession.R(t.UnixNano()) }
