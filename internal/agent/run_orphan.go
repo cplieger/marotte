@@ -411,11 +411,15 @@ var errRunRemovedOnDisk = errors.New("marotte removed this run")
 // successful read seeds the step-session registry before any caller acts on it: after a restart it is
 // the only attribution a step's unmarked frames get, and a caller may send to a step from this read.
 func (rs *Runs) rawInspect(ctx context.Context, workflowID string) (json.RawMessage, error) {
+	if rs.store != nil && rs.store.Resolve(workflowID) == kirosession.PresenceRemoved {
+		return nil, errRunRemovedOnDisk
+	}
 	cctx, cancel := context.WithTimeout(ctx, sessionListTimeout)
 	defer cancel()
 	raw, err := rs.engine.rawCall(cctx, "workflow inspect call", methodKiroWorkflowInspect,
 		map[string]any{keyWorkflowID: workflowID})
-	// Checked on success too: kiro-cli answers from memory a run it loaded before marotte removed it.
+	// Checked again after the call, which a removal may outlast; on success too, since kiro-cli answers from memory a
+	// run it loaded before marotte removed it.
 	if rs.store != nil && rs.store.Resolve(workflowID) == kirosession.PresenceRemoved {
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", errRunRemovedOnDisk, workflow.Classify(err))

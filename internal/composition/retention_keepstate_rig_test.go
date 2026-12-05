@@ -641,6 +641,24 @@ func (b *seamBoot) create(t *testing.T, id, session string) string {
 	return b.tabOf(t, id)
 }
 
+// onDisk writes wf's state where kiro-cli persists a run of the workspace, so marotte's by-id reads find it there.
+func (b *seamBoot) onDisk(t *testing.T, wf, status, parent string) {
+	t.Helper()
+	dir := filepath.Join(b.sessionsDir, "hash01", "workflows", wf)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"workflowId": wf, "status": status, "parentSessionId": parent, "workspacePath": b.workDir,
+	})
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "workflow-state.json"), raw, 0o600); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+}
+
 // seed makes a tabless chat id with session on its chain, as a resume that never opened a tab leaves it.
 func (b *seamBoot) seed(t *testing.T, id, session string) {
 	t.Helper()

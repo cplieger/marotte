@@ -22,6 +22,7 @@ import (
 	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
@@ -41,6 +42,10 @@ func (rr *runRoutes) handleRun(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if id == "" {
 		httpreply.BadRequest(w, "missing workflow id")
+		return
+	}
+	if rr.runs.absentOnDisk(id) {
+		httpreply.NotFound(w, "run not found")
 		return
 	}
 	if rr.serveRunView(w, r, id) {
@@ -508,6 +513,9 @@ func (b *bus) announceLiveRun(r runlease.Row, live bool, version string) {
 // head reads one run's current state head, a zero head (status "") for an unknown run (the caller's 404): control
 // decisions use the state as of now.
 func (rr *runRoutes) head(ctx context.Context, workflowID string) (runHead, error) {
+	if rr.runs.absentOnDisk(workflowID) {
+		return runHead{}, nil
+	}
 	raw, err := rr.runs.rawInspect(ctx, workflowID)
 	if err != nil {
 		if workflowNotFound(err) {
@@ -516,6 +524,13 @@ func (rr *runRoutes) head(ctx context.Context, workflowID string) (runHead, erro
 		return runHead{}, err
 	}
 	return headOf(raw)
+}
+
+// absentOnDisk reports a run no run location holds and marotte never removed, which the run reads answer as not found
+// before asking the engine, as rawInspect does a removed one: an inspect the engine does not answer spends its whole
+// budget, past the browser's own.
+func (rs *Runs) absentOnDisk(workflowID string) bool {
+	return rs.store != nil && rs.store.Resolve(workflowID) == kirosession.PresenceAbsent
 }
 
 // handleRecipes: GET /api/recipes → the launchable recipe list, bundled + workspace.
