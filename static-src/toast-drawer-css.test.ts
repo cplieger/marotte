@@ -95,6 +95,18 @@ describe("a stack taller than the screen", () => {
     toastOnBand(stack, "docked");
     await lastActionReachable(stack, visibleBox(844, 390));
   });
+
+  // An engine without anchor() (Firefox before 147) reads every anchor() declaration as invalid at computed time.
+  it("scrolls to its last action at 844x390 on an engine without anchor positioning", async () => {
+    await mountShell(844, 390, "fine");
+    const sheet = [...document.head.querySelectorAll("style")].find((s) =>
+      s.textContent.includes(".uip-toast-stack"),
+    )!;
+    sheet.textContent = sheet.textContent.replaceAll("anchor(", "no-such-anchor(");
+    await bannersUp(2);
+    const stack = await toastsUp(6, true);
+    await lastActionReachable(stack, visibleBox(844, 390));
+  });
 });
 
 describe("a toast beside a notch", () => {

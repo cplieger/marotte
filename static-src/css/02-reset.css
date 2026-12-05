@@ -161,10 +161,8 @@
     background-color: var(--c-bg-primary);
     color: var(--c-text-primary);
 
-    /* dvh tracks the visual viewport on mobile (100vh includes the region
-       behind the collapsible URL bar, pushing bottom-anchored toolbars
-       off-screen while browser chrome is shown). vh line is the fallback. */
-    height: 100vh;
+    /* dvh, not vh: 100vh includes the region behind a phone's collapsible URL
+       bar, pushing bottom-anchored toolbars off-screen while browser chrome shows. */
     height: 100dvh;
     overflow: hidden;
     font-optical-sizing: auto;

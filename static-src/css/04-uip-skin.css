@@ -100,16 +100,22 @@
     var(--viewport-inset-inline-end) + var(--sp-4)
   );
 
-  inset-block: calc(
-      max(
-          anchor(--notice-band bottom, 0px),
-          anchor(--chat-toolbar bottom, calc(var(--titlebar-h) + env(safe-area-inset-top, 0px))) +
-            var(--sp-2),
-          var(--toast-stack-top)
-        ) -
-        var(--toast-stack-pad)
-    )
-    calc(var(--toast-floor) - var(--toast-stack-pad));
+  /* Apart from the anchored start, and capped, because an engine without anchor() voids the whole
+     declaration holding it: the stack then keeps its floor and stays scrollable inside the screen. */
+  /* stylelint-disable-next-line declaration-block-no-redundant-longhand-properties -- the shorthand would void the end too */
+  inset-block-start: calc(
+    max(
+        anchor(--notice-band bottom, 0px),
+        anchor(--chat-toolbar bottom, calc(var(--titlebar-h) + env(safe-area-inset-top, 0px))) +
+          var(--sp-2),
+        var(--toast-stack-top)
+      ) -
+      var(--toast-stack-pad)
+  );
+  inset-block-end: calc(var(--toast-floor) - var(--toast-stack-pad));
+  max-block-size: calc(
+    100% - var(--toast-stack-top) - var(--toast-floor) + 2 * var(--toast-stack-pad)
+  );
   inset-inline: auto calc(var(--toast-stack-end) - var(--toast-stack-pad));
   max-inline-size: min(
     calc(var(--uip-toast-max-width) + 2 * var(--toast-stack-pad)),

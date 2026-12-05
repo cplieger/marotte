@@ -38,9 +38,8 @@ const MIN_SCROLL_PX = 100;
  *  click on an early turn scroll nowhere. */
 const PAGE_BUDGET_MS = 4000;
 
-/** How long one scroll is given to settle before the landing is re-measured.
- *  `scrollend` is not universally implemented, so this is the only release path on
- *  an engine without it rather than belt-and-braces. */
+/** How long one scroll is given to settle before the landing is re-measured. A scroll that
+ *  moves nothing fires no `scrollend`, so this bound is a release path, not belt-and-braces. */
 const PICK_SETTLE_MS = 1200;
 
 /** At most this many instant corrections after the jump's own flight; a correction that moves
