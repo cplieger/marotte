@@ -294,7 +294,7 @@ func TestDeleteForSessions_ARunTheListStillNamesAfterItsRemovalGetsNoEngineDelet
 	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
-	d.h.runs.useLog(newRunLog(t.TempDir()))
+	d.h.runs.useLog(newRunLog(reaperConfig(d.sessions)))
 	logDir, err := d.h.runs.log.dir("wf_1")
 	if err != nil {
 		t.Fatalf("Setup: run log dir: %v", err)

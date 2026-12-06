@@ -7,18 +7,18 @@ import (
 
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/translate"
 )
 
-// A host record written after the run's removal was decided, for a run gone from disk, or while a delete holds the
-// run, creates no run log directory, so a late launch answer cannot leave a log no run backs. A run still on disk is
-// recorded.
-func TestRecordHost_ALateCallCreatesNoLog(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name   string
-		setup  func(t *testing.T, d *diskRig) (done func())
-		record bool
-	}{
+// lateWriteCase is a run's state when a late write arrives; record is whether the write may create its log.
+type lateWriteCase struct {
+	setup  func(t *testing.T, d *diskRig) (done func())
+	name   string
+	record bool
+}
+
+func lateWriteCases() []lateWriteCase {
+	return []lateWriteCase{
 		{name: "a run on disk", record: true, setup: func(*testing.T, *diskRig) func() { return func() {} }},
 		{name: "a run gone from disk", setup: func(t *testing.T, d *diskRig) func() {
 			if err := os.RemoveAll(d.runDir("wf_1")); err != nil {
@@ -39,7 +39,13 @@ func TestRecordHost_ALateCallCreatesNoLog(t *testing.T) {
 			}
 			return del.settle
 		}},
-	} {
+	}
+}
+
+// runLateWrite runs write against each late-write case and checks whether the run's log directory was created.
+func runLateWrite(t *testing.T, write func(t *testing.T, d *diskRig)) {
+	t.Helper()
+	for _, tc := range lateWriteCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			d := newDiskRig(t, WithConfigDir(t.TempDir()))
@@ -47,7 +53,7 @@ func TestRecordHost_ALateCallCreatesNoLog(t *testing.T) {
 			done := tc.setup(t, d)
 			defer done()
 
-			d.h.runs.recordHost(t.Context(), "wf_1", testLaunchSession, &runlease.HostSecurity{Presets: []string{}})
+			write(t, d)
 
 			_, err := os.Stat(filepath.Join(d.h.runs.log.root, "wf_1"))
 			if got := err == nil; got != tc.record {
@@ -55,4 +61,20 @@ func TestRecordHost_ALateCallCreatesNoLog(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A host record or step frame arriving after the run's removal was decided, for a run gone from disk, or while a
+// delete holds the run, creates no run log directory, so no log outlives its run. A run still on disk is recorded.
+func TestRecordHost_ALateCallCreatesNoLog(t *testing.T) {
+	t.Parallel()
+	runLateWrite(t, func(t *testing.T, d *diskRig) {
+		d.h.runs.recordHost(t.Context(), "wf_1", testLaunchSession, &runlease.HostSecurity{Presets: []string{}})
+	})
+}
+
+func TestRunNodeStart_ALateFrameCreatesNoLog(t *testing.T) {
+	t.Parallel()
+	runLateWrite(t, func(t *testing.T, d *diskRig) {
+		d.h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: "wf_1/review", SessionID: "sess_s"}, "c1")
+	})
 }

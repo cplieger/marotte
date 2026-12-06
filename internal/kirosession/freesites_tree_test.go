@@ -1,7 +1,4 @@
-//go:build linux && freesitesguard
-
-// Built with -tags freesitesguard until the removal's last direct free site outside trashfs goes; the tag then goes
-// and the guard runs in every suite.
+//go:build linux
 
 package kirosession
 

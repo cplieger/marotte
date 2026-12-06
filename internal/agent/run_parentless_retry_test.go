@@ -153,13 +153,28 @@ func TestObserveStart_AParentlessRunKeepsNoUnreadChat(t *testing.T) {
 // Deleting a parentless run drops its host record, so nothing outlives the run to vouch for its session.
 func TestDelete_DropsAParentlessRunsHostRecord(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub(WithConfigDir(t.TempDir()))
+	sessions := filepath.Join(t.TempDir(), "sessions")
+	state := filepath.Join(sessions, "b1", "workflows", "wf_1")
+	mkdirAll(t, state)
+	writeTestFile(t, filepath.Join(state, "workflow-state.json"),
+		`{"workflowId":"wf_1","status":"failed","workspacePath":"`+testReaperWorkDir+`","root":{"nodeId":"root","type":"sequence","status":"failed"}}`)
+	h, _, br := newTestHub(WithConfigDir(reaperConfig(sessions)),
+		WithSessionReaper(attachedReaper(t, sessions, testReaperWorkDir)))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	host := launchFailedParentless(t, h, br)
 	if !h.runs.parentlessHost(t.Context(), "wf_1", host) {
 		t.Fatal("Setup: the launch recorded no host session")
 	}
-	br.setCallResult(methodKiroWorkflowDelete, json.RawMessage(`{}`))
+	// kiro-cli's delete removes the run's state, after which marotte frees the run's log.
+	br.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method != methodKiroWorkflowDelete {
+			return nil, nil, false
+		}
+		if err := os.RemoveAll(state); err != nil {
+			t.Errorf("remove the run's state: %v", err)
+		}
+		return json.RawMessage(`{}`), nil, true
+	}
 
 	if err := h.runs.delete(t.Context(), "wf_1"); err != nil {
 		t.Fatalf("Delete = %v", err)

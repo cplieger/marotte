@@ -152,17 +152,7 @@ func (rt *Runtime) SweepOrphanRunLogs(ctx context.Context, p RunRetention) RunPu
 			continue
 		}
 		attempts++
-		if err := rs.removeOrphanLog(ctx, c.id); err != nil {
-			rs.logSweep.poison(c.id)
-			t.errors++
-			slog.Warn("run log sweep: could not remove a run log, skipping it until restart",
-				"workflow_id", c.id, "error", err)
-			continue
-		}
-		t.removed++
-		t.bytes += c.bytes
-		slog.Info("run log sweep: removed an orphaned run log", "workflow_id", c.id,
-			"age", now.Sub(c.modified).Round(time.Second), "bytes", c.bytes)
+		rs.sweepOrphanLog(ctx, c, now, &t)
 	}
 	if attempts > 0 {
 		at := time.Now()
@@ -275,11 +265,33 @@ func (r *runLog) lastWrite(workflowID string) (orphanLog, error) {
 	return l, nil
 }
 
-// removeOrphanLog tombstones a run log no run backs, so a late frame cannot recreate it, then removes its directory.
-// It skips teardownDeleted: there is no run to report deleted and no bridge to close.
-func (rs *Runs) removeOrphanLog(ctx context.Context, workflowID string) error {
-	if _, err := rs.log.delete(ctx, workflowID); err != nil {
-		return err
+// sweepOrphanLog removes one candidate and tallies the answer: a failure poisons it until restart, and a log whose
+// run is on disk again is kept.
+func (rs *Runs) sweepOrphanLog(ctx context.Context, c orphanLog, now time.Time, t *logSweepTally) {
+	freed, err := rs.removeOrphanLog(ctx, c.id)
+	switch {
+	case err != nil:
+		rs.logSweep.poison(c.id)
+		t.errors++
+		slog.Warn("run log sweep: could not remove a run log, skipping it until restart",
+			"workflow_id", c.id, "error", err)
+	case !freed:
+		t.onDisk++
+		slog.Debug("run log sweep: a run log is kept, its run is on disk again", "workflow_id", c.id)
+	default:
+		t.removed++
+		t.bytes += c.bytes
+		slog.Info("run log sweep: removed an orphaned run log", "workflow_id", c.id,
+			"age", now.Sub(c.modified).Round(time.Second), "bytes", c.bytes)
 	}
-	return rs.log.removeDir(workflowID)
+}
+
+// removeOrphanLog tombstones a run log no run backs, so a late frame cannot recreate it, then frees its directory;
+// freed is false when a copy of the run appeared meanwhile. It skips teardownDeleted: there is no run to report
+// deleted and no bridge to close.
+func (rs *Runs) removeOrphanLog(ctx context.Context, workflowID string) (freed bool, err error) {
+	if _, err := rs.log.delete(ctx, workflowID); err != nil {
+		return false, err
+	}
+	return rs.freeRunLog(workflowID)
 }

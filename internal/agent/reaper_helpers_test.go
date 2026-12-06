@@ -28,7 +28,7 @@ func attachedReaper(t *testing.T, sessionsDir, workDir string) *kirosession.Reap
 		t.Fatal(err)
 	}
 	home := filepath.Dir(sessionsDir)
-	cfg := home + "-config"
+	cfg := reaperConfig(sessionsDir)
 	if err := os.MkdirAll(cfg, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +47,9 @@ func attachedReaper(t *testing.T, sessionsDir, workDir string) *kirosession.Reap
 	t.Cleanup(r.Detach)
 	return r
 }
+
+// reaperConfig is attachedReaper's config root, where a run log the reaper frees must live.
+func reaperConfig(sessionsDir string) string { return filepath.Dir(sessionsDir) + "-config" }
 
 // rOf is wall instant t on an attached reaper's recorded clock: its first ledger, on a host booted more than a day
 // ago, starts R at the wall, so the two agree to within the test's runtime.

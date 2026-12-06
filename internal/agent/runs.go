@@ -140,6 +140,7 @@ type runDiskStore interface {
 	TrimRunSteps(workflowID string, endedBefore kirosession.R, opts kirosession.RemoveOptions) (kirosession.RunRemoval, error)
 	Clock() (kirosession.R, bool)
 	Settle() (kirosession.SettleReport, error)
+	FreeRunLog(workflowID string) (bool, error)
 	Resolve(workflowID string) kirosession.RunPresence
 	FinishedRunSteps() (kirosession.StepInventory, error)
 	SessionFolders() (map[string]int, error)
@@ -164,6 +165,7 @@ type runChatReader interface {
 
 // useLog installs the run record.
 func (rs *Runs) useLog(l *runLog) {
+	l.admit = rs.admitLog
 	rs.log = l
 }
 

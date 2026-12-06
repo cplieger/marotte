@@ -88,7 +88,7 @@ func TestDelete_ARemovedRunTearsDownWithNoEngineCall(t *testing.T) {
 func TestDelete_ARunAbsentOnDiskSendsTheVerbAndTearsDown(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
-	d.h.runs.useLog(newRunLog(t.TempDir()))
+	d.h.runs.useLog(newRunLog(reaperConfig(d.sessions)))
 	dir, err := d.h.runs.log.dir("wf_1")
 	if err != nil {
 		t.Fatal(err)

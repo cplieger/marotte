@@ -38,8 +38,8 @@ var trashfsFiles = set(trashfsFile, "trashfs_linux.go", "trashfs_other.go")
 var agentGuarded = set("run_host.go", runLogFile, "run_log_sweep.go")
 
 // kirosessionImports is what any guarded file of this package may import; agentImports is each agent file's list.
-var kirosessionImports = set("bytes", "context", "crypto/rand", "crypto/sha256", "encoding/hex", "encoding/json",
-	"errors", "fmt", "io/fs", "log/slog", "maps", "os", "path/filepath", "slices", "strconv", "strings", "sync",
+var kirosessionImports = set("bytes", "cmp", "context", "crypto/rand", "crypto/sha256", "encoding/hex", "encoding/json",
+	"errors", "fmt", "io/fs", "log/slog", "maps", "math", "os", "path/filepath", "slices", "strconv", "strings", "sync",
 	"time", modulePath+"/internal/ids", unixPath)
 
 var agentImports = map[string]map[string]bool{
@@ -106,12 +106,13 @@ var reviewedAgentCalls = set(
 	"(*Runs).chatForSession", "(*Runs).checkRunDefaults", "(*Runs).claimTermination",
 	"(*Runs).clearBlockingOrphan", "(*Runs).clearCancelRetries", "(*Runs).clearEnd", "(*Runs).clearHeals",
 	"(*Runs).clearPending", "(*Runs).clearStopping", "(*Runs).controlSerialized", "(*Runs).deleteRunLog",
-	"(*Runs).ensureResident", "(*Runs).findHoldsAsync", "(*Runs).finishTermination", "(*Runs).forgetBounds",
+	"(*Runs).ensureResident", "(*Runs).findHoldsAsync", "(*Runs).finishTermination", "(*Runs).forgetBounds", "(*Runs).freeRunLog",
 	"(*Runs).grantAttached", "(*Runs).grantEventRetryLease", "(*Runs).grantLease", "(*Runs).grantRetryLease",
 	"(*Runs).handBackAbandoned", "(*Runs).healsSpent", "(*Runs).kickCell", "(*Runs).kickChat", "(*Runs).lease",
 	"(*Runs).leaseStore", "(*Runs).list", "(*Runs).manualSlot", "(*Runs).markRunAlive", "(*Runs).onNotify",
 	"(*Runs).openChatSeat", "(*Runs).parentlessHost", "(*Runs).rawInspect", "(*Runs).readAsks",
 	"(*Runs).rearmRetried", "(*Runs).reconcileLeasePresence", "(*Runs).recordHost", "(*Runs).recordKeepChats",
+	"(*Runs).recordedNow",
 	"(*Runs).recordParentSession", "(*Runs).recordScheduleOutcome", "(*Runs).refillDeadline",
 	"(*Runs).refuseClosedLauncher", "(*Runs).registerPending", "(*Runs).releaseLease", "(*Runs).repliedPending",
 	"(*Runs).residentRunHost", "(*Runs).residentUntil", "(*Runs).restartLife", "(*Runs).retryHolders",

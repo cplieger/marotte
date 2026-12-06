@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
@@ -36,7 +37,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	workDir := t.TempDir()
 	h, rig := newEngineRigAt(t, workDir, map[string]json.RawMessage{methodKiroWorkflowList: purgeRuns(t)}, nil, nil, st,
 		WithSessionReaper(attachedReaper(t, sessionsDir, workDir)))
-	cfgDir := t.TempDir()
+	cfgDir := reaperConfig(sessionsDir)
 	h.runs.useLog(newRunLog(cfgDir))
 	return &sweepRig{h: h, rig: rig, cfgDir: cfgDir, sessionsDir: sessionsDir, workDir: workDir}
 }
@@ -384,9 +385,14 @@ func TestSweepOrphanRunLogs_KeepsALeasedOrOpenRunsLog(t *testing.T) {
 		t.Fatalf("Setup: lease wf_leased: %v", err)
 	}
 	s.orphanLog(t, "wf_leased", twentyDays)
+	// The step opens while its run is on disk; the state is then moved away by hand, so only the open turn keeps it.
+	s.kasRunState(t, "b1", "wf_open")
 	step := &translate.RunStep{RunID: "wf_open", NodePath: workflow.PathKey([]string{"wf_open", "review"}), SessionID: "step-session-a"}
 	if _, _, err := s.h.runs.log.open(t.Context(), step, "c1"); err != nil {
 		t.Fatalf("Setup: open wf_open's step: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(s.bucketRuns("b1"), "wf_open")); err != nil {
+		t.Fatalf("Setup: move wf_open's state away: %v", err)
 	}
 	s.age(t, "wf_open", twentyDays)
 	s.orphanLog(t, "wf_control", twentyDays)
@@ -396,4 +402,36 @@ func TestSweepOrphanRunLogs_KeepsALeasedOrOpenRunsLog(t *testing.T) {
 	if got := s.logs(t); !slices.Equal(got, []string{"wf_leased", "wf_open"}) {
 		t.Errorf("sweep(14d) left %v, want [wf_leased wf_open]: marotte still holds both runs", got)
 	}
+}
+
+// A log whose run reappears on disk between the sweep's read and the free is kept and counted kept, not removed.
+func TestSweepOrphanRunLogs_ALogWhoseRunReappearsIsKept(t *testing.T) {
+	t.Parallel()
+	s := newSweepRig(t)
+	s.orphanLog(t, "wf_back", twentyDays)
+	s.h.runs.store = &reappearingStore{Reaper: s.h.sessionReaper, sweep: s, t: t}
+
+	res := sweepOrphanLogs(t, s.h, fourteenDays)
+
+	if got := s.logs(t); !slices.Equal(got, []string{"wf_back"}) {
+		t.Errorf("sweep(14d) left %v, want [wf_back]: its run is on disk again", got)
+	}
+	if res.Purged != 0 || res.Kept != 1 || res.Errors != 0 {
+		t.Errorf("sweep(14d) Purged, Kept, Errors = %d, %d, %d, want 0, 1, 0", res.Purged, res.Kept, res.Errors)
+	}
+}
+
+// reappearingStore writes the run's state just before the store frees its log, as a run written back would.
+type reappearingStore struct {
+	*kirosession.Reaper
+	sweep *sweepRig
+	t     *testing.T
+}
+
+func (s *reappearingStore) FreeRunLog(id string) (bool, error) {
+	dir := filepath.Join(s.sweep.bucketRuns("b1"), id)
+	mkdirAll(s.t, dir)
+	writeTestFile(s.t, filepath.Join(dir, "workflow-state.json"),
+		`{"workflowId":"`+id+`","status":"completed","workspacePath":"`+s.sweep.workDir+`"}`)
+	return s.Reaper.FreeRunLog(id)
 }

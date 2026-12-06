@@ -25,15 +25,23 @@ func sweepOrphanLogs(t *testing.T, h *Runtime, p RunRetention) RunPurgeResult {
 	return h.SweepOrphanRunLogs(t.Context(), p)
 }
 
-// failLogRemoval makes removing workflowID's run log fail, as a directory the process cannot remove does.
+// failLogRemoval makes freeing workflowID's run log fail, as a log entry the store cannot write does.
 func failLogRemoval(t *testing.T, h *Runtime, workflowID string) {
 	t.Helper()
-	h.runs.log.removeAll = func(path string) error {
-		if filepath.Base(path) == workflowID {
-			return &fs.PathError{Op: "unlinkat", Path: path, Err: syscall.EBUSY}
-		}
-		return os.RemoveAll(path)
+	h.runs.store = &failingLogStore{Reaper: h.sessionReaper, id: workflowID}
+}
+
+// failingLogStore is the rig's run store refusing to free one run's log.
+type failingLogStore struct {
+	*kirosession.Reaper
+	id string
+}
+
+func (s *failingLogStore) FreeRunLog(id string) (bool, error) {
+	if id == s.id {
+		return false, &fs.PathError{Op: "renameat2", Path: id, Err: syscall.EBUSY}
 	}
+	return s.Reaper.FreeRunLog(id)
 }
 
 // diskRig is a runtime whose kiro-cli store is a temp KIRO_HOME: run states under sessions/b1/workflows, step

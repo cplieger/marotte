@@ -787,10 +787,8 @@ func (rs *Runs) teardownDeleted(ctx context.Context, workflowID string) {
 	rs.coord.closeBridge(ctx, marotte.RunHostChatID(workflowID), marotte.TurnOutcomeInterrupted)
 	rs.forgetBounds(ctx, workflowID)
 	rs.clearEnd(workflowID)
-	if rs.log != nil {
-		if err := rs.log.removeDir(workflowID); err != nil {
-			slog.Warn("run log: remove run directory", "workflow_id", workflowID, "error", err)
-		}
+	if _, err := rs.freeRunLog(workflowID); err != nil {
+		slog.Warn("run log: remove run directory", "workflow_id", workflowID, "error", err)
 	}
 	slog.Info("workflow run deleted", "workflow_id", workflowID)
 }
