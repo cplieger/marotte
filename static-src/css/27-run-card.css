@@ -514,12 +514,15 @@
   white-space: nowrap;
 }
 
+/* A value is rendered markdown (markdown.ts gives it `.cp .cp-prose`): `none` because `.cp`
+   paints its host with the library's page surface, and the prose owns line breaks. */
 .run-output-val {
+  --cp-measure: none;
+
   margin: 0;
   min-width: 0;
   color: var(--c-text-primary);
-  font-family: var(--font-mono);
-  white-space: pre-wrap;
+  background: none;
   overflow-wrap: anywhere;
 }
 
@@ -527,7 +530,7 @@
    writes a key only for a step that CAPTURED — so an empty value is the step
    reporting it finished silently, which is indistinguishable from "never ran" if the
    row is omitted. Proportional and quiet: it is a sentence about the absence, not the
-   monospace output the row beside it holds. */
+   rendered output the row beside it holds. */
 .run-output-val-empty {
   color: var(--c-text-tertiary);
   font-family: inherit;
