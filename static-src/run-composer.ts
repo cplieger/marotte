@@ -78,6 +78,8 @@ const REFUSAL_TEXT: Record<RunStepMessageRefusal, string> = {
   waits_on_run:
     "Mark step done ends this step now. Its lane moves on when the run's other steps finish, or at once if you pause and resume the run, which interrupts them.",
   full: "Too many unread messages are waiting for that step.",
+  hook_blocked:
+    "A UserPromptSubmit hook in this workspace blocked this message. Its output is on the step's Hook fired card; change the message, then send again.",
 };
 
 function refusalText(code: string | undefined, fallback: string): string {

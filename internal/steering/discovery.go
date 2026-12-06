@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -289,6 +291,9 @@ func entryDigest(raw json.RawMessage, asWritten bool) string {
 	dec.UseNumber()
 	var entry any
 	if dec.Decode(&entry) != nil {
+		return ""
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return ""
 	}
 	if m, ok := entry.(map[string]any); ok {

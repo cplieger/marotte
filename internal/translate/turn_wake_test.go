@@ -393,6 +393,249 @@ func TestTurnWake_AJobEndAfterACheckInIsAnEnd(t *testing.T) {
 	}
 }
 
+// A check-in's wake is bound at its turn_start: another job's end row filed before the turn's first content leaves it
+// a check-in.
+func TestTurnWake_AJobEndDuringACheckInWakeLeavesItACheckIn(t *testing.T) {
+	h := newWakeHarness(t)
+	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	turnStartOn(t, h.tr, FrameAttribution{})
+	h.tr.HandleJobNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
+	h.content("chunk_job_end_wake")
+
+	if w := h.onlyWake(); w.Reason != marotte.WakeReasonJobCheckIn {
+		t.Errorf("turn_wake = %+v, want job_check_in", w)
+	}
+}
+
+// An end KAS only buffered starts no wake of its own, so the check-in's wake stays the check-in's on either side of
+// its turn_start.
+func TestTurnWake_ABufferedJobEndLeavesACheckInsWakeACheckIn(t *testing.T) {
+	for _, beforeBracket := range []bool{true, false} {
+		h := newWakeHarness(t)
+		h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+		if beforeBracket {
+			h.tr.HandleJobNotice(t.Context(), testChat, bufferedJobNotice(t, "completed"), FrameAttribution{})
+		}
+		turnStartOn(t, h.tr, FrameAttribution{})
+		if !beforeBracket {
+			h.tr.HandleJobNotice(t.Context(), testChat, bufferedJobNotice(t, "completed"), FrameAttribution{})
+		}
+		h.content("chunk_job_end_wake")
+
+		if w := h.onlyWake(); w.Reason != marotte.WakeReasonJobCheckIn {
+			t.Errorf("end before turn_start %v: turn_wake = %+v, want job_check_in", beforeBracket, w)
+		}
+	}
+}
+
+// A check-in's wake whose first content reaches marotte ahead of its turn_start is still the check-in's.
+func TestTurnWake_ACheckInWakeAheadOfItsBracketIsACheckIn(t *testing.T) {
+	h := newWakeHarness(t)
+	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.content("chunk_job_end_wake")
+	turnStartOn(t, h.tr, FrameAttribution{})
+
+	if w := h.onlyWake(); w.Reason != marotte.WakeReasonJobCheckIn {
+		t.Errorf("turn_wake = %+v, want job_check_in", w)
+	}
+}
+
+// wireTurnStart is KAS's turn_start for the chat turn kasTurn.
+func (h *wakeHarness) wireTurnStart(kasTurn string) {
+	h.t.Helper()
+	h.tr.HandleSessionInfoUpdate(h.t.Context(), testChat,
+		steerFrame(h.t, "turn_start", map[string]any{"turnStart": true, "turnId": kasTurn}), FrameAttribution{})
+}
+
+// wireTurnEnd is KAS's turn_end for kasTurn, with the chat's turn closed as the bracket owner closes it.
+func (h *wakeHarness) wireTurnEnd(kasTurn string) {
+	h.t.Helper()
+	h.tr.HandleSessionInfoUpdate(h.t.Context(), testChat,
+		steerFrame(h.t, "turn_end", map[string]any{"turnEnd": map[string]any{"stopReason": "end_turn"}, "turnId": kasTurn}), FrameAttribution{})
+	closeChatTurn(h.t, h.deps, testChat)
+}
+
+// jobWakeChunk is the first content of KAS's job-end-wake turn kasTurn.
+func (h *wakeHarness) jobWakeChunk(kasTurn string) {
+	h.t.Helper()
+	h.tr.HandleAssistantChunk(h.t.Context(), testChat, mustJSON(h.t, map[string]any{
+		"content": map[string]any{"type": "text", "text": "Reading the job."},
+		"_meta": map[string]any{"kiro": map[string]any{
+			"agentInitiated": true, "agentInitiatedReason": "job-end-wake", "turnId": kasTurn,
+		}},
+	}), false, FrameAttribution{})
+}
+
+// promptChunk is content of the chat's prompt turn kasTurn.
+func (h *wakeHarness) promptChunk(kasTurn string) {
+	h.t.Helper()
+	h.tr.HandleAssistantChunk(h.t.Context(), testChat, mustJSON(h.t, map[string]any{
+		"content": map[string]any{"type": "text", "text": "Done."},
+		"_meta":   map[string]any{"kiro": map[string]any{"turnId": kasTurn}},
+	}), false, FrameAttribution{})
+}
+
+// A check-in a turn of another cause opened over dies with that turn: a later job end's wake whose content beats
+// its bracket is the end's, whether that turn's turn_end arrived or only the new turn's id says it is gone.
+func TestTurnWake_ACheckInAnotherTurnOpenedOverExpiresWithIt(t *testing.T) {
+	for _, ended := range []bool{true, false} {
+		h := newWakeHarness(t)
+		h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+		h.wireTurnStart("turn-prompt")
+		h.promptChunk("turn-prompt")
+		if ended {
+			h.wireTurnEnd("turn-prompt")
+		} else {
+			closeChatTurn(t, h.deps, testChat)
+		}
+		h.tr.HandleJobNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
+		h.jobWakeChunk("turn-end-wake")
+		h.wireTurnStart("turn-end-wake")
+
+		if w := h.onlyWake(); w.Reason != marotte.WakeReasonJobEnded {
+			t.Errorf("turn_end seen %v: turn_wake = %+v, want job_ended", ended, w)
+		}
+	}
+}
+
+// A prompt a blocking hook refused closes locally with no turn_end, after its id-less hook card opened it here; the
+// next bracket opens a new turn, which takes the check-in filed after that close.
+func TestTurnWake_ACheckInAfterALocallyClosedPromptNamesTheNextWake(t *testing.T) {
+	h := newWakeHarness(t)
+	blocked := hookUpdateFrame(t, "no-secrets", "error")
+	hookBlock(blocked)["output"] = map[string]any{"result": map[string]any{"output": "prompt names a secret\n", "exitCode": 2}}
+	h.tr.HandleSessionInfoUpdate(t.Context(), testChat, mustJSON(t, blocked), FrameAttribution{})
+	closeChatTurn(t, h.deps, testChat)
+	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.wireTurnStart("turn-wake")
+	h.jobWakeChunk("turn-wake")
+
+	if w := h.onlyWake(); w.Reason != marotte.WakeReasonJobCheckIn {
+		t.Errorf("turn_wake = %+v, want job_check_in", w)
+	}
+}
+
+// A turn taking the check-in it opened over leaves a newer check-in for the wake KAS starts for it.
+func TestTurnWake_ATurnTakingItsCheckInLeavesANewerOneForItsOwnWake(t *testing.T) {
+	h := newWakeHarness(t)
+	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.wireTurnStart("turn-1")
+	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, 2), FrameAttribution{})
+	h.jobWakeChunk("turn-1")
+	h.wireTurnEnd("turn-1")
+	h.jobWakeChunk("turn-2")
+	h.wireTurnStart("turn-2")
+
+	w := h.wakes()
+	if len(w) != 2 || w[0].Reason != marotte.WakeReasonJobCheckIn || w[1].Reason != marotte.WakeReasonJobCheckIn {
+		t.Errorf("turn_wake entries = %+v, want two check-ins", w)
+	}
+}
+
+// A late bracket is the open turn's, so a check-in filed inside that turn stays waiting, and a job's end after it
+// still supersedes it.
+func TestTurnWake_ALateBracketBindsNoCheckInToTheTurnItJoins(t *testing.T) {
+	h := newWakeHarness(t)
+	h.tr.HandleJobNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
+	h.jobWakeChunk("turn-1")
+	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.wireTurnStart("turn-1")
+	h.wireTurnEnd("turn-1")
+	h.tr.HandleJobNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
+	h.jobWakeChunk("turn-2")
+
+	w := h.wakes()
+	if len(w) != 2 || w[0].Reason != marotte.WakeReasonJobEnded || w[1].Reason != marotte.WakeReasonJobEnded {
+		t.Errorf("turn_wake entries = %+v, want two job ends", w)
+	}
+}
+
+// A turn its own content opened ahead of its bracket is already open, so a check-in filed inside it waits for the
+// wake KAS starts for it, whichever of that wake's bracket and content comes first.
+func TestTurnWake_ACheckInInsideAContentOpenedTurnWaitsForItsWake(t *testing.T) {
+	for _, bracketFirst := range []bool{true, false} {
+		h := newWakeHarness(t)
+		h.promptChunk("turn-prompt")
+		h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+		h.wireTurnStart("turn-prompt")
+		h.wireTurnEnd("turn-prompt")
+		if bracketFirst {
+			h.wireTurnStart("turn-wake")
+		}
+		h.jobWakeChunk("turn-wake")
+		if !bracketFirst {
+			h.wireTurnStart("turn-wake")
+		}
+
+		if w := h.onlyWake(); w.Reason != marotte.WakeReasonJobCheckIn {
+			t.Errorf("wake bracket first %v: turn_wake = %+v, want job_check_in", bracketFirst, w)
+		}
+	}
+}
+
+// KAS wakes once for each distinct check-in row, so two rows ahead of two wakes make both wakes check-ins, and one
+// row delivered twice names only the first, as on replay, whether the copy comes before or after that wake opened.
+func TestTurnWake_EachCheckInRowNamesOneWake(t *testing.T) {
+	cases := []struct {
+		name       string
+		second     int
+		afterOpen  bool
+		superseded bool
+		want       marotte.WakeReason
+	}{
+		{"two rows", 2, false, false, marotte.WakeReasonJobCheckIn},
+		{"one row twice", 1, false, false, marotte.WakeReasonJobEnded},
+		{"one row again after its wake opened", 1, true, false, marotte.WakeReasonJobEnded},
+		{"one row again after a job end superseded it", 1, true, true, marotte.WakeReasonJobEnded},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newWakeHarness(t)
+			h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, 1), FrameAttribution{})
+			if c.superseded {
+				h.tr.HandleJobNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
+			}
+			if !c.afterOpen {
+				h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, c.second), FrameAttribution{})
+			}
+			for _, kasTurn := range []string{"turn-1", "turn-2"} {
+				h.wireTurnStart(kasTurn)
+				if c.afterOpen && kasTurn == "turn-1" {
+					h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, c.second), FrameAttribution{})
+				}
+				h.jobWakeChunk(kasTurn)
+				h.wireTurnEnd(kasTurn)
+			}
+			if c.superseded {
+				if w := h.wakes(); len(w) != 2 || w[0].Reason != marotte.WakeReasonJobEnded || w[1].Reason != c.want {
+					t.Errorf("turn_wake entries = %+v, want two job ends", w)
+				}
+				return
+			}
+
+			w := h.wakes()
+			if len(w) != 2 || w[0].Reason != marotte.WakeReasonJobCheckIn || w[1].Reason != c.want {
+				t.Errorf("turn_wake entries = %+v, want a check-in, then %s", w, c.want)
+			}
+		})
+	}
+}
+
+// The taken rows a chat remembers against copies go with the chat.
+func TestTurnWake_ForgettingAChatDropsItsCheckIns(t *testing.T) {
+	h := newWakeHarness(t)
+	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.wake("chunk_job_end_wake")
+	closeChatTurn(t, h.deps, testChat)
+	h.tr.ForgetChatJobs(testChat)
+
+	h.tr.wakeMem.mu.Lock()
+	defer h.tr.wakeMem.mu.Unlock()
+	if s, ok := h.tr.wakeMem.checkIns[testChat]; ok {
+		t.Errorf("check-in state = %+v after the chat was forgotten, want none", s)
+	}
+}
+
 // KAS wakes the idle chat for the first message to reach it and buffers what follows behind that wake, even when
 // the first was filed before marotte closed the previous turn.
 func TestTurnWake_TheOldestMessageWaitingWhenTheTurnOpenedIsTheWaker(t *testing.T) {

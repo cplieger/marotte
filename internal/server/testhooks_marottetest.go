@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
@@ -106,7 +105,7 @@ func (s *Server) registerTestHooks(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/test/sse/close-after", func(w http.ResponseWriter, r *http.Request) {
 		var req closeAfterRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req); err != nil || req.After <= 0 {
+		if err := httpserver.DecodeJSONInto(w, r, &req, 1<<10); err != nil || req.After <= 0 {
 			httpreply.BadRequest(w, "after must be a positive frame count")
 			return
 		}
@@ -123,7 +122,7 @@ func (s *Server) registerRunLogTestHook(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("POST /api/test/sse/run-log", func(w http.ResponseWriter, r *http.Request) {
 		var req runLogRequest
-		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req)
+		err := httpserver.DecodeJSONInto(w, r, &req, 1<<10)
 		if err != nil || req.Run == "" || !sse.ValidTopic(marotte.RunTopic(req.Run)) {
 			httpreply.BadRequest(w, "run must be a workflow id its run topic admits")
 			return
@@ -152,7 +151,7 @@ func (s *Server) registerPreviewTestHook(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("POST /api/test/preview-token", func(w http.ResponseWriter, r *http.Request) {
 		var req previewTokenRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		if err := httpserver.DecodeJSONInto(w, r, &req, 4<<10); err != nil {
 			httpreply.BadRequest(w, "body must be {path, expires_at}")
 			return
 		}
@@ -165,7 +164,7 @@ func (s *Server) registerPreviewTestHook(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/test/preview-resolver", func(w http.ResponseWriter, r *http.Request) {
 		var req previewResolverRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req); err != nil {
+		if err := httpserver.DecodeJSONInto(w, r, &req, 1<<10); err != nil {
 			httpreply.BadRequest(w, "body must be {unavailable}")
 			return
 		}
@@ -175,7 +174,7 @@ func (s *Server) registerPreviewTestHook(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/test/preview-grow", func(w http.ResponseWriter, r *http.Request) {
 		var req previewGrowRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		if err := httpserver.DecodeJSONInto(w, r, &req, 4<<10); err != nil {
 			httpreply.BadRequest(w, "body must be {path, bytes}")
 			return
 		}

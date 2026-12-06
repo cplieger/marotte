@@ -150,6 +150,12 @@ type acpResponder interface {
 	Respond(ctx context.Context, id int64, result any, err error) error
 }
 
+// generationOrigin is an origin that knows its engine generation: every engineHandle and engineSession.
+type generationOrigin interface {
+	// Generation is the engine generation the answer reaches.
+	Generation() uint64
+}
+
 // acpSessionCaller is one call on a session, used outside the session mutex.
 type acpSessionCaller interface {
 	acpCaller
@@ -164,6 +170,7 @@ type acpSessionCaller interface {
 // No mutators.
 type acpSessionFacts interface {
 	acpSession
+	generationOrigin
 
 	ModelID() marotte.ModelID
 	// CurrentMode returns the active mode id, empty when the agent has none.

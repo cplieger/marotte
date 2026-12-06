@@ -2,6 +2,7 @@ package kascap
 
 import (
 	"flag"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -63,9 +64,11 @@ var (
 		`)=="object"&&Reflect\.get\((` + jsIdent + `),(` + jsIdent + `)\)===!0\}`)
 
 	// gateSettingReadRe is the experiment-gate resolver reading each gate's key off the request's settings first,
-	// `for(let n of G){let r=f(t.settings,n.settingKey),...`; groups 1 and 2 must be the one loop variable.
-	gateSettingReadRe = regexp.MustCompile(`for\(let (` + jsIdent + `) of ` + jsIdent + `\)\{let ` + jsIdent + `=` + jsIdent +
+	// `for(let n of G){let r=f(t.settings,n.settingKey),...`; group 2 is the gate array, and groups 1 and 3 must be
+	// the one loop variable.
+	gateSettingReadRe = regexp.MustCompile(`for\(let (` + jsIdent + `) of (` + jsIdent + `)\)\{let ` + jsIdent + `=` + jsIdent +
 		`\(` + jsIdent + `\.settings,(` + jsIdent + `)\.settingKey\)`)
+	jsIdentOnlyRe = regexp.MustCompile(`^` + jsIdent + `$`)
 	// gateFactoryRe names defineExperimentGate, whose calls declare each gate's settingKey.
 	gateFactoryRe = regexp.MustCompile(identStart + jsIdent + `\((` + jsIdent + `),"defineExperimentGate"\)`)
 
@@ -79,20 +82,12 @@ var (
 			jsIdent + `\.enabled\s*:\s*!1\s*\}`,
 	)
 
-	// settingEnabledRe is the direct settings gate (absent means false) for a bundle that still
-	// spells the callee out.
-	settingEnabledRe = regexp.MustCompile(`isSettingEnabled\([^,()]*,\s*["'](` + jsIdent + `)["']\)`)
-
 	// featureEnabledFnRe names the mangled isFeatureEnabled wrapper through the model-config
 	// provider method it forwards to.
 	featureEnabledFnRe = regexp.MustCompile(
 		`function\s+(` + jsIdent + `)\s*\(` + jsIdent + `\)\s*\{\s*return\s+` +
 			jsIdent + `\.isFeatureEnabled\(` + jsIdent + `\)\s*\}`,
 	)
-
-	// featureEnabledRe is the FEATURE-FLAG gate: isFeatureEnabled(key) resolves through the model
-	// config, a reader shape the census once missed.
-	featureEnabledRe = regexp.MustCompile(`isFeatureEnabled\(["'](` + jsIdent + `)["']\)`)
 
 	// settingResolverRe is the resolver family, which reads the same block but applies a per-key
 	// default; the receiver is a wildcard.
@@ -370,14 +365,6 @@ new expectation.`, what, len(names), names)
 	return names[0]
 }
 
-func keysIn(re *regexp.Regexp, src string) []string {
-	seen := make(map[string]bool)
-	for _, m := range re.FindAllStringSubmatch(src, -1) {
-		seen[m[1]] = true
-	}
-	return slices.Sorted(maps.Keys(seen))
-}
-
 // indexesOf returns every non-overlapping index of lit in src.
 func indexesOf(src, lit string) []int {
 	var out []int
@@ -440,7 +427,7 @@ func submatches(src string, ms [][]int) []string {
 	return out
 }
 
-// keysAround is keysIn over the whole bundle, through findAround.
+// keysAround returns the sorted distinct first captures of re's matches around lit, through findAround.
 func keysAround(re *regexp.Regexp, lit, src string) []string {
 	seen := make(map[string]bool)
 	for _, m := range findAround(re, lit, src) {
@@ -469,8 +456,8 @@ func readCapabilityKeys(t *testing.T, src string) []string {
 	resolved := requireNonEmpty(t, "resolveCapabilities body", resolvedBlockKeys(t, src))
 	stored := requireNonEmpty(t, "clientMeta reads", keysAround(clientMetaReadRe, "clientMeta", src))
 	adhoc := requireNonEmpty(t, "initialize-scope reads", initScopeKeys(t, src))
-	flagged := requireNonEmpty(t, "flag-helper reads", flagHelperKeys(src))
-	aliased := requireNonEmpty(t, "destructured clientMeta reads", aliasedMetaKeys(src))
+	flagged := requireNonEmpty(t, "flag-helper reads", flagHelperKeys(t, src))
+	aliased := requireNonEmpty(t, "destructured clientMeta reads", aliasedMetaKeys(t, src))
 
 	all := slices.Concat(resolved, stored, adhoc, flagged, aliased)
 	slices.Sort(all)
@@ -503,7 +490,8 @@ of parameters. Re-read the pattern rather than regenerating the fixture.`,
 	bindRe := regexp.MustCompile(`(` + jsIdent + `)\s*=\s*` +
 		regexp.QuoteMeta(param) + `\??\._meta\?\.kiro`)
 	local := discoverOne(t, "the top-level _meta.kiro local in "+name, bindRe, body)
-	return keysIn(regexp.MustCompile(identStart+regexp.QuoteMeta(local)+`\??\.(`+jsIdent+`)`), body)
+	at := bindRe.FindStringSubmatchIndex(body)
+	return scopedReads(t, body[at[2]:], local)
 }
 
 // initScopeKeys returns the keys read off every local the agent server binds to
@@ -518,7 +506,7 @@ func initScopeKeys(t *testing.T, src string) []string {
 		if scope == "" {
 			t.Fatalf("the _meta.kiro binding at byte %d has no enclosing block within %d bytes", m[0], bindingScopeReach)
 		}
-		keys = append(keys, keysIn(regexp.MustCompile(identStart+regexp.QuoteMeta(local)+`\??\.(`+jsIdent+`)`), scope)...)
+		keys = append(keys, scopedReads(t, scope, local)...)
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
@@ -526,7 +514,8 @@ func initScopeKeys(t *testing.T, src string) []string {
 
 // flagHelperKeys returns the literal keys passed to each helper that reads one flag off the client's
 // _meta.kiro block by a key parameter.
-func flagHelperKeys(src string) []string {
+func flagHelperKeys(t *testing.T, src string) []string {
+	t.Helper()
 	var keys []string
 	for _, m := range findAround(flagHelperRe, initBindLit+";return ", src) {
 		g := submatches(src, [][]int{m})
@@ -534,8 +523,7 @@ func flagHelperKeys(src string) []string {
 		if g[5] != g[2] || g[6] != local || g[7] != local || g[8] != local || g[9] != key {
 			continue
 		}
-		keys = append(keys, keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(g[1])+
-			`\([^,()]*,"(`+jsIdent+`)"\)`), g[1]+"(", src)...)
+		keys = append(keys, literalArgKeys(t, src, g[1], 1)...)
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
@@ -544,7 +532,8 @@ func flagHelperKeys(src string) []string {
 // aliasedMetaKeys returns the keys read off each local a destructuring binding takes from a clientMeta
 // member, `let{...,clientMeta:x,...}=t`, within the block that scopes the binding; an object literal
 // passing clientMeta on is no binding.
-func aliasedMetaKeys(src string) []string {
+func aliasedMetaKeys(t *testing.T, src string) []string {
+	t.Helper()
 	var keys []string
 	for _, m := range findAround(clientMetaAliasRe, "clientMeta:", src) {
 		open := enclosingBrace(src, m[2])
@@ -557,12 +546,76 @@ func aliasedMetaKeys(src string) []string {
 		if !declared || end >= len(src) || src[end] != '=' {
 			continue
 		}
-		local := src[m[2]:m[3]]
-		keys = append(keys, keysIn(regexp.MustCompile(identStart+regexp.QuoteMeta(local)+`\??\.(`+jsIdent+`)`),
-			bindingScope(src, end))...)
+		keys = append(keys, scopedReads(t, bindingScope(src, end), src[m[2]:m[3]])...)
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
+}
+
+// literalArgKeys returns the identifier-shaped static string passed as argument n at each call of fn, read from
+// src's JavaScript tokens; it fails when src does not lex as a whole script, which would leave strings and comments
+// read as code.
+func literalArgKeys(t *testing.T, src, fn string, n int) []string {
+	t.Helper()
+	seen := make(map[string]bool)
+	var calls []*literalCall
+	callee := 0 // 1 after fn, 2 after fn?.
+	err := lexJS(src, func(tok jsToken) {
+		for _, c := range calls {
+			if key, ok := c.feed(tok, n); ok {
+				seen[key] = true
+			}
+		}
+		for len(calls) > 0 && calls[len(calls)-1].depth == 0 {
+			calls = calls[:len(calls)-1]
+		}
+		switch {
+		case callee > 0 && tok.is("("):
+			calls, callee = append(calls, &literalCall{depth: 1}), 0
+		case callee == 1 && tok.is("?."):
+			callee = 2
+		case tok.kind == jsName && tok.text == fn:
+			callee = 1
+		default:
+			callee = 0
+		}
+	})
+	if err != nil {
+		t.Fatalf("calls of %s: the bundle does not lex as JavaScript (%v); fix lexJS, the census reads its keys", fn, err)
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// literalCall tracks one open call's arguments for literalArgKeys.
+type literalCall struct {
+	key       string
+	depth     int
+	arg, toks int
+	static    bool
+}
+
+// feed takes the call's next token and returns the key argument n held when tok ends it.
+func (c *literalCall) feed(tok jsToken, n int) (string, bool) {
+	closes := tok.is(")") || tok.is("]") || tok.is("}") || tok.kind == jsTemplateTail
+	if c.depth == 1 && (closes || tok.is(",")) {
+		key, ok := c.key, c.arg == n && c.toks == 1 && c.static && jsIdentOnlyRe.MatchString(c.key)
+		c.arg, c.toks = c.arg+1, 0
+		if closes {
+			c.depth = 0
+		}
+		return key, ok
+	}
+	switch {
+	case closes:
+		c.depth--
+	case tok.is("(") || tok.is("[") || tok.is("{") || tok.kind == jsTemplateHead:
+		c.depth++
+		c.toks++
+	case c.depth == 1:
+		c.toks++
+		c.key, c.static = jsStaticString(tok)
+	}
+	return "", false
 }
 
 // enclosingBrace returns the index of the innermost `{` whose balanced block holds pos, or -1.
@@ -595,14 +648,10 @@ func readSettingKeys(t *testing.T, src string) []string {
 	featureFn := discoverOne(t, "the isFeatureEnabled wrapper", featureEnabledFnRe, src)
 
 	direct := requireNonEmpty(t, "isSettingEnabled calls", slices.Concat(
-		keysIn(settingEnabledRe, src),
-		keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(settingFn)+
-			`\([^,()]*,\s*["'](`+jsIdent+`)["']\)`), settingFn+"(", src),
+		literalArgKeys(t, src, "isSettingEnabled", 1), literalArgKeys(t, src, settingFn, 1),
 	))
 	features := requireNonEmpty(t, "isFeatureEnabled calls", slices.Concat(
-		keysIn(featureEnabledRe, src),
-		keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(featureFn)+
-			`\(["'](`+jsIdent+`)["']\)`), featureFn+"(", src),
+		literalArgKeys(t, src, "isFeatureEnabled", 0), literalArgKeys(t, src, featureFn, 0),
 	))
 	resolved := requireNonEmpty(t, "settings resolvers", keysAround(settingResolverRe, ".data.", src))
 	destructured := requireNonEmpty(t, "destructuring resolvers", keysAround(settingDestructureRe, ".data.", src))
@@ -616,29 +665,134 @@ func readSettingKeys(t *testing.T, src string) []string {
 	return slices.Compact(all)
 }
 
-// gateSettingKeys returns each experiment gate's settingKey, which the gate resolver reads off the request's
-// settings through the gate, never as a literal at the read; it fails when that read is gone.
+// gateSettingKeys returns the settingKey of each experiment gate in the array the gate resolver loops over, which it
+// reads off the request's settings through the gate, never as a literal at the read; it fails when a step is gone.
 func gateSettingKeys(t *testing.T, src string) []string {
 	t.Helper()
-	reads := 0
+	var arrays []string
 	for _, m := range gateSettingReadRe.FindAllStringSubmatch(src, -1) {
-		if m[1] == m[2] {
-			reads++
+		if m[1] == m[3] {
+			arrays = append(arrays, m[2])
 		}
 	}
-	if reads != 1 {
-		t.Fatalf("found %d experiment-gate resolvers reading the request's settings, want 1; re-read the gate resolver", reads)
+	if len(arrays) != 1 {
+		t.Fatalf("found %d experiment-gate resolvers reading the request's settings, want 1; re-read the gate resolver", len(arrays))
 	}
+	sites := literalSites(src, arrays[0]+"=[", false)
+	if len(sites) != 1 {
+		t.Fatalf("gate array %s: found %d `%s=[` assignments, want 1", arrays[0], len(sites), arrays[0])
+	}
+	list := jsBracketed(src, sites[0]+len(arrays[0])+1)
 	factory := discoverOne(t, "defineExperimentGate", gateFactoryRe, src)
-	return keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(factory)+`\(\{settingKey:"(`+jsIdent+`)"\}\)`), factory+"(", src)
+	var keys []string
+	for gate := range strings.SplitSeq(strings.Trim(list, "[]"), ",") {
+		decls := literalSites(src, gate+"="+factory+"(", false)
+		if identAt(gate, 0) != gate || len(decls) != 1 {
+			t.Fatalf("gate %q in %s: found %d `%s=%s(` declarations, want one gate built by the factory", gate, arrays[0], len(decls), gate, factory)
+		}
+		key, err := gateCallSettingKey(src, decls[0]+len(gate)+1+len(factory)+1)
+		if err != nil {
+			t.Fatalf("gate %s: %v; re-read the gate", gate, err)
+		}
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
 }
+
+// gateCallSettingKey returns the settingKey of the object literal opening at open, a gate factory call's argument;
+// it fails unless the literal is the whole argument, since an expression around it can pass another object.
+func gateCallSettingKey(src string, open int) (string, error) {
+	obj := jsBracketed(src, open)
+	if obj == "" || !strings.HasPrefix(src[open+len(obj):], ")") {
+		return "", fmt.Errorf("the factory argument at %q is not one object literal", src[open:min(len(src), open+80)])
+	}
+	return gateOwnSettingKey(obj)
+}
+
+// gateOwnSettingKey returns the static value of obj's own settingKey property, named plainly, quoted or as a static
+// computed key; a nested object's member is another object's. A later property overwrites an earlier one, so it
+// fails unless exactly one property is named settingKey, as `settingKey: "<identifier>"`, and no spread or
+// unresolved computed key could name it.
+func gateOwnSettingKey(obj string) (string, error) {
+	s, err := lexScope(obj)
+	if err != nil || len(s.toks) == 0 || !s.toks[0].is("{") {
+		return "", fmt.Errorf("the factory argument %q does not lex as an object literal (%v)", obj, err)
+	}
+	var values []string
+	for i := 1; i < len(s.toks); i++ {
+		if s.parent[i] != 0 || s.toks[i].is("}") || !s.toks[i-1].is("{") && !s.toks[i-1].is(",") {
+			continue
+		}
+		if s.toks[i].is(".") {
+			return "", fmt.Errorf("a spread in %q can supply settingKey", obj)
+		}
+		name, colon, known := gatePropertyKey(s, i)
+		switch {
+		case !known:
+			return "", fmt.Errorf("a computed key in %q can name settingKey", obj)
+		case name != "settingKey":
+			continue
+		case colon < 0:
+			return "", fmt.Errorf("settingKey in %q is a shorthand, method or accessor", obj)
+		}
+		v := colon + 1
+		val, ok := "", v+1 < len(s.toks) && (s.toks[v+1].is(",") || s.toks[v+1].is("}"))
+		if ok {
+			val, ok = jsStaticString(s.toks[v])
+		}
+		if !ok || !jsIdentOnlyRe.MatchString(val) {
+			return "", fmt.Errorf("settingKey in %q is not a static identifier string", obj)
+		}
+		values = append(values, val)
+	}
+	if len(values) != 1 {
+		return "", fmt.Errorf("found %d own settingKey properties in %q, want 1", len(values), obj)
+	}
+	return values[0], nil
+}
+
+// gatePropertyKey returns the static key of the property starting at token i and the index of its `:`, -1 for a
+// shorthand, method or accessor; known is false for a computed key that is no static string.
+func gatePropertyKey(s *jsScope, i int) (name string, colon int, known bool) {
+	toks := s.toks
+	if i+1 < len(toks) && (toks[i].is("*") || toks[i].kind == jsName && propertyModifiers[toks[i].text]) &&
+		!toks[i+1].is(":") && !toks[i+1].is("(") && !toks[i+1].is(",") && !toks[i+1].is("}") {
+		name, _, known = gatePropertyKey(s, i+1)
+		return name, -1, known
+	}
+	end := i
+	switch toks[i].kind {
+	case jsPunct:
+		if !toks[i].is("[") || s.match[i] != i+2 {
+			return "", -1, false
+		}
+		end = i + 2
+		if name, known = jsStaticString(toks[i+1]); !known {
+			return "", -1, false
+		}
+	case jsString:
+		if name, known = jsStaticString(toks[i]); !known {
+			return "", -1, false
+		}
+	default:
+		name = toks[i].text
+	}
+	if end+1 < len(toks) && toks[end+1].is(":") {
+		return name, end + 1, true
+	}
+	return name, -1, true
+}
+
+// propertyModifiers are the words that may precede an object literal member's key.
+var propertyModifiers = map[string]bool{"get": true, "set": true, "async": true}
 
 // wireFactoryKeys returns the literal keys passed to the settings registry's reader factories.
 func wireFactoryKeys(t *testing.T, src string) []string {
 	t.Helper()
 	var keys []string
 	for _, fn := range requireNonEmpty(t, "wire-reader factories", wireFactories(src)) {
-		keys = append(keys, keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(fn)+`\("(`+jsIdent+`)"`), fn+"(", src)...)
+		keys = append(keys, literalArgKeys(t, src, fn, 0)...)
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
@@ -659,7 +813,7 @@ func wireFactories(src string) []string {
 func computedResolverKeys(t *testing.T, src string) []string {
 	t.Helper()
 	fn := discoverOne(t, "the computed-member settings resolver", settingComputedFnRe, src)
-	return keysAround(regexp.MustCompile(identStart+regexp.QuoteMeta(fn)+`\([^,()]*,\s*["'](`+jsIdent+`)["']`), fn+"(", src)
+	return literalArgKeys(t, src, fn, 1)
 }
 
 // A withheld row counts as declared: recording a deliberate omission is the table's job.
@@ -791,23 +945,23 @@ inverts how send reads on this row.`, key, activeKASVersion(t), key)
 
 // featureEnvRe matches every KIRO_FEATURE_*_ENABLED, KIRO_FEATURE_*_CONFIG (a JSON
 // config arm) and KIRO_DISABLE_* literal in the bundle, and KIRO_TRUST_CLASSIFIER_MODE, the one
-// named switch KAS reads outside its env provider. derivedGateRe matches the
-// experiment-gate helper's settingKey, whose env name the bundle builds at runtime
-// (camelCase to SCREAMING_SNAKE, KIRO_FEATURE_ prefix, _ENABLED suffix), so it never
-// appears as a literal.
+// named switch KAS reads outside its env provider.
 var (
 	featureEnvRe  = regexp.MustCompile(`\bKIRO_(?:FEATURE_[A-Z0-9_]+_(?:ENABLED|CONFIG)|DISABLE_[A-Z0-9_]+|TRUST_CLASSIFIER_MODE)\b`)
-	derivedGateRe = regexp.MustCompile(`settingKey:"([A-Za-z][A-Za-z0-9]*)"`)
 	camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 )
 
-func bundleEnvArms(src string) []string {
+// bundleEnvArms returns the env arms the bundle reads. An experiment gate's arm is built at runtime from the settingKey
+// of a gate the resolver reads (camelCase to SCREAMING_SNAKE, KIRO_FEATURE_ prefix, _ENABLED suffix), so it never
+// appears as a literal.
+func bundleEnvArms(t *testing.T, src string) []string {
+	t.Helper()
 	seen := make(map[string]bool)
 	for _, m := range findAround(featureEnvRe, "KIRO_", src) {
 		seen[src[m[0]:m[1]]] = true
 	}
-	for _, m := range derivedGateRe.FindAllStringSubmatch(src, -1) {
-		upper := strings.ToUpper(camelBoundary.ReplaceAllString(m[1], "${1}_${2}"))
+	for _, key := range gateSettingKeys(t, src) {
+		upper := strings.ToUpper(camelBoundary.ReplaceAllString(key, "${1}_${2}"))
 		seen["KIRO_FEATURE_"+upper+"_ENABLED"] = true
 	}
 	return slices.Sorted(maps.Keys(seen))
@@ -819,7 +973,7 @@ func bundleEnvArms(src string) []string {
 func TestEnvironmentArmCensus(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		src := b.src
-		arms := bundleEnvArms(src)
+		arms := bundleEnvArms(t, src)
 		if len(arms) < 10 {
 			t.Fatalf("only %d env arms extracted (%v); the extraction patterns no longer match the bundle", len(arms), arms)
 		}
@@ -867,8 +1021,9 @@ func TestTrustClassifierGateMatchesBundle(t *testing.T) {
 }
 
 func TestBundleEnvArms_DerivesTheGateHelperName(t *testing.T) {
-	got := bundleEnvArms(`x="KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED";lkr({settingKey:"vibeToDefaultV2Routing"});"KIRO_DISABLE_RECAP";` +
-		`y=process.env.KIRO_FEATURE_X_CONFIG;N="KIRO_TRUST_CLASSIFIER_MODE";` + "`KIRO_FEATURE_${n}`")
+	got := bundleEnvArms(t, `x="KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED";a(lkr,"defineExperimentGate");g=lkr({settingKey:"vibeToDefaultV2Routing"}),`+
+		`u=lkr({settingKey:"unusedGate"}),G=[g];function R(t){for(let n of G){let r=f(t.settings,n.settingKey)}}"KIRO_DISABLE_RECAP";`+
+		`y=process.env.KIRO_FEATURE_X_CONFIG;N="KIRO_TRUST_CLASSIFIER_MODE";`+"`KIRO_FEATURE_${n}`")
 	want := []string{
 		"KIRO_DISABLE_RECAP", "KIRO_FEATURE_AUTH_EXPIRY_RETRY_ENABLED", "KIRO_FEATURE_VIBE_TO_DEFAULT_V2_ROUTING_ENABLED", "KIRO_FEATURE_X_CONFIG",
 		"KIRO_TRUST_CLASSIFIER_MODE",

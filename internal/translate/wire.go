@@ -86,6 +86,8 @@ type acpKiroBlock struct {
 	// Without them the replay projection fabricates ids and dates all history to now.
 	MessageID string `json:"messageId"`
 	Timestamp string `json:"timestamp"`
+	// TurnID is KAS's turn on a content frame, which a replay can send ahead of that turn's turn_start.
+	TurnID string `json:"turnId"`
 	// Source marks the whole steering CHANNEL (progress rows, step notices, boundaries). The
 	// replay builder stamps it here, not on the update object.
 	Source string `json:"source"`
@@ -107,6 +109,8 @@ type acpKiroBlock struct {
 		// Sender is "parent" or "step" on a workflow message's row (send_message).
 		Sender string `json:"sender"`
 		JobID  string `json:"jobId"`
+		// BufferOnly marks a row KAS filed without waking for it (busy, closing or a step's session).
+		BufferOnly bool `json:"bufferOnly"`
 	} `json:"notification"`
 	// Workflow is on every frame of a workflow STEP's session and is the only mark of one.
 	// Nested at `params.update._meta.kiro.workflow`, not `params._meta`.
@@ -229,14 +233,14 @@ func (b *acpKiroBlock) UnmarshalJSON(data []byte) error {
 	}
 	// `preview` repeats the checkpoint URIs plus both file bodies: noise on every write.
 	// `replay` is already read on ACPSessionUpdateBase's own kiro block, its single owner.
-	// `executionId` and `turnId` name the frame's turn, which the turn_start bracket already decided.
+	// `executionId` names the frame's turn, as `turnId` does.
 	// `toolOrigin` names who provides the called tool; a deferred MCP call reads "default".
 	// `agentMode` rides only replayed frames; the chat's mode comes from its configuration state.
 	// `steeringClearedIds` lists read steers too, so it cannot mark a steer unread.
 	// `elicitation` repeats the _kiro/mcp/elicitation request that follows its tool_call_update.
 	// `callerLabel` is marotte's own prompt key echoed back; the turn's sender is PromptCommand.Caller.
 	censusMeta("_meta.kiro", data, reflect.TypeFor[acpKiroBlockShadow](),
-		"preview", "replay", "executionId", "turnId", "toolOrigin", "agentMode", "steeringClearedIds",
+		"preview", "replay", "executionId", "toolOrigin", "agentMode", "steeringClearedIds",
 		"elicitation", "callerLabel")
 	return nil
 }

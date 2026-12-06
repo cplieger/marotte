@@ -603,6 +603,32 @@ describe("the box", () => {
     ]);
   });
 
+  it("names the hook for a message a UserPromptSubmit hook blocked and keeps the words", async () => {
+    m.outcome = {
+      status: "error",
+      error: { message: "blocked", code: "hook_blocked", status: 409 },
+    };
+    setRunComposerTarget({
+      workflowID: "wf_2h",
+      runLive: true,
+      runPaused: false,
+      step: asking(),
+    });
+    ui.input.value = "ship it";
+    ui.form.requestSubmit();
+    await vi.waitFor(() => {
+      expect(m.notices).toHaveLength(1);
+    });
+    expect(ui.input.value).toBe("ship it");
+    expect(m.notices).toEqual([
+      [
+        "run:wf_2h",
+        "A UserPromptSubmit hook in this workspace blocked this message. Its output is on the step's Hook fired card; change the message, then send again.",
+        "error",
+      ],
+    ]);
+  });
+
   it("holds the step's box until its send settles, so a late refusal gives every word back", async () => {
     setRunComposerTarget({
       workflowID: "wf_13",

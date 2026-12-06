@@ -36,6 +36,7 @@ type replayInfoKiro struct {
 	PendingInteraction  *pendingInteractionBlock  `json:"pendingInteraction"`
 	InteractionResolved *interactionResolvedBlock `json:"interactionResolved"`
 	TTFT                *acpTurnTiming            `json:"ttft"`
+	Hook                *hookUpdateBlock          `json:"hook"`
 	modelFallbackFields
 	ContextBreakdown    json.RawMessage     `json:"contextBreakdown"`
 	Kind                string              `json:"kind"`

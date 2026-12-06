@@ -98,7 +98,7 @@ func (t *Translator) handleSteeringInclusion(ctx context.Context, chatID marotte
 	if len(docs) == 0 {
 		return
 	}
-	turn, sc, ok := t.foldTarget(ctx, chatID, attr)
+	turn, sc, ok := t.foldTarget(ctx, chatID, attr, k.TurnID)
 	if !ok {
 		return
 	}
@@ -131,7 +131,7 @@ func (p *EntryProjection) ingestSteering(k *replayInfoKiro) {
 // betweenTurns reports that no running turn can take an entry yet: none is open, the newest one
 // ended, or a prompt row is waiting to open the next.
 func (p *EntryProjection) betweenTurns() bool {
-	return p.cur == nil || p.closed || p.prompt != nil || (p.userPending && !p.userSteer)
+	return p.cur == nil || p.ended || p.prompt != nil || (p.userPending && !p.userSteer)
 }
 
 type heldSteering struct {

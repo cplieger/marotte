@@ -515,12 +515,12 @@ func TestImport_ClientSecretIsRefusedByName(t *testing.T) {
 		t.Fatalf("status = %d, want 400; body %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"server 1: oauth", `\"clientSecret\" is not supported`, "public pre-registered clients only"} {
+	for _, want := range []string{"server 1: oauth", `\"clientSecret\" is not supported`, "marotte has no way to enter an OAuth client secret yet"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("error %q missing %q", body, want)
 		}
 	}
-	for _, unwanted := range []string{"unknown key", "did you mean", "csecret-1", "slack"} {
+	for _, unwanted := range []string{"unknown key", "did you mean", "csecret-1", "slack", "Kiro's v3 engine"} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("error %q carries %q", body, unwanted)
 		}

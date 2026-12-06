@@ -47,20 +47,27 @@ func (h *hookUpdateBlock) hookResult() (printed string, exitFailed bool) {
 // hookStatusCompleted is the wire status of a hook execution KAS reports as successful.
 const hookStatusCompleted = "completed"
 
+// hookStatusRunning is the frame kiro-cli 3.8.0 sends as a UserPromptSubmit command hook starts; the same
+// operation's end frame follows, and it alone is the card.
+const hookStatusRunning = "running"
+
 // handleHookUpdate appends a `Hook fired` tool_call card to the turn a content frame with
 // attr folds into (the chat's, or a step's run turn), in the lane of the sub-agent that ran
 // it (subtask, "" for the session's own agent). Every hook is recorded: hooks.showStatus is
 // applied where the transcript draws.
 func (t *Translator) handleHookUpdate(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, h *hookUpdateBlock, subtask string) {
-	turn, sc, ok := t.foldTarget(ctx, chatID, attr)
-	if !ok {
+	if h.Status == hookStatusRunning {
 		return
 	}
-	call := hookToolCall(h, time.Now().UnixMilli(), t.workDir)
-	if trigger, ok := t.hookTriggers.HookTrigger(h.HookID); ok {
-		call.HookTrigger = trigger
-	}
+	call := hookToolCall(h, time.Now().UnixMilli(), t.workDir, t.liveHookTrigger(attr.SessionID, h))
 	entry := marotte.EntryToolCallOf(&call)
+	turn, sc, ok := t.foldTarget(ctx, chatID, attr, "")
+	if !ok {
+		if attr.Step {
+			t.lateStepHook(ctx, attr, subtask, &entry)
+		}
+		return
+	}
 	sealed, err := turn.ToolCall(ctx, subtask, &entry)
 	t.publishSealed(ctx, sc, sealed)
 	if err != nil {
@@ -68,20 +75,40 @@ func (t *Translator) handleHookUpdate(ctx context.Context, chatID marotte.ChatID
 	}
 }
 
-func hookToolCall(h *hookUpdateBlock, ts int64, workDir string) marotte.ToolCall {
+// lateStepHook files a step's hook card after the path's closed turn: KAS runs UserPromptSubmit hooks on the words
+// that resume a paused step before its next turn opens, and a hook that blocks them opens none.
+func (t *Translator) lateStepHook(ctx context.Context, attr FrameAttribution, subtask string, call *marotte.EntryToolCall) {
+	e := marotte.Entry{Kind: marotte.EntryKindToolCall, ID: call.ID, Lane: subtask}
+	setPayload(&e, call)
+	if err := t.runs.RunAppendAfterClosed(ctx, attr.RunID, attr.NodePath, &e); err != nil {
+		appendFailed(runScope(attr.RunID), "late hook tool_call", err)
+	}
+}
+
+func (t *Translator) liveHookTrigger(sessionID string, h *hookUpdateBlock) string {
+	if t.hookTriggers == nil {
+		return ""
+	}
+	trigger, _ := t.hookTriggers.HookTrigger(HookOperation{SessionID: sessionID, HookID: h.HookID, OperationID: h.OperationID})
+	return trigger
+}
+
+// hookToolCall is a hook frame's Hook fired card; an empty trigger is an unknown one.
+func hookToolCall(h *hookUpdateBlock, ts int64, workDir, trigger string) marotte.ToolCall {
 	printed, exitFailed := h.hookResult()
 	status := hookToolStatus(h.Status)
 	if exitFailed {
 		status = marotte.ToolFailed
 	}
 	return marotte.ToolCall{
-		ID:         "hook-" + h.OperationID,
-		Title:      "Hook fired: " + displayText(h.Name),
-		Kind:       marotte.ToolKindHook,
-		Status:     status,
-		Output:     printed,
-		SourcePath: hookSourcePath(workDir, h.HookID),
-		Ts:         ts,
+		ID:          "hook-" + h.OperationID,
+		Title:       "Hook fired: " + displayText(h.Name),
+		Kind:        marotte.ToolKindHook,
+		Status:      status,
+		Output:      printed,
+		SourcePath:  hookSourcePath(workDir, h.HookID),
+		HookTrigger: trigger,
+		Ts:          ts,
 	}
 }
 

@@ -901,6 +901,13 @@ describe("turn_closed for a prompt failed on the sign-in", () => {
     }
   });
 
+  it("hands a prompt a UserPromptSubmit hook blocked back to its composer", () => {
+    setSessions([makeSession("give-back")]);
+    openPromptOn("give-back", { text: "rm -rf the tree" });
+    fireClose("give-back", { payload: { outcome: "interrupted", failure_kind: "prompt_blocked" } });
+    expect(composerDraft("give-back")).toBe("rm -rf the tree");
+  });
+
   it("keeps a prompt the engine took and an API caller's out of the composer", () => {
     const cases: [string, Record<string, unknown>, boolean][] = [
       ["bound", { text: "sent to the engine" }, true],

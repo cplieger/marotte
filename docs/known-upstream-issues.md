@@ -90,9 +90,9 @@ Reported as [kirodotdev/Kiro#11240](https://github.com/kirodotdev/Kiro/issues/11
 
 ### A failed hook shows as completed, and what a hook prints never shows
 
-A hook whose command fails, or whose command does not exist, shows as completed on its card. A hook that allows, denies or rewrites a tool call, or answers its permission prompt, also shows as completed, with nothing about what it decided. Anything a hook's command prints, such as instructions a `PostToolUse` hook gives the agent, is missing from the chat, so that hook counts as a passing hook.
+A hook whose command fails, or whose command does not exist, shows as completed on its card. A hook that allows, denies or rewrites a tool call, or answers its permission prompt, also shows as completed, with nothing about what it decided. Anything a hook's command prints, such as instructions a `PostToolUse` hook gives the agent, is missing from the chat, so that hook counts as a passing hook. A `UserPromptSubmit` hook that blocks your prompt is the exception: its card shows as failed, with what the hook printed.
 
-Reported as [kirodotdev/Kiro#11369](https://github.com/kirodotdev/Kiro/issues/11369), open. kiro-cli reports every hook command as completed and sends neither its output nor its exit code. marotte shows what it reports, so it cannot tell a failure or show the output today. It will turn the card red on a failed status or a non-zero exit code, and show the output as its own row, once a kiro-cli release sends them. To check a hook, run its command in the terminal.
+Reported as [kirodotdev/Kiro#11369](https://github.com/kirodotdev/Kiro/issues/11369), open. kiro-cli reports a tool call's hook as completed and sends neither its output nor its exit code. It sends a failed status, the output and the exit code only for a `UserPromptSubmit` hook that blocks a prompt. marotte shows what it reports, so it cannot tell any other failure or show any other output today. It will turn the card red on a failed status or a non-zero exit code, and show the output as its own row, wherever a kiro-cli release sends them. To check a hook, run its command in the terminal.
 
 ### A hook shows on its tool group, not on the call it checked
 
@@ -160,7 +160,7 @@ Reported as [kirodotdev/Kiro#11863](https://github.com/kirodotdev/Kiro/issues/11
 
 ### A workflow result can be lost when a reply ends
 
-When a step reports or a run finishes while the chat that launched it is replying, the result waits for the agent to read it. When the reply ends with an error, or kiro-cli stops carrying unread messages into it, before the agent reads the result, the agent never gets it and keeps waiting for it.
+When a step reports or a run finishes while the chat that launched it is replying, the result waits for the agent to read it. When the reply ends with an error, or kiro-cli stops carrying unread messages into it, before the agent reads the result, the agent never gets it and keeps waiting for it. An error while kiro-cli is still preparing the reply, before the agent starts working on it, keeps the result for the next reply.
 
 Reported as [kirodotdev/Kiro#11857](https://github.com/kirodotdev/Kiro/issues/11857), open. marotte labels the lost result "Workflow result not delivered" in the chat. While a workflow result waits beside your unread messages, marotte deletes them only all together, and that drops the result too. Ask the agent to check the run when it keeps waiting.
 

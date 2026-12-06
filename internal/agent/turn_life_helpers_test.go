@@ -176,7 +176,7 @@ func (bc *bridgeCoordinator) foldTargetNow(ctx context.Context, chatID marotte.C
 	if _, ok := bc.turns.lookup(chatID); !ok {
 		bc.turns.testLifecycle(chatID)
 	}
-	return bc.TurnFoldTarget(ctx, chatID)
+	return bc.TurnFoldTarget(ctx, chatID, "")
 }
 
 // openTurnNow is the Runtime's OpenTurn on a chat whose life a test creates first.

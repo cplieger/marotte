@@ -2,7 +2,6 @@ package forges
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -48,8 +47,7 @@ func (h *HTTPHandler) handleDetect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body detectBody
-	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
 		httpreply.BadRequest(w, "invalid json")
 		return
 	}

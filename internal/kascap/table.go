@@ -558,6 +558,31 @@ var table = []decl{
 		send:     false,
 	},
 	{
+		key:      "mcpApps",
+		door:     doorConnection,
+		resolver: resolverObject,
+		send:     false,
+	},
+	{
+		key:      "subagentSessions",
+		door:     doorConnection,
+		resolver: resolverCapability,
+		send:     false,
+	},
+	{
+		key:      "codeReview",
+		door:     doorConnection,
+		resolver: resolverSetting,
+		send:     false,
+	},
+	{
+		key:      "sharedModelPicker",
+		door:     doorConnection,
+		resolver: resolverCapability,
+		value:    true,
+		send:     true,
+	},
+	{
 		key:      "terminalInput",
 		door:     doorConnection,
 		resolver: resolverCapability,

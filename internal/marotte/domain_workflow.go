@@ -386,6 +386,9 @@ const (
 	RunStepWaitsOnRun RunStepMessageRefusal = "waits_on_run"
 	// RunStepFull means too many unread messages are waiting for the step.
 	RunStepFull RunStepMessageRefusal = "full"
+	// RunStepHookBlocked means a UserPromptSubmit hook of the workspace refused the words before the step read them;
+	// the step stays as it was, an open ask still answerable.
+	RunStepHookBlocked RunStepMessageRefusal = "hook_blocked"
 )
 
 // RunLaunchRequest is POST /api/runs's body: launch one recipe, parentless or attached to a chat.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -877,4 +878,95 @@ func mustOrdinal(t *testing.T, entries []marotte.Entry, turn string) uint64 {
 		t.Fatalf("the read holds no turn_open for %q", turn)
 	}
 	return n
+}
+
+// A recorded job_ended filed from the notice alone raises no reconcile signal, so the replay's fuller row for the same
+// job opens the merge itself, and the reopened log shows the output.
+func TestSwapMerged_AReplayedJobEndFillsAPartialRecordedEnd(t *testing.T) {
+	t.Parallel()
+	f := newSwapFixture(t)
+	turn := f.promptTurn("go")
+	f.append(turn, marotte.EntryKindText, "S", marotte.EntryText{Text: "half an answer"})
+	f.append(turn, marotte.EntryKindJobEnded, marotte.JobEndedID("7"), marotte.EntryJobEnded{
+		JobID: "7", Description: "sleep 1", End: marotte.BackgroundJobEnd{Status: marotte.BackgroundJobCompleted},
+	})
+	f.closeTurn(turn, marotte.TurnOutcomeCompleted, "end_turn")
+	projected := []translate.ProjectedTurn{projTurn(t, "P0", openRow("P0", 0, nil), textRow("S", "", "half an answer"),
+		entryRow{kind: marotte.EntryKindJobEnded, id: marotte.JobEndedID("7"), payload: marotte.EntryJobEnded{
+			JobID: "7", ToolCallID: "c1", Output: "slept", End: marotte.BackgroundJobEnd{Status: marotte.BackgroundJobCompleted},
+		}},
+		closeRow("P:close", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}))}
+
+	if _, err := swapMerged(t.Context(), &swapRequest{
+		Log: f.log, Header: f.header, Record: f.record(),
+		Projected: projected, SessionID: "sid-1", Snapshot: f.snapshot(),
+	}); err != nil {
+		t.Fatalf("swapMerged: %v", err)
+	}
+
+	f.reopen()
+	entries, err := f.log.All()
+	if err != nil {
+		t.Fatalf("All(): %v", err)
+	}
+	var ends []marotte.EntryJobEnded
+	for i := range entries {
+		if entries[i].Kind == marotte.EntryKindJobEnded {
+			var end marotte.EntryJobEnded
+			decodePayload(t, entries[i], &end)
+			ends = append(ends, end)
+		}
+	}
+	if len(ends) != 1 || ends[0].Output != "slept" || ends[0].ToolCallID != "c1" || ends[0].Description != "sleep 1" {
+		t.Errorf("job_ended rows = %+v, want the recorded one with the replay's output and card", ends)
+	}
+}
+
+// A forced merge whose replay of a turn matches no bracket or prompt and opens on a say the record lacks still pairs
+// it by the one surviving turn holding its other stable ids: that say is recovered once and the turn's job end is
+// filled, not the whole replay dropped as a duplicate.
+func TestSwapMerged_AReplayOwnedByOneSurvivingTurnIsMergedIntoIt(t *testing.T) {
+	t.Parallel()
+	f := newSwapFixture(t)
+	turn := f.promptTurn("go")
+	f.append(turn, marotte.EntryKindText, "A", marotte.EntryText{Text: "first"})
+	f.append(turn, marotte.EntryKindText, "S", marotte.EntryText{Text: "answer"})
+	f.append(turn, marotte.EntryKindJobEnded, marotte.JobEndedID("J"), marotte.EntryJobEnded{
+		JobID: "J", Description: "sleep 1", End: marotte.BackgroundJobEnd{Status: marotte.BackgroundJobCompleted},
+	})
+	f.closeTurn(turn, marotte.TurnOutcomeCompleted, "end_turn")
+	f.armReconcileSignal(turn)
+	projected := []translate.ProjectedTurn{projTurn(t, "P1", openRow("P1", 0, nil),
+		textRow("X", "", "other"),
+		textRow("S", "", "answer"),
+		entryRow{kind: marotte.EntryKindJobEnded, id: marotte.JobEndedID("J"), payload: marotte.EntryJobEnded{
+			JobID: "J", ToolCallID: "c1", Output: "slept", End: marotte.BackgroundJobEnd{Status: marotte.BackgroundJobCompleted},
+		}},
+		closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}))}
+
+	if !f.swap(projected) {
+		t.Fatalf("the forced merge changed nothing, want X recovered and J filled:\n%s", f.bytes())
+	}
+	if got := slices.Sorted(slices.Values(f.survivingTexts())); !slices.Equal(got, []string{"answer", "first", "other"}) {
+		t.Errorf("the reopened log shows texts %q, want first, other and answer once each:\n%s", got, f.bytes())
+	}
+	entries, err := f.log.All()
+	if err != nil {
+		t.Fatalf("All(): %v", err)
+	}
+	var ends []marotte.EntryJobEnded
+	for i := range entries {
+		if entries[i].Kind == marotte.EntryKindJobEnded {
+			var end marotte.EntryJobEnded
+			decodePayload(t, entries[i], &end)
+			ends = append(ends, end)
+		}
+	}
+	if len(ends) != 1 || ends[0].Output != "slept" || ends[0].ToolCallID != "c1" {
+		t.Errorf("job_ended rows = %+v, want the recorded one filled with the replay's output and card", ends)
+	}
+	before := f.bytes()
+	if f.swap(projected) || string(f.bytes()) != string(before) {
+		t.Errorf("a second load moved the log; texts now %q", f.survivingTexts())
+	}
 }
