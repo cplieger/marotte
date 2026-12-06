@@ -2642,16 +2642,17 @@ func datedTurnEnd(t *testing.T) [2]any {
 	}))
 }
 
-// jobEndsOf is every job_ended entry of turns, with the index of the turn holding it.
-func jobEndsOf(turns []ProjectedTurn) (ends []marotte.Entry, in []int) {
+// jobEndsOf is every job_ended entry of turns.
+func jobEndsOf(turns []ProjectedTurn) []marotte.Entry {
+	var ends []marotte.Entry
 	for i := range turns {
 		for _, e := range turns[i].Entries {
 			if e.Kind == marotte.EntryKindJobEnded {
-				ends, in = append(ends, e), append(in, i)
+				ends = append(ends, e)
 			}
 		}
 	}
-	return ends, in
+	return ends
 }
 
 // A call the close sealed into its running job keeps that result when its job's end replays after the turn_end, in
@@ -2675,7 +2676,7 @@ func TestEntryProjection_AJobEndReplayedAfterTheCloseFilesItsRow(t *testing.T) {
 			if res.Status != marotte.ToolCompleted || res.Output != "" || res.Job == nil || res.Job.ID != "j1" || res.Job.End != nil {
 				t.Errorf("result = %+v (job %+v), want the close's completed result with j1 running", res, res.Job)
 			}
-			ends, _ := jobEndsOf(turns)
+			ends := jobEndsOf(turns)
 			if len(ends) != 1 {
 				t.Fatalf("job_ended entries = %d, want one:\n%s", len(ends), dumpTurns(turns))
 			}
@@ -2726,7 +2727,7 @@ func TestEntryProjection_AResultAfterTheCloseIsSealedForItsJob(t *testing.T) {
 					kinds, after = kindsOf(turns[1]), marotte.EntryKindTurnOpen
 				}
 				at := slices.Index(kinds, after)
-				ends, _ := jobEndsOf(turns)
+				ends := jobEndsOf(turns)
 				if len(ends) != 1 || at < 0 || at+1 >= len(kinds) || kinds[at+1] != marotte.EntryKindJobEnded {
 					t.Fatalf("entries = %v, want the job's one end right after its %s:\n%s", kinds, after, dumpTurns(turns))
 				}

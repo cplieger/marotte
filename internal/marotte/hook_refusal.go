@@ -58,8 +58,8 @@ func HookRefusalOf(field string) (refusal *HookRefusal, tool string) {
 	return &HookRefusal{Hook: hookNameOf(body)}, m[1]
 }
 
-// InterceptedTool is the tool an intercept text's header names; false when text does not open with the header.
-func InterceptedTool(text string) (string, bool) {
+// interceptedTool is the tool an intercept text's header names; false when text does not open with the header.
+func interceptedTool(text string) (string, bool) {
 	m := interceptHeadRE.FindStringSubmatch(text)
 	if m == nil {
 		return "", false

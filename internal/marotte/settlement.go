@@ -208,7 +208,7 @@ func (f *callFate) refusedBy(output string) bool {
 	if f == nil || f.stage == stageUnseen {
 		return true
 	}
-	named, ok := InterceptedTool(output)
+	named, ok := interceptedTool(output)
 	return ok && InterceptFits(named, f.tool.id, f.tool.name, f.tool.kind)
 }
 
