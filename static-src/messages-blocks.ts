@@ -2415,6 +2415,7 @@ function dropOpenSurface(st: TurnRender, tail: OpenTail): void {
     clearLiveAnchor(bubble.root);
     st.topLiveEl = null;
   }
+  releaseMarkdownIn(row);
   row.remove();
 }
 

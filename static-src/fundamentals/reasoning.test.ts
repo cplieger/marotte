@@ -8,7 +8,7 @@ import { buildReasoning, type ReasoningView } from "./reasoning.js";
 /** How Amazon Ergo sends a reasoning section: a bold title, then an empty HTML comment. */
 const ERGO = "**Planning the review.**\n\n<!-- -->Planning a robust adversarial review…";
 
-/** ERGO cut mid-marker at every place a stream could split it. */
+/** ERGO split across chunk boundaries, including inside both `**` pairs and the HTML comment opener. */
 const ERGO_PIECES = [
   "*",
   "*Plan",

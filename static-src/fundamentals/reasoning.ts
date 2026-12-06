@@ -34,9 +34,9 @@ function foldWords(chunk: string, openWord: boolean): { added: number; openWord:
 export interface ReasoningView {
   /** The `<details>` root to insert into the DOM. */
   readonly root: HTMLDetailsElement;
-  /** Append a streamed delta to the body (markdown append + word recount). */
+  /** Append a streamed delta to the body; the word count folds it in. */
   append(delta: string): void;
-  /** Replace-to-full: append only the tail beyond what's rendered. */
+  /** Replace-to-full: only the part beyond what the trace holds is taken as growth. */
   setText(full: string): void;
   /** Settle the trace: flip the summary, drop the pulse. Says nothing about the
    *  disclosure — a trace that has finished thinking is not a trace something was
