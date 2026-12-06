@@ -100,21 +100,25 @@ func (s *countedStore) left() int {
 	return n
 }
 
-// fakeTrims makes p's trims remove the run from store and answer its steps, unless answer names an error for it.
+// fakeTrims makes p's trims remove the run from store and answer its steps, unless answer names an error for it,
+// answered with moved's count of steps. Every trim's limits are recorded.
 type fakeTrims struct {
 	answer  map[string]error
+	moved   map[string]int
 	store   *countedStore
 	trimmed []string
 	cutoffs []kirosession.R
+	limits  []trimLimits
 	mu      sync.Mutex
 }
 
-func (f *fakeTrims) trim(_ context.Context, id string, cutoff kirosession.R, _ string, _ map[string]struct{}) (kirosession.RunRemoval, error) {
+func (f *fakeTrims) trim(_ context.Context, id string, cutoff kirosession.R, lim trimLimits) (kirosession.RunRemoval, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cutoffs = append(f.cutoffs, cutoff)
+	f.limits = append(f.limits, lim)
 	if err := f.answer[id]; err != nil {
-		return kirosession.RunRemoval{}, err
+		return kirosession.RunRemoval{Steps: f.moved[id]}, err
 	}
 	f.trimmed = append(f.trimmed, id)
 	f.store.mu.Lock()
@@ -150,7 +154,7 @@ func finishedRuns(prefix string, n, steps int, from time.Time) []kirosession.Run
 func (p *pruneRig) faked(runs ...[]kirosession.RunSteps) (*countedStore, *fakeTrims) {
 	st := &countedStore{runDiskStore: p.h.runs.store, runs: slices.Concat(runs...)}
 	p.h.runs.store = st
-	ft := &fakeTrims{store: st, answer: map[string]error{}}
+	ft := &fakeTrims{store: st, answer: map[string]error{}, moved: map[string]int{}}
 	p.h.prune.trim = ft.trim
 	return st, ft
 }
