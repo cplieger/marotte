@@ -12,7 +12,7 @@ import (
 // queuedPromptsPending is the ids of chatID's rows waiting on its run list, read from the cached header: the rows
 // its page shows waiting, which a close stops. A steer kiro-cli was handed is left out: its dock row names it.
 func (bc *bridgeCoordinator) queuedPromptsPending(ctx context.Context, chatID marotte.ChatID) []string {
-	c, ok := bc.chatStore.Get(ctx, chatID)
+	c, ok := recordOrSkip(ctx, bc.chatStore, chatID, "queued prompts")
 	if !ok {
 		return nil
 	}

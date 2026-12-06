@@ -17,7 +17,7 @@ func TranslateRolesContractTest(t *testing.T, newRoles func(t *testing.T) *trans
 
 	t.Run("chat_store_is_wired", func(t *testing.T) {
 		r := newRoles(t)
-		if _, ok := r.Chats.Get(t.Context(), "no-such-chat"); ok {
+		if _, ok, _ := r.Chats.Lookup(t.Context(), "no-such-chat"); ok {
 			t.Error("Chats.Get on an empty store reported found")
 		}
 	})

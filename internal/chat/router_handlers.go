@@ -30,7 +30,11 @@ func (rt *router) handleList(w http.ResponseWriter, r *http.Request) {
 		httpreply.MethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	headers, stamp := rt.store.listStamped(r.Context())
+	headers, stamp, err := rt.store.listStamped(r.Context())
+	if err != nil {
+		httpreply.Unavailable(w, "chat list unavailable", err)
+		return
+	}
 	httpserver.WriteJSON(w, map[string]any{"chats": headers, keySubject: stamp})
 }
 
@@ -90,8 +94,9 @@ func (rt *router) serveChatPage(w http.ResponseWriter, r *http.Request, id marot
 	}
 	page, ok, err := rt.store.page(r.Context(), id, parseLimitParam(r), before)
 	if err != nil {
-		if before != "" {
-			// The one caller-caused failure: a cursor naming a turn this log lacks, which a rewind can cause mid-scroll.
+		// A cursor naming a turn this log lacks, which a rewind can cause mid-scroll, is the caller's; a read fault is
+		// the server's.
+		if before != "" && errors.Is(err, errTurnNotInLog) {
 			httpreply.BadRequest(w, "unknown before turn id")
 			return
 		}
@@ -143,7 +148,7 @@ func (rt *router) handleTurnRange(w http.ResponseWriter, r *http.Request, chatID
 	}
 	page, err := rt.store.TurnPage(r.Context(), chatID, turn, from)
 	if err != nil {
-		if errors.Is(err, ErrChatNotFound) {
+		if isAbsence(err) {
 			httpreply.NotFound(w, errMsgChatNotFound)
 			return
 		}
@@ -191,7 +196,7 @@ func (rt *router) handleTurns(w http.ResponseWriter, r *http.Request, chatID mar
 	}
 	rows, err := rt.store.railRows(r.Context(), chatID)
 	if err != nil {
-		if errors.Is(err, ErrChatNotFound) {
+		if isAbsence(err) {
 			httpreply.NotFound(w, errMsgChatNotFound)
 			return
 		}
@@ -217,7 +222,7 @@ func (rt *router) handleSearch(w http.ResponseWriter, r *http.Request, chatID ma
 	}
 	entries, drawn, err := rt.store.searchable(r.Context(), chatID)
 	if err != nil {
-		if errors.Is(err, ErrChatNotFound) {
+		if isAbsence(err) {
 			httpreply.NotFound(w, errMsgChatNotFound)
 			return
 		}
@@ -318,15 +323,15 @@ func parseExportFormat(v string) (exportFormat, bool) {
 	}
 }
 
-// False for a chat with no header.
+// False for a chat with no header; an unreadable one is an error.
 func (rt *router) loadForExport(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, []marotte.Entry, bool, error) {
-	c, ok := rt.store.Get(ctx, chatID)
-	if !ok {
-		return nil, nil, false, nil
+	c, ok, err := rt.store.Lookup(ctx, chatID)
+	if err != nil || !ok {
+		return nil, nil, false, err
 	}
 	entries, err := rt.store.All(ctx, chatID)
 	if err != nil {
-		if errors.Is(err, ErrChatNotFound) {
+		if isAbsence(err) {
 			return nil, nil, false, nil
 		}
 		return nil, nil, false, err

@@ -113,13 +113,13 @@ func (sc *promptScan) visitTool(e *marotte.Entry) {
 // user steer it became. A chat with no record holds no id: the send that creates it, or refuses a deleted one,
 // answers for it.
 func (s *Store) HeldSubmission(ctx context.Context, chatID marotte.ChatID, row *marotte.QueuedPrompt) (Held, error) {
-	held := HeldNone
+	held := heldNone
 	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
 		held = l.words.held(row)
 		return nil
 	})
 	if errors.Is(err, ErrChatNotFound) || errors.Is(err, ErrTombstoned) {
-		return HeldNone, nil
+		return heldNone, nil
 	}
 	return held, err
 }
@@ -227,13 +227,13 @@ func (s *Store) EmptyCompactions(ctx context.Context, chatID marotte.ChatID) (in
 	return n, err
 }
 
-// TurnCount is the header's turn_count; false for a chat with no header.
-func (s *Store) TurnCount(ctx context.Context, chatID marotte.ChatID) (uint64, bool) {
-	c, ok := s.Get(ctx, chatID)
-	if !ok {
-		return 0, false
+// TurnCount is the header's turn_count; found and err as Lookup answers them.
+func (s *Store) TurnCount(ctx context.Context, chatID marotte.ChatID) (n uint64, found bool, err error) {
+	c, found, err := s.Lookup(ctx, chatID)
+	if !found || err != nil {
+		return 0, found, err
 	}
-	return uint64(max(c.TurnCount, 0)), true
+	return uint64(max(c.TurnCount, 0)), true, nil
 }
 
 // False for any other entry.

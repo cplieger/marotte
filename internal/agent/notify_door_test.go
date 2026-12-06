@@ -12,6 +12,7 @@ import (
 )
 
 type doorRig struct {
+	listErr   error
 	door      notifyDoor
 	delivered []marotte.ChatID
 	froms     []*marotte.Caller
@@ -30,7 +31,12 @@ func newDoorRig(headers ...marotte.ChatHeader) *doorRig {
 			return func() {}, true
 		},
 		engineReady: func() bool { return rig.ready },
-		chats:       func(context.Context) []marotte.ChatHeader { return headers },
+		chats: func(context.Context) ([]marotte.ChatHeader, error) {
+			if rig.listErr != nil {
+				return nil, rig.listErr
+			}
+			return headers, nil
+		},
 		deliver: func(_ context.Context, chatID marotte.ChatID, _ string, from *marotte.Caller) (string, error) {
 			rig.delivered = append(rig.delivered, chatID)
 			rig.froms = append(rig.froms, from)
@@ -164,4 +170,19 @@ func TestNotifyDoor_MapsRefusals(t *testing.T) {
 			t.Errorf("err = %v, want the failure itself", err)
 		}
 	})
+}
+
+// An unread chat could be the session's current owner, so the door neither answers unknown session (404) nor delivers
+// to a readable chat holding the session in its earlier chain.
+func TestNotifyDoor_AnUnreadChatListIsUnavailable(t *testing.T) {
+	t.Parallel()
+	rig := newDoorRig(header("b", "s-now-b", "s1"))
+	rig.listErr = errors.New("chat list: a chat that exists could not be read")
+	_, err := rig.door.Deliver(t.Context(), "s1", "wake", "grelot")
+	if !errors.Is(err, notify.ErrUnavailable) {
+		t.Errorf("Deliver error = %v, want ErrUnavailable", err)
+	}
+	if len(rig.delivered) != 0 {
+		t.Errorf("delivered into %v, want none", rig.delivered)
+	}
 }

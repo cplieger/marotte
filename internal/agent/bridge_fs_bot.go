@@ -67,7 +67,7 @@ func (in *inbound) botDirFor(ctx context.Context, chatID marotte.ChatID, session
 	if !ids.ValidChatID(string(chatID)) {
 		return "", false
 	}
-	rec, ok := in.coord.chatStore.Get(ctx, chatID)
+	rec, ok := recordOrSkip(ctx, in.coord.chatStore, chatID, "bot memory access")
 	if !ok || !rec.IsStartedBot() || !rec.Bot.Memory || !slices.Contains(rec.SessionChain(), string(sessionID)) {
 		return "", false
 	}

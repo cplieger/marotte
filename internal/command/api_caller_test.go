@@ -166,7 +166,7 @@ func TestPrompt_FromAnAPICallerIsAttributedAndLeavesTheComposer(t *testing.T) {
 	if got := prompts[0].Caller; got == nil || got.Label != "Agent Mail" {
 		t.Errorf("turn_open prompt caller = %+v, want Agent Mail", got)
 	}
-	c, _ := f.store.Get(t.Context(), "c1")
+	c, _, _ := f.store.Lookup(t.Context(), "c1")
 	if c.Draft != "half a thought" || !slices.Equal(c.Attachments, []string{"notes.md"}) {
 		t.Errorf("composer after an API prompt = draft %q, files %v; want the user's draft and staged file kept",
 			c.Draft, c.Attachments)
@@ -195,7 +195,7 @@ func TestPrompt_FromThePageIsTheUsersWhateverLabelItSends(t *testing.T) {
 			if got := prompts[0].Caller; got != nil {
 				t.Errorf("turn_open prompt caller = %+v, want none on a page's prompt", got)
 			}
-			c, _ := f.store.Get(t.Context(), "c1")
+			c, _, _ := f.store.Lookup(t.Context(), "c1")
 			if c.Draft != "" || len(c.Attachments) != 0 {
 				t.Errorf("composer after the user's prompt = draft %q, files %v; want it cleared", c.Draft, c.Attachments)
 			}
@@ -211,7 +211,7 @@ func TestPrompt_FromThePageWithoutTheComposerFieldLeavesTheComposer(t *testing.T
 	if w.Code != http.StatusOK {
 		t.Fatalf("prompt answered %d: %s", w.Code, w.Body.String())
 	}
-	c, _ := f.store.Get(t.Context(), "c1")
+	c, _, _ := f.store.Lookup(t.Context(), "c1")
 	if c.Draft != "half a thought" || !slices.Equal(c.Attachments, []string{"notes.md"}) {
 		t.Errorf("composer after a prompt with no composer field = draft %q, files %v; want the draft and staged file kept",
 			c.Draft, c.Attachments)

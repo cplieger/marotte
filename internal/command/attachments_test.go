@@ -80,7 +80,7 @@ func TestCmdSetAttachments(t *testing.T) {
 			if statusOf(err) != tc.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", statusOf(err), tc.wantStatus, errText(err))
 			}
-			c, ok := store.Get(t.Context(), "c1")
+			c, ok, _ := store.Lookup(t.Context(), "c1")
 			if !ok {
 				t.Fatal("chat vanished")
 			}
@@ -112,7 +112,7 @@ func TestCmdSetAttachments_JSONDecodingSanitizesInvalidUTF8(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 	}
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if len(c.Attachments) != 1 {
 		t.Fatalf("stored %v, want one path", c.Attachments)
 	}
@@ -162,7 +162,7 @@ func TestCmdSetAttachments_DoesNotCreateAChat(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Errorf("status = %d, want 200: staging a file on an unsaved chat is a no-op, not an error", statusOf(err))
 	}
-	if _, ok := store.Get(t.Context(), "c-never-prompted"); ok {
+	if _, ok, _ := store.Lookup(t.Context(), "c-never-prompted"); ok {
 		t.Error("staging a file created a chat record")
 	}
 	if got := bus.draftFrames(t); len(got) != 0 {
@@ -249,7 +249,7 @@ func TestSettleComposerOnPrompt_ClearsTheStagedAttachments(t *testing.T) {
 		Attachments: []marotte.Attachment{{Path: "docs/spec.pdf", Name: "spec.pdf"}},
 	})
 
-	c, ok := store.Get(t.Context(), "c1")
+	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat vanished")
 	}
@@ -282,8 +282,8 @@ func TestSettleComposerOnPrompt_ALabelledSendKeepsTheDraft(t *testing.T) {
 		Text: "/goal ship it", MessageID: "m-1", DisplayText: "/goal ship it",
 	})
 
-	c, ok := store.Get(t.Context(), "c1")
-	if !ok {
+	c, ok, err := store.Lookup(t.Context(), "c1")
+	if err != nil || !ok {
 		t.Fatal("chat vanished")
 	}
 	if c.Draft != "half a thought" || len(c.Attachments) != 1 {

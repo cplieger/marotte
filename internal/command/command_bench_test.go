@@ -48,8 +48,6 @@ func newBenchDeps() *benchDeps {
 }
 
 // Roles holds chatStore, so benchDeps answers the store methods directly.
-func (*benchDeps) Get(context.Context, marotte.ChatID) (*marotte.Chat, bool) { return nil, false }
-
 func (*benchDeps) Lookup(context.Context, marotte.ChatID) (*marotte.Chat, bool, error) {
 	return nil, false, nil
 }
@@ -74,7 +72,9 @@ func (*benchDeps) PromptAttachmentPaths(context.Context, marotte.ChatID, string)
 	return nil, nil
 }
 
-func (*benchDeps) TurnCount(context.Context, marotte.ChatID) (uint64, bool) { return 0, false }
+func (*benchDeps) TurnCount(context.Context, marotte.ChatID) (uint64, bool, error) {
+	return 0, false, nil
+}
 
 func (*benchDeps) ReadBound(context.Context, marotte.ChatID) (uint64, error) { return 0, nil }
 

@@ -507,16 +507,28 @@ describe("dispatch", () => {
     expect(body().querySelector(".spec-run")?.classList.contains("spec-busy")).toBe(false);
   });
 
-  it("renders gone as the empty state and failed as a failure line", async () => {
+  it("renders failed as a failure line", async () => {
     openParented();
     m.replies = [reply(spec([tasksDoc([node("L1", "Pending one")])]))];
     view.showSpec(DIR);
     await settle();
     view.applyResult(DIR, "L1", "failed");
     expect(body().querySelector(".spec-failure")?.textContent).toBe("The prompt could not be sent");
+  });
+
+  it("keeps the spec when the destination chat is gone, and says the chat is gone", async () => {
+    openParented();
+    m.replies = [reply(spec([tasksDoc([node("L1", "Pending one")])]))];
+    view.showSpec(DIR);
+    await settle();
     view.applyResult(DIR, "L1", "gone");
-    expect(body().querySelector(".spec-empty")?.textContent).toContain(DIR);
-    expect(body().querySelector(".spec-run")).toBeNull();
+    expect(view._stateOf(DIR)?.gone).toBe(false);
+    expect(view._stateOf(DIR)?.spec).not.toBeNull();
+    expect(body().querySelector(".spec-empty")).toBeNull();
+    expect(body().querySelector(".spec-node")).not.toBeNull();
+    expect(body().querySelector(".spec-failure")?.textContent).toBe(
+      "The chat to run in no longer exists, so the prompt was not sent",
+    );
   });
 
   it("renders closed as a failure line that says the chat was closed", async () => {

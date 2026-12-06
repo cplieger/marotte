@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -72,12 +73,18 @@ func (rs *Runs) wholeRead(ctx context.Context, id string) (raw json.RawMessage, 
 	if raw == nil {
 		raw = summarizedOrWhole(id, read.raw)
 	}
+	if read.turnsErr != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errRunLogUnread, read.turnsErr)
+	}
 	position, err := read.position()
 	if err != nil {
 		slog.Warn("workflow inspect: the run's read position could not be computed",
 			"workflow_id", logsafe.Field(id), "error", err)
 	}
-	ends, starts := rs.readStepExtras(ctx, id, &read.runRead)
+	ends, starts, err := rs.readStepExtras(ctx, id, &read.runRead)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errRunLogUnread, err)
+	}
 	pending := -1
 	if read.in.OK {
 		pending = read.in.Pending
@@ -98,28 +105,28 @@ func (rs *Runs) wholeRead(ctx context.Context, id string) (raw json.RawMessage, 
 	return raw, extras, nil
 }
 
+// errRunLogUnread is a run read whose log could not be read: a client replaces its held step facts with a 200's
+// step_ends and step_starts, so the read answers 503 rather than empty maps.
+var errRunLogUnread = errors.New("the run's log could not be read")
+
 // readStepExtras is the run log's step ends and starts for read: its revision's, else read afresh
-// (recording the grades due under read's state).
+// (recording the grades due under read's state). A failed read is an error, never empty maps.
 func (rs *Runs) readStepExtras(ctx context.Context, id string, read *runRead) (
-	ends map[string]marotte.RunStepEnd, starts map[string]marotte.RunStepStart,
+	ends map[string]marotte.RunStepEnd, starts map[string]marotte.RunStepStart, err error,
 ) {
 	if read.rev.ok {
-		return read.rev.ends, read.rev.starts
+		return read.rev.ends, read.rev.starts, read.rev.factsErr
 	}
 	if rs.log == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	ends, err := rs.stepEnds(ctx, id, kasSteps(read.in))
-	if err != nil {
-		slog.Warn("workflow inspect: the run log's step ends could not be read",
-			"workflow_id", logsafe.Field(id), "error", err)
+	if ends, err = rs.stepEnds(ctx, id, kasSteps(read.in)); err != nil {
+		return nil, nil, err
 	}
-	starts, err = rs.log.stepStarts(ctx, id)
-	if err != nil {
-		slog.Warn("workflow inspect: the run log's step starts could not be read",
-			"workflow_id", logsafe.Field(id), "error", err)
+	if starts, err = rs.log.stepStarts(ctx, id); err != nil {
+		return nil, nil, err
 	}
-	return ends, starts
+	return ends, starts, nil
 }
 
 // summarizedOrWhole is raw as the run read serves it (summarizedRead), or raw whole when it cannot be
@@ -134,20 +141,21 @@ func summarizedOrWhole(id string, raw json.RawMessage) json.RawMessage {
 	return served
 }
 
-// writeInspectErr grades a failed `inspect` two ways, since a client treats 404 as final: the engine
-// unreached (502), the engine answering that it has no such run (404).
+// writeInspectErr grades a failed `inspect`, since a client treats 404 as final: 404 only when KAS proves the run
+// absent (workflowNotFound), 503 when the run's log could not be read (errRunLogUnread), else 502, because any
+// other refusal or an unread answer says nothing about the run.
 func writeInspectErr(w http.ResponseWriter, id string, err error) {
-	// Only KAS's own *marotte.RPCError is the engine answering; anything else, an unread answer included, says
-	// nothing about whether the run exists, so it is not a 404.
-	if !isRPCRefusal(err) || marotte.ReplyUnread(err) {
-		slog.Warn("workflow inspect did not reach the engine", "workflow_id", logsafe.Field(id),
+	if errors.Is(err, errRunLogUnread) {
+		httpreply.Unavailable(w, "the run's log could not be read", err)
+		return
+	}
+	if !workflowNotFound(err) {
+		slog.Warn("workflow inspect did not establish the run", "workflow_id", logsafe.Field(id),
 			"error", err, "detail", rpcerr.Details(err))
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
 			map[string]string{"error": "the workflow run could not be read"})
 		return
 	}
-	slog.Warn("workflow inspect failed", "workflow_id", logsafe.Field(id),
-		"error", err, "detail", rpcerr.Details(err))
 	httpreply.NotFound(w, "run not found")
 }
 
@@ -501,8 +509,9 @@ func (b *bus) announceLiveRun(r runlease.Row, live bool, version string) {
 	b.Broadcast(context.Background(), frame)
 }
 
-// head reads one run's current state head, a zero head (status "") for an unknown run (the caller's 404): control
-// decisions use the state as of now.
+// head reads one run's current state head, a zero head (status "") only for a run KAS proved unknown (the
+// caller's 404): control decisions use the state as of now. A reply with no state, or naming another run or
+// none, is an error, never that zero head.
 func (rr *runRoutes) head(ctx context.Context, workflowID string) (runHead, error) {
 	raw, err := rr.runs.rawInspect(ctx, workflowID)
 	if err != nil {
@@ -511,7 +520,14 @@ func (rr *runRoutes) head(ctx context.Context, workflowID string) (runHead, erro
 		}
 		return runHead{}, err
 	}
-	return headOf(raw)
+	if nErr := workflow.NamesRun(workflowID, raw); nErr != nil {
+		return runHead{}, nErr
+	}
+	head, err := headOf(raw)
+	if err == nil && head.Status == "" {
+		return runHead{}, errRunStateUndecodable
+	}
+	return head, err
 }
 
 // handleRecipes: GET /api/recipes → the launchable recipe list, bundled + workspace.

@@ -33,7 +33,7 @@ func TestHandleSessionInfoUpdate_AFocusTitleNeverRenamesABot(t *testing.T) {
 				"title": "Investigating the failing pipeline", "status": "in_progress",
 			}), FrameAttribution{})
 
-			if c, _ := store.Get(t.Context(), "c1"); c.Name != "CI watcher" {
+			if c, _, _ := store.Lookup(t.Context(), "c1"); c.Name != "CI watcher" {
 				t.Errorf("name = %q, want the user's \"CI watcher\"", c.Name)
 			}
 		})

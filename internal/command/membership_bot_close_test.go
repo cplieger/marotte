@@ -78,9 +78,9 @@ func (w *closeMarkWatch) Mutate(ctx context.Context, id marotte.ChatID, fn func(
 	} else if w.mem != nil {
 		w.mem.mu.Unlock()
 	}
-	before, _ := w.Get(ctx, id)
+	before, _, _ := w.Lookup(ctx, id)
 	v, err := w.Store.Mutate(ctx, id, fn)
-	if after, ok := w.Get(ctx, id); ok && after.Bot != nil && after.Bot.ClosedAt != 0 &&
+	if after, ok, _ := w.Lookup(ctx, id); ok && after.Bot != nil && after.Bot.ClosedAt != 0 &&
 		before != nil && before.Bot != nil && before.Bot.ClosedAt == 0 {
 		w.mu.Lock()
 		w.underMu = append(w.underMu, held)
@@ -187,7 +187,7 @@ type refusedCloseMark struct {
 var errCloseMarkRefused = errors.New("simulated chat.json write failure")
 
 func (r *refusedCloseMark) Mutate(ctx context.Context, id marotte.ChatID, fn func(*marotte.Chat, bool) bool) (string, error) {
-	if c, ok := r.Get(ctx, id); ok && c.Bot != nil && c.Bot.ClosedAt == 0 {
+	if c, ok, _ := r.Lookup(ctx, id); ok && c.Bot != nil && c.Bot.ClosedAt == 0 {
 		if fn(c, true) && c.Bot != nil && c.Bot.ClosedAt != 0 {
 			return "", errCloseMarkRefused
 		}
@@ -264,7 +264,7 @@ func TestCloseTab_AClosedBotIsKeptAndListedAtEveryDaysKept(t *testing.T) {
 
 			closeListed(t, h.mem, "c-bot")
 
-			if c, ok := h.chats.Get(t.Context(), "c-bot"); !ok || c.Bot == nil {
+			if c, ok, _ := h.chats.Lookup(t.Context(), "c-bot"); !ok || c.Bot == nil {
 				t.Fatal("closing a started Bot's tab deleted its record")
 			}
 			recent := h.st.Recent()
@@ -295,7 +295,7 @@ func TestCloseTab_ADraftsCloseDeletesItAtEveryDaysKept(t *testing.T) {
 					t.Fatalf("closeTab(draft) = %v", err)
 				}
 
-				if _, ok := h.chats.Get(t.Context(), draft); ok {
+				if _, ok, _ := h.chats.Lookup(t.Context(), draft); ok {
 					t.Error("the draft's record survived its close")
 				}
 				if got := h.st.Recent(); len(got) != 0 {

@@ -393,20 +393,19 @@ class PromptInputController {
     return true;
   }
 
-  /** Steps history one entry newer, or back to the draft from the newest; false when not walking. */
-  private recallNewer(): boolean {
+  /** Steps history one entry newer, or back to the draft from the newest; nothing when not walking. */
+  private recallNewer(): void {
     if (this.at === undefined) {
-      return false;
+      return;
     }
     const prompts = this.userPrompts();
     const to = prompts[prompts.findIndex((p) => p.key === this.at) - 1];
     if (to === undefined) {
       this.restoreDraft();
-      return true;
+      return;
     }
     this.at = to.key;
     recallComposerValue(to.text);
-    return true;
   }
 
   /** Loads older pages until one holds an older entry of the reader's, then steps to it. Stops at the end of

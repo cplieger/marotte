@@ -26,7 +26,7 @@ func TestQueue_OpenPrunesSentAndHoldsRest(t *testing.T) {
 		t.Fatalf("seed queue: %v", err)
 	}
 	// Opened in this process, so the rows the same process queued stay sendable.
-	if c, _ := first.Get(t.Context(), "c1"); len(c.Run) != 2 || c.Run[1].State == marotte.RunHeld {
+	if c, _, _ := first.Lookup(t.Context(), "c1"); len(c.Run) != 2 || c.Run[1].State == marotte.RunHeld {
 		t.Fatalf("queue in the writing process = %+v, want both rows, none held", c.Run)
 	}
 
@@ -38,7 +38,7 @@ func TestQueue_OpenPrunesSentAndHoldsRest(t *testing.T) {
 		t.Fatalf("All: %v", err)
 	}
 
-	c, _ := second.Get(t.Context(), "c1")
+	c, _, _ := second.Lookup(t.Context(), "c1")
 	if len(c.Run) != 1 || c.Run[0].ID != "m-wait" || c.Run[0].State != marotte.RunHeld {
 		t.Errorf("queue after a restart = %+v, want only m-wait, held", c.Run)
 	}
@@ -60,7 +60,7 @@ func TestQueue_OpenDropsAPreviousProcesssRevertAndCompactCall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed the revert and the call: %v", err)
 	}
-	if c, _ := first.Get(t.Context(), "c1"); len(c.Run) != 1 || !c.Compacting {
+	if c, _, _ := first.Lookup(t.Context(), "c1"); len(c.Run) != 1 || !c.Compacting {
 		t.Fatal("the writing process lost its own revert or call")
 	}
 
@@ -71,7 +71,7 @@ func TestQueue_OpenDropsAPreviousProcesssRevertAndCompactCall(t *testing.T) {
 	if _, err := second.All(t.Context(), "c1"); err != nil {
 		t.Fatalf("All: %v", err)
 	}
-	c, _ := second.Get(t.Context(), "c1")
+	c, _, _ := second.Lookup(t.Context(), "c1")
 	if len(c.Run) != 0 {
 		t.Errorf("run list after a restart = %+v, want no revert", c.Run)
 	}
@@ -103,7 +103,7 @@ func TestQueue_OpenClearsAPreviousProcesssCompactCallAlone(t *testing.T) {
 	if _, err := second.All(t.Context(), "c1"); err != nil {
 		t.Fatalf("All: %v", err)
 	}
-	if c, _ := second.Get(t.Context(), "c1"); c.Compacting {
+	if c, _, _ := second.Lookup(t.Context(), "c1"); c.Compacting {
 		t.Error("the running mark outlived the process that ran the call")
 	}
 }
@@ -138,7 +138,7 @@ func TestQueue_AFailedSettleIsRetriedAtTheNextOpen(t *testing.T) {
 		t.Fatalf("All after the log is readable again: %v", err)
 	}
 
-	c, _ := second.Get(t.Context(), "c1")
+	c, _, _ := second.Lookup(t.Context(), "c1")
 	if len(c.Run) != 1 || c.Run[0].State != marotte.RunHeld {
 		t.Errorf("queue after a failed then a good open = %+v, want m-wait held", c.Run)
 	}
@@ -219,7 +219,11 @@ func TestQueue_OpenKeepsAnAbruptlyLostSteersRecord(t *testing.T) {
 	if s, ok := got[marotte.SteerIDFor("m-batched")]; ok {
 		t.Errorf("a row the batch read entry names got a dropped entry %+v, want none: it was read", s)
 	}
-	if c, _ := second.Get(t.Context(), "c1"); len(c.Run) != 0 {
+	c, found, err := second.Lookup(t.Context(), "c1")
+	if err != nil || !found {
+		t.Fatalf("Lookup after the restart = found %v, err %v; want the chat", found, err)
+	}
+	if len(c.Run) != 0 {
 		t.Errorf("run list after the restart = %+v, want the handed steers gone", c.Run)
 	}
 

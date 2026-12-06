@@ -45,8 +45,13 @@ func cmdApproveSpecPhase(ctx context.Context, approvals SpecApprovals, ws Worksp
 	if !specapproval.ValidHash(p.Hash) {
 		return nil, StatusErrorReason(http.StatusBadRequest, "invalid_hash", errInvalidHash)
 	}
-	root, name, ok := spec.Address(spec.Roots(ws.Dir), p.Dir)
+	roots, rootsErr := spec.Roots(ws.Dir)
+	root, name, ok := spec.Address(roots, p.Dir)
 	if !ok {
+		if spec.Unread(rootsErr, p.Dir) {
+			slog.Warn("approve_spec_phase: roots unread", keyError, logsafe.Field(rootsErr.Error()))
+			return nil, StatusError(http.StatusServiceUnavailable, errSpecUnreadable)
+		}
 		return nil, StatusError(http.StatusNotFound, errSpecNotFound)
 	}
 
@@ -57,7 +62,7 @@ func cmdApproveSpecPhase(ctx context.Context, approvals SpecApprovals, ws Worksp
 	case err != nil:
 		slog.Warn("approve_spec_phase: load failed",
 			"dir", logsafe.Field(p.Dir), keyError, logsafe.Field(err.Error()))
-		return nil, StatusError(http.StatusBadGateway, errSpecUnreadable)
+		return nil, StatusError(http.StatusServiceUnavailable, errSpecUnreadable)
 	}
 
 	// The FIRST document with that role in display order is the one the client's phase segment

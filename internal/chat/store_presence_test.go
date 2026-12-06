@@ -1,10 +1,12 @@
 package chat
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -31,7 +33,7 @@ func breakHeader(t *testing.T, s *Store, chatID marotte.ChatID) (repair func()) 
 	}
 }
 
-func TestPresence_TellsAFaultFromAnAbsence(t *testing.T) {
+func TestChatGone_TellsAFaultFromAnAbsence(t *testing.T) {
 	s, _ := newTestStore(t)
 	if _, err := s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true }); err != nil {
 		t.Fatalf("Setup: seed c1: %v", err)
@@ -43,22 +45,76 @@ func TestPresence_TellsAFaultFromAnAbsence(t *testing.T) {
 		t.Fatalf("Setup: delete c2: %v", err)
 	}
 
-	if got := s.Presence("c1"); got != PresencePresent {
-		t.Errorf("Presence(c1) = %v, want present", got)
-	}
-	if got := s.Presence("c2"); got != PresenceAbsent {
-		t.Errorf("Presence(c2) after its delete = %v, want absent", got)
-	}
-	if got := s.Presence("never"); got != PresenceAbsent {
-		t.Errorf("Presence(never) = %v, want absent", got)
+	for _, tc := range []struct {
+		id   marotte.ChatID
+		want bool
+	}{{"c1", false}, {"c2", true}, {"never", true}} {
+		if gone, err := s.ChatGone(t.Context(), tc.id); gone != tc.want || err != nil {
+			t.Errorf("ChatGone(%s) = %v, %v; want %v, nil", tc.id, gone, err, tc.want)
+		}
 	}
 	repair := breakHeader(t, s, "c1")
-	if got := s.Presence("c1"); got != PresenceUnreadable {
-		t.Errorf("Presence(c1) with its header unstattable = %v, want unreadable", got)
+	if gone, err := s.ChatGone(t.Context(), "c1"); gone || err == nil {
+		t.Errorf("ChatGone(c1) with its header unstattable = %v, %v; want false and the fault", gone, err)
 	}
 	repair()
-	if got := s.Presence("c1"); got != PresencePresent {
-		t.Errorf("Presence(c1) once storage recovered = %v, want present", got)
+	if gone, err := s.ChatGone(t.Context(), "c1"); gone || err != nil {
+		t.Errorf("ChatGone(c1) once storage recovered = %v, %v; want false, nil", gone, err)
+	}
+}
+
+// A chat directory with no header yet is a create holding the chat's lock before its first header
+// rename: absence is proven only under that lock, so the verdict waits for the create.
+func TestChatGone_AChatMidCreateIsNotGone(t *testing.T) {
+	s, _ := newTestStore(t)
+	m := s.lock("b")
+	m.Lock()
+	if err := os.Mkdir(filepath.Join(s.dir, "b"), dirMode); err != nil {
+		m.Unlock()
+		t.Fatalf("Setup: mkdir: %v", err)
+	}
+	type answer struct {
+		gone bool
+		err  error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		gone, err := s.ChatGone(t.Context(), "b")
+		got <- answer{gone, err}
+	}()
+	select {
+	case a := <-got:
+		m.Unlock()
+		t.Fatalf("ChatGone(b) = %v, %v while b's create held its lock, want it to wait for the create", a.gone, a.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := s.header("b").write(t.Context(), &marotte.Chat{ID: "b", Name: "b"}); err != nil {
+		m.Unlock()
+		t.Fatalf("Setup: write header: %v", err)
+	}
+	m.Unlock()
+	if a := <-got; a.gone || a.err != nil {
+		t.Errorf("ChatGone(b) = %v, %v after its create, want false, nil", a.gone, a.err)
+	}
+}
+
+// A turn read that fails is an error, never a turn the log does not hold, which the digest
+// answers as gone.
+func TestTurnSeq_AnUnreadLogIsAnError(t *testing.T) {
+	s, _ := newTestStore(t)
+	if _, err := s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true }); err != nil {
+		t.Fatalf("Setup: seed c1: %v", err)
+	}
+	repair := breakHeader(t, s, "c1")
+	defer repair()
+	if _, held, err := s.TurnSeq(t.Context(), "c1", "t1"); held || err == nil || errors.Is(err, ErrChatNotFound) {
+		t.Errorf("TurnSeq(c1) with its header unstattable = held %v, %v; want the storage fault", held, err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, held, err := s.TurnSeq(ctx, "c1", "t1"); held || !errors.Is(err, context.Canceled) {
+		t.Errorf("TurnSeq(c1) on a cancelled ctx = held %v, %v; want context.Canceled", held, err)
 	}
 }
 

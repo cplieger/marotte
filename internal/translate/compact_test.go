@@ -121,7 +121,7 @@ func TestHandleV3Summarization_CanceledIsBenign(t *testing.T) {
 			if len(*events) != 0 {
 				t.Errorf("broadcasts = %d, want 0 (cancel is a silent no-op)", len(*events))
 			}
-			if c, _ := store.Get(t.Context(), "c1"); c.CompactionWatermark != "" {
+			if c, _, _ := store.Lookup(t.Context(), "c1"); c.CompactionWatermark != "" {
 				t.Errorf("CompactionWatermark = %q, want empty (no compaction occurred)", c.CompactionWatermark)
 			}
 		})
@@ -150,7 +150,7 @@ func TestHandleV3Summarization_SuccessCompletes(t *testing.T) {
 	if between[0].ID != wantID {
 		t.Errorf("compaction entry id = %q, want the summary-derived %q", between[0].ID, wantID)
 	}
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.CompactionWatermark != wantID {
 		t.Errorf("CompactionWatermark = %q, want the compaction entry's id %q", c.CompactionWatermark, wantID)
 	}
@@ -178,7 +178,7 @@ func TestHandleV3Summarization_ALandedCompactionLeavesTheFigureToKAS(t *testing.
 
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", summarizationInfo(t, "success", "history summary"), FrameAttribution{})
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if u := c.Usage; u.ContextPct != 93 || !u.HasRealData || u.ContextSize != 200000 || u.Credits != 1.5 {
 		t.Errorf("usage after the summary = %+v, want {pct 93, real, size 200000, credits 1.5} kept", u)
 	}
@@ -214,7 +214,7 @@ func TestHandleV3Summarization_SealsTheLanesBeforeTheEntry(t *testing.T) {
 	if open := turn.OpenEntries(); len(open) != 0 {
 		t.Errorf("open entries after the seal = %d, want 0", len(open))
 	}
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.CompactionWatermark != sealed[1].ID {
 		t.Errorf("CompactionWatermark = %q, want the compaction entry's id %q", c.CompactionWatermark, sealed[1].ID)
 	}
@@ -279,7 +279,7 @@ func TestHandleV3Summarization_FailureLandsInTheTurnWithoutAWatermark(t *testing
 	if deps.turns.closed(turn) {
 		t.Error("the turn closed on a failed compaction; only the turn end closes it")
 	}
-	if c, _ := store.Get(t.Context(), "c1"); c.CompactionWatermark != "" {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.CompactionWatermark != "" {
 		t.Errorf("CompactionWatermark = %q, want empty (nothing was compacted)", c.CompactionWatermark)
 	}
 	if !hasEntryAppended(events, marotte.EntryKindCompactionFailed) {

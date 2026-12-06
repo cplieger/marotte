@@ -618,8 +618,8 @@ func settleSteersAtStart(ctx context.Context, roles *promptRoles, chatID marotte
 // after the compaction watermark), bounding how many more this prompt may inline. An unreadable
 // history answers the cap.
 func historyInlineImages(ctx context.Context, chats chatStore, chatID marotte.ChatID) int {
-	c, ok := chats.Get(ctx, chatID)
-	if !ok {
+	c, found, err := chats.Lookup(ctx, chatID)
+	if err != nil || !found {
 		return maxHistoryInlineImages
 	}
 	paths, err := chats.PromptAttachmentPaths(ctx, chatID, c.CompactionWatermark)

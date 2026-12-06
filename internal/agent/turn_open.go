@@ -210,7 +210,7 @@ func (bc *bridgeCoordinator) StopCauseAfter(chatID marotte.ChatID, turnID string
 // turnOpenModel reads the model a turn records at open. From the chat record: a resumed session's accessors answer
 // the zero value for fields session/load omitted, often the model.
 func (bc *bridgeCoordinator) turnOpenModel(ctx context.Context, chatID marotte.ChatID) string {
-	ch, ok := bc.chatStore.Get(ctx, chatID)
+	ch, ok := recordOrSkip(ctx, bc.chatStore, chatID, "turn model")
 	if !ok {
 		return ""
 	}

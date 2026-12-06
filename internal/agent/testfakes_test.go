@@ -1093,10 +1093,10 @@ type testChatStore struct {
 	*chat.Store
 	// ownerScan, when set, rewrites every SessionOwners answer, for a test about a scan's timing or completeness.
 	ownerScan func(ctx context.Context, scan chat.OwnerScan) chat.OwnerScan
-	// onGet, when set, runs before every Get, for a test that lands a write inside a caller's read.
-	onGet atomic.Pointer[func(id marotte.ChatID)]
-	// Gets counts Get calls, for a test about how often the store is read.
-	Gets atomic.Int64
+	// onLookup, when set, runs before every Lookup, for a test that lands a write inside a caller's read.
+	onLookup atomic.Pointer[func(id marotte.ChatID)]
+	// Lookups counts Lookup calls, for a test about how often the store is read.
+	Lookups atomic.Int64
 	// OwnerScans counts SessionOwners calls, for a test about how often the whole store is scanned.
 	OwnerScans atomic.Int64
 	// runtime receives the store's broadcasts once wire names it (storeRelay).
@@ -1175,15 +1175,11 @@ func (s *testChatStore) wire(h *Runtime) {
 	chat.WithOpenTurns(h.OpenTurns)(s.Store)
 }
 
-func (s *testChatStore) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
-	s.Gets.Add(1)
-	if hook := s.onGet.Load(); hook != nil {
+func (s *testChatStore) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
+	s.Lookups.Add(1)
+	if hook := s.onLookup.Load(); hook != nil {
 		(*hook)(id)
 	}
-	return s.Store.Get(ctx, id)
-}
-
-func (s *testChatStore) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
 	if fault := s.lookupFault.Load(); fault != nil {
 		return nil, false, *fault
 	}

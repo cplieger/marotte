@@ -205,26 +205,26 @@ var errWriteFault = errors.New("no space left on device")
 
 // faultStore is the real store with its writes made to fail on demand: failing refuses every write until cleared,
 // failsAfterApply does too but runs each write's closure first, as a disk refusing the save does, and dieAfter(n)
-// lets n more writes through and then refuses the rest of the process's life, as a crash does. gets counts the
-// record reads; afterGet, when set, runs once a read has answered.
+// lets n more writes through and then refuses the rest of the process's life, as a crash does. lookups counts the
+// record reads; afterLookup, when set, runs once a read has answered.
 type faultStore struct {
-	afterGet     func(chatID marotte.ChatID)
+	afterLookup  func(chatID marotte.ChatID)
 	beforeMutate func()
 	*chat.Store
 	failing         atomic.Bool
 	failsAfterApply atomic.Bool
 	gone            atomic.Bool
 	left            atomic.Int64
-	gets            atomic.Int64
+	lookups         atomic.Int64
 }
 
-func (s *faultStore) Get(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, bool) {
-	s.gets.Add(1)
-	c, ok := s.Store.Get(ctx, chatID)
-	if s.afterGet != nil {
-		s.afterGet(chatID)
+func (s *faultStore) Lookup(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, bool, error) {
+	s.lookups.Add(1)
+	c, ok, err := s.Store.Lookup(ctx, chatID)
+	if s.afterLookup != nil {
+		s.afterLookup(chatID)
 	}
-	return c, ok
+	return c, ok, err
 }
 
 func (s *faultStore) Mutate(ctx context.Context, chatID marotte.ChatID, f func(c *marotte.Chat, exists bool) bool) (string, error) {
@@ -444,9 +444,9 @@ func (h *harness) dropQueuedRow(chatID marotte.ChatID) marotte.QueuedPrompt {
 // runRows answers the rows on chatID's run list that carry a rule's caller.
 func (h *harness) runRows(chatID marotte.ChatID) []marotte.RunEntry {
 	h.t.Helper()
-	c, ok := h.store.Get(h.t.Context(), chatID)
-	if !ok {
-		h.t.Fatalf("no chat %s", chatID)
+	c, ok, err := h.store.Lookup(h.t.Context(), chatID)
+	if err != nil || !ok {
+		h.t.Fatalf("no chat %s (%v)", chatID, err)
 	}
 	var out []marotte.RunEntry
 	for _, e := range c.Run {
@@ -476,9 +476,9 @@ func (h *harness) seedBot(chatID marotte.ChatID, rules ...rule.Rule) {
 // rule reads chatID's stored rule id, failing the test when it is gone.
 func (h *harness) rule(chatID marotte.ChatID, id string) rule.Rule {
 	h.t.Helper()
-	c, ok := h.store.Get(h.t.Context(), chatID)
-	if !ok || c.Bot == nil {
-		h.t.Fatalf("no Bot %s", chatID)
+	c, ok, err := h.store.Lookup(h.t.Context(), chatID)
+	if err != nil || !ok || c.Bot == nil {
+		h.t.Fatalf("no Bot %s (%v)", chatID, err)
 	}
 	for i := range c.Bot.Rules {
 		if c.Bot.Rules[i].ID == id {

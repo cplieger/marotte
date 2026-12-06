@@ -12,10 +12,10 @@ import (
 type Held uint8
 
 const (
-	// HeldNone is an id no prompt or user steer of the log names.
-	HeldNone Held = iota
-	// HeldSame is an id the log holds as this submission: a retry of it.
-	HeldSame
+	// heldNone is an id no prompt or user steer of the log names.
+	heldNone Held = iota
+	// heldSame is an id the log holds as this submission: a retry of it.
+	heldSame
 	// HeldOther is an id that went out as another submission: other words, label, attachments or sender.
 	HeldOther
 )
@@ -88,9 +88,9 @@ func (w heldWords) held(row *marotte.QueuedPrompt) Held {
 	s, ok := w[row.ID]
 	switch {
 	case !ok:
-		return HeldNone
+		return heldNone
 	case s.contested, s.words != submissionHash(row.Text, row.Label, row.Attachments) || s.sender != senderKey(row.Caller):
 		return HeldOther
 	}
-	return HeldSame
+	return heldSame
 }

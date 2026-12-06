@@ -47,7 +47,7 @@ func TestPrompt_AutoCreatesChatAndPersistsUserMessage(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	// The turn_open, name and draft clear persist before the ack.
-	c, ok := cs.Get(t.Context(), "c-test-1")
+	c, ok, _ := cs.Lookup(t.Context(), "c-test-1")
 	if !ok {
 		t.Fatal("chat not created")
 	}
@@ -73,7 +73,7 @@ func waitForSessionID(t *testing.T, cs *testChatStore, chatID marotte.ChatID) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if c, ok := cs.Get(t.Context(), chatID); ok && c.ACPSessionID != "" {
+		if c, ok, _ := cs.Lookup(t.Context(), chatID); ok && c.ACPSessionID != "" {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -123,7 +123,7 @@ func TestCreateChat_Idempotent(t *testing.T) {
 	if code := post(); code != http.StatusOK {
 		t.Errorf("second create code = %d", code)
 	}
-	c, _ := cs.Get(t.Context(), "c-dup")
+	c, _, _ := cs.Lookup(t.Context(), "c-dup")
 	if c.Name != "X" {
 		t.Errorf("name = %q", c.Name)
 	}
@@ -140,7 +140,7 @@ func TestDeleteChat_IsUserOnly(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	if _, ok := cs.Get(t.Context(), "c-del"); ok {
+	if _, ok, _ := cs.Lookup(t.Context(), "c-del"); ok {
 		t.Error("chat still exists after delete")
 	}
 }

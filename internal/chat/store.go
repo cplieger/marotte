@@ -214,18 +214,6 @@ func chatIDPattern(id marotte.ChatID) bool {
 	return ids.ValidChatID(string(id))
 }
 
-// Get returns the chat's header at chatID, or false if it does not exist or could not be read.
-func (s *Store) Get(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, bool) {
-	if ctx.Err() != nil {
-		return nil, false
-	}
-	c, found, err := s.Lookup(ctx, chatID)
-	if err != nil {
-		slog.Error("chat get", "chat_id", chatID, "error", err)
-	}
-	return c, found
-}
-
 // Lookup returns the chat's header at chatID and whether it was found: not found with a nil error
 // only when no record exists; an error means the record could not be read, so it may still exist.
 func (s *Store) Lookup(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, bool, error) {

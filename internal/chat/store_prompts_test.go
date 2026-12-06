@@ -401,32 +401,32 @@ func TestStore_EmptyCompactions_CountsTheEmptySummariesAlone(t *testing.T) {
 func TestStore_TurnCount_ReadsTheHeader(t *testing.T) {
 	s, _ := newTestStore(t)
 	const id marotte.ChatID = "c1"
-	if n, ok := s.TurnCount(t.Context(), id); ok || n != 0 {
-		t.Errorf("TurnCount(no header) = %d, %v; want 0, false", n, ok)
+	if n, ok, err := s.TurnCount(t.Context(), id); ok || n != 0 || err != nil {
+		t.Errorf("TurnCount(no header) = %d, %v, %v; want 0, false, nil", n, ok, err)
 	}
 	t1 := promptTurn(t, s, id, "u1", "first")
 	closeTurn(t, s, id, t1, marotte.TurnOutcomeCompleted)
 	promptTurn(t, s, id, "u2", "second")
-	if n, ok := s.TurnCount(t.Context(), id); !ok || n != 0 {
+	if n, ok, _ := s.TurnCount(t.Context(), id); !ok || n != 0 {
 		t.Errorf("TurnCount(before WriteCounters) = %d, %v; want 0, true (the header caches the count, the log does not write it)", n, ok)
 	}
 	if err := s.WriteCounters(t.Context(), id); err != nil {
 		t.Fatalf("WriteCounters: %v", err)
 	}
 
-	n, ok := s.TurnCount(t.Context(), id)
+	n, ok, _ := s.TurnCount(t.Context(), id)
 	if !ok || n != 2 {
 		t.Errorf("TurnCount = %d, %v; want 2, true (turn_count is the newest turn_open.n, closed or not)", n, ok)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if n, ok := s.TurnCount(ctx, id); ok || n != 0 {
-		t.Errorf("TurnCount(dead ctx) = %d, %v; want 0, false", n, ok)
+	if n, ok, err := s.TurnCount(ctx, id); ok || n != 0 || err == nil {
+		t.Errorf("TurnCount(dead ctx) = %d, %v, %v; want 0, false and the context's error", n, ok, err)
 	}
 }
 
 // TestStore_HeldSubmission_NamesWhatAnIDWentOutAs: a message id names one submission, so the log answers whether an
-// id went out under other words, label, attachments or sender (HeldOther) or as this submission (HeldSame), from the
+// id went out under other words, label, attachments or sender (HeldOther) or as this submission (heldSame), from the
 // prompt it opened or the user steer it became, each read as its own row recorded it; a reopened log answers the same.
 func TestStore_HeldSubmission_NamesWhatAnIDWentOutAs(t *testing.T) {
 	s, _ := newTestStore(t)
@@ -471,21 +471,21 @@ func TestStore_HeldSubmission_NamesWhatAnIDWentOutAs(t *testing.T) {
 		row  *marotte.QueuedPrompt
 		want Held
 	}{
-		{row("m-p", "first words", "", nil, "a.png"), HeldSame},
-		{row("m-p", "  first words\n", "", nil, "a.png"), HeldSame},
+		{row("m-p", "first words", "", nil, "a.png"), heldSame},
+		{row("m-p", "  first words\n", "", nil, "a.png"), heldSame},
 		{row("m-p", "first words", "", nil), HeldOther},
 		{row("m-p", "first words", "", nil, "b.png"), HeldOther},
 		{row("m-p", "other words", "", nil, "a.png"), HeldOther},
 		{row("m-p", "first words", "", grelot, "a.png"), HeldOther},
-		{row("m-s", "a steer", "", nil), HeldSame},
+		{row("m-s", "a steer", "", nil), heldSame},
 		{row("m-s", "another steer", "", nil), HeldOther},
-		{row("m-g", "a nudge", "", grelot), HeldSame},
+		{row("m-g", "a nudge", "", grelot), heldSame},
 		{row("m-g", "a nudge", "", nil), HeldOther},
-		{row("m-r", "rule words", "", renamed), HeldSame},
+		{row("m-r", "rule words", "", renamed), heldSame},
 		{row("m-r", "rule words", "", other), HeldOther},
-		{row("m-a", "anything", "", nil), HeldNone},
-		{row("kas-1", "first words", "", nil, "a.png"), HeldNone},
-		{row("m-new", "anything", "", nil), HeldNone},
+		{row("m-a", "anything", "", nil), heldNone},
+		{row("kas-1", "first words", "", nil, "a.png"), heldNone},
+		{row("m-new", "anything", "", nil), heldNone},
 	}
 	check := func(s *Store, when string) {
 		for _, c := range cases {

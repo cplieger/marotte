@@ -81,7 +81,12 @@ func (rs *Runs) healthChat(ctx context.Context, sel healthSelector) (marotte.Cha
 	scan := rs.chats.SessionOwners(ctx)
 	owners := scan.Owners.Of(sel.session)
 	for _, id := range owners {
-		if c, ok := rs.chats.Get(ctx, id); ok && c.ACPSessionID == sel.session {
+		c, found, err := rs.chats.Lookup(ctx, id)
+		if err != nil {
+			slog.Warn("runs health: the chat could not be read", "chat_id", id, "error", err)
+			return "", "", errHealthChatsUnread
+		}
+		if found && c.ACPSessionID == sel.session {
 			return id, c.Name, nil
 		}
 	}
@@ -95,7 +100,11 @@ func (rs *Runs) healthChat(ctx context.Context, sel healthSelector) (marotte.Cha
 	case len(owners) > 1:
 		return "", "", &healthChatError{status: http.StatusNotFound, msg: "no single chat holds this session"}
 	}
-	c, ok := rs.chats.Get(ctx, owners[0])
+	c, ok, err := rs.chats.Lookup(ctx, owners[0])
+	if err != nil {
+		slog.Warn("runs health: the chat could not be read", "chat_id", owners[0], "error", err)
+		return "", "", errHealthChatsUnread
+	}
 	if !ok {
 		return "", "", &healthChatError{status: http.StatusNotFound, msg: "no chat holds this session"}
 	}

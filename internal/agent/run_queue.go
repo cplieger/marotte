@@ -293,7 +293,7 @@ func (lc *chatLifecycle) writeFinalRun() {
 }
 
 func (bc *bridgeCoordinator) storedRun(chatID marotte.ChatID) ([]marotte.RunEntry, uint64, bool) {
-	c, ok := bc.chatStore.Get(context.Background(), chatID)
+	c, ok := recordOrSkip(context.Background(), bc.chatStore, chatID, "stored run list")
 	if !ok {
 		return nil, 0, false
 	}
@@ -769,7 +769,7 @@ func (bc *bridgeCoordinator) RunView(ctx context.Context, chatID marotte.ChatID)
 			return lc.runViewLocked()
 		}
 	}
-	c, ok := bc.chatStore.Get(ctx, chatID)
+	c, ok := recordOrSkip(ctx, bc.chatStore, chatID, "run view")
 	if !ok {
 		return marotte.RunViewOf(nil, 0)
 	}

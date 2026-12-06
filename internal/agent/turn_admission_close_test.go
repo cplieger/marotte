@@ -275,7 +275,7 @@ func TestCloseTab_ATurnClosingBeforeTheJobStartsNoTail(t *testing.T) {
 	if slices.Contains(br.callLog(), marotte.MethodSetConfigOption) {
 		t.Errorf("calls = %v, want no model apply from a turn the close ended", br.callLog())
 	}
-	if rec, _ := cs.Get(t.Context(), "c1"); rec.PendingModel != "next-model" {
+	if rec, _, _ := cs.Lookup(t.Context(), "c1"); rec.PendingModel != "next-model" {
 		t.Errorf("pending model = %q, want the pick still parked", rec.PendingModel)
 	}
 	close(cancelGate)

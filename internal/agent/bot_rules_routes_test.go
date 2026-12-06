@@ -197,7 +197,7 @@ func TestRuleTestRoute_DryRunsASampleAndWritesNothing(t *testing.T) {
 	h, cs, _ := newTestHub()
 	saved := everyRule("R1", "T1", 15)
 	seedRulesBot(t, cs, "c1", saved)
-	before, _ := cs.Get(t.Context(), "c1")
+	before, _, _ := cs.Lookup(t.Context(), "c1")
 	cond := rule.Cond{Op: rule.OpAll, Children: []rule.Cond{
 		condLeaf(rule.Leaf{Kind: rule.LeafRuleLastRan, Rule: &rule.LastRanLeaf{Minutes: 60}}),
 		condLeaf(rule.Leaf{Kind: rule.LeafBotWaiting}),
@@ -232,7 +232,7 @@ func TestRuleTestRoute_DryRunsASampleAndWritesNothing(t *testing.T) {
 	if got.Text != wantText {
 		t.Errorf("text = %q, want the rendered prompt %q", got.Text, wantText)
 	}
-	after, _ := cs.Get(t.Context(), "c1")
+	after, _, _ := cs.Lookup(t.Context(), "c1")
 	if !reflect.DeepEqual(after.Bot, before.Bot) {
 		t.Errorf("the record moved: %+v, want %+v", after.Bot, before.Bot)
 	}

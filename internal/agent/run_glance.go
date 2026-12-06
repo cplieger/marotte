@@ -55,7 +55,7 @@ func (rs *Runs) heldWhole(id string) (json.RawMessage, *runExtras, bool) {
 	rv := &c.revision
 	rv.mu.Lock()
 	defer rv.mu.Unlock()
-	if rv.rev == 0 || rv.served == nil {
+	if rv.rev == 0 || rv.served == nil || rv.factsErr != nil {
 		return nil, nil, false
 	}
 	x := rs.heldExtras(c, rv)

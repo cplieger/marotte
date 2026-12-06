@@ -5,6 +5,7 @@ package command
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -130,11 +131,11 @@ type unloadableRecord struct {
 	id marotte.ChatID
 }
 
-func (u *unloadableRecord) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
+func (u *unloadableRecord) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
 	if id == u.id {
-		return nil, false
+		return nil, false, errors.New("chat.json: unexpected end of JSON input")
 	}
-	return u.membershipChats.Get(ctx, id)
+	return u.membershipChats.Lookup(ctx, id)
 }
 
 func TestOpenTab_ARecordTheOpenCannotLoadFailsTheOpenAndReleasesItsHold(t *testing.T) {
@@ -156,7 +157,7 @@ func TestOpenTab_ARecordTheOpenCannotLoadFailsTheOpenAndReleasesItsHold(t *testi
 	if open, _ := st.List(); len(tabsForChat(open, "c-bot")) != 0 {
 		t.Errorf("tabs = %+v, want no tab for the unread record", open)
 	}
-	if c, _ := store.Get(t.Context(), "c-bot"); c != nil {
+	if c, _, _ := store.Lookup(t.Context(), "c-bot"); c != nil {
 		if _, held := c.Keep[marotte.KeyTab]; held {
 			t.Error("the failed open left its tab fact held")
 		}

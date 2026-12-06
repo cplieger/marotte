@@ -341,7 +341,7 @@ func TestRunOrder_TurnPaths(t *testing.T) {
 				t.Fatalf("delete_chat = %d %s", rec.Code, rec.Body.String())
 			}
 			awaitTeardown(t, h, "c1")
-			if _, ok := cs.Get(t.Context(), "c1"); ok {
+			if _, ok, _ := cs.Lookup(t.Context(), "c1"); ok {
 				t.Error("the deleted chat has a record again after its life ended")
 			}
 		})
@@ -352,7 +352,7 @@ func TestRunOrder_TurnPaths(t *testing.T) {
 			h.coord.WireTurnActivity(run, true)
 			h.coord.WireTurnActivity(run, false)
 			h.coord.turns.forget(run)
-			if _, ok := cs.Get(t.Context(), run); ok {
+			if _, ok, _ := cs.Lookup(t.Context(), run); ok {
 				t.Error("the run chat has a chat record after its list changed and its life ended")
 			}
 		})
@@ -365,7 +365,7 @@ func TestRunOrder_TurnPaths(t *testing.T) {
 				t.Fatalf("first prompt answered %s, want started", got)
 			}
 			waitFor(t, func() bool {
-				c, ok := cs.Get(t.Context(), "c-new")
+				c, ok, _ := cs.Lookup(t.Context(), "c-new")
 				return ok && slices.ContainsFunc(c.Run, func(e marotte.RunEntry) bool { return e.ID == "m-new" && e.State.Live() })
 			})
 			open(0)
@@ -545,7 +545,7 @@ func closedTurn(t *testing.T, cs *testChatStore, turnID string) bool {
 
 func chatRunVersion(t *testing.T, cs *testChatStore) uint64 {
 	t.Helper()
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c == nil {
 		return 0
 	}

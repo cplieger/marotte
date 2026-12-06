@@ -130,7 +130,7 @@ func TestSettleComposerOnPrompt_DerivesTheChatNameFromTheFirstMessage(t *testing
 			settleComposerOnPrompt(t.Context(), store, &capturingBus{}, "c1",
 				&marotte.PromptCommand{Text: tc.text, MessageID: "m-1"})
 
-			c, ok := store.Get(t.Context(), "c1")
+			c, ok, _ := store.Lookup(t.Context(), "c1")
 			if !ok {
 				t.Fatal("chat vanished")
 			}
@@ -154,7 +154,7 @@ func TestSettleComposerOnPrompt_LeavesTheNameAloneAfterTheFirstMessage(t *testin
 		settleComposerOnPrompt(t.Context(), store, &capturingBus{}, "c1", m)
 	}
 
-	c, ok := store.Get(t.Context(), "c1")
+	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat vanished")
 	}

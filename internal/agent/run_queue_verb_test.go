@@ -179,7 +179,7 @@ func TestRunVersion_GrowsAcrossWriters(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	version := func() uint64 {
-		c, _ := cs.Get(t.Context(), "c1")
+		c, _, _ := cs.Lookup(t.Context(), "c1")
 		return c.RunVersion
 	}
 

@@ -133,7 +133,6 @@ type Runs struct {
 // runChatReader is the chat store as the run surface uses it: session chains, the chat owning a run's parent session,
 // and the run keep facts.
 type runChatReader interface {
-	Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool)
 	Lookup(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, found bool, err error)
 	// SessionOwners is one fresh owner scan, the attribution every run keep fact and the purge teardown share.
 	SessionOwners(ctx context.Context) chat.OwnerScan

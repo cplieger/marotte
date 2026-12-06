@@ -72,12 +72,9 @@ func cmdForkChat(ctx context.Context, bridges bridgeAccess, chats chatStore, ws 
 		// reserved the id and then failed. Fall through and fork for real.
 	}
 
-	parent, ok := chats.Get(ctx, p.ParentChatID)
-	if !ok {
-		return nil, StatusError(http.StatusNotFound, errForkParentUnknown)
-	}
-	if refusal := BotDraftRefusal(parent); refusal != nil {
-		return nil, refusal
+	parent, err := forkParent(ctx, chats, p.ParentChatID)
+	if err != nil {
+		return nil, err
 	}
 
 	atMessage, err := branchPoint(ctx, chats, p)
@@ -113,11 +110,30 @@ func cmdForkChat(ctx context.Context, bridges bridgeAccess, chats chatStore, ws 
 	}), nil
 }
 
+// forkParent reads the chat a tangent forks from: 503 when its record cannot be read, 404 when it has none, and
+// a Bot draft's refusal for a draft.
+func forkParent(ctx context.Context, chats chatStore, id marotte.ChatID) (*marotte.Chat, error) {
+	parent, found, err := chats.Lookup(ctx, id)
+	if err != nil {
+		return nil, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+	}
+	if !found {
+		return nil, StatusError(http.StatusNotFound, errForkParentUnknown)
+	}
+	if refusal := BotDraftRefusal(parent); refusal != nil {
+		return nil, refusal
+	}
+	return parent, nil
+}
+
 // replayedFork answers a repeated op from the chat it already created; done is false when that chat is not there.
 func replayedFork(ctx context.Context, bridges bridgeAccess, chats chatStore, mem *Membership,
 	p marotte.ForkChatCommand, chatID marotte.ChatID,
 ) (resp any, done bool, err error) {
-	c, exists := chats.Get(ctx, chatID)
+	c, exists, err := chats.Lookup(ctx, chatID)
+	if err != nil {
+		return nil, true, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+	}
 	if !exists {
 		return nil, false, nil
 	}
@@ -157,9 +173,14 @@ func loadForkedHistory(ctx context.Context, bridges bridgeAccess, chats chatStor
 	}
 	want := c.ACPSessionID
 	id := marotte.ChatID(c.ID)
-	if turns, _ := chats.TurnCount(ctx, id); turns == 0 {
+	turns, _, err := chats.TurnCount(ctx, id)
+	if err != nil {
+		slog.Warn("tangent: the fork's turn count could not be read, so its history was not loaded", "chat", id, keyError, err)
+		return c, false
+	}
+	if turns == 0 {
 		resumeForkedSession(ctx, bridges, id, want)
-		if refreshed, exists := chats.Get(ctx, id); exists {
+		if refreshed, exists, err := chats.Lookup(ctx, id); err == nil && exists {
 			c = refreshed
 		}
 	}

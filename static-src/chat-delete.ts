@@ -9,7 +9,7 @@ import { confirm } from "./confirm.js";
 import { actionNotice } from "./notice-subject.js";
 import { descendantChatsOf } from "./tabs.js";
 import type { WorkflowRun } from "./types.js";
-import type { CloseImpact } from "./wire/types.gen.js";
+import type { CloseImpact, SessionListResponse } from "./wire/types.gen.js";
 
 /** How many of `runs` each chat launched, by chat id; deleting a chat deletes them too. */
 export function runsLaunched(runs: readonly WorkflowRun[]): Map<string, number> {
@@ -26,16 +26,20 @@ export function runsLaunched(runs: readonly WorkflowRun[]): Map<string, number> 
 /**
  * Ask, then run `delete_chat`: the chat file, its `runCount` runs, its KAS session chain, and the
  * chat tabs under its tabs, whose work the confirm names. Not recoverable. True when gone.
+ * `runCount` is null when the run list was not read: the confirm says the count is unknown, since
+ * the delete still removes whatever runs the chat started.
  */
 export async function confirmDeleteChat(
   chatID: string,
   title: string,
-  runCount: number,
+  runCount: number | null,
 ): Promise<boolean> {
   const runs =
-    runCount === 0
-      ? ""
-      : ` It also deletes the ${runCount === 1 ? "workflow run" : `${String(runCount)} workflow runs`} it started.`;
+    runCount === null
+      ? " It also deletes any workflow runs it started; the run list could not be read, so how many is unknown."
+      : runCount === 0
+        ? ""
+        : ` It also deletes the ${runCount === 1 ? "workflow run" : `${String(runCount)} workflow runs`} it started.`;
   const stops = deleteStopsWork(descendantChatsOf(chatID));
   const ok = await confirm({
     title: "Delete this conversation?",
@@ -48,6 +52,22 @@ export async function confirmDeleteChat(
   return ok && deleteChatAsked(chatID, title, stops.impact);
 }
 
+/** `runsLaunched` over a session list, or null when its run list was answered unavailable: the
+ *  empty `runs` then says nothing about any chat's runs. */
+export function runsLaunchedIn(
+  listed: Pick<SessionListResponse, "runs" | "runs_state">,
+): Map<string, number> | null {
+  return listed.runs_state === "unavailable" ? null : runsLaunched(listed.runs);
+}
+
+/** A chat's count from `runsLaunchedIn`: null (unknown) when the run list was not read. */
+export function runCountIn(
+  launched: ReadonlyMap<string, number> | null,
+  chatID: string,
+): number | null {
+  return launched === null ? null : (launched.get(chatID) ?? 0);
+}
+
 /** `confirmDeleteChat` for a caller holding no run list: reads `/api/sessions` for the runs the
  *  confirm names, and asks nothing when that read fails, since the confirm could not say them. */
 export async function deleteClosedChat(chatID: string, title: string): Promise<boolean> {
@@ -55,7 +75,7 @@ export async function deleteClosedChat(chatID: string, title: string): Promise<b
   if (listed === null) {
     return false;
   }
-  return confirmDeleteChat(chatID, title, runsLaunched(listed.runs).get(chatID) ?? 0);
+  return confirmDeleteChat(chatID, title, runCountIn(runsLaunchedIn(listed), chatID));
 }
 
 /** Send the delete with what the confirm named; a stale confirm (another device changed what the delete stops in

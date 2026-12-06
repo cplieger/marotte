@@ -100,7 +100,7 @@ func (c *closingParent) takeClosedSince() bool {
 func awaitMergeSettled(t *testing.T, f *mergeFixture) marotte.TangentMerge {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		rec, ok := f.merges.record(t.Context(), tangentOp1)
+		rec, ok := readMerge(t, f.merges, t.Context(), tangentOp1)
 		if ok && rec.State != marotte.TangentMergeRunning {
 			f.host.waitInflight(t)
 			return rec

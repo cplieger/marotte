@@ -46,7 +46,7 @@ func (rt *Runtime) ensureChatMessaging(ctx context.Context, chatID marotte.ChatI
 	if sb == nil || !sb.open() {
 		return
 	}
-	rec, ok := rt.chatStore.Get(ctx, chatID)
+	rec, ok := recordOrSkip(ctx, rt.chatStore, chatID, "messaging between chats")
 	if !ok {
 		return
 	}

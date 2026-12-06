@@ -14,20 +14,25 @@ type captureNode struct {
 	Children       []captureNode   `json:"children"`
 }
 
-// CaptureAt is the `capturedOutput` of the node at pathKey (a PathKey) in an inspect reply: nil
-// when that node captured nothing, found false when no node has that path. An error means the
-// reply does not decode.
-func CaptureAt(raw json.RawMessage, pathKey string) (capture *string, found bool, err error) {
+// CaptureAt is the `capturedOutput` of the node at pathKey (a PathKey) in workflowID's inspect reply:
+// nil when that node captured nothing, found false when the run's tree has no node at that path. An
+// error means the reply does not decode, carries no state tree, or names another run or none.
+func CaptureAt(workflowID string, raw json.RawMessage, pathKey string) (capture *string, found bool, err error) {
 	var res struct {
 		State *struct {
-			Root *captureNode `json:"root"`
+			Root       *captureNode `json:"root"`
+			WorkflowID string       `json:"workflowId"`
 		} `json:"state"`
+		WorkflowID string `json:"workflowId"`
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return nil, false, fmt.Errorf("decode inspect: %w", err)
 	}
 	if res.State == nil || res.State.Root == nil {
-		return nil, false, nil
+		return nil, false, errNoState
+	}
+	if err := namesRun(workflowID, res.WorkflowID, res.State.WorkflowID); err != nil {
+		return nil, false, err
 	}
 	n := res.State.Root.find(pathKey, "", nil)
 	if n == nil {

@@ -775,6 +775,25 @@ describe("history: runs covered by an open tab", () => {
     expect(keysIn(runsPane())).toEqual(["r:wf_solo"]);
   });
 
+  it("says a chat's run count is unknown in its delete confirm when the run list was unread", async () => {
+    confirmMock.mockResolvedValue(false);
+    await render({
+      sessions: [ownedRow],
+      runs: [],
+      sessions_state: "ready",
+      runs_state: "unavailable",
+    });
+    rowOf("s:sess_owned").querySelector<HTMLElement>("[data-history-delete]")!.click();
+    await vi.waitFor(() => {
+      expect(confirmMock).toHaveBeenCalledWith({
+        title: "Delete this conversation?",
+        body: '"Already open" and its stored history are removed for good. It also deletes any workflow runs it started; the run list could not be read, so how many is unknown.',
+        confirmLabel: "Delete",
+        variant: "destructive",
+      });
+    });
+  });
+
   it("still counts a run hidden by its own open tab in its chat's delete confirm", async () => {
     confirmMock.mockResolvedValue(false);
     openTabs([["run", "wf_2"]]);
