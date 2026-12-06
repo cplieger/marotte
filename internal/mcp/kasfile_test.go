@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func readKAS(t *testing.T, path string) map[string]json.RawMessage {
@@ -60,7 +62,7 @@ func newIsolatedStore(t *testing.T) (*Store, string) {
 // developer's own ~/.kiro/settings/mcp.json.
 func TestNew_DefaultKASPathIsUnderKiroHome(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 
 	dir := t.TempDir()
 	s, err := New(t.Context(), dir, nil)

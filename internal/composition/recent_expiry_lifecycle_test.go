@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // TestBuild_StartsTheRecentlyClosedExpiry boots the real Build over a tabs.json whose one entry's
@@ -26,8 +27,8 @@ func TestBuild_StartsTheRecentlyClosedExpiry(t *testing.T) {
 
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	t.Setenv("HOME", home)
-	t.Setenv("KIRO_HOME", filepath.Join(home, ".kiro"))
+	testhome.SetVar(t, "HOME", home)
+	testhome.SetVar(t, "KIRO_HOME", filepath.Join(home, ".kiro"))
 	cfg := &Config{
 		ConfigDir:       mkdir(t, root, "config"),
 		WorkDir:         mkdir(t, root, "work"),
@@ -46,10 +47,14 @@ func TestBuild_StartsTheRecentlyClosedExpiry(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Setup: seed c-old: %v", err)
 	}
+	seeded, found, err := chats.Lookup(t.Context(), "c-old")
+	if err != nil || !found {
+		t.Fatalf("Setup: Lookup(c-old) = %v, %v", found, err)
+	}
 	closedAt := time.Now().Add(-settings.DefaultHistoryWindow + 3*time.Second).UnixMilli()
 	doc, err := json.Marshal(map[string]any{
 		"tabs":    []any{},
-		"recent":  []map[string]any{{"ref": "c-old", "name": "Old", "closed_at": closedAt}},
+		"recent":  []map[string]any{{"ref": "c-old", "record": seeded.Record, "name": "Old", "closed_at": closedAt}},
 		"version": 3,
 	})
 	if err != nil {

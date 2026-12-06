@@ -25,11 +25,10 @@ type retentionStores struct {
 func wireRetention(appCtx context.Context, cfg *Config, chatStore *chat.Store, h *agent.Runtime, stores retentionStores) (*archive.PurgeScheduler, func() (stop func()), error) {
 	sched, err := chat.NewPurgeScheduler(chatStore, chat.PurgeConfig{
 		Retention: func() time.Duration { return chatRetention(appCtx, cfg.ConfigDir) },
-		OnPurge: heldUnlessDraining(h.HoldUnlessDraining, func(id marotte.ChatID, sessionChain []string) {
+		OnPurge: heldUnlessDraining(h.HoldUnlessDraining, func(id marotte.ChatID, record marotte.RecordID, sessionChain []string) {
 			// heldUnlessDraining skips this once Shutdown began; the chain then stays in teardown until exit, which only
-			// refuses work in a stopping process.
-			defer chatStore.EndTeardown(id, sessionChain)
-			h.Membership().RetentionClose(appCtx, id, sessionChain)
+			// refuses work in a stopping process. The teardown job ends the marker (Membership.runJob).
+			h.Membership().RetentionClose(appCtx, id, record, sessionChain)
 		}),
 		SidePasses: []func(context.Context) archive.PurgeResult{
 			func(pctx context.Context) archive.PurgeResult {

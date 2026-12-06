@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 const botNotes = "# Memory\n\nThe weekly answers are due on Friday.\n"
@@ -29,7 +30,7 @@ type botGrantFixture struct {
 func newBotGrantFixture(t *testing.T) *botGrantFixture {
 	t.Helper()
 	tmp := canonDir(t, t.TempDir())
-	t.Setenv("HOME", tmp)
+	testhome.Set(t, tmp)
 	f := &botGrantFixture{home: filepath.Join(tmp, ".kiro")}
 	f.dir = filepath.Join(f.home, "bots", "c1")
 	f.file = filepath.Join(f.dir, "memory.md")
@@ -154,7 +155,7 @@ func TestBotMemoryGrant_TheBotsOwnSessionsReadAndWriteItsDirectory(t *testing.T)
 		if err := os.Symlink(filepath.Dir(f.home), linked); err != nil {
 			t.Fatal(err)
 		}
-		t.Setenv("HOME", linked)
+		testhome.SetVar(t, "HOME", linked)
 		if got, err := f.read(t, "c1", "sess_bot", filepath.Join(linked, ".kiro", "bots", "c1", "memory.md")); err != nil || got != botNotes {
 			t.Errorf("read through a linked home = %q, %v; want its notes", got, err)
 		}

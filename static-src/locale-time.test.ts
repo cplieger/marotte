@@ -5,6 +5,9 @@ import {
   formatShortDate,
   formatWeekdayStamp,
 } from "./locale-time.js";
+// The namespace, for an export this build adds: a named import of an export a build lacks fails
+// the whole file's linking in Browser Mode rather than only the case that calls it.
+import * as localeTime from "./locale-time.js";
 import {
   restoreBrowserLanguages,
   setBrowserLanguages,
@@ -67,6 +70,22 @@ describe("the date forms", () => {
     setBrowserLanguages(["en-US"]);
     expect(plain(formatFullStamp(MORNING))).toMatch(/ 9:05:03 AM$/);
     expect(plain(formatWeekdayStamp(MORNING))).toMatch(/ 9:05 AM$/);
+  });
+
+  it("join the short weekday to the plain clock for a time later in the week", () => {
+    setBrowserLanguages(["en-GB"]);
+    expect(localeTime.formatWeekdayClock(WHEN)).toBe("Fri 13:50");
+    expect(localeTime.formatWeekdayClock(MORNING)).toBe("Fri 09:05");
+    setBrowserLanguages(["en-US"]);
+    expect(plain(localeTime.formatWeekdayClock(WHEN))).toBe("Fri 1:50 PM");
+  });
+
+  it("join the short date to the plain clock", () => {
+    setBrowserLanguages(["en-GB"]);
+    expect(localeTime.formatDateClock(WHEN)).toBe("9 Oct, 13:50");
+    expect(localeTime.formatDateClock(MORNING)).toBe("9 Oct, 09:05");
+    setBrowserLanguages(["en-US"]);
+    expect(plain(localeTime.formatDateClock(WHEN))).toBe("Oct 9, 1:50 PM");
   });
 
   it("spells the short date in the reader's language, with the year only on request", () => {

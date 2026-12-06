@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"errors"
+	"os"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -126,7 +128,7 @@ func TestRemove_ReturnsTheChatsVersionDeleteStamps(t *testing.T) {
 	}
 	before, _ := v.Current(subject.KindChats, "")
 	b.reset()
-	if _, err := s.Delete(t.Context(), "c1"); err != nil {
+	if _, err := deleteCurrent(t, s, "c1"); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	after, _ := v.Current(subject.KindChats, "")
@@ -140,17 +142,19 @@ func TestRemove_ReturnsTheChatsVersionDeleteStamps(t *testing.T) {
 	}
 }
 
-func TestDelete_MissingChatCarriesNoStamp(t *testing.T) {
+func TestDelete_MissingChatMovesNoVersionAndAnnouncesNothing(t *testing.T) {
 	s, b, v := newVersionedTestStore(t)
 	before, _ := v.Current(subject.KindChats, "")
-	if _, err := s.Delete(t.Context(), "c-missing"); err != nil {
-		t.Fatalf("Delete: %v", err)
+	if _, err := deleteCurrent(t, s, "c-missing"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Delete = %v, want os.ErrNotExist", err)
 	}
 	if after, _ := v.Current(subject.KindChats, ""); after != before {
 		t.Errorf("chats version moved %q -> %q on a missing chat", before, after)
 	}
-	if deleted := lastEvent(t, b, marotte.EventChatDeleted); deleted.Subject != nil {
-		t.Errorf("chat_deleted for a missing chat carries %+v, want no Subject", *deleted.Subject)
+	for _, e := range b.events {
+		if e.Type == marotte.EventChatDeleted {
+			t.Errorf("a missing chat's delete announced %+v", e)
+		}
 	}
 }
 

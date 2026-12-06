@@ -201,7 +201,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// Closed by the server once its listener has bound; the destructive session sweep
 	// waits on it. Created here because the sweep starts before the server is built.
 	listenerBound := make(chan struct{})
-	tabStore := openTabStore(appCtx, cfg.ConfigDir)
+	tabStore := openTabStore(appCtx, cfg.ConfigDir, chatStore)
 	approvalStore := openSpecApprovalStore(cfg.ConfigDir)
 	lockedSettings := new(lateLockSink)
 	static, err := fs.Sub(staticFS, "static")
@@ -340,7 +340,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	// The transcript GET reads both. Injected post-construction because the store cannot import
 	// the agent.
-	chat.WithLiveTurn(h.TurnLive)(chatStore)
+	chat.WithLiveTurn(h.TurnLiveAt)(chatStore)
 	chat.WithOpenTurns(h.OpenTurns)(chatStore)
 	chat.WithHookStatusShown(h.Config().HookStatusShown)(chatStore)
 	purgeScheduler, startKeepState, err := wireRetention(appCtx, cfg, chatStore, h,
@@ -1062,11 +1062,21 @@ func ensureUploadDir() {
 }
 
 // openTabStore opens the open-tab set under the History window config.json holds in dir, ALWAYS
-// returning a store: the arrangement is re-derivable, and no store would take the four tab commands down.
-func openTabStore(ctx context.Context, dir string) *tabs.Store {
+// returning a store: the arrangement is re-derivable, and no store would take the four tab commands down. Its
+// Recently closed rows get their chats' records before it serves one.
+func openTabStore(ctx context.Context, dir string, chats *chat.Store) *tabs.Store {
 	st, err := tabs.NewStore(dir, settings.HistoryWindow(ctx, dir))
 	if err != nil {
 		slog.Warn("tab arrangement starting empty", "error", err)
+	}
+	if err := st.FillRecentRecords(ctx, func(ctx context.Context, ref string) (marotte.RecordID, bool, error) {
+		c, found, err := chats.Lookup(ctx, marotte.ChatID(ref))
+		if err != nil || !found {
+			return "", found, err
+		}
+		return c.Record, true, nil
+	}); err != nil {
+		slog.Warn("tabs: recently closed rows could not be given their records", "error", err)
 	}
 	if aside := st.Unread(); aside != "" {
 		slog.Warn("tab arrangement unread: the run purge deletes no run until the aside is removed or restored", "aside", aside)
@@ -1088,15 +1098,15 @@ func openSpecApprovalStore(dir string) *specapproval.Store {
 // (hold): the purge scheduler outlives the runtime's Shutdown. Skipped once Shutdown began; the next boot's
 // orphan-session sweep, finished-run purge and tab prune reap what the chain left.
 func heldUnlessDraining(hold func() (release func(), ok bool),
-	closeChain func(marotte.ChatID, []string),
-) func(marotte.ChatID, []string) {
-	return func(id marotte.ChatID, sessionChain []string) {
+	closeChain func(marotte.ChatID, marotte.RecordID, []string),
+) func(marotte.ChatID, marotte.RecordID, []string) {
+	return func(id marotte.ChatID, record marotte.RecordID, sessionChain []string) {
 		release, ok := hold()
 		if !ok {
 			return
 		}
 		defer release()
-		closeChain(id, sessionChain)
+		closeChain(id, record, sessionChain)
 	}
 }
 

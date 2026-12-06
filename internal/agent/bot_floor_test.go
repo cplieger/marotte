@@ -476,7 +476,7 @@ func endRunAndWake(t *testing.T, h *Runtime, workflowID string) {
 		"workflowId": workflowID, "status": "completed",
 	}))
 	h.translateACPEvent("c1", h.originOf("c1"), newTurnStartMsg())
-	waitFor(t, func() bool { return h.TurnLive("c1") })
+	waitFor(t, func() bool { return h.turnLive("c1") })
 }
 
 func TestBotFloor_TheWakeTurnAfterAnAutomaticRunIsFloored(t *testing.T) {

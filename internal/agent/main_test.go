@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // A cold-governance fake pushes no profile, so its boot observer pass gives up quickly rather than holding inflight
@@ -18,7 +20,7 @@ func TestMain(m *testing.M) {
 		panic("test chat root: " + err.Error())
 	}
 	testChatRoot = root
-	code := m.Run()
+	code := testhome.Main(m)
 	_ = os.RemoveAll(root)
 	os.Exit(code)
 }

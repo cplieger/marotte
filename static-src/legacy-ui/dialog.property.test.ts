@@ -60,6 +60,8 @@ type Ev =
   | { readonly t: "rollback"; readonly movable: number }
   | { readonly t: "guard-start" | "guard-throw" }
   | { readonly t: "guard-end"; readonly answer: boolean; readonly shown: boolean }
+  /** A closeDialog callback ran: for an unshown leave, the close of its cycle has completed. */
+  | { readonly t: "delivered"; readonly cb: number }
   /** The world cancelled the `beforetoggle` of a showModal() the page did not make. */
   | { readonly t: "refused"; readonly open: boolean }
   | {
@@ -265,6 +267,21 @@ class Model {
         }
         this.uncut = null;
         return;
+      case "delivered": {
+        // An unshown leave has no fade, so the engine closes it at once and its callback is
+        // the first sign of that close. A shown leave closes only on its own close edge or
+        // settle, so a callback there establishes nothing.
+        const cb = this.cbs.find((x) => x.id === ev.cb);
+        if (
+          cb?.cycle === this.cycle &&
+          !cb.closedInCycle &&
+          this.phase === "leaving" &&
+          this.unshown
+        ) {
+          this.set("closed", false);
+        }
+        return;
+      }
       case "settle":
         if (this.phase === "leaving") {
           this.set("closed", false);
@@ -652,6 +669,7 @@ async function runCase(c: Case, traceLength: number | null): Promise<Outcome> {
       () => {
         cbCalls.set(id, (cbCalls.get(id) ?? 0) + 1);
         cbOrder.push(id);
+        w.emit({ t: "delivered", cb: id });
         w.hit("closeDialogCallback");
         if (kind === "throw") {
           throw sentinel();
@@ -1756,6 +1774,30 @@ describe("dialog: re-entry property", () => {
                   at: 0,
                   hit: "beforetoggle:closed@dialog",
                   actions: [{ k: "platformOther", kind: "removeOpen" }],
+                },
+              ],
+            },
+          ],
+          // An open and an unshown leave from the controller's first class write: the
+          // leave closes at once, and its callback shows the dialog again.
+          [
+            {
+              guard: "none",
+              cancelWorld: false,
+              onCloseDisposes: false,
+              onCloseThrows: false,
+              closeOnBackdrop: false,
+              script: [{ k: "helperClose", cb: "log" }],
+              injections: [
+                {
+                  at: 0,
+                  hit: "attr:class@dialog",
+                  actions: [{ k: "helperOpen" }, { k: "helperClose", cb: "log" }],
+                },
+                {
+                  at: 0,
+                  hit: "closeDialogCallback",
+                  actions: [{ k: "platformOther", kind: "show" }, { k: "open" }],
                 },
               ],
             },

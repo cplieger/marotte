@@ -5,9 +5,13 @@ package command
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -103,5 +107,103 @@ func TestCloseTab_ADraftClosedBeforeItsStartIsRefusedAndGone(t *testing.T) {
 	}
 	if len(f.kickoffs) != 0 {
 		t.Errorf("a refused start sent %d kickoff(s)", len(f.kickoffs))
+	}
+}
+
+// headerGoneAfterSample is the real chat store removing id's header right after a Get answers its draft, leaving the
+// rest of its directory: between the close's sample of the draft and its delete.
+type headerGoneAfterSample struct {
+	*chat.Store
+	t    *testing.T
+	id   marotte.ChatID
+	done bool
+}
+
+func (s *headerGoneAfterSample) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
+	c, ok, _ := s.Store.Lookup(ctx, id)
+	if !s.done && id == s.id && ok && c.Bot != nil && c.Bot.StartedAt == 0 {
+		s.done = true
+		if err := os.Remove(filepath.Join(s.Dir(), string(id), "chat.json")); err != nil {
+			s.t.Fatalf("Setup: remove the header: %v", err)
+		}
+	}
+	return c, ok
+}
+
+// A draft whose header went between the close's sample and its delete is already gone, so the close does what a
+// delete of a missing header does: the header-less directory is swept, not left beside a chat counted deleted.
+func TestCloseTab_ADraftWhoseHeaderWentBeforeTheDeleteIsSwept(t *testing.T) {
+	store, err := chat.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("Setup: chat.NewStore: %v", err)
+	}
+	gone := &headerGoneAfterSample{Store: store, t: t}
+	h := newEscalationHost(t, gone, retentionOn)
+	draft := createBot(t, h.mem, "op-draft")
+	tab := h.mem.tabForChat(draft)
+	gone.id = draft
+
+	if _, _, err := h.mem.closeTab(t.Context(), tab, "op-close", true, nil); err != nil {
+		t.Fatalf("closeTab(draft) = %v", err)
+	}
+
+	if !gone.done {
+		t.Fatal("the header was never removed inside the close")
+	}
+	if _, err := os.Stat(filepath.Join(store.Dir(), string(draft))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the draft's header-less directory survived its close (stat: %v)", err)
+	}
+}
+
+// createAfterSweep is headerGoneAfterSample trying to create id's record again right after the close's DeleteDoomed of
+// it returns: a create that takes no membership lock (set_mode's) landing once the close found the header gone.
+type createAfterSweep struct {
+	*headerGoneAfterSample
+	refused error
+	tried   bool
+}
+
+func (s *createAfterSweep) DeleteDoomed(ctx context.Context, sample chat.DoomedSample, doomed func(*marotte.Chat) bool) (chat.DoomedOutcome, []string, error) {
+	outcome, chain, err := s.Store.DeleteDoomed(ctx, sample, doomed)
+	if sample.Chat == s.id && !s.tried {
+		s.tried = true
+		_, s.refused = s.Mutate(ctx, sample.Chat, func(c *marotte.Chat, _ bool) bool { c.CurrentModeID = "planner"; return true })
+	}
+	return outcome, chain, err
+}
+
+// The close sweeps a doomed draft whose header went and fences the id until its teardown ends: a create landing
+// meanwhile is refused, and one made once the teardown returned is a new record the close never removes.
+func TestCloseTab_ARecordMadeOnceTheDraftsHeaderWentSurvivesItsClose(t *testing.T) {
+	store, err := chat.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("Setup: chat.NewStore: %v", err)
+	}
+	race := &createAfterSweep{headerGoneAfterSample: &headerGoneAfterSample{Store: store, t: t}}
+	h := newEscalationHost(t, race, retentionOn)
+	draft := createBot(t, h.mem, "op-draft")
+	tab := h.mem.tabForChat(draft)
+	race.id = draft
+
+	if _, _, err := h.mem.closeTab(t.Context(), tab, "op-close", true, nil); err != nil {
+		t.Fatalf("closeTab(draft) = %v", err)
+	}
+
+	if !race.tried {
+		t.Fatal("no create was tried inside the close")
+	}
+	if !errors.Is(race.refused, chat.ErrInTeardown) {
+		t.Errorf("a create while the sweep's teardown ran = %v, want chat.ErrInTeardown", race.refused)
+	}
+	for deadline := time.Now().Add(5 * time.Second); store.InTeardown(draft); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the sweep's teardown never ended its fence")
+		}
+	}
+	if _, err := store.Mutate(t.Context(), draft, func(c *marotte.Chat, _ bool) bool { c.CurrentModeID = "planner"; return true }); err != nil {
+		t.Fatalf("a create once the teardown returned = %v", err)
+	}
+	if c, ok, _ := store.Lookup(t.Context(), draft); !ok || c.CurrentModeID != "planner" {
+		t.Errorf("the record made after the teardown = %+v, %v; want it kept", c, ok)
 	}
 }

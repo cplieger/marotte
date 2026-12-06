@@ -24,6 +24,7 @@ import {
   removeChat,
   setSessions,
   setThinking,
+  isThinking,
 } from "./store.js";
 import type { Session } from "./types.js";
 import type { Entry } from "./wire/types.gen.js";
@@ -44,7 +45,6 @@ function session(): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
 }
@@ -78,7 +78,7 @@ describe("clearTurnState", () => {
 
     clearTurnState(CHAT);
 
-    expect(get(CHAT)?.thinking).toBe(false);
+    expect(isThinking(CHAT)).toBe(false);
   });
 
   it("paints the strip through the TAB the subject names, never the chat id", () => {

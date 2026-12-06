@@ -158,7 +158,7 @@ func (bc *bridgeCoordinator) announceTurnOpened(ctx context.Context, chatID maro
 	bc.broadcast(ctx, marotte.ServerEvent{
 		Type:    marotte.EventTurnOpened,
 		ChatID:  chatID,
-		Payload: marotte.TurnOpenedPayload{Entry: *t.opened},
+		Payload: marotte.TurnOpenedPayload{Entry: *t.opened, LiveRev: &t.openRev},
 	})
 }
 
@@ -188,7 +188,7 @@ func (bc *bridgeCoordinator) startTurn(ctx context.Context, turn command.TurnRef
 		t.Log.SetModel(model)
 	}
 	if lc.own == nil {
-		lc.own = t
+		lc.setLiveLocked(t, lc.pending, lc.reserved)
 		lc.setStateLocked(turnOpen)
 	}
 	if bc.steerTurnStarted != nil && t.Source.PromptClass() {

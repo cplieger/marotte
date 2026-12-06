@@ -13,6 +13,7 @@ import (
 	"testing/fstest"
 
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // A second marotte booted on a live instance's KIRO_HOME must refuse before it renders its own
@@ -23,8 +24,8 @@ func TestBuild_RefusesAKiroHomeAnotherInstanceHolds(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	kiro := filepath.Join(home, ".kiro")
-	t.Setenv("HOME", home)
-	t.Setenv("KIRO_HOME", kiro)
+	testhome.SetVar(t, "HOME", home)
+	testhome.SetVar(t, "KIRO_HOME", kiro)
 	kasFile := filepath.Join(kiro, "settings", "mcp.json")
 	seeded := []byte(`{"mcpServers":{"agent-mail":{"url":"http://127.0.0.1:1/mcp"}}}`)
 	if err := os.MkdirAll(filepath.Dir(kasFile), 0o700); err != nil {

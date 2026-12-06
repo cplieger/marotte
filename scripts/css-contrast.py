@@ -620,6 +620,7 @@ SELECTED_INKS: list[tuple[str, str, str]] = [
     ("--c-selected-green-fg", "var(--c-green)", "toward ink"),
     ("--c-selected-red-fg", "var(--c-red)", "toward ink"),
     ("--c-selected-yellow-fg", "var(--c-yellow)", "toward ink"),
+    ("--c-selected-warning-fg", "var(--c-warning)", "toward ink"),
     ("--c-selected-blue-fg", "var(--c-blue)", "toward ink"),
 ]
 

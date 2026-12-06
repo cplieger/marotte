@@ -17,7 +17,7 @@ import {
   createVersionMap,
 } from "@cplieger/sse";
 
-import { createSSEHost, profileRevalidate } from "./sse-worker-host.js";
+import { _hostLifecycleForTest, createSSEHost, profileRevalidate } from "./sse-worker-host.js";
 import {
   EPOCH_A,
   EPOCH_B,
@@ -56,6 +56,7 @@ function attach(
   tabId: string,
   tag = "profile-tag-0123456789",
   scope?: readonly string[] | null,
+  hadWorker = false,
 ): Tab {
   const channel = new MessageChannel();
   const tab: Tab = { port: channel.port1, received: [], answerRuns: "done" };
@@ -85,7 +86,7 @@ function attach(
     tabId,
     visible: true,
     online: true,
-    hadWorker: false,
+    hadWorker,
     tag,
     ...(scope === undefined ? {} : { scope }),
   });
@@ -152,6 +153,21 @@ describe("reconnectForAttach", () => {
     expect(scripted.connections[1]?.headers.get("Last-Event-ID")).not.toBeNull();
   });
 
+  // A tab that respawned its worker link drew a gap at `worker_spawned`; the reconnect is what brings the
+  // connection's `connected` handshake that restates every chat.
+  it("a tab re-attaching after a respawn reconnects an OPEN stream too", async () => {
+    host = createSSEHost();
+    attach("a");
+    await until(() => scripted.connections.length === 1, "the first connection");
+    const first = scripted.connections[0];
+    first?.hello();
+    await until(() => host?.stream().state().kind === "open", "the host's stream to open");
+
+    attach("a", undefined, undefined, true);
+    await until(() => scripted.connections.length === 2, "the reconnect");
+    expect(first?.aborted()).toBe(true);
+  });
+
   it("a tab attaching while the stream is connecting adds no second connect", async () => {
     host = createSSEHost();
     attach("a");
@@ -160,6 +176,31 @@ describe("reconnectForAttach", () => {
     await roundTrip(b);
     expect(scripted.connections).toHaveLength(1);
     expect(scripted.connections.at(-1)?.aborted()).toBe(false);
+  });
+});
+
+// A port the host repaired missed frames; the record reaches every tab and names none, so the host, which owns the
+// stream, reconnects it once and that connection's handshake restates every chat in every tab.
+describe("the host's own restatements", () => {
+  it.each([
+    [{ kind: "port_repaired" } as const, false],
+    [{ kind: "bad_cursor", id: "x" } as const, true],
+  ])("reconnects the stream once on %o, cursor reset %s", async (ev, reset) => {
+    host = createSSEHost();
+    attach("a");
+    attach("b");
+    await until(() => scripted.connections.length >= 1, "the first connection");
+    const first = scripted.connections.at(-1);
+    first?.hello();
+    await until(() => host?.stream().state().kind === "open", "the host's stream to open");
+    const before = scripted.connections.length;
+
+    _hostLifecycleForTest(host, ev);
+
+    await until(() => scripted.connections.length === before + 1, "the reconnect");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(scripted.connections).toHaveLength(before + 1);
+    expect(scripted.connections.at(-1)?.headers.get("Last-Event-ID") === null).toBe(reset);
   });
 });
 

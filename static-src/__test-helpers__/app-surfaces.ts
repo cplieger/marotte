@@ -50,8 +50,15 @@ const { stampHookCard } = await import("../hook-fold.js");
 const { syncMoveAction } = await import("../job-move.js");
 const { shownSettingsSignal } = await import("../persist.js");
 const { iconEl } = await import("../icon-el.js");
-const { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_CLOSE, ICON_RUN_WHEN_UI, ICON_SEND, modelIcon } =
-  await import("../icons.js");
+const {
+  ICON_CHEVRON_DOWN,
+  ICON_CHEVRON_UP,
+  ICON_CLOSE,
+  ICON_MODEL_UI,
+  ICON_RUN_WHEN_UI,
+  ICON_SEND,
+  modelIcon,
+} = await import("../icons.js");
 const { FallbackSlot } = await import("../model-fallback-row.js");
 const { modeOption } = await import("../role-picker.js");
 const { openModal } = await import("../modals.js");
@@ -199,7 +206,8 @@ function reveal(sel: string, top: string): void {
 
 function plantTabs(): void {
   const list = q("#tab-list");
-  for (let i = 0; i < 4; i++) {
+  // Two, so every section above the docked Runs stays in view at the coarse tier: a row under it takes no press.
+  for (let i = 0; i < 2; i++) {
     const row = make("div", "tab", { role: "tab", tabindex: i === 0 ? "0" : "-1" });
     const close = make("span", "tab-close", { "aria-hidden": "true" });
     close.append(iconEl(ICON_CLOSE));
@@ -229,6 +237,59 @@ export function plantHistorySection(): void {
   const li = make("li", "history-item");
   li.append(row, remove);
   list.prepend(li);
+}
+
+/** The Bots section as `tabs.ts` draws it: a Bot that never ran, its rule failed, with its glyph, and the selected one,
+ *  due, whose last turn finished. */
+function plantBots(): void {
+  q("#bot-section").hidden = false;
+  const bots = [
+    { name: "Flaky test hunter", meta: "Rule failed", warn: true, active: false, status: "" },
+    { name: "Release watcher", meta: "Due", warn: false, active: true, status: "done" },
+  ];
+  for (const b of bots) {
+    const row = make("div", b.active ? "tab active" : "tab", {
+      role: "tab",
+      tabindex: b.active ? "0" : "-1",
+      "aria-selected": String(b.active),
+    });
+    const close = make("span", "tab-close", { "aria-hidden": "true" });
+    close.append(iconEl(ICON_CLOSE));
+    const dot = make("span", "tab-status-dot", { "aria-hidden": "true" });
+    if (b.status !== "") {
+      dot.dataset["status"] = b.status;
+    }
+    const icon = make("span", "tab-icon", { "aria-hidden": "true" });
+    icon.append(iconEl(ICON_MODEL_UI));
+    row.append(
+      dot,
+      icon,
+      text("span", "tab-name", b.name),
+      text("span", b.warn ? "tab-meta is-warn" : "tab-meta", b.meta),
+      close,
+    );
+    q("#bot-list").appendChild(row);
+  }
+}
+
+/** A closed Bot in the History section, above the closed chat: its glyph, name and time, as `history-section.ts` draws it. */
+function plantClosedBot(): void {
+  const row = make("button", "history-row", { type: "button", "aria-label": "Reopen Docs keeper" });
+  const mark = iconEl(ICON_MODEL_UI);
+  mark.setAttribute("aria-hidden", "true");
+  row.append(
+    mark,
+    text("bdi", "history-row-name", "Docs keeper"),
+    text("time", "history-row-time", "14:02"),
+  );
+  const remove = make("button", "history-row-delete", {
+    type: "button",
+    "aria-label": "Delete Docs keeper",
+  });
+  remove.appendChild(glyph());
+  const li = make("li", "history-item");
+  li.append(row, remove);
+  q("#history-list").prepend(li);
 }
 
 /** The Runs section unfolded with one working run, as `runs-section.ts` draws it. */
@@ -689,6 +750,22 @@ function plantHistory(): void {
       }),
     );
   }
+  const glyphLead = make("span", "entry-lead");
+  glyphLead.appendChild(iconEl(ICON_MODEL_UI));
+  const tag = text("span", "bot-tag", "Bot");
+  tag.setAttribute("aria-hidden", "true");
+  // A closed Bot's row, as `history.ts` draws it: the glyph leads and the tag follows the title.
+  list.appendChild(
+    entryRow({
+      key: "b:bot",
+      title: "Docs keeper",
+      lead: glyphLead,
+      mark: tag,
+      sub: { kind: "line", text: "Bot · three days ago" },
+      actions: [iconButton("icon-btn entry-delete", "Delete Docs keeper")],
+      open: { name: "Docs keeper", onOpen: () => undefined },
+    }),
+  );
   q("#history-view .page-shell").appendChild(list);
 }
 
@@ -1548,7 +1625,9 @@ export const SURFACES: readonly Surface[] = [
     sizes: ALL,
     setup: (size) => {
       plantTabs();
+      plantBots();
       plantHistorySection();
+      plantClosedBot();
       plantRunsSection();
       q("#pointer-mode-btn").classList.remove("hidden");
       if (size === 390) {
@@ -1560,6 +1639,7 @@ export const SURFACES: readonly Surface[] = [
       "#history-list .history-row",
       "#history-list .history-row-delete",
       "#history-more",
+      "#bot-section .side-section-toggle",
       "#runs-section .side-section-toggle",
       "#runs-list .runs-row",
       "#theme-btn",
@@ -1567,8 +1647,9 @@ export const SURFACES: readonly Surface[] = [
       "#account-btn",
       "#logout-btn",
       "#tab-list .tab-close",
+      "#bot-list .tab-close",
     ],
-    rows: ["#tab-list .tab"],
+    rows: ["#tab-list .tab", "#bot-list .tab"],
     rowStep: {
       row: "#tab-list .tab",
       controls: [
@@ -2396,16 +2477,23 @@ export const SURFACES: readonly Surface[] = [
 const ENTRY_MS = 1000;
 
 /** A few frames, then every entry animation (a dialog's, a toast's) to its end, so a box is
- *  measured where it comes to rest. */
+ *  measured where it comes to rest. Sampled again until none runs: a loaded host can start a
+ *  card's open transition, or cancel and restart it, after the first sample, and a card measured
+ *  then is still at its resting scale. */
 export async function frames(): Promise<void> {
-  for (let i = 0; i < 3; i++) {
-    await new Promise((r) => requestAnimationFrame(r));
+  for (let pass = 0; pass < 5; pass++) {
+    for (let i = 0; i < 3; i++) {
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+    const entries = document.getAnimations().filter((a) => {
+      const end = a.effect?.getComputedTiming().endTime;
+      return a.playState === "running" && typeof end === "number" && end <= ENTRY_MS;
+    });
+    if (entries.length === 0) {
+      return;
+    }
+    await Promise.all(entries.map((a) => a.finished.catch(() => undefined)));
   }
-  const entries = document.getAnimations().filter((a) => {
-    const end = a.effect?.getComputedTiming().endTime;
-    return typeof end === "number" && end <= ENTRY_MS;
-  });
-  await Promise.all(entries.map((a) => a.finished.catch(() => undefined)));
 }
 
 export async function mountSurface(s: Surface, size: Size, tier: "fine" | "coarse"): Promise<void> {

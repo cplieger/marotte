@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/go/keyenc"
 	"github.com/cplieger/marotte/internal/forges"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/toolbelt/v3"
 )
 
@@ -58,7 +59,7 @@ func loadedForges(t *testing.T, configDir string) *forges.Manager {
 func isolateForgeGit(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", home)
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")

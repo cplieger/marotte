@@ -101,7 +101,7 @@ func TestPublishHeader_ADeleteInsideTheWindowSendsNoUpdate(t *testing.T) {
 		s, b, v := newVersionedTestStore(t)
 		rename(t, s, "created")
 		rename(t, s, "renamed")
-		if _, err := s.Delete(t.Context(), publishChat); err != nil {
+		if _, err := deleteCurrent(t, s, publishChat); err != nil {
 			t.Fatalf("Delete: %v", err)
 		}
 		synctest.Sleep(headerPublishWindow)

@@ -58,6 +58,26 @@
   opacity: 0.7;
 }
 
+/* A Bot row's next run or state after its name (bot-row-meta.ts), cap-trimmed and lowered onto the name's
+   baseline as a listed row's runs are (15-input.css). The selected row's inks are 70-selection.css's. */
+.tab-meta {
+  flex-shrink: 0;
+  color: var(--c-text-tertiary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-box: trim-both cap alphabetic;
+  padding-block: calc((1lh + var(--row-cap)) / 2 - 1cap) calc((1lh - var(--row-cap)) / 2);
+}
+
+.tab-meta.is-warn {
+  color: var(--c-warning);
+}
+
+.tab:has(> .tab-meta) {
+  --row-cap: 1cap;
+}
+
 /* ==========================================================================
    Tab activity dot
    ==========================================================================

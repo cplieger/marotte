@@ -395,7 +395,7 @@ func TestAppShutdownToleratesTheDegradedEngine(t *testing.T) {
 	}
 	purgeScheduler, err := chat.NewPurgeScheduler(chatStore, chat.PurgeConfig{
 		Retention: func() time.Duration { return 0 },
-		OnPurge:   func(marotte.ChatID, []string) {},
+		OnPurge:   func(marotte.ChatID, marotte.RecordID, []string) {},
 	})
 	if err != nil {
 		t.Fatal(err)

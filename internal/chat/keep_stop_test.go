@@ -28,7 +28,7 @@ func TestSwapTabForStop_TheRecordNeverHoldsNeither(t *testing.T) {
 	if f := c.Keep[marotte.KeyStop]; f.Token != hold.Token || hold.Token == "" || !f.Process || f.Boot != s.Boot() {
 		t.Errorf("stop fact = %+v, claim %+v; want this boot's process fact under the claim's token", f, hold)
 	}
-	v, err := s.PurgeIdle(t.Context(), "c1", time.Now().Add(time.Hour))
+	v, err := s.PurgeIdle(t.Context(), "c1", currentRecord(t, s, "c1"), time.Now().Add(time.Hour))
 	if err != nil || v.Outcome != archive.PurgeKept || v.KeptBy != archive.KeptByStop {
 		t.Errorf("PurgeIdle past every cutoff = %+v, %v; want kept by the stop hold", v, err)
 	}

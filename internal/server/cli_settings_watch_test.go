@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // settingsFiles are the two cli.json files kiro-cli reads: the global one under KIRO_HOME and
@@ -25,7 +26,7 @@ type settingsFiles struct {
 func watchedSettingsServer(t *testing.T, f *kiroSettingsStore) (*Server, settingsFiles) {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	work := t.TempDir()
 	files := settingsFiles{
 		global:    filepath.Join(home, ".kiro", "settings", "cli.json"),

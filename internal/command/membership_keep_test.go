@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // faultyReleases is the real chat store whose Release fails while fail is set: an unwritable record at the moment a
@@ -270,7 +271,7 @@ func TestDeleteChatAndCloseTabs_ReleasesTheFactsOfTheTabsItClosesUnderTheChat(t 
 	}
 	forkID := marotte.ChatID(fork.Chat.ID)
 
-	if err := f.mem.DeleteChatAndCloseTabs(t.Context(), parentID, "op-del", nil); err != nil {
+	if err := f.mem.DeleteChatAndCloseTabs(t.Context(), parentID, "op-del", nil, pressAt(t.Context(), f.mem, parentID)); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs: %v", err)
 	}
 	if _, held := f.fact(t, forkID, marotte.KeyTab); held {
@@ -374,7 +375,7 @@ func (f *keepFixture) seedTabless(t *testing.T, id marotte.ChatID, session strin
 // purgeParked removes id by the retention purge and leaves its teardown running, as OnPurge does until it returns.
 func (f *keepFixture) purgeParked(t *testing.T, id marotte.ChatID) {
 	t.Helper()
-	v, err := f.store.PurgeIdle(t.Context(), id, time.Now().Add(time.Hour))
+	v, err := f.store.PurgeIdle(t.Context(), id, testsupport.RecordAt(t.Context(), f.store, id), time.Now().Add(time.Hour))
 	if err != nil || v.Outcome != archive.PurgePurged {
 		t.Fatalf("Setup: PurgeIdle(%s) = %+v, %v; want purged", id, v, err)
 	}

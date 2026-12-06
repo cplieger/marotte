@@ -27,6 +27,7 @@ vi.mock("./actions/chat-search.js", () => ({
 }));
 // actions/index.js is reduced to one symbol here, so an unmocked action def cannot build.
 vi.mock("./actions/runs.js", () => ({ deleteRun: { dispatch: noop } }));
+vi.mock("./actions/bots.js", () => ({ loadBotSetup: { dispatch: noop } }));
 vi.mock("./confirm.js", () => ({ confirm: async () => false }));
 vi.mock("./actions/index.js", () => ({ registerCleanup: noop, retryNetwork: () => false }));
 vi.mock("./actions/close-impact.js", () => ({ serverImpactOf: () => undefined }));

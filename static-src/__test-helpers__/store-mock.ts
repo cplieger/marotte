@@ -6,6 +6,7 @@
 import { vi } from "vitest";
 import { computed, SignalMap, type Signal } from "@cplieger/reactive";
 
+import { isLive } from "../turn-liveness.js";
 import type { Session } from "../types.js";
 import type { ToolStatus } from "../wire/types.gen.js";
 
@@ -59,14 +60,22 @@ export const storeMock = {
   isEmptyChat: vi.fn(() => false),
   setThinking: vi.fn(),
   setTurnOpen: vi.fn(),
-  // LIVENESS IS THE LOG: a resident turn with no `turn_close`, else the header's `live`, else a
-  // row stating neither. Never `thinking`, a latch that may not outrank an open turn.
-  turnLive: vi.fn(
-    (s: Session) =>
-      [...s.turns.values()].some((t) => t.closeAt === undefined) ||
-      s.turn_open === true ||
-      s.provisional === true,
-  ),
+  // The liveness statements are no-ops: the mock holds no revisions, handshake or obligations.
+  stateTurnOpened: vi.fn(),
+  stateTurnIdle: vi.fn(),
+  stateHandshake: vi.fn(),
+  drawLivenessGap: vi.fn(() => 0),
+  thinkingBefore: vi.fn(() => false),
+  forgetLiveness: vi.fn(),
+  thinkingOlderThan: vi.fn(() => false),
+  livenessOwed: vi.fn(() => false),
+  livenessGap: vi.fn(() => 0),
+  registerOwedReread: vi.fn(),
+  watchThinking: vi.fn(() => false),
+  // The Bot row's read, standing in for the server's statement with an open resident turn.
+  botTurnLive: vi.fn((s: Session) => [...s.turns.values()].some((t) => t.closeAt === undefined)),
+  // The chat dot's read: the server's statement. Never `thinking` or an open resident turn, which may not outrank it.
+  turnLive: vi.fn((s: Session) => isLive(s.id)),
   derivedHasMore: vi.fn((turnCount: number, residentCount: number) => turnCount > residentCount),
   // EMPTY, like every reader here: a latching `done` would pass a dot assertion production did not.
   outcomeLatch: vi.fn((): "done" | "failed" | "" => ""),

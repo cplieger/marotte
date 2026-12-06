@@ -42,7 +42,7 @@ func (r *turnRegistry) reserveLocked(lc *chatLifecycle, source marotte.TurnOpenS
 	if err := r.records.HoldTurn(context.Background(), lc.chatID); errors.Is(err, chat.ErrTombstoned) {
 		return reserveAnswer{gone: true}
 	}
-	lc.reserved = true
+	lc.setLiveLocked(lc.own, lc.pending, true)
 	lc.reservedSource = source
 	lc.admission = r.admissions.Add(1)
 	lc.admissionMessage = messageID
@@ -88,18 +88,18 @@ func (r *turnRegistry) releaseReservationLocked(lc *chatLifecycle, res command.R
 	if !lc.reserved || lc.admission != res.Token {
 		return nil
 	}
-	lc.reserved = false
+	rev, minted := lc.setLiveLocked(lc.own, lc.pending, false)
 	lc.reservedSource = 0
 	lc.admissionMessage = ""
 	lc.admissionOpened = false
 	lc.endOpensLocked(res.Token)
 	lc.run.reservationReleased(res.Token)
 	lc.wakeLocked()
-	idle := !lc.liveLockedState()
+	idle := minted && !lc.liveLockedState()
 	announce := idle && r.records.EndTurn(context.Background(), res.Chat)
 	return func() {
 		if idle {
-			r.idle(res.Chat, announce)
+			r.idle(res.Chat, announce, rev)
 		}
 	}
 }

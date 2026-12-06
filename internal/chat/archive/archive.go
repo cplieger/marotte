@@ -54,6 +54,8 @@ type PurgeVerdict struct {
 	Deadline time.Time
 	// KeptBy is set only for a chat kept past the cutoff: the first reason found, one of the KeptBy constants.
 	KeptBy string
+	// Record is set only for Purged: the record the call removed, which its teardown names.
+	Record marotte.RecordID
 	// SessionChain is set only for Purged, read from the record the call removed.
 	SessionChain []string
 	Outcome      PurgeOutcome
@@ -63,19 +65,21 @@ type PurgeVerdict struct {
 type StoreAccess interface {
 	// Dir returns the store's base directory.
 	Dir() string
-	// PurgeIdle removes chatID when its own record, read under the record lock, says it may go; see
-	// chat.Store.PurgeIdle.
-	PurgeIdle(ctx context.Context, chatID marotte.ChatID, cutoff time.Time) (PurgeVerdict, error)
+	// Lookup reads chatID's header: found false with a nil error only when no record exists.
+	Lookup(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, bool, error)
+	// PurgeIdle removes chatID when it is still record and that record, read under the record lock, says it may go;
+	// see chat.Store.PurgeIdle.
+	PurgeIdle(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID, cutoff time.Time) (PurgeVerdict, error)
 }
 
 // Service runs purge passes over a store.
 type Service struct {
 	store   StoreAccess
-	onPurge func(chatID marotte.ChatID, sessionChain []string)
+	onPurge func(chatID marotte.ChatID, record marotte.RecordID, sessionChain []string)
 }
 
-// New creates a Service. onPurge receives every chat a pass removed with its session chain, after the record lock
-// is released; it must not be nil.
-func New(store StoreAccess, onPurge func(chatID marotte.ChatID, sessionChain []string)) *Service {
+// New creates a Service. onPurge receives every chat a pass removed with the record removed and its session chain,
+// after the record lock is released; it must not be nil.
+func New(store StoreAccess, onPurge func(chatID marotte.ChatID, record marotte.RecordID, sessionChain []string)) *Service {
 	return &Service{store: store, onPurge: onPurge}
 }

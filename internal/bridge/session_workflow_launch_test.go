@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // workflowLaunchScript is a fake kiro-cli whose door result offers workflowLaunch at $WL_OFFERED (no option when
@@ -54,7 +55,7 @@ func openWorkflowLaunchSession(t *testing.T, offered string, confirm bool, opts 
 	if err := os.WriteFile(scriptPath, []byte(workflowLaunchScript), 0o755); err != nil {
 		t.Fatalf("write fake script: %v", err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetVar(t, "HOME", t.TempDir())
 	capture = filepath.Join(t.TempDir(), "rpc.jsonl")
 	t.Setenv("RPC_CAPTURE", capture)
 	t.Setenv("WL_OFFERED", offered)

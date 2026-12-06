@@ -2,6 +2,24 @@
 // are not, because a turn's entries carry per-entry and per-lane streaming signals
 // (store-signals.ts) that are finer-grained than a per-chat version signal.
 
+import {
+  drawGap,
+  forgetChat,
+  forgetRow,
+  gapCount,
+  isLive,
+  latched,
+  noteHandshake,
+  notePage,
+  noteRevision,
+  noteThinking,
+  owed,
+  owedChats,
+  statementStamp,
+  thinkingBefore as latchedBefore,
+  thinkingOf,
+  thinkingOlderThan as latchOlderThan,
+} from "./turn-liveness.js";
 import type {
   Session,
   ChatHeader,
@@ -18,7 +36,7 @@ import type {
   ToolStatus,
 } from "./types.js";
 // From the generated wire rather than turns.ts, for one spelling of the enum.
-import type { RefusalInfo, RunView, TurnOutcome } from "./wire/types.gen.js";
+import type { BusyChat, LiveRev, RefusalInfo, RunView, TurnOutcome } from "./wire/types.gen.js";
 import type { ClassifiedRunStatus } from "./run-status.js";
 // turns.ts is a pure leaf that reaches nothing here, so this edge is one-way.
 import { IDLE_RUN, newerRun, runLive } from "./run-order.js";
@@ -288,7 +306,22 @@ function repaintOnRunLive(chatID: string, before: RunView | undefined): void {
 }
 
 export function setSessions(v: Session[]): void {
-  sessions.setAll(v);
+  const kept = new Set(v.map((s) => s.id));
+  const held = new Set(sessions.ids.peek());
+  batch(() => {
+    for (const id of held) {
+      if (!kept.has(id)) {
+        // A row that leaves takes its latch; what the server said of the chat stays until its delete.
+        forgetRow(id);
+      }
+    }
+    sessions.setAll(v);
+  });
+  for (const id of kept) {
+    if (!held.has(id)) {
+      rereadIfOwed(id);
+    }
+  }
 }
 
 export function setActive(id: string): void {
@@ -352,7 +385,7 @@ function evictable(s: Session, now: number): boolean {
   if (s.id === activeId.peek() || s.id === paintedId.peek()) {
     return false; // the reader's chat, or the mounted one
   }
-  if (s.thinking) {
+  if (latched(s.id)) {
     return false; // busy: a live turn is streaming into this window
   }
   const at = lastActivity.get(s.id);
@@ -453,8 +486,14 @@ export function transcriptStale(s: Session): boolean {
   return s.residency !== "loaded" || viewStale("chat", s.id);
 }
 
+/** Whether `id`'s `thinking` is latched, untracked. */
 export function isThinking(id: string): boolean {
-  return get(id)?.thinking ?? false;
+  return latched(id);
+}
+
+/** Whether `id`'s `thinking` is latched; a tracked read. */
+export function watchThinking(id: string): boolean {
+  return thinkingOf(id);
 }
 
 /** Is a turn RUNNING as every mid-turn gate reads it: the server's run order has a live turn at its
@@ -506,20 +545,17 @@ export function isEmptyChat(s: Session | undefined): boolean {
   return s === undefined || (s.turn_count === 0 && s.turn_order.length === 0);
 }
 
-export function setThinking(id: string, v: boolean): void {
-  if (get(id) === undefined) {
+/** Write the chat's `thinking`, stamped `at` (`turn-liveness.ts` `noteThinking`); a change of value also resets
+ *  the working label on a clear, and on a latch clears the declared status and a `/drop`'s waiver. */
+export function setThinking(id: string, v: boolean, at = statementStamp()): void {
+  if (get(id) === undefined || !noteThinking(id, v, at)) {
     return;
   }
   stampActivity(id);
   sessions.update(id, (s) => {
-    const next: Session = {
-      ...s,
-      thinking: v,
-      working_label: v ? s.working_label : "Thinking",
-    };
+    const next: Session = { ...s, working_label: v ? s.working_label : "Thinking" };
     if (v) {
       delete next.agent_status;
-      delete next.turn_open;
       delete next.turn_dropped;
     }
     return next;
@@ -528,41 +564,89 @@ export function setThinking(id: string, v: boolean): void {
   scheduleMessages(id, "fact");
 }
 
-/** Record the server's statement about whether this chat has a turn of its OWN open. Written
- *  from the single-chat GET's `live` field (newest page only) and by the handler that settles a
- *  chat's turn; see `types.ts` `Session.turn_open`. */
-export function setTurnOpen(id: string, open: boolean): void {
-  const s = get(id);
-  if (s === undefined || s.turn_open === open) {
-    return; // no-op: do not churn the session signal on a repeated statement
+/** The newest page's `live` at `rev`, from a GET that started at gap count `gap` (`turn-liveness.ts` `notePage`). */
+export function setTurnOpen(id: string, open: boolean, rev: LiveRev, gap: number): void {
+  if (get(id) === undefined) {
+    return;
   }
-  sessions.update(id, (prev) => ({ ...prev, turn_open: open }));
+  notePage(id, open, rev, gap);
   // Transcript fact: it feeds `turnLive`, which is the projection's liveness input.
   scheduleMessages(id, "fact");
 }
 
-/** Does this row's own state say NOTHING about liveness? A boot-snapshot hint carries neither
- *  input, so its `turn_open: false` is a guess rather than a statement. `loadList`'s row rebuild
- *  is what drops the term (types.ts `Session.provisional`), so a boot whose chat-list GET fails
- *  keeps it and that turn reads `running` until the next list. */
-function statesNoLiveness(s: Session): boolean {
-  return s.provisional === true;
-}
-
-function hasOpenTurn(s: Session): boolean {
-  for (const state of s.turns.values()) {
-    if (state.closeAt === undefined) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/** Is a turn RUNNING on this chat? DERIVED, NEVER LATCHED. `thinking` IS NOT AN INPUT: it may
- *  never outrank an open turn, so folding it in here would put a latch back under the
- *  derivation. */
+/** Is a turn of the chat's OWN running? The server's highest-revision statement (`turn-liveness.ts`), read idle
+ *  while a gap leaves it owed. `thinking` IS NOT AN INPUT: it may never outrank the server's statement. */
 export function turnLive(s: Session): boolean {
-  return hasOpenTurn(s) || s.turn_open === true || statesNoLiveness(s);
+  return isLive(s.id);
+}
+
+/** Whether a Bot's own turn is in flight, for its sidebar row: the same statement the chat dot reads. A tracked read. */
+export function botTurnLive(s: Session): boolean {
+  return isLive(s.id);
+}
+
+/** Whether a gap left `id`'s own turn owed a restatement; a tracked read. */
+export function livenessOwed(id: string): boolean {
+  return owed(id);
+}
+
+/** The gap count a page GET records at its start. */
+export function livenessGap(): number {
+  return gapCount();
+}
+
+/** A `turn_opened` frame: busy at `rev`. A log-only carrier (a rewind's) carries no revision and states nothing. */
+export function stateTurnOpened(id: string, rev: LiveRev | undefined): void {
+  if (rev !== undefined) {
+    noteRevision(id, true, rev);
+  }
+}
+
+/** A `turn_idle` frame: idle at `rev`. */
+export function stateTurnIdle(id: string, rev: LiveRev): void {
+  noteRevision(id, false, rev);
+}
+
+/** A `connected` frame's handshake (`turn-liveness.ts` `noteHandshake`), over every row the store holds. */
+export function stateHandshake(stated: boolean, busy: readonly BusyChat[], busyRev: LiveRev): void {
+  noteHandshake(stated, busy, busyRev, rowIDs());
+}
+
+/** A gap in this tab's frame delivery at `at` (now when omitted): every chat is owed. Answers the latch's void line. */
+export function drawLivenessGap(at?: number): number {
+  return drawGap(rowIDs(), at);
+}
+
+function rowIDs(): readonly string[] {
+  return sessions.ids.peek();
+}
+
+/** Whether `id`'s `thinking` is latched and older than `line`. */
+export function thinkingBefore(id: string, line: number): boolean {
+  return latchedBefore(id, line);
+}
+
+/** `id` was deleted: no later row of the id inherits what was said of it. */
+export function forgetLiveness(id: string): void {
+  forgetChat(id);
+}
+
+/** Whether a newest page stamped `at` may clear `id`'s `thinking`: no newer statement latched it. */
+export function thinkingOlderThan(id: string, at: number): boolean {
+  return latchOlderThan(id, at);
+}
+
+/** The re-read an owed chat's row owes when it is inserted, injected because this module never fetches. */
+let rereadOwed: ((chatID: string) => void) | undefined;
+
+export function registerOwedReread(fn: (chatID: string) => void): void {
+  rereadOwed = fn;
+}
+
+function rereadIfOwed(id: string): void {
+  if (owedChats().includes(id)) {
+    rereadOwed?.(id);
+  }
 }
 
 /** Which chat's log holds this turn, or "" when no resident window does. The digest's
@@ -915,7 +999,6 @@ export function upsertHeader(h: ChatHeader): void {
     turn_order: [],
     // A header carries no window, so this is the DERIVATION and not an answer.
     has_more: derivedHasMore(h.turn_count, 0),
-    thinking: false,
     working_label: "Thinking",
     // The row is REBUILT from the header rather than spread from `s`, so a conditional spread IS a
     // replace here: nothing carries over because nothing is there.
@@ -927,6 +1010,7 @@ export function upsertHeader(h: ChatHeader): void {
     s.compaction_watermark = h.compaction_watermark;
   }
   sessions.prepend([s]);
+  rereadIfOwed(h.id);
 }
 
 export function setCurrentMode(id: string, modeID: string): void {
@@ -955,6 +1039,7 @@ export function removeChat(id: string): void {
       return;
     }
     sessions.remove(id);
+    forgetRow(id);
     clearLiveTurnFacts(id);
     // Every signal the chat's window minted: the renderer's own dispose only reaches rows a
     // reconcile removes, and a background chat's never see one.
@@ -1129,7 +1214,6 @@ export function appendEntry(chatID: string, entry: Entry): void {
   noteResidentMutation(s);
   state.entries.push(entry);
   if (entry.kind === "turn_close") {
-    // The one cached lookup: `closeOf` and `hasOpenTurn` read this rather than scanning.
     state.closeAt = entry.seq;
   }
   if (entry.kind === "steer") {

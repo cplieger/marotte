@@ -13,15 +13,25 @@ export interface SidebarSection {
   readonly list: HTMLElement;
   readonly foldedByDefault: boolean;
   /** The count's word for a screen reader, made plural by an `s`. */
-  readonly noun: "tab" | "chat" | "run";
+  readonly noun: "tab" | "chat" | "run" | "Bot";
   /** What an empty section hides: the whole section, or only its header. */
   readonly emptyHides: "section" | "header";
 }
 
-/** What a header shows; `dot` is the first hidden row state, with the words it is described by. */
+/** What a header shows; `dot` is the first hidden row state, with the words it is described by.
+ *  `count` is every row; `others` counts the rows of another kind than the section's noun apart. */
 export interface SectionHeaderView {
   readonly count: number;
   readonly dot: { readonly status: string; readonly phrase: string } | null;
+  readonly others?: readonly { readonly noun: SidebarSection["noun"]; readonly count: number }[];
+}
+
+/** "4 chats and 1 Bot": each kind's count, the section's noun first, a kind with none left out. */
+function countWords(s: SidebarSection, view: SectionHeaderView): string {
+  const others = (view.others ?? []).filter((o) => o.count > 0);
+  const own = view.count - others.reduce((n, o) => n + o.count, 0);
+  const kinds = own > 0 || others.length === 0 ? [{ noun: s.noun, count: own }, ...others] : others;
+  return kinds.map((k) => `${String(k.count)} ${k.noun}${k.count === 1 ? "" : "s"}`).join(" and ");
 }
 
 const bound = new WeakSet<HTMLElement>();
@@ -96,7 +106,7 @@ export function paintSectionHeader(s: SidebarSection, view: SectionHeaderView): 
   toggle.setAttribute("aria-expanded", String(!folded));
   s.list.toggleAttribute("data-folded", folded);
   setText(toggle.querySelector(".side-section-count"), String(view.count));
-  const words = `${String(view.count)} ${s.noun}${view.count === 1 ? "" : "s"}`;
+  const words = countWords(s, view);
   setText(
     toggle.querySelector(".sr-only"),
     view.dot === null ? words : `${words}, one ${view.dot.phrase}`,
