@@ -199,6 +199,14 @@ describe("mounting", () => {
     expect(frames()[0]?.getAttribute("src")).toBe("/preview/tok2/index.html");
   });
 
+  it("mounts nothing when shown after the user left the web view", async () => {
+    kind.value = "chat";
+    showWebTab("/workspace/demo/index.html");
+    await flush();
+    expect(frames()).toHaveLength(0);
+    expect(grantCalls()).toBe(0);
+  });
+
   it("mounts nothing when the grant lands after leaving the web view", async () => {
     grants.hold = true;
     showWebTab("/workspace/demo/index.html");

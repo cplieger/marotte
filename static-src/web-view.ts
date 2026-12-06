@@ -93,9 +93,14 @@ function basename(path: string): string {
 }
 
 /** Shows the preview for `path`, mounting it when it has no document. Runs on
- *  every activation, so it never reloads a document already on screen. */
+ *  every activation, so it never reloads a document already on screen. A call
+ *  that lands after the user left the web view mounts nothing: no onLeave
+ *  would follow to unload it. */
 export function showWebTab(path: string): void {
   ensureInit();
+  if (getActiveTabKind() !== "web") {
+    return;
+  }
   const tab = tabs.get(path) ?? createTab(path);
   const prev = shownTab();
   if (prev !== undefined && prev !== tab) {
@@ -267,9 +272,9 @@ async function load(tab: WebTab): Promise<void> {
   }, LOADING_DELAY_MS);
   const outcome = await grantPreview.dispatch(tab.path);
   clearTimeout(slow);
-  // Hiding the tab or leaving the view bumps loadSeq, so an outcome that gets
-  // past this belongs to the tab on screen.
-  if (tab.loadSeq !== seq || tabs.get(tab.path) !== tab) {
+  // Hiding, leaving and releasing the tab all bump loadSeq, so an outcome that
+  // gets past this belongs to the tab on screen.
+  if (tab.loadSeq !== seq) {
     return;
   }
   if (outcome === null) {
