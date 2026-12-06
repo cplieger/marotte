@@ -23,8 +23,8 @@ func TestBuffer_KeepsEverythingUnderCap(t *testing.T) {
 	if b.Truncated() {
 		t.Errorf("Truncated() = true, want false (under cap)")
 	}
-	if b.Len() != 5 {
-		t.Errorf("Len() = %d, want 5", b.Len())
+	if len(b.Bytes()) != 5 {
+		t.Errorf("len(Bytes()) = %d, want 5", len(b.Bytes()))
 	}
 }
 
@@ -59,7 +59,7 @@ func TestBuffer_NonPositiveCapKeepsNothingAndStillReportsFullWrite(t *testing.T)
 		if n != 8 {
 			t.Errorf("NewBuffer(%d).Write(%q) n = %d, want 8", limit, "overflow", n)
 		}
-		if b.Len() != 0 {
+		if len(b.Bytes()) != 0 {
 			t.Errorf("NewBuffer(%d) kept %q, want nothing", limit, b.String())
 		}
 		if !b.Truncated() {
@@ -75,8 +75,8 @@ func TestBuffer_ZeroValueKeepsNothing(t *testing.T) {
 	if n != 1 || err != nil {
 		t.Errorf("zero-value Write = (%d, %v), want (1, nil)", n, err)
 	}
-	if b.Len() != 0 || !b.Truncated() {
-		t.Errorf("zero-value kept %d bytes, Truncated=%v; want 0, true", b.Len(), b.Truncated())
+	if len(b.Bytes()) != 0 || !b.Truncated() {
+		t.Errorf("zero-value kept %d bytes, Truncated=%v; want 0, true", len(b.Bytes()), b.Truncated())
 	}
 }
 
@@ -101,8 +101,8 @@ func TestBuffer_SequentialWritesAcrossCap(t *testing.T) {
 	if b.String() != "abcde" {
 		t.Errorf("String() = %q, want %q (cap=5, rest dropped)", b.String(), "abcde")
 	}
-	if b.Len() != 5 {
-		t.Errorf("Len() = %d, want 5 (never grows past the cap)", b.Len())
+	if len(b.Bytes()) != 5 {
+		t.Errorf("len(Bytes()) = %d, want 5 (never grows past the cap)", len(b.Bytes()))
 	}
 	if !b.Truncated() {
 		t.Errorf("Truncated() = false, want true")
@@ -166,8 +166,8 @@ func TestBuffer_ReachedCapIsNotACommandFailure(t *testing.T) {
 			if b.Truncated() != tc.wantTruncated {
 				t.Errorf("Truncated() = %v, want %v", b.Truncated(), tc.wantTruncated)
 			}
-			if b.Len() != tc.wantLen {
-				t.Errorf("Len() = %d, want %d", b.Len(), tc.wantLen)
+			if len(b.Bytes()) != tc.wantLen {
+				t.Errorf("len(Bytes()) = %d, want %d", len(b.Bytes()), tc.wantLen)
 			}
 		})
 	}
@@ -215,16 +215,16 @@ func FuzzBufferNeverExceedsItsCap(f *testing.F) {
 		if n != len(p) {
 			t.Fatalf("Write returned %d, want len(p)=%d", n, len(p))
 		}
-		if b.Len() > max(limit, 0) {
-			t.Fatalf("kept %d bytes, cap was %d", b.Len(), limit)
+		if len(b.Bytes()) > max(limit, 0) {
+			t.Fatalf("kept %d bytes, cap was %d", len(b.Bytes()), limit)
 		}
 		// Truncated is exactly "some byte was dropped".
-		if want := b.Len() < len(p); b.Truncated() != want {
+		if want := len(b.Bytes()) < len(p); b.Truncated() != want {
 			t.Fatalf("Truncated() = %v, want %v (kept %d of %d)",
-				b.Truncated(), want, b.Len(), len(p))
+				b.Truncated(), want, len(b.Bytes()), len(p))
 		}
-		if string(b.Bytes()) != string(p[:b.Len()]) {
-			t.Fatalf("kept %q, want the prefix %q", b.Bytes(), p[:b.Len()])
+		if string(b.Bytes()) != string(p[:len(b.Bytes())]) {
+			t.Fatalf("kept %q, want the prefix %q", b.Bytes(), p[:len(b.Bytes())])
 		}
 	})
 }
@@ -267,21 +267,21 @@ func FuzzBufferAccumulatesAcrossWrites(f *testing.F) {
 			if n != len(chunk) {
 				t.Fatalf("Write #%d returned %d, want len=%d", i, n, len(chunk))
 			}
-			if b.Len() > max(limit, 0) {
-				t.Fatalf("after Write #%d the buffer holds %d bytes, cap was %d", i, b.Len(), limit)
+			if len(b.Bytes()) > max(limit, 0) {
+				t.Fatalf("after Write #%d the buffer holds %d bytes, cap was %d", i, len(b.Bytes()), limit)
 			}
 		}
 
 		offered := len(first) + len(second)
-		if want := b.Len() < offered; b.Truncated() != want {
+		if want := len(b.Bytes()) < offered; b.Truncated() != want {
 			t.Fatalf("Truncated() = %v, want %v (kept %d of %d offered)",
-				b.Truncated(), want, b.Len(), offered)
+				b.Truncated(), want, len(b.Bytes()), offered)
 		}
 		// The kept bytes are the PREFIX of the concatenation, so a straddling
 		// write cannot lose the front of the stream or reorder it.
 		whole := string(first) + string(second)
-		if got := string(b.Bytes()); got != whole[:b.Len()] {
-			t.Fatalf("kept %q, want the prefix %q", got, whole[:b.Len()])
+		if got := string(b.Bytes()); got != whole[:len(b.Bytes())] {
+			t.Fatalf("kept %q, want the prefix %q", got, whole[:len(b.Bytes())])
 		}
 	})
 }

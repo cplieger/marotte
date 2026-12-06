@@ -48,9 +48,6 @@ func (b *Buffer) Bytes() []byte { return b.data }
 // String returns the captured prefix as a string.
 func (b *Buffer) String() string { return string(b.data) }
 
-// Len returns how many bytes were captured, which is at most the limit.
-func (b *Buffer) Len() int { return len(b.data) }
-
 // Truncated reports whether any byte written to the Buffer was dropped, so a
 // caller can label the output it captured as partial. It is the only channel
 // for that fact: Write cannot signal it without breaking the os/exec contract
