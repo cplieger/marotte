@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,8 +49,7 @@ func (s *Store) remove(chatID marotte.ChatID) (string, error) {
 	// has no business staying findable.
 	s.index.drop(chatID)
 	s.bots.drop(chatID)
-	//nolint:gosec,nolintlint // G703: dir is pathFor's join over a validated chat id
-	if _, err := os.Stat(filepath.Join(dir, headerFileName)); err != nil {
+	if err := headerStat(filepath.Join(dir, headerFileName)); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			// A directory with no header is not a chat; sweep whatever is there.
 			_ = os.RemoveAll(dir) //nolint:gosec,nolintlint // G703: as above
@@ -110,33 +110,46 @@ func (s *Store) DepartedName(chatID marotte.ChatID) (string, bool) {
 	return t.name, ok
 }
 
-// Presence is what the store can say about a chat id's record.
+// Presence is what PublishIfPresent's header load said about a chat id's record.
 type Presence int
 
 const (
 	// PresenceAbsent is a record that does not exist: never written, removed, or deleted within
 	// tombstoneTTL.
 	PresenceAbsent Presence = iota
-	// PresencePresent is a header that exists (Presence) or loads (PublishIfPresent).
+	// PresencePresent is a header that loads.
 	PresencePresent
-	// PresenceUnreadable is a header the store could not stat, or for PublishIfPresent could not load: a storage
-	// fault, not an absence.
+	// PresenceUnreadable is a header the store could not load: a storage fault, not an absence.
 	PresenceUnreadable
 )
 
-// Presence reports chatID's record. It takes NO per-chat mutex (a stat and the tombstone set's
-// own lock), so the digest resolver can ask it without parking behind a Mutate's header rewrite.
-func (s *Store) Presence(chatID marotte.ChatID) Presence {
-	if _, err := s.pathFor(chatID); err != nil || s.isTombstoned(chatID) {
-		return PresenceAbsent
+// ChatGone reports whether chatID's record is proven absent: never written, removed, or deleted within
+// tombstoneTTL. A header that stats answers false without the chat's lock, so the digest does not park
+// behind a Mutate's fsync; absence is proven only under the lock, which a create holds from its mkdir to
+// its first header rename. A header that cannot be stat'ed, or a cancelled ctx, is an error: unknown.
+func (s *Store) ChatGone(ctx context.Context, chatID marotte.ChatID) (bool, error) {
+	if _, err := s.pathFor(chatID); err != nil {
+		return true, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if s.headerErr(chatID) == nil && !s.isTombstoned(chatID) {
+		return false, nil
+	}
+	m := s.lock(chatID)
+	m.Lock()
+	defer m.Unlock()
+	if s.isTombstoned(chatID) {
+		return true, nil
 	}
 	switch err := s.headerErr(chatID); {
 	case err == nil:
-		return PresencePresent
+		return false, nil
 	case errors.Is(err, os.ErrNotExist):
-		return PresenceAbsent
+		return true, nil
 	default:
-		return PresenceUnreadable
+		return false, err
 	}
 }
 
@@ -176,9 +189,25 @@ func (s *Store) headerErr(chatID marotte.ChatID) error {
 	if err != nil {
 		return err
 	}
-	//nolint:gosec,nolintlint // G703: the path is <root>/<id>/... over an id a door already admitted (ids.ValidChatID for a chat, runLog.dir for a run)
-	_, err = os.Stat(filepath.Join(dir, headerFileName))
-	return err
+	return headerStat(filepath.Join(dir, headerFileName))
+}
+
+// errHeaderNotRegular is a chat.json that is a symlink, directory or device: the no-follow header read refuses it,
+// so it is a fault here too, never an absence (a dangling symlink's ENOENT names its target, not the header).
+var errHeaderNotRegular = errors.New("chat header is not a regular file")
+
+// headerStat classifies the header at path without following a symlink, as openChatFile reads it: nil when a regular
+// file, os.ErrNotExist only when nothing is at path, else the fault.
+func headerStat(path string) error {
+	//nolint:gosec,nolintlint // G703: the path is <root>/<id>/chat.json over an id a door already admitted
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%w: %s is %s", errHeaderNotRegular, path, fi.Mode().Type())
+	}
+	return nil
 }
 
 // pathFor is the chat's DIRECTORY.

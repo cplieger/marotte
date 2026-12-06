@@ -22,11 +22,11 @@ type scannedRow struct {
 }
 
 // readHeadersParallel reads chat headers concurrently (8 workers). skipped names every chat that exists and was not
-// read: a read failure, or a slot the fan-out never visited. No per-chat lock: reads are read-only and writes are
-// atomic renames.
-func readHeadersParallel(ctx context.Context, valid []chatEntry) (rows []scannedRow, skipped []marotte.ChatID) {
+// read: a read failure, or a slot the fan-out never visited. vanished holds every header that read ENOENT, which only
+// the chat's lock can prove absent. No per-chat lock here: writes are atomic renames.
+func readHeadersParallel(ctx context.Context, valid []chatEntry) (rows []scannedRow, vanished []chatEntry, skipped []marotte.ChatID) {
 	if len(valid) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	const maxWorkers = 8
 	type result struct {
@@ -42,8 +42,7 @@ func readHeadersParallel(ctx context.Context, valid []chatEntry) (rows []scanned
 		results[idx].visited = true
 		c, err := NewEntryHeader(ce.path).Read(ctx)
 		if err != nil {
-			// ENOENT is a concurrent delete; anything else leaves an existing chat missing, which a keep-list caller must not
-			// read as complete.
+			// Anything but ENOENT leaves an existing chat missing, which a keep-list caller must not read as complete.
 			if !errors.Is(err, os.ErrNotExist) {
 				slog.Warn("chat: skipping unreadable file",
 					"chat_id", ce.id, "error", err)
@@ -60,11 +59,13 @@ func readHeadersParallel(ctx context.Context, valid []chatEntry) (rows []scanned
 		switch {
 		case results[i].ok:
 			rows = append(rows, results[i].row)
-		case results[i].lost || !results[i].visited:
+		case results[i].visited && !results[i].lost:
+			vanished = append(vanished, valid[i])
+		default:
 			// An unvisited slot is a chat the scan never read: a truncated scan marked complete would let the session
 			// reaper delete the KAS sessions of every chat it missed.
 			skipped = append(skipped, marotte.ChatID(valid[i].id))
 		}
 	}
-	return rows, skipped
+	return rows, vanished, skipped
 }

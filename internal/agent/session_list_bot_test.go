@@ -30,7 +30,11 @@ func seedClosedBot(t *testing.T, cs *testChatStore, id marotte.ChatID, name stri
 
 func headerOf(t *testing.T, cs *testChatStore, id string) marotte.ChatHeader {
 	t.Helper()
-	for _, h := range cs.List(t.Context()) {
+	headers, err := cs.List(t.Context())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	for _, h := range headers {
 		if h.ID == id {
 			return h
 		}

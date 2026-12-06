@@ -199,7 +199,7 @@ func pickOnGet(t *testing.T, h *Runtime, cs *testChatStore, chatID marotte.ChatI
 		if n++; n < nth {
 			return
 		}
-		cs.onGet.Store(nil)
+		cs.onLookup.Store(nil)
 		pick := func() {
 			defer close(picked)
 			pickProfile(t, h, chatID, to)
@@ -211,7 +211,7 @@ func pickOnGet(t *testing.T, h *Runtime, cs *testChatStore, chatID marotte.ChatI
 		h.coord.parkedProfiles.mu.Unlock()
 		pick()
 	}
-	cs.onGet.Store(&hook)
+	cs.onLookup.Store(&hook)
 	return picked
 }
 
@@ -312,7 +312,7 @@ func TestMoveChatProfile_WritesOnlyThatChatsHeader(t *testing.T) {
 		t.Fatalf("MoveChatProfile = found %v, changed %v, %v; want a found, changed chat", found, changed, err)
 	}
 	for id, want := range map[marotte.ChatID]string{"c1": policyfile.ProfileReadOnly, "c2": policyfile.ProfileTrusted} {
-		if rec, _ := cs.Get(t.Context(), id); rec.SecurityProfile != want {
+		if rec, _, _ := cs.Lookup(t.Context(), id); rec.SecurityProfile != want {
 			t.Errorf("%s security_profile = %q, want %q", id, rec.SecurityProfile, want)
 		}
 	}
@@ -346,7 +346,7 @@ func TestMoveChatProfile_AnUnknownChatIsNotCreated(t *testing.T) {
 	if err != nil || found || changed {
 		t.Errorf("MoveChatProfile = found %v, changed %v, %v; want not found", found, changed, err)
 	}
-	if _, ok := cs.Get(t.Context(), "nope"); ok {
+	if _, ok, _ := cs.Lookup(t.Context(), "nope"); ok {
 		t.Error("the move created the chat")
 	}
 }

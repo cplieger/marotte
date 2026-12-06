@@ -31,7 +31,7 @@ func forkFrom(t *testing.T, bot *marotte.Bot) (map[string]any, *marotte.Chat) {
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 	}
-	c, ok := store.Get(t.Context(), "c-tangent")
+	c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 	if !ok {
 		t.Fatal("the tangent chat was not created")
 	}

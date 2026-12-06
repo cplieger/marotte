@@ -192,8 +192,8 @@ func (d *baseDeps) Broadcast(ctx context.Context, evt marotte.ServerEvent) {
 	}
 }
 
-func (d *baseDeps) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
-	return d.store.Get(ctx, id)
+func (d *baseDeps) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
+	return d.store.Lookup(ctx, id)
 }
 
 func (d *baseDeps) Mutate(ctx context.Context, id marotte.ChatID, fn func(*marotte.Chat, bool) bool) (string, error) {

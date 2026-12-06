@@ -7,12 +7,15 @@ package server
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"io"
 	"net/http"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/httpreply"
 )
 
@@ -32,6 +35,17 @@ const idempotencyMaxEntries = 10_000
 // idempotencyMaxBody caps the response body buffered for replay; a larger response is
 // written through but not cached.
 const idempotencyMaxBody = 1 << 20
+
+// idempotencyMaxFingerprint caps the request body read to fingerprint it; a larger request skips dedup, as a
+// missing key does.
+const idempotencyMaxFingerprint = 32 << 20
+
+// fingerprintedPath is the one route whose key is checked against the request it was first used with: a command's
+// body names what it does. Every other route replays by key alone, an upload of any size included.
+const fingerprintedPath = "/api/command"
+
+// codeKeyReused is the 422 code for a key retried with another request (IETF Idempotency-Key draft 07 §2.7).
+const codeKeyReused = "idempotency_key_reused"
 
 // Keys are opaque and may contain '/', ':', '->' and spaces.
 const maxIdempotencyKeyBytes = 256
@@ -70,12 +84,14 @@ func idempotencyCompositeKey(method, path, key string) string {
 
 // An in-flight slot (inflight = true) marks a request currently executing under the key; a
 // completed slot carries the captured response for replay until ts+ttl.
+// fingerprint is the request the key was first used with.
 type idempotencyEntry struct {
-	ts       time.Time
-	ct       string
-	body     []byte
-	status   int
-	inflight bool
+	ts          time.Time
+	ct          string
+	body        []byte
+	status      int
+	fingerprint [sha256.Size]byte
+	inflight    bool
 }
 
 // idempotencyCache deduplicates REST mutations by composite key, never holding its lock
@@ -134,14 +150,12 @@ func (c *idempotencyCache) sweep(now time.Time) {
 	}
 }
 
-// begin atomically transitions the slot for key. It returns either a
-// completed entry to replay, an in-flight signal, or claims the key as
-// in-flight for the caller to run. Exactly one of the three outcomes:
-//   - (entry, false): a fresh completed entry exists → replay it.
+// begin atomically transitions the slot for key. Exactly one of three outcomes:
+//   - (entry, false): a fresh completed entry exists → replay it, or refuse one first used with another request.
 //   - (nil, true):    another request holds the key → 409.
 //   - (nil, false):   key claimed in-flight; caller owns it and must
 //     resolve via complete() or abort().
-func (c *idempotencyCache) begin(key string) (*idempotencyEntry, bool) {
+func (c *idempotencyCache) begin(key string, fp [sha256.Size]byte) (*idempotencyEntry, bool) {
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -157,16 +171,16 @@ func (c *idempotencyCache) begin(key string) (*idempotencyEntry, bool) {
 	if len(c.entries) >= c.maxEntries {
 		c.evictOldestCompletedLocked()
 	}
-	c.entries[key] = &idempotencyEntry{ts: now, inflight: true}
+	c.entries[key] = &idempotencyEntry{ts: now, inflight: true, fingerprint: fp}
 	return nil, false
 }
 
 // complete replaces the in-flight marker with a cached response. The body is copied so the
 // handler's buffer cannot alias it.
-func (c *idempotencyCache) complete(key string, status int, ct string, body []byte) {
+func (c *idempotencyCache) complete(key string, fp [sha256.Size]byte, status int, ct string, body []byte) {
 	cp := slices.Clone(body)
 	c.mu.Lock()
-	c.entries[key] = &idempotencyEntry{ts: time.Now(), status: status, ct: ct, body: cp}
+	c.entries[key] = &idempotencyEntry{ts: time.Now(), status: status, ct: ct, body: cp, fingerprint: fp}
 	c.mu.Unlock()
 }
 
@@ -215,15 +229,14 @@ func (c *idempotencyCache) middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		ck := idempotencyCompositeKey(r.Method, r.URL.Path, key)
-		replay, inflight := c.begin(ck)
-		if replay != nil {
-			writeIdempotentReplay(w, replay)
+		fp, ok := requestFingerprint(r)
+		if !ok {
+			next.ServeHTTP(w, r)
 			return
 		}
-		if inflight {
-			// Genuine retries are sequential, so a true-concurrent duplicate gets 409.
-			httpreply.Conflict(w, "request already in progress")
+		ck := idempotencyCompositeKey(r.Method, r.URL.Path, key)
+		replay, inflight := c.begin(ck, fp)
+		if answered(w, fp, replay, inflight) {
 			return
 		}
 
@@ -240,11 +253,57 @@ func (c *idempotencyCache) middleware(next http.Handler) http.Handler {
 
 		// Cache only deterministic outcomes (<500) within the cap; a 5xx stays retryable, and so does a 429, which asks for the retry.
 		if st := cw.rec.Status(); st < 500 && st != http.StatusTooManyRequests && !cw.overflow {
-			c.complete(ck, st, cw.Header().Get("Content-Type"), cw.buf.Bytes())
+			c.complete(ck, fp, st, cw.Header().Get("Content-Type"), cw.buf.Bytes())
 		} else {
 			c.abort(ck)
 		}
 	})
+}
+
+// answered writes begin's answer when it is not the caller's to run: 422 for a key first used with another request,
+// the replay, or 409 while another request holds the key. False when the caller claimed the key.
+func answered(w http.ResponseWriter, fp [sha256.Size]byte, replay *idempotencyEntry, inflight bool) bool {
+	switch {
+	case replay != nil && replay.fingerprint != fp:
+		httpserver.WriteJSONStatus(w, http.StatusUnprocessableEntity, httpreply.ErrorJSONWithCode(
+			"this Idempotency-Key was already used with a different request", codeKeyReused,
+		))
+	case replay != nil:
+		writeIdempotentReplay(w, replay)
+	case inflight:
+		// Genuine retries are sequential, so a true-concurrent duplicate gets 409.
+		httpreply.Conflict(w, "request already in progress")
+	default:
+		return false
+	}
+	return true
+}
+
+// requestFingerprint is a hash of whether a program or marotte's page sent r (apicaller.Is) and r's body, which it
+// reads and puts back for the handler; the zero fingerprint for any path but fingerprintedPath. False, with the body
+// restored, for a body over idempotencyMaxFingerprint or one that failed to read.
+func requestFingerprint(r *http.Request) ([sha256.Size]byte, bool) {
+	var fp [sha256.Size]byte
+	if r.URL.Path != fingerprintedPath {
+		return fp, true
+	}
+	head, err := io.ReadAll(io.LimitReader(r.Body, idempotencyMaxFingerprint+1))
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head), r.Body), r.Body}
+	if err != nil || len(head) > idempotencyMaxFingerprint {
+		return fp, false
+	}
+	h := sha256.New()
+	if apicaller.Is(r) {
+		h.Write([]byte{1})
+	} else {
+		h.Write([]byte{0})
+	}
+	h.Write(head)
+	copy(fp[:], h.Sum(nil))
+	return fp, true
 }
 
 // writeIdempotentReplay writes a cached response. securityMiddleware already set the baseline

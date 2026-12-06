@@ -369,7 +369,7 @@ func TestEffortDrift_ANewSessionAfterAFailedLoadKeepsTheLevelTheChatRan(t *testi
 		t.Errorf("the fallback session = {SessionID %q, Effort %q}, want a session/new at high",
 			opts.SessionID, opts.Effort)
 	}
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "high" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "high" {
 		t.Errorf("record level after the fallback = %q, want high pinned", c.Effort)
 	}
 }
@@ -404,7 +404,7 @@ func TestEffortDrift_ARefreshedSessionKeepsTheLevelTheChatRan(t *testing.T) {
 		t.Errorf("the refreshed session = {SessionID %q, Effort %q}, want a session/new at high",
 			opts.SessionID, opts.Effort)
 	}
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "high" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "high" {
 		t.Errorf("record level after the refresh = %q, want high pinned", c.Effort)
 	}
 }
@@ -437,7 +437,7 @@ func TestEffortDrift_AResumedSessionKeepsItsOwnLevel(t *testing.T) {
 		t.Fatalf("reopen: %v", openErr)
 	}
 
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "low" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "low" {
 		t.Errorf("record level after the session reported low = %q, want low", c.Effort)
 	}
 	if got := br.lastEffort(); got != "low" {
@@ -491,7 +491,7 @@ func TestHealEffort_AdoptsTheReportedLevelRatherThanTheSeed(t *testing.T) {
 	if got := br.lastEffort(); got != "" {
 		t.Errorf("healed to %q, want no call: the seed is another chat's pick", got)
 	}
-	if c, _ := h.chatStore.Get(t.Context(), "c1"); c.Effort != "high" {
+	if c, _, _ := h.chatStore.Lookup(t.Context(), "c1"); c.Effort != "high" {
 		t.Errorf("record level = %q, want high, the level the session runs", c.Effort)
 	}
 }
@@ -573,7 +573,7 @@ func TestApplyPendingModel_CapsTheSwitchLevelForThinkingOff(t *testing.T) {
 	if got := br.lastEffort(); got != "high" {
 		t.Errorf("the switch asserted %q, want high: m2's thinking is off and high is its top tier below xhigh", got)
 	}
-	if c, _ := cs.Get(t.Context(), "c1"); c.Model != "m2" || c.Effort != "max" {
+	if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Model != "m2" || c.Effort != "max" {
 		t.Errorf("header = {Model %q, Effort %q}, want {m2, max}", c.Model, c.Effort)
 	}
 }
@@ -596,7 +596,7 @@ func TestEffortDrift_AFirstSessionOnADefaultOffModelSendsTheCapAndPinsTheSeed(t 
 		t.Errorf("the first session = {SessionID %q, Effort %q}, want a session/new at high, max capped for thinking off",
 			first.SessionID, first.Effort)
 	}
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "max" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "max" {
 		t.Errorf("record level = %q, want max: the record keeps the uncapped level for thinking on", c.Effort)
 	}
 	crash(t, h)
@@ -695,7 +695,7 @@ func TestModelMove_TheOldModelsTierReachesNoLaterSession(t *testing.T) {
 				t.Errorf("the next session = {SessionID %q, Effort %q}, want a session/new sending no level",
 					opts.SessionID, opts.Effort)
 			}
-			if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "" {
+			if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "" {
 				t.Errorf("record level = %q, want none: high was fake-model's", c.Effort)
 			}
 		})
@@ -720,7 +720,7 @@ func TestPersistNewSessionMetadata_AnotherModelDropsTheOldModelsTier(t *testing.
 		t.Fatalf("persist: %v", err)
 	}
 
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model != "m-default" || c.Effort != "" || c.EffortActive != "" || len(c.EffortLevels) != 0 {
 		t.Errorf("record = {Model %q, Effort %q, EffortActive %q, EffortLevels %v}, want {m-default, none, none, none}",
 			c.Model, c.Effort, c.EffortActive, c.EffortLevels)

@@ -131,6 +131,10 @@ describe("a refused switch reverts with the toast", () => {
       "Could not load this conversation, so you are back on the previous tab.",
     );
     expect(notice?.retry).toBeDefined();
+    // Only a 404 proves the chat gone; a 5xx is a read the server could not finish.
+    expect(vi.mocked(removeChat)).not.toHaveBeenCalled();
+    expect(tabServer.sentOfType("close_tab")).toEqual([]);
+    expect(hasTab("chat", "b")).toBe(true);
 
     fx.chat.page("b");
     notice?.retry?.onClick();

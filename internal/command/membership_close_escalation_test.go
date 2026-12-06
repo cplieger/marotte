@@ -68,7 +68,7 @@ func newEscalationHostOver(store chatStore, tabSet TabSet, retention retentionRe
 			h.teardown.CloseChatState(ctx, chatID, stop)
 		},
 		DeleteChat: func(ctx context.Context, chatID marotte.ChatID, chain []string, _ RunStopCause) {
-			_, exists := store.Get(ctx, chatID)
+			_, exists, _ := store.Lookup(ctx, chatID)
 			h.recordSeen[chatID] = exists
 			h.teardownCtx = append(h.teardownCtx, ctx.Err())
 			h.teardown.DeleteChatStateByChain(ctx, chatID, chain, RunStopTabClosed)
@@ -134,7 +134,7 @@ func TestCloseTab_RetentionOffDeletesTheChatsTheCloseLeftTabless(t *testing.T) {
 	}
 
 	for _, id := range []marotte.ChatID{"c-root", "c-tangent"} {
-		if _, ok := store.Get(t.Context(), id); ok {
+		if _, ok, _ := store.Lookup(t.Context(), id); ok {
 			t.Errorf("chat %q still has a record after a retention-off last-tab close", id)
 		}
 	}
@@ -262,7 +262,7 @@ func TestCloseTab_LeavesAChatWithARemainingTabAlone(t *testing.T) {
 	if len(closed) != 1 {
 		t.Fatalf("closed %d tabs, want 1", len(closed))
 	}
-	if _, ok := store.Get(t.Context(), "c-x"); !ok {
+	if _, ok, _ := store.Lookup(t.Context(), "c-x"); !ok {
 		t.Error("closing one of a chat's two tabs deleted the record; only the LAST tab may")
 	}
 	if len(h.teardown.deletedByChain) != 0 {
@@ -294,7 +294,7 @@ func TestCloseTab_SubtreeWithoutTheChatsTabDeletesNothing(t *testing.T) {
 	if _, _, err = h.mem.closeTab(t.Context(), child.Subject.ID, "op-close", true, nil); err != nil {
 		t.Fatalf("CloseTab = %v", err)
 	}
-	if _, ok := store.Get(t.Context(), "c-a"); !ok {
+	if _, ok, _ := store.Lookup(t.Context(), "c-a"); !ok {
 		t.Error("closing a run child deleted the chat's record")
 	}
 	if len(h.teardown.deletedByChain) != 0 || len(h.teardown.closed) != 0 {
@@ -348,7 +348,7 @@ func TestCloseTab_RetentionDecidesWhetherTheRecordSurvives(t *testing.T) {
 			if len(closed) != 1 {
 				t.Fatalf("closed %d tabs, want 1", len(closed))
 			}
-			if _, ok := store.Get(t.Context(), "c-keep"); !ok {
+			if _, ok, _ := store.Lookup(t.Context(), "c-keep"); !ok {
 				t.Error("a last-tab close deleted the record; this predicate must keep it")
 			}
 			if len(h.teardown.deletedByChain) != 0 {
@@ -396,7 +396,7 @@ func TestCloseTab_RecordDeleteFailureStillAnswersSuccess(t *testing.T) {
 	if len(closed) != 1 || closed[0].ID != opened.Subject.ID {
 		t.Fatalf("closed = %v, want the closed tab's id", closed)
 	}
-	if _, ok := store.Get(t.Context(), "c-stuck"); !ok {
+	if _, ok, _ := store.Lookup(t.Context(), "c-stuck"); !ok {
 		t.Error("the record is gone even though Delete failed")
 	}
 	if open, _ := h.st.List(); len(open) != 0 {
@@ -467,7 +467,7 @@ func TestCloseTab_ClientAbandonedRequestStillRollsForward(t *testing.T) {
 	if reqCtx.Err() == nil {
 		t.Fatal("fixture: the request context was never canceled, so this case proves nothing")
 	}
-	if _, ok := store.Get(t.Context(), "c-gone"); ok {
+	if _, ok, _ := store.Lookup(t.Context(), "c-gone"); ok {
 		t.Error("the record survived: the roll-forward was canceled with the request")
 	}
 	chain, ok := h.teardown.deletedByChain["c-gone"]

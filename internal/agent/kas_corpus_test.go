@@ -539,7 +539,7 @@ func TestKASCorpus_LiveAndReplayAgree(t *testing.T) {
 func storedAs(t *testing.T, cs *testChatStore, e marotte.Entry) marotte.Entry {
 	t.Helper()
 	const scratch marotte.ChatID = "c-restored"
-	if _, ok := cs.Get(t.Context(), scratch); !ok {
+	if _, ok, _ := cs.Lookup(t.Context(), scratch); !ok {
 		seedChat(t, cs, scratch)
 	}
 	open := entryOf(t, e.Turn, 0, marotte.EntryKindTurnOpen, e.Turn, "", marotte.EntryTurnOpen{})

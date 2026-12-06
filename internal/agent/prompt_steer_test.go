@@ -115,7 +115,7 @@ func TestCmdPrompt_ASteeredSendTakenLaterAsATurnLeavesTheComposer(t *testing.T) 
 		t.Fatalf("next turn = %+v, want the unread steer's words", next)
 	}
 	joinInflight(s.h)
-	if c, _ := cs.Get(t.Context(), "c1"); c.Draft != "my next thought" {
+	if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Draft != "my next thought" {
 		t.Errorf("draft = %q, want the user's next words kept", c.Draft)
 	}
 }

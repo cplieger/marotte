@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -99,28 +100,82 @@ func TestResolveDigest_ChatWhoseRecordIsGoneAnswersGone(t *testing.T) {
 	}
 }
 
-// A header the store cannot stat is a fault, not a deletion: a waking device keeps the chat.
-func TestResolveDigest_ChatWhoseHeaderIsUnstattableIsNotGone(t *testing.T) {
+// unstatChat makes chatID's header unstattable without root by putting a file where its directory
+// was (ENOTDIR), and answers the repair that puts the directory back.
+func unstatChat(t *testing.T, cs *testChatStore, chatID marotte.ChatID) (repair func()) {
+	t.Helper()
+	dir := filepath.Join(cs.Dir(), string(chatID))
+	if err := os.Rename(dir, dir+".aside"); err != nil {
+		t.Fatalf("Setup: move the chat directory aside: %v", err)
+	}
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatalf("Setup: file in place of the chat directory: %v", err)
+	}
+	return func() {
+		if err := os.Remove(dir); err != nil {
+			t.Fatalf("repair: remove %s: %v", dir, err)
+		}
+		if err := os.Rename(dir+".aside", dir); err != nil {
+			t.Fatalf("repair: restore %s: %v", dir, err)
+		}
+	}
+}
+
+// A header the store cannot stat is a fault, not a deletion: the digest fails, so a waking device
+// refetches and keeps the chat.
+func TestResolveDigest_ChatWhoseHeaderIsUnstattableFailsTheDigest(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "x"; return true }); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	dir := filepath.Join(cs.Dir(), "c1")
-	if err := os.Rename(dir, dir+".aside"); err != nil {
-		t.Fatalf("Setup: move the chat directory aside: %v", err)
-	}
-	// A file where the directory was: the header's stat fails with ENOTDIR, without root.
-	if err := os.WriteFile(dir, nil, 0o600); err != nil {
-		t.Fatalf("Setup: file in place of the chat directory: %v", err)
-	}
+	defer unstatChat(t, cs, "c1")()
 
-	states, err := h.resolveDigest(t.Context(), []sse.Held{held(subject.KindChat, "c1")})
-	if err != nil {
-		t.Fatalf("resolveDigest: %v", err)
+	if states, err := h.resolveDigest(t.Context(), []sse.Held{held(subject.KindChat, "c1")}); err == nil {
+		t.Errorf("resolveDigest with c1's header unstattable = %+v, nil; want the fault", states)
 	}
-	if st := stateFor(t, states, subject.KindChat, "c1"); st.Status == sse.StatusGone {
-		t.Errorf("chat with an unstattable header = %+v, want not gone", st)
+}
+
+// A live turn whose log cannot be read is an unknown, never a closed turn: the digest fails.
+func TestResolveDigest_LiveTurnWhoseLogIsUnreadFailsTheDigest(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	id, _ := h.stagePromptTurn(t, "c1")
+	repair := unstatChat(t, cs, "c1")
+	states, err := h.resolveDigest(t.Context(), []sse.Held{held(subject.KindLiveTurn, id)})
+	repair()
+	if err == nil {
+		t.Errorf("resolveDigest of an open turn whose log is unread = %+v, nil; want the fault", states)
+	}
+}
+
+// Through the route, an unread verdict answers must_refetch and removes nothing: the client never
+// synthesizes a deletion for a chat it could not check.
+func TestSyncRoute_AnUnreadChatRemovesNothing(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newTestHub()
+	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "x"; return true }); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	defer unstatChat(t, cs, "c1")()
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+
+	rec := httptest.NewRecorder()
+	body := `{"epoch":"` + h.Epoch() + `","subjects":[{"kind":"chat","ref":"c1","version":"1"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/api/sync", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(rec, req)
+	var got struct {
+		Removed     []json.RawMessage `json:"removed"`
+		MustRefetch bool              `json:"must_refetch"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("POST /api/sync = %d %q: %v", rec.Code, rec.Body.String(), err)
+	}
+	if rec.Code != http.StatusOK || !got.MustRefetch || len(got.Removed) != 0 {
+		t.Errorf("POST /api/sync for an unread chat = %d %s, want 200 with must_refetch and nothing removed", rec.Code, rec.Body.String())
 	}
 }
 

@@ -2,7 +2,6 @@ package chat
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 
@@ -37,7 +36,7 @@ func (rt *router) handleToolCall(w http.ResponseWriter, r *http.Request, chatID 
 	}
 	entries, err := rt.store.All(r.Context(), chatID)
 	if err != nil {
-		if errors.Is(err, ErrChatNotFound) {
+		if isAbsence(err) {
 			httpreply.NotFound(w, errMsgChatNotFound)
 			return
 		}

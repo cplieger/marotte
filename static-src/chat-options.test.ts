@@ -18,6 +18,7 @@ const {
   compactDispatch,
   recipesDispatch,
   submitPrompt,
+  submitLabelled,
   sendPromptTo,
   transportSend,
   toastError,
@@ -40,6 +41,7 @@ const {
   compactDispatch: vi.fn(),
   recipesDispatch: vi.fn(),
   submitPrompt: vi.fn(),
+  submitLabelled: vi.fn(),
   sendPromptTo: vi.fn(),
   transportSend: vi.fn(),
   toastError: vi.fn(),
@@ -127,7 +129,7 @@ vi.mock("./actions/runs.js", () => ({
 }));
 // submit.ts alone decides prompt-versus-steer, so the goal row goes through it; the lower
 // senders are mocked so a bypass is observable.
-vi.mock("./submit.js", () => ({ submitPrompt }));
+vi.mock("./submit.js", () => ({ submitPrompt, submitLabelled }));
 vi.mock("./chat-commands.js", () => ({ sendPromptTo }));
 vi.mock("./transport.js", () => ({ send: transportSend, newMessageID: () => "m-1" }));
 // The pills' own selects, by the id the card names them with; role-picker-select.test.ts and
@@ -216,6 +218,7 @@ function rowButton(card: HTMLElement, name: string): HTMLButtonElement {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  submitLabelled.mockResolvedValue("sent");
   activeID = "c-active";
   supervised = false;
   messagingOff = undefined;
@@ -525,7 +528,7 @@ describe("set a goal", () => {
     field(form, "Goal").value = objective;
     field(form, "Max iterations").value = cap;
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    const call = submitPrompt.mock.calls[0] as [string, string] | undefined;
+    const call = submitLabelled.mock.calls[0] as [string, string] | undefined;
     return call?.[1];
   }
 
@@ -535,7 +538,11 @@ describe("set a goal", () => {
     const { card } = await mountMenu();
     const sent = setGoal(card, "make the test suite pass");
     expect(sent).toBe("/goal make the test suite pass");
-    expect(submitPrompt).toHaveBeenCalledWith("c-active", "/goal make the test suite pass");
+    expect(submitLabelled).toHaveBeenCalledWith(
+      "c-active",
+      "/goal make the test suite pass",
+      "/goal make the test suite pass",
+    );
     // No suffix, so KAS's own default applies rather than a number marotte
     // restates. 5 here is the parser's value, read back out of the parser.
     expect(parseGoalCommand(sent as string)).toEqual({
@@ -595,11 +602,13 @@ describe("set a goal", () => {
     expect(openRunView).not.toHaveBeenCalled();
   });
 
-  // Through submit.ts, the one prompt-versus-steer decision and the shared send lifecycle.
-  it("sends through the composer's own send path", async () => {
+  // Labelled, so composer history and rewind treat it as generated; the label is the command, so
+  // the transcript shows what was sent. Typing the same command is still the reader's.
+  it("sends a labelled prompt, never one typed in the composer", async () => {
     const { card } = await mountMenu();
     setGoal(card, "ship it");
-    expect(submitPrompt).toHaveBeenCalledTimes(1);
+    expect(submitLabelled).toHaveBeenCalledTimes(1);
+    expect(submitPrompt).not.toHaveBeenCalled();
     expect(sendPromptTo).not.toHaveBeenCalled();
     expect(transportSend).not.toHaveBeenCalled();
   });
@@ -611,7 +620,7 @@ describe("set a goal", () => {
   ])("refuses a %s objective rather than sending an unparseable command", async (_d, objective) => {
     const { card } = await mountMenu();
     expect(setGoal(card, objective)).toBeUndefined();
-    expect(submitPrompt).not.toHaveBeenCalled();
+    expect(submitLabelled).not.toHaveBeenCalled();
     expect(chatNotice).toHaveBeenCalledWith("c-active", expect.any(String), "error");
   });
 
@@ -620,7 +629,7 @@ describe("set a goal", () => {
     thinking = true;
     const { card } = await mountMenu();
     expect(setGoal(card, "ship it")).toBeUndefined();
-    expect(submitPrompt).not.toHaveBeenCalled();
+    expect(submitLabelled).not.toHaveBeenCalled();
     expect(chatNotice).toHaveBeenCalledWith("c-active", expect.any(String), "error");
   });
 
@@ -628,7 +637,7 @@ describe("set a goal", () => {
     activeID = "";
     const { card } = await mountMenu();
     expect(setGoal(card, "ship it")).toBeUndefined();
-    expect(submitPrompt).not.toHaveBeenCalled();
+    expect(submitLabelled).not.toHaveBeenCalled();
     expect(toastError).toHaveBeenCalledTimes(1);
   });
 
@@ -643,7 +652,7 @@ describe("set a goal", () => {
     for (const btn of Array.from(card.querySelectorAll<HTMLButtonElement>(".chat-opt-btn"))) {
       btn.click();
     }
-    for (const call of submitPrompt.mock.calls as [string, string][]) {
+    for (const call of submitLabelled.mock.calls as [string, string][]) {
       expect(parseGoalCommand(call[1])?.description).not.toBe("clear");
     }
   });
@@ -666,7 +675,183 @@ describe("set a goal", () => {
     field(form, "Goal").value = "ship it";
     activeID = "c-other";
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    expect(submitPrompt).toHaveBeenCalledWith("c-other", "/goal ship it");
+    expect(submitLabelled).toHaveBeenCalledWith("c-other", "/goal ship it", "/goal ship it");
+  });
+});
+
+describe("a refused goal", () => {
+  // The form leaves before the POST settles; a refusal puts it back with what the reader typed.
+  it("brings the form back holding the objective and the cap", async () => {
+    submitLabelled.mockResolvedValueOnce("failed");
+    const { card } = await mountMenu();
+    clickRow(card, "Set a goal");
+    const form = card.querySelector<HTMLFormElement>(".chat-opt-form");
+    if (form === null) {
+      throw new Error("the goal row opened no form");
+    }
+    (form.querySelector('input[aria-label="Goal"]') as HTMLInputElement).value = "ship it";
+    (form.querySelector('input[aria-label="Max iterations"]') as HTMLInputElement).value = "5";
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => {
+      expect(card.querySelector(".chat-opt-form")).not.toBeNull();
+    });
+    const back = card.querySelector<HTMLFormElement>(".chat-opt-form");
+    expect((back?.querySelector('input[aria-label="Goal"]') as HTMLInputElement).value).toBe(
+      "ship it",
+    );
+    expect(
+      (back?.querySelector('input[aria-label="Max iterations"]') as HTMLInputElement).value,
+    ).toBe("5");
+  });
+});
+
+// The card is shared by every chat, so a refusal that lands after a switch must not bring one chat's goal into
+// another's form; it waits for its own chat's next open, and a form already open keeps what it holds.
+describe("a goal refused after a chat switch", () => {
+  async function submitThenSwitch(
+    openInB: boolean,
+  ): Promise<{ card: HTMLElement; refuse: () => void }> {
+    let refuse: () => void = () => undefined;
+    submitLabelled.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          refuse = () => {
+            resolve("failed");
+          };
+        }),
+    );
+    const { card } = await mountMenu();
+    clickRow(card, "Set a goal");
+    const form = card.querySelector<HTMLFormElement>(".chat-opt-form");
+    if (form === null) {
+      throw new Error("the goal row opened no form");
+    }
+    (form.querySelector('input[aria-label="Goal"]') as HTMLInputElement).value = "ship it";
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    activeID = "c-other";
+    if (openInB) {
+      clickRow(card, "Set a goal");
+      (card.querySelector('input[aria-label="Goal"]') as HTMLInputElement).value = "B's goal";
+    }
+    return { card, refuse };
+  }
+
+  it.each([
+    ["closed", false],
+    ["open", true],
+  ])(
+    "keeps A's objective out of B's form when B's form is %s, and gives it back in A",
+    async (_d, openInB) => {
+      const { card, refuse } = await submitThenSwitch(openInB);
+      refuse();
+      await new Promise((r) => setTimeout(r, 0));
+      const goals = [...card.querySelectorAll<HTMLInputElement>('input[aria-label="Goal"]')].map(
+        (i) => i.value,
+      );
+      expect(goals).toEqual(openInB ? ["B's goal"] : []);
+
+      card.querySelector(".chat-opt-form")?.remove();
+      activeID = "c-active";
+      clickRow(card, "Set a goal");
+      expect((card.querySelector('input[aria-label="Goal"]') as HTMLInputElement).value).toBe(
+        "ship it",
+      );
+    },
+  );
+});
+
+// A refusal is kept per submission and a restored form belongs to the chat it was restored for.
+describe("refused goals kept per submission", () => {
+  function fill(card: HTMLElement, goal: string): void {
+    const form = card.querySelector<HTMLFormElement>(".chat-opt-form");
+    if (form === null) {
+      throw new Error("no goal form open");
+    }
+    (form.querySelector('input[aria-label="Goal"]') as HTMLInputElement).value = goal;
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  }
+
+  it("keeps two refusals from one chat, each for its own next open", async () => {
+    const resolvers: (() => void)[] = [];
+    submitLabelled.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(() => {
+            resolve("failed");
+          });
+        }),
+    );
+    try {
+      const { card } = await mountMenu();
+      clickRow(card, "Set a goal");
+      fill(card, "first");
+      clickRow(card, "Set a goal");
+      fill(card, "second");
+      activeID = "c-other";
+      for (const r of resolvers) {
+        r();
+      }
+      await new Promise((r) => setTimeout(r, 0));
+      activeID = "c-active";
+      const opened: string[] = [];
+      for (let i = 0; i < 2; i++) {
+        clickRow(card, "Set a goal");
+        opened.push((card.querySelector('input[aria-label="Goal"]') as HTMLInputElement).value);
+        card.querySelector(".chat-opt-form")?.remove();
+      }
+      expect(opened).toEqual(["first", "second"]);
+    } finally {
+      submitLabelled.mockReset();
+    }
+  });
+
+  // A refusal that can be shown at once still waits its turn: G1 refused while another chat was active comes back
+  // before G2, refused after the return.
+  it("shows the older refusal first when a newer one lands in view", async () => {
+    const resolvers: (() => void)[] = [];
+    submitLabelled.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(() => {
+            resolve("failed");
+          });
+        }),
+    );
+    try {
+      const { card } = await mountMenu();
+      clickRow(card, "Set a goal");
+      fill(card, "first");
+      clickRow(card, "Set a goal");
+      fill(card, "second");
+      activeID = "c-other";
+      resolvers[0]?.();
+      await new Promise((r) => setTimeout(r, 0));
+      activeID = "c-active";
+      resolvers[1]?.();
+      await new Promise((r) => setTimeout(r, 0));
+      const goal = (): string =>
+        (card.querySelector('input[aria-label="Goal"]') as HTMLInputElement | null)?.value ?? "";
+      expect(goal()).toBe("first");
+      card.querySelector(".chat-opt-form")?.remove();
+      clickRow(card, "Set a goal");
+      expect(goal()).toBe("second");
+    } finally {
+      submitLabelled.mockReset();
+    }
+  });
+
+  it("sends a form restored in one chat to that chat after a switch", async () => {
+    submitLabelled.mockResolvedValueOnce("failed");
+    const { card } = await mountMenu();
+    clickRow(card, "Set a goal");
+    fill(card, "ship it");
+    await vi.waitFor(() => {
+      expect(card.querySelector(".chat-opt-form")).not.toBeNull();
+    });
+    activeID = "c-other";
+    submitLabelled.mockResolvedValueOnce("sent");
+    fill(card, "ship it");
+    expect(submitLabelled).toHaveBeenLastCalledWith("c-active", "/goal ship it", "/goal ship it");
   });
 });
 

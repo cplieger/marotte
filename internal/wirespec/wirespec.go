@@ -41,6 +41,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.CodeReference](),
 	wiregen.TypeRef[marotte.RefusalInfo](),
 	wiregen.TypeRef[marotte.Attachment](),
+	wiregen.TypeRef[marotte.PromptPart](),
 	// The turn entry log: the envelope, the open-entry shape and the payloads. No `Payload` suffix.
 	wiregen.TypeRef[marotte.Entry](),
 	wiregen.TypeRef[marotte.OpenEntry](),

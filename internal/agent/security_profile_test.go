@@ -138,7 +138,7 @@ func TestChatDoor_PinsAChatWithNoProfileToTheSettingsProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenBridge: %v", err)
 	}
-	if rec, _ := h.chatStore.Get(t.Context(), "c1"); rec.SecurityProfile != policyfile.ProfileTrusted {
+	if rec, _, _ := h.chatStore.Lookup(t.Context(), "c1"); rec.SecurityProfile != policyfile.ProfileTrusted {
 		t.Errorf("the header's security_profile after the first door = %q, want %q", rec.SecurityProfile, policyfile.ProfileTrusted)
 	}
 	writeSetting(t, configDir, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
@@ -174,7 +174,7 @@ func TestChatDoor_PinsTheDefaultProfileWhileConfigHasNeverRead(t *testing.T) {
 	if got, want := fakeOf(sb).lastSessionOpts().Presets, profilePresets(t, policyfile.DefaultProfile); !slices.Equal(got, want) {
 		t.Fatalf("Setup: the door sent %v, want the default profile's %v", got, want)
 	}
-	if rec, _ := h.chatStore.Get(t.Context(), "c1"); rec.SecurityProfile != policyfile.DefaultProfile {
+	if rec, _, _ := h.chatStore.Lookup(t.Context(), "c1"); rec.SecurityProfile != policyfile.DefaultProfile {
 		t.Errorf("the header's security_profile = %q, want %q, the profile its session opened on", rec.SecurityProfile, policyfile.DefaultProfile)
 	}
 
@@ -183,7 +183,7 @@ func TestChatDoor_PinsTheDefaultProfileWhileConfigHasNeverRead(t *testing.T) {
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("OpenBridge after config.json reads: %v", err)
 	}
-	if rec, _ := h.chatStore.Get(t.Context(), "c1"); rec.SecurityProfile != policyfile.DefaultProfile {
+	if rec, _, _ := h.chatStore.Lookup(t.Context(), "c1"); rec.SecurityProfile != policyfile.DefaultProfile {
 		t.Errorf("a readable guarded config.json moved the header to %q, want it left on %q", rec.SecurityProfile, policyfile.DefaultProfile)
 	}
 }

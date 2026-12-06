@@ -472,8 +472,8 @@ func cmdBotRuleRunNow(ctx context.Context, roles *botRoles, cmd *marotte.ClientC
 	if err := json.Unmarshal(cmd.Payload, &p); err != nil || p.RuleID == "" || p.OpID == "" || !ids.ValidIdent(p.OpID) {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
-	c, ok := roles.chats.Get(ctx, cmd.ChatID)
-	if err := startedBotRefusal(c, ok); err != nil {
+	c, err := readStartedBot(ctx, roles.chats, cmd.ChatID)
+	if err != nil {
 		return nil, err
 	}
 	if c.Bot.ClosedAt != 0 {

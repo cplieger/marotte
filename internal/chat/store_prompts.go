@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -108,6 +109,21 @@ func (sc *promptScan) visitTool(e *marotte.Entry) {
 	}
 }
 
+// HeldSubmission is what the chat's log holds of row's id (Held), against the prompt a turn opened with it or the
+// user steer it became. A chat with no record holds no id: the send that creates it, or refuses a deleted one,
+// answers for it.
+func (s *Store) HeldSubmission(ctx context.Context, chatID marotte.ChatID, row *marotte.QueuedPrompt) (Held, error) {
+	held := heldNone
+	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
+		held = l.words.held(row)
+		return nil
+	})
+	if errors.Is(err, ErrChatNotFound) || errors.Is(err, ErrTombstoned) {
+		return heldNone, nil
+	}
+	return held, err
+}
+
 // PromptReceipt reads what the log holds of promptID. A bind counts on any session: it proves KAS
 // accepted the message, whichever session the chat holds now.
 func (s *Store) PromptReceipt(ctx context.Context, chatID marotte.ChatID, promptID string) (marotte.PromptReceipt, error) {
@@ -211,13 +227,13 @@ func (s *Store) EmptyCompactions(ctx context.Context, chatID marotte.ChatID) (in
 	return n, err
 }
 
-// TurnCount is the header's turn_count; false for a chat with no header.
-func (s *Store) TurnCount(ctx context.Context, chatID marotte.ChatID) (uint64, bool) {
-	c, ok := s.Get(ctx, chatID)
-	if !ok {
-		return 0, false
+// TurnCount is the header's turn_count; found and err as Lookup answers them.
+func (s *Store) TurnCount(ctx context.Context, chatID marotte.ChatID) (n uint64, found bool, err error) {
+	c, found, err := s.Lookup(ctx, chatID)
+	if !found || err != nil {
+		return 0, found, err
 	}
-	return uint64(max(c.TurnCount, 0)), true
+	return uint64(max(c.TurnCount, 0)), true, nil
 }
 
 // False for any other entry.

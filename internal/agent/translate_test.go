@@ -621,7 +621,7 @@ func TestHandleSessionUpdate_AStepsConfigFrameLeavesTheChatsModelAlone(t *testin
 	params := mustJSON(t, map[string]any{"sessionId": stepSID, "update": update})
 	h.handleSessionUpdate(t.Context(), chatID, &marotte.RPCResponse{Params: params})
 
-	c, _ := cs.Get(t.Context(), chatID)
+	c, _, _ := cs.Lookup(t.Context(), chatID)
 	if c.Model != "model-a" {
 		t.Errorf("after a step's config frame Model = %q, want model-a", c.Model)
 	}

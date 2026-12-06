@@ -769,9 +769,9 @@ export function applyResult(ref: string, id: string, result: SendPromptResult): 
     case "full":
       st.busy.add(id);
       break;
+    // The destination chat is gone, not the spec: only the spec endpoint proves the spec absent.
     case "gone":
-      st.gone = true;
-      st.spec = null;
+      st.failure = "The chat to run in no longer exists, so the prompt was not sent";
       break;
     case "closed":
       st.failure = "The chat was closed, so the prompt was not sent";

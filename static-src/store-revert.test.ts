@@ -11,7 +11,12 @@ import {
   registerRevertReadAbort,
   setSessions,
 } from "./store.js";
-import { abortReadsForRevert, loadMessages, requestTurnRange } from "./store-load.js";
+import {
+  abortReadsForRevert,
+  loadMessages,
+  loadOlderTurns,
+  requestTurnRange,
+} from "./store-load.js";
 import type { Entry, EntryTurnRevert } from "./wire/types.gen.js";
 import type * as ApiClient from "./api-client.js";
 
@@ -268,6 +273,39 @@ describe("the revert handler", () => {
     };
   }
 
+  // A whole-turn repair for a turn this tab never held cannot be told apart from the cut by id, so a revert aborts
+  // every range read of the chat and asks again only for the turns that survive it.
+  it("aborts a range read for an unseen turn the cut takes, and re-asks a survivor's", async () => {
+    seed(1, 4);
+    const unseen = heldRead();
+    requestTurnRange(CHAT, "t-5");
+    const survivor = heldRead();
+    requestTurnRange(CHAT, "t-2", 0);
+    const again = heldRead();
+    appendEntry(CHAT, revert("t-4", 1));
+    expect(unseen.signal()?.aborted).toBe(true);
+    expect(survivor.signal()?.aborted).toBe(true);
+    expect(mockApiGetTyped.mock.calls.at(-1)?.[0]).toBe(`/api/chats/${CHAT}/turns/t-2?after=0`);
+
+    unseen.answer({
+      entries: [
+        {
+          id: "t-5",
+          turn: "t-5",
+          kind: "turn_open",
+          payload: { source: "prompt", n: 5 },
+          seq: 0,
+          ts: 0,
+        },
+      ],
+      open_entries: [],
+      subject: [],
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(heldOrdinals()).toEqual([1, 2, 3, 4]);
+    again.answer({ entries: [], open_entries: [], subject: [] });
+  });
+
   it("aborts an OLDER page read in flight, so its turns above the cut are never seated", async () => {
     // Device B holds 6..7 and is scrolling up; device A rewinds from 3. Turns 3..5 are reverted and
     // B never held them, so the drop and `reverted` cannot name them.
@@ -317,6 +355,19 @@ describe("the revert handler", () => {
     expect(get(CHAT)?.residency).toBe("loaded");
     expect(heldOrdinals()).toEqual([1, 2]);
     expect(get(CHAT)?.turn_count).toBe(2);
+  });
+
+  // A tab that held only cut turns has an empty window with older turns on the server: there is no oldest id to page
+  // before, so the walk asks for the newest surviving page and goes on from there.
+  it("pages an empty window from the newest surviving page", async () => {
+    seed(6, 7);
+    appendEntry(CHAT, revert("t-4", 0));
+    expect(heldOrdinals()).toEqual([]);
+    expect(get(CHAT)?.has_more).toBe(true);
+
+    mockApiGetTyped.mockResolvedValueOnce(page([3, 4], 4));
+    expect(await loadOlderTurns(CHAT)).toBe(true);
+    expect(heldOrdinals()).toEqual([3, 4]);
   });
 
   it("drops a held turn a NEWEST page no longer serves, for a client that missed the revert", async () => {

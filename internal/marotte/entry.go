@@ -122,9 +122,14 @@ type EntryPrompt struct {
 	Label       string       `json:"label,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	Resends     []string     `json:"resends,omitempty"`
+	// Parts carries the prompt row's QueuedPrompt.Parts.
+	Parts []PromptPart `json:"parts,omitempty"`
 	// Instruction is set on the prompt of a replayed step session's first turn: the
 	// workflow's own instruction to the step, which nobody sent as a message.
 	Instruction bool `json:"instruction,omitempty"`
+	// Typed carries the prompt row's QueuedPrompt.Typed, which owns the rule; a prompt without it, a replay's or one
+	// recorded before the field, is not the reader's.
+	Typed bool `json:"typed,omitempty"`
 }
 
 // EntryTurnOpen is the turn_open payload. Prompt is present for a prompt or
@@ -301,17 +306,21 @@ type EntrySteer struct {
 	// names it by; empty when KAS failed to persist the message.
 	KASID string `json:"kas_id,omitempty"`
 	// ToSession is the KAS session a workflow message was sent to, on the receiver's row only.
-	ToSession  string   `json:"to_session,omitempty"`
-	OriginRun  string   `json:"origin_run,omitempty"`
-	Step       string   `json:"step,omitempty"`
-	StepPath   string   `json:"step_path,omitempty"`
-	Chat       ChatID   `json:"chat,omitempty"`
-	Resends    []string `json:"resends,omitempty"`
-	ProducedTs int64    `json:"produced_ts,omitempty"`
-	ReadTs     int64    `json:"read_ts,omitempty"`
+	ToSession string   `json:"to_session,omitempty"`
+	OriginRun string   `json:"origin_run,omitempty"`
+	Step      string   `json:"step,omitempty"`
+	StepPath  string   `json:"step_path,omitempty"`
+	Chat      ChatID   `json:"chat,omitempty"`
+	Resends   []string `json:"resends,omitempty"`
+	// Parts are the rows a steer read as one batch carried, in order, which recall offers one by one instead of Text.
+	Parts      []PromptPart `json:"parts,omitempty"`
+	ProducedTs int64        `json:"produced_ts,omitempty"`
+	ReadTs     int64        `json:"read_ts,omitempty"`
 	// Cleared marks a workflow message its receiver's buffer was emptied of with no proof it was read
 	// or dropped; State stays absent, since which is not known.
 	Cleared bool `json:"cleared,omitempty"`
+	// Typed is set on a user-origin steer whose every row carried QueuedPrompt.Typed, which owns the rule.
+	Typed bool `json:"typed,omitempty"`
 }
 
 // EntrySteerAck is the steer_ack payload: KAS's acknowledgement of a steer,

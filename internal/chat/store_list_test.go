@@ -33,7 +33,7 @@ func TestReadHeadersParallel_CancelledScanIsNotComplete(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	rows, skipped := readHeadersParallel(ctx, []chatEntry{
+	rows, _, skipped := readHeadersParallel(ctx, []chatEntry{
 		{id: "a", path: s.dir + "/a"},
 		{id: "b", path: s.dir + "/b"},
 		{id: "c", path: s.dir + "/c"},

@@ -85,6 +85,7 @@ import {
   closeOfBody,
   projectTurn,
   projectTurns,
+  promptTypedByReader,
   turnCloseOf,
   turnLedger,
   turnAnchorID,
@@ -1591,7 +1592,8 @@ function refreshToolTurn(session: Session, turnID: string | undefined): boolean 
 
 /** Refused mid-turn: KAS throws on a session with a live abortController. `mountRewind` disables the
  *  button; this is the second gate. A revert that lands while its chat is still active puts the prompt's
- *  text (never its attachments) in the composer, unless the composer already holds text, and focuses it. */
+ *  text (never its attachments) in the composer when the reader typed it and the composer holds no text,
+ *  and focuses the composer. */
 async function handleRewindClick(
   target: EntryPrompt,
   anchor: HTMLElement,
@@ -1618,6 +1620,12 @@ async function handleRewindClick(
   if (!proceed) {
     return;
   }
+  // The prompt as the page holds it now, before the cut: its sender can have been learned while the confirm was open.
+  const painted = getPainted();
+  const current =
+    painted?.id === session.id
+      ? projectTurns(painted).find((t) => t.trigger?.id === target.id)?.trigger
+      : undefined;
   rewindInFlight.set(session.id, target.id);
   paintRewinds(session.id);
   let outcome: Awaited<ReturnType<typeof rewindChat.dispatch>["outcome"]>;
@@ -1631,12 +1639,17 @@ async function handleRewindClick(
       focusAs(back, opened);
     }
   }
-  if (outcome.status !== "success" || getPaintedId() !== session.id) {
+  // The composer follows the active chat, which can move before the painted transcript does.
+  if (
+    outcome.status !== "success" ||
+    getPaintedId() !== session.id ||
+    getActiveId() !== session.id
+  ) {
     return;
   }
   const input = $.promptInput;
-  if (input.value.trim() === "") {
-    setComposerValue(target.text);
+  if (promptTypedByReader(target) && promptTypedByReader(current) && input.value === "") {
+    setComposerValue(current.text);
   }
   // Also over a draft: the cut is about to remove the clicked button, which would leave focus on <body>.
   input.focus();

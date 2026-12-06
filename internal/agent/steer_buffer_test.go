@@ -1591,3 +1591,65 @@ func TestSteerRecords_AnEntryOfferedAgainGoesOutUnderAFreshID(t *testing.T) {
 		t.Errorf("second offer = %+v, want a fresh id carrying steer-n-1", again[0])
 	}
 }
+
+// A steer carrying several rows is recorded as typed only when every row is: one API caller's row in the batch
+// leaves the whole steer out of the reader's history.
+func TestBatchFrame_IsTypedOnlyWhenEveryRowIs(t *testing.T) {
+	t.Parallel()
+	typed := &dockRow{key: "steer-a", text: "a", typed: true}
+	other := &dockRow{key: "steer-b", text: "b", caller: &marotte.Caller{Label: "grelot"}}
+	if f := batchFrame("steer-x", []*dockRow{typed, typed}); !f.Typed {
+		t.Error("two typed rows: Typed false, want true")
+	}
+	if f := batchFrame("steer-x", []*dockRow{typed, other}); f.Typed {
+		t.Error("a typed row with grelot's: Typed true, want false")
+	}
+	if f := rowFrame(typed); !f.Typed {
+		t.Error("rowFrame(typed).Typed = false, want true")
+	}
+}
+
+// A read that carries several rows answers each row's message id, words and typed record, so the read entry lets
+// recall offer each steer the reader typed rather than the joined text. A probe carrying one row needs none.
+func TestSteerRead_ABatchAnswersEachRowAsAPart(t *testing.T) {
+	t.Parallel()
+	rec := &steerRecord{rows: []dockRow{
+		{key: "steer-a", kasID: "steer-p", text: "alpha", typed: true, state: rowOutstanding},
+		{key: "steer-b", kasID: "steer-p", text: "beta", typed: true, state: rowOutstanding},
+		{key: "steer-c", kasID: "steer-q", text: "gamma", typed: true, state: rowOutstanding},
+	}}
+	read, ok := rec.readLocked("steer-p", true, &steerFx{})
+	want := []marotte.PromptPart{{ID: "a", Text: "alpha", Typed: true}, {ID: "b", Text: "beta", Typed: true}}
+	if !ok || !slices.Equal(read.Parts, want) {
+		t.Errorf("batch read parts = %+v (ok %v), want %+v", read.Parts, ok, want)
+	}
+	if one, _ := rec.readLocked("steer-q", true, &steerFx{}); len(one.Parts) != 0 {
+		t.Errorf("one-row probe read parts = %+v, want none", one.Parts)
+	}
+}
+
+// Unread steers carried into one prompt keep each member's id, words and typed record, and the prompt is recorded as
+// typed only when every member is, in either order: recall offers each member's own words, never the joined text.
+func TestCarryUnread_KeepsEachMemberAndTypesOnlyAnAllTypedCarrier(t *testing.T) {
+	t.Parallel()
+	row := func(id, text string, typed bool) *runEntry {
+		return &runEntry{id: id, row: &marotte.QueuedPrompt{ID: id, Text: text, Typed: typed}}
+	}
+	carry := func(lead *runEntry, joined ...*runEntry) command.EntryLaunch {
+		lead.joined = joined
+		l := command.EntryLaunch{Row: *lead.row}
+		carryUnread(&l, lead)
+		return l
+	}
+	if l := carry(row("a", "alpha", true), row("b", "beta", false)); l.Row.Typed {
+		t.Error("typed lead, untyped member: carrier typed, want untyped")
+	}
+	if l := carry(row("a", "alpha", false), row("b", "beta", true)); l.Row.Typed {
+		t.Error("untyped lead, typed member: carrier typed, want untyped")
+	}
+	l := carry(row("a", "alpha", true), row("b", "beta", true))
+	want := []marotte.PromptPart{{ID: "a", Text: "alpha", Typed: true}, {ID: "b", Text: "beta", Typed: true}}
+	if !l.Row.Typed || !slices.Equal(l.Row.Parts, want) {
+		t.Errorf("two typed members: Typed %v Parts %+v, want typed and %+v", l.Row.Typed, l.Row.Parts, want)
+	}
+}

@@ -47,7 +47,7 @@ func assertClosedStartedBot(t *testing.T, cs *testChatStore, st *tabs.Store, bod
 	if !strings.Contains(answer.KickoffError, "closed") {
 		t.Errorf("kickoff_error = %q, want the refusal naming the close", answer.KickoffError)
 	}
-	c, ok := cs.Get(t.Context(), "c1")
+	c, ok, _ := cs.Lookup(t.Context(), "c1")
 	if !ok || c.Bot == nil {
 		t.Fatal("the Bot's record is gone, want it kept")
 	}
@@ -69,7 +69,7 @@ func TestBotSave_ACloseCommittingAfterTheStartsWriteSendsNoKickoff(t *testing.T)
 	var fired atomic.Bool
 	var closeCode atomic.Int32
 	hook := func(id marotte.ChatID) {
-		if c, ok := cs.Get(t.Context(), id); id != "c1" || !ok || c.Bot == nil || c.Bot.StartedAt == 0 {
+		if c, ok, _ := cs.Lookup(t.Context(), id); id != "c1" || !ok || c.Bot == nil || c.Bot.StartedAt == 0 {
 			return
 		}
 		// A flag, not a sync.Once: the close's own record writes come back through this hook.
@@ -100,7 +100,7 @@ func TestBotSave_AStartLandingInTheDraftClosesDeleteWindowSendsNoKickoff(t *test
 	started := make(chan struct{})
 	var startedOnce sync.Once
 	mutated := func(id marotte.ChatID) {
-		if c, ok := cs.Get(t.Context(), id); id == "c1" && ok && c.Bot != nil && c.Bot.StartedAt != 0 {
+		if c, ok, _ := cs.Lookup(t.Context(), id); id == "c1" && ok && c.Bot != nil && c.Bot.StartedAt != 0 {
 			startedOnce.Do(func() { close(started) })
 		}
 	}
@@ -165,7 +165,7 @@ func TestBotSave_AKickoffBegunBeforeTheCloseIsEndedByIt(t *testing.T) {
 	if !cancelled.Load() {
 		t.Errorf("wire = %v, want the kickoff's turn cancelled by the close", br.wireLog())
 	}
-	if c, ok := cs.Get(t.Context(), "c1"); !ok || c.Bot == nil || c.Bot.ClosedAt == 0 {
+	if c, ok, _ := cs.Lookup(t.Context(), "c1"); !ok || c.Bot == nil || c.Bot.ClosedAt == 0 {
 		t.Errorf("record found %v, want the started Bot kept and marked closed", ok)
 	}
 }

@@ -57,7 +57,7 @@ func TestToResumable_ExcludesWorkflowSessions(t *testing.T) {
 	h := ownedBy(t, map[string][]string{
 		"c1": {"sess_a"}, "c2": {"sess_b"}, "c3": {"sess_wf"},
 	})
-	got := toResumable(h.claimedSessions(t.Context()), []kasSessionRow{
+	got := toResumable(claimedSessionsOf(t, h), []kasSessionRow{
 		row("sess_a", "A real conversation", "2026-08-02T10:00:00.000Z", false),
 		row("sess_wf", "workflow step 3", "2026-08-02T11:00:00.000Z", true),
 		row("sess_b", "Another conversation", "2026-08-02T12:00:00.000Z", false),
@@ -81,7 +81,7 @@ func TestToResumable_ExcludesWorkflowSessions(t *testing.T) {
 func TestToResumable_NewestFirst(t *testing.T) {
 	t.Parallel()
 	h := ownedBy(t, map[string][]string{"c1": {"old"}, "c2": {"new"}, "c3": {"mid"}})
-	got := toResumable(h.claimedSessions(t.Context()), []kasSessionRow{
+	got := toResumable(claimedSessionsOf(t, h), []kasSessionRow{
 		row("old", "older", "2026-08-01T10:00:00.000Z", false),
 		row("new", "newer", "2026-08-02T10:00:00.000Z", false),
 		row("mid", "middle", "2026-08-01T22:00:00.000Z", false),
@@ -114,7 +114,7 @@ func TestToResumable_OffersOneRowPerOwningChat(t *testing.T) {
 	}
 
 	h := &Runtime{chatStore: store, runs: &Runs{}}
-	got := toResumable(h.claimedSessions(ctx), []kasSessionRow{
+	got := toResumable(claimedSessionsOf(t, h), []kasSessionRow{
 		row("sess_current", "current", "2026-08-02T12:00:00.000Z", false),
 		row("sess_retired", "retired", "2026-08-02T11:00:00.000Z", false),
 		row("sess_orphan", "never seen by marotte", "2026-08-02T10:00:00.000Z", false),
@@ -144,7 +144,7 @@ func TestToResumable_OffersOneRowPerOwningChat(t *testing.T) {
 func TestToResumable_TiedRowsKeepTheLaterCreatedSession(t *testing.T) {
 	t.Parallel()
 	h := ownedBy(t, map[string][]string{"c1": {"sess_retired", "sess_live"}})
-	got := toResumable(h.claimedSessions(t.Context()), []kasSessionRow{
+	got := toResumable(claimedSessionsOf(t, h), []kasSessionRow{
 		// Listed and created first, so only creation separates them.
 		rowCreated("sess_retired", "retired", "2026-08-02T12:00:00.000Z", "2026-08-02T09:00:00.000Z"),
 		rowCreated("sess_live", "live", "2026-08-02T12:00:00.000Z", "2026-08-02T11:00:00.000Z"),
@@ -166,8 +166,8 @@ func TestToResumable_TieBreakIgnoresArrivalOrder(t *testing.T) {
 	a := row("sess_a", "listed first", "2026-08-02T12:00:00.000Z", false)
 	b := row("sess_b", "listed second", "2026-08-02T12:00:00.000Z", false)
 
-	forward := toResumable(h.claimedSessions(t.Context()), []kasSessionRow{a, b})
-	reversed := toResumable(h.claimedSessions(t.Context()), []kasSessionRow{b, a})
+	forward := toResumable(claimedSessionsOf(t, h), []kasSessionRow{a, b})
+	reversed := toResumable(claimedSessionsOf(t, h), []kasSessionRow{b, a})
 
 	if len(forward) != 1 || len(reversed) != 1 {
 		t.Fatalf("rows = %d listed a-then-b and %d listed b-then-a, want 1 each: %+v / %+v",
@@ -187,7 +187,7 @@ func TestToResumable_TieBreakIgnoresArrivalOrder(t *testing.T) {
 func TestToResumable_ExcludesEverySessionNoChatOwns(t *testing.T) {
 	t.Parallel()
 	h := ownedBy(t, map[string][]string{"c1": {"sess_real"}})
-	got := toResumable(h.claimedSessions(t.Context()), []kasSessionRow{
+	got := toResumable(claimedSessionsOf(t, h), []kasSessionRow{
 		// Newest, so it would sort first.
 		row("sess_observer_live", "New Session", "2026-08-02T13:00:00.000Z", false),
 		row("sess_real", "A real conversation", "2026-08-02T12:00:00.000Z", false),
@@ -243,7 +243,7 @@ func TestToResumable_SanitizesAndBoundsTheDescription(t *testing.T) {
 			r := row("sess_a", "A conversation", "2026-08-02T10:00:00.000Z", false)
 			r.Meta.Kiro.Description = tc.desc
 
-			got := toResumable(h.claimedSessions(t.Context()), []kasSessionRow{r})
+			got := toResumable(claimedSessionsOf(t, h), []kasSessionRow{r})
 
 			if len(got) != 1 {
 				t.Fatalf("got %d rows, want 1", len(got))
@@ -285,7 +285,7 @@ func TestWorkflowRunAttribution(t *testing.T) {
 		t.Fatalf("seed chat: %v", err)
 	}
 	h := &Runtime{chatStore: store, runs: &Runs{}}
-	claimed := h.claimedSessions(ctx)
+	claimed := claimedSessionsOf(t, h)
 
 	if got := claimed["sess_launched_from"]; got != "c1" {
 		t.Errorf("retired launching session resolved to %q, want c1", got)
@@ -311,7 +311,7 @@ func TestStepSessionsAreNotRuns(t *testing.T) {
 		rows = append(rows, r)
 	}
 
-	got := toResumable(h.claimedSessions(t.Context()), rows)
+	got := toResumable(claimedSessionsOf(t, h), rows)
 	if len(got) != 1 {
 		t.Fatalf("got %d entries, want 1: 76 step sessions leaked into the chat list", len(got))
 	}
@@ -335,7 +335,7 @@ func wfRun(id, name, status, parentSession, updated string) kasWorkflowRun {
 func TestToWorkflowRuns_ListsEveryRunAndAttributesTheChatLaunchedOnes(t *testing.T) {
 	t.Parallel()
 	h := ownedBy(t, map[string][]string{"c1": {"sess_retired", "sess_now"}})
-	got := h.runs.toWire(h.claimedSessions(t.Context()), []kasWorkflowRun{
+	got := h.runs.toWire(claimedSessionsOf(t, h), []kasWorkflowRun{
 		wfRun("wf_manual", "nightly", "completed", "", "2026-08-02T12:00:00.000Z"),
 		wfRun("wf_agent", "goal", "completed", "sess_now", "2026-08-02T11:00:00.000Z"),
 		// Launched from a session the chat since retired.
@@ -593,7 +593,7 @@ func TestToWorkflowRuns_StatesWhereALiveRunStands(t *testing.T) {
 		t.Fatalf("decode list reply: %v", err)
 	}
 	h := ownedBy(t, map[string][]string{})
-	got := h.runs.toWire(h.claimedSessions(t.Context()), *list.Runs)
+	got := h.runs.toWire(claimedSessionsOf(t, h), *list.Runs)
 	want := map[string]*marotte.RunStanding{
 		"wf_step":    {Node: "build", Kind: marotte.RunStandingStep},
 		"wf_watch":   {Node: "ci", Kind: marotte.RunStandingWatch},
@@ -611,4 +611,13 @@ func TestToWorkflowRuns_StatesWhereALiveRunStands(t *testing.T) {
 			t.Errorf("%s standing = %+v, want %+v", id, s, w)
 		}
 	}
+}
+
+func claimedSessionsOf(t *testing.T, h *Runtime) map[string]marotte.ChatID {
+	t.Helper()
+	headers, err := h.chatStore.List(t.Context())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	return claimedSessions(headers)
 }

@@ -31,7 +31,7 @@ func postSwitchModel(t *testing.T, h *Runtime, model string) int {
 // pendingModel is c1's parked pick.
 func pendingModel(t *testing.T, cs *testChatStore) string {
 	t.Helper()
-	c, ok := cs.Get(t.Context(), "c1")
+	c, ok, _ := cs.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("c1's record is gone")
 	}
@@ -47,7 +47,7 @@ func reopenAndOpen(t *testing.T, h *Runtime, cs *testChatStore) *marotte.Chat {
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("open after the reopen: %v", err)
 	}
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	return c
 }
 
@@ -213,7 +213,7 @@ func TestCloseTab_AReopenWaitsForTheClosedLifesTail(t *testing.T) {
 		t.Fatalf("open after the reopen: %v", err)
 	}
 
-	if c, _ := cs.Get(t.Context(), "c1"); c.Model != "m-new" || c.PendingModel != "" {
+	if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Model != "m-new" || c.PendingModel != "" {
 		t.Errorf("after the reopen model = %q pending = %q, want m-new applied by the door", c.Model, c.PendingModel)
 	}
 	if calls := next.callLog(); countOf(calls, marotte.MethodSetConfigOption) != 0 {

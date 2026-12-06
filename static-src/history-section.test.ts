@@ -1326,8 +1326,9 @@ describe("the touch hold on a closed row", () => {
 });
 
 /** What `/api/sessions` answers, at the network seam: the runs each chat launched, which its
- *  delete deletes too; null answers 503. */
-function stubSessions(runs: { chat: string; id: string }[] | null): void {
+ *  delete deletes too; null answers 503. `"unread"` answers the list with
+ *  `runs_state: "unavailable"` and no runs, as the server does when the engine's run list fails. */
+function stubSessions(runs: { chat: string; id: string }[] | "unread" | null): void {
   configureApi({
     fetchFn: (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -1336,9 +1337,9 @@ function stubSessions(runs: { chat: string; id: string }[] | null): void {
       }
       const body = {
         sessions_state: "ready",
-        runs_state: "ready",
+        runs_state: runs === "unread" ? "unavailable" : "ready",
         sessions: [],
-        runs: runs.map((r) => ({
+        runs: (runs === "unread" ? [] : runs).map((r) => ({
           workflow_id: r.id,
           name: r.id,
           parent_chat_id: r.chat,
@@ -1448,6 +1449,22 @@ describe("deleting a closed chat from the History section", () => {
     expect(deletes()).toHaveLength(0);
     expect(rowNames()).toEqual(["Alpha"]);
     expect(opens()).toHaveLength(0);
+  });
+
+  it("says the run count is unknown when the run list was answered unavailable, never none", async () => {
+    stubSessions("unread");
+    tabServer.trackRecent({ "c-a": "Alpha" });
+    await tabServer.seed({ kind: "chat", ref: "c-a" });
+    tabServer.closeRemotely(tabServer.idFor("chat", "c-a"));
+    await settle();
+    unfold();
+    deleteFor("Alpha").click();
+    const d = await askShown();
+    expect(d.querySelector(".uip-ask-msg")?.textContent).toBe(
+      '"Alpha" and its stored history are removed for good. It also deletes any workflow runs it started; the run list could not be read, so how many is unknown.',
+    );
+    await answer("Cancel");
+    expect(deletes()).toHaveLength(0);
   });
 
   it("asks nothing and deletes nothing when the run list cannot be read", async () => {

@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -31,7 +33,9 @@ func (rt *Runtime) digestHandler() http.Handler {
 }
 
 // resolveDigest is the hub's Resolver: one State per Held, from the registry writers mint
-// into. It takes no per-chat store mutex and no lock held across I/O.
+// into. It takes no lock held across I/O, and a per-chat store mutex only to prove an absence.
+// A subject whose verdict cannot be read fails the whole digest, which the hub answers with
+// must_refetch: a gone for an unread subject would make the client forget it.
 func (rt *Runtime) resolveDigest(ctx context.Context, held []sse.Held) ([]sse.State, error) {
 	if err := rt.digestSlots.acquire(ctx); err != nil {
 		return nil, err
@@ -42,20 +46,27 @@ func (rt *Runtime) resolveDigest(ctx context.Context, held []sse.Held) ([]sse.St
 	}
 	out := make([]sse.State, 0, len(held))
 	for i := range held {
-		out = append(out, rt.resolveOne(ctx, &held[i]))
+		st, err := rt.resolveOne(ctx, &held[i])
+		if err != nil {
+			return nil, fmt.Errorf("digest: %s %q: %w", held[i].Kind, held[i].Ref, err)
+		}
+		out = append(out, st)
 	}
 	return out, nil
 }
 
 // An unserved kind is gone, so the client forgets it.
-func (rt *Runtime) resolveOne(ctx context.Context, h *sse.Held) sse.State {
+func (rt *Runtime) resolveOne(ctx context.Context, h *sse.Held) (sse.State, error) {
 	st := sse.State{Subject: h.Subject}
 	switch subject.Kind(h.Kind) {
 	case subject.KindChat:
-		// An unreadable header is a fault, not a deletion: the client keeps the chat.
-		if rt.chatStore.Presence(marotte.ChatID(h.Ref)) == chat.PresenceAbsent {
+		gone, err := rt.chatStore.ChatGone(ctx, marotte.ChatID(h.Ref))
+		if err != nil {
+			return st, err
+		}
+		if gone {
 			st.Status = sse.StatusGone
-			return st
+			return st, nil
 		}
 		st.Version, _ = rt.versions.Current(subject.KindChat, h.Ref)
 	case subject.KindChats, subject.KindPending, subject.KindRuns, subject.KindCatalog, subject.KindStatus,
@@ -66,12 +77,18 @@ func (rt *Runtime) resolveOne(ctx context.Context, h *sse.Held) sse.State {
 		chatID, held := rt.coord.turns.holdsTurn(h.Ref)
 		if !held {
 			st.Status = sse.StatusGone
-			return st
+			return st, nil
 		}
-		seq, ok := rt.chatStore.TurnSeq(ctx, chatID, h.Ref)
-		if !ok {
+		seq, ok, err := rt.chatStore.TurnSeq(ctx, chatID, h.Ref)
+		switch {
+		case errors.Is(err, chat.ErrChatNotFound), errors.Is(err, chat.ErrTombstoned):
 			st.Status = sse.StatusGone
-			return st
+			return st, nil
+		case err != nil:
+			return st, err
+		case !ok:
+			st.Status = sse.StatusGone
+			return st, nil
 		}
 		st.Version = turnVersion(h.Ref, seq)
 	case subject.KindRunTurn:
@@ -79,7 +96,7 @@ func (rt *Runtime) resolveOne(ctx context.Context, h *sse.Held) sse.State {
 		seq, open := rt.runs.openSeq(wf, turn)
 		if !open {
 			st.Status = sse.StatusGone
-			return st
+			return st, nil
 		}
 		st.Version = turnVersion(turn, seq)
 	case subject.KindTabs:
@@ -91,7 +108,7 @@ func (rt *Runtime) resolveOne(ctx context.Context, h *sse.Held) sse.State {
 	default:
 		st.Status = sse.StatusGone
 	}
-	return st
+	return st, nil
 }
 
 // digestSemaphore is a context-aware counting semaphore: an expired waiter fails with ctx.Err().

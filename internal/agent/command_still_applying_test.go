@@ -27,7 +27,7 @@ func postCmdWithin(t *testing.T, h *Runtime, cmd marotte.ClientCommand) *httptes
 
 func chatOf(t *testing.T, h *Runtime, id marotte.ChatID) *marotte.Chat {
 	t.Helper()
-	c, ok := h.chatStore.Get(t.Context(), id)
+	c, ok, _ := h.chatStore.Lookup(t.Context(), id)
 	if !ok {
 		t.Fatalf("chat %s has no record", id)
 	}
@@ -49,7 +49,7 @@ func TestSessionChanges_AStalledEngineAnswersStillApplyingAndTheChangeLands(t *t
 			name: "set_mode", method: marotte.MethodSetMode, cmdType: marotte.CmdSetMode,
 			payload: `{"mode_id":"planner"}`,
 			landed: func(h *Runtime) bool {
-				c, _ := h.chatStore.Get(t.Context(), "c1")
+				c, _, _ := h.chatStore.Lookup(t.Context(), "c1")
 				return c != nil && c.CurrentModeID == "planner" && len(eventsOfType(h, marotte.EventModeChanged)) == 1
 			},
 		},
@@ -57,7 +57,7 @@ func TestSessionChanges_AStalledEngineAnswersStillApplyingAndTheChangeLands(t *t
 			name: "set_effort", method: marotte.MethodSetConfigOption, cmdType: marotte.CmdSetEffort,
 			payload: `{"level":"high"}`,
 			landed: func(h *Runtime) bool {
-				c, _ := h.chatStore.Get(t.Context(), "c1")
+				c, _, _ := h.chatStore.Lookup(t.Context(), "c1")
 				return c != nil && c.Effort == "high"
 			},
 		},
@@ -65,7 +65,7 @@ func TestSessionChanges_AStalledEngineAnswersStillApplyingAndTheChangeLands(t *t
 			name: "set_supervised_mode", method: marotte.MethodSetConfigOption, cmdType: marotte.CmdSetSupervisedMode,
 			payload: `{"enabled":true}`,
 			landed: func(h *Runtime) bool {
-				c, _ := h.chatStore.Get(t.Context(), "c1")
+				c, _, _ := h.chatStore.Lookup(t.Context(), "c1")
 				return c != nil && c.SupervisedMode
 			},
 		},
@@ -108,7 +108,8 @@ func TestForkChat_AStalledEngineAnswersStillApplyingAndTheTangentBindsTheFork(t 
 	assertCommandStillApplying(t, res)
 	release()
 	waitFor(t, func() bool {
-		return slices.ContainsFunc(h.chatStore.List(t.Context()), func(c marotte.ChatHeader) bool {
+		headers, err := h.chatStore.List(t.Context())
+		return err == nil && slices.ContainsFunc(headers, func(c marotte.ChatHeader) bool {
 			return c.ID != "c1" && chatOf(t, h, marotte.ChatID(c.ID)).ACPSessionID == "sess_forked"
 		})
 	})
@@ -161,7 +162,7 @@ func TestSwitchModel_AStalledEngineAnswersStillApplyingAndTheStopLands(t *testin
 	assertCommandStillApplying(t, res)
 	release()
 	waitFor(t, func() bool {
-		c, _ := d.cs.Get(t.Context(), "c1")
+		c, _, _ := d.cs.Lookup(t.Context(), "c1")
 		return c != nil && c.Effort == "high"
 	})
 }

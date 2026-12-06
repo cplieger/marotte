@@ -206,7 +206,7 @@ func TestCmdCreateChat_ARegularChatHasNoRules(t *testing.T) {
 		t.Fatalf("create_chat = %v", err)
 	}
 
-	if c, _ := store.Get(t.Context(), chatIDOfResponse(t, body)); c.Bot != nil {
+	if c, _, _ := store.Lookup(t.Context(), chatIDOfResponse(t, body)); c.Bot != nil {
 		t.Errorf("a regular chat has a bot block %+v", c.Bot)
 	}
 }

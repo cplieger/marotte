@@ -33,7 +33,7 @@ function session(prompts: string[]): Session {
               payload: {
                 source: "prompt" as const,
                 n: i + 1,
-                prompt: { id: `p${String(i)}`, text },
+                prompt: { id: `p${String(i)}`, text, typed: true },
               },
               seq: 0,
               ts: i,

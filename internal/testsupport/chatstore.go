@@ -27,9 +27,9 @@ type RecordingChatStore struct {
 	}
 	Chats    map[marotte.ChatID]*marotte.Chat
 	versions chatVersions
-	// Gets counts Get calls, for a test whose subject is how OFTEN the store is read.
-	Gets atomic.Int64
-	mu   sync.Mutex
+	// Lookups counts Lookup calls, for a test whose subject is how OFTEN the store is read.
+	Lookups atomic.Int64
+	mu      sync.Mutex
 }
 
 // NewRecordingChatStore returns a ready-to-use RecordingChatStore.
@@ -45,16 +45,16 @@ func (s *RecordingChatStore) Exists(id marotte.ChatID) bool {
 	return ok
 }
 
-// Get returns a copy of the stored chat for id, or (nil, false) if not found.
-func (s *RecordingChatStore) Get(_ context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
-	s.Gets.Add(1)
+// Lookup returns a copy of the stored chat for id; an in-memory record is never unreadable.
+func (s *RecordingChatStore) Lookup(_ context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
+	s.Lookups.Add(1)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.Chats[id]
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
-	return cloneChat(c), true
+	return cloneChat(c), true, nil
 }
 
 // Mutate applies the mutate function to the chat with the given id, creating it if needed.

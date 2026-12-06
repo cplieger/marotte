@@ -195,6 +195,8 @@ type EntryLog struct {
 	boundSessions map[string]struct{}
 	// newestRevert is the id of the last turn_revert met in file order: the provenance the merge's discard gate reads.
 	newestRevert string
+	// words is what each message id went out as (heldWords).
+	words heldWords
 	// unappliedReverts are windows met but not resolved, drained once their order is complete: after the scan, and after
 	// an append to a built index.
 	unappliedReverts []revertWindow
@@ -221,7 +223,7 @@ func withEntryFileCap(n int64) EntryLogOption {
 // tail, and closing every turn left open before serving anything. A missing log is a fresh chat: empty index, no
 // descriptor until the first append. h is positional; a run root passes NoHeader().
 func OpenEntryLog(ctx context.Context, root string, h LogHeader, opts ...EntryLogOption) (*EntryLog, error) {
-	l := &EntryLog{root: root, header: h, turns: make(map[string]*turnState)}
+	l := &EntryLog{root: root, header: h, turns: make(map[string]*turnState), words: heldWords{}}
 	for _, opt := range opts {
 		opt(l)
 	}
@@ -767,6 +769,7 @@ func (l *EntryLog) descriptorLocked() (*os.File, error) {
 // observeLocked folds one entry into the offset index for both the open scan and appends, so they build the same
 // index.
 func (l *EntryLog) observeLocked(e *marotte.Entry, start, end int64) error {
+	l.words.note(e)
 	if e.Kind == marotte.EntryKindTurnOpen {
 		st, err := newTurnState(e, start, end)
 		if err != nil {
@@ -1140,6 +1143,7 @@ func (l *EntryLog) rescanLocked() error {
 	l.reconciledTurns = make(map[string]struct{})
 	l.reconciledSessions = make(map[string]struct{})
 	l.boundSessions = make(map[string]struct{})
+	l.words = heldWords{}
 	l.order = nil
 	l.newestRevert = ""
 	l.unappliedReverts = nil
@@ -1534,13 +1538,13 @@ func (l *EntryLog) window(turns int, before string, maxBytes int64) (window, err
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// One slice for resolution, selection and HasMore: resolving `before` against l.order would accept a reverted id
-	// and mix in reverted turns. The error is unchanged, so the route's 400 still answers a stale cursor.
+	// and mix in reverted turns. A reverted cursor gets errTurnNotInLog too, so the route's 400 answers a stale one.
 	order := l.survivingOrderLocked()
 	upper := len(order)
 	if before != "" {
 		i := slices.Index(order, before)
 		if i < 0 {
-			return window{}, fmt.Errorf("entry log: window before turn %q, which this log does not hold", before)
+			return window{}, fmt.Errorf("entry log: window before %w: %q", errTurnNotInLog, before)
 		}
 		upper = i
 	}
@@ -1763,8 +1767,8 @@ func (l *EntryLog) unadoptedSessionLocked() string {
 	return s
 }
 
-// errTurnNotInLog is the one TurnPage failure a caller can cause: an id with no turn here. Other errors mean the log
-// is unreadable, a 500.
+// errTurnNotInLog is the one TurnPage or window failure a caller can cause: an id with no turn here. Other errors
+// mean the log is unreadable, a 500.
 var errTurnNotInLog = errors.New("chat: turn is not in this log")
 
 // turnRangeLocked returns turn's entries from seq from inclusive, in seq order; from == 0 is the whole turn. The

@@ -136,7 +136,7 @@ func TestCommand_FromAnAPICallerIntoAChatTheUserClosedIsSessionClosed(t *testing
 			m := newMessageFixture(t)
 			before := m.tabState(t)
 
-			w := m.send(t, cmdType, "Agent Mail", nil, map[string]string{"text": "1 new message", "message_id": "m-1"})
+			w := m.send(t, cmdType, "Agent Mail", nil, map[string]any{"text": "1 new message", "message_id": "m-1"})
 
 			var body errorResponse
 			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {

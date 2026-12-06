@@ -123,7 +123,7 @@ func TestCmdBotSetPaused_RefusesWhatIsNoStartedBot(t *testing.T) {
 			if statusOf(err) != http.StatusConflict || reasonOf(err) != tc.reason {
 				t.Errorf("status %d reason %q, want 409 %s", statusOf(err), reasonOf(err), tc.reason)
 			}
-			if c, _ := store.Get(t.Context(), "c-x"); c.Bot != nil && c.Bot.Paused {
+			if c, _, _ := store.Lookup(t.Context(), "c-x"); c.Bot != nil && c.Bot.Paused {
 				t.Error("a refused pause paused the record")
 			}
 		})
