@@ -255,6 +255,25 @@ func TestCapWords(t *testing.T) {
 	}
 }
 
+// Kiro expands `#[[file:<path>]]` in a steering doc into that file's contents, so no generated
+// field may carry the opener.
+func TestDefuseFileReference(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"opener split", "see #[[file:README.md]]", "see #[ [file:README.md]]"},
+		{"adjacent openers", "#[[#[[", "#[ [#[ ["},
+		{"third bracket", "#[[[file:x]]]", "#[ [[file:x]]]"},
+		{"opener joined by a stripped zero-width space", "#[\u200b[file:x]]", "#[ [file:x]]"},
+		{"lone brackets kept", "a[[b]] #[x]", "a[[b]] #[x]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := defuse(tc.in)
+			if got != tc.want || strings.Contains(got, "#[[") {
+				t.Errorf("defuse(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
 func hookDoc(hooks ...string) string {
 	return `{"version":"v1","hooks":[` + strings.Join(hooks, ",") + `]}`
 }

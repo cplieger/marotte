@@ -616,6 +616,14 @@ func TestRender_SSHHosts(t *testing.T) {
 			SSHHost{Alias: "db", User: "pg", HostName: "10.0.0.9", Port: 22, Note: "line one\nline `two`"},
 			"- `db`: pg@10.0.0.9. line one line 'two'\n",
 		},
+		{
+			"file reference in every field inert",
+			SSHHost{
+				Alias: "#[[file:a]]", User: "#[[file:u]]", HostName: "#[[file:h]]", Port: 22,
+				ProxyJump: "#[[file:j]]", Note: "read #[[file:README.md]] first",
+			},
+			"- `#[ [file:a]]`: #[ [file:u]]@#[ [file:h]], via `#[ [file:j]]`. read #[ [file:README.md]] first\n",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := sectionOf(renderSSH(t, SSHSnapshot{Hosts: []SSHHost{tc.host}}), "## SSH hosts"); got != "\n"+wantSSHIntro+tc.want+"\n" {
