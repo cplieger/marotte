@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // messagingScript is a fake kiro-cli whose door result offers sessionToolsMessaging at $SM_OFFERED (no option when
@@ -53,7 +54,7 @@ func openMessagingSession(t *testing.T, offered, sessionID string) (s *Session, 
 	if err := os.WriteFile(scriptPath, []byte(messagingScript), 0o755); err != nil {
 		t.Fatalf("write fake script: %v", err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetVar(t, "HOME", t.TempDir())
 	capture = filepath.Join(t.TempDir(), "rpc.jsonl")
 	t.Setenv("RPC_CAPTURE", capture)
 	t.Setenv("SM_OFFERED", offered)

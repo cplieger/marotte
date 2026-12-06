@@ -177,7 +177,7 @@ func TestDeleteChatAndCloseTabs_TheCascadeListsTheChatsUnderTheDeletedChatByName
 	openChatTab(t, mem, "c-tangent", root.ID)
 	mark := len(bus.frames(t))
 
-	if err := mem.DeleteChatAndCloseTabs(t.Context(), "c-root", "op-del", nil); err != nil {
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), "c-root", "op-del", nil, pressAt(t.Context(), mem, "c-root")); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs(c-root) = %v", err)
 	}
 
@@ -320,7 +320,7 @@ func TestDeleteChatAndCloseTabs_TheCascadeListsDescendantsOnlyWithRetentionOn(t 
 			root := openChatTab(t, h.mem, "c-root", "")
 			openChatTab(t, h.mem, "c-tangent", root.ID)
 
-			if err := h.mem.DeleteChatAndCloseTabs(t.Context(), "c-root", "op-del", nil); err != nil {
+			if err := h.mem.DeleteChatAndCloseTabs(t.Context(), "c-root", "op-del", nil, pressAt(t.Context(), h.mem, "c-root")); err != nil {
 				t.Fatalf("DeleteChatAndCloseTabs(c-root) = %v", err)
 			}
 
@@ -341,7 +341,7 @@ func TestDeleteChatAndCloseTabs_ATablessListedChatLeavesTheListInOneFrame(t *tes
 	_, before := st.List()
 	mark := len(bus.frames(t))
 
-	if err := mem.DeleteChatAndCloseTabs(t.Context(), "c-doomed", "op-del", nil); err != nil {
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), "c-doomed", "op-del", nil, pressAt(t.Context(), mem, "c-doomed")); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs(c-doomed) = %v", err)
 	}
 
@@ -367,11 +367,12 @@ func TestRetentionClose_ForgetsThePurgedChat(t *testing.T) {
 		seedNamed(t, store, "c-purged", "Old")
 		closeListed(t, mem, "c-purged")
 		mark := len(bus.frames(t))
-		if _, err := store.Delete(t.Context(), "c-purged"); err != nil {
+		record, _, err := purgeAt(t.Context(), mem, "c-purged")
+		if err != nil {
 			t.Fatalf("Setup: delete: %v", err)
 		}
 
-		mem.RetentionClose(t.Context(), "c-purged", nil)
+		mem.RetentionClose(t.Context(), "c-purged", record, nil)
 
 		if got := st.Recent(); len(got) != 0 {
 			t.Errorf("Recent() after the purge = %+v, want empty", got)
@@ -389,11 +390,12 @@ func TestRetentionClose_ForgetsThePurgedChat(t *testing.T) {
 		mem, st, _, _ := newTornDownMembership(t, store)
 		seedNamed(t, store, "c-raced", "Raced")
 		openChatTab(t, mem, "c-raced", "")
-		if _, err := store.Delete(t.Context(), "c-raced"); err != nil {
+		record, _, err := purgeAt(t.Context(), mem, "c-raced")
+		if err != nil {
 			t.Fatalf("Setup: delete: %v", err)
 		}
 
-		mem.RetentionClose(t.Context(), "c-raced", nil)
+		mem.RetentionClose(t.Context(), "c-raced", record, nil)
 
 		if got := st.Recent(); len(got) != 0 {
 			t.Errorf("Recent() after the purge = %+v, want the purged chat unlisted", got)

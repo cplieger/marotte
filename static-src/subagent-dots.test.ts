@@ -10,6 +10,7 @@ import { appendEntry, defaultUsage, get, openTurn, setSessions } from "./store.j
 import { toolResultID } from "./entry-ids.js";
 import { subagentRef } from "./tab-materialize.js";
 import { makeToolCall } from "./__test-helpers__/model.js";
+import { stateLive } from "./__test-helpers__/liveness.js";
 import type { Session, ToolStatus } from "./types.js";
 import type { Entry, EntryToolCall } from "./wire/types.gen.js";
 
@@ -91,7 +92,6 @@ function emptyChat(chatID: string): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
 }
@@ -106,9 +106,10 @@ function seedChats(specs: readonly (readonly [string, readonly EntryToolCall[]])
 }
 
 /** Seed `chatID` with one turn holding `calls` as `tool_call` entries in the ISSUER's
- *  lane, which is where an invocation lives. */
+ *  lane, which is where an invocation lives; the server states the turn in flight. */
 function seedTurn(chatID: string, calls: readonly EntryToolCall[]): void {
   openTurn(chatID, turnOpen(chatID));
+  stateLive(chatID, true);
   calls.forEach((call, i) => {
     appendEntry(chatID, {
       id: call.id,

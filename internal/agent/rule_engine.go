@@ -51,7 +51,7 @@ func (rt *Runtime) RuleDeps(store ruleengine.Store) *ruleengine.Deps {
 		Notifier: ruleDoor{rt: rt},
 		Enter:    rt.lifecycle.enterUnlessDraining,
 		Ready:    rt.engine.isReady,
-		TurnLive: rt.TurnLive,
+		TurnLive: rt.turnLive,
 		Waiting:  rt.bus.chatStatus.waiting,
 		WakeHold: wakeHoldBound,
 		NotDelivered: func(ctx context.Context, chatID marotte.ChatID, ruleName string, cause error) {

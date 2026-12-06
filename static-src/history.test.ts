@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { signal } from "@cplieger/reactive";
 import type { PageFind } from "./find-registry.js";
 import type * as ModHistory from "./history.js";
-import { ICON_TAB_RUN, outcomeIcon } from "./icons.js";
+import { ICON_MODEL_UI, ICON_TAB_RUN, outcomeIcon } from "./icons.js";
+import { BOT_RECORD, botSetup } from "./__test-helpers__/bot-setup.js";
+import type { BotSetup } from "./wire/types.gen.js";
 import { iconEl } from "./icon-el.js";
 import { absoluteTime } from "./relative-time.js";
 import { forgetRun, noteRunChat } from "./run-store.js";
@@ -49,7 +51,13 @@ function deleteHandle(outcome: DeleteOutcome): Promise<null | undefined> & {
   });
 }
 const deleted: DeleteOutcome = { status: "success", value: undefined };
-const deleteChatDispatch = vi.fn((_args: { id: string; impact: unknown }) => deleteHandle(deleted));
+const deleteChatDispatch = vi.fn(
+  (_args: {
+    id: string;
+    impact: unknown;
+    guard: { record: string; bot: boolean; specVersion?: number };
+  }) => deleteHandle(deleted),
+);
 const { actionNotice, deleteStopsWork, descendantChatsOf } = vi.hoisted(() => ({
   actionNotice: vi.fn(),
   deleteStopsWork: vi.fn(
@@ -78,6 +86,28 @@ const pushRoute = vi.fn();
 vi.mock("./actions/chat.js", () => ({
   loadSessions: { dispatch, cancel: cancelSessions },
   deleteChat: { dispatch: deleteChatDispatch },
+}));
+// `GET /api/bots/{id}/setup`'s read, null when it failed.
+const loadBotDispatch = vi.fn((_id: string): Promise<BotSetup | null> =>
+  Promise.resolve(botSetup(2, 12_800)),
+);
+// The action's handle: the read's promise and its outcome, a null read being a failure that says nothing.
+vi.mock("./actions/bots.js", () => ({
+  loadBotSetup: {
+    dispatch: (id: string) => {
+      const read = loadBotDispatch(id);
+      return Object.assign(read, {
+        outcome: read.then((setup) =>
+          setup === null
+            ? {
+                status: "error" as const,
+                error: { message: "Could not read this Bot", status: 503 },
+              }
+            : { status: "success" as const, value: setup },
+        ),
+      });
+    },
+  },
 }));
 // Unmocked, these build through actions/index.js, which this suite reduces to one symbol.
 vi.mock("./actions/runs.js", () => ({
@@ -171,7 +201,10 @@ const ownedRow = {
   status: "idle",
   chat_id: "c-existing",
   updated_at: 2000,
+  record: "r-owned",
 };
+/** The guard a delete of `ownedRow` names: its record, as an ordinary chat. */
+const owned = { record: "r-owned", bot: false };
 const failedRow = {
   session_id: "sess_failed",
   title: "Went wrong",
@@ -618,8 +651,16 @@ describe("history: a Bot with no stored session", () => {
     title: "CI watcher",
     updated_at: 2600,
     bot: true,
+    record: BOT_RECORD,
   };
-  const botB = { session_id: "", chat_id: "c-bot-b", title: "Inbox", updated_at: 2400, bot: true };
+  const botB = {
+    session_id: "",
+    chat_id: "c-bot-b",
+    title: "Inbox",
+    updated_at: 2400,
+    bot: true,
+    record: BOT_RECORD,
+  };
 
   it("keys each by its chat, so two render as two rows and a reload keeps both", async () => {
     await render({ sessions: [chatRow, botA, botB], runs: [] });
@@ -712,6 +753,581 @@ describe("history: a Bot with no stored session", () => {
   });
 });
 
+describe("history: a Bot's row", () => {
+  beforeEach(() => {
+    resetAll();
+    confirmMock.mockResolvedValue(true);
+    deleteChatDispatch.mockImplementation(() => deleteHandle(deleted));
+    deleteStopsWork.mockImplementation(() => ({ text: "", impact: { chats: [] } }));
+    descendantChatsOf.mockImplementation(() => []);
+    loadBotDispatch.mockImplementation(() => Promise.resolve(botSetup(2, 12_800)));
+  });
+
+  const botSession = {
+    session_id: "sess_bot",
+    chat_id: "c-bot",
+    title: "Release watcher",
+    status: "idle",
+    updated_at: 2800,
+    bot: true,
+    record: BOT_RECORD,
+    model: "model-a-5",
+    current_mode_id: "bot",
+    turn_count: 128,
+    credits: 3,
+  };
+  const botRecord = {
+    session_id: "",
+    chat_id: "c-bot-r",
+    title: "Weekly report",
+    updated_at: 2400,
+    bot: true,
+    record: BOT_RECORD,
+  };
+  const sub = (key: string): string | undefined =>
+    rowOf(key).querySelector(".entry-sub")?.textContent ?? undefined;
+  const glyphOf = (key: string): Element | null | undefined =>
+    rowOf(key).querySelector(".entry-lead")?.firstElementChild;
+  const tagOf = (key: string): HTMLElement | null =>
+    rowOf(key).querySelector<HTMLElement>(".bot-tag");
+
+  it("puts Bot first among a session row's facts, with no mode label", async () => {
+    await render({ sessions: [botSession], runs: [] });
+    expect(sub("s:sess_bot")).toBe("Bot · model-a-5 · 128 turns · 3.00 cr");
+  });
+
+  it("states Bot alone on a record row, which carries no other fact", async () => {
+    await render({ sessions: [botRecord], runs: [] });
+    expect(sub("b:c-bot-r")).toBe("Bot");
+  });
+
+  it("puts Bot before the agent's own description", async () => {
+    await render({ sessions: [{ ...botSession, description: "watching releases" }], runs: [] });
+    expect(sub("s:sess_bot")).toBe("Bot · watching releases");
+  });
+
+  it("leads a session row and a record row with the Bot glyph, and tags the name", async () => {
+    await render({ sessions: [botSession, botRecord, ownedRow], runs: [] });
+    for (const key of ["s:sess_bot", "b:c-bot-r"]) {
+      const glyph = glyphOf(key);
+      expect(glyph?.tagName.toLowerCase(), key).toBe("svg");
+      expect(glyph?.innerHTML, `${key}: the model pill's bot icon`).toBe(
+        iconEl(ICON_MODEL_UI).innerHTML,
+      );
+      const tag = tagOf(key);
+      expect(tag?.textContent, key).toBe("Bot");
+      expect(tag?.getAttribute("aria-hidden"), key).toBe("true");
+      expect(tag?.previousElementSibling, `${key}: after the title`).toBe(
+        rowOf(key).querySelector(".entry-title"),
+      );
+    }
+    expect(openName(rowOf("s:sess_bot")), "the name stays the row's title").toBe(
+      "Open Release watcher",
+    );
+    expect(rowOf("s:sess_owned").querySelector(".entry-lead"), "a chat has no lead").toBeNull();
+    expect(tagOf("s:sess_owned"), "nor a tag").toBeNull();
+  });
+
+  it("describes a Bot's Open button with the row's facts, which say it is a Bot", async () => {
+    await render({ sessions: [botSession, botRecord], runs: [] });
+    const describedBy = (key: string): string =>
+      (openBtn(rowOf(key)).getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .filter((id) => id !== "")
+        .map((id) => document.getElementById(id)?.textContent ?? `<missing ${id}>`)
+        .join(" ");
+    expect(openName(rowOf("s:sess_bot"))).toBe("Open Release watcher");
+    expect(describedBy("s:sess_bot")).toBe("Bot · model-a-5 · 128 turns · 3.00 cr");
+    expect(openName(rowOf("b:c-bot-r"))).toBe("Open Weekly report");
+    expect(describedBy("b:c-bot-r")).toBe("Bot");
+  });
+
+  it("asks before deleting, naming the Bot's rules and its memory file, then deletes it", async () => {
+    await render({ sessions: [botRecord], runs: [{ ...runRow, parent_chat_id: "c-bot-r" }] });
+    rowOf("b:c-bot-r").querySelector<HTMLElement>("[data-history-delete]")!.click();
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+    });
+    expect(loadBotDispatch).toHaveBeenCalledWith("c-bot-r");
+    expect(confirmMock).toHaveBeenCalledWith({
+      title: "Delete this Bot?",
+      body: '"Weekly report" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a memory file of 12.5 KB when last read. It also deletes every workflow run it started, 1 when last listed.',
+      confirmLabel: "Delete",
+      variant: "destructive",
+    });
+    expect(deleteChatDispatch.mock.calls[0]?.[0]).toEqual({
+      id: "c-bot-r",
+      impact: { chats: [] },
+      guard: { record: BOT_RECORD, bot: true, specVersion: 1 },
+    });
+  });
+
+  it("asks again with the new count when the Bot changed before the delete, then deletes at its new version", async () => {
+    const changed = botSetup(3, null);
+    loadBotDispatch
+      .mockImplementationOnce(() => Promise.resolve(botSetup(1, null)))
+      .mockImplementationOnce(() =>
+        Promise.resolve({ ...changed, bot: { ...changed.bot!, spec_version: 2 } }),
+      );
+    deleteChatDispatch
+      .mockImplementationOnce(() =>
+        deleteHandle({
+          status: "error",
+          error: { message: "changed", status: 409, code: "bot_changed" },
+        }),
+      )
+      .mockImplementationOnce(() => deleteHandle(deleted));
+    await render({ sessions: [botRecord], runs: [] });
+    rowOf("b:c-bot-r").querySelector<HTMLElement>("[data-history-delete]")!.click();
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(2);
+    });
+    expect(confirmMock.mock.calls.map((c) => c[0].body)).toEqual([
+      '"Weekly report" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
+      "This Bot changed since you were asked. Deleting removes this Bot's 3 rules and anything in its memory folder.",
+    ]);
+    expect(deleteChatDispatch.mock.calls.map((c) => c[0].guard.specVersion)).toEqual([1, 2]);
+  });
+
+  it("still asks when the Bot cannot be read, naming what goes without numbers, then deletes it", async () => {
+    loadBotDispatch.mockImplementation(() => Promise.resolve(null));
+    await render({ sessions: [botSession], runs: [] });
+    rowOf("s:sess_bot").querySelector<HTMLElement>("[data-history-delete]")!.click();
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+    });
+    expect(loadBotDispatch).toHaveBeenCalledTimes(1);
+    expect(confirmMock).toHaveBeenCalledWith({
+      title: "Delete this Bot?",
+      body: '"Release watcher" and its stored history are removed for good. Deleting also removes this Bot\'s rules and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
+      confirmLabel: "Delete",
+      variant: "destructive",
+    });
+    expect(
+      deleteChatDispatch.mock.calls[0]?.[0],
+      "the record alone, with no version it did not read",
+    ).toEqual({
+      id: "c-bot",
+      impact: { chats: [] },
+      guard: { record: BOT_RECORD, bot: true },
+    });
+  });
+
+  it("asks only for the last Delete pressed when an earlier Bot's read answers after it", async () => {
+    const digest = { ...botRecord, chat_id: "c-bot-d", title: "Digest", updated_at: 2300 };
+    const reads = new Map<string, (s: BotSetup) => void>();
+    loadBotDispatch.mockImplementation(
+      (id: string) => new Promise<BotSetup | null>((r) => reads.set(id, r)),
+    );
+    let answerDigest = (_yes: boolean): void => undefined;
+    confirmMock.mockImplementation(() => new Promise<boolean>((r) => (answerDigest = r)));
+    await render({ sessions: [botRecord, digest], runs: [] });
+    rowOf("b:c-bot-r").querySelector<HTMLElement>("[data-history-delete]")!.click();
+    rowOf("b:c-bot-d").querySelector<HTMLElement>("[data-history-delete]")!.click();
+    expect([...reads.keys()]).toEqual(["c-bot-r", "c-bot-d"]);
+    reads.get("c-bot-d")?.(botSetup(1, null));
+    await vi.waitFor(() => {
+      expect(confirmMock).toHaveBeenCalledTimes(1);
+    });
+    reads.get("c-bot-r")?.(botSetup(2, 12_800));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(confirmMock, "Weekly report's late read asks nothing").toHaveBeenCalledTimes(1);
+    expect(confirmMock.mock.calls[0]?.[0].body).toBe(
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
+    );
+    answerDigest(true);
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(deleteChatDispatch.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual([
+      "c-bot-d",
+    ]);
+  });
+
+  /** A delete dispatch whose outcome waits for its `answer`. */
+  function heldDelete(): {
+    handle: ReturnType<typeof deleteHandle>;
+    answer: (o: DeleteOutcome) => void;
+  } {
+    let answer = (_o: DeleteOutcome): void => undefined;
+    const outcome = new Promise<DeleteOutcome>((r) => (answer = r));
+    const handle = Object.assign(Promise.resolve(null), { outcome });
+    return { handle, answer };
+  }
+  const digest = { ...botRecord, chat_id: "c-bot-d", title: "Digest", updated_at: 2300 };
+  const pressDelete = (key: string): void => {
+    rowOf(key).querySelector<HTMLElement>("[data-history-delete]")!.click();
+  };
+  const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+  it.each([
+    ["bot_changed", { message: "changed", status: 409, code: "bot_changed" }],
+    [
+      "close_impact_changed",
+      { message: "changed", status: 409, code: "close_impact_changed", cause: { chats: [] } },
+    ],
+  ])(
+    "asks nothing for an earlier Bot whose %s answer lands while a later Delete asks",
+    async (_name, error) => {
+      const held = heldDelete();
+      deleteChatDispatch.mockImplementationOnce(() => held.handle);
+      let answerDigest = (_yes: boolean): void => undefined;
+      confirmMock
+        .mockImplementationOnce(() => Promise.resolve(true))
+        .mockImplementationOnce(() => new Promise<boolean>((r) => (answerDigest = r)));
+      await render({ sessions: [botRecord, digest], runs: [] });
+      pressDelete("b:c-bot-r");
+      await vi.waitFor(() => {
+        expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+      });
+      pressDelete("b:c-bot-d");
+      await vi.waitFor(() => {
+        expect(confirmMock).toHaveBeenCalledTimes(2);
+      });
+      held.answer({ status: "error", error });
+      await tick();
+      await tick();
+      expect(
+        confirmMock,
+        "Weekly report's conflict asks nothing over Digest",
+      ).toHaveBeenCalledTimes(2);
+      expect(loadBotDispatch.mock.calls.map((c) => c[0])).toEqual(["c-bot-r", "c-bot-d"]);
+      answerDigest(true);
+      await vi.waitFor(() => {
+        expect(deleteChatDispatch).toHaveBeenCalledTimes(2);
+      });
+      expect(deleteChatDispatch.mock.calls.map((c) => c[0].id)).toEqual(["c-bot-r", "c-bot-d"]);
+    },
+  );
+
+  it("asks nothing for an earlier Bot whose re-read after a conflict lands while a later Delete asks", async () => {
+    deleteChatDispatch.mockImplementationOnce(() =>
+      deleteHandle({
+        status: "error",
+        error: { message: "changed", status: 409, code: "bot_changed" },
+      }),
+    );
+    let rereadWeekly = (_s: BotSetup | null): void => undefined;
+    loadBotDispatch
+      .mockImplementationOnce(() => Promise.resolve(botSetup(1, null)))
+      .mockImplementationOnce(() => new Promise<BotSetup | null>((r) => (rereadWeekly = r)))
+      .mockImplementationOnce(() => Promise.resolve(botSetup(2, null)));
+    let answerDigest = (_yes: boolean): void => undefined;
+    confirmMock
+      .mockImplementationOnce(() => Promise.resolve(true))
+      .mockImplementationOnce(() => new Promise<boolean>((r) => (answerDigest = r)));
+    await render({ sessions: [botRecord, digest], runs: [] });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(loadBotDispatch).toHaveBeenCalledTimes(2);
+    });
+    pressDelete("b:c-bot-d");
+    await vi.waitFor(() => {
+      expect(confirmMock).toHaveBeenCalledTimes(2);
+    });
+    rereadWeekly(botSetup(3, null));
+    await tick();
+    await tick();
+    expect(confirmMock.mock.calls.map((c) => c[0].body)).toEqual([
+      '"Weekly report" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
+    ]);
+    answerDigest(false);
+    await tick();
+    expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again when the toast's Retry meets a Bot changed since the confirm", async () => {
+    deleteChatDispatch
+      .mockImplementationOnce(() =>
+        deleteHandle({ status: "error", error: { message: "offline", code: "network" } }),
+      )
+      .mockImplementationOnce(() =>
+        deleteHandle({
+          status: "error",
+          error: { message: "changed", status: 409, code: "bot_changed" },
+        }),
+      )
+      .mockImplementationOnce(() => deleteHandle(deleted));
+    const changed = botSetup(3, null);
+    loadBotDispatch
+      .mockImplementationOnce(() => Promise.resolve(botSetup(1, null)))
+      .mockImplementationOnce(() =>
+        Promise.resolve({ ...changed, bot: { ...changed.bot!, spec_version: 2 } }),
+      );
+    await render({ sessions: [botRecord], runs: [] });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(actionNotice).toHaveBeenCalledTimes(1);
+    });
+    const retry = actionNotice.mock.calls[0]?.[3] as { onClick: () => void } | undefined;
+    expect(retry, "a network failure offers Retry").toBeDefined();
+    retry?.onClick();
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(3);
+    });
+    expect(confirmMock.mock.calls.map((c) => c[0].body).at(-1)).toBe(
+      "This Bot changed since you were asked. Deleting removes this Bot's 3 rules and anything in its memory folder.",
+    );
+    expect(deleteChatDispatch.mock.calls.map((c) => c[0].guard.specVersion)).toEqual([1, 1, 2]);
+  });
+
+  it("asks nothing for a Bot whose read lands after a run's Delete was pressed", async () => {
+    let readWeekly = (_s: BotSetup | null): void => undefined;
+    loadBotDispatch.mockImplementationOnce(
+      () => new Promise<BotSetup | null>((r) => (readWeekly = r)),
+    );
+    let answerRun = (_yes: boolean): void => undefined;
+    confirmMock.mockImplementationOnce(() => new Promise<boolean>((r) => (answerRun = r)));
+    await render({ sessions: [botRecord], runs: [runRow] });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(loadBotDispatch).toHaveBeenCalledTimes(1);
+    });
+    pressDelete("r:wf_1");
+    await vi.waitFor(() => {
+      expect(confirmMock).toHaveBeenCalledTimes(1);
+    });
+    readWeekly(botSetup(1, null));
+    await tick();
+    await tick();
+    expect(confirmMock.mock.calls.map((c) => c[0].title)).toEqual(["Delete this run?"]);
+    answerRun(true);
+    await vi.waitFor(() => {
+      expect(deleteRunDispatch).toHaveBeenCalledWith("wf_1");
+    });
+    expect(deleteChatDispatch).not.toHaveBeenCalled();
+  });
+
+  it("deletes no run whose confirm a later Delete took over", async () => {
+    let answerRun = (_yes: boolean): void => undefined;
+    confirmMock
+      .mockImplementationOnce(() => new Promise<boolean>((r) => (answerRun = r)))
+      .mockImplementationOnce(() => new Promise<boolean>(() => undefined));
+    await render({ sessions: [botRecord], runs: [runRow] });
+    pressDelete("r:wf_1");
+    await vi.waitFor(() => {
+      expect(confirmMock).toHaveBeenCalledTimes(1);
+    });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(confirmMock).toHaveBeenCalledTimes(2);
+    });
+    answerRun(true);
+    await tick();
+    expect(deleteRunDispatch).not.toHaveBeenCalled();
+  });
+
+  it("deletes no Bot whose confirm a later Delete took over", async () => {
+    let answerWeekly = (_yes: boolean): void => undefined;
+    confirmMock
+      .mockImplementationOnce(() => new Promise<boolean>((r) => (answerWeekly = r)))
+      .mockImplementationOnce(() => new Promise<boolean>(() => undefined));
+    await render({ sessions: [botRecord], runs: [runRow] });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(confirmMock).toHaveBeenCalledTimes(1);
+    });
+    pressDelete("r:wf_1");
+    await vi.waitFor(() => {
+      expect(confirmMock).toHaveBeenCalledTimes(2);
+    });
+    answerWeekly(true);
+    await tick();
+    await tick();
+    expect(deleteChatDispatch).not.toHaveBeenCalled();
+  });
+
+  it("names the Bot by the name its read answered, with the version it sends", async () => {
+    loadBotDispatch.mockImplementationOnce(() =>
+      Promise.resolve(botSetup(1, null, false, "Payroll")),
+    );
+    await render({ sessions: [botRecord], runs: [] });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+    });
+    expect(confirmMock.mock.calls[0]?.[0].body).toBe(
+      '"Payroll" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
+    );
+  });
+
+  it("says the runs it deletes could not be listed when the run inventory was unavailable", async () => {
+    await render({
+      sessions: [botRecord],
+      runs: [],
+      sessions_state: "ready",
+      runs_state: "unavailable",
+    });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(confirmMock).toHaveBeenCalledTimes(1);
+    });
+    expect(confirmMock.mock.calls[0]?.[0].body).toBe(
+      '"Weekly report" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a memory file of 12.5 KB when last read. It also deletes every workflow run it started, which marotte could not list.',
+    );
+  });
+
+  it("refreshes the page when the toast's Retry deletes the Bot", async () => {
+    deleteChatDispatch
+      .mockImplementationOnce(() =>
+        deleteHandle({ status: "error", error: { message: "offline", code: "network" } }),
+      )
+      .mockImplementationOnce(() => deleteHandle(deleted));
+    await render({ sessions: [botRecord], runs: [] });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(actionNotice).toHaveBeenCalledTimes(1);
+    });
+    const before = dispatch.mock.calls.length;
+    (actionNotice.mock.calls[0]?.[3] as { onClick: () => void }).onClick();
+    await vi.waitFor(() => {
+      expect(dispatch.mock.calls.length, "the page re-read its inventory").toBeGreaterThan(before);
+    });
+  });
+
+  it("says nothing was deleted when another record now holds the Bot's id", async () => {
+    deleteChatDispatch.mockImplementationOnce(() =>
+      deleteHandle({
+        status: "error",
+        error: { message: "replaced", status: 409, code: "chat_replaced" },
+      }),
+    );
+    await render({ sessions: [botRecord], runs: [] });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(actionNotice).toHaveBeenCalledTimes(1);
+    });
+    expect(actionNotice.mock.calls[0]?.[1]).toBe(
+      "Another chat now holds this Bot's place, so nothing was deleted.",
+    );
+    expect(confirmMock, "no second question").toHaveBeenCalledTimes(1);
+    expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  // A record no longer at its id is gone, not replaced, and the notice says which.
+  it("says the Bot was deleted elsewhere when no record is left at its id", async () => {
+    deleteChatDispatch.mockImplementationOnce(() =>
+      deleteHandle({
+        status: "error",
+        error: { message: "gone", status: 409, code: "chat_not_found" },
+      }),
+    );
+    await render({ sessions: [botRecord], runs: [] });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(actionNotice).toHaveBeenCalledTimes(1);
+    });
+    expect(actionNotice.mock.calls[0]?.[1]).toBe(
+      "This Bot was deleted elsewhere, so nothing was deleted.",
+    );
+    expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  // The guard is pinned to the record the person pressed: a re-read showing another record at the id deletes nothing.
+  it("deletes nothing when a bot_changed re-read finds another record at the Bot's id", async () => {
+    loadBotDispatch
+      .mockImplementationOnce(() => Promise.resolve(botSetup(1, null)))
+      .mockImplementationOnce(() =>
+        Promise.resolve({ ...botSetup(1, null), record: "r-ffffffffffffffffffffffff" }),
+      );
+    deleteChatDispatch.mockImplementationOnce(() =>
+      deleteHandle({
+        status: "error",
+        error: { message: "changed", status: 409, code: "bot_changed" },
+      }),
+    );
+    await render({ sessions: [botRecord], runs: [] });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(actionNotice).toHaveBeenCalledTimes(1);
+    });
+    expect(actionNotice.mock.calls[0]?.[1]).toBe(
+      "Another chat now holds this Bot's place, so nothing was deleted.",
+    );
+    expect(confirmMock, "no second question").toHaveBeenCalledTimes(1);
+    expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  // A re-read that fails says nothing about the record, so the next send keeps it and drops only the version.
+  it("keeps the record guard when the bot_changed re-read fails", async () => {
+    loadBotDispatch
+      .mockImplementationOnce(() => Promise.resolve(botSetup(1, null)))
+      .mockImplementationOnce(() => Promise.resolve(null));
+    deleteChatDispatch
+      .mockImplementationOnce(() =>
+        deleteHandle({
+          status: "error",
+          error: { message: "changed", status: 409, code: "bot_changed" },
+        }),
+      )
+      .mockImplementationOnce(() => deleteHandle(deleted));
+    await render({ sessions: [botRecord], runs: [] });
+    pressDelete("b:c-bot-r");
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(2);
+    });
+    expect(deleteChatDispatch.mock.calls.map((c) => c[0].guard)).toEqual([
+      { record: BOT_RECORD, bot: true, specVersion: 1 },
+      { record: BOT_RECORD, bot: true },
+    ]);
+  });
+
+  // Every delete names the record and kind the row showed at the press, ordinary chats too, and a Retry sends them again.
+  it("sends a conversation's pressed record and kind, and the toast's Retry re-sends only those", async () => {
+    deleteChatDispatch
+      .mockImplementationOnce(() =>
+        deleteHandle({ status: "error", error: { message: "offline", code: "network" } }),
+      )
+      .mockImplementationOnce(() => deleteHandle(deleted));
+    await render({ sessions: [ownedRow], runs: [] });
+    pressDelete("s:sess_owned");
+    await vi.waitFor(() => {
+      expect(actionNotice).toHaveBeenCalledTimes(1);
+    });
+    (actionNotice.mock.calls[0]?.[3] as { onClick: () => void }).onClick();
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(2);
+    });
+    expect(deleteChatDispatch.mock.calls.map((c) => c[0].guard)).toEqual([
+      { record: "r-owned", bot: false },
+      { record: "r-owned", bot: false },
+    ]);
+    expect(confirmMock, "the Retry asks nothing new").toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["chat_replaced", "Another chat now holds this conversation's place, so nothing was deleted."],
+    ["chat_not_found", "This conversation was deleted elsewhere, so nothing was deleted."],
+  ])(
+    "retires a conversation's delete on %s, saying so and sending nothing more",
+    async (code, copy) => {
+      deleteChatDispatch.mockImplementationOnce(() =>
+        deleteHandle({ status: "error", error: { message: code, status: 409, code } }),
+      );
+      await render({ sessions: [ownedRow], runs: [] });
+      pressDelete("s:sess_owned");
+      await vi.waitFor(() => {
+        expect(actionNotice).toHaveBeenCalledTimes(1);
+      });
+      expect(actionNotice.mock.calls[0]?.[1]).toBe(copy);
+      expect(actionNotice.mock.calls[0]?.[3], "no Retry for a retired delete").toBeUndefined();
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("asks a chat's question for a chat, reading no Bot", async () => {
+    await render({ sessions: [ownedRow], runs: [] });
+    rowOf("s:sess_owned").querySelector<HTMLElement>("[data-history-delete]")!.click();
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+    });
+    expect(confirmMock.mock.calls[0]?.[0].title).toBe("Delete this conversation?");
+    expect(loadBotDispatch).not.toHaveBeenCalled();
+  });
+});
+
 describe("history: runs covered by an open tab", () => {
   beforeEach(resetAll);
 
@@ -787,7 +1403,7 @@ describe("history: runs covered by an open tab", () => {
     await vi.waitFor(() => {
       expect(confirmMock).toHaveBeenCalledWith({
         title: "Delete this conversation?",
-        body: '"Already open" and its stored history are removed for good. It also deletes any workflow runs it started; the run list could not be read, so how many is unknown.',
+        body: '"Already open" and its stored history are removed for good. It also deletes every workflow run it started, which marotte could not list.',
         confirmLabel: "Delete",
         variant: "destructive",
       });
@@ -809,7 +1425,7 @@ describe("history: runs covered by an open tab", () => {
     await vi.waitFor(() => {
       expect(confirmMock).toHaveBeenCalledWith({
         title: "Delete this conversation?",
-        body: '"Already open" and its stored history are removed for good. It also deletes the 2 workflow runs it started.',
+        body: '"Already open" and its stored history are removed for good. It also deletes every workflow run it started, 2 when last listed.',
         confirmLabel: "Delete",
         variant: "destructive",
       });
@@ -1732,7 +2348,11 @@ describe("history: the per-row delete", () => {
     await render({ sessions: [ownedRow], runs: [] });
     document.querySelector<HTMLElement>("[data-history-delete]")!.click();
     await vi.waitFor(() => {
-      expect(deleteChatDispatch).toHaveBeenCalledWith({ id: "c-existing", impact: { chats: [] } });
+      expect(deleteChatDispatch).toHaveBeenCalledWith({
+        id: "c-existing",
+        impact: { chats: [] },
+        guard: { record: "r-owned", bot: false },
+      });
     });
     // delete_chat also reaps the KAS session chain. The tab is the membership coordinator's: it closes tabs for a deleted
     // chat under the same lock, so a `close_tab` here would be a second close.
@@ -1755,13 +2375,13 @@ describe("history: the per-row delete", () => {
     });
     expect(confirmMock).toHaveBeenCalledWith({
       title: "Delete this conversation?",
-      body: '"Already open" and its stored history are removed for good. It also deletes the 2 workflow runs it started.',
+      body: '"Already open" and its stored history are removed for good. It also deletes every workflow run it started, 2 when last listed.',
       confirmLabel: "Delete",
       variant: "destructive",
     });
   });
 
-  it("says nothing about runs when the conversation launched none", async () => {
+  it("says every run it started goes, none when last listed, for a conversation that launched none", async () => {
     await render({ sessions: [ownedRow], runs: [runRow] });
     rowOf("s:sess_owned").querySelector<HTMLElement>("[data-history-delete]")!.click();
     await vi.waitFor(() => {
@@ -1769,7 +2389,7 @@ describe("history: the per-row delete", () => {
     });
     expect(confirmMock).toHaveBeenCalledWith({
       title: "Delete this conversation?",
-      body: '"Already open" and its stored history are removed for good.',
+      body: '"Already open" and its stored history are removed for good. It also deletes every workflow run it started, none when last listed.',
       confirmLabel: "Delete",
       variant: "destructive",
     });
@@ -1804,6 +2424,21 @@ describe("history: the per-row delete", () => {
     await vi.waitFor(() => {
       expect(dispatch.mock.calls.length).toBeGreaterThan(before);
     });
+  });
+
+  it("re-reads the list once for a chat delete", async () => {
+    await render({ sessions: [ownedRow], runs: [] });
+    const before = dispatch.mock.calls.length;
+    document.querySelector<HTMLElement>("[data-history-delete]")!.click();
+    await vi.waitFor(() => {
+      expect(deleteChatDispatch).toHaveBeenCalledTimes(1);
+      expect(dispatch.mock.calls.length).toBeGreaterThan(before);
+    });
+    // The delete's outcome and the button's then-callback run as microtasks once the dispatch answers.
+    for (let i = 0; i < 10; i++) {
+      await Promise.resolve();
+    }
+    expect(dispatch.mock.calls.length - before).toBe(1);
   });
 
   it("deletes nothing when the confirm is declined", async () => {
@@ -1858,13 +2493,17 @@ describe("history: the per-row delete", () => {
     }));
     await clickDelete();
     await vi.waitFor(() => {
-      expect(deleteChatDispatch).toHaveBeenCalledWith({ id: "c-existing", impact: busy });
+      expect(deleteChatDispatch).toHaveBeenCalledWith({
+        id: "c-existing",
+        impact: busy,
+        guard: owned,
+      });
     });
     expect(descendantChatsOf).toHaveBeenCalledWith("c-existing");
     expect(deleteStopsWork.mock.calls[0]?.[0]).toEqual([{ ref: "d", name: "Deploy notes" }]);
     expect(confirmMock).toHaveBeenCalledWith({
       title: "Delete this conversation?",
-      body: '"Already open" and its stored history are removed for good. Closing its tabs also stops the reply in Deploy notes.',
+      body: '"Already open" and its stored history are removed for good. It also deletes every workflow run it started, none when last listed. Closing its tabs also stops the reply in Deploy notes.',
       confirmLabel: "Delete",
       variant: "destructive",
     });
@@ -1875,11 +2514,15 @@ describe("history: the per-row delete", () => {
     deleteStopsWork.mockImplementation(() => ({ text: "", impact: idle }));
     await clickDelete();
     await vi.waitFor(() => {
-      expect(deleteChatDispatch).toHaveBeenCalledWith({ id: "c-existing", impact: idle });
+      expect(deleteChatDispatch).toHaveBeenCalledWith({
+        id: "c-existing",
+        impact: idle,
+        guard: owned,
+      });
     });
     expect(confirmMock).toHaveBeenCalledWith({
       title: "Delete this conversation?",
-      body: '"Already open" and its stored history are removed for good.',
+      body: '"Already open" and its stored history are removed for good. It also deletes every workflow run it started, none when last listed.',
       confirmLabel: "Delete",
       variant: "destructive",
     });
@@ -1907,7 +2550,11 @@ describe("history: the per-row delete", () => {
     expect(confirmText(confirmMock.mock.calls[1]?.[0])).toBe(
       'Delete "Already open" anyway? What deleting it also stops changed. Closing its tabs also cancels the question waiting for your answer in e.',
     );
-    expect(deleteChatDispatch.mock.calls[1]?.[0]).toEqual({ id: "c-existing", impact: merged });
+    expect(deleteChatDispatch.mock.calls[1]?.[0]).toEqual({
+      id: "c-existing",
+      impact: merged,
+      guard: owned,
+    });
     expect(actionNotice).not.toHaveBeenCalled();
   });
 

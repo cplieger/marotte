@@ -525,8 +525,14 @@ type CloseTabCommand struct {
 	// Impact is what the page's confirmation named; when present the close commits only if it covers what the
 	// close stops, else it answers 409 close_impact_changed with the server's impact. Absent is unchecked.
 	Impact *CloseImpact `json:"impact,omitempty"`
-	ID     string       `json:"id"`
-	OpID   string       `json:"op_id,omitempty"`
+	// Record and Bot, required on delete_chat, are the record and kind the press read: the chat is deleted only while
+	// it is that record (Chat.Record) of that kind, at SpecVersion when it is set, else 409 chat_replaced or
+	// bot_changed; no record at the id is 409 chat_not_found.
+	SpecVersion *int      `json:"spec_version,omitempty"`
+	Record      *RecordID `json:"record,omitempty"`
+	Bot         *bool     `json:"bot,omitempty"`
+	ID          string    `json:"id"`
+	OpID        string    `json:"op_id,omitempty"`
 }
 
 // CloseImpact is the work a close stops, one entry per chat tab it takes. delete_chat carries it too, for the

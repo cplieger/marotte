@@ -77,7 +77,6 @@ function makeSession(prompts: string[]): Session {
     turn_order: prompts.map((_text, i) => `t${String(i)}`),
     turn_count: prompts.length,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
 }

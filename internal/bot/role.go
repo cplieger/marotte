@@ -45,9 +45,6 @@ var defaultRules = []marotte.PolicyRuleCore{
 	{Capability: "web_fetch", Effect: policyfile.EffectAllow, Match: []string{"kiro.dev"}},
 }
 
-// descriptionGoalRunes is how much of the goal's first line the role's description carries.
-const descriptionGoalRunes = 120
-
 // promptTemplate is the role's prompt. The goal and name are data, so a goal holding template syntax is copied as
 // written.
 var promptTemplate = template.Must(template.New("bot-role").Parse(`You are {{.Name}}, a Bot: a permanent assistant the user keeps in marotte. This chat is yours and does not end.
@@ -88,7 +85,7 @@ func Role(rec *marotte.Chat, paths Paths) marotte.ClientCustomAgent {
 	data := promptData{Name: rec.Name, Goal: rec.Bot.Goal}
 	role := marotte.ClientCustomAgent{
 		ID:             marotte.BotRoleID,
-		Description:    rec.Name + ": " + firstLine(rec.Bot.Goal),
+		Description:    rec.Name + ": " + marotte.GoalLine(rec.Bot.Goal),
 		Tools:          "*",
 		ExcludedTools:  slices.Clone(excludedTools),
 		Permissions:    marotte.ClientAgentPermissions{Rules: slices.Clone(defaultRules)},
@@ -122,13 +119,4 @@ func MemoryFile(rec *marotte.Chat, paths Paths) (string, bool) {
 		return "", false
 	}
 	return filepath.Join(dir, memoryName), true
-}
-
-// firstLine is goal's first line cut to descriptionGoalRunes on a rune boundary.
-func firstLine(goal string) string {
-	line, _, _ := strings.Cut(goal, "\n")
-	if runes := []rune(line); len(runes) > descriptionGoalRunes {
-		return string(runes[:descriptionGoalRunes])
-	}
-	return line
 }

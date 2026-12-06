@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { FRAME_BUDGET_MS, testTimeoutFor } from "./__test-helpers__/frame-budget.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
+import { stated } from "./__test-helpers__/model.js";
 import type * as StoreLoadModule from "./store-load.js";
 import type { TurnOutcome } from "./turns.js";
 import type { TurnState } from "./types.js";
@@ -222,7 +223,8 @@ async function paint(list: readonly Chat[]): Promise<HTMLElement[]> {
         });
       }
       observeStamp({ kind: "chat", ref: id, version: "1" });
-      return {
+      // The server states the chat busy while a turn is open with no close, as its page would.
+      return stated({
         id,
         name: id,
         model: "",
@@ -241,7 +243,7 @@ async function paint(list: readonly Chat[]): Promise<HTMLElement[]> {
           credits: 0,
           last_turn_ms: 0,
         },
-      };
+      });
     }),
   );
   const views: HTMLElement[] = [];

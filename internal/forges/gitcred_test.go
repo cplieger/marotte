@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/marotte/internal/systembin"
 	"github.com/cplieger/marotte/internal/testsupport/testchild"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // TestMain runs the test binary as the credential helper when git re-executes
@@ -26,7 +27,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == HelperCommand {
 		os.Exit(RunCredentialHelper(context.Background(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	os.Exit(runIsolatedFromGitConfig(m))
+	os.Exit(testhome.Run(func() int { return runIsolatedFromGitConfig(m) }))
 }
 
 func runIsolatedFromGitConfig(m *testing.M) int {
@@ -53,7 +54,7 @@ func isolateGit(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	cfg := filepath.Join(home, ".gitconfig")
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", home)
 	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")

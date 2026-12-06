@@ -285,6 +285,7 @@
     --c-selected-green-fg: color-mix(in oklch, var(--c-selected-fg) 56%, var(--c-green));
     --c-selected-red-fg: color-mix(in oklch, var(--c-selected-fg) 56%, var(--c-red));
     --c-selected-yellow-fg: color-mix(in oklch, var(--c-selected-fg) 56%, var(--c-yellow));
+    --c-selected-warning-fg: color-mix(in oklch, var(--c-selected-fg) 40%, var(--c-warning));
     --c-selected-blue-fg: color-mix(in oklch, var(--c-selected-fg) 56%, var(--c-blue));
 
     /* The label of something clickable is text, so WCAG 1.4.3 wants 4.5:1, which

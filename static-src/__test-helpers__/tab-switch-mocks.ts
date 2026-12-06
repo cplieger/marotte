@@ -65,6 +65,7 @@ export function deviceViewMock(): { activeView: Mock; setActiveView: Mock } {
 const ELEMENT_IDS: Readonly<Record<string, string>> = {
   tabList: "tab-list",
   pinnedList: "pinned-list",
+  botList: "bot-list",
   tabSections: "tab-sections",
   sidebar: "sidebar",
   promptInput: "prompt-input",

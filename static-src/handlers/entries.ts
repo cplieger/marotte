@@ -7,7 +7,6 @@ import {
   applyDelta,
   applyToolProgress,
   clearTurnDropped,
-  get,
   markSteersCompacted,
   openEntry,
   openTurn,
@@ -15,6 +14,7 @@ import {
   setCodeReferences,
   setLiveRefusal,
   setThinking,
+  stateTurnOpened,
 } from "../store.js";
 import { requestTurnRange } from "../store-load.js";
 import { markGitDirty } from "../git.js";
@@ -27,14 +27,14 @@ import type { Entry } from "../types.js";
 import type { RefusalInfo } from "../wire/types.gen.js";
 
 onSSE("turn_opened", (chatID, p) => {
-  // No `thinking` latch: a turn with no `turn_close` IS the liveness, and this frame is what
-  // puts one in the store. The latch below is the render-time convenience.
+  // No `thinking` latch: the turn's first entry latches it. The frame's `live_rev` states the chat busy.
   if (forRun(p)) {
     return;
   }
   startTurnSilence(chatID);
   clearTurnDropped(chatID);
   openTurn(chatID, p.entry);
+  stateTurnOpened(chatID, p.live_rev);
 });
 
 onSSE("entry_opened", (chatID, p) => {
@@ -42,7 +42,7 @@ onSSE("entry_opened", (chatID, p) => {
     return;
   }
   noteTurnActivity(chatID);
-  markTurnLive(chatID);
+  latchThinking(chatID);
   openEntry(chatID, p.open);
 });
 
@@ -51,7 +51,7 @@ onSSE("entry_delta", (chatID, p) => {
     return;
   }
   noteTurnActivity(chatID);
-  markTurnLive(chatID);
+  latchThinking(chatID);
   applyDelta(chatID, p.turn, p.entry_id, p.lane, p.n, p.delta);
 });
 
@@ -171,11 +171,10 @@ function stampRefusal(chatID: string, turnID: string, refusal: RefusalInfo | und
   }
 }
 
-/** Latch `thinking` on the transition alone: `setThinking(true)` clears the previous turn's
- *  verdicts, so every delta would re-clear them and churn the session signal. ANY entry of a
- *  chat's log latches it, delegate lanes included — a delegate's entries are the parent's. */
-function markTurnLive(chatID: string): void {
-  if (chatID !== "" && get(chatID)?.thinking === false) {
+/** ANY entry of a chat's log latches `thinking`, delegate lanes included: a delegate's entries are the parent's. It
+ *  states nothing of the chat's own turn, which only a revisioned statement does. */
+function latchThinking(chatID: string): void {
+  if (chatID !== "") {
     setThinking(chatID, true);
   }
 }

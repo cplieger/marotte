@@ -285,7 +285,7 @@ func TestSearchIndex_ADeleteDropsTheEntry(t *testing.T) {
 		t.Fatal("the first query did not record the chat's filter")
 	}
 
-	if _, err := s.Delete(t.Context(), id); err != nil {
+	if _, err := deleteCurrent(t, s, id); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if _, ok := s.index.lookup(id); ok {

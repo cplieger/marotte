@@ -86,7 +86,6 @@ function session(id: string): Session {
     turn_order: [],
     turn_count: COUNTS[id] ?? 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
 }

@@ -51,7 +51,7 @@ func newReplayGapRuntime(t *testing.T) (*Runtime, *http.ServeMux) {
 	}
 	var rt *Runtime
 	cs, err := chat.NewStore(t.TempDir(),
-		chat.WithLiveTurn(func(id marotte.ChatID) bool { return rt.TurnLive(id) }),
+		chat.WithLiveTurn(func(id marotte.ChatID) (bool, marotte.LiveRev) { return rt.TurnLiveAt(id) }),
 		chat.WithOpenTurns(func(id marotte.ChatID) []chat.OpenTurnTail { return rt.OpenTurns(id) }),
 	)
 	if err != nil {

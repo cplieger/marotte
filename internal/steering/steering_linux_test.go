@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"golang.org/x/sys/unix"
 )
 
@@ -35,7 +36,7 @@ func workDirOpens(t *testing.T, workDir string) func() bool {
 
 func TestGenerate_CancelledDuringItsSnapshotsRendersNothing(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	workDir := t.TempDir()
 	opened := workDirOpens(t, workDir)
 	g := New(Config{WorkDir: workDir, ConfigDir: t.TempDir()})

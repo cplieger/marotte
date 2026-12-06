@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // openTurn gives c1 an open turn of its own, the turn a close parks its finish behind; the returned func closes it.
@@ -14,11 +15,11 @@ func openTurn(t *testing.T, h *Runtime) (closeIt func()) {
 	h.coord.turns.ensureTestLife("c1")
 	lc, _ := h.coord.turns.lookup("c1")
 	lc.mu.Lock()
-	lc.own = &activeTurn{Source: marotte.TurnSourcePrompt}
+	lc.setLiveLocked(&activeTurn{Source: marotte.TurnSourcePrompt}, lc.pending, lc.reserved)
 	lc.mu.Unlock()
 	return func() {
 		lc.mu.Lock()
-		lc.own = nil
+		lc.setLiveLocked(nil, lc.pending, lc.reserved)
 		lc.mu.Unlock()
 	}
 }
@@ -81,7 +82,7 @@ func TestPushTurnOutcome_DropsItWithTheChat(t *testing.T) {
 	addPermission(t, h, nil, 1, "")
 
 	closeClean(t, h, "focus-A")
-	if _, err := h.chatStore.(*testChatStore).Delete(t.Context(), "c1"); err != nil {
+	if _, err := testsupport.DeleteCurrent(t.Context(), h.chatStore.(*testChatStore), "c1"); err != nil {
 		t.Fatalf("Setup: delete c1: %v", err)
 	}
 	settleAsk(t, h, 1)

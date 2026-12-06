@@ -75,6 +75,7 @@ export type {
   EntrySealedPayload,
   EntryAppendedPayload,
   TurnClosedPayload,
+  TurnIdlePayload,
   ToolProgressPayload,
   ConnectedPayload,
   DecisionSettledPayload,
@@ -365,12 +366,8 @@ export interface Session {
    *  a lost `turn_opened` that the repair must re-read. */
   reverted?: Set<string>;
   has_more: boolean;
-  thinking: boolean;
-  /** The SERVER'S LAST STATEMENT about whether this chat has its OWN turn open (the single-chat GET's
-   *  `live`, from the turn registry). Not a second `thinking`, which is client memory starting false.
-   *  OPTIONAL: forgotten, not written false, when the GET omits it, so `turnLive` (store.ts, the ONE
-   *  reader, with the writer table) falls back to the log. */
-  turn_open?: boolean;
+  // The composer's `thinking` latch and every statement about the chat's own turn are `turn-liveness.ts`'s, read
+  // through `store.ts` (`isThinking`, `turnLive`, `botTurnLive`): no row carries one.
   working_label: string;
   /** Agent-declared activity status from the KAS focus_update channel
    *  (chat_status SSE): "in_progress" | "waiting_on_user" | "completed" |

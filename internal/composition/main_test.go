@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // TestMain points git's global config away from this machine's for the whole package: a
@@ -14,7 +16,7 @@ func TestMain(m *testing.M) {
 	if dir := os.Getenv(holdRootEnv); dir != "" {
 		os.Exit(holdRootForParent(dir))
 	}
-	os.Exit(runIsolatedFromGitConfig(m))
+	os.Exit(testhome.Run(func() int { return runIsolatedFromGitConfig(m) }))
 }
 
 func runIsolatedFromGitConfig(m *testing.M) int {

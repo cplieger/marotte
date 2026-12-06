@@ -25,6 +25,7 @@ import (
 	"github.com/cplieger/marotte/internal/kascap"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/modeltext"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func TestNewEngine_FieldsAndAccessors(t *testing.T) {
@@ -2000,7 +2001,7 @@ done
 		t.Fatalf("write fake script: %v", err)
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 
 	run := func(t *testing.T) string {
 		t.Helper()
@@ -2131,7 +2132,7 @@ func captureEngineRequests(t *testing.T, eo *marotte.EngineOpts, opts *marotte.S
 	if err := os.WriteFile(scriptPath, []byte(sessionDoorScript), 0o755); err != nil {
 		t.Fatalf("write fake script: %v", err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetVar(t, "HOME", t.TempDir())
 	capturePath := filepath.Join(t.TempDir(), "rpc.jsonl")
 	t.Setenv("RPC_CAPTURE", capturePath)
 
@@ -2444,7 +2445,7 @@ func TestApplySupervised_RecordsWhetherTheSessionTookIt(t *testing.T) {
 			if err := os.WriteFile(scriptPath, []byte(autopilotScript), 0o755); err != nil {
 				t.Fatalf("write fake script: %v", err)
 			}
-			t.Setenv("HOME", t.TempDir())
+			testhome.SetVar(t, "HOME", t.TempDir())
 			if tc.refuse {
 				t.Setenv("AUTOPILOT_REFUSE", "1")
 			}
@@ -2813,7 +2814,7 @@ done
 	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake script: %v", err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetVar(t, "HOME", t.TempDir())
 
 	var got strings.Builder
 	for _, tc := range initGateCases {

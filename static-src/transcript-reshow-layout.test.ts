@@ -61,9 +61,8 @@ function sealed(
 }
 
 function openTurnChat(id: string): { session: Session; append: (kind: "tool" | "text") => void } {
-  const session = makeSession({ id, name: id });
+  const session = makeSession({ id, name: id, thinking: true });
   const t = `${id}-t1`;
-  session.thinking = true;
   session.turns.set(t, {
     entries: [
       sealed(t, 0, "turn_open", { prompt: { id: `${t}-p`, text: "go" }, source: "prompt", n: 1 }),

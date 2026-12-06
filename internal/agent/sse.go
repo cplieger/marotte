@@ -124,7 +124,7 @@ func (rt *Runtime) handleSSE(w http.ResponseWriter, r *http.Request) {
 
 // The connect payload's two list bounds, policy numbers: exceeding one is the defect, never the constant.
 const (
-	// maxBusyChats bounds the handshake's busy list: 256 × 37 bytes ≈ 9.5 KiB, far past any real chat count.
+	// maxBusyChats bounds the handshake's busy list: 256 rows of ~116 bytes ≈ 30 KiB, far past any real chat count.
 	maxBusyChats = 256
 	// maxConnectLiveRuns bounds the handshake's live-run inventory: 128 rows of ~100 bytes ≈ 12.8 KiB. The single-run
 	// rule is a product rule, not a bound; stale leases are what inflate it.
@@ -135,7 +135,7 @@ const (
 // connect gets pending_snapshot and status_snapshot, each whole and stamped; a legacy one gets the per-item
 // replay and numeric floor/head. Frames are id-less and unnamed (v2 reads onmessage); `connected` has no Subject.
 func (rt *Runtime) streamInitialState(sw *sse.Writer, h *sse.Hello, legacy bool) error {
-	busy := rt.coord.turns.busyChatIDs()
+	busy, busyRev := rt.coord.turns.busyState()
 	// Withheld rather than truncated, so the client retracts nothing.
 	busyStated := len(busy) <= maxBusyChats
 	if !busyStated {
@@ -151,7 +151,8 @@ func (rt *Runtime) streamInitialState(sw *sse.Writer, h *sse.Hello, legacy bool)
 	}
 	connected := marotte.ConnectedPayload{
 		Workspace:       rt.lifecycle.workDir,
-		BusyChats:       busy,
+		Busy:            busy,
+		BusyRev:         busyRev,
 		LiveRuns:        liveRuns,
 		BusyStated:      busyStated,
 		LiveRunsStated:  liveRunsStated,

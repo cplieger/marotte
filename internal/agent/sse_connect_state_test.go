@@ -91,9 +91,11 @@ func countType(frames []marotte.ServerEvent, typ marotte.EventType) int {
 }
 
 func busySetOf(p marotte.ConnectedPayload) map[marotte.ChatID]bool {
-	out := make(map[marotte.ChatID]bool, len(p.BusyChats))
-	for _, id := range p.BusyChats {
-		out[id] = true
+	out := make(map[marotte.ChatID]bool, len(p.Busy))
+	for _, b := range p.Busy {
+		if b.Live {
+			out[b.Chat] = true
+		}
 	}
 	return out
 }
@@ -171,11 +173,11 @@ func TestConnect_TheBusySetIsWithheldOverTheCap(t *testing.T) {
 
 	if p.BusyStated {
 		t.Errorf("an over-cap connect claims its busy set is complete (%d chats, cap %d)",
-			len(p.BusyChats), maxBusyChats)
+			len(p.Busy), maxBusyChats)
 	}
-	if len(p.BusyChats) != 0 {
+	if len(p.Busy) != 0 {
 		t.Errorf("an over-cap connect carries a TRUNCATED list of %d chats; a partial list "+
-			"read as complete would clear a live turn", len(p.BusyChats))
+			"read as complete would clear a live turn", len(p.Busy))
 	}
 }
 

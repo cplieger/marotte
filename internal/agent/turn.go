@@ -4,6 +4,8 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"maps"
@@ -77,8 +79,10 @@ type activeTurn struct {
 	// kasTurn is KAS's id for a wire turn, from its bracket or the content that opened it; "" when none named one.
 	kasTurn string
 	// result is immutable once done is closed.
-	result       marotte.TurnResult
-	resends      []string
+	result  marotte.TurnResult
+	resends []string
+	// openRev is the liveness revision this turn's open minted, which its turn_opened states (announceTurnOpened).
+	openRev      marotte.LiveRev
 	reapArmedSeq uint64
 	// idleArms counts KAS's idle reports that armed this turn's idle close (WireTurnActivity); an expiry carrying an
 	// older count, or arriving after kasIdle cleared, must not act.
@@ -162,6 +166,8 @@ type chatLifecycle struct {
 	// pending is the prompt-class turn awaiting its wire bracket, usually own
 	// itself. One rather than a queue: admission serializes prompt-class sources.
 	pending *activeTurn
+	// endIdle is the idle statement the life's end owes, published by forget; nil when the life ended idle.
+	endIdle *marotte.LiveRev
 	// own is the chat's own open turn that frames fold into; at most one.
 	own    *activeTurn
 	opens  map[uint64]uint64
@@ -212,6 +218,8 @@ type chatLifecycle struct {
 	state turnState
 	// stopSeq is nextSeq when a stop was last requested: every turn at or below it was open then. Zero is no stop.
 	stopSeq uint64
+	// rev is the liveness revision this life last minted (mintLocked), 0 for none.
+	rev uint64
 	// nextSeq is the open sequence the newest record took; openLocked increments it
 	// before assigning, so the next record takes nextSeq+1.
 	nextSeq uint64
@@ -260,6 +268,9 @@ type turnRegistry struct {
 	// lifeParent is the context every life's is a child of: the runtime's lifetime. Nil is context.Background.
 	lifeParent context.Context
 	chats      map[marotte.ChatID]*chatLifecycle
+	// ending holds each dropped life's turn fact release in flight, closed once it is done: no new life at the id is
+	// created before, or the release would delete the fact the new life holds.
+	ending map[marotte.ChatID]chan struct{}
 	// steps is every chat's open hosted step turns (holdStep), which a lifecycle created later starts from.
 	steps map[marotte.ChatID]map[string]struct{}
 	// records writes the chat's turn keep fact; required by newTurnRegistry.
@@ -270,7 +281,7 @@ type turnRegistry struct {
 	gate *modelGate
 	// onIdle runs, with no lock held, each time a chat leaves its last open turn or admission: an engine restart
 	// pending on quiescence re-checks there, and so does the chat's release check. Set once at construction.
-	onIdle func(marotte.ChatID)
+	onIdle func(marotte.ChatID, marotte.LiveRev)
 	// claimHook runs just before a named claim's section and each send-gate section; nil in production. A test sets
 	// it before driving the frames, closers or prompt that read it.
 	claimHook func()
@@ -293,7 +304,13 @@ type turnRegistry struct {
 	// openReleaseHook runs at the top of an open hold's release func, with the door's opener token; nil in
 	// production, set as claimHook is.
 	openReleaseHook func(chatID marotte.ChatID, opener uint64)
-	epochs          atomic.Uint64
+	// busyWalkHook runs in busyState after it read its floor, before its walk; nil in production, set as claimHook is.
+	busyWalkHook func()
+	// revEpoch names this process's liveness revisions: a new process starts revs again under another epoch.
+	revEpoch string
+	epochs   atomic.Uint64
+	// revs mints the liveness revisions of every chat (mintLocked).
+	revs atomic.Uint64
 	// admissions mints reservation tokens registry-wide, so a release clears its own slot and no later life's.
 	admissions atomic.Uint64
 	// tailSeq mints close-tail tokens registry-wide, so a token never names another life's tail.
@@ -323,7 +340,12 @@ func newTurnRegistry(records turnRecords) *turnRegistry {
 	if records == nil {
 		panic("agent: newTurnRegistry needs the chat store's turn keep writes")
 	}
-	return &turnRegistry{chats: make(map[marotte.ChatID]*chatLifecycle), gates: newChatGates(), records: records, gate: newModelGate()}
+	var epoch [8]byte
+	_, _ = rand.Read(epoch[:])
+	return &turnRegistry{
+		chats: make(map[marotte.ChatID]*chatLifecycle), gates: newChatGates(), records: records, gate: newModelGate(),
+		revEpoch: hex.EncodeToString(epoch[:]),
+	}
 }
 
 // lifecycleAt returns chatID's live lifecycle, creating it, for a caller whose intent began at stamp. It waits while
@@ -357,6 +379,9 @@ func (r *turnRegistry) admitLife(chatID marotte.ChatID, stamp uint64) (*chatLife
 	}
 	lc, ok := r.chats[chatID]
 	if !ok {
+		if done, releasing := r.ending[chatID]; releasing {
+			return nil, done, nil
+		}
 		lc = r.newLifecycle(chatID, stamp)
 		r.chats[chatID] = lc
 		return lc, nil, nil
@@ -373,14 +398,20 @@ func (r *turnRegistry) lifecycleForRun(chatID marotte.ChatID) *chatLifecycle {
 	if !marotte.IsRunHostChat(chatID) {
 		panic("lifecycleForRun: " + string(chatID) + " is not a run chat")
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	lc, ok := r.chats[chatID]
-	if !ok {
-		lc = r.newLifecycle(chatID, 0)
-		r.chats[chatID] = lc
+	for {
+		r.mu.Lock()
+		lc, ok := r.chats[chatID]
+		done, releasing := r.ending[chatID]
+		if !ok && !releasing {
+			lc = r.newLifecycle(chatID, 0)
+			r.chats[chatID] = lc
+		}
+		r.mu.Unlock()
+		if !releasing || ok {
+			return lc
+		}
+		<-done
 	}
-	return lc
 }
 
 // fenceHoldsLocked reports whether no turn opened on this lifecycle after the one
@@ -420,15 +451,42 @@ func (r *turnRegistry) lookup(chatID marotte.ChatID) (*chatLifecycle, bool) {
 func (r *turnRegistry) forget(chatID marotte.ChatID) {
 	r.mu.Lock()
 	lc, ok := r.chats[chatID]
+	var end func()
 	if ok {
 		delete(r.chats, chatID)
 		lc.mu.Lock()
 		lc.endLifeLocked(r.mintEpoch)
+		end = r.takeEndIdleLocked(lc)
 		lc.mu.Unlock()
 	}
 	r.mu.Unlock()
 	if ok {
 		lc.writeFinalRun()
+		end()
+	}
+}
+
+// takeEndIdleLocked takes the idle statement an ended, dropped life owes, returning what releases its turn fact and
+// then reports the edge, run with no lock held: the release, a header write, would stall every chat's lookup under
+// r.mu. No new life at the id is created until the release is done (ending). Caller holds r.mu and lc.mu.
+func (r *turnRegistry) takeEndIdleLocked(lc *chatLifecycle) func() {
+	end := lc.endIdle
+	lc.endIdle = nil
+	if end == nil {
+		return func() {}
+	}
+	done := make(chan struct{})
+	if r.ending == nil {
+		r.ending = make(map[marotte.ChatID]chan struct{})
+	}
+	r.ending[lc.chatID] = done
+	return func() {
+		announce := r.records.EndTurn(context.Background(), lc.chatID)
+		r.mu.Lock()
+		delete(r.ending, lc.chatID)
+		r.mu.Unlock()
+		close(done)
+		r.idle(lc.chatID, announce, *end)
 	}
 }
 
@@ -437,6 +495,7 @@ func (r *turnRegistry) forget(chatID marotte.ChatID) {
 func (r *turnRegistry) forgetIfIdle(chatID marotte.ChatID) {
 	r.mu.Lock()
 	lc, ok := r.chats[chatID]
+	end := func() {}
 	if ok {
 		lc.mu.Lock()
 		if lc.liveLockedState() || lc.run.liveLen() > 0 {
@@ -444,12 +503,14 @@ func (r *turnRegistry) forgetIfIdle(chatID marotte.ChatID) {
 		} else {
 			delete(r.chats, chatID)
 			lc.endLifeLocked(r.mintEpoch)
+			end = r.takeEndIdleLocked(lc)
 		}
 		lc.mu.Unlock()
 	}
 	r.mu.Unlock()
 	if ok {
 		lc.writeFinalRun()
+		end()
 	}
 }
 
@@ -520,12 +581,13 @@ func (lc *chatLifecycle) openTurnLocked(
 			t.admission = lc.admission
 			lc.admissionOpened = true
 		}
-		lc.pending = t
-		if lc.own == nil {
-			lc.own = t
+		own := lc.own
+		if own == nil {
+			own = t
 		}
+		t.openRev, _ = lc.setLiveLocked(own, t, lc.reserved)
 	} else {
-		lc.own = t
+		t.openRev, _ = lc.setLiveLocked(t, lc.pending, lc.reserved)
 	}
 	wake := false
 	if source == marotte.TurnSourceWireTurnStart {
@@ -586,7 +648,7 @@ func (lc *chatLifecycle) markSentLocked(t *activeTurn) (sendStep, *activeTurn) {
 		lc.call = t
 		lc.run.turnSent(t.ID)
 		if o == nil {
-			lc.own = t
+			lc.setLiveLocked(t, lc.pending, lc.reserved)
 			lc.setStateLocked(turnOpen)
 		}
 		return sendNow, nil
@@ -724,22 +786,22 @@ func (r *turnRegistry) closeWork(chatID marotte.ChatID) []command.CloseTurn {
 func (r *turnRegistry) finish(t *activeTurn, result *marotte.TurnResult) {
 	lc := t.lc
 	lc.mu.Lock()
-	idle := lc.finishLocked(t, result)
+	idle, rev := lc.finishLocked(t, result)
 	announce := idle && r.records.EndTurn(context.Background(), t.Chat)
 	lc.mu.Unlock()
 	if idle {
-		r.idle(t.Chat, announce)
+		r.idle(t.Chat, announce, rev)
 	}
 }
 
 // idle reports a chat that left its last open turn or admission, after its caller released the turn fact under the
 // lifecycle mutex: released after the unlock, it could delete the fact the next turn's open just wrote.
-func (r *turnRegistry) idle(chatID marotte.ChatID, announce bool) {
+func (r *turnRegistry) idle(chatID marotte.ChatID, announce bool, rev marotte.LiveRev) {
 	if announce {
 		r.records.AnnounceHeader(context.Background(), chatID)
 	}
 	if r.onIdle != nil {
-		r.onIdle(chatID)
+		r.onIdle(chatID, rev)
 	}
 }
 
@@ -752,21 +814,24 @@ func (lc *chatLifecycle) closedRecentlyLocked(turnID string) bool {
 	return turnID != "" && slices.Contains(lc.closedIDs[:], turnID)
 }
 
-// finishLocked is finish under mu, reporting whether the chat is now idle.
-func (lc *chatLifecycle) finishLocked(t *activeTurn, result *marotte.TurnResult) bool {
+// finishLocked is finish under mu, reporting whether the chat is now idle and the revision that says so. An ended
+// life reports no idle edge: forget stated its end, and the chat id may name a new life by now.
+func (lc *chatLifecycle) finishLocked(t *activeTurn, result *marotte.TurnResult) (bool, marotte.LiveRev) {
 	t.result = *result
 	t.result.Turn = t.ID
 	close(t.done)
 	lc.closeRunEntryLocked(t)
 	lc.closedIDs[lc.closedAt%recentCloses] = t.ID
 	lc.closedAt++
-	if lc.own == t {
-		lc.own = nil
+	own, pending := lc.own, lc.pending
+	if own == t {
+		own = nil
 	}
 	// Or the next prompt's turn_start binds to this dead turn.
-	if lc.pending == t {
-		lc.pending = nil
+	if pending == t {
+		pending = nil
 	}
+	rev, minted := lc.setLiveLocked(own, pending, lc.reserved)
 	if t.holds > 0 {
 		if lc.retained == nil {
 			lc.retained = make(map[string]*activeTurn)
@@ -776,10 +841,10 @@ func (lc *chatLifecycle) finishLocked(t *activeTurn, result *marotte.TurnResult)
 	// A sent prompt a wire turn took own from is still owed its bracket.
 	if lc.own != nil || lc.pending != nil {
 		lc.setStateLocked(turnOpen)
-		return false
+		return false, rev
 	}
 	lc.setStateLocked(turnIdle)
-	return !lc.liveLockedState()
+	return minted && !lc.liveLockedState(), rev
 }
 
 // turnLocked finds the record for one id, open or retained. Caller holds mu.
@@ -961,6 +1026,44 @@ func (lc *chatLifecycle) liveLockedState() bool {
 	return lc.own != nil || lc.pending != nil || lc.reserved
 }
 
+// setLiveLocked is the one writer of own, pending and reserved. It mints the revision that states the result, false
+// (and the zero revision) on an ended life, whose end already stated it idle. Caller holds mu.
+func (lc *chatLifecycle) setLiveLocked(own, pending *activeTurn, reserved bool) (marotte.LiveRev, bool) {
+	lc.own, lc.pending, lc.reserved = own, pending, reserved
+	if lc.ended {
+		return marotte.LiveRev{}, false
+	}
+	return lc.mintLocked(), true
+}
+
+// mintLocked advances the registry's revision counter for this chat. Caller holds mu.
+func (lc *chatLifecycle) mintLocked() marotte.LiveRev {
+	lc.rev = lc.reg.revs.Add(1)
+	return marotte.LiveRev{Epoch: lc.reg.revEpoch, N: lc.rev}
+}
+
+// stateLocked is what this life states about the chat now: an ended life is idle at its end. Caller holds mu.
+func (lc *chatLifecycle) stateLocked() (live bool, rev uint64) {
+	return !lc.ended && lc.liveLockedState(), lc.rev
+}
+
+// liveAt is the page's liveness: the statement and its revision. The counter is read before the lookup, so a chat
+// with no lifecycle is idle at it, and an idle chat at the later of its last mint and that read.
+func (r *turnRegistry) liveAt(chatID marotte.ChatID) (bool, marotte.LiveRev) {
+	c := r.revs.Load()
+	lc, ok := r.lookup(chatID)
+	if !ok {
+		return false, marotte.LiveRev{Epoch: r.revEpoch, N: c}
+	}
+	lc.mu.Lock()
+	live, rev := lc.stateLocked()
+	lc.mu.Unlock()
+	if !live {
+		rev = max(rev, c)
+	}
+	return live, marotte.LiveRev{Epoch: r.revEpoch, N: rev}
+}
+
 func (r *turnRegistry) openTurnIDs(chatID marotte.ChatID) []*activeTurn {
 	lc, ok := r.lookup(chatID)
 	if !ok {
@@ -1018,20 +1121,25 @@ func (r *turnRegistry) chatIDs() []marotte.ChatID {
 	return slices.Collect(maps.Keys(r.chats))
 }
 
-// busyChatIDs is every chat with a turn in flight, the only population a stale-`thinking` retraction spares; live's predicate.
-func (r *turnRegistry) busyChatIDs() []marotte.ChatID {
+// busyState is the handshake's statement: the floor it read first, and every chat that is busy or minted above it,
+// at its revision. A chat it omits was idle from its last mint, at or below the floor, through the walk.
+func (r *turnRegistry) busyState() ([]marotte.BusyChat, marotte.LiveRev) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]marotte.ChatID, 0, len(r.chats))
+	floor := r.revs.Load()
+	if r.busyWalkHook != nil {
+		r.busyWalkHook()
+	}
+	out := make([]marotte.BusyChat, 0, len(r.chats))
 	for id, lc := range r.chats {
 		lc.mu.Lock()
-		busy := lc.liveLockedState()
+		busy, rev := lc.stateLocked()
 		lc.mu.Unlock()
-		if busy {
-			out = append(out, id)
+		if busy || rev > floor {
+			out = append(out, marotte.BusyChat{Chat: id, Live: busy, LiveRev: marotte.LiveRev{Epoch: r.revEpoch, N: rev}})
 		}
 	}
-	return out
+	return out, marotte.LiveRev{Epoch: r.revEpoch, N: floor}
 }
 
 // interrupt records why the named turn was interrupted, first-wins and id-scoped.

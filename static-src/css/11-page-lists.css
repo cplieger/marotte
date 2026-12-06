@@ -294,6 +294,22 @@ button.entry-open {
   gap: var(--sp-2);
 }
 
+/* The "Bot" tag after a closed Bot's title. 15-input.css trims it; the margins lower it onto the
+   title's baseline (the name group's `--row-cap`) and cancel. */
+.bot-tag {
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
+  color: var(--c-text-secondary);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r);
+  padding-inline: var(--sp-1);
+  margin-block: calc((var(--row-cap) - 1cap) / 2) calc((1cap - var(--row-cap)) / 2);
+}
+
+.entry-name:has(> .bot-tag) {
+  --row-cap: 1cap;
+}
+
 .entry-title {
   flex: 0 1 auto;
   min-width: 0;

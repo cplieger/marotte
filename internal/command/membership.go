@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -116,8 +117,13 @@ type membershipChats interface {
 	// SessionInTeardown names a session of a chat whose retention teardown still runs.
 	SessionInTeardown(sessionID string) bool
 	ReconcileKeep(ctx context.Context, id marotte.ChatID, fn func(r *chat.KeepRecord)) error
-	// DeleteIf deletes id only when doomed, run on the record under its lock, says so.
-	DeleteIf(ctx context.Context, id marotte.ChatID, doomed func(*marotte.Chat) bool) (sessionChain []string, deleted bool, err error)
+	// DeleteIf deletes record at id only when doomed, run on it under its lock, says so.
+	DeleteIf(ctx context.Context, id marotte.ChatID, record marotte.RecordID, doomed func(*marotte.Chat) bool) (sessionChain []string, deleted bool, err error)
+	// DeleteDoomed is DeleteIf for a close's sample, sweeping a header-less directory under the same lock.
+	DeleteDoomed(ctx context.Context, sample chat.DoomedSample, doomed func(*marotte.Chat) bool) (chat.DoomedOutcome, []string, error)
+	// InTeardown reports an id a deletion fenced until its teardown ends; EndTeardown ends that fence.
+	InTeardown(id marotte.ChatID) bool
+	EndTeardown(id marotte.ChatID, chain []string)
 }
 
 var _ membershipChats = (*chat.Store)(nil)
@@ -327,6 +333,10 @@ func (m *Membership) runJob(ctx context.Context, job *teardownJob) {
 		m.deleteChat(ctx, job.chatID, job.chain, job.cause)
 	case gradeDelete, gradeRetention:
 		m.teardown.DeleteChatStateByChain(ctx, job.chatID, job.chain, job.cause)
+	}
+	if job.grade != gradeClose {
+		// Last, after the Bot directory and sessions went: the id stays fenced until nothing of the old record is left.
+		m.chats.EndTeardown(job.chatID, job.chain)
 	}
 }
 
@@ -791,7 +801,7 @@ func (m *Membership) closeTab(ctx context.Context, id, opID string, byPerson boo
 	}
 	doomed, retained := m.doomedChats(ctx, id)
 	before := m.tabs.Recent()
-	closed, owed, version, err := m.tabs.Close(ctx, id, chatRefs(doomed), m.recentFacts(ctx, chats))
+	closed, owed, version, err := m.tabs.Close(ctx, id, sampleRefs(doomed), m.recentFacts(ctx, chats))
 	if err != nil {
 		releaseAll(holds)
 		m.mu.Unlock()
@@ -944,7 +954,7 @@ func releaseAll(holds map[marotte.ChatID]ChatHold) {
 // id no device knows. An unreadable one is skipped too, the fail-toward-keeping direction.
 //
 // Caller holds mu.
-func (m *Membership) doomedChats(ctx context.Context, id string) (doomed []marotte.ChatID, retained bool) {
+func (m *Membership) doomedChats(ctx context.Context, id string) (doomed []chat.DoomedSample, retained bool) {
 	if m.deleteChat == nil || m.retention == nil {
 		// Escalation unwired: a close can only close, the fail-toward-keeping direction.
 		return nil, true
@@ -954,7 +964,7 @@ func (m *Membership) doomedChats(ctx context.Context, id string) (doomed []marot
 		return nil, true
 	}
 	retained = m.retention(ctx)
-	doomed = make([]marotte.ChatID, 0, len(refs))
+	doomed = make([]chat.DoomedSample, 0, len(refs))
 	for _, ref := range refs {
 		chatID := marotte.ChatID(ref)
 		c, ok, err := m.chats.Lookup(ctx, chatID)
@@ -963,7 +973,7 @@ func (m *Membership) doomedChats(ctx context.Context, id string) (doomed []marot
 			continue
 		}
 		if ok && doomedRecord(c, retained) {
-			doomed = append(doomed, chatID)
+			doomed = append(doomed, chat.DoomedSample{Chat: chatID, Record: c.Record, Chain: c.SessionChain()})
 		}
 	}
 	return doomed, retained
@@ -1006,29 +1016,34 @@ func (m *Membership) tablessChatRefs(subtree []marotte.TabSubject) []string {
 	return refs
 }
 
-// deleteDoomedRecords removes each doomed chat whose record doomedRecord still dooms under its lock (tombstone and
+// deleteDoomedRecords removes each sampled record that doomedRecord still dooms under its lock (tombstone and
 // chat_deleted happen inside the delete) and returns the session chains of the ones that went, and the ones a start
-// landing since doomedChats' read made a started Bot, which are kept. A failed delete logs ERROR and is in neither,
-// demoting that chat to the close-grade teardown.
+// landing since doomedChats' read made a started Bot, which are kept. A record that replaced the sample is in neither
+// and gets no teardown: it is not the one the close sampled. A failed delete logs ERROR and is in neither, demoting
+// that chat to the close-grade teardown.
 //
 // Caller holds mu; ctx is the detached roll-forward context.
 func (m *Membership) deleteDoomedRecords(
-	ctx context.Context, doomed []marotte.ChatID, retained bool,
+	ctx context.Context, doomed []chat.DoomedSample, retained bool,
 ) (deleted map[marotte.ChatID][]string, kept []marotte.ChatID) {
 	if len(doomed) == 0 {
 		return nil, nil
 	}
 	deleted = make(map[marotte.ChatID][]string, len(doomed))
 	still := func(c *marotte.Chat) bool { return doomedRecord(c, retained) }
-	for _, chatID := range doomed {
-		chain, gone, err := m.chats.DeleteIf(ctx, chatID, still)
+	for _, sample := range doomed {
+		chatID := sample.Chat
+		outcome, chain, err := m.chats.DeleteDoomed(ctx, sample, still)
 		switch {
 		case err != nil:
 			slog.Error("close: record delete failed after the tab close committed; the record survives with close-grade teardown",
 				"chat_id", chatID, keyError, err)
-		case !gone:
+		case outcome == chat.DoomedKept:
 			slog.Info("bots: a Bot started while its draft's tab closed; kept as a closed Bot", "chat_id", chatID)
 			kept = append(kept, chatID)
+		case outcome == chat.DoomedReplaced:
+			slog.Info("close: another record took the id before the delete; it is kept", "chat_id", chatID,
+				"record", sample.Record)
 		default:
 			slog.Info("chat deleted on close", "chat_id", chatID)
 			deleted[chatID] = chain
@@ -1058,7 +1073,9 @@ func (m *Membership) relistKept(
 			return t.Kind == marotte.TabKindChat && t.Ref == ref && t.Pinned
 		})
 		f := facts[ref]
-		entries = append(entries, marotte.RecentClose{Ref: ref, Name: f.Name, ClosedAt: owed[i].ClosedAt, Pinned: pinned, Bot: f.Bot})
+		entries = append(entries, marotte.RecentClose{
+			Ref: ref, Name: f.Name, ClosedAt: owed[i].ClosedAt, Pinned: pinned, Bot: f.Bot, Record: f.Record,
+		})
 	}
 	before := m.tabs.Recent()
 	version, err := m.tabs.Relist(ctx, entries)
@@ -1232,10 +1249,12 @@ func (m *Membership) reparent(ctx context.Context, id, parent, opID string) (mar
 // record held, and every chat whose tab sat under one of its tabs is closed as closing that tab would. The record is
 // the admission barrier: once it is gone every later open is refused and a bridge opening on it settles
 // ErrChatGone, and the teardown closes any bridge that opened before. A failed delete tears nothing down, so the
-// chat keeps working.
-func (m *Membership) DeleteChatAndCloseTabs(ctx context.Context, chatID marotte.ChatID, opID string, impact *marotte.CloseImpact) error {
-	children, after, err := m.deleteRecordAndCloseTabs(ctx, chatID, opID, impact)
-	if errors.Is(err, errDeleteImpactChanged) {
+// chat keeps working. check is the record and kind the press read: the record goes only while it is still that
+// record of that kind (at that spec version when set), checked under the record's lock that every Bot view write takes.
+func (m *Membership) DeleteChatAndCloseTabs(ctx context.Context, chatID marotte.ChatID, opID string, impact *marotte.CloseImpact, check DeleteCheck) error {
+	children, after, err := m.deleteRecordAndCloseTabs(ctx, chatID, opID, impact, check)
+	if errors.Is(err, errDeleteImpactChanged) || errors.Is(err, errDeleteBotChanged) || errors.Is(err, errDeleteChatReplaced) ||
+		errors.Is(err, errDeleteChatGone) {
 		return err
 	}
 	if err != nil {
@@ -1248,7 +1267,7 @@ func (m *Membership) DeleteChatAndCloseTabs(ctx context.Context, chatID marotte.
 	return nil
 }
 
-func (m *Membership) deleteRecordAndCloseTabs(ctx context.Context, chatID marotte.ChatID, opID string, impact *marotte.CloseImpact) (children bool, after []func(), err error) {
+func (m *Membership) deleteRecordAndCloseTabs(ctx context.Context, chatID marotte.ChatID, opID string, impact *marotte.CloseImpact, del DeleteCheck) (children bool, after []func(), err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	held := m.holdDescendants(chatID)
@@ -1260,7 +1279,7 @@ func (m *Membership) deleteRecordAndCloseTabs(ctx context.Context, chatID marott
 		releaseAll(held)
 		return false, nil, check.refusal(errDeleteImpactChanged, "chat_id", chatID)
 	}
-	sessionChain, err := m.chats.Delete(ctx, chatID)
+	sessionChain, err := m.deleteRecord(ctx, chatID, del)
 	if err != nil {
 		own.Release()
 		releaseAll(held)
@@ -1275,10 +1294,53 @@ func (m *Membership) deleteRecordAndCloseTabs(ctx context.Context, chatID marott
 	return len(closed) > 0, m.enqueueAll(jobs), nil
 }
 
+// DeleteCheck is the record a delete's press read: its identity (Chat.Record), its kind, and, when a Bot's setup was
+// read, its Bot.SpecVersion.
+type DeleteCheck struct {
+	Version *int
+	Record  marotte.RecordID
+	Bot     bool
+}
+
+// deleteRecord removes chatID's record only while it is still del's record of del's kind, at del's spec version when
+// set: another record or kind answers 409 chat_replaced, a Bot edited since 409 bot_changed, and no record 409
+// chat_not_found.
+func (m *Membership) deleteRecord(ctx context.Context, chatID marotte.ChatID, del DeleteCheck) ([]string, error) {
+	var refused error
+	chain, deleted, err := m.chats.DeleteIf(ctx, chatID, del.Record, func(c *marotte.Chat) bool {
+		switch {
+		case (c.Bot != nil) != del.Bot:
+			refused = StatusErrorReason(http.StatusConflict, reasonChatReplaced, errDeleteChatReplaced)
+		case del.Version != nil && c.Bot != nil && c.Bot.SpecVersion != *del.Version:
+			refused = StatusErrorReason(http.StatusConflict, reasonBotChanged, errDeleteBotChanged)
+		}
+		return refused == nil
+	})
+	switch {
+	case errors.Is(err, chat.ErrRecordReplaced):
+		return nil, StatusErrorReason(http.StatusConflict, reasonChatReplaced, errDeleteChatReplaced)
+	case errors.Is(err, fs.ErrNotExist):
+		// No record at the id: the confirm's record is gone, so nothing of the id is torn down.
+		return nil, StatusErrorReason(http.StatusConflict, reasonChatGone, errDeleteChatGone)
+	case err != nil:
+		return nil, err
+	case !deleted:
+		return nil, refused
+	}
+	return chain, nil
+}
+
 // RetentionClose tears down the work of a chat the retention purge already removed, then closes its tabs. It waits
 // for that teardown at most retentionTeardownWait, so one stuck chat never stops the pass; the job then finishes on
-// its own. A tab fact kept the chat, so a tab closed here is one no keep fact recorded.
-func (m *Membership) RetentionClose(ctx context.Context, chatID marotte.ChatID, sessionChain []string) {
+// its own. A tab fact kept the chat, so a tab closed here is one no keep fact recorded. record is the one PurgeIdle
+// removed; it is already gone, so the teardown marker PurgeIdle installed is the guard: with none, nothing is torn
+// down.
+func (m *Membership) RetentionClose(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID, sessionChain []string) {
+	if !m.chats.InTeardown(chatID) {
+		slog.Error("retention: no teardown marker for a purged chat; nothing torn down", "chat_id", chatID, "record", record)
+		return
+	}
+	slog.Debug("retention: tearing down a purged chat", "chat_id", chatID, "record", record)
 	m.mu.Lock()
 	hold := m.teardown.HoldChat(chatID)
 	hold.Commit()

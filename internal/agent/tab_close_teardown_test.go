@@ -574,9 +574,10 @@ func TestCloseTab_ADeleteDuringABackgroundCloseRunsAfterIt(t *testing.T) {
 		t.Fatal("the close's teardown never ran")
 	}
 
+	del := deleteCmd(t, h, "c1")
 	deleted := make(chan int, 1)
 	go func() {
-		deleted <- postCmd(t, h, marotte.ClientCommand{Type: marotte.CmdDeleteChat, ChatID: "c1"}).Code
+		deleted <- postCmd(t, h, del).Code
 	}()
 	time.Sleep(100 * time.Millisecond)
 	if slices.Contains(br.callLog(), marotte.MethodSessionDelete) {

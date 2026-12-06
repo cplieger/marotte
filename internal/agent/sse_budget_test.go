@@ -227,7 +227,7 @@ func TestHandleSSE_ConnectedCarriesEveryBusyChatUpToTheCap(t *testing.T) {
 	if !p.BusyStated {
 		t.Fatal("BusyStated = false under the cap")
 	}
-	if len(p.BusyChats) != len(ids) {
-		t.Errorf("busy_chats carries %d ids, want %d", len(p.BusyChats), len(ids))
+	if len(p.Busy) != len(ids) {
+		t.Errorf("busy carries %d rows, want %d", len(p.Busy), len(ids))
 	}
 }

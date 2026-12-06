@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // settledNow answers the gate's outcome without waiting, and whether it had one.
@@ -412,7 +413,7 @@ type deletingAfterPresence struct {
 func (s *deletingAfterPresence) ChatGone(ctx context.Context, id marotte.ChatID) (bool, error) {
 	gone, err := s.testChatStore.ChatGone(ctx, id)
 	if id == s.chatID && err == nil && !gone && s.armed.CompareAndSwap(true, false) {
-		if _, err := s.Delete(context.Background(), id); err != nil {
+		if _, err := testsupport.DeleteCurrent(context.Background(), s, id); err != nil {
 			panic("deletingAfterPresence: " + err.Error())
 		}
 	}
@@ -456,7 +457,7 @@ func (s *refusedAtPublication) PublishIfPresent(ctx context.Context, id marotte.
 	if s.verdict != chat.PresenceAbsent {
 		return s.verdict
 	}
-	if _, err := s.Delete(context.Background(), id); err != nil {
+	if _, err := testsupport.DeleteCurrent(context.Background(), s, id); err != nil {
 		panic("refusedAtPublication: " + err.Error())
 	}
 	return s.testChatStore.PublishIfPresent(ctx, id, publish)
@@ -711,7 +712,7 @@ func TestOpenGeneration_ReapsOnlyTheFreshSessionNoRecordHolds(t *testing.T) {
 	t.Parallel()
 	removals := map[string]func(cs *testChatStore) error{
 		"refused by the deleted record": func(cs *testChatStore) error {
-			_, err := cs.Delete(context.Background(), "c1")
+			_, err := testsupport.DeleteCurrent(context.Background(), cs, "c1")
 			return err
 		},
 		// No tombstone: the record write finds no header and declines rather than refusing.
@@ -753,7 +754,7 @@ func TestOpenGeneration_ReapsOnlyTheFreshSessionNoRecordHolds(t *testing.T) {
 			close(release)
 			t.Fatal("the session open never recorded its session")
 		}
-		chain, err := cs.Delete(t.Context(), "c1")
+		chain, err := testsupport.DeleteCurrent(t.Context(), cs, "c1")
 		close(release)
 		if err != nil {
 			t.Fatalf("Delete(c1) = %v", err)
@@ -880,7 +881,7 @@ func TestTangentMerge_AParentDeletedWhileItsSessionLoadsFailsTheMergeOnce(t *tes
 
 			deleted := make(chan error, 1)
 			go func() {
-				deleted <- h.membership.DeleteChatAndCloseTabs(context.Background(), "c-parent", "op-del", nil)
+				deleted <- h.membership.DeleteChatAndCloseTabs(context.Background(), "c-parent", "op-del", nil, pressAt(context.Background(), cs, "c-parent"))
 			}()
 			for deadline := time.Now().Add(5 * time.Second); !chatGone(t, cs, "c-parent"); time.Sleep(5 * time.Millisecond) {
 				if time.Now().After(deadline) {
