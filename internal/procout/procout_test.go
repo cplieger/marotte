@@ -104,6 +104,10 @@ func TestBuffer_SequentialWritesAcrossCap(t *testing.T) {
 	if len(b.Bytes()) != 5 {
 		t.Errorf("len(Bytes()) = %d, want 5 (never grows past the cap)", len(b.Bytes()))
 	}
+	// Written counts what the process wrote, the dropped bytes included: 3 + 5 + 2.
+	if b.Written() != 10 {
+		t.Errorf("Written() = %d, want 10", b.Written())
+	}
 	if !b.Truncated() {
 		t.Errorf("Truncated() = false, want true")
 	}

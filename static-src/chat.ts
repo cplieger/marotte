@@ -75,7 +75,6 @@ import {
   flushComposerDraft,
   dropComposerState,
 } from "./composer-state.js";
-import { getLastModel } from "./session-context.js";
 import { refreshContextUI } from "./context-ui.js";
 import { $ } from "./dom.js";
 import { info } from "./toast.js";
@@ -486,14 +485,13 @@ function adoptCreatedTab(opID: string, created: CreatedChat): string {
  */
 export async function createSession(initialPrompt?: string): Promise<string> {
   const ticket = claimNavigation();
-  const model = getLastModel();
   // Minted here, never inside run(), which retries would re-run (a second chat per gesture).
   // Registered BEFORE the dispatch so the tabs frame correlates.
   const opID = newOpID();
   beginAdopt(opID);
   // Read before the await: a chat the reader moves to meanwhile discards files no chat owns.
   const carried = unownedAttachmentPaths();
-  const created = await createChat.dispatch({ opID, model });
+  const created = await createChat.dispatch({ opID });
   if (created === null) {
     // The action framework has already raised its toast; there is no chat.
     opFailed(opID);

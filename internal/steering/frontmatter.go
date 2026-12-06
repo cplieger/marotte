@@ -40,6 +40,8 @@ type FrontMatter struct {
 	// SteeringOverride reports whether `steering_override` is present and
 	// truthy — a skill that replaces the steering set is worth spotting.
 	SteeringOverride bool
+	// HasFrontMatter reports whether the document opens on a closed front-matter fence pair.
+	HasFrontMatter bool
 }
 
 // Parse extracts the front-matter of a `.kiro` markdown document.
@@ -52,6 +54,7 @@ func Parse(data []byte) FrontMatter {
 	if !ok {
 		return fm
 	}
+	fm.HasFrontMatter = true
 	for _, f := range parseFields(block) {
 		applyField(&fm, f)
 	}

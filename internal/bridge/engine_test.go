@@ -2,8 +2,11 @@ package bridge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -224,32 +227,104 @@ func TestStart_ARequestBeforeTheInitializeResultReachesTheEngineLane(t *testing.
 	}
 }
 
-func TestEngine_StderrFlagsTheExitRecord(t *testing.T) {
+// The exit record reaches the browser, so it carries no stderr text: a credential on the cause line itself stays out.
+func TestEngine_ExitRecordCarriesNoStderrText(t *testing.T) {
 	_ = capture.Default(t)
+	e := NewEngine("/nonexistent", "/work")
+	e.lifecycleCtx = context.Background()
+	e.forwardStderr(strings.NewReader(`No space left on device {"x-api-key":"x4p1k3y","authorization":"Bearer j50nb34r3r"}` + "\n"))
+	got := e.Exit()
+	if got.StderrCause != stderrNoSpace {
+		t.Fatalf("Exit().StderrCause = %q, want %q", got.StderrCause, stderrNoSpace)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"x4p1k3y", "j50nb34r3r"} {
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("Exit() = %s, want %q absent", raw, secret)
+		}
+	}
+}
+
+func TestEngine_StderrNamesTheDeathCause(t *testing.T) {
+	_ = capture.Default(t)
+	filler := strings.Repeat("info: still running\n", stderrWindow)
 	for name, tc := range map[string]struct {
-		line          string
-		heap, timeout bool
+		stderr string
+		cause  stderrCause
 	}{
-		"a heap-limit death": {line: "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory", heap: true},
+		"a full disk, Rust's form": {
+			stderr: "Error: No space left on device (os error 28)\n", cause: stderrNoSpace,
+		},
+		"a refused thread": {
+			stderr: "pthread_create failed: Resource temporarily unavailable\n", cause: stderrTaskLimit,
+		},
+		"libuv's refused task": {
+			stderr: "Error: spawn EAGAIN: resource temporarily unavailable\n", cause: stderrTaskLimit,
+		},
+		"a heap-limit death": {
+			stderr: "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n",
+			cause:  stderrJSHeapOOM,
+		},
 		// marotte keeps the previous kiro-cli as a fallback, so either release's stall line can reach it.
 		"the relay's no-progress stall": {
-			line: "error: timed out writing to the v3 engine's stdin: no progress for 15 seconds", timeout: true,
+			stderr: "error: timed out writing to the v3 engine's stdin: no progress for 15 seconds\n",
+			cause:  stderrRelayWriteTimeout,
 		},
 		"the previous relay's fixed timeout": {
-			line: "error: timed out writing to the v3 engine's stdin after 2 seconds", timeout: true,
+			stderr: "error: timed out writing to the v3 engine's stdin after 2 seconds\n",
+			cause:  stderrRelayWriteTimeout,
 		},
-		"the relay's slow-write progress line": {line: "slow write to the v3 engine's stdin is still in progress"},
-		"anything else":                        {line: "warn: something happened"},
+		"a full disk outranks the relay stall it caused": {
+			stderr: "No space left on device\nerror: timed out writing to the v3 engine's stdin after 2 seconds\n",
+			cause:  stderrNoSpace,
+		},
+		"a marker pushed out of the window":    {stderr: "No space left on device\n" + filler},
+		"the relay's slow-write progress line": {stderr: "slow write to the v3 engine's stdin is still in progress\n"},
+		"a cause line with control bytes still counts": {
+			stderr: "No space left on device: first\nNo space left on device\x1b[31m red\nwarn: later\n\n   \n",
+			cause:  stderrNoSpace,
+		},
+		"credential lines name no cause": {
+			stderr: "x-api-key: x4p1k3y\n{\"authorization\":\"Bearer j50nb34r3r\"}\n",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := NewEngine("/nonexistent", "/work")
 			e.lifecycleCtx = context.Background()
-			e.forwardStderr(strings.NewReader(tc.line + "\n"))
+			e.forwardStderr(strings.NewReader(tc.stderr))
 			got := e.Exit()
-			if got.JSHeapOOM != tc.heap || got.RelayWriteTimeout != tc.timeout {
-				t.Errorf("Exit() = %+v, want js_heap_oom=%v relay_write_timeout=%v", got, tc.heap, tc.timeout)
+			if got.StderrCause != tc.cause {
+				t.Errorf("Exit().StderrCause = %q, want %q", got.StderrCause, tc.cause)
 			}
 		})
+	}
+}
+
+// TestEngine_StartDeathKeepsALineWrittenAroundTheExit: a process outside kiro-cli's group still holds stderr when
+// kiro-cli exits, as the node engine does, and its line written just after the exit still names the cause.
+func TestEngine_StartDeathKeepsALineWrittenAroundTheExit(t *testing.T) {
+	_ = capture.Default(t)
+	orig := stderrSettle
+	stderrSettle = time.Second
+	t.Cleanup(func() { stderrSettle = orig })
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-kiro-cli")
+	body := "#!/bin/sh\nsetsid sh -c 'sleep 0.1; echo \"No space left on device\" >&2' </dev/null >/dev/null &\nexit 1\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write fake script: %v", err)
+	}
+	e := NewEngine(script, dir)
+	if err := e.Start(context.Background(), &marotte.EngineOpts{Lifetime: context.Background()}); err == nil {
+		t.Fatal("Start over a kiro-cli that exits at once succeeded")
+	}
+	e.Stop()
+	<-e.Done()
+	got := e.Exit()
+	if got.SidecarExit != "exit_code=1" || got.StderrCause != stderrNoSpace {
+		t.Errorf("Exit() = %+v, want exit_code=1 and cause no_space", got)
 	}
 }
 

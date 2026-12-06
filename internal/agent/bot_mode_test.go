@@ -580,7 +580,7 @@ func reportingCaptured(r capturedReport) *fakeBridge {
 }
 
 func catalogVersion(h *Runtime) string {
-	_, _, stamp := h.catalog.modesModelsStamped()
+	_, _, stamp, _ := h.catalog.liveStamped()
 	if stamp == nil {
 		return ""
 	}

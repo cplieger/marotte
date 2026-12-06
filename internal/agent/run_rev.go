@@ -550,7 +550,8 @@ func (rs *Runs) heldExtras(c *askCell, rv *runRevision) *runExtras {
 	asks, reachable := c.last.Asks, c.last.Reachable
 	rs.asks.mu.Unlock()
 	pending := -1
-	if in := c.heldInspect(); in.OK {
+	in := c.heldInspect()
+	if in.OK {
 		pending = in.Pending
 	}
 	x := &runExtras{
@@ -561,6 +562,10 @@ func (rs *Runs) heldExtras(c *askCell, rv *runRevision) *runExtras {
 	}
 	x.silentSince = rs.silentSince(id)
 	head, err := headOf(rv.headDocLocked(id))
+	if in.OK {
+		// The head doc leaves the tree out (headBulk), so the held read's tree, judged at decode, decides Retry.
+		head.Retry = in.Retry
+	}
 	if err == nil && head.Status != "" {
 		ctl := rs.controls(id, &head)
 		x.controls = &ctl
@@ -614,7 +619,8 @@ func (rs *Runs) unheldHeader(ctx context.Context, workflowID string) (json.RawMe
 	}
 	rv := runRevision{head: ix.Head, turns: turns}
 	doc := rv.headDocLocked(workflowID)
-	head, err := headOf(doc)
+	// The whole reply, since the head doc leaves out the tree Retry is decided from.
+	head, err := headOf(raw)
 	if err != nil {
 		return nil, err
 	}

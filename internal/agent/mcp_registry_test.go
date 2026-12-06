@@ -81,8 +81,8 @@ func failedMCP(name string, src marotte.MCPSource, reason string) translate.MCPS
 	return translate.MCPServerReport{Name: name, Source: src, State: translate.MCPReportFailed, Error: reason}
 }
 
-func oauthMCP(name, url string) translate.MCPServerReport {
-	return translate.MCPServerReport{Name: name, State: translate.MCPReportNeedsAuth, AuthorizationURL: url}
+func oauthMCP(name string) translate.MCPServerReport {
+	return translate.MCPServerReport{Name: name, State: translate.MCPReportNeedsAuth}
 }
 
 func disabledMCP(name string, src marotte.MCPSource) translate.MCPServerReport {
@@ -114,7 +114,7 @@ func TestMCPRegistry_ASignInPromptOverridesTheState(t *testing.T) {
 	t.Parallel()
 	h := newHubWithMCPConfig(t, nil)
 	reportMCP(t, h, "s1", connectedMCP("linear", marotte.MCPSource{}))
-	reportMCP(t, h, "s1", oauthMCP("linear", "https://oauth.example/auth"))
+	reportMCP(t, h, "s1", oauthMCP("linear"))
 
 	snap := h.mcpRegistry.snapshot()
 	if len(snap) != 1 {
@@ -342,7 +342,7 @@ func TestMCPRegistry_StampsUserOriginOnConfiguredServers(t *testing.T) {
 	h := newHubWithMCPConfig(t, enabledConfig("github"))
 	ctx := t.Context()
 	h.mcpRegistry.RecordSessionStatus(ctx, "s1", translate.MCPSessionStatus{Servers: []translate.MCPServerReport{connectedMCP("github", marotte.MCPSource{})}})
-	h.mcpRegistry.RecordSessionStatus(ctx, "s1", translate.MCPSessionStatus{Servers: []translate.MCPServerReport{oauthMCP("github", "https://oauth.example/auth")}})
+	h.mcpRegistry.RecordSessionStatus(ctx, "s1", translate.MCPSessionStatus{Servers: []translate.MCPServerReport{oauthMCP("github")}})
 	if got := h.mcpRegistry.snapshot()[0].Origin; got != marotte.OriginUser {
 		t.Errorf("origin after a sign-in prompt = %q, want %q", got, marotte.OriginUser)
 	}
@@ -491,7 +491,7 @@ func TestMCPRegistry_OnChangeFiresOutsideLock(t *testing.T) {
 		done <- struct{}{}
 	})
 	reportMCP(t, h, "s1", connectedMCP("a", marotte.MCPSource{}))
-	reportMCP(t, h, "s1", oauthMCP("a", "url"))
+	reportMCP(t, h, "s1", oauthMCP("a"))
 	reportMCP(t, h, "s1", failedMCP("a", marotte.MCPSource{}, "err"))
 	h.mcpRegistry.clearAll()
 
@@ -744,7 +744,7 @@ func TestMCPStatusFramesCarryIncreasingVersions(t *testing.T) {
 func TestRelayLatchMovesTheStatusVersion(t *testing.T) {
 	t.Parallel()
 	h := newHubWithMCPConfig(t, nil)
-	reportMCP(t, h, "sess_a", oauthMCP("remote", "https://auth.example/passive"))
+	reportMCP(t, h, "sess_a", oauthMCP("remote"))
 	if _, err := h.mcpRegistry.claimSignIn(t.Context(), "remote"); err != nil {
 		t.Fatalf("claimSignIn: %v", err)
 	}
@@ -898,7 +898,7 @@ func TestMCPRegistry_OwnDisabledServerLeavesTheSnapshot(t *testing.T) {
 func TestMCPRegistry_IdenticalFrameKeepsTheRelayLatch(t *testing.T) {
 	t.Parallel()
 	h := newHubWithMCPConfig(t, nil)
-	reportMCP(t, h, "sess_a", oauthMCP("remote", "https://auth.example/passive"))
+	reportMCP(t, h, "sess_a", oauthMCP("remote"))
 	if _, err := h.mcpRegistry.claimSignIn(t.Context(), "remote"); err != nil {
 		t.Fatalf("claimSignIn: %v", err)
 	}
@@ -910,7 +910,7 @@ func TestMCPRegistry_IdenticalFrameKeepsTheRelayLatch(t *testing.T) {
 	}
 	before := h.bus.fanout.Position().Head
 
-	reportMCP(t, h, "sess_b", oauthMCP("remote", "https://auth.example/passive"))
+	reportMCP(t, h, "sess_b", oauthMCP("remote"))
 	reportMCP(t, h, "sess_a", translate.MCPServerReport{Name: "remote", State: translate.MCPReportConnecting})
 
 	if row := rowOf(t, h, "remote"); row.State != mcpStateSigningIn || !row.Relayed {
@@ -1144,7 +1144,7 @@ func TestMCPRegistry_SnapshotListsAServerAnySessionConnected(t *testing.T) {
 	t.Parallel()
 	h := newHubWithMCPConfig(t, enabledConfig("linear"))
 	reportMCP(t, h, "sess-a", connectedMCP("linear", marotte.MCPSource{}))
-	reportMCP(t, h, "sess-b", oauthMCP("linear", "https://p.example/passive"))
+	reportMCP(t, h, "sess-b", oauthMCP("linear"))
 	if got := rowOf(t, h, "linear").State; got != mcpStateOAuth {
 		t.Fatalf("row state = %q, want needs_auth from the waiting session", got)
 	}
@@ -1175,7 +1175,7 @@ func TestResolveServers(t *testing.T) {
 	view := func(sid marotte.SessionID, servers ...translate.MCPServerReport) mcpView {
 		return mcpView{session: sid, servers: servers}
 	}
-	waiting := oauthMCP("linear", "https://p.example/passive")
+	waiting := oauthMCP("linear")
 	refusedB := view("sess-b", waiting)
 	refusedB.failedSignIn = viewSignInFailure{server: "linear", reason: "refused"}
 	staleFailure := view("sess-b", connectedMCP("linear", marotte.MCPSource{}))

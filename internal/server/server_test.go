@@ -38,7 +38,7 @@ func TestSafeKiroSetting(t *testing.T) {
 		{"chat.enablePromptHints", "chat.enablePromptHints"},
 		{"hooks.showStatus", "hooks.showStatus"},
 		{"chat.disableInheritingDefaultResources", "chat.disableInheritingDefaultResources"},
-		{"chat.defaultModel", ""},
+		{"chat.defaultModel", "chat.defaultModel"},
 		{"api.timeout", ""},
 		{"arbitrary.key", ""},
 		// Removed: TUI-only, absent from kiro-cli 2.12.

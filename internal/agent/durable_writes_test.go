@@ -38,6 +38,16 @@ type durableSite struct {
 // Sites carrying a conversational record. finalizeTurn is absent: its closers sit below one seam, tested below.
 var durableWriteSites = []durableSite{{
 	file:    "internal/agent/bridge_coord.go",
+	fn:      "unparkSwitches",
+	calls:   []string{"Mutate"},
+	because: "the take-off of a parked switch already written into the turn, whose loss writes it again into the next turn",
+}, {
+	file:    "internal/agent/bridge_coord.go",
+	fn:      "parkedBeforeOpenLocked",
+	calls:   []string{"AppendBetweenTurns"},
+	because: "a parked model_switched entry an exited process left for its first turn, which is on no KAS wire",
+}, {
+	file:    "internal/agent/bridge_coord.go",
 	fn:      "persistModelSwitch",
 	calls:   []string{"Mutate"},
 	because: "the model_switched entry and the header's pick, which are on no KAS wire",
@@ -239,6 +249,11 @@ var inheritedWriteSites = []durableSite{{
 	fn:      "appendModelSwitched",
 	calls:   []string{"AppendBetweenTurns"},
 	because: "the detach of its three callers: a model switch, an effort change and an unserved model",
+}, {
+	file:    "internal/agent/bridge_coord.go",
+	fn:      "parkSwitch",
+	calls:   []string{"Mutate"},
+	because: "appendModelSwitched's, so the detach of its three callers",
 }, {
 	file:    "internal/agent/turn_finalize.go",
 	fn:      "closeTurn",

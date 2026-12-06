@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -199,7 +198,7 @@ func steerEntry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID, 
 	key := marotte.SteerIDFor(s.Entry)
 	_ = issueSteers(ctx, t, sends, "", func(snd SteerSend, queued bool, err error) {
 		t.Queue.SteerSent(t.Key, snd, queued, err)
-		if queued && err == nil && (snd.ID == key || slices.Contains(snd.Keys, key)) {
+		if queued && err == nil && carries(snd, key) {
 			accepted = true
 			slog.Info("queued message steered", "chat_id", chatID, "message_id", s.Entry)
 		}

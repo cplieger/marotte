@@ -1,9 +1,10 @@
 // `_kiro/secret/{get,store,delete}`, answered from internal/secretstore. KAS keeps MCP OAuth
 // results only in memory and asks the client to hold them, gated on
 // `_meta.kiro.secretStorage`, declared only when a store exists: KAS rethrows a store failure
-// into MCP connect. Values are never logged; log lines carry the key, KAS's digest of the
-// server config, which names no credential. One store serves the engine's every session
-// because KAS's key namespace is global.
+// into MCP connect. The store reports each server's sign-in transitions (internal/secretstore);
+// these handlers report only bad params and failures, both naming the key, KAS's digest of the
+// server config, never a value. One store serves the engine's every session because KAS's key
+// namespace is global.
 
 package agent
 
@@ -14,6 +15,7 @@ import (
 	"log/slog"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/secretstore"
 )
 
@@ -31,12 +33,13 @@ func openSecretStore(configDir string) *secretstore.Store {
 	return s
 }
 
-// IdentityProviderSessionReset is what deletes every stored organization session, nil without a secret store.
-func (rt *Runtime) IdentityProviderSessionReset() func(context.Context) error {
+// IdentityProviderChange is what fences every stored organization session for a provider change, nil without a secret
+// store.
+func (rt *Runtime) IdentityProviderChange() func() mcp.GrantChange {
 	if rt.inbound.secrets == nil {
 		return nil
 	}
-	return rt.inbound.secrets.ForgetIdentityProviderSessions
+	return func() mcp.GrantChange { return rt.inbound.secrets.BeginIdentityProviderChange() }
 }
 
 // secretKeyParams is the shape of a get/delete request: `{key}`.
@@ -116,7 +119,6 @@ func secretStoreResult(ctx context.Context, store *secretstore.Store, gen uint64
 		logSecretWriteFailure("v3 secret store: persist failed", p.Key, err)
 		return nil, &marotte.RPCError{Code: -32603, Message: "secret/store: " + err.Error()}
 	}
-	slog.Debug("v3 secret store: persisted", "key", p.Key)
 	return map[string]any{}, nil
 }
 

@@ -136,7 +136,7 @@ func TestSettingsWrite_StillMergesAReadableDocument(t *testing.T) {
 	}
 	s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: dir}
 
-	req := httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader([]byte(`{"last_model":"model-a"}`)))
+	req := httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader([]byte(`{"last_merge_method":"squash"}`)))
 	rec := httptest.NewRecorder()
 	s.handleSettingsWrite(rec, req)
 
@@ -147,8 +147,8 @@ func TestSettingsWrite_StillMergesAReadableDocument(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read back %s: %v", path, err)
 	}
-	if string(got[settings.KeyLastModel]) != `"model-a"` {
-		t.Errorf("%s = %s, want \"model-a\"", settings.KeyLastModel, got[settings.KeyLastModel])
+	if string(got[settings.KeyLastMergeMethod]) != `"squash"` {
+		t.Errorf("%s = %s, want \"squash\"", settings.KeyLastMergeMethod, got[settings.KeyLastMergeMethod])
 	}
 	if string(got[settings.KeyTheme]) != `"dark"` {
 		t.Errorf("%s = %s, want \"dark\" (the merge dropped a key the request did not name)",
@@ -170,7 +170,7 @@ func TestHandleSettings_RefusesEveryMethodButGETAndPATCH(t *testing.T) {
 			}
 			s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: dir}
 
-			req := httptest.NewRequest(method, "/api/settings", bytes.NewReader([]byte(`{"last_model":"new"}`)))
+			req := httptest.NewRequest(method, "/api/settings", bytes.NewReader([]byte(`{"last_merge_method":"rebase"}`)))
 			rec := httptest.NewRecorder()
 			s.handleSettings(rec, req)
 

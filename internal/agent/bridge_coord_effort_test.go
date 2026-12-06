@@ -209,7 +209,7 @@ func (d *effortDrift) bootOver(t *testing.T, store chatRecords) *Runtime {
 }
 
 // firstSessionThenDrift opens the chat's first session at the seed, then moves the seed as another
-// chat's pick does (recordEffortSeed).
+// chat's pick does (RememberEffort).
 func (d *effortDrift) firstSessionThenDrift(t *testing.T, h *Runtime) *sharedBridge {
 	t.Helper()
 	sb, err := h.coord.openReleased(t.Context(), "c1", "")

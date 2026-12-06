@@ -44,6 +44,7 @@
         "path": "ws/.kiro/skills/review/SKILL.md",
         "description": "Review a change",
         "inclusion": "manual",
+        "modified_at": "2026-01-02T03:04:05Z",
         "steering_override": true
       },
       {
@@ -52,6 +53,7 @@
         "path": "ws/.kiro/agents/twin.md",
         "description": "Even-cycle twin of the other reviewer.",
         "model": "model-a-5",
+        "modified_at": "2026-01-02T03:04:05Z",
         "tools": [
           "read",
           "write"

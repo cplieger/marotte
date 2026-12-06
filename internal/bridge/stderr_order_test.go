@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,10 +36,30 @@ done
 	return path
 }
 
+// awaitLine waits for the fixed record of a forwarded stderr line: its byte count, never its text.
 func awaitLine(t *testing.T, logs *capture.Recorder, line string) bool {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if logs.AttrContains("kiro-cli stderr", "line", line) {
+		if loggedLineOf(logs, line) {
+			return true
+		}
+	}
+	return false
+}
+
+// loggedLineOf reports whether a "kiro-cli stderr" record counts line's bytes.
+func loggedLineOf(logs *capture.Recorder, line string) bool {
+	want := strconv.Itoa(len(line))
+	for _, r := range logs.Records() {
+		if r.Message != "kiro-cli stderr" {
+			continue
+		}
+		found := false
+		r.Attrs(func(a slog.Attr) bool {
+			found = a.Key == "bytes" && a.Value.String() == want
+			return !found
+		})
+		if found {
 			return true
 		}
 	}
@@ -121,12 +142,12 @@ func TestStart_StderrWrittenOnlyAfterTheReplyIsNotCountedAsEarly(t *testing.T) {
 	}
 }
 
-// The crash signatures the exit record names are read on kiro-cli's raw text: an operand the redactor hides can be a
-// word of the signature, and a line the hold hides can still carry one. Every record carries the engine generation.
+// The crash signatures the exit record names are read on kiro-cli's raw text: a word of the signature can be an
+// operand NODE_OPTIONS names, and a line the hold hides can still carry one. Every record carries the engine generation.
 // Not parallel: it sets an environment variable.
 func TestStart_ACrashSignatureIsReadOnTheRawLine(t *testing.T) {
 	const oom = "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory"
-	t.Run("an operand the redactor hides", func(t *testing.T) {
+	t.Run("an operand NODE_OPTIONS names", func(t *testing.T) {
 		t.Setenv(nodeOptionsVar, "--conditions=memory")
 		logs := capture.Default(t)
 		dir := t.TempDir()
@@ -137,11 +158,11 @@ func TestStart_ACrashSignatureIsReadOnTheRawLine(t *testing.T) {
 			t.Fatalf("Start: %v", err)
 		}
 		runSteps(t, e, dir, len(steps))
-		if !awaitLine(t, logs, "JavaScript heap out of") {
+		if !awaitLine(t, logs, oom) {
 			t.Fatalf("logs = %q, want the heap line written after initialize answered", logs.Messages())
 		}
-		if !e.Exit().JSHeapOOM {
-			t.Error("Exit().JSHeapOOM = false, want true for a heap line whose last word NODE_OPTIONS names")
+		if e.Exit().StderrCause != stderrJSHeapOOM {
+			t.Error("Exit().StderrCause is not js_heap_oom for a heap line whose last word NODE_OPTIONS names")
 		}
 		if v, ok := logs.AttrValue("kiro-cli stderr", "generation"); !ok || v != "7" {
 			t.Errorf("kiro-cli stderr generation = %q (%v), want 7", v, ok)
@@ -154,12 +175,10 @@ func TestStart_ACrashSignatureIsReadOnTheRawLine(t *testing.T) {
 		_ = e.Start(context.Background(), &marotte.EngineOpts{Lifetime: context.Background()})
 		awaitHoldEnd(t, &e.earlyStderr)
 		awaitMessage(t, logs, earlyStderrMsg)
-		if !e.Exit().JSHeapOOM {
-			t.Error("Exit().JSHeapOOM = false, want true for a heap line written with the reply")
+		if e.Exit().StderrCause != stderrJSHeapOOM {
+			t.Error("Exit().StderrCause is not js_heap_oom for a heap line written with the reply")
 		}
-		if logs.AttrContains("kiro-cli stderr", "line", "heap") {
-			t.Errorf("logs = %q, want the line written before the reply unlogged", logs.Messages())
-		}
+		assertNoStderrText(t, logs, "heap")
 		if logs.Contains(earlyExitMsg) {
 			t.Errorf("logs = %q, want no %q after initialize answered", logs.Messages(), earlyExitMsg)
 		}
@@ -181,12 +200,10 @@ func TestStart_ACrashSignatureIsReadOnTheRawLine(t *testing.T) {
 		if !awaitLine(t, logs, later) {
 			t.Fatalf("logs = %q, want the line written after initialize answered", logs.Messages())
 		}
-		if !e.Exit().JSHeapOOM {
-			t.Error("Exit().JSHeapOOM = false, want true for a heap line begun before initialize answered")
+		if e.Exit().StderrCause != stderrJSHeapOOM {
+			t.Error("Exit().StderrCause is not js_heap_oom for a heap line begun before initialize answered")
 		}
-		if logs.AttrContains("kiro-cli stderr", "line", "heap") {
-			t.Errorf("logs = %q, want the line begun before initialize unlogged", logs.Messages())
-		}
+		assertNoStderrText(t, logs, "heap")
 		if v, ok := logs.AttrValue(earlyStderrMsg, "generation"); !ok || v != "7" {
 			t.Errorf("%s generation = %q (%v), want 7", earlyStderrMsg, v, ok)
 		}
@@ -203,7 +220,7 @@ func pipeHold(t *testing.T) (h *earlyStderr, w *os.File, send func(string), emit
 	t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
 	h, emitted = &earlyStderr{}, &[]string{}
 	h.hold(r, 1)
-	h.attach(stderrLines{emit: func(line string) { *emitted = append(*emitted, line) }})
+	h.attach(stderrLines{emit: func(line string, _ int) { *emitted = append(*emitted, line) }})
 	read := h.reader(r)
 	send = func(s string) {
 		if _, err := w.WriteString(s); err != nil {

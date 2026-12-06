@@ -759,9 +759,6 @@ func toolCallContentOutput(tu *acpToolCallUpdateWire, content toolUpdateContent)
 	if message := stringifiedRawOutputMessage(tu.RawOutput, content.rawText); message != "" {
 		return sanitize.Output(message) + "\n"
 	}
-	if response := mcpEnvelopeResponse(tu.RawOutput, content.rawText); response != "" {
-		return sanitize.Output(response) + "\n"
-	}
 	return content.output
 }
 

@@ -114,7 +114,7 @@ func TestLaunchScheduled_ResetsNoServerAwaitingSignInOrDisabled(t *testing.T) {
 	t.Parallel()
 	h, br := resetHub(t, "remote")
 	reportMCP(t, h, "sess_chat",
-		oauthMCP("remote", "https://auth.example/a"),
+		oauthMCP("remote"),
 		disabledMCP("theirs", marotte.MCPSource{Origin: "workspace", Root: "/w"}))
 	if _, err := h.mcpRegistry.claimSignIn(t.Context(), "remote"); err != nil {
 		t.Fatalf("claimSignIn: %v", err)

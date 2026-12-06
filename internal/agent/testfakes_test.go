@@ -970,12 +970,6 @@ func (b *fakeBridge) Catalog() []marotte.SessionModel {
 	return b.models
 }
 
-func (b *fakeBridge) Models() []marotte.SessionModel {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.models
-}
-
 func (b *fakeBridge) SetModel(ctx context.Context, modelID string) error {
 	b.mu.Lock()
 	gate := b.setModelGate

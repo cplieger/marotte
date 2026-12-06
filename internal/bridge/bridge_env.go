@@ -46,7 +46,9 @@ func ParseEnvAllowlist(raw string) map[string]struct{} {
 	return out
 }
 
-func isCredentialEnv(name string, allowed map[string]struct{}) bool {
+// Withholds reports whether the credential screen drops name from kiro-cli's environment, given the operator's
+// allowlist (a ParseEnvAllowlist result).
+func Withholds(name string, allowed map[string]struct{}) bool {
 	if _, ok := allowed[name]; ok {
 		return false
 	}
@@ -73,7 +75,7 @@ func screenBridgeEnv(inherited, extra []string, allowed map[string]struct{}) (en
 		if !ok {
 			name = kv
 		}
-		if isCredentialEnv(name, allowed) {
+		if Withholds(name, allowed) {
 			dropped = append(dropped, name)
 			continue
 		}

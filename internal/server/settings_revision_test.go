@@ -20,7 +20,7 @@ import (
 
 func patchSettingsRaw(t *testing.T, s *Server, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader([]byte(body))).WithContext(t.Context())
+	req := fromPage(httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader([]byte(body))).WithContext(t.Context()))
 	rec := httptest.NewRecorder()
 	s.handleSettingsWrite(rec, req)
 	return rec

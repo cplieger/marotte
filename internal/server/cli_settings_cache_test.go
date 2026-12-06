@@ -188,20 +188,21 @@ func TestKiroSettingsCache_AKeyTheListOmitsAnswersEmptyWithoutASpawn(t *testing.
 	}
 }
 
-// A failed list answers every key empty and is not kept, so the next read asks again.
+// A failed list answers 502 and is not kept, so the next read asks again.
 func TestKiroSettingsCache_AFailedListIsNotKept(t *testing.T) {
 	f := &kiroSettingsStore{failList: true}
 	f.put("telemetry.enabled", "false")
 	s := newSettingsServer(f)
 
-	first := readSettingsFrom(t, s, "?keys=telemetry.enabled")
+	rec := httptest.NewRecorder()
+	s.handleKiroSettings(rec, httptest.NewRequest(http.MethodGet, "/api/kiro-settings?keys=telemetry.enabled", nil))
 	f.mu.Lock()
 	f.failList = false
 	f.mu.Unlock()
 	second := readSettingsFrom(t, s, "?keys=telemetry.enabled")
 
-	if first["telemetry.enabled"] != "" {
-		t.Errorf("a failed list answered telemetry.enabled = %q, want %q", first["telemetry.enabled"], "")
+	if rec.Code != http.StatusBadGateway {
+		t.Errorf("a failed list answered %d %s, want 502", rec.Code, rec.Body)
 	}
 	if second["telemetry.enabled"] != "false" {
 		t.Errorf("the read after a failed list answered %q, want the listed %q", second["telemetry.enabled"], "false")

@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./status.js", () => ({ updateContextBar: mocks.updateContextBar }));
 vi.mock("./effort.js", () => ({ effortPillLabel: () => "" }));
 vi.mock("./model-list.js", () => ({ getCachedModels: () => [] }));
-vi.mock("./session-context.js", () => ({ getLastEffortFor: () => "" }));
+vi.mock("./session-context.js", () => ({ getEffortDefaultFor: () => "" }));
 
 import { refreshContextUI } from "./context-ui.js";
 import { compactionPolicy } from "./context-indicator.js";
@@ -134,6 +134,18 @@ describe("the summarized-message count", () => {
     });
     expect(b["summarizedCount"]).toBe(2);
     expect(b["entryCount"]).toBe(3);
+  });
+});
+
+describe("the context share", () => {
+  it("withholds the share when the chat has no reading, and passes a measured 0", () => {
+    const unmeasured = bar({ usage: { context_size: 200_000, credits: 0, last_turn_ms: 0 } });
+    expect(unmeasured).not.toHaveProperty("pct");
+    vi.clearAllMocks();
+    const measured = bar({
+      usage: { context_pct: 0, context_size: 200_000, credits: 0, last_turn_ms: 0 },
+    });
+    expect(measured["pct"]).toBe(0);
   });
 });
 

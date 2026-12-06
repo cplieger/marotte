@@ -137,15 +137,25 @@ func steerHolder(roles *promptRoles, chatID marotte.ChatID) SteerHolder {
 
 // SteerInto routes one steer row into t's buffer under the holder h and sends what the record
 // answers; from is who sent it (SteerQueue.RouteSteer). The caller holds t's steer lock. refuse is
-// the record's refusal class; err is the failed send carrying key.
-func SteerInto(ctx context.Context, t SteerTarget, h SteerHolder, key, text string, from *marotte.Caller) (refuse string, err error) {
+// the record's refusal class; accepted is kiro-cli's queued reply to the send carrying key, false
+// for no send, a drop or a failed call; err is the failed send carrying key.
+func SteerInto(ctx context.Context, t SteerTarget, h SteerHolder, key, text string, from *marotte.Caller) (refuse string, accepted bool, err error) {
 	sends, refuse := t.Queue.RouteSteer(t.Key, key, text, from, h)
 	if refuse != "" {
-		return refuse, nil
+		return refuse, false, nil
 	}
-	return "", issueSteers(ctx, t, sends, key, func(s SteerSend, queued bool, err error) {
+	err = issueSteers(ctx, t, sends, key, func(s SteerSend, queued bool, err error) {
 		t.Queue.SteerSent(t.Key, s, queued, err)
+		if queued && err == nil && carries(s, key) {
+			accepted = true
+		}
 	})
+	return "", accepted, err
+}
+
+// carries reports whether s sends the row keyed key, alone or joined.
+func carries(s SteerSend, key string) bool {
+	return s.ID == key || slices.Contains(s.Keys, key)
 }
 
 // SendPlanned sends rows the record already routed (a flush job's plan) into t. The caller holds t's
@@ -172,7 +182,7 @@ func issueSteers(ctx context.Context, t SteerTarget, sends []SteerSend, key stri
 		switch {
 		case err != nil:
 			slog.Warn("steer: bridge call failed", "chat", t.Key, "steer_id", s.ID, "message_ids", steerMessageIDs(s), keyError, err)
-			if s.ID == key || slices.Contains(s.Keys, key) {
+			if carries(s, key) {
 				keyErr = err
 			}
 		case !reply.Queued:

@@ -1,8 +1,10 @@
 package marotte
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -13,7 +15,7 @@ func TestChatHeader_copies_metadata(t *testing.T) {
 		Model:           "model-x",
 		ACPSessionID:    "acp-1",
 		CurrentModeID:   "plan",
-		Usage:           Usage{ContextPct: 50, ContextSize: 200000, HasRealData: true},
+		Usage:           Usage{ContextPct: new(50.0), ContextSize: 200000},
 		CreatedAt:       100,
 		UpdatedAt:       200,
 		TurnCount:       2,
@@ -36,8 +38,8 @@ func TestChatHeader_copies_metadata(t *testing.T) {
 	if h.CurrentModeID != "plan" {
 		t.Errorf("CurrentModeID = %q, want plan", h.CurrentModeID)
 	}
-	if h.Usage.ContextPct != 50 || h.Usage.ContextSize != 200000 || !h.Usage.HasRealData {
-		t.Errorf("Usage = %+v, want {ContextPct:50 ContextSize:200000 HasRealData:true}", h.Usage)
+	if p := h.Usage.ContextPct; p == nil || *p != 50 || h.Usage.ContextSize != 200000 {
+		t.Errorf("Usage = %+v, want {ContextPct:50 ContextSize:200000}", h.Usage)
 	}
 	if h.TurnCount != 2 || h.LastTurnOutcome != TurnOutcomeCompleted {
 		t.Errorf("TurnCount/LastTurnOutcome = %d/%q, want 2/completed", h.TurnCount, h.LastTurnOutcome)
@@ -61,12 +63,31 @@ func TestChatHeader_zero_value_chat_produces_empty_header(t *testing.T) {
 	if h.TurnCount != 0 || h.LastTurnOutcome != "" {
 		t.Errorf("TurnCount/LastTurnOutcome = %d/%q, want 0/\"\" for zero-value Chat", h.TurnCount, h.LastTurnOutcome)
 	}
-	if h.Usage.ContextPct != 0 || h.Usage.Credits != 0 ||
-		h.Usage.LastTurnMs != 0 || h.Usage.HasRealData || len(h.Usage.MeteringItems) != 0 {
+	if h.Usage.ContextPct != nil || h.Usage.Credits != 0 ||
+		h.Usage.LastTurnMs != 0 || len(h.Usage.MeteringItems) != 0 {
 		t.Errorf("Usage = %+v, want zero-value Usage", h.Usage)
 	}
 	if h.CreatedAt != 0 || h.UpdatedAt != 0 {
 		t.Errorf("zero-value timestamps: created=%d updated=%d, want 0/0", h.CreatedAt, h.UpdatedAt)
+	}
+}
+
+func TestUsage_ContextPctIsOmittedUntilMeasured(t *testing.T) {
+	unmeasured, err := json.Marshal(Usage{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"context_pct"`, `"has_real_data"`} {
+		if strings.Contains(string(unmeasured), key) {
+			t.Errorf("unmeasured Usage = %s, want no %s key", unmeasured, key)
+		}
+	}
+	measured, err := json.Marshal(Usage{ContextPct: new(0.0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(measured), `"context_pct":0`) {
+		t.Errorf("Usage measured at 0 = %s, want \"context_pct\":0", measured)
 	}
 }
 

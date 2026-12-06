@@ -10,7 +10,9 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -19,10 +21,13 @@ import (
 	"github.com/cplieger/marotte/internal/ansitext"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/kirorelease"
+	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/procgroup"
 	"github.com/cplieger/marotte/internal/sanitize"
 	"github.com/cplieger/marotte/internal/systembin"
+	"github.com/cplieger/marotte/internal/workspace"
 )
 
 // keySignal is the signal key of an ACP terminal exit status (KAS zTerminalExitStatus).
@@ -190,7 +195,9 @@ type agentTerminals struct {
 	bridges *bridgeManager
 	// lifecycle supplies the process lifetime, the in-flight counter and the workspace dir.
 	lifecycle *lifetime
-	mu        sync.Mutex
+	// kiroHome is workspace.KiroHome; a field because parallel tests cannot set HOME.
+	kiroHome func() string
+	mu       sync.Mutex
 }
 
 // retiredOutput is what survives a terminal: raw bytes plus the identity to evict it.
@@ -217,6 +224,7 @@ func newAgentTerminals(bridges *bridgeManager, lc *lifetime,
 		lifecycle:   lc,
 		broadcast:   broadcast,
 		currentTurn: currentTurn,
+		kiroHome:    workspace.KiroHome,
 	}
 }
 
@@ -529,6 +537,25 @@ func derefArgs(args *[]string) []string {
 	return *args
 }
 
+func permissionFilesRefusal(kiroHome string) string {
+	user := filepath.Join(kiroHome, "settings", "permissions.yaml")
+	return "refused: this command names Kiro's permission files (" + user + ", " +
+		filepath.Join(kiroHome, "workspace-roots", "*", "permissions.yaml") +
+		"), which Kiro reloads into every chat; only the person changes them, in Settings > Permissions " +
+		"or by answering a request with Always allow. To read one, run a single plain command such as `cat " + user + "`."
+}
+
+// refusedProgram names a refused line's program for the log: the line can carry what the guard refused it for, so
+// only the base name of its first word that is not a variable assignment (`TOKEN=x tee …`) is kept.
+func refusedProgram(words []string) string {
+	for _, w := range words {
+		if !strings.Contains(w, "=") {
+			return logsafe.Field(filepath.Base(w))
+		}
+	}
+	return ""
+}
+
 // failCreate answers and logs a terminal/create that could not start; without it a failed exec leaves no server-side trace.
 func (at *agentTerminals) failCreate(
 	ctx context.Context, chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse, line, reason string,
@@ -577,11 +604,6 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 		at.failCreate(ctx, chatID, origin, msg, params.Command, "command is required")
 		return
 	}
-	limit := outputBufferLimit
-	if params.OutputByteLimit > 0 && params.OutputByteLimit < limit {
-		limit = params.OutputByteLimit
-	}
-
 	dir := at.lifecycle.workDir
 	if params.Cwd != "" {
 		abs, err := at.lifecycle.resolveCwd(ctx, params.Cwd)
@@ -592,12 +614,27 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 		}
 		dir = abs
 	}
+	home := at.kiroHome()
+	run, refused := policyfile.GuardShellCommand(policyfile.ShellCommand{
+		KiroHome: home, Cwd: dir, Line: params.Command, Args: params.Args,
+	})
+	if refused {
+		words := strings.Fields(params.Command)
+		slog.Warn("agent terminal create refused: the command names a permission file", "chat_id", chatID,
+			"program", refusedProgram(words), "args", len(words)-1+len(derefArgs(params.Args)))
+		at.fail(ctx, chatID, origin, msg, permissionFilesRefusal(home))
+		return
+	}
+	limit := outputBufferLimit
+	if params.OutputByteLimit > 0 && params.OutputByteLimit < limit {
+		limit = params.OutputByteLimit
+	}
 
 	// The command must outlive the per-event ctx, which translateACPEvent cancels on return;
 	// the AfterFunc re-attaches shutdown.
 	cmdCtx, cmdCancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(at.lifecycle.shutdownCtx, cmdCancel)
-	cmd := agentCommand(cmdCtx, params.Command, params.Args, dir, params.Env)
+	cmd := agentCommand(cmdCtx, run.Line, run.Args, dir, params.Env)
 	// Own session, so a group or session id read inside the command names only its tree, never
 	// marotte's, and teardown signals the whole session. Headless, so no controlling tty to take.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

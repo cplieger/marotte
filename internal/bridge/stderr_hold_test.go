@@ -315,9 +315,7 @@ func startOverMalformedNodeOptions(t *testing.T, heapMiB int) {
 	if _, statErr := os.Stat(ran); statErr == nil {
 		t.Error("kiro-cli was spawned over a malformed NODE_OPTIONS")
 	}
-	if logs.AttrContains("kiro-cli stderr", "line", "s3cr3t") {
-		t.Error("Node's echo of NODE_OPTIONS reached the log")
-	}
+	assertNoStderrText(t, logs, "s3cr3t")
 }
 
 // A writer that outlives kiro-cli's own exit still holds the stderr pipe; what it writes before its end is counted, so
@@ -446,10 +444,10 @@ func assertGenerationHolds(t *testing.T, head string, steps []string, laterLine 
 	}
 	runSteps(t, e, dir, len(steps))
 	deadline := time.Now().Add(5 * time.Second)
-	for !logs.AttrContains("kiro-cli stderr", "line", laterLine) && time.Now().Before(deadline) {
+	for !loggedLineOf(logs, laterLine) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !logs.AttrContains("kiro-cli stderr", "line", laterLine) {
+	if !loggedLineOf(logs, laterLine) {
 		t.Errorf("logs = %q, want the line %q written after initialize", logs.Messages(), laterLine)
 	}
 	if v, ok := logs.AttrValue(earlyStderrMsg, "stderr_bytes"); !ok || v != strconv.Itoa(wantBytes) {

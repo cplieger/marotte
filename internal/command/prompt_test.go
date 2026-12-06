@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -160,5 +161,43 @@ func TestSettleComposerOnPrompt_LeavesTheNameAloneAfterTheFirstMessage(t *testin
 	}
 	if c.Name != "the opening question" {
 		t.Errorf("name = %q, want it fixed by the first message", c.Name)
+	}
+}
+
+// initRecorder is the turn owner as the header fallback sees it: OpenTurn runs the fallback on a chat with no record.
+type initRecorder struct {
+	turnOutcomeAccess
+	chat marotte.Chat
+}
+
+func (r *initRecorder) OpenTurn(_ context.Context, _ marotte.ChatID, open TurnOpen) (string, error) {
+	open.Init(&r.chat)
+	return "turn-1", nil
+}
+
+// A prompt to a chat with no record creates it on kiro-cli's saved default unless the prompt names a model.
+func TestOpenPromptTurn_HeaderFallbackSeedsKiroDefaultModel(t *testing.T) {
+	cases := map[string]struct {
+		named, want string
+	}{
+		"no model names the default": {want: "claude-default"},
+		"a named model is kept":      {named: "model-x", want: "model-x"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := &initRecorder{}
+			roles := &promptRoles{
+				turnOutcome: rec,
+				workspace:   Workspace{ConfigDir: t.TempDir()},
+				newModel:    func() string { return "claude-default" },
+			}
+			p := &marotte.PromptCommand{Text: "hi", MessageID: "msg-1", Model: tc.named}
+			if _, err := openPromptTurn(t.Context(), roles, "c-new", p, &launch{}); err != nil {
+				t.Fatalf("openPromptTurn: %v", err)
+			}
+			if rec.chat.Model != tc.want {
+				t.Errorf("created chat model = %q, want %q", rec.chat.Model, tc.want)
+			}
+		})
 	}
 }

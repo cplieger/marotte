@@ -281,18 +281,23 @@ func (reg *mcpRegistry) dropOrgSignInLocked() {
 	reg.idp.signIn = orgSignIn{}
 }
 
+// errOrgSignOutFailed is a sign-out the engine refused or did not answer; the engine's own text is only logged by size.
+var errOrgSignOutFailed = errors.New("kiro-cli did not sign out of the organization")
+
 // signOutOrg calls signOut on the engine, which also discards a sign-in in progress, then ends the standing Sign in.
+// An engine draining for a restart is waited out: its exit ends the session it holds, and a cancelled restart takes
+// the sign-out on the engine that stays.
 func (reg *mcpRegistry) signOutOrg(ctx context.Context) error {
-	h, release, ok := reg.engine.tryDoor()
-	if !ok {
-		return errMCPResetNoEngine
-	}
-	defer release()
 	cctx, cancel := context.WithTimeout(ctx, mcpReconnectTimeout)
 	defer cancel()
-	if _, err := h.Call(cctx, methodKiroMCPIdPSignOut, map[string]any{}); err != nil {
-		slog.Warn("mcp: the engine refused or did not answer the organization sign-out", "error", err)
+	h, release, err := reg.signOutDoor(cctx)
+	if err != nil {
 		return err
+	}
+	defer release()
+	if _, err := h.Call(cctx, methodKiroMCPIdPSignOut, map[string]any{}); err != nil {
+		slog.Warn("mcp: the engine refused or did not answer the organization sign-out", rpcFailureAttrs(err)...)
+		return errOrgSignOutFailed
 	}
 	reg.mu.Lock()
 	reg.dropOrgSignInLocked()
@@ -300,6 +305,37 @@ func (reg *mcpRegistry) signOutOrg(ctx context.Context) error {
 	reg.commitLocked()
 	reg.mu.Unlock()
 	reg.refreshIdentityProvider()
+	return nil
+}
+
+// signOutDoor is a door on the ready engine for a sign-out, through any restart's drain; errMCPResetNoEngine when no
+// engine is live or the draining one has exited.
+func (reg *mcpRegistry) signOutDoor(ctx context.Context) (engineHandle, func(), error) {
+	for {
+		h, release, drain := reg.engine.doorOrDrain()
+		switch {
+		case release != nil:
+			return h, release, nil
+		case drain == nil:
+			return nil, nil, errMCPResetNoEngine
+		}
+		select {
+		case <-drain.ready:
+		case <-drain.retired:
+			return nil, nil, errMCPResetNoEngine
+		case <-ctx.Done():
+			slog.Warn("mcp: the organization sign-out waited out its bound on an engine restart")
+			return nil, nil, errOrgSignOutFailed
+		}
+	}
+}
+
+// SignOutOrganization ends the running engine's organization session and any sign-in in progress, for a provider
+// change: with no engine running there is no live session to end.
+func (rt *Runtime) SignOutOrganization(ctx context.Context) error {
+	if err := rt.mcpRegistry.signOutOrg(ctx); err != nil && !errors.Is(err, errMCPResetNoEngine) {
+		return err
+	}
 	return nil
 }
 

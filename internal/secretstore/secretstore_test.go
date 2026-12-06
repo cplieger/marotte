@@ -229,29 +229,31 @@ func TestBounds(t *testing.T) {
 }
 
 func (s *Store) count() int {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return len(s.secrets)
 }
 
 // firstKey returns any key the store holds. Only for the cap test.
 func firstKey(s *Store) string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for k := range s.secrets {
 		return k
 	}
 	return ""
 }
 
-// TestCorruptStoreMovedAside covers the recovery posture: these credentials are
-// re-derivable, so an unparseable file must not stop the store from opening.
-func TestCorruptStoreMovedAside(t *testing.T) {
+// TestCorruptStoreRemoved covers the recovery posture: these credentials are re-derivable, so an unparseable file
+// must not stop the store from opening, and no copy of its grants is kept.
+func TestCorruptStoreRemoved(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, fileName)
-	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+	const truncated = `{"secrets":{"kiro.mcp.first.tokens":"c2VudGluZWw=","kiro.mcp.second.client":`
+	if err := os.WriteFile(path, []byte(truncated), 0o600); err != nil {
 		t.Fatalf("seed corrupt store: %v", err)
 	}
+	logs := captureLogs(t)
 	s, err := New(dir)
 	if err != nil {
 		t.Fatalf("New() over a corrupt store error = %v, want nil (credentials are re-derivable)", err)
@@ -260,33 +262,82 @@ func TestCorruptStoreMovedAside(t *testing.T) {
 		t.Errorf("count = %d, want 0", got)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("stat %s = %v, want it renamed aside", path, err)
+		t.Errorf("stat %s = %v, want it removed", path, err)
 	}
-	if got := corruptSiblings(t, dir); len(got) != 1 {
-		t.Errorf("quarantine siblings = %v, want exactly one %s.corrupt.<ts>.<pid>", got, fileName)
+	if got := corruptSiblings(t, dir); len(got) != 0 {
+		t.Errorf("quarantine siblings = %v, want none", got)
+	}
+	if got := logs.String(); !strings.Contains(got, "secretstore: store unparseable, removed") || strings.Contains(got, "c2VudGluZWw") {
+		t.Errorf("logs = %q, want the removal recorded without the stored value", got)
 	}
 	if err := s.Set(t.Context(), 0, realKey, "v"); err != nil {
 		t.Errorf("Set() after corrupt recovery error = %v, want nil", err)
 	}
 }
 
-// TestCorruptStoreReportsTheQuarantineNotAFailure pins the log line of a SUCCESSFUL
-// quarantine: the log is the only record of whether the forensic copy exists.
-func TestCorruptStoreReportsTheQuarantineNotAFailure(t *testing.T) {
+// Copies an earlier build moved aside hold grants no delete reaches, so opening the store removes them.
+func TestOpenRemovesMovedAsideCopies(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		dir := t.TempDir()
+		for _, name := range []string{fileName + ".corrupt", fileName + ".corrupt.20260101-000000.12"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(`{"secrets":{"kiro.mcp.a.tokens":"eA==`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if live {
+			if err := os.WriteFile(filepath.Join(dir, fileName), []byte(`{"secrets":{}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := New(dir); err != nil {
+			t.Fatalf("New(): %v", err)
+		}
+		if got := corruptSiblings(t, dir); len(got) != 0 {
+			t.Errorf("live store %v: siblings = %v after open, want none", live, got)
+		}
+	}
+}
+
+// Operator files beside the store that only resemble a moved-aside copy survive the open.
+func TestOpenKeepsUnrelatedCorruptLookingSiblings(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, fileName), []byte("{not json"), 0o600); err != nil {
-		t.Fatalf("seed corrupt store: %v", err)
+	keep := []string{fileName + ".corruption-notes", fileName + ".corrupt.notes", fileName + ".corrupt-dir"}
+	for _, name := range keep[:2] {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	logs := captureLogs(t)
+	if err := os.Mkdir(filepath.Join(dir, keep[2]), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, fileName+".corrupt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := New(dir); err != nil {
-		t.Fatalf("New() over a corrupt store error = %v, want nil", err)
+		t.Fatalf("New(): %v", err)
 	}
-	got := logs.String()
-	if !strings.Contains(got, "secretstore: store unparseable, moved aside") {
-		t.Errorf("logs = %q, want the moved-aside record naming where the evidence went", got)
+	for _, name := range append(keep, fileName+".corrupt") {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s after open: %v, want it kept", name, err)
+		}
 	}
-	if strings.Contains(got, "secretstore: preserve corrupt store failed") {
-		t.Errorf("logs = %q, must not report a preservation failure for a rename that succeeded", got)
+}
+
+// A grant-holding file the open cannot delete fails the open, so no store serves beside it.
+func TestOpenFailsWhenACorruptFileCannotBeRemoved(t *testing.T) {
+	for name, seed := range map[string]string{"the live store": fileName, "a moved-aside copy": fileName + ".corrupt"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, seed), []byte(`{"secrets":{"kiro.mcp.a.tokens":"eA==`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			orig := removeFile
+			t.Cleanup(func() { removeFile = orig })
+			removeFile = func(string) error { return errors.New("read-only filesystem") }
+			if s, err := New(dir); err == nil || s != nil {
+				t.Errorf("New() = %v, %v; want an error and no store", s, err)
+			}
+		})
 	}
 }
 
@@ -298,8 +349,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return buf
 }
 
-// corruptSiblings returns the quarantine files in dir, by PREFIX (the name carries a
-// timestamp and PID).
+// corruptSiblings returns the moved-aside copies in dir, by prefix.
 func corruptSiblings(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -308,57 +358,11 @@ func corruptSiblings(t *testing.T, dir string) []string {
 	}
 	var found []string
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), fileName+".corrupt.") {
+		if strings.HasPrefix(e.Name(), fileName+".corrupt") {
 			found = append(found, e.Name())
 		}
 	}
 	return found
-}
-
-// TestCorruptStoreKeepsTheFirstForensicCopy pins that the first corrupt store survives a
-// later one. The earlier copy is staged directly: two real corruptions in one second and
-// one PID would race for the same name.
-func TestCorruptStoreKeepsTheFirstForensicCopy(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, fileName)
-
-	const firstCopy = `{"secrets":{"kiro.mcp.first.client":"dHJ1bmNhdGVk`
-	first := path + ".corrupt"
-	if err := os.WriteFile(first, []byte(firstCopy), 0o600); err != nil {
-		t.Fatalf("stage the already-quarantined copy: %v", err)
-	}
-	const secondCorruption = `{"secrets":{"kiro.mcp.second.client":`
-	if err := os.WriteFile(path, []byte(secondCorruption), 0o600); err != nil {
-		t.Fatalf("seed corrupt store: %v", err)
-	}
-
-	if _, err := New(dir); err != nil {
-		t.Fatalf("New() over a corrupt store error = %v, want nil", err)
-	}
-
-	got, err := os.ReadFile(first)
-	if err != nil {
-		t.Fatalf("the first forensic copy is gone: %v", err)
-	}
-	if string(got) != firstCopy {
-		t.Errorf("the first forensic copy was overwritten: content = %q, want %q", got, firstCopy)
-	}
-	// The quarantine still has to happen: the store must be off the live path
-	// and its bytes preserved under a distinct name.
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("stat %s = %v, want it renamed aside", path, err)
-	}
-	siblings := corruptSiblings(t, dir)
-	if len(siblings) != 1 {
-		t.Fatalf("quarantine siblings = %v, want exactly one %s.corrupt.<ts>.<pid>", siblings, fileName)
-	}
-	quarantined, err := os.ReadFile(filepath.Join(dir, siblings[0]))
-	if err != nil {
-		t.Fatalf("read %s: %v", siblings[0], err)
-	}
-	if string(quarantined) != secondCorruption {
-		t.Errorf("quarantined content = %q, want the corrupt store's own bytes %q", quarantined, secondCorruption)
-	}
 }
 
 // TestPersistFailureRollsBack pins that the in-memory map never claims a durability the disk
@@ -821,7 +825,7 @@ func TestMemoryHalfIsBounded(t *testing.T) {
 
 // A provider whose issuer or client id changed leaves a session KAS can never read: every organization key goes,
 // on disk and in memory, and every server's grant stays.
-func TestForgetIdentityProviderSessionsDeletesOnlyThem(t *testing.T) {
+func TestBeginIdentityProviderChangeDeletesOnlyThem(t *testing.T) {
 	dir := t.TempDir()
 	s, err := New(dir)
 	if err != nil {
@@ -836,9 +840,11 @@ func TestForgetIdentityProviderSessionsDeletesOnlyThem(t *testing.T) {
 		}
 	}
 
-	if err := s.ForgetIdentityProviderSessions(t.Context()); err != nil {
-		t.Fatalf("ForgetIdentityProviderSessions() error = %v", err)
+	change := s.BeginIdentityProviderChange()
+	if err := change.DeleteSessions(t.Context()); err != nil {
+		t.Fatalf("DeleteSessions() error = %v", err)
 	}
+	change.End()
 
 	slices.Sort(kept)
 	if got := storedKeys(t, dir); !slices.Equal(got, kept) {
@@ -858,5 +864,247 @@ func TestForgetIdentityProviderSessionsDeletesOnlyThem(t *testing.T) {
 	}
 	if _, ok := reopened.Get(0, idpKey); ok {
 		t.Error("the organization session came back from disk")
+	}
+}
+
+// A sign-in that read its key under the old provider cannot store under the new one, during the change or after it;
+// one that reads after the change can.
+func TestBeginIdentityProviderChangeFencesALateStore(t *testing.T) {
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if err := s.Set(t.Context(), 0, idpKey, "old-grant"); err != nil {
+		t.Fatalf("Set() before the change error = %v", err)
+	}
+	if _, ok := s.Get(0, idpKey); !ok {
+		t.Fatal("Get() before the change missed the stored grant")
+	}
+	change := s.BeginIdentityProviderChange()
+	if err := change.DeleteSessions(t.Context()); err != nil {
+		t.Fatalf("DeleteSessions() error = %v", err)
+	}
+	if err := s.Set(t.Context(), 0, idpKey, "renewed-under-old"); !errors.Is(err, errIdentityProviderChanged) {
+		t.Errorf("Set() during the change = %v, want errIdentityProviderChanged", err)
+	}
+	if _, ok := s.Get(0, idpKey); ok {
+		t.Error("Get() during the change found a grant, want none")
+	}
+	change.End()
+	if err := s.Set(t.Context(), 0, idpKey, "renewed-under-old"); !errors.Is(err, errIdentityProviderChanged) {
+		t.Errorf("Set() after the change by a sign-in read before it = %v, want errIdentityProviderChanged", err)
+	}
+	if v, ok := s.Get(0, idpKey); ok {
+		t.Errorf("Get() after the change = %q, want the old grant gone", v)
+	}
+	if err := s.Set(t.Context(), 0, idpKey, "new-grant"); err != nil {
+		t.Errorf("Set() by a sign-in read after the change = %v, want it stored", err)
+	}
+	if v, _ := s.Get(0, idpKey); v != "new-grant" {
+		t.Errorf("Get() = %q, want the new grant", v)
+	}
+}
+
+// A change ended without deleting its sessions, as on a refused sign-out, leaves the grant stored and usable: it reads
+// as absent only while fenced, and a sign-in that read it before may store again.
+func TestIdentityProviderChangeAbandonedKeepsTheGrant(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if err := s.Set(t.Context(), 0, idpKey, "grant"); err != nil {
+		t.Fatalf("Set() error = %v", err)
+	}
+	if _, ok := s.Get(0, idpKey); !ok {
+		t.Fatal("Get() missed the stored grant")
+	}
+	change := s.BeginIdentityProviderChange()
+	if _, ok := s.Get(0, idpKey); ok {
+		t.Error("Get() while fenced found the grant, want it hidden")
+	}
+	change.End()
+	if v, ok := s.Get(0, idpKey); !ok || v != "grant" {
+		t.Errorf("Get() after an abandoned change = %q, %v; want the grant", v, ok)
+	}
+	if err := s.Set(t.Context(), 0, idpKey, "renewed"); err != nil {
+		t.Errorf("Set() after an abandoned change = %v, want it stored", err)
+	}
+	reopened, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() reopen error = %v", err)
+	}
+	if v, ok := reopened.Get(0, idpKey); !ok || v != "renewed" {
+		t.Errorf("reopened Get() = %q, %v; want the grant kept on disk", v, ok)
+	}
+}
+
+// signInLines counts the sign-in report lines in logs by message.
+func signInLines(logs *bytes.Buffer) map[string]int {
+	got := map[string]int{}
+	for line := range strings.Lines(logs.String()) {
+		for _, msg := range []string{msgSignInFound, msgSignInMissing, msgSignInSaved, msgSignInCleared} {
+			if strings.Contains(line, `msg="`+msg+`"`) {
+				got[msg]++
+			}
+		}
+	}
+	return got
+}
+
+// TestSignInReportsEachTransitionOnce pins that a server's saved sign-in is reported when it changes between
+// present and absent, never on a repeat: KAS reads on every MCP connect and refreshes tokens in place.
+func TestSignInReportsEachTransitionOnce(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	key := keyOf("tokens")
+	logs := captureLogs(t)
+
+	s.Get(0, key)
+	s.Get(0, key)
+	if err := s.Set(ctx, 0, key, "t1"); err != nil {
+		t.Fatalf("Set() error = %v", err)
+	}
+	s.Get(0, key)
+	if err := s.Set(ctx, 0, key, "t2"); err != nil {
+		t.Fatalf("Set() refresh error = %v", err)
+	}
+	if err := s.Delete(ctx, 0, key); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if err := s.Delete(ctx, 0, key); err != nil {
+		t.Fatalf("Delete(absent) error = %v", err)
+	}
+	s.Get(0, key)
+
+	want := map[string]int{msgSignInMissing: 1, msgSignInSaved: 1, msgSignInCleared: 1}
+	if got := signInLines(logs); !maps.Equal(got, want) {
+		t.Errorf("sign-in lines = %v, want %v\nlogs:\n%s", got, want, logs)
+	}
+	if !strings.Contains(logs.String(), "key="+key) {
+		t.Errorf("logs = %q, want the lines to name %s", logs, key)
+	}
+}
+
+// TestSignInReportIsRearmedPerEngineGeneration pins that each engine generation leaves its own trace: the first read
+// after ForgetSignInState, or in a new process, is reported even though the state did not change.
+func TestSignInReportIsRearmedPerEngineGeneration(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	key := keyOf("tokens")
+	if err := s.Set(t.Context(), 0, key, "t"); err != nil {
+		t.Fatalf("Set() error = %v", err)
+	}
+	logs := captureLogs(t)
+
+	s.BeginGeneration(0)
+	s.Get(0, key)
+	s.Get(0, key)
+	if got := signInLines(logs)[msgSignInFound]; got != 1 {
+		t.Errorf("%q lines after ForgetSignInState = %d, want 1\nlogs:\n%s", msgSignInFound, got, logs)
+	}
+
+	reopened, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() (reopen) error = %v", err)
+	}
+	reopened.Get(0, key)
+	if got := signInLines(logs)[msgSignInFound]; got != 2 {
+		t.Errorf("%q lines after a reopen = %d, want 2\nlogs:\n%s", msgSignInFound, got, logs)
+	}
+}
+
+// TestSignInReportIgnoresOtherKinds pins that only a server's token set is a sign-in: a client registration, the
+// organization session and the memory-only keys write no report line.
+func TestSignInReportIgnoresOtherKinds(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	logs := captureLogs(t)
+	for _, k := range []string{
+		keyOf("client"), keyOf("kiro-path-client"), keyOf("verifier"), keyOf("discovery"), idpKey,
+		"kiro.mcp.deadbeef.tokens",
+	} {
+		s.Get(0, k)
+		if err := s.Set(ctx, 0, k, "v"); err != nil {
+			t.Fatalf("Set(%q) error = %v", k, err)
+		}
+		s.Get(0, k)
+		if err := s.Delete(ctx, 0, k); err != nil {
+			t.Fatalf("Delete(%q) error = %v", k, err)
+		}
+	}
+	if got := signInLines(logs); len(got) != 0 {
+		t.Errorf("sign-in lines = %v, want none\nlogs:\n%s", got, logs)
+	}
+}
+
+// TestSignInReportNeverCarriesTheValue pins that no line the store writes, at any level, holds a credential.
+func TestSignInReportNeverCarriesTheValue(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	logs := captureLogs(t)
+	const first, refreshed, client = "tok-first-secret", "tok-refreshed-secret", "client-secret-blob"
+	for _, step := range []struct {
+		key, value string
+	}{{keyOf("tokens"), first}, {keyOf("tokens"), refreshed}, {keyOf("client"), client}} {
+		if err := s.Set(ctx, 0, step.key, step.value); err != nil {
+			t.Fatalf("Set(%q) error = %v", step.key, err)
+		}
+		s.Get(0, step.key)
+	}
+	if err := s.Delete(ctx, 0, keyOf("tokens")); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if got := signInLines(logs); got[msgSignInSaved] != 1 || got[msgSignInCleared] != 1 {
+		t.Fatalf("sign-in lines = %v, want the save and the clear reported", got)
+	}
+	for _, v := range []string{first, refreshed, client} {
+		if strings.Contains(logs.String(), v) {
+			t.Errorf("logs carry the stored value %q:\n%s", v, logs)
+		}
+	}
+}
+
+// TestSignInReportSkipsAFailedSave pins that a save the store does not hold is never reported as saved: the failure
+// is the caller's to report, and the next read still says no saved sign-in.
+func TestSignInReportSkipsAFailedSave(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	key := keyOf("tokens")
+	logs := captureLogs(t)
+
+	if err := s.Set(ctx, 0, key, strings.Repeat("x", maxValueBytes+1)); !errors.Is(err, errTooLarge) {
+		t.Fatalf("Set(oversize) error = %v, want errTooLarge", err)
+	}
+	// A directory at the store path fails the atomic rename, even for root.
+	if err := os.Mkdir(s.path, 0o700); err != nil {
+		t.Fatalf("mkdir in place of the store file: %v", err)
+	}
+	if err := s.Set(ctx, 0, key, "t"); err == nil {
+		t.Fatal("Set() error = nil with a directory at the store path, want an error")
+	}
+	s.Get(0, key)
+
+	want := map[string]int{msgSignInMissing: 1}
+	if got := signInLines(logs); !maps.Equal(got, want) {
+		t.Errorf("sign-in lines = %v, want %v\nlogs:\n%s", got, want, logs)
+	}
+}
+
+// TestSignInReportIsBounded pins the report state's cap: past maxEntries distinct tokens keys nothing new is tracked.
+func TestSignInReportIsBounded(t *testing.T) {
+	s := newStore(t)
+	captureLogs(t)
+	for i := range maxEntries + 1 {
+		s.Get(0, fmt.Sprintf("kiro.mcp.%064x.tokens", i))
+	}
+	s.mu.Lock()
+	n := len(s.reported)
+	s.mu.Unlock()
+	if n != maxEntries {
+		t.Errorf("len(reported) = %d after %d distinct keys, want the cap %d", n, maxEntries+1, maxEntries)
 	}
 }

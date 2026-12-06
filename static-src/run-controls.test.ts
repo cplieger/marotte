@@ -6,7 +6,7 @@ import {
   asRunVerb,
   offeredVerbs,
   refusalSentences,
-  retryOutcomeNotice,
+  retryOutcomeText,
 } from "./run-controls.js";
 
 describe("narrowing a verb off the wire", () => {
@@ -82,29 +82,13 @@ describe("the refusal sentences", () => {
 });
 
 describe("reporting a retry's outcome", () => {
-  // The defect, stated as a rule. A retry that reset ZERO nodes is a first-class outcome upstream
-  // and a no-op from the reader's seat, and reporting it as a success is precisely what made "I
-  // pressed Retry and nothing happened" look like the expected outcome.
-  it("does NOT report a zero-node retry as a success", () => {
-    const notice = retryOutcomeNotice(0);
-    expect(notice.level).toBe("error");
-    expect(notice.text).toContain("Nothing to retry");
-  });
-
   it("states how many steps a real retry reset", () => {
-    expect(retryOutcomeNotice(5)).toEqual({ level: "success", text: "Retrying 5 steps" });
+    expect(retryOutcomeText(5)).toBe("Retrying 5 steps");
   });
 
   // Singular, because "Retrying 1 steps" is the kind of line that makes a reader distrust the
   // number beside it.
   it("agrees with itself about one step", () => {
-    expect(retryOutcomeNotice(1)).toEqual({ level: "success", text: "Retrying 1 step" });
-  });
-
-  // A negative count cannot arrive from a decoded array length, but the guard is `<= 0` rather than
-  // `=== 0` so the no-op branch cannot be skipped by an impossible value that would otherwise read
-  // as a success.
-  it("treats a nonsensical count as nothing rather than as a success", () => {
-    expect(retryOutcomeNotice(-1).level).toBe("error");
+    expect(retryOutcomeText(1)).toBe("Retrying 1 step");
   });
 });

@@ -92,6 +92,7 @@ var commandDischarges = map[marotte.CommandType]dischargeVerdict{
 	marotte.CmdBotSetPaused:     dischargeNo,
 	marotte.CmdBotClearMemory:   dischargeNo,
 	marotte.CmdBotRuleRunNow:    dischargeNo,
+	marotte.CmdEditContext:      dischargeNo,
 }
 
 // chatStatus is the one thing a command handler needs of the agent's self-declared
@@ -108,8 +109,8 @@ type chatStatus interface {
 func answersAgent(cmd *marotte.ClientCommand) bool {
 	switch cmd.Type {
 	case marotte.CmdUserInputResponse:
-		// A dismissal advances the agent to its next phase without the user answering,
-		// so whether they still owe one is exactly the ambiguity that keeps the claim.
+		// A Skip tells the agent the user declined without answering, so whether
+		// they still owe one is exactly the ambiguity that keeps the claim.
 		var p marotte.UserInputResponseCommand
 		if json.Unmarshal(cmd.Payload, &p) != nil {
 			return false

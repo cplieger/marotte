@@ -352,7 +352,7 @@ func TestValidate_CleanRecordsStayClean(t *testing.T) {
 			Name: "ok", Transport: transportHTTP, URL: "https://x.test/mcp",
 			Headers: []keyPair{{Name: "Authorization", Value: "Bearer x"}},
 		},
-		{Name: "ok", Transport: transportSSE, URL: "http://x.test/sse"},
+		{Name: "ok", Transport: transportSSE, URL: "http://localhost:8080/sse"},
 		{
 			Name: "ok", Transport: transportHTTP, URL: "https://x.test/mcp",
 			OAuthClientID: "cid",

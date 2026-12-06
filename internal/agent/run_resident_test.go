@@ -220,7 +220,7 @@ func TestRetry_ACancelledRetryKeepsTheLeaseItMinted(t *testing.T) {
 			}
 
 			aff := h.runs.affordance("wf_1", launchedHead("aborted", testLaunchSession, "publish"))
-			if _, err := h.runs.retry(t.Context(), "wf_1", aff); err == nil {
+			if _, err := h.runs.retry(t.Context(), "wf_1", aff, h.runs.retrySends.at("wf_1")); err == nil {
 				t.Fatal("a failed retry reported success")
 			}
 			if !slices.Contains(br.callLog(), methodKiroWorkflowRetry) {
@@ -588,7 +588,7 @@ func TestRetry_RefusesARunWhoseLaunchingSegmentTheChatRetired(t *testing.T) {
 		t.Fatalf("Setup: seeding the chat: %s", err)
 	}
 
-	_, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("aborted", "sess_launched_from", "publish")))
+	_, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("aborted", "sess_launched_from", "publish")), h.runs.retrySends.at("wf_1"))
 	if !errors.Is(err, errLaunchSessionUnavailable) {
 		t.Fatalf("Retry = %v, want errLaunchSessionUnavailable", err)
 	}
@@ -756,7 +756,7 @@ func TestRetry_RefusesARetiredSegmentRunWhileItsChatIsOpen(t *testing.T) {
 		t.Fatalf("Setup: opening the chat = (%v, %v), want it live on sess_now", open, err)
 	}
 
-	_, err = h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("aborted", "sess_launched_from", "publish")))
+	_, err = h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("aborted", "sess_launched_from", "publish")), h.runs.retrySends.at("wf_1"))
 	if !errors.Is(err, errLaunchSessionUnavailable) {
 		t.Fatalf("Retry = %v, want errLaunchSessionUnavailable", err)
 	}
@@ -1074,7 +1074,7 @@ func TestRunRequestVerbs_AnUnansweredLoadAnswersRunHostSlow(t *testing.T) {
 				return stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType})
 			},
 			call: func(ctx context.Context, h *Runtime) error {
-				return h.runs.endStep(ctx, "wf_1", targetPath, runStepCompleted)
+				return h.runs.endStep(ctx, "wf_1", targetPath, runStepCompleted, "")
 			},
 		},
 		{
@@ -1123,7 +1123,7 @@ func personRunVerbs() map[string]func(ctx context.Context, h *Runtime) error {
 		},
 		"a repeat's finish": func(ctx context.Context, h *Runtime) error { return h.runs.finishRepeat(ctx, "wf_1", "loop") },
 		"a paused step's end": func(ctx context.Context, h *Runtime) error {
-			return h.runs.endStep(ctx, "wf_1", targetPath, runStepCompleted)
+			return h.runs.endStep(ctx, "wf_1", targetPath, runStepCompleted, "")
 		},
 		"a pause": func(ctx context.Context, h *Runtime) error { return h.runs.pause(ctx, "wf_1", callerPage) },
 	}
@@ -1195,7 +1195,7 @@ func TestRunRequestVerbs_QueuedBehindAParkedVerbAnswerWithinTheirOwnBudget(t *te
 				return stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType})
 			},
 			call: func(ctx context.Context, h *Runtime) error {
-				return h.runs.endStep(ctx, "wf_1", targetPath, runStepCompleted)
+				return h.runs.endStep(ctx, "wf_1", targetPath, runStepCompleted, "")
 			},
 		},
 	}
@@ -1495,7 +1495,7 @@ func TestRetry_ASlowLoadAnswersRunHostSlow(t *testing.T) {
 	host.onStart = expire
 
 	err := answersWithin(t, func() error {
-		_, err := h.runs.retry(ctx, "wf_1", h.runs.affordance("wf_1", &runHead{Status: "aborted"}))
+		_, err := h.runs.retry(ctx, "wf_1", h.runs.affordance("wf_1", &runHead{Status: "aborted"}), h.runs.retrySends.at("wf_1"))
 		return err
 	})
 

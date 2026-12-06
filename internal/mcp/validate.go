@@ -3,6 +3,7 @@ package mcp
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -25,6 +26,12 @@ var (
 	errPersistMarshal = fmt.Errorf("%w: marshal", errPersist)
 	errPersistWrite   = fmt.Errorf("%w: write", errPersist)
 )
+
+// errRecordTooLarge refuses a save whose record or KAS file would be over the cap the next boot reads it with.
+var errRecordTooLarge = fmt.Errorf("the MCP configuration would be larger than %d MiB; remove a server or shorten its values", recordMaxBytes>>20)
+
+// errRecordOversized refuses every save while the record on disk is over its cap (Store.recordOversized).
+var errRecordOversized = fmt.Errorf("mcp.json is larger than %d MiB, so marotte left it and the agent's MCP file as they are; shrink it by hand and restart marotte", recordMaxBytes>>20)
 
 // nameMaxLen is the byte bound on a server name.
 //
@@ -475,7 +482,8 @@ func validateRemote(s *Server) error {
 // The length and control-char checks are independent of each other and accumulate; everything after
 // them is SEQUENTIAL by necessity — url.Parse has to succeed before Scheme, Host and User can be
 // read, and a control character makes Parse fail with a message about syntax rather than about the
-// character.
+// character. Plain http to a non-loopback host mirrors KAS's insecure-url refusal: KAS refuses to
+// start that server, so it is refused here, naming the field.
 func validateRemoteURL(raw string) error {
 	var errs fieldErrs
 	if len(raw) > urlMax {
@@ -508,6 +516,12 @@ func validateRemoteURL(raw string) error {
 		return &fieldError{
 			Field: fieldURL,
 			Msg:   "url must not contain userinfo. Use Headers for auth",
+		}
+	}
+	if u.Scheme == schemeHTTP && !kasLoopbackHost(u.Hostname()) {
+		return &fieldError{
+			Field: fieldURL,
+			Msg:   "url must use https, or http to localhost, 127.0.0.1 or [::1]",
 		}
 	}
 	return nil
@@ -543,6 +557,18 @@ const (
 // loopbackIPv4 is the IPv4 loopback host KAS accepts beside localhost.
 const loopbackIPv4 = "127.0.0.1"
 
+// kasLoopbackHost mirrors KAS's isHttpsOrLocalhost host test, the hosts it lets plain http reach:
+// localhost, 127.0.0.1, or any spelling of the IPv6 loopback, which WHATWG canonicalises to [::1].
+// A zoned or IPv4-mapped address is refused, as in KAS.
+func kasLoopbackHost(host string) bool {
+	host = strings.ToLower(host)
+	if host == "localhost" || host == loopbackIPv4 {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr == netip.IPv6Loopback()
+}
+
 // validateOAuthRedirectURI mirrors KAS's three accepted redirectUri forms
 // ("host:port", ":port", or an http URL with no query or fragment) on a
 // loopback host, with the relay's port floor on top of KAS's 1-65535.
@@ -563,7 +589,7 @@ func validateOAuthRedirectURI(raw string) error {
 	default:
 		n, err := strconv.Atoi(port)
 		if err != nil || strings.Trim(port, "0123456789") != "" || len(port) > 5 || n < oauthRedirectMinPort || n > 65535 {
-			msg = fmt.Sprintf("port must be between %d and 65535", oauthRedirectMinPort)
+			msg = fmt.Sprintf("port must be a number between %d and 65535", oauthRedirectMinPort)
 		}
 	}
 	if msg != "" {
@@ -702,9 +728,6 @@ func validateKeyPairs(kind string, pairs []keyPair, maxEntries, maxValue int, ca
 // idpNameMax bounds the provider's display name, which the card and every organization row show.
 const idpNameMax = 128
 
-// idpLoopbackHosts are the hosts KAS accepts an identity provider URL on over plain http (isHttpsOrLocalhost).
-var idpLoopbackHosts = []string{"localhost", loopbackIPv4, "::1"}
-
 // validateIdentityProvider mirrors KAS's parse of the identityProvider member (issuer, a non-empty clientId, each
 // URL https or on a loopback host), so a saved provider never reaches KAS as invalid-config. It accumulates.
 func validateIdentityProvider(p *IdentityProvider) error {
@@ -739,7 +762,7 @@ func validateIDPURL(field, label, raw string) error {
 		return &fieldError{Field: field, Msg: label + " must be an absolute https URL"}
 	case u.Scheme == schemeHTTPS:
 		return nil
-	case u.Scheme == schemeHTTP && slices.Contains(idpLoopbackHosts, strings.ToLower(u.Hostname())):
+	case u.Scheme == schemeHTTP && kasLoopbackHost(u.Hostname()):
 		return nil
 	}
 	return &fieldError{Field: field, Msg: label + " must use https, or http on localhost"}

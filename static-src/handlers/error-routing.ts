@@ -59,6 +59,8 @@ export const ERROR_ROUTES: Readonly<Partial<Record<ErrorCode, ErrorRoute>>> = {
   model_not_served: { surface: "toast" },
   // A merge stopped after it was accepted; the tangent keeps its summary and the toast says why.
   tangent_merge_failed: { surface: "toast" },
+  // The chat took the tier; only its model's saved default did not move, so this reports without blocking anything.
+  effort_default_not_saved: { surface: "toast" },
   // The ONE code that earns the send button's alert face: the chat's session could
   // not be opened, so nothing stands behind this chat to send to. Every other
   // failure here happened to a live agent.

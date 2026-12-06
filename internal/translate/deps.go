@@ -293,8 +293,8 @@ type HookOperation struct {
 	OperationID string
 }
 
-// modelCatalog is the workspace's model vocabulary, which a live
-// config_option_update updates. SetModels reports whether the list changed.
+// modelCatalog is the workspace's model vocabulary, which a live config_option_update updates with every advertised
+// model, hidden ones included. SetModels reports whether the picker's list changed.
 type modelCatalog interface {
 	SetModels(models []marotte.SessionModel) bool
 }

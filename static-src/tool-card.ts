@@ -19,12 +19,7 @@ import { renderDiffPane } from "./diff-pane.js";
 import { pressHold } from "./scroll.js";
 import { wireRowToggle } from "./disclosure-row.js";
 import { toolCallBulk, type ToolBulk } from "./tool-bulk.js";
-import {
-  SILENCE_THRESHOLD_MS,
-  noteToolActivity,
-  silenceLabel,
-  silenceMsFor,
-} from "./tool-silence.js";
+import { SILENCE_THRESHOLD_MS, noteToolActivity, silenceLabel, silenceMsFor } from "./silence.js";
 import { createDisclosure, type DisclosureController } from "./legacy-ui/disclosure.js";
 import {
   renderInfoFor,

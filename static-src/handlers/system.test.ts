@@ -88,13 +88,11 @@ vi.mock("../settings.js", () => ({
   // …and re-seeds the General panel's own controls, which is the same thing for
   // retention, the agent capabilities and the debug level.
   applyGeneralPanel: vi.fn(),
+  loadDefaultModel: vi.fn(),
 }));
 vi.mock("../permissions-ui.js", () => ({ applyPermissionsPanel: vi.fn() }));
 vi.mock("../session-context.js", () => ({
-  // Undefined: present only so real-ESM linking succeeds.
-  setLastModel: undefined,
-  restoreLastModel: vi.fn(),
-  restoreLastEffort: vi.fn(),
+  restoreEffortDefaults: vi.fn(),
 }));
 vi.mock("../status.js", () => ({
   // Present-but-undefined, for the reason above.
@@ -1072,7 +1070,11 @@ describe("settings_updated re-seeds the General panel", () => {
     const { syncSettings, applyGeneralPanel } = await import("../settings.js");
     const { adoptRetention } = await import("../retention.js");
     const { applyPermissionsPanel } = await import("../permissions-ui.js");
-    const payload = settingsPayload({ chat_retention_days: -1 });
+    const { restoreEffortDefaults } = await import("../session-context.js");
+    const payload = settingsPayload({
+      chat_retention_days: -1,
+      effort_defaults: { "model-a-5": "low" },
+    });
     vi.mocked(syncSettings).mockResolvedValueOnce(payload);
 
     fireSSE("settings_updated", "", { settings_epoch: 0, settings_revision: 0 });
@@ -1081,6 +1083,8 @@ describe("settings_updated re-seeds the General panel", () => {
     });
     expect(adoptRetention).toHaveBeenCalledWith(payload);
     expect(applyPermissionsPanel).toHaveBeenCalledWith(payload);
+    // A pick saved on another device, or in the kiro-cli terminal, reaches this tab's pill.
+    expect(restoreEffortDefaults).toHaveBeenCalledWith({ "model-a-5": "low" });
   });
 
   it("adopts the refetched additional directories as linkable roots", async () => {

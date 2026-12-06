@@ -153,6 +153,28 @@ func TestHandlePermissionRequest_TurnApprovalCarriesFiles(t *testing.T) {
 	}
 }
 
+// TestHandlePermissionRequest_ATurnApprovalIsKnownByItsKind pins that a turn approval with an empty or absent file
+// list is still marked one, and carries the asking session: a steer settles neither a turn approval nor another
+// session's ask.
+func TestHandlePermissionRequest_ATurnApprovalIsKnownByItsKind(t *testing.T) {
+	for name, files := range map[string][]map[string]any{"empty list": {}, "no list": nil} {
+		t.Run(name, func(t *testing.T) {
+			base, events := newEventCaptureDeps()
+			tr := New(rolesOf(&workDirDeps{baseDeps: base, workDir: "/work"}))
+			id := int64(79)
+			tr.HandlePermissionRequest(t.Context(), "c1", nopOrigin{}, &marotte.RPCResponse{ID: &id, Params: turnApprovalParams(t, files)})
+
+			got, ok := findPermissionNeeded(t, events)
+			if !ok {
+				t.Fatal("no permission_needed event broadcast")
+			}
+			if !got.TurnApproval || got.SessionID != "sess_x" {
+				t.Errorf("TurnApproval, SessionID = %v, %q, want true, %q", got.TurnApproval, got.SessionID, "sess_x")
+			}
+		})
+	}
+}
+
 // TestHandlePermissionRequest_SharedActionIDPreserved pins that a multi-file rename keeps both
 // entries under one action id, so the client renders one undividable row.
 func TestHandlePermissionRequest_SharedActionIDPreserved(t *testing.T) {

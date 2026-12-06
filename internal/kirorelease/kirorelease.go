@@ -1,6 +1,7 @@
 // Package kirorelease is what is true of the kiro-cli release whatever installs it: its name,
 // where its archives are published, how its version is probed and how its settings are
-// asserted. It imports nothing from marotte, so a test in any package can reach it.
+// asserted, and how a one-shot command runs (Runner). Of marotte it imports only the leaf process
+// packages (procgroup, procout, logsafe), so a test in any package can reach it.
 package kirorelease
 
 import (
@@ -38,8 +39,10 @@ func SetCommandEnv(cmd *exec.Cmd, env []string) {
 const (
 	// Name is the release's name and its binary's file name.
 	Name = "kiro-cli"
-	// URLTemplate is the archive URL, with pin's {version} and {arch} placeholders.
-	URLTemplate = "https://desktop-release.q.us-east-1.amazonaws.com/{version}/kirocli-{arch}.zip"
+	// URLTemplate is the archive URL on the stable channel of Kiro's download host, with pin's {version} and {arch}
+	// placeholders. The host sits outside every *.amazonaws.com namespace, so an AWS interface VPC endpoint's private
+	// DNS zone cannot answer NXDOMAIN for it.
+	URLTemplate = "https://prod.download.cli.kiro.dev/stable/{version}/kirocli-{arch}.zip"
 	// ArtifactDir is where the binary sits inside the archive.
 	ArtifactDir = "kirocli/bin"
 	// Notice is the licence acknowledgement logged once per install attempt.

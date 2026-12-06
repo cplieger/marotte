@@ -179,6 +179,11 @@ func newKASDrive(t *testing.T, lines []kasLine) *kasDrive {
 	}
 	h, cs, br := newTestHubIn(workDir)
 	t.Cleanup(func() { shutdownHub(t, h) })
+	// A capture's workspace rescan owes the standing a retry when the fake engine's read fails; one firing while settle
+	// waits on inflight would add to it during the wait. The drive does not read the standing.
+	h.standing.mu.Lock()
+	h.standing.retryMin, h.standing.retryMax = time.Hour, time.Hour
+	h.standing.mu.Unlock()
 	seedChat(t, cs, kasChat)
 	d := &kasDrive{
 		t: t, h: h, cs: cs, br: br, workDir: workDir, lines: lines,

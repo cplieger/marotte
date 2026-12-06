@@ -164,6 +164,80 @@ func TestHandleMCPStatus_FailedAuthorizationWithURLIsAnOAuthPrompt(t *testing.T)
 	}
 }
 
+// refreshRefusal is KAS 3.5.0's failed-refresh sentence (RefreshUnavailableError through describeConnectFailure) for
+// a token endpoint answer.
+func refreshRefusal(answer string) string {
+	return "Sign-in for notes could not be refreshed (token endpoint " + answer +
+		"). The sign-in is kept; retry the server when the token endpoint answers again."
+}
+
+// A saved sign-in the token endpoint refused cannot be cured by a retry, only by signing in again, so an OAuth server
+// failing with one waits for sign-in though KAS sent no authorization URL.
+func TestHandleMCPStatus_RefusedSavedSignInWaitsForSignIn(t *testing.T) {
+	for _, tc := range []struct{ name, msg string }{
+		{name: "the token endpoint answered 400", msg: refreshRefusal("answered 400")},
+		{name: "the token endpoint answered 401", msg: refreshRefusal("answered 401")},
+		{name: "the token endpoint answered 403", msg: refreshRefusal("answered 403")},
+		{name: "a bare invalid_token", msg: "invalid_token"},
+		{name: "a bare access_denied", msg: "access_denied"},
+		{name: "a bare invalid_grant", msg: "invalid_grant"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, oauth, failures := statusRecorder(t, map[string]any{
+				"name": "notes", "status": "failed", "authType": "oauth", "failedAuthorization": false,
+				"errorMessage": tc.msg,
+			})
+			if len(oauth) != 1 || oauth[0] != "notes" {
+				t.Errorf("OAuth prompts = %v, want [notes]", oauth)
+			}
+			if len(failures) != 0 {
+				t.Errorf("failures = %+v, want none", failures)
+			}
+		})
+	}
+}
+
+// A refresh failure a retry can clear (a transient status, a passing OAuth error, an unreachable endpoint), any other
+// failure, and a refusal sentence on a server KAS does not sign in through OAuth stay failures with KAS's reason.
+func TestHandleMCPStatus_CurableRefreshFailureStaysFailed(t *testing.T) {
+	for _, tc := range []struct {
+		name, msg string
+		authType  any
+	}{
+		{name: "the token endpoint answered 408", msg: refreshRefusal("answered 408"), authType: "oauth"},
+		{name: "the token endpoint answered 425", msg: refreshRefusal("answered 425"), authType: "oauth"},
+		{name: "the token endpoint answered 429", msg: refreshRefusal("answered 429"), authType: "oauth"},
+		{name: "the token endpoint answered 503", msg: refreshRefusal("answered 503"), authType: "oauth"},
+		{name: "a 400 with server_error", msg: refreshRefusal("answered 400 server_error"), authType: "oauth"},
+		{name: "a 500 with server_error", msg: refreshRefusal("answered 500 server_error"), authType: "oauth"},
+		{name: "an unreachable token endpoint", msg: "Sign-in for notes could not be refreshed (token endpoint could not be reached). The sign-in is kept; retry the server when the token endpoint answers again.", authType: "oauth"},
+		{name: "a bare server_error", msg: "server_error", authType: "oauth"},
+		{name: "a bare temporarily_unavailable", msg: "temporarily_unavailable", authType: "oauth"},
+		{name: "a stored client refused as invalid_client", msg: "invalid_client", authType: "oauth"},
+		{name: "a client refused as unauthorized_client", msg: "unauthorized_client", authType: "oauth"},
+		{name: "a grant the endpoint lacks as unsupported_grant_type", msg: "unsupported_grant_type", authType: "oauth"},
+		{name: "a scope refused as invalid_scope", msg: "invalid_scope", authType: "oauth"},
+		{name: "an organization provider's own code", msg: "org_provider_misconfigured", authType: "oauth"},
+		{name: "a spawn failure", msg: "spawn ENOENT", authType: "oauth"},
+		{name: "a refusal on a server with no authType", msg: refreshRefusal("answered 401")},
+		{name: "a bare code on a server with no authType", msg: "invalid_token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := map[string]any{"name": "notes", "status": "failed", "failedAuthorization": false, "errorMessage": tc.msg}
+			if tc.authType != nil {
+				server["authType"] = tc.authType
+			}
+			_, oauth, failures := statusRecorder(t, server)
+			if len(oauth) != 0 {
+				t.Errorf("OAuth prompts = %v, want none", oauth)
+			}
+			if len(failures) != 1 || failures[0].reason != tc.msg {
+				t.Errorf("failures = %+v, want one with reason %q", failures, tc.msg)
+			}
+		})
+	}
+}
+
 // KAS reports a definition it cannot connect as failed with failedAuthorization false, so
 // it takes the ordinary failure path.
 func TestHandleMCPStatus_ConfigInvalidArrivesAsFailed(t *testing.T) {

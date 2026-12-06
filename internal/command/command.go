@@ -296,6 +296,23 @@ func commandCaller(r *http.Request, label string) *marotte.Caller {
 	return &marotte.Caller{Label: strings.TrimSpace(truncateRunes(one, maxCallerLabelRunes))}
 }
 
+// ownerCommands are the commands only marotte's page may send: each records a person's approval the agent cannot
+// proceed past, or changes a chat's or a Bot's guardrails (bot_save carries the Bot's supervised switch).
+// user_input_response stays open because it gates nothing: kiro-cli advances on any answer, dismiss included.
+var ownerCommands = map[marotte.CommandType]struct{}{
+	marotte.CmdPermissionResponse:  {},
+	marotte.CmdElicitationResponse: {},
+	marotte.CmdApproveSpecPhase:    {},
+	marotte.CmdSetSecurityProfile:  {},
+	marotte.CmdSetSupervisedMode:   {},
+	marotte.CmdBotSave:             {},
+}
+
+func isOwnerCommand(t marotte.CommandType) bool {
+	_, ok := ownerCommands[t]
+	return ok
+}
+
 func requireChatID(cmd *marotte.ClientCommand) error {
 	if cmd.ChatID == "" {
 		return StatusError(http.StatusBadRequest, ErrMissingChatID)
@@ -331,6 +348,12 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fn, ok := d.handler(cmd.Type)
 	if !ok {
 		httpreply.BadRequest(w, "unknown command: "+string(cmd.Type))
+		return
+	}
+	if cmd.From != nil && isOwnerCommand(cmd.Type) {
+		slog.Warn("command refused: owner-only command from a program", "type", cmd.Type)
+		writeError(w, StatusErrorReason(http.StatusForbidden, apicaller.ReasonOwnerOnly,
+			errors.New(string(cmd.Type)+" is answered from marotte's page; a program cannot send it")))
 		return
 	}
 

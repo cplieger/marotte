@@ -596,6 +596,141 @@ func TestWriteCmdResult_ScrubsAuthInErrorOutput(t *testing.T) {
 	}
 }
 
+// A private header in git's output never reaches the body, whether the output is git's own or a wrapped error's text.
+func TestWriteCmdResult_ScrubsPrivateHeaders(t *testing.T) {
+	const secret = "pr1v4t3s3nt1n3l"
+	for name, tc := range map[string]struct {
+		out string
+		err error
+	}{
+		"git's output":    {out: "error: RPC failed\n< x-api-key: " + secret + "\n", err: errors.New("exit 128")},
+		"a wrapped error": {err: fmt.Errorf("git push: %w", errors.New("Proxy-Authorization: Negotiate "+secret))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			writeCmdResult(rec, tc.out, tc.err)
+			if body := rec.Body.String(); strings.Contains(body, secret) || !strings.Contains(body, "[REDACTED]") {
+				t.Errorf("body %q, want the header value redacted", body)
+			}
+		})
+	}
+}
+
+// A failed git show answers show_failed with git's own text redacted: a credential URL, a token and a private header
+// planted in its stderr reach neither the detail nor the body.
+func TestHandleShow_AFailedShowRedactsItsDetail(t *testing.T) {
+	const token, header, userinfo = "f41l3dsh0wt0k3n", "sh0whe4d3rs3cr3t", "us3r:pa55w0rd"
+	work := t.TempDir()
+	stageFakeGit(t, `echo "fatal: unable to read https://`+userinfo+`@example.com/r.git" >&2
+echo "remote: retry with token=`+token+`" >&2
+echo "< x-api-key: `+header+`" >&2
+exit 1`)
+	h := newTestHandler(t, work)
+	rec := httptest.NewRecorder()
+	h.handleShow(rec, httptest.NewRequest(http.MethodGet, "/api/git/show?repo=.&path=a.txt", nil))
+
+	body := rec.Body.String()
+	if !strings.Contains(body, string(kindShowFailed)) || !strings.Contains(body, "unable to read") {
+		t.Fatalf("body = %s, want show_failed carrying git's redacted text", body)
+	}
+	for _, secret := range []string{token, header, "pa55w0rd"} {
+		if strings.Contains(body, secret) {
+			t.Errorf("body %s holds %q", body, secret)
+		}
+	}
+}
+
+// Each Git diagnostic shape logsafe's spans stop short of reaches neither a failed show's body nor its log record.
+func TestHandleShow_AFailedShowRedactsGitShapes(t *testing.T) {
+	const marker = "M4RK3R"
+	for name, stderr := range map[string]string{
+		"userinfo in a JSON member name": `echo "error: fetch failed" >&2
+echo '{"https://u:` + marker + `@host/x":1}' >&2`,
+		"a JSON line inside an open secret": `echo 'secret=[' >&2
+echo '{"v":"` + marker + `"}' >&2
+echo ']' >&2`,
+		"a query value past a quote":    `echo "fatal: https://host/r?token=a'` + marker + `&x=1" >&2`,
+		"an Authorization folded value": `printf 'Authorization: Bearer\r\n ` + marker + `\n' >&2`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			work := t.TempDir()
+			stageFakeGit(t, stderr+"\nexit 1")
+			h := newTestHandler(t, work)
+			rec := httptest.NewRecorder()
+			h.handleShow(rec, httptest.NewRequest(http.MethodGet, "/api/git/show?repo=.&path=a.txt", nil))
+			if body := rec.Body.String(); !strings.Contains(body, string(kindShowFailed)) || strings.Contains(body, marker) {
+				t.Errorf("body = %s, want show_failed without %q", body, marker)
+			}
+			if strings.Contains(logs.String(), marker) {
+				t.Errorf("log = %s, holds %q", logs.String(), marker)
+			}
+		})
+	}
+}
+
+// The clone Info log takes a query value whole, through a quote, to the next pair.
+func TestHandleClone_LogsAQuotedQueryValueRedacted(t *testing.T) {
+	const marker = "M4RK3R"
+	logs := captureLogs(t)
+	work := t.TempDir()
+	stageFakeGitExiting(t, "mkdir -p r/.git", 0)
+	h := newTestHandler(t, work)
+	body := `{"url":"https://example.com/r.git?token=a'` + marker + `&x=1"}`
+	h.handleClone(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/git/clone", strings.NewReader(body)))
+	if strings.Contains(logs.String(), marker) || !strings.Contains(logs.String(), "git clone") {
+		t.Errorf("log = %s, want the clone record without %q", logs.String(), marker)
+	}
+}
+
+// gitMarkers are independent credential markers: one in URL userinfo, one under a named token key, one in an
+// authorization header, so a route keeping any one of them fails on its own marker.
+var gitMarkers = map[string]string{
+	"userinfo": "https://alice:U53R1NF0M4RK@github.com/org/repo.git",
+	"token":    "https://github.com/org/repo.git?access_token=T0K3NM4RK&x=1",
+	"header":   "Authorization: Bearer H34D3RM4RK",
+}
+
+func assertNoGitMarker(t *testing.T, where, text string) {
+	t.Helper()
+	for _, m := range []string{"U53R1NF0M4RK", "T0K3NM4RK", "H34D3RM4RK"} {
+		if strings.Contains(text, m) {
+			t.Errorf("%s holds %q: %s", where, m, text)
+		}
+	}
+}
+
+// Every ruled route carries each marker out redacted: a command result's body, and a failed clone's final envelope
+// and log.
+func TestGitRoutes_RedactEachIndependentMarker(t *testing.T) {
+	for name, line := range gitMarkers {
+		t.Run(name+" in a command result", func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			writeCmdResult(rec, "fatal: unable to access '"+line+"': denied", errors.New("exit 128"))
+			assertNoGitMarker(t, "body", rec.Body.String())
+		})
+		t.Run(name+" in a failed clone", func(t *testing.T) {
+			prevInterval := progressInterval
+			progressInterval = 0
+			t.Cleanup(func() { progressInterval = prevInterval })
+			logs := captureLogs(t)
+			work := t.TempDir()
+			stageFakeGitExiting(t, `echo "fatal: unable to access '`+line+`': denied" >&2`, 128)
+			h := newTestHandler(t, work)
+			rec := httptest.NewRecorder()
+			h.handleClone(rec, httptest.NewRequest(http.MethodPost, "/api/git/clone",
+				strings.NewReader(`{"url":"https://github.com/cplieger/loki.git"}`)))
+			lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n")
+			last := lines[len(lines)-1]
+			if !strings.Contains(last, "unable to access") {
+				t.Errorf("final envelope = %q, want git's failure kept", last)
+			}
+			assertNoGitMarker(t, "the clone stream", rec.Body.String())
+			assertNoGitMarker(t, "the log", logs.String())
+		})
+	}
+}
+
 // TestGitExec_ScrubsInheritedEnv pins gitExec's env scrub and its cmdline -c hardening against
 // prompt hijacking and runtime gitconfig injection.
 func TestGitExec_ScrubsInheritedEnv(t *testing.T) {
@@ -1188,7 +1323,7 @@ func TestHandleClone_StreamsProgressAndAFinalEnvelope(t *testing.T) {
 	progressInterval = 0
 	t.Cleanup(func() { progressInterval = prevInterval })
 	work := t.TempDir()
-	stageFakeGitExiting(t, `echo 'Receiving objects: 42%' >&2
+	stageFakeGitExiting(t, `echo 'Receiving objects:  42% (21/50)' >&2
 mkdir -p loki/.git`, 0)
 	h := newTestHandler(t, work)
 
@@ -1210,6 +1345,49 @@ mkdir -p loki/.git`, 0)
 	last := lines[len(lines)-1]
 	if !strings.Contains(last, `"output"`) {
 		t.Errorf("final line = %q, want the output envelope", last)
+	}
+}
+
+// A streamed progress frame carries only the percent: a remote's line, which can hold a cookie or a value whose key
+// was on the line before, never reaches the browser.
+func TestHandleClone_ProgressFrameScrubsPrivateHeaders(t *testing.T) {
+	prevInterval := progressInterval
+	progressInterval = 0
+	t.Cleanup(func() { progressInterval = prevInterval })
+	const secret = "pr0gr3sss3nt1n3l"
+	work := t.TempDir()
+	stageFakeGitExiting(t, `echo 'remote: Cookie: sid=`+secret+`' >&2
+printf '"Set-Cookie": [\n  "`+secret+`"\nReceiving objects:   7%% (1/14) `+secret+`\n' >&2
+mkdir -p loki/.git`, 0)
+	h := newTestHandler(t, work)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/git/clone",
+		strings.NewReader(`{"url":"https://github.com/cplieger/loki.git"}`))
+	rec := httptest.NewRecorder()
+	h.handleClone(rec, req)
+
+	lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n")
+	if len(lines) < 5 || lines[0] != `{"progress":""}` || lines[3] != `{"progress":"7%"}` {
+		t.Errorf("stream = %q, want an empty progress frame per line without a percent, then {\"progress\":\"7%%\"}", lines)
+	}
+	if strings.Contains(rec.Body.String(), secret) {
+		t.Errorf("stream %q leaked the cookie", rec.Body.String())
+	}
+}
+
+// A percent outside a progress record's own position, such as a masked query's `%25`, is not progress.
+func TestProgressPercent_ReadsOnlyAProgressRecord(t *testing.T) {
+	for line, want := range map[string]string{
+		"Receiving objects:  42% (21/50), 1.2 MiB | 3 MiB/s": "42%",
+		"remote: Counting objects: 100% (8/8), done.":        "100%",
+		"Resolving deltas:   7% (1/14)":                      "7%",
+		"fatal: https://host/r?token=42%25":                  "",
+		"remote: see https://host/r?token=42%25 (1/2)":       "",
+		"Receiving objects: 42%":                             "",
+	} {
+		if got := progressPercent(line); got != want {
+			t.Errorf("progressPercent(%q) = %q, want %q", line, got, want)
+		}
 	}
 }
 
@@ -2152,6 +2330,8 @@ func FuzzRedactCredentials(f *testing.F) {
 		"http://a@b:c@host/path",
 		"https://gitea.example/repo?access_token=secret",
 		"Authorization: Bearer ghp_TOKEN123",
+		`{"x-api-key":"k","authorization":"Digest d"}`,
+		"Cookie: a=b\nProxy-Authorization: Basic x",
 		"https://user:pwd@host/path",
 		"http://a@b@c@host/",
 		"git://a@b@c@host/repo",

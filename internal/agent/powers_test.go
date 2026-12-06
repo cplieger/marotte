@@ -408,7 +408,7 @@ func TestHandlePowerInstall_Refusals(t *testing.T) {
 		if rec.Code != tc.wantCode || !strings.Contains(rec.Body.String(), tc.wantBody) {
 			t.Errorf("install(%q, %v) = %d %s, want %d containing %q", tc.name, tc.err, rec.Code, rec.Body.String(), tc.wantCode, tc.wantBody)
 		}
-		if strings.Contains(rec.Body.String(), "/secret/path") {
+		if strings.Contains(rec.Body.String(), "/secret/path") || strings.Contains(rec.Body.String(), "SECRET-MARKER") {
 			t.Errorf("an internal error reached the client: %s", rec.Body.String())
 		}
 		if n := powersChangedCount(t, h); n != 0 {

@@ -19,6 +19,7 @@ import { iconEl } from "./icon-el.js";
 import { spinnerEl } from "./spinner.js";
 import {
   type Server,
+  type EnvRef,
   type KeyPair,
   type RuntimeStatus,
   type RuntimeState,
@@ -27,6 +28,7 @@ import {
   servers,
   unconfiguredNames,
   unreadableEntries,
+  kasUnreadable,
   mcpState,
   adaptStatus,
   standingFor,
@@ -146,14 +148,24 @@ function buildSectionScaffold(): void {
   bindForeignList();
 }
 
-/** Show how many saved servers the store could not read, hidden at none. Exported for testing. */
+/** Show why kiro-cli's mcp.json was refused and how many saved servers the store could not read, hidden while both
+ *  read. Exported for testing. */
 export function bindUnreadableNotice(host: HTMLElement): () => void {
   return effect(() => {
+    const kas = kasUnreadable.value;
     const n = unreadableEntries.value;
-    host.hidden = n === 0;
-    host.textContent = n === 0 ? "" : unreadableText(n);
+    const parts = [
+      kas === "" ? "" : `${kas} ${KAS_UNREADABLE_CONSEQUENCE}`,
+      n === 0 ? "" : unreadableText(n),
+    ];
+    const text = parts.filter((p) => p !== "").join(" ");
+    host.hidden = text === "";
+    host.textContent = text;
   });
 }
+
+const KAS_UNREADABLE_CONSEQUENCE =
+  "Until the file is fixed, kiro-cli starts none of its servers in any chat.";
 
 /** The notice for n unreadable entries of marotte's mcp.json. */
 function unreadableText(n: number): string {
@@ -884,6 +896,22 @@ export function credentialSummary(s: Server): string {
   return parts.length === 0 ? "no credentials" : parts.join(", ");
 }
 
+const REF_CAUSE_PHRASE: Record<EnvRef["cause"], string> = {
+  withheld: "is withheld from kiro-cli",
+  unset: "is not set",
+  unsupported: "is not Kiro syntax",
+};
+
+/** The references kiro-cli will hand this server literally: the first two by name, then a count. Exported for testing. */
+export function refsPhrase(s: Server): string {
+  const refs = s.unresolved_refs ?? [];
+  const named = refs.slice(0, 2).map((r) => "${" + r.name + "} " + REF_CAUSE_PHRASE[r.cause]);
+  if (refs.length > 2) {
+    named.push(`+${String(refs.length - 2)} more`);
+  }
+  return named.join(", ");
+}
+
 function signInWaitPhrase(st: RuntimeStatus & { state: "needs_auth" }): string {
   return st.error === undefined ? "Waiting for sign-in" : `Sign-in failed. ${st.error}`;
 }
@@ -907,8 +935,8 @@ function statePhrase(st: RuntimeStatus, org: string): string {
 }
 
 /**
- * The row's meta line: state phrase, credentials, then the source, because the line ellipsises and the source is the
- * long segment; `org` names the organization provider. Exported for its order test.
+ * The row's meta line: state phrase, unfilled references, credentials, then the source, because the line ellipsises
+ * and the source is the long segment; `org` names the organization provider. Exported for its order test.
  */
 export function renderMeta(s: Server, st: RuntimeStatus, notInRegistry = false, org = ""): string {
   if (st.origin !== "user") {
@@ -921,7 +949,9 @@ export function renderMeta(s: Server, st: RuntimeStatus, notInRegistry = false, 
     return "Disabled";
   }
   const source = s.transport === "stdio" ? (s.command ?? "") : (s.url ?? "");
-  return [statePhrase(st, org), credentialSummary(s), source].filter((p) => p !== "").join(" · ");
+  return [statePhrase(st, org), refsPhrase(s), credentialSummary(s), source]
+    .filter((p) => p !== "")
+    .join(" · ");
 }
 
 /** kiro-cli's reasons a server waits on the organization sign-in, which its row's Sign in starts. */

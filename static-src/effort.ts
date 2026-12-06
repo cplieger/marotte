@@ -55,7 +55,7 @@ function modelDefaultEffort(session: Session | undefined, models: readonly Model
 
 /**
  * Tiers to render (`effortLevelsFor`) and the live tier. Live tier, highest first: the chat's choice, the session's
- * reported level, the remembered pick, the model default. Empty levels mean the model has no effort control.
+ * reported level, the model's saved default, the model default. Empty levels mean the model has no effort control.
  */
 export function effortVocabulary(
   session: Session | undefined,

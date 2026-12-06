@@ -112,7 +112,7 @@ const (
 	contextLimitSentence           = "This chat reached the model's context limit. Compact the context, then send the prompt again."
 	requestSizeSentence            = "This chat is larger than the model service accepts in one request, usually because of earlier images. Compact the context, then send the prompt again."
 	modelRegistryUnavailableRemedy = " Sign in to Kiro from the account menu, then send the prompt again."
-	throttledRemedy                = " kiro-cli already retried. Wait a moment and send again, or switch to another model."
+	throttledRemedy                = " kiro-cli already retried. Wait before sending again."
 	mappedFallbackProse            = "the model backend refused the request"
 	promptBlockedSentence          = "A UserPromptSubmit hook in this workspace blocked this prompt. Its output is on the Hook fired card; change the prompt or the hook, then send again."
 )

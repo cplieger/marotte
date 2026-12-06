@@ -103,7 +103,7 @@ func sessionSpawnOf(o *marotte.SessionOpts) kascap.SessionSpawn {
 		DisableAutoCompaction:   o.DisableAutoCompaction,
 		AutoCompactionThreshold: o.AutoCompactionThreshold,
 		ProfileAgentTurns:       o.Role == marotte.SessionRoleChat,
-		MemoryFromDevice:        o.Role != marotte.SessionRoleObserver,
+		MemoryFromDevice:        o.MemoryFromDevice,
 		BackgroundJobs:          o.Features.BackgroundJobs,
 	}
 }
@@ -769,7 +769,8 @@ func (s *Session) applyModelOptionLocked(opt *sessionConfigOption) {
 		return
 	}
 	catalog := make([]marotte.SessionModel, 0, len(opt.Options))
-	for _, c := range opt.Options {
+	for i := range opt.Options {
+		c := &opt.Options[i]
 		if c.Value == "" {
 			continue
 		}

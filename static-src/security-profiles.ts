@@ -58,7 +58,7 @@ export function profileIcon(id: string): string {
 }
 
 /** Each rung names what it reaches with no prompt: Read-only, files OUTSIDE the workspace; a rung that allows shell
- *  commands, any file through a redirect. */
+ *  commands, any file through a redirect but Kiro's permission files. */
 export function profileDescription(id: string): string {
   switch (id) {
     case "guarded":
@@ -66,11 +66,11 @@ export function profileDescription(id: string): string {
     case "read-only":
       return "Also reads any file on this machine and reaches the web. That includes files outside this workspace, so an SSH key or a sibling project is readable with no prompt. Every shell command and every change asks.";
     case "trusted":
-      return "Also edits files in this workspace and runs everyday development commands. Destructive and irreversible ones still ask, including git push, reset and clean. An allowed shell command can write any file through a redirect, including files outside this workspace and in .kiro/agents, with no prompt.";
+      return "Also edits files in this workspace and runs everyday development commands. Destructive and irreversible ones still ask, including git push, reset and clean. An allowed shell command can write files outside this workspace through a redirect, .kiro/agents included, with no prompt; one that would change Kiro's permission files is refused.";
     case "delegated":
-      return "Grants what Trusted grants, and Kiro's safety check answers the requests no rule settles: it approves a request it judges safe, blocks one it judges unsafe, and asks you when it is unsure. A request a rule sends to you, such as a file-tool write to .git or .kiro/agents, still asks. Each check is a model call. An allowed shell command can write any file through a redirect, including files outside this workspace and in .kiro/agents, with no prompt.";
+      return "Grants what Trusted grants, and Kiro's safety check answers the requests no rule settles: it approves a request it judges safe, blocks one it judges unsafe, and asks you when it is unsure. A request a rule sends to you, such as a file-tool write to .git or .kiro/agents, still asks. Each check is a model call. An allowed shell command can write files outside this workspace through a redirect, .kiro/agents included, with no prompt; one that would change Kiro's permission files is refused.";
     case "unrestricted":
-      return "Never asks, including before installing a power. Kiro still protects its own settings and asks before its file tool writes .git, .kiro/agents and .kiro/hooks. A shell command can write any of these, Kiro's settings included, with no prompt.";
+      return "Never asks, including before installing a power. Kiro still protects its own settings and asks before its file tool writes .git, .kiro/agents and .kiro/hooks. A shell command can write any of these with no prompt, except Kiro's permission files, which are refused.";
     case CUSTOM_PROFILE:
       return "Your own rules, edited in the Active policy table in Settings. Nothing is granted that you do not add.";
     default:
@@ -94,7 +94,8 @@ export function confirmLoosest(): Promise<boolean> {
       `install runs its author's code at your privilege with no prompt. It does NOT ` +
       `silence every prompt: Kiro still refuses file-tool writes to its own settings ` +
       `directories and still asks before that tool writes .git, .kiro/agents, ` +
-      `.kiro/hooks and .vscode. A shell command can write any of them with no prompt.`,
+      `.kiro/hooks and .vscode. A shell command can write any of them with no prompt, ` +
+      `except Kiro's permission files, which are refused.`,
     confirmLabel: "Allow everything",
     variant: "destructive",
   });

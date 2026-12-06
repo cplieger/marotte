@@ -22,7 +22,7 @@ func TestCatalog_NeverRecordsTheBotRole(t *testing.T) {
 	if !c.setModes([]marotte.SessionMode{vibeMode, botMode, specMode}) {
 		t.Error("the first list reported no change")
 	}
-	held, _, stamp := c.modesModelsStamped()
+	held, _, stamp, _ := c.liveStamped()
 	if want := []marotte.SessionMode{vibeMode, specMode}; !slices.Equal(held, want) {
 		t.Errorf("modes = %+v, want %+v", held, want)
 	}
@@ -35,14 +35,14 @@ func TestCatalog_NeverRecordsTheBotRole(t *testing.T) {
 			t.Errorf("%s reported a change", name)
 		}
 	}
-	if _, _, again := c.modesModelsStamped(); again.Version != stamp.Version {
+	if _, _, again, _ := c.liveStamped(); again.Version != stamp.Version {
 		t.Errorf("catalog version %q -> %q with nothing but the role changing", stamp.Version, again.Version)
 	}
 
 	if !c.setModes([]marotte.SessionMode{vibeMode, botMode}) {
 		t.Error("a list that really lost a mode reported no change")
 	}
-	if _, _, moved := c.modesModelsStamped(); moved.Version == stamp.Version {
+	if _, _, moved, _ := c.liveStamped(); moved.Version == stamp.Version {
 		t.Error("the catalog version did not move on a real change")
 	}
 }
@@ -59,7 +59,7 @@ func TestCatalog_AListOfOnlyTheBotRoleIsIgnored(t *testing.T) {
 			if c.setModes([]marotte.SessionMode{botMode}) {
 				t.Error("a list of only the role reported a change")
 			}
-			if held, _, _ := c.modesModelsStamped(); !slices.Equal(held, seed) {
+			if held, _, _, _ := c.liveStamped(); !slices.Equal(held, seed) {
 				t.Errorf("modes = %+v, want %+v", held, seed)
 			}
 		})

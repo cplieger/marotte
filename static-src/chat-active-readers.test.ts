@@ -80,11 +80,6 @@ vi.mock("./composer-state.js", async (importOriginal) => ({
   flushComposerDraft: vi.fn(),
   dropComposerState: vi.fn(),
 }));
-vi.mock("./session-context.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  setCurrentModel: vi.fn(),
-  getLastModel: () => "auto",
-}));
 vi.mock("./model-switcher.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   applyLocalModel: vi.fn(),

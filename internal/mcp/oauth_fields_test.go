@@ -213,3 +213,12 @@ func TestUpdate_OAuthScopesReplaceAndClear(t *testing.T) {
 		t.Errorf("after a clearing Update, record = %+v, want no oauth_scopes", got)
 	}
 }
+
+// A refused redirect names what is wrong without echoing the value.
+func TestValidateOAuthRedirectURI_DoesNotEchoTheValue(t *testing.T) {
+	for _, v := range []string{"pr1v4t3.example:7778", "localhost:pr1v4t3"} {
+		if err := validateOAuthRedirectURI(v); err == nil || strings.Contains(err.Error(), "pr1v4t3") {
+			t.Errorf("validateOAuthRedirectURI(%q) = %v, want a refusal without the value", v, err)
+		}
+	}
+}

@@ -331,6 +331,7 @@ describe("ERROR_ROUTES", () => {
     ["mode_not_applied", { surface: "toast" }],
     // Mapped, not fallthrough: the generic failure surface would claim the turn failed.
     ["supervised_not_applied", { surface: "toast" }],
+    ["effort_default_not_saved", { surface: "toast" }],
   ];
 
   it.each(expectedRoutes)("routes %s to the expected surface and action", (code, expected) => {

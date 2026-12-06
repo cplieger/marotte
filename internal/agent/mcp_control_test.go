@@ -253,7 +253,7 @@ func TestReconnect_ResetsTheSessionTheRowShows(t *testing.T) {
 		want         marotte.SessionID
 	}{
 		"the newer session waits": {
-			older: connectedMCP("linear", marotte.MCPSource{}), newer: oauthMCP("linear", "https://p.example/passive"),
+			older: connectedMCP("linear", marotte.MCPSource{}), newer: oauthMCP("linear"),
 			want: "sess-newer",
 		},
 		"the newer session failed": {

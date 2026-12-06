@@ -1,16 +1,22 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -391,5 +397,325 @@ func TestRunFactsChanged_AnOlderReadKeepsTheEndOwed(t *testing.T) {
 				t.Error("no end owed after an older read: the newer read's end is still owed")
 			}
 		})
+	}
+}
+
+// steerFixture is c1 holding sess in a person's running turn, with kiro-cli queuing every steer; steered reports each
+// chat steer's acceptance once its send returned, and superseded each supersede call once it returned.
+func steerFixture(t *testing.T) (h *Runtime, sess *orderedSession, steered chan bool, superseded chan []askRef) {
+	t.Helper()
+	h, sess = cancelFixture(t)
+	sess.setCallResult(marotte.MethodSessionSteer, json.RawMessage(`{"queued":true}`))
+	id, _ := h.stagePromptTurn(t, "c1")
+	h.translateACPEvent("c1", h.originOf("c1"), newPromptTurnStartMsg(id))
+	steered, superseded = make(chan bool, 4), make(chan []askRef, 4)
+	send, supersede := h.coord.sendEntrySteer, h.coord.supersedeAsks
+	h.coord.sendEntrySteer = func(ctx context.Context, chatID marotte.ChatID, s *command.EntrySteer) (string, bool) {
+		refuse, accepted := send(ctx, chatID, s)
+		steered <- accepted
+		return refuse, accepted
+	}
+	h.coord.supersedeAsks = func(ctx context.Context, chatID marotte.ChatID, refs []askRef) {
+		supersede(ctx, chatID, refs)
+		superseded <- refs
+	}
+	return h, sess, steered, superseded
+}
+
+// steerAndSettle posts a person's steer and waits for its supersede to return.
+func steerAndSettle(t *testing.T, h *Runtime, superseded chan []askRef) {
+	t.Helper()
+	if code := postSteer(t, h, "m-steer", "use the other fixture"); code != http.StatusOK {
+		t.Fatalf("Setup: steer = %d, want 200", code)
+	}
+	select {
+	case <-superseded:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the accepted steer superseded nothing")
+	}
+}
+
+// addPermissionAsk files payload as KAS's permission request acpID on c1.
+func addPermissionAsk(t *testing.T, h *Runtime, origin acpResponder, acpID int64, payload marotte.PermissionNeededPayload) int64 {
+	t.Helper()
+	evt := marotte.NewEvent(marotte.EventPermissionNeeded, "c1", payload)
+	return requestIDOf(t, h.bus.pendingPerms.add(acpID, fmt.Sprintf("pr-%d", acpID), evt, origin))
+}
+
+var steerToolAsk = marotte.PermissionNeededPayload{
+	Options: []marotte.PermissionOption{
+		{OptionID: "once", Kind: "allow_once"}, {OptionID: "reject", Kind: "reject_once"},
+	},
+	RejectionNote: marotte.RejectionNoteReason,
+}
+
+func TestSteerEntry_APersonsAcceptedSteerDeclinesTheOpenPermissionWithTheSteerNote(t *testing.T) {
+	t.Parallel()
+	h, sess, _, superseded := steerFixture(t)
+	askID := addPermissionAsk(t, h, sess, 7, steerToolAsk)
+	head := h.bus.fanout.Position().Head
+
+	steerAndSettle(t, h, superseded)
+
+	got, ok := sess.responseTo(7)
+	want := marotte.PermissionOutcomeWithRejectionReason("reject", steerRejectionReason)
+	if !ok || !reflect.DeepEqual(got.result, want) {
+		t.Errorf("answer to request 7 = %+v (sent %v), want the one-shot reject carrying the steer's note", got, ok)
+	}
+	if !strings.Contains(steerRejectionReason, "sent a message") {
+		t.Errorf("steer note = %q, want it to tell the agent a message follows", steerRejectionReason)
+	}
+	if ids := pendingAskIDs(t, h); len(ids) != 0 {
+		t.Errorf("asks pending = %v, want none", ids)
+	}
+	wantSettled := marotte.DecisionSettledPayload{RequestID: askID, Kind: marotte.DecisionKindPermission, SettledBy: marotte.SettledBySteer}
+	if got := settledEvents(t, bufferedSince(h, head)); len(got) != 1 || got[0] != wantSettled {
+		t.Errorf("decision_settled = %+v, want exactly [%+v]", got, wantSettled)
+	}
+}
+
+func TestSteerEntry_SupersedeAnswersEachKind(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		file func(t *testing.T, h *Runtime, sess *orderedSession) int64
+		kind marotte.DecisionKind
+		want any
+	}{
+		"permission with a reason note": {
+			file: func(t *testing.T, h *Runtime, sess *orderedSession) int64 {
+				return addPermissionAsk(t, h, sess, 7, steerToolAsk)
+			},
+			kind: marotte.DecisionKindPermission,
+			want: marotte.PermissionOutcomeWithRejectionReason("reject", steerRejectionReason),
+		},
+		"plan approval": {
+			file: func(t *testing.T, h *Runtime, sess *orderedSession) int64 {
+				p := steerToolAsk
+				p.RejectionNote = marotte.RejectionNotePlanEdits
+				return addPermissionAsk(t, h, sess, 7, p)
+			},
+			kind: marotte.DecisionKindPermission,
+			want: marotte.PermissionOutcomeSelected("reject"),
+		},
+		"permission with no reject_once": {
+			file: func(t *testing.T, h *Runtime, sess *orderedSession) int64 {
+				return addPermissionAsk(t, h, sess, 7, marotte.PermissionNeededPayload{
+					Options: []marotte.PermissionOption{{OptionID: "once", Kind: "allow_once"}},
+				})
+			},
+			kind: marotte.DecisionKindPermission,
+			want: marotte.PermissionOutcomeCancelled(),
+		},
+		"elicitation": {
+			file: func(t *testing.T, h *Runtime, sess *orderedSession) int64 {
+				return addAsk(t, h, sess, marotte.EventElicitationNeeded, 7, "")
+			},
+			kind: marotte.DecisionKindElicitation,
+			want: marotte.ElicitationResult{Action: marotte.ElicitationActionCancel},
+		},
+		"user_input": {
+			file: func(t *testing.T, h *Runtime, sess *orderedSession) int64 {
+				return addAsk(t, h, sess, marotte.EventUserInputNeeded, 7, "")
+			},
+			kind: marotte.DecisionKindUserInput,
+			want: marotte.UserInputSkipped(),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, sess, _, superseded := steerFixture(t)
+			askID := tc.file(t, h, sess)
+			head := h.bus.fanout.Position().Head
+
+			steerAndSettle(t, h, superseded)
+
+			if got, ok := sess.responseTo(7); !ok || !reflect.DeepEqual(got.result, tc.want) {
+				t.Errorf("answer to request 7 = %+v (sent %v), want %+v", got, ok, tc.want)
+			}
+			want := marotte.DecisionSettledPayload{RequestID: askID, Kind: tc.kind, SettledBy: marotte.SettledBySteer}
+			if got := settledEvents(t, bufferedSince(h, head)); len(got) != 1 || got[0] != want {
+				t.Errorf("decision_settled = %+v, want exactly [%+v]", got, want)
+			}
+		})
+	}
+}
+
+// A turn approval's reject restores every staged write, so a steer never answers one.
+func TestSteerEntry_ATurnApprovalStaysOpen(t *testing.T) {
+	t.Parallel()
+	for name, files := range map[string][]marotte.ApprovalFile{
+		"with files": {{Path: "main.go", ActionID: "a1"}},
+		"empty list": {},
+		"no list":    nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, sess, _, superseded := steerFixture(t)
+			review := steerToolAsk
+			review.RejectionNote = ""
+			review.TurnApproval = true
+			review.Files = files
+			askID := addPermissionAsk(t, h, sess, 7, review)
+
+			steerAndSettle(t, h, superseded)
+
+			if got := sess.written(); slices.Contains(got, "respond:7") {
+				t.Errorf("frames written = %v, want no answer to the turn approval", got)
+			}
+			if ids := pendingAskIDs(t, h); !slices.Equal(ids, []int64{askID}) {
+				t.Errorf("asks pending = %v, want the turn approval [%d]", ids, askID)
+			}
+		})
+	}
+}
+
+// An ask the agent opens while the steer is in flight may be its answer to the steer: it waits for the person.
+func TestSteerEntry_AnAskOpenedAfterTheSendStaysOpen(t *testing.T) {
+	t.Parallel()
+	h, sess, _, superseded := steerFixture(t)
+	addPermissionAsk(t, h, sess, 7, steerToolAsk)
+	var later int64
+	sess.setOnCall(func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method == marotte.MethodSessionSteer {
+			later = addPermissionAsk(t, h, sess, 8, steerToolAsk)
+		}
+		return nil, nil, false
+	})
+
+	steerAndSettle(t, h, superseded)
+
+	got := sess.written()
+	if !slices.Contains(got, "respond:7") || slices.Contains(got, "respond:8") {
+		t.Errorf("frames written = %v, want the ask open at the send answered and the later one not", got)
+	}
+	if ids := pendingAskIDs(t, h); !slices.Equal(ids, []int64{later}) {
+		t.Errorf("asks pending = %v, want the later ask [%d]", ids, later)
+	}
+}
+
+// Only a person's words that reached the turn decline a card: not a program's, nor a steer kiro-cli refused,
+// dropped or never got.
+func TestSteerEntry_ADoorOrRefusedOrDroppedSteerLeavesTheCard(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		arm          func(h *Runtime, sess *orderedSession, steered chan bool)
+		send         func(t *testing.T, h *Runtime)
+		wantAccepted bool
+	}{
+		"door": {
+			send: func(t *testing.T, h *Runtime) {
+				if _, err := h.dispatcher.Notify(t.Context(), "c1", "1 new; run grelot inbox",
+					&marotte.Caller{Label: "grelot"}, command.NotifyOptions{}); err != nil {
+					t.Fatalf("Setup: notify: %v", err)
+				}
+			},
+			wantAccepted: true,
+		},
+		"refused": {
+			arm: func(h *Runtime, _ *orderedSession, steered chan bool) {
+				h.coord.sendEntrySteer = func(context.Context, marotte.ChatID, *command.EntrySteer) (string, bool) {
+					steered <- false
+					return command.SteerRefuseFull, false
+				}
+			},
+		},
+		"dropped": {
+			arm: func(_ *Runtime, sess *orderedSession, _ chan bool) {
+				sess.setCallResult(marotte.MethodSessionSteer, json.RawMessage(`{"queued":false,"dropped":"epoch_changed"}`))
+			},
+		},
+		"failed call": {
+			arm: func(_ *Runtime, sess *orderedSession, _ chan bool) {
+				sess.setCallErr(marotte.MethodSessionSteer, errors.New("kas gone"))
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, sess, steered, superseded := steerFixture(t)
+			if tc.arm != nil {
+				tc.arm(h, sess, steered)
+			}
+			askID := addPermissionAsk(t, h, sess, 7, steerToolAsk)
+			if tc.send != nil {
+				tc.send(t, h)
+			} else if code := postSteer(t, h, "m-steer", "use the other fixture"); code != http.StatusOK {
+				t.Fatalf("Setup: steer = %d, want 200", code)
+			}
+			select {
+			case accepted := <-steered:
+				if accepted != tc.wantAccepted {
+					t.Fatalf("Setup: kiro-cli's reply read as accepted = %v, want %v", accepted, tc.wantAccepted)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("Setup: the steer was never sent")
+			}
+			select {
+			case refs := <-superseded:
+				t.Errorf("supersede ran over %v, want none", refs)
+			case <-time.After(100 * time.Millisecond):
+			}
+			if ids := pendingAskIDs(t, h); !slices.Equal(ids, []int64{askID}) {
+				t.Errorf("asks pending = %v, want the card still open [%d]", ids, askID)
+			}
+		})
+	}
+}
+
+// The person answered the card before the supersede claimed it: that answer stands, once.
+func TestSteerEntry_ACardAnswerClaimedFirstWins(t *testing.T) {
+	t.Parallel()
+	h, sess, _, superseded := steerFixture(t)
+	askID := addPermissionAsk(t, h, sess, 7, steerToolAsk)
+	head := h.bus.fanout.Position().Head
+	sess.setOnCall(func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method != marotte.MethodSessionSteer {
+			return nil, nil, false
+		}
+		reply, ok := h.bus.TakePendingPerm("c1", askID, marotte.DecisionKindPermission, marotte.SettledByUser)
+		if !ok {
+			t.Error("Setup: the card was not pending for the person to claim")
+			return nil, nil, false
+		}
+		if _, err := reply.Respond(t.Context(), marotte.PermissionOutcomeSelected("once")); err != nil {
+			t.Errorf("Setup: the person's answer: %v", err)
+		}
+		return nil, nil, false
+	})
+
+	steerAndSettle(t, h, superseded)
+
+	var answers int
+	for _, f := range sess.written() {
+		if f == "respond:7" {
+			answers++
+		}
+	}
+	if answers != 1 {
+		t.Errorf("answers to request 7 = %d, want the person's one", answers)
+	}
+	if got, _ := sess.responseTo(7); !reflect.DeepEqual(got.result, marotte.PermissionOutcomeSelected("once")) {
+		t.Errorf("answer to request 7 = %+v, want the person's allow", got.result)
+	}
+	want := marotte.DecisionSettledPayload{RequestID: askID, Kind: marotte.DecisionKindPermission, SettledBy: marotte.SettledByUser}
+	if got := settledEvents(t, bufferedSince(h, head)); len(got) != 1 || got[0] != want {
+		t.Errorf("decision_settled = %+v, want exactly [%+v]", got, want)
+	}
+}
+
+// A chat steer answers the asks a Stop answers: a launched run's step asks are not the chat's.
+func TestSteerEntry_StepAsksStayOpenOnAChatSteer(t *testing.T) {
+	t.Parallel()
+	h, sess, _, superseded := steerFixture(t)
+	addPermissionAsk(t, h, sess, 7, steerToolAsk)
+	stepAsk := steerToolAsk
+	stepAsk.RunID, stepAsk.NodeID = "wf_1", "review"
+	step := addPermissionAsk(t, h, sess, 8, stepAsk)
+
+	steerAndSettle(t, h, superseded)
+
+	if got := sess.written(); !slices.Equal(got, []string{"respond:7"}) {
+		t.Errorf("frames written = %v, want only the chat's own ask answered", got)
+	}
+	if ids := pendingAskIDs(t, h); !slices.Equal(ids, []int64{step}) {
+		t.Errorf("asks pending = %v, want the step's [%d]", ids, step)
 	}
 }

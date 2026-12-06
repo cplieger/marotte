@@ -34,6 +34,21 @@ func TestRedactCredentials(t *testing.T) {
 		{name: "auth_bearer", in: "Authorization: Bearer ghp_secret123", want: "Authorization: Bearer [REDACTED]"},
 		{name: "auth_token", in: "authorization: token abc", want: "authorization: token [REDACTED]"},
 		{name: "auth_basic", in: "Authorization: Basic dXNlcjpwYXNz", want: "Authorization: Basic [REDACTED]"},
+		{name: "auth_multi_token_scheme", in: "Authorization: Digest user=a, response=r", want: "Authorization: [REDACTED]"},
+		{name: "proxy_auth", in: "Proxy-Authorization: Basic cHJveHk=", want: "Proxy-Authorization: Basic [REDACTED]"},
+		{name: "cookie", in: "Cookie: session=abc; csrf=def", want: "Cookie: [REDACTED]"},
+		{name: "set_cookie", in: "< Set-Cookie: sid=abc; Path=/", want: "< Set-Cookie: [REDACTED]"},
+		{name: "api_key_header", in: "remote: x-api-key: k3y", want: "remote: x-api-key: [REDACTED]"},
+		{name: "token_header", in: "X-Gitlab-Token: glt-1", want: "X-Gitlab-Token: [REDACTED]"},
+		{name: "secret_field", in: "client_secret=s3", want: "client_secret=[REDACTED]"},
+		{name: "env_assignment", in: "KIRO_API_KEY=abc def", want: "KIRO_API_KEY=[REDACTED]"},
+		{
+			name: "json_fields",
+			in:   `{"x-api-key":"k\"1","authorization":"Bearer b1","note":"keep"}`,
+			want: `{"x-api-key":"[REDACTED]","authorization":"Bearer [REDACTED]","note":"keep"}`,
+		},
+		{name: "empty_header_value", in: "Authorization:\nnext", want: "Authorization:\nnext"},
+		{name: "progress_untouched", in: "Receiving objects: 42% (21/50)", want: "Receiving objects: 42% (21/50)"},
 
 		{name: "userinfo_and_query", in: "https://user:pw@host.com/r?token=s", want: "https://host.com/r?token=[REDACTED]"},
 

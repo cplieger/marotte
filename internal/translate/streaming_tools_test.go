@@ -1288,41 +1288,44 @@ func TestHandleToolCallUpdate_StringifiedObjectMatchSurvivesSanitizing(t *testin
 	}
 }
 
-// KAS's MCP wrapper returns {response, imageBase64Urls} and stringifies it into
-// the content block, so the card must show the tool's text, not the envelope.
+// KAS's MCP wrapper returns {response, imageBase64Urls, message} (capture testdata/kas/elicit.jsonl) with the
+// message as the content block; where the content block is the envelope stringified, the card still shows the
+// tool's text, not the envelope.
 func TestHandleToolCallUpdate_UnwrapsTheMCPResponseEnvelope(t *testing.T) {
 	const text = "3 issues found:\n- a\n- b"
+	envelope := func(text string) map[string]any {
+		return map[string]any{"response": text, "imageBase64Urls": []any{}, "message": text}
+	}
 	cases := map[string]struct {
 		rawOutput map[string]any
 		content   string // "" sends the stringified rawOutput
 		status    string
 		want      string
 	}{
+		"the live envelope shows its content block": {
+			rawOutput: envelope(text), content: text, status: "completed", want: text + "\n",
+		},
 		"a different content block stays canonical": {
-			rawOutput: map[string]any{"response": "envelope text"},
+			rawOutput: envelope("envelope text"),
 			content:   `{"response":"what the content says"}`, status: "completed",
 			want: `{"response":"what the content says"}` + "\n",
 		},
-		"success envelope": {
-			rawOutput: map[string]any{"response": text, "imageBase64Urls": []any{}},
-			status:    "completed", want: text + "\n",
+		"a stringified success envelope": {
+			rawOutput: envelope(text), status: "completed", want: text + "\n",
 		},
-		"error envelope": {
-			rawOutput: map[string]any{"response": "server said no"},
-			status:    "failed", want: "server said no\n",
+		"a stringified error envelope": {
+			rawOutput: envelope("server said no"), status: "failed", want: "server said no\n",
 		},
 		"another tool's response-bearing object stays as sent": {
 			rawOutput: map[string]any{"response": "x", "succeeded": true},
 			status:    "completed", want: `{"response":"x","succeeded":true}` + "\n",
 		},
-		"the response is trimmed": {
-			rawOutput: map[string]any{"response": "  padded \n"},
-			status:    "completed", want: "padded\n",
+		"the message is trimmed": {
+			rawOutput: envelope("  padded \n"), status: "completed", want: "padded\n",
 		},
 		// The match must hold on the unsanitized text.
 		"an envelope whose text the sanitizer changes": {
-			rawOutput: map[string]any{"response": "left\u202eright", "imageBase64Urls": []any{}},
-			status:    "completed", want: "leftright\n",
+			rawOutput: envelope("left\u202eright"), status: "completed", want: "leftright\n",
 		},
 	}
 	for name, tc := range cases {

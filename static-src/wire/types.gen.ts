@@ -32,7 +32,7 @@ export type EngineState = "starting" | "ready" | "restarting" | "down";
 
 export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "tool_ran" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended";
 
-export type ErrorCode = "recovery_failed" | "bridge_start_failed" | "prompt_failed" | "agent_not_found" | "agent_config_error" | "rate_limit" | "switch_failed" | "compaction_failed" | "mode_not_applied" | "supervised_not_applied" | "memory_not_loaded" | "model_not_served" | "auth_token_unavailable" | "tangent_merge_failed";
+export type ErrorCode = "recovery_failed" | "bridge_start_failed" | "prompt_failed" | "agent_not_found" | "agent_config_error" | "rate_limit" | "switch_failed" | "compaction_failed" | "mode_not_applied" | "supervised_not_applied" | "memory_not_loaded" | "model_not_served" | "auth_token_unavailable" | "tangent_merge_failed" | "effort_default_not_saved";
 
 export type FailureKind = "context_limit" | "model_call_limit" | "empty_answer" | "sign_in" | "sign_in_unreachable" | "api_key_refused" | "prompt_blocked";
 
@@ -64,7 +64,7 @@ export type MCPPrewarmState = "installing" | "done" | "failed";
 
 export type ModeSwitchSource = "user" | "agent";
 
-export type ModelSwitchReason = "unavailable" | "repinned";
+export type ModelSwitchReason = "unavailable" | "repinned" | "default_unavailable";
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -140,7 +140,7 @@ export type SendNowKind = "stop" | "now";
 
 export type SendVerb = "prompt" | "steer" | "queue";
 
-export type SettledBy = "user" | "unattended" | "moot" | "ended";
+export type SettledBy = "user" | "unattended" | "moot" | "ended" | "steer";
 
 export type ShowRefusalCode = "too_large" | "binary" | "not_utf8";
 
@@ -768,8 +768,8 @@ export interface CommitChecks {
 
 /**
  * ConfigStanding is one non-active item of the workspace's composed configuration. Key is the Docs row's Path for a
- * file-backed item (steering, agent, workflow) and the server name for an MCP server; an item with neither has no
- * row to join. Kind is kiro-cli's reason (`displaced`, `disabled`), kept as it came.
+ * file-backed item (steering, skill, agent, workflow) and the server name for an MCP server; an item with neither
+ * has no row to join. Kind is kiro-cli's reason (`displaced`, `disabled`), kept as it came.
  */
 export interface ConfigStanding {
   type: string;
@@ -783,10 +783,11 @@ export interface ConfigStanding {
 
 /**
  * ConfigStandingResponse is GET /api/config/standing's answer. LoadErrors is keyed by the Docs row's Path, and is
- * shown whether or not the row also has a standing.
+ * shown whether or not the row also has a standing. Loaded is absent until a workspace read has decoded.
  */
 export interface ConfigStandingResponse {
   load_errors: { [key: string]: AgentLoadError };
+  loaded?: LoadedFiles;
   standing: ConfigStanding[];
 }
 
@@ -815,6 +816,11 @@ export interface ConfigTemplateResponse {
   modes: SessionMode[];
   models: SessionModel[];
   output_styles: OutputStyle[];
+  /**
+   * ModelsAllHidden marks an empty Models as the answer: the account was advertised models and the picker hides
+   * every one. Otherwise an empty Models is a catalog not known yet, which never replaces a landed one.
+   */
+  models_all_hidden?: boolean;
 }
 
 /**
@@ -936,6 +942,24 @@ export interface ContextCategory {
 }
 
 /**
+ * ContextFileEntry is one of a session's context files: the path as it was added, whether it is a file or a
+ * directory, and whether it resolves now (an unmatched entry was added by force).
+ */
+export interface ContextFileEntry {
+  path: string;
+  category: string;
+  matched: boolean;
+}
+
+/** ContextFileLine is one edit's outcome: KAS's message, or marotte's reason for a path it did not send. */
+export interface ContextFileLine {
+  /** Path is the resolved path the line is about; empty for show and clear. */
+  path?: string;
+  message: string;
+  success: boolean;
+}
+
+/**
  * ContextItem is one member of a category: a steering document, a tool, an MCP server, an
  * attached file. URI is set only for a file: link; Inclusion is KAS's open vocabulary (always,
  * fileMatch, auto, …).
@@ -1016,6 +1040,13 @@ export interface DraftChangedPayload {
   attachments?: string[];
 }
 
+/** EditContextResult is the edit_context reply: one line per path, or one for show and clear, in the order sent. */
+export interface EditContextResult {
+  lines: ContextFileLine[];
+  /** Entries are the session's context files, filled by a show that succeeded. */
+  entries?: ContextFileEntry[];
+}
+
 /**
  * EffectiveSettings is what GET /api/settings answers: every marotte-owned preference the client
  * renders, resolved against config.json rather than echoed from it. The PATCH body is its partial.
@@ -1025,12 +1056,11 @@ export interface DraftChangedPayload {
  */
 export interface EffectiveSettings {
   /**
-   * LastEffortByModel maps a model id to the reasoning-effort level last picked
-   * under it, so the seed applies to a chat running THAT model and to no other.
-   * One level for the whole app cannot express that: a pick on any chat retracts
-   * every other model's remembered level (settings.KeyLastEffortByModel).
+   * EffortDefaults is kiro-cli's saved effort level per model id (chat.modelDefaults, workspace
+   * file over global), the level a chat first opening on that model starts at. Read-only here: a
+   * landed effort pick saves it through `kiro-cli settings`, as kiro-cli's own model picker does.
    */
-  last_effort_by_model: { [key: string]: string };
+  effort_defaults: { [key: string]: string };
   /**
    * KiroDefaults is what an UNSET three-state setting resolves to in kiro-cli, keyed by the
    * marotte setting key; a key is absent while that is unknown, and never present for a key the
@@ -1053,11 +1083,6 @@ export interface EffectiveSettings {
    * server says nothing.
    */
   theme: string;
-  /**
-   * LastModel and LastEffortByModel are what a NEW chat opens on. Both are pure
-   * memory: the value in force for an existing chat lives on that chat's record.
-   */
-  last_model: string;
   /**
    * LastMergeMethod is the PR merge method picked last, in the forge's own
    * spelling, the merge dialog's default where the repository offers it. Empty
@@ -1352,6 +1377,13 @@ export interface EngineBusyTurn {
 export interface EngineExit {
   at: string;
   reason: string;
+  /** Exit is the kiro-cli process's own status, "exit_code=N" or "signal=NAME"; "" when unknown. */
+  exit?: string;
+  /**
+   * Cause is what kiro-cli's last stderr lines prove ended it: no_space, task_limit, js_heap_oom or
+   * relay_write_timeout; "" when they prove none.
+   */
+  cause?: string;
 }
 
 /** EngineRestart is whether a restart is pending and what it would apply. */
@@ -1373,6 +1405,8 @@ export interface EngineStatus {
   busy: EngineBusy;
   restart: EngineRestart;
   version: EngineStatusVersion;
+  /** Unavailable: marotte found no kiro-cli and has no install to wait for, so State stays down and nothing restarts. */
+  unavailable: boolean;
 }
 
 /**
@@ -2193,13 +2227,13 @@ export interface GovernanceFeatures {
   autonomous_agents: boolean;
 }
 
-/** GovernanceLock is one setting an administrator pins. */
+/** GovernanceLock is one setting someone other than the user pins. */
 export interface GovernanceLock {
-  /** Source is LockSourceOrganization or LockSourceAdministrator. */
+  /** Source is LockSourceOrganization, LockSourceAdministrator or LockSourceEnvironment. */
   source: string;
   /** Reason is the sentence the locked control shows. */
   reason: string;
-  /** Value is the value the administrator requires. */
+  /** Value is the value the lock requires. */
   value: boolean;
 }
 
@@ -2540,6 +2574,16 @@ export interface KiroDoc {
    * entry and a toggle presents.
    */
   hook_entry?: string;
+  /**
+   * KASRefusal is a skill or agent row's refusal code (the refusal* constants): the kiro-cli load rule its bytes
+   * break, a hint the client shows only once kiro-cli's own read left the file unloaded.
+   */
+  kas_refusal?: string;
+  /**
+   * ModifiedAt is a skill or agent row's file mtime (a manifest-less skill's directory), absent when unknown. The
+   * client judges a row against a kiro-cli read only when the file predates that read.
+   */
+  modified_at?: string;
   tools?: string[];
   steering_override?: boolean;
   /**
@@ -2648,6 +2692,17 @@ export interface LiveRunsResponse {
    */
   subject?: SubjectStamp;
   runs: LiveRun[];
+}
+
+/**
+ * LoadedFiles is which skill and agent files kiro-cli loaded at its last workspace read. Keys are Docs row Paths;
+ * Scope is the doc key of the .kiro tree the read asked about, so a row under Scope missing from Keys was not
+ * loaded. ReadAt is when the read was issued: a file written after it is not yet judged.
+ */
+export interface LoadedFiles {
+  read_at: string;
+  scope: string;
+  keys: string[];
 }
 
 /** LoadedResource is one resource a load call loaded. */
@@ -4378,6 +4433,11 @@ export interface RunStepEnd {
 /** RunStepEndRequest is POST /api/runs/{id}/steps/{path}/end's body: end the paused step at that node path. */
 export interface RunStepEndRequest {
   status: RunStepEndStatus;
+  /**
+   * Reason is the person's words on a failed end, at most 500 UTF-16 code units (RunStepEndReasonMax); the route
+   * refuses one on a completed end, whose reason KAS would drop.
+   */
+  reason?: string;
 }
 
 /**
@@ -5605,8 +5665,9 @@ export interface ToolInfo {
 /**
  * ToolInteraction is how a tool call's ask was answered, from KAS's interaction_resolved.
  * Type is `tool_approval` or `user_input`; Outcome is `selected`, `answered` or
- * `dismissed`. Choice is the chosen option's KIND for an approval (`allow_once`, …) and
- * the answer text for a question; empty when the outcome carries none.
+ * `dismissed`, which also records a question closed with a not-an-answer text
+ * (IsUserInputNonAnswer). Choice is the chosen option's KIND for an approval (`allow_once`, …)
+ * and the answer text for a question; empty when the outcome carries none.
  */
 export interface ToolInteraction {
   type: string;
@@ -5791,12 +5852,12 @@ export interface TurnOpenedPayload {
 
 /** Usage is a chat's last-known context and billing snapshot. */
 export interface Usage {
+  /** ContextPct is nil until the first reading, and again after a model switch. */
+  context_pct?: number;
   metering_items?: MeteringItem[];
-  context_pct: number;
   context_size: number;
   credits: number;
   last_turn_ms: number;
-  has_real_data: boolean;
 }
 
 /**

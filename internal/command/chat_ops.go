@@ -49,12 +49,13 @@ func cmdCreateChat(ctx context.Context, mem *Membership, cmd *marotte.ClientComm
 	if !validIdent(p.Model) || !validIdent(p.OpID) {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
+	model := mem.newModel.or(p.Model)
 	opened, err := mem.CreateChatAndOpen(ctx, &ChatCreate{
 		OpID:   p.OpID,
 		ChatID: cmd.ChatID,
 		Init: func(c *marotte.Chat) {
 			c.Name = name
-			c.Model = p.Model
+			c.Model = model
 			if p.Bot {
 				c.Bot = newBotBlock()
 				c.Name, c.NameSetByUser = marotte.DefaultBotName, true

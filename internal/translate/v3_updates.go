@@ -527,7 +527,7 @@ func (t *Translator) persistSessionCredits(ctx context.Context, chatID marotte.C
 // usageUpdate is the v3 usage_update payload: size is the context window, used the tokens
 // consumed. A FALLBACK: no KAS build run against emits it (3.1.0 has no emitter), so the live
 // channel is the context_usage session_info_update sub-kind. Its cost is not read: the chat's
-// credit figure has one writer (persistSessionCredits).
+// credit figure has one writer (persistSessionCredits). A negative used is dropped at persistUsage.
 type usageUpdate struct {
 	Size int64 `json:"size"`
 	Used int64 `json:"used"`
@@ -547,14 +547,17 @@ func (t *Translator) HandleUsageUpdate(ctx context.Context, chatID marotte.ChatI
 // into the chat's usage. The percentage gate is a MATERIAL delta: each Mutate rewrites the whole chat
 // file and KAS emits the percentage several times per response.
 func (t *Translator) persistUsage(ctx context.Context, chatID marotte.ChatID, pct float64, size int) {
+	// A negative share is a malformed frame, dropped whole.
+	if pct < 0 {
+		return
+	}
 	_, err := t.chats.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
 		if !exists {
 			return false
 		}
 		changed := false
-		if !c.Usage.HasRealData || materialPctDelta(c.Usage.ContextPct, pct) {
-			c.Usage.ContextPct = pct
-			c.Usage.HasRealData = true
+		if c.Usage.ContextPct == nil || materialPctDelta(*c.Usage.ContextPct, pct) {
+			c.Usage.ContextPct = &pct
 			changed = true
 		}
 		if size > 0 && c.Usage.ContextSize != size {

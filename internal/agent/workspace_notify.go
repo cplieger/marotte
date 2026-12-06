@@ -17,6 +17,8 @@ func (rt *Runtime) initWorkspaceHandlers() {
 		},
 		methodV3ProgressiveContext: func(ctx context.Context, _ marotte.ChatID, _ *marotte.RPCResponse) {
 			rt.Broadcast(ctx, marotte.NewEvent(marotte.EventKiroDocsChanged, "", marotte.KiroDocsChangedPayload{}))
+			// KAS sends this when its skill scan moved, which moves the loaded skill set.
+			rt.standing.scanMoved()
 		},
 		methodV3Powers: func(ctx context.Context, _ marotte.ChatID, msg *marotte.RPCResponse) {
 			rt.powers.itemsChanged(ctx, msg.Params)
@@ -30,7 +32,7 @@ func (rt *Runtime) initWorkspaceHandlers() {
 		},
 		methodKiroConfigurationState: func(_ context.Context, _ marotte.ChatID, msg *marotte.RPCResponse) {
 			rt.config.cacheConfigurationState(msg.Params)
-			rt.standing.refetchSoon()
+			rt.standing.scanMoved()
 		},
 		methodKiroMemoryChanged: func(_ context.Context, _ marotte.ChatID, _ *marotte.RPCResponse) {
 			rt.config.broadcastMemoriesChanged()

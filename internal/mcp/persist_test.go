@@ -65,3 +65,31 @@ func TestPersist_ALateKASFailureRestoresTheRecord(t *testing.T) {
 		})
 	}
 }
+
+func TestPersist_NeverWritesUnresolvedRefs(t *testing.T) {
+	dir := t.TempDir()
+	kas := filepath.Join(dir, "kas-mcp.json")
+	s, err := New(t.Context(), dir, nil, withKASConfigPath(kas),
+		WithEnvProbe(func(string) EnvRefCause { return EnvRefUnset }))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	got, err := s.Create(t.Context(), &Server{
+		Transport: TransportStdio, Name: "gh", Command: "npx", Args: []string{"${WORK_DIR}"}, Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if len(got.UnresolvedRefs) != 1 {
+		t.Fatalf("Setup: Create's view carries %v, want the flagged reference", got.UnresolvedRefs)
+	}
+	for _, path := range []string{s.path, kas} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		if bytes.Contains(data, []byte("unresolved_refs")) {
+			t.Errorf("%s holds the derived references:\n%s", path, data)
+		}
+	}
+}

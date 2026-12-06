@@ -3,10 +3,12 @@ package mcp
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -393,5 +395,112 @@ func TestLoad_ShapesThatKeepTodaysBehaviour(t *testing.T) {
 				t.Errorf("no 'moved aside' WARN:\n%s", logs.String())
 			}
 		})
+	}
+}
+
+// A record over the read cap is left in place with KAS's file, and every save is refused until it is shrunk, so a
+// boot never renders an empty server set over the working configuration.
+func TestLoad_AnOversizedRecordIsHeldReadOnly(t *testing.T) {
+	record := `{"version":1,"servers":[],"pad":"` + strings.Repeat("x", recordMaxBytes) + `"}`
+	const kasBody = `{"mcpServers":{"one":{"command":"c1"}}}`
+	dir, kas := seedStoreDir(t, record, kasBody)
+	s := openSeeded(t, dir, kas)
+
+	if got, err := os.ReadFile(kas); err != nil || string(got) != kasBody {
+		t.Errorf("KAS file after boot = %q (%v), want it untouched", got, err)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "mcp.json")); err != nil || info.Size() != int64(len(record)) {
+		t.Errorf("record after boot = %v (%v), want it left in place", info, err)
+	}
+	if _, err := s.Create(t.Context(), &Server{Transport: TransportStdio, Name: "new", Command: "c2", Enabled: true}); !errors.Is(err, errRecordOversized) {
+		t.Errorf("Create = %v, want errRecordOversized", err)
+	}
+	if got, _ := os.ReadFile(kas); string(got) != kasBody {
+		t.Errorf("KAS file after a refused save = %q, want it untouched", got)
+	}
+}
+
+// A provider save, removal or import refused for an oversized record keeps the stored organization sign-in.
+func TestLoad_AnOversizedRecordKeepsTheOrganizationSignIn(t *testing.T) {
+	record := `{"version":1,"servers":[],"pad":"` + strings.Repeat("x", recordMaxBytes) + `"}`
+	dir, kas := seedStoreDir(t, record, `{"mcpServers":{}}`)
+	s := openSeeded(t, dir, kas)
+	deleted := 0
+	s.SetIdentityProviderChange(func() GrantChange { deleted++; return fakeGrant{} })
+
+	if _, err := s.putIdentityProvider(t.Context(), acme()); !errors.Is(err, errRecordOversized) {
+		t.Errorf("putIdentityProvider = %v, want errRecordOversized", err)
+	}
+	if err := s.deleteIdentityProvider(t.Context()); !errors.Is(err, errRecordOversized) {
+		t.Errorf("deleteIdentityProvider = %v, want errRecordOversized", err)
+	}
+	if _, err := s.importServers(t.Context(), &importRequest{identityProvider: acme()}); !errors.Is(err, errRecordOversized) {
+		t.Errorf("importServers = %v, want errRecordOversized", err)
+	}
+	if deleted != 0 {
+		t.Errorf("the stored sign-in was deleted %d times, want none", deleted)
+	}
+}
+
+// A save whose KAS rendering would pass the cap, with KAS's own keys filling the file, is refused before marotte's
+// record is written: a crash between the two writes must never leave a record the next boot cannot render.
+func TestPersist_RendersKASBeforeTheRecordWrite(t *testing.T) {
+	s, kas := newIsolatedStore(t)
+	if _, err := s.Create(t.Context(), &Server{Transport: TransportStdio, Name: "first", Command: "c", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	doc := readKAS(t, kas)
+	cur, _ := json.Marshal(doc)
+	pad := kasFileMaxBytes - len(cur) - 64
+	doc["foreign"] = json.RawMessage(strconv.Quote(strings.Repeat("f", pad)))
+	data, _ := json.Marshal(doc)
+	if err := os.WriteFile(kas, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = s.Create(t.Context(), &Server{Transport: TransportStdio, Name: "second", Command: "c", Args: []string{strings.Repeat("a", argMax)}, Enabled: true})
+
+	if !errors.Is(err, errRecordTooLarge) {
+		t.Fatalf("Create = %v, want errRecordTooLarge", err)
+	}
+	if after, err := os.Stat(s.path); err != nil || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("the record was rewritten before the KAS rendering was checked: %v", err)
+	}
+}
+
+// A save whose record would pass the read cap is refused before either file changes.
+func TestPersist_RefusesARecordOverTheReadCap(t *testing.T) {
+	s, kas := newIsolatedStore(t)
+	args := make([]string, maxArgs)
+	for i := range args {
+		args[i] = strings.Repeat("a", argMax)
+	}
+	var err error
+	created := 0
+	for i := 0; err == nil && i < recordMaxBytes/(maxArgs*argMax)+2; i++ {
+		_, err = s.Create(t.Context(), &Server{Transport: TransportStdio, Name: fmt.Sprintf("s%d", i), Command: "c", Args: args, Enabled: true})
+		if err == nil {
+			created++
+		}
+	}
+	if !errors.Is(err, errRecordTooLarge) {
+		t.Fatalf("Create past the cap = %v, want errRecordTooLarge", err)
+	}
+	if names, _ := listBody(t, s); len(names) != created {
+		t.Errorf("servers = %d, want the %d saved before the refusal", len(names), created)
+	}
+	if info, err := os.Stat(kas); err != nil || info.Size() > kasFileMaxBytes {
+		t.Errorf("KAS file = %v (%v), want it within its cap", info, err)
+	}
+	reopened, err := New(t.Context(), filepath.Dir(filepath.Dir(kas)), nil, withKASConfigPath(kas))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names, _ := listBody(t, reopened); len(names) != created {
+		t.Errorf("servers after a restart = %d, want %d", len(names), created)
 	}
 }

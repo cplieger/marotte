@@ -613,8 +613,6 @@ func (reg *mcpRegistry) recordFor(s *translate.MCPServerReport, configured map[s
 		state = mcpStateDisabled
 	}
 	rec := prov.record(s.Name, state)
-	// No AuthorizationURL: a failed entry's URL belongs to an attempt whose listener KAS already closed, so only a
-	// Sign in can complete.
 	rec.Error, rec.Enterprise = s.Error, s.Enterprise
 	rec.Tools, rec.Prompts, rec.Resources, rec.ResourceTemplates = s.Tools, s.Prompts, s.Resources, s.ResourceTemplates
 	rec.IgnoredFields = s.IgnoredFields

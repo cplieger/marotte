@@ -365,7 +365,7 @@ func waitDrivesSettled(t *testing.T, h *Runtime) {
 func retryDuringTheScan(t *testing.T, kas *purgedRun, retryErr *error) func(context.Context, *Runtime) {
 	t.Helper()
 	return func(ctx context.Context, h *Runtime) {
-		_, *retryErr = h.runs.retry(kas.attempt(t, ctx), kas.id, failedAffordance(h, kas.id))
+		_, *retryErr = h.runs.retry(kas.attempt(t, ctx), kas.id, failedAffordance(h, kas.id), h.runs.retrySends.at(kas.id))
 		waitDrivesSettled(t, h)
 	}
 }
@@ -647,30 +647,29 @@ func TestPurgeFinishedRuns_KeepsARunWhoseRetryWasRefused(t *testing.T) {
 }
 
 // retryAttempts retries kas's run once, or with overlap twice: the second attempt starts while the first waits
-// unanswered, and KAS refuses it with kas's refusal; the first's deadline passes once the second waits on the run. It
-// returns every attempt's error, first first, once all have ended and marotte's registry of unsettled writes has
-// settled them.
+// unanswered and waits on the recipe lock the first holds through its verb (lockRetryRecipe), so its verb goes out once
+// the first's deadline passes, and KAS refuses it with kas's refusal. It returns every attempt's error, first first,
+// once all have ended and marotte's registry of unsettled writes has settled them.
 func retryAttempts(ctx context.Context, t *testing.T, h *Runtime, rig *deleteRig, kas *purgedRun, overlap bool) []error {
 	t.Helper()
 	if !overlap {
-		_, err := h.runs.retry(ctx, kas.id, failedAffordance(h, kas.id))
+		_, err := h.runs.retry(ctx, kas.id, failedAffordance(h, kas.id), h.runs.retrySends.at(kas.id))
 		waitDrivesSettled(t, h)
 		return []error{err}
 	}
 	fctx, expire := expiringContext(t, ctx)
 	first := make(chan error, 1)
 	go func() {
-		_, err := h.runs.retry(fctx, kas.id, failedAffordance(h, kas.id))
+		_, err := h.runs.retry(fctx, kas.id, failedAffordance(h, kas.id), h.runs.retrySends.at(kas.id))
 		first <- err
 	}()
 	waitFor(t, func() bool { return len(rig.of(methodKiroWorkflowRetry)) > 0 })
 	rig.of(methodKiroWorkflowRetry)[0].bridge.setRefuseAfterCall(methodKiroWorkflowRetry, kas.refusal)
 	second := make(chan error, 1)
 	go func() {
-		_, err := h.runs.retry(ctx, kas.id, failedAffordance(h, kas.id))
+		_, err := h.runs.retry(ctx, kas.id, failedAffordance(h, kas.id), h.runs.retrySends.at(kas.id))
 		second <- err
 	}()
-	waitFor(t, func() bool { return ownerTurnUsers(h, kas.id) == 2 })
 	expire()
 	errs := []error{<-first, <-second}
 	waitDrivesSettled(t, h)
@@ -772,7 +771,7 @@ func TestPurgeFinishedRuns_ARetryDuringTheDeleteIsRefused(t *testing.T) {
 			return
 		}
 		tried = true
-		_, retryErr = h.runs.retry(t.Context(), "wf_1", failedAffordance(h, "wf_1"))
+		_, retryErr = h.runs.retry(t.Context(), "wf_1", failedAffordance(h, "wf_1"), h.runs.retrySends.at("wf_1"))
 	}, nil, 0)
 	arm()
 
