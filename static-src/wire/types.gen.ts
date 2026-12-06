@@ -30,7 +30,7 @@ export type DenialBasis = "unparseable" | "cedar-unavailable" | "not-loaded" | "
 
 export type EngineState = "starting" | "ready" | "restarting" | "down";
 
-export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended";
+export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "tool_ran" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended";
 
 export type ErrorCode = "recovery_failed" | "bridge_start_failed" | "prompt_failed" | "agent_not_found" | "agent_config_error" | "rate_limit" | "switch_failed" | "compaction_failed" | "mode_not_applied" | "supervised_not_applied" | "memory_not_loaded" | "model_not_served" | "auth_token_unavailable" | "tangent_merge_failed" | "effort_default_not_saved";
 
@@ -1771,6 +1771,7 @@ export interface EntryToolCall {
   output?: string;
   card_title?: string;
   tool_name?: string;
+  tool_id?: string;
   agent_subtask_id?: string;
   workflow_id?: string;
   terminal_id?: string;
@@ -1793,8 +1794,17 @@ export interface EntryToolCall {
   output_bytes?: number;
   has_full?: boolean;
   declined?: boolean;
+  printed?: boolean;
   /** ClassifierApproved, ClassifierNote, CardTitle and Loaded are ToolCall's. */
   classifier_approved?: boolean;
+}
+
+/**
+ * EntryToolRan records that a frame showed its call reach TerminalID, so no hook refused the call; it draws nothing
+ * and is filed at most once per (turn, call) (Settlement.Settle).
+ */
+export interface EntryToolRan {
+  terminal_id: string;
 }
 
 /**
@@ -1810,6 +1820,8 @@ export interface EntryToolResult {
   interaction?: ToolInteraction;
   /** Job is ToolCall's. A result whose job has no End sealed the call while the job ran on. */
   job?: BackgroundJob;
+  /** HookRefusal is set on a call a hook refused, recorded when the result is filed. */
+  hook_refusal?: HookRefusal;
   /**
    * Truncated is what the STORE dropped to bound this result on disk, nil when it
    * fit; OutputBytes and HasFull mark the served PREVIEW, as on EntryToolCall.
@@ -1841,8 +1853,15 @@ export interface EntryToolResult {
   output_bytes?: number;
   has_full?: boolean;
   declined?: boolean;
+  /** Printed is ToolCall's. */
+  printed?: boolean;
   /** ClassifierApproved and ClassifierNote are ToolCall's. */
   classifier_approved?: boolean;
+  /**
+   * Provisional marks a close's aborted result for a call still in flight (ClosedResult), which the engine's own
+   * result for the call replaces (Settlement).
+   */
+  provisional?: boolean;
 }
 
 /**
@@ -2301,6 +2320,16 @@ export interface Hit {
   segments: SegmentKind[];
   /** Turn is the 1-based session-absolute ordinal (turn_open's n), for marking the rail beyond the window. */
   turn: number;
+}
+
+/**
+ * HookRefusal is a tool call a hook refused, read off kiro-cli's intercept text: the wire names no hook
+ * (kirodotdev/Kiro#11369, #12284), so Hook is what the hook's own message says it is. The refusal's full text is
+ * the call's own output, which the card shows as it shows any output.
+ */
+export interface HookRefusal {
+  /** Hook names the refusing hook from its message's first line, empty when the hook gave no reason. */
+  hook?: string;
 }
 
 /**
@@ -5387,6 +5416,8 @@ export interface ToolCall {
    * could name one the transcript distinguishes, else empty. Fixed at the create frame.
    */
   tool_name?: string;
+  /** ToolID is the tool id the engine stamped on the create (`_meta.kiro.toolId`), whatever the transcript draws. */
+  tool_id?: string;
   /**
    * AgentSubtaskID is _meta.kiro.agentSubtaskId on a subagent's tool_call; it links
    * the card to its nested deltas, which carry the same id.
@@ -5448,6 +5479,8 @@ export interface ToolCall {
   interaction?: ToolInteraction;
   /** Job is set once kiro-cli moved the call into a background job; one-way. */
   job?: BackgroundJob;
+  /** HookRefusal is the result's: a hook refused this call. */
+  hook_refusal?: HookRefusal;
   /** Truncated is what the STORE dropped to bound this call on disk, nil when it fit. */
   truncated?: ToolTruncation;
   input?: unknown;
@@ -5483,6 +5516,11 @@ export interface ToolCall {
    * The reason is the tool's own Output.
    */
   declined?: boolean;
+  /**
+   * Printed says Output held more than whitespace before a bound cut it, so a hook whose one word the cut dropped
+   * still reads as one that printed. Set only with a cut; one-way.
+   */
+  printed?: boolean;
   /**
    * ClassifierApproved is _meta.kiro.trustClassifierApproved: Kiro's safety check let the call
    * run with no ask. One-way.

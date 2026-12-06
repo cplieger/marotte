@@ -5,7 +5,7 @@
 import { callIDOfToolResult } from "./entry-ids.js";
 import { askBucket, type AskBucket } from "./interaction.js";
 import { defaultFailureReason, severityOf } from "./turn-severity.js";
-import { hookCounted, hookStatusShown } from "./hook-fold.js";
+import { hookRenders, hookStatusShown } from "./hook-fold.js";
 import { isWakingRow } from "./waking-rows.js";
 import { turnRevision } from "./turn-revision.js";
 import type {
@@ -232,6 +232,7 @@ export function turnIsDrawn(t: TurnState): boolean {
       e.kind === "turn_wake" ||
       e.kind === "run_named" ||
       e.kind === "tool_result" ||
+      e.kind === "tool_ran" ||
       e.kind === "turn_close" ||
       e.kind === "step_graded" ||
       e.kind === "reconciled" ||
@@ -494,7 +495,7 @@ export function turnLedger(t: Turn): TurnLedger {
 
 function countCall(led: TurnLedger, call: EntryToolCall): void {
   // A steering box is KAS loading documents, not a tool the agent called; the close's list counts it.
-  if (call.kind === "steering" || (call.kind === "hook" && !hookCounted(call, hookStatusShown()))) {
+  if (call.kind === "steering" || (call.kind === "hook" && !hookRenders(call, hookStatusShown()))) {
     return;
   }
   led.kindCounts[call.kind] = (led.kindCounts[call.kind] ?? 0) + 1;

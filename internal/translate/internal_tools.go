@@ -3,6 +3,7 @@ package translate
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -20,56 +21,59 @@ func isInternalTool(toolID string) bool {
 // settles (an engine death) lingers.
 const maxInternalCalls = 64
 
-// internalCalls holds the ids of the internal calls whose create was dropped, with the chat each
-// arrived on, so their settle is recognised before it can reach a turn.
+// internalCalls holds the internal calls whose create was dropped, each by its chat and id, so their settle is
+// recognised before it can reach a turn. A call id is the engine's per session, so two chats can hold the same one.
 type internalCalls struct {
-	by    map[string]marotte.ChatID
-	order []string
+	by    map[internalCall]struct{}
+	order []internalCall
 	mu    sync.Mutex
 }
 
-func (c *internalCalls) add(id string, chatID marotte.ChatID) {
+type internalCall struct {
+	chatID marotte.ChatID
+	id     string
+}
+
+func (c *internalCalls) add(chatID marotte.ChatID, id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.by == nil {
-		c.by = make(map[string]marotte.ChatID)
+		c.by = make(map[internalCall]struct{})
 	}
-	if _, ok := c.by[id]; ok {
+	k := internalCall{chatID, id}
+	if _, ok := c.by[k]; ok {
 		return
 	}
 	if len(c.order) == maxInternalCalls {
 		delete(c.by, c.order[0])
 		c.order = c.order[1:]
 	}
-	c.by[id] = chatID
-	c.order = append(c.order, id)
+	c.by[k] = struct{}{}
+	c.order = append(c.order, k)
 }
 
-func (c *internalCalls) holds(id string) bool {
+// holds reports whether chatID's session announced the internal call id.
+func (c *internalCalls) holds(chatID marotte.ChatID, id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, ok := c.by[id]
+	_, ok := c.by[internalCall{chatID, id}]
 	return ok
 }
 
-func (c *internalCalls) take(id string) {
+func (c *internalCalls) take(chatID marotte.ChatID, id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, ok := c.by[id]; !ok {
+	k := internalCall{chatID, id}
+	if _, ok := c.by[k]; !ok {
 		return
 	}
-	delete(c.by, id)
-	for i, held := range c.order {
-		if held == id {
-			c.order = append(c.order[:i], c.order[i+1:]...)
-			break
-		}
-	}
+	delete(c.by, k)
+	c.order = slices.DeleteFunc(c.order, func(held internalCall) bool { return held == k })
 }
 
 // settleInternalCall takes the settled call and tells the reader its outcome when it is worth telling.
 func (t *Translator) settleInternalCall(ctx context.Context, chatID marotte.ChatID, tu *acpToolCallUpdateWire) {
-	t.internalCalls.take(tu.ToolCallID)
+	t.internalCalls.take(chatID, tu.ToolCallID)
 	n, ok := cloudConfigNotice(tu)
 	if !ok {
 		return

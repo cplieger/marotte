@@ -582,6 +582,7 @@
       "status": "pending",
       "card_title": "Load skill: release-notes",
       "tool_name": "disclose_context",
+      "tool_id": "disclose_context",
       "input": {
         "name": "release-notes"
       },
@@ -597,6 +598,7 @@
       "status": "pending",
       "card_title": "Load steering: code-style",
       "tool_name": "disclose_context",
+      "tool_id": "disclose_context",
       "input": {
         "name": "code-style"
       },
@@ -612,6 +614,7 @@
       "status": "pending",
       "card_title": "Loaded skill: sync-clones",
       "tool_name": "disclose_context",
+      "tool_id": "disclose_context",
       "input": {
         "id": "skill::sync-clones"
       },
@@ -635,6 +638,7 @@
       "status": "pending",
       "card_title": "Loaded steering: git-commits",
       "tool_name": "disclose_context",
+      "tool_id": "disclose_context",
       "input": {
         "id": "steering::git-commits"
       },

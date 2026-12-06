@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
 	"github.com/cplieger/marotte/internal/turnlog"
@@ -32,6 +33,9 @@ type turnAccess interface {
 	// turn_close, minting a closed event carrier on an empty log. The carrier's
 	// turn_open and turn_close, when it minted one, come back for the announcement.
 	AppendBetweenTurns(ctx context.Context, chatID marotte.ChatID, e *marotte.Entry) ([]*marotte.Entry, error)
+	// AppendLate files a chat's tool_result that no open turn holds, with call for a hook-refused call kiro-cli
+	// never announced, in the chat's turn holding the call (chat.EntryLog.AppendLate); it answers what it filed.
+	AppendLate(ctx context.Context, chatID marotte.ChatID, late *chat.LateResult) ([]*marotte.Entry, error)
 }
 
 // RunStep names the step a run-log turn opens for: NodePath is its workflow.PathKey.
@@ -66,10 +70,13 @@ type RunAppender interface {
 	// RunOpenTurn returns the step path's open turn without opening one, for a read that
 	// must never start a turn.
 	RunOpenTurn(runID, nodePath string) (*turnlog.Turn, bool)
-	// RunAppendAfterClosed files an entry after the turn_close of the path's newest
-	// closed turn, the run log's between-turns rule, and announces it: a tool_result
-	// titled from the call it joins in that turn.
+	// RunAppendAfterClosed files a non-tool entry after the turn_close of the path's newest
+	// closed turn, the run log's between-turns rule, and announces it.
 	RunAppendAfterClosed(ctx context.Context, runID, nodePath string, e *marotte.Entry) error
+	// RunAppendLate files a step's tool_result that no open turn of the path holds, with call for a hook-refused
+	// call kiro-cli never announced, in the path's turn holding the call (chat.EntryLog.AppendLate), and announces
+	// what it filed.
+	RunAppendLate(ctx context.Context, runID, nodePath string, late *chat.LateResult) error
 	// RunMeter folds a step's turn_completion into its open turn's aggregate; false
 	// when the path has no open turn, which the caller logs at Debug.
 	RunMeter(runID, nodePath string, credits, elapsedMs float64) bool

@@ -86,8 +86,10 @@ type acpKiroBlock struct {
 	// Without them the replay projection fabricates ids and dates all history to now.
 	MessageID string `json:"messageId"`
 	Timestamp string `json:"timestamp"`
-	// TurnID is KAS's turn on a content frame, which a replay can send ahead of that turn's turn_start.
-	TurnID string `json:"turnId"`
+	// TurnID and ExecutionID name a replayed frame's KAS turn (turnId, else executionId); a live frame carries
+	// neither (kiro-cli 3.8.0).
+	TurnID      string `json:"turnId"`
+	ExecutionID string `json:"executionId"`
 	// Source marks the whole steering CHANNEL (progress rows, step notices, boundaries). The
 	// replay builder stamps it here, not on the update object.
 	Source string `json:"source"`
@@ -233,14 +235,13 @@ func (b *acpKiroBlock) UnmarshalJSON(data []byte) error {
 	}
 	// `preview` repeats the checkpoint URIs plus both file bodies: noise on every write.
 	// `replay` is already read on ACPSessionUpdateBase's own kiro block, its single owner.
-	// `executionId` names the frame's turn, as `turnId` does.
 	// `toolOrigin` names who provides the called tool; a deferred MCP call reads "default".
 	// `agentMode` rides only replayed frames; the chat's mode comes from its configuration state.
 	// `steeringClearedIds` lists read steers too, so it cannot mark a steer unread.
 	// `elicitation` repeats the _kiro/mcp/elicitation request that follows its tool_call_update.
 	// `callerLabel` is marotte's own prompt key echoed back; the turn's sender is PromptCommand.Caller.
 	censusMeta("_meta.kiro", data, reflect.TypeFor[acpKiroBlockShadow](),
-		"preview", "replay", "executionId", "toolOrigin", "agentMode", "steeringClearedIds",
+		"preview", "replay", "toolOrigin", "agentMode", "steeringClearedIds",
 		"elicitation", "callerLabel")
 	return nil
 }

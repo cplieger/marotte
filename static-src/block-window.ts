@@ -3,7 +3,7 @@
 
 import { MessageRun, callIDOfToolResult, toolResultID } from "./entry-ids.js";
 import { bodyMemo } from "./body-memo.js";
-import { hookRenders, hookStatusShown } from "./hook-fold.js";
+import { hookRenders, hookStatusShown, settledHookFacts } from "./hook-fold.js";
 import { isInternalToolTitle } from "./tool-schema.js";
 import { isWakingRow } from "./waking-rows.js";
 import type { Entry, EntryToolResult } from "./types.js";
@@ -45,8 +45,11 @@ export const STEP_BUDGET: TurnCost = {
   toolCalls: STEP_RESIDENT_TOOL_CALLS,
 };
 
-/** A turn's `tool_result` entries that carry a workflow id, keyed by their OWN entry id. */
-export type RunResults = ReadonlyMap<string, string>;
+/** A turn's `tool_result` entries that carry a workflow id, keyed by their OWN entry id, and those a hook refused. */
+export interface RunResults {
+  readonly runs: ReadonlyMap<string, string>;
+  readonly refused: ReadonlySet<string>;
+}
 
 const DEFAULT_BUDGET: TurnCost = {
   entries: RESIDENT_ENTRIES,
@@ -87,8 +90,8 @@ export function turnSpan(t: Turn): number {
 /**
  * Whether this view renders anything AT THIS ENTRY'S OWN POSITION; the budget and the price
  * must answer identically. `lane` is the VIEW's root; `folds` is that lane's `turnFolds`.
- * `turn_open`, `turn_close`, `tool_result`, `turn_bind`, `turn_wake`, `run_named`, `reconciled` and a
- * sub-agent's `model_fallback` render elsewhere or nowhere.
+ * `turn_open`, `turn_close`, `tool_result`, `tool_ran`, `turn_bind`, `turn_wake`, `run_named`, `reconciled`
+ * and a sub-agent's `model_fallback` render elsewhere or nowhere.
  */
 export function entryRenders(e: Entry, lane: string, folds: TurnFolds): boolean {
   if (e.kind === "steer") {
@@ -113,6 +116,7 @@ export function entryRenders(e: Entry, lane: string, folds: TurnFolds): boolean 
     case "run_named":
     case "tool_result":
     case "reconciled":
+    case "tool_ran":
     case "steer_delivered":
     case "steer_cleared":
       return false;
@@ -137,15 +141,7 @@ function hookCallRenders(e: Entry, folds: TurnFolds): boolean {
   if (call?.kind !== "hook") {
     return true;
   }
-  const result = folds.hookResults.get(e.id);
-  return hookRenders(
-    {
-      status: result?.status ?? call.status,
-      output: result?.output ?? call.output,
-      hook_trigger: call.hook_trigger,
-    },
-    hookStatusShown(),
-  );
+  return hookRenders(settledHookFacts(call, folds.hookResults.get(e.id)), hookStatusShown());
 }
 
 /** The one entry of each folding kind that renders in a lane, by `seq`, -1 for none: the FIRST
@@ -299,17 +295,21 @@ const results = bodyMemo<RunResults>();
 
 function resultsOfBody(body: readonly Entry[]): RunResults {
   return results(body, "", () => {
-    const out = new Map<string, string>();
+    const runs = new Map<string, string>();
+    const refused = new Set<string>();
     for (const e of body) {
-      if (e.kind !== "tool_result") {
+      const res = e.kind === "tool_result" ? payloadOf(e, "tool_result") : undefined;
+      if (res === undefined) {
         continue;
       }
-      const runID = payloadOf(e, "tool_result")?.workflow_id ?? "";
-      if (runID !== "") {
-        out.set(e.id, runID);
+      if ((res.workflow_id ?? "") !== "") {
+        runs.set(e.id, res.workflow_id ?? "");
+      }
+      if (res.hook_refusal !== undefined) {
+        refused.add(e.id);
       }
     }
-    return out;
+    return { runs, refused };
   });
 }
 
@@ -319,7 +319,13 @@ function resultsOfBody(body: readonly Entry[]): RunResults {
  */
 export function effectiveRunID(e: Entry, results: RunResults): string {
   const own = payloadOf(e, "tool_call")?.workflow_id ?? "";
-  return own !== "" ? own : (results.get(toolResultID(e.id)) ?? "");
+  return own !== "" ? own : (results.runs.get(toolResultID(e.id)) ?? "");
+}
+
+/** Whether a hook refused the `tool_call` entry `e`: it started no run and no delegate, so it hosts no box and owns no
+ *  run card, and mounts as the ordinary card that shows the refusal. */
+export function isHookRefused(e: Entry, results: RunResults): boolean {
+  return results.refused.has(toolResultID(e.id));
 }
 
 /** The `tool_call` entry hosting a run's card, and the turn holding that entry. */
@@ -371,7 +377,7 @@ function runMentionsOf(body: readonly Entry[], lane: string): ReadonlyMap<string
   const out = new Map<string, string>();
   for (const e of body) {
     const call = (e.lane ?? "") === lane ? payloadOf(e, "tool_call") : undefined;
-    if (call === undefined || isInternalToolTitle(call.title)) {
+    if (call === undefined || isInternalToolTitle(call.title) || isHookRefused(e, results)) {
       continue;
     }
     const runID = effectiveRunID(e, results);

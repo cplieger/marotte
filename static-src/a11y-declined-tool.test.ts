@@ -82,6 +82,7 @@ describe("a11y: declined tool aria-expanded", () => {
         ts: 0,
       },
       "c-a11y",
+      "t1",
     );
 
     // The refusal branch auto-expands the details, which must keep aria-expanded and the

@@ -4,7 +4,12 @@
 
 import type { ToolStatus, ToolDiff, TextSpan, ToolCall } from "./types.js";
 import type { ToolDenial, ToolDisclosed, ToolInteraction, ToolOffload } from "./types.js";
-import type { BackgroundJob, LoadedResource, MCPToolIdentity } from "./wire/types.gen.js";
+import type {
+  BackgroundJob,
+  HookRefusal,
+  LoadedResource,
+  MCPToolIdentity,
+} from "./wire/types.gen.js";
 import { jobPaintStatus } from "./job-state.js";
 
 export interface BuildToolCardOpts {
@@ -41,6 +46,8 @@ export interface BuildToolCardOpts {
   /** The tool RAN CORRECTLY AND REFUSED; `status` stays `completed` and the reason is
    *  the tool's own `output`. */
   declined?: boolean;
+  /** The hook that refused the call, read off its result by the server. */
+  hookRefusal?: HookRefusal | undefined;
   /** Kiro's safety check let the call run with no ask. */
   classifierApproved?: boolean;
   /** Why Kiro's safety check handed the call to a person. */
@@ -56,6 +63,8 @@ export interface BuildToolCardOpts {
   outputBytes?: number;
   /** Which chat to fetch the bulk from; absent for a workflow step's card. */
   chatID?: string;
+  /** The turn holding the call, which the bulk is addressed by with the chat. */
+  turnID?: string;
   /** Build the details region ALREADY OPEN, restoring the reader's state across a
    *  re-mount; its only input is that state. A region opened by an EVENT goes through
    *  `expandToolDetails`, which animates. Never set by `toolCardOptsFor`. */
@@ -83,7 +92,12 @@ function toolNameOf(tc: ToolCall): string {
 /** The `BuildToolCardOpts` a domain tool call describes. Guarded assignments, not a
  *  spread, because `exactOptionalPropertyTypes` refuses `undefined` for an optional
  *  property. `chatID` is `""` for work no chat owns (a parentless run's step). */
-export function toolCardOptsFor(tc: ToolCall, live: boolean, chatID = ""): BuildToolCardOpts {
+export function toolCardOptsFor(
+  tc: ToolCall,
+  live: boolean,
+  chatID = "",
+  turnID = "",
+): BuildToolCardOpts {
   const opts: BuildToolCardOpts = {
     id: tc.id,
     title: tc.card_title ?? tc.title,
@@ -96,6 +110,9 @@ export function toolCardOptsFor(tc: ToolCall, live: boolean, chatID = ""): Build
   }
   if (chatID !== "") {
     opts.chatID = chatID;
+  }
+  if (turnID !== "") {
+    opts.turnID = turnID;
   }
   const toolName = toolNameOf(tc);
   if (toolName !== "") {
@@ -140,6 +157,9 @@ export function toolCardOptsFor(tc: ToolCall, live: boolean, chatID = ""): Build
   }
   if (tc.declined === true) {
     opts.declined = true;
+  }
+  if (tc.hook_refusal !== undefined) {
+    opts.hookRefusal = tc.hook_refusal;
   }
   if (tc.classifier_approved === true) {
     opts.classifierApproved = true;

@@ -44,7 +44,16 @@ var ErrClosed = errors.New("turnlog: turn is closed")
 // Sink persists a sealed entry: it assigns Seq and Ts, writes the line and
 // reports a write failure.
 type Sink interface {
+	// Append files e, or answers marotte.ErrSettled when the log's settlement refused it.
 	Append(ctx context.Context, e *marotte.Entry) error
+	// NoteRan files that a frame showed call callID of turn reach terminalID as a tool_ran entry, nil when the
+	// settlement holds it already.
+	NoteRan(ctx context.Context, turn, callID, terminalID string) (*marotte.Entry, error)
+	// Ran reports whether any frame showed call callID of turn reached a terminal (marotte.Settlement.Ran).
+	Ran(turn, callID string) bool
+	// Owner is the log's turn a frame for callID belongs to, final when that turn's call holds its engine result
+	// (marotte.Settlement.Owner).
+	Owner(callID string) (turn string, final, ok bool)
 }
 
 // Sealed is one entry a step froze, with the steer carry that seal released into it (Delta,
@@ -195,6 +204,40 @@ func (t *Turn) OpenCallFor(callID string) (OpenCall, bool) {
 		return OpenCall{}, false
 	}
 	return *c, true
+}
+
+// NoteRan files that a frame showed call callID reach terminalID: this turn's own call, else its owner's unsettled
+// call (Sink.Owner), else a call this turn has not announced yet; a call final in its owner takes none. It answers
+// the tool_ran it filed, if any.
+func (t *Turn) NoteRan(ctx context.Context, callID, terminalID string) ([]Sealed, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	turn := t.id
+	if _, open := t.calls[callID]; !open {
+		owner, final, known := t.sink.Owner(callID)
+		switch {
+		case known && final:
+			// Filed here, the evidence would make this turn the call's owner and its next result file on it.
+			return nil, nil
+		case known:
+			turn = owner
+		}
+	}
+	e, err := t.sink.NoteRan(ctx, turn, callID, terminalID)
+	if e == nil {
+		return nil, err
+	}
+	return []Sealed{{Entry: e}}, err
+}
+
+// Ran reports whether any frame showed call callID of this turn reached a terminal, so no hook refused it.
+func (t *Turn) Ran(callID string) bool {
+	return t.sink.Ran(t.id, callID)
+}
+
+// CallOwner is the log's turn a frame for callID belongs to (Sink.Owner).
+func (t *Turn) CallOwner(callID string) (turn string, final, ok bool) {
+	return t.sink.Owner(callID)
 }
 
 // HasCallSince reports an unsettled tool call whose tool_call entry was stamped at
@@ -453,7 +496,16 @@ func (t *Turn) toolCall(ctx context.Context, key string, call *marotte.EntryTool
 	if appended != nil {
 		t.trackCall(call.ID, key, call, appended.Ts)
 	}
-	return sealed, err
+	return sealed, settledIsFiled(err)
+}
+
+// settledIsFiled is a log's refusal of a create or result the settlement already holds, which files nothing and
+// fails nothing.
+func settledIsFiled(err error) error {
+	if errors.Is(err, marotte.ErrSettled) {
+		return nil
+	}
+	return err
 }
 
 // SteeringLoaded appends a steering box in lane key under a minted steering id. It is neither
@@ -495,6 +547,23 @@ func (t *Turn) Invocation(ctx context.Context, issuerLane, delegateID string, ca
 func (t *Turn) ToolResult(ctx context.Context, updateLane, callID string, res *marotte.EntryToolResult) ([]Sealed, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.toolResult(ctx, updateLane, callID, res)
+}
+
+// RefusedCall appends a call a hook refused before any create announced it, then its result, under one lock so a
+// close cannot abort the call between them. The log's settlement files each half at most once.
+func (t *Turn) RefusedCall(ctx context.Context, key string, call *marotte.EntryToolCall, res *marotte.EntryToolResult) ([]Sealed, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	sealed, err := t.toolCall(ctx, key, call)
+	if err != nil {
+		return sealed, err
+	}
+	more, err := t.toolResult(ctx, key, call.ID, res)
+	return append(sealed, more...), err
+}
+
+func (t *Turn) toolResult(ctx context.Context, updateLane, callID string, res *marotte.EntryToolResult) ([]Sealed, error) {
 	key := updateLane
 	var call *marotte.EntryToolCall
 	if c, known := t.calls[callID]; known {
@@ -505,14 +574,18 @@ func (t *Turn) ToolResult(ctx context.Context, updateLane, callID string, res *m
 		key = c.Lane
 		call = &c.Created
 	}
+	filed := false
 	sealed, err := t.laned(ctx, key, marotte.EntryKindToolResult, marotte.ToolResultID(callID), t.agg.facts.WithInteraction(callID, res), func(*marotte.Entry) {
-		t.settleCall(callID)
+		filed = true
 	})
-	if err == nil && len(sealed) > 0 {
+	if filed || errors.Is(err, marotte.ErrSettled) {
+		t.settleCall(callID)
+	}
+	if filed {
 		// laned's own entry is its last seal.
 		sealed[len(sealed)-1].Call = call
 	}
-	return sealed, err
+	return sealed, settledIsFiled(err)
 }
 
 // SteerAck appends the acknowledgement the marker filter stripped out of a chunk,
@@ -727,18 +800,18 @@ func (t *Turn) Close(ctx context.Context, c marotte.TurnConclusion) ([]Sealed, e
 	}
 	for _, id := range slices.Clone(t.callOrder) {
 		open := t.calls[id]
-		// Appended settled (a hook's card): an aborted result would overwrite its outcome.
-		if open.Call.Status.Terminal() {
+		res := t.agg.facts.WithInteraction(id, closedResult(open))
+		s, aerr := t.append(ctx, open.Lane, marotte.EntryKindToolResult, marotte.ToolResultID(id), res, "")
+		if errors.Is(aerr, marotte.ErrSettled) {
 			t.settleCall(id)
 			continue
 		}
-		res := t.agg.facts.WithInteraction(id, closedResult(open))
-		s, aerr := t.append(ctx, open.Lane, marotte.EntryKindToolResult, marotte.ToolResultID(id), res, "")
 		if aerr != nil {
+			// The call stays held, so a retried close still aborts it.
 			return sealed, aerr
 		}
-		s.Call = &open.Created
 		t.settleCall(id)
+		s.Call = &open.Created
 		sealed = append(sealed, s)
 	}
 	c = c.WithContent(t.emitted)
@@ -936,22 +1009,14 @@ func (t *Turn) trackCall(id, key string, call *marotte.EntryToolCall, ts int64) 
 	t.callOrder = append(t.callOrder, id)
 }
 
-// closedResult is a close's result for a call still in flight: aborted, with the fields of the fold its card
-// title reads, so a reload titles the card as the live one was (marotte.SettledToolCall). A running job's
-// call returned to the model already, so it is sealed completed with its whole fold and the job mark.
+// closedResult is a close's result for a call still in flight (marotte.ClosedResult) with the input an update
+// revised, so a reload titles the card as the live one was (marotte.SettledToolCall).
 func closedResult(open *OpenCall) *marotte.EntryToolResult {
-	res := &marotte.EntryToolResult{
-		Title: open.Call.Title, Kind: open.Call.Kind, Status: marotte.ToolAborted, Disclosed: open.Call.Disclosed,
-	}
-	if open.Call.Job != nil {
-		r := marotte.EntryToolResultOf(&open.Call)
-		r.Status = marotte.ToolCompleted
-		res = &r
-	}
+	res := marotte.ClosedResult(&open.Call)
 	if !bytes.Equal(open.Call.Input, open.Created.Input) {
 		res.Input = open.Call.Input
 	}
-	return res
+	return &res
 }
 
 func (t *Turn) settleCall(id string) {

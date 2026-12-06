@@ -1233,7 +1233,7 @@ describe("a delegate card's status follows its invocation CALL", () => {
     const r = render([callEntry("t", 1, call)]);
     const head = cardOf(r).querySelector(".subagent-header") as HTMLElement;
     expect(head.getAttribute("aria-label")).toContain("running");
-    const sig = ensureToolCallSig(CHAT_ID, "tool-sub-A", call);
+    const sig = ensureToolCallSig(CHAT_ID, r.turnID, "tool-sub-A", call);
     sig.value = { ...call, status: "failed" };
     expect(head.getAttribute("aria-label")).toContain("failed");
   });
@@ -1246,7 +1246,7 @@ describe("a delegate card's status follows its invocation CALL", () => {
     });
     const r = render([callEntry("t", 1, call)]);
     const head = cardOf(r).querySelector(".subagent-header") as HTMLElement;
-    const sig = ensureToolCallSig(CHAT_ID, "tool-sub-A", call);
+    const sig = ensureToolCallSig(CHAT_ID, r.turnID, "tool-sub-A", call);
     sig.value = { ...call, status: "failed", delegate_stop: "max_turn_requests" };
     expect(head.getAttribute("aria-label")).toMatch(/failed, stopped at its turn limit$/);
   });

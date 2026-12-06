@@ -1,5 +1,5 @@
-// The rest of a `has_full` tool call (GET /api/chats/{id}/tools/{toolCallID}), memoised per CALL:
-// one call can be on screen twice. A BULK IS IMMUTABLE (`HasFull` is set only on persisted
+// The rest of a `has_full` tool call (GET /api/chats/{id}/tools/{toolCallID}?turn={turn}), memoised per CALL of a
+// turn: one call can be on screen twice, and a call id can recur in another turn. A BULK IS IMMUTABLE (`HasFull` is set only on persisted
 // messages), so there is no invalidation and must not be one; the cache needs only a BOUND.
 
 import { apiGetTyped } from "./api-client.js";
@@ -39,8 +39,8 @@ interface Entry {
 const held = new Map<string, Entry>();
 let retained = 0;
 
-function key(chatID: string, toolCallID: string): string {
-  return `${chatID}\u0000${toolCallID}`;
+function key(chatID: string, turnID: string, toolCallID: string): string {
+  return `${chatID}\u0000${turnID}\u0000${toolCallID}`;
 }
 
 function costOf(bulk: ToolBulk): number {
@@ -95,13 +95,17 @@ function settle(k: string, entry: Entry, d: ToolCallBulk | null): ToolBulk | nul
   return bulk;
 }
 
-/** Fetch one tool call's whole output, style spans and diffs. `null` when unknown to the server or
+/** Fetch one turn's tool call's whole output, style spans and diffs. `null` when unknown to the server or
  *  failed: the held preview is the fallback. A failure is not retained, so a re-open retries. */
-export function toolCallBulk(chatID: string, toolCallID: string): Promise<ToolBulk | null> {
-  if (!isSegment(chatID) || !isSegment(toolCallID)) {
+export function toolCallBulk(
+  chatID: string,
+  turnID: string,
+  toolCallID: string,
+): Promise<ToolBulk | null> {
+  if (!isSegment(chatID) || !isSegment(toolCallID) || turnID === "") {
     return Promise.resolve(null);
   }
-  const k = key(chatID, toolCallID);
+  const k = key(chatID, turnID, toolCallID);
   const hit = held.get(k);
   if (hit !== undefined) {
     held.delete(k);
@@ -110,13 +114,17 @@ export function toolCallBulk(chatID: string, toolCallID: string): Promise<ToolBu
   }
   const entry: Entry = {
     cost: undefined,
-    promise: apiGetTyped(
-      `/api/chats/${seg(chatID)}/tools/${seg(toolCallID)}`,
-      decodeToolCallBulk,
-    ).then((d) => settle(k, entry, d)),
+    promise: apiGetTyped(toolCallBulkPath(chatID, turnID, toolCallID), decodeToolCallBulk).then(
+      (d) => settle(k, entry, d),
+    ),
   };
   held.set(k, entry);
   return entry.promise;
+}
+
+/** The bulk route for one turn's tool call; the caller checks both ids are segments. */
+export function toolCallBulkPath(chatID: string, turnID: string, toolCallID: string): string {
+  return `/api/chats/${seg(chatID)}/tools/${seg(toolCallID)}?turn=${encodeURIComponent(turnID)}`;
 }
 
 /** Drop every held bulk. Test seam: the cache is module state, so a file's cases

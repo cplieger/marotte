@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
 	"github.com/cplieger/marotte/internal/runlease"
@@ -197,13 +198,13 @@ func (rs *Runs) gradeAttention(l *runlease.Lease, nodePath string, c *stepClose,
 	default:
 		return
 	}
-	var chat marotte.ChatID
+	var launcher marotte.ChatID
 	if c := marotte.ChatID(l.ChatID); c != "" && !marotte.IsRunHostChat(c) {
-		chat = c
+		launcher = c
 	}
 	in := &attnGradeOf{
 		grade:    &attnGrade{kind: kind, turnID: c.turn, sessionID: sessionID, refusal: c.refusal},
-		chat:     chat,
+		chat:     launcher,
 		name:     rs.leasedRunName(l),
 		nodePath: nodePath,
 		ended:    runEnded,
@@ -322,7 +323,7 @@ func (rs *Runs) RunFoldTarget(ctx context.Context, step *translate.RunStep, chat
 	if t := rs.log.turn(step.RunID, step.NodePath); t != nil {
 		return t, true
 	}
-	if rs.log.hasClosed(step.RunID, step.NodePath) {
+	if rs.log.hasClosed(ctx, step.RunID, step.NodePath) {
 		return nil, false
 	}
 	t, opened, err := rs.log.open(ctx, step, chatID)
@@ -345,20 +346,40 @@ func (rs *Runs) RunOpenTurn(runID, nodePath string) (*turnlog.Turn, bool) {
 	return t, t != nil
 }
 
-// RunAppendAfterClosed files an entry after the path's newest closed turn and announces it, a tool_result titled from
-// the call that turn's close aborted; no closed turn is an error.
+// RunAppendAfterClosed files an entry after the path's newest closed turn and announces it; a tool_result goes
+// through RunAppendLate. No closed turn is an error.
 func (rs *Runs) RunAppendAfterClosed(ctx context.Context, runID, nodePath string, e *marotte.Entry) error {
+	if e.Kind == marotte.EntryKindToolResult {
+		return rs.RunAppendLate(ctx, runID, nodePath, &chat.LateResult{Result: e})
+	}
 	if rs.log == nil {
 		return errRunLogRemoved
 	}
-	filed, call, err := rs.log.appendAfterClosed(ctx, runID, nodePath, e)
+	filed, err := rs.log.appendAfterClosed(ctx, runID, nodePath, e)
 	if err != nil {
 		return err
 	}
 	if !filed {
 		return errRunNoClosedTurn
 	}
-	translate.PublishSealed(ctx, rs.bus, "", runID, []turnlog.Sealed{{Entry: e, Call: call}})
+	translate.PublishSealed(ctx, rs.bus, "", runID, []turnlog.Sealed{{Entry: e}})
+	return nil
+}
+
+// RunAppendLate files a step's late tool_result, with call for a hook-refused call kiro-cli never announced
+// (runLog.appendLate), and announces what it filed; a path with no turn is an error.
+func (rs *Runs) RunAppendLate(ctx context.Context, runID, nodePath string, late *chat.LateResult) error {
+	if rs.log == nil {
+		return errRunLogRemoved
+	}
+	sealed, ok, err := rs.log.appendLate(ctx, runID, nodePath, late)
+	translate.PublishSealed(ctx, rs.bus, "", runID, sealed)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errRunNoClosedTurn
+	}
 	return nil
 }
 

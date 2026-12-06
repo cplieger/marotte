@@ -276,7 +276,7 @@ describe("the signals the window minted", () => {
     openTurn(chatID, turnOpen("t1"));
     appendEntry(chatID, toolCallEntry("t1", 1, "call-1"));
     openEntry(chatID, { turn: "t1", id: "open-1", lane: "", kind: "text", text: "x", n: 1 });
-    ensureToolCallSig(chatID, "call-1", { id: "call-1" } as ToolCall);
+    ensureToolCallSig(chatID, "t1", "call-1", { id: "call-1" } as ToolCall);
     expect(entryTextSig("t1", "open-1")).toBeDefined();
     expect(laneSigs.get(laneKey("t1", ""))).toBeDefined();
   }
@@ -286,7 +286,7 @@ describe("the signals the window minted", () => {
     evictChatMessages("c1");
     expect(entryTextSig("t1", "open-1")).toBeUndefined();
     expect(laneSigs.get(laneKey("t1", ""))).toBeUndefined();
-    expect(peekToolCallSig("c1", "call-1")).toBeUndefined();
+    expect(peekToolCallSig("c1", "t1", "call-1")).toBeUndefined();
   });
 
   it("removeChat clears them too, without waiting for a render pass", () => {
@@ -294,7 +294,7 @@ describe("the signals the window minted", () => {
     removeChat("c1");
     expect(entryTextSig("t1", "open-1")).toBeUndefined();
     expect(laneSigs.get(laneKey("t1", ""))).toBeUndefined();
-    expect(peekToolCallSig("c1", "call-1")).toBeUndefined();
+    expect(peekToolCallSig("c1", "t1", "call-1")).toBeUndefined();
   });
 
   it("clearing one chat's signals leaves a sibling chat's alone", () => {
@@ -302,13 +302,13 @@ describe("the signals the window minted", () => {
     openTurn("c1", turnOpen("t1"));
     openTurn("c2", turnOpen("t2"));
     laneSig("t2", "");
-    ensureToolCallSig("c2", "call-2", { id: "call-2" } as ToolCall);
+    ensureToolCallSig("c2", "t1", "call-2", { id: "call-2" } as ToolCall);
 
     evictChatMessages("c1");
 
     expect(laneSigs.get(laneKey("t1", ""))).toBeUndefined();
     expect(laneSigs.get(laneKey("t2", ""))).toBeDefined();
-    expect(peekToolCallSig("c2", "call-2")).toBeDefined();
+    expect(peekToolCallSig("c2", "t1", "call-2")).toBeDefined();
   });
 });
 

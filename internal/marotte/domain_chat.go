@@ -90,6 +90,8 @@ type ToolCall struct {
 	// ToolName is the built-in tool's id (`update_workflow`, `web_search`) when the translator
 	// could name one the transcript distinguishes, else empty. Fixed at the create frame.
 	ToolName string `json:"tool_name,omitempty"`
+	// ToolID is the tool id the engine stamped on the create (`_meta.kiro.toolId`), whatever the transcript draws.
+	ToolID string `json:"tool_id,omitempty"`
 	// AgentSubtaskID is _meta.kiro.agentSubtaskId on a subagent's tool_call; it links
 	// the card to its nested deltas, which carry the same id.
 	AgentSubtaskID string `json:"agent_subtask_id,omitempty"`
@@ -131,6 +133,8 @@ type ToolCall struct {
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is set once kiro-cli moved the call into a background job; one-way.
 	Job *BackgroundJob `json:"job,omitempty"`
+	// HookRefusal is the result's: a hook refused this call.
+	HookRefusal *HookRefusal `json:"hook_refusal,omitempty"`
 	// Truncated is what the STORE dropped to bound this call on disk, nil when it fit.
 	Truncated *ToolTruncation  `json:"truncated,omitempty"`
 	Input     json.RawMessage  `json:"input,omitempty"`
@@ -156,6 +160,9 @@ type ToolCall struct {
 	// whether a call is over (`isToolDone`, the ToolFailed gates) must read it as over.
 	// The reason is the tool's own Output.
 	Declined bool `json:"declined,omitempty"`
+	// Printed says Output held more than whitespace before a bound cut it, so a hook whose one word the cut dropped
+	// still reads as one that printed. Set only with a cut; one-way.
+	Printed bool `json:"printed,omitempty"`
 	// ClassifierApproved is _meta.kiro.trustClassifierApproved: Kiro's safety check let the call
 	// run with no ask. One-way.
 	ClassifierApproved bool `json:"classifier_approved,omitempty"`

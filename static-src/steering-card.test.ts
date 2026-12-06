@@ -242,7 +242,7 @@ describe("a steering box", () => {
     const body = render(threeDocs, true);
     const box = onlyBox(body);
     const payload = threeDocs("x")[1]?.payload as EntryToolCall;
-    applyToolCallUpdate(box as HTMLDivElement, payload, CHAT_ID);
+    applyToolCallUpdate(box as HTMLDivElement, payload, CHAT_ID, "t1");
     expect(box.querySelectorAll("button.steering-doc")).toHaveLength(1);
     expect(box.querySelector(".tool-title")?.textContent).toBe(TITLE);
   });

@@ -120,6 +120,7 @@ func TestLateStepResult_TheRunAppenderAnnouncesIt(t *testing.T) {
 	path := []string{"wf_1", "build"}
 	attr := FrameAttribution{Step: true, RunID: "wf_1", NodePath: workflow.PathKey(path)}
 	deps.RunNodeStart(t.Context(), &RunStep{RunID: attr.RunID, NodePath: attr.NodePath}, "c1")
+	announceStepCall(t, tr, attr, "tc-late")
 	deps.RunNodeComplete(t.Context(), attr.RunID, path, "completed", "")
 
 	tr.HandleToolCallUpdate(t.Context(), "c1", mustJSON(t, map[string]any{"toolCallId": "tc-late", "status": "completed"}), attr)

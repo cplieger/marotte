@@ -377,6 +377,7 @@ function plantRunningCommand(): void {
       ts: 0,
     },
     "c1",
+    "t1",
   );
   shownSettingsSignal.value = shown;
   groupBody(shell).appendChild(card);

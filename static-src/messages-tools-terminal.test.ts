@@ -10,8 +10,12 @@ vi.mock("./store-signals.js", () => ({
   // The module drops a card's signal by key on release and dispose, so an `undefined` `clear` throws in teardown.
   toolCallSigs: { clear: vi.fn() },
   // Real key composition: an `undefined` key would collapse every registry entry onto one.
-  toolCallSigKey: vi.fn((chatID: string, toolID: string) => `${chatID}\u0000${toolID}`),
-  ensureToolCallSig: vi.fn((_chat: string, _id: string, tc: unknown) => ({ value: tc })),
+  toolCallSigKey: vi.fn(
+    (chatID: string, turnID: string, toolID: string) => `${chatID}\u0000${turnID}\u0000${toolID}`,
+  ),
+  ensureToolCallSig: vi.fn((_chat: string, _turn: string, _id: string, tc: unknown) => ({
+    value: tc,
+  })),
   // Present-but-undefined so real-ESM linking succeeds; no path under test calls these.
   peekToolCallSig: undefined,
   entryTextSigs: undefined,
@@ -59,6 +63,7 @@ vi.mock("./tool-card.js", () => ({
   syncSilenceMarker: vi.fn(),
   syncOffloadLink: vi.fn(),
   syncInteractionFact: vi.fn(),
+  syncHookRefusal: vi.fn(),
   adoptDenial: vi.fn(),
   syncClassifierMarks: vi.fn(),
 }));
@@ -77,7 +82,7 @@ const parkedCards = new Set<HTMLElement>();
 initToolViewCallbacks({ isCardParked: (card) => parkedCards.has(card) });
 
 /** The mount every card here uses; the chat id is part of the per-tool signal key. */
-const mount = (tc: ToolCall): HTMLDivElement => mountToolCallCard("c-terminal", tc);
+const mount = (tc: ToolCall): HTMLDivElement => mountToolCallCard("c-terminal", "t1", tc);
 
 /** A minimal ToolCall, cast at the boundary: only `terminal_id` and `output` matter here. */
 function toolCall(over: Record<string, unknown>): ToolCall {
@@ -136,7 +141,7 @@ describe("a completion snapshot supersedes the hold", () => {
     const card = mount(tc);
     expect(pre(card)).toBe("a\n");
     // The link arrives on every later update, so the discard must be permanent.
-    applyToolCallUpdate(card, tc, "c-terminal");
+    applyToolCallUpdate(card, tc, "c-terminal", "t1");
     expect(pre(card)).toBe("a\n");
   });
 
@@ -186,6 +191,7 @@ describe("a settled call's opening lines reach a card that was parked", () => {
       liveCard,
       toolCall({ id: "tc-p", terminal_id: "term-p", status: "completed" }),
       "c-terminal",
+      "t1",
     );
     expect(pre(liveCard)).toBe("opening\n");
     expect(pre(parkedCard)).toBe("");
@@ -205,6 +211,7 @@ describe("a settled call's opening lines reach a card that was parked", () => {
       liveCard,
       toolCall({ id: "tc-p", terminal_id: "term-p", status: "completed" }),
       "c-terminal",
+      "t1",
     );
     parkedCards.delete(parkedCard);
     applyToolCallUpdate(
@@ -216,6 +223,7 @@ describe("a settled call's opening lines reach a card that was parked", () => {
         output: "opening\nall\n",
       }),
       "c-terminal",
+      "t1",
     );
     drainParkedTerminals("c-terminal", view);
     expect(pre(parkedCard)).toBe("opening\nall\n");
@@ -245,7 +253,7 @@ describe("only an in-flight card is a terminal's live sink", () => {
     const tc = toolCall({ id: "tc-e", terminal_id: "term-z" });
     const card = mount(tc);
     appendTerminalChunk("term-z", "one\n", [], 0);
-    applyToolCallUpdate(card, { ...tc, status: "completed" }, "c-terminal");
+    applyToolCallUpdate(card, { ...tc, status: "completed" }, "c-terminal", "t1");
     appendTerminalChunk("term-z", "two\n", [], 4);
     expect(pre(card)).toBe("one\n");
   });

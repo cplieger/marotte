@@ -158,6 +158,7 @@ import type {
   EntryThinking,
   EntryToolCall,
   EntryToolResult,
+  EntryToolRan,
   EntryTurnBind,
   EntryTurnWake,
   EntryRunNamed,
@@ -189,6 +190,7 @@ export interface EntryPayload {
   thinking: EntryThinking;
   tool_call: EntryToolCall;
   tool_result: EntryToolResult;
+  tool_ran: EntryToolRan;
   steer: EntrySteer;
   steer_ack: EntrySteerAck;
   steer_delivered: EntrySteerDelivered;

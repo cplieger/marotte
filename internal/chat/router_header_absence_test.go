@@ -16,7 +16,7 @@ func logRoutes(turn string) []struct{ name, path string } {
 		{"range", "/turns/" + turn},
 		{"rail", "/turns"},
 		{"search", "/search?q=thing"},
-		{"tool call", "/tools/call-1"},
+		{"tool call", "/tools/call-1?turn=" + turn},
 	}
 }
 

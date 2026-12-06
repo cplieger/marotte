@@ -365,10 +365,10 @@ describe("removeChat", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1")));
-    ensureToolCallSig("a", "c1", toolCall("c1"));
-    expect(peekToolCallSig("a", "c1")).toBeDefined();
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1"));
+    expect(peekToolCallSig("a", "t1", "c1")).toBeDefined();
     removeChat("a");
-    expect(peekToolCallSig("a", "c1")).toBeUndefined();
+    expect(peekToolCallSig("a", "t1", "c1")).toBeUndefined();
   });
 
   it("re-derives the active session ONCE when the active chat goes", () => {
@@ -546,13 +546,13 @@ describe("appendEntry", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
-    ensureToolCallSig("a", "c1", toolCall("c1"));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1"));
     appendEntry(
       "a",
       sealed(turn, 2, "tool_result", toolResult({ output: "done" }), { id: "c1:result" }),
     );
-    expect(peekToolCallSig("a", "c1")?.status).toBe("completed");
-    expect(peekToolCallSig("a", "c1")?.output).toBe("done");
+    expect(peekToolCallSig("a", "t1", "c1")?.status).toBe("completed");
+    expect(peekToolCallSig("a", "t1", "c1")?.output).toBe("done");
   });
 
   it("bumps the lane signal for the entry's own lane", () => {
@@ -1603,9 +1603,9 @@ describe("evictChatMessages", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
-    ensureToolCallSig("a", "c1", toolCall("c1"));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1"));
     evictChatMessages("a");
-    expect(peekToolCallSig("a", "c1")).toBeUndefined();
+    expect(peekToolCallSig("a", "t1", "c1")).toBeUndefined();
   });
 
   it("is a no-op for a chat it does not hold", () => {
@@ -1795,14 +1795,14 @@ describe("applyToolProgress", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
-    ensureToolCallSig("a", "c1", toolCall("c1"));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1"));
     const next = applyToolProgress("a", turn, {
       turn,
       tool_call_id: "c1",
       output_delta: "hello",
     });
     expect(next?.output).toBe("hello");
-    expect(peekToolCallSig("a", "c1")?.output).toBe("hello");
+    expect(peekToolCallSig("a", "t1", "c1")?.output).toBe("hello");
   });
 
   it("reads the call off the entry when no signal has been minted yet", () => {
@@ -1810,6 +1810,28 @@ describe("applyToolProgress", () => {
     const turn = openTurnIn("a", "t1");
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
     expect(applyToolProgress("a", turn, { turn, tool_call_id: "c1", title: "x" })?.title).toBe("x");
+  });
+
+  it("leaves a call the turn's result settled as the result left it", () => {
+    resetStore("a");
+    const turn = openTurnIn("a", "t1");
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
+    appendEntry(
+      "a",
+      sealed(
+        turn,
+        2,
+        "tool_result",
+        toolResult({ status: "failed", hook_refusal: { hook: "g" } }),
+        {
+          id: "c1:result",
+        },
+      ),
+    );
+    const settled = ensureToolCallSig("a", "t1", "c1", { ...toolCall("c1"), status: "failed" });
+    const shown = applyToolProgress("a", turn, { turn, tool_call_id: "c1", status: "in_progress" });
+    expect(shown?.status).toBe("failed");
+    expect(settled.peek().status).toBe("failed");
   });
 
   it("answers undefined for a call this window does not hold, which is the handler's own gap signal", () => {
@@ -1830,9 +1852,9 @@ describe("republishWindowToolCalls", () => {
       "a",
       sealed(turn, 1, "tool_call", toolCall("c1", { output: "full" }), { id: "c1" }),
     );
-    ensureToolCallSig("a", "c1", toolCall("c1", { output: "trunc" }));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1", { output: "trunc" }));
     republishWindowToolCalls("a", [turn]);
-    expect(peekToolCallSig("a", "c1")?.output).toBe("full");
+    expect(peekToolCallSig("a", "t1", "c1")?.output).toBe("full");
   });
 
   it("publishes a call's SETTLED value, which is its tool_result", () => {
@@ -1843,9 +1865,9 @@ describe("republishWindowToolCalls", () => {
       "a",
       sealed(turn, 2, "tool_result", toolResult({ output: "done" }), { id: "c1:result" }),
     );
-    ensureToolCallSig("a", "c1", toolCall("c1"));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1"));
     republishWindowToolCalls("a", [turn]);
-    expect(peekToolCallSig("a", "c1")?.status).toBe("completed");
+    expect(peekToolCallSig("a", "t1", "c1")?.status).toBe("completed");
   });
 
   it("publishes nothing at a card already showing what the fetch carries", () => {
@@ -1855,10 +1877,10 @@ describe("republishWindowToolCalls", () => {
       "a",
       sealed(turn, 1, "tool_call", toolCall("c1", { output: "same" }), { id: "c1" }),
     );
-    ensureToolCallSig("a", "c1", toolCall("c1", { output: "same" }));
-    const shown = peekToolCallSig("a", "c1");
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1", { output: "same" }));
+    const shown = peekToolCallSig("a", "t1", "c1");
     republishWindowToolCalls("a", [turn]);
-    expect(peekToolCallSig("a", "c1")).toBe(shown);
+    expect(peekToolCallSig("a", "t1", "c1")).toBe(shown);
   });
 
   it("publishes at a card whose only difference is the answered interaction", () => {
@@ -1873,11 +1895,12 @@ describe("republishWindowToolCalls", () => {
     const shown = { type: "tool_approval", outcome: "selected", choice: "allow_once" };
     ensureToolCallSig(
       "a",
+      "t1",
       "c1",
       settledToolCall(toolCall("c1"), toolResult({ interaction: shown })),
     );
     republishWindowToolCalls("a", [turn]);
-    expect(peekToolCallSig("a", "c1")?.interaction).toEqual(interaction);
+    expect(peekToolCallSig("a", "t1", "c1")?.interaction).toEqual(interaction);
   });
 
   it("mints no signal for a call nothing has mounted", () => {
@@ -1885,7 +1908,7 @@ describe("republishWindowToolCalls", () => {
     const turn = openTurnIn("a", "t1");
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
     republishWindowToolCalls("a", [turn]);
-    expect(toolCallSigs.get(toolCallSigKey("a", "c1"))).toBeUndefined();
+    expect(toolCallSigs.get(toolCallSigKey("a", "t1", "c1"))).toBeUndefined();
   });
 
   it("skips a turn the window does not hold", () => {

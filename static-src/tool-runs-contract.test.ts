@@ -1,7 +1,7 @@
 // The client half of the tool-run boundary oracle (internal/chat/testdata/tool_runs.json; the server half is
-// TestToolRunsContract_ServerHalf, through scanToolRuns). Read off the groups the production dispatcher mounts, in
-// the transcript, on each delegate's page and in a workflow run's step pane, so a boundary indexGroups draws and find's
-// filter does not fails here.
+// TestToolRunsContract_ServerHalf, which checks status_off_hook_rows through hiddenHookIDs). Read off the groups the
+// production dispatcher mounts, in the transcript, on each delegate's page and in a workflow run's step pane, so a
+// boundary indexGroups draws and find's filter does not fails here.
 
 import { describe, it, expect, afterEach } from "vitest";
 import fixtureRaw from "../internal/chat/testdata/tool_runs.json?raw";
