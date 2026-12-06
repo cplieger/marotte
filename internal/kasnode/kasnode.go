@@ -84,7 +84,7 @@ func launch(environ, args []string) (node string, argv, env []string, err error)
 		}
 		argv = append(argv, HeapLimitArg(mib))
 	}
-	argv = append(argv, "--import", compileCachePreload(cache, cache != "" && privateDir(cache, os.Geteuid())))
+	argv = append(argv, "--import", compileCachePreload(cache))
 	env = slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
 		return strings.HasPrefix(kv, LaunchVar+"=") || strings.HasPrefix(kv, NodePathVar+"=") ||
 			strings.HasPrefix(kv, HeapLimitVar+"=") || strings.HasPrefix(kv, CacheVar+"=")
@@ -128,18 +128,16 @@ func privateDir(dir string, euid int) bool {
 	return st.Mode&syscall.S_IFMT == syscall.S_IFDIR && int(st.Uid) == euid && st.Mode&0o022 == 0
 }
 
-// compileCachePreload is the `--import` module that turns on Node's compile cache in dir, or records it off.
-// module.enableCompileCache affects only the calling process, so nothing the engine spawns inherits the cache, and an
-// operator's NODE_COMPILE_CACHE or NODE_DISABLE_COMPILE_CACHE wins: the call answers ALREADY_ENABLED or DISABLED.
-func compileCachePreload(dir string, ok bool) string {
+// compileCachePreload is the `--import` module that turns on Node's compile cache in dir, the folder
+// PrepareCompileCache checked, or records it off when dir is empty. module.enableCompileCache affects only the calling
+// process, so nothing the engine spawns inherits the cache, and an operator's NODE_COMPILE_CACHE or
+// NODE_DISABLE_COMPILE_CACHE wins: the call answers ALREADY_ENABLED or DISABLED.
+func compileCachePreload(dir string) string {
 	// A JSON string is a JavaScript string literal.
 	quotedDir, _ := json.Marshal(dir)
 	quotedSymbol, _ := json.Marshal(compileCacheRecordSymbol)
-	src := fmt.Sprintf(`Reflect.set(globalThis, Symbol.for(%s), {kind: "refused", directory: %s});`, quotedSymbol, quotedDir)
-	if dir == "" {
-		src = fmt.Sprintf(`Reflect.set(globalThis, Symbol.for(%s), {kind: "unavailable"});`, quotedSymbol)
-	}
-	if ok {
+	src := fmt.Sprintf(`Reflect.set(globalThis, Symbol.for(%s), {kind: "unavailable"});`, quotedSymbol)
+	if dir != "" {
 		src = fmt.Sprintf(`import * as m from "node:module";
 const dir = %s;
 let rec = {kind: "unavailable"};

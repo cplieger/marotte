@@ -573,9 +573,7 @@ type Chat struct {
 	LastTurnEndedAt int64 `json:"last_turn_ended_at,omitempty"`
 	// RunVersion grows with every write of Run, across lives and restarts, so a page keeps the newest.
 	RunVersion uint64 `json:"run_version,omitempty"`
-	// ThinkingPicks counts the thinking choices written by a pick (PickThinking). A session open that replaces
-	// an unserved model compares it with the count read before the open: an unchanged count means no pick
-	// landed, so the choice was the old model's and is cleared.
+	// ThinkingPicks counts the thinking choices written by a pick (PickThinking).
 	ThinkingPicks uint64 `json:"thinking_picks,omitempty"`
 	// SessionCredits is KAS's running credit total for ACPSessionID (session_usage), overwritten;
 	// CreditOffset is the rest of Usage.Credits: retired sessions' totals, step spend and a model

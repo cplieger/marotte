@@ -147,35 +147,6 @@ func TestLaunch_SetsNoCompileCacheVariable(t *testing.T) {
 	}
 }
 
-func TestLaunch_RefusesAFolderOthersCanWrite(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		mode os.FileMode
-	}{{"group writable", 0o770}, {"other writable", 0o707}} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := cacheFolder(t)
-			if err := os.Chmod(dir, tc.mode); err != nil {
-				t.Fatal(err)
-			}
-			src := launchPreload(t, dir)
-			if !strings.Contains(src, `kind: "refused"`) || strings.Contains(src, "enableCompileCache") {
-				t.Errorf("preload = %q, want a refused record and no enableCompileCache call for a %#o folder", src, tc.mode)
-			}
-		})
-	}
-}
-
-func TestLaunch_RefusesASymlinkedFolder(t *testing.T) {
-	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(cacheFolder(t), link); err != nil {
-		t.Fatal(err)
-	}
-	src := launchPreload(t, link)
-	if !strings.Contains(src, `kind: "refused"`) || strings.Contains(src, "enableCompileCache") {
-		t.Errorf("preload = %q, want a refused record for a symlinked folder", src)
-	}
-}
-
 // The folder is named for the uid it must belong to, so a fake euid stands in for a folder another user created.
 // The cache folder is made only under an absolute state directory, and an existing one any other account can write
 // or that is a symlink keeps the cache off.

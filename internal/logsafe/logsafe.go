@@ -138,9 +138,10 @@ func Credentials(s string) string {
 	// would read a redacted line's string leaf again and can cut its closing quote and brace.
 	var b strings.Builder
 	var text strings.Builder
+	var open openSecret
 	for line := range strings.Lines(s) {
 		// A JSON line inside a secret's still-open bracketed value (`secret=[`) is part of that value, not a document.
-		if doc := strings.TrimSpace(line); isJSONDocument(doc) && !secretValueOpen(text.String()) {
+		if doc := strings.TrimSpace(line); isJSONDocument(doc) && open.depth == 0 {
 			if out, ok := redactJSON(doc); ok {
 				b.WriteString(redactText(text.String()))
 				text.Reset()
@@ -150,6 +151,7 @@ func Credentials(s string) string {
 			}
 		}
 		text.WriteString(line)
+		open.add(line)
 	}
 	b.WriteString(redactText(text.String()))
 	return b.String()
@@ -290,19 +292,38 @@ func redactNamedValues(s string) string {
 	return out
 }
 
-// secretValueOpen reports whether text ends inside a secret's bracketed value that has not closed yet.
-func secretValueOpen(text string) bool {
-	if !strings.ContainsAny(text, "[{") {
-		return false
-	}
-	_, open := scanNamedValues(text)
-	return open
+// openSecret follows a text run line by line and tells, as scanNamedValues over the whole run would, whether the run
+// ends inside a secret's bracketed value that has not closed. It reads each line once, so the check stays linear in
+// the run: every line but the run's last ends in a newline, which ends every quoted, bare and query value, every
+// quote inside a bracket and every name match, so the scan picks up at the line's start, or inside the open value at
+// the depth it reached.
+type openSecret struct {
+	depth int // the open value's bracket depth; 0 when no value is open
 }
 
-// scanNamedValues is redactNamedValues, also reporting whether the last redacted value is a bracket left open.
-func scanNamedValues(s string) (out string, open bool) {
+// add takes the next line of the run.
+func (o *openSecret) add(line string) {
+	if o.depth > 0 {
+		end, depth := bracketWalk(line, 0, o.depth)
+		if o.depth = depth; depth > 0 {
+			return
+		}
+		line = line[end:]
+	}
+	if !strings.ContainsAny(line, "[{") {
+		return
+	}
+	if _, at := scanNamedValues(line); at >= 0 {
+		_, o.depth = bracketWalk(line, at, 0)
+	}
+}
+
+// scanNamedValues is redactNamedValues, also reporting where the last redacted value starts when it is a bracket
+// left open, or -1.
+func scanNamedValues(s string) (out string, openAt int) {
 	var b strings.Builder
 	pos, done := 0, 0
+	openAt = -1
 	for pos < len(s) {
 		m := namedValuePattern.FindStringSubmatchIndex(s[pos:])
 		if m == nil {
@@ -319,14 +340,17 @@ func scanNamedValues(s string) (out string, open bool) {
 		}
 		b.WriteString(s[done:vStart])
 		b.WriteString(secretValue(name, s[vStart:vEnd]))
-		open = vEnd == len(s) && (s[vStart] == '[' || s[vStart] == '{') && !bracketCloses(s, vStart)
+		openAt = -1
+		if vEnd == len(s) && (s[vStart] == '[' || s[vStart] == '{') && !bracketCloses(s, vStart) {
+			openAt = vStart
+		}
 		done, pos = vEnd, next
 	}
 	if done == 0 {
-		return s, false
+		return s, -1
 	}
 	b.WriteString(s[done:])
-	return b.String(), open
+	return b.String(), openAt
 }
 
 // namedSpan is the value a name matched at start names, its separator sep ending at sepEnd; bare is a name with no
@@ -408,7 +432,13 @@ func bracketCloses(s string, i int) bool {
 }
 
 func bracketMatch(s string, i int) (end int, closed bool) {
-	depth := 0
+	end, depth := bracketWalk(s, i, 0)
+	return end, depth == 0
+}
+
+// bracketWalk walks s from i, which is a bracket or a line's start, with depth brackets already open, skipping quoted
+// text: it returns the index after the bracket that closes the last open one, or the text's end and the depth left.
+func bracketWalk(s string, i, depth int) (end, open int) {
 	var quote byte
 	for j := i; j < len(s); j++ {
 		c := s[j]
@@ -429,9 +459,9 @@ func bracketMatch(s string, i int) (end int, closed bool) {
 		case ']', '}':
 			depth--
 			if depth == 0 {
-				return j + 1, true
+				return j + 1, 0
 			}
 		}
 	}
-	return len(s), false
+	return len(s), depth
 }
