@@ -1470,10 +1470,11 @@ describe("deleting a closed chat from the History section", () => {
     stubSessions(null);
     await listed(entry("c-a", "Alpha"));
     unfold();
-    deleteFor("Alpha").click();
-    for (let i = 0; i < 10; i++) {
-      await settle();
-    }
+    const del = deleteFor("Alpha");
+    del.click();
+    // The read retries before it gives up: asserting earlier passes before a confirm could open,
+    // and leaves the row busy into the next case, whose Delete on it then does nothing.
+    await until(() => !del.hasAttribute("aria-busy"), "the delete to give up");
     expect(ask()).toBeNull();
     expect(deletes()).toHaveLength(0);
     expect(rowNames()).toEqual(["Alpha"]);
