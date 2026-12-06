@@ -168,26 +168,29 @@ describe("mounting", () => {
     expect(grantCalls()).toBe(1);
   });
 
-  it("hides the other preview without re-parenting it", async () => {
+  it("unloads the other preview at once and loads it fresh on return", async () => {
     showWebTab("/workspace/a/index.html");
     await flush();
     const a = wrappers()[0]!;
-    const aFrame = frames()[0];
     showWebTab("/workspace/b/index.html");
     await flush();
     expect(a.hidden).toBe(true);
     expect(a.parentElement).toBe(stage());
-    expect(a.querySelector("iframe")).toBe(aFrame);
+    expect(a.querySelector("iframe")).toBeNull();
+    expect(frames()).toHaveLength(1);
     expect(wrappers()[1]?.hidden).toBe(false);
+    showWebTab("/workspace/a/index.html");
+    await flush();
+    expect(grantCalls()).toBe(3);
+    expect(a.querySelector("iframe")?.getAttribute("src")).toBe("/preview/tok3/index.html");
+    expect(wrappers()[1]?.querySelector("iframe")).toBeNull();
   });
 
-  it("unloads a preview hidden for five minutes and loads it fresh on return", async () => {
+  it("unloads the preview on leaving the web view and loads it fresh on return", async () => {
     showWebTab("/workspace/demo/index.html");
     await flush();
     kind.value = "chat";
-    await vi.advanceTimersByTimeAsync(5 * 60_000 - 1000);
-    expect(frames()).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1000);
+    await flush();
     expect(frames()).toHaveLength(0);
     kind.value = "web";
     showWebTab("/workspace/demo/index.html");
@@ -196,7 +199,7 @@ describe("mounting", () => {
     expect(frames()[0]?.getAttribute("src")).toBe("/preview/tok2/index.html");
   });
 
-  it("unloads five minutes after leaving when the grant lands off-screen", async () => {
+  it("mounts nothing when the grant lands after leaving the web view", async () => {
     grants.hold = true;
     showWebTab("/workspace/demo/index.html");
     await flush();
@@ -204,12 +207,15 @@ describe("mounting", () => {
     await flush();
     grants.held.shift()?.();
     await flush();
-    expect(frames()).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(frames()).toHaveLength(0);
+    grants.hold = false;
+    kind.value = "web";
+    showWebTab("/workspace/demo/index.html");
+    await flush();
+    expect(frames()[0]?.getAttribute("src")).toBe("/preview/tok2/index.html");
   });
 
-  it("unloads five minutes after leaving when a Retry's grant lands off-screen", async () => {
+  it("mounts nothing when a Retry's grant lands after leaving the web view", async () => {
     grants.refuse = "the page could not be read";
     showWebTab("/workspace/demo/index.html");
     await flush();
@@ -221,18 +227,16 @@ describe("mounting", () => {
     await flush();
     grants.held.shift()?.();
     await flush();
-    expect(frames()).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(frames()).toHaveLength(0);
   });
 
-  it("keeps at most four frames mounted", async () => {
+  it("keeps only the shown preview's frame mounted", async () => {
     for (const name of ["a", "b", "c", "d", "e"]) {
       showWebTab(`/workspace/${name}/index.html`);
       await flush();
     }
-    expect(frames()).toHaveLength(4);
-    expect(wrappers()[0]?.querySelector("iframe")).toBeNull();
+    expect(frames()).toHaveLength(1);
+    expect(wrappers()[4]?.querySelector("iframe")).not.toBeNull();
   });
 
   it("removes the wrapper and stops polling on release", async () => {
@@ -362,7 +366,10 @@ describe("Open in browser", () => {
     await flush();
     expect(open().getAttribute("href")).toBe("/preview/tab/tok3/index.html");
     showWebTab("/workspace/a/index.html");
-    expect(open().getAttribute("href")).toBe("/preview/tab/tok2/index.html");
+    expect(open().hasAttribute("href")).toBe(false);
+    expect(open().getAttribute("aria-disabled")).toBe("true");
+    await flush();
+    expect(open().getAttribute("href")).toBe("/preview/tab/tok4/index.html");
   });
 
   it("keeps a hidden tab's late grant off the shown tab's link", async () => {
@@ -521,16 +528,18 @@ describe("live reload", () => {
     expect(grantCalls()).toBe(2);
   });
 
-  it("reloads a document whose folder changed while hidden before any poll read it", async () => {
+  it("loads the folder's current document on return after it changed while hidden", async () => {
     showWebTab("/workspace/demo/index.html");
     await flush();
     kind.value = "chat";
     await flush();
     stamps.next = st("s2");
+    grants.stamp = "s2";
     kind.value = "web";
     showWebTab("/workspace/demo/index.html");
-    await vi.advanceTimersByTimeAsync(0);
-    expect(grantCalls()).toBe(1);
+    await flush();
+    expect(grantCalls()).toBe(2);
+    await poll(st("s2"));
     await poll(st("s2"));
     expect(grantCalls()).toBe(2);
   });
