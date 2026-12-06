@@ -231,8 +231,9 @@ export function syncInteractionFact(
 
 /** Put the refusing hook's line on a refused card's claim row, rewritten in place, and give a claim-only card the
  *  details its output, the refusal's full text, opens in. Call it before the output lands. A launch's card holds
- *  @cplieger/ui's danger notice instead, `output` in full under the line, since a refused launch has no page of its
- *  own. A snapshot with no refusal removes it. */
+ *  @cplieger/ui's danger notice instead, the stored `output` as paragraphs under the line (the store's bound cuts a
+ *  long one in the middle, as for any output), since a refused launch has no page of its own. A snapshot with no
+ *  refusal removes it. */
 export function syncHookRefusal(
   card: HTMLElement,
   refusal: HookRefusal | undefined,
