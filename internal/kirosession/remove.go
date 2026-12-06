@@ -105,7 +105,13 @@ type RemoveOptions struct {
 	Budget int
 	// SettleBound: an unsettled checkpoint cleanup stops keeping a run whose end is before it. Zero never lets it go.
 	SettleBound R
+	// ScanComplete says Held came from a read of every chat. Without it a whole removal moves no step: the steps are
+	// journaled owed until a Settle reads every chat's holds; a trim answers ErrHoldsUnread.
+	ScanComplete bool
 }
+
+// ErrHoldsUnread refuses a trim whose Held did not come from a read of every chat.
+var ErrHoldsUnread = errors.New("kirosession: not every chat's holds were read")
 
 // RunRemoval is what one removal did.
 type RunRemoval struct {
@@ -120,6 +126,8 @@ type RunRemoval struct {
 	Foreign, Unproved int
 	// UnsettledCleanup: the checkpoint cleanup never settled and SettleBound let the run go anyway.
 	UnsettledCleanup bool
+	// Owed counts the steps an incomplete scan left for a Settle that reads every chat's holds.
+	Owed int
 }
 
 // runLoc is one directory holding a run's state; bucket is empty for <workDir>/.kiro/workflows.
@@ -167,8 +175,10 @@ func (r *Reaper) remove(workflowID string, endedBefore R, opts RemoveOptions, wh
 	if r.journal == nil {
 		return counts, fmt.Errorf("%w: no journal opened", ErrJournalUnread)
 	}
-	if !whole && validName(opts.Bucket) != nil {
-		return counts, fmt.Errorf("%w: a trim names its bucket, not %q", ErrBadName, opts.Bucket)
+	if !whole {
+		if terr := trimRefusal(opts); terr != nil {
+			return counts, terr
+		}
 	}
 	name, err := NewEntryName(workflowID)
 	if err != nil {
@@ -178,7 +188,7 @@ func (r *Reaper) remove(workflowID string, endedBefore R, opts RemoveOptions, wh
 		return counts, fmt.Errorf("%w: entry %s is registered", ErrRunOwned, name)
 	}
 	defer r.endSettle(name)
-	d := &decision{name: name, workflowID: workflowID, bucket: opts.Bucket, whole: whole}
+	d := &decision{name: name, workflowID: workflowID, bucket: opts.Bucket, whole: whole, deferSteps: whole && !opts.ScanComplete}
 	done, err := r.decide(d, owned, endedBefore, opts)
 	if opts.Floor != nil && !whole {
 		opts.Floor.Moved += done.Steps
@@ -188,6 +198,17 @@ func (r *Reaper) remove(workflowID string, endedBefore R, opts RemoveOptions, wh
 	}
 	done.Foreign, done.Unproved = counts.Foreign, counts.Unproved
 	return done, err
+}
+
+// trimRefusal refuses a trim with no valid bucket, or whose Held did not come from a read of every chat.
+func trimRefusal(opts RemoveOptions) error {
+	if validName(opts.Bucket) != nil {
+		return fmt.Errorf("%w: a trim names its bucket, not %q", ErrBadName, opts.Bucket)
+	}
+	if !opts.ScanComplete {
+		return ErrHoldsUnread
+	}
+	return nil
 }
 
 // decide claims every owned location, re-judges them under the claims and commits. Each claim stays where it

@@ -66,7 +66,7 @@ func TestDelete_ARemovedRunTearsDownWithNoEngineCall(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
@@ -112,7 +112,7 @@ func TestRunGet_ARemovedRunAnswers404(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
@@ -142,7 +142,7 @@ func TestRunGet_ARemovedRunTheEngineStillHoldsAnswers404(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
 	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
@@ -235,16 +235,19 @@ func TestDeleteHeld_RemovesAnUnsettledRunAtTheWindowsEnd(t *testing.T) {
 	}
 }
 
-// With a chat file unreadable, the delete still removes the run, keeping every session a readable chat names.
+// The chat that holds step sess_s1 is unreadable during the delete: the run is removed and no step moves. A Settle
+// with that chat still unread moves nothing; once it reads, sess_s1 survives and the other step goes.
 // Serial: it captures the process log.
-func TestDeleteHeld_IncompleteOwnerScanHoldsWhatItCanRead(t *testing.T) {
+func TestDeleteHeld_IncompleteOwnerScanLeavesTheSteps(t *testing.T) {
 	rec := capture.Default(t)
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(1), steps: []string{"sess_s1", "sess_s2"}})
 	cs := d.h.chatStore.(*testChatStore)
 	cs.seed(t, "c-held", func(c *marotte.Chat) { c.RecordSession("sess_s1") })
 	cs.ownerScan = func(_ context.Context, s chat.OwnerScan) chat.OwnerScan {
-		s.Complete = false
+		delete(s.Owners, "sess_s1")
+		delete(s.Read, "c-held")
+		s.Skipped, s.Complete = append(s.Skipped, "c-held"), false
 		return s
 	}
 
@@ -252,14 +255,27 @@ func TestDeleteHeld_IncompleteOwnerScanHoldsWhatItCanRead(t *testing.T) {
 		t.Fatalf("delete = %v", err)
 	}
 
-	if !d.runRemoved(t, "wf_1") || d.stepExists(t, "sess_s2") {
-		t.Error("the run or its unheld step is still on disk")
+	if !d.runRemoved(t, "wf_1") || !d.stepExists(t, "sess_s1") || !d.stepExists(t, "sess_s2") {
+		t.Fatalf("run removed %v, sess_s1 %v, sess_s2 %v: want the run gone and both steps kept",
+			d.runRemoved(t, "wf_1"), d.stepExists(t, "sess_s1"), d.stepExists(t, "sess_s2"))
 	}
-	if !d.stepExists(t, "sess_s1") {
-		t.Error("a step a readable chat holds was removed")
+	if !rec.Contains("run delete: the chat list could not all be read; the run is removed and its step logs wait for a complete read") {
+		t.Errorf("no WARN naming the deferred steps; messages: %v", rec.Messages())
 	}
-	if !rec.Contains("run delete: the chat list could not all be read") {
-		t.Errorf("no WARN naming the incomplete chat list; messages: %v", rec.Messages())
+	if _, err := d.h.runs.store.Settle(); err != nil {
+		t.Fatalf("Settle() with the chat unread = %v", err)
+	}
+	if !d.stepExists(t, "sess_s1") || !d.stepExists(t, "sess_s2") {
+		t.Fatal("a Settle that could not read every chat moved a step")
+	}
+
+	cs.ownerScan = nil
+	if _, err := d.h.runs.store.Settle(); err != nil {
+		t.Fatalf("Settle() with every chat read = %v", err)
+	}
+	if !d.stepExists(t, "sess_s1") || d.stepExists(t, "sess_s2") {
+		t.Errorf("sess_s1 %v, sess_s2 %v: want the held step kept and the other removed",
+			d.stepExists(t, "sess_s1"), d.stepExists(t, "sess_s2"))
 	}
 }
 

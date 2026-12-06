@@ -90,7 +90,7 @@ func TestStopChatRuns_AnUnansweredRunListStopsTheLiveRunsKASKeepsOnDisk(t *testi
 	writeKASRunState(t, sessionsDir, "wf_disk", marotte.RunStatusRunning, "sess_owner")
 	writeKASRunState(t, sessionsDir, "wf_done", marotte.RunStatusCompleted, "sess_owner")
 	writeKASRunState(t, sessionsDir, "wf_foreign", marotte.RunStatusRunning, "sess_x")
-	h, cs, br := newTestHub(WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir)))
+	h, cs, br := newTestHub(WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowCancel:  json.RawMessage(`{}`),

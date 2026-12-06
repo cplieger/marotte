@@ -36,7 +36,7 @@ func TestRunGet_AnAbsentOrRemovedRunAnswers404WithNoEngineCall(t *testing.T) {
 			d := newDiskRig(t)
 			if removed {
 				d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-				if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
+				if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
 					t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 				}
 			}
@@ -76,7 +76,7 @@ func TestRunGet_ARealCopyIsServed(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
 	d.write(t, diskRun{id: "wf_1", status: "paused", parent: "sess_host", ended: daysAgo(1)})
@@ -103,7 +103,7 @@ func TestRawInspect_ARemovedRunAsksNoEngine(t *testing.T) {
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
 	hangInspect(d)

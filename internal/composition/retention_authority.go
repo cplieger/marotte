@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/runlease"
 )
@@ -13,9 +14,10 @@ import (
 // attachRemovals opens the storage authority on the config dir and KIRO_HOME and attaches it, with the removal
 // journal, to the reaper, then settles every removal a previous process left open, before the first retention pass.
 // It holds only when this process claimed both roots in full; any failure leaves the reaper unattached, which
-// removes nothing and says so. stop ends the beats and closes what was opened; a second call does nothing.
+// removes nothing and says so. holds is kirosession.AttachOptions.Holds. stop ends the beats and closes what was
+// opened; a second call does nothing.
 func attachRemovals(ctx context.Context, roots *heldRoots, configDir, kiroHome string, r *kirosession.Reaper,
-	leases *runlease.Store,
+	leases *runlease.Store, holds func() ([]string, error),
 ) (stop func()) {
 	_, cfgHeld := roots.full[roleConfigDir]
 	_, homeHeld := roots.full[roleKiroHome]
@@ -26,7 +28,7 @@ func attachRemovals(ctx context.Context, roots *heldRoots, configDir, kiroHome s
 		slog.Warn("run retention: the storage authority could not be opened; removing nothing", "error", err)
 		return func() {}
 	}
-	opts := kirosession.AttachOptions{Refs: r.RunNamesParent}
+	opts := kirosession.AttachOptions{Refs: r.RunNamesParent, Holds: holds}
 	if leases != nil {
 		opts.ReleaseLease = func(workflowID string, startedAt time.Time) error {
 			return leases.ReleaseIf(context.WithoutCancel(ctx), workflowID, startedAt)
@@ -52,6 +54,14 @@ func attachRemovals(ctx context.Context, roots *heldRoots, configDir, kiroHome s
 		r.Detach()
 		a.Close()
 	})
+}
+
+// chatHolds answers the session ids every chat's chain names from a fresh scan of chats, refusing a partial one.
+func chatHolds(ctx context.Context, chats *chat.Store) func() ([]string, error) {
+	return func() ([]string, error) {
+		scan := chats.SessionOwners(ctx)
+		return scan.Holds()
+	}
 }
 
 // settleAtBoot works the removals a previous process left open; what it cannot finish stays open for the next pass.

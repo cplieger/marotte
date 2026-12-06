@@ -20,7 +20,7 @@ func TestTrimRunSteps_TrimMovesOnlyTheJudgedBucket(t *testing.T) {
 	}
 	r := testReaper(t, sessions, testWorkspace)
 
-	got, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "steps"})
+	got, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true, Bucket: "steps"})
 
 	if err != nil || got.Steps != 2 {
 		t.Fatalf("TrimRunSteps(steps) = %+v, %v; want the two folders of steps", got, err)
@@ -34,7 +34,7 @@ func TestTrimRunSteps_TrimMovesOnlyTheJudgedBucket(t *testing.T) {
 		}
 	}
 	setMtime(t, filepath.Join(runDir, runClaimName), time.Now().Add(-claimTTL-time.Second))
-	if got, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "b2"}); err != nil || got.Steps != 2 {
+	if got, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true, Bucket: "b2"}); err != nil || got.Steps != 2 {
 		t.Errorf("TrimRunSteps(b2) = %+v, %v; want b2's two folders", got, err)
 	}
 }
@@ -58,7 +58,7 @@ func TestTrimRunSteps_ARunOverItsBudgetMovesNothing(t *testing.T) {
 			makeSessionIn(t, sessions, "b2", "sess_s1", time.Hour, stepRecordIn(testWorkspace, "wf_a"))
 			r := testReaper(t, sessions, testWorkspace)
 
-			got, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "steps", Budget: tc.budget})
+			got, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true, Bucket: "steps", Budget: tc.budget})
 
 			if !errors.Is(err, tc.err) || got.Steps != tc.moved {
 				t.Fatalf("TrimRunSteps(Budget %d) = %+v, %v; want %d moved, error %v", tc.budget, got, err, tc.moved, tc.err)
@@ -107,7 +107,7 @@ func TestTrimRunSteps_StopsWhenItsClaimLapses(t *testing.T) {
 		return 0
 	})
 
-	got, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "steps"})
+	got, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true, Bucket: "steps"})
 
 	if !errors.Is(err, ErrRunOwned) || got.Steps != 1 {
 		t.Fatalf("TrimRunSteps() = %+v, %v; want the first folder trimmed, then ErrRunOwned", got, err)
@@ -141,7 +141,7 @@ func TestTrimRunSteps_AJudgementPastTheClaimBudgetMovesNothing(t *testing.T) {
 	}
 	t.Cleanup(func() { statState = statStamp })
 
-	got, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "steps"})
+	got, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true, Bucket: "steps"})
 
 	if !errors.Is(err, ErrRunOwned) || got.Steps != 0 {
 		t.Fatalf("TrimRunSteps() = %+v, %v; want ErrRunOwned with nothing moved after a parent scan past the budget", got, err)

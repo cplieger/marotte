@@ -13,9 +13,11 @@ import (
 func TestRemoveFinishedRun_LeavesAForeignRun(t *testing.T) {
 	type remover func(r *Reaper) (RunRemoval, error)
 	removers := map[string]remover{
-		"remove": func(r *Reaper) (RunRemoval, error) { return r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}) },
+		"remove": func(r *Reaper) (RunRemoval, error) {
+			return r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true})
+		},
 		"trim": func(r *Reaper) (RunRemoval, error) {
-			return r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "steps"})
+			return r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true, Bucket: "steps"})
 		},
 	}
 	cases := []struct {
@@ -139,7 +141,7 @@ func TestRemoveFinishedRun_JudgesEveryLocation(t *testing.T) {
 				})
 			}
 
-			got, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
+			got, err := testReaper(t, sessions, testWorkspace).RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true})
 
 			if tc.want == nil && err != nil || tc.want != nil && !errors.Is(err, tc.want) {
 				t.Fatalf("error = %v, want %v", err, tc.want)
@@ -181,7 +183,7 @@ func TestRemoveFinishedRun_AWorkspaceChangeUnderTheClaimRefuses(t *testing.T) {
 				}
 			}
 
-			_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
+			_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true})
 
 			if !errors.Is(err, ErrRunAmbiguous) {
 				t.Fatalf("error = %v, want ErrRunAmbiguous", err)

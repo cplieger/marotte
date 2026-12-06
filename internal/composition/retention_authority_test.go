@@ -60,8 +60,8 @@ func TestAttachRemovals_SettlesAnOpenRemovalAtBoot(t *testing.T) {
 	}
 
 	first := kirosession.New(sessions, work)
-	stop := attachRemovals(ctx, roots, cfg, home, first, leases)
-	if _, err := first.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
+	stop := attachRemovals(ctx, roots, cfg, home, first, leases, nil)
+	if _, err := first.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
 		stop()
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
@@ -77,7 +77,7 @@ func TestAttachRemovals_SettlesAnOpenRemovalAtBoot(t *testing.T) {
 	}
 
 	second := kirosession.New(sessions, work)
-	stop = attachRemovals(ctx, roots, cfg, home, second, leases)
+	stop = attachRemovals(ctx, roots, cfg, home, second, leases, nil)
 	defer stop()
 
 	if _, err := os.Stat(step); err == nil {

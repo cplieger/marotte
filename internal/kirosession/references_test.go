@@ -20,10 +20,10 @@ func TestRemoveFinishedRun_KeepsALauncherNamedThroughAJSONEscape(t *testing.T) {
 		run  func(r *Reaper) (RunRemoval, error)
 	}{
 		{name: "age removal", run: func(r *Reaper) (RunRemoval, error) {
-			return r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
+			return r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true})
 		}},
 		{name: "cost trim", run: func(r *Reaper) (RunRemoval, error) {
-			return r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "steps"})
+			return r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true, Bucket: "steps"})
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

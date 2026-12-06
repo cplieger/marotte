@@ -1046,7 +1046,7 @@ func TestChatTeardown_CloseKeepsSessionDeleteReapsIt(t *testing.T) {
 
 			cs := newTestChatStore()
 			h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs,
-				WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir)))
+				WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })
 
@@ -1083,7 +1083,7 @@ func TestChatTeardown_DeleteByChainReapsWithoutTheRecord(t *testing.T) {
 
 	cs := newTestChatStore()
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs,
-		WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir)))
+		WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 

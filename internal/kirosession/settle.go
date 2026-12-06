@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +56,9 @@ type Recovery struct {
 	Work map[string]*Dir
 	// Refs answers whether a chat or a run references a session; an error leaves the step owed.
 	Refs func(sessionID string) (bool, error)
+	// Holds answers every session id a chat's chain names, an error unless every chat was read; an owed step moves
+	// only on its answer, and nil leaves it owed.
+	Holds func() ([]string, error)
 	// Clock answers R_now, false while it cannot be computed; nil reads the Ledger's.
 	Clock func() (R, bool)
 	// ReleaseLease forgets a run's lease row only while it is the start the removal recorded.
@@ -64,7 +68,7 @@ type Recovery struct {
 }
 
 func (r *Reaper) attachRecovery(rc *Recovery) {
-	r.auth, r.journal, r.ledger, r.refs, r.clock = rc.Authority, rc.Journal, rc.Ledger, rc.Refs, rc.Clock
+	r.auth, r.journal, r.ledger, r.refs, r.holds, r.clock = rc.Authority, rc.Journal, rc.Ledger, rc.Refs, rc.Holds, rc.Clock
 	r.releaseLease, r.leaseStart = rc.ReleaseLease, rc.LeaseStart
 	if r.clock == nil && rc.Ledger != nil {
 		r.clock = rc.Ledger.Clock
@@ -162,9 +166,13 @@ type settler struct {
 	bumped map[string]uint64
 	// synced names the objects whose move this settler saw land with both parents synced.
 	synced map[int]bool
+	// chatHolds is the Holds answer an owed step of this entry read, read once; holdsErr its error.
+	chatHolds map[string]struct{}
+	holdsErr  error
 	// cliNames is sessions/cli's listing, sorted, read by the settler's first sidecarSet.
-	cliNames []string
-	held     []Row
+	cliNames  []string
+	held      []Row
+	holdsRead bool
 	// pending is set while a step of the run is still owed: a copy retains it, its references cannot be read, or a
 	// fault stopped its move.
 	pending bool
@@ -825,6 +833,11 @@ func (s *settler) checkStep(o *Object, dir *Dir, name string) verdict {
 	if !ok || rec.WorkflowID != s.e.Begin.WorkflowID || !namesRoot(rec.WorkspacePaths, s.r.workspaceRoot) {
 		return verdictFail
 	}
+	if slices.Contains(s.e.Owed, o.Intent.ID) {
+		if v := s.holdVerdict(o.Intent.ID); v != verdictPass {
+			return v
+		}
+	}
 	if v := s.refVerdict(o.Intent.ID); v != verdictPass || s.e.Begin.Kind != kindRun {
 		return v
 	}
@@ -867,6 +880,34 @@ func (s *settler) copiesVerdict(keeps func(RunCopies) bool) verdict {
 	}
 	if keeps(c) {
 		return verdictWait
+	}
+	return verdictPass
+}
+
+// holdVerdict fails a session a chat's chain names and waits until every chat's holds read.
+func (s *settler) holdVerdict(id string) verdict {
+	if !s.holdsRead {
+		s.holdsRead = true
+		var ids []string
+		if s.r.holds == nil {
+			s.holdsErr = errors.New("no chat holds are wired")
+		} else {
+			ids, s.holdsErr = s.r.holds()
+		}
+		if s.holdsErr != nil {
+			slog.Warn("run retention: the chat list could not all be read; leaving the steps a delete deferred",
+				"entry", s.e.Name, "error", s.holdsErr)
+		}
+		s.chatHolds = make(map[string]struct{}, len(ids))
+		for _, h := range ids {
+			s.chatHolds[h] = struct{}{}
+		}
+	}
+	if s.holdsErr != nil {
+		return verdictWait
+	}
+	if _, held := s.chatHolds[id]; held {
+		return verdictFail
 	}
 	return verdictPass
 }

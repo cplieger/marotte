@@ -12,6 +12,9 @@ import (
 type AttachOptions struct {
 	// Refs answers whether a chat or a run references a session; nil leaves every step owed.
 	Refs func(sessionID string) (bool, error)
+	// Holds answers every session id a chat's chain names, an error unless every chat was read; nil leaves every
+	// step an incomplete scan deferred owed.
+	Holds func() ([]string, error)
 	// Clock answers R_now, false while it cannot be computed; nil reads the end ledger's.
 	Clock func() (R, bool)
 	// ReleaseLease forgets a run's lease row only while it is the start the removal recorded.
@@ -58,8 +61,8 @@ func (r *Reaper) Attach(a *Authority, o AttachOptions) error {
 		return err
 	}
 	r.attachRecovery(&Recovery{
-		Authority: a, Journal: j, Ledger: l, Work: work, Refs: o.Refs, Clock: o.Clock, ReleaseLease: o.ReleaseLease,
-		LeaseStart: o.LeaseStart,
+		Authority: a, Journal: j, Ledger: l, Work: work, Refs: o.Refs, Holds: o.Holds, Clock: o.Clock,
+		ReleaseLease: o.ReleaseLease, LeaseStart: o.LeaseStart,
 	})
 	return nil
 }

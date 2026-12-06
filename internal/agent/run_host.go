@@ -628,18 +628,18 @@ func (rs *Runs) deleteSteps(ctx context.Context, workflowID string, stop runStop
 		return rs.deleteCall(ctx, workflowID, stop)
 	}
 	scan := rs.chats.SessionOwners(ctx)
-	if !scan.Complete {
-		slog.Warn("run delete: the chat list could not all be read; keeping every session a readable chat names",
-			"workflow_id", workflowID)
-	}
 	try := func(opts kirosession.RemoveOptions) error {
 		rem, err := rs.store.RemoveFinishedRun(workflowID, kirosession.AnyEnd, opts)
 		if err == nil {
 			logRemoved(&rem, via, len(scan.Owners.Of(rem.State.ParentSessionID)) > 0)
 		}
+		if rem.Owed > 0 {
+			slog.Warn("run delete: the chat list could not all be read; the run is removed and its step logs wait for a complete read",
+				"workflow_id", workflowID, "steps", rem.Owed)
+		}
 		return err
 	}
-	opts := kirosession.RemoveOptions{Held: chatHeld(scan)}
+	opts := kirosession.RemoveOptions{Held: chatHeld(scan), ScanComplete: scan.Complete}
 	err := try(opts)
 	if removalWaitable(err) && via != viaStop {
 		err = rs.awaitRemoval(durable.Context(ctx), workflowID, stop, err, func(bound kirosession.R) error {

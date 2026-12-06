@@ -27,7 +27,7 @@ func lateWriteCases() []lateWriteCase {
 			return func() {}
 		}},
 		{name: "a removed run", setup: func(t *testing.T, d *diskRig) func() {
-			if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
+			if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
 				t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 			}
 			return func() {}

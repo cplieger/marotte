@@ -36,7 +36,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	sessionsDir := filepath.Join(t.TempDir(), "sessions")
 	workDir := t.TempDir()
 	h, rig := newEngineRigAt(t, workDir, map[string]json.RawMessage{methodKiroWorkflowList: purgeRuns(t)}, nil, nil, st,
-		WithSessionReaper(attachedReaper(t, sessionsDir, workDir)))
+		WithSessionReaper(attachedReaper(t, sessionsDir, workDir, nil)))
 	cfgDir := reaperConfig(sessionsDir)
 	h.runs.useLog(newRunLog(cfgDir))
 	return &sweepRig{h: h, rig: rig, cfgDir: cfgDir, sessionsDir: sessionsDir, workDir: workDir}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -244,6 +245,14 @@ type OwnerScan struct {
 	Bots     []marotte.ChatID
 	Listed   bool
 	Complete bool
+}
+
+// Holds answers every session id the scan's chains name, sorted; errChatsUnread unless the scan is Complete.
+func (s *OwnerScan) Holds() ([]string, error) {
+	if !s.Complete {
+		return nil, errChatsUnread
+	}
+	return slices.Sorted(maps.Keys(s.Owners)), nil
 }
 
 // SessionOwners scans every chat header on its own rather than joining the coalesced List scan: a caller deciding

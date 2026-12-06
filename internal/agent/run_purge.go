@@ -416,7 +416,7 @@ func (rt *Runtime) removeHeld(
 	var adm purgeAdmission
 	defer adm.end()
 	opts := kirosession.RemoveOptions{
-		SettleBound: c.r - kirosession.R(runSettle), Held: held, Keep: rt.keepFor(ctx, c, &adm),
+		SettleBound: c.r - kirosession.R(runSettle), Held: held, ScanComplete: true, Keep: rt.keepFor(ctx, c, &adm),
 	}
 	rs.stopSerialized(ctx, workflowID, func(context.Context) bool {
 		rem, err = rs.store.RemoveFinishedRun(workflowID, cutoff, opts)

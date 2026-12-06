@@ -400,6 +400,7 @@ func (rt *Runtime) trimHeld(ctx context.Context, workflowID string, cutoff kiros
 	var adm purgeAdmission
 	defer adm.end()
 	return rs.store.TrimRunSteps(workflowID, cutoff, kirosession.RemoveOptions{
-		SettleBound: rNow - kirosession.R(runSettle), Held: held, Keep: rt.keepFor(ctx, c, &adm), Bucket: bucket,
+		SettleBound: rNow - kirosession.R(runSettle), Held: held, ScanComplete: true, Keep: rt.keepFor(ctx, c, &adm),
+		Bucket: bucket,
 	})
 }

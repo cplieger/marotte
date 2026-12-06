@@ -22,6 +22,8 @@ type decision struct {
 	claims     []*heldClaim
 	steps      []StepRef
 	whole      bool
+	// deferSteps journals the steps owed before the decision, so none moves on an incomplete chat scan.
+	deferSteps bool
 	// committed is set once begin is durable: from then on settle owns the entry, never the refusal path.
 	committed bool
 }
@@ -58,6 +60,9 @@ func (r *Reaper) commit(d *decision, handles []locHandle) (RunRemoval, error) {
 		return RunRemoval{}, err
 	}
 	d.committed = true
+	if err := r.deferSteps(d); err != nil {
+		return RunRemoval{}, err
+	}
 	e, _ := r.journal.Entry(d.name)
 	var rep SettleReport
 	s := r.newSettler(e, &rep)
@@ -78,6 +83,18 @@ func (r *Reaper) commit(d *decision, handles []locHandle) (RunRemoval, error) {
 		moveErr = s.wentBack(d)
 	}
 	return s.result(), moveErr
+}
+
+// deferSteps journals every step of d owed when its chat scan was incomplete, before any row that moves one.
+func (r *Reaper) deferSteps(d *decision) error {
+	if !d.deferSteps || len(d.steps) == 0 {
+		return nil
+	}
+	owed := &Row{Op: opOwed, E: d.name}
+	for _, ref := range d.steps {
+		owed.IDs = append(owed.IDs, ref.ID)
+	}
+	return r.journal.Append(owed)
 }
 
 // wentBack answers a run location whose post-move check failed, so settle put it back where KAS has it: with
@@ -333,12 +350,20 @@ func claimsHeld(claims []*heldClaim) bool {
 	return true
 }
 
-// result counts what the entry moved: decided step folders, and the faults settle counted.
+// result counts what the entry moved: decided step folders, the faults settle counted and the owed steps still at
+// their source.
 func (s *settler) result() RunRemoval {
 	res := RunRemoval{Entry: s.e.Name, StepFailures: s.rep.Failures}
+	moved := map[string]bool{}
 	for _, o := range s.e.Objects {
 		if o.Intent.Obj == objStep && o.Decided {
 			res.Steps++
+			moved[o.Intent.ID] = true
+		}
+	}
+	for _, id := range s.e.Owed {
+		if !moved[id] {
+			res.Owed++
 		}
 	}
 	return res

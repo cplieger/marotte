@@ -47,7 +47,7 @@ func TestRemoveFinishedRun_RecordsEveryMoveBeforeItLands(t *testing.T) {
 		}
 	}
 
-	got, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
+	got, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true})
 
 	if err != nil || got.Steps != 1 {
 		t.Fatalf("RemoveFinishedRun() = %+v, %v; want the run and its step removed", got, err)
@@ -78,7 +78,7 @@ func TestRemoveFinishedRun_AnUnreadableJournalMovesNothing(t *testing.T) {
 	r := testReaper(t, sessions, testWorkspace)
 	r.journal.fail(errors.New("a failed sync"))
 
-	_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
+	_, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true})
 
 	if !errors.Is(err, ErrJournalUnread) {
 		t.Errorf("RemoveFinishedRun() error = %v, want ErrJournalUnread", err)
@@ -107,7 +107,7 @@ func TestRemoveFinishedRun_AFirstMoveThatNeverLandsIsAbandoned(t *testing.T) {
 		}
 	}
 
-	if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); !errors.Is(err, ErrTrashRedirected) {
+	if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true}); !errors.Is(err, ErrTrashRedirected) {
 		t.Fatalf("RemoveFinishedRun() error = %v, want ErrTrashRedirected", err)
 	}
 	if !exists(t, filepath.Join(runDir, runStateFileName)) {
@@ -136,7 +136,7 @@ func TestResolve_ANewExecutionAtARemovedRunsNameIsReal(t *testing.T) {
 	f := fixtureRun{id: "wf_a", bucket: "b1", status: "completed", ended: longAgo}
 	runDir := writeRun(t, sessions, testWorkspace, f)
 	r := testReaper(t, sessions, testWorkspace)
-	if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); err != nil {
+	if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun: %v", err)
 	}
 	for _, tc := range []struct {
@@ -176,12 +176,91 @@ func TestTrimRunSteps_AClaimTakenDuringTheTrimPutsTheFolderBack(t *testing.T) {
 		return false, nil
 	}
 
-	_, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "steps"})
+	_, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true, Bucket: "steps"})
 
 	if !errors.Is(err, ErrRunOwned) {
 		t.Errorf("TrimRunSteps() error = %v, want ErrRunOwned", err)
 	}
 	if !exists(t, filepath.Join(sessions, "steps", "sess_s1", sessionRecordName)) {
 		t.Error("a step folder moved after another client took the run's claim")
+	}
+}
+
+// An incomplete chat scan removes the run and moves no step: the steps are journaled owed before the decision, and
+// a Settle moves them only once every chat's holds read, leaving each id a chat holds, a fresh reaper included.
+func TestRemoveFinishedRun_AnIncompleteScanLeavesTheStepsOwed(t *testing.T) {
+	_, sessions := store(t)
+	runDir := writeRun(t, sessions, testWorkspace, fixtureRun{
+		id: "wf_a", bucket: "b1", status: "failed", ended: longAgo, steps: []string{"sess_s1", "sess_s2"},
+	})
+	s1, s2 := filepath.Join(sessions, "steps", "sess_s1"), filepath.Join(sessions, "steps", "sess_s2")
+	unread := func() ([]string, error) { return nil, errors.New("a chat file cannot be read") }
+	r := testReaper(t, sessions, testWorkspace)
+	r.holds = unread
+
+	got, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{})
+
+	if err != nil || got.Steps != 0 || got.Owed != 2 {
+		t.Fatalf("RemoveFinishedRun() = %+v, %v; want the run removed, no step moved and 2 owed", got, err)
+	}
+	if exists(t, runDir) || !exists(t, s1) || !exists(t, s2) {
+		t.Fatalf("run dir %v, sess_s1 %v, sess_s2 %v: want the run gone and both steps kept",
+			exists(t, runDir), exists(t, s1), exists(t, s2))
+	}
+	ops := journalOps(t, sessions)
+	var owedAt, intentAt int
+	for i, row := range ops {
+		switch {
+		case row.Op == opOwed:
+			owedAt = i
+			if len(row.IDs) != 2 || row.IDs[0] != "sess_s1" || row.IDs[1] != "sess_s2" {
+				t.Errorf("owed row = %v, want sess_s1 and sess_s2", row.IDs)
+			}
+		case row.Op == opIntent && intentAt == 0:
+			intentAt = i
+		}
+	}
+	if owedAt == 0 || owedAt > intentAt {
+		t.Errorf("journal = %+v; want the owed row after begin and before the run's intent", ops)
+	}
+
+	if _, err := r.Settle(); err != nil {
+		t.Fatalf("Settle() with the chats unread = %v", err)
+	}
+	if !exists(t, s1) || !exists(t, s2) || journalOps(t, sessions)[len(journalOps(t, sessions))-1].Op == opDone {
+		t.Fatal("a Settle that could not read every chat moved a step or closed the entry")
+	}
+
+	fresh := testReaper(t, sessions, testWorkspace)
+	fresh.holds = func() ([]string, error) { return []string{"sess_s1"}, nil }
+	if _, err := fresh.Settle(); err != nil {
+		t.Fatalf("Settle() with the chats read = %v", err)
+	}
+	if !exists(t, s1) || exists(t, s2) {
+		t.Errorf("sess_s1 %v, sess_s2 %v: want the held step kept and the other moved", exists(t, s1), exists(t, s2))
+	}
+	if last := journalOps(t, sessions); last[len(last)-1].Op != opDone {
+		t.Errorf("last journal op = %q, want done", last[len(last)-1].Op)
+	}
+}
+
+// A trim moves folders at once, so it needs every chat's holds: without them it refuses before any claim.
+func TestTrimRunSteps_AnIncompleteScanMovesNothing(t *testing.T) {
+	_, sessions := store(t)
+	runDir := writeRun(t, sessions, testWorkspace, fixtureRun{
+		id: "wf_a", bucket: "b1", status: "failed", ended: longAgo, steps: []string{"sess_s1"},
+	})
+	r := testReaper(t, sessions, testWorkspace)
+
+	_, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "steps"})
+
+	if !errors.Is(err, ErrHoldsUnread) {
+		t.Fatalf("TrimRunSteps() = %v, want ErrHoldsUnread", err)
+	}
+	if !exists(t, runDir) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
+		t.Error("a refused trim moved the run or its step")
+	}
+	if _, err := os.Stat(filepath.Join(runDir, runClaimName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused trim left a claim: %v", err)
 	}
 }

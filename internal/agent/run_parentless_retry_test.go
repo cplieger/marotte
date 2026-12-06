@@ -159,7 +159,7 @@ func TestDelete_DropsAParentlessRunsHostRecord(t *testing.T) {
 	writeTestFile(t, filepath.Join(state, "workflow-state.json"),
 		`{"workflowId":"wf_1","status":"failed","workspacePath":"`+testReaperWorkDir+`","root":{"nodeId":"root","type":"sequence","status":"failed"}}`)
 	h, _, br := newTestHub(WithConfigDir(reaperConfig(sessions)),
-		WithSessionReaper(attachedReaper(t, sessions, testReaperWorkDir)))
+		WithSessionReaper(attachedReaper(t, sessions, testReaperWorkDir, nil)))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	host := launchFailedParentless(t, h, br)
 	if !h.runs.parentlessHost(t.Context(), "wf_1", host) {

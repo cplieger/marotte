@@ -80,11 +80,12 @@ type Reaper struct {
 	gen map[string]uint64
 	// auth answers whether this process may remove anything; nil refuses everything.
 	auth *Authority
-	// journal, ledger, roots, refs, clock, releaseLease and leaseStart are recovery's inputs (attachRecovery); settling,
-	// guarded by inflightMu, holds the journal entries a caller is working, which no second caller works.
+	// journal, ledger, roots, refs, holds, clock, releaseLease and leaseStart are recovery's inputs (attachRecovery);
+	// settling, guarded by inflightMu, holds the journal entries a caller is working, which no second caller works.
 	journal      *Journal
 	ledger       *EndLedger
 	refs         func(sessionID string) (bool, error)
+	holds        func() ([]string, error)
 	clock        func() (R, bool)
 	releaseLease func(workflowID string, startedAt time.Time) error
 	leaseStart   func(workflowID string) (startedAt time.Time, ok bool)

@@ -488,7 +488,7 @@ func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs, o seam
 		t.Fatalf("Setup: %v", err)
 	}
 	b.stopRemovals = attachRemovals(ctx, &heldRoots{full: map[string]string{roleConfigDir: root, roleKiroHome: filepath.Dir(b.sessionsDir)}},
-		root, filepath.Dir(b.sessionsDir), reaper, b.leases)
+		root, filepath.Dir(b.sessionsDir), reaper, b.leases, chatHolds(ctx, b.chats))
 	t.Cleanup(b.stopRemovals)
 	b.tabs = openTabStore(ctx, root)
 	var src agent.EngineSource = eng

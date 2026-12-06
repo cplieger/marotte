@@ -268,7 +268,7 @@ func TestDeleteForSessions_AnUnansweredRunListDeletesTheRunsKASKeepsOnDisk(t *te
 	writeKASRunState(t, sessionsDir, "wf_done", marotte.RunStatusCompleted, "sess_cur")
 	writeKASRunState(t, sessionsDir, "wf_live", marotte.RunStatusRunning, "sess_old")
 	writeKASRunState(t, sessionsDir, "wf_foreign", marotte.RunStatusCompleted, "sess_x")
-	h, _, rig := newDeleteRig(t, noRuns(t), WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir)))
+	h, _, rig := newDeleteRig(t, noRuns(t), WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
 	h.runs.deleteStopWindow, h.runs.deleteRetryBase = 100*time.Millisecond, 20*time.Millisecond
 	failList(rig)
 
@@ -291,7 +291,7 @@ func TestDeleteForSessions_ARunTheListStillNamesAfterItsRemovalGetsNoEngineDelet
 	t.Parallel()
 	d := newDiskRig(t)
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
 	d.h.runs.useLog(newRunLog(reaperConfig(d.sessions)))
@@ -357,7 +357,7 @@ func TestDeleteChatStateByChain_ReapsWhenTheDeleteIsRefused(t *testing.T) {
 	}
 	cs := newTestChatStore()
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(rig.factory, nil), cs,
-		WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir)))
+		WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 

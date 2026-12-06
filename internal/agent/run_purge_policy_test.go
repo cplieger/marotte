@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -67,8 +68,14 @@ func newDiskRigOver(t *testing.T, st *tabs.Store, opts ...Option) *diskRig {
 	home, workDir := t.TempDir(), t.TempDir()
 	sessions := filepath.Join(home, "sessions")
 	mkdirAll(t, sessions)
+	// The reaper reads the runtime's chats as composition wires them; h is set before any removal can read it.
+	var h *Runtime
+	holds := func() ([]string, error) {
+		scan := h.chatStore.SessionOwners(context.Background())
+		return scan.Holds()
+	}
 	h, rig := newEngineRigAt(t, workDir, map[string]json.RawMessage{methodKiroWorkflowList: purgeRuns(t)}, nil, nil, st,
-		append([]Option{WithSessionReaper(attachedReaper(t, sessions, workDir))}, opts...)...)
+		append([]Option{WithSessionReaper(attachedReaper(t, sessions, workDir, holds))}, opts...)...)
 	return &diskRig{h: h, rig: rig, tabs: st, home: home, sessions: sessions, workDir: workDir}
 }
 

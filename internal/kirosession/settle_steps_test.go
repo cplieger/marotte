@@ -106,14 +106,22 @@ func TestSettle_KeepForeverFinishesTheRemoval(t *testing.T) {
 			t.Errorf("closed %q, want done", got)
 		}
 	})
-	t.Run("an owed step goes once the run is decided", func(t *testing.T) {
+	t.Run("an owed step goes once the run is decided and every chat's holds read", func(t *testing.T) {
 		c := newCrashedDelete(t, leaseStart)
 		c.env.makeStep(t, "b1", "sess_2")
-		mustAppend(t, c.env.j, Row{E: c.entry, Op: opOwed, IDs: []string{"sess_2"}})
+		c.env.makeStep(t, "b1", "sess_3")
+		mustAppend(t, c.env.j, Row{E: c.entry, Op: opOwed, IDs: []string{"sess_2", "sess_3"}})
 		c.env.restart(t)
 		c.env.settle(t)
-		if p := filepath.Join(c.env.sessionsPath, "b1", "sess_2"); present(p) {
-			t.Errorf("owed step %s survived", p)
+		owed2, owed3 := filepath.Join(c.env.sessionsPath, "b1", "sess_2"), filepath.Join(c.env.sessionsPath, "b1", "sess_3")
+		if !present(owed2) || !present(owed3) || c.closed(t) != "" {
+			t.Fatalf("sess_2 %v, sess_3 %v, closed %q with no holds wired: want both kept and the entry open",
+				present(owed2), present(owed3), c.closed(t))
+		}
+		c.env.r.holds = func() ([]string, error) { return []string{"sess_3"}, nil }
+		c.env.settle(t)
+		if present(owed2) || !present(owed3) {
+			t.Errorf("sess_2 %v, sess_3 %v: want the unheld owed step gone and the held one kept", present(owed2), present(owed3))
 		}
 		if got := c.closed(t); got != opDone {
 			t.Errorf("closed %q, want done", got)

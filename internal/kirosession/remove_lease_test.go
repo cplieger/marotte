@@ -44,7 +44,7 @@ func TestRemoveFinishedRun_RecordsTheLeaseStartItReleases(t *testing.T) {
 				return nil
 			}
 
-			if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{}); err != nil {
+			if _, err := r.RemoveFinishedRun("wf_a", rAt(cutoff), RemoveOptions{ScanComplete: true}); err != nil {
 				t.Fatalf("RemoveFinishedRun() = %v", err)
 			}
 			if tc.failFirst {

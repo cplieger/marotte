@@ -201,7 +201,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	// The second argument is whom this reaper answers for; only the workspace root is correct.
 	sessionReaper := kirosession.New(filepath.Join(workspace.KiroHome(), "sessions"), cfg.WorkDir)
-	stopRemovals := attachRemovals(appCtx, roots, cfg.ConfigDir, workspace.KiroHome(), sessionReaper, leaseStore)
+	stopRemovals := attachRemovals(appCtx, roots, cfg.ConfigDir, workspace.KiroHome(), sessionReaper, leaseStore,
+		chatHolds(appCtx, chatStore))
 	// Closed by the server once its listener has bound; the destructive session sweep
 	// waits on it. Created here because the sweep starts before the server is built.
 	listenerBound := make(chan struct{})

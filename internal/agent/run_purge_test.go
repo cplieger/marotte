@@ -440,7 +440,7 @@ func TestPurgeFinishedRuns_RemovesWhileTheEngineNeverAnswers(t *testing.T) {
 	}
 	home, workDir := t.TempDir(), t.TempDir()
 	sessions := filepath.Join(home, "sessions")
-	h, _ := newRigAt(t, workDir, rig, nil, st, WithSessionReaper(attachedReaper(t, sessions, workDir)))
+	h, _ := newRigAt(t, workDir, rig, nil, st, WithSessionReaper(attachedReaper(t, sessions, workDir, nil)))
 	d := &diskRig{h: h, rig: rig, tabs: st, home: home, sessions: sessions, workDir: workDir}
 	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8), steps: []string{"sess_s1"}})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -640,7 +640,7 @@ func TestPurgeFinishedRuns_KeepForeverFinishesAnInterruptedRemoval(t *testing.T)
 	copyDir := filepath.Join(d.sessions, "b2", "workflows", "wf_1")
 	writeTestFile(t, filepath.Join(copyDir, "workflow-state.json"),
 		`{"status":"completed","workspacePath":"/elsewhere","root":{"children":[{"sessionId":"sess_s1"}]}}`)
-	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{}); err != nil {
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
 		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
 	}
 	if !d.stepExists(t, "sess_s1") {

@@ -31,7 +31,7 @@ func floorStore(t *testing.T, ids ...string) (*Reaper, string, StepInventory) {
 }
 
 func trimGuarded(r *Reaper, id string, g *FloorGuard) (RunRemoval, error) {
-	return r.TrimRunSteps(id, rAt(cutoff), RemoveOptions{Bucket: "steps", Floor: g})
+	return r.TrimRunSteps(id, rAt(cutoff), RemoveOptions{ScanComplete: true, Bucket: "steps", Floor: g})
 }
 
 func foldersLeft(t *testing.T, sessions, id string) int {
@@ -49,7 +49,7 @@ func TestFloorGuard_ARunDirDetachWithNoFolderMoveStopsTheTrim(t *testing.T) {
 	r, sessions, inv := floorStore(t, "wf_a", "wf_b")
 	g := inv.Guard("steps", 2)
 	held := map[string]struct{}{"sess_wf_a1": {}, "sess_wf_a2": {}}
-	if _, err := r.RemoveFinishedRun("wf_a", AnyEnd, RemoveOptions{Held: held}); err != nil {
+	if _, err := r.RemoveFinishedRun("wf_a", AnyEnd, RemoveOptions{ScanComplete: true, Held: held}); err != nil {
 		t.Fatalf("RemoveFinishedRun(wf_a) = %v", err)
 	}
 	if foldersLeft(t, sessions, "wf_a") != 2 {
@@ -74,7 +74,7 @@ func TestFloorGuard_ARemovalBetweenTrimsStopsTheWalk(t *testing.T) {
 	}{
 		{name: "nothing between", err: nil},
 		{name: "a run removed", err: ErrMembershipChanging, between: func(t *testing.T, r *Reaper, _ string) {
-			if _, err := r.RemoveFinishedRun("wf_c", AnyEnd, RemoveOptions{}); err != nil {
+			if _, err := r.RemoveFinishedRun("wf_c", AnyEnd, RemoveOptions{ScanComplete: true}); err != nil {
 				t.Fatal(err)
 			}
 		}},

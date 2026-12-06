@@ -70,7 +70,7 @@ func (s *recordedRetention) pass(t *testing.T, daysKept int) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := RemoveOptions{SettleBound: cands.Clock.RNow - R(invariantSettle)}
+	opts := RemoveOptions{ScanComplete: true, SettleBound: cands.Clock.RNow - R(invariantSettle)}
 	var freed []string
 	for _, r := range cands.Runs {
 		if _, err := s.reaper.RemoveFinishedRun(r.WorkflowID, cands.Cutoff, opts); err == nil {
