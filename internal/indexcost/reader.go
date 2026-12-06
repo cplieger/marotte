@@ -207,16 +207,16 @@ func (r *Reader) trim(newest map[string]time.Time) {
 
 // Window answers bucket's samples whose At is in (newest − window, newest] and after after, newest being the
 // bucket's newest sample, with that newest; none for a bucket with no sample after after.
-func (r *Reader) Window(bucket string, after time.Time) (costs []time.Duration, newest time.Time) {
+func (r *Reader) Window(bucket string, after time.Time) (samples []Sample, newest time.Time) {
 	for _, s := range r.buckets[bucket] {
 		if s.At.After(after) {
-			costs = append(costs, s.Cost)
+			samples = append(samples, s)
 			if s.At.After(newest) {
 				newest = s.At
 			}
 		}
 	}
-	return costs, newest
+	return samples, newest
 }
 
 // Consume drops bucket's samples stamped at or before through, so no later Window counts them again.

@@ -19,13 +19,21 @@ const (
 	// pruneTarget is the index-write median over which the oldest finished runs lose their step logs: the user's
 	// target, 0.5 s.
 	pruneTarget = 500 * time.Millisecond
-	// pruneWindow is how far back from a bucket's newest sample its median reaches. A burst shorter than it does
-	// not move the median past the target, and one that lasts longer is real load; about 300 step-bucket samples at
-	// the live rate of about 1,250 an hour.
+	// pruneWindow is how far back from a bucket's newest sample its median reaches: about 300 step-bucket samples
+	// at the live rate of about 1,250 an hour.
 	pruneWindow = 15 * time.Minute
-	// pruneMinSamples is the fewest samples a window is judged on: a quiet engine pays little, and a median of a
-	// handful is noise.
-	pruneMinSamples = 20
+	// pruneSlices cuts the window into 5-minute slices on the samples' own stamps; a judgement needs every slice's
+	// median over the target, so slow writes in one part of the window are not enough.
+	pruneSlices = 3
+	// pruneSliceMinSamples is the fewest samples each slice needs before the window is judged at all: a quiet
+	// engine pays little, and a median of a handful is noise.
+	pruneSliceMinSamples = 7
+	// pruneBin, pruneSlowBins and pruneSlowSpan make a judgement need writes slow for ten minutes: at least ten of
+	// the window's 1-minute bins slow (a sample, and a median over the target), and their slow samples ten minutes
+	// apart. Three slow slices alone can come from three short clusters; a burst touches at most two bins.
+	pruneBin      = time.Minute
+	pruneSlowBins = 10
+	pruneSlowSpan = 10 * time.Minute
 	// pruneEngineWarmup is how long after the engine became ready a sample must be stamped to be judged, so its
 	// start-up reconcile and resumes are never acted on, however late the log delivers them.
 	pruneEngineWarmup = 15 * time.Minute
@@ -65,8 +73,10 @@ type stepPruner struct {
 // bucketPrune is one bucket's judgement state.
 type bucketPrune struct {
 	cooldownUntil time.Time
-	// consumed is the newest sample the last judgement used; later windows take only samples stamped after it.
-	consumed time.Time
+	// consumed is the newest sample the last judgement used, and batchEnd the wall-clock instant its walk
+	// returned; later windows take only samples stamped after both, since a sample stamped before the batch ended
+	// cannot have measured it, however late the log delivers it.
+	consumed, batchEnd time.Time
 	// last is the last judgement's outcome, reported with the next usable window's cost and then cleared.
 	last *pruneOutcome
 }
@@ -130,7 +140,7 @@ func (rt *Runtime) PruneStepLogs(ctx context.Context, enabled bool) {
 }
 
 // judgeBuckets judges each bucket that gained samples and is out of its cooldown on its window of samples stamped
-// after warmEnd and after its last judgement's, and prunes it when the window's median is over pruneTarget.
+// after warmEnd and after its last judgement's, and prunes it when the window is slow (judgeWindow).
 func (rt *Runtime) judgeBuckets(ctx context.Context, res indexcost.ReadResult, warmEnd, now time.Time) {
 	p := rt.prune
 	var finished []kirosession.RunSteps
@@ -141,11 +151,12 @@ func (rt *Runtime) judgeBuckets(ctx context.Context, res indexcost.ReadResult, w
 		if now.Before(bp.cooldownUntil) {
 			continue
 		}
-		costs, newest := p.samples.Window(b, laterOf(bp.consumed, warmEnd))
-		if len(costs) < pruneMinSamples {
+		samples, newest := p.samples.Window(b, laterOf(laterOf(bp.consumed, bp.batchEnd), warmEnd))
+		w := judgeWindow(samples, newest)
+		if !w.usable {
 			continue
 		}
-		cost := indexcost.Median(costs)
+		cost := w.cost
 		measured, top = true, max(top, cost)
 		if bp.last != nil {
 			slog.Info("step-log prune: index write cost after the last prune", "bucket", b,
@@ -153,7 +164,7 @@ func (rt *Runtime) judgeBuckets(ctx context.Context, res indexcost.ReadResult, w
 				"step_sessions_removed", bp.last.removed)
 			bp.last = nil
 		}
-		if cost <= pruneTarget {
+		if !w.slow {
 			continue
 		}
 		p.samples.Consume(b, newest)
@@ -161,11 +172,76 @@ func (rt *Runtime) judgeBuckets(ctx context.Context, res indexcost.ReadResult, w
 		if !finishedRead {
 			finished, finishedRead = rt.finishedRunSteps(), true
 		}
-		bp.last = &pruneOutcome{before: cost, removed: rt.pruneBucket(ctx, b, judgedCost{cost, len(costs)}, finished, now)}
+		bp.last = &pruneOutcome{before: cost, removed: rt.pruneBucket(ctx, b, judgedCost{cost, len(samples)}, finished, now)}
+		bp.batchEnd = p.now()
 	}
 	if measured {
 		obs.EngineIndexWrite(top)
 	}
+}
+
+// windowVerdict is judgeWindow's answer.
+type windowVerdict struct {
+	cost time.Duration
+	// usable: every slice holds pruneSliceMinSamples samples. slow: usable, every slice's median over pruneTarget
+	// (which puts the cost over it too), and slow writes through pruneSlowBins bins spanning pruneSlowSpan.
+	usable, slow bool
+}
+
+// judgeWindow judges samples, the window (newest − pruneWindow, newest] that indexcost.Reader.Window answers. Slices
+// and bins are cut on the samples' own stamps, upper bound included.
+func judgeWindow(samples []indexcost.Sample, newest time.Time) windowVerdict {
+	const sliceLen = pruneWindow / pruneSlices
+	start := newest.Add(-pruneWindow)
+	costs := make([]time.Duration, 0, len(samples))
+	var parts [pruneSlices][]time.Duration
+	var bins [int(pruneWindow / pruneBin)][]indexcost.Sample
+	for _, s := range samples {
+		d := s.At.Sub(start) - 1
+		costs = append(costs, s.Cost)
+		parts[d/sliceLen] = append(parts[d/sliceLen], s.Cost)
+		bins[d/pruneBin] = append(bins[d/pruneBin], s)
+	}
+	v := windowVerdict{cost: indexcost.Median(costs), usable: true, slow: true}
+	for _, part := range parts {
+		if len(part) < pruneSliceMinSamples {
+			return windowVerdict{cost: v.cost}
+		}
+		v.slow = v.slow && indexcost.Median(part) > pruneTarget
+	}
+	v.slow = v.slow && slowThrough(bins[:])
+	return v
+}
+
+// slowThrough reports whether at least pruneSlowBins bins are slow (slowBin) and the slow samples in them span
+// pruneSlowSpan.
+func slowThrough(bins [][]indexcost.Sample) bool {
+	n := 0
+	var first, last time.Time
+	for _, bin := range bins {
+		if !slowBin(bin) {
+			continue
+		}
+		n++
+		for _, s := range bin {
+			if s.Cost > pruneTarget && (first.IsZero() || s.At.Before(first)) {
+				first = s.At
+			}
+			if s.Cost > pruneTarget {
+				last = laterOf(last, s.At)
+			}
+		}
+	}
+	return n >= pruneSlowBins && last.Sub(first) >= pruneSlowSpan
+}
+
+// slowBin reports whether bin's median is over pruneTarget; an empty bin's is zero.
+func slowBin(bin []indexcost.Sample) bool {
+	costs := make([]time.Duration, len(bin))
+	for i, s := range bin {
+		costs[i] = s.Cost
+	}
+	return indexcost.Median(costs) > pruneTarget
 }
 
 func (p *stepPruner) bucket(b string) *bucketPrune {

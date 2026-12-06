@@ -50,7 +50,8 @@ func TestReader_DecodesKiroCLI350Line(t *testing.T) {
 	if got := res.Newest["1eb541da4f91b9f3"]; !got.Equal(want) {
 		t.Errorf("Newest[bucket] = %v, want the line's own timestamp %v", got, want)
 	}
-	costs, newest := r.Window("1eb541da4f91b9f3", time.Time{})
+	samples, newest := r.Window("1eb541da4f91b9f3", time.Time{})
+	costs := costsOf(samples, newest)
 	if len(costs) != 1 || costs[0] != 592*time.Millisecond {
 		t.Errorf("Window costs = %v, want [592ms]", costs)
 	}
@@ -68,13 +69,13 @@ func TestReader_KeepsEachBucketsWindowFromItsOwnNewest(t *testing.T) {
 		line(t0.Add(20*time.Minute), "a", 400))
 	r := NewReader(15 * time.Minute)
 	mustRead(t, r, dir)
-	if costs, _ := r.Window("a", time.Time{}); len(costs) != 2 || costs[0] != 200*time.Millisecond || costs[1] != 400*time.Millisecond {
+	if costs := costsOf(r.Window("a", time.Time{})); len(costs) != 2 || costs[0] != 200*time.Millisecond || costs[1] != 400*time.Millisecond {
 		t.Errorf("Window(a) = %v, want [200ms 400ms]: the sample 20 minutes before a's newest is past the window", costs)
 	}
-	if costs, _ := r.Window("b", time.Time{}); len(costs) != 1 {
+	if costs := costsOf(r.Window("b", time.Time{})); len(costs) != 1 {
 		t.Errorf("Window(b) = %v, want its one sample: a's newer samples do not age b's", costs)
 	}
-	if costs, _ := r.Window("a", t0.Add(10*time.Minute)); len(costs) != 1 || costs[0] != 400*time.Millisecond {
+	if costs := costsOf(r.Window("a", t0.Add(10*time.Minute))); len(costs) != 1 || costs[0] != 400*time.Millisecond {
 		t.Errorf("Window(a, after 10m) = %v, want [400ms]", costs)
 	}
 	if got := r.Newest(); !got.Equal(t0.Add(20 * time.Minute)) {
@@ -88,12 +89,12 @@ func TestReader_DropsWhatAJudgementConsumed(t *testing.T) {
 	r := NewReader(15 * time.Minute)
 	mustRead(t, r, dir)
 	r.Consume("a", t0.Add(time.Minute))
-	if costs, _ := r.Window("a", time.Time{}); len(costs) != 0 {
+	if costs := costsOf(r.Window("a", time.Time{})); len(costs) != 0 {
 		t.Errorf("Window after Consume = %v, want none", costs)
 	}
 	appendLog(t, dir, line(t0.Add(2*time.Minute), "a", 300))
 	res := mustRead(t, r, dir)
-	if costs, _ := r.Window("a", time.Time{}); len(costs) != 1 || costs[0] != 300*time.Millisecond {
+	if costs := costsOf(r.Window("a", time.Time{})); len(costs) != 1 || costs[0] != 300*time.Millisecond {
 		t.Errorf("Window after a new line = %v, want [300ms]", costs)
 	}
 	if _, ok := res.Newest["a"]; !ok {
@@ -114,7 +115,7 @@ func TestReader_ATornLastLineWaitsForItsEnd(t *testing.T) {
 	if len(res.Newest) != 1 || res.ParseFailures != 0 {
 		t.Errorf("the completed line read as %+v, want one sample", res)
 	}
-	if costs, _ := r.Window("a", time.Time{}); len(costs) != 1 || costs[0] != 700*time.Millisecond {
+	if costs := costsOf(r.Window("a", time.Time{})); len(costs) != 1 || costs[0] != 700*time.Millisecond {
 		t.Errorf("Window = %v, want [700ms]", costs)
 	}
 }
@@ -149,7 +150,7 @@ func TestReader_ANewLogDirStartsOver(t *testing.T) {
 	r := NewReader(15 * time.Minute)
 	mustRead(t, r, first)
 	res := mustRead(t, r, second)
-	if costs, _ := r.Window("a", time.Time{}); len(costs) != 0 {
+	if costs := costsOf(r.Window("a", time.Time{})); len(costs) != 0 {
 		t.Errorf("Window(a) after a new log dir = %v, want none: the old generation's samples are dropped", costs)
 	}
 	if _, ok := res.Newest["b"]; !ok {
@@ -192,7 +193,7 @@ func TestReader_SkipsAGapOverTheReadCap(t *testing.T) {
 	if _, ok := res.Newest["old"]; ok {
 		t.Error("a line before the skipped gap was read")
 	}
-	if costs, _ := r.Window("a", time.Time{}); len(costs) != 2 {
+	if costs := costsOf(r.Window("a", time.Time{})); len(costs) != 2 {
 		t.Errorf("Window(a) = %v, want the two lines inside the cap", costs)
 	}
 	if res.ParseFailures != 0 {
@@ -229,4 +230,13 @@ func TestMedian(t *testing.T) {
 	if in[0] != 3*time.Millisecond {
 		t.Errorf("Median reordered its input: %v", in)
 	}
+}
+
+// costsOf is a Window answer's costs, in order.
+func costsOf(samples []Sample, _ time.Time) []time.Duration {
+	out := make([]time.Duration, len(samples))
+	for i, s := range samples {
+		out[i] = s.Cost
+	}
+	return out
 }

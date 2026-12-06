@@ -49,12 +49,13 @@ func newPruneRig(t *testing.T) *pruneRig {
 	return p
 }
 
-// samples appends n index-write lines for bucket, costing ms each, stamped one second apart and ending at end.
+// samples appends n index-write lines for bucket, costing ms each, spread evenly over pruneWindow and ending at
+// end: 21 or more fill every slice and bin of the window that ends at end.
 func (p *pruneRig) samples(t *testing.T, bucket string, n, ms int, end time.Time) {
 	t.Helper()
 	var b strings.Builder
 	for i := range n {
-		at := end.Add(-time.Duration(n-1-i) * time.Second)
+		at := end.Add(-time.Duration(n-1-i) * (pruneWindow / time.Duration(n)))
 		fmt.Fprintf(&b, `{"timestamp":%q,"level":"info","message":"fs.sessionIndexRmw.ok {\"system\":\"fs\",\"bucket\":\"%s\",\"durationMs\":%d}"}`+"\n",
 			at.UTC().Format("2006-01-02T15:04:05.000Z"), bucket, ms)
 	}
@@ -189,9 +190,8 @@ func TestPruneStepLogs_PrunesWhenTheMedianIsOverTheTarget(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newPruneRig(t)
-			p.since = p.now.Add(-16 * time.Minute)
 			_, ft := p.faked(finishedRuns("a", 200, 100, tenDaysAgo()))
-			p.samples(t, stepBucket, 20, tc.ms, p.now)
+			p.samples(t, stepBucket, 25, tc.ms, p.now)
 
 			p.evaluate(t)
 
@@ -202,18 +202,6 @@ func TestPruneStepLogs_PrunesWhenTheMedianIsOverTheTarget(t *testing.T) {
 				t.Errorf("%s = %v, want the window's median %v", indexWriteSeries, got, float64(tc.ms)/1000)
 			}
 		})
-	}
-}
-
-func TestPruneStepLogs_NeedsTwentySamples(t *testing.T) {
-	p := newPruneRig(t)
-	_, ft := p.faked(finishedRuns("a", 200, 100, tenDaysAgo()))
-	p.samples(t, stepBucket, 19, 1000, p.now)
-
-	p.evaluate(t)
-
-	if n := len(ft.ids()); n != 0 {
-		t.Errorf("trimmed %d runs on 19 samples, want no judgement", n)
 	}
 }
 
@@ -426,7 +414,7 @@ func TestPruneStepLogs_CoolsDownThirtyMinutes(t *testing.T) {
 	}
 
 	p.advance(pruneEvery)
-	p.samples(t, stepBucket, 5, 1000, p.now)
+	p.samples(t, stepBucket, 25, 1000, p.now)
 	p.evaluate(t)
 	second := len(ft.ids())
 	if second == batch {
