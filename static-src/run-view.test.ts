@@ -1952,14 +1952,14 @@ describe("run view empty step notes", () => {
     return body.querySelector(".ev-d-empty")?.textContent ?? "";
   }
 
-  // `gone` is the verdict for a step whose session KAS no longer holds, and it is the one that
-  // REPLACED the route-keyed "never stored" sentence — which was true for a parentless run and
-  // false for a chat-parented one.
-  it("says a gone transcript's log was removed and the run's result is kept, on either route", async () => {
+  // `gone` is the verdict for a step whose session KAS no longer holds, whatever removed it: the
+  // cost prune, or a person by hand with the prune switched off. So the note names no cause.
+  it("says a gone transcript's log is no longer stored and the run's result is kept, on either route", async () => {
     for (const parentless of [true, false]) {
       m.reads.set("wf_1:coder", { state: "gone" });
       const text = await note("completed", { parentless, root: settled("completed") });
-      expect(text).toContain("This step's log was removed to keep marotte fast.");
+      expect(text).toContain("This step's log is no longer stored.");
+      expect(text).not.toMatch(/removed|fast|prune/i);
       expect(text).toContain("The run's result and timeline are kept");
       expect(text).toContain("captureOutput");
       expect(text).not.toContain("Waiting");

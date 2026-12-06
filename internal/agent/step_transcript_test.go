@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/workflow"
 )
 
 // stepInspect is one run's trimmed inspect reply: two iterations each with step `build`, plus a session-less
@@ -273,6 +274,47 @@ func TestStepTranscript_AStrictRefusalIsGone(t *testing.T) {
 	shutdownHub(t, h)
 	if slices.Contains(br.callLog(), marotte.MethodSessionClose) {
 		t.Error("a step session KAS refused to load was closed")
+	}
+}
+
+// TestStepTranscript_PrefersTheTurnLog pins that a step whose turns marotte's run log holds is served from that log
+// after KAS lost its copy of the step session, the copy the cost prune removes, and that a step with no logged turn
+// reads `gone` from the same refusal.
+func TestStepTranscript_PrefersTheTurnLog(t *testing.T) {
+	h, _, br := runLoggingHub(t)
+	armStepInspect(br)
+	br.mu.Lock()
+	br.callRPCErrs = map[string]*marotte.RPCError{
+		marotte.MethodSessionLoad: {Code: -32000, Message: "Session 'sess_pass1' not found"},
+	}
+	br.mu.Unlock()
+	logged := workflow.PathKey([]string{"wf_1", "loop", "iter-0", "build"})
+	h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: logged, SessionID: "sess_pass0"}, "")
+	turn := h.runs.log.turn("wf_1", logged)
+	if turn == nil {
+		t.Fatalf("no open turn for %s", logged)
+	}
+	if _, err := turn.ToolCall(t.Context(), "", loadSkillCall()); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := h.runs.stepTranscript(t.Context(), "wf_1", logged)
+	if err != nil {
+		t.Fatalf("stepTranscript(%s): %v", logged, err)
+	}
+	if got.State != marotte.RunStepTranscriptReady || got.Source != marotte.RunStepTranscriptSourceLog || len(got.Entries) == 0 {
+		t.Errorf("logged step = state %q source %q, %d entries; want ready from the run log", got.State, got.Source, len(got.Entries))
+	}
+	if slices.Contains(br.callLog(), marotte.MethodSessionLoad) {
+		t.Error("a step the run log holds was loaded from KAS")
+	}
+
+	got, err = h.runs.stepTranscript(t.Context(), "wf_1", "wf_1:loop:iter-1:build")
+	if err != nil {
+		t.Fatalf("stepTranscript(iter-1): %v", err)
+	}
+	if got.State != marotte.RunStepTranscriptGone || got.Source != marotte.RunStepTranscriptSourceReplay {
+		t.Errorf("unlogged step = state %q source %q, want gone from KAS's replay", got.State, got.Source)
 	}
 }
 
