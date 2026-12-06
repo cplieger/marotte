@@ -1,10 +1,8 @@
 // A `:has()` on an ancestor compound is one Chrome cannot scope: every DOM write in the page re-tests it, and
-// re-styles every element its subject compound names. With a bare type for that subject (`> svg`, `> a`), one text
-// write in a long transcript re-styled elements across the page and the scroll hold's next read paid it as a
-// forced style recalc (perf harness, chat-long x10: the `> svg` rule alone 4.5 ms of a 48 ms read). State the
-// condition as an attribute or a class the script sets, or key the subject on its own class.
-// @cplieger/ui's own sheets (its pill, code-block and timeline rules) still carry this shape; they sit outside
-// manifestSheets until the library keys them without an ancestor :has().
+// re-styles every element its subject compound names, page-wide when that subject is a bare type (`> svg`, `> a`).
+// State the condition as an attribute or a class the script sets, or key the subject on its own class.
+// @cplieger/ui's sheets sit outside manifestSheets: several of their rules still key an ancestor :has() on a
+// bare-type subject.
 import { describe, it, expect } from "vitest";
 
 import { manifestSheets, selectorMembers } from "./__test-helpers__/css-rules.js";

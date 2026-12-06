@@ -255,8 +255,8 @@ describe("the glyphs, measured over the shipped markup", () => {
       await mountPage(1440, 900, tier);
       const pill = document.getElementById("switch-model-btn")!;
       const label = document.getElementById("ctx-model-pill")!;
-      // The order and mark model-switcher.ts and status.ts leave: the glyph prepended before bindLoadingSpinner's ring.
-      pill.prepend(iconEl(modelIcon("auto", "inline")), spinnerEl("spinner-on-busy"));
+      // The ring and mark bindLoadingSpinner leaves before status.ts's glyph, which repaints in place.
+      pill.prepend(spinnerEl("spinner-on-busy"), iconEl(modelIcon("auto", "inline")));
       pill.classList.add("spins-on-busy");
       const glyph = pill.querySelector(":scope > svg")!;
       const ring = pill.querySelector(":scope > .spinner")!;
