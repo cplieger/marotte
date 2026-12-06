@@ -261,10 +261,15 @@ console.log(JSON.stringify({api, dir: api ? m.getCompileCacheDir() ?? "" : "", e
 }
 
 func TestLaunch_RefusesAHeapLimitThatIsNotAWholeNumber(t *testing.T) {
-	for _, v := range []string{"", "big", "-1", "0", "1024 --inspect"} {
+	for _, v := range []string{"", "big", "-1", "0", "1024 --inspect", "ghp_s3cr3t"} {
 		environ := []string{LaunchVar + "=/data/kiro-cli/node", HeapLimitVar + "=" + v}
-		if _, argv, _, err := launch(environ, []string{"/app/marotte"}); err == nil {
+		_, argv, _, err := launch(environ, []string{"/app/marotte"})
+		if err == nil {
 			t.Errorf("launch(%s=%q) = %q, nil error; want a refusal", HeapLimitVar, v, argv)
+			continue
+		}
+		if v != "" && strings.Contains(err.Error(), v) {
+			t.Errorf("launch(%s=%q) error = %q, must not quote the value", HeapLimitVar, v, err)
 		}
 	}
 }

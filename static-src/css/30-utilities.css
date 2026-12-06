@@ -102,8 +102,7 @@
  * the container's type carries the placeholder with it and no line-height number
  * is restated here.
  *
- * `1lh` needs no `@supports`: Chrome 109, Safari 16.4 and Firefox 120, all three
- * current engines. 0.7em of ink in the line box is the x-height-ish band a line of
+ * 0.7em of ink in the line box is the x-height-ish band a line of
  * text actually occupies; the remainder is the leading, split symmetrically.
  *
  * A bar with NO `.skeleton` class is a deliberate BLANK LINE: it reserves the line

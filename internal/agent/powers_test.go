@@ -216,6 +216,39 @@ func TestHandlePowersList_MergesTheCatalogueWithWhatKASReports(t *testing.T) {
 	}
 }
 
+// A registry listing one power twice yields one row: the Powers panel keys its rows by name.
+func TestHandlePowersList_ACatalogueRepeatIsOneRow(t *testing.T) {
+	t.Parallel()
+	backend := &fakePowers{catalog: []powers.Entry{
+		{Name: "figma", DisplayName: "Figma"},
+		{Name: "postman", DisplayName: "API Testing"},
+		{Name: "figma", DisplayName: "Figma"},
+		{Name: "figma", DisplayName: "Figma again"},
+	}}
+	h, br := newPowersHub(t, backend)
+	br.setCallResult(methodKiroPowersList, json.RawMessage(kasPowersListReply))
+
+	rec := httptest.NewRecorder()
+	h.powers.handleList(rec, httptest.NewRequest(http.MethodGet, "/api/powers", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/powers = %d (%s)", rec.Code, rec.Body.String())
+	}
+	var body powersListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(body.Powers))
+	for _, p := range body.Powers {
+		names = append(names, p.Name)
+	}
+	if !slices.Equal(names, []string{"figma", "postman", "local-only"}) {
+		t.Errorf("rows = %v, want the repeated figma once, at its first place", names)
+	}
+	if len(body.Powers) > 0 && body.Powers[0].DisplayName != "Figma" {
+		t.Errorf("figma row = %q, want the first entry's display name Figma", body.Powers[0].DisplayName)
+	}
+}
+
 func TestHandlePowersList_EachHalfFailsAlone(t *testing.T) {
 	t.Parallel()
 	backend := &fakePowers{catalogErr: errors.New("offline")}
@@ -365,7 +398,7 @@ func TestHandlePowerInstall_Refusals(t *testing.T) {
 	}{
 		{name: "../x", wantCode: http.StatusBadRequest, wantBody: "invalid power name"},
 		{name: "nope", err: powers.ErrUnknownPower, wantCode: http.StatusNotFound},
-		{name: "postman", err: &powers.CLIError{Verb: "install", Message: "x-api-key: SECRET-MARKER"}, wantCode: http.StatusBadGateway, wantBody: "kiro-cli could not install the power."},
+		{name: "postman", err: &powers.CLIError{Verb: "install", ExitCode: 3}, wantCode: http.StatusBadGateway, wantBody: "kiro-cli powers install failed (exit code 3)"},
 		{name: "postman", err: errors.New("disk /secret/path full"), wantCode: http.StatusBadGateway, wantBody: "powers request failed"},
 	} {
 		backend := &fakePowers{verbErr: tc.err}
@@ -384,20 +417,6 @@ func TestHandlePowerInstall_Refusals(t *testing.T) {
 		if tc.err == nil && len(backend.installed) != 0 {
 			t.Errorf("an invalid name reached the backend: %v", backend.installed)
 		}
-	}
-}
-
-func TestHandlePowerInstall_AKiroCLIRefusalLogsNoOutput(t *testing.T) {
-	logs := captureLogs(t)
-	h, _ := newPowersHub(t, &fakePowers{verbErr: &powers.CLIError{Verb: "install", Message: "x-api-key: SECRET-MARKER", OutputBytes: 4096}})
-	rec := httptest.NewRecorder()
-	h.powers.handleInstall(rec, installReq(http.MethodPost, "/api/powers/postman/install", "postman"))
-	if rec.Code != http.StatusBadGateway {
-		t.Fatalf("install = %d, want 502", rec.Code)
-	}
-	// The count is what kiro-cli wrote, not the length of the last line kept as Message.
-	if got := logs.String(); strings.Contains(got, "SECRET-MARKER") || !strings.Contains(got, `"output_bytes":4096`) {
-		t.Errorf("logs at Debug = %s, want the output's length and never its text", got)
 	}
 }
 

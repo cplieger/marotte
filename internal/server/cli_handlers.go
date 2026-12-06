@@ -3,9 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
+	"os/exec"
 	"strconv"
 	"sync"
 
@@ -300,7 +303,7 @@ func (s *Server) refusedModelWrite(ctx context.Context, w http.ResponseWriter, v
 func refuseKiroSettingsWrite(w http.ResponseWriter, key string, out []byte, err error) {
 	slog.Warn("kiro-cli settings write refused", "key", logsafe.Field(key),
 		"exit", kirorelease.ExitDetail(err), "output_bytes", kirorelease.OutputBytes(err, out))
-	httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("kiro-cli could not save "+key+"."))
+	httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(settingsWriteRefusal(err)))
 }
 
 var kiroSettingLocks = map[string]string{
@@ -502,9 +505,18 @@ func (s *Server) runKiroSetting(ctx context.Context, setting, value string) erro
 
 // runKiroSettingsWrite is every write marotte makes through kiro-cli's settings command. It drops
 // the cache even on a refusal, which may have written part of the change, so a read that follows
-// it lists again, whether or not a watch saw the file move.
+// it lists again, whether or not a watch saw the file move. The output is dropped: kiro-cli, or a
+// launcher on PATH, can quote an inherited option it refuses.
 func (s *Server) runKiroSettingsWrite(ctx context.Context, args ...string) ([]byte, error) {
 	out, err := s.cliRunner.Run(ctx, args...)
 	s.invalidateKiroSettings()
 	return out, err
+}
+
+// settingsWriteRefusal is the client's text for a refused write: the exit code, never kiro-cli's words.
+func settingsWriteRefusal(err error) string {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() >= 0 {
+		return fmt.Sprintf("kiro-cli refused the setting change (exit code %d)", exitErr.ExitCode())
+	}
+	return "kiro-cli could not change the setting"
 }

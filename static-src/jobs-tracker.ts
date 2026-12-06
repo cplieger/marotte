@@ -261,15 +261,17 @@ function createOutputDialog(): OutputDialog {
       well.scrollTop = well.scrollHeight;
     });
   };
+  // navigator.clipboard is absent outside a secure context (a plain-HTTP LAN address), so the read sits in the try.
+  const copyWell = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(well.textContent);
+      status.textContent = "Copied.";
+    } catch {
+      status.textContent = "The browser did not allow copying.";
+    }
+  };
   copy.addEventListener("click", () => {
-    void navigator.clipboard.writeText(well.textContent).then(
-      () => {
-        status.textContent = "Copied.";
-      },
-      () => {
-        status.textContent = "The browser did not allow copying.";
-      },
-    );
+    void copyWell();
   });
   refresh.addEventListener("click", load);
   close.addEventListener("click", () => {

@@ -1,6 +1,7 @@
 package git
 
 import (
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -190,7 +191,7 @@ func TestHandleStatusAll_AnUnownedPathScansNothing(t *testing.T) {
 	h := newTestHandler(t, workDir)
 	seedSnapshot(&h.statusCache, statusKeyPoll, []allRepoStatus{repoRow("seeded")}, time.Now())
 
-	got := getStatusAll(t, h, "?paths=nowhere/f.txt,../outside.txt")
+	got := getStatusAll(t, h, "?paths=nowhere/f.txt&paths=../outside.txt")
 
 	if len(got.Repos) != 1 || got.Repos[0].Repo != "seeded" {
 		t.Errorf("repos = %+v, want the snapshot untouched", got.Repos)
@@ -445,14 +446,14 @@ func TestStatusScope(t *testing.T) {
 		},
 		{
 			name:       "two paths in one repository are one repository",
-			query:      "?paths=alpha/main.go,alpha/other.go",
+			query:      "?paths=alpha/main.go&paths=alpha/other.go",
 			snap:       warm,
 			wantScoped: true,
 			wantRepos:  []string{"alpha"},
 		},
 		{
 			name:       "paths across repositories name both",
-			query:      "?paths=alpha/main.go,beta/app.ts",
+			query:      "?paths=alpha/main.go&paths=beta/app.ts",
 			snap:       warm,
 			wantScoped: true,
 			wantRepos:  []string{"alpha", "beta"},
@@ -473,7 +474,7 @@ func TestStatusScope(t *testing.T) {
 		},
 		{
 			name:       "empty entries are skipped, not resolved",
-			query:      "?paths=,,alpha/main.go,",
+			query:      "?paths=&paths=&paths=alpha/main.go&paths=",
 			snap:       warm,
 			wantScoped: true,
 			wantRepos:  []string{"alpha"},
@@ -526,5 +527,25 @@ func TestStatusScope_CapsThePathCount(t *testing.T) {
 	}
 	if _, reached := only["last"]; reached {
 		t.Errorf("the path past the %d-path cap was resolved anyway", statusPathsMax)
+	}
+}
+
+// Each paths parameter names one path as written: a comma or a space is part of the name, so a
+// repository named "team,one" or " spaced" is the one rescanned.
+func TestStatusScope_ReadsEachPathVerbatim(t *testing.T) {
+	workDir := t.TempDir()
+	mkRepo(t, workDir, "team,one")
+	mkRepo(t, workDir, " spaced")
+	mkRepo(t, workDir, "team")
+	h := newTestHandler(t, workDir)
+	snap := &statusSnapshot{}
+	r := httptest.NewRequest(http.MethodGet, "/api/git/status-all?paths=team%2Cone&paths=%20spaced", nil)
+	scoped, only := h.statusScope(r, snap)
+	if !scoped {
+		t.Fatal("the read was not scoped")
+	}
+	got := slices.Sorted(maps.Keys(only))
+	if !slices.Equal(got, []string{" spaced", "team,one"}) {
+		t.Errorf("scope = %q, want the two named repositories as written", got)
 	}
 }

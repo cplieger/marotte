@@ -28,8 +28,8 @@ type cliRunner interface {
 	// Run executes the CLI and returns combined stdout+stderr.
 	Run(ctx context.Context, args ...string) ([]byte, error)
 	// RunStdoutCapped executes the CLI capturing STDOUT only, stopping at limit
-	// bytes and reporting whether it truncated. stderr is captured separately,
-	// bounded and logged — never returned, never merged into the result.
+	// bytes and reporting whether it truncated. stderr is counted and logged by
+	// size, never kept, returned or merged into the result.
 	RunStdoutCapped(ctx context.Context, limit int, args ...string) (out []byte, truncated bool, err error)
 }
 

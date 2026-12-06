@@ -25,7 +25,7 @@ func newLiveFixture(t *testing.T) *liveFixture {
 	t.Helper()
 	f := &liveFixture{static: t.TempDir(), live: t.TempDir()}
 	f.set(f.live)
-	h, err := New(Sensitive{}, []string{f.static}, WithLiveRoots(func(context.Context) []string { return *f.roots.Load() }))
+	h, err := New(Sensitive{}, testRoots(f.static), WithLiveRoots(func(context.Context) []Root { return testRoots(*f.roots.Load()...) }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,9 +154,9 @@ func TestLiveRoots_OverlappingEntriesNeverLetADeleteRemoveAMountedRoot(t *testin
 			if err := os.WriteFile(filepath.Join(dirs.Config, settings.Filename), data, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			h, err := New(Sensitive{}, []string{dirs.Workspace}, WithLiveRoots(func(ctx context.Context) []string {
+			h, err := New(Sensitive{}, testRoots(dirs.Workspace), WithLiveRoots(func(ctx context.Context) []Root {
 				granted, _, _ := dirs.Granted(ctx)
-				return granted
+				return testRoots(granted...)
 			}))
 			if err != nil {
 				t.Fatal(err)

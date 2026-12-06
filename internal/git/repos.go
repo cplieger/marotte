@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/pathinside"
 	"golang.org/x/sync/errgroup"
@@ -64,7 +65,9 @@ func discoverRepos(ctx context.Context, workDir string) []repoEntry {
 	g.SetLimit(8)
 	for _, e := range entries {
 		// Only ".git" itself: a dot-named repo (".github", ".kiro") is a legitimate clone target.
-		if !e.IsDir() || e.Name() == ".git" {
+		// A name that is not valid UTF-8 reaches the client as the U+FFFD spelling a valid
+		// sibling can hold, so every action on it would name that sibling.
+		if !e.IsDir() || e.Name() == ".git" || !utf8.ValidString(e.Name()) {
 			continue
 		}
 		name := e.Name()

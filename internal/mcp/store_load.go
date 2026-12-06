@@ -9,12 +9,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/filemode"
-	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/userjson"
 )
 
@@ -74,12 +76,12 @@ func (s *Store) load() error {
 	}
 	var f file
 	if uErr := json.Unmarshal(data, &f); uErr != nil {
-		s.moveAside(uErr)
+		s.moveAside(errors.New(jsonfault.Reason(uErr)))
 		return nil
 	}
 	servers, unreadable, errs := decodeEntries(f.Servers)
 	if len(servers) == 0 && len(unreadable) > 0 {
-		s.moveAside(fmt.Errorf("entry at position %d: %w", errs[0].position, errs[0].err))
+		s.moveAside(fmt.Errorf("entry at position %d: %s", errs[0].position, jsonfault.Reason(errs[0].err)))
 		return nil
 	}
 	s.servers = servers
@@ -91,17 +93,19 @@ func (s *Store) load() error {
 		return nil
 	}
 	s.unreadable = unreadable
-	s.held = make(map[string]bool, len(unreadable))
+	s.unreadableAt = make([]int, len(unreadable))
+	s.held = make(map[string][]int, len(unreadable))
 	owned := s.serverKeys()
 	for i, entry := range unreadable {
+		s.unreadableAt[i] = errs[i].position
 		name, named := heldName(entry)
 		slog.Warn("mcp: an mcp.json entry is unreadable; it stays in the file and out of the server list until it is fixed",
-			"path", s.path, "position", errs[i].position, "name", logsafe.Field(name), "error", errs[i].err)
+			"path", s.path, "position", errs[i].position, "error", jsonfault.Reason(errs[i].err))
 		switch {
 		case !named:
 			s.orphanCheck = owned
 		case !owned[nameKey(name)]:
-			s.held[name] = true
+			s.held[name] = append(s.held[name], i)
 		}
 	}
 	s.copyAside(raw)
@@ -128,13 +132,15 @@ func (s *Store) loadIdentityProvider(raw json.RawMessage) {
 		return
 	}
 	var idp IdentityProvider
-	err := json.Unmarshal(raw, &idp)
-	if err == nil {
-		err = validateIdentityProvider(&idp)
+	var reason string
+	if err := json.Unmarshal(raw, &idp); err != nil {
+		reason = jsonfault.Reason(err)
+	} else if err := validateIdentityProvider(&idp); err != nil {
+		reason = err.Error()
 	}
-	if err != nil {
+	if reason != "" {
 		slog.Warn("mcp: the mcp.json organization identity provider is unreadable; it stays in the file and in force until it is saved again",
-			"path", s.path, "error", err)
+			"path", s.path, "error", reason)
 		s.heldIdentityProvider = raw
 		return
 	}
@@ -172,14 +178,19 @@ func heldName(entry json.RawMessage) (string, bool) {
 
 // holdOrphans holds every key of file, the mcpServers member of the first KAS file readKASDoc reads
 // after boot, that no server load read and no server stored at that read owns: an unreadable entry
-// whose name does not read may own any of them. No save lands before that read (persist reads KAS's
-// file first), so a server deleted since boot is never held; heldNameErr takes the snapshot before a
-// new name joins s.servers. A key added to KAS's file later is not held.
+// whose name does not read may own any of them. A key a named entry already holds keeps its
+// entries. No save lands before that read (persist reads KAS's file first), so a server deleted
+// since boot is never held; heldNameErr takes the snapshot before a new name joins s.servers. A key
+// added to KAS's file later is not held.
 func (s *Store) holdOrphans(file json.RawMessage) {
 	current := s.serverKeys()
+	named := make(map[string]bool, len(s.held))
+	for name := range s.held {
+		named[nameKey(name)] = true
+	}
 	for name := range objectOrEmpty(file) {
-		if key := nameKey(name); !s.orphanCheck[key] && !current[key] {
-			s.held[name] = true
+		if key := nameKey(name); !s.orphanCheck[key] && !current[key] && !named[key] {
+			s.held[name] = nil
 		}
 	}
 	s.orphanCheck = nil
@@ -196,13 +207,43 @@ func (s *Store) heldNameErr(name string) error {
 		}
 	}
 	key := nameKey(name)
-	for held := range s.held {
-		if nameKey(held) == key {
-			return fmt.Errorf("%w: %q may belong to an entry of marotte's mcp.json that could not be read. Fix or delete that entry in the file, then restart marotte",
-				errNameConflict, held)
+	var positions []int
+	matched := false
+	for held, entries := range s.held {
+		if nameKey(held) != key {
+			continue
+		}
+		matched = true
+		for _, i := range entries {
+			positions = append(positions, s.unreadableAt[i])
 		}
 	}
-	return nil
+	if !matched {
+		return nil
+	}
+	entry, that := "an entry of marotte's mcp.json whose name could not be read", "that entry"
+	if len(positions) > 0 {
+		slices.Sort(positions)
+		entry = entryPositions(positions) + " of marotte's mcp.json, which could not be read"
+	}
+	if len(positions) > 1 {
+		that = "those entries"
+	}
+	return fmt.Errorf("%w: the name may belong to %s. Fix or delete %s in the file, then restart marotte",
+		errNameConflict, entry, that)
+}
+
+// entryPositions words sorted one-based record positions: "entry 2", "entries 2 and 3", "entries 1, 2 and 4".
+func entryPositions(positions []int) string {
+	if len(positions) == 1 {
+		return fmt.Sprintf("entry %d", positions[0])
+	}
+	parts := make([]string, len(positions))
+	for i, p := range positions {
+		parts[i] = strconv.Itoa(p)
+	}
+	last := len(parts) - 1
+	return "entries " + strings.Join(parts[:last], ", ") + " and " + parts[last]
 }
 
 func (s *Store) asidePath() string {

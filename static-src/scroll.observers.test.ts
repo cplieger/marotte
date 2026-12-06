@@ -484,13 +484,16 @@ describe("the content resize observer", () => {
 
 // What `init()` wires.
 describe("what init wires", () => {
-  it("registers the scroll listener as passive", async () => {
+  it("registers every scroll listener as passive", async () => {
     // The transcript is the app's hottest scroller: a non-passive listener makes the browser wait
     // for this handler before it may scroll. Nothing in the harness models that, so the
     // registration is the observable.
     const h = await freshModule();
     const scrollRegistrations = h.listeners.mock.calls.filter((c) => c[0] === "scroll");
-    expect(scrollRegistrations.map((c) => c[2])).toEqual([{ passive: true }]);
+    expect(scrollRegistrations.length).toBeGreaterThan(0);
+    for (const c of scrollRegistrations) {
+      expect(c[2]).toEqual({ passive: true });
+    }
   });
 
   it("watches the rows the transcript already had", async () => {

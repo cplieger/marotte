@@ -1055,6 +1055,10 @@ func TestHandleLaunch_AStalledEngineAnswersStillApplyingAndTheLaunchLands(t *tes
 		methodKiroWorkflowNew:         json.RawMessage(`{"workflowId":"wf_9"}`),
 		methodKiroWorkflowInvoke:      json.RawMessage(`{}`),
 	}
+	// A held catalog keeps the recipe listing out of the 50ms budget, which a loaded host can exceed on its own.
+	if _, err := h.runs.recipeList(t.Context()); err != nil {
+		t.Fatalf("warming the recipe catalog: %v", err)
+	}
 	release := holdCall(t, br, methodKiroWorkflowNew)
 	reqCtx, walkAway := context.WithCancel(context.Background())
 	defer walkAway()

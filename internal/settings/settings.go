@@ -21,6 +21,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/ownedfile"
 	"github.com/cplieger/marotte/internal/userjson"
 	"golang.org/x/sync/singleflight"
@@ -50,7 +51,7 @@ func parseObject(data []byte) (map[string]json.RawMessage, error) {
 	}
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(body, &doc); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %s", errNotObject, jsonfault.Reason(err))
 	}
 	if doc == nil {
 		return nil, fmt.Errorf("%w: a top-level null", errNotObject)

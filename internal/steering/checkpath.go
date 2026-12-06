@@ -18,10 +18,25 @@ func CheckPath(dir string) error {
 		return errors.New("is not valid UTF-8")
 	}
 	for _, r := range dir {
-		if r == '`' || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) ||
-			sanitize.Unicode(string(r)) == "" {
-			return fmt.Errorf("holds %U, which the generated steering documents cannot carry", r)
+		if class := unfitClass(r); class != "" {
+			return fmt.Errorf("holds %s, which the generated steering documents cannot carry", class)
 		}
 	}
 	return nil
+}
+
+// unfitClass names the class of rune r that CheckPath refuses, or "": the class, never the rune, since the path is
+// operator input.
+func unfitClass(r rune) string {
+	switch {
+	case r == '`':
+		return "a backtick"
+	case unicode.IsControl(r):
+		return "a control character"
+	case unicode.In(r, unicode.Zl, unicode.Zp):
+		return "a line or paragraph separator"
+	case unicode.In(r, unicode.Cf) || sanitize.Unicode(string(r)) == "":
+		return "an invisible formatting character"
+	}
+	return ""
 }

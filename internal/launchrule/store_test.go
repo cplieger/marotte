@@ -153,7 +153,7 @@ func eventCases() []eventCase {
 	return []eventCase{
 		{name: "the base spec", edit: func(*EventSpec) {}},
 		{name: "connection missing", edit: func(e *EventSpec) { e.Connection = "" }, want: "connection is required"},
-		{name: "connection not an id", edit: func(e *EventSpec) { e.Connection = "github.com" }, want: `connection "github.com" is not a forge connection`},
+		{name: "connection not an id", edit: func(e *EventSpec) { e.Connection = "github.com" }, want: `connection is not a forge connection`},
 		{name: "connection of an unknown kind", edit: func(e *EventSpec) { e.Connection = "svn:svn.example.org" }, want: "is not a forge connection"},
 		{name: "connection with a control character", edit: func(e *EventSpec) { e.Connection = "github:git\x07hub.com" }, want: "connection has a control character"},
 		{name: "repo missing", edit: func(e *EventSpec) { e.Repo = "" }, want: "repo is required"},
@@ -170,11 +170,11 @@ func eventCases() []eventCase {
 		{name: "label on run_concluded", edit: func(e *EventSpec) { e.Filter.Label = "x" }, want: "filter.label is only used by issue_labeled and pr_labeled"},
 		{name: "authors missing", edit: kind(KindPROpened, Filter{}), want: "filter.authors is required for pr_opened"},
 		{name: "authors over 50", edit: kind(KindIssueOpened, Filter{Authors: authors}), want: "filter.authors holds at most 50 logins"},
-		{name: "author not a login", edit: kind(KindIssueOpened, Filter{Authors: []string{"ok", "not a login"}}), want: `filter.authors: "not a login" is not a login`},
+		{name: "author not a login", edit: kind(KindIssueOpened, Filter{Authors: []string{"ok", "not a login"}}), want: `filter.authors entry 2 is not a login`},
 		{name: "author with a path", edit: func(e *EventSpec) {
 			gitlab(e)
 			e.Kind, e.Filter = KindIssueOpened, Filter{Authors: []string{"group/user"}}
-		}, want: `filter.authors: "group/user" is not a login`},
+		}, want: `filter.authors entry 1 is not a login`},
 		{name: "authors on a labeled kind", edit: kind(KindPRLabeled, Filter{Label: "x", Authors: []string{"a"}}), want: "filter.authors is only used by issue_opened and pr_opened"},
 		{name: "branch on an issue kind", edit: kind(KindIssueOpened, Filter{Authors: []string{"a"}, Branch: "main"}), want: "filter.branch is not used by issue_opened"},
 		{name: "branch on a pr kind", edit: kind(KindPROpened, Filter{Authors: []string{"a"}, Branch: "main"})},
@@ -188,9 +188,9 @@ func eventCases() []eventCase {
 		{name: "workflow on gitlab", edit: gitlab, want: "filter.workflow: GitLab runs one pipeline configuration per project"},
 		{name: "workflow with a control character", edit: func(e *EventSpec) { e.Filter.Workflow = "ci\t.yaml" }, want: "filter.workflow has a control character"},
 		{name: "result missing", edit: func(e *EventSpec) { e.Filter.Result = nil }, want: "filter.result is required for run_concluded"},
-		{name: "result unknown", edit: func(e *EventSpec) { e.Filter.Result = []string{"success", "cancelled"} }, want: "filter.result must be a subset of success, failure, neutral"},
+		{name: "result unknown", edit: func(e *EventSpec) { e.Filter.Result = []string{"success", "cancelled"} }, want: "filter.result entry 2 is not one of success, failure, neutral"},
 		{name: "result on an issue kind", edit: kind(KindIssueLabeled, Filter{Label: "x", Result: []string{"success"}}), want: "filter.result is only used by run_concluded"},
-		{name: "run trigger unknown", edit: func(e *EventSpec) { e.Filter.RunTriggers = []string{"push", "unknown"} }, want: "filter.run_triggers must be a subset of push, schedule, manual, pull_request, other"},
+		{name: "run trigger unknown", edit: func(e *EventSpec) { e.Filter.RunTriggers = []string{"push", "unknown"} }, want: "filter.run_triggers entry 2 is not one of push, schedule, manual, pull_request, other"},
 		{name: "run triggers on a pr kind", edit: kind(KindPROpened, Filter{Authors: []string{"a"}, RunTriggers: []string{"push"}}), want: "filter.run_triggers is only used by run_concluded"},
 		{name: "interval below 2", edit: func(e *EventSpec) { e.IntervalMin = 1 }, want: "interval_min must be 2 to 60"},
 		{name: "interval above 60", edit: func(e *EventSpec) { e.IntervalMin = 61 }, want: "interval_min must be 2 to 60"},
@@ -276,7 +276,7 @@ func TestRuleValidation(t *testing.T) {
 		{name: "model over 512 bytes", edit: func(r *Rule) { r.Model = strings.Repeat("m", 513) }, want: "model is longer than 512 bytes"},
 		{name: "when empty", edit: func(r *Rule) { r.When = When{} }, want: "when must hold exactly one of clock and event"},
 		{name: "when holding both", edit: func(r *Rule) { r.When.Event = runSpec() }, want: "when must hold exactly one of clock and event"},
-		{name: "clock spec invalid", edit: func(r *Rule) { r.When.Clock.Minute = 61 }, want: "when.clock: minute 61 out of range 0-59"},
+		{name: "clock spec invalid", edit: func(r *Rule) { r.When.Clock.Minute = 61 }, want: "when.clock: minute out of range 0-59"},
 		{name: "input name empty", edit: func(r *Rule) { r.Inputs = map[string]string{"": "x"} }, want: "inputs: a name is empty"},
 		{name: "input value over 4 KiB", edit: func(r *Rule) { r.Inputs = map[string]string{"notes": strings.Repeat("v", 4097)} }, want: "inputs.notes is longer than 4096 bytes"},
 		{name: "input value with a control character", edit: func(r *Rule) { r.Inputs = map[string]string{"notes": "a\x07b"} }, want: "inputs.notes has a control character"},
@@ -542,8 +542,8 @@ func TestClientCannotWriteCursor(t *testing.T) {
 	})
 	t.Run("an unknown field", func(t *testing.T) {
 		_, err := DecodeRule([]byte(`{"source":"bundled://x","colour":"red"}`))
-		if err == nil || !strings.Contains(err.Error(), `unknown field "colour"`) {
-			t.Errorf("DecodeRule error = %v, want the unknown field named", err)
+		if err == nil || !strings.Contains(err.Error(), "a field a launch rule does not have") || strings.Contains(err.Error(), "colour") {
+			t.Errorf("DecodeRule error = %v, want the unknown field refused without its name", err)
 		}
 	})
 	t.Run("an edit leaves the state file alone", func(t *testing.T) {

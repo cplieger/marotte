@@ -471,7 +471,7 @@ func TestValidate_AnswersEveryErrorAtOnce(t *testing.T) {
 	}
 }
 
-func TestDecode_RefusesServerAndUnknownFieldsAtTheirPaths(t *testing.T) {
+func TestDecode_RefusesServerFieldsAtTheirPathsAndUnknownOnesAtTheirObject(t *testing.T) {
 	const good = `{"name":"Check in","prompt":"Look.","enabled":true,"triggers":[{"id":"new:a","kind":"every","every":{"minutes":60,"anchor":"last"}}]}`
 	t.Run("a valid spec decodes", func(t *testing.T) {
 		got, errs := Decode([]byte(good))
@@ -491,11 +491,11 @@ func TestDecode_RefusesServerAndUnknownFieldsAtTheirPaths(t *testing.T) {
 		{"an id", `{"id":"r1","name":"x","prompt":"y","triggers":[]}`, []string{"id"}, true},
 		{"a hook id on a trigger", `{"name":"x","prompt":"y","triggers":[{"kind":"every","every":{"minutes":60}},{"kind":"every","hook_id":"h","every":{"minutes":60}}]}`, []string{"triggers[1].hook_id"}, true},
 		{"a secret on a trigger", `{"name":"x","prompt":"y","triggers":[{"kind":"every","secret":"s","every":{"minutes":60}}]}`, []string{"triggers[0].secret"}, true},
-		{"a typo in a kind's field", `{"name":"x","prompt":"y","triggers":[{"kind":"every","every":{"minute":60}}]}`, []string{"triggers[0].every.minute"}, false},
-		{"the gap that left the limits", `{"name":"x","prompt":"y","triggers":[{"kind":"x","limits":{"max_per_hour":1,"hold_cap":1,"min_gap_min":5}}]}`, []string{"triggers[0].limits.min_gap_min"}, false},
-		{"an op on rule_last_ran", `{"name":"x","prompt":"y","triggers":[],"condition":{"leaf":{"kind":"rule_last_ran","rule":{"minutes":60,"op":"above"}}}}`, []string{"condition.leaf.rule.op"}, false},
-		{"a field deep in the tree", `{"name":"x","prompt":"y","triggers":[],"condition":{"op":"all","children":[{"leaf":{"kind":"bot_busy"}},{"leaf":{"kind":"bot_busy","colour":"red"}}]}}`, []string{"condition.children[1].leaf.colour"}, false},
-		{"two at once", `{"name":"x","prompt":"y","triggers":[{"kind":"every","every":{"minutes":60,"phase":1}}],"status":{}}`, []string{"status", "triggers[0].every.phase"}, true},
+		{"a typo in a kind's field", `{"name":"x","prompt":"y","triggers":[{"kind":"every","every":{"minute":60}}]}`, []string{"triggers[0].every"}, false},
+		{"the gap that left the limits", `{"name":"x","prompt":"y","triggers":[{"kind":"x","limits":{"max_per_hour":1,"hold_cap":1,"min_gap_min":5}}]}`, []string{"triggers[0].limits"}, false},
+		{"an op on rule_last_ran", `{"name":"x","prompt":"y","triggers":[],"condition":{"leaf":{"kind":"rule_last_ran","rule":{"minutes":60,"op":"above"}}}}`, []string{"condition.leaf.rule"}, false},
+		{"a field deep in the tree", `{"name":"x","prompt":"y","triggers":[],"condition":{"op":"all","children":[{"leaf":{"kind":"bot_busy"}},{"leaf":{"kind":"bot_busy","colour":"red"}}]}}`, []string{"condition.children[1].leaf"}, false},
+		{"two at once", `{"name":"x","prompt":"y","triggers":[{"kind":"every","every":{"minutes":60,"phase":1}}],"status":{}}`, []string{"status", "triggers[0].every"}, true},
 		{"a wrong type", `{"name":"x","prompt":"y","triggers":[{"kind":"every","every":{"minutes":"60"}}]}`, []string{"triggers[0].every.minutes"}, false},
 		{"a list where an object goes", `{"name":"x","prompt":"y","triggers":[{"kind":"every","every":[60]}]}`, []string{"triggers[0].every"}, false},
 		{"not JSON", `{"name":`, []string{""}, false},

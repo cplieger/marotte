@@ -45,7 +45,7 @@ export async function sideInsets(left: number, right = left): Promise<void> {
 }
 
 /** The mounted sheet rewritten by `edit`, laid out again. */
-export async function rewriteSheet(edit: (css: string) => string): Promise<void> {
+async function rewriteSheet(edit: (css: string) => string): Promise<void> {
   style!.textContent = edit(style!.textContent);
   await frames();
   publishScrollbar();
@@ -362,10 +362,10 @@ export async function lastActionReachable(stack: HTMLElement, box: ViewportBox):
   expect(hit === last || last.contains(hit), "a tap lands on the last action").toBe(true);
 }
 
-/** The chat scroller at its live edge, the resume control hidden as the scroll owner leaves it there. */
-export async function atLiveEdge(): Promise<void> {
-  document.getElementById("scroll-bottom")!.classList.add("hidden");
-  const wrap = document.querySelector<HTMLElement>(CHAT.scroller)!;
+/** A scroller at its live edge, its resume control hidden as the scroll owner leaves it there. */
+export async function atLiveEdge(id = "scroll-bottom", where: ReadingArea = CHAT): Promise<void> {
+  document.getElementById(id)!.classList.add("hidden");
+  const wrap = document.querySelector<HTMLElement>(where.scroller)!;
   wrap.scrollTop = wrap.scrollHeight;
   await frames();
 }
@@ -380,6 +380,88 @@ export function inEndCorner(btn: HTMLElement): void {
   );
   expect(outer.right - b.right - scrollbar, "the end inset past the scrollbar").toBeCloseTo(8, 0);
   expect(outer.bottom - b.bottom, "the bottom inset").toBeCloseTo(8, 0);
+}
+
+/** The reading area's text ends as far from its scroller's end edge as it starts from its start edge, and is as wide
+ *  as the scroller's content box or the column's cap, whichever is less: no strip reserved at the end, nor one at each
+ *  edge, in either direction. */
+export function noEndStrip(where: ReadingArea): void {
+  const scroller = document.querySelector<HTMLElement>(where.scroller)!;
+  const s = scroller.getBoundingClientRect();
+  const sPad = getComputedStyle(scroller);
+  const column = document.querySelector(where.column)!;
+  const c = column.getBoundingClientRect();
+  const pad = getComputedStyle(column);
+  const fromLeft = c.left + parseFloat(pad.paddingLeft) - s.left;
+  const fromRight = s.right - (c.right - parseFloat(pad.paddingRight));
+  expect(
+    Math.abs(fromLeft - fromRight),
+    `the text ${String(fromLeft)} from the left edge and ${String(fromRight)} from the right`,
+  ).toBeLessThanOrEqual(0.5);
+  const content =
+    scroller.clientWidth - parseFloat(sPad.paddingLeft) - parseFloat(sPad.paddingRight);
+  const text = c.width - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
+  expect(text, "the text as wide as the scroller's content box or the column's cap").toBeCloseTo(
+    Math.min(content, parseFloat(pad.maxWidth)),
+    0,
+  );
+}
+
+/** A short link at the end of its own line in the reading area's text, scrolled under the shown control `btn`. */
+export async function endLinkUnderControl(
+  btn: HTMLElement,
+  where: ReadingArea = CHAT,
+): Promise<HTMLAnchorElement> {
+  const text = document.querySelector(where.text)!;
+  const lines = text.querySelectorAll("p");
+  const p = document.createElement("p");
+  p.style.textAlign = "end";
+  const link = document.createElement("a");
+  link.href = "#end-link";
+  link.textContent = "Open";
+  p.append(link);
+  lines[Math.floor(lines.length / 2)]!.after(p);
+  await frames();
+  const b = btn.getBoundingClientRect();
+  const l = link.getBoundingClientRect();
+  document.querySelector<HTMLElement>(where.scroller)!.scrollTop +=
+    (l.top + l.bottom) / 2 - (b.top + b.bottom) / 2;
+  await frames();
+  expect(overlaps(link, btn), "the link under the control").toBe(true);
+  return link;
+}
+
+/** Whether `a`'s and `b`'s boxes share any area. */
+export function overlaps(a: Element, b: Element): boolean {
+  const r = a.getBoundingClientRect();
+  const q = b.getBoundingClientRect();
+  return r.left < q.right && r.right > q.left && r.top < q.bottom && r.bottom > q.top;
+}
+
+/** The run tab's resume control in its scroller's end corner: on the content box's end, past the scroller's padding
+ *  and its scrollbar gutter on that side, and `--sp-4` above its padding box's bottom, where a sticky offset counts
+ *  from. */
+export function inRunPageCorner(btn: HTMLElement): void {
+  const b = btn.getBoundingClientRect();
+  const scroller = document.querySelector<HTMLElement>(RUN_PAGE.scroller)!;
+  const s = scroller.getBoundingClientRect();
+  const pad = getComputedStyle(scroller);
+  const gutter = (scroller.offsetWidth - scroller.clientWidth) / 2;
+  if (pad.direction === "rtl") {
+    expect(b.left - s.left - gutter, "the end inset past the gutter").toBeCloseTo(
+      parseFloat(pad.paddingLeft),
+      0,
+    );
+  } else {
+    expect(s.right - b.right - gutter, "the end inset past the gutter").toBeCloseTo(
+      parseFloat(pad.paddingRight),
+      0,
+    );
+  }
+  expect(s.bottom - parseFloat(pad.paddingBottom) - b.bottom, "the bottom inset").toBeCloseTo(
+    16,
+    0,
+  );
 }
 
 /** A tap on the floating control lands on it: where it overlaps a line of text, at the middle of the overlap, and

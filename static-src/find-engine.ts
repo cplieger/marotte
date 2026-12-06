@@ -70,10 +70,8 @@ function isSearchableElement(elem: Element, keep: Element | null): boolean {
   if (tag === "DETAILS" && !(elem as HTMLDetailsElement).open) {
     return false;
   }
-  const cv = (elem as { checkVisibility?: (opts?: unknown) => boolean }).checkVisibility;
   if (
-    typeof cv === "function" &&
-    !cv.call(elem, {
+    !elem.checkVisibility({
       contentVisibilityAuto: true,
       visibilityProperty: true,
       opacityProperty: false,
@@ -81,7 +79,7 @@ function isSearchableElement(elem: Element, keep: Element | null): boolean {
   ) {
     if (
       keep?.contains(elem) === true &&
-      cv.call(elem, {
+      elem.checkVisibility({
         contentVisibilityAuto: false,
         visibilityProperty: true,
         opacityProperty: false,

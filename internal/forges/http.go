@@ -261,7 +261,7 @@ func (h *HTTPHandler) handleOwners(w http.ResponseWriter, r *http.Request, id st
 }
 
 // writeOwnersError answers a refused owners write. An owner the library refuses
-// is its own envelope, with the message naming which owner it was.
+// keeps the library's code, with ownerError's message naming it by position.
 func writeOwnersError(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Context().Err() != nil || writeMutationError(w, err) {
 		return

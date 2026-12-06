@@ -3,6 +3,8 @@ package filebrowse
 import (
 	"path/filepath"
 	"strings"
+
+	"github.com/cplieger/go/filesafe"
 )
 
 // The deny list is the second layer under paths.go's mount allow-list: these
@@ -16,8 +18,8 @@ const defaultConfigDir = "/config"
 // sensitivePath describes a single blocked path entry with explicit
 // match semantics: IsDir=true means "directory prefix" (blocks all
 // contents), IsDir=false means "exact file match". Family also matches
-// every name extending the file's with a dot, which is where its store
-// renames an unparseable copy aside.
+// the file's copies (familyMember): a name extending it with a dot, where
+// its store renames an unparseable copy aside, and a write temp beside it.
 type sensitivePath struct {
 	Path   string
 	IsDir  bool
@@ -104,11 +106,22 @@ func (s Sensitive) Blocks(resolved string) bool {
 			if strings.HasPrefix(resolved, sp.Path) {
 				return true
 			}
-		} else if resolved == sp.Path || (sp.Family && strings.HasPrefix(resolved, sp.Path+".")) {
+		} else if resolved == sp.Path || (sp.Family && familyMember(sp.Path, resolved)) {
 			return true
 		}
 	}
 	return false
+}
+
+// familyMember reports whether resolved is a copy of the denied file at path: a dotted extension of its name (the
+// ".corrupt.*" copy a store moves aside), or a filesafe write temp in its folder, which a crash between the write and
+// the rename leaves holding the same bytes. The temp's name does not say which file it was writing, so every one
+// beside a denied file is denied.
+func familyMember(path, resolved string) bool {
+	if strings.HasPrefix(resolved, path+".") {
+		return true
+	}
+	return filepath.Dir(resolved) == filepath.Dir(path) && filesafe.IsPackageTemp(filepath.Base(resolved))
 }
 
 // ExposedBy reports whether a grant over the whole tree rooted at dir would reach a blocked path:

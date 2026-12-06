@@ -5,7 +5,9 @@ import { iconEl } from "./icon-el.js";
 import { sigChanged, wireSignature } from "./paint-sig.js";
 import { withAsyncFeedback } from "./async-button.js";
 import { confirm as confirmDialog } from "./confirm.js";
-import type { PartialResult, Repo, RepoList } from "./wire/types.gen.js";
+import type { LocalWork, PartialResult, Repo, RepoList } from "./wire/types.gen.js";
+import { apiGetTyped } from "./api-client.js";
+import { decodeLocalWork } from "./wire/decoders.gen.js";
 import { cloneRepo as cloneRepoAction, deleteLocal as deleteLocalAction } from "./actions/forge.js";
 
 /** One account's repositories as the forge store holds them: the first page, the
@@ -356,22 +358,62 @@ async function cloneRepo(
   deps.bumpState();
 }
 
+/** Why a removal could not be offered: what the local copy holds was not read. */
+const UNREAD_LOCAL_WORK = "Could not read what the local copy holds.";
+
+/** What `repo`'s local copy holds that its remotes do not; null when the read failed. */
+export function readLocalWork(repo: Repo): Promise<LocalWork | null> {
+  return apiGetTyped(`/api/git/local-work?repo=${encodeURIComponent(repo.name)}`, decodeLocalWork);
+}
+
+/** The sentence naming what removing a local copy loses, "" when it holds nothing the remotes lack. */
+export function localWorkLoss(lw: LocalWork): string {
+  const parts: string[] = [];
+  const count = (n: number, one: string, many: string): void => {
+    if (n > 0) {
+      parts.push(`${String(n)} ${n === 1 ? one : many}`);
+    }
+  };
+  count(lw.unpushed, "commit no remote has", "commits no remote has");
+  count(lw.stashes, "stash", "stashes");
+  count(lw.uncommitted, "uncommitted change", "uncommitted changes");
+  if (lw.ignored > 0) {
+    const names = lw.ignored_names ?? [];
+    const more = lw.ignored - names.length;
+    const listed = names.join(", ") + (more > 0 ? ` and ${String(more)} more` : "");
+    parts.push(`${String(lw.ignored)} ignored file${lw.ignored === 1 ? "" : "s"} (${listed})`);
+  }
+  return parts.length === 0
+    ? ""
+    : `Only this copy holds ${parts.join(", ")}, which deleting it loses.`;
+}
+
 async function confirmRemoval(repo: Repo, btn: HTMLButtonElement, deps: RepoDeps): Promise<void> {
+  setRowNote(repo, "", deps);
+  const lw = await readLocalWork(repo);
+  if (lw === null) {
+    setRowNote(repo, `Could not remove the local copy. ${UNREAD_LOCAL_WORK}`, deps);
+    return;
+  }
+  const loss = localWorkLoss(lw);
   const ok = await confirmDialog({
     title: `Delete the local copy of ${repo.name}?`,
-    body: "The remote stays intact. You can re-clone later.",
+    body:
+      loss === ""
+        ? "It holds nothing the remote lacks. This cannot be undone."
+        : `${loss} This cannot be undone.`,
     confirmLabel: "Delete",
     variant: "destructive",
   });
   if (ok) {
-    pressRow(btn, removeKey(repo), () => removeLocalRepo(repo, deps), deps);
+    pressRow(btn, removeKey(repo), () => removeLocalRepo(repo, lw.token, deps), deps);
   }
 }
 
 /** The row keeps its copy until the delete lands; a refusal rejects after the row says why. */
-async function removeLocalRepo(repo: Repo, deps: RepoDeps): Promise<void> {
+async function removeLocalRepo(repo: Repo, token: string, deps: RepoDeps): Promise<void> {
   setRowNote(repo, "", deps);
-  const o = await deleteLocalAction.dispatch({ repoName: repo.name }).outcome;
+  const o = await deleteLocalAction.dispatch({ repoName: repo.name, token }).outcome;
   if (o.status === "cancelled") {
     throw new Error("the removal was cancelled");
   }
@@ -430,19 +472,20 @@ export async function cloneAllForAccount(
   return batchFailure("clone", failed, candidates.length);
 }
 
-/** Delete the local copy of every candidate. Answers the list's sentence for the
- *  ones that fell short, "" when every removal landed. */
+/** Delete the local copy of every candidate, each by the token of the inventory its confirm showed. Answers the
+ *  list's sentence for the ones that fell short, "" when every removal landed. */
 export async function deleteAllForAccount(
-  candidates: Repo[],
+  candidates: readonly { repo: Repo; token: string }[],
   btn: HTMLButtonElement,
   deps: RepoDeps,
 ): Promise<string> {
+  const tokens = new Map(candidates.map((c) => [c.repo, c.token]));
   const failed = await eachRow(
-    candidates,
+    candidates.map((c) => c.repo),
     removeKey,
     (repo, i) => {
       btn.textContent = `Deleting ${String(i + 1)}/${String(candidates.length)}…`;
-      return removeLocalRepo(repo, deps);
+      return removeLocalRepo(repo, tokens.get(repo) ?? "", deps);
     },
     deps,
   );

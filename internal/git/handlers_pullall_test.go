@@ -12,11 +12,27 @@ import (
 	"time"
 )
 
+// pullAllRepos presses Pull all as the page does: with each repository's snapshot as it reads now.
 func pullAllRepos(t *testing.T, workDir string) map[string]pullResult {
 	t.Helper()
 	h := newTestHandler(t, workDir)
+	snapshots := map[string]string{}
+	for _, e := range discoverRepos(t.Context(), workDir) {
+		if st, err := readStatus(t.Context(), e.Dir); err == nil {
+			snapshots[e.Name] = st.Snapshot
+		}
+	}
+	return pullAllWith(t, h, snapshots)
+}
+
+func pullAllWith(t *testing.T, h *Handler, snapshots map[string]string) map[string]pullResult {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"snapshots": snapshots})
+	if err != nil {
+		t.Fatal(err)
+	}
 	rec := httptest.NewRecorder()
-	h.handlePullAll(rec, httptest.NewRequest(http.MethodPost, "/api/git/pull-all", nil))
+	h.handlePullAll(rec, httptest.NewRequest(http.MethodPost, "/api/git/pull-all", strings.NewReader(string(raw))))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -185,7 +201,7 @@ func TestPullOne_CarriesAVerdictWhenTheBudgetIsAlreadySpent(t *testing.T) {
 	cancel()
 
 	h := newTestHandler(t, t.TempDir())
-	got := h.pullOne(ctx, repoEntry{Name: "work", Dir: t.TempDir()}, time.Now())
+	got := h.pullOne(ctx, repoEntry{Name: "work", Dir: t.TempDir()}, "")
 	if got.Verdict != verdictSkipped || got.Reason != reasonOutOfTime {
 		t.Errorf("verdict/reason = %q/%q, want skipped/out_of_time", got.Verdict, got.Reason)
 	}
@@ -288,7 +304,7 @@ func TestWorktreeState_ReportsARealMergeConflict(t *testing.T) {
 	if err == nil {
 		t.Fatalf("merge succeeded; the fixture produced no conflict:\n%s", out)
 	}
-	if !strings.Contains(out, "CONFLICT") {
+	if runGitOut(t, dir, "ls-files", "-u") == "" {
 		t.Fatalf("merge failed without conflicting, so the fixture is not armed:\n%s", out)
 	}
 
@@ -319,7 +335,7 @@ func TestWorktreeState_ReportsABothAddedConflict(t *testing.T) {
 	if err == nil {
 		t.Fatalf("merge succeeded; the fixture produced no conflict:\n%s", out)
 	}
-	if !strings.Contains(out, "CONFLICT") {
+	if runGitOut(t, dir, "ls-files", "-u") == "" {
 		t.Fatalf("merge failed without conflicting, so the fixture is not armed:\n%s", out)
 	}
 
@@ -332,5 +348,146 @@ func TestWorktreeState_ReportsABothAddedConflict(t *testing.T) {
 	}
 	if _, hit := dirty["added.txt"]; !hit {
 		t.Errorf("the conflicted path is missing from the dirty set: %v", dirty)
+	}
+}
+
+// A repository whose tree is not the one the page showed is never pulled: a stale or missing
+// snapshot blocks it.
+func TestPullAll_BlocksARepoWhoseTreeIsNotTheOneShown(t *testing.T) {
+	workDir, repoDir := behindClone(t)
+	h := newTestHandler(t, workDir)
+	st, err := readStatus(t.Context(), repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "unseen.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, snaps := range map[string]map[string]string{"stale": {"work": st.Snapshot}, "missing": {}} {
+		got := pullAllWith(t, h, snaps)["work"]
+		if got.Verdict != verdictBlocked || got.Reason != reasonStatusChanged {
+			t.Errorf("%s: verdict/reason = %q/%q, want blocked/status_changed", name, got.Verdict, got.Reason)
+		}
+	}
+	if head := runGitOut(t, repoDir, "log", "-1", "--format=%s"); strings.Contains(head, "upstream") {
+		t.Error("the repository was pulled")
+	}
+}
+
+// An incoming rename moves a file away from under a local edit: the edit's path is the rename's
+// source, which a rename-detecting name list leaves out, so the pre-flight reads both sides.
+func TestPullAll_BlocksWhenAnIncomingRenameTakesALocallyEditedFile(t *testing.T) {
+	workDir, repoDir := behindClone(t)
+	base := filepath.Dir(workDir)
+	seed, bare := filepath.Join(base, "src"), filepath.Join(base, "srv.git")
+	runGit(t, seed, "mv", "README.md", "moved.md")
+	runGit(t, seed, "commit", "-q", "-m", "move readme")
+	runGit(t, seed, "push", "-q", bare, "HEAD:main")
+	runGit(t, bare, "update-server-info")
+	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := pullAllRepos(t, workDir)["work"]
+	if got.Verdict != verdictBlocked || got.Reason != reasonLocalChanges || !strings.Contains(got.Detail, "README.md") {
+		t.Fatalf("verdict/reason/detail = %q/%q/%q, want blocked/local_changes naming README.md", got.Verdict, got.Reason, got.Detail)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repoDir, "README.md")); string(b) != "mine\n" {
+		t.Errorf("README.md = %q, want the edit kept", b)
+	}
+}
+
+// A path that is not valid UTF-8 is named in the refusal escaped, not as U+FFFD.
+func TestNameSome_EscapesAPathJSONCannotCarry(t *testing.T) {
+	if got := nameSome([]string{"bad\xff"}); !strings.Contains(got, `\xff`) {
+		t.Errorf("nameSome = %q, want the byte escaped", got)
+	}
+}
+
+// behindCloneTrackingAnIgnoredFile is behindClone whose incoming commit starts tracking local.env,
+// a file the clone ignores and holds its own copy of.
+func behindCloneTrackingAnIgnoredFile(t *testing.T) (workDir, repoDir, head string) {
+	t.Helper()
+	skipNoGit(t)
+	base := t.TempDir()
+	remote := serveFixtureRepo(t, base)
+	seed := filepath.Join(base, "src")
+	bare := filepath.Join(base, "srv.git")
+	workDir = filepath.Join(base, "ws")
+	if err := os.Mkdir(workDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, workDir, "clone", "-q", remote, "work")
+	repoDir = filepath.Join(workDir, "work")
+	if err := os.WriteFile(filepath.Join(repoDir, ".git", "info", "exclude"), []byte("local.env\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFileT(t, repoDir, "local.env", "mine\n")
+	head = runGitOut(t, repoDir, "rev-parse", "HEAD")
+	writeCommit(t, seed, "local.env", "theirs\n", "track local.env")
+	runGit(t, seed, "push", "-q", bare, "HEAD:main")
+	runGit(t, bare, "update-server-info")
+	return workDir, repoDir, head
+}
+
+// Neither Pull nor Pull all writes over a file the clone ignores: its bytes and HEAD stay.
+func TestPull_KeepsAnIgnoredFileTheIncomingCommitTracks(t *testing.T) {
+	check := func(t *testing.T, repoDir, head string) {
+		t.Helper()
+		if b, _ := os.ReadFile(filepath.Join(repoDir, "local.env")); string(b) != "mine\n" {
+			t.Errorf("local.env = %q, want the local copy kept", b)
+		}
+		if now := runGitOut(t, repoDir, "rev-parse", "HEAD"); now != head {
+			t.Errorf("HEAD moved to %s, want %s", now, head)
+		}
+	}
+	t.Run("pull", func(t *testing.T) {
+		workDir, repoDir, head := behindCloneTrackingAnIgnoredFile(t)
+		h := newTestHandler(t, workDir)
+		got := postClaim(t, h.handlePull, "/api/git/pull", map[string]any{"repo": "work", "snapshot": snapshotOf(t, repoDir)})
+		if !strings.Contains(got, `"error"`) {
+			t.Errorf("pull: %s, want a refusal", got)
+		}
+		check(t, repoDir, head)
+	})
+	t.Run("pull all", func(t *testing.T) {
+		workDir, repoDir, head := behindCloneTrackingAnIgnoredFile(t)
+		row := pullAllRepos(t, workDir)["work"]
+		if row.Verdict == verdictPulled {
+			t.Errorf("verdict = pulled, want the pull refused")
+		}
+		check(t, repoDir, head)
+	})
+}
+
+// Two Pull all presses with different claims never share a pass: a stale claim is refused even
+// while a fresh one for the same repository is being pulled.
+func TestClaimsKey_SeparatesDifferentClaims(t *testing.T) {
+	a := claimsKey(map[string]string{"x": "1", "y": "2"})
+	if b := claimsKey(map[string]string{"y": "2", "x": "1"}); a != b {
+		t.Errorf("the same claims in another order keyed %q and %q", a, b)
+	}
+	if c := claimsKey(map[string]string{"x": "1", "y": "3"}); a == c {
+		t.Error("different claims keyed alike")
+	}
+	if d := claimsKey(map[string]string{"x1": "", "y": "2"}); a == d {
+		t.Error("a name and a claim split differently keyed alike")
+	}
+}
+
+// A repository whose lock another writer holds past the pass's budget is reported out of time,
+// never pulled late.
+func TestPullOne_GivesUpOnAHeldLock(t *testing.T) {
+	workDir, repoDir := behindClone(t)
+	h := newTestHandler(t, workDir)
+	unlock, err := h.locks.lockContext(t.Context(), repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	got := h.pullOne(ctx, repoEntry{Name: "work", Dir: repoDir}, snapshotOf(t, repoDir))
+	if got.Verdict != verdictSkipped || got.Reason != reasonOutOfTime {
+		t.Errorf("verdict/reason = %q/%q, want skipped/out_of_time", got.Verdict, got.Reason)
 	}
 }

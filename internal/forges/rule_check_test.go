@@ -73,8 +73,8 @@ func TestSaveRefusesUnreadableRepo(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			core := &ruleCheckCore{affErr: affErr}
 			fe := refusal(t, recordManager(t, core).CheckEventRule(t.Context(), eventSpec(launchrule.KindRunConcluded)))
-			if fe.Unavailable || fe.Text != "github.com can't read cplieger/animap" {
-				t.Errorf("refusal = %+v, want github.com can't read cplieger/animap", fe)
+			if fe.Unavailable || fe.Text != "The connection can't read this repository" {
+				t.Errorf("refusal = %+v, want the unreadable-repository sentence", fe)
 			}
 			if len(core.lists) != 0 {
 				t.Errorf("lists read after the repository refused: %v", core.lists)
@@ -87,8 +87,8 @@ func TestSaveRefusesUnreadableRepo(t *testing.T) {
 			listErr: &forgeapi.Error{Op: "ListRuns", Kind: forgeapi.KindForbidden, Status: 403, Message: "Resource not accessible by personal access token"},
 		}
 		fe := refusal(t, recordManager(t, core).CheckEventRule(t.Context(), eventSpec(launchrule.KindRunConcluded)))
-		if fe.Unavailable || fe.Text != "github.com answered: Resource not accessible by personal access token" {
-			t.Errorf("refusal = %+v, want the forge's sentence", fe)
+		if fe.Unavailable || fe.Text != "The forge refused this rule's read (status 403)" {
+			t.Errorf("refusal = %+v, want the status, not the forge's sentence", fe)
 		}
 	})
 	for name, tc := range map[string]struct {
@@ -99,7 +99,7 @@ func TestSaveRefusesUnreadableRepo(t *testing.T) {
 			core: &ruleCheckCore{affErr: &forgeapi.Error{
 				Op: "RepoAffordances", Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient, Status: 403, Needs: "metadata=read",
 			}},
-			want: "github.com: the token is missing a permission this rule needs: metadata=read. Add it to the token on the forge",
+			want: "The token is missing a permission this rule needs: metadata=read. Add it to the token on the forge",
 		},
 		"a token missing a named permission on the list read": {
 			core: &ruleCheckCore{
@@ -108,11 +108,11 @@ func TestSaveRefusesUnreadableRepo(t *testing.T) {
 					Op: "ListRuns", Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient, Status: 403, Needs: "actions=read",
 				},
 			},
-			want: "github.com: the token is missing a permission this rule needs: actions=read. Add it to the token on the forge",
+			want: "The token is missing a permission this rule needs: actions=read. Add it to the token on the forge",
 		},
 		"a token missing an unnamed permission": {
 			core: &ruleCheckCore{affErr: &forgeapi.Error{Op: "RepoAffordances", Kind: forgeapi.KindForbidden, Code: forgeapi.CodeScopeInsufficient}},
-			want: "github.com: the token is missing a permission this rule needs. Add it to the token on the forge",
+			want: "The token is missing a permission this rule needs. Add it to the token on the forge",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -132,7 +132,7 @@ func TestSaveRefusesUnreadableRepo(t *testing.T) {
 	t.Run("a credential that needs a reconnect", func(t *testing.T) {
 		core := &ruleCheckCore{affErr: &forgeapi.Error{Kind: forgeapi.KindUnauthorized, Code: forgeapi.CodeReconnectRequired}}
 		fe := refusal(t, recordManager(t, core).CheckEventRule(t.Context(), eventSpec(launchrule.KindPROpened)))
-		if fe.Unavailable || fe.Text != "github.com asks you to reconnect in Sources" {
+		if fe.Unavailable || fe.Text != "This rule's forge asks you to reconnect in Sources" {
 			t.Errorf("refusal = %+v, want the reconnect sentence", fe)
 		}
 	})
@@ -143,7 +143,7 @@ func TestSaveRefusesIssuesOff(t *testing.T) {
 	m := recordManager(t, core)
 	for _, kind := range []launchrule.Kind{launchrule.KindIssueLabeled, launchrule.KindIssueOpened} {
 		fe := refusal(t, m.CheckEventRule(t.Context(), eventSpec(kind)))
-		if fe.Unavailable || fe.Text != "cplieger/animap has issues turned off" {
+		if fe.Unavailable || fe.Text != "This repository has issues turned off" {
 			t.Errorf("%s: refusal = %+v, want issues turned off", kind, fe)
 		}
 	}
@@ -178,16 +178,16 @@ func TestSaveRefusesSignedOutConnection(t *testing.T) {
 		ev := eventSpec(launchrule.KindRunConcluded)
 		ev.Connection = MakeID(KindGitHub, "ghe.example.test")
 		fe := refusal(t, recordManager(t, &ruleCheckCore{}).CheckEventRule(t.Context(), ev))
-		if fe.Unavailable || fe.Text != "Connect ghe.example.test in Sources first" {
-			t.Errorf("refusal = %+v, want Connect ghe.example.test in Sources first", fe)
+		if fe.Unavailable || fe.Text != "Connect this rule's forge in Sources first" {
+			t.Errorf("refusal = %+v, want the connect sentence", fe)
 		}
 	})
 	t.Run("persistence unusable", func(t *testing.T) {
 		m := recordManager(t, &ruleCheckCore{})
 		widenStore(t, m)
 		fe := refusal(t, m.CheckEventRule(t.Context(), eventSpec(launchrule.KindRunConcluded)))
-		if fe.Unavailable || fe.Text != "Connect github.com in Sources first" {
-			t.Errorf("refusal = %+v, want Connect github.com in Sources first", fe)
+		if fe.Unavailable || fe.Text != "Connect this rule's forge in Sources first" {
+			t.Errorf("refusal = %+v, want the connect sentence", fe)
 		}
 	})
 }

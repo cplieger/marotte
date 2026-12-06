@@ -780,7 +780,7 @@ func TestSearch_SearchRootIsNotItsOwnNameMatch(t *testing.T) {
 			}
 			writeTree(t, root, map[string]string{"inner.txt": "no match inside\n"})
 		}
-		h, err := New(Sensitive{}, []string{a, b})
+		h, err := New(Sensitive{}, testRoots(a, b))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -910,7 +910,7 @@ func TestSearch_RootFansOutOverMounts(t *testing.T) {
 	b := t.TempDir()
 	writeTree(t, a, map[string]string{"needle-a.txt": "needle\n"})
 	writeTree(t, b, map[string]string{"needle-b.txt": "needle\n"})
-	h, err := New(Sensitive{}, []string{a, b})
+	h, err := New(Sensitive{}, testRoots(a, b))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -922,6 +922,35 @@ func TestSearch_RootFansOutOverMounts(t *testing.T) {
 				t.Errorf("mode=%s path=%q matches = %v, want both mounts searched", mode, p, matchPaths(res))
 			}
 		}
+	}
+}
+
+// Each file of a mount nested in another is found once, from its own mount, even under a path the
+// outer walk prunes; the client keys hits by path.
+func TestSearch_RootFanOutWalksANestedMountOnce(t *testing.T) {
+	for name, nested := range map[string]string{"plain": "inner", "node_modules": "node_modules/pkg", "git-ignored": "build"} {
+		t.Run(name, func(t *testing.T) {
+			outer := t.TempDir()
+			inner := filepath.Join(outer, nested)
+			writeTree(t, outer, map[string]string{
+				".git/HEAD": "ref: refs/heads/main\n", ".gitignore": "build/\n",
+				"needle-outer.txt": "needle\n", nested + "/needle-inner.txt": "needle\n",
+			})
+			h, err := New(Sensitive{}, testRoots(outer, inner))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, mode := range bothModes {
+				res := decodeSearch(t, searchReq(t, h, map[string]string{"mode": mode, "path": "/", "q": "needle"}))
+				got := matchPaths(res)
+				want := []string{filepath.Join(inner, "needle-inner.txt"), filepath.Join(outer, "needle-outer.txt")}
+				slices.Sort(got)
+				slices.Sort(want)
+				if !slices.Equal(got, want) {
+					t.Errorf("mode=%s matches = %v, want each file once: %v", mode, got, want)
+				}
+			}
+		})
 	}
 }
 
@@ -1412,4 +1441,378 @@ func TestFileSearchWireContract(t *testing.T) {
 	}
 
 	pinGolden(t, "testdata/file_search.json", fx, "TestFileSearchWireContract", "files-search.node.test.ts")
+}
+
+// Granting a folder inside another keeps every "/" search that found its files before finding
+// them: a path term and a Files filter written against the outer folder still match, once.
+func TestSearch_ANestedMountStillMatchesThePathUnderTheOuterOne(t *testing.T) {
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "pkg")
+	writeTree(t, outer, map[string]string{"pkg/needle.ts": "needle\n", "other/needle.ts": "needle\n"})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(inner, "needle.ts")}
+	for name, params := range map[string]map[string]string{
+		"path query":    {"path": "/", "q": "pkg/needle.ts"},
+		"files filter":  {"path": "/", "files": "pkg/*.ts"},
+		"filter + term": {"path": "/", "q": "needle", "files": "pkg/**"},
+	} {
+		got := matchPaths(decodeSearch(t, searchReq(t, h, params)))
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: matches = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestSearch_ANameJSONCannotCarryIsNotAMatch(t *testing.T) {
+	h, dir, _ := testDir(t)
+	for _, name := range []string{"needle\xff", "needle\uFFFD"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("needle\n"), 0o644); err != nil {
+			t.Skipf("filesystem refuses %q: %v", name, err)
+		}
+	}
+	for _, mode := range bothModes {
+		got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"mode": mode, "path": "/", "q": "needle"})))
+		if want := []string{filepath.Join(dir, "needle\uFFFD")}; !slices.Equal(got, want) {
+			t.Errorf("mode=%s matches = %q, want %q", mode, got, want)
+		}
+	}
+}
+
+// A view under the outer folder applies that folder's repository rules below the nested folder
+// too, so granting the nested folder never makes a path the outer walk hides match.
+func TestSearch_ANestedMountsOuterViewKeepsTheOuterIgnoreRules(t *testing.T) {
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "pkg")
+	writeTree(t, outer, map[string]string{
+		".git/HEAD": "ref: refs/heads/main\n", ".gitignore": "dist/\n*.log\n",
+		"pkg/dist/needle.ts": "needle\n", "pkg/keep/needle.ts": "needle\n", "pkg/a.log": "needle\n",
+	})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, params := range map[string]map[string]string{
+		"ignored dir by path":   {"path": "/", "q": "pkg/dist/needle"},
+		"ignored file by path":  {"path": "/", "q": "pkg/a.log"},
+		"ignored dir by filter": {"path": "/", "q": "needle", "files": "pkg/dist/**"},
+	} {
+		if got := matchPaths(decodeSearch(t, searchReq(t, h, params))); len(got) != 0 {
+			t.Errorf("%s: matches = %v, want none: the outer walk hides them", name, got)
+		}
+	}
+	got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "mode": "contents", "q": "needle", "files": "pkg/**"})))
+	if want := []string{filepath.Join(inner, "keep", "needle.ts")}; !slices.Equal(got, want) {
+		t.Errorf("contents under pkg/** = %v, want %v", got, want)
+	}
+}
+
+// A search scoped through a link to a folder whose name is not valid UTF-8 would report its hits
+// under the U+FFFD spelling a valid sibling can hold, so opening a hit would reach that sibling:
+// the search is refused.
+func TestSearch_AScopeResolvingToANameJSONCannotCarryIsRefused(t *testing.T) {
+	h, dir, prefix := testDir(t)
+	for _, name := range []string{"d\xff", "d\uFFFD"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
+			t.Skipf("filesystem refuses %q: %v", name, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "note.txt"), []byte("needle\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("d\xff", filepath.Join(dir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	for name, params := range map[string]map[string]string{
+		"names":     {"mode": "names", "path": prefix + "/alias", "q": "note"},
+		"contents":  {"mode": "contents", "path": prefix + "/alias", "q": "needle"},
+		"root file": {"mode": "contents", "path": prefix + "/alias/note.txt", "q": "needle"},
+	} {
+		if rec := searchReq(t, h, params); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d %s, want 400", name, rec.Code, rec.Body.String())
+		}
+	}
+	// The valid sibling still searches.
+	if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"mode": "contents", "path": prefix + "/d\uFFFD", "q": "needle"}))); len(got) != 1 {
+		t.Errorf("valid sibling: matches = %q, want its note", got)
+	}
+}
+
+// A name query and a Files include must hold in the same view of an entry: granting a folder
+// inside another never makes a file match when neither folder's own search would return it.
+func TestSearch_ANestedMountsQueryAndIncludeMeetInOneView(t *testing.T) {
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "pkg")
+	writeTree(t, outer, map[string]string{"pkg/needle.ts": "needle\n"})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// pkg/needle.ts matches only the outer view; ./needle.ts includes only the inner one.
+	if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "q": "pkg/needle.ts", "files": "./needle.ts"}))); len(got) != 0 {
+		t.Errorf("mixed views: matches = %v, want none", got)
+	}
+	want := []string{filepath.Join(inner, "needle.ts")}
+	for name, params := range map[string]map[string]string{
+		"both outer": {"path": "/", "q": "pkg/needle.ts", "files": "pkg/*.ts"},
+		"both inner": {"path": "/", "q": "needle.ts", "files": "./needle.ts"},
+	} {
+		if got := matchPaths(decodeSearch(t, searchReq(t, h, params))); !slices.Equal(got, want) {
+			t.Errorf("%s: matches = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// The outer folder's search stops at an ignored folder even when a repository sits below it, so
+// its view of a grant nested there matches nothing; the grant's own search still finds the file.
+func TestSearch_AnOuterViewStopsAtAnIgnoredFolderAboveANestedRepository(t *testing.T) {
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "vendor", "clone", "pkg")
+	writeTree(t, outer, map[string]string{
+		".git/HEAD": "ref: refs/heads/main\n", ".gitignore": "vendor/\n",
+		"vendor/clone/.git/HEAD": "ref: refs/heads/main\n", "vendor/clone/pkg/needle.ts": "needle\n",
+	})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "q": "vendor/clone/pkg/needle.ts"}))); len(got) != 0 {
+		t.Errorf("outer-path query: matches = %v, want none", got)
+	}
+	want := []string{filepath.Join(inner, "needle.ts")}
+	if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "q": "needle.ts"}))); !slices.Equal(got, want) {
+		t.Errorf("own-path query: matches = %v, want %v", got, want)
+	}
+}
+
+// Setting up the views of many nested grants reads each folder between them once, and stops once
+// the search is cancelled.
+func TestSearch_NestedViewSetupReadsEachFolderOnceAndStopsWhenCancelled(t *testing.T) {
+	base := t.TempDir()
+	roots := []string{base}
+	cur := base
+	for i := range 32 {
+		// A folder between each two grants, so setup must read it.
+		cur = filepath.Join(cur, "gap", fmt.Sprintf("d%02d", i))
+		roots = append(roots, cur)
+	}
+	if err := os.MkdirAll(cur, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h, err := New(Sensitive{}, testRoots(roots...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	locs, ok := h.searchRoots(httptest.NewRecorder(), "/")
+	if !ok {
+		t.Fatal("searchRoots refused /")
+	}
+	liveReads := countSearchReads(t)
+	live := &searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}
+	live.walkRoots(locs)
+	if liveReads.setupOpens != 32 {
+		t.Errorf("view setup opened %d folders, want 32: one per folder between two grants", liveReads.setupOpens)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	reads := countSearchReads(t)
+	w := &searchWalk{ctx: ctx, v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}
+	w.walkRoots(locs)
+	if reads.setupOpens != 0 {
+		t.Errorf("view setup opened %d folders after cancellation, want 0", reads.setupOpens)
+	}
+	if !w.truncated {
+		t.Error("a cancelled setup is not reported as cut short")
+	}
+}
+
+// View setup reads a rule file only when the search applies the rules, reads each one once, and
+// the walk reuses what setup parsed rather than reading the nested grant's own again.
+func TestSearch_NestedViewSetupReadsEachRuleFileOnce(t *testing.T) {
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "a", "inner")
+	writeTree(t, outer, map[string]string{"a/.gitignore": "x\n", "a/inner/.gitignore": "y\n", "a/inner/f.txt": "z\n"})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	locs, ok := h.searchRoots(httptest.NewRecorder(), "/")
+	if !ok {
+		t.Fatal("searchRoots refused /")
+	}
+	on := countSearchReads(t)
+	(&searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}).walkRoots(locs)
+	if on.setupReads != 2 || on.viewReads != 0 {
+		t.Errorf("with the rules applied: setup read %d rule files and the walk %d for views, want 2 and 0", on.setupReads, on.viewReads)
+	}
+	off := countSearchReads(t)
+	(&searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: false, maxDirs: 1000, maxEntries: 1000}).walkRoots(locs)
+	if off.setupReads != 0 || off.viewReads != 0 {
+		t.Errorf("with ignored files included: %d and %d rule files read, want none", off.setupReads, off.viewReads)
+	}
+}
+
+// A search cancelled once setup has opened its first folder opens no other and says it was cut
+// short.
+func TestSearch_NestedViewSetupStopsWhenCancelledPartway(t *testing.T) {
+	base := t.TempDir()
+	roots := []string{base}
+	cur := base
+	for i := range 8 {
+		cur = filepath.Join(cur, "gap", fmt.Sprintf("d%02d", i))
+		roots = append(roots, cur)
+	}
+	if err := os.MkdirAll(cur, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h, err := New(Sensitive{}, testRoots(roots...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	locs, ok := h.searchRoots(httptest.NewRecorder(), "/")
+	if !ok {
+		t.Fatal("searchRoots refused /")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	prev := setupOpened
+	setupOpened = cancel
+	t.Cleanup(func() { setupOpened = prev })
+	reads := countSearchReads(t)
+	w := &searchWalk{ctx: ctx, v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}
+	w.walkRoots(locs)
+	if reads.setupOpens != 1 {
+		t.Errorf("view setup opened %d folders, want only the one before the cancel", reads.setupOpens)
+	}
+	if !w.truncated {
+		t.Error("a search cancelled during setup is not reported as cut short")
+	}
+}
+
+// A sibling grant whose name continues the outer one's (w.bak beside w) sorts between w and w/pkg
+// by bytes; the nested grant still gets its view under w.
+func TestSearch_ANestedMountKeepsItsOuterViewBesideASiblingGrant(t *testing.T) {
+	base := t.TempDir()
+	outer := filepath.Join(base, "w")
+	inner := filepath.Join(outer, "pkg")
+	writeTree(t, base, map[string]string{"w/pkg/needle.ts": "needle\n", "w.bak/other.ts": "x\n"})
+	h, err := New(Sensitive{}, testRoots(outer, filepath.Join(base, "w.bak"), inner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(inner, "needle.ts")}
+	if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "q": "pkg/needle.ts"}))); !slices.Equal(got, want) {
+		t.Errorf("matches = %v, want %v", got, want)
+	}
+}
+
+// A row ranks by the view it matched in: a nested grant's file the Files filter admits only under
+// the outer folder takes that folder's depth, so it never outranks a shallower match there.
+func TestSearch_ANestedMatchRanksByTheViewThatAdmittedIt(t *testing.T) {
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "pkg", "deep")
+	writeTree(t, outer, map[string]string{"pkg/needle.ts": "x\n", "pkg/deep/needle.ts": "x\n"})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "q": "needle", "files": "pkg/**"})))
+	want := []string{filepath.Join(outer, "pkg", "needle.ts"), filepath.Join(inner, "needle.ts")}
+	if !slices.Equal(got, want) {
+		t.Errorf("matches = %v, want the shallower one first: %v", got, want)
+	}
+}
+
+// A grant configured through a link is the folder the link names: the deny list applies to that
+// folder in the "/" search, as a scoped request would apply it.
+func TestSearch_AGrantThroughALinkKeepsTheDenyListOfItsTarget(t *testing.T) {
+	base := t.TempDir()
+	secret := filepath.Join(base, "secret")
+	writeTree(t, base, map[string]string{"secret/needle.txt": "needle\n"})
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(secret, alias); err != nil {
+		t.Fatal(err)
+	}
+	sens := Sensitive{}.with(sensitivePath{Path: secret + "/", IsDir: true})
+	h, err := New(sens, testRoots(alias))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range bothModes {
+		if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"mode": mode, "path": "/", "q": "needle"}))); len(got) != 0 {
+			t.Errorf("mode=%s matches = %q, want none: the target is denied", mode, got)
+		}
+	}
+	if h.mounts[0].dir != secret {
+		t.Errorf("mount dir = %q, want the link's target %q", h.mounts[0].dir, secret)
+	}
+}
+
+// The outer folder's view of a nested grant stops where the outer walk stops: past the depth cap
+// it matches nothing, while the grant's own search still finds the file.
+func TestSearch_AnOuterViewStopsAtTheDepthCap(t *testing.T) {
+	outer := t.TempDir()
+	segs := make([]string, maxSearchDepth+1)
+	for i := range segs {
+		segs[i] = "d"
+	}
+	innerRel := strings.Join(segs, "/")
+	inner := filepath.Join(outer, innerRel)
+	writeTree(t, outer, map[string]string{innerRel + "/needle.ts": "x\n"})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "q": innerRel + "/needle.ts"}))); len(got) != 0 {
+		t.Errorf("outer-path query past the depth cap: matches = %v, want none", got)
+	}
+	if got := matchPaths(decodeSearch(t, searchReq(t, h, map[string]string{"path": "/", "q": "needle.ts"}))); len(got) != 1 {
+		t.Errorf("own-path query: matches = %v, want the file", got)
+	}
+}
+
+// Sibling grants share the folders above them: each is opened once, and its .gitignore read once
+// whatever the number of views passing through it.
+func TestSearch_NestedViewSetupReadsASharedFolderOnce(t *testing.T) {
+	outer := t.TempDir()
+	writeTree(t, outer, map[string]string{
+		".git/HEAD":        "ref: refs/heads/main\n",
+		"x/gap/.gitignore": "*.log\n", "x/gap/a/k.txt": "x\n", "x/gap/b/k.txt": "x\n",
+	})
+	h, err := New(Sensitive{}, testRoots(outer, filepath.Join(outer, "x"), filepath.Join(outer, "x", "gap", "a"), filepath.Join(outer, "x", "gap", "b")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	locs, ok := h.searchRoots(httptest.NewRecorder(), "/")
+	if !ok {
+		t.Fatal("searchRoots refused /")
+	}
+	reads := countSearchReads(t)
+	(&searchWalk{ctx: t.Context(), v: newNameVisitor(nameQuery{}), ignoreRules: true, maxDirs: 1000, maxEntries: 1000}).walkRoots(locs)
+	if reads.setupOpens != 1 || reads.setupReads != 1 {
+		t.Errorf("setup opened %d folders and read %d rule files, want 1 and 1", reads.setupOpens, reads.setupReads)
+	}
+}
+
+// searchReads counts what searchRead reports from the call of countSearchReads on.
+type searchReads struct{ setupOpens, setupReads, viewReads int }
+
+func countSearchReads(t *testing.T) *searchReads {
+	t.Helper()
+	got := &searchReads{}
+	prev := searchRead
+	searchRead = func(k readKind) {
+		switch k {
+		case setupDirOpen:
+			got.setupOpens++
+		case setupRuleRead:
+			got.setupReads++
+		case viewRuleRead:
+			got.viewReads++
+		}
+	}
+	t.Cleanup(func() { searchRead = prev })
+	return got
 }

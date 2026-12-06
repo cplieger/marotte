@@ -362,7 +362,13 @@ func steerAnswered(t *testing.T, h *Runtime, br *respondingBridge, head uint64) 
 	if o.Outcome.OptionID != "reject" || rejectionReasonOf(o) != steerRejectionReason {
 		t.Errorf("answer = %q with note %q, want the one-shot reject carrying the steer's note", o.Outcome.OptionID, rejectionReasonOf(o))
 	}
-	got := settledEvents(t, bufferedSince(h, head))
+	// The bridge has the answer before the settle is announced (respondClaimed), so wait for the announcement.
+	var got []marotte.DecisionSettledPayload
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if got = settledEvents(t, bufferedSince(h, head)); len(got) > 0 {
+			break
+		}
+	}
 	if len(got) != 1 || got[0].SettledBy != marotte.SettledBySteer {
 		t.Errorf("decision_settled = %+v, want exactly one, settled by the steer", got)
 	}

@@ -3,10 +3,12 @@ package composition
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +18,8 @@ import (
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notify"
+	"github.com/cplieger/marotte/internal/pathless"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
 	"github.com/cplieger/toolbelt/v3/pin"
@@ -74,7 +78,7 @@ type Config struct {
 	BridgeEnvAllow map[string]struct{}
 	// BrowseRoots is the file browser's allow-list: WorkDir, ConfigDir, marotte.DefaultUploadDir,
 	// plus MAROTTE_BROWSE_ROOTS grants (colon-separated absolute paths). Everything else is denied.
-	BrowseRoots []string
+	BrowseRoots []filebrowse.Root
 	// notifyErr is a configured but unusable notify token, which validateConfig makes fatal.
 	notifyErr error
 	// listenErr is an unusable LISTEN_ADDR, which validateConfig makes fatal.
@@ -102,7 +106,7 @@ type Config struct {
 func ConfigFromEnv() Config {
 	paths := resolveBootPaths(envx.Source{})
 	configDir := paths.configDir
-	workDir := absDir("KIRO_WORK_DIR", cmp.Or(envx.String("KIRO_WORK_DIR"), "/workspace"))
+	workDir := absDir(workDirVar, cmp.Or(envx.String(workDirVar), "/workspace"))
 	notifyGate, notifyErr := notifyGateFromEnv()
 	listenAddr, localAddr, listenErr := listenAddrFromEnv()
 	return Config{
@@ -143,11 +147,11 @@ func DropListenerEnv() error {
 // absDir makes a configured directory absolute against the startup cwd: the browse roots, the file
 // API and the config-file doors treat the config dir as an absolute identity, and a relative tools
 // dir would give toolbelt's bin/ symlinks targets resolved against bin/ itself. A failed Getwd
-// leaves the value cleaned and relative, with a warning.
+// leaves the value cleaned and relative, with a warning that names envVar but not the value.
 func absDir(envVar, dir string) string {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
-		slog.Warn("config: cannot make the directory absolute", "env", envVar, "dir", dir, "error", err)
+		slog.Warn("config: cannot make the directory absolute", "env", envVar, "error", err)
 		return filepath.Clean(dir)
 	}
 	return abs
@@ -185,10 +189,12 @@ var defaultBundledTools = "/opt/marotte/bundled-tools.json"
 func bundledToolsFiles(explicit string) []string {
 	path := filepath.Clean(cmp.Or(explicit, defaultBundledTools))
 	if _, err := os.Stat(path); err != nil { // #nosec G703 -- operator-supplied env var, cleaned above; an existence probe that reads no content
+		attrs := []any{"env", "MAROTTE_BUNDLED_TOOLS", "explicit", explicit != "", "error", pathless.Cause(err)}
+		if explicit == "" {
+			attrs = append(attrs, "path", path)
+		}
 		slog.Warn("config: bundled tools file does not resolve; the seeded language servers "+
-			"will not resolve at enable time",
-			"path", path, "explicit", explicit != "",
-			"env", "MAROTTE_BUNDLED_TOOLS", "error", err)
+			"will not resolve at enable time", attrs...)
 		return nil
 	}
 	return []string{path}
@@ -198,26 +204,67 @@ func bundledToolsFiles(explicit string) []string {
 // MAROTTE_BROWSE_ROOTS grants, malformed entries logged and skipped so a typo cannot take the UI
 // down. The uploads directory is a standard mount because an upload with no "dir" targets it, and
 // an ungranted target is a 403.
-func browseRoots(workDir, configDir, raw string) []string {
+func browseRoots(workDir, configDir, raw string) []filebrowse.Root {
 	extra, invalid := filebrowse.ParseBrowseRoots(raw)
 	if len(invalid) > 0 {
 		slog.Warn("config: ignoring malformed MAROTTE_BROWSE_ROOTS entries (want absolute paths, colon-separated)",
-			"entries", invalid)
+			"rejected", strings.Join(invalid, ", "))
 	}
-	roots := make([]string, 0, 3+len(extra))
-	roots = append(roots, workDir, configDir, marotte.DefaultUploadDir)
+	roots := make([]filebrowse.Root, 0, 3+len(extra))
+	roots = append(roots,
+		filebrowse.Root{Dir: workDir, Label: workDirVar},
+		filebrowse.Root{Dir: configDir, Label: configDirVar},
+		filebrowse.Root{Dir: marotte.DefaultUploadDir, Label: "the uploads directory"})
 	return append(roots, extra...)
 }
 
-// Unset yields nil. LENIENT and fail-SAFE: a malformed entry is logged and skipped, falling back to
-// the socket peer, never trusting a forwarded header.
+const (
+	configDirVar = "KIRO_CONFIG_DIR"
+	workDirVar   = "KIRO_WORK_DIR"
+	toolsDirVar  = "MAROTTE_TOOLS_DIR"
+)
+
+// additionalDirRoots labels each granted additional directory by its position in the stored list;
+// an unreadable config.json mounts none.
+func additionalDirRoots(granted []string, positions []int, err error) []filebrowse.Root {
+	if err != nil {
+		return nil
+	}
+	roots := make([]filebrowse.Root, len(granted))
+	for i, dir := range granted {
+		roots[i] = filebrowse.Root{Dir: dir, Label: fmt.Sprintf("%s entry %d", settings.KeyAdditionalDirectories, positions[i])}
+	}
+	return roots
+}
+
+// Unset yields nil. LENIENT and fail-SAFE: a malformed entry is logged by its position and skipped,
+// falling back to the socket peer, never trusting a forwarded header.
 func parseTrustedProxies(raw string) []netip.Prefix {
-	prefixes, invalid := httpserver.ParseCIDRs(strings.Split(raw, ","))
-	if len(invalid) > 0 {
+	var prefixes []netip.Prefix
+	var rejected []int
+	for i, entry := range strings.Split(raw, ",") {
+		parsed, invalid := httpserver.ParseCIDRs([]string{entry})
+		prefixes = append(prefixes, parsed...)
+		if len(invalid) > 0 {
+			rejected = append(rejected, i+1)
+		}
+	}
+	if len(rejected) > 0 {
 		slog.Warn("config: ignoring malformed TRUSTED_PROXIES entries (want CIDR or IP)",
-			"entries", invalid)
+			"positions", listPositions(rejected))
 	}
 	return prefixes
+}
+
+// listPositions renders one-based list positions for a warning about rejected entries. A rejected
+// entry is reported by where it sits, never by its text: an operator who pastes a credential into
+// the wrong setting must not find it in the log, and they can read the value in their own config.
+func listPositions(positions []int) string {
+	parts := make([]string, len(positions))
+	for i, p := range positions {
+		parts[i] = strconv.Itoa(p)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Unset yields nil, fully enforcing. Each entry ASSERTS the uid is already as privileged as this
@@ -234,21 +281,29 @@ func parseTrustedInstallUIDs(raw string) []int {
 
 // parseAllowedHosts parses ALLOWED_HOSTS into a httpserver.HostPolicy, the exact-Host gate that closes
 // the DNS-rebinding hole CSRF alone leaves open (CWE-346). The loopback carve-out is enabled and
-// the 403 names ALLOWED_HOSTS; malformed entries are dropped. Unset or blank is an INACTIVE policy;
-// an all-invalid list is an active EMPTY one that fails closed, warned by name.
+// the 403 names ALLOWED_HOSTS; malformed entries are dropped and warned by position. Unset or blank
+// is an INACTIVE policy; an all-invalid list is an active EMPTY one that fails closed, warned by name.
 func parseAllowedHosts(raw string) *httpserver.HostPolicy {
-	policy, invalid := httpserver.ParseHostList(strings.Split(raw, ","),
+	entries := strings.Split(raw, ",")
+	policy, invalid := httpserver.ParseHostList(entries,
 		httpserver.WithLoopbackExempt(true),
 		httpserver.WithHostAllowlistError("",
 			"host not allowed. Add it to ALLOWED_HOSTS to serve this hostname"))
 	if len(invalid) > 0 {
+		// ParseHostList drops an entry exactly when its trimmed, non-blank text has no CanonicalHost.
+		var rejected []int
+		for i, entry := range entries {
+			if s := strings.TrimSpace(entry); s != "" && httpserver.CanonicalHost(s) == "" {
+				rejected = append(rejected, i+1)
+			}
+		}
 		slog.Warn("config: dropping malformed ALLOWED_HOSTS entries; they cannot match any browser-sent Host",
-			"entries", invalid,
+			"positions", listPositions(rejected),
 			"hint", "use bare hostnames or IPs only (no scheme, path, or CIDR), e.g. localhost,192.0.2.5,marotte.example.com")
 	}
 	if policy.Active() && policy.Size() == 0 {
 		slog.Warn("config: ALLOWED_HOSTS has no usable entries; rejecting every non-loopback request (fail closed)",
-			"hint", "fix the entries listed in the preceding warning to restore browser access")
+			"hint", "fix the entries at the positions the preceding warning lists to restore browser access")
 	}
 	return policy
 }

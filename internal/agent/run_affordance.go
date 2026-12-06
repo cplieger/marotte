@@ -187,7 +187,7 @@ func headOf(raw json.RawMessage) (runHead, error) {
 		Retry: workflow.RetryableOfRoot(st.Root),
 	}
 	switch string(st.PausePending) {
-	case "", "null", "false":
+	case "", jsonNull, "false":
 	default:
 		head.PausePending = true
 	}

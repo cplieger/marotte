@@ -71,12 +71,12 @@ func sanitizeRepoPaths(paths []string) ([]string, error) {
 	return out, nil
 }
 
-// validateFilePath reports whether path is safe for git show/diff: no leading dash, no `..`
-// component, no control bytes, not absolute. pathinside.HasDotDot judges the path AS WRITTEN,
+// validateFilePath reports whether path is safe for git show's <ref>:<path> operand: no `..`
+// component, no control bytes, not absolute. A leading dash is a file name there, never an
+// option, since the path never stands alone. pathinside.HasDotDot judges the path AS WRITTEN,
 // because the value is forwarded verbatim and RelEscapes would clean "a/../b" into an accepted "b".
 func validateFilePath(path string) bool {
-	if strings.HasPrefix(path, "-") ||
-		pathinside.HasDotDot(path) ||
+	if pathinside.HasDotDot(path) ||
 		strings.IndexFunc(path, func(r rune) bool { return r < 0x20 || r == 0x7f }) != -1 ||
 		strings.HasPrefix(path, "/") {
 		return false

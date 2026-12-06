@@ -397,6 +397,8 @@ var wireTypes = []wiregen.Type{
 	// GET /api/git/show, the diff view's base side, and its refusal.
 	wiregen.TypeRef[git.ShowResponse](),
 	wiregen.TypeRef[git.ShowRefusal](),
+	// GET /api/git/local-work, what removing a local copy loses, which the remove presents.
+	wiregen.TypeRef[git.LocalWork](),
 	// GET /api/mcp/registry/search and its entry family.
 	wiregen.TypeRef[mcp.RegistryEnvVar](),
 	wiregen.TypeRef[mcp.RegistryHeader](),

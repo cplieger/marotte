@@ -607,12 +607,12 @@ func TestManager_InstallRefusesANameNotInTheCatalogue(t *testing.T) {
 	}
 }
 
-func TestManager_AFailedRunCarriesItsLastLine(t *testing.T) {
+func TestManager_AFailedRunIsACLIErrorAndRendersNothing(t *testing.T) {
 	m, w, _, _ := newTestManager(t, 1)
 	err := m.Install(t.Context(), "postman", fixedMode(ServersActive))
 	var cliErr *CLIError
-	if !errors.As(err, &cliErr) || !strings.Contains(cliErr.Message, `No power named "postman"`) {
-		t.Fatalf("Install = %v, want a CLIError carrying the CLI's last line", err)
+	if !errors.As(err, &cliErr) || cliErr.Verb != "install" || cliErr.ExitCode != 1 {
+		t.Fatalf("Install = %v, want a CLIError for install with exit code 1", err)
 	}
 	if w.calls != 0 {
 		t.Errorf("a failed install still rendered the block")
@@ -679,15 +679,6 @@ func processAlive(pid int) bool {
 	s := string(b)
 	i := strings.LastIndexByte(s, ')')
 	return i < 0 || i+2 >= len(s) || s[i+2] != 'Z'
-}
-
-func TestCappedBuffer_KeepsTheTail(t *testing.T) {
-	var b cappedBuffer
-	_, _ = b.Write([]byte(strings.Repeat("a", maxCLIOutput)))
-	_, _ = b.Write([]byte("tail"))
-	if s := b.String(); len(s) != maxCLIOutput || !strings.HasSuffix(s, "tail") {
-		t.Errorf("buffer is %d bytes ending %q, want %d ending tail", len(s), s[len(s)-4:], maxCLIOutput)
-	}
 }
 
 func TestManager_InstallRefusesUntilTheAdministratorRulesAreKnown(t *testing.T) {

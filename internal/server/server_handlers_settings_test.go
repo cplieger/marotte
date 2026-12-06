@@ -160,11 +160,11 @@ func TestSettingsWrite_AStoredRefusedEntryBlocksNoWrite(t *testing.T) {
 	}
 	grant := func(t *testing.T) ([]string, map[string]string) {
 		t.Helper()
-		g, refused, err := dirs.Granted(t.Context())
+		entries, _, err := settings.FieldStrict[[]string](t.Context(), config, settings.KeyAdditionalDirectories)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return g, refused
+		return dirs.Assess(entries)
 	}
 
 	t.Run("removing a granted entry succeeds and revokes it", func(t *testing.T) {

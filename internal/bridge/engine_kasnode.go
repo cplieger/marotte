@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/kasnode"
+	"github.com/cplieger/marotte/internal/pathless"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -66,8 +67,8 @@ func (e *Engine) withKASNodeLauncher(env []string) (out, nodeArgs []string) {
 // complete entry under an absolute KIRO_RUNTIME_DIR, else the data dir. A start prunes the runtime dir to the
 // running version, so after a bump the sole entry is the old version's until that start, whose hash then fails.
 func (e *Engine) kasNodeLaunch(env []string) (launcher, node, reason string) {
-	if v, ok := envValue(env, kasnode.NodePathVar); ok {
-		return "", "", fmt.Sprintf("%s is already set to %q in marotte's environment", kasnode.NodePathVar, v)
+	if _, ok := envValue(env, kasnode.NodePathVar); ok {
+		return "", "", kasnode.NodePathVar + " is already set in marotte's environment"
 	}
 	lookup := kasLookup(env)
 	dataNode := kasnode.EmbeddedNodePath(lookup.DataHome, lookup.Home)
@@ -76,7 +77,7 @@ func (e *Engine) kasNodeLaunch(env []string) (launcher, node, reason string) {
 	}
 	want, err := cliNodeHash(e.cliPath)
 	if err != nil {
-		return "", "", fmt.Sprintf("cannot read the node hash in %s: %v", e.cliPath, err)
+		return "", "", fmt.Sprintf("cannot read the node hash in kiro-cli: %v", pathless.Cause(err))
 	}
 	node = lookup.Find("").Node
 	if node == "" {
@@ -87,19 +88,19 @@ func (e *Engine) kasNodeLaunch(env []string) (launcher, node, reason string) {
 	if node == dataNode {
 		b, readErr := os.ReadFile(node + ".sha256")
 		if readErr != nil {
-			return "", "", fmt.Sprintf("kiro-cli has not extracted its node yet (%v); the next engine start checks again", readErr)
+			return "", "", fmt.Sprintf("kiro-cli has not extracted its node yet (node.sha256: %v); the next engine start checks again",
+				pathless.Cause(readErr))
 		}
 		recorded = strings.TrimSpace(string(b))
-		hashes = ", node.sha256 " + recorded
+		hashes = " or its node.sha256"
 	}
 	got, err := kasnode.FileSHA256(node)
 	if err != nil {
-		return "", "", fmt.Sprintf("cannot hash %s: %v", node, err)
+		return "", "", fmt.Sprintf("cannot hash kiro-cli's node: %v", pathless.Cause(err))
 	}
 	if got != want || recorded != want {
-		return "", "", fmt.Sprintf("%s is not the node this kiro-cli bundles (file %s%s, kiro-cli %s); "+
-			"kiro-cli extracts its own at this start and the next start checks again",
-			node, got, hashes, want)
+		return "", "", fmt.Sprintf("kiro-cli's extracted node is not the node this kiro-cli bundles (its file hash%s "+
+			"differs from kiro-cli's); kiro-cli extracts its own at this start and the next start checks again", hashes)
 	}
 	version, err := nodeVersion(e.lifecycleCtx, node)
 	if err != nil {
@@ -146,7 +147,7 @@ func nodeVersion(ctx context.Context, node string) (string, error) {
 	cmd.Env = []string{}
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("%s --version failed: %w", node, err)
+		return "", fmt.Errorf("kiro-cli's node --version failed: %w", pathless.Cause(err))
 	}
 	return strings.TrimSpace(string(out)), nil
 }

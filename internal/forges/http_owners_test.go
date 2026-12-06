@@ -203,8 +203,8 @@ func TestOwnersRoute_MalformedOwnerIs400AndStoresNothing(t *testing.T) {
 				t.Errorf("PUT owners %q on %s = %d %v, want 400 coded %q, kind unknown",
 					tc.owners, tc.id, rec.Code, body, forgeapi.CodeListOwnerInvalid)
 			}
-			if msg, _ := body["error"].(string); !strings.Contains(msg, fmt.Sprintf("owners[%d]", tc.index)) {
-				t.Errorf("refusal message %q, want it to name owners[%d]", msg, tc.index)
+			if msg, _ := body["error"].(string); !strings.Contains(msg, fmt.Sprintf("owners entry %d", tc.index+1)) {
+				t.Errorf("refusal message %q, want it to name owners entry %d", msg, tc.index+1)
 			}
 			assertKept(t, tc.id)
 		})

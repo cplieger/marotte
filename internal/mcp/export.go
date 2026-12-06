@@ -158,7 +158,7 @@ func guardOriginChange(in, existing *Server) error {
 		kind          string
 		patch, stored []keyPair
 	}{{"header", in.Headers, existing.Headers}, {"variable", in.Env, existing.Env}} {
-		for _, kv := range rows.patch {
+		for i, kv := range rows.patch {
 			if kv.Value != secretMask {
 				continue
 			}
@@ -166,8 +166,8 @@ func guardOriginChange(in, existing *Server) error {
 			// preserves nothing, so there is nothing to refuse.
 			if slices.ContainsFunc(rows.stored, func(p keyPair) bool { return p.Name == kv.Name && p.Value != "" }) {
 				return fmt.Errorf(
-					"the server now points at %s, so the stored %q %s was not carried over: re-enter its value",
-					recipientLabel(in), kv.Name, rows.kind,
+					"the server now points at %s, so the stored value of %s %d was not carried over: re-enter it",
+					recipientLabel(in), rows.kind, i+1,
 				)
 			}
 		}

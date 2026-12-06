@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/pathless"
+	"github.com/cplieger/marotte/internal/procout"
 )
 
 // errKASRuntimeMissing reports that the JavaScript runtime KAS runs on is not on disk yet.
@@ -34,7 +36,8 @@ type kasRegExp struct {
 
 // compiles reports whether pattern is a valid JavaScript RegExp source. It returns
 // errKASRuntimeMissing when the runtime is absent, and any other error when the runtime
-// gave no verdict.
+// gave no verdict. That error carries the exit status and output sizes only: the runtime's
+// path sits under the operator's KIRO_HOME and its output can quote the pattern.
 func (k kasRegExp) compiles(ctx context.Context, pattern string) (bool, error) {
 	if k.node == "" {
 		return false, errKASRuntimeMissing
@@ -48,11 +51,15 @@ func (k kasRegExp) compiles(ctx context.Context, pattern string) (bool, error) {
 	// An empty environment keeps NODE_OPTIONS and friends from loading code into the check.
 	cmd.Env = []string{}
 	cmd.Stdin = strings.NewReader(pattern)
-	var out, stderr bytes.Buffer
+	var out bytes.Buffer
+	var stderr procout.Counter
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return false, fmt.Errorf("run %s: %w: %s", k.node, err, bytes.TrimSpace(stderr.Bytes()))
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+			return false, fmt.Errorf("KAS's JavaScript runtime exited with status %d (%d bytes of stderr)", ee.ExitCode(), stderr.N())
+		}
+		return false, fmt.Errorf("start KAS's JavaScript runtime: %w", pathless.Cause(err))
 	}
 	switch out.String() {
 	case "valid":
@@ -60,7 +67,7 @@ func (k kasRegExp) compiles(ctx context.Context, pattern string) (bool, error) {
 	case "invalid":
 		return false, nil
 	default:
-		return false, fmt.Errorf("run %s: unexpected verdict %q", k.node, out.String())
+		return false, fmt.Errorf("KAS's JavaScript runtime printed no verdict (%d bytes of output)", out.Len())
 	}
 }
 

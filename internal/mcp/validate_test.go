@@ -383,7 +383,7 @@ func TestValidate_LengthAndCrossTransportErrorBranches(t *testing.T) {
 				Transport: TransportStdio, Name: "ok", Command: "bash",
 				Args: []string{strings.Repeat("x", argMax+1)},
 			},
-			wantSubstr: "args[0] too long",
+			wantSubstr: "args entry 1 too long",
 		},
 		{
 			name: "remote_with_args_rejected",
@@ -426,7 +426,7 @@ func TestValidate_LengthAndCrossTransportErrorBranches(t *testing.T) {
 					Value: strings.Repeat("x", headerValueMax+1),
 				}},
 			},
-			wantSubstr: "headers[0]: value too long",
+			wantSubstr: "headers entry 1: value too long",
 		},
 	}
 	for _, tc := range cases {
@@ -482,7 +482,7 @@ func TestValidate_MoreErrorBranches(t *testing.T) {
 				Transport: TransportStdio, Name: "ok", Command: "bash",
 				Env: []keyPair{{Name: "K", Value: "line1\nline2"}},
 			},
-			wantSubstr: "env[0]: value contains a control character",
+			wantSubstr: "env entry 1: value contains a control character",
 		},
 		{
 			name: "remote_wrong_scheme",
@@ -508,7 +508,7 @@ func TestValidate_MoreErrorBranches(t *testing.T) {
 				URL:     "https://x.example",
 				Headers: []keyPair{{Name: "bad header!", Value: "v"}},
 			},
-			wantSubstr: "headers[0]: bad name",
+			wantSubstr: "headers entry 1: bad name",
 		},
 	}
 	for _, tc := range cases {

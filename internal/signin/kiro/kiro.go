@@ -110,15 +110,11 @@ func (b *Backend) Begin(ctx context.Context, p signin.FlowParams) (signin.Device
 	st.ep = ep
 	reg, err := b.registerClient(ctx, ep.oidc)
 	if err != nil {
-		return signin.DeviceStart{}, beginFailure(err, "")
+		return signin.DeviceStart{}, beginFailure(err, false)
 	}
 	da, err := b.authorizeDevice(ctx, ep.oidc, reg, st.startURL)
 	if err != nil {
-		portalRegion := ""
-		if p.StartURL != "" {
-			portalRegion = st.region
-		}
-		return signin.DeviceStart{}, beginFailure(err, portalRegion)
+		return signin.DeviceStart{}, beginFailure(err, p.StartURL != "")
 	}
 	ttl := defaultDeviceTTL
 	if da.ExpiresIn > 0 {
@@ -138,20 +134,20 @@ func (b *Backend) Begin(ctx context.Context, p signin.FlowParams) (signin.Device
 	}, nil
 }
 
-// beginFailure is the user text of a failed registration or device authorization. portalRegion is
-// the region an IAM Identity Center start URL was looked up in, "" when no start URL was sent: AWS
-// answers 400 invalid_request for an unknown start URL and for a portal asked of the wrong region.
-func beginFailure(err error, portalRegion string) error {
+// beginFailure is the user text of a failed registration or device authorization. portalLookup is
+// whether an IAM Identity Center start URL was sent: AWS answers 400 invalid_request for an unknown
+// start URL and for a portal asked of the wrong region.
+func beginFailure(err error, portalLookup bool) error {
 	se, ok := errors.AsType[*statusError](err)
 	switch {
 	case !ok || se.status/100 != 4:
 		return &signin.FailureError{Text: textOIDCUnreachable, Err: err}
-	case portalRegion == "" || se.code != "invalid_request":
+	case !portalLookup || se.code != "invalid_request":
 		return &signin.FailureError{Text: textOIDCRefused, Err: err}
 	case se.startURLDetail:
 		return &signin.FailureError{Text: textStartURLRefused, Err: fmt.Errorf("%w: %w", signin.ErrInvalidParams, err)}
 	default:
-		return &signin.FailureError{Text: fmt.Sprintf(textRegionRefused, portalRegion), Err: fmt.Errorf("%w: %w", signin.ErrInvalidParams, err)}
+		return &signin.FailureError{Text: textRegionRefused, Err: fmt.Errorf("%w: %w", signin.ErrInvalidParams, err)}
 	}
 }
 

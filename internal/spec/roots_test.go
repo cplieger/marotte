@@ -93,3 +93,21 @@ func TestDirOf(t *testing.T) {
 		})
 	}
 }
+
+// A repository name that is not valid UTF-8 reaches the client as the U+FFFD spelling a valid
+// sibling can hold, so its rows would act on that sibling's files: it is not a root.
+func TestRoots_ARepositoryNameJSONCannotCarryIsLeftOut(t *testing.T) {
+	work := t.TempDir()
+	for _, name := range []string{"r\xff", "r\uFFFD"} {
+		if err := os.MkdirAll(filepath.Join(work, name, ".kiro"), 0o750); err != nil {
+			t.Skipf("filesystem refuses %q: %v", name, err)
+		}
+	}
+	var rels []string
+	for _, r := range Roots(work) {
+		rels = append(rels, r.Rel)
+	}
+	if want := []string{"r\uFFFD/.kiro"}; !reflect.DeepEqual(rels, want) {
+		t.Errorf("roots = %q, want %q", rels, want)
+	}
+}

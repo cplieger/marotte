@@ -2,15 +2,18 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/steering"
 )
 
 func TestHookIDRoundTrip(t *testing.T) {
@@ -224,14 +227,17 @@ func TestToHookInfo_MatcherWarning(t *testing.T) {
 // browser's budget is reported as still applying, never as failed, and that the late answer refreshes the list.
 func TestHookSetEnabled_AStalledEngineAnswersStillApplying(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub(withAnswerBudget(50 * time.Millisecond))
+	work := t.TempDir()
+	file, entry := writeHookFile(t, work, "lint.json", hookDocOne)
+	h, _, br := newTestHubIn(work, withAnswerBudget(50*time.Millisecond))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroHooksSetEnabled, json.RawMessage(`{"success":true}`))
 	release := holdCall(t, br, methodKiroHooksSetEnabled)
 	before := len(eventsOfType(h, marotte.EventHooksChanged))
 
-	id := encodeHookID("/w/.kiro/hooks/lint.json")
-	req := httptest.NewRequest(http.MethodPost, "/api/hooks/"+id+"/enabled", strings.NewReader(`{"enabled":false}`))
+	id := encodeHookID(file + "#hook-0")
+	req := httptest.NewRequest(http.MethodPost, "/api/hooks/"+id+"/enabled",
+		strings.NewReader(`{"enabled":false,"entry":`+strconv.Quote(entry)+`}`))
 	req.SetPathValue("id", id)
 	rec := answeredWithin(t, func(w http.ResponseWriter) { h.config.handleHookSetEnabled(w, req) })
 
@@ -241,4 +247,249 @@ func TestHookSetEnabled_AStalledEngineAnswersStillApplying(t *testing.T) {
 	}
 	release()
 	awaitEventCount(t, h, marotte.EventHooksChanged, before+1)
+}
+
+// The index KAS's id carries is what a docs row joins on beside the file.
+func TestHookIndexOf(t *testing.T) {
+	t.Parallel()
+	for id, want := range map[string]int{
+		"/workspace/.kiro/hooks/a.json#hook-0":  0,
+		"/workspace/.kiro/hooks/a.json#hook-12": 12,
+		"kiro_default#hook-1":                   1,
+		"/workspace/.kiro/hooks/a.json#hook-x":  -1,
+		"/workspace/.kiro/hooks/a.json#hook-":   -1,
+		"/workspace/.kiro/hooks/a.json#hook--1": -1,
+		"no-index":                              -1,
+	} {
+		if got := hookIndexOf(id); got != want {
+			t.Errorf("hookIndexOf(%q) = %d, want %d", id, got, want)
+		}
+	}
+}
+
+const hookDocOne = `{"version":"v1","hooks":[{"name":"greet","trigger":"Manual","action":{"type":"command","command":"echo one"}}]}`
+
+// writeHookFile writes doc as work/.kiro/hooks/name and answers its path and entry 0's identity.
+func writeHookFile(t *testing.T, work, name, doc string) (file, entry0 string) {
+	t.Helper()
+	dir := filepath.Join(work, ".kiro", "hooks")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	file = filepath.Join(dir, name)
+	if err := os.WriteFile(file, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file, steering.HookDefinitions([]byte(doc))[0].ID
+}
+
+// postToggle posts a toggle for entry index of file, claiming entry, and answers the recorder.
+func postToggle(t *testing.T, h *Runtime, file string, index int, entry string) *httptest.ResponseRecorder {
+	t.Helper()
+	id := encodeHookID(fmt.Sprintf("%s#hook-%d", file, index))
+	req := httptest.NewRequest(http.MethodPost, "/api/hooks/"+id+"/enabled",
+		strings.NewReader(`{"enabled":false,"entry":`+strconv.Quote(entry)+`}`))
+	req.SetPathValue("id", id)
+	rec := httptest.NewRecorder()
+	h.config.handleHookSetEnabled(rec, req)
+	return rec
+}
+
+// A toggle writes only the entry the page showed: a file changed since, a missing claim, or an id
+// naming no hook file never reaches KAS.
+func TestHookSetEnabled_WritesOnlyTheEntryThePageShowed(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	file, shown := writeHookFile(t, work, "greet.json", hookDocOne)
+	h, _, br := newTestHubIn(work)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	kasWritesTheFlag(t, br, func([]byte) {})
+
+	// Another definition now sits at index 0 (a timeout differs, which KAS's list leaves out).
+	if err := os.WriteFile(file, []byte(strings.Replace(hookDocOne, `"trigger"`, `"timeout":60,"trigger"`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, claim := range map[string]string{"changed": shown, "missing": ""} {
+		if rec := postToggle(t, h, file, 0, claim); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), codeHookChanged) {
+			t.Errorf("%s claim: %d %s, want 409 %s", name, rec.Code, rec.Body.String(), codeHookChanged)
+		}
+	}
+	if n := br.callCount(methodKiroHooksSetEnabled); n != 0 {
+		t.Errorf("KAS setEnabled called %d times, want 0", n)
+	}
+	_, current := writeHookFile(t, work, "greet.json", hookDocOne)
+	if rec := postToggle(t, h, file, 0, current); rec.Code != http.StatusOK {
+		t.Errorf("current claim: %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	outside := filepath.Join(t.TempDir(), "x.json")
+	if err := os.WriteFile(outside, []byte(hookDocOne), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rec := postToggle(t, h, outside, 0, current); rec.Code != http.StatusConflict {
+		t.Errorf("file outside the hook folders: %d, want 409", rec.Code)
+	}
+}
+
+// Both reads name an entry the same way: /api/hooks reads each listed hook's file for its identity.
+func TestHandleHooksList_CarriesEachEntrysIdentityFromItsFile(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	file, want := writeHookFile(t, work, "greet.json", hookDocOne)
+	h, _, br := newTestHubIn(work)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	br.setCallResult(methodKiroHooksList, json.RawMessage(`{"hooks":[{"id":`+strconv.Quote(file+"#hook-0")+
+		`,"name":"greet","action":{"type":"runCommand","command":"echo one"},"_meta":{"trigger":"Manual","filePath":`+strconv.Quote(file)+`,"enabled":true}}]}`))
+	rec := httptest.NewRecorder()
+	h.config.handleHooksList(rec, httptest.NewRequest(http.MethodGet, "/api/hooks", nil))
+	var body hooksListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Hooks) != 1 {
+		t.Fatalf("GET /api/hooks = %d %s", rec.Code, rec.Body.String())
+	}
+	if body.Hooks[0].Entry != want {
+		t.Errorf("entry = %q, want %q", body.Hooks[0].Entry, want)
+	}
+}
+
+// The list shows each hook as its file holds it, from the read its identity comes from: when KAS's
+// listing at that place is another entry, the row shows the file's and offers no toggle.
+func TestHandleHooksList_ShowsTheFileEntryAndWithholdsAMismatchedToggle(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	file, want := writeHookFile(t, work, "greet.json", hookDocOne)
+	h, _, br := newTestHubIn(work)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	list := func(name, command string) {
+		br.setCallResult(methodKiroHooksList, json.RawMessage(`{"hooks":[{"id":`+strconv.Quote(file+"#hook-0")+
+			`,"name":`+strconv.Quote(name)+`,"action":{"type":"runCommand","command":`+strconv.Quote(command)+
+			`},"_meta":{"trigger":"Manual","filePath":`+strconv.Quote(file)+`,"enabled":true}}]}`))
+	}
+	get := func() hookInfo {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.config.handleHooksList(rec, httptest.NewRequest(http.MethodGet, "/api/hooks", nil))
+		var body hooksListResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Hooks) != 1 {
+			t.Fatalf("GET /api/hooks = %d %s", rec.Code, rec.Body.String())
+		}
+		return body.Hooks[0]
+	}
+	list("greet", "echo one")
+	if got := get(); got.Entry != want || got.Command != "echo one" {
+		t.Errorf("matching listing: %+v, want entry %q", got, want)
+	}
+	// KAS listed the hook before the file changed: the row shows the file, without a toggle.
+	list("old", "echo old")
+	if got := get(); got.Entry != "" || got.Name != "greet" || got.Command != "echo one" {
+		t.Errorf("stale listing: %+v, want the file's entry and no identity", got)
+	}
+}
+
+// callCount is how many times method was called.
+func (b *fakeBridge) callCount(method string) int {
+	n := 0
+	for _, m := range b.callLog() {
+		if m == method {
+			n++
+		}
+	}
+	return n
+}
+
+// kasWritesTheFlag has the fake engine answer setEnabled as KAS does: it sets hooks[N].enabled in
+// the file the id names, after before has run on the file's bytes as another writer would.
+func kasWritesTheFlag(t *testing.T, br *fakeBridge, before func(data []byte)) {
+	t.Helper()
+	br.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method != methodKiroHooksSetEnabled {
+			return nil, nil, false
+		}
+		id, _ := params["hookId"].(string)
+		file, index, ok := hookFileOf(id)
+		data, err := os.ReadFile(file)
+		if !ok || err != nil {
+			return json.RawMessage(`{"success":false,"code":"write_error"}`), nil, true
+		}
+		before(data)
+		data, _ = os.ReadFile(file)
+		var doc map[string]any
+		if json.Unmarshal(data, &doc) != nil {
+			return json.RawMessage(`{"success":false,"code":"write_error"}`), nil, true
+		}
+		hooks, _ := doc["hooks"].([]any)
+		entry, _ := hooks[index].(map[string]any)
+		entry["enabled"] = params["enabled"]
+		out, _ := json.Marshal(doc)
+		if err := os.WriteFile(file, out, 0o600); err != nil {
+			t.Error(err)
+		}
+		return json.RawMessage(`{"success":true}`), nil, true
+	}
+}
+
+// A writer outside marotte that swaps the entries between the check and KAS's write leaves the
+// toggled flag on another entry: the server reads the file again and says the hook changed.
+func TestHookSetEnabled_ReportsASwapBetweenTheCheckAndTheWrite(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	two := `{"version":"v1","hooks":[` +
+		`{"name":"a","trigger":"Manual","action":{"type":"command","command":"x"}},` +
+		`{"name":"b","trigger":"Manual","action":{"type":"command","command":"y"}}]}`
+	file, shown := writeHookFile(t, work, "two.json", two)
+	h, _, br := newTestHubIn(work)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	swapped := `{"version":"v1","hooks":[` +
+		`{"name":"b","trigger":"Manual","action":{"type":"command","command":"y"}},` +
+		`{"name":"a","trigger":"Manual","action":{"type":"command","command":"x"}}]}`
+	kasWritesTheFlag(t, br, func([]byte) {
+		if err := os.WriteFile(file, []byte(swapped), 0o600); err != nil {
+			t.Error(err)
+		}
+	})
+	if rec := postToggle(t, h, file, 0, shown); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), codeHookChanged) {
+		t.Errorf("swap during the write: %d %s, want 409 %s", rec.Code, rec.Body.String(), codeHookChanged)
+	}
+}
+
+// After the engine answers, the entry must carry the flag asked for: a writer that sets it back
+// right after the engine's write leaves the page's toggle wrong, so the server says the hook changed.
+func TestHookSetEnabled_ReportsAFlagSetBackAfterTheWrite(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	file, shown := writeHookFile(t, work, "greet.json", hookDocOne)
+	h, _, br := newTestHubIn(work)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	inner := func([]byte) {}
+	kasWritesTheFlag(t, br, inner)
+	hook := br.onCall
+	br.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		res, frames, ok := hook(method, params)
+		if ok && method == methodKiroHooksSetEnabled {
+			// Another writer puts the file back as it was, enabled.
+			if err := os.WriteFile(file, []byte(hookDocOne), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		return res, frames, ok
+	}
+	if rec := postToggle(t, h, file, 0, shown); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), codeHookChanged) {
+		t.Errorf("flag set back: %d %s, want 409 %s", rec.Code, rec.Body.String(), codeHookChanged)
+	}
+}
+
+// KAS rewrites the whole file through JSON.parse and JSON.stringify, which respells a number such
+// as 30.0 as 30: the entry it wrote is still the one shown, so the toggle answers 200.
+func TestHookSetEnabled_AcceptsKASRespellingANumber(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	doc := `{"version":"v1","hooks":[{"name":"greet","timeout":30.0,"trigger":"Manual","action":{"type":"command","command":"echo one"}}]}`
+	file, shown := writeHookFile(t, work, "greet.json", doc)
+	h, _, br := newTestHubIn(work)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	kasWritesTheFlag(t, br, func([]byte) {})
+	if rec := postToggle(t, h, file, 0, shown); rec.Code != http.StatusOK {
+		t.Errorf("toggle: %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	if data, _ := os.ReadFile(file); !strings.Contains(string(data), `"timeout":30,`) {
+		t.Fatalf("Setup: the fake KAS write kept the number's spelling: %s", data)
+	}
 }

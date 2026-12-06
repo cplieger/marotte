@@ -10,11 +10,31 @@ import (
 	"slices"
 
 	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/marotte/internal/pathless"
 )
 
 // errAdditionalDirectory is the class of every refusal AgentDirs.checkEntry returns; each wraps it
 // with the reason the user reads beside the field.
 var errAdditionalDirectory = errors.New("invalid additional directory")
+
+// entryRefusalError is why a list setting refuses one entry, worded without the entry: an error
+// naming a value could carry a credential pasted into the wrong field. entryError says which entry.
+type entryRefusalError struct {
+	class  error
+	reason string
+}
+
+func (e entryRefusalError) Error() string { return e.reason }
+func (e entryRefusalError) Unwrap() error { return e.class }
+
+func dirRefusal(format string, args ...any) error {
+	return entryRefusalError{class: errAdditionalDirectory, reason: fmt.Sprintf(format, args...)}
+}
+
+// entryError names the refused entry by its one-based position in key's list.
+func entryError(key string, pos int, err error) error {
+	return fmt.Errorf("%s entry %d: %w", key, pos, err)
+}
 
 // AgentDirs names the two trees that decide which additional directories agents may reach:
 // Workspace, which they reach already, and Config, marotte's config directory, which holds its
@@ -31,13 +51,13 @@ type AgentDirs struct {
 func (d AgentDirs) checkEntry(entry string) error {
 	switch {
 	case entry == "":
-		return fmt.Errorf("%w: an entry cannot be empty", errAdditionalDirectory)
+		return dirRefusal("an entry cannot be empty")
 	case !filepath.IsAbs(entry):
-		return fmt.Errorf("%w %q: give an absolute path", errAdditionalDirectory, entry)
+		return dirRefusal("give an absolute path")
 	case filepath.Clean(entry) != entry:
-		return fmt.Errorf("%w %q: write it as %q", errAdditionalDirectory, entry, filepath.Clean(entry))
+		return dirRefusal("write it without a trailing slash, doubled slashes or . and .. parts")
 	case entry == string(filepath.Separator):
-		return fmt.Errorf("%w %q: the filesystem root holds marotte's config directory", errAdditionalDirectory, entry)
+		return dirRefusal("the filesystem root holds marotte's config directory")
 	}
 	if err := d.checkOverlap(entry); err != nil {
 		return err
@@ -45,18 +65,18 @@ func (d AgentDirs) checkEntry(entry string) error {
 	info, err := os.Stat(entry)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return fmt.Errorf("%w %q: no such directory", errAdditionalDirectory, entry)
+		return dirRefusal("no such directory")
 	case err != nil:
-		return fmt.Errorf("%w %q: %w", errAdditionalDirectory, entry, err)
+		return dirRefusal("%v", pathless.Cause(err))
 	case !info.IsDir():
-		return fmt.Errorf("%w %q: not a directory", errAdditionalDirectory, entry)
+		return dirRefusal("not a directory")
 	}
 	resolved, err := filepath.EvalSymlinks(entry)
 	if err != nil {
-		return fmt.Errorf("%w %q: %w", errAdditionalDirectory, entry, err)
+		return dirRefusal("%v", pathless.Cause(err))
 	}
 	if resolved != entry {
-		return fmt.Errorf("%w %q: it is reached through a symbolic link; add %q instead", errAdditionalDirectory, entry, resolved)
+		return dirRefusal("it is reached through a symbolic link; add the folder it points to instead")
 	}
 	return nil
 }
@@ -73,9 +93,9 @@ func (d AgentDirs) checkOverlap(entry string) error {
 		for _, dir := range spellings(p.dir) {
 			switch {
 			case pathinside.Root(dir).Contains(entry):
-				return fmt.Errorf("%w %q: it is or lies inside %s", errAdditionalDirectory, entry, p.name)
+				return dirRefusal("it is or lies inside %s", p.name)
 			case pathinside.Root(entry).Contains(dir):
-				return fmt.Errorf("%w %q: it contains %s", errAdditionalDirectory, entry, p.name)
+				return dirRefusal("it contains %s", p.name)
 			}
 		}
 	}
@@ -96,56 +116,67 @@ func spellings(dir string) []string {
 }
 
 // Assess splits entries into the ones granted today, in order and deduplicated, and the reason
-// for each other one, keyed by the entry. An entry is granted when checkEntry accepts it and it
-// neither lies inside nor contains an entry granted before it, so granted entries never
-// overlap. refused is never nil. A stored entry is assessed again on every read: config.json is
-// hand-editable, and a directory can change after it was added.
+// for each other one, keyed by the entry and worded without it (the UI shows it beside the entry). An
+// entry is granted when checkEntry accepts it and it neither lies inside nor contains an entry
+// granted before it, so granted entries never overlap. refused is never nil. A stored entry is
+// assessed again on every read: config.json is hand-editable, and a directory can change after it
+// was added.
 func (d AgentDirs) Assess(entries []string) (granted []string, refused map[string]string) {
+	granted, _, refused = d.assess(entries)
+	return granted, refused
+}
+
+// assess is Assess that also answers each granted entry's one-based position in entries.
+func (d AgentDirs) assess(entries []string) (granted []string, grantedAt []int, refused map[string]string) {
 	refused = map[string]string{}
-	for _, entry := range entries {
-		if slices.Contains(granted, entry) {
+	for i, entry := range entries {
+		if _, done := refused[entry]; done || slices.Contains(granted, entry) {
 			continue
 		}
-		if err := d.checkEntry(entry); err != nil {
-			refused[entry] = err.Error()
-			continue
+		err := d.checkEntry(entry)
+		if err == nil {
+			err = overlapping(entry, granted, grantedAt)
 		}
-		if err := overlapping(entry, granted); err != nil {
+		if err != nil {
 			refused[entry] = err.Error()
 			continue
 		}
 		granted = append(granted, entry)
+		grantedAt = append(grantedAt, i+1)
 	}
-	return granted, refused
+	return granted, grantedAt, refused
 }
 
-func overlapping(entry string, granted []string) error {
-	for _, g := range granted {
+// overlapping refuses entry when it lies inside or contains granted[j], named by its position
+// grantedAt[j].
+func overlapping(entry string, granted []string, grantedAt []int) error {
+	for j, g := range granted {
 		switch {
 		case pathinside.Root(g).Contains(entry):
-			return fmt.Errorf("%w %q: it lies inside %q, which is already granted", errAdditionalDirectory, entry, g)
+			return dirRefusal("it lies inside entry %d, which is already granted", grantedAt[j])
 		case pathinside.Root(entry).Contains(g):
-			return fmt.Errorf("%w %q: it contains %q, which is already granted", errAdditionalDirectory, entry, g)
+			return dirRefusal("it contains entry %d, which is already granted", grantedAt[j])
 		}
 	}
 	return nil
 }
 
-// Granted is Assess over the list stored in config.json now. An unreadable config.json grants
-// nothing and returns the read error.
-func (d AgentDirs) Granted(ctx context.Context) (granted []string, refused map[string]string, err error) {
+// Granted is Assess's granted entries over the list stored in config.json now, each with its
+// one-based position in that list, so a message about one can name it by position instead of its
+// path. An unreadable config.json grants nothing and returns the read error.
+func (d AgentDirs) Granted(ctx context.Context) (granted []string, positions []int, err error) {
 	entries, _, err := FieldStrict[[]string](ctx, d.Config, KeyAdditionalDirectories)
 	if err != nil {
 		return nil, nil, err
 	}
-	granted, refused = d.Assess(entries)
-	return granted, refused, nil
+	granted, positions, _ = d.assess(entries)
+	return granted, positions, nil
 }
 
 // validatePatch judges patch against stored, the document it is merged into. A patch without
 // the key passes. Otherwise its additional_directories must be a list of strings naming no
 // entry twice, and Assess over that list may refuse only entries it already refuses over the
-// stored list; the first other refusal is returned with Assess's reason. So a write never
+// stored list; the first other refusal is returned with Assess's reason and the entry's position. So a write never
 // adds a refused entry or takes the grant from a kept one, and one refused today never blocks
 // removing or adding another. Run it under settings.Update's lock, so stored is what the patch
 // replaces.
@@ -159,8 +190,8 @@ func (d AgentDirs) validatePatch(stored, patch map[string]json.RawMessage) error
 		return fmt.Errorf("%s must be a list of directory paths", KeyAdditionalDirectories)
 	}
 	for i, entry := range entries {
-		if slices.Contains(entries[:i], entry) {
-			return fmt.Errorf("%w %q: it is listed twice", errAdditionalDirectory, entry)
+		if first := slices.Index(entries[:i], entry); first >= 0 {
+			return entryError(KeyAdditionalDirectories, i+1, dirRefusal("it repeats entry %d", first+1))
 		}
 	}
 	var before []string
@@ -169,10 +200,11 @@ func (d AgentDirs) validatePatch(stored, patch map[string]json.RawMessage) error
 	}
 	_, refusedBefore := d.Assess(before)
 	_, refused := d.Assess(entries)
-	for _, entry := range entries {
+	for i, entry := range entries {
 		reason, isRefused := refused[entry]
 		if _, already := refusedBefore[entry]; isRefused && !already {
-			return errors.New(reason)
+			return entryError(KeyAdditionalDirectories, i+1,
+				entryRefusalError{class: errAdditionalDirectory, reason: reason})
 		}
 	}
 	return nil

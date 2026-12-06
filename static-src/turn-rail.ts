@@ -38,9 +38,8 @@ const MIN_SCROLL_PX = 100;
  *  click on an early turn scroll nowhere. */
 const PAGE_BUDGET_MS = 4000;
 
-/** How long one scroll is given to settle before the landing is re-measured.
- *  `scrollend` is not universally implemented, so this is the only release path on
- *  an engine without it rather than belt-and-braces. */
+/** How long one scroll is given to settle before the landing is re-measured. A scroll that
+ *  moves nothing fires no `scrollend`, so this bound is a release path, not belt-and-braces. */
 const PICK_SETTLE_MS = 1200;
 
 /** At most this many instant corrections after the jump's own flight; a correction that moves
@@ -212,14 +211,12 @@ export function mountTurnRail(host: HTMLElement): void {
   onTranscriptMutate(repick);
   onContentResize(repick);
   onAttach(repick);
-  if (typeof ResizeObserver === "function") {
-    new ResizeObserver((entries) => {
-      for (const e of entries) {
-        trackPx = e.contentRect.height;
-      }
-      scheduleRailRender();
-    }).observe(root.track);
-  }
+  new ResizeObserver((entries) => {
+    for (const e of entries) {
+      trackPx = e.contentRect.height;
+    }
+    scheduleRailRender();
+  }).observe(root.track);
 }
 
 function stepButton(dir: "prev" | "next"): HTMLButtonElement {
@@ -1243,12 +1240,8 @@ function clearRailTarget(): void {
 
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => {
-    if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => {
-        resolve();
-      });
-      return;
-    }
-    setTimeout(resolve, 0);
+    requestAnimationFrame(() => {
+      resolve();
+    });
   });
 }

@@ -80,7 +80,7 @@ func launch(environ, args []string) (node string, argv, env []string, err error)
 	if heapSet {
 		mib, convErr := strconv.Atoi(heap)
 		if convErr != nil || mib <= 0 || strings.Trim(heap, "0123456789") != "" {
-			return "", nil, nil, fmt.Errorf("%s=%q is not a heap limit in MiB", HeapLimitVar, heap)
+			return "", nil, nil, fmt.Errorf("%s is not a heap limit in MiB", HeapLimitVar)
 		}
 		argv = append(argv, HeapLimitArg(mib))
 	}

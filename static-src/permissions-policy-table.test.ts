@@ -329,3 +329,234 @@ describe("Test a decision", () => {
     expect(out).not.toContain("rule:");
   });
 });
+
+// A rule's identity leaves its effect out, and a policy file can hold one rule twice with two
+// effects: the add row stores `shell` allow and then `shell` deny as two rules.
+describe("two rules that differ only in effect", () => {
+  const rows = (): string[] =>
+    [...byId("native-policy-list").querySelectorAll<HTMLElement>(".native-rule")].map(
+      (r) => `${r.className}:${r.querySelector(".native-rule-cap")?.textContent ?? ""}`,
+    );
+
+  it("renders both rows, and leaves neither behind when the view moves on", async () => {
+    await mount(view([userRule("shell"), userRule("shell", { effect: "deny" })]));
+    expect(rows()).toEqual([
+      "native-rule native-rule-allow:shell",
+      "native-rule native-rule-deny:shell",
+    ]);
+
+    await reload(view([userRule("fs_read")]));
+    expect(rows()).toEqual(["native-rule native-rule-allow:fs_read"]);
+  });
+});
+
+// A row keeps its key across refetches: another client removing one of two same-identity rules,
+// or moving a rule's effect, never hands the surviving row's key to another row.
+describe("a kept rule row across refetches", () => {
+  const selectOf = (row: HTMLElement): HTMLSelectElement => {
+    const sel = row.querySelector<HTMLSelectElement>("select.native-rule-effect");
+    if (sel === null) {
+      throw new Error("no effect select");
+    }
+    return sel;
+  };
+  const ruleRows = (): HTMLElement[] => [
+    ...byId("native-policy-list").querySelectorAll<HTMLElement>(".native-rule"),
+  ];
+
+  it("keeps the deny row and its focused select when its allow sibling goes", async () => {
+    await mount(view([userRule("shell"), userRule("shell", { effect: "deny" })]));
+    const deny = ruleRows()[1]!;
+    const sel = selectOf(deny);
+    sel.focus();
+
+    await reload(view([userRule("shell", { effect: "deny" })]));
+    expect(ruleRows()).toEqual([deny]);
+    expect(selectOf(deny)).toBe(sel);
+    expect(document.activeElement).toBe(sel);
+    expect(sel.value).toBe("deny");
+  });
+
+  it("moves an effect in place, and the next edit starts from the effect shown", async () => {
+    await mount(view([userRule("shell")]));
+    const row = ruleRows()[0]!;
+    const sel = selectOf(row);
+    sel.focus();
+
+    await reload(view([userRule("shell", { effect: "deny" })]));
+    expect(ruleRows()).toEqual([row]);
+    expect(selectOf(row)).toBe(sel);
+    expect(document.activeElement).toBe(sel);
+    expect(row.className).toBe("native-rule native-rule-deny");
+    expect(sel.value).toBe("deny");
+
+    mocks.confirm.mockResolvedValue(true);
+    mocks.editDispatch.mockResolvedValue({ ok: true });
+    sel.value = "ask";
+    sel.dispatchEvent(new Event("change"));
+    await flush();
+    expect(mocks.editDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ op: "update", effect: "deny", new_effect: "ask" }),
+    );
+  });
+});
+
+// A refresh can make a rule read-only (the server marks a `prompt` rule so) or writable again; the
+// row then carries exactly the controls the rule allows.
+describe("a rule row whose editability moves", () => {
+  const ruleRows = (): HTMLElement[] => [
+    ...byId("native-policy-list").querySelectorAll<HTMLElement>(".native-rule"),
+  ];
+
+  it("drops its select and Remove when the rule turns read-only, and gets them back", async () => {
+    await mount(view([userRule("shell")]));
+    expect(ruleRows()[0]?.querySelector("select")).not.toBeNull();
+
+    await reload(view([userRule("shell", { effect: "prompt", editable: false })]));
+    expect(ruleRows()).toHaveLength(1);
+    expect(ruleRows()[0]?.querySelector("select")).toBeNull();
+    expect(ruleRows()[0]?.querySelector(".native-rule-remove")).toBeNull();
+    expect(ruleRows()[0]?.textContent).toContain("prompt");
+
+    await reload(view([userRule("shell", { effect: "ask" })]));
+    const sel = ruleRows()[0]?.querySelector<HTMLSelectElement>("select");
+    expect(sel?.value).toBe("ask");
+    mocks.editDispatch.mockResolvedValue({ ok: true });
+    sel!.value = "deny";
+    sel!.dispatchEvent(new Event("change"));
+    await flush();
+    expect(mocks.editDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ op: "update", effect: "ask", new_effect: "deny" }),
+    );
+  });
+});
+
+// An edit waits on its confirm and its write; a refresh landing meanwhile is what the row shows
+// after, whether the edit is cancelled, refused or superseded.
+describe("an effect edit a refresh overtakes", () => {
+  const select = (): HTMLSelectElement => {
+    const sel = byId("native-policy-list").querySelector<HTMLSelectElement>("select");
+    if (sel === null) {
+      throw new Error("no effect select");
+    }
+    return sel;
+  };
+  const heldConfirm = (): ((ok: boolean) => void) => {
+    let answer: (ok: boolean) => void = () => undefined;
+    mocks.confirm.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    return (ok) => {
+      answer(ok);
+    };
+  };
+
+  it("shows the newer effect after a cancelled confirm", async () => {
+    await mount(view([userRule("shell", { effect: "deny" })]));
+    const answer = heldConfirm();
+    select().value = "allow";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+    await reload(view([userRule("shell", { effect: "ask" })]));
+    answer(false);
+    await flush();
+    expect(select().value).toBe("ask");
+  });
+
+  it("sends nothing for an edit the refresh superseded", async () => {
+    await mount(view([userRule("shell", { effect: "deny" })]));
+    const answer = heldConfirm();
+    select().value = "allow";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+    await reload(view([userRule("shell", { effect: "ask" })]));
+    answer(true);
+    await flush();
+    expect(mocks.editDispatch).not.toHaveBeenCalled();
+    expect(select().value).toBe("ask");
+  });
+
+  it("sends nothing for an edit whose rule turned read-only while the confirm was open", async () => {
+    await mount(view([userRule("shell", { effect: "deny" })]));
+    const answer = heldConfirm();
+    select().value = "allow";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+    await reload(view([userRule("shell", { effect: "deny", editable: false })]));
+    answer(true);
+    await flush();
+    expect(mocks.editDispatch).not.toHaveBeenCalled();
+  });
+
+  it("shows the newer effect after a refused write", async () => {
+    await mount(view([userRule("shell", { effect: "allow" })]));
+    let refuse: (v: { error: string }) => void = () => undefined;
+    mocks.editDispatch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          refuse = resolve;
+        }),
+    );
+    select().value = "deny";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+    await reload(view([userRule("shell", { effect: "ask" })]));
+    refuse({ error: "nope" });
+    await flush();
+    expect(select().value).toBe("ask");
+  });
+});
+
+// A confirm left open on a row a refresh removed never acts, even once the same rule is back.
+describe("a confirm whose row a refresh removed", () => {
+  const select = (): HTMLSelectElement | null =>
+    byId("native-policy-list").querySelector<HTMLSelectElement>("select");
+
+  it("sends no effect edit after the rule went and came back", async () => {
+    await mount(view([userRule("shell", { effect: "deny" })]));
+    let answer: (ok: boolean) => void = () => undefined;
+    mocks.confirm.mockImplementationOnce(() => new Promise<boolean>((r) => (answer = r)));
+    const sel = select()!;
+    sel.value = "allow";
+    sel.dispatchEvent(new Event("change"));
+    await flush();
+    await reload(view([]));
+    await reload(view([userRule("shell", { effect: "deny" })]));
+    answer(true);
+    await flush();
+    expect(mocks.editDispatch).not.toHaveBeenCalled();
+  });
+
+  it("sends no removal after the rule went and came back", async () => {
+    await mount(view([userRule("shell", { effect: "deny" })]));
+    let answer: (ok: boolean) => void = () => undefined;
+    mocks.confirm.mockImplementationOnce(() => new Promise<boolean>((r) => (answer = r)));
+    byId("native-policy-list").querySelector<HTMLButtonElement>(".native-rule-remove")!.click();
+    await flush();
+    await reload(view([]));
+    await reload(view([userRule("shell", { effect: "deny" })]));
+    answer(true);
+    await flush();
+    expect(mocks.editDispatch).not.toHaveBeenCalled();
+  });
+});
+
+// Many repeats of one rule keep their rows across a refresh, each row its own key.
+describe("a rule a file repeats many times", () => {
+  it("keeps every row across a refresh and drops none", async () => {
+    const effects = ["allow", "ask", "deny", "evaluate"] as const;
+    const rules = Array.from({ length: 200 }, (_, i) =>
+      userRule("shell", { effect: effects[i % 4] ?? "allow" }),
+    );
+    await mount(view(rules));
+    const before = [...byId("native-policy-list").querySelectorAll<HTMLElement>(".native-rule")];
+    expect(before).toHaveLength(200);
+    await reload(view(rules));
+    const after = [...byId("native-policy-list").querySelectorAll<HTMLElement>(".native-rule")];
+    expect(after).toEqual(before);
+    expect(after.every((r, i) => r === before[i])).toBe(true);
+  });
+});

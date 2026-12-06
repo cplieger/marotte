@@ -58,20 +58,12 @@ export interface DisclosureController {
 let idSeq = 0;
 
 function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 /** Whether the engine can transition `height` to/from the `auto` keyword. */
 function supportsInterpolateSize(): boolean {
-  return (
-    typeof CSS !== "undefined" &&
-    typeof CSS.supports === "function" &&
-    CSS.supports("interpolate-size", "allow-keywords")
-  );
+  return CSS.supports("interpolate-size", "allow-keywords");
 }
 
 /** Whether the page is rendering `el` at all. Measuring a region it does not
@@ -79,7 +71,7 @@ function supportsInterpolateSize(): boolean {
  *  No options object: `contentVisibilityAuto` would also catch a SKIPPED
  *  `content-visibility: auto` region, which the next scroll makes relevant again. */
 function isRendered(el: HTMLElement): boolean {
-  return typeof el.checkVisibility !== "function" || el.checkVisibility();
+  return el.checkVisibility();
 }
 
 /** Wire `trigger` (a button, or any element given button semantics) to `region`
@@ -136,7 +128,7 @@ export function createDisclosure(
       toggleTo(!driver.state.open, "user");
     };
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+      if (e.key === "Enter" || e.key === " ") {
         // Space would scroll the page; Enter/Space both activate a button.
         e.preventDefault();
         toggleTo(!driver.state.open, "user");

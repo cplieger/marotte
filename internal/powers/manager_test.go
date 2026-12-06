@@ -1,7 +1,9 @@
 package powers
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -34,18 +36,22 @@ echo "$MAROTTE_POWERS_INHERITED $MAROTTE_POWERS_OVERLAID" > "`+out+`"
 	}
 }
 
-// A refused run's CLIError counts every byte kiro-cli wrote: none for a silent failure, whose Message is a fixed
-// sentence, and all of a multiline or over-cap one, whose Message keeps its last line.
+// A refused run logs every byte kiro-cli wrote, by count only: none for a silent failure, all of a multiline or
+// long one.
 func TestManager_ARefusalCountsTheBytesKiroCLIWrote(t *testing.T) {
 	for name, tc := range map[string]struct {
 		script string
 		want   int
 	}{
 		"silent":    {script: "exit 3", want: 0},
-		"multiline": {script: `printf 'one\ntwo\n'; exit 3`, want: 8},
-		"over cap":  {script: "head -c " + strconv.Itoa(2*maxCLIOutput) + " /dev/zero; exit 3", want: 2 * maxCLIOutput},
+		"multiline": {script: `printf 'one\nSECRET-MARKER\n'; exit 3`, want: 18},
+		"long":      {script: "head -c 65536 /dev/zero; exit 3", want: 65536},
 	} {
 		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
 			dir := t.TempDir()
 			cli := filepath.Join(dir, "kiro-cli")
 			writeFile(t, cli, "#!/bin/sh\n"+tc.script+"\n", 0o755)
@@ -55,11 +61,12 @@ func TestManager_ARefusalCountsTheBytesKiroCLIWrote(t *testing.T) {
 			err := m.run(t.Context(), "install", "postman")
 
 			cliErr, ok := errors.AsType[*CLIError](err)
-			if !ok {
-				t.Fatalf("run = %v, want a *CLIError", err)
+			if !ok || cliErr.ExitCode != 3 {
+				t.Fatalf("run = %v, want a *CLIError with exit code 3", err)
 			}
-			if cliErr.OutputBytes != tc.want {
-				t.Errorf("OutputBytes = %d, want %d (Message %q)", cliErr.OutputBytes, tc.want, cliErr.Message)
+			got := logs.String()
+			if !strings.Contains(got, `"output_bytes":`+strconv.Itoa(tc.want)) || strings.Contains(got, "SECRET-MARKER") {
+				t.Errorf("logs = %s, want output_bytes %d and never the output", got, tc.want)
 			}
 		})
 	}

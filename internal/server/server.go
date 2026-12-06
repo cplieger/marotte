@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"os/signal"
@@ -402,8 +403,7 @@ func (s *Server) ListenAndServe() error {
 	srv.Addr = s.listenAddr
 
 	// Bound up front so port-in-use surfaces synchronously.
-	lc := listenConfig()
-	ln, err := lc.Listen(context.Background(), "tcp", srv.Addr)
+	ln, err := listen(srv.Addr)
 	if err != nil {
 		return err
 	}
@@ -579,4 +579,18 @@ func confineNotifyToken(gate notify.Gate) httpserver.Middleware {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// listen binds addr. Its refusal names LISTEN_ADDR and the failure class, never the address: net.OpError carries it,
+// and the boot logs this error.
+func listen(addr string) (net.Listener, error) {
+	lc := listenConfig()
+	ln, err := lc.Listen(context.Background(), "tcp", addr)
+	if err == nil {
+		return ln, nil
+	}
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return nil, fmt.Errorf("LISTEN_ADDR: %w", errno)
+	}
+	return nil, errors.New("LISTEN_ADDR: the address could not be bound")
 }

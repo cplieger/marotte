@@ -35,7 +35,7 @@ func BenchmarkSearchWalk_QueuedDirectoryHeap(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	h, err := New(Sensitive{}, []string{root})
+	h, err := New(Sensitive{}, testRoots(root))
 	if err != nil {
 		b.Fatal(err)
 	}

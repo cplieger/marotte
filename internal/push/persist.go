@@ -11,11 +11,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"net/url"
 	"os"
 	"path/filepath"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -88,7 +88,7 @@ func (s *Service) adoptStoredKeys() bool {
 // preflightSend's health gate, and no later boot could repair it (invariant 6).
 func (s *Service) adoptKeyPair(data []byte) error {
 	if err := json.Unmarshal(data, &s.keys); err != nil {
-		return err
+		return errors.New(jsonfault.Reason(err))
 	}
 	switch {
 	case s.keys.PublicKey == "":
@@ -130,7 +130,7 @@ func (s *Service) readPersistedSubs() ([]marotte.PushSubscription, error) {
 	}
 	var subs []marotte.PushSubscription
 	if err := json.Unmarshal(data, &subs); err != nil {
-		return nil, fmt.Errorf("parse %d bytes: %w", len(data), err)
+		return nil, fmt.Errorf("parse %d bytes: %s", len(data), jsonfault.Reason(err))
 	}
 	return subs, nil
 }
@@ -146,13 +146,9 @@ func (s *Service) loadSubs() {
 	// stopped) can't resurrect an endpoint today's code would
 	// reject at ingress.
 	s.mu.Lock()
-	for _, sub := range subs {
+	for i, sub := range subs {
 		if !isAllowedPushEndpoint(sub.Endpoint) {
-			host := "unknown"
-			if u, err := url.Parse(sub.Endpoint); err == nil && u.Host != "" {
-				host = u.Host
-			}
-			slog.Warn("push: dropping subscription with disallowed endpoint", "host", host)
+			slog.Warn("push: dropping subscription with disallowed endpoint", "entry", i+1)
 			continue
 		}
 		s.subs[sub.Endpoint] = sub

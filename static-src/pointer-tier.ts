@@ -38,14 +38,7 @@ export function resolveTier(): PointerTier {
 }
 
 function touchReported(): boolean {
-  // A NULLABLE view of the global, not the DOM lib's: read through that type,
-  // `no-unnecessary-condition` proves these two guards dead and offers to cut them.
-  const g = globalThis as {
-    readonly matchMedia?: (q: string) => MediaQueryList;
-    readonly navigator?: { readonly maxTouchPoints?: number };
-  };
-  const coarse = g.matchMedia?.("(any-pointer: coarse)").matches ?? false;
-  return coarse || (g.navigator?.maxTouchPoints ?? 0) > 0;
+  return matchMedia("(any-pointer: coarse)").matches || navigator.maxTouchPoints > 0;
 }
 
 /** Whether this device can be driven by touch: a coarse pointer has been observed here, or the

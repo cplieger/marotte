@@ -28,7 +28,7 @@ func (e refusedError) Unwrap() error      { return e.error }
 func CheckPatch(dirs AgentDirs, stored, patch map[string]json.RawMessage) error {
 	for _, check := range []func(map[string]json.RawMessage) error{
 		validateAgentIgnorePatch, validateCompactionPatch, validateAgentPatch, validateTriggerCapsPatch,
-		validateHistoryWindowPatch,
+		validateHistoryWindowPatch, validateRetentionPatch,
 	} {
 		if err := check(patch); err != nil {
 			return err
@@ -38,20 +38,23 @@ func CheckPatch(dirs AgentDirs, stored, patch map[string]json.RawMessage) error 
 }
 
 // validateAgentIgnorePatch refuses an agent_ignore_files kiro-cli would refuse, or config.json
-// would disagree with what is enforced. A malformed value is refused too, since a read takes it
-// as the default.
+// would disagree with what is enforced, or that names an entry twice. A malformed value is
+// refused too, since a read takes it as the default.
 func validateAgentIgnorePatch(patch map[string]json.RawMessage) error {
 	raw, touched := patch[KeyAgentIgnoreFiles]
 	if !touched {
 		return nil
 	}
 	var entries []string
-	if json.Unmarshal(raw, &entries) != nil {
+	if decodeInto(&entries, raw) != nil {
 		return fmt.Errorf("%s must be a list of ignore file names", KeyAgentIgnoreFiles)
 	}
-	for _, entry := range entries {
+	for i, entry := range entries {
 		if err := validAgentIgnoreEntry(entry); err != nil {
-			return err
+			return entryError(KeyAgentIgnoreFiles, i+1, err)
+		}
+		if first := slices.Index(entries[:i], entry); first >= 0 {
+			return entryError(KeyAgentIgnoreFiles, i+1, ignoreRefusal(fmt.Sprintf("it repeats entry %d", first+1)))
 		}
 	}
 	return nil

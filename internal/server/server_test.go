@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -455,5 +456,24 @@ func TestShutdownGrace_CoversTheEngineStop(t *testing.T) {
 	}
 	if dockerStop := 10 * time.Second; shutdownGrace >= dockerStop {
 		t.Errorf("shutdownGrace = %v, want under Docker's default stop timeout %v", shutdownGrace, dockerStop)
+	}
+}
+
+func TestListenAndServe_ABindFailureDoesNotEchoTheAddress(t *testing.T) {
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+	addr := held.Addr().String()
+	_, port, _ := net.SplitHostPort(addr)
+	ln, err := listen(addr)
+	if err == nil {
+		_ = ln.Close()
+		t.Fatal("listen() on a held port = nil, want a bind error")
+	}
+	if got := err.Error(); strings.Contains(got, port) || !strings.Contains(got, "LISTEN_ADDR") ||
+		!strings.Contains(got, "address already in use") {
+		t.Errorf("listen() error = %q, want LISTEN_ADDR and the failure class without the address", got)
 	}
 }

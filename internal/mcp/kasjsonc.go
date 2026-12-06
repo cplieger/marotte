@@ -9,9 +9,11 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/userjson"
 	"github.com/tailscale/hujson"
 )
@@ -53,13 +55,13 @@ func parseKASDoc(data []byte) (doc *kasDoc, fresh bool, err error) {
 		}
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, kasSyntaxFault(err)
 	}
 	std := src.Clone()
 	std.Standardize()
 	var members map[string]json.RawMessage
 	if uErr := json.Unmarshal(std.Pack(), &members); uErr != nil {
-		return nil, false, uErr
+		return nil, false, errors.New(jsonfault.Reason(uErr))
 	}
 	doc.src = src
 	if members == nil {
@@ -67,6 +69,18 @@ func parseKASDoc(data []byte) (doc *kasDoc, fresh bool, err error) {
 	}
 	doc.members = members
 	return doc, false, nil
+}
+
+var errKASSyntax = errors.New("not valid commented JSON")
+
+// kasSyntaxFault keeps only the location of a hujson.Parse error: after its "hujson: line L, column C: " prefix the
+// text quotes the refused literal or character (https://github.com/tailscale/hujson/blob/b80ff77dac4f/parse.go).
+func kasSyntaxFault(err error) error {
+	var line, column int
+	if _, sErr := fmt.Sscanf(err.Error(), "hujson: line %d, column %d:", &line, &column); sErr != nil {
+		return errKASSyntax
+	}
+	return fmt.Errorf("%w (line %d, column %d)", errKASSyntax, line, column)
 }
 
 // checkKASDepth refuses nesting past kasMaxDepth, counting brackets outside strings and comments.

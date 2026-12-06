@@ -7,10 +7,10 @@ import (
 	"slices"
 )
 
-// WithLiveRoots mounts, beside the roots New was given, every directory roots returns when a
-// request arrives, so a change to the list applies from the next request. A directory that
-// cannot be opened then is skipped with a warning.
-func WithLiveRoots(roots func(ctx context.Context) []string) Option {
+// WithLiveRoots mounts, beside the roots New was given, every root roots returns when a request
+// arrives, so a change to the list applies from the next request. A root that cannot be opened
+// then is skipped with a warning naming its Label.
+func WithLiveRoots(roots func(ctx context.Context) []Root) Option {
 	return func(h *Handler) { h.liveRoots = roots }
 }
 
@@ -22,10 +22,10 @@ func (h *Handler) scoped(fn func(*Handler, http.ResponseWriter, *http.Request)) 
 			fn(h, w, r)
 			return
 		}
-		var extra []string
-		for _, dir := range h.liveRoots(r.Context()) {
-			if !slices.ContainsFunc(h.mounts, func(m mount) bool { return m.dir == dir }) {
-				extra = append(extra, dir)
+		var extra []Root
+		for _, root := range h.liveRoots(r.Context()) {
+			if !slices.ContainsFunc(h.mounts, func(m mount) bool { return m.dir == root.Dir }) {
+				extra = append(extra, root)
 			}
 		}
 		live, errs := openMounts(extra)

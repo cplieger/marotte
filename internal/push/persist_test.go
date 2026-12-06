@@ -84,37 +84,6 @@ func TestLoadSubs_DropsDisallowedEndpoints(t *testing.T) {
 	}
 }
 
-// TestLoadSubs_DropsDisallowedHostLogged verifies loadSubs logs the
-// parsed host (not "unknown") when it drops a disallowed endpoint, so
-// an operator can see which endpoint was rejected at load time.
-func TestLoadSubs_DropsDisallowedHostLogged(t *testing.T) {
-	dir := t.TempDir()
-	subs := []marotte.PushSubscription{
-		{Endpoint: "https://evil.example.com/steal"},
-	}
-	data, err := json.Marshal(subs)
-	if err != nil {
-		t.Fatalf("marshal subs: %v", err)
-	}
-	subsFile := (&Service{dir: dir}).subsPath()
-	if werr := os.WriteFile(subsFile, data, 0o600); werr != nil {
-		t.Fatalf("write subs file: %v", werr)
-	}
-
-	s := &Service{dir: dir, subs: make(map[string]marotte.PushSubscription)}
-	capLog := capture.Default(t)
-
-	s.loadSubs()
-
-	got, ok := capLog.AttrValue("push: dropping subscription with disallowed endpoint", "host")
-	if !ok {
-		t.Fatalf("loadSubs did not log the disallowed-endpoint drop")
-	}
-	if got != "evil.example.com" {
-		t.Errorf("dropped-endpoint host = %v, want %q", got, "evil.example.com")
-	}
-}
-
 // writeSubsFile stages a push-subs.json holding the given endpoints: the
 // pre-existing subscription store every orphan case below starts from.
 func writeSubsFile(t *testing.T, dir string, endpoints ...string) {
@@ -198,7 +167,7 @@ func TestLoadKeys_ReportsUnusableStoredKeys(t *testing.T) {
 		content string
 		wantWhy string // the reason attr, which names WHICH half of the file is wrong
 	}{
-		{"unparseable", "{not json", "invalid character"},
+		{"unparseable", "{not json", "not valid JSON (at byte 2)"},
 		{"no_public_key", `{"privateKey":"AAAA"}`, "no public key"},
 		{"half_written", `{"publicKey":"BM7WFPsFDlXH-h3nMzE0cJmS1oO-cCXQxUvKPqR6TdE"}`, "no private key"},
 		// Both halves present, the private one decoding to the wrong length: the

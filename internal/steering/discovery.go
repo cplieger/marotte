@@ -1,13 +1,18 @@
 package steering
 
 import (
+	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cplieger/go/pathinside"
@@ -239,6 +244,93 @@ type HookEntry struct {
 	Name     string // hook name from the v1 envelope
 	Trigger  string // PascalCase trigger: "SessionStart", "PreToolUse", "PostFileSave", …
 	Command  string // truncated action preview (command, or prompt for agent hooks)
+	ID       string // the entry's HookDefinition.ID, empty when it is not a JSON value
+}
+
+// hookArray is a hook document's "hooks" array, read by its exact key as KAS reads it: an
+// encoding/json struct tag matches any case, so a "Hooks" key would pass for an array KAS ignores.
+func hookArray(data []byte) ([]json.RawMessage, bool) {
+	var doc map[string]json.RawMessage
+	var hooks []json.RawMessage
+	if json.Unmarshal(data, &doc) != nil || json.Unmarshal(doc["hooks"], &hooks) != nil {
+		return nil, false
+	}
+	return hooks, true
+}
+
+// HookEntryParsedIDs is each entry's HookDefinition.ID with every number read as kiro-cli's JSON.parse reads it, an
+// identity kiro-cli's own rewrite of the file keeps while it respells the numbers (30.0 as 30).
+func HookEntryParsedIDs(data []byte) []string {
+	hooks, ok := hookArray(data)
+	if !ok {
+		return nil
+	}
+	out := make([]string, len(hooks))
+	for i, raw := range hooks {
+		out[i] = entryDigest(raw, false)
+	}
+	return out
+}
+
+// hookEntryID is one raw hooks-array entry's identity, "" when it is not JSON: the hex SHA-256 of
+// the entry with `enabled` removed and its keys sorted at every level, values compacted. Every
+// field the file holds counts, timeout and any field KAS does not list included; enabled is left
+// out because it is the field a toggle writes. The docs scan and GET /api/hooks both send it, and a
+// toggle presents it so the write reaches the entry the page showed.
+func hookEntryID(raw json.RawMessage) string {
+	// Numbers as written (json.Number): a float64 would round integers past 2^53 together.
+	return entryDigest(raw, true)
+}
+
+// entryDigest hashes raw with enabled removed and its keys sorted; asWritten keeps each number's
+// spelling, otherwise each number is the value kiro-cli's JSON.parse then JSON.stringify gives it.
+func entryDigest(raw json.RawMessage, asWritten bool) string {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var entry any
+	if dec.Decode(&entry) != nil {
+		return ""
+	}
+	if m, ok := entry.(map[string]any); ok {
+		delete(m, "enabled")
+	}
+	if !asWritten {
+		entry = asJSONParsed(entry)
+	}
+	// encoding/json writes map keys sorted, so equal entries encode to equal bytes.
+	canon, err := json.Marshal(entry)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(canon)
+	return hex.EncodeToString(sum[:16])
+}
+
+// asJSONParsed is v with every number as JSON.stringify writes it back after JSON.parse: a float64,
+// -0 as 0, and one past float64's range as null (a non-finite number). encoding/json writes the
+// rest of a float64 as ECMAScript does.
+func asJSONParsed(v any) any {
+	switch t := v.(type) {
+	case json.Number:
+		// A decoder's json.Number always parses; past float64's range ParseFloat answers ±Inf.
+		f, _ := strconv.ParseFloat(t.String(), 64)
+		switch {
+		case math.IsInf(f, 0):
+			return nil
+		case f == 0:
+			return 0.0
+		}
+		return f
+	case map[string]any:
+		for k, x := range t {
+			t[k] = asJSONParsed(x)
+		}
+	case []any:
+		for i, x := range t {
+			t[i] = asJSONParsed(x)
+		}
+	}
+	return v
 }
 
 // findRepoHooks scans `.kiro/hooks/` for JSON hook documents. Each file
@@ -284,33 +376,83 @@ func ParseHooks(data []byte) []HookEntry {
 //
 // the format Kiro's createHook tool writes. Malformed JSON or an empty hooks array yields nil.
 func parseHookDoc(data []byte) []HookEntry {
-	var doc struct {
-		Hooks []struct {
-			Name    string `json:"name"`
-			Trigger string `json:"trigger"`
-			Action  struct {
-				Type    string `json:"type"`
-				Command string `json:"command"`
-				Prompt  string `json:"prompt"`
-			} `json:"action"`
-		} `json:"hooks"`
-	}
-	if err := json.Unmarshal(data, &doc); err != nil {
+	defs := HookDefinitions(data)
+	if defs == nil {
 		return nil
 	}
-	out := make([]HookEntry, 0, len(doc.Hooks))
-	for _, h := range doc.Hooks {
-		preview := h.Action.Command
-		if h.Action.Type == "agent" {
-			preview = h.Action.Prompt
+	out := make([]HookEntry, 0, len(defs))
+	for _, d := range defs {
+		preview := d.Command
+		if d.ActionType == hookActionAgent {
+			preview = d.Prompt
 		}
 		out = append(out, HookEntry{
-			Name:    defuse(h.Name),
-			Trigger: defuse(h.Trigger),
+			Name:    defuse(d.Name),
+			Trigger: defuse(d.Trigger),
 			Command: capPreview(defuse(preview)),
+			ID:      d.ID,
 		})
 	}
 	return out
+}
+
+// hookActionAgent is the v1 action type of a hook that prompts the agent.
+const hookActionAgent = "agent"
+
+// HookDefinition is one hooks-array entry as its file holds it, every field read by its exact
+// key as KAS reads it, with no cap or defusing.
+type HookDefinition struct {
+	Name       string
+	Trigger    string
+	ActionType string // command | agent
+	Command    string
+	Prompt     string
+	ID         string // the entry's identity (hookEntryID)
+	// Enabled is the entry's flag, true when it sets none or null (KAS reads `enabled ?? true`).
+	Enabled bool
+}
+
+// HookDefinitions are a v1 hook document's entries by index; nil when it is not a JSON object
+// with a hooks array. An entry of another shape reads as empty fields.
+func HookDefinitions(data []byte) []HookDefinition {
+	hooks, ok := hookArray(data)
+	if !ok {
+		return nil
+	}
+	out := make([]HookDefinition, 0, len(hooks))
+	for _, raw := range hooks {
+		var entry, action map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &entry)
+		_ = json.Unmarshal(entry["action"], &action)
+		enabled := true
+		if v, set := entry["enabled"]; set && string(v) != "null" {
+			enabled = false
+			_ = json.Unmarshal(v, &enabled)
+		}
+		out = append(out, HookDefinition{
+			Name:       exactString(entry, "name"),
+			Trigger:    exactString(entry, "trigger"),
+			ActionType: exactString(action, "type"),
+			Command:    exactString(action, "command"),
+			Prompt:     exactString(action, "prompt"),
+			ID:         hookEntryID(raw),
+			Enabled:    enabled,
+		})
+	}
+	return out
+}
+
+// exactString is m's string at exactly key k, "" when it is absent or not a string.
+func exactString(m map[string]json.RawMessage, k string) string {
+	var v string
+	_ = json.Unmarshal(m[k], &v)
+	return v
+}
+
+// HookRowName is the name the docs scan shows for a hook named name in hook file file: its
+// defused name, or the file's stem when it has none.
+func HookRowName(name, file string) string {
+	return cmp.Or(defuse(name), strings.TrimSuffix(filepath.Base(file), ".json"))
 }
 
 // capPreview keeps at most 80 bytes of s, marking a cut with "...".

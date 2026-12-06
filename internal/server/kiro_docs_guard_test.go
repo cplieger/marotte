@@ -529,3 +529,13 @@ func TestKiroDirFS_OpensAFifoWithoutBlocking(t *testing.T) {
 		t.Fatal("kiroDirFS blocked opening a fifo")
 	}
 }
+
+func TestKiroDocsGuard_RefusesAStaleWriteTempBesideADeniedFile(t *testing.T) {
+	cfg := t.TempDir()
+	writeFile(t, cfg, "forge-connections.json", "{}")
+	writeFile(t, cfg, ".atomicfile-4242.tmp", "---\ndescription: x\n---\n")
+	guard := newRootGuard(cfg, "test", filebrowse.NewSensitive(cfg))
+	if guard.allows(".atomicfile-4242.tmp") {
+		t.Error("the stale write temp beside forge-connections.json was admitted")
+	}
+}

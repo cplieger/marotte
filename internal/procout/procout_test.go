@@ -24,7 +24,7 @@ func TestBuffer_KeepsEverythingUnderCap(t *testing.T) {
 		t.Errorf("Truncated() = true, want false (under cap)")
 	}
 	if len(b.Bytes()) != 5 {
-		t.Errorf("captured %d, want 5", len(b.Bytes()))
+		t.Errorf("len(Bytes()) = %d, want 5", len(b.Bytes()))
 	}
 }
 
@@ -102,7 +102,7 @@ func TestBuffer_SequentialWritesAcrossCap(t *testing.T) {
 		t.Errorf("String() = %q, want %q (cap=5, rest dropped)", b.String(), "abcde")
 	}
 	if len(b.Bytes()) != 5 {
-		t.Errorf("captured %d, want 5 (never grows past the cap)", len(b.Bytes()))
+		t.Errorf("len(Bytes()) = %d, want 5 (never grows past the cap)", len(b.Bytes()))
 	}
 	// Written counts what the process wrote, the dropped bytes included: 3 + 5 + 2.
 	if b.Written() != 10 {
@@ -171,7 +171,7 @@ func TestBuffer_ReachedCapIsNotACommandFailure(t *testing.T) {
 				t.Errorf("Truncated() = %v, want %v", b.Truncated(), tc.wantTruncated)
 			}
 			if len(b.Bytes()) != tc.wantLen {
-				t.Errorf("captured %d, want %d", len(b.Bytes()), tc.wantLen)
+				t.Errorf("len(Bytes()) = %d, want %d", len(b.Bytes()), tc.wantLen)
 			}
 		})
 	}
@@ -288,4 +288,16 @@ func FuzzBufferAccumulatesAcrossWrites(f *testing.F) {
 			t.Fatalf("kept %q, want the prefix %q", got, whole[:len(b.Bytes())])
 		}
 	})
+}
+
+func TestCounter_CountsEveryByteAndKeepsNone(t *testing.T) {
+	var c Counter
+	for _, p := range []string{"ab", "", "cde"} {
+		if n, err := c.Write([]byte(p)); n != len(p) || err != nil {
+			t.Fatalf("Write(%q) = %d, %v; want %d, nil", p, n, err, len(p))
+		}
+	}
+	if c.N() != 5 {
+		t.Errorf("N() = %d, want 5", c.N())
+	}
 }

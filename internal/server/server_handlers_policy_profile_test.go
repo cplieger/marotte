@@ -810,3 +810,12 @@ func TestPolicyProfileAndRules_ProgramRefused(t *testing.T) {
 		}
 	})
 }
+
+func TestPolicyProfile_AnUnknownProfileIsRefusedWithoutItsName(t *testing.T) {
+	s, _, _, _ := profileFixture(t, nil)
+	rec := postProfile(t, s, profileBody{Profile: "ghp_s3cr3t"})
+	if rec.Code != http.StatusBadRequest || strings.Contains(rec.Body.String(), "s3cr3t") ||
+		!strings.Contains(rec.Body.String(), "unknown security profile") {
+		t.Errorf("POST unknown profile = %d %s, want 400 without the submitted name", rec.Code, rec.Body.String())
+	}
+}

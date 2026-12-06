@@ -11,21 +11,39 @@ import { setActive, setSessions, defaultUsage, get } from "./store.js";
 import { setCatalogModels } from "./model-list.js";
 import type { Session } from "./types.js";
 
+// Hoisted above the imports: scroll.ts, which turn-rail.ts imports, demands the chat scroller's elements as it loads.
+vi.hoisted(() => {
+  for (const id of [
+    "messages",
+    "messages-wrap",
+    "messages-wrap-outer",
+    "chat-view",
+    "scroll-bottom",
+    "banner-stack",
+  ]) {
+    const d = document.createElement("div");
+    d.id = id;
+    document.body.append(d);
+  }
+});
+
 const mocks = vi.hoisted(() => ({
   syncSettings: vi.fn(),
   onExpand: { fn: null as null | (() => void) },
 }));
 
-vi.mock("./bus.js", () =>
-  createBusMock({
+vi.mock("./bus.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ...createBusMock({
     onBus: vi.fn(),
     BUS_RECONCILE: "transport:reconcile",
     BUS_PAGE_RESUMED: "page:resumed",
     BUS_ENGINE_READY: "engine:ready",
     BUS_CATALOG_MODELS: "catalog:models",
   }),
-);
-vi.mock("./settings.js", () => ({
+}));
+vi.mock("./settings.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   syncSettings: mocks.syncSettings,
   adoptThemeFromSettings: vi.fn(),
   applyGeneralPanel: vi.fn(),
@@ -39,29 +57,38 @@ vi.mock("./settings.js", () => ({
     apiKey: false,
   }),
 }));
-vi.mock("./permissions-ui.js", () => ({ applyPermissionsPanel: vi.fn() }));
-vi.mock("./retention.js", () => ({ adoptRetention: vi.fn() }));
+vi.mock("./permissions-ui.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  applyPermissionsPanel: vi.fn(),
+}));
+vi.mock("./retention.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  adoptRetention: vi.fn(),
+}));
 // The card opens through the expander, which this file drives by its onExpand.
-vi.mock("./pill-expand.js", () => ({
+vi.mock("./pill-expand.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   makeExpandable: (_pill: HTMLElement, _content: HTMLElement, opts?: { onExpand?: () => void }) => {
     mocks.onExpand.fn = opts?.onExpand ?? null;
   },
   collapseAll: vi.fn(),
 }));
-// turn-rail.ts pulls in scroll.ts, whose module initialisation demands a real #messages scroller.
-vi.mock("./turn-rail.js", () => ({
+vi.mock("./turn-rail.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   refreshTurnRail: vi.fn(() => Promise.resolve()),
   invalidateTurnRails: vi.fn(),
   pointTurnRail: vi.fn(),
   mountTurnRail: undefined,
   resetTurnRail: undefined,
 }));
-vi.mock("./store-load.js", () => ({
+vi.mock("./store-load.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   loadList: vi.fn(() => Promise.resolve(true)),
   loadMessages: vi.fn(() => Promise.resolve(true)),
   scheduleListRetry: vi.fn(),
 }));
-vi.mock("./tabs.js", () => ({
+vi.mock("./tabs.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   // Undefined: present only so real-ESM linking succeeds.
   activateTab: undefined,
   openTab: undefined,

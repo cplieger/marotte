@@ -105,12 +105,22 @@ func (s *Store) persist(ctx context.Context) error {
 	}
 	kasErr := s.writeKASBytes(ctx, kasData, policy)
 	if kasErr == nil {
+		s.unreadableMoved()
 		return nil
 	}
 	if rErr := s.restoreRecord(ctx, prev, prevErr == nil); rErr != nil {
+		s.unreadableMoved()
 		return errors.Join(kasErr, rErr)
 	}
 	return kasErr
+}
+
+// unreadableMoved records where marshalRecord put the unreadable entries, once the record on disk is the one it
+// wrote.
+func (s *Store) unreadableMoved() {
+	for i := range s.unreadableAt {
+		s.unreadableAt[i] = len(s.servers) + i + 1
+	}
 }
 
 // restoreRecord puts back the record bytes a failed save replaced, or removes the record it created. It runs past

@@ -101,8 +101,7 @@ export function rovingFocus(
             next = list.length - 1;
             break;
           case "Enter":
-          case " ":
-          case "Spacebar": {
+          case " ": {
             const item = list[current];
             if (o.activate && item !== undefined) {
               // Suppress the native Enter/Space activation and fire exactly one click.
