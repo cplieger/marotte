@@ -158,20 +158,19 @@ func (rt *Runtime) judgeBuckets(ctx context.Context, res indexcost.ReadResult, w
 		}
 		cost := w.cost
 		measured, top = true, max(top, cost)
-		if bp.last != nil {
-			slog.Info("step-log prune: index write cost after the last prune", "bucket", b,
-				"cost_before_ms", bp.last.before.Milliseconds(), "cost_after_ms", cost.Milliseconds(),
-				"step_sessions_removed", bp.last.removed)
-			bp.last = nil
-		}
+		bp.reportOutcome(b, cost)
 		if !w.slow {
+			continue
+		}
+		if !invRead {
+			inv, invRead = rt.finishedRunSteps(), true
+		}
+		if inv == nil {
+			// The window stays unconsumed and uncooled, so the next evaluation judges it again.
 			continue
 		}
 		p.samples.Consume(b, newest)
 		bp.consumed, bp.cooldownUntil = newest, now.Add(pruneCooldown)
-		if !invRead {
-			inv, invRead = rt.finishedRunSteps(), true
-		}
 		removed, judged := rt.pruneBucket(ctx, b, judgedCost{cost, len(samples)}, inv, now)
 		bp.batchEnd = p.now()
 		if judged {
@@ -181,6 +180,17 @@ func (rt *Runtime) judgeBuckets(ctx context.Context, res indexcost.ReadResult, w
 	if measured {
 		obs.EngineIndexWrite(top)
 	}
+}
+
+// reportOutcome logs the cost after bucket b's last prune on the first usable window since, once.
+func (bp *bucketPrune) reportOutcome(b string, cost time.Duration) {
+	if bp.last == nil {
+		return
+	}
+	slog.Info("step-log prune: index write cost after the last prune", "bucket", b,
+		"cost_before_ms", bp.last.before.Milliseconds(), "cost_after_ms", cost.Milliseconds(),
+		"step_sessions_removed", bp.last.removed)
+	bp.last = nil
 }
 
 // windowVerdict is judgeWindow's answer.
@@ -341,14 +351,11 @@ type judgedCost struct {
 // pruneBucket trims the step folders bucket holds of the oldest finished runs, oldest end first: at most
 // pruneMaxBatchShare of the bucket's finished step sessions, never under pruneFloor, never a run that ended within
 // pruneRecentWindow. A run whose folders would cross a bound is passed over for the next. It answers how many step
-// sessions went, and judged false for a bucket holding no finished run's step folder (a chat bucket) or no
-// inventory, which logs nothing.
+// sessions went, and judged false for a bucket holding no finished run's step folder (a chat bucket), which logs
+// nothing.
 func (rt *Runtime) pruneBucket(
 	ctx context.Context, bucket string, jc judgedCost, inv *kirosession.StepInventory, now time.Time,
 ) (removed int, judged bool) {
-	if inv == nil {
-		return 0, false
-	}
 	guard := inv.Guard(bucket, pruneFloor)
 	finished := guard.Finished
 	if finished == 0 {

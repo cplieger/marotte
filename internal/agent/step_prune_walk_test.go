@@ -184,3 +184,37 @@ func TestPruneStepLogs_ATrimOverTheBudgetLeftMovesNothing(t *testing.T) {
 		}
 	}
 }
+
+// changingStore answers ErrMembershipChanging for its first n inventories, as while a run is being retried.
+type changingStore struct {
+	runDiskStore
+	n int
+}
+
+func (s *changingStore) FinishedRunSteps() (kirosession.StepInventory, error) {
+	if s.n > 0 {
+		s.n--
+		return kirosession.StepInventory{}, kirosession.ErrMembershipChanging
+	}
+	return s.runDiskStore.FinishedRunSteps()
+}
+
+// A slow window that meets no inventory is judged again at the next evaluation: it is neither consumed nor cooled
+// down.
+func TestPruneStepLogs_NoInventoryLeavesTheWindowForTheNextEvaluation(t *testing.T) {
+	p := newPruneRig(t)
+	_, ft := p.faked(finishedRuns("a", 400, 100, tenDaysAgo()))
+	p.h.runs.store = &changingStore{runDiskStore: p.h.runs.store, n: 1}
+	p.samples(t, stepBucket, 25, 1000, p.now)
+	p.evaluate(t)
+	if got := len(ft.ids()); got != 0 {
+		t.Fatalf("Setup: %d trims with no inventory, want 0", got)
+	}
+
+	p.advance(pruneEvery)
+	p.samples(t, stepBucket, 25, 1000, p.now)
+	p.evaluate(t)
+	if len(ft.ids()) == 0 {
+		t.Error("no trim at the evaluation after a missing inventory, want the slow window judged again")
+	}
+}
