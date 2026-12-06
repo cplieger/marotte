@@ -211,7 +211,7 @@ func openMounts(roots []Root) ([]mount, []error) {
 		}
 		// Paths reach the client as JSON strings, which carry only valid UTF-8.
 		if !utf8.ValidString(clean) {
-			errs = append(errs, fmt.Errorf("browse root %q: must be valid UTF-8", dir))
+			errs = append(errs, fmt.Errorf("%s: must be valid UTF-8", r.Label))
 			continue
 		}
 		// A grant is the folder its path names, a link's target included: requests resolve their
@@ -220,11 +220,11 @@ func openMounts(roots []Root) ([]mount, []error) {
 		// deny list missing its target.
 		resolved, err := filepath.EvalSymlinks(clean)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("browse root %q: %w", dir, err))
+			errs = append(errs, fmt.Errorf("%s: %w", r.Label, pathless.Cause(err)))
 			continue
 		}
 		if resolved == "/" || !utf8.ValidString(resolved) {
-			errs = append(errs, fmt.Errorf("browse root %q: resolves to %q, which cannot be a root", dir, resolved))
+			errs = append(errs, fmt.Errorf("%s: resolves to / or to a path that is not valid UTF-8, which cannot be a root", r.Label))
 			continue
 		}
 		clean = resolved

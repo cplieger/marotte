@@ -2658,7 +2658,7 @@ func TestNew_RefusesARootJSONCannotCarry(t *testing.T) {
 	if err := os.Mkdir(bad, 0o755); err != nil {
 		t.Skipf("filesystem refuses the name: %v", err)
 	}
-	h, err := New(Sensitive{}, []string{bad, base})
+	h, err := New(Sensitive{}, testRoots(bad, base))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -207,7 +207,7 @@ func TestOpenMounts_RefusesAComponentReplacedDuringAcquisition(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { mountResolved = prev })
-	mounts, errs := openMounts([]string{grant})
+	mounts, errs := openMounts(testRoots(grant))
 	for _, m := range mounts {
 		_ = m.root.Close()
 	}
@@ -222,7 +222,7 @@ func TestOpenMounts_MountsTheNamedDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(grant, "f"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mounts, errs := openMounts([]string{grant})
+	mounts, errs := openMounts(testRoots(grant))
 	if len(errs) != 0 || len(mounts) != 1 {
 		t.Fatalf("openMounts = %d mounts, %v", len(mounts), errs)
 	}

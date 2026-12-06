@@ -153,7 +153,7 @@ func TestBrowseRoots_UnopenableEntryIsNamedByItsPosition(t *testing.T) {
 	if _, err := filebrowse.New(filebrowse.Sensitive{}, roots); err != nil {
 		t.Fatalf("filebrowse.New() error = %v, want the standard mounts opened", err)
 	}
-	assertValueFree(t, "logs", logs.String(), "MAROTTE_BROWSE_ROOTS entry 3: open: no such file or directory")
+	assertValueFree(t, "logs", logs.String(), "MAROTTE_BROWSE_ROOTS entry 3: lstat: no such file or directory")
 }
 
 func TestAdditionalDirRoots_LabelsEachByItsStoredPosition(t *testing.T) {

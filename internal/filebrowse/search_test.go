@@ -936,7 +936,7 @@ func TestSearch_RootFanOutWalksANestedMountOnce(t *testing.T) {
 				".git/HEAD": "ref: refs/heads/main\n", ".gitignore": "build/\n",
 				"needle-outer.txt": "needle\n", nested + "/needle-inner.txt": "needle\n",
 			})
-			h, err := New(Sensitive{}, []string{outer, inner})
+			h, err := New(Sensitive{}, testRoots(outer, inner))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1449,7 +1449,7 @@ func TestSearch_ANestedMountStillMatchesThePathUnderTheOuterOne(t *testing.T) {
 	outer := t.TempDir()
 	inner := filepath.Join(outer, "pkg")
 	writeTree(t, outer, map[string]string{"pkg/needle.ts": "needle\n", "other/needle.ts": "needle\n"})
-	h, err := New(Sensitive{}, []string{outer, inner})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1490,7 +1490,7 @@ func TestSearch_ANestedMountsOuterViewKeepsTheOuterIgnoreRules(t *testing.T) {
 		".git/HEAD": "ref: refs/heads/main\n", ".gitignore": "dist/\n*.log\n",
 		"pkg/dist/needle.ts": "needle\n", "pkg/keep/needle.ts": "needle\n", "pkg/a.log": "needle\n",
 	})
-	h, err := New(Sensitive{}, []string{outer, inner})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1546,7 +1546,7 @@ func TestSearch_ANestedMountsQueryAndIncludeMeetInOneView(t *testing.T) {
 	outer := t.TempDir()
 	inner := filepath.Join(outer, "pkg")
 	writeTree(t, outer, map[string]string{"pkg/needle.ts": "needle\n"})
-	h, err := New(Sensitive{}, []string{outer, inner})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1574,7 +1574,7 @@ func TestSearch_AnOuterViewStopsAtAnIgnoredFolderAboveANestedRepository(t *testi
 		".git/HEAD": "ref: refs/heads/main\n", ".gitignore": "vendor/\n",
 		"vendor/clone/.git/HEAD": "ref: refs/heads/main\n", "vendor/clone/pkg/needle.ts": "needle\n",
 	})
-	h, err := New(Sensitive{}, []string{outer, inner})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1601,7 +1601,7 @@ func TestSearch_NestedViewSetupReadsEachFolderOnceAndStopsWhenCancelled(t *testi
 	if err := os.MkdirAll(cur, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	h, err := New(Sensitive{}, roots)
+	h, err := New(Sensitive{}, testRoots(roots...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1635,7 +1635,7 @@ func TestSearch_NestedViewSetupReadsEachRuleFileOnce(t *testing.T) {
 	outer := t.TempDir()
 	inner := filepath.Join(outer, "a", "inner")
 	writeTree(t, outer, map[string]string{"a/.gitignore": "x\n", "a/inner/.gitignore": "y\n", "a/inner/f.txt": "z\n"})
-	h, err := New(Sensitive{}, []string{outer, inner})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1668,7 +1668,7 @@ func TestSearch_NestedViewSetupStopsWhenCancelledPartway(t *testing.T) {
 	if err := os.MkdirAll(cur, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	h, err := New(Sensitive{}, roots)
+	h, err := New(Sensitive{}, testRoots(roots...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1698,7 +1698,7 @@ func TestSearch_ANestedMountKeepsItsOuterViewBesideASiblingGrant(t *testing.T) {
 	outer := filepath.Join(base, "w")
 	inner := filepath.Join(outer, "pkg")
 	writeTree(t, base, map[string]string{"w/pkg/needle.ts": "needle\n", "w.bak/other.ts": "x\n"})
-	h, err := New(Sensitive{}, []string{outer, filepath.Join(base, "w.bak"), inner})
+	h, err := New(Sensitive{}, testRoots(outer, filepath.Join(base, "w.bak"), inner))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1714,7 +1714,7 @@ func TestSearch_ANestedMatchRanksByTheViewThatAdmittedIt(t *testing.T) {
 	outer := t.TempDir()
 	inner := filepath.Join(outer, "pkg", "deep")
 	writeTree(t, outer, map[string]string{"pkg/needle.ts": "x\n", "pkg/deep/needle.ts": "x\n"})
-	h, err := New(Sensitive{}, []string{outer, inner})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1736,7 +1736,7 @@ func TestSearch_AGrantThroughALinkKeepsTheDenyListOfItsTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	sens := Sensitive{}.with(sensitivePath{Path: secret + "/", IsDir: true})
-	h, err := New(sens, []string{alias})
+	h, err := New(sens, testRoots(alias))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1761,7 +1761,7 @@ func TestSearch_AnOuterViewStopsAtTheDepthCap(t *testing.T) {
 	innerRel := strings.Join(segs, "/")
 	inner := filepath.Join(outer, innerRel)
 	writeTree(t, outer, map[string]string{innerRel + "/needle.ts": "x\n"})
-	h, err := New(Sensitive{}, []string{outer, inner})
+	h, err := New(Sensitive{}, testRoots(outer, inner))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1781,7 +1781,7 @@ func TestSearch_NestedViewSetupReadsASharedFolderOnce(t *testing.T) {
 		".git/HEAD":        "ref: refs/heads/main\n",
 		"x/gap/.gitignore": "*.log\n", "x/gap/a/k.txt": "x\n", "x/gap/b/k.txt": "x\n",
 	})
-	h, err := New(Sensitive{}, []string{outer, filepath.Join(outer, "x"), filepath.Join(outer, "x", "gap", "a"), filepath.Join(outer, "x", "gap", "b")})
+	h, err := New(Sensitive{}, testRoots(outer, filepath.Join(outer, "x"), filepath.Join(outer, "x", "gap", "a"), filepath.Join(outer, "x", "gap", "b")))
 	if err != nil {
 		t.Fatal(err)
 	}

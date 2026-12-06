@@ -24,7 +24,7 @@ func TestNew_UnopenableRootsAreNamedByPositionNotPath(t *testing.T) {
 	if strings.Contains(out, "s3cr3t") {
 		t.Errorf("logs = %q, must not echo a root's path", out)
 	}
-	for _, want := range []string{"browse root 2: must be an absolute path other than /", "browse root 3: open: no such file or directory"} {
+	for _, want := range []string{"browse root 2: must be an absolute path other than /", "browse root 3: lstat: no such file or directory"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("logs = %q, want %q", out, want)
 		}
@@ -54,7 +54,7 @@ func TestLiveRoots_AnUnopenableRootIsNamedByItsLabel(t *testing.T) {
 	if strings.Contains(out, "s3cr3t") {
 		t.Errorf("logs = %q, must not echo a live root's path", out)
 	}
-	if want := "additional_directories entry 2: open: no such file or directory"; !strings.Contains(out, want) {
+	if want := "additional_directories entry 2: lstat: no such file or directory"; !strings.Contains(out, want) {
 		t.Errorf("logs = %q, want %q", out, want)
 	}
 }
