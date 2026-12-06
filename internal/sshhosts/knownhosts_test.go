@@ -6,8 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 const handConfig = "Host borgcube\n  HostName 192.168.1.77\n  User root\n"
@@ -589,5 +592,73 @@ func TestCheckClassifies(t *testing.T) {
 				t.Errorf("check argv = %q, want one login to borgcube through the login config", calls)
 			}
 		})
+	}
+}
+
+// TestTrustAppendSurvivesPowerLoss trusts a host and drops every change not yet synced: the pin must survive,
+// in a known_hosts Trust created and in one that already held a line.
+func TestTrustAppendSurvivesPowerLoss(t *testing.T) {
+	t.Parallel()
+	for _, existing := range []bool{false, true} {
+		t.Run(strconv.FormatBool(existing), func(t *testing.T) {
+			t.Parallel()
+			s, dir, fake := newScanService(t)
+			before := ""
+			if existing {
+				before = "other.host " + newHostKey(t, "ed25519").line + "\n"
+				writeFile(t, knownHostsPath(dir), before, 0o600)
+			}
+			k := newHostKey(t, "ed25519")
+			scriptSSH(fake, resolvedAs("192.168.1.77", "2222"), nil)
+			scriptKeyscan(fake, "[192.168.1.77]:2222", k)
+			c := newCrashFS(t, dir)
+			s.fs = c
+			if _, err := s.trust(t.Context(), "borgcube", "[192.168.1.77]:2222", []string{k.fp}); err != nil {
+				t.Fatalf("trust: %v", err)
+			}
+			tree := c.PowerLoss(func(int) bool { return false })
+			got, err := os.ReadFile(filepath.Join(tree, "known_hosts"))
+			if want := before + "[192.168.1.77]:2222 " + k.line + "\n"; err != nil || string(got) != want {
+				t.Errorf("known_hosts after a power loss = %q (%v), want %q", got, err, want)
+			}
+		})
+	}
+}
+
+// failSyncFS is a crashFS whose first fsync fails with EIO, a delayed write-back error.
+type failSyncFS struct {
+	*crashFS
+	failed bool
+}
+
+func (f *failSyncFS) Fsync(fd int) error {
+	if !f.failed {
+		f.failed = true
+		return unix.EIO
+	}
+	return f.crashFS.Fsync(fd)
+}
+
+// TestTrustRetrySyncsVisiblePin trusts a host whose append is written but not synced, then retries: the retry finds
+// the key pinned and must make that pin durable before answering, so a power loss keeps it.
+func TestTrustRetrySyncsVisiblePin(t *testing.T) {
+	t.Parallel()
+	s, dir, fake := newScanService(t)
+	k := newHostKey(t, "ed25519")
+	scriptSSH(fake, resolvedAs("192.168.1.77", "2222"), nil)
+	scriptKeyscan(fake, "[192.168.1.77]:2222", k)
+	c := newCrashFS(t, dir)
+	s.fs = &failSyncFS{crashFS: c}
+	if _, err := s.trust(t.Context(), "borgcube", "[192.168.1.77]:2222", []string{k.fp}); err == nil {
+		t.Fatal("trust with a failing fsync answered success")
+	}
+	_, err := s.trust(t.Context(), "borgcube", "[192.168.1.77]:2222", []string{k.fp})
+	if sm, ok := errors.AsType[*stateMovedError](err); !ok || sm.Scan.State != ScanPinned {
+		t.Fatalf("retry = %v, want state_moved pinned", err)
+	}
+	tree := c.PowerLoss(func(int) bool { return false })
+	got, rerr := os.ReadFile(filepath.Join(tree, "known_hosts"))
+	if want := "[192.168.1.77]:2222 " + k.line + "\n"; rerr != nil || string(got) != want {
+		t.Errorf("known_hosts after a power loss = %q (%v), want %q", got, rerr, want)
 	}
 }

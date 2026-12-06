@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/cplieger/go/filesafe"
@@ -640,11 +639,11 @@ func (s *Service) trust(ctx context.Context, alias, pattern string, fps []string
 	if !slices.Equal(got, slices.Compact(want)) {
 		return Scan{}, errKeyMoved
 	}
-	if scan.State != ScanNew {
-		return Scan{}, &stateMovedError{Scan: scan}
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if scan.State != ScanNew {
+		return Scan{}, s.stateMoved(scan)
+	}
 	// The scan ran unlocked; another trust or ssh itself may have pinned the host since.
 	hl, err := s.lookupSources(ctx, &r)
 	if err != nil {
@@ -652,7 +651,7 @@ func (s *Service) trust(ctx context.Context, alias, pattern string, fps []string
 	}
 	if state := compare(keys, hl); state != ScanNew {
 		scan.State = state
-		return Scan{}, &stateMovedError{Scan: scan}
+		return Scan{}, s.stateMoved(scan)
 	}
 	if err := s.appendKnownHosts(r.pattern, keys); err != nil {
 		return Scan{}, err
@@ -662,41 +661,88 @@ func (s *Service) trust(ctx context.Context, alias, pattern string, fps []string
 	return scan, nil
 }
 
-// appendKnownHosts adds one line per key at the end of known_hosts, creating it 0600. It never follows a symlink
-// and never truncates, so every existing line, hashed or not, stays byte for byte.
-func (s *Service) appendKnownHosts(pattern string, keys []presentedKey) error {
-	root, err := s.openRoot()
-	if err != nil {
-		return err
+// stateMoved is the refusal for scan; a pinned one first syncs known_hosts, since the pin may be the visible but
+// unsynced append of an earlier Trust whose fsync failed, and the client goes on to Check on it.
+func (s *Service) stateMoved(scan Scan) error {
+	if scan.State == ScanPinned {
+		if err := s.syncKnownHosts(); err != nil {
+			return err
+		}
 	}
-	defer root.Close()
-	f, err := root.OpenFile(knownHostsName, os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	return &stateMovedError{Scan: scan}
+}
+
+// syncKnownHosts makes known_hosts and its name durable; the caller holds s.mu.
+func (s *Service) syncKnownHosts() error {
+	dirfd := int(s.d.f.Fd())
+	fd, err := s.fs.Openat(dirfd, knownHostsName, unix.O_RDONLY|unix.O_NONBLOCK, 0)
+	if err == nil {
+		err = errors.Join(s.fs.Fsync(fd), s.fs.Close(fd))
+	}
+	if err == nil {
+		err = s.fs.Fsync(dirfd)
+	}
+	if err != nil {
+		s.logger.Error("ssh: known_hosts sync failed", "path", knownHostsName, "error", err)
+		return fmt.Errorf("sync %s: %w", knownHostsName, err)
+	}
+	return nil
+}
+
+// appendKnownHosts adds one line per key at the end of known_hosts, creating it 0600, and syncs the file (and the
+// directory when it created the name) before answering, so a pinned answer survives a power loss. It never follows
+// a symlink and never truncates, so every existing line, hashed or not, stays byte for byte.
+func (s *Service) appendKnownHosts(pattern string, keys []presentedKey) error {
+	dirfd := int(s.d.f.Fd())
+	created := false
+	fd, err := s.fs.Openat(dirfd, knownHostsName, unix.O_RDWR|unix.O_APPEND|unix.O_NONBLOCK, 0)
+	if errors.Is(err, unix.ENOENT) {
+		created = true
+		fd, err = s.fs.Openat(dirfd, knownHostsName, unix.O_RDWR|unix.O_APPEND|unix.O_CREAT|unix.O_EXCL|unix.O_NONBLOCK, 0o600)
+	}
 	if err != nil {
 		s.logger.Error("ssh: known_hosts open failed", "path", knownHostsName, "error", err)
 		return fmt.Errorf("open %s: %w", knownHostsName, err)
 	}
-	var b bytes.Buffer
-	fi, err := f.Stat()
-	if err == nil && !fi.Mode().IsRegular() {
-		err = fmt.Errorf("%s is not a regular file", knownHostsName)
+	err = s.writeKnownHosts(fd, pattern, keys)
+	if err == nil {
+		err = s.fs.Fsync(fd)
 	}
-	if err == nil && fi.Size() > 0 {
+	err = errors.Join(err, s.fs.Close(fd))
+	if err == nil && created {
+		err = s.fs.Fsync(dirfd)
+	}
+	if err != nil {
+		s.logger.Error("ssh: known_hosts append failed", "path", knownHostsName, "error", err)
+		return fmt.Errorf("append %s: %w", knownHostsName, err)
+	}
+	return nil
+}
+
+// writeKnownHosts writes the records on fd, after a newline when the file's last byte ends no line.
+func (s *Service) writeKnownHosts(fd int, pattern string, keys []presentedKey) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("%s is not a regular file", knownHostsName)
+	}
+	var b bytes.Buffer
+	if st.Size > 0 {
 		last := make([]byte, 1)
-		if _, err = f.ReadAt(last, fi.Size()-1); err == nil && last[0] != '\n' {
+		if _, err := unix.Pread(fd, last, st.Size-1); err != nil {
+			return err
+		}
+		if last[0] != '\n' {
 			b.WriteByte('\n')
 		}
 	}
 	for _, k := range keys {
 		fmt.Fprintf(&b, "%s %s %s\n", pattern, k.typ, base64.StdEncoding.EncodeToString(k.blob))
 	}
-	if err == nil {
-		_, err = f.Write(b.Bytes())
-	}
-	if err = errors.Join(err, f.Close()); err != nil {
-		s.logger.Error("ssh: known_hosts append failed", "path", knownHostsName, "error", err)
-		return fmt.Errorf("append %s: %w", knownHostsName, err)
-	}
-	return nil
+	_, err := s.fs.Write(fd, b.Bytes())
+	return err
 }
 
 // checkMarkers maps ssh's stderr to a CheckCode, first match wins: a changed or revoked key's warning also ends
