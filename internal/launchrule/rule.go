@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/cplieger/marotte/internal/jsonfault"
 )
 
 // Rule is one launch rule, the operator's fields only: what the server writes about a rule lives in its state file.
@@ -88,9 +90,9 @@ func DecodeRule(data []byte) (Rule, error) {
 		if slices.Contains(serverFields, name) {
 			return Rule{}, invalid("%s is written by the server, never sent", name)
 		}
-		return Rule{}, invalid("unknown field %q", name)
+		return Rule{}, invalid("the body carries a field a launch rule does not have")
 	}
-	return Rule{}, invalid("invalid launch rule: %v", err)
+	return Rule{}, invalid("invalid launch rule: %s", jsonfault.Reason(err))
 }
 
 // unknownField is the name in encoding/json's DisallowUnknownFields error, which carries it only in its text.
@@ -154,7 +156,7 @@ func checkInputs(inputs map[string]string, eventNames []string) error {
 		if name == "" {
 			return invalid("inputs: a name is empty")
 		}
-		if err := checkText(fmt.Sprintf("inputs name %q", name), name); err != nil {
+		if err := checkText("an inputs name", name); err != nil {
 			return err
 		}
 		if slices.Contains(eventNames, name) {

@@ -61,10 +61,9 @@ func appendOwed(owed, add []OwedRelease) []OwedRelease {
 // sanitizeOwed drops each loaded entry this store could not have written. A dropped entry leaves its fact in place.
 func sanitizeOwed(in []OwedRelease) []OwedRelease {
 	out := make([]OwedRelease, 0, len(in))
-	for _, e := range in {
+	for i, e := range in {
 		if !validOwed(&e) {
-			slog.Warn("tabs: invalid owed keep-fact release dropped on load; its fact stays on the chat",
-				"kind", e.Kind, "ref", e.Ref)
+			slog.Warn("tabs: invalid owed keep-fact release dropped on load; its fact stays on the chat", "entry", i+1)
 			continue
 		}
 		out = append(out, e)

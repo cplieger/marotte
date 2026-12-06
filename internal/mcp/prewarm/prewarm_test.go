@@ -10,10 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"pgregory.net/rapid"
 )
 
 // TestExtractNpxPackage consolidates the 12 single-case tests into a
@@ -162,28 +160,6 @@ func FuzzExtractNpxPackage(f *testing.F) {
 	})
 }
 
-func TestTailOutput_ShortStays(t *testing.T) {
-	if got := tailOutput([]byte("short"), 1024); got != "short" {
-		t.Errorf("got %q, want 'short'", got)
-	}
-}
-
-func TestTailOutput_LongTruncated(t *testing.T) {
-	got := tailOutput([]byte("0123456789"), 4)
-	if got != "…6789" {
-		t.Errorf("got %q, want '…6789'", got)
-	}
-}
-
-func TestTailOutput_AdvancesPastUTF8ContinuationBytes(t *testing.T) {
-	in := []byte("αβγ")
-	got := tailOutput(in, 5)
-	rest := strings.TrimPrefix(got, "…")
-	if !utf8.ValidString(rest) {
-		t.Errorf("tail not valid UTF-8 after ellipsis: %q", got)
-	}
-}
-
 func TestExtractNpxPackage_RejectsUnsafePackageSpecs(t *testing.T) {
 	cases := []struct {
 		name string
@@ -232,108 +208,6 @@ func TestExtractNpxPackage_AcceptsSafePackageSpecs(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestRingBuffer(t *testing.T) {
-	cases := []struct {
-		name   string
-		want   string
-		writes []string
-		cap    int
-		wantN  int
-	}{
-		{
-			name:   "AccumulatesUnderCap",
-			cap:    10,
-			writes: []string{"hello"},
-			want:   "hello",
-			wantN:  5,
-		},
-		{
-			name:   "TrimsHeadWhenOverCap",
-			cap:    5,
-			writes: []string{"abcde", "f"},
-			want:   "bcdef",
-			wantN:  1,
-		},
-		{
-			name:   "KeepsTailAcrossLargeWrite",
-			cap:    4,
-			writes: []string{"0123456789"},
-			want:   "6789",
-			wantN:  10,
-		},
-		{
-			name:   "MultipleOverflowsKeepLatestTail",
-			cap:    3,
-			writes: []string{"aaa", "bbb", "ccc", "ddd"},
-			want:   "ddd",
-		},
-		{
-			name:   "ZeroLengthWriteIsNoop",
-			cap:    10,
-			writes: []string{"hello", ""},
-			want:   "hello",
-			wantN:  0,
-		},
-		{
-			name:   "EmptyBytesIsEmpty",
-			cap:    10,
-			writes: nil,
-			want:   "",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			r := &ringBuffer{Cap: tc.cap}
-			var lastN int
-			for _, w := range tc.writes {
-				n, err := r.Write([]byte(w))
-				if err != nil {
-					t.Fatalf("Write(%q): %v", w, err)
-				}
-				lastN = n
-			}
-			if tc.wantN != 0 && lastN != tc.wantN {
-				t.Errorf("last Write returned %d, want %d", lastN, tc.wantN)
-			}
-			if got := string(r.Bytes()); got != tc.want {
-				t.Errorf("Bytes() = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestRingBuffer_Property(t *testing.T) {
-	rapid.Check(t, func(t *rapid.T) {
-		cap := rapid.IntRange(1, 256).Draw(t, "cap")
-		nWrites := rapid.IntRange(0, 20).Draw(t, "nWrites")
-
-		r := &ringBuffer{Cap: cap}
-		var concat []byte
-
-		for range nWrites {
-			chunk := rapid.SliceOfN(rapid.Byte(), 0, 128).Draw(t, "chunk")
-			n, err := r.Write(chunk)
-			if err != nil {
-				t.Fatalf("Write: %v", err)
-			}
-			if n != len(chunk) {
-				t.Fatalf("Write returned %d, want %d", n, len(chunk))
-			}
-			concat = append(concat, chunk...)
-		}
-
-		got := r.Bytes()
-		if len(got) > cap {
-			t.Fatalf("len(Bytes()) = %d exceeds cap %d", len(got), cap)
-		}
-		wantLen := min(len(concat), cap)
-		want := concat[len(concat)-wantLen:]
-		if string(got) != string(want) {
-			t.Fatalf("Bytes() = %q, want suffix %q", got, want)
-		}
-	})
 }
 
 func TestExtractNpxPackage_NoPackageAfterYes_returnsEmpty(t *testing.T) {

@@ -95,4 +95,44 @@ describe("task list pill", () => {
     expect(pill.getAttribute("aria-label")).toBe("Task list");
     expect(pill.getAttribute("data-tooltip")).toBe("Task list");
   });
+
+  it("lists two plan entries that read the same as two items, and drops both when the plan moves on", () => {
+    const { popover } = mountPill();
+    const plan = (
+      entries: readonly { content: string; status: "pending" | "completed" }[],
+    ): void => {
+      setSessions([
+        makeSession({
+          turns: [
+            makeTurn({
+              body: [
+                {
+                  kind: "plan",
+                  payload: { entries: entries.map((e) => ({ ...e, priority: "medium" })) },
+                },
+              ],
+            }),
+          ],
+        }),
+      ]);
+      setActive("c-1");
+      bumpMessages("c-1");
+    };
+    const items = (): string[] =>
+      [...popover.querySelectorAll<HTMLElement>(".task-item")].map(
+        (r) => `${r.className}:${r.querySelector(".task-text")?.textContent ?? ""}`,
+      );
+    plan([
+      { content: "Run the tests", status: "completed" },
+      { content: "Run the tests", status: "pending" },
+    ]);
+    initTaskListPill();
+    expect(items()).toEqual([
+      "task-item task-completed:Run the tests",
+      "task-item task-pending:Run the tests",
+    ]);
+
+    plan([{ content: "Ship it", status: "pending" }]);
+    expect(items()).toEqual(["task-item task-pending:Ship it"]);
+  });
 });

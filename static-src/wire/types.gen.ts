@@ -2489,6 +2489,17 @@ export interface KiroDoc {
   /** Trigger and Action carry a hook row (hooks are JSON, not markdown). */
   trigger?: string;
   action?: string;
+  /**
+   * HookFile and HookIndex name a hook row's hook as GET /api/hooks does: the hook file's
+   * workspace-relative path and the hook's place in its hooks array, which KAS's hook id
+   * carries as `#hook-<index>`. Absent HookIndex is 0.
+   */
+  hook_file?: string;
+  /**
+   * HookEntry is the hook entry's steering.HookDefinition.ID identity, which GET /api/hooks sends as
+   * entry and a toggle presents.
+   */
+  hook_entry?: string;
   tools?: string[];
   steering_override?: boolean;
   /**
@@ -2501,6 +2512,7 @@ export interface KiroDoc {
    * reached through a symlink, where the delete route would unlink the link's TARGET.
    */
   delete_protected?: boolean;
+  hook_index?: number;
 }
 
 /**
@@ -2610,6 +2622,21 @@ export interface LoadedResource {
   name: string;
   /** Server is an mcp resource's server, else empty. */
   server: string;
+}
+
+/** LocalWork is GET /api/git/local-work's reply. */
+export interface LocalWork {
+  /** Token names this inventory; POST /api/git/remove presents it. */
+  token: string;
+  /** IgnoredNames is up to maxNamedPaths of the ignored paths, for the confirm to name. */
+  ignored_names?: string[];
+  /** Uncommitted counts the changed paths, staged or not. */
+  uncommitted: number;
+  stashes: number;
+  /** Unpushed counts the commits a local ref or HEAD holds that no remote-tracking ref does. */
+  unpushed: number;
+  /** Ignored counts the paths the ignore rules cover, a collapsed folder as one. */
+  ignored: number;
 }
 
 /**

@@ -98,9 +98,12 @@ func TestHealBootModes_SetsEveryBootFolderAndWarnsWithTheOldMode(t *testing.T) {
 	if len(got) != len(l.dirs()) {
 		t.Fatalf("logged %d mode lines, want one per folder (%d): %+v", len(got), len(l.dirs()), got)
 	}
-	engineRoot := map[string]bool{l.config: true, l.tools: true}
+	engineRoot := map[string]bool{"KIRO_CONFIG_DIR": true, "MAROTTE_TOOLS_DIR": true}
 	for _, rel := range []string{"bin", "opt", "npm", "npm/bin", "npm/lib", "npm/lib/node_modules", "python", "python/bin", "python/tools", "python/interpreters"} {
-		engineRoot[filepath.Join(l.tools, rel)] = true
+		engineRoot["MAROTTE_TOOLS_DIR/"+rel] = true
+	}
+	if strings.Contains(logs.String(), l.config) {
+		t.Errorf("mode warnings name the operator's paths:\n%s", logs.String())
 	}
 	for _, rec := range got {
 		wantMsg := msgModeChanged
@@ -140,17 +143,18 @@ func TestHealBootModes_SetsHomeExactlyAndOnlyTightensTheRest(t *testing.T) {
 // planted folder is named once, and the real folders around it are still set.
 func TestHealBootModes_LeavesEveryPlantedSymlink(t *testing.T) {
 	cases := map[string]struct {
-		at func(l bootLayout) string
+		at    func(l bootLayout) string
+		label string
 	}{
-		"config dir":        {at: func(l bootLayout) string { return l.config }},
-		"tools dir":         {at: func(l bootLayout) string { return l.tools }},
-		"npm":               {at: func(l bootLayout) string { return filepath.Join(l.tools, "npm") }},
-		"npm lib":           {at: func(l bootLayout) string { return filepath.Join(l.tools, "npm", "lib") }},
-		"kiro-cli-versions": {at: func(l bootLayout) string { return filepath.Join(l.tools, "kiro-cli-versions") }},
-		"HOME":              {at: func(l bootLayout) string { return l.home }},
-		".kiro":             {at: func(l bootLayout) string { return l.kiroHome }},
-		".ssh":              {at: func(l bootLayout) string { return filepath.Join(l.home, ".ssh") }},
-		".docker":           {at: func(l bootLayout) string { return filepath.Join(l.home, ".docker") }},
+		"config dir":        {at: func(l bootLayout) string { return l.config }, label: "KIRO_CONFIG_DIR"},
+		"tools dir":         {at: func(l bootLayout) string { return l.tools }, label: "MAROTTE_TOOLS_DIR"},
+		"npm":               {at: func(l bootLayout) string { return filepath.Join(l.tools, "npm") }, label: "MAROTTE_TOOLS_DIR/npm"},
+		"npm lib":           {at: func(l bootLayout) string { return filepath.Join(l.tools, "npm", "lib") }, label: "MAROTTE_TOOLS_DIR/npm/lib"},
+		"kiro-cli-versions": {at: func(l bootLayout) string { return filepath.Join(l.tools, "kiro-cli-versions") }, label: "MAROTTE_TOOLS_DIR/kiro-cli-versions"},
+		"HOME":              {at: func(l bootLayout) string { return l.home }, label: "HOME"},
+		".kiro":             {at: func(l bootLayout) string { return l.kiroHome }, label: "KIRO_HOME"},
+		".ssh":              {at: func(l bootLayout) string { return filepath.Join(l.home, ".ssh") }, label: "HOME/.ssh"},
+		".docker":           {at: func(l bootLayout) string { return filepath.Join(l.home, ".docker") }, label: "HOME/.docker"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -176,8 +180,11 @@ func TestHealBootModes_LeavesEveryPlantedSymlink(t *testing.T) {
 					left = append(left, rec.Dir)
 				}
 			}
-			if !slices.Equal(left, []string{planted}) {
-				t.Errorf("left folders named %v, want only %s", left, planted)
+			if !slices.Equal(left, []string{tc.label}) {
+				t.Errorf("left folders named %v, want only %s", left, tc.label)
+			}
+			if strings.Contains(logs.String(), planted) {
+				t.Errorf("the warning names the planted path:\n%s", logs.String())
 			}
 			if sibling := filepath.Join(l.tools, "python"); planted != l.config && planted != l.tools {
 				if got := permOf(t, sibling); got != 0o755 {
@@ -277,8 +284,8 @@ func TestHealBootModes_ConfigNamedDeeperThanItsKernelPath(t *testing.T) {
 			left = append(left, rec.Dir)
 		}
 	}
-	if !slices.Equal(left, []string{planted}) {
-		t.Errorf("left folders named %v, want only %s", left, planted)
+	if want := "a folder above KIRO_HOME"; !slices.Equal(left, []string{want}) {
+		t.Errorf("left folders named %v, want only %s", left, want)
 	}
 }
 
@@ -297,11 +304,11 @@ func TestLogModeResult_NamesWhatKeptItsMode(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			logs := captureDefaultLogger(t)
 
-			logModeResult(tc.result, true)
+			logModeResult(tc.result, true, "MAROTTE_TOOLS_DIR")
 
 			got := modeLogs(t, logs)
-			if len(got) != 1 || got[0].Dir != tc.result.Path {
-				t.Fatalf("logged %+v, want one line naming %s", got, tc.result.Path)
+			if len(got) != 1 || got[0].Dir != "MAROTTE_TOOLS_DIR" {
+				t.Fatalf("logged %+v, want one line naming MAROTTE_TOOLS_DIR", got)
 			}
 			if below := strings.Contains(got[0].Msg, "folders below it"); below != tc.wantBelow {
 				t.Errorf("message %q mentions the folders below: %v, want %v", got[0].Msg, below, tc.wantBelow)

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/kirorelease"
-	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/procgroup"
 	"github.com/cplieger/marotte/internal/procout"
@@ -23,9 +22,6 @@ import (
 const (
 	// diagnosticsMaxBytes caps the report returned to the browser; the rest is "[truncated]".
 	diagnosticsMaxBytes = 256 * 1024
-
-	// cliStderrCap bounds stderr capture in RunStdoutCapped (logged, never returned).
-	cliStderrCap = 32 * 1024
 
 	// settingsListMaxBytes is the hostile-output bound on the `settings list` document.
 	settingsListMaxBytes = 64 * 1024
@@ -40,8 +36,8 @@ type cliRunner interface {
 	// Run executes the CLI and returns combined stdout+stderr.
 	Run(ctx context.Context, args ...string) ([]byte, error)
 	// RunStdoutCapped executes the CLI capturing STDOUT only, stopping at limit
-	// bytes and reporting whether it truncated. stderr is captured separately,
-	// bounded and logged — never returned, never merged into the result.
+	// bytes and reporting whether it truncated. stderr is counted and logged by
+	// size, never kept, returned or merged into the result.
 	RunStdoutCapped(ctx context.Context, limit int, args ...string) (out []byte, truncated bool, err error)
 }
 
@@ -79,13 +75,14 @@ func (r *execCLIRunner) Run(ctx context.Context, args ...string) ([]byte, error)
 
 func (r *execCLIRunner) RunStdoutCapped(ctx context.Context, limit int, args ...string) (out []byte, truncated bool, err error) {
 	stdout := procout.NewBuffer(limit)
-	stderr := procout.NewBuffer(cliStderrCap)
+	stderr := &procout.Counter{}
 	cmd := r.command(ctx, args...)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	err = cmd.Run()
-	if stderr.Len() > 0 {
-		slog.Debug("cli stderr captured", "args", args, "stderr", logsafe.Field(stderr.String()))
+	if stderr.N() > 0 {
+		// The byte count, never the text: kiro-cli quotes a setting or argument it rejects.
+		slog.Debug("cli stderr captured", "args", args, "stderr_bytes", stderr.N())
 	}
 	return stdout.Bytes(), stdout.Truncated(), err
 }

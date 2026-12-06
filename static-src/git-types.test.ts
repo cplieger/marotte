@@ -8,6 +8,8 @@ import {
   changedPathCount,
   distinctPaths,
   partiallyStagedPaths,
+  summarizePullAll,
+  pathsQuery,
 } from "./git-types.js";
 import type { GitFileEntry } from "./git-types.js";
 
@@ -132,5 +134,60 @@ describe("partiallyStagedPaths", () => {
 
   it("is empty on a clean tree", () => {
     expect(partiallyStagedPaths([]).size).toBe(0);
+  });
+});
+
+// A pass that pulled nothing because every claim was stale, or ran out of time, is not "nothing to pull".
+describe("summarizePullAll", () => {
+  it("tells a complete, a partial and a refused pass apart", () => {
+    expect(summarizePullAll([{ repo: "a", verdict: "pulled" }])).toEqual({
+      kind: "complete",
+      text: "Pulled 1 repo",
+    });
+    expect(
+      summarizePullAll([
+        { repo: "a", verdict: "pulled" },
+        { repo: "b", verdict: "blocked", reason: "diverged" },
+      ]),
+    ).toEqual({ kind: "partial", text: "Pulled 1 repo, 1 left alone" });
+    expect(
+      summarizePullAll([
+        { repo: "a", verdict: "blocked", reason: "status_changed" },
+        { repo: "b", verdict: "skipped", reason: "up_to_date" },
+      ]),
+    ).toEqual({
+      kind: "refused",
+      text: "Nothing was pulled: 1 repo changed since it was shown. Check the new status, then try again.",
+    });
+  });
+
+  it("calls a pass that pulled nothing because every repository failed a refusal, not a success", () => {
+    expect(
+      summarizePullAll([
+        { repo: "a", verdict: "failed", detail: "fatal: could not read remote" },
+        { repo: "b", verdict: "blocked", reason: "status_changed" },
+      ]),
+    ).toEqual({ kind: "refused", text: "Nothing was pulled: 2 repos left alone." });
+  });
+
+  it("says when the pass ran out of time rather than found nothing", () => {
+    expect(
+      summarizePullAll([
+        { repo: "a", verdict: "skipped", reason: "out_of_time" },
+        { repo: "b", verdict: "skipped", reason: "up_to_date" },
+      ]),
+    ).toEqual({ kind: "partial", text: "Ran out of time before 1 repo" });
+    expect(summarizePullAll([{ repo: "b", verdict: "skipped", reason: "up_to_date" }])).toEqual({
+      kind: "complete",
+      text: "Nothing to pull",
+    });
+  });
+});
+
+// A switch in repository "team,one" must rescan that repository, not "team" and "one".
+describe("pathsQuery", () => {
+  it("sends each name in its own parameter, commas and spaces kept", () => {
+    const q = pathsQuery(["team,one", " spaced "]);
+    expect(new URLSearchParams(q.slice(1)).getAll("paths")).toEqual(["team,one", " spaced "]);
   });
 });

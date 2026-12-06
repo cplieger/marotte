@@ -537,11 +537,11 @@ func TestLaunchRuleRouteRefusesInvalidSpec(t *testing.T) {
 			`"event":{"connection":"github:github.com"}}}`, "exactly one of clock and event"},
 		{
 			"a clock input the recipe does not declare", clockPrefix + `{"freq":"daily","hour":2}},"inputs":{"tag":"v1"}}`,
-			"inputs.tag is not an input of publish",
+			"inputs: the rule sets an input publish does not declare",
 		},
 		{
 			"an event input the recipe does not declare", eventPrefix + `}},"inputs":{"tag":"v1"}}`,
-			"inputs.tag is not an input of publish",
+			"inputs: the rule sets an input publish does not declare",
 		},
 	} {
 		for _, method := range []string{http.MethodPost, http.MethodPut} {
@@ -593,11 +593,11 @@ func TestLaunchRuleSaveChecksInputsAgainstTheRecipe(t *testing.T) {
 			t.Errorf("stored rules = %+v, want one carrying tag=v1 and notes", rules)
 		}
 	})
-	t.Run("the first undeclared name in order is named", func(t *testing.T) {
+	t.Run("an undeclared name is refused without being quoted", func(t *testing.T) {
 		dir, _, mux := launchRuleHubListing(t, &fakeEventRuleChecker{}, listing)
 		rec := sendRoute(t, mux, http.MethodPost, "/api/launch-rules", prefix+`{"zeta":"x","tag":"v1","alpha":"y"}}`)
-		if rec.Code != http.StatusBadRequest || errorText(t, rec) != "inputs.alpha is not an input of publish" {
-			t.Errorf("POST = %d %s, want 400 naming inputs.alpha", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusBadRequest || errorText(t, rec) != "inputs: the rule sets an input publish does not declare" {
+			t.Errorf("POST = %d %s, want 400 refusing the undeclared input", rec.Code, rec.Body.String())
 		}
 		if rulesFile(t, dir) != nil {
 			t.Errorf("a refused save wrote launch-rules.json")
@@ -612,7 +612,7 @@ func TestEventRuleSaveAnswersTheForgeCheck(t *testing.T) {
 		err  error
 		code int
 	}{
-		{"a refusal answers 400", &launchrule.ForgeCheckError{Text: "github.com can't read cplieger/animap-source"}, http.StatusBadRequest},
+		{"a refusal answers 400", &launchrule.ForgeCheckError{Text: "The connection can't read this repository"}, http.StatusBadRequest},
 		{"an unavailable forge answers 503", &launchrule.ForgeCheckError{Text: "github.com did not answer; try again", Unavailable: true}, http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

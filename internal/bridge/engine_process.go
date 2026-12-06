@@ -92,7 +92,10 @@ func (e *Engine) reapProcess(pgid int, owns, endedItself, closed bool) {
 	if endedItself {
 		e.sidecarSignal = deathSignalOf(e.cmd.ProcessState)
 	}
+	status := e.sidecarExit
 	e.mu.Unlock()
+	e.earlyStderr.reapedWith(status, endedItself)
+	e.closeStderrAfter(stderrDrainGrace)
 	if endedItself {
 		// The wait status is the only record of why.
 		slog.Warn("kiro-cli ended on its own", "generation", e.generation, "wait", waitStatus(waitErr))
@@ -326,37 +329,43 @@ func kasLogLevelEnv(debug bool) []string {
 
 const nodeOptionsVar = "NODE_OPTIONS"
 
-// withHeapLimit rewrites env's NODE_OPTIONS to carry mib (nodeopts.WithHeapLimit). A malformed inherited value is
-// left untouched and logged: Node then refuses it itself, so the start fails visibly instead of running on a
-// corrupted option string. mib 0 returns env unchanged.
-func withHeapLimit(env []string, mib int, generation uint64) []string {
+// nodeOptionsRefusal refuses the start over a NODE_OPTIONS value Node would refuse too: Node's own refusal, on
+// kiro-cli's stderr, quotes the option.
+func nodeOptionsRefusal(err error) error {
+	return fmt.Errorf("the engine cannot start because %s is malformed (%w); fix the variable", nodeOptionsVar, err)
+}
+
+// withHeapLimit rewrites env's NODE_OPTIONS to carry mib (nodeopts.WithHeapLimit). A malformed inherited value refuses
+// the start (nodeOptionsRefusal). mib 0 returns env unchanged.
+func withHeapLimit(env []string, mib int) ([]string, error) {
 	if mib == 0 {
-		return env
+		return env, nil
 	}
 	composed, err := nodeopts.WithHeapLimit(nodeOptionsOf(env), mib)
 	if err != nil {
-		slog.Error("engine: the memory limit was not applied because NODE_OPTIONS is malformed",
-			"generation", generation, "reason", err)
-		return env
+		return nil, nodeOptionsRefusal(err)
 	}
 	out := slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, nodeOptionsVar+"=") })
-	return append(out, nodeOptionsVar+"="+composed)
+	return append(out, nodeOptionsVar+"="+composed), nil
 }
 
 // heapLimitEnv applies mib to the engine's node. With the launcher (nodeArgs non-nil) the limit goes on node's argv
 // through kasnode.HeapLimitVar, so the programs the agent runs, which inherit NODE_OPTIONS, keep their own heap.
 // Without it kiro-cli starts node itself, and NODE_OPTIONS is the only way in; so too when NODE_OPTIONS carries a
-// heap percentage, which V8 ranks above any size flag, or cannot be read.
-func heapLimitEnv(env, nodeArgs []string, mib int, generation uint64) (outEnv, outArgs []string) {
+// heap percentage, which V8 ranks above any size flag. A malformed NODE_OPTIONS refuses the start whatever mib is.
+func heapLimitEnv(env, nodeArgs []string, mib int) (outEnv, outArgs []string, err error) {
+	pct, pctErr := nodeopts.SetsHeapPercentage(nodeOptionsOf(env))
+	if pctErr != nil {
+		return nil, nil, nodeOptionsRefusal(pctErr)
+	}
 	if mib == 0 {
-		return env, nodeArgs
+		return env, nodeArgs, nil
 	}
-	if nodeArgs != nil {
-		if pct, err := nodeopts.SetsHeapPercentage(nodeOptionsOf(env)); err == nil && !pct {
-			return append(env, kasnode.HeapLimitVar+"="+strconv.Itoa(mib)), append(nodeArgs, kasnode.HeapLimitArg(mib))
-		}
+	if nodeArgs != nil && !pct {
+		return append(env, kasnode.HeapLimitVar+"="+strconv.Itoa(mib)), append(nodeArgs, kasnode.HeapLimitArg(mib)), nil
 	}
-	return withHeapLimit(env, mib, generation), nodeArgs
+	outEnv, err = withHeapLimit(env, mib)
+	return outEnv, nodeArgs, err
 }
 
 // buildACPArgs assembles the engine's argv: the v3 engine, then the sign-in backend's declared arguments, once. The
@@ -380,7 +389,12 @@ func (e *Engine) startProcess() error {
 	// Own session, so a hook or MCP server the engine runs reads an id that never names marotte's; its leader also
 	// leads its group, which teardown reclaims (procgroup.Kill), since closing stdin alone does not reclaim it.
 	e.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	e.cmd.Env = e.processEnv()
+	env, err := e.processEnv()
+	if err != nil {
+		return err
+	}
+	e.cmd.Env = env
+	e.stderrRedactor = newOperandRedactor(e.extraArgs, nodeOptionsOf(env))
 	// Backstop when lifecycleCtx ends before Stop: the same staged stop Stop runs, recorded as one marotte asked for.
 	// fail tears down on its own goroutine, so os/exec's watcher never blocks on it.
 	e.cmd.Cancel = func() error {
@@ -398,15 +412,19 @@ func (e *Engine) startProcess() error {
 		_ = stdin.Close()
 		return fmt.Errorf("stdout pipe: %w", err)
 	}
-	stderrPipe, err := e.cmd.StderrPipe()
+	// Not StderrPipe: Wait closes that under the reader, losing what a writer that outlives kiro-cli still sends.
+	stderrPipe, stderrWrite, err := os.Pipe()
 	if err != nil {
 		_ = stdin.Close()
 		_ = stdoutPipe.Close()
 		return fmt.Errorf("stderr pipe: %w", err)
 	}
+	e.cmd.Stderr = stderrWrite
 	// A frameReader, because an oversize frame must be survivable (bridge_frame.go).
 	e.stdout = newFrameReader(bufio.NewReaderSize(stdoutPipe, stdoutBufSize))
-	if startErr := e.cmd.Start(); startErr != nil {
+	startErr := e.cmd.Start()
+	_ = stderrWrite.Close()
+	if startErr != nil {
 		_ = stdin.Close()
 		_ = stdoutPipe.Close()
 		_ = stderrPipe.Close()
@@ -416,16 +434,21 @@ func (e *Engine) startProcess() error {
 	e.stdin.Store(&stdinPipe{w: stdin})
 	e.mu.Lock()
 	e.startedAt = time.Now()
+	e.stderrPipe = stderrPipe
 	e.mu.Unlock()
-	go e.forwardStderr(stderrPipe)
+	e.earlyStderr.hold(stderrPipe, e.generation)
+	go func() {
+		e.forwardStderr(stderrPipe)
+		_ = stderrPipe.Close()
+	}()
 	e.readLoopStarted.Store(true)
 	go e.readLoop()
 	return nil
 }
 
 // processEnv builds the engine's environment. Always set: a nil Env inherits the parent implicitly, which would
-// bypass the credential screen.
-func (e *Engine) processEnv() []string {
+// bypass the credential screen. err refuses the start (withHeapLimit).
+func (e *Engine) processEnv() ([]string, error) {
 	env, dropped := screenBridgeEnv(os.Environ(), e.extraEnv, e.envAllow)
 	// A setting decides these even when it withholds them (kascap.OwnsEnv), so no inherited value survives.
 	env = slices.DeleteFunc(env, func(kv string) bool {
@@ -437,14 +460,18 @@ func (e *Engine) processEnv() []string {
 	// After the screen and the door: os/exec keeps a key's last value.
 	env = kirorelease.SpawnEnv(append(env, localeEnv()...))
 	env, e.nodeArgs = e.withKASNodeLauncher(env)
-	env, e.nodeArgs = heapLimitEnv(env, e.nodeArgs, e.heapMiB, e.generation)
+	var err error
+	env, e.nodeArgs, err = heapLimitEnv(env, e.nodeArgs, e.heapMiB)
+	if err != nil {
+		return nil, err
+	}
 	if len(dropped) > 0 {
 		// Names only: the values are the credentials.
 		slog.Warn("dropped credential-shaped variables from the kiro-cli process; agent shell commands still inherit them",
 			"variables", strings.Join(dropped, ","),
 			"hint", "keep credentials out of the server environment, or allow the name via "+EnvAllowVar)
 	}
-	return env
+	return env, nil
 }
 
 // The stderr lines that name an engine end's cause; the node child writes to the kiro-cli process's stderr pipe.
@@ -453,59 +480,117 @@ const (
 	relayWriteTimeoutLine = "timed out writing to the v3 engine's stdin"
 )
 
+// stderrReadSize is one read from kiro-cli's stderr pipe.
+const stderrReadSize = 32 * 1024
+
+// stderrDrainGrace is how long the stderr reader may go on after the reap: a process kiro-cli started outside its
+// group can hold the pipe open for good.
+const stderrDrainGrace = 2 * time.Second
+
+// closeStderrAfter closes the stderr pipe once grace passes, ending a reader still waiting on a writer that outlived
+// kiro-cli; a reader that already ended closed it itself.
+func (e *Engine) closeStderrAfter(grace time.Duration) {
+	e.mu.Lock()
+	pipe := e.stderrPipe
+	e.mu.Unlock()
+	if pipe != nil {
+		time.AfterFunc(grace, func() { _ = pipe.Close() })
+	}
+}
+
 // forwardStderr drains kiro-cli's stderr line by line into slog at the classified level with a source field, so crash
-// traces keep their level and kiro-cli cannot forge slog-shaped JSON into marotte's stderr. It also flags the two lines
-// the engine-exit record names. The goroutine ends when cmd.Wait closes the pipe.
+// traces keep their level and kiro-cli cannot forge slog-shaped JSON into marotte's stderr. Every raw line is checked
+// for the two lines the engine-exit record names; what kiro-cli wrote before marotte dispatched the initialize reply is
+// counted, never logged (earlyStderr). The goroutine ends at the pipe's end, on a read error, or when closeStderrAfter
+// closes the pipe.
 func (e *Engine) forwardStderr(r io.Reader) {
-	br := bufio.NewReaderSize(r, stderrLineCap+1)
+	h := &e.earlyStderr
+	h.attach(stderrLines{redact: e.stderrRedactor, flag: e.flagStderrLine, emit: e.forwardStderrLine})
+	defer h.exited()
+	read := h.reader(r)
+	buf := make([]byte, stderrReadSize)
 	for {
-		line, ok, err := readStderrLine(br)
-		if err != nil || !ok {
+		n, err := read(buf)
+		h.took(buf[:n])
+		if err != nil {
 			return
 		}
-		if strings.Contains(line, jsHeapOOMLine) {
-			e.jsHeapOOM.Store(true)
-		}
-		if strings.Contains(line, relayWriteTimeoutLine) {
-			e.relayWriteTimeout.Store(true)
-		}
-		slog.Log(e.lifecycleCtx, classifyStderrLevel(line), "kiro-cli stderr",
-			"source", "kiro_cli_stderr",
-			"line", line)
 	}
+}
+
+func (e *Engine) flagStderrLine(line []byte) {
+	if bytes.Contains(line, []byte(jsHeapOOMLine)) {
+		e.jsHeapOOM.Store(true)
+	}
+	if bytes.Contains(line, []byte(relayWriteTimeoutLine)) {
+		e.relayWriteTimeout.Store(true)
+	}
+}
+
+func (e *Engine) forwardStderrLine(line string) {
+	slog.Log(e.lifecycleCtx, classifyStderrLevel(line), "kiro-cli stderr",
+		"source", "kiro_cli_stderr", "generation", e.generation, "line", line)
 }
 
 const stderrTruncationMarker = "... [truncated]"
 
-func readStderrLine(r *bufio.Reader) (line string, ok bool, err error) {
-	buf := make([]byte, 0, 4096)
-	truncated := false
-	for {
-		fragment, readErr := r.ReadSlice('\n')
-		if readErr != bufio.ErrBufferFull {
-			fragment = bytes.TrimSuffix(fragment, []byte{'\n'})
-			fragment = bytes.TrimSuffix(fragment, []byte{'\r'})
+// stderrLines assembles a byte stream into LF or CRLF terminated lines of at most stderrLineCap bytes; a longer line
+// keeps its head and ends in stderrTruncationMarker. flag sees each raw line; emit gets it redacted and cut, unless the
+// line's first byte was fed hidden. redact runs before the cut, and the cut drops an operand's head.
+type stderrLines struct {
+	redact    *operandRedactor
+	flag      func([]byte)
+	emit      func(string)
+	buf       []byte
+	started   bool
+	hidden    bool
+	truncated bool
+}
+
+func (s *stderrLines) feed(b []byte, hidden bool) {
+	for len(b) > 0 {
+		if !s.started {
+			s.started, s.hidden = true, hidden
 		}
-		remaining := stderrLineCap - len(buf)
-		if len(fragment) > remaining {
-			fragment = fragment[:remaining]
-			truncated = true
+		i := bytes.IndexByte(b, '\n')
+		if i < 0 {
+			s.add(b)
+			return
 		}
-		buf = append(buf, fragment...)
-		if readErr == bufio.ErrBufferFull {
-			continue
+		s.add(b[:i])
+		s.end()
+		b = b[i+1:]
+	}
+}
+
+func (s *stderrLines) add(p []byte) {
+	if room := stderrLineCap - len(s.buf); len(p) > room {
+		p = p[:room]
+		s.truncated = true
+	}
+	s.buf = append(s.buf, p...)
+}
+
+func (s *stderrLines) end() {
+	raw := bytes.TrimSuffix(s.buf, []byte{'\r'})
+	if s.flag != nil {
+		s.flag(raw)
+	}
+	if !s.hidden && s.emit != nil {
+		line := s.redact.apply(raw)
+		if s.truncated {
+			head := s.redact.trimCutOperand(line[:min(len(line), stderrLineCap-len(stderrTruncationMarker))])
+			line = append(slices.Clip(head), stderrTruncationMarker...)
 		}
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return "", false, readErr
-		}
-		if errors.Is(readErr, io.EOF) && len(buf) == 0 && len(fragment) == 0 {
-			return "", false, nil
-		}
-		if truncated {
-			buf = buf[:stderrLineCap-len(stderrTruncationMarker)]
-			buf = append(buf, stderrTruncationMarker...)
-		}
-		return string(buf), true, nil
+		s.emit(string(line))
+	}
+	s.buf, s.started, s.truncated = s.buf[:0], false, false
+}
+
+// flush ends an unterminated last line.
+func (s *stderrLines) flush() {
+	if s.started {
+		s.end()
 	}
 }
 

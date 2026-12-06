@@ -6,8 +6,10 @@ github.com/cplieger/forgeapi/v3 v3.0.0-dev.5 h1:JQoCoUWWH4CjDWsqyQRLGnUFbCwEYmjy
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.5/go.mod h1:9BeBZAOxALG5o+oPVXoZPjJ9NsdhTQMcVAgwLWuz2wU=
 github.com/cplieger/go/envx/v2 v2.0.0-dev.1 h1:wD/C4/xfT68gAKUgWMlb2Ev4A0dGGS3ZzW0i69kMXpQ=
 github.com/cplieger/go/envx/v2 v2.0.0-dev.1/go.mod h1:8tW2M5tRWGVUD/meU45+zATd4Ir2p6VqpdqCVF+Isoo=
-github.com/cplieger/go/filesafe v1.2.0-dev.2 h1:KzGIp+fvRgpUCJc4ndztIKm56kzMAx5fYM7xeGbPAvA=
-github.com/cplieger/go/filesafe v1.2.0-dev.2/go.mod h1:ji4TnJD8S8kgKelJlCQxlHyX0UXQGTW1ylSBqH5xqhI=
+github.com/cplieger/go/errcode v1.0.0-dev.1 h1:Ky5azCs1QfS2EcMTH35z3j9Ltckn84ZAUKhzYR2vZvc=
+github.com/cplieger/go/errcode v1.0.0-dev.1/go.mod h1:Nlix0YJ9gZH2HaZS/1XLrxyBIGNiGyF5wSBRXL87zSw=
+github.com/cplieger/go/filesafe v1.2.0 h1:gSl9nLKDhrWee2SvBX2CD8CJKVlrpG1OJ4Sz0veLN2c=
+github.com/cplieger/go/filesafe v1.2.0/go.mod h1:ji4TnJD8S8kgKelJlCQxlHyX0UXQGTW1ylSBqH5xqhI=
 github.com/cplieger/go/health/v2 v2.0.0 h1:WHZiSYIyvmaFvkohJopPptEg9oW4QxRSV5HUxaeFUKo=
 github.com/cplieger/go/health/v2 v2.0.0/go.mod h1:Dmp78r+0ZHF2xMfOQqZ7c5pBiZF1el3QhLHA1y9um2A=
 github.com/cplieger/go/httpcache v1.1.0 h1:v5BOjRilWhWMKvi9ygNgfw/q/SufZLcO6y/CSHzk8Gs=
@@ -42,8 +44,8 @@ github.com/cplieger/go/textsafe v1.1.0 h1:D+p7ZDBQmABv/empI2TNMZfvhMXNlfii8E2e5V
 github.com/cplieger/go/textsafe v1.1.0/go.mod h1:x29RmZpMO2yjPt1zRbjtcXWVdkekukl+jA5FN1wXUlI=
 github.com/cplieger/go/urlform v1.2.0 h1:AQkwiRasHq1e57dzpFyrSRZWgp503XNPJ0DikXQLt1E=
 github.com/cplieger/go/urlform v1.2.0/go.mod h1:o7cRPRmslS3o05jpTJHqGKebD4eawAV7rIOB4AdGLao=
-github.com/cplieger/go/wiregen/v2 v2.4.0-dev.1 h1:fovfDlizknuX2h827nStg2Ulrh00Nq8lb2yrae7ovs4=
-github.com/cplieger/go/wiregen/v2 v2.4.0-dev.1/go.mod h1:7AAFpcRMfVBBnn5iIsz2BvztMzTzBPwygVhy8ZKlKc8=
+github.com/cplieger/go/wiregen/v2 v2.4.0-dev.6 h1:lywSZ4TgI9BrcPLQ9DvMsyhnvCpTpX0SdzIRbFpWsI0=
+github.com/cplieger/go/wiregen/v2 v2.4.0-dev.6/go.mod h1:69CVDroFrD9x9018bGWDDZ0LeQTpZqobSkvj17WdS7k=
 github.com/cplieger/go/yamlenv v1.1.0 h1:vNaxHJnJMmg7MfRhqTBDaFPhMylEzzEtNefCvqU9ZPc=
 github.com/cplieger/go/yamlenv v1.1.0/go.mod h1:2kEi6iiRSxaaAusNrPoC6l0BUqvVVskkR1Cdpt15nUg=
 github.com/cplieger/toolbelt/v3 v3.16.0-dev.7 h1:FZZJ9yxfCefuphkO20KckPl62wHT1wS75kOCeS5rd40=

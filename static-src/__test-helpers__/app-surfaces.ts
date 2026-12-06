@@ -709,7 +709,7 @@ function plantDocs(): void {
   }
   q('[data-docs-panel="steering"]').appendChild(list);
   mountNewDocButton(
-    q("#docs-new-slot"),
+    q("#docs-header"),
     () => undefined,
     () => undefined,
   )("steering");
@@ -765,9 +765,9 @@ function plantBranchSwitcher(): void {
     Promise.resolve(
       Response.json({
         branches: [
-          { name: "main", current: true },
-          { name: "dev", current: false },
-          { name: "origin/dev", current: false },
+          { name: "main", ref: "refs/heads/main", current: true },
+          { name: "dev", ref: "refs/heads/dev", current: false },
+          { name: "origin/dev", ref: "refs/remotes/origin/dev", current: false },
         ],
       }),
     );

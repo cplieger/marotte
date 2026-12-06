@@ -38,8 +38,17 @@ export function getCachedModels(): ModelInfo[] {
   return models;
 }
 
+/** Adopts `next` with each model id once, at its first entry: a grouped template can list a model
+ *  twice, and every picker keys its rows by model id. */
 export function setCatalogModels(next: ModelInfo[]): void {
-  models = next;
+  const seen = new Set<string>();
+  models = next.filter((m) => {
+    if (seen.has(m.model_id)) {
+      return false;
+    }
+    seen.add(m.model_id);
+    return true;
+  });
   bump();
 }
 

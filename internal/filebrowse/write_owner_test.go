@@ -124,7 +124,7 @@ func readTestFile(t *testing.T, path string) string {
 
 func newOwned(t *testing.T, dir string, opts ...Option) *Handler {
 	t.Helper()
-	h, err := New(Sensitive{}, []string{dir}, opts...)
+	h, err := New(Sensitive{}, testRoots(dir), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

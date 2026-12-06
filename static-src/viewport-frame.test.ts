@@ -4,14 +4,31 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { fakeViewport } from "./__test-helpers__/fake-viewport.js";
-import { onViewportChange, viewportBox, viewportMoved } from "./viewport-frame.js";
+import {
+  onViewportChange,
+  paintViewportInsets,
+  publishViewportInsets,
+  viewportBox,
+  viewportMoved,
+} from "./viewport-frame.js";
 
 let release: (() => void) | undefined;
+
+const INSETS = ["top", "right", "bottom", "left"] as const;
+
+/** The four published insets, top, right, bottom, left. */
+function insets(): string[] {
+  const style = document.documentElement.style;
+  return INSETS.map((e) => style.getPropertyValue(`--viewport-inset-${e}`));
+}
 
 afterEach(() => {
   release?.();
   release = undefined;
   vi.unstubAllGlobals();
+  for (const e of INSETS) {
+    document.documentElement.style.removeProperty(`--viewport-inset-${e}`);
+  }
 });
 
 describe("viewportBox", () => {
@@ -121,5 +138,29 @@ describe("onViewportChange", () => {
     });
     window.dispatchEvent(new Event("resize"));
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe("the visible viewport's insets", () => {
+  it("paints its distance from each edge of the layout viewport", () => {
+    const { clientWidth: w, clientHeight: h } = document.documentElement;
+    paintViewportInsets({ offsetLeft: 30, offsetTop: 40, width: w - 100, height: h - 140 });
+    expect(insets()).toEqual(["40px", "70px", "100px", "30px"]);
+  });
+
+  it("follows a pan, and stops once released", async () => {
+    const { clientWidth: w, clientHeight: h } = document.documentElement;
+    const vv = fakeViewport(h / 2, 0, w / 2, 0);
+    vi.stubGlobal("visualViewport", vv);
+    release = publishViewportInsets();
+    expect(insets()).toEqual(["0px", `${String(w / 2)}px`, `${String(h / 2)}px`, "0px"]);
+    vv.offsetTop = h / 2;
+    vv.offsetLeft = w / 2;
+    vv.fire("scroll");
+    await new Promise((r) => requestAnimationFrame(r));
+    expect(insets()).toEqual([`${String(h / 2)}px`, "0px", "0px", `${String(w / 2)}px`]);
+    release();
+    release = undefined;
+    expect(vv.listeners()).toBe(0);
   });
 });

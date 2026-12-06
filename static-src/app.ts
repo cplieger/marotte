@@ -13,6 +13,7 @@ import { iconEl } from "./icon-el.js";
 import { $, queryEl } from "./dom.js";
 import { initSidebarSwipe } from "./platform.js";
 import { initShellViewport } from "./shell-viewport.js";
+import { publishViewportInsets } from "./viewport-frame.js";
 import { initPointerTier } from "./pointer-tier.js";
 import { initPointerModeToggle, revealPointerModeToggle } from "./pointer-mode.js";
 import { initClockSetting } from "./clock-setting.js";
@@ -337,6 +338,7 @@ function init(): void {
   initLoginModal(onLoginSuccess);
   initSidebarSwipe($.chatArea, $.sidebar);
   initShellViewport();
+  publishViewportInsets();
   initKeyboardShortcuts({
     newChat: () => {
       // DETACHED: closing the sidebar is independent of whether the chat lands, and

@@ -42,7 +42,7 @@ func qaSignIn(b signin.Backend) signin.Backend {
 		return b
 	}
 	slog.Warn("scripted Kiro sign-in mounted; this is a marotte_test build", "mode_file", qaModeFile)
-	return &qaBackend{Backend: b, modePath: filepath.Join(os.Getenv("KIRO_CONFIG_DIR"), qaModeFile)}
+	return &qaBackend{Backend: b, modePath: filepath.Join(os.Getenv(configDirVar), qaModeFile)}
 }
 
 func (*qaBackend) Begin(context.Context, signin.FlowParams) (signin.DeviceStart, error) {

@@ -240,14 +240,14 @@ func UnknownKeys(keys []string) []string {
 	return unknown
 }
 
-// WarnUnknownKeys logs one warning naming UnknownKeys(keys) when there are any, and returns them.
-// source identifies the call site.
+// WarnUnknownKeys logs one warning counting UnknownKeys(keys), never naming one (a key is the writer's own text),
+// and returns them. source identifies the call site.
 func WarnUnknownKeys(keys []string, source string) []string {
 	unknown := UnknownKeys(keys)
 	if len(unknown) > 0 {
 		slog.Warn("settings: unknown keys in write",
 			"source", source,
-			"keys", unknown)
+			"unknown_count", len(unknown))
 	}
 	return unknown
 }

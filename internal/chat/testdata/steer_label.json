@@ -51,8 +51,8 @@
       "reason": "restart",
       "label": "Workflow result not delivered · the session restarted",
       "sites": [
-        "internal/agent/bridge_coord.go:2001",
-        "internal/agent/entry_merge.go:966",
+        "internal/agent/bridge_coord.go:1999",
+        "internal/agent/entry_merge.go:962",
         "internal/agent/runtime.go:897"
       ]
     },
@@ -94,7 +94,7 @@
       "reason": "restart",
       "label": "Message from the main agent not delivered · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:966"
+        "internal/agent/entry_merge.go:962"
       ]
     },
     {
@@ -132,7 +132,7 @@
       "reason": "restart",
       "label": "Message from another chat not delivered · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:966"
+        "internal/agent/entry_merge.go:962"
       ]
     },
     {
@@ -170,7 +170,7 @@
       "reason": "restart",
       "label": "Message to the main agent not delivered · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:966"
+        "internal/agent/entry_merge.go:962"
       ]
     },
     {
@@ -210,7 +210,7 @@
       "reason": "restart",
       "label": "Not read · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:966",
+        "internal/agent/entry_merge.go:962",
         "internal/agent/runtime.go:891"
       ]
     },
@@ -239,7 +239,7 @@
   ],
   "sites": [
     {
-      "site": "internal/agent/bridge_coord.go:2001",
+      "site": "internal/agent/bridge_coord.go:1999",
       "form": "literal",
       "origin": "agent",
       "state": "dropped",
@@ -253,7 +253,7 @@
       "reason": "boundary"
     },
     {
-      "site": "internal/agent/entry_merge.go:966",
+      "site": "internal/agent/entry_merge.go:962",
       "form": "mutation",
       "origin": "",
       "state": "dropped",

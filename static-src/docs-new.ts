@@ -18,7 +18,7 @@ const NEW_LABEL: Readonly<Record<NewDocTab, string>> = {
   hooks: "New hook",
 };
 
-/** A tab's one-line usage note, shown beside its New button: a saved prompt's use is nowhere else on the page. */
+/** A tab's one-line usage note, on the line under the page header: a saved prompt's use is nowhere else on the page. */
 const USAGE_HINT: Readonly<Partial<Record<NewDocTab, string>>> = {
   prompts:
     "Type / in a chat and pick the prompt. The whole file is the message; $ARGUMENTS takes what you type after its name.",
@@ -33,15 +33,25 @@ interface NewDocForm {
   readonly focus: HTMLElement;
 }
 
+/** Hand 28-docs.css how many segments the header's switcher shows, which decides whether the New
+ *  button fits beside it. The caller calls it again after withdrawing or restoring a segment. */
+export function countDocsTabs(header: HTMLElement): void {
+  const bar = header.querySelector<HTMLElement>(".seg-bar");
+  bar?.style.setProperty(
+    "--docs-tabs",
+    String(bar.querySelectorAll("[data-docs-tab]:not(.hidden)").length),
+  );
+}
+
 /**
- * Mount the button into `slot`. The returned function follows the active tab: the button is
- * present only on a creatable one, with the tab's usage note before it when it has one, and a
- * tab switch closes its form. `onCreated` gets the new
+ * Mount the button at the end of the page header `header`. The returned function follows the
+ * active tab: the button is present only on a creatable one, the tab's usage note (when it has
+ * one) is the line right after the header, and a tab switch closes its form. `onCreated` gets the new
  * file's path in the inventory rows' spelling; `startSpec` gets the spec chat's prompt and the
  * message shown for it.
  */
 export function mountNewDocButton(
-  slot: HTMLElement,
+  header: HTMLElement,
   onCreated: (path: string) => void,
   startSpec: (prompt: string, shown: string) => void,
 ): (tab: DocsTab) => void {
@@ -67,6 +77,7 @@ export function mountNewDocButton(
     },
   });
   let releaseForm: (() => void) | undefined;
+  countDocsTabs(header);
 
   const close = (): void => {
     ctl.hide();
@@ -104,12 +115,12 @@ export function mountNewDocButton(
       hint.remove();
     } else {
       hint.textContent = usage;
-      slot.prepend(hint);
+      header.after(hint);
     }
     btn.setAttribute("aria-label", NEW_LABEL[tab]);
     btn.setAttribute("data-tooltip", NEW_LABEL[tab]);
     if (!btn.isConnected) {
-      slot.append(btn);
+      header.append(btn);
     }
   };
 }

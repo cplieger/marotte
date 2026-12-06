@@ -11,10 +11,11 @@ import (
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/marotte/internal/pathless"
 )
 
 // validateConfig performs fail-fast checks so a misconfiguration is a clear startup error naming
-// the env var and value. kiro-cli is not checked: the manager installs it after this runs and
+// the env var, never its value. kiro-cli is not checked: the manager installs it after this runs and
 // reports through /healthz.
 func validateConfig(ctx context.Context, cfg *Config) error {
 	var errs []error
@@ -26,20 +27,20 @@ func validateConfig(ctx context.Context, cfg *Config) error {
 	}
 
 	// Both folders are written into the generated steering documents verbatim.
-	for _, d := range []struct{ env, dir string }{{"KIRO_CONFIG_DIR", cfg.ConfigDir}, {"KIRO_WORK_DIR", cfg.WorkDir}} {
+	for _, d := range []struct{ env, dir string }{{configDirVar, cfg.ConfigDir}, {workDirVar, cfg.WorkDir}} {
 		if err := dirProblem(d.env, d.dir); err != nil {
 			errs = append(errs, err)
 		}
 	}
 
-	if err := checkDirWritable(ctx, cfg.ConfigDir, "KIRO_CONFIG_DIR"); err != nil {
+	if err := checkDirWritable(ctx, cfg.ConfigDir, configDirVar); err != nil {
 		errs = append(errs, err)
 	}
 
 	if info, err := os.Stat(cfg.WorkDir); err != nil {
-		errs = append(errs, fmt.Errorf("KIRO_WORK_DIR=%q: %w", cfg.WorkDir, err))
+		errs = append(errs, fmt.Errorf("KIRO_WORK_DIR: %w", pathless.Cause(err)))
 	} else if !info.IsDir() {
-		errs = append(errs, fmt.Errorf("KIRO_WORK_DIR=%q: not a directory", cfg.WorkDir))
+		errs = append(errs, errors.New("KIRO_WORK_DIR: not a directory"))
 	}
 	if err := checkWorkDirOutsideConfig(cfg.WorkDir, cfg.ConfigDir); err != nil {
 		errs = append(errs, err)
@@ -54,7 +55,7 @@ func validateConfig(ctx context.Context, cfg *Config) error {
 func checkWorkDirOutsideConfig(workDir, configDir string) error {
 	for _, work := range spellings(workDir) {
 		if slices.ContainsFunc(spellings(configDir), pathinside.Root(work).Contains) {
-			return fmt.Errorf("KIRO_WORK_DIR=%q is or contains KIRO_CONFIG_DIR=%q, so agents could edit their own permission settings and the Kiro sign-in", workDir, configDir)
+			return errors.New("KIRO_WORK_DIR is or contains KIRO_CONFIG_DIR, so agents could edit their own permission settings and the Kiro sign-in")
 		}
 	}
 	return nil
@@ -77,24 +78,28 @@ func spellings(dir string) []string {
 // filesafe.ProbeWritable, whose temp shape sweepStaleTemps reclaims. A directory that never
 // accepted a write is fatal; a close or remove failure after a flushed write only warns, since the
 // directory is usable.
+// probeWritable is checkDirWritable's write probe; a var so a test can fail one deterministically, which a root
+// test process cannot provoke with modes.
+var probeWritable = filesafe.ProbeWritable
+
 func checkDirWritable(ctx context.Context, dir, envVar string) error {
 	info, err := os.Stat(dir)
 	if err != nil {
-		return fmt.Errorf("%s=%q: %w", envVar, dir, err)
+		return fmt.Errorf("%s: %w", envVar, pathless.Cause(err))
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("%s=%q: not a directory", envVar, dir)
+		return fmt.Errorf("%s: not a directory", envVar)
 	}
 	// Stat mode bits can lie (NFS, FUSE, volume permissions), so only a real write proves it.
 	// WithMode matches the private writes this directory holds.
-	res, err := filesafe.ProbeWritable(ctx, dir, filesafe.WithMode(0o600))
+	res, err := probeWritable(ctx, dir, filesafe.WithMode(0o600))
 	if err != nil {
 		// Not a verdict on the directory: the probe was never attempted, so
 		// writability is unproven and this stays fatal.
-		return fmt.Errorf("%s=%q: writability probe not attempted: %w", envVar, dir, err)
+		return fmt.Errorf("%s: writability probe not attempted: %w", envVar, pathless.Cause(err))
 	}
 	if !res.Writable() {
-		return fmt.Errorf("%s=%q: not writable: %w", envVar, dir, res.Err)
+		return fmt.Errorf("%s: not writable: %w", envVar, pathless.Cause(res.Err))
 	}
 	if !res.OK() {
 		slog.Warn("directory accepts writes but refused probe cleanup",

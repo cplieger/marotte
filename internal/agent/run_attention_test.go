@@ -228,7 +228,7 @@ func (g *attnRig) call(method string, p map[string]any) (json.RawMessage, []*mar
 		}
 		g.prompts++
 		g.mu.Unlock()
-		res, frames, _ := promptReply(stop)
+		res, frames := promptReply(stop)
 		// This hub reads no bridge's frames, so the turn's own are folded as the engine's read loop would.
 		for _, f := range frames {
 			g.h.translateACPEvent(parkChat, g.h.originOf(parkChat), f)
@@ -238,18 +238,18 @@ func (g *attnRig) call(method string, p map[string]any) (json.RawMessage, []*mar
 	return nil, nil, false
 }
 
-func promptReply(stop promptStop) (json.RawMessage, []*marotte.RPCResponse, bool) {
+func promptReply(stop promptStop) (json.RawMessage, []*marotte.RPCResponse) {
 	said := newSessionChunkMsg(parkSession, "On it.")
 	switch stop {
 	case promptThrottled:
-		return json.RawMessage(`{"stopReason":"error"}`), []*marotte.RPCResponse{said, throttleDisplayError()}, true
+		return json.RawMessage(`{"stopReason":"error"}`), []*marotte.RPCResponse{said, throttleDisplayError()}
 	case promptInterrupted:
-		return json.RawMessage(`{"stopReason":"interrupted"}`), []*marotte.RPCResponse{said}, true
+		return json.RawMessage(`{"stopReason":"interrupted"}`), []*marotte.RPCResponse{said}
 	case promptEmpty:
-		return json.RawMessage(`{"stopReason":"end_turn"}`), nil, true
+		return json.RawMessage(`{"stopReason":"end_turn"}`), nil
 	case promptCompletes:
 	}
-	return json.RawMessage(`{"stopReason":"end_turn"}`), []*marotte.RPCResponse{said}, true
+	return json.RawMessage(`{"stopReason":"end_turn"}`), []*marotte.RPCResponse{said}
 }
 
 // throttleDisplayError is the display_error kiro-cli sends before a turn fails on the account's rate limit.
@@ -1336,7 +1336,7 @@ func TestRunAttention_ACloseRacingAReplacedWake(t *testing.T) {
 }
 
 // A second chat with its own session and bridge, launching runs too.
-func (g *attnRig) secondChat(t *testing.T, chatID marotte.ChatID, session string) *fakeBridge {
+func (g *attnRig) secondChat(t *testing.T, chatID marotte.ChatID, session string) {
 	t.Helper()
 	br := newFakeBridge()
 	br.sessionID = session
@@ -1355,7 +1355,6 @@ func (g *attnRig) secondChat(t *testing.T, chatID marotte.ChatID, session string
 	}); err != nil {
 		t.Fatalf("Setup: seed %s: %v", chatID, err)
 	}
-	return br
 }
 
 func wakesOf(t *testing.T, cs *testChatStore, chatID marotte.ChatID) int {

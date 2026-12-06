@@ -28,7 +28,7 @@ func TestListCost_FolderAnswerHoldsItsBudget(t *testing.T) {
 		op := fmt.Sprintf("folder answer x%d", scale)
 		t.Run(op, func(t *testing.T) {
 			dir := testsupport.FixedLengthDir(t)
-			h, err := New(Sensitive{}, []string{dir})
+			h, err := New(Sensitive{}, testRoots(dir))
 			if err != nil {
 				t.Fatalf("Setup: %v", err)
 			}

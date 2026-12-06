@@ -185,3 +185,24 @@ describe("hand-authored glyphs in static/index.html", () => {
     expect(inner(ICON_SUBAGENT_INTROSPECT), "nor the closed book").not.toBe(inner(ICON_REPO));
   });
 });
+
+// One drawing in the page's sprite, referenced by the docs tab and by a Memory tool card alike.
+describe("the Memory glyph", () => {
+  const doc = new DOMParser().parseFromString(indexHtml, "text/html");
+
+  it("is drawn once, as the sprite's #ic-memory symbol", () => {
+    const d = [...doc.querySelectorAll("symbol#ic-memory path")].map((p) => p.getAttribute("d"));
+    expect(d.length).toBeGreaterThan(0);
+    for (const path of d) {
+      expect(indexHtml.split(`d="${path ?? ""}"`).length - 1, path ?? "").toBe(1);
+    }
+  });
+
+  it("is what the docs Memories tab and a Memory card draw, and nothing else draws it", () => {
+    expect(glyphOf('data-docs-tab="memories"')).toBe('<use href="#ic-memory"/>');
+    expect(inner(toolIcon({ kind: "other", toolName: "memory" }))).toBe('<use href="#ic-memory"/>');
+    const wrench = toolIcon({ kind: "other", toolName: "" });
+    expect(toolIcon({ kind: "other", toolName: "not_a_tool" })).toBe(wrench);
+    expect(wrench).not.toContain("ic-memory");
+  });
+});

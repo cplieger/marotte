@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -135,5 +136,18 @@ func TestKnowledgeChunkingIn(t *testing.T) {
 				t.Errorf("KnowledgeChunkingIn() = %+v, %v, want %+v, %v", got, ok, tc.want, tc.wantOK)
 			}
 		})
+	}
+}
+
+func TestValidateAgentPatch_ARefusedPatternIsNamedByPosition(t *testing.T) {
+	for raw, want := range map[string]string{
+		`["**/*.md", " s3cr3t"]`:       KeyKnowledgeIncludePatterns + " entry 2 ",
+		`["**/*.md", "docs/**", ""]`:   KeyKnowledgeIncludePatterns + " entry 3 ",
+		`["s3cr3t ", "**/*.md", "x "]`: KeyKnowledgeIncludePatterns + " entry 1 ",
+	} {
+		err := validateAgentPatch(map[string]json.RawMessage{KeyKnowledgeIncludePatterns: json.RawMessage(raw)})
+		if err == nil || strings.Contains(err.Error(), "s3cr3t") || !strings.Contains(err.Error(), want) {
+			t.Errorf("validateAgentPatch(%s) = %v, want %q and no pattern", raw, err, want)
+		}
 	}
 }

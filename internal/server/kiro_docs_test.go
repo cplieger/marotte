@@ -14,6 +14,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/steering"
 	"github.com/cplieger/marotte/internal/translate"
 )
@@ -703,5 +704,83 @@ func TestKiroDocPath_EqualsDocKeyFromAbs(t *testing.T) {
 		if !keyed || d.Path != key {
 			t.Errorf("%s: row Path %q, DocKeyFromAbs(%q) = %q (%v); the load-error join would miss", name, d.Path, abs, key, keyed)
 		}
+	}
+}
+
+// A hook row names its hook as GET /api/hooks does: the file's workspace-relative path, the root's
+// own prefix included, and the hook's place in the file. Two repositories' same-named files stay apart.
+func TestScanKiroRoots_HookRowsCarryTheirFileAndIndex(t *testing.T) {
+	dir := t.TempDir()
+	body := `{"version":"v1","hooks":[
+		{"name":"Run checks","trigger":"Manual","action":{"type":"command","command":"make check"}},
+		{"name":"Run checks","trigger":"Manual","action":{"type":"command","command":"make lint"}}
+	]}`
+	writeFile(t, dir, "a/.kiro/hooks/greet.json", body)
+	writeFile(t, dir, "b/.kiro/hooks/greet.json", body)
+	roots := []kiroRoot{
+		{fsPath: filepath.Join(dir, "a", ".kiro"), prefix: "ws/a/.kiro", rel: "a/.kiro"},
+		{fsPath: filepath.Join(dir, "b", ".kiro"), prefix: "ws/b/.kiro", rel: "b/.kiro"},
+	}
+	var got []string
+	for _, d := range docsByCategory(scanKiroRoots(t.Context(), roots, filebrowse.Sensitive{}).Docs, catHook) {
+		got = append(got, fmt.Sprintf("%s#%d", d.HookFile, d.HookIndex))
+	}
+	want := []string{"a/.kiro/hooks/greet.json#0", "a/.kiro/hooks/greet.json#1", "b/.kiro/hooks/greet.json#0", "b/.kiro/hooks/greet.json#1"}
+	if !slices.Equal(got, want) {
+		t.Errorf("hook rows = %v, want %v", got, want)
+	}
+}
+
+// GET /api/hooks names a workspace hook by filepath.Rel(workDir, <its absolute path>) and its
+// row name by steering.HookRowName; the client keys a hook row on its file and place, so each row of a real
+// scan must spell them the same way, for the workspace's own .kiro and a repository's.
+func TestKiroDocHook_JoinsAsTheHooksEndpointNamesIt(t *testing.T) {
+	dir := t.TempDir()
+	body := `{"version":"v1","hooks":[{"trigger":"Manual","action":{"type":"command","command":"x"}},` +
+		`{"name":"Run\tchecks","trigger":"Manual","action":{"type":"command","command":"y"}}]}`
+	abs := []string{filepath.Join(dir, ".kiro", "hooks", "a.json"), filepath.Join(dir, "repo", ".kiro", "hooks", "a.json")}
+	writeFile(t, dir, ".kiro/hooks/a.json", body)
+	writeFile(t, dir, "repo/.kiro/hooks/a.json", body)
+	srv := &Server{workDir: dir}
+
+	want := map[string]bool{}
+	for _, a := range abs {
+		rel, err := filepath.Rel(dir, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[fmt.Sprintf("%s#0 %s", filepath.ToSlash(rel), steering.HookRowName("", a))] = true
+		want[fmt.Sprintf("%s#1 %s", filepath.ToSlash(rel), steering.HookRowName("Run\tchecks", a))] = true
+	}
+	docs := docsByCategory(srv.collectKiroDocs(t.Context()).Docs, catHook)
+	if len(docs) != len(want) {
+		t.Fatalf("hook rows = %+v, want %d", docs, len(want))
+	}
+	for _, d := range docs {
+		if got := fmt.Sprintf("%s#%d %s", d.HookFile, d.HookIndex, d.Name); !want[got] {
+			t.Errorf("row %q matches no hook the endpoint names (%v)", got, want)
+		}
+	}
+}
+
+// An agent file whose name is not valid UTF-8 reaches the client as the U+FFFD spelling a valid
+// sibling can hold, so its row's Delete would name that sibling: only the valid file is listed.
+func TestCollectKiroDocs_AnAgentNameJSONCannotCarryIsLeftOut(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"x\xff.md", "x\uFFFD.md"} {
+		if err := os.MkdirAll(filepath.Join(dir, ".kiro", "agents"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".kiro", "agents", name), []byte("hi\n"), 0o600); err != nil {
+			t.Skipf("filesystem refuses %q: %v", name, err)
+		}
+	}
+	srv := &Server{workDir: dir}
+	var paths []string
+	for _, d := range docsByCategory(srv.collectKiroDocs(t.Context()).Docs, catAgent) {
+		paths = append(paths, d.Path)
+	}
+	if want := []string{strings.TrimPrefix(dir, "/") + "/.kiro/agents/x\uFFFD.md"}; !slices.Equal(paths, want) {
+		t.Errorf("agent rows = %q, want %q", paths, want)
 	}
 }

@@ -174,7 +174,7 @@ func headOf(raw json.RawMessage) (runHead, error) {
 	st := &res.State
 	head := runHead{Status: st.Status, ParentSessionID: st.ParentSessionID, WorkflowName: st.WorkflowName}
 	switch string(st.PausePending) {
-	case "", "null", "false":
+	case "", jsonNull, "false":
 	default:
 		head.PausePending = true
 	}

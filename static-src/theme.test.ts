@@ -4,7 +4,7 @@
 // storage behaviour a reader would notice, siblings preserved.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 
-import { initThemeToggle } from "./theme.js";
+import { applyThemeChoice, initThemeToggle } from "./theme.js";
 import { LS_UI_STATE_KEY } from "./ls-keys.js";
 import { cacheTheme, cachedTheme } from "./device-view.js";
 import type { ThemeChoice } from "./device-view.js";
@@ -49,14 +49,21 @@ function stubMatchMedia(osDark: boolean): void {
   })) as unknown as typeof window.matchMedia;
 }
 
+let meta: HTMLMetaElement;
+
 beforeEach(() => {
   originalMatchMedia = window.matchMedia;
   localStorage.clear();
   document.documentElement.removeAttribute("data-theme");
+  meta = document.createElement("meta");
+  meta.name = "theme-color";
+  meta.content = "#0a0a14"; // index.html's static fallback, which neither build define takes
+  document.head.append(meta);
 });
 
 afterEach(() => {
   window.matchMedia = originalMatchMedia;
+  meta.remove();
 });
 
 describe("initThemeToggle", () => {
@@ -145,5 +152,36 @@ describe("initThemeToggle", () => {
     btn.click(); // light -> dark
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(readBlob()["theme"]).toBe("dark");
+  });
+
+  it("writes the stored theme's colour to the theme-color meta on init", () => {
+    localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ theme: "light" }));
+    setupButton();
+    initThemeToggle(cacheStorage);
+    expect(meta.content).toBe(__THEME_COLOR_LIGHT__);
+  });
+
+  it("moves the theme-color meta with each toggle", () => {
+    stubMatchMedia(true); // OS = dark
+    localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ theme: "dark" }));
+    const btn = setupButton();
+    initThemeToggle(cacheStorage);
+    expect(meta.content).toBe(__THEME_COLOR_DARK__);
+
+    btn.click(); // dark -> system, which resolves dark
+    expect(meta.content).toBe(__THEME_COLOR_DARK__);
+
+    btn.click(); // system -> light
+    expect(meta.content).toBe(__THEME_COLOR_LIGHT__);
+  });
+
+  it("moves the theme-color meta to the server's choice on a device with no cached one", () => {
+    stubMatchMedia(false); // OS = light
+    setupButton();
+    initThemeToggle(cacheStorage);
+    expect(meta.content).toBe(__THEME_COLOR_LIGHT__);
+
+    applyThemeChoice("dark");
+    expect(meta.content).toBe(__THEME_COLOR_DARK__);
   });
 });

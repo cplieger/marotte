@@ -8,6 +8,7 @@ import { reconcile } from "./reconcile.js";
 import { paintStatus } from "./fundamentals/work-status.js";
 import { makeExpandable } from "./pill-expand.js";
 import { maybeEl } from "./dom.js";
+import { keyedPlanEntries } from "./messages-plan.js";
 
 export function initTaskListPill(): void {
   const pill = maybeEl("task-list-pill");
@@ -83,12 +84,12 @@ function refreshTaskList(): void {
     badge.classList.add("hidden");
   }
 
-  // Popover items. Key by content (status changes preserve identity);
-  // status flips into the row's class via the spec's update.
-  reconcile(items, plan, {
-    key: (e) => e.content,
-    mount: (e) => buildTaskRow(e),
-    update: (row, e) => {
+  // Popover items, keyed as the plan card keys them; status flips into the row's class via the
+  // spec's update.
+  reconcile(items, keyedPlanEntries(plan), {
+    key: (k) => k.key,
+    mount: (k) => buildTaskRow(k.entry),
+    update: (row, { entry: e }) => {
       row.className = `task-item task-${e.status}`;
       const icon = row.querySelector<HTMLElement>(".task-icon");
       if (icon !== null) {

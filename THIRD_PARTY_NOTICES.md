@@ -83,7 +83,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### Lobe Icons
 
-<https://github.com/lobehub/lobe-icons>, MIT. The Grok, Z.ai (GLM) and Nova marks in `MODEL_MARKS`.
+<https://github.com/lobehub/lobe-icons>, MIT. The Grok, Z.ai (GLM), Nova and AWS marks in `MODEL_MARKS`.
 
 ```text
 MIT License

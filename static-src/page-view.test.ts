@@ -6,6 +6,7 @@ import { BUS_TAB_CHANGED, dispatch, emitBus } from "./bus.js";
 import type { TabSubject } from "./wire/types.gen.js";
 import type * as SSEAdapter from "./sse-adapter.js";
 import type * as Tabs from "./tabs.js";
+import type * as PageView from "./page-view.js";
 
 const h = vi.hoisted(() => ({
   tag: "tag-A",
@@ -184,5 +185,17 @@ describe("installPageView", () => {
     show("visible");
     await tick();
     expect(sent()).toHaveLength(1);
+  });
+});
+
+describe("pageID", () => {
+  // A plain-HTTP LAN origin is not a secure context, so it has getRandomValues but no randomUUID.
+  it("loads and names the page with 32 hex digits outside a secure context", async () => {
+    const real = crypto;
+    vi.stubGlobal("crypto", { getRandomValues: real.getRandomValues.bind(real) });
+    const fresh = (await import(
+      /* @vite-ignore */ `./page-view.ts?insecure=${String(Date.now())}`
+    )) as typeof PageView;
+    expect(fresh.pageID()).toMatch(/^[0-9a-f]{32}$/);
   });
 });

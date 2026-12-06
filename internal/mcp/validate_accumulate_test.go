@@ -53,7 +53,7 @@ func TestValidate_AccumulatesIndependentFields(t *testing.T) {
 			wantMsgs: []string{
 				"name must be",
 				"url scheme must be http or https",
-				`headers[0]: bad name`,
+				`headers entry 1: bad name`,
 			},
 		},
 		{
@@ -104,8 +104,8 @@ func TestValidate_AccumulatesIndependentFields(t *testing.T) {
 			},
 			wantFields: []string{"disabled_tools", "name", "oauth_client_id"},
 			wantMsgs: []string{
-				"disabled_tools[1]: control character",
-				"disabled_tools[2]: control character",
+				"disabled_tools entry 2: control character",
+				"disabled_tools entry 3: control character",
 				"stdio transport cannot have oauth_client_id",
 			},
 		},
@@ -125,8 +125,8 @@ func TestValidate_AccumulatesIndependentFields(t *testing.T) {
 			},
 			wantFields: []string{"headers"},
 			wantMsgs: []string{
-				`headers[1]: duplicate name`,
-				"headers[2]: value contains a control character",
+				`headers entry 2: duplicate name, repeating entry 1`,
+				"headers entry 3: value contains a control character",
 			},
 		},
 		{
@@ -139,8 +139,8 @@ func TestValidate_AccumulatesIndependentFields(t *testing.T) {
 			},
 			wantFields: []string{"args"},
 			wantMsgs: []string{
-				"args[1] contains a control character",
-				"args[2] contains a control character",
+				"args entry 2 contains a control character",
+				"args entry 3 contains a control character",
 			},
 		},
 	}

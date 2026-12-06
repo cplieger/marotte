@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,7 +30,7 @@ func testDir(t *testing.T) (h *Handler, dir, prefix string) {
 	t.Helper()
 	dir = t.TempDir()
 	var err error
-	h, err = New(Sensitive{}, []string{dir})
+	h, err = New(Sensitive{}, testRoots(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +447,7 @@ func TestFile_MethodNotAllowed(t *testing.T) {
 func TestListFiles_Root_ListsMounts(t *testing.T) {
 	dirA := t.TempDir()
 	dirB := t.TempDir()
-	h, err := New(Sensitive{}, []string{dirB, dirA})
+	h, err := New(Sensitive{}, testRoots(dirB, dirA))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1667,7 +1668,7 @@ func TestWriteUploads_ContextCancelled_AbortsEarly(t *testing.T) {
 func BenchmarkResolvePath(b *testing.B) {
 	dir := b.TempDir()
 	prefix := strings.TrimPrefix(dir, "/")
-	h, err := New(Sensitive{}, []string{dir})
+	h, err := New(Sensitive{}, testRoots(dir))
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -1709,7 +1710,7 @@ func FuzzResolvePath(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	h, err := New(Sensitive{}, []string{dir})
+	h, err := New(Sensitive{}, testRoots(dir))
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -2285,7 +2286,7 @@ func TestSensitivePaths_CredentialStoresRefused(t *testing.T) {
 // write to the file it has open.
 func TestWriteFile_StaleWriteGuard(t *testing.T) {
 	dir := t.TempDir()
-	h, err := New(Sensitive{}, []string{dir})
+	h, err := New(Sensitive{}, testRoots(dir))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -2392,7 +2393,7 @@ func TestAction_CreateOnATakenNameConflictsAndKeepsIt(t *testing.T) {
 // look plausible while carrying a zero timestamp.
 func TestListFiles_Root_MountEntriesCarryStattedMetadata(t *testing.T) {
 	dirA := t.TempDir()
-	h, err := New(Sensitive{}, []string{dirA})
+	h, err := New(Sensitive{}, testRoots(dirA))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2621,5 +2622,49 @@ func TestWriteFileError_Statuses(t *testing.T) {
 					tc.err, rec.Body.String(), tc.wantBody)
 			}
 		})
+	}
+}
+
+// A name that is not valid UTF-8 reaches a JSON client as U+FFFD, the same text as a valid
+// sibling spelled with U+FFFD; only the valid one is listed, so no action can reach the other.
+func TestHandleFiles_ANameJSONCannotCarryIsLeftOut(t *testing.T) {
+	h, dir, prefix := testDir(t)
+	for _, name := range []string{"x\xff", "x\uFFFD"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("hi"), 0o644); err != nil {
+			t.Skipf("filesystem refuses %q: %v", name, err)
+		}
+	}
+	rec := getReq(t, h, "/api/files?path="+url.QueryEscape(prefix))
+	var body struct {
+		Files []struct {
+			Name string `json:"name"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range body.Files {
+		names = append(names, f.Name)
+	}
+	if !slices.Equal(names, []string{"x\uFFFD"}) {
+		t.Errorf("names = %q, want only the valid x\\uFFFD", names)
+	}
+}
+
+func TestNew_RefusesARootJSONCannotCarry(t *testing.T) {
+	base := t.TempDir()
+	bad := filepath.Join(base, "x\xff")
+	if err := os.Mkdir(bad, 0o755); err != nil {
+		t.Skipf("filesystem refuses the name: %v", err)
+	}
+	h, err := New(Sensitive{}, testRoots(bad, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range h.mounts {
+		if h.mounts[i].dir == bad {
+			t.Errorf("mount %q opened, want it refused", bad)
+		}
 	}
 }

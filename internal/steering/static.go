@@ -28,6 +28,18 @@ func envSpan(name string) string {
 	return "`" + name + "=" + v + "`"
 }
 
+// writeRuntimeDir describes KIRO_RUNTIME_DIR only when absolute: kiro-cli ignores a relative one
+// (workspace.KASLookup).
+func writeRuntimeDir(b *strings.Builder) {
+	rt := envSpan("KIRO_RUNTIME_DIR")
+	if rt == "" || !runtimeDirAbsolute() {
+		return
+	}
+	b.WriteString("- " + rt + " holds kiro-cli's unpacked runtime (node, the agent server, the terminal UI), ")
+	b.WriteString("and every kiro-cli start deletes every other version's runtime there: run any other kiro-cli ")
+	b.WriteString("version with `KIRO_RUNTIME_DIR` unset, or its first start deletes the live engine's runtime\n")
+}
+
 // writeRuntime prints the live process environment rather than a copy of the
 // Dockerfile's ENV lines: the generator runs inside the container, so the value
 // it sees is the one every shell inherits.
@@ -42,11 +54,7 @@ func writeRuntime(b *strings.Builder, configDir, toolsDir string) {
 		}
 		b.WriteString("\n")
 	}
-	if rt := envSpan("KIRO_RUNTIME_DIR"); rt != "" {
-		b.WriteString("- " + rt + " holds kiro-cli's unpacked runtime (node, the agent server, the terminal UI), ")
-		b.WriteString("and every kiro-cli start deletes every other version's runtime there: run any other kiro-cli ")
-		b.WriteString("version with `KIRO_RUNTIME_DIR` unset, or its first start deletes the live engine's runtime\n")
-	}
+	writeRuntimeDir(b)
 	onPath := writePath(b, toolsDir)
 	var rest []string
 	for _, name := range []string{"GOPATH", "GOBIN", "LANG", "TZ"} {
@@ -435,4 +443,9 @@ func writeChatCapabilities(b *strings.Builder, serverAddr string) {
 	b.WriteString("gives the exact `chat=` to pass. Read it when a `[marotte]` message names a run, before you tell ")
 	b.WriteString("the user how runs stand, and when a run is quieter than you expect; then act on it (answer the ")
 	b.WriteString("step with `send_message`, resume or end the run) or tell the user\n")
+}
+
+func runtimeDirAbsolute() bool {
+	v, _ := lookupEnv("KIRO_RUNTIME_DIR")
+	return filepath.IsAbs(v)
 }

@@ -595,8 +595,8 @@ func TestNonValidation400CarriesNoFieldList(t *testing.T) {
 	if strings.Contains(rec.Body.String(), `"fields"`) {
 		t.Errorf("a parse failure carried a field list: %s", rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "comand") {
-		t.Errorf("the unknown-key message lost the key it names: %s", rec.Body.String())
+	if body := rec.Body.String(); strings.Contains(body, "comand") || !strings.Contains(body, "unknown key at position 1") {
+		t.Errorf("the unknown-key message = %s, want the key's position and not its text", body)
 	}
 }
 

@@ -100,10 +100,10 @@ func TestLaunchRoute_RefusesAPickTheCatalogDoesNotOffer(t *testing.T) {
 	cases := []struct {
 		name, body, wantText string
 	}{
-		{name: "unknown model", body: `{"source":"bundled://publish","model":"model-e-9"}`, wantText: `"model-e-9" is not offered`},
+		{name: "unknown model", body: `{"source":"bundled://publish","model":"model-e-9"}`, wantText: "the chosen model is not offered"},
 		{name: "effort with no model", body: `{"source":"bundled://publish","effort":"high"}`, wantText: "an effort needs a model"},
-		{name: "effort on a tierless model", body: `{"source":"bundled://publish","model":"auto","effort":"high"}`, wantText: `"auto" offers no effort levels`},
-		{name: "tier the model does not offer", body: `{"source":"bundled://publish","model":"model-a","effort":"max"}`, wantText: `does not offer the effort level "max"`},
+		{name: "effort on a tierless model", body: `{"source":"bundled://publish","model":"auto","effort":"high"}`, wantText: "the chosen model offers no effort levels"},
+		{name: "tier the model does not offer", body: `{"source":"bundled://publish","model":"model-a","effort":"max"}`, wantText: "does not offer the chosen effort level"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -194,8 +194,9 @@ func TestLaunchRuleRoute_StoresThePickAndRefusesAnUnknownOne(t *testing.T) {
 	}
 
 	rec = postRoute(t, mux, "/api/launch-rules", `{"source":"bundled://publish","model":"model-e-9",`+spec+`,"enabled":true}`)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(errorText(t, rec), `"model-e-9" is not offered`) {
-		t.Errorf("POST /api/launch-rules with an unknown model = %d %s, want 400 naming it", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest || !strings.Contains(errorText(t, rec), "the chosen model is not offered") ||
+		strings.Contains(errorText(t, rec), "model-e-9") {
+		t.Errorf("POST /api/launch-rules with an unknown model = %d %s, want 400 refusing it without its name", rec.Code, rec.Body.String())
 	}
 
 	list := h.runs.launchRules.Clocks()

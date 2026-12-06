@@ -44,10 +44,8 @@ func TestUpdate_URLOriginChangeRefusesAPreservedHeader(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected a refusal when the origin changes under a preserved header")
 			}
-			for _, want := range []string{"Authorization", "new.example.com"} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("error %q should name %q", err, want)
-				}
+			if !strings.Contains(err.Error(), "header 1") {
+				t.Errorf("error %q should name the header by position", err)
 			}
 
 			// Nothing may have been written: the old token stays attached to the
@@ -162,8 +160,8 @@ func TestHandleOne_PUT_URLOriginChangeIs400(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400; body %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "Authorization") {
-		t.Errorf("body = %s, want the header named", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), "header 1") {
+		t.Errorf("body = %s, want the header named by position", rec.Body.String())
 	}
 	// The refusal must not leak the secret it declined to send.
 	if strings.Contains(rec.Body.String(), "old-origin-token") {

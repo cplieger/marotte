@@ -207,6 +207,17 @@ describe("the Settings door and the automatic one share the ask", () => {
 });
 
 describe("a browser that cannot be asked", () => {
+  // A plain-HTTP LAN origin is not a secure context, where engines report the permission denied or omit the API.
+  it("tells Settings that notifications need HTTPS on an insecure origin", () => {
+    expect.assertions(2);
+    vi.stubGlobal("isSecureContext", false);
+    const fake = shadowNotification("denied", "granted");
+    expect(notify.requestPermission()).toBe(
+      "Notifications need HTTPS. Open marotte over HTTPS to turn them on.",
+    );
+    expect(fake.requests).toBe(0);
+  });
+
   it("declines when the Notification API is absent", async () => {
     expect.assertions(2);
     vi.stubGlobal("Notification", undefined);

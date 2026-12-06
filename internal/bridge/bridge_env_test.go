@@ -536,11 +536,23 @@ func TestEngineEnv_NodeOptionsComposedByNodeopts(t *testing.T) {
 	}
 }
 
-// A malformed inherited value is left for Node to refuse, never repaired into something else. Not parallel.
-func TestEngineEnv_AMalformedNodeOptionsIsLeftUntouched(t *testing.T) {
-	const inherited = `--title="unterminated`
-	got := withHeapLimit([]string{"PATH=/bin", nodeOptionsVar + "=" + inherited}, 1024, 1)
-	if !slices.Equal(got, []string{"PATH=/bin", nodeOptionsVar + "=" + inherited}) {
-		t.Errorf("withHeapLimit(malformed) = %q, want the environment unchanged", got)
+// A malformed inherited value refuses the limit, never repaired into something else, and the refusal does not quote it.
+func TestEngineEnv_AMalformedNodeOptionsRefusesTheLimit(t *testing.T) {
+	const inherited = `--title="unterminated s3cr3t`
+	got, err := withHeapLimit([]string{"PATH=/bin", nodeOptionsVar + "=" + inherited}, 1024)
+	if err == nil {
+		t.Fatalf("withHeapLimit(malformed) = %q, nil; want a refusal", got)
 	}
+	if !strings.Contains(err.Error(), nodeOptionsVar) || strings.Contains(err.Error(), "s3cr3t") {
+		t.Errorf("withHeapLimit(malformed) error = %q, want it to name %s without its value", err, nodeOptionsVar)
+	}
+}
+
+func mustProcessEnv(t *testing.T, e *Engine) []string {
+	t.Helper()
+	env, err := e.processEnv()
+	if err != nil {
+		t.Fatalf("processEnv: %v", err)
+	}
+	return env
 }

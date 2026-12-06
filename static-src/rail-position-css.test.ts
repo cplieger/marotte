@@ -379,35 +379,21 @@ describe("the map's visibility follows the phone-shaped screen query, never the 
     }
   });
 
-  // Where the map is not drawn the column's end strip is the resume control's, so the transcript ends before it.
+  // The strip the column does not reserve there, and where the control floats, are measured on the shipped shell
+  // (`phone-layout.test.ts`, `phone-layout.touch.test.ts`).
   it.each([
     ["a phone in portrait", 390, 844],
     ["a phone in landscape", 844, 390],
     ["a large phone in landscape", 932, 430],
-  ])(
-    "hides the map on %s, in touch mode and in mouse mode, its strip the resume control's",
-    async (_, w, h) => {
-      const width = await device(w, h);
-      for (const tier of ["coarse", "fine"]) {
-        document.documentElement.dataset["pointer"] = tier;
-        const m = buildMap({ turns: 5, width, height: h - 100 });
-        expect(getComputedStyle(m.nav).display, tier).toBe("none");
-        const scroller = m.card.closest<HTMLElement>("#messages-wrap")!;
-        // As scroll-controller.ts publishes it for the chat's scroller.
-        document.documentElement.style.setProperty(
-          "--scrollbar-w",
-          `${String(scroller.offsetWidth - scroller.clientWidth)}px`,
-        );
-        const control = m.resume.getBoundingClientRect();
-        near(
-          control.left - m.card.getBoundingClientRect().right,
-          lengthOf(m.outer, "--sp-2"),
-          `${tier}: text to control`,
-        );
-        area?.remove();
-      }
-    },
-  );
+  ])("hides the map on %s, in touch mode and in mouse mode", async (_, w, h) => {
+    const width = await device(w, h);
+    for (const tier of ["coarse", "fine"]) {
+      document.documentElement.dataset["pointer"] = tier;
+      const m = buildMap({ turns: 5, width, height: h - 100 });
+      expect(getComputedStyle(m.nav).display, tier).toBe("none");
+      area?.remove();
+    }
+  });
 
   it("keeps the transcript column clear of the map where the chat area leaves no gutter", () => {
     for (const tier of ["fine", "coarse"]) {

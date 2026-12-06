@@ -93,7 +93,7 @@ afterEach(() => {
   resetWorkspace();
 });
 
-const GONE_REASON = `invalid additional directory "/gone": no such directory`;
+const GONE_REASON = "no such directory";
 
 function withRefusedGone(): void {
   applyAgentDirs(
@@ -133,7 +133,7 @@ describe("additional directories", () => {
   });
 
   it("shows the server's reason beside the field and keeps the list and the typed text on a refusal", async () => {
-    const reason = `invalid additional directory "/config": it is or lies inside marotte's config directory`;
+    const reason = "it is or lies inside marotte's config directory, which holds its secrets";
     refuse(reason);
     add("/config");
     await flush();
@@ -287,5 +287,31 @@ describe("additional directories", () => {
     expect(additionalDirectories()).toEqual(["/data"]);
     settle(answer({ additional_directories: ["/data", "/srv/a"] }));
     await flush();
+  });
+});
+
+// The write path refuses a repeat, but a config.json edited on disk can still hold one.
+describe("a stored list that repeats a directory", () => {
+  it("shows each directory and its refusal once, and leaves no stale chip when the list moves on", () => {
+    applyAgentDirs(
+      settingsPayload({
+        additional_directories: ["/data", "/gone", "/data", "/gone"],
+        additional_directories_refused: { "/gone": GONE_REASON },
+      }),
+    );
+    expect(chipLabels()).toEqual(["/data", "/gone"]);
+    expect(refusalReasons()).toEqual([GONE_REASON]);
+
+    applyAgentDirs(settingsPayload({ additional_directories: ["/data"] }));
+    expect(chipLabels()).toEqual(["/data"]);
+  });
+
+  it("sends a remove without the repeat", async () => {
+    accept({ additional_directories: ["/data"] });
+    applyAgentDirs(settingsPayload({ additional_directories: ["/data", "/srv", "/data"] }));
+    const srv = removeButtons()[chipLabels().indexOf("/srv")];
+    srv?.click();
+    await flush();
+    expect(mocks.dispatch).toHaveBeenCalledWith({ dirs: ["/data"] });
   });
 });

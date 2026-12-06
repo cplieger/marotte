@@ -746,3 +746,23 @@ func TestHandleKiroDocNew_SkillDescriptionPast1024UTF16UnitsIsRefused(t *testing
 		})
 	}
 }
+
+// The runtime path sits under the operator's KIRO_HOME and node's output can quote the pattern,
+// so a runtime fault names neither: its exit status and the size of what it printed.
+func TestKASRegExp_AFaultCarriesNoPathNorRuntimeOutput(t *testing.T) {
+	for name, script := range map[string]string{
+		"stderr":  `printf 'SyntaxError: review-marker-text\n' >&2; exit 1`,
+		"verdict": `printf review-marker-text`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			node := fakeNode(t, script)
+			_, err := kasRegExp{node: node}.compiles(t.Context(), "review-marker-pattern")
+			if err == nil {
+				t.Fatal("compiles = nil error, want a runtime fault")
+			}
+			if msg := err.Error(); strings.Contains(msg, "review-marker") || strings.Contains(msg, node) {
+				t.Errorf("error = %q, want no runtime output, pattern or path", msg)
+			}
+		})
+	}
+}

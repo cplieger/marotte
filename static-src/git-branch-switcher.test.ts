@@ -1,9 +1,16 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { userEvent } from "vitest/browser";
 import type * as ApiClient from "./api-client.js";
+import type * as GitChangesTab from "./git-changes-tab.js";
 
 const m = vi.hoisted(() => ({
   loads: [] as { signal: AbortSignal | undefined; answer: (data: unknown) => void }[],
+  refreshChanges: vi.fn((_doFetch?: boolean, _moved?: readonly string[]) => Promise.resolve(true)),
+}));
+
+vi.mock("./git-changes-tab.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof GitChangesTab>()),
+  refreshChanges: m.refreshChanges,
 }));
 
 vi.mock("./api-client.js", async (importOriginal) => ({
@@ -38,8 +45,8 @@ async function holdCheckout(): Promise<void> {
 
 const BRANCHES = {
   branches: [
-    { name: "main", current: true },
-    { name: "dev", current: false },
+    { name: "main", ref: "main", current: true },
+    { name: "dev", ref: "dev", current: false },
   ],
 };
 
@@ -204,5 +211,143 @@ describe("focus when the branch switcher closes", () => {
     expect(document.querySelector(".git-branch-popover")).toBeNull();
     expect(document.activeElement).toBe(composer);
     composer.remove();
+  });
+});
+
+describe("two long refs that share a capped display name", () => {
+  const LONG = "a".repeat(200) + "/" + "b".repeat(200) + "/" + "c".repeat(200) + "/";
+  // The server's label is capped, so both rows can carry the very same text; only the ref tells them apart.
+  const SHARED = LONG.slice(0, 255) + " …";
+  const branch = (tail: string) => ({
+    name: SHARED,
+    ref: "refs/heads/" + LONG + tail,
+    current: false,
+  });
+  const LIST = {
+    branches: [
+      { name: "main", ref: "refs/heads/main", current: true },
+      branch("one"),
+      branch("two"),
+    ],
+  };
+
+  it("lists both, filters by the hidden part, and each row checks out its own whole ref", async () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return Promise.resolve(
+        new Response(JSON.stringify({ error: "nope" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+    let pop = open();
+    m.loads[0]!.answer(LIST);
+    await settle();
+    const rows = (): HTMLButtonElement[] => [
+      ...pop.querySelectorAll<HTMLButtonElement>(".git-branch-popover-row"),
+    ];
+    const [, one, two] = rows();
+    expect(rows().map((r) => r.textContent)).toEqual(["main", SHARED, SHARED]);
+
+    const filter = pop.querySelector<HTMLInputElement>("input")!;
+    filter.value = "c/two";
+    filter.dispatchEvent(new Event("input"));
+    expect(rows()).toEqual([two]);
+    filter.value = "";
+    filter.dispatchEvent(new Event("input"));
+    // The row the filter kept is the same node; the one it dropped mounts again.
+    expect(rows()[2]).toBe(two);
+    expect(rows()[1]?.textContent).toBe(one?.textContent);
+
+    rows()[1]!.click();
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelector(".git-branch-popover")).toBeNull();
+    });
+    // The second checkout is a fresh open, as a reader's next press is.
+    pop = open();
+    m.loads.at(-1)!.answer(LIST);
+    await settle();
+    rows()[2]!.click();
+    await vi.waitFor(() => {
+      expect(sent).toEqual([
+        { repo: "repo", branch: "refs/heads/" + LONG + "one", create: false },
+        { repo: "repo", branch: "refs/heads/" + LONG + "two", create: false },
+      ]);
+    });
+  });
+});
+
+describe("a switch that lands", () => {
+  it("rereads its own repository's status, scoped to it", async () => {
+    m.refreshChanges.mockClear();
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ output: "" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    const pop = open();
+    m.loads[0]!.answer({
+      branches: [
+        { name: "main", ref: "refs/heads/main", current: true },
+        { name: "dev", ref: "refs/heads/dev", current: false },
+      ],
+    });
+    await settle();
+    [...pop.querySelectorAll<HTMLButtonElement>(".git-branch-popover-row")][1]!.click();
+    await vi.waitFor(() => {
+      expect(m.refreshChanges).toHaveBeenCalledWith(false, ["repo"]);
+    });
+  });
+
+  it("rereads nothing when the switch is refused", async () => {
+    m.refreshChanges.mockClear();
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ error: "nope" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    const pop = open();
+    m.loads[0]!.answer({
+      branches: [
+        { name: "main", ref: "refs/heads/main", current: true },
+        { name: "dev", ref: "refs/heads/dev", current: false },
+      ],
+    });
+    await settle();
+    [...pop.querySelectorAll<HTMLButtonElement>(".git-branch-popover-row")][1]!.click();
+    await vi.waitFor(() => {
+      expect(document.querySelector(".git-branch-popover")).toBeNull();
+    });
+    expect(m.refreshChanges).not.toHaveBeenCalled();
+  });
+});
+
+describe("finding a branch by its whole ref", () => {
+  it("matches a pasted refs/ ref", async () => {
+    const pop = open();
+    m.loads[0]!.answer({
+      branches: [
+        { name: "main", ref: "refs/heads/main", current: true },
+        { name: "dev", ref: "refs/heads/dev", current: false },
+        { name: "origin/dev", ref: "refs/remotes/origin/dev", current: false },
+      ],
+    });
+    await settle();
+    const filter = pop.querySelector<HTMLInputElement>("input")!;
+    filter.value = "refs/remotes/origin/dev";
+    filter.dispatchEvent(new Event("input"));
+    const rows = [...pop.querySelectorAll<HTMLButtonElement>(".git-branch-popover-row")];
+    expect(rows.map((r) => r.textContent)).toEqual(["origin/dev"]);
   });
 });

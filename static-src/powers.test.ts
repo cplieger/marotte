@@ -208,6 +208,26 @@ describe("the list", () => {
     ]);
   });
 
+  // A catalogue category may itself be named "Installed", the label of the installed section.
+  it("keeps a catalogue category named Installed apart from the installed section", async () => {
+    listReply = ok({
+      catalog: "ready",
+      installed: "ready",
+      powers: [
+        row("gamma", { installed: true, category: "Apps" }),
+        row("delta", { category: "Installed" }),
+      ],
+    });
+    await mount();
+    expect(sectionLabels()).toEqual(["Installed", "Installed"]);
+    expect(names()).toEqual(["gamma", "delta"]);
+
+    listReply = ok({ catalog: "ready", installed: "ready", powers: [row("beta")] });
+    await mount();
+    expect(sectionLabels()).toEqual(["Data"]);
+    expect(names()).toEqual(["beta"]);
+  });
+
   it("reports counts and filters without refetching", async () => {
     const seen: { total: number; shown: number }[] = [];
     setPowerCountsListener((c) => seen.push(c));

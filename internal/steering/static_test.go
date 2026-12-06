@@ -195,6 +195,14 @@ func TestWriteRuntime_NamesTheRuntimeDirAndItsRule(t *testing.T) {
 			t.Errorf("writeRuntime named KIRO_RUNTIME_DIR, which was unset:\n%s", out)
 		}
 	})
+	t.Run("relative, which kiro-cli ignores", func(t *testing.T) {
+		fakeEnv(t, map[string]string{"HOME": "/h", "KIRO_RUNTIME_DIR": "ghp_s3cr3t"})
+		var b strings.Builder
+		writeRuntime(&b, "/cfg", "/cfg/tools")
+		if out := b.String(); strings.Contains(out, "s3cr3t") {
+			t.Errorf("writeRuntime rendered a relative KIRO_RUNTIME_DIR, which runtime discovery ignores:\n%s", out)
+		}
+	})
 }
 
 func TestWriteRuntime_BacktickInValueDropsTheVariable(t *testing.T) {
@@ -681,5 +689,15 @@ func TestToolsSection_SaysAShellWriteAppliesWithinSeconds(t *testing.T) {
 		if strings.Contains(out, gone) {
 			t.Errorf("writeToolsEngine output still says %q:\n%s", gone, out)
 		}
+	}
+}
+
+func TestCheckPath_NamesTheCharacterClassNotTheRune(t *testing.T) {
+	err := CheckPath("/srv/a\nb")
+	if err == nil {
+		t.Fatal("CheckPath() = nil, want a refusal")
+	}
+	if strings.Contains(err.Error(), "U+") || !strings.Contains(err.Error(), "control") {
+		t.Errorf("CheckPath() error = %q, want a character class, not the rune", err)
 	}
 }

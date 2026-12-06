@@ -433,6 +433,8 @@ func TestHandleSessionList_SaysWhichListFailed(t *testing.T) {
 // unfiltered answer, 17,150,712 bytes, is over the engine's 16 MiB frame cap, so the call fails as a dropped frame,
 // and the answer with `_meta.kiro.filter.workflowSessions: "exclude"` carries rows.
 func stepHeavyKAS(br *fakeBridge, rows json.RawMessage) {
+	br.mu.Lock()
+	defer br.mu.Unlock()
 	br.onCallFails = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
 		if method != marotte.MethodSessionList {
 			return nil, nil, false, nil

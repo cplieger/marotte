@@ -559,6 +559,21 @@
     }
   },
   {
+    "name": "memory",
+    "call": {
+      "id": "tc-memory",
+      "title": "Memory",
+      "kind": "other",
+      "status": "pending",
+      "card_title": "Memory",
+      "tool_name": "memory",
+      "input": {
+        "command": "text"
+      },
+      "ts": 0
+    }
+  },
+  {
     "name": "disclose_context skill",
     "call": {
       "id": "tc-disclose_context-skill",

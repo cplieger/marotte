@@ -60,8 +60,8 @@ function rgb(colour: string): [number, number, number] {
 }
 
 describe("the logo sprite", () => {
-  it("holds one symbol, the bare mark as a single currentColor path", () => {
-    expect(sprite().map((s) => s.id)).toEqual(["vk-logo"]);
+  it("holds the mark as one symbol: a single currentColor path", () => {
+    expect(sprite().map((s) => s.id)).toEqual(["vk-logo", "ic-memory"]);
     const symbol = doc.getElementById("vk-logo");
     const shapes = [
       ...(symbol?.querySelectorAll("path, circle, rect, ellipse, polygon, use") ?? []),

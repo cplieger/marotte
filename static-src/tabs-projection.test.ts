@@ -632,11 +632,36 @@ describe("a double gesture on one door", () => {
     tabServer.setMode("event-first");
     await openTab({ kind: "chat", ref: "c-1" });
     await openTab({ kind: "chat", ref: "c-1" });
-    // The second tap is a real dispatch. The server's own `(kind, ref)` uniqueness
-    // is what makes it harmless, answering with the tab already open and committing
-    // nothing — so a late tap needs no client-side guard at all.
+    // The second open still POSTs: the server re-holds the chat record and re-arms a
+    // closed Bot, and the tab store answers with the row already open.
     expect(tabServer.sentOfType("open_tab")).toHaveLength(2);
     expect(await rowRefs()).toEqual(["c-1"]);
+  });
+
+  it("opens a held non-chat row locally once the first open has resolved", async () => {
+    expect.assertions(3);
+    tabServer.setMode("event-first");
+    await openTab({ kind: "settings" });
+    await openTab({ kind: "chat", ref: "c-1" });
+    await openTab({ kind: "settings" });
+    expect(tabServer.sentOfType("open_tab")).toHaveLength(2);
+    expect(await rowRefs()).toEqual(["settings", "c-1"]);
+    expect(getActiveTabId()).toBe(tabIdFor("settings"));
+  });
+
+  // The held open sends nothing, so only its navigation claim stops the earlier reply.
+  it("keeps the active held row when an earlier open's reply lands after it", async () => {
+    expect.assertions(2);
+    tabServer.setMode("event-first");
+    await openTab({ kind: "settings" });
+    tabServer.holdResponses();
+    const earlier = openTab({ kind: "chat", ref: "c-1" });
+    await settleTabs();
+    await openTab({ kind: "settings" });
+    tabServer.releaseResponses();
+    await earlier;
+    expect(tabServer.sentOfType("open_tab")).toHaveLength(2);
+    expect(getActiveTabId()).toBe(tabIdFor("settings"));
   });
 
   it("collapses two closes of one tab, and the outcome is the same either way", async () => {

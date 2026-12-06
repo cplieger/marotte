@@ -195,7 +195,7 @@ describe("a refused save", () => {
   }
 
   it("toasts the server's sentence from saveLaunchRule", async () => {
-    refuse(400, "Connect github.com in Sources first");
+    refuse(400, "Connect this rule's forge in Sources first");
     const saved = await saveLaunchRule.dispatch({
       id: "r1",
       source: "bundled://nightly",
@@ -203,7 +203,9 @@ describe("a refused save", () => {
       enabled: true,
     });
     expect(saved).toBeNull();
-    expect(vi.mocked(toastError).mock.calls[0]?.[0]).toBe("Connect github.com in Sources first");
+    expect(vi.mocked(toastError).mock.calls[0]?.[0]).toBe(
+      "Connect this rule's forge in Sources first",
+    );
   });
 
   it("hands saveEventRule's refusal to its caller alone", async () => {

@@ -2,9 +2,10 @@
 // resume control make about it, for the touch and the mouse projects alike.
 
 import { expect } from "vitest";
-import { page as browser } from "vitest/browser";
+import { page as browser, userEvent } from "vitest/browser";
 import indexHtml from "../../static/index.html?raw";
 import { mountAppCSS } from "./css-rules.js";
+import type { ViewportBox } from "../viewport-frame.js";
 
 let style: HTMLStyleElement | null = null;
 
@@ -33,12 +34,19 @@ function publishScrollbar(): void {
   );
 }
 
-/** The shipped sheet with a notched phone's side insets, `px` on both inline edges, as iOS reports them on its side. */
-export async function sideInsets(px: number): Promise<void> {
-  style!.textContent = style!.textContent.replace(
-    /env\(\s*safe-area-inset-(?:left|right)\s*(?:,[^)]*)?\)/g,
-    `${String(px)}px`,
+/** The shipped sheet with a notched phone's side insets: `left` px on the left edge and `right` px on the right, both
+ *  `left` by default, as iOS reports them on its side. */
+export async function sideInsets(left: number, right = left): Promise<void> {
+  await rewriteSheet((css) =>
+    css
+      .replace(/env\(\s*safe-area-inset-left\s*(?:,[^)]*)?\)/g, `${String(left)}px`)
+      .replace(/env\(\s*safe-area-inset-right\s*(?:,[^)]*)?\)/g, `${String(right)}px`),
   );
+}
+
+/** The mounted sheet rewritten by `edit`, laid out again. */
+async function rewriteSheet(edit: (css: string) => string): Promise<void> {
+  style!.textContent = edit(style!.textContent);
   await frames();
   publishScrollbar();
   await frames();
@@ -246,4 +254,248 @@ export function coversNoText(btn: HTMLElement, where: ReadingArea = CHAT): void 
     covered.map((r) => `${String(Math.round(r.left))}..${String(Math.round(r.right))}`),
     "line boxes under the control",
   ).toEqual([]);
+}
+
+/** `n` banners in the shell's notice band, each one line, as `banner-stack.ts` renders them. */
+export async function bannersUp(n: number): Promise<HTMLElement> {
+  const band = document.querySelector<HTMLElement>("#banner-stack")!;
+  for (let i = 0; i < n; i++) {
+    const banner = document.createElement("div");
+    banner.className = "banner banner-error";
+    const msg = document.createElement("span");
+    msg.className = "banner-msg";
+    msg.textContent = "Reconnecting to the server.";
+    banner.append(msg);
+    band.append(banner);
+  }
+  await frames();
+  return band;
+}
+
+/** `n` shown error toasts, each with an action, in one body-level stack, where the library mounts it. `long` wraps
+ *  each message over several lines. */
+export async function toastsUp(n: number, long = false): Promise<HTMLElement> {
+  const stack = document.createElement("div");
+  stack.className = "uip-toast-stack";
+  for (let i = 0; i < n; i++) {
+    const toast = document.createElement("div");
+    toast.className = "uip-toast uip-toast--error is-shown";
+    const msg = document.createElement("span");
+    msg.className = "uip-toast-msg";
+    msg.textContent =
+      (long ? LINE.repeat(2) : "") + "Could not close that tab, so it was put back.";
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = "uip-toast-retry";
+    action.textContent = "Open";
+    toast.append(msg, action);
+    stack.append(toast);
+  }
+  document.body.append(stack);
+  await frames();
+  return stack;
+}
+
+/** The chat view hidden behind another route's view, the files page, as `showView` swaps them. */
+export async function onFilesRoute(): Promise<void> {
+  document.querySelector("#chat-view")!.classList.add("hidden");
+  document.querySelector("#files-view")!.classList.remove("hidden");
+  await frames();
+}
+
+/** The drawer opened or closed, at rest. */
+export async function drawer(open: boolean): Promise<void> {
+  document.querySelector("#sidebar")!.classList.toggle("open", open);
+  await frames();
+}
+
+/** The first toast's top sits on the notice band's bottom edge, banner-to-toast gap included. */
+export function toastOnBand(stack: HTMLElement, what: string): void {
+  const band = document.querySelector("#banner-stack")!.getBoundingClientRect();
+  const top = stack.querySelector(".uip-toast")!.getBoundingClientRect().top;
+  expect(
+    Math.abs(top - band.bottom),
+    `${what}: the toast's top ${String(top)} on the band's bottom ${String(band.bottom)}`,
+  ).toBeLessThanOrEqual(0.5);
+}
+
+/** The visible viewport, `width`x`height` at `offsetLeft`,`offsetTop` of the layout viewport. */
+export function visibleBox(
+  width: number,
+  height: number,
+  offsetLeft = 0,
+  offsetTop = 0,
+): ViewportBox {
+  return { offsetLeft, offsetTop, width, height };
+}
+
+/** Every toast's action reachable: the stack inside the visible viewport `box`, a wheel over its first toast scrolls
+ *  it to its end, and there the last action shows whole inside `box` and takes a tap at its centre. */
+export async function lastActionReachable(stack: HTMLElement, box: ViewportBox): Promise<void> {
+  const bottom = box.offsetTop + box.height;
+  const right = box.offsetLeft + box.width;
+  const s = stack.getBoundingClientRect();
+  expect(
+    [s.top >= box.offsetTop - 0.5, s.bottom <= bottom + 0.5],
+    `the stack ${String(s.top)}..${String(s.bottom)} on screen`,
+  ).toEqual([true, true]);
+  const end = stack.scrollHeight - stack.clientHeight;
+  expect(end, "the toasts overflow the stack").toBeGreaterThan(0);
+  await userEvent.wheel(stack.querySelector(".uip-toast")!, { delta: { y: stack.scrollHeight } });
+  await expect
+    .poll(() => stack.scrollTop, { message: "a wheel over a toast scrolls the stack to its end" })
+    .toBeGreaterThanOrEqual(end - 1);
+  const actions = stack.querySelectorAll<HTMLElement>(".uip-toast-retry");
+  const last = actions[actions.length - 1]!;
+  const r = last.getBoundingClientRect();
+  expect(r.height, "the last action is laid out").toBeGreaterThan(0);
+  expect(
+    [
+      r.top >= box.offsetTop - 0.5,
+      r.bottom <= bottom + 0.5,
+      r.left >= box.offsetLeft - 0.5,
+      r.right <= right + 0.5,
+    ],
+    `the last action ${String(r.left)},${String(r.top)}..${String(r.right)},${String(r.bottom)} on screen`,
+  ).toEqual([true, true, true, true]);
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  expect(hit === last || last.contains(hit), "a tap lands on the last action").toBe(true);
+}
+
+/** A scroller at its live edge, its resume control hidden as the scroll owner leaves it there. */
+export async function atLiveEdge(id = "scroll-bottom", where: ReadingArea = CHAT): Promise<void> {
+  document.getElementById(id)!.classList.add("hidden");
+  const wrap = document.querySelector<HTMLElement>(where.scroller)!;
+  wrap.scrollTop = wrap.scrollHeight;
+  await frames();
+}
+
+/** The chat's resume control in the reading area's end corner, `--sp-2` from its end past the scrollbar and from
+ *  its bottom. */
+export function inEndCorner(btn: HTMLElement): void {
+  const b = btn.getBoundingClientRect();
+  const outer = document.querySelector(CHAT.area)!.getBoundingClientRect();
+  const scrollbar = parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue("--scrollbar-w"),
+  );
+  expect(outer.right - b.right - scrollbar, "the end inset past the scrollbar").toBeCloseTo(8, 0);
+  expect(outer.bottom - b.bottom, "the bottom inset").toBeCloseTo(8, 0);
+}
+
+/** The reading area's text ends as far from its scroller's end edge as it starts from its start edge, and is as wide
+ *  as the scroller's content box or the column's cap, whichever is less: no strip reserved at the end, nor one at each
+ *  edge, in either direction. */
+export function noEndStrip(where: ReadingArea): void {
+  const scroller = document.querySelector<HTMLElement>(where.scroller)!;
+  const s = scroller.getBoundingClientRect();
+  const sPad = getComputedStyle(scroller);
+  const column = document.querySelector(where.column)!;
+  const c = column.getBoundingClientRect();
+  const pad = getComputedStyle(column);
+  const fromLeft = c.left + parseFloat(pad.paddingLeft) - s.left;
+  const fromRight = s.right - (c.right - parseFloat(pad.paddingRight));
+  expect(
+    Math.abs(fromLeft - fromRight),
+    `the text ${String(fromLeft)} from the left edge and ${String(fromRight)} from the right`,
+  ).toBeLessThanOrEqual(0.5);
+  const content =
+    scroller.clientWidth - parseFloat(sPad.paddingLeft) - parseFloat(sPad.paddingRight);
+  const text = c.width - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
+  expect(text, "the text as wide as the scroller's content box or the column's cap").toBeCloseTo(
+    Math.min(content, parseFloat(pad.maxWidth)),
+    0,
+  );
+}
+
+/** A short link at the end of its own line in the reading area's text, scrolled under the shown control `btn`. */
+export async function endLinkUnderControl(
+  btn: HTMLElement,
+  where: ReadingArea = CHAT,
+): Promise<HTMLAnchorElement> {
+  const text = document.querySelector(where.text)!;
+  const lines = text.querySelectorAll("p");
+  const p = document.createElement("p");
+  p.style.textAlign = "end";
+  const link = document.createElement("a");
+  link.href = "#end-link";
+  link.textContent = "Open";
+  p.append(link);
+  lines[Math.floor(lines.length / 2)]!.after(p);
+  await frames();
+  const b = btn.getBoundingClientRect();
+  const l = link.getBoundingClientRect();
+  document.querySelector<HTMLElement>(where.scroller)!.scrollTop +=
+    (l.top + l.bottom) / 2 - (b.top + b.bottom) / 2;
+  await frames();
+  expect(overlaps(link, btn), "the link under the control").toBe(true);
+  return link;
+}
+
+/** Whether `a`'s and `b`'s boxes share any area. */
+export function overlaps(a: Element, b: Element): boolean {
+  const r = a.getBoundingClientRect();
+  const q = b.getBoundingClientRect();
+  return r.left < q.right && r.right > q.left && r.top < q.bottom && r.bottom > q.top;
+}
+
+/** The run tab's resume control in its scroller's end corner: on the content box's end, past the scroller's padding
+ *  and its scrollbar gutter on that side, and `--sp-4` above its padding box's bottom, where a sticky offset counts
+ *  from. */
+export function inRunPageCorner(btn: HTMLElement): void {
+  const b = btn.getBoundingClientRect();
+  const scroller = document.querySelector<HTMLElement>(RUN_PAGE.scroller)!;
+  const s = scroller.getBoundingClientRect();
+  const pad = getComputedStyle(scroller);
+  const gutter = (scroller.offsetWidth - scroller.clientWidth) / 2;
+  if (pad.direction === "rtl") {
+    expect(b.left - s.left - gutter, "the end inset past the gutter").toBeCloseTo(
+      parseFloat(pad.paddingLeft),
+      0,
+    );
+  } else {
+    expect(s.right - b.right - gutter, "the end inset past the gutter").toBeCloseTo(
+      parseFloat(pad.paddingRight),
+      0,
+    );
+  }
+  expect(s.bottom - parseFloat(pad.paddingBottom) - b.bottom, "the bottom inset").toBeCloseTo(
+    16,
+    0,
+  );
+}
+
+/** A tap on the floating control lands on it: where it overlaps a line of text, at the middle of the overlap, and
+ *  at its centre where it overlaps none. `overText` demands a scrolled transcript and at least one overlap. */
+export function takesTapOverText(
+  btn: HTMLElement,
+  where: ReadingArea = CHAT,
+  overText = false,
+): void {
+  const b = btn.getBoundingClientRect();
+  const over = visibleLines(where)
+    .map((r) => ({
+      left: Math.max(r.left, b.left),
+      right: Math.min(r.right, b.right),
+      top: Math.max(r.top, b.top),
+      bottom: Math.min(r.bottom, b.bottom),
+    }))
+    .filter((r) => r.right > r.left && r.bottom > r.top);
+  if (overText) {
+    const wrap = document.querySelector<HTMLElement>(where.scroller)!;
+    expect(wrap.scrollHeight, "the transcript overflows its scroller").toBeGreaterThan(
+      wrap.clientHeight,
+    );
+    expect(over.length, "lines of text under the control").toBeGreaterThan(0);
+  }
+  const points =
+    over.length > 0
+      ? over.map((r) => [(r.left + r.right) / 2, (r.top + r.bottom) / 2] as const)
+      : [[b.left + b.width / 2, b.top + b.height / 2] as const];
+  for (const [x, y] of points) {
+    const hit = document.elementFromPoint(x, y);
+    expect(
+      hit === btn || btn.contains(hit),
+      `a tap at ${String(Math.round(x))},${String(Math.round(y))}`,
+    ).toBe(true);
+  }
 }

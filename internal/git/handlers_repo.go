@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,6 +21,7 @@ import (
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/workspace"
@@ -89,15 +92,15 @@ func (h *Handler) handleStatusAll(w http.ResponseWriter, r *http.Request) {
 // scoped: publishing a two-repo result into no snapshot leaves a partial scan later reads cannot
 // tell from a whole one. An unowned path is dropped.
 func (h *Handler) statusScope(r *http.Request, snap *statusSnapshot) (scoped bool, only map[string]struct{}) {
-	raw := r.URL.Query().Get("paths")
-	if raw == "" || snap == nil {
+	// One path per parameter, as written: a comma or a space can be part of a name.
+	raw := r.URL.Query()["paths"]
+	if len(raw) == 0 || snap == nil {
 		return false, nil
 	}
 	repos := h.cachedDiscoverRepos(r.Context())
 	only = make(map[string]struct{}, 4)
 	seen := 0
-	for p := range strings.SplitSeq(raw, ",") {
-		p = strings.TrimSpace(p)
+	for _, p := range raw {
 		if p == "" {
 			continue
 		}
@@ -235,8 +238,8 @@ func (h *Handler) handleShow(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "path required")
 		return
 	}
-	// Rejects traversal, flag smuggling, and the whole ASCII control range plus
-	// DEL, so no invisible byte reaches a log sink or downstream tooling.
+	// Rejects traversal and the whole ASCII control range plus DEL, so no invisible byte reaches a
+	// log sink or downstream tooling.
 	if !validateFilePath(requested) {
 		slog.Warn("git show: invalid path rejected", "repo", logsafe.Field(h.repoDir(repoFromQuery(r))), "path_len", len(requested))
 		httpreply.BadRequest(w, "invalid path")
@@ -425,34 +428,203 @@ func pullRequestRef(ctx context.Context, dir, ref string) string {
 	return ref
 }
 
+// branchFormat lists each branch as its full refname, HEAD marker and git's own short name,
+// NUL-separated. git forbids control characters in a refname, so a newline ends a record and a NUL
+// ends a field. The short name is git's, which tells a local origin/main (heads/origin/main) from
+// the remote-tracking one.
+const branchFormat = "--format=%(refname)%00%(HEAD)%00%(refname:short)"
+
 func (h *Handler) handleBranches(w http.ResponseWriter, r *http.Request) {
 	dir := h.repoDir(repoFromQuery(r))
-	out, err := gitCmd(r.Context(), dir, "branch", "-a", "--format=%(refname:short)\t%(HEAD)")
-	if err != nil {
+	// Read byte for byte, never trimmed: a refname may end in a no-break space.
+	raw, err := gitExec(r.Context(), dir, "branch", "-a", branchFormat).Output()
+	if err = gitWaitErr(err); err != nil {
 		httpserver.WriteJSON(w, map[string]any{"branches": []any{}, "current": ""})
 		return
 	}
-	type branchEntry struct {
-		Name    string `json:"name"`
-		Current bool   `json:"current"`
-	}
-	branches := []branchEntry{}
-	var current string
-	for line := range strings.SplitSeq(out, "\n") {
-		if line == "" {
-			continue
-		}
-		parts := strings.SplitN(line, "\t", 2)
-		// A refname comes back FROM git, so it is upstream text: git forbids ASCII controls in
-		// refnames but not Unicode format characters such as bidi controls.
-		name := clientLine(parts[0])
-		isCurrent := len(parts) > 1 && strings.TrimSpace(parts[1]) == "*"
-		branches = append(branches, branchEntry{Name: name, Current: isCurrent})
-		if isCurrent {
-			current = name
+	branches := parseBranches(raw)
+	labelCollisions(branches)
+	// current names the checked-out branch, as each row's own flag does.
+	current := ""
+	for _, b := range branches {
+		if b.Current {
+			current = b.Name
 		}
 	}
 	httpserver.WriteJSON(w, map[string]any{"branches": branches, "current": current})
+}
+
+type branchEntry struct {
+	Name    string `json:"name"`
+	Ref     string `json:"ref"`
+	short   string
+	Current bool `json:"current"`
+}
+
+// parseBranches reads branchFormat's records. A detached HEAD lists as "(HEAD detached at …)",
+// no ref; a ref a switch would refuse, or that JSON cannot carry byte for byte, is left out too.
+func parseBranches(raw []byte) []branchEntry {
+	branches := []branchEntry{}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		fields := strings.Split(line, "\x00")
+		if len(fields) != 3 || !switchable(fields[0]) || !utf8.ValidString(fields[2]) {
+			continue
+		}
+		// A refname comes back FROM git, so it is upstream text: git forbids ASCII controls in
+		// refnames but not Unicode format characters such as bidi controls. name is for display
+		// and capped, so two long refs can share it; ref is the whole refname, which the picker
+		// keys its rows by and switches to.
+		branches = append(branches, branchEntry{
+			Name: clientLine(fields[2]), Ref: fields[0], short: fields[2], Current: fields[1] == "*",
+		})
+	}
+	return branches
+}
+
+// labelCollisions gives the branches whose capped names collide labels that tell them apart
+// (distinctLabel).
+func labelCollisions(branches []branchEntry) {
+	groups := map[string][]int{}
+	for i := range branches {
+		groups[branches[i].Name] = append(groups[branches[i].Name], i)
+	}
+	for _, group := range groups {
+		if len(group) < 2 {
+			continue
+		}
+		shorts := make([]string, len(group))
+		for k, i := range group {
+			shorts[k] = branches[i].short
+		}
+		for k, i := range group {
+			branches[i].Name = distinctLabel(shorts, k)
+		}
+	}
+	// One window cannot tell apart refs that differ in two places far apart, so a label still shared
+	// is told apart by its ref.
+	counts := map[string]int{}
+	for i := range branches {
+		counts[branches[i].Name]++
+	}
+	for i := range branches {
+		if counts[branches[i].Name] > 1 {
+			sum := sha256.Sum256([]byte(branches[i].Ref))
+			branches[i].Name += " · " + hex.EncodeToString(sum[:4])
+		}
+	}
+}
+
+// branchPartBytes is each of the three parts a colliding branch name keeps (its head, the part
+// where it first differs from the names it collides with, and its tail), so the three fit the cap.
+const branchPartBytes = maxRemoteURLBytes / 3
+
+// distinctLabel is shorts[k] shown so the person choosing can tell it from the other names it caps
+// to: its head, the part from where it first differs from the closest of them, and its tail.
+func distinctLabel(shorts []string, k int) string {
+	s := shorts[k]
+	differ := 0
+	for j, other := range shorts {
+		if j == k {
+			continue
+		}
+		n := 0
+		for n < len(s) && n < len(other) && s[n] == other[n] {
+			n++
+		}
+		differ = max(differ, n)
+	}
+	from := max(0, differ-branchPartBytes/4)
+	for from > 0 && !utf8.RuneStart(s[from]) {
+		from--
+	}
+	mid := textsafe.CapBytes(s[from:], branchPartBytes)
+	return clientLine(textsafe.CapBytes(s, branchPartBytes)) + " … " + clientLine(mid) + " … " +
+		clientLine(textsafe.CapBytesTail(s, branchPartBytes))
+}
+
+// switchable reports whether ref is a full branch ref a switch accepts: valid UTF-8, a valid ref,
+// under refs/, and with the name switchArgs hands git valid too, so a ref such as refs/heads/-Cx
+// never reaches git as an option.
+func switchable(ref string) bool {
+	if !strings.HasPrefix(ref, "refs/") || !utf8.ValidString(ref) || !isValidGitRef(ref) {
+		return false
+	}
+	return validSwitchTarget(ref)
+}
+
+// switchName is the name a switch hands git for a listed ref: a remote-tracking ref itself (it
+// detaches at the commit that ref names, resolveSwitch), a local branch without refs/heads/.
+func switchName(ref string) string {
+	if strings.HasPrefix(ref, "refs/remotes/") {
+		return ref
+	}
+	return strings.TrimPrefix(ref, "refs/heads/")
+}
+
+// validSwitchTarget reports whether the name a switch hands git for branch is a valid ref, so a
+// ref such as refs/heads/-Cx never reaches git as an option.
+func validSwitchTarget(branch string) bool {
+	return isValidGitRef(switchName(branch))
+}
+
+// flagNoOverwriteIgnore keeps an ignored local file a switch's target tracks.
+const flagNoOverwriteIgnore = "--no-overwrite-ignore"
+
+// errNoSuchBranch is a switch to a branch the repository no longer has.
+var errNoSuchBranch = errors.New("that branch no longer exists; reopen the list to see the branches now")
+
+// resolveSwitch is the `git switch` that moves HEAD to branch, resolved against the refs as they
+// are now: a remote-tracking ref detaches at the commit `show-ref --verify` names for exactly
+// that ref, so a tag spelling the same name never stands in; a local branch switches by name with
+// --no-guess, so a missing one is never created; a short name a client sends without refs/ is a
+// local branch when one exists, else the remote-tracking ref of that name. No arm takes a path,
+// so a branch gone since the list was shown fails rather than restoring a same-named file, and
+// --no-overwrite-ignore keeps an ignored local file the target tracks.
+func resolveSwitch(ctx context.Context, dir, branch string) ([]string, error) {
+	detach := func(ref string) ([]string, error) {
+		sha, err := gitCmd(ctx, dir, "show-ref", "--verify", "--hash", ref)
+		if err != nil || sha == "" {
+			return nil, errNoSuchBranch
+		}
+		return []string{subSwitch, flagNoOverwriteIgnore, "--detach", sha}, nil
+	}
+	// A short name git lists (heads/origin/main beside remotes/origin/main) stands for that ref.
+	if !strings.HasPrefix(branch, "refs/") {
+		if ref, ok := listedRef(ctx, dir, branch); ok {
+			branch = ref
+		}
+	}
+	if strings.HasPrefix(branch, "refs/remotes/") {
+		return detach(branch)
+	}
+	name := strings.TrimPrefix(branch, "refs/heads/")
+	if _, err := gitCmd(ctx, dir, "show-ref", "--verify", "--quiet", "refs/heads/"+name); err == nil {
+		return []string{subSwitch, flagNoOverwriteIgnore, "--no-guess", name}, nil
+	}
+	if !strings.HasPrefix(branch, "refs/") {
+		return detach("refs/remotes/" + branch)
+	}
+	return nil, errNoSuchBranch
+}
+
+// listedRef is the full ref of the one branch git lists by the short name short; ok is false
+// when none or several do.
+func listedRef(ctx context.Context, dir, short string) (string, bool) {
+	raw, err := gitRaw(ctx, dir, "branch", "-a", branchFormat)
+	if err != nil {
+		return "", false
+	}
+	ref := ""
+	for _, b := range parseBranches(raw) {
+		if b.short != short {
+			continue
+		}
+		if ref != "" {
+			return "", false
+		}
+		ref = b.Ref
+	}
+	return ref, ref != ""
 }
 
 func (h *Handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
@@ -472,44 +644,62 @@ func (h *Handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "branch required")
 		return
 	}
-	// The `--` barrier is unavailable here: `git checkout -- <name>` means restore file,
-	// not switch branch, so the name itself must be validated.
-	if !isValidGitRef(body.Branch) {
+	// `git switch` takes a branch, never a path, but a leading dash would still read as an
+	// option, so the name git receives must be validated, not only the ref.
+	if !isValidGitRef(body.Branch) || (!body.Create && !validSwitchTarget(body.Branch)) {
 		slog.Warn("git checkout: invalid branch rejected", "repo", body.Repo, "branch", body.Branch)
 		httpreply.BadRequest(w, "invalid branch name")
 		return
 	}
 	dir := h.repoDir(body.Repo)
-	args := []string{subCheckout}
-	if body.Create {
-		args = append(args, "-b")
+	unlock, locked := h.lockRepo(w, r, dir)
+	if !locked {
+		return
 	}
-	args = append(args, body.Branch)
+	defer unlock()
+	args := []string{subSwitch, flagNoOverwriteIgnore, "--create", body.Branch}
+	if !body.Create {
+		var err error
+		if args, err = resolveSwitch(r.Context(), dir, body.Branch); err != nil {
+			httpserver.WriteJSON(w, httpreply.ErrorJSON(err.Error()))
+			return
+		}
+	}
 	slog.Info("git checkout", "repo", body.Repo, "branch", body.Branch, "create", body.Create)
 	out, err := gitCmd(r.Context(), dir, args...)
 	writeCmdResult(w, out, err)
 }
 
+// handleRemove deletes a listed repository's local copy, and only the one whose local work its
+// confirm showed (handleLocalWork): a token naming another inventory refuses with status_changed.
 func (h *Handler) handleRemove(w http.ResponseWriter, r *http.Request) {
 	if !requirePOST(w, r) {
 		return
 	}
-	var body repoBody
+	var body struct {
+		repoBody
+
+		Token string `json:"token"`
+	}
 	if !decodePostBody(w, r, &body, "repo name required (cannot remove workspace root)") {
 		return
 	}
-	if body.Repo == "" || body.Repo == "." {
-		httpreply.BadRequest(w, "repo name required (cannot remove workspace root)")
+	ctx := r.Context()
+	e, ok := h.listedRepo(ctx, body.Repo)
+	if !ok {
+		httpreply.BadRequest(w, errNotListedRepo.Error()+"; that path is not a repository it can remove")
 		return
 	}
-	dir := h.repoDir(body.Repo)
-	// The lexical resolver answers workDir for every input it will not vouch for, so
-	// this one comparison is both the escape refusal and the remove-the-workspace one.
-	if dir == h.workDir {
-		httpreply.BadRequest(w, "cannot remove workspace root")
+	unlock, locked := h.lockRepo(w, r, e.Dir)
+	if !locked {
 		return
 	}
-	if err := h.removeRepoDir(dir); err != nil {
+	defer unlock()
+	if lw, err := readLocalWork(ctx, e.Dir); err != nil || body.Token == "" || lw.Token != body.Token {
+		writeStatusChanged(w)
+		return
+	}
+	if err := h.removeRepoDir(e.Dir); err != nil {
 		if errors.Is(err, errUnsafeRepoPath) {
 			slog.Warn("git remove: refused", "repo", body.Repo, "error", err)
 			httpreply.BadRequest(w, "that repo path is not inside the workspace")

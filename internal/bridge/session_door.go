@@ -111,6 +111,11 @@ func sessionSpawnOf(o *marotte.SessionOpts) kascap.SessionSpawn {
 // errSessionResident refuses a door for an id whose session is open on this engine.
 var errSessionResident = errors.New("bridge: that session is already open on the engine")
 
+var (
+	errInvalidModelIdent = errors.New("invalid model identifier")
+	errInvalidSessionID  = errors.New("invalid acp session id")
+)
+
 // newSessionHandle registers a lane under id in state opening, before anything is written, so every frame naming id
 // reaches it. A predecessor still closing under the same id is waited for until it settles; one declared held fails
 // the door with ErrSessionClosing, and ctx ending first answers that ctx's error.
@@ -239,7 +244,7 @@ func (s *Session) doorCall(
 // ErrChatClosedDuringCall.
 func (e *Engine) NewSession(ctx context.Context, o *marotte.SessionOpts, attach func(*Session) error) (*Session, error) {
 	if o.Model != "" && !validIdent(o.Model) {
-		return nil, fmt.Errorf("invalid model identifier: %q", o.Model)
+		return nil, errInvalidModelIdent
 	}
 	minted := marotte.SessionID(ids.NewSessionID())
 	s, err := e.newSessionHandle(ctx, minted, o)
@@ -370,10 +375,10 @@ func (e *Engine) closeAndReap(id marotte.SessionID) {
 func (e *Engine) LoadSession(ctx context.Context, o *marotte.SessionOpts, attach func(*Session) error) (*Session, error) {
 	id := marotte.SessionID(o.SessionID)
 	if !ids.ValidSessionID(o.SessionID) {
-		return nil, fmt.Errorf("invalid acp session id: %q", o.SessionID)
+		return nil, errInvalidSessionID
 	}
 	if o.Model != "" && !validIdent(o.Model) {
-		return nil, fmt.Errorf("invalid model identifier: %q", o.Model)
+		return nil, errInvalidModelIdent
 	}
 	s, err := e.newSessionHandle(ctx, id, o)
 	if err != nil {
@@ -538,7 +543,7 @@ func (s *Session) applyInitialModel(ctx context.Context, model string) {
 		return
 	}
 	if err := s.setModel(ctx, model); err != nil {
-		slog.Warn("apply initial session model", "model", model, "error", err)
+		slog.Warn("apply initial session model", "error", marotte.RefusalCause(err))
 	}
 }
 
@@ -561,18 +566,18 @@ func (s *Session) settleServedModel(ctx context.Context) {
 	}
 	if err := s.setModel(ctx, to); err != nil {
 		slog.Warn("session runs a model its catalog does not list, and the move off it was refused",
-			"session_id", s.id, "model", logsafe.Field(current), "to", logsafe.Field(to), "error", err)
+			"session_id", s.id, "to", logsafe.Field(to), "error", marotte.RefusalCause(err))
 		return
 	}
 	slog.Warn("moved a session off a model its catalog does not list",
-		"session_id", s.id, "from", logsafe.Field(current), "to", logsafe.Field(to))
+		"session_id", s.id, "to", logsafe.Field(to))
 }
 
 // applyInitialEffort applies the chat's effort level (`--effort` is refused with v3 too): a repair on session/new,
 // an unconditional assert on a load, whose result has no effortLevel option.
 func (s *Session) applyInitialEffort(ctx context.Context, effort string) {
 	if err := s.ensureEffort(ctx, effort); err != nil {
-		slog.Warn("apply initial reasoning effort", "effort", effort, "session_id", s.id, "error", err)
+		slog.Warn("apply initial reasoning effort", "session_id", s.id, "error", marotte.RefusalCause(err))
 	}
 }
 

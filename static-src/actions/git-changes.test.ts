@@ -53,7 +53,7 @@ describe("git.discard", () => {
   it("is not retried (destructive)", async () => {
     respondWith({ error: "timeout" }, 500);
     const { discard } = await import("./git-changes.js");
-    await discard.dispatch({ repo: "", files: ["x.ts"] });
+    await discard.dispatch({ repo: "", files: ["x.ts"], snapshot: "s1" });
     expect(recentLog()[0]?.status).toBe("error");
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(toast.error).not.toHaveBeenCalled();
@@ -64,7 +64,7 @@ describe("git.pull", () => {
   it("toasts success with repo name", async () => {
     respondWith({ output: "Already up to date." });
     const { pull } = await import("./git-changes.js");
-    await pull.dispatch({ repo: "frontend" });
+    await pull.dispatch({ repo: "frontend", snapshot: "s1" });
     expect(toast.success).toHaveBeenCalledWith("Pulled frontend");
   });
 });
@@ -91,14 +91,14 @@ describe("git.commit", () => {
   it("toasts success on 200", async () => {
     respondWith({ output: "[main abc1234] fix: typo" });
     const { commit } = await import("./git-changes.js");
-    await commit.dispatch({ repo: "", message: "fix: typo" });
+    await commit.dispatch({ repo: "", message: "fix: typo", snapshot: "s1" });
     expect(toast.success).toHaveBeenCalledWith("Committed");
   });
 
   it("sends the Idempotency-Key header (server-side retry dedup)", async () => {
     respondWith({ output: "" });
     const { commit } = await import("./git-changes.js");
-    await commit.dispatch({ repo: "r", message: "fix: x" });
+    await commit.dispatch({ repo: "r", message: "fix: x", snapshot: "s1" });
     const [, init] = mockFetch.mock.calls[0]!;
     const key = headerValue(init as RequestInit, "Idempotency-Key");
     expect(key).toBeTypeOf("string");
@@ -110,7 +110,7 @@ describe("error envelope (HTTP 200 + {error})", () => {
   it("pull: {error} body → git's message in the outcome, no toast, no retry", async () => {
     respondWith({ error: "fatal: Not possible to fast-forward, aborting." });
     const { pull } = await import("./git-changes.js");
-    const o = await pull.dispatch({ repo: "subflux" }).outcome;
+    const o = await pull.dispatch({ repo: "subflux", snapshot: "s1" }).outcome;
     expect(o.status === "error" ? o.error.message : o.status).toBe(
       "fatal: Not possible to fast-forward, aborting.",
     );
@@ -124,7 +124,7 @@ describe("error envelope (HTTP 200 + {error})", () => {
   it("pull: {output} body → success toast, result carries output", async () => {
     respondWith({ output: "Updating abc..def\nFast-forward" });
     const { pull } = await import("./git-changes.js");
-    const r = await pull.dispatch({ repo: "subflux" });
+    const r = await pull.dispatch({ repo: "subflux", snapshot: "s1" });
     expect(r).toEqual({ output: "Updating abc..def\nFast-forward" });
     expect(toast.success).toHaveBeenCalledWith("Pulled subflux");
     expect(toast.error).not.toHaveBeenCalled();
@@ -134,7 +134,7 @@ describe("error envelope (HTTP 200 + {error})", () => {
   it("commit: {error} body → refused with the hook's words, so the caller keeps the draft", async () => {
     respondWith({ error: "pre-commit hook failed: lint" });
     const { commit } = await import("./git-changes.js");
-    const o = await commit.dispatch({ repo: "r", message: "feat: y" }).outcome;
+    const o = await commit.dispatch({ repo: "r", message: "feat: y", snapshot: "s1" }).outcome;
     expect(o.status === "error" ? o.error.message : o.status).toBe("pre-commit hook failed: lint");
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
@@ -151,8 +151,22 @@ describe("error envelope (HTTP 200 + {error})", () => {
   it("empty error string is not a failure", async () => {
     respondWith({ output: "done", error: "" });
     const { stash } = await import("./git-changes.js");
-    const r = await stash.dispatch({ repo: "r" });
+    const r = await stash.dispatch({ repo: "r", snapshot: "s1" });
     expect(r).toEqual({ output: "done" });
     expect(toast.error).not.toHaveBeenCalled();
+  });
+});
+
+describe("whole-tree actions carry the snapshot the page rendered", () => {
+  it("sends it in the commit body", async () => {
+    respondWith({ output: "" });
+    const { commit } = await import("./git-changes.js");
+    await commit.dispatch({ repo: "r", message: "m", snapshot: "abc" });
+    const [, init] = mockFetch.mock.calls[0]!;
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({
+      repo: "r",
+      message: "m",
+      snapshot: "abc",
+    });
   });
 });

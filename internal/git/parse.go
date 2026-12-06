@@ -3,10 +3,6 @@ package git
 // porcelain.go owns the status FORMAT and its one git invocation; this file owns what an
 // entry means for the UI.
 
-import (
-	"context"
-)
-
 // OrigPath is set only on a rename or copy entry, carrying the path the content came FROM; every
 // other field describes the path it is at now.
 type gitFile struct {
@@ -15,6 +11,11 @@ type gitFile struct {
 	Status   string `json:"status"`
 	OrigPath string `json:"orig_path,omitempty"`
 	Staged   bool   `json:"staged"`
+	// Conflicted says the row comes from an unmerged record, whatever its status letters, so
+	// Discard takes it back to HEAD and clears its conflict from the index.
+	Conflicted bool `json:"conflicted,omitempty"`
+	// submodule says the record is a submodule's, which Discard never acts on as a file.
+	submodule bool
 }
 
 // statusLabels covers every status character a porcelain status entry emits, 'T'
@@ -75,29 +76,29 @@ func appendStatusEntries(files []gitFile, x, y byte, path, orig string) []gitFil
 	return files
 }
 
-// splitTrackedUntracked partitions the given file list into tracked (checkout --) and
-// untracked (clean -fd) buckets based on the current git status. A failed status call
-// yields two empty buckets, which makes the caller's discard a no-op rather than a guess.
-func splitTrackedUntracked(ctx context.Context, dir string, files []string) (tracked, untracked []string) {
-	st, err := readStatus(ctx, dir)
-	if err != nil {
-		return nil, nil
-	}
+// splitTrackedUntracked partitions files by their unstaged change in st, the status the claim was
+// checked against: tracked (checkout --, from the index), untracked (clean -fd) and conflicted
+// (any unmerged path, whatever its letters, which has no clean index side: discardConflicted
+// takes it). A path with no unstaged change is in none, so its staged change stays.
+func splitTrackedUntracked(st *porcelainStatus, files []string) (tracked, untracked []string, conflicted []gitFile) {
 	wanted := make(map[string]bool, len(files))
 	for _, f := range files {
 		wanted[f] = true
 	}
 	seen := make(map[string]bool, len(files))
 	for _, f := range st.Files {
-		if !wanted[f.Path] || seen[f.Path] {
+		if f.Staged || !wanted[f.Path] || seen[f.Path] {
 			continue
 		}
 		seen[f.Path] = true
-		if f.Status == "?" {
+		switch {
+		case f.Status == "?":
 			untracked = append(untracked, f.Path)
-		} else {
+		case f.Conflicted:
+			conflicted = append(conflicted, f)
+		default:
 			tracked = append(tracked, f.Path)
 		}
 	}
-	return tracked, untracked
+	return tracked, untracked, conflicted
 }

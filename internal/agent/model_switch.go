@@ -202,11 +202,10 @@ func (rt *Runtime) refuseUnservedModel(
 	if marotte.ModelServed(model, chat.ServedModelIDs) {
 		return nil
 	}
-	slog.Warn("refusing a model switch this account does not serve",
-		"chat_id", chatID, "model", model)
+	slog.Warn("refusing a model switch this account does not serve", "chat_id", chatID)
 	rt.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventError, chatID, marotte.ErrorPayload{
 		Code:    marotte.ErrCodeModelNotServed,
-		Message: "\"" + model + "\" is not available on this account. Pick another model.",
+		Message: "The chosen model is not available on this account. Pick another model.",
 	}))
 	return command.StatusError(http.StatusConflict, errModelNotServed)
 }

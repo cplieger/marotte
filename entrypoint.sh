@@ -56,11 +56,11 @@ fi
 # Keep them bare double-quoted literals under their `# renovate:` anchors: the
 # shared custom datasource matches exactly this shape (tests/shell/pins_export_test.sh).
 # renovate: datasource=custom.kiro-cli depName=kiro-cli
-KIRO_CLI_VERSION="3.8.0"
-KIRO_CLI_SHA256="c9b32d54c5a8aebe03e681242697a40efed73c6afbb93bbec6db62dcc2bcfa39"
+KIRO_CLI_VERSION="3.8.2"
+KIRO_CLI_SHA256="dc3777edc1b4f6a8dfcaf3ad14bfc8ac5dea92d899a8561b8cf410954e7cc0ad"
 # The `# kiro-cli <version>` trailer is Renovate's anchor for this digest.
 # renovate: datasource=custom.kiro-cli-arm64 depName=kiro-cli-arm64
-KIRO_CLI_SHA256_ARM64="f9affac1c88eb0483243e9feef6428bbb41002e2e0699679d6f19f4f1c5ff42e" # kiro-cli 3.8.0
+KIRO_CLI_SHA256_ARM64="a0d1bcba01e20490db307a170571504bbffe7ef54587c43f896dbba1d4269fa0" # kiro-cli 3.8.2
 
 # Without the export the server sees no pins and turns its readiness gate off,
 # reporting healthy while installing nothing.
@@ -72,11 +72,12 @@ export KIRO_CLI_VERSION KIRO_CLI_SHA256 KIRO_CLI_SHA256_ARM64
 # The config dir is made even when the tools dir lies elsewhere, or flock would create a file.
 # ~/.ssh is born 700, the mode the server holds it at, so a fresh volume logs no change.
 # shellcheck disable=SC2153 # load_boot_paths sets TOOLS and KIRO_HOME through eval
+# mkdir's own stderr names the path, which is operator input, so it is dropped for a value-free line.
 if ! mkdir -p "$CONFIG_DIR" ${TOOLS:+"$TOOLS/bin" "$TOOLS/kiro-cli-versions"} \
   "$HOME/.local/share/kiro-cli" \
-  "$KIRO_HOME" "$HOME/.cache/go-build" "$HOME/.docker/cli-plugins" \
-  || ! { [ -d "$HOME/.ssh" ] || mkdir -m 700 "$HOME/.ssh"; }; then
-  printf "ERROR: failed to create required directories (is %s mounted and writable?)\n" "$CONFIG_DIR"
+  "$KIRO_HOME" "$HOME/.cache/go-build" "$HOME/.docker/cli-plugins" 2>/dev/null \
+  || ! { [ -d "$HOME/.ssh" ] || mkdir -m 700 "$HOME/.ssh" 2>/dev/null; }; then
+  printf "ERROR: failed to create required directories (is the KIRO_CONFIG_DIR folder mounted and writable?)\n"
   sleep 10
   exit 1
 fi
@@ -85,10 +86,14 @@ fi
 # folders: this script's deletions below would otherwise run against its live tree
 # before marotte's claim (internal/composition/instance_lock.go) refuses. It probes
 # both locks that claim takes, the folder and its marotte.lock. The probe keeps no
-# lock, and any failure other than contention leaves the refusal to marotte.
+# lock, and any failure other than contention leaves the refusal to marotte. Its
+# arguments are pairs of a setting name and its folder; the line names the setting,
+# never the folder, whose path is operator input.
 refuse_held_roots() {
-  local root rc pid
-  for root in "$@"; do
+  local setting root rc pid
+  while [ "$#" -ge 2 ]; do
+    setting=$1 root=$2
+    shift 2
     rc=0
     flock -n -E 75 "$root" true 2>/dev/null || rc=$?
     if [ "$rc" -ne 75 ] && [ -f "$root/marotte.lock" ]; then
@@ -97,14 +102,14 @@ refuse_held_roots() {
     fi
     [ "$rc" -eq 75 ] || continue
     pid=$(head -c 32 "$root/marotte.lock" 2>/dev/null | tr -dc '0-9')
-    printf 'level=error msg="another marotte instance holds this folder, so this one is refusing to start" path="%s" holder_pid=%s component=entrypoint\n' \
-      "$(logfmt_value "$root")" "${pid:-0}" >&2
+    printf 'level=error msg="another marotte instance holds this folder, so this one is refusing to start" root=%s holder_pid=%s component=entrypoint\n' \
+      "$setting" "${pid:-0}" >&2
     return 1
   done
   return 0
 }
 
-refuse_held_roots "$CONFIG_DIR" "$KIRO_HOME" ${TOOLS:+"$TOOLS"} || exit 1
+refuse_held_roots KIRO_CONFIG_DIR "$CONFIG_DIR" KIRO_HOME "$KIRO_HOME" ${TOOLS:+MAROTTE_TOOLS_DIR "$TOOLS"} || exit 1
 
 # One-time migration from the legacy KIRO_HOME (/config/kiro) to the current one;
 # only the settings and custom steering doc carry over.
@@ -128,8 +133,8 @@ fi
 # on the volume, so a bare `kiro-cli` could resolve to an unpinned copy. It lives
 # here because it is outside $TOOLS, the server's tree. An unmatched glob returns 0,
 # so a failure is real.
-if ! rm -rf "$HOME/.local/bin"/kiro-cli*; then
-  printf "WARNING: failed to remove legacy kiro-cli residue from %s/.local/bin; an unpinned copy may stay resolvable by bare name\n" "$(logfmt_value "$HOME")" >&2
+if ! rm -rf "$HOME/.local/bin"/kiro-cli* 2>/dev/null; then
+  printf "WARNING: failed to remove legacy kiro-cli residue from HOME/.local/bin; an unpinned copy may stay resolvable by bare name\n" >&2
 fi
 
 # Repair an interrupted dpkg transaction before the listener binds: apt installs are the tools

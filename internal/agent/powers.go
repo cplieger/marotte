@@ -236,8 +236,8 @@ func withUnconfigured(errs []powerLoadError, names []string) []powerLoadError {
 	return errs
 }
 
-// mergePowers lists every catalogue entry in catalogue order, marked installed
-// when KAS reports it, then the installed Powers the catalogue does not carry.
+// mergePowers lists each catalogue name once, at its first entry, in catalogue order, marked
+// installed when KAS reports it, then the installed Powers the catalogue does not carry.
 func mergePowers(catalog []powers.Entry, installed []kasPower) []powerRow {
 	byName := make(map[string]*kasPower, len(installed))
 	for i := range installed {
@@ -249,6 +249,9 @@ func mergePowers(catalog []powers.Entry, installed []kasPower) []powerRow {
 	seen := make(map[string]bool, len(catalog))
 	for i := range catalog {
 		e := &catalog[i]
+		if seen[e.Name] {
+			continue
+		}
 		row := powerRow{
 			Name: e.Name, DisplayName: e.DisplayName, Description: e.Description,
 			Author: e.Author, Category: e.Category, PublisherTier: e.PublisherTier,
@@ -469,7 +472,7 @@ func powerName(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return name, true
 }
 
-// writePowerErr maps an unknown name to 404, a kiro-cli refusal to its own sentence, anything else to a generic 502.
+// writePowerErr maps an unknown name to 404, a kiro-cli refusal to its verb and exit code, anything else to a generic 502.
 func writePowerErr(w http.ResponseWriter, err error) {
 	if errors.Is(err, powers.ErrUnknownPower) {
 		httpreply.NotFound(w, "no such power in the catalogue")
@@ -480,7 +483,9 @@ func writePowerErr(w http.ResponseWriter, err error) {
 		return
 	}
 	if cliErr, ok := errors.AsType[*powers.CLIError](err); ok {
-		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(cliErr.Message))
+		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(
+			fmt.Sprintf("kiro-cli powers %s failed (exit code %d)", cliErr.Verb, cliErr.ExitCode),
+		))
 		return
 	}
 	slog.Warn("powers op failed", "error", err)

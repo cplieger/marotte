@@ -14,6 +14,7 @@ vi.mock("./legacy-ui/announce.js", async (importOriginal) => ({
 
 import {
   catalogNotice,
+  getCachedModels,
   retryCatalog,
   setCatalogModels,
   setCatalogPhase,
@@ -121,5 +122,20 @@ describe("retryCatalog", () => {
     await vi.waitFor(() => {
       expect(announced.said).toEqual(["Reloading the model list…", "Model list loaded."]);
     });
+  });
+});
+
+describe("adopting a catalog that repeats a model", () => {
+  it("keeps each model id once, at its first entry, so no picker gets one row key twice", () => {
+    // A template lists m1 as a top-level choice and again inside an option group.
+    setCatalogModels([
+      { model_id: "m1", model_name: "Model One" },
+      { model_id: "m2", model_name: "Model Two" },
+      { model_id: "m1", model_name: "Model One (grouped)" },
+    ]);
+    expect(getCachedModels().map((m) => [m.model_id, m.model_name])).toEqual([
+      ["m1", "Model One"],
+      ["m2", "Model Two"],
+    ]);
   });
 });

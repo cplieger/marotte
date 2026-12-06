@@ -303,8 +303,8 @@ func TestCloseTab_SubtreeWithoutTheChatsTabDeletesNothing(t *testing.T) {
 	}
 }
 
-// TestCloseTab_RetentionDecidesWhetherTheRecordSurvives asserts that retention ON, an absent config.json and an
-// unreadable one each delete nothing on a last-tab close.
+// TestCloseTab_RetentionDecidesWhetherTheRecordSurvives asserts that retention ON, an absent config.json, a stored
+// null and an unreadable one each delete nothing on a last-tab close.
 func TestCloseTab_RetentionDecidesWhetherTheRecordSurvives(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -313,6 +313,13 @@ func TestCloseTab_RetentionDecidesWhetherTheRecordSurvives(t *testing.T) {
 		{name: "retention ON", retention: func(*testing.T) retentionRead { return retentionOn }},
 		{name: "absent config.json", retention: func(t *testing.T) retentionRead {
 			dir := t.TempDir()
+			return func(ctx context.Context) bool { return settings.RetentionEnabled(ctx, dir) }
+		}},
+		{name: "stored null retention", retention: func(t *testing.T) retentionRead {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"chat_retention_days":null}`), 0o600); err != nil {
+				t.Fatalf("write config.json: %v", err)
+			}
 			return func(ctx context.Context) bool { return settings.RetentionEnabled(ctx, dir) }
 		}},
 		{name: "unreadable config.json", retention: func(t *testing.T) retentionRead {

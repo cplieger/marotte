@@ -218,8 +218,9 @@ func TestExecCLIRunner_RunStdoutCapped_Truncates(t *testing.T) {
 	}
 }
 
-// TestExecCLIRunner_RunStdoutCapped_LogsCapturedStderr pins that captured stderr is logged,
-// and that an empty stderr logs nothing. Not parallel: it swaps the slog default.
+// TestExecCLIRunner_RunStdoutCapped_LogsCapturedStderr pins that captured stderr is logged by
+// its byte count, never its text, and that an empty stderr logs nothing. Not parallel: it swaps
+// the slog default.
 func TestExecCLIRunner_RunStdoutCapped_LogsCapturedStderr(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -229,11 +230,25 @@ func TestExecCLIRunner_RunStdoutCapped_LogsCapturedStderr(t *testing.T) {
 
 	t.Run("stderr_is_logged", func(t *testing.T) {
 		logs := captureLogs(t)
-		if _, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", "printf OUT; printf ERRLINE 1>&2"); err != nil {
+		if _, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", "printf OUT; printf ERR 1>&2; printf LINE 1>&2"); err != nil {
 			t.Fatalf("RunStdoutCapped: %v", err)
 		}
-		if !strings.Contains(logs.String(), "ERRLINE") {
-			t.Errorf("captured stderr never reached the log:\n%s", logs.String())
+		got := logs.String()
+		if !strings.Contains(got, "cli stderr captured") || !strings.Contains(got, "stderr_bytes=7") {
+			t.Errorf("captured stderr was not logged by its byte count:\n%s", got)
+		}
+		if strings.Contains(got, "ERRLINE") {
+			t.Errorf("captured stderr text reached the log:\n%s", got)
+		}
+	})
+
+	t.Run("every_stderr_byte_is_counted", func(t *testing.T) {
+		logs := captureLogs(t)
+		if _, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", "head -c 32769 /dev/zero >&2"); err != nil {
+			t.Fatalf("RunStdoutCapped: %v", err)
+		}
+		if got := logs.String(); !strings.Contains(got, "stderr_bytes=32769") {
+			t.Errorf("logs = %q, want stderr_bytes=32769", got)
 		}
 	})
 
