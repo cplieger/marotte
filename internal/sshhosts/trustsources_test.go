@@ -53,7 +53,7 @@ func TestScanClassifiesEveryTrustSource(t *testing.T) {
 			if scan.State != tc.want {
 				t.Errorf("state = %q, want %q", scan.State, tc.want)
 			}
-			_, err = s.trust(t.Context(), "borgcube", []string{a.fp})
+			_, err = s.trust(t.Context(), "borgcube", checkHost, []string{a.fp})
 			if tc.trustable {
 				if err != nil {
 					t.Errorf("trust: %v, want the key appended", err)

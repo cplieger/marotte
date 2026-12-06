@@ -90,9 +90,9 @@ func TestRevokedHostKeysRefused(t *testing.T) {
 			}
 			_, err := s.scan(t.Context(), "borgcube")
 			want("scan", err)
-			_, err = s.trust(t.Context(), "borgcube", []string{k.fp})
+			_, err = s.trust(t.Context(), "borgcube", checkHost, []string{k.fp})
 			want("trust", err)
-			_, err = s.check(t.Context(), "borgcube")
+			_, err = s.check(t.Context(), "borgcube", checkHost)
 			want("check", err)
 			if n := len(fake.callsOf(binKeyscan)); n != 0 {
 				t.Errorf("%d keyscan calls, want none", n)
@@ -143,7 +143,7 @@ func TestRevokedHostKeysClassified(t *testing.T) {
 				t.Errorf("state = %q, want %q", scan.State, tc.want)
 			}
 			if tc.want == ScanRevoked {
-				if _, err := s.trust(t.Context(), "borgcube", []string{k.fp}); !errors.Is(err, errStateMoved) {
+				if _, err := s.trust(t.Context(), "borgcube", checkHost, []string{k.fp}); !errors.Is(err, errStateMoved) {
 					t.Errorf("trust = %v, want a refusal", err)
 				}
 				if got := readFile(t, knownHostsPath(dir)); got != before {

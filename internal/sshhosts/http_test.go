@@ -124,11 +124,11 @@ func TestNoAnswerCarriesPrivateKey(t *testing.T) {
 		t.Fatalf("scan = %+v, want new with %s", scan, hostKey.fp)
 	}
 	pinned := decodeAs[Scan](t, step(http.MethodPost, "/api/ssh/hosts/borgcube/trust",
-		jsonBody(t, map[string][]string{"fingerprints": {hostKey.fp}}), http.StatusOK))
+		jsonBody(t, map[string]any{"host_pattern": scan.HostPattern, "fingerprints": []string{hostKey.fp}}), http.StatusOK))
 	if pinned.State != ScanPinned {
 		t.Errorf("trust state = %q, want pinned", pinned.State)
 	}
-	if check := decodeAs[CheckResult](t, step(http.MethodPost, "/api/ssh/hosts/borgcube/check", "", http.StatusOK)); check.Code != CheckOK {
+	if check := decodeAs[CheckResult](t, step(http.MethodPost, "/api/ssh/hosts/borgcube/check", jsonBody(t, map[string]string{"host_pattern": pinned.HostPattern}), http.StatusOK)); check.Code != CheckOK {
 		t.Errorf("check = %+v, want ok", check)
 	}
 
@@ -300,8 +300,8 @@ func TestHTTPRefusals(t *testing.T) {
 		{"remove jump in use", http.MethodDelete, "/api/ssh/hosts/web1?revision=" + web1Rev, "", http.StatusConflict, ReasonJumpInUse, []string{"web2"}},
 		{"key exists", http.MethodPost, "/api/ssh/keys", `{"name":"k1"}`, http.StatusConflict, ReasonKeyExists, nil},
 		{"scan unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/scan", "", http.StatusNotFound, ReasonUnknownAlias, nil},
-		{"check unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/check", "", http.StatusNotFound, ReasonUnknownAlias, nil},
-		{"trust unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/trust", `{"fingerprints":["SHA256:` + strings.Repeat("A", 43) + `"]}`, http.StatusNotFound, ReasonUnknownAlias, nil},
+		{"check unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/check", `{"host_pattern":"192.168.1.77"}`, http.StatusNotFound, ReasonUnknownAlias, nil},
+		{"trust unknown alias", http.MethodPost, "/api/ssh/hosts/ghost/trust", `{"host_pattern":"192.168.1.77","fingerprints":["SHA256:` + strings.Repeat("A", 43) + `"]}`, http.StatusNotFound, ReasonUnknownAlias, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -350,7 +350,9 @@ func TestHTTPRouting(t *testing.T) {
 func TestHTTPHostKeyRefusals(t *testing.T) {
 	t.Parallel()
 	k := newHostKey(t, "ed25519")
-	trust := func(fp string) string { return jsonBody(t, map[string][]string{"fingerprints": {fp}}) }
+	trust := func(fp string) string {
+		return jsonBody(t, map[string]any{"host_pattern": "192.168.1.77", "fingerprints": []string{fp}})
+	}
 
 	t.Run("state moved", func(t *testing.T) {
 		t.Parallel()
@@ -381,7 +383,7 @@ func TestHTTPHostKeyRefusals(t *testing.T) {
 		t.Parallel()
 		mux, _, _, fake := newHTTPFixture(t)
 		fake.script[binSSH] = func([]string) (Output, error) { return Output{}, errSSHUnavailable }
-		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/check", "")
+		rec := serve(t, mux, http.MethodPost, "/api/ssh/hosts/borgcube/check", `{"host_pattern":"192.168.1.77"}`)
 		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusServiceUnavailable || got.Code != ReasonSSHUnavailable {
 			t.Errorf("check = %d %s, want 503 ssh_unavailable", rec.Code, rec.Body.String())
 		}

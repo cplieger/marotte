@@ -1000,9 +1000,79 @@ describe("test connection", () => {
     button(line("web1"), "Trust and connect")!.click();
     await settle();
     expect(callsTo("POST", "/api/ssh/hosts/web1/trust")).toEqual([
-      { fingerprints: [FP("B"), FP("C")] },
+      { host_pattern: "10.0.0.5", fingerprints: [FP("B"), FP("C")] },
     ]);
+    expect(callsTo("POST", "/api/ssh/hosts/web1/check")).toEqual([{ host_pattern: "10.0.0.5" }]);
     expect(line("web1").textContent).toBe("Connected as deploy.");
+  });
+
+  it("never connects after another tab pointed the alias at another host", async () => {
+    await load({ keys: [key()], hosts: [host()] });
+    on("POST", "/api/ssh/hosts/web1/scan", () => ({ status: 200, body: NEW }));
+    button(row("web1"), "Test connection")!.click();
+    await settle();
+    on("POST", "/api/ssh/hosts/web1/trust", () => ({
+      status: 409,
+      body: { error: "x", code: "target_moved", host_pattern: "10.0.0.9" },
+    }));
+    button(line("web1"), "Trust and connect")!.click();
+    await settle();
+    expect(line("web1").textContent).toBe(
+      "This alias now points at 10.0.0.9, not the host you tested; test the connection again.",
+    );
+    expect(callsTo("POST", "/api/ssh/hosts/web1/check")).toEqual([]);
+  });
+
+  it("does not connect when the trust finds the keys pinned meanwhile", async () => {
+    await load({ keys: [key()], hosts: [host()] });
+    on("POST", "/api/ssh/hosts/web1/scan", () => ({ status: 200, body: NEW }));
+    button(row("web1"), "Test connection")!.click();
+    await settle();
+    on("POST", "/api/ssh/hosts/web1/trust", () => ({
+      status: 409,
+      body: { error: "x", code: "state_moved", scan: { ...NEW, state: "pinned" } },
+    }));
+    button(line("web1"), "Trust and connect")!.click();
+    await settle();
+    expect(line("web1").textContent).toBe("The host's keys changed since the test; test again.");
+    expect(callsTo("POST", "/api/ssh/hosts/web1/check")).toEqual([]);
+  });
+
+  it("drops a pending confirmation when the host changes", async () => {
+    await load({ keys: [key()], hosts: [host()] });
+    on("POST", "/api/ssh/hosts/web1/scan", () => ({ status: 200, body: NEW }));
+    button(row("web1"), "Test connection")!.click();
+    await settle();
+    expect(button(line("web1"), "Trust and connect")).not.toBeNull();
+    view({ keys: [key()], hosts: [host({ hostname: "10.0.0.9" })] });
+    dispatch({ type: "ssh_hosts_changed" });
+    await settle();
+    expect(line("web1").textContent).toBe("");
+    expect(button(line("web1"), "Trust and connect")).toBeNull();
+  });
+
+  it("drops a test still in flight when the host changes", async () => {
+    await load({ keys: [key()], hosts: [host()] });
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const answered = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith("/scan")
+        ? held.then(() => answered(input, init))
+        : answered(input, init),
+    );
+    on("POST", "/api/ssh/hosts/web1/scan", () => ({ status: 200, body: NEW }));
+    button(row("web1"), "Test connection")!.click();
+    await settle();
+    view({ keys: [key()], hosts: [host({ hostname: "10.0.0.9" })] });
+    dispatch({ type: "ssh_hosts_changed" });
+    await settle();
+    release();
+    await settle();
+    expect(line("web1").textContent).toBe("");
+    expect(button(line("web1"), "Trust and connect")).toBeNull();
   });
 
   it("clears the line when a new host's keys are not trusted", async () => {

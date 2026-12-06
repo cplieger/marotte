@@ -111,13 +111,23 @@ func (h *HTTPHandler) handleHost(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-type trustRequest struct {
+// The host operations under /api/ssh/hosts/{alias}/.
+const (
+	opScan  = "scan"
+	opTrust = "trust"
+	opCheck = "check"
+)
+
+// hostOpRequest is a Trust or Check body. HostPattern is the known_hosts name the confirming scan read, so a
+// request whose alias now resolves elsewhere is refused before any connection.
+type hostOpRequest struct {
+	HostPattern  string   `json:"host_pattern"`
 	Fingerprints []string `json:"fingerprints"`
 }
 
 func (h *HTTPHandler) handleHostOp(w http.ResponseWriter, r *http.Request) {
 	op := r.PathValue("op")
-	if op != "scan" && op != "trust" && op != "check" {
+	if op != opScan && op != opTrust && op != opCheck {
 		httpreply.NotFound(w, "unknown SSH host operation")
 		return
 	}
@@ -129,17 +139,17 @@ func (h *HTTPHandler) handleHostOp(w http.ResponseWriter, r *http.Request) {
 		v   any
 		err error
 	)
+	var req hostOpRequest
+	if op != opScan && !httpreply.DecodeJSON(w, r, &req) {
+		return
+	}
 	switch op {
-	case "scan":
+	case opScan:
 		v, err = h.svc.scan(r.Context(), alias)
-	case "trust":
-		var req trustRequest
-		if !httpreply.DecodeJSON(w, r, &req) {
-			return
-		}
-		v, err = h.svc.trust(r.Context(), alias, req.Fingerprints)
+	case opTrust:
+		v, err = h.svc.trust(r.Context(), alias, req.HostPattern, req.Fingerprints)
 	default:
-		v, err = h.svc.check(r.Context(), alias)
+		v, err = h.svc.check(r.Context(), alias, req.HostPattern)
 	}
 	if err != nil {
 		h.writeError(w, r, err)
@@ -173,6 +183,7 @@ var refusals = []struct {
 	{errKeyMoved, ReasonKeyMoved, http.StatusConflict},
 	{errKeyUnusable, ReasonKeyUnusable, http.StatusConflict},
 	{errStateMoved, ReasonStateMoved, http.StatusConflict},
+	{errTargetMoved, ReasonTargetMoved, http.StatusConflict},
 	{errNotPinned, ReasonNotPinned, http.StatusConflict},
 	{errSSHDirMoved, ReasonSSHDirMoved, http.StatusConflict},
 	{errChangedDuringCheck, ReasonConfigChangedDuringCheck, http.StatusConflict},
@@ -254,6 +265,9 @@ func checkRefusalDetail(body *Refusal, err error) {
 	}
 	if moved, ok := errors.AsType[*stateMovedError](err); ok {
 		body.Scan = &moved.Scan
+	}
+	if moved, ok := errors.AsType[*targetMovedError](err); ok {
+		body.HostPattern = moved.HostPattern
 	}
 	if li, ok := errors.AsType[*lookupIncompleteError](err); ok {
 		body.Source, body.Detail = li.Source, li.Reason

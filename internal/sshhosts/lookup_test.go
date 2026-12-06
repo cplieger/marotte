@@ -83,7 +83,7 @@ func TestLookupOverflowAdviceBoundary(t *testing.T) {
 	scriptKeyscan(fake, lookupHost, a)
 	for op, run := range map[string]func() error{
 		"scan":  func() error { _, err := s.scan(t.Context(), "borgcube"); return err },
-		"trust": func() error { _, err := s.trust(t.Context(), "borgcube", []string{a.fp}); return err },
+		"trust": func() error { _, err := s.trust(t.Context(), "borgcube", checkHost, []string{a.fp}); return err },
 	} {
 		li, ok := errors.AsType[*lookupIncompleteError](run())
 		if !ok || li.Source != knownHostsPath(dir) || li.Reason != sourceLookupTooLarge {

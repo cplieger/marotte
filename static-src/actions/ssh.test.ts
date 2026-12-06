@@ -160,20 +160,27 @@ describe("the other /api/ssh actions", () => {
     mockFetch.mockReset();
     answer(200, { ...SCAN, state: "pinned" });
     const fps = [SCAN.keys[0]!.fingerprint];
-    await trustHost.dispatch({ alias: "web1", fingerprints: fps }).outcome;
+    await trustHost.dispatch({ alias: "web1", host_pattern: SCAN.host_pattern, fingerprints: fps })
+      .outcome;
     expect(sent()).toEqual({
       url: "/api/ssh/hosts/web1/trust",
       method: "POST",
-      body: { fingerprints: fps },
+      body: { host_pattern: SCAN.host_pattern, fingerprints: fps },
     });
 
     mockFetch.mockReset();
     answer(200, { code: "ok", detail: "" });
-    expect(await checkHost.dispatch({ alias: "web1" }).outcome).toMatchObject({
+    expect(
+      await checkHost.dispatch({ alias: "web1", host_pattern: SCAN.host_pattern }).outcome,
+    ).toMatchObject({
       status: "success",
       value: { code: "ok", detail: "" },
     });
-    expect(sent()).toMatchObject({ url: "/api/ssh/hosts/web1/check", method: "POST" });
+    expect(sent()).toEqual({
+      url: "/api/ssh/hosts/web1/check",
+      method: "POST",
+      body: { host_pattern: SCAN.host_pattern },
+    });
   });
 
   it("hands a state_moved trust its fresh scan", async () => {
@@ -183,7 +190,11 @@ describe("the other /api/ssh actions", () => {
       code: "state_moved",
       scan: fresh,
     });
-    const o = await trustHost.dispatch({ alias: "web1", fingerprints: ["SHA256:x"] }).outcome;
+    const o = await trustHost.dispatch({
+      alias: "web1",
+      host_pattern: SCAN.host_pattern,
+      fingerprints: ["SHA256:x"],
+    }).outcome;
     expect(sshFailureOf(o.status === "error" ? o.error : undefined).refusal?.scan).toEqual(fresh);
   });
 

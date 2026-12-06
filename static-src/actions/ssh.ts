@@ -137,24 +137,34 @@ export const scanHost = apiAction<{ alias: string }, SSHScan>({
   error: false,
 });
 
-/** Pin the fingerprints the person confirmed; a 409 `state_moved` carries the fresh scan. */
-export const trustHost = apiAction<{ alias: string; fingerprints: readonly string[] }, SSHScan>({
+/**
+ * Pin the fingerprints the person confirmed for host_pattern, the host the scan read; a 409 `state_moved`
+ * carries the fresh scan, and `target_moved` the host the alias names now.
+ */
+export const trustHost = apiAction<
+  { alias: string; host_pattern: string; fingerprints: readonly string[] },
+  SSHScan
+>({
   name: "ssh.trust_host",
   effect: "write",
-  request: ({ alias, fingerprints }) => ({
+  request: ({ alias, host_pattern, fingerprints }) => ({
     method: "POST",
     path: hostPath(alias, "trust"),
-    body: { fingerprints },
+    body: { host_pattern, fingerprints },
   }),
   decode: (data) => decodeSSHScan(data),
   decodeError: decodeFailure,
   error: false,
 });
 
-export const checkHost = apiAction<{ alias: string }, SSHCheck>({
+export const checkHost = apiAction<{ alias: string; host_pattern: string }, SSHCheck>({
   name: "ssh.check_host",
   effect: "read",
-  request: ({ alias }) => ({ method: "POST", path: hostPath(alias, "check"), body: {} }),
+  request: ({ alias, host_pattern }) => ({
+    method: "POST",
+    path: hostPath(alias, "check"),
+    body: { host_pattern },
+  }),
   decode: (data) => decodeSSHCheck(data),
   decodeError: decodeFailure,
   error: false,

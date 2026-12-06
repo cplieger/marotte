@@ -50,7 +50,7 @@ const PREVIEW_PRESETS = ["phone", "tablet", "desktop"] as const;
 const SSH_PROBLEM_CODES = ["config_unreadable", "managed_block_skipped", "recovery_needed", "key_storage_unsupported", "displaced_full", "config_backup"] as const;
 const PUSH_KINDS = ["agent_finished", "permission", "pr_status", "run_outcome", "sign_in", "bot_rule"] as const;
 const READ_STATES = ["ready", "unavailable"] as const;
-const SSH_REFUSAL_CODES = ["alias_taken", "hand_written", "unknown_alias", "jump_in_use", "host_moved", "remove_unverified", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "overridden", "config_unsupported", "config_too_large", "config_changed", "config_conflict", "include_missing", "config_write_failed", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved", "not_pinned", "ssh_dir_moved", "config_changed_during_check", "lookup_incomplete"] as const;
+const SSH_REFUSAL_CODES = ["alias_taken", "hand_written", "unknown_alias", "jump_in_use", "host_moved", "remove_unverified", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "overridden", "config_unsupported", "config_too_large", "config_changed", "config_conflict", "include_missing", "config_write_failed", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved", "target_moved", "not_pinned", "ssh_dir_moved", "config_changed_during_check", "lookup_incomplete"] as const;
 const REFUSAL_CODES = ["changed", "too_large", "binary", "invalid_file_id"] as const;
 const REGISTRY_FAILURE_REASONS = ["rate_limited", "rejected", "unavailable"] as const;
 const REJECTION_NOTES = ["reason", "plan_edits"] as const;
@@ -5726,6 +5726,10 @@ export const decodeSSHRefusal: Decoder<SSHRefusal> = (v) => {
   {
     const $v = own(o, "source");
     if ($v !== undefined && $v !== null) out.source = reqStr(o, "source", "$.ssh_refusal");
+  }
+  {
+    const $v = own(o, "host_pattern");
+    if ($v !== undefined && $v !== null) out.host_pattern = reqStr(o, "host_pattern", "$.ssh_refusal");
   }
   {
     const $v = own(o, "used_by");

@@ -55,7 +55,7 @@ func TestCheckRequiresPersonalPin(t *testing.T) {
 				writeFile(t, knownHostsPath(dir), tc.personal, 0o600)
 			}
 			scriptSSH(fake, resolvedAs(checkHost, "22", "globalknownhostsfile "+global), nil)
-			if _, err := s.check(t.Context(), "borgcube"); !errors.Is(err, errNotPinned) {
+			if _, err := s.check(t.Context(), "borgcube", checkHost); !errors.Is(err, errNotPinned) {
 				t.Errorf("check = %v, want %v", err, errNotPinned)
 			}
 			if calls := loginCalls(fake); len(calls) != 0 {
@@ -79,7 +79,7 @@ func TestCheckAcceptsHashedPin(t *testing.T) {
 		t.Fatal("known_hosts is not hashed")
 	}
 	scriptSSH(fake, resolvedAs(checkHost, "22"), func([]string) (Output, error) { return Output{}, nil })
-	got, err := s.check(t.Context(), "borgcube")
+	got, err := s.check(t.Context(), "borgcube", checkHost)
 	if err != nil || got.Code != CheckOK {
 		t.Errorf("check = %v, %v, want ok", got, err)
 	}
@@ -111,7 +111,7 @@ func TestCheckForcesFreshConnection(t *testing.T) {
 		}
 		return Output{}, nil
 	})
-	if _, err := s.check(t.Context(), "borgcube"); err != nil {
+	if _, err := s.check(t.Context(), "borgcube", checkHost); err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	calls := loginCalls(fake)

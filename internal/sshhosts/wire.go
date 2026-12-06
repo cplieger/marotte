@@ -269,6 +269,9 @@ const (
 	ReasonResolveFailed     Reason = "resolve_failed"
 	ReasonKeyMoved          Reason = "key_moved"
 	ReasonStateMoved        Reason = "state_moved"
+	// ReasonTargetMoved is a Trust or Check whose alias resolves to another host than the scan read;
+	// Refusal.HostPattern is the one it resolves to now.
+	ReasonTargetMoved Reason = "target_moved"
 	// ReasonNotPinned is a Check of a host ~/.ssh/known_hosts holds no non-revoked pin for.
 	ReasonNotPinned Reason = "not_pinned"
 	// ReasonSSHDirMoved is an operation stopped because the pathname ~/.ssh names another directory than marotte's.
@@ -311,6 +314,7 @@ type Refusal struct {
 	Criterion     string       `json:"criterion,omitempty"`
 	Detail        string       `json:"detail,omitempty"`
 	Source        string       `json:"source,omitempty"`
+	HostPattern   string       `json:"host_pattern,omitempty"`
 	UsedBy        []string     `json:"used_by,omitempty"`
 	Surviving     []string     `json:"surviving,omitempty"`
 	Fields        []FieldError `json:"fields,omitempty"`

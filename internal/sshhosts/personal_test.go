@@ -62,10 +62,10 @@ func TestTrustDestinationMustBePersonal(t *testing.T) {
 			_, err := s.scan(t.Context(), "borgcube")
 			want("scan", err)
 			for i := range 2 {
-				_, err = s.trust(t.Context(), "borgcube", []string{k.fp})
+				_, err = s.trust(t.Context(), "borgcube", checkHost, []string{k.fp})
 				want("trust "+string(rune('1'+i)), err)
 			}
-			_, err = s.check(t.Context(), "borgcube")
+			_, err = s.check(t.Context(), "borgcube", checkHost)
 			want("check", err)
 			if n := len(fake.callsOf(binKeyscan)); n != 0 {
 				t.Errorf("%d keyscan calls, want none", n)

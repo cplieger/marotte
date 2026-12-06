@@ -53,6 +53,9 @@ let view: SSHView | null = null;
 let issued = 0;
 let unsubscribe: (() => void)[] = [];
 const tests = new Map<string, TestState>();
+/** Each alias's test in flight and the host fields it started on; a step of another run paints nothing. */
+const testRuns = new Map<string, { readonly run: number; readonly host: string }>();
+let nextRun = 0;
 /** The alias the host form edits, or null while it adds. */
 let editing: string | null = null;
 /** The stored revision of the host being edited, sent with its replacing Save. */
@@ -148,6 +151,8 @@ function refusalText(r: SSHRefusal): string {
       return "The host presented other keys than the ones shown; test again.";
     case "state_moved":
       return "The host's keys changed since the test; test again.";
+    case "target_moved":
+      return `This alias now points at ${r.host_pattern ?? "another host"}, not the host you tested; test the connection again.`;
     case "not_pinned":
       return "~/.ssh/known_hosts holds no confirmed key for this host, so marotte did not connect; test again to confirm its key.";
     case "ssh_dir_moved":
@@ -394,11 +399,12 @@ function render(): void {
       mount: keyRow,
     });
   }
+  // Before the rows mount, so a remounted row paints no test of the host it replaced.
+  pruneTests(v);
   const hosts = maybeEl("ssh-hosts-list");
   if (hosts !== null) {
     reconcile(hosts, v.hosts, { key: hostKeyOf, mount: hostRow });
   }
-  pruneTests(v);
   paintHostFormOptions(v);
 }
 
@@ -417,7 +423,15 @@ function hostKeyOf(h: SSHHost): string {
   );
 }
 
+/** A test belongs to the host fields it started on: one whose host changed or left is dropped, in flight or not. */
 function pruneTests(v: SSHView): void {
+  for (const [alias, t] of testRuns) {
+    const h = v.hosts.find((x) => x.alias === alias);
+    if (h === undefined || hostKeyOf(h) !== t.host) {
+      testRuns.delete(alias);
+      tests.delete(alias);
+    }
+  }
   for (const alias of tests.keys()) {
     if (!v.hosts.some((h) => h.alias === alias)) {
       tests.delete(alias);
@@ -518,7 +532,10 @@ function rowOf(alias: string): HTMLElement | null {
   return null;
 }
 
-function setTest(alias: string, state: TestState | null): void {
+function setTest(alias: string, state: TestState | null, run?: number): void {
+  if (run !== undefined && testRuns.get(alias)?.run !== run) {
+    return;
+  }
   if (state === null) {
     tests.delete(alias);
   } else {
@@ -579,7 +596,10 @@ function newHostLine(alias: string, scan: SSHScan): Node[] {
       "div",
       { className: "ssh-row-actions" },
       smallButton("Trust and connect", () => {
-        void trust(alias, scan);
+        const run = testRuns.get(alias)?.run;
+        if (run !== undefined) {
+          void trust(alias, scan, run);
+        }
       }),
       smallButton("Cancel", () => {
         setTest(alias, null);
@@ -601,71 +621,86 @@ function hostOf(alias: string): SSHHost | undefined {
 }
 
 /** Paint a scan, and connect when the host is already pinned. */
-async function afterScan(alias: string, scan: SSHScan): Promise<void> {
+async function afterScan(alias: string, scan: SSHScan, run: number): Promise<void> {
+  if (scan.state === "pinned") {
+    await check(alias, scan.host_pattern, run);
+  } else {
+    setTest(alias, scanLine(scan), run);
+  }
+}
+
+/** A scan the person has not confirmed: new keys to confirm, or why marotte will not connect. */
+function scanLine(scan: SSHScan): TestState {
   switch (scan.state) {
-    case "pinned":
-      await check(alias, scan.host_pattern);
-      return;
     case "new":
-      setTest(alias, { kind: "new", scan });
-      return;
+      return { kind: "new", scan };
+    case "pinned":
+      return { kind: "said", line: "The host's keys changed since the test; test again." };
     case "changed":
-      setTest(alias, { kind: "said", line: changedLine(scan.host_pattern) });
-      return;
+      return { kind: "said", line: changedLine(scan.host_pattern) };
     case "revoked":
-      setTest(alias, {
+      return {
         kind: "said",
         line: `The host at ${scan.host_pattern} presented a key that known_hosts marks as revoked, so marotte will not connect.`,
-      });
-      return;
+      };
     case "unreachable":
-      setTest(alias, {
+      return {
         kind: "said",
         line: withDetail(`No answer from ${scan.host_pattern}.`, scan.detail),
-      });
-      return;
+      };
   }
 }
 
 function failed(
   alias: string,
   err: { readonly message: string; readonly status?: number; readonly cause?: unknown },
+  run?: number,
 ): void {
-  setTest(alias, {
-    kind: "said",
-    line: failureLine(sshFailureOf(err), err, "Could not test the connection.").text,
-  });
+  setTest(
+    alias,
+    {
+      kind: "said",
+      line: failureLine(sshFailureOf(err), err, "Could not test the connection.").text,
+    },
+    run,
+  );
 }
 
 async function runTest(h: SSHHost): Promise<void> {
-  setTest(h.alias, { kind: "busy", text: "Reading the host key…" });
+  const run = ++nextRun;
+  testRuns.set(h.alias, { run, host: hostKeyOf(h) });
+  setTest(h.alias, { kind: "busy", text: "Reading the host key…" }, run);
   const o = await scanHost.dispatch({ alias: h.alias }).outcome;
   if (o.status === "success") {
-    await afterScan(h.alias, o.value);
+    await afterScan(h.alias, o.value, run);
   } else if (o.status === "error") {
-    failed(h.alias, o.error);
+    failed(h.alias, o.error, run);
   } else {
-    setTest(h.alias, null);
+    setTest(h.alias, null, run);
   }
 }
 
-async function trust(alias: string, scan: SSHScan): Promise<void> {
-  setTest(alias, { kind: "busy", text: "Connecting…" });
-  const o = await trustHost.dispatch({ alias, fingerprints: scan.keys.map((k) => k.fingerprint) })
-    .outcome;
+/** Pin the confirmed keys, then connect; a refused trust only says why, and never connects. */
+async function trust(alias: string, scan: SSHScan, run: number): Promise<void> {
+  setTest(alias, { kind: "busy", text: "Connecting…" }, run);
+  const o = await trustHost.dispatch({
+    alias,
+    host_pattern: scan.host_pattern,
+    fingerprints: scan.keys.map((k) => k.fingerprint),
+  }).outcome;
   if (o.status === "success") {
-    await check(alias, o.value.host_pattern);
+    await check(alias, o.value.host_pattern, run);
     return;
   }
   if (o.status !== "error") {
-    setTest(alias, null);
+    setTest(alias, null, run);
     return;
   }
   const fresh = sshFailureOf(o.error).refusal?.scan;
   if (fresh === undefined) {
-    failed(alias, o.error);
+    failed(alias, o.error, run);
   } else {
-    await afterScan(alias, fresh);
+    setTest(alias, scanLine(fresh), run);
   }
 }
 
@@ -691,15 +726,15 @@ function checkLine(alias: string, pattern: string, c: SSHCheck): Line {
   }
 }
 
-async function check(alias: string, pattern: string): Promise<void> {
-  setTest(alias, { kind: "busy", text: "Connecting…" });
-  const o = await checkHost.dispatch({ alias }).outcome;
+async function check(alias: string, pattern: string, run: number): Promise<void> {
+  setTest(alias, { kind: "busy", text: "Connecting…" }, run);
+  const o = await checkHost.dispatch({ alias, host_pattern: pattern }).outcome;
   if (o.status === "success") {
-    setTest(alias, { kind: "said", line: checkLine(alias, pattern, o.value) });
+    setTest(alias, { kind: "said", line: checkLine(alias, pattern, o.value) }, run);
   } else if (o.status === "error") {
-    failed(alias, o.error);
+    failed(alias, o.error, run);
   } else {
-    setTest(alias, null);
+    setTest(alias, null, run);
   }
 }
 
@@ -1001,6 +1036,8 @@ export function _resetForTest(): void {
   view = null;
   issued = 0;
   tests.clear();
+  testRuns.clear();
+  nextRun = 0;
   editing = null;
   editingRevision = "";
   generateForm = null;

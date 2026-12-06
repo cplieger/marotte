@@ -40,7 +40,7 @@ func TestRelativeSourceRefused(t *testing.T) {
 				if n := len(fake.callsOf(binKeyscan)); n != 0 {
 					t.Errorf("%s: %d keyscan calls, want none", wd, n)
 				}
-				if _, err := s.trust(t.Context(), "borgcube", []string{k.fp}); !errors.Is(err, errConfigUnsupported) {
+				if _, err := s.trust(t.Context(), "borgcube", checkHost, []string{k.fp}); !errors.Is(err, errConfigUnsupported) {
 					t.Errorf("%s: trust = %v, want config_unsupported", wd, err)
 				}
 				if got, err := os.ReadFile(knownHostsPath(dir)); !errors.Is(err, os.ErrNotExist) {

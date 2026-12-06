@@ -29,6 +29,9 @@ var (
 	errKeyMoved = errors.New("the host presents other keys than the ones confirmed")
 	// errStateMoved is a trust of a host whose keys are no longer new; stateMovedError carries the fresh scan.
 	errStateMoved = errors.New("the host's keys are no longer new")
+	// errTargetMoved is a Trust or Check whose alias resolves to another host than the scan read;
+	// targetMovedError names it.
+	errTargetMoved = errors.New("this alias now names another host than the one tested")
 	// errNotPinned is a Check of a host ~/.ssh/known_hosts holds no non-revoked pin for.
 	errNotPinned = errors.New("no confirmed host key for this host in ~/.ssh/known_hosts")
 )
@@ -47,6 +50,36 @@ type stateMovedError struct {
 func (e *stateMovedError) Error() string { return errStateMoved.Error() + ": " + string(e.Scan.State) }
 
 func (*stateMovedError) Unwrap() error { return errStateMoved }
+
+// targetMovedError is a Trust or Check refused because the alias resolves to HostPattern, not the tested host.
+type targetMovedError struct {
+	HostPattern string
+}
+
+func (e *targetMovedError) Error() string { return errTargetMoved.Error() + ": " + e.HostPattern }
+
+func (*targetMovedError) Unwrap() error { return errTargetMoved }
+
+// resolveTested resolves alias and refuses with a *targetMovedError when it no longer names pattern, the host the
+// confirming scan read, so nothing contacts a host the person did not test.
+func (s *Service) resolveTested(ctx context.Context, alias, pattern string) (resolved, error) {
+	r, err := s.resolve(ctx, alias)
+	if err != nil {
+		return resolved{}, err
+	}
+	if r.pattern != pattern {
+		return resolved{}, &targetMovedError{HostPattern: r.pattern}
+	}
+	return r, nil
+}
+
+// patternFields refuses an empty host_pattern: Trust and Check name the host they confirm.
+func patternFields(pattern string) []httpreply.FieldError {
+	if pattern == "" {
+		return []httpreply.FieldError{{Field: "host_pattern", Error: "name the host the test read"}}
+	}
+	return nil
+}
 
 const (
 	knownHostsName = "known_hosts"
@@ -597,17 +630,18 @@ func fingerprintFields(fps []string) []httpreply.FieldError {
 	return nil
 }
 
-// trust appends the keys alias presents to known_hosts once a fresh scan finds them new and their fingerprints are
-// exactly fps, the ones the person confirmed. No existing line changes. It answers *invalidError, errUnknownAlias,
-// errResolveFailed, errSSHUnavailable, errKeyMoved or a *stateMovedError.
-func (s *Service) trust(ctx context.Context, alias string, fps []string) (Scan, error) {
-	if fields := fingerprintFields(fps); fields != nil {
+// trust appends the keys alias presents to known_hosts once alias still resolves to pattern, the host the scan read,
+// the host presents exactly fps, the keys the person confirmed, and a fresh scan finds them new. No existing line
+// changes. It answers *invalidError, errUnknownAlias, errResolveFailed, errSSHUnavailable, a *targetMovedError,
+// errKeyMoved or a *stateMovedError.
+func (s *Service) trust(ctx context.Context, alias, pattern string, fps []string) (Scan, error) {
+	if fields := slices.Concat(patternFields(pattern), fingerprintFields(fps)); fields != nil {
 		return Scan{}, &invalidError{Fields: fields}
 	}
 	if err := s.requireAlias(ctx, alias); err != nil {
 		return Scan{}, err
 	}
-	r, err := s.resolve(ctx, alias)
+	r, err := s.resolveTested(ctx, alias, pattern)
 	if err != nil {
 		return Scan{}, err
 	}
@@ -615,9 +649,7 @@ func (s *Service) trust(ctx context.Context, alias string, fps []string) (Scan, 
 	if err != nil {
 		return Scan{}, err
 	}
-	if scan.State != ScanNew {
-		return Scan{}, &stateMovedError{Scan: scan}
-	}
+	// The keys are compared first, so a state_moved answer always carries the keys the person confirmed.
 	got := make([]string, 0, len(scan.Keys))
 	for _, k := range scan.Keys {
 		got = append(got, k.Fingerprint)
@@ -627,6 +659,9 @@ func (s *Service) trust(ctx context.Context, alias string, fps []string) (Scan, 
 	slices.Sort(want)
 	if !slices.Equal(got, slices.Compact(want)) {
 		return Scan{}, errKeyMoved
+	}
+	if scan.State != ScanNew {
+		return Scan{}, &stateMovedError{Scan: scan}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -711,16 +746,20 @@ func classify(stderr string) CheckCode {
 
 // check runs "true" on alias in batch mode with ~/.ssh/known_hosts the only source of positive trust: the global
 // list's place holds only the revocations every database ssh reads gives for the host. A refused or failed login
-// is a CheckResult with a nil error. It answers errUnknownAlias, errConfigUnreadable, errSSHUnavailable,
-// errNotPinned when the personal file holds no non-revoked pin, or a *lookupIncompleteError.
-func (s *Service) check(ctx context.Context, alias string) (CheckResult, error) {
+// is a CheckResult with a nil error. It answers *invalidError, errUnknownAlias, errConfigUnreadable,
+// errSSHUnavailable, a *targetMovedError when alias no longer resolves to pattern, errNotPinned when the personal
+// file holds no non-revoked pin, or a *lookupIncompleteError.
+func (s *Service) check(ctx context.Context, alias, pattern string) (CheckResult, error) {
+	if fields := patternFields(pattern); fields != nil {
+		return CheckResult{}, &invalidError{Fields: fields}
+	}
 	if err := s.requireAlias(ctx, alias); err != nil {
 		return CheckResult{}, err
 	}
 	if err := s.managedKeyUsable(ctx, alias); err != nil {
 		return CheckResult{}, err
 	}
-	r, err := s.resolve(ctx, alias)
+	r, err := s.resolveTested(ctx, alias, pattern)
 	if err != nil {
 		return CheckResult{}, err
 	}

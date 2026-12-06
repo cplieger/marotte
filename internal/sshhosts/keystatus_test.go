@@ -118,7 +118,7 @@ func TestUnrelatedSaveKeepsHostWithMissingKey(t *testing.T) {
 			if h := findHost(t, v, "first"); h.KeyStatus != KeyMissing {
 				t.Errorf("first's key_status = %q, want missing", h.KeyStatus)
 			}
-			_, err = s.check(t.Context(), "first")
+			_, err = s.check(t.Context(), "first", "10.0.0.5")
 			wantKeyUnusable(t, err, c.ref, KeyMissing)
 			if calls := fake.callsOf(binSSH); len(calls) != 0 {
 				t.Errorf("Check of a host with a missing key ran ssh %q", calls)
@@ -170,7 +170,7 @@ func TestMismatchedPairBoundary(t *testing.T) {
 			}
 			_, err = s.SaveHost(t.Context(), &HostInput{Alias: "web2", HostName: "10.0.0.6", User: "deploy", Port: 22, Key: c.ref})
 			wantKeyUnusable(t, err, c.ref, KeyMismatched)
-			_, err = s.check(t.Context(), "web1")
+			_, err = s.check(t.Context(), "web1", "10.0.0.5")
 			wantKeyUnusable(t, err, c.ref, KeyMismatched)
 			if calls := fake.callsOf(binSSH); len(calls) != 0 {
 				t.Errorf("Check of a mismatched pair ran ssh %q", calls)
