@@ -133,13 +133,14 @@ func privateDir(dir string, euid int) bool {
 // process, so nothing the engine spawns inherits the cache, and an operator's NODE_COMPILE_CACHE or
 // NODE_DISABLE_COMPILE_CACHE wins: the call answers ALREADY_ENABLED or DISABLED.
 func compileCachePreload(dir string) string {
-	// A JSON string is a JavaScript string literal.
-	quotedDir, _ := json.Marshal(dir)
+	// A JSON string is a JavaScript string literal; the folder, which is not a constant, travels as base64, whose
+	// alphabet holds no quote.
+	encodedDir := base64.StdEncoding.EncodeToString([]byte(dir))
 	quotedSymbol, _ := json.Marshal(compileCacheRecordSymbol)
 	src := fmt.Sprintf(`Reflect.set(globalThis, Symbol.for(%s), {kind: "unavailable"});`, quotedSymbol)
 	if dir != "" {
 		src = fmt.Sprintf(`import * as m from "node:module";
-const dir = %s;
+const dir = Buffer.from("%s", "base64").toString("utf8");
 let rec = {kind: "unavailable"};
 if (typeof m.enableCompileCache === "function") {
 	try {
@@ -153,7 +154,7 @@ if (typeof m.enableCompileCache === "function") {
 	}
 }
 Reflect.set(globalThis, Symbol.for(%s), rec);
-`, quotedDir, quotedSymbol)
+`, encodedDir, quotedSymbol)
 	}
 	return "data:text/javascript;base64," + base64.StdEncoding.EncodeToString([]byte(src))
 }

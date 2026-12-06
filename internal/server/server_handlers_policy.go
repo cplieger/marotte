@@ -227,7 +227,8 @@ func refuseProgram(w http.ResponseWriter, r *http.Request, msg string) bool {
 	if !apicaller.Is(r) {
 		return false
 	}
-	slog.Warn("request refused: owner-only route from a program", "method", r.Method, "route", r.URL.Path)
+	// The registered pattern, never the request path: the path is the caller's text.
+	slog.Warn("request refused: owner-only route from a program", "method", r.Method, "route", r.Pattern)
 	httpserver.WriteJSONStatus(w, http.StatusForbidden, ownerOnlyBody{Error: msg, Reason: apicaller.ReasonOwnerOnly})
 	return true
 }

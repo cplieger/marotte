@@ -107,10 +107,7 @@ func launchPreload(t *testing.T, dir string) string {
 
 func TestLaunch_ImportsTheCompileCachePreload(t *testing.T) {
 	state := t.TempDir()
-	quoted, err := json.Marshal(filepath.Join(state, compileCacheDirName))
-	if err != nil {
-		t.Fatal(err)
-	}
+	encoded := base64.StdEncoding.EncodeToString([]byte(filepath.Join(state, compileCacheDirName)))
 	// The second start finds the folder the first created.
 	for _, run := range []string{"first", "second"} {
 		dir, err := PrepareCompileCache(state)
@@ -118,7 +115,7 @@ func TestLaunch_ImportsTheCompileCachePreload(t *testing.T) {
 			t.Fatalf("%s start: %v", run, err)
 		}
 		src := launchPreload(t, dir)
-		if !strings.Contains(src, "const dir = "+string(quoted)+";") || !strings.Contains(src, "m.enableCompileCache(dir)") {
+		if !strings.Contains(src, `const dir = Buffer.from("`+encoded+`", "base64").toString("utf8");`) || !strings.Contains(src, "m.enableCompileCache(dir)") {
 			t.Errorf("%s launch: preload = %q, want it to enable the compile cache in %s", run, src, dir)
 		}
 		if !strings.Contains(src, `Symbol.for("`+recordSymbol+`")`) {
