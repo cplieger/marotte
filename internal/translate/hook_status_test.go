@@ -81,8 +81,18 @@ func TestHandleSessionInfoUpdate_HookUpdateCard(t *testing.T) {
 		}
 	})
 
+	t.Run("AbortsWhenCanceled", func(t *testing.T) {
+		_, calls := hookCardCase(t, hookUpdateFrame(t, "probe", hookStatusCanceled), FrameAttribution{})
+		if len(calls) != 1 {
+			t.Fatalf("buffered tool calls = %d, want 1", len(calls))
+		}
+		if calls[0].Status != marotte.ToolAborted {
+			t.Errorf("hookToolStatus(%q) = %q, want %q", hookStatusCanceled, calls[0].Status, marotte.ToolAborted)
+		}
+	})
+
 	t.Run("FailsOnAnyOtherStatus", func(t *testing.T) {
-		for _, status := range []string{"", "running", "failed", "canceled", "awaiting_approval", "Success"} {
+		for _, status := range []string{"", "failed", "awaiting_approval", "Success"} {
 			t.Run("status_"+status, func(t *testing.T) {
 				_, calls := hookCardCase(t, hookUpdateFrame(t, "probe", status), FrameAttribution{})
 				if len(calls) != 1 {
@@ -92,6 +102,14 @@ func TestHandleSessionInfoUpdate_HookUpdateCard(t *testing.T) {
 					t.Errorf("hookToolStatus(%q) = %q, want %q", status, calls[0].Status, marotte.ToolFailed)
 				}
 			})
+		}
+	})
+
+	// kiro-cli 3.8.0 reports a UserPromptSubmit command hook as running before it ends; the card is the end's.
+	t.Run("NoCardWhileRunning", func(t *testing.T) {
+		events, calls := hookCardCase(t, hookUpdateFrame(t, "probe", "running"), FrameAttribution{})
+		if len(calls) != 0 || hasEntryAppended(events, marotte.EntryKindToolCall) {
+			t.Errorf("a running hook filed %d cards, want none until it ends", len(calls))
 		}
 	})
 
@@ -205,6 +223,31 @@ func TestStepHookUpdate_RecordedInTheStepsRunTurn(t *testing.T) {
 	}
 }
 
+// KAS 3.8.0 runs UserPromptSubmit hooks on the words that resume a paused step before its next turn opens, and a
+// block opens none: the hook's card is filed after the step's closed turn, where the refusal tells the reader to look.
+func TestStepHookUpdate_AfterTheStepsTurnClosedIsFiledAfterIt(t *testing.T) {
+	deps, _ := newEventCaptureDeps()
+	tr := New(rolesOf(deps))
+	path := []string{"wf_1", "review"}
+	attr := FrameAttribution{Step: true, RunID: "wf_1", SessionID: "sess_step", NodePath: workflow.PathKey(path)}
+	deps.RunNodeStart(t.Context(), &RunStep{RunID: attr.RunID, NodePath: attr.NodePath}, "c1")
+	deps.RunNodeComplete(t.Context(), attr.RunID, path, "paused", "")
+	blocked := hookUpdateFrame(t, "no-secrets", "error")
+	hookBlock(blocked)["output"] = map[string]any{"result": map[string]any{"output": "prompt names a secret\n", "exitCode": 2}}
+
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", mustJSON(t, blocked), attr)
+
+	late := deps.runBetween[runPathKey(attr.RunID, attr.NodePath)]
+	if len(late) != 1 || late[0].Kind != marotte.EntryKindToolCall {
+		t.Fatalf("filed after the close: %+v, want one hook tool_call", late)
+	}
+	got := decodePayload[marotte.EntryToolCall](t, &late[0])
+	if late[0].ID != "hook-op-1" || got.Kind != marotte.ToolKindHook || got.Status != marotte.ToolFailed ||
+		got.Output != "prompt names a secret\n" {
+		t.Errorf("late hook card id %q = %+v, want a failed hook-op-1 card carrying the hook's output", late[0].ID, got)
+	}
+}
+
 func runToolCallsAppended(events *[]marotte.ServerEvent, runID string) int {
 	n := 0
 	for _, e := range *events {
@@ -279,20 +322,22 @@ func TestHandleSessionInfoUpdate_HookTriggerStamped(t *testing.T) {
 
 func TestHandleSessionInfoUpdate_HookOutcome(t *testing.T) {
 	cases := map[string]struct {
+		status     string
 		output     any
 		wantStatus marotte.ToolStatus
 		wantOutput string
 	}{
-		"exit_code_fails":     {map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 3}}, marotte.ToolFailed, ""},
-		"exit_zero_completes": {map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 0}}, marotte.ToolCompleted, ""},
-		"output_recorded":     {map[string]any{"result": map[string]any{"output": "lint: \x1b[31m2 warnings\x1b[0m\n", "exitCode": 0}}, marotte.ToolCompleted, "lint: 2 warnings\n"},
-		"no_result":           {map[string]any{"command": "guard.sh"}, marotte.ToolCompleted, ""},
-		"malformed_output":    {"not an object", marotte.ToolCompleted, ""},
-		"malformed_exit_code": {map[string]any{"result": map[string]any{"exitCode": "3"}}, marotte.ToolCompleted, ""},
+		"exit_code_fails":     {hookStatusCompleted, map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 3}}, marotte.ToolFailed, ""},
+		"canceled_exit_code":  {hookStatusCanceled, map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 3}}, marotte.ToolAborted, ""},
+		"exit_zero_completes": {hookStatusCompleted, map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 0}}, marotte.ToolCompleted, ""},
+		"output_recorded":     {hookStatusCompleted, map[string]any{"result": map[string]any{"output": "lint: \x1b[31m2 warnings\x1b[0m\n", "exitCode": 0}}, marotte.ToolCompleted, "lint: 2 warnings\n"},
+		"no_result":           {hookStatusCompleted, map[string]any{"command": "guard.sh"}, marotte.ToolCompleted, ""},
+		"malformed_output":    {hookStatusCompleted, "not an object", marotte.ToolCompleted, ""},
+		"malformed_exit_code": {hookStatusCompleted, map[string]any{"result": map[string]any{"exitCode": "3"}}, marotte.ToolCompleted, ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			frame := hookUpdateFrame(t, "guard", hookStatusCompleted)
+			frame := hookUpdateFrame(t, "guard", tc.status)
 			hookBlock(frame)["output"] = tc.output
 			_, calls := hookCardCase(t, frame, FrameAttribution{})
 			if len(calls) != 1 {
@@ -317,5 +362,24 @@ func TestHandleSessionInfoUpdate_SubagentHookInDelegateLane(t *testing.T) {
 	}
 	if len(lanes) != 1 || lanes[0] != "sub-1" {
 		t.Fatalf("hook tool_call lanes = %q, want [sub-1]", lanes)
+	}
+}
+
+// A chat's hook frame asks for its trigger by the operation and the session it ran in, so each session's own hook
+// definitions name it.
+func TestHandleSessionInfoUpdate_AHookAsksForItsOperationsTrigger(t *testing.T) {
+	for name, attr := range map[string]FrameAttribution{
+		"chat": {SessionID: "sess_chat"},
+		"step": {Step: true, RunID: "wf_1", SessionID: "sess_step", NodePath: workflow.PathKey([]string{"wf_1", "build"})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base, _ := newEventCaptureDeps()
+			deps := &hookTriggerDeps{baseDeps: base}
+			New(rolesOf(deps)).HandleSessionInfoUpdate(t.Context(), "c1", mustJSON(t, hookUpdateFrame(t, "gate", hookStatusCompleted)), attr)
+			want := HookOperation{SessionID: attr.SessionID, HookID: "h1", OperationID: "op-1"}
+			if !slices.Equal(deps.asked, []HookOperation{want}) {
+				t.Errorf("trigger lookups = %+v, want %+v", deps.asked, want)
+			}
+		})
 	}
 }

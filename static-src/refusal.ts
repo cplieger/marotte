@@ -9,9 +9,9 @@ import { ICON_REFUSAL } from "./icons.js";
 
 const CLS = "refusal-callout";
 
-/** The rewind flow is owned by messages.ts (confirm dialog + the revert); injected here to avoid
+/** The rewind flow is owned by messages.ts (the confirm above `anchor` + the revert); injected here to avoid
  *  a module cycle (messages.ts imports this module for syncRefusal). */
-type RewindHandler = (target: EntryPrompt) => void;
+type RewindHandler = (target: EntryPrompt, anchor: HTMLElement) => void;
 let onRewind: RewindHandler | undefined;
 
 export function setRefusalRewindHandler(fn: RewindHandler): void {
@@ -57,7 +57,7 @@ function syncRewind(callout: HTMLElement, rewindTo?: EntryPrompt): void {
     actions.prepend(btn);
   }
   btn.onclick = (): void => {
-    onRewind?.(rewindTo);
+    onRewind?.(rewindTo, btn);
   };
 }
 

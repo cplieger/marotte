@@ -11,8 +11,8 @@ import (
 )
 
 // engineRouter places the frames no session lane claims: a run's lifecycle frames on its owner's lane (the session
-// that launched it, or a chat's), a step's frames and requests on its run's owner, a step replay's frames on the
-// engine lane's replay reader. Its tables are written on the read loop, in pipe order, and through three methods
+// that launched it, or a chat's), a step's live frames and requests on its run's owner, a step's replay frames on the
+// engine lane, read open or not. Its tables are written on the read loop, in pipe order, and through three methods
 // that do no I/O under its mutex; the read loop takes the engine's lane table and releases it before Route, and no
 // method here calls back into the engine, so the two mutexes never nest.
 type engineRouter struct {
@@ -53,7 +53,8 @@ func (g genRouter) StepRun(sessionID marotte.SessionID) (string, bool) { return 
 func (r *engineRouter) route(h *bridge.FrameHead, gen uint64) marotte.SessionID {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if h.Replay && h.SessionID != "" && r.replayOpen != nil && r.replayOpen(h.SessionID) {
+	// A step's replay belongs to its transcript read alone; a frame arriving after the read ended is dropped there.
+	if h.Replay && h.SessionID != "" && (r.replayOpen != nil && r.replayOpen(h.SessionID) || r.steps[h.SessionID] != "") {
 		return ""
 	}
 	if strings.HasPrefix(h.Method, workflowMethodPrefix) && h.WorkflowID != "" {

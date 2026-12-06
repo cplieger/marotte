@@ -2,7 +2,7 @@ package agent
 
 // The replay merge: KAS's account of a chat folded into the record. The record's order is
 // the spine; nothing is sorted and no timestamp read. A projected entry the record lacks
-// hangs off its nearest paired KAS-order predecessor, so a mid-turn steer stays put.
+// lands after the record twins of what KAS replayed before it, so a mid-turn steer stays put.
 // swapMerged owns the two gates.
 
 import (
@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 
@@ -82,49 +83,150 @@ func turnOpenOf(entries []marotte.Entry) (marotte.EntryTurnOpen, bool) {
 	return marotte.EntryTurnOpen{}, false
 }
 
-// mergeEntries folds a replay's turns into the record's and reports whether anything moved.
-// Pure. sid scopes pairing rule one: a turn_bind naming another session falls to rule two.
-func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid string) (merged []mergedTurn, changed bool) {
+// mergeScoped folds a replay's turns into the record's and reports whether anything moved. Pure. sid scopes pairing
+// rule one: a turn_bind naming another session falls to rule two. A nil facts merges every projected turn. A non-nil
+// facts is a record with no evidence of loss of its own, so only the wake facts and job end fills are written: a
+// corrected turn merges its turn_wake alone (no hook cards), an inserted one is placed as any unpaired turn, and every
+// other replayed row (a surviving turn's say a reverted turn holds, a turn whose ids were all minted) is the record's
+// to keep out.
+func mergeScoped(record []recordTurn, projected []translate.ProjectedTurn, sid string, facts *wakeFacts) (merged []mergedTurn, changed bool) {
 	recPartner, projPartner := pairTurns(record, projected, sid)
+	dropped := ownedElsewhere(record, projected, projPartner, sid)
+	skipped := facts.unproven(dropped, projPartner, len(projected))
 	carried := carriedSteerKeys(record)
+	recorded := recordedHookTurns(record)
 	// An unpaired projected turn goes right after the nearest paired record turn before it in KAS
 	// order, else at the head. Only a paired turn has a KAS position, which puts a resumed
-	// session's history ahead of the prompt that opened it.
-	const head = -1
-	buckets := make(map[int][]int, len(projected))
-	anchor := head
+	// session's history ahead of the prompt that opened it. A record turn holding one of the
+	// turn's pre-prompt hook cards ran before it too: a blocked attempt has no KAS turn.
+	buckets, anchors := projectedAnchors(record, projected, projPartner, skipped, recorded)
+	hooks := planReplayedHooks(&hookWindow{
+		record: record, projected: projected, recPartner: recPartner,
+		projPartner: projPartner, anchors: anchors, recorded: recorded, dropped: facts.unplanned(skipped),
+	})
+	for id := range hooks.moved {
+		carried[id] = struct{}{}
+	}
+	out := make([]mergedTurn, 0, len(record)+len(projected))
+	carrier := func(cards []marotte.Entry) {
+		if len(cards) > 0 {
+			out = append(out, hookCarrier(cards))
+			changed = true
+		}
+	}
+	insert := func(j int) {
+		carrier(hooks.before[j])
+		if turn, ok := insertedTurn(&projected[j], carried); ok {
+			out = append(out, turn)
+			changed = true
+		}
+		carrier(hooks.after[j])
+	}
+	for _, j := range buckets[headAnchor] {
+		insert(j)
+	}
+	for i := range record {
+		turn := keptTurn(&record[i])
+		if j, paired := recPartner[i]; paired && !skipped[j] {
+			carrier(hooks.before[j])
+			var moved bool
+			turn, moved = mergeTurn(&record[i], facts.proven(&projected[j]), carried)
+			changed = changed || moved
+		}
+		changed = fileHooks(&turn, hooks.into[i], hooks.runs[i]) || changed
+		out = append(out, turn)
+		carrier(hooks.afterRecord[i])
+		for _, j := range buckets[i] {
+			insert(j)
+		}
+	}
+	ends := fillJobEnds(out, projectedJobEnds(projected, dropped))
+	moved := renumber(out)
+	filled := fillTimestamps(out)
+	return out, moved || filled || ends || changed
+}
+
+// projectedJobEnds is each replayed job_ended row of the projected turns not dropped, by entry id.
+func projectedJobEnds(projected []translate.ProjectedTurn, dropped map[int]bool) map[string]*marotte.EntryJobEnded {
+	ends := make(map[string]*marotte.EntryJobEnded)
+	for j := range projected {
+		if dropped[j] {
+			continue
+		}
+		for k := range projected[j].Entries {
+			e := &projected[j].Entries[k]
+			var end marotte.EntryJobEnded
+			if e.Kind == marotte.EntryKindJobEnded && json.Unmarshal(e.Payload, &end) == nil {
+				ends[e.ID] = &end
+			}
+		}
+	}
+	return ends
+}
+
+// fillJobEnds fills each surviving job_ended from the replay's row for the same job, whichever turns the two were filed
+// in: the live end lands in the turn it arrived in, KAS's where it persisted the notice. Reports whether one changed.
+func fillJobEnds(turns []mergedTurn, ends map[string]*marotte.EntryJobEnded) bool {
+	changed := false
+	for i := range turns {
+		if turns[i].Reverted {
+			continue
+		}
+		for k := range turns[i].Entries {
+			e := &turns[i].Entries[k]
+			src := ends[e.ID]
+			var end marotte.EntryJobEnded
+			if e.Kind != marotte.EntryKindJobEnded || src == nil || json.Unmarshal(e.Payload, &end) != nil {
+				continue
+			}
+			before := end
+			end.FillFrom(src)
+			if end != before {
+				setPayload(e, end)
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+// replayFillsJobEnd reports whether the replay knows a fact a surviving recorded job_ended lacks, which no record
+// signal raises: a live end filed from the notice alone has no output or card.
+func replayFillsJobEnd(record []recordTurn, projected []translate.ProjectedTurn, sid string) bool {
+	_, projPartner := pairTurns(record, projected, sid)
+	ends := projectedJobEnds(projected, ownedElsewhere(record, projected, projPartner, sid))
+	if len(ends) == 0 {
+		return false
+	}
+	turns := make([]mergedTurn, 0, len(record))
+	for i := range record {
+		turns = append(turns, keptTurn(&record[i]))
+	}
+	return fillJobEnds(turns, ends)
+}
+
+// headAnchor is projectedAnchors' bucket for the turns that go ahead of every record turn.
+const headAnchor = -1
+
+// projectedAnchors buckets each unpaired projected turn not dropped under the record turn it follows, and answers each
+// one's anchor.
+func projectedAnchors(record []recordTurn, projected []translate.ProjectedTurn, projPartner map[int]int, dropped map[int]bool, recorded map[string]int) (buckets map[int][]int, anchors []int) {
+	buckets = make(map[int][]int, len(projected))
+	anchors = make([]int, len(projected))
+	anchor := headAnchor
 	for j := range projected {
 		if rec, paired := projPartner[j]; paired {
 			anchor = rec
 			continue
 		}
+		if dropped[j] {
+			continue
+		}
+		anchor = max(anchor, hookAnchor(projected[j].HooksBefore, recorded, record))
+		anchors[j] = anchor
 		buckets[anchor] = append(buckets[anchor], j)
 	}
-	out := make([]mergedTurn, 0, len(record)+len(projected))
-	insert := func(j int) {
-		if turn, ok := insertedTurn(&projected[j], carried); ok {
-			out = append(out, turn)
-			changed = true
-		}
-	}
-	for _, j := range buckets[head] {
-		insert(j)
-	}
-	for i := range record {
-		if j, paired := recPartner[i]; paired {
-			turn, moved := mergeTurn(&record[i], &projected[j], carried)
-			out = append(out, turn)
-			changed = changed || moved
-		} else {
-			out = append(out, keptTurn(&record[i]))
-		}
-		for _, j := range buckets[i] {
-			insert(j)
-		}
-	}
-	moved := renumber(out)
-	filled := fillTimestamps(out)
-	return out, moved || filled || changed
+	return buckets, anchors
 }
 
 // fillTimestamps gives each turn row with no timestamp one from its place in the merged log: a turn_open its own
@@ -174,7 +276,8 @@ func (f *tsFill) entry(e *marotte.Entry, turn []marotte.Entry) {
 // carriedSteerKeys is every steer row key a record prompt or steer names in Resends, in any turn:
 // that carrier holds the row's words under no entry of the key's own, while KAS replays the row
 // at its send position. A recorded job_ended's id is one too: the live end is filed where it
-// arrived, while KAS replays its notice where it persisted the row, often another turn.
+// arrived, while KAS replays its notice where it persisted the row, often another turn. So is a
+// recorded hook card's: KAS replays a blocked prompt's UserPromptSubmit hook in the next turn.
 func carriedSteerKeys(record []recordTurn) map[string]struct{} {
 	keys := make(map[string]struct{})
 	for i := range record {
@@ -193,6 +296,10 @@ func carriedSteerIDs(e *marotte.Entry) []string {
 	switch e.Kind {
 	case marotte.EntryKindJobEnded:
 		return []string{e.ID}
+	case marotte.EntryKindToolCall:
+		if hookCard(e) {
+			return []string{e.ID}
+		}
 	case marotte.EntryKindSteer:
 		var steer marotte.EntrySteer
 		if json.Unmarshal(e.Payload, &steer) != nil {
@@ -208,11 +315,19 @@ func carriedSteerIDs(e *marotte.Entry) []string {
 }
 
 func carriedSteer(e *marotte.Entry, carried map[string]struct{}) bool {
-	if e.Kind != marotte.EntryKindSteer && e.Kind != marotte.EntryKindJobEnded {
+	if e.Kind != marotte.EntryKindSteer && e.Kind != marotte.EntryKindJobEnded && !hookCard(e) {
 		return false
 	}
 	_, ok := carried[e.ID]
 	return ok
+}
+
+func hookCard(e *marotte.Entry) bool {
+	if e.Kind != marotte.EntryKindToolCall {
+		return false
+	}
+	var call marotte.EntryToolCall
+	return json.Unmarshal(e.Payload, &call) == nil && call.Kind == marotte.ToolKindHook
 }
 
 // swapRequest is one merge swap's inputs, as a struct so the call site names every value.
@@ -233,17 +348,24 @@ type swapRequest struct {
 
 // swapMerged runs the merge's two gates and, on passing both, makes the merged transcript the
 // log. Gate 1 is the log's own reconcile predicate (synthesized closer, empty-text steer,
-// unbound session). Gate 2 is the newest turn_revert's id, so a replay predating a rewind
-// cannot hand reverted turns back. A failed gate changes nothing; a revert under it Warns.
+// unbound session), a wake fact only the replay holds, or a job end fact the replay holds and the record lacks; opened
+// by the replay's facts alone, it merges only those (mergeScoped). Gate 2 is the newest turn_revert's id, so a
+// replay predating a rewind cannot hand reverted turns back. A failed gate changes nothing; a revert under it Warns.
 func swapMerged(ctx context.Context, s *swapRequest) (bool, error) {
 	header, err := s.Header.Read(ctx)
 	if err != nil {
 		return false, err
 	}
+	var facts *wakeFacts
 	if !s.Log.NeedsReconcile() {
-		slog.Debug("entry merge: projection discarded, the record holds no evidence of loss",
-			"projected_turns", len(s.Projected))
-		return false, nil
+		_, projPartner := pairTurns(s.Record, s.Projected, s.SessionID)
+		replayed := replayWakeFacts(s.Record, s.Projected, projPartner)
+		if !replayed.any() && !replayFillsJobEnd(s.Record, s.Projected, s.SessionID) {
+			slog.Debug("entry merge: projection discarded, the record holds no evidence of loss",
+				"projected_turns", len(s.Projected))
+			return false, nil
+		}
+		facts = &replayed
 	}
 	if newest, _ := s.Log.NewestRevert(); newest != s.Snapshot {
 		slog.Warn("entry merge: projection discarded, a revert landed while the replay was in flight",
@@ -252,7 +374,7 @@ func swapMerged(ctx context.Context, s *swapRequest) (bool, error) {
 	}
 	// Read off the predicate that decided gate 1, so the records clear exactly what it answered.
 	turns, session := s.Log.ReconcileTargets()
-	merged, changed := mergeEntries(s.Record, s.Projected, s.SessionID)
+	merged, changed := mergeScoped(s.Record, s.Projected, s.SessionID, facts)
 	if !changed {
 		// Nothing to add: the clearing records are the whole write, or every resume re-runs the merge.
 		// Nothing is broadcast; no client's transcript moved.
@@ -272,6 +394,193 @@ func swapMerged(ctx context.Context, s *swapRequest) (bool, error) {
 		return true, err
 	}
 	return true, nil
+}
+
+// wakeFacts is the replay's own evidence of loss, which no record signal raises, by projected turn index: an
+// agent-initiated turn KAS ran with no marotte attached, or the check-in a live wake recorded as a job end.
+type wakeFacts struct {
+	// corrected is each paired wake turn whose record turn holds no turn_wake, or holds the job end it names a check-in.
+	corrected map[int]bool
+	// inserted is each unpaired wake turn with a KAS turn id or stable content id, none of which the record (reverted
+	// turns included) holds; one sharing an id is a pairing miss, and inserting it would duplicate the turn. A minted
+	// say id proves nothing: each load mints another.
+	inserted map[int]bool
+}
+
+func (w wakeFacts) any() bool { return len(w.corrected) > 0 || len(w.inserted) > 0 }
+
+// unproven is dropped plus, on a non-nil w, each of n projected turns w proves no fact of.
+func (w *wakeFacts) unproven(dropped map[int]bool, projPartner map[int]int, n int) map[int]bool {
+	if w == nil {
+		return dropped
+	}
+	out := maps.Clone(dropped)
+	for j := range n {
+		if _, paired := projPartner[j]; paired && !w.corrected[j] || !paired && !w.inserted[j] {
+			out[j] = true
+		}
+	}
+	return out
+}
+
+// unplanned is skipped plus, on a non-nil w, each corrected turn, whose hook cards w proves nothing of.
+func (w *wakeFacts) unplanned(skipped map[int]bool) map[int]bool {
+	if w == nil {
+		return skipped
+	}
+	out := maps.Clone(skipped)
+	for j := range w.corrected {
+		out[j] = true
+	}
+	return out
+}
+
+func replayWakeFacts(record []recordTurn, projected []translate.ProjectedTurn, projPartner map[int]int) wakeFacts {
+	facts := wakeFacts{corrected: map[int]bool{}, inserted: map[int]bool{}}
+	var held map[string]struct{}
+	for j := range projected {
+		if !holdsKind(projected[j].Entries, marotte.EntryKindTurnWake) {
+			continue
+		}
+		if i, paired := projPartner[j]; paired {
+			rec, recorded := turnWakeOf(record[i].Entries)
+			replayed, main := turnWakeOf(projected[j].Entries)
+			if main && (!recorded || rec.Reason == marotte.WakeReasonJobEnded && replayed.Reason == marotte.WakeReasonJobCheckIn) {
+				facts.corrected[j] = true
+			}
+			continue
+		}
+		if held == nil {
+			held = recordedIDs(record, func(*recordTurn) bool { return true })
+		}
+		if unrecordedTurn(&projected[j], held) {
+			facts.inserted[j] = true
+		}
+	}
+	return facts
+}
+
+// proven is a paired turn's rows the merge may write: all of them on a nil w, else its main-lane turn_wake alone, the
+// one row a corrected wake proves.
+func (w *wakeFacts) proven(proj *translate.ProjectedTurn) *translate.ProjectedTurn {
+	if w == nil {
+		return proj
+	}
+	i := slices.IndexFunc(proj.Entries, func(e marotte.Entry) bool {
+		return e.Kind == marotte.EntryKindTurnWake && e.Lane == ""
+	})
+	return &translate.ProjectedTurn{Entries: proj.Entries[i : i+1], Tag: proj.Tag}
+}
+
+// recordedIDs is every id the record turns include admits hold that a replay can name: entry ids, say ids and KAS
+// turn ids.
+func recordedIDs(record []recordTurn, include func(*recordTurn) bool) map[string]struct{} {
+	held := make(map[string]struct{})
+	for i := range record {
+		if !include(&record[i]) {
+			continue
+		}
+		for k := range record[i].Entries {
+			e := &record[i].Entries[k]
+			held[e.ID] = struct{}{}
+			held[marotte.SayIDOf(e.ID)] = struct{}{}
+		}
+		if open, ok := turnOpenOf(record[i].Entries); ok && open.KASTurnID != "" {
+			held[open.KASTurnID] = struct{}{}
+		}
+	}
+	return held
+}
+
+// turnWakeOf is a turn's main-lane turn_wake, the one mergeTurn pairs.
+func turnWakeOf(entries []marotte.Entry) (marotte.EntryTurnWake, bool) {
+	for i := range entries {
+		if entries[i].Kind != marotte.EntryKindTurnWake || entries[i].Lane != "" {
+			continue
+		}
+		var w marotte.EntryTurnWake
+		return w, json.Unmarshal(entries[i].Payload, &w) == nil
+	}
+	return marotte.EntryTurnWake{}, false
+}
+
+// unrecordedTurn reports whether a projected turn carries a KAS id and the record holds none of its ids.
+func unrecordedTurn(proj *translate.ProjectedTurn, held map[string]struct{}) bool {
+	shares, evidence := heldContent(proj, held)
+	return evidence && !shares
+}
+
+// ownedElsewhere is each unpaired projected turn the record already holds under another turn, never inserted: one
+// sharing a stable id with a surviving record turn pairOnOwner could not pair is a duplicate, and one a reverted turn owns (by tag, KAS turn
+// id, prompt id or a stable id) was rewound, which a replay taken after the rewind still holds.
+func ownedElsewhere(record []recordTurn, projected []translate.ProjectedTurn, projPartner map[int]int, sid string) map[int]bool {
+	surviving := recordedIDs(record, func(r *recordTurn) bool { return !r.Reverted })
+	reverted := recordedIDs(record, func(r *recordTurn) bool { return r.Reverted })
+	for i := range record {
+		if record[i].Reverted {
+			reverted[record[i].Entries[0].Turn] = struct{}{}
+			reverted[boundPromptID(record[i].Entries, sid)] = struct{}{}
+		}
+	}
+	delete(reverted, "")
+	keys := projectedTurnKeys(projected)
+	dropped := make(map[int]bool)
+	for j := range projected {
+		if _, paired := projPartner[j]; paired {
+			continue
+		}
+		_, byTag := reverted[keys[j].tag]
+		_, byPrompt := reverted[keys[j].prompt]
+		inSurviving, _ := heldContent(&projected[j], surviving)
+		inReverted, _ := heldContent(&projected[j], reverted)
+		if byTag || byPrompt || inSurviving || inReverted {
+			dropped[j] = true
+		}
+	}
+	return dropped
+}
+
+// heldContent reports whether held names a projected turn's KAS turn id or one of its issued content ids, and whether
+// the turn carries an id KAS issued at all.
+func heldContent(proj *translate.ProjectedTurn, held map[string]struct{}) (shares, evidence bool) {
+	if open, ok := turnOpenOf(proj.Entries); ok && open.KASTurnID != "" {
+		if _, found := held[open.KASTurnID]; found {
+			return true, true
+		}
+		evidence = true
+	}
+	for _, id := range issuedContentIDs(proj) {
+		if _, found := held[id]; found {
+			return true, true
+		}
+		evidence = true
+	}
+	return false, evidence
+}
+
+// issuedContentIDs is a projected turn's text, thinking and tool_call ids the projection did not mint, a say's by
+// SayIDOf. Steering boxes and hook cards are skipped as in firstContentKey.
+func issuedContentIDs(proj *translate.ProjectedTurn) []string {
+	var ids []string
+	for i := range proj.Entries {
+		e := &proj.Entries[i]
+		var id string
+		switch e.Kind {
+		case marotte.EntryKindText, marotte.EntryKindThinking:
+			id = marotte.SayIDOf(e.ID)
+		case marotte.EntryKindToolCall:
+			if marotte.IsSteeringCallID(e.ID) || hookCard(e) {
+				continue
+			}
+			id = e.ID
+		default:
+			continue
+		}
+		if !proj.Minted[id] {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // A failure is returned: swallowing it recreates the loop.
@@ -438,7 +747,47 @@ func pairTurns(record []recordTurn, projected []translate.ProjectedTurn, sid str
 	pairOnKey(recKeys, projKeys, recPartner, projPartner, func(k turnKeys) string { return k.kasTurn })
 	pairOnKey(recKeys, projKeys, recPartner, projPartner, func(k turnKeys) string { return k.prompt })
 	pairOnKey(recKeys, projKeys, recPartner, projPartner, func(k turnKeys) string { return k.content })
+	pairOnOwner(record, projected, recPartner, projPartner)
 	return recPartner, projPartner
+}
+
+// pairOnOwner pairs each turn still unpaired whose KAS-issued content ids the record holds under one surviving
+// unpaired turn and no other: KAS's first content can be a say the record lost, which rule two misses. A turn naming
+// a reverted, an already paired or a second record turn stays unpaired for ownedElsewhere.
+func pairOnOwner(record []recordTurn, projected []translate.ProjectedTurn, recPartner, projPartner map[int]int) {
+	owners := make(map[string][]int)
+	for i := range record {
+		for id := range recordedIDs(record[i:i+1], func(*recordTurn) bool { return true }) {
+			owners[id] = append(owners[id], i)
+		}
+	}
+	for j := range projected {
+		if _, paired := projPartner[j]; paired {
+			continue
+		}
+		owner, ok := soleOwner(&projected[j], owners)
+		if !ok || record[owner].Reverted {
+			continue
+		}
+		if _, taken := recPartner[owner]; !taken {
+			recPartner[owner], projPartner[j] = j, owner
+		}
+	}
+}
+
+// soleOwner is the one record turn owners names for any of a projected turn's issued content ids, false when none or
+// two do.
+func soleOwner(proj *translate.ProjectedTurn, owners map[string][]int) (int, bool) {
+	owner := -1
+	for _, id := range issuedContentIDs(proj) {
+		for _, i := range owners[id] {
+			if owner >= 0 && owner != i {
+				return 0, false
+			}
+			owner = i
+		}
+	}
+	return owner, owner >= 0
 }
 
 func recordTurnKeys(record []recordTurn, sid string) []turnKeys {
@@ -474,7 +823,7 @@ func projectedTurnKeys(projected []translate.ProjectedTurn) []turnKeys {
 	return keys
 }
 
-// A duplicate projected key pairs only the first; inserting is the recoverable answer.
+// A duplicate projected key pairs only the first; ownedElsewhere decides whether the repeat is inserted.
 func pairOnKey(recKeys, projKeys []turnKeys, recPartner, projPartner map[int]int, key func(turnKeys) string) {
 	byKey := firstByKey(projKeys, key)
 	for i := range recKeys {
@@ -532,14 +881,15 @@ func boundPromptID(entries []marotte.Entry, sid string) string {
 }
 
 // firstContentKey is rule two's key: the first content id with a say's `#k` suffix removed. A
-// steering box is skipped: each side mints its id.
+// steering box is skipped: each side mints its id. So is a hook card: KAS replays a blocked
+// attempt's UserPromptSubmit hook inside the next accepted turn, so its id names no one turn.
 func firstContentKey(entries []marotte.Entry) string {
 	for i := range entries {
 		switch entries[i].Kind {
 		case marotte.EntryKindText, marotte.EntryKindThinking:
 			return marotte.SayIDOf(entries[i].ID)
 		case marotte.EntryKindToolCall:
-			if marotte.IsSteeringCallID(entries[i].ID) {
+			if marotte.IsSteeringCallID(entries[i].ID) || hookCard(&entries[i]) {
 				continue
 			}
 			return entries[i].ID
@@ -657,9 +1007,10 @@ type recordEntryIndex struct {
 	notices map[marotte.EntryKind][]int
 	// steering is every steering box in seq order, paired by ordinal for the same reason.
 	steering []int
-	// turnOpen and turnClose pair by kind: their ids are minted differently on each side.
+	// turnOpen, turnClose and turnWake pair by kind: their ids are minted differently on each side.
 	turnOpen  int
 	turnClose int
+	turnWake  int
 }
 
 // workflowMessageIndex is the record's workflow messages, whose KAS id never reached this process
@@ -679,6 +1030,7 @@ func indexRecordEntries(entries []marotte.Entry) recordEntryIndex {
 		messages:  &workflowMessageIndex{byWords: map[workflowMessageKey][]int{}, deliveredAs: map[string]string{}},
 		turnOpen:  -1,
 		turnClose: -1,
+		turnWake:  -1,
 	}
 	for i := range entries {
 		idx.add(&entries[i], i)
@@ -700,18 +1052,14 @@ func (idx *recordEntryIndex) add(e *marotte.Entry, i int) {
 		if idx.turnClose < 0 {
 			idx.turnClose = i
 		}
+	case marotte.EntryKindTurnWake:
+		if idx.turnWake < 0 && e.Lane == "" {
+			idx.turnWake = i
+		}
 	case marotte.EntryKindModelRouted, marotte.EntryKindModelFallback:
 		idx.notices[e.Kind] = append(idx.notices[e.Kind], i)
 	case marotte.EntryKindToolCall:
-		if marotte.IsSteeringCallID(e.ID) {
-			idx.steering = append(idx.steering, i)
-		}
-		var c struct {
-			TerminalID string `json:"terminal_id"`
-		}
-		if json.Unmarshal(e.Payload, &c) == nil && c.TerminalID != "" {
-			idx.ran[e.ID] = true
-		}
+		idx.addCall(e, i)
 	case marotte.EntryKindToolRan:
 		idx.ran[marotte.ToolCallIDOfRan(e.ID)] = true
 	case marotte.EntryKindSteer, marotte.EntryKindSteerDelivered:
@@ -719,6 +1067,19 @@ func (idx *recordEntryIndex) add(e *marotte.Entry, i int) {
 	case marotte.EntryKindText, marotte.EntryKindThinking:
 		say := marotte.SayIDOf(e.ID)
 		idx.bySay[say] = append(idx.bySay[say], i)
+	}
+}
+
+// addCall indexes a steering box by ordinal and a create carrying a terminal id as its call's ran evidence.
+func (idx *recordEntryIndex) addCall(e *marotte.Entry, i int) {
+	if marotte.IsSteeringCallID(e.ID) {
+		idx.steering = append(idx.steering, i)
+	}
+	var c struct {
+		TerminalID string `json:"terminal_id"`
+	}
+	if json.Unmarshal(e.Payload, &c) == nil && c.TerminalID != "" {
+		idx.ran[e.ID] = true
 	}
 }
 
@@ -790,25 +1151,13 @@ func mergeTurn(rec *recordTurn, proj *translate.ProjectedTurn, carried map[strin
 	idx := indexRecordEntries(rec.Entries)
 	pairing := pairEntries(rec.Entries, proj.Entries, &idx)
 
-	// Consecutive projected-only entries off one predecessor are emitted in KAS order.
-	head := max(idx.turnOpen, 0)
-	queued := make(map[int][]int, len(proj.Entries))
 	unioned := make(map[int]int, len(rec.Entries))
-	after := head
-	for j := range proj.Entries {
-		if g := pairing[j].group; len(g) > 0 {
-			for _, i := range g {
-				unioned[i] = j
-			}
-			// A say's position is its last segment, so a following entry lands after all of it.
-			after = g[len(g)-1]
-			continue
+	for j := range pairing {
+		for _, i := range pairing[j].group {
+			unioned[i] = j
 		}
-		if carriedSteer(&proj.Entries[j], carried) {
-			continue
-		}
-		queued[after] = append(queued[after], j)
 	}
+	queued := queueUnpaired(rec.Entries, proj.Entries, &idx, pairing, unioned, carried)
 	warnUnpairedCompactions(turn, rec.Entries, proj.Entries, unioned, pairing)
 
 	changed := false
@@ -831,6 +1180,92 @@ func mergeTurn(rec *recordTurn, proj *translate.ProjectedTurn, carried map[strin
 		changed = true
 	}
 	return mergedTurn{Entries: out, Reverted: rec.Reverted}, changed
+}
+
+// queueUnpaired answers, per record slot, the unpaired projected entries emitted after it, in KAS order.
+func queueUnpaired(rec, proj []marotte.Entry, idx *recordEntryIndex, pairing []entryPairing, unioned map[int]int,
+	carried map[string]struct{},
+) map[int][]int {
+	queued := make(map[int][]int, len(proj))
+	following := followingTwins(pairing)
+	head := turnHead(rec, idx.turnOpen, unioned)
+	after := head
+	var preceding []int // the record indexes of the twins KAS replayed so far, ascending
+	nearest := -1
+	closed := false
+	for j := range proj {
+		closed = closed || proj[j].Kind == marotte.EntryKindTurnClose
+		if g := pairing[j].group; len(g) > 0 {
+			// A say's position is its last segment, so a following entry lands after all of it.
+			last := g[len(g)-1]
+			nearest = last
+			at, _ := slices.BinarySearch(preceding, last)
+			preceding = slices.Insert(preceding, at, last)
+			// The latest twin, not the nearest: the record can hold two of KAS's entries in the other order. A twin
+			// the record filed after its closer (a job end that outlived the turn) is outside the slots of what KAS
+			// held inside it.
+			if closed || idx.turnClose < 0 || last < idx.turnClose {
+				after = max(after, last)
+			}
+			continue
+		}
+		if carriedSteer(&proj[j], carried) {
+			continue
+		}
+		slot := boundedSlot(preceding, nearest, following[j], after, head)
+		queued[slot] = append(queued[slot], j)
+	}
+	return queued
+}
+
+// boundedSlot answers the slot of an unpaired entry. When the twins KAS replayed right before and right after it are
+// in record order, they bound it: it goes after the latest twin KAS replayed before it inside that interval, so a twin
+// replayed out of record order elsewhere never pushes it past the following one. Otherwise the record holds the two
+// neighbours in the other order (a job result it sealed after the turn's text), and the slot is after. The opening
+// metadata the live path wrote after turn_open still comes first.
+func boundedSlot(preceding []int, nearest, following, after, head int) int {
+	if nearest < 0 || following < nearest || after < following {
+		return after
+	}
+	at, _ := slices.BinarySearch(preceding, following)
+	return max(preceding[at-1], head)
+}
+
+// followingTwins answers, per projected entry, the first record index of the nearest later projected entry with a
+// twin, or -1 when none follows.
+func followingTwins(pairing []entryPairing) []int {
+	following := make([]int, len(pairing))
+	next := -1
+	for j := len(pairing) - 1; j >= 0; j-- {
+		following[j] = next
+		if g := pairing[j].group; len(g) > 0 {
+			next = g[0]
+		}
+	}
+	return following
+}
+
+// turnHead is the slot for what KAS replayed ahead of every entry the record shares with it: after turn_open and
+// the unshared opening metadata the live path writes as the turn opens, never past a row the turn's work wrote (a
+// wake's settlement follows its wake).
+func turnHead(entries []marotte.Entry, open int, unioned map[int]int) int {
+	head := max(open, 0)
+	for head+1 < len(entries) && openingMetadata(entries[head+1].Kind) {
+		if _, shared := unioned[head+1]; shared {
+			break
+		}
+		head++
+	}
+	return head
+}
+
+func openingMetadata(kind marotte.EntryKind) bool {
+	switch kind {
+	case marotte.EntryKindTurnBind, marotte.EntryKindTurnWake, marotte.EntryKindModelSwitched,
+		marotte.EntryKindModeSwitched, marotte.EntryKindProfileSwitched:
+		return true
+	}
+	return false
 }
 
 // watchedEnd reports whether the record's closer is the live process's own, not the store's
@@ -864,6 +1299,8 @@ func pairEntries(rec, proj []marotte.Entry, idx *recordEntryIndex) []entryPairin
 			c.claim(j, idx.turnOpen)
 		case marotte.EntryKindTurnClose:
 			c.claim(j, idx.turnClose)
+		case marotte.EntryKindTurnWake:
+			c.claim(j, idx.turnWake)
 		case marotte.EntryKindText, marotte.EntryKindThinking:
 			c.claim(j, idx.bySay[marotte.SayIDOf(e.ID)]...)
 		case marotte.EntryKindSteer:
@@ -1007,9 +1444,24 @@ func unionEntry(rec, proj *marotte.Entry, excess string, watched, ran bool) maro
 		unionCompaction(&out, proj)
 	case marotte.EntryKindTurnClose:
 		unionTurnClose(&out, proj)
+	case marotte.EntryKindTurnWake:
+		unionTurnWake(&out, proj)
 	}
 	// Every other kind: the projection adds nothing.
 	return out
+}
+
+// unionTurnWake takes the replay's check-in over a live job end: the live path names a check-in only when this
+// process saw its row before the wake.
+func unionTurnWake(out, proj *marotte.Entry) {
+	var rec, replayed marotte.EntryTurnWake
+	if json.Unmarshal(out.Payload, &rec) != nil || json.Unmarshal(proj.Payload, &replayed) != nil {
+		return
+	}
+	if rec.Reason == marotte.WakeReasonJobEnded && replayed.Reason == marotte.WakeReasonJobCheckIn {
+		rec.Reason = marotte.WakeReasonJobCheckIn
+		setPayload(out, rec)
+	}
 }
 
 func unionSay(out *marotte.Entry, excess string) {

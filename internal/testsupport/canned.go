@@ -3,7 +3,9 @@ package testsupport
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -109,6 +111,9 @@ func ReadsBackAs(body json.RawMessage, ptr any) error {
 	if err := dec.Decode(ptr); err != nil {
 		return fmt.Errorf("does not read as %T: %w", ptr, err)
 	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("holds data after the value, and the route answers with one %T", ptr)
+	}
 	again, err := json.Marshal(ptr)
 	if err != nil {
 		return fmt.Errorf("re-encoding %T: %w", ptr, err)
@@ -133,6 +138,9 @@ func sameJSON(a, b []byte) (bool, error) {
 		dec.UseNumber()
 		if err := dec.Decode(p.v); err != nil {
 			return false, fmt.Errorf("comparing JSON: %w", err)
+		}
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return false, errors.New("comparing JSON: data after the value")
 		}
 	}
 	return reflect.DeepEqual(x, y), nil

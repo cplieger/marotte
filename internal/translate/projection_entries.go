@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cplieger/go/textsafe"
@@ -22,9 +23,21 @@ import (
 // unassigned (the merge assigns positions). The merge's rule-one key is the turn_open prompt
 // id: KAS's record id for the opening user row.
 type ProjectedTurn struct {
+	// Minted are the say ids the projection made up for id-less deltas: no evidence that KAS holds the turn.
+	Minted map[string]bool
 	// Tag is the userMessageTag its turn_start echoed: the marotte turn id a chat prompt sent. Never persisted.
 	Tag     string
 	Entries []marotte.Entry
+	// HooksBefore are the hook cards in Entries that KAS replayed ahead of this turn's open, after the turn before
+	// closed; HooksAfter, on the last turn only, those it replayed after this turn closed. KAS files a blocked prompt's
+	// UserPromptSubmit hooks there, so a card in either may be another attempt's.
+	HooksBefore, HooksAfter []ReplayedHook
+}
+
+// ReplayedHook is one hook card a projection filed: its entry id and the hook definition that ran (KAS hookId).
+type ReplayedHook struct {
+	CardID string
+	HookID string
 }
 
 // boundaryRecovered is a replayed bracket's boundarySource when KAS synthesized it because its
@@ -74,6 +87,8 @@ type projectedFacts struct {
 // concurrent use; one belongs to one in-flight `session/load`.
 type EntryProjection struct {
 	newID func() string
+	// hookTriggers names a replayed hook card's trigger as its live operation's; nil names none.
+	hookTriggers observedHookTriggers
 	// prompt is the user row the next turn opens with, and its ID is the merge's
 	// rule-one key.
 	prompt *marotte.EntryPrompt
@@ -84,8 +99,10 @@ type EntryProjection struct {
 	// carry is the marker filter's withheld tail per lane, carrySay the say it belongs to.
 	carry    map[string]string
 	carrySay map[string]string
-	// minted holds the say ids sayIDFor made up for id-less deltas.
+	// minted holds the say ids sayIDFor made up for id-less deltas, the newest turn's ProjectedTurn.Minted.
 	minted map[string]bool
+	// kasSays counts the say ids minted per KAS turn id across the replay, so two turns under one id never share one.
+	kasSays map[string]int
 	// calls maps each tool_call the turn filed to the lane its result belongs in, fixed at the create frame.
 	calls map[string]string
 	// callTools is each unsettled call's tool, which its hook refusal's intercept must name, and whether any frame
@@ -101,8 +118,10 @@ type EntryProjection struct {
 	jobCalls map[string]*marotte.BackgroundJob
 	// jobCards maps every job the replay saw to its tool call, across turns, so a notice names its card.
 	jobCards map[string]string
-	// kasTurns maps each KAS turn id a bracket opened to its projected turn, which a tool frame naming it files in.
-	kasTurns map[string]string
+	// jobEnds are the ends replayed results carried and no row has filed yet, by job ID, each with the result's
+	// output tail; endsFiled is every job whose row was filed, so a job gets one row (Translator.fileJobEnd).
+	jobEnds   map[string]*marotte.EntryJobEnded
+	endsFiled map[string]bool
 	// laneOpen is the say each lane is accumulating, so an id-less delta extends it; cleared when
 	// another kind seals the lane.
 	laneOpen map[string]laneSay
@@ -113,6 +132,12 @@ type EntryProjection struct {
 	cur []marotte.Entry
 	// heldSteering is the steering sets replayed between turns, for the next turn to open with.
 	heldSteering []heldSteering
+	// heldHooks are the hook cards replayed between turns: KAS records a UserPromptSubmit hook before the prompt's row.
+	heldHooks []heldHook
+	// hooksBefore and hooksAfter are the newest turn's ProjectedTurn fields.
+	hooksBefore, hooksAfter []ReplayedHook
+	// checkIns is the check-in rows no turn has opened over yet.
+	checkIns checkInQueue
 	// workDir is the workspace root a projected diff path is made relative to. A plain
 	// string keeps the projection dependency-free.
 	workDir string
@@ -120,8 +145,10 @@ type EntryProjection struct {
 	curID string
 	// curTag is the newest turn's ProjectedTurn.Tag.
 	curTag string
-	// curKAS is the newest turn's KAS turn id, "" until a bracket or a tool frame names it.
-	curKAS string
+	// curKASTurn is the newest turn's KAS turn id, from its bracket or, for a turn its content opened, that content's.
+	curKASTurn string
+	// contentKASTurn is the KAS turn the newest turn's first content named, which its bracket may not name.
+	contentKASTurn string
 	// lane is the lane the newest text or thinking delta arrived in, which is the
 	// ISSUER's lane for a subagent invocation: the lane whose text was open when the
 	// frame arrived.
@@ -145,9 +172,21 @@ type EntryProjection struct {
 	emptySummaries int
 	// closed reports that cur's close already ran, so a second turn_end appends no
 	// second turn_close — the merge requires one turn_open and one turn_close per turn.
-	closed      bool
+	closed bool
+	// ended is that a turn_end reached cur, a recovered one included, so later rows are between turns; closed also
+	// needs the outcome a recovered end lacks.
+	ended       bool
 	userSteer   bool
 	userPending bool
+	// chat files each agent-initiated turn's turn_wake and each job's job_ended row, as the live chat path does: a
+	// step's run log holds neither.
+	chat bool
+	// curCheckIn is that the newest turn opened over a check-in row (checkIns), which KAS wakes for next (its
+	// JobCheckIns), and woke that the newest turn's turn_wake is filed.
+	curCheckIn bool
+	woke       bool
+	// bracketed is that the newest turn's KAS turn id came from a bracket, so a turn_start naming it opens another turn.
+	bracketed bool
 }
 
 // NewEntryProjection returns an empty EntryProjection. newID mints unique ids for the bracket
@@ -155,16 +194,35 @@ type EntryProjection struct {
 func NewEntryProjection(newID func() string, workDir string) *EntryProjection {
 	return &EntryProjection{
 		newID: newID, workDir: workDir, compactAt: -1,
-		jobCards: map[string]string{}, kasTurns: map[string]string{}, callTools: map[string]callTool{}, heldCreates: map[string]*acpToolCallWire{}, ledger: marotte.NewSettlement(),
+		jobCards: map[string]string{}, kasSays: map[string]int{}, jobEnds: map[string]*marotte.EntryJobEnded{}, endsFiled: map[string]bool{},
+		callTools: map[string]callTool{}, heldCreates: map[string]*acpToolCallWire{}, ledger: marotte.NewSettlement(),
 	}
+}
+
+// observedHookTriggers answers the trigger a live hook operation was named under. A slot's definition can change
+// after its operation ran, so the current definitions never name a replayed card.
+type observedHookTriggers interface {
+	ObservedHookTrigger(operationID string) (trigger string, ok bool)
+}
+
+// WithHookTriggers names each replayed hook card's trigger from the trigger its live operation was named under.
+func (p *EntryProjection) WithHookTriggers(triggers observedHookTriggers) *EntryProjection {
+	p.hookTriggers = triggers
+	return p
+}
+
+// ForChat makes the projection read a chat's session: it files a turn_wake for each agent-initiated turn and a
+// job_ended row for each job end. A step's projection files neither.
+func (p *EntryProjection) ForChat() *EntryProjection {
+	p.chat = true
+	return p
 }
 
 func (p *EntryProjection) relPath(ref string) string {
 	return relPathIn(p.workDir, ref)
 }
 
-// Ingest folds one replayed session/update frame into the projection; unknown kinds, and
-// `hook_update` (record-only, no twin to pair on), are ignored.
+// Ingest folds one replayed session/update frame into the projection; unknown kinds are ignored.
 func (p *EntryProjection) Ingest(kind marotte.ACPUpdateKind, raw json.RawMessage) {
 	switch kind {
 	case marotte.ACPUpdateSessionInfo:
@@ -189,15 +247,17 @@ func (p *EntryProjection) Ingest(kind marotte.ACPUpdateKind, raw json.RawMessage
 // a caller appending cannot write into the projection's backing array. Idempotent:
 // every step below is a no-op once it has run.
 func (p *EntryProjection) Turns() []ProjectedTurn {
+	p.fileHeldEnds(0)
 	p.flushUser()
 	// A trailing prompt with no bracket is a turn the process never ran; it is kept because it
 	// carries rule one's key.
 	if p.prompt != nil {
 		p.openTurn()
 	}
-	if len(p.heldSteering) > 0 {
+	if len(p.heldSteering) > 0 || len(p.heldHooks) > 0 {
 		p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
 		p.drainSteering()
+		p.hooksAfter = p.drainHooks()
 	}
 	p.closeTurn()
 	p.sealCur()
@@ -215,14 +275,33 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 	}
 	// The wake it started reads it in its turn's header.
 	if isJobCheckIn(&c.Meta) {
+		p.checkIns.add(c.Meta.Kiro.MessageID)
 		return
 	}
 	if end, ok := jobNoticeOf(&c.Meta, c.Content.Text); ok {
+		// Live, a step's notice files nothing (HandleJobNotice).
+		if !p.chat {
+			return
+		}
+		// KAS appends a waking job end's row before its own wake: a check-in before it was never woken for.
+		// A buffered end (bufferOnly) wakes nothing.
+		if !c.Meta.Kiro.Notification.BufferOnly {
+			p.checkIns.drop()
+		}
 		end.ToolCallID = p.jobCards[end.JobID]
+		if p.endsFiled[end.JobID] {
+			p.fillFiledEnd(&end)
+			return
+		}
+		// Live, the result's end reaches marotte first, as a late update carrying the output the notice lacks.
+		if held := p.jobEnds[end.JobID]; held != nil {
+			held.FillFrom(&end)
+			end = *held
+		}
 		p.flushUser()
 		p.ensureTurn(marotte.TurnOpenNameEvent)
 		p.sealLanes()
-		p.appendEntry(marotte.EntryKindJobEnded, marotte.JobEndedID(end.JobID), "", replayTS(c.Meta.Kiro.Timestamp), end)
+		p.fileJobEnd(len(p.cur), &end, replayTS(c.Meta.Kiro.Timestamp))
 		return
 	}
 	// Without this, an empty steering-boundary row would hijack the following prompt's identity
@@ -296,7 +375,8 @@ func (p *EntryProjection) ingestAgentText(raw json.RawMessage, kind marotte.Entr
 		return
 	}
 	p.flushUser()
-	p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
+	p.ensureFrameTurn(c.Meta.Kiro.TurnID)
+	p.fileWake(&c.Meta)
 	lane := c.Meta.Kiro.AgentSubtaskID
 	p.lane = lane
 	// markRefusal's rule: the tagged chunk seals the lane and never becomes prose.
@@ -328,9 +408,59 @@ func (p *EntryProjection) ingestAgentText(raw json.RawMessage, kind marotte.Entr
 	p.extendSay(kind, sayID, lane, replayTS(c.Meta.Kiro.Timestamp), text)
 }
 
+// ensureFrameTurn opens the turn a content frame of KAS turn turnID lands in. Content naming another KAS turn than
+// an ended newest turn, or than a bracketless one, opens its own, so a late bracket for it is adopted (adoptBracket)
+// and the content never lands under the turn before it; an open bracket keeps its content. An ended turn whose
+// bracket and content named no KAS turn takes no named content.
+func (p *EntryProjection) ensureFrameTurn(turnID string) {
+	own := cmp.Or(p.curKASTurn, p.contentKASTurn)
+	switch {
+	case p.prompt != nil:
+		p.openTurn()
+	case p.cur == nil || (turnID != "" && turnID != own && (p.ended || (!p.bracketed && own != ""))):
+		p.openTurnAt(turnID, 0)
+		return
+	}
+	if p.ended || turnID == "" {
+		return
+	}
+	if p.contentKASTurn == "" {
+		p.contentKASTurn = turnID
+	}
+	if !p.bracketed && p.curKASTurn == "" {
+		p.stampKASTurn(turnID)
+	}
+}
+
+// stampKASTurn names the newest turn's KAS turn id on its turn_open, so every load of the replay pairs the turn by it.
+func (p *EntryProjection) stampKASTurn(kasTurn string) {
+	p.curKASTurn = kasTurn
+	var open marotte.EntryTurnOpen
+	if json.Unmarshal(p.cur[0].Payload, &open) != nil {
+		return
+	}
+	open.KASTurnID = kasTurn
+	p.rewritePayload(0, open)
+}
+
+// fileWake files the newest turn's turn_wake at its first agentInitiated frame, before the frame's content, as
+// Translator.recordWake does live; a job-end-wake over a check-in is the check-in's.
+func (p *EntryProjection) fileWake(meta *acpKiroMeta) {
+	if !p.chat || p.woke || !meta.Kiro.AgentInitiated {
+		return
+	}
+	p.woke = true
+	w := marotte.EntryTurnWake{Reason: meta.Kiro.AgentInitiatedReason.wakeReason()}
+	if w.Reason == marotte.WakeReasonJobEnded && p.curCheckIn {
+		w.Reason = marotte.WakeReasonJobCheckIn
+	}
+	p.sealLanes()
+	p.appendEntry(marotte.EntryKindTurnWake, p.newID(), "", p.frameTS(meta.Kiro.Timestamp), w)
+}
+
 // sayIDFor is the say a delta belongs to (`<uuid>-say`, or `<reasoningActionId>-say` for a
 // thought). An id-less frame extends the lane's current say of that kind; only a lane with
-// none mints one.
+// none mints one, derived from the turn's KAS turn id when it has one so that a reload mints the same id.
 func (p *EntryProjection) sayIDFor(kind marotte.EntryKind, lane, sayID string) string {
 	if sayID != "" {
 		return sayID
@@ -339,6 +469,10 @@ func (p *EntryProjection) sayIDFor(kind marotte.EntryKind, lane, sayID string) s
 		return held.id
 	}
 	id := p.newID()
+	if p.curKASTurn != "" {
+		id = p.curKASTurn + ":say-" + strconv.Itoa(p.kasSays[p.curKASTurn])
+		p.kasSays[p.curKASTurn]++
+	}
 	p.minted[id] = true
 	return id
 }
@@ -439,6 +573,8 @@ func (p *EntryProjection) ingestToolCall(raw json.RawMessage) {
 		p.heldCreates[tc.ToolCallID] = &tc
 		return
 	}
+	p.ensureFrameTurn(tc.Meta.Kiro.TurnID)
+	p.fileWake(&tc.Meta)
 	lane := tc.Meta.Kiro.AgentSubtaskID
 	subtask := ""
 	if tc.Meta.Kiro.Kind == subagentInvocationKind {
@@ -477,15 +613,15 @@ func (p *EntryProjection) enterTurn() {
 	}
 }
 
-// callTurn is the turn a frame for call id belongs to: the one kasTurn, the frame's KAS turn id, opened, else as the
-// live fold picks it, the newest knowing the call (marotte.Settlement.Owner), else the current one. ok is false for a
-// frame that files nothing: its named turn never held the call, or the call is final there and the frame repeats it.
+// callTurn is the turn a frame for call id belongs to: the newest turn named kasTurn, the frame's KAS turn id, else as
+// the live fold picks it, the newest knowing the call (marotte.Settlement.Owner), else the current one. ok is false for
+// a frame that files nothing: its named turn never held the call, or the call is final there and the frame repeats it.
 func (p *EntryProjection) callTurn(id, kasTurn string) (turn string, ok bool) {
-	turn, named := p.kasTurns[kasTurn]
-	if !named && kasTurn != "" && p.curID != "" && p.curKAS == "" {
+	turn, named := p.turnNamed(kasTurn)
+	if !named && kasTurn != "" && p.curID != "" && p.curKASTurn == "" {
 		// A prompt KAS bracketed with no turn_start opened the current turn under no id, so the frame names it.
-		turn, named, p.curKAS = p.curID, true, kasTurn
-		p.kasTurns[kasTurn] = turn
+		p.stampKASTurn(kasTurn)
+		turn, named = p.curID, true
 	}
 	if !named {
 		if _, held := p.heldCreates[id]; held {
@@ -506,6 +642,23 @@ func (p *EntryProjection) callTurn(id, kasTurn string) (turn string, ok bool) {
 	}
 	_, final, known := p.ledger.Owner(id, []string{turn})
 	return turn, !final && (known || turn == p.curID)
+}
+
+// turnNamed is the newest projected turn whose turn_open names KAS turn kasTurn.
+func (p *EntryProjection) turnNamed(kasTurn string) (string, bool) {
+	if kasTurn == "" {
+		return "", false
+	}
+	if p.curID != "" && p.curKASTurn == kasTurn {
+		return p.curID, true
+	}
+	for _, t := range slices.Backward(p.turns) {
+		var open marotte.EntryTurnOpen
+		if json.Unmarshal(t.Entries[0].Payload, &open) == nil && open.KASTurnID == kasTurn {
+			return t.Entries[0].Turn, true
+		}
+	}
+	return "", false
 }
 
 // fileRan files a progress frame's terminal for call id of turn as its tool_ran, as the live log does; with no turn
@@ -663,9 +816,7 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 		res.Input = tu.RawInput
 	}
 	res.Status, res.DelegateStop = delegateGrade(res.Status, tu.Meta.Kiro.StopReason, "")
-	if res.Job != nil {
-		p.jobCards[res.Job.ID] = tu.ToolCallID
-	}
+	p.noteResultJob(tu.ToolCallID, &res)
 	payload := &res
 	if turn == p.curID {
 		p.sealLane(lane)
@@ -674,6 +825,56 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 	if p.fileTool(turn, marotte.EntryKindToolResult, marotte.ToolResultID(tu.ToolCallID), lane,
 		p.frameTS(tu.Meta.Kiro.Timestamp), *payload) && turn == p.curID {
 		p.settleCall(tu.ToolCallID)
+	}
+}
+
+// noteResultJob maps a settled call's job to its card and holds the end the result carries for the job's row.
+func (p *EntryProjection) noteResultJob(callID string, res *marotte.EntryToolResult) {
+	if res.Job == nil {
+		return
+	}
+	p.jobCards[res.Job.ID] = callID
+	// A step's result keeps its end, and live no row follows it (jobEndOfCall).
+	if res.Job.End == nil || !p.chat {
+		return
+	}
+	end := &marotte.EntryJobEnded{JobID: res.Job.ID, ToolCallID: callID, Output: outputTail(res.Output), End: *res.Job.End}
+	if p.endsFiled[res.Job.ID] {
+		p.fillFiledEnd(end)
+		return
+	}
+	p.jobEnds[res.Job.ID] = end
+}
+
+// fillFiledEnd fills a job's filed end row, in whichever turn holds it, with what a later source knows: the notice
+// and the result each carry facts the other lacks, in either order.
+func (p *EntryProjection) fillFiledEnd(src *marotte.EntryJobEnded) {
+	id := marotte.JobEndedID(src.JobID)
+	fill := func(entries []marotte.Entry) bool {
+		at := slices.IndexFunc(entries, func(e marotte.Entry) bool { return e.Kind == marotte.EntryKindJobEnded && e.ID == id })
+		if at < 0 {
+			return false
+		}
+		var end marotte.EntryJobEnded
+		if json.Unmarshal(entries[at].Payload, &end) != nil {
+			return true
+		}
+		end.FillFrom(src)
+		raw, err := json.Marshal(end)
+		if err != nil {
+			slog.Warn("entry projection: could not marshal a filled job end", "job", src.JobID, "error", err)
+			return true
+		}
+		entries[at].Payload = raw
+		return true
+	}
+	if fill(p.cur) {
+		return
+	}
+	for _, turn := range slices.Backward(p.turns) {
+		if fill(turn.Entries) {
+			return
+		}
 	}
 }
 
@@ -708,12 +909,7 @@ func (p *EntryProjection) ingestInfo(raw json.RawMessage) {
 	}
 	switch u.Meta.Kiro.Kind {
 	case infoKindTurnStart:
-		// Close, THEN flush, THEN open: flushing first would attribute an old-bracket steer to the new turn.
-		p.closeTurn()
-		p.flushUser()
-		k := &u.Meta.Kiro
-		p.openTurnAt(cmp.Or(k.TurnID, k.ExecutionID), replayTS(k.Timestamp))
-		p.curTag = k.UserMessageTag
+		p.ingestTurnStart(&u.Meta.Kiro)
 	case infoKindTurnCompletion:
 		p.noteTurnMetering(u.Meta.Kiro.PromptTurnSummaries, u.Meta.Kiro.ElapsedTime)
 		k := &u.Meta.Kiro
@@ -731,13 +927,7 @@ func (p *EntryProjection) ingestInfo(raw json.RawMessage) {
 	case infoKindDisplayError:
 		p.noteDisplayError(u.Meta.Kiro.DisplayError)
 	case infoKindTurnEnd:
-		// The payload BEFORE the close, so closeTurn can stamp it; the close keys on the KIND. A recovered
-		// end concludes nothing, so the turn keeps the record's own unterminated closer (merge rule 4).
-		if u.Meta.Kiro.BoundarySource != boundaryRecovered {
-			p.noteTurnEnd(u.Meta.Kiro.TurnEnd)
-			p.facts.endTs = replayTS(u.Meta.Kiro.Timestamp)
-		}
-		p.closeTurn()
+		p.ingestTurnEnd(&u.Meta.Kiro)
 	case infoKindSeparator:
 		// No close: a separator inside a bracket lands the compaction inside the open turn. The seal
 		// runs here, where the compaction lands, so a released carry's say precedes it.
@@ -755,7 +945,93 @@ func (p *EntryProjection) ingestInfo(raw json.RawMessage) {
 			modelRoutedPayload(u.Meta.Kiro.Message))
 	case infoKindModelFallback, infoKindModelFallbackPromoted:
 		p.ingestModelFallback(&u.Meta.Kiro)
+	default:
+		if h := u.Meta.Kiro.Hook; h != nil && h.Status != hookStatusRunning {
+			p.ingestHook(h, u.Meta.Kiro.subtask())
+		}
 	}
+}
+
+// ingestTurnStart opens a bracket's turn. Close, THEN flush, THEN open: flushing first would attribute an old-bracket
+// steer to the new turn. A held end that ended before the bracket is filed in the turn it ended after.
+func (p *EntryProjection) ingestTurnStart(k *replayInfoKiro) {
+	kasTurn := cmp.Or(k.TurnID, k.ExecutionID)
+	ts := replayTS(k.Timestamp)
+	if p.adoptBracket(kasTurn, k.UserMessageTag, ts) {
+		return
+	}
+	p.closeTurn()
+	if ts != 0 {
+		p.fileHeldEnds(ts)
+	}
+	p.flushUser()
+	p.openTurnAt(kasTurn, ts)
+	p.curTag = k.UserMessageTag
+	p.bracketed = true
+}
+
+// adoptBracket makes a late turn_start the bracket of the open turn its content already opened under the same KAS turn
+// id, which keeps that turn's header and wake; an opener its content left undated takes the bracket's time.
+func (p *EntryProjection) adoptBracket(kasTurn, tag string, ts int64) bool {
+	if kasTurn == "" || p.cur == nil || p.ended || p.bracketed || p.prompt != nil || p.userPending || p.curKASTurn != kasTurn {
+		return false
+	}
+	p.stampKASTurn(kasTurn)
+	if p.cur[0].Ts == 0 {
+		p.cur[0].Ts = ts
+	}
+	p.curTag, p.bracketed = tag, true
+	return true
+}
+
+// ingestTurnEnd notes the payload BEFORE the close, so closeTurn can stamp it; the close keys on the KIND. A
+// recovered end concludes nothing, so the turn keeps the record's own unterminated closer (merge rule 4).
+func (p *EntryProjection) ingestTurnEnd(k *replayInfoKiro) {
+	if k.BoundarySource != boundaryRecovered {
+		p.noteTurnEnd(k.TurnEnd)
+		p.facts.endTs = replayTS(k.Timestamp)
+	}
+	p.ended = true
+	p.closeTurn()
+}
+
+// heldHook is one replayed hook card waiting for its turn.
+type heldHook struct {
+	lane   string
+	hookID string
+	call   marotte.EntryToolCall
+}
+
+// ingestHook files a hook's Hook fired card as the live path does (hookToolCall), in the open turn, else in the
+// next one to open.
+func (p *EntryProjection) ingestHook(h *hookUpdateBlock, lane string) {
+	var trigger string
+	if p.hookTriggers != nil {
+		trigger, _ = p.hookTriggers.ObservedHookTrigger(h.OperationID)
+	}
+	wire := hookToolCall(h, p.frameTS(""), p.workDir, trigger)
+	hook := heldHook{call: marotte.EntryToolCallOf(&wire), lane: lane, hookID: h.HookID}
+	if p.cur == nil || p.ended {
+		p.heldHooks = append(p.heldHooks, hook)
+		return
+	}
+	p.appendHook(&hook)
+}
+
+func (p *EntryProjection) appendHook(h *heldHook) {
+	p.sealLane(h.lane)
+	p.appendEntry(marotte.EntryKindToolCall, h.call.ID, h.lane, h.call.Ts, h.call)
+}
+
+func (p *EntryProjection) drainHooks() []ReplayedHook {
+	held := p.heldHooks
+	p.heldHooks = nil
+	filed := make([]ReplayedHook, 0, len(held))
+	for i := range held {
+		p.appendHook(&held[i])
+		filed = append(filed, ReplayedHook{CardID: held[i].call.ID, HookID: held[i].hookID})
+	}
+	return filed
 }
 
 // noteDisplayError keeps d as the open turn's engine error, unless it is an MCP connection error or carries no
@@ -863,7 +1139,7 @@ func (p *EntryProjection) openTurnAt(kasTurn string, bracketTs int64) {
 // `n` stays zero: the merged log numbers turns.
 func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *marotte.EntryPrompt, ts int64, kasTurn string) {
 	p.curID = p.newID()
-	p.curTag, p.curKAS = "", kasTurn
+	p.curTag = ""
 	p.cur = nil
 	p.sayAt = map[string]int{}
 	p.sayText = map[string]string{}
@@ -876,18 +1152,22 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	p.heldCreates = map[string]*acpToolCallWire{}
 	p.jobCalls = map[string]*marotte.BackgroundJob{}
 	p.lane = ""
-	p.closed = false
+	p.closed, p.ended = false, false
+	p.curKASTurn, p.contentKASTurn, p.bracketed = kasTurn, "", false
+	// A wake's turn binds the check-in at its first open, a bracket or its first content (KAS replays either first).
+	p.curCheckIn, p.woke = false, false
+	if source != marotte.TurnOpenNameEvent {
+		p.curCheckIn = p.checkIns.take()
+	}
 	p.compactAt = -1
 	p.facts = projectedFacts{}
-	if kasTurn != "" {
-		p.kasTurns[kasTurn] = p.curID
-	}
 	p.appendEntry(marotte.EntryKindTurnOpen, p.curID, "", ts, marotte.EntryTurnOpen{
 		Prompt:    prompt,
 		Source:    source,
 		KASTurnID: kasTurn,
 	})
 	p.drainSteering()
+	p.hooksBefore = p.drainHooks()
 }
 
 // closeTurn settles the newest turn and appends its turn_close when a turn_end reached it.
@@ -902,6 +1182,7 @@ func (p *EntryProjection) closeTurn() {
 		return
 	}
 	p.closed = true
+	p.sealJobEnds()
 	reason, kind := c.Reason, c.FailureKind
 	e := p.facts.engine
 	switch {
@@ -932,6 +1213,59 @@ func (p *EntryProjection) closeTurn() {
 	p.appendEntry(marotte.EntryKindTurnClose, p.newID(), "", p.facts.endTs, footer)
 }
 
+// sealJobEnds files the end of a job that ended inside the turn right after its result, as the live settle does
+// (jobEndOfCall). A call whose job ended after the turn's end gets the live close's result (turnlog.closedResult):
+// KAS rewrites the stored result when the job ends, and live that end is a row of its own, which the end's notice or
+// fileHeldEnds files here.
+func (p *EntryProjection) sealJobEnds() {
+	for i := 0; i < len(p.cur); i++ {
+		e := &p.cur[i]
+		if e.Kind != marotte.EntryKindToolResult {
+			continue
+		}
+		var res marotte.EntryToolResult
+		if json.Unmarshal(e.Payload, &res) != nil || res.Job == nil || res.Job.End == nil || p.jobEnds[res.Job.ID] == nil {
+			continue
+		}
+		if p.facts.endTs == 0 || replayTS(res.Job.End.EndedAt) <= p.facts.endTs {
+			// Another result naming the same job may hold its end: the row follows the result that carried it.
+			if held := p.jobEnds[res.Job.ID]; e.ID == marotte.ToolResultID(held.ToolCallID) {
+				p.fileJobEnd(i+1, held, e.Ts)
+				i++
+			}
+			continue
+		}
+		p.rewritePayload(i, marotte.EntryToolResult{
+			Title: res.Title, Kind: res.Kind, Status: marotte.ToolCompleted, Input: res.Input,
+			Interaction: res.Interaction, Job: &marotte.BackgroundJob{ID: res.Job.ID},
+		})
+	}
+}
+
+// fileHeldEnds files, after the newest turn's content, each held end that ended by `by` (every one when by is 0):
+// the jobs whose notice KAS did not replay before the next turn started, or at all.
+func (p *EntryProjection) fileHeldEnds(by int64) {
+	if p.cur == nil || len(p.jobEnds) == 0 {
+		return
+	}
+	held := slices.SortedFunc(maps.Values(p.jobEnds), func(a, b *marotte.EntryJobEnded) int {
+		return cmp.Or(cmp.Compare(replayTS(a.End.EndedAt), replayTS(b.End.EndedAt)), cmp.Compare(a.JobID, b.JobID))
+	})
+	for _, e := range held {
+		if ts := replayTS(e.End.EndedAt); by == 0 || ts <= by {
+			p.sealLanes()
+			p.fileJobEnd(len(p.cur), e, p.frameTS(e.End.EndedAt))
+		}
+	}
+}
+
+// fileJobEnd files a job's end row at `at` in the newest turn, its job's one row.
+func (p *EntryProjection) fileJobEnd(at int, e *marotte.EntryJobEnded, ts int64) {
+	p.endsFiled[e.JobID] = true
+	delete(p.jobEnds, e.JobID)
+	p.insertEntry(at, marotte.EntryKindJobEnded, marotte.JobEndedID(e.JobID), "", ts, *e)
+}
+
 // settle seals every lane's carry and aborts every tool call the replay never settled, which is what the live closer
 // does to a turn's open content: the abort is provisional, so the call's own later result still replaces it.
 func (p *EntryProjection) settle() {
@@ -947,10 +1281,13 @@ func (p *EntryProjection) sealCur() {
 	if p.cur == nil {
 		return
 	}
-	p.turns = append(p.turns, ProjectedTurn{Entries: p.cur, Tag: p.curTag})
+	p.turns = append(p.turns, ProjectedTurn{
+		Entries: p.cur, Tag: p.curTag, HooksBefore: p.hooksBefore, HooksAfter: p.hooksAfter, Minted: p.minted,
+	})
 	p.cur = nil
 	p.curID = ""
 	p.curTag = ""
+	p.hooksBefore, p.hooksAfter = nil, nil
 }
 
 func (p *EntryProjection) settleCall(id string) {

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/translate"
 )
 
 // fakeHookList answers _kiro/hooks/list from a swappable table and counts the calls.
@@ -47,7 +49,7 @@ func newInlineHookTriggers(f *fakeHookList) *hookTriggers {
 
 func wantTrigger(t *testing.T, c *hookTriggers, id, want string) {
 	t.Helper()
-	got, ok := c.HookTrigger(id)
+	got, ok := c.HookTrigger(translate.HookOperation{SessionID: "s1", HookID: id})
 	if want == "" {
 		if ok {
 			t.Errorf("HookTrigger(%q) = %q, want a miss", id, got)

@@ -665,6 +665,10 @@ const FailureKindSignInUnreachable FailureKind = "sign_in_unreachable"
 // remedy is replacing the key, since marotte takes no sign-in while one is set.
 const FailureKindAPIKeyRefused FailureKind = "api_key_refused"
 
+// FailureKindPromptBlocked is a prompt a UserPromptSubmit hook of the workspace refused before any model call: the
+// prompt was never run, and the remedy is changing the prompt or the hook and sending again.
+const FailureKindPromptBlocked FailureKind = "prompt_blocked"
+
 // SignIn reports a failure of the Kiro sign-in, whichever its cause.
 func (k FailureKind) SignIn() bool {
 	return k == FailureKindSignIn || k == FailureKindSignInUnreachable || k == FailureKindAPIKeyRefused

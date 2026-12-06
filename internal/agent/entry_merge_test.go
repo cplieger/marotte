@@ -11,6 +11,11 @@ import (
 	"github.com/cplieger/marotte/internal/translate"
 )
 
+// mergeEntries is mergeScoped over every projected turn, the merge a chat with evidence of loss runs.
+func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid string) (merged []mergedTurn, changed bool) {
+	return mergeScoped(record, projected, sid, nil)
+}
+
 // A projected entry passes seq 0.
 func entryOf(t *testing.T, turn string, seq uint64, kind marotte.EntryKind, id, lane string, payload any) marotte.Entry {
 	t.Helper()
@@ -368,7 +373,7 @@ func TestMergeEntries_AReplayedInvocationPairsWithItsLiveCard(t *testing.T) {
 	c := loadKASCorpusFile(t, "delegate")
 	d := newKASDrive(t, c.Live)
 	d.run()
-	projected := projectReplay(t, c.Replay, d.workDir)
+	projected := d.projectReplay(c.Replay)
 	log := logOf(t, d.cs, kasChat)
 	var actionID, delegateID string
 	for _, e := range entriesOfKind(t, log, marotte.EntryKindToolCall) {
@@ -1615,5 +1620,54 @@ func TestUnionToolResult_AReplayedAbortLeavesTheRecordsAbortProvisional(t *testi
 	decodePayload(t, *rec, &got)
 	if got.Status != marotte.ToolAborted || !got.Provisional {
 		t.Errorf("status = %q provisional = %v, want a provisional abort", got.Status, got.Provisional)
+	}
+}
+
+// A recorded job_ended the live path filed from the notice alone lacks the result's output and card: the replay's row
+// for the same job fills them in place, in the same turn or the later one the live end was filed in, and adds no row.
+func TestMergeEntries_AReplayedJobEndFillsTheRecordedPartialRow(t *testing.T) {
+	partial := entryRow{kind: marotte.EntryKindJobEnded, id: marotte.JobEndedID("7"), payload: marotte.EntryJobEnded{
+		JobID: "7", Description: "sleep 1", End: marotte.BackgroundJobEnd{Status: marotte.BackgroundJobCompleted},
+	}}
+	full := entryRow{kind: marotte.EntryKindJobEnded, id: marotte.JobEndedID("7"), payload: marotte.EntryJobEnded{
+		JobID: "7", ToolCallID: "c1", Output: "slept",
+		End: marotte.BackgroundJobEnd{Status: marotte.BackgroundJobCompleted, EndedAt: "2026-09-15T12:00:05.000Z", DurationMs: 3000},
+	}}
+	projected := []translate.ProjectedTurn{projTurn(t, "P1",
+		openRow("P1", 0, nil),
+		textRow("S1", "", "started it"),
+		full,
+		closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+	)}
+	first := func(rows ...entryRow) recordTurn {
+		return recTurn(t, "T1", append(append([]entryRow{openRow("T1", 1, nil), textRow("S1", "", "started it")}, rows...),
+			liveClose("T1:e1", marotte.TurnOutcomeCompleted, "end_turn"))...)
+	}
+	for name, record := range map[string][]recordTurn{
+		"same turn": {first(partial)},
+		"a later turn": {first(), recTurn(t, "T2", openRow("T2", 2, nil), partial,
+			liveClose("T2:e1", marotte.TurnOutcomeCompleted, "end_turn"))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			merged, changed := mergeEntries(record, projected, "sid-1")
+
+			var ends []marotte.Entry
+			for _, turn := range merged {
+				for _, e := range turn.Entries {
+					if e.Kind == marotte.EntryKindJobEnded {
+						ends = append(ends, e)
+					}
+				}
+			}
+			if len(ends) != 1 || !changed {
+				t.Fatalf("job_ended entries = %d, changed %v; want the record's one, filled:\n%s", len(ends), changed, dumpMerged(merged))
+			}
+			var end marotte.EntryJobEnded
+			decodePayload(t, ends[0], &end)
+			if ends[0].Turn != record[len(record)-1].Entries[0].Turn || end.Output != "slept" || end.ToolCallID != "c1" ||
+				end.Description != "sleep 1" || end.End.EndedAt != "2026-09-15T12:00:05.000Z" || end.End.DurationMs != 3000 {
+				t.Errorf("job_ended %s = %+v, want the recorded row in its turn with the replay's output, card and end", ends[0].Turn, end)
+			}
+		})
 	}
 }

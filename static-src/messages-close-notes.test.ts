@@ -4,6 +4,7 @@ import { beforeEach, describe, it, expect, vi } from "vitest";
 import type { Session } from "./types.js";
 import type { Entry } from "./wire/types.gen.js";
 import { makeSession } from "./__test-helpers__/model.js";
+import type * as RewindConfirm from "./rewind-confirm.js";
 
 const outer = document.createElement("div");
 outer.id = "messages-wrap-outer";
@@ -47,7 +48,10 @@ vi.mock("./api-client.js", () => ({
 }));
 vi.mock("./store-load.js", () => ({ loadMessages: vi.fn(), loadList: vi.fn() }));
 vi.mock("./actions/rewind.js", () => ({ rewindChat: { dispatch: rewindMock } }));
-vi.mock("./confirm.js", () => ({ confirm: confirmMock }));
+vi.mock("./rewind-confirm.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof RewindConfirm>()),
+  confirmRewind: confirmMock,
+}));
 
 const store = await import("./store.js");
 const messages = await import("./messages.js");

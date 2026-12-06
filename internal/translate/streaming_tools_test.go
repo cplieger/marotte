@@ -49,14 +49,17 @@ type workDirDeps struct {
 
 func (d *workDirDeps) WorkDir() string { return d.workDir }
 
-// hookTriggerDeps answers HookTrigger from a fixed table, as the agent's hook list cache would.
+// hookTriggerDeps answers HookTrigger from a fixed table by hook id, as the agent's hook list cache would, and keeps
+// each operation it was asked about.
 type hookTriggerDeps struct {
 	*baseDeps
 	triggers map[string]string
+	asked    []HookOperation
 }
 
-func (d *hookTriggerDeps) HookTrigger(hookID string) (string, bool) {
-	trigger, ok := d.triggers[hookID]
+func (d *hookTriggerDeps) HookTrigger(op HookOperation) (string, bool) {
+	d.asked = append(d.asked, op)
+	trigger, ok := d.triggers[op.HookID]
 	return trigger, ok
 }
 

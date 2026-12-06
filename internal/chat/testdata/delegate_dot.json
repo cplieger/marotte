@@ -46,6 +46,7 @@
         "internal/marotte/settlement.go:322",
         "internal/marotte/settlement.go:329",
         "internal/marotte/turns.go:114",
+        "internal/translate/hook_status.go:153",
         "internal/translate/wire_enums.go:36"
       ]
     },
@@ -58,7 +59,8 @@
       "terminal": true,
       "sites": [
         "internal/marotte/settlement.go:319",
-        "internal/translate/hook_status.go:120",
+        "internal/translate/hook_status.go:151",
+        "internal/translate/projection_entries.go:1239",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34"
       ]
@@ -72,8 +74,8 @@
       "terminal": true,
       "sites": [
         "internal/marotte/turns.go:112",
-        "internal/translate/hook_status.go:122",
-        "internal/translate/hook_status.go:75",
+        "internal/translate/hook_status.go:104",
+        "internal/translate/hook_status.go:155",
         "internal/translate/wire_enums.go:35"
       ]
     },
@@ -115,14 +117,19 @@
   ],
   "sites": [
     {
-      "site": "internal/agent/entry_merge.go:1038",
+      "site": "internal/agent/entry_merge.go:1490",
       "form": "compare",
       "status": "aborted"
     },
     {
-      "site": "internal/agent/entry_merge.go:1038",
+      "site": "internal/agent/entry_merge.go:1490",
       "form": "compare",
       "status": "completed"
+    },
+    {
+      "site": "internal/agent/entry_merge_hooks.go:235",
+      "form": "compare",
+      "status": "failed"
     },
     {
       "site": "internal/agent/run_step_tail.go:93",
@@ -195,18 +202,28 @@
       "status": "failed"
     },
     {
-      "site": "internal/translate/hook_status.go:120",
+      "site": "internal/translate/hook_status.go:103",
+      "form": "compare",
+      "status": "completed"
+    },
+    {
+      "site": "internal/translate/hook_status.go:104",
+      "form": "status_assign",
+      "status": "failed"
+    },
+    {
+      "site": "internal/translate/hook_status.go:151",
       "form": "return",
       "status": "completed"
     },
     {
-      "site": "internal/translate/hook_status.go:122",
+      "site": "internal/translate/hook_status.go:153",
       "form": "return",
-      "status": "failed"
+      "status": "aborted"
     },
     {
-      "site": "internal/translate/hook_status.go:75",
-      "form": "status_assign",
+      "site": "internal/translate/hook_status.go:155",
+      "form": "return",
       "status": "failed"
     },
     {
@@ -218,6 +235,11 @@
       "site": "internal/translate/internal_tools.go:98",
       "form": "compare",
       "status": "failed"
+    },
+    {
+      "site": "internal/translate/projection_entries.go:1239",
+      "form": "status_field",
+      "status": "completed"
     },
     {
       "site": "internal/translate/steering_inclusion.go:88",

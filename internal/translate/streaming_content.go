@@ -20,12 +20,12 @@ func (t *Translator) HandleAssistantChunk(ctx context.Context, chatID marotte.Ch
 	if json.Unmarshal(raw, &chunk) != nil || chunk.Content.Type != marotte.ContentTypeText || chunk.Content.Text == "" {
 		return
 	}
-	turn, sc, ok := t.foldTarget(ctx, chatID, attr)
+	turn, sc, ok := t.foldTarget(ctx, chatID, attr, chunk.Meta.Kiro.TurnID)
 	if !ok {
 		return
 	}
 	if chunk.Meta.Kiro.AgentInitiated && !attr.Step {
-		t.recordWake(ctx, chatID, turn, chunk.Meta.Kiro.AgentInitiatedReason)
+		t.recordWake(ctx, chatID, turn, chunk.Meta.Kiro.TurnID, chunk.Meta.Kiro.AgentInitiatedReason)
 	}
 	t.workflowMessageWoke(ctx, chatID, attr, chunk.Meta.Kiro.AgentInitiatedReason)
 	turn.NoteFirstOutput(firstOutputFrom(chunk.Meta.Kiro.TTFT))
@@ -148,9 +148,9 @@ func (t *Translator) appendSteerAck(ctx context.Context, chatID marotte.ChatID, 
 
 // foldTarget is the accumulator a content frame folds into and the scope its
 // entries are announced under: the run's turn for the step path on a Step frame,
-// else the chat's own turn, opened as wire_turn_start when none is open. False
-// when the frame has nowhere to go and is dropped.
-func (t *Translator) foldTarget(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution) (*turnlog.Turn, entryScope, bool) {
+// else the chat's own turn, opened as wire_turn_start under kasTurn when none is
+// open. False when the frame has nowhere to go and is dropped.
+func (t *Translator) foldTarget(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, kasTurn string) (*turnlog.Turn, entryScope, bool) {
 	sc := scopeOf(chatID, attr)
 	if attr.Step {
 		turn, ok := t.runs.RunFoldTarget(ctx, runStepOf(&attr), chatID)
@@ -160,8 +160,12 @@ func (t *Translator) foldTarget(ctx context.Context, chatID marotte.ChatID, attr
 		}
 		return turn, sc, ok
 	}
-	turn := t.turns.TurnFoldTarget(ctx, chatID)
-	return turn, sc, turn != nil
+	turn := t.turns.TurnFoldTarget(ctx, chatID, kasTurn)
+	if turn == nil {
+		return nil, sc, false
+	}
+	t.wakeMem.contentOpened(chatID, kasTurn, turn.ID())
+	return turn, sc, true
 }
 
 // setPayload marshals a payload onto an entry the caller files itself.
@@ -200,7 +204,7 @@ func (t *Translator) HandlePlan(ctx context.Context, chatID marotte.ChatID, raw 
 		return
 	}
 	p.gate()
-	turn, sc, ok := t.foldTarget(ctx, chatID, attr)
+	turn, sc, ok := t.foldTarget(ctx, chatID, attr, "")
 	if !ok {
 		return
 	}

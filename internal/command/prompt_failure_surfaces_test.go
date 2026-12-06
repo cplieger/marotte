@@ -787,7 +787,7 @@ func TestRetryEmptyTurnPrompt_AFailedRetryCountsAsAPromptFailure(t *testing.T) {
 // failure and no pre-set class is one no failure can have.
 func TestPromptFailureClass_NamesExactlyTheCountedClasses(t *testing.T) {
 	var got []string
-	for c := classFatal; c <= classSignInOutage; c++ {
+	for c := classFatal; c.String() != "unknown"; c++ {
 		got = append(got, c.String())
 	}
 	slices.Sort(got)
