@@ -66,7 +66,7 @@ The page also carries the Go runtime and process families (`go_*`, `process_*`) 
 - `marotte_engine_up` shows when the engine was ready.
 - `sum by (cause) (increase(marotte_engine_exits_total[1d]))` shows each day's engine exits by cause.
 - `marotte_engine_resident_memory_bytes / marotte_engine_heap_limit_bytes` shows how close the engine runs to its limit.
-- `marotte_engine_index_write_seconds` shows how long the engine's session index takes to rewrite, and the step-log prune acts once its median passes half a second.
+- `marotte_engine_index_write_seconds` shows how long the engine's session index takes to rewrite, and the step-log prune acts once writes stay over half a second through 15 minutes.
 - `sum by (kind, reason) (increase(marotte_retention_removed_total[1d]))` shows each day's removed runs and step logs by cause.
 
 ## Logs
