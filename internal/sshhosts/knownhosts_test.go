@@ -438,8 +438,9 @@ func TestScanViaJumpCaptures(t *testing.T) {
 			t.Parallel()
 			s, dir, fake := newJumpService(t)
 			a := newHostKey(t, "ed25519")
-			var captureDir string
+			var captureDir, conf string
 			scriptSSH(fake, resolvedAs("10.0.0.5", "22", extra), func(args []string) (Output, error) {
+				conf = args[slices.Index(args, "-F")+1]
 				kh := knownHostsArg(args)
 				captureDir = filepath.Dir(kh)
 				if fi, err := os.Stat(captureDir); err != nil || fi.Mode().Perm() != 0o700 {
@@ -461,10 +462,7 @@ func TestScanViaJumpCaptures(t *testing.T) {
 			}
 			calls := fake.callsOf(binSSH)
 			want := []string{
-				"-F", dir + "/config", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "UpdateHostKeys=no",
-				"-o", "CheckHostIP=no", "-o", "IdentityAgent=none", "-o", "AddKeysToAgent=no",
-				"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
-				"-o", "UserKnownHostsFile=" + captureDir + "/kh", "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HashKnownHosts=no",
+				"-F", conf, "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + captureDir + "/kh", "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HashKnownHosts=no",
 				"-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no",
 				"-o", "KbdInteractiveAuthentication=no", "-o", "GSSAPIAuthentication=no", "-o", "HostbasedAuthentication=no",
 				"--", "web1", "true",
@@ -567,7 +565,11 @@ func TestCheckClassifies(t *testing.T) {
 			t.Parallel()
 			s, dir, fake := newScanService(t)
 			writeFile(t, knownHostsPath(dir), "192.168.1.77 "+pin.line+"\n", 0o600)
-			scriptSSH(fake, resolvedAs("192.168.1.77", "22"), func([]string) (Output, error) { return tc.out, tc.err })
+			viaLogin := false
+			scriptSSH(fake, resolvedAs("192.168.1.77", "22"), func(args []string) (Output, error) {
+				viaLogin = args[0] == "-F" && isOwnMemfd(args[1])
+				return tc.out, tc.err
+			})
 			got, err := s.check(t.Context(), "borgcube")
 			if err != nil {
 				t.Fatalf("check: %v", err)
@@ -579,8 +581,8 @@ func TestCheckClassifies(t *testing.T) {
 				t.Errorf("detail = %q, want %q", got.Detail, tc.detail)
 			}
 			calls := loginCalls(fake)
-			if len(calls) != 1 || !slices.Equal(calls[0][:2], []string{"-F", dir + "/config"}) || !slices.Equal(calls[0][len(calls[0])-3:], []string{"--", "borgcube", "true"}) {
-				t.Errorf("check argv = %q, want one login to borgcube through %s/config", calls, dir)
+			if len(calls) != 1 || !viaLogin || !slices.Equal(calls[0][len(calls[0])-3:], []string{"--", "borgcube", "true"}) {
+				t.Errorf("check argv = %q, want one login to borgcube through the login config", calls)
 			}
 		})
 	}

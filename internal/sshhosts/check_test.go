@@ -3,11 +3,12 @@ package sshhosts
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 const checkHost = "192.168.1.77"
@@ -98,7 +99,9 @@ func TestCheckForcesFreshConnection(t *testing.T) {
 	global := filepath.Join(sys, "ssh_known_hosts")
 	writeFile(t, global, checkHost+" "+sysPin.line+"\n@revoked "+checkHost+" "+revoked.line+"\n", 0o644)
 	var copied string
+	var dump map[string]string
 	scriptSSH(fake, resolvedAs(checkHost, "22", "globalknownhostsfile "+global), func(args []string) (Output, error) {
+		dump = dumpOf(t, dir, args[slices.Index(args, "-F")+1], "borgcube")
 		if path, ok := optionValue(args, "GlobalKnownHostsFile"); ok {
 			b, err := os.ReadFile(path)
 			if err != nil {
@@ -115,14 +118,19 @@ func TestCheckForcesFreshConnection(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("logins = %q, want one", calls)
 	}
-	for name, want := range map[string]string{
-		"BatchMode": "yes", "StrictHostKeyChecking": "yes", "UserKnownHostsFile": knownHostsPath(dir),
-		"ControlMaster": "no", "ControlPath": "none", "UpdateHostKeys": "no", "CheckHostIP": "no",
-		"IdentityAgent": "none", "AddKeysToAgent": "no",
-	} {
-		if got, _ := optionValue(calls[0], name); got != want {
-			t.Errorf("%s = %q, want %q", name, got, want)
+	if got, _ := optionValue(calls[0], "UserKnownHostsFile"); got != knownHostsPath(dir) {
+		t.Errorf("UserKnownHostsFile = %q, want %q", got, knownHostsPath(dir))
+	}
+	if got, ok := optionValue(calls[0], "StrictHostKeyChecking"); ok {
+		t.Errorf("command-line StrictHostKeyChecking = %q, want the -F config's", got)
+	}
+	for key, want := range jumpForced {
+		if dump[key] != want {
+			t.Errorf("ssh -G %s = %q, want %q", key, dump[key], want)
 		}
+	}
+	if dump["hostname"] != checkHost {
+		t.Errorf("ssh -G hostname = %q, want %q", dump["hostname"], checkHost)
 	}
 	if want := "@revoked * " + revoked.line + "\n"; copied != want {
 		t.Errorf("global copy = %q, want only the revocation %q", copied, want)
@@ -132,33 +140,27 @@ func TestCheckForcesFreshConnection(t *testing.T) {
 	}
 }
 
-// TestFreshClientOptionsWinBoundary checks with the real ssh -G that the options Check and the capture pass override
-// a config asking for a control master, key updates, host IP checks and an agent. ssh -G prints no controlpath line
+// TestFreshClientOptionsWinBoundary checks with the real ssh -G that the config a login reads overrides a user
+// config asking for a control master, key updates, host IP checks and an agent. ssh -G prints no controlpath line
 // for ControlPath none.
 func TestFreshClientOptionsWinBoundary(t *testing.T) {
 	t.Parallel()
-	conf := filepath.Join(t.TempDir(), "config")
-	writeFile(t, conf, "Host *\n  ControlMaster auto\n  ControlPath /tmp/marotte-cm-%C\n  ControlPersist yes\n"+
-		"  UpdateHostKeys yes\n  CheckHostIP yes\n  IdentityAgent /tmp/agent.sock\n  AddKeysToAgent yes\n", 0o600)
-	args := append([]string{"-F", conf}, freshClient...)
-	cmd := exec.CommandContext(t.Context(), "ssh", append(args, "-G", "--", "borgcube")...)
-	cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=/usr/bin:/bin", "LC_ALL=C"}
-	out, err := cmd.CombinedOutput()
+	s, dir, _ := newKeyService(t, Config{})
+	writeFile(t, filepath.Join(dir, "config"), "Host *\n  ControlMaster auto\n  ControlPath /tmp/marotte-cm-%C\n"+
+		"  ControlPersist yes\n  UpdateHostKeys yes\n  CheckHostIP yes\n  IdentityAgent /tmp/agent.sock\n"+
+		"  AddKeysToAgent yes\n  StrictHostKeyChecking no\n  BatchMode no\n", 0o600)
+	conf, err := s.loginConfig()
 	if err != nil {
-		t.Fatalf("ssh -G: %v\n%s", err, out)
+		t.Fatalf("loginConfig: %v", err)
 	}
-	got := map[string]string{}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if k, v, ok := strings.Cut(line, " "); ok {
-			got[k] = v
-		}
-	}
-	for key, want := range map[string]string{
-		"controlmaster": "false", "controlpath": "", "updatehostkeys": "false", "checkhostip": "no",
-		"identityagent": "none", "addkeystoagent": "false",
-	} {
+	defer func() { _ = unix.Close(conf) }()
+	got := dumpOf(t, dir, procFdPath(conf), "borgcube")
+	for key, want := range jumpForced {
 		if got[key] != want {
 			t.Errorf("ssh -G %s = %q, want %q", key, got[key], want)
 		}
+	}
+	if cp, ok := got["controlpath"]; ok {
+		t.Errorf("ssh -G controlpath = %q, want none", cp)
 	}
 }

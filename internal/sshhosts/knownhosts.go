@@ -33,13 +33,11 @@ var (
 	errNotPinned = errors.New("no confirmed host key for this host in ~/.ssh/known_hosts")
 )
 
-// freshClient are the options every marotte ssh connection passes ahead of the config's own: a new connection
-// that neither joins nor leaves a control master, no agent, and no host-key or IP writes to known_hosts. On the
-// command line they win over any Host block, since ssh keeps a setting's first value.
-var freshClient = []string{
-	"-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "UpdateHostKeys=no", "-o", "CheckHostIP=no",
-	"-o", "IdentityAgent=none", "-o", "AddKeysToAgent=no",
-}
+// forcedClient opens every config a marotte login reads. ssh keeps a setting's first value and a ProxyJump child
+// receives only -F, so these bind every hop: strict checking on the real pins, a new connection, no agent and no
+// known_hosts writes. A command-line -o reaches only the destination.
+const forcedClient = "StrictHostKeyChecking yes\nUpdateHostKeys no\nCheckHostIP no\nControlMaster no\nControlPath none\n" +
+	"ControlPersist no\nIdentityAgent none\nAddKeysToAgent no\nForwardAgent no\nBatchMode yes\nConnectTimeout 5\n"
 
 // stateMovedError is a trust refused because a fresh scan is not ScanNew; Scan is that scan.
 type stateMovedError struct {
@@ -124,6 +122,11 @@ func (s *Service) managedKeyUsable(ctx context.Context, alias string) error {
 // configPath is passed as -F so ssh reads only this Dir's config; that also skips /etc/ssh/ssh_config,
 // which an agent's plain ssh <alias> reads too.
 func (s *Service) configPath() string { return s.dir + "/" + configName }
+
+// loginConfig is a memfd holding forcedClient then an Include of configPath; the caller closes it.
+func (s *Service) loginConfig() (int, error) {
+	return memfdCopy("marotte-login.conf", []byte(forcedClient+"Include "+encodeIdentity(s.configPath())+"\n"))
+}
 
 // runFailure maps a Runner error: a timeout of the run's own deadline is (true, nil), and a caller's cancel or a
 // missing binary is returned as the failure.
@@ -284,15 +287,19 @@ func (s *Service) capture(ctx context.Context, alias string, r *resolved) ([]pre
 		}
 	}()
 	kh := filepath.Join(tmp, "kh")
+	conf, err := s.loginConfig()
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = unix.Close(conf) }()
 	cctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	out, err := s.runner.Run(cctx, &Cmd{Bin: binSSH, Args: slices.Concat([]string{"-F", s.configPath()}, freshClient, []string{
-		"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
-		"-o", "UserKnownHostsFile=" + kh, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HashKnownHosts=no",
+	out, err := s.runner.Run(cctx, &Cmd{Bin: binSSH, Args: []string{
+		"-F", procFdPath(conf), "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + kh, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HashKnownHosts=no",
 		"-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no",
 		"-o", "KbdInteractiveAuthentication=no", "-o", "GSSAPIAuthentication=no", "-o", "HostbasedAuthentication=no",
 		"--", alias, "true",
-	})})
+	}})
 	detail := lastLine(out.Stderr)
 	if err != nil {
 		if timedOut, ferr := runFailure(ctx, err); !timedOut {
@@ -729,13 +736,17 @@ func (s *Service) check(ctx context.Context, alias string) (CheckResult, error) 
 		return CheckResult{}, err
 	}
 	defer func() { _ = unix.Close(fd) }()
+	conf, err := s.loginConfig()
+	if err != nil {
+		return CheckResult{}, err
+	}
+	defer func() { _ = unix.Close(conf) }()
 	cctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	out, err := s.runner.Run(cctx, &Cmd{Bin: binSSH, Args: slices.Concat([]string{"-F", s.configPath()}, freshClient, []string{
-		"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes",
-		"-o", "UserKnownHostsFile=" + s.dir + "/" + knownHostsName, "-o", "GlobalKnownHostsFile=" + procFdPath(fd),
-		"--", alias, "true",
-	})})
+	out, err := s.runner.Run(cctx, &Cmd{Bin: binSSH, Args: []string{
+		"-F", procFdPath(conf), "-o", "UserKnownHostsFile=" + s.dir + "/" + knownHostsName,
+		"-o", "GlobalKnownHostsFile=" + procFdPath(fd), "--", alias, "true",
+	}})
 	if err != nil {
 		if timedOut, ferr := runFailure(ctx, err); !timedOut {
 			return CheckResult{}, ferr
