@@ -70,6 +70,16 @@ describe("confirmRewind", () => {
     expect(document.activeElement).toBe(anchor);
   });
 
+  it("leaves no popup ARIA on the anchor once closed", async () => {
+    const answer = confirmRewind(anchor);
+    confirmButton().click();
+    await answer;
+    await Promise.resolve();
+
+    expect(anchor.hasAttribute("aria-haspopup")).toBe(false);
+    expect(anchor.hasAttribute("aria-expanded")).toBe(false);
+  });
+
   it("answers false on a click outside", async () => {
     const answer = confirmRewind(anchor);
     other.click();

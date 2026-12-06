@@ -287,20 +287,22 @@ func TestHandleSessionInfoUpdate_HookTriggerStamped(t *testing.T) {
 
 func TestHandleSessionInfoUpdate_HookOutcome(t *testing.T) {
 	cases := map[string]struct {
+		status     string
 		output     any
 		wantStatus marotte.ToolStatus
 		wantOutput string
 	}{
-		"exit_code_fails":     {map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 3}}, marotte.ToolFailed, ""},
-		"exit_zero_completes": {map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 0}}, marotte.ToolCompleted, ""},
-		"output_recorded":     {map[string]any{"result": map[string]any{"output": "lint: \x1b[31m2 warnings\x1b[0m\n", "exitCode": 0}}, marotte.ToolCompleted, "lint: 2 warnings\n"},
-		"no_result":           {map[string]any{"command": "guard.sh"}, marotte.ToolCompleted, ""},
-		"malformed_output":    {"not an object", marotte.ToolCompleted, ""},
-		"malformed_exit_code": {map[string]any{"result": map[string]any{"exitCode": "3"}}, marotte.ToolCompleted, ""},
+		"exit_code_fails":     {hookStatusCompleted, map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 3}}, marotte.ToolFailed, ""},
+		"canceled_exit_code":  {hookStatusCanceled, map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 3}}, marotte.ToolAborted, ""},
+		"exit_zero_completes": {hookStatusCompleted, map[string]any{"command": "guard.sh", "result": map[string]any{"exitCode": 0}}, marotte.ToolCompleted, ""},
+		"output_recorded":     {hookStatusCompleted, map[string]any{"result": map[string]any{"output": "lint: \x1b[31m2 warnings\x1b[0m\n", "exitCode": 0}}, marotte.ToolCompleted, "lint: 2 warnings\n"},
+		"no_result":           {hookStatusCompleted, map[string]any{"command": "guard.sh"}, marotte.ToolCompleted, ""},
+		"malformed_output":    {hookStatusCompleted, "not an object", marotte.ToolCompleted, ""},
+		"malformed_exit_code": {hookStatusCompleted, map[string]any{"result": map[string]any{"exitCode": "3"}}, marotte.ToolCompleted, ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			frame := hookUpdateFrame(t, "guard", hookStatusCompleted)
+			frame := hookUpdateFrame(t, "guard", tc.status)
 			hookBlock(frame)["output"] = tc.output
 			_, calls := hookCardCase(t, frame, FrameAttribution{})
 			if len(calls) != 1 {

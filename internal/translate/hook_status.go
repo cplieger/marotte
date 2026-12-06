@@ -87,7 +87,7 @@ func (t *Translator) handleHookUpdate(ctx context.Context, chatID marotte.ChatID
 func hookToolCall(h *hookUpdateBlock, ts int64, workDir string) marotte.ToolCall {
 	printed, exitFailed := h.hookResult()
 	status := hookToolStatus(h.Status)
-	if exitFailed {
+	if exitFailed && status == marotte.ToolCompleted {
 		status = marotte.ToolFailed
 	}
 	return marotte.ToolCall{

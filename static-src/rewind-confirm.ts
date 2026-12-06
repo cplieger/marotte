@@ -41,6 +41,10 @@ export function confirmRewind(
           open = null;
         }
         panel.remove();
+        // Dispose clears the anchor's popup ARIA; deferred out of the popover's own close pass.
+        queueMicrotask(() => {
+          pop.dispose();
+        });
         resolve(confirmed);
       },
     });
