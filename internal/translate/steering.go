@@ -133,7 +133,7 @@ func (t *Translator) steeringInjected(ctx context.Context, sc steerScope, k *ses
 	}
 	t.stampRunNotice(sc, k.MessageID, text, steer)
 	read := t.steerBufferRead(sc.key, k.MessageID)
-	steer.Resends, steer.Caller = read.Replaces, read.Caller
+	steer.Resends, steer.Caller, steer.Typed, steer.Parts = read.Replaces, read.Caller, read.Typed, read.Parts
 	t.appendSteer(ctx, sc, k.MessageID, steer)
 }
 
@@ -197,7 +197,7 @@ func (t *Translator) classifyCleared(
 			if boundary {
 				c.drops = append(c.drops, clearedDrop{id: id, steer: &marotte.EntrySteer{
 					Text: p.Text, Origin: p.Origin, State: marotte.SteerStateDropped, Reason: marotte.SteerReasonBoundary,
-					Caller: p.Caller,
+					Caller: p.Caller, Typed: p.Typed,
 				}})
 			}
 		case t.steerOrigin(sc.key, id) == marotte.SteerOriginUser:
@@ -270,7 +270,8 @@ func (t *Translator) steerReadByAck(ctx context.Context, chatID marotte.ChatID, 
 	p := held[0]
 	t.read.add(chatID, steerID)
 	steer := &marotte.EntrySteer{
-		Text: p.Text, Origin: p.Origin, State: marotte.SteerStateRead, Resends: p.Replaces, Caller: p.Caller,
+		Text: p.Text, Origin: p.Origin, State: marotte.SteerStateRead, Resends: p.Replaces, Caller: p.Caller, Typed: p.Typed,
+		Parts: p.Parts,
 	}
 	t.stampRunNotice(chatSteerScope(chatID), steerID, p.Text, steer)
 	t.appendSteerInLane(ctx, chatID, lane, steerID, steer)

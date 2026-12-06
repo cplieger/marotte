@@ -10,9 +10,9 @@ const CallerKindRule CallerKind = "rule"
 // state it, so SameSender never matches an outside caller's label "marotte" against it.
 const CallerKindMarotte CallerKind = "marotte"
 
-// Caller marks a message a program sent through marotte's API, a Bot's rule sent, or marotte sent on its own, rather
-// than one the user typed in its page; a message with no Caller is the user's own. Label is the name the sender gave
-// itself, "" when it gave none.
+// Caller marks a message a program sent through marotte's API, a Bot's rule sent, or marotte sent on its own. No Caller
+// means none of these senders was recorded; whether the user typed the message is QueuedPrompt.Typed's record. Label
+// is the name the sender gave itself, "" when it gave none.
 type Caller struct {
 	Kind  CallerKind `json:"kind,omitempty"`
 	Label string     `json:"label,omitempty"`
@@ -46,8 +46,9 @@ func (c *Caller) SameSender(o *Caller) bool {
 	return c.Label == o.Label
 }
 
-// SharedCaller is who a joined message's parts came from: nil when any part is the user's, so words the user wrote
-// keep the message the user's; the one caller when every part equals it; an unnamed API caller when they differ.
+// SharedCaller is who a joined message's parts came from: nil when any part has no recorded caller, so no part's
+// sender is pinned on words it did not write; the one caller when every part equals it; an unnamed API caller when
+// they differ.
 func SharedCaller(parts []*Caller) *Caller {
 	if len(parts) == 0 {
 		return nil

@@ -424,3 +424,120 @@ func TestStore_TurnCount_ReadsTheHeader(t *testing.T) {
 		t.Errorf("TurnCount(dead ctx) = %d, %v; want 0, false", n, ok)
 	}
 }
+
+// TestStore_HeldSubmission_NamesWhatAnIDWentOutAs: a message id names one submission, so the log answers whether an
+// id went out under other words, label, attachments or sender (HeldOther) or as this submission (HeldSame), from the
+// prompt it opened or the user steer it became, each read as its own row recorded it; a reopened log answers the same.
+func TestStore_HeldSubmission_NamesWhatAnIDWentOutAs(t *testing.T) {
+	s, _ := newTestStore(t)
+	const id marotte.ChatID = "c1"
+	t1 := promptTurn(t, s, id, "m-p", "first words", "a.png")
+	steer := entryOf(t1, "", marotte.SteerIDFor("m-s"), marotte.EntryKindSteer,
+		marotte.EntrySteer{Text: "a steer", Origin: marotte.SteerOriginUser, State: marotte.SteerStateRead})
+	if err := s.Append(t.Context(), id, steer); err != nil {
+		t.Fatalf("Append(steer): %v", err)
+	}
+	agent := entryOf(t1, "", "steer-m-a", marotte.EntryKindSteer, marotte.EntrySteer{Text: "a step", Origin: marotte.SteerOriginStep})
+	if err := s.Append(t.Context(), id, agent); err != nil {
+		t.Fatalf("Append(step steer): %v", err)
+	}
+	grelot := &marotte.Caller{Label: "grelot"}
+	g := entryOf(t1, "", marotte.SteerIDFor("m-g"), marotte.EntryKindSteer,
+		marotte.EntrySteer{Text: "a nudge", Origin: marotte.SteerOriginUser, State: marotte.SteerStateRead, Caller: grelot})
+	if err := s.Append(t.Context(), id, g); err != nil {
+		t.Fatalf("Append(grelot steer): %v", err)
+	}
+	bindTurn(t, s, id, t1, "kas-1", "sess-1")
+	closeTurn(t, s, id, t1, marotte.TurnOutcomeCompleted)
+	nightly := &marotte.Caller{Kind: marotte.CallerKindRule, Label: "nightly", Rule: "r1", Event: "e1"}
+	t3, err := s.OpenTurn(t.Context(), id, &TurnSpec{
+		Source: marotte.TurnOpenNamePrompt,
+		Prompt: &marotte.EntryPrompt{ID: "m-r", Text: "rule words", Caller: nightly},
+	}, nil)
+	if err != nil {
+		t.Fatalf("OpenTurn(rule): %v", err)
+	}
+	closeTurn(t, s, id, t3.Turn, marotte.TurnOutcomeCompleted)
+	renamed := &marotte.Caller{Kind: marotte.CallerKindRule, Label: "renamed", Rule: "r1", Event: "e1"}
+	other := &marotte.Caller{Kind: marotte.CallerKindRule, Label: "nightly", Rule: "r2", Event: "e1"}
+	row := func(msg, text, label string, from *marotte.Caller, paths ...string) *marotte.QueuedPrompt {
+		q := &marotte.QueuedPrompt{ID: msg, Text: text, Label: label, Caller: from}
+		for _, p := range paths {
+			q.Attachments = append(q.Attachments, marotte.Attachment{Path: p, Name: p})
+		}
+		return q
+	}
+	cases := []struct {
+		row  *marotte.QueuedPrompt
+		want Held
+	}{
+		{row("m-p", "first words", "", nil, "a.png"), HeldSame},
+		{row("m-p", "  first words\n", "", nil, "a.png"), HeldSame},
+		{row("m-p", "first words", "", nil), HeldOther},
+		{row("m-p", "first words", "", nil, "b.png"), HeldOther},
+		{row("m-p", "other words", "", nil, "a.png"), HeldOther},
+		{row("m-p", "first words", "", grelot, "a.png"), HeldOther},
+		{row("m-s", "a steer", "", nil), HeldSame},
+		{row("m-s", "another steer", "", nil), HeldOther},
+		{row("m-g", "a nudge", "", grelot), HeldSame},
+		{row("m-g", "a nudge", "", nil), HeldOther},
+		{row("m-r", "rule words", "", renamed), HeldSame},
+		{row("m-r", "rule words", "", other), HeldOther},
+		{row("m-a", "anything", "", nil), HeldNone},
+		{row("kas-1", "first words", "", nil, "a.png"), HeldNone},
+		{row("m-new", "anything", "", nil), HeldNone},
+	}
+	check := func(s *Store, when string) {
+		for _, c := range cases {
+			got, err := s.HeldSubmission(t.Context(), id, c.row)
+			if err != nil {
+				t.Fatalf("%s: HeldSubmission(%s): %v", when, c.row.ID, err)
+			}
+			if got != c.want {
+				t.Errorf("%s: HeldSubmission(%+v) = %v, want %v", when, c.row, got, c.want)
+			}
+		}
+	}
+	check(s, "live")
+	check(reopenStore(t, s), "reopened")
+}
+
+// TestStore_HeldSubmission_KeepsFieldsApart: the fingerprint encodes each field whole, so words that end like a
+// label, or a label that reads like a path, never make two submissions alike.
+func TestStore_HeldSubmission_KeepsFieldsApart(t *testing.T) {
+	s, _ := newTestStore(t)
+	const id marotte.ChatID = "c1"
+	if _, err := s.OpenTurn(t.Context(), id, &TurnSpec{
+		Source: marotte.TurnOpenNamePrompt,
+		Prompt: &marotte.EntryPrompt{ID: "m-1", Text: "x\x00", Label: "y"},
+	}, func(c *marotte.Chat) { c.Name = string(id) }); err != nil {
+		t.Fatalf("OpenTurn: %v", err)
+	}
+	other := &marotte.QueuedPrompt{ID: "m-1", Text: "x", Attachments: []marotte.Attachment{{Path: "y"}}}
+	if got, _ := s.HeldSubmission(t.Context(), id, other); got != HeldOther {
+		t.Errorf("HeldSubmission(x, path y) under (x\\0, label y) = %v, want HeldOther", got)
+	}
+}
+
+// An id a legacy log recorded under two sets of words names no one submission, whichever comes first in the file:
+// every reuse of it is HeldOther.
+func TestStore_HeldSubmission_AContestedIDIsHeldOther(t *testing.T) {
+	for _, order := range [][2]string{{"one", "two"}, {"two", "one"}} {
+		s, _ := newTestStore(t)
+		const id marotte.ChatID = "c1"
+		for _, words := range order {
+			turn, err := s.OpenTurn(t.Context(), id, &TurnSpec{
+				Source: marotte.TurnOpenNamePrompt, Prompt: &marotte.EntryPrompt{ID: "P", Text: words},
+			}, func(c *marotte.Chat) { c.Name = "c" })
+			if err != nil {
+				t.Fatalf("OpenTurn(%s): %v", words, err)
+			}
+			closeTurn(t, s, id, turn.Turn, marotte.TurnOutcomeCompleted)
+		}
+		for _, words := range []string{"one", "two"} {
+			if got, _ := s.HeldSubmission(t.Context(), id, &marotte.QueuedPrompt{ID: "P", Text: words}); got != HeldOther {
+				t.Errorf("log order %v: HeldSubmission(P, %s) = %v, want HeldOther", order, words, got)
+			}
+		}
+	}
+}

@@ -5,6 +5,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -78,11 +79,9 @@ func (s *Store) holdQueuedLocked(ctx context.Context, chatID marotte.ChatID, l *
 	if err != nil {
 		return nil, false, err
 	}
-	sent := make(map[string]bool)
-	for i := range entries {
-		if open, ok := promptOf(&entries[i]); ok {
-			sent[open.Prompt.ID] = true
-		}
+	sent, steered := recordedSends(entries)
+	if rerr := s.recordHandedSteersLocked(ctx, chatID, l, c.Run, steered); rerr != nil {
+		return nil, false, rerr
 	}
 	_, settled, _, err := s.saveLocked(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
 		if !exists {
@@ -98,6 +97,64 @@ func (s *Store) holdQueuedLocked(ctx context.Context, chatID marotte.ChatID, l *
 		return nil, false, err
 	}
 	return settled, settled != nil, nil
+}
+
+// recordedSends is the message ids the log holds a prompt for, and the steer keys it holds a steer entry for. A
+// batch read entry sits under its probe's id and names its rows' keys in Resends, so those keys count too.
+func recordedSends(entries []marotte.Entry) (sent, steered map[string]bool) {
+	sent, steered = make(map[string]bool), make(map[string]bool)
+	for i := range entries {
+		if open, ok := promptOf(&entries[i]); ok {
+			sent[open.Prompt.ID] = true
+		}
+		if entries[i].Kind != marotte.EntryKindSteer {
+			continue
+		}
+		steered[entries[i].ID] = true
+		var steer marotte.EntrySteer
+		if json.Unmarshal(entries[i].Payload, &steer) == nil {
+			for _, key := range steer.Resends {
+				steered[key] = true
+			}
+		}
+	}
+	return sent, steered
+}
+
+// recordHandedSteersLocked writes a dropped/restart steer entry for each row the previous process handed kiro-cli as
+// a steer (offered or in its buffer) that the log holds no steer entry for: the process ended before the transcript's
+// read entry or the orderly shutdown note. SanitizeRun forgets those rows, so this entry is the only record of the
+// row's id, words, sender and typed bit; it carries the words because a replay may not hold them, and the merge pairs
+// a replayed copy with it by id. It runs before the run list is saved, so a failed write keeps the rows for the next
+// open. Caller holds the chat's mutex.
+func (s *Store) recordHandedSteersLocked(
+	ctx context.Context, chatID marotte.ChatID, l *EntryLog, run []marotte.RunEntry, steered map[string]bool,
+) error {
+	for i := range run {
+		e := &run[i]
+		id := marotte.SteerIDFor(e.ID)
+		if e.Kind != marotte.RunKindRow || e.Row == nil || e.Turn != "" || steered[id] ||
+			(e.State != marotte.RunOffered && e.State != marotte.RunInKAS) {
+			continue
+		}
+		payload, err := json.Marshal(marotte.EntrySteer{
+			Text: e.Row.Text, Origin: marotte.SteerOriginUser, State: marotte.SteerStateDropped,
+			Reason: marotte.SteerReasonRestart, Caller: e.Row.Caller, Typed: e.Row.Typed,
+		})
+		if err != nil {
+			return err
+		}
+		entry := &marotte.Entry{ID: id, Kind: marotte.EntryKindSteer, Payload: payload}
+		minted, err := l.appendBetweenTurns(ctx, entry)
+		if err != nil {
+			return fmt.Errorf("record a steer the previous process handed kiro-cli: %w", err)
+		}
+		for _, m := range minted {
+			s.index.extend(chatID, m)
+		}
+		s.index.extend(chatID, entry)
+	}
+	return nil
 }
 
 // OpenTurn appends a turn_open to the chat's log and answers the entry, whose ID is

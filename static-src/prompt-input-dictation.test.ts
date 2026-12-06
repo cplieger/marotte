@@ -63,7 +63,7 @@ function withPrompt(s: Session, text: string): Session {
     turn: "t0",
     lane: "",
     kind: "turn_open" as const,
-    payload: { source: "prompt" as const, n: 1, prompt: { id: "p0", text } },
+    payload: { source: "prompt" as const, n: 1, prompt: { id: "p0", text, typed: true } },
     seq: 0,
     ts: 0,
   };

@@ -44,7 +44,7 @@ func cmdQueuePrompt(
 		return nil, err
 	}
 	ans, err := runq.Submit(ctx, cmd.ChatID, stamp, &Submission{
-		Row: row, Origin: marotte.RunFromQueue, Kind: marotte.SendQueuePrompt, NoSteer: true,
+		Row: row, Origin: marotte.RunFromQueue, Kind: marotte.SendQueuePrompt, NoSteer: true, Claim: true,
 		Retry: !kasClaimsPromptText(row.Text),
 	})
 	if err != nil {
@@ -102,6 +102,7 @@ func queuedRow(cmd *marotte.ClientCommand) (marotte.QueuedPrompt, error) {
 	}
 	return marotte.QueuedPrompt{
 		ID: p.MessageID, Text: p.Text, Label: displayLabel(p.DisplayText), Attachments: p.Attachments, Caller: cmd.From,
+		Typed: typedAt(cmd, p.Composer, displayLabel(p.DisplayText)),
 	}, nil
 }
 

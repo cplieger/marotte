@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
+	"strings"
 )
 
 // ToolKind identifies the category of a tool invocation, assigned by kiro-cli and
@@ -668,6 +669,32 @@ type QueuedPrompt struct {
 	Model       string       `json:"model,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	Resends     []string     `json:"resends,omitempty"`
+	// Parts are the steers a prompt carrying unread steers joined, in order: each one's id, words and typed record,
+	// which recall offers one by one instead of the joined text.
+	Parts []PromptPart `json:"parts,omitempty"`
+	// Typed is the reader-origin record: the command door sets it from the composer field with no caller and no label
+	// (typedAt); a carrier is typed only when every part is. Recorded origin, not authentication.
+	Typed bool `json:"typed,omitempty"`
+}
+
+// PromptPart is one steer a carrier prompt or a batch steer joined: its row's message id, words and QueuedPrompt.Typed.
+type PromptPart struct {
+	ID    string `json:"id"`
+	Text  string `json:"text"`
+	Typed bool   `json:"typed,omitempty"`
+}
+
+// SameSubmission reports o as the submission q is: the same trimmed words, label and attachment paths from the same
+// sender (Caller.SameSender; both nil for the user's).
+func (q *QueuedPrompt) SameSubmission(o *QueuedPrompt) bool {
+	if strings.TrimSpace(q.Text) != strings.TrimSpace(o.Text) || q.Label != o.Label ||
+		!slices.EqualFunc(q.Attachments, o.Attachments, func(a, b Attachment) bool { return a.Path == b.Path }) {
+		return false
+	}
+	if q.Caller == nil || o.Caller == nil {
+		return q.Caller == o.Caller
+	}
+	return q.Caller.SameSender(o.Caller)
 }
 
 // FromRule reports whether a Bot's rule sent the row.

@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -106,6 +107,21 @@ func (sc *promptScan) visitTool(e *marotte.Entry) {
 	if !sc.preCutTools[marotte.ToolCallIDOfResult(e.ID)] {
 		sc.target.LaunchedRuns = append(sc.target.LaunchedRuns, payload.WorkflowID)
 	}
+}
+
+// HeldSubmission is what the chat's log holds of row's id (Held), against the prompt a turn opened with it or the
+// user steer it became. A chat with no record holds no id: the send that creates it, or refuses a deleted one,
+// answers for it.
+func (s *Store) HeldSubmission(ctx context.Context, chatID marotte.ChatID, row *marotte.QueuedPrompt) (Held, error) {
+	held := HeldNone
+	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
+		held = l.words.held(row)
+		return nil
+	})
+	if errors.Is(err, ErrChatNotFound) || errors.Is(err, ErrTombstoned) {
+		return HeldNone, nil
+	}
+	return held, err
 }
 
 // PromptReceipt reads what the log holds of promptID. A bind counts on any session: it proves KAS

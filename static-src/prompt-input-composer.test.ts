@@ -50,7 +50,7 @@ function promptTurn(id: string, n: number, text: string): [string, TurnState] {
   const payload: EntryTurnOpen = {
     source: "prompt",
     n,
-    prompt: { id: `m-${turnID}`, text },
+    prompt: { id: `m-${turnID}`, text, typed: true },
   };
   const open: Entry = {
     id: `${turnID}-open`,
