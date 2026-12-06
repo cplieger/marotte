@@ -33,9 +33,9 @@ type AttachOptions struct {
 // what Attach opened.
 func (r *Reaper) Attach(a *Authority, o AttachOptions) error {
 	if filepath.Clean(r.sessionsDir) != filepath.Join(a.home.String(), storeDirName) {
-		return fmt.Errorf("%w: %s is not %s's sessions folder", ErrBadName, r.sessionsDir, a.home.String())
+		return fmt.Errorf("%w: %s is not %s's sessions folder", errBadName, r.sessionsDir, a.home.String())
 	}
-	work := map[string]*Dir{}
+	work := map[string]*dirHandle{}
 	var names []string
 	if r.workspaceRoot != "" {
 		d, err := openRoot(r.workspaceRoot, kindWork)
@@ -55,12 +55,12 @@ func (r *Reaper) Attach(a *Authority, o AttachOptions) error {
 		closeWork(work)
 		return err
 	}
-	j, err := OpenJournal(a.cfg, names)
+	j, err := openRemovalJournal(a.cfg, names)
 	if err != nil {
 		closeWork(work)
 		return err
 	}
-	r.attachRecovery(&Recovery{
+	r.attachRecovery(&recovery{
 		Authority: a, Journal: j, Ledger: l, Work: work, Refs: o.Refs, Holds: o.Holds, Clock: o.Clock,
 		ReleaseLease: o.ReleaseLease, LeaseStart: o.LeaseStart,
 	})
@@ -80,7 +80,7 @@ func (r *Reaper) Detach() {
 	r.ledger, r.clock = nil, nil
 }
 
-func closeWork(work map[string]*Dir) {
+func closeWork(work map[string]*dirHandle) {
 	for _, d := range work {
 		d.close()
 	}

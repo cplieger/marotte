@@ -38,9 +38,9 @@ func takeOver(t *testing.T, path string) {
 	}
 }
 
-func lastBegin(t *testing.T, sessions string) Row {
+func lastBegin(t *testing.T, sessions string) journalRow {
 	t.Helper()
-	var begin Row
+	var begin journalRow
 	for _, row := range journalOps(t, sessions) {
 		if row.Op == opBegin {
 			begin = row
@@ -102,7 +102,7 @@ func TestClaim_AStaleKASClaimWithALivePidIsStale(t *testing.T) {
 	if exists(t, runDir) {
 		t.Error("the run dir is still in its bucket")
 	}
-	want := Claim{Kind: claimStale, Dev: lastBegin(t, sessions).Locations[0].Claim.Dev, Ino: ino, MtimeNs: mtime.UnixNano()}
+	want := claimRecord{Kind: claimStale, Dev: lastBegin(t, sessions).Locations[0].Claim.Dev, Ino: ino, MtimeNs: mtime.UnixNano()}
 	if got := lastBegin(t, sessions).Locations[0].Claim; got != want {
 		t.Errorf("begin claim = %+v, want %+v", got, want)
 	}
@@ -449,14 +449,14 @@ func TestClaim_AStageOnlyEntryIsAbandonedByRecovery(t *testing.T) {
 	home, sessions := store(t)
 	writeRun(t, sessions, testWorkspace, fixtureRun{id: "wf_a", bucket: "b1", status: "failed", ended: longAgo})
 	r := testReaper(t, sessions, testWorkspace)
-	name, err := NewEntryName("wf_a")
+	name, err := newEntryName("wf_a")
 	if err != nil {
 		t.Fatal(err)
 	}
 	stamp := []byte(`{"v":1,"owner":"marotte"}`)
 	sum := sha256.Sum256(stamp)
 	stageName := name + ".claim-1"
-	mustAppend(t, r.journal, Row{E: name, Op: opStage, N: 1, Root: baseHome, Name: stageName, SHA256: hex.EncodeToString(sum[:])})
+	mustAppend(t, r.journal, journalRow{E: name, Op: opStage, N: 1, Root: baseHome, Name: stageName, SHA256: hex.EncodeToString(sum[:])})
 	trash, err := trashOf(r.roots.Home)
 	if err != nil {
 		t.Fatal(err)

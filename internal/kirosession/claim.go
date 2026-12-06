@@ -30,10 +30,10 @@ var claimNow = time.Now
 // or it lapses after KAS's TTL.
 type heldClaim struct {
 	taken, renewed time.Time
-	wf             *Dir
+	wf             *dirHandle
 	// staged is the published stage's descriptor, kept so a renewal touches only marotte's inode; nil when stale.
 	staged *Staged
-	claim  Claim
+	claim  claimRecord
 }
 
 // takeClaim claims wf, the run dir in h, for the entry: a marker already there is judged on one descriptor's
@@ -41,7 +41,7 @@ type heldClaim struct {
 // in the trash root on wf's mount, linked at run.claim. A marker that is not stale or cannot be judged answers
 // ErrRunOwned, and so does every marker while a same-boot wall jump's quarantine is open, since the wall that
 // dated it may have jumped forward.
-func (r *Reaper) takeClaim(entry string, h locHandle, wf *Dir) (*heldClaim, error) {
+func (r *Reaper) takeClaim(entry string, h locHandle, wf *dirHandle) (*heldClaim, error) {
 	now := claimNow()
 	c := &heldClaim{taken: now, renewed: now, wf: wf}
 	st, err := statOpened(wf, runClaimName)
@@ -52,9 +52,9 @@ func (r *Reaper) takeClaim(entry string, h locHandle, wf *Dir) (*heldClaim, erro
 		return nil, fmt.Errorf("%w: run.claim cannot be judged while the system clock's jump is quarantined", ErrRunOwned)
 	case err == nil:
 		id := statID(&st)
-		c.claim = Claim{Kind: claimStale, Dev: id.Dev, Ino: id.Ino, MtimeNs: st.Mtim.Nano()}
+		c.claim = claimRecord{Kind: claimStale, Dev: id.Dev, Ino: id.Ino, MtimeNs: st.Mtim.Nano()}
 		return c, nil
-	case errors.Is(err, ErrSymlink):
+	case errors.Is(err, errSymlink):
 		return nil, fmt.Errorf("%w: run.claim is a symlink", ErrRunOwned)
 	case !errors.Is(err, unix.ENOENT):
 		return nil, fmt.Errorf("%w: its run.claim cannot be read: %w", ErrRunOwned, err)
@@ -96,7 +96,7 @@ func (r *Reaper) publishClaim(entry, base string, c *heldClaim) error {
 	}
 	sum := sha256.Sum256(stamp)
 	name := fmt.Sprintf("%s.claim-%d", entry, n)
-	row := &Row{E: entry, Op: opStage, N: n, Root: base, Name: name, SHA256: hex.EncodeToString(sum[:])}
+	row := &journalRow{E: entry, Op: opStage, N: n, Root: base, Name: name, SHA256: hex.EncodeToString(sum[:])}
 	if aerr := r.journal.Append(row); aerr != nil {
 		return aerr
 	}
@@ -106,7 +106,7 @@ func (r *Reaper) publishClaim(entry, base string, c *heldClaim) error {
 	}
 	if err = publishLink(trash, name, c.wf, runClaimName); err != nil {
 		staged.close()
-		if errors.Is(err, ErrExists) {
+		if errors.Is(err, errExists) {
 			return fmt.Errorf("%w: another client claimed the run: %w", ErrRunOwned, err)
 		}
 		return err
@@ -117,7 +117,7 @@ func (r *Reaper) publishClaim(entry, base string, c *heldClaim) error {
 		return err
 	}
 	c.staged = staged
-	c.claim = Claim{Kind: claimOwn, Dev: id.Dev, Ino: id.Ino}
+	c.claim = claimRecord{Kind: claimOwn, Dev: id.Dev, Ino: id.Ino}
 	return nil
 }
 
@@ -168,8 +168,8 @@ func (c *heldClaim) holds() error {
 	if err != nil {
 		return err
 	}
-	if statID(&st) != (FileID{Dev: c.claim.Dev, Ino: c.claim.Ino}) || st.Mtim.Nano() != c.claim.MtimeNs {
-		return fmt.Errorf("%w: %s", ErrLost, c.wf.join(runClaimName))
+	if statID(&st) != (fileID{Dev: c.claim.Dev, Ino: c.claim.Ino}) || st.Mtim.Nano() != c.claim.MtimeNs {
+		return fmt.Errorf("%w: %s", errLost, c.wf.join(runClaimName))
 	}
 	return nil
 }

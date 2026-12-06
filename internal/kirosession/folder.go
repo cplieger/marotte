@@ -14,7 +14,7 @@ import (
 func (r *Reaper) trashFolder(path string) (bool, error) {
 	id, bucket := filepath.Base(path), filepath.Base(filepath.Dir(path))
 	if filepath.Dir(filepath.Dir(path)) != filepath.Clean(r.sessionsDir) || validName(bucket) != nil || !validSessionID(id) {
-		return false, fmt.Errorf("%w: %s is not a session folder of this home", ErrBadName, path)
+		return false, fmt.Errorf("%w: %s is not a session folder of this home", errBadName, path)
 	}
 	if r.journal == nil {
 		return false, fmt.Errorf("%w: no journal opened", ErrJournalUnread)
@@ -24,12 +24,12 @@ func (r *Reaper) trashFolder(path string) (bool, error) {
 	if err := r.authority(r.workDirs()...); err != nil {
 		return false, err
 	}
-	name, err := NewEntryName(id)
+	name, err := newEntryName(id)
 	if err != nil {
 		return false, err
 	}
 	if !r.beginSettle(name) {
-		return false, fmt.Errorf("%w: entry %s is registered", ErrBadName, name)
+		return false, fmt.Errorf("%w: entry %s is registered", errBadName, name)
 	}
 	defer r.endSettle(name)
 	src, err := walkDirs(r.roots.Home, []string{storeDirName, bucket})
@@ -41,7 +41,7 @@ func (r *Reaper) trashFolder(path string) (bool, error) {
 }
 
 // trashFolderIn journals and moves src/id under entry name; removeMu is held.
-func (r *Reaper) trashFolderIn(src *Dir, name, bucket, id string) (bool, error) {
+func (r *Reaper) trashFolderIn(src *dirHandle, name, bucket, id string) (bool, error) {
 	st, err := statAt(src, id)
 	switch {
 	case errors.Is(err, unix.ENOENT):
@@ -55,7 +55,7 @@ func (r *Reaper) trashFolderIn(src *Dir, name, bucket, id string) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	if aerr := r.journal.Append(&Row{Op: opBegin, E: name, Kind: kindFolder, SessionID: id}); aerr != nil {
+	if aerr := r.journal.Append(&journalRow{Op: opBegin, E: name, Kind: kindFolder, SessionID: id}); aerr != nil {
 		return false, aerr
 	}
 	e, _ := r.journal.Entry(name)
@@ -63,9 +63,9 @@ func (r *Reaper) trashFolderIn(src *Dir, name, bucket, id string) (bool, error) 
 	s := r.newSettler(e, &rep)
 	defer s.closeDirs()
 	fid := statID(&st)
-	row := &Row{
+	row := &journalRow{
 		Op: opIntent, N: e.NextN(), Obj: objFolder, Root: baseHome, Dev: fid.Dev, Ino: fid.Ino,
-		Src: &Src{Base: baseHome, Dir: storeDirName + "/" + bucket, Name: id, ID: srcID},
+		Src: &srcRecord{Base: baseHome, Dir: storeDirName + "/" + bucket, Name: id, ID: srcID},
 	}
 	if row.Sidecars, err = s.sidecarSet(id); err != nil {
 		return false, err
@@ -92,12 +92,12 @@ func (r *Reaper) trashCLIFiles(id string, names []string) (int, error) {
 	if err := r.authority(r.workDirs()...); err != nil {
 		return 0, err
 	}
-	name, err := NewEntryName(id)
+	name, err := newEntryName(id)
 	if err != nil {
 		return 0, err
 	}
 	if !r.beginSettle(name) {
-		return 0, fmt.Errorf("%w: entry %s is registered", ErrBadName, name)
+		return 0, fmt.Errorf("%w: entry %s is registered", errBadName, name)
 	}
 	defer r.endSettle(name)
 	cli, err := walkDirs(r.roots.Home, []string{storeDirName, cliDirName})
@@ -117,8 +117,8 @@ func (r *Reaper) trashCLIFiles(id string, names []string) (int, error) {
 }
 
 // trashCLIFilesIn journals and settles files under entry name; removeMu is held.
-func (r *Reaper) trashCLIFilesIn(name, id string, cliID FileID, files []Sidecar) (int, error) {
-	if err := r.journal.Append(&Row{Op: opBegin, E: name, Kind: kindFolder, SessionID: id}); err != nil {
+func (r *Reaper) trashCLIFilesIn(name, id string, cliID fileID, files []sidecarRecord) (int, error) {
+	if err := r.journal.Append(&journalRow{Op: opBegin, E: name, Kind: kindFolder, SessionID: id}); err != nil {
 		return 0, err
 	}
 	e, _ := r.journal.Entry(name)
@@ -128,9 +128,9 @@ func (r *Reaper) trashCLIFilesIn(name, id string, cliID FileID, files []Sidecar)
 	var rows []int
 	for i := range files {
 		c := &files[i]
-		row := &Row{
+		row := &journalRow{
 			Op: opIntent, N: e.NextN(), Obj: objSidecar, ID: id, Root: baseHome,
-			Src: &Src{Base: baseHome, Dir: storeDirName + "/" + cliDirName, Name: c.Name, ID: cliID},
+			Src: &srcRecord{Base: baseHome, Dir: storeDirName + "/" + cliDirName, Name: c.Name, ID: cliID},
 			Dev: c.Dev, Ino: c.Ino, Size: c.Size, MtimeNs: c.MtimeNs, BtimeNs: c.BtimeNs,
 		}
 		if err := s.append(row); err != nil {
@@ -151,8 +151,8 @@ func (r *Reaper) trashCLIFilesIn(name, id string, cliID FileID, files []Sidecar)
 }
 
 // cliStamps answers the regular files among names in cli that are id's, each with its identity as it is now.
-func cliStamps(cli *Dir, id string, names []string) ([]Sidecar, error) {
-	var out []Sidecar
+func cliStamps(cli *dirHandle, id string, names []string) ([]sidecarRecord, error) {
+	var out []sidecarRecord
 	for _, name := range names {
 		if !sidecarOf(id, name) {
 			continue
@@ -170,7 +170,7 @@ func cliStamps(cli *Dir, id string, names []string) ([]Sidecar, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Sidecar{Name: name, Dev: fs.Dev, Ino: fs.Ino, Size: fs.Size, MtimeNs: fs.MtimeNs, BtimeNs: fs.BtimeNs})
+		out = append(out, sidecarRecord{Name: name, Dev: fs.Dev, Ino: fs.Ino, Size: fs.Size, MtimeNs: fs.MtimeNs, BtimeNs: fs.BtimeNs})
 	}
 	return out, nil
 }

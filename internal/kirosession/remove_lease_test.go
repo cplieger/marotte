@@ -57,7 +57,7 @@ func TestRemoveFinishedRun_RecordsTheLeaseStartItReleases(t *testing.T) {
 				}
 			}
 
-			var begin *Row
+			var begin *journalRow
 			for _, row := range journalOps(t, sessions) {
 				if row.Op == opBegin {
 					begin = &row

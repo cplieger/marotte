@@ -24,7 +24,7 @@ type crashedDelete struct {
 }
 
 // edit, when given, changes the begin row before it is written.
-func newCrashedDelete(t *testing.T, leaseAt time.Time, edit ...func(begin *Row)) *crashedDelete {
+func newCrashedDelete(t *testing.T, leaseAt time.Time, edit ...func(c *crashedDelete, begin *journalRow)) *crashedDelete {
 	t.Helper()
 	env := newSettleEnv(t)
 	store, err := runlease.NewStore(t.TempDir())
@@ -48,20 +48,34 @@ func newCrashedDelete(t *testing.T, leaseAt time.Time, edit ...func(begin *Row))
 	mustWrite(t, c.logPath, "log\n")
 	begin := beginRun(c.entry, "b1")
 	begin.Locations[0] = loc
-	logID := fid(t, c.logPath)
-	begin.Log = &logID
+	begin.Log = logStamp(t, c.logPath)
 	started := leaseStart
 	begin.LeaseStartedAt = &started
 	for _, f := range edit {
-		f(&begin)
+		f(c, &begin)
 	}
 	mustAppend(t, env.j, begin, env.intent(t, c.entry, 1, objRun, baseHome, "sessions/b1/workflows", testWF),
-		Row{E: c.entry, Op: opMoved, N: 1})
+		journalRow{E: c.entry, Op: opMoved, N: 1})
 	c.trash = env.trashPath(baseHome, c.entry, 1)
 	if err := os.Rename(filepath.Join(env.sessionsPath, "b1", workflowsDirName, testWF), c.trash); err != nil {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// logStamp is path's identity as a removal records a run log.
+func logStamp(t *testing.T, path string) *logIdentity {
+	t.Helper()
+	d, err := openRoot(filepath.Dir(path), kindOther)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.close()
+	st, err := stampAt(d, filepath.Base(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.logIdentity()
 }
 
 func (c *crashedDelete) closed(t *testing.T) string {
@@ -110,7 +124,7 @@ func TestSettle_KeepForeverFinishesTheRemoval(t *testing.T) {
 		c := newCrashedDelete(t, leaseStart)
 		c.env.makeStep(t, "b1", "sess_2")
 		c.env.makeStep(t, "b1", "sess_3")
-		mustAppend(t, c.env.j, Row{E: c.entry, Op: opOwed, IDs: []string{"sess_2", "sess_3"}})
+		mustAppend(t, c.env.j, journalRow{E: c.entry, Op: opOwed, IDs: []string{"sess_2", "sess_3"}})
 		c.env.restart(t)
 		c.env.settle(t)
 		owed2, owed3 := filepath.Join(c.env.sessionsPath, "b1", "sess_2"), filepath.Join(c.env.sessionsPath, "b1", "sess_3")
@@ -146,7 +160,7 @@ func TestSettle_KeepForeverFinishesTheRemoval(t *testing.T) {
 
 func TestSettle_ACopyKeepsTheStepsItNames(t *testing.T) {
 	t.Run("a copy naming none of the steps keeps the lease of a run with no log", func(t *testing.T) {
-		c := newCrashedDelete(t, leaseStart, func(b *Row) { b.Log = nil })
+		c := newCrashedDelete(t, leaseStart, func(_ *crashedDelete, b *journalRow) { b.Log = nil })
 		if err := os.Remove(c.logPath); err != nil {
 			t.Fatal(err)
 		}
@@ -229,9 +243,9 @@ func movedStep(t *testing.T) (env *settleEnv, entry, sidecar string) {
 		t.Fatal(err)
 	}
 	step := env.intent(t, entry, 2, objStep, baseHome, "sessions/b1", "sess_1")
-	step.Sidecars = []Sidecar{{Name: "sess_1.history", Dev: st.Dev, Ino: st.Ino, Size: st.Size, MtimeNs: st.MtimeNs, BtimeNs: st.BtimeNs}}
-	rows := append([]Row{beginRun(entry, "b1")}, freedRun(entry)...)
-	mustAppend(t, env.j, append(rows, step, Row{E: entry, Op: opMoved, N: 2})...)
+	step.Sidecars = []sidecarRecord{{Name: "sess_1.history", Dev: st.Dev, Ino: st.Ino, Size: st.Size, MtimeNs: st.MtimeNs, BtimeNs: st.BtimeNs}}
+	rows := append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...)
+	mustAppend(t, env.j, append(rows, step, journalRow{E: entry, Op: opMoved, N: 2})...)
 	if err := os.Rename(filepath.Join(env.sessionsPath, "b1", "sess_1"), env.trashPath(baseHome, entry, 2)); err != nil {
 		t.Fatal(err)
 	}
@@ -300,13 +314,33 @@ func TestSettle_ReplaysOnlyRecordedIdentities(t *testing.T) {
 			t.Errorf("closed %q, want done", got)
 		}
 	})
+	// ext4 gives a freed inode number to the next file created, so a log restored after the decision can carry the
+	// recorded log's device and inode.
+	t.Run("a log restored on the recorded log's inode stays", func(t *testing.T) {
+		c := newCrashedDelete(t, leaseStart, func(c *crashedDelete, begin *journalRow) {
+			if err := os.Remove(c.logPath); err != nil {
+				t.Fatal(err)
+			}
+			mustWrite(t, c.logPath, "restored\n")
+			reused := fid(t, c.logPath)
+			begin.Log.Dev, begin.Log.Ino = reused.Dev, reused.Ino
+		})
+		c.env.restart(t)
+		c.env.settle(t)
+		if b, err := os.ReadFile(c.logPath); err != nil || string(b) != "restored\n" {
+			t.Errorf("the restored log is %q (%v), want it untouched", b, err)
+		}
+		if got := c.closed(t); got != opDone {
+			t.Errorf("closed %q, want done", got)
+		}
+	})
 	t.Run("a log that appeared after the decision stays", func(t *testing.T) {
 		env := newSettleEnv(t)
 		entry := testEntry(t, testWF)
 		logPath := filepath.Join(env.cfg, runsDirName, testWF)
 		begin := beginRun(entry, "b1")
 		begin.Steps = nil
-		mustAppend(t, env.j, append([]Row{begin}, freedRun(entry)...)...)
+		mustAppend(t, env.j, append([]journalRow{begin}, freedRun(entry)...)...)
 		mustWrite(t, logPath, "later\n")
 		env.restart(t)
 		env.settle(t)

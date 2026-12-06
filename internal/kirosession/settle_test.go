@@ -19,7 +19,7 @@ type settleEnv struct {
 	r            *Reaper
 	a            *Authority
 	lease        func(workflowID string, startedAt time.Time) error
-	j            *Journal
+	j            *removalJournal
 	home, cfg    string
 	ws           string
 	trashOfHome  string
@@ -33,9 +33,9 @@ func newSettleEnv(t *testing.T) *settleEnv {
 	asLocal(t, roots.cfg)
 	newFakeClock(t)
 	a := openTestAuthority(t, roots, true)
-	j, err := OpenJournal(a.cfg, nil)
+	j, err := openRemovalJournal(a.cfg, nil)
 	if err != nil {
-		t.Fatalf("OpenJournal: %v", err)
+		t.Fatalf("openRemovalJournal: %v", err)
 	}
 	t.Cleanup(j.Close)
 	e := &settleEnv{
@@ -59,7 +59,7 @@ func newSettleEnv(t *testing.T) *settleEnv {
 }
 
 func (e *settleEnv) attach() {
-	e.r.attachRecovery(&Recovery{
+	e.r.attachRecovery(&recovery{
 		Authority: e.a, Journal: e.j, Refs: func(string) (bool, error) { return false, nil },
 		Clock: func() (R, bool) { return 100, true }, ReleaseLease: e.lease,
 	})
@@ -69,9 +69,9 @@ func (e *settleEnv) attach() {
 func (e *settleEnv) restart(t *testing.T) {
 	t.Helper()
 	e.j.Close()
-	j, err := OpenJournal(e.a.cfg, nil)
+	j, err := openRemovalJournal(e.a.cfg, nil)
 	if err != nil {
-		t.Fatalf("OpenJournal: %v", err)
+		t.Fatalf("openRemovalJournal: %v", err)
 	}
 	t.Cleanup(j.Close)
 	e.j = j
@@ -79,13 +79,13 @@ func (e *settleEnv) restart(t *testing.T) {
 	e.attach()
 }
 
-func fid(t *testing.T, path string) FileID {
+func fid(t *testing.T, path string) fileID {
 	t.Helper()
 	var st unix.Stat_t
 	if err := unix.Lstat(path, &st); err != nil {
 		t.Fatal(err)
 	}
-	return FileID{Dev: uint64(st.Dev), Ino: st.Ino} //nolint:unconvert // Stat_t.Dev's width differs between architectures.
+	return fileID{Dev: uint64(st.Dev), Ino: st.Ino} //nolint:unconvert // Stat_t.Dev's width differs between architectures.
 }
 
 func present(path string) bool {
@@ -108,13 +108,13 @@ func (e *settleEnv) trashPath(base, entry string, n int) string {
 }
 
 // intent records the object at base/dir/name as it is now.
-func (e *settleEnv) intent(t *testing.T, entry string, n int, obj, base, dir, name string) Row {
+func (e *settleEnv) intent(t *testing.T, entry string, n int, obj, base, dir, name string) journalRow {
 	t.Helper()
 	parent := filepath.Join(e.basePath(base), dir)
 	id := fid(t, filepath.Join(parent, name))
-	row := Row{
+	row := journalRow{
 		E: entry, Op: opIntent, N: n, Obj: obj, Root: base, Dev: id.Dev, Ino: id.Ino,
-		Src: &Src{Base: base, Dir: dir, Name: name, ID: fid(t, parent)},
+		Src: &srcRecord{Base: base, Dir: dir, Name: name, ID: fid(t, parent)},
 	}
 	switch obj {
 	case objStep:
@@ -141,13 +141,13 @@ func (e *settleEnv) makeStep(t *testing.T, bucket, id string) {
 }
 
 // makeRun lays out a run dir with its own published claim and answers the begin location naming that claim.
-func (e *settleEnv) makeRun(t *testing.T, bucket string) Location {
+func (e *settleEnv) makeRun(t *testing.T, bucket string) runLocation {
 	t.Helper()
 	dir := filepath.Join(e.sessionsPath, bucket, workflowsDirName, testWF)
 	mustWrite(t, filepath.Join(dir, runStateFileName), `{"status":"completed"}`)
 	mustWrite(t, filepath.Join(dir, runClaimName), `{"owner":"marotte"}`)
 	c := fid(t, filepath.Join(dir, runClaimName))
-	return Location{Loc: locBucket, Bucket: bucket, Exec: Exec{NodeID: "x"}, Claim: Claim{Kind: claimOwn, Dev: c.Dev, Ino: c.Ino}}
+	return runLocation{Loc: locBucket, Bucket: bucket, Exec: Exec{NodeID: "x"}, Claim: claimRecord{Kind: claimOwn, Dev: c.Dev, Ino: c.Ino}}
 }
 
 func (e *settleEnv) settle(t *testing.T) SettleReport {
@@ -159,7 +159,7 @@ func (e *settleEnv) settle(t *testing.T) SettleReport {
 	return rep
 }
 
-func phaseOf(t *testing.T, j *Journal, entry string, n int) string {
+func phaseOf(t *testing.T, j *removalJournal, entry string, n int) string {
 	t.Helper()
 	en, ok := j.Entry(entry)
 	if !ok || en.Objects[n] == nil {
@@ -169,45 +169,45 @@ func phaseOf(t *testing.T, j *Journal, entry string, n int) string {
 }
 
 // freedRun is a run entry's run object, already freed, so the entry is decided and its steps may go.
-func freedRun(e string) []Row {
-	return []Row{runIntent(e, 1, 0, "b1"), {E: e, Op: opMoved, N: 1}, {E: e, Op: opFreeing, N: 1}, {E: e, Op: opFreed, N: 1}}
+func freedRun(e string) []journalRow {
+	return []journalRow{runIntent(e, 1, 0, "b1"), {E: e, Op: opMoved, N: 1}, {E: e, Op: opFreeing, N: 1}, {E: e, Op: opFreed, N: 1}}
 }
 
 // freedStep is a run entry's step folder of sess_1, already freed, so its recorded sidecars may go.
-func freedStep(e string) []Row {
-	return []Row{stepIntent(e, 9, "sess_1"), {E: e, Op: opMoved, N: 9}, {E: e, Op: opFreeing, N: 9}, {E: e, Op: opFreed, N: 9}}
+func freedStep(e string) []journalRow {
+	return []journalRow{stepIntent(e, 9, "sess_1"), {E: e, Op: opMoved, N: 9}, {E: e, Op: opFreeing, N: 9}, {E: e, Op: opFreed, N: 9}}
 }
 
 // objectKind builds one kind of object at its source and the rows that come before its intent.
 type objectKind struct {
-	make func(t *testing.T, env *settleEnv, entry string) (begin []Row, base, dir, name string)
+	make func(t *testing.T, env *settleEnv, entry string) (begin []journalRow, base, dir, name string)
 	name string
 	obj  string
 	file bool
 }
 
 var settleKinds = []objectKind{
-	{name: "run dir", obj: objRun, make: func(t *testing.T, env *settleEnv, entry string) ([]Row, string, string, string) {
+	{name: "run dir", obj: objRun, make: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string, string, string) {
 		loc := env.makeRun(t, "b1")
 		begin := beginRun(entry, "b1")
 		begin.Locations[0] = loc
-		return []Row{begin}, baseHome, "sessions/b1/workflows", testWF
+		return []journalRow{begin}, baseHome, "sessions/b1/workflows", testWF
 	}},
-	{name: "step", obj: objStep, make: func(t *testing.T, env *settleEnv, entry string) ([]Row, string, string, string) {
+	{name: "step", obj: objStep, make: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string, string, string) {
 		env.makeStep(t, "b1", "sess_1")
-		return append([]Row{beginRun(entry, "b1")}, freedRun(entry)...), baseHome, "sessions/b1", "sess_1"
+		return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), baseHome, "sessions/b1", "sess_1"
 	}},
-	{name: "sidecar", obj: objSidecar, file: true, make: func(t *testing.T, env *settleEnv, entry string) ([]Row, string, string, string) {
+	{name: "sidecar", obj: objSidecar, file: true, make: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string, string, string) {
 		mustWrite(t, filepath.Join(env.sessionsPath, cliDirName, "sess_1.history"), "h")
-		return slices.Concat([]Row{beginRun(entry, "b1")}, freedRun(entry), freedStep(entry)), baseHome, "sessions/cli", "sess_1.history"
+		return slices.Concat([]journalRow{beginRun(entry, "b1")}, freedRun(entry), freedStep(entry)), baseHome, "sessions/cli", "sess_1.history"
 	}},
-	{name: "folder", obj: objFolder, make: func(t *testing.T, env *settleEnv, entry string) ([]Row, string, string, string) {
+	{name: "folder", obj: objFolder, make: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string, string, string) {
 		mustWrite(t, filepath.Join(env.sessionsPath, "b1", "sess_f", sessionRecordName), `{"id":"sess_f","workspacePaths":["`+env.ws+`"]}`)
-		return []Row{{E: entry, Op: opBegin, Kind: kindFolder, SessionID: "sess_f"}}, baseHome, "sessions/b1", "sess_f"
+		return []journalRow{{E: entry, Op: opBegin, Kind: kindFolder, SessionID: "sess_f"}}, baseHome, "sessions/b1", "sess_f"
 	}},
-	{name: "log", obj: objLog, file: true, make: func(t *testing.T, env *settleEnv, entry string) ([]Row, string, string, string) {
+	{name: "log", obj: objLog, file: true, make: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string, string, string) {
 		mustWrite(t, filepath.Join(env.cfg, "runs", testWF), "log\n")
-		return append([]Row{beginRun(entry, "b1")}, freedRun(entry)...), baseConfig, "runs", testWF
+		return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), baseConfig, "runs", testWF
 	}},
 }
 
@@ -240,7 +240,7 @@ func TestSettle_EveryObjectState(t *testing.T) {
 					src := filepath.Join(env.basePath(base), dir, name)
 					rows = append(rows, env.intent(t, entry, n, k.obj, base, dir, name))
 					if phase == opFreeing {
-						rows = append(rows, Row{E: entry, Op: opMoved, N: n}, Row{E: entry, Op: opFreeing, N: n})
+						rows = append(rows, journalRow{E: entry, Op: opMoved, N: n}, journalRow{E: entry, Op: opFreeing, N: n})
 					}
 					mustAppend(t, env.j, rows...)
 					trash := env.trashPath(base, entry, n)
@@ -321,7 +321,7 @@ func heldEnv(t *testing.T, firstTaken bool) (env *settleEnv, entry, srcA, srcB, 
 		mustWrite(t, filepath.Join(env.sessionsPath, b, workflowsDirName, testWF, runStateFileName), "{}")
 	}
 	begin := beginRun(entry, "b1", "b2")
-	rows := []Row{begin}
+	rows := []journalRow{begin}
 	srcs := []string{
 		filepath.Join(env.sessionsPath, "b1", workflowsDirName, testWF),
 		filepath.Join(env.sessionsPath, "b2", workflowsDirName, testWF),
@@ -397,9 +397,9 @@ func TestSettle_PhaseDecidesRecovery(t *testing.T) {
 		env := newSettleEnv(t)
 		entry := testEntry(t, testWF)
 		env.makeStep(t, "b1", "sess_1")
-		rows := append([]Row{beginRun(entry, "b1")}, freedRun(entry)...)
+		rows := append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...)
 		rows = append(rows, env.intent(t, entry, 2, objStep, baseHome, "sessions/b1", "sess_1"),
-			Row{E: entry, Op: opMoved, N: 2}, Row{E: entry, Op: opFreeing, N: 2})
+			journalRow{E: entry, Op: opMoved, N: 2}, journalRow{E: entry, Op: opFreeing, N: 2})
 		mustAppend(t, env.j, rows...)
 		trash := env.trashPath(baseHome, entry, 2)
 		if err := os.Rename(filepath.Join(env.sessionsPath, "b1", "sess_1"), trash); err != nil {
@@ -422,7 +422,7 @@ func TestSettle_PhaseDecidesRecovery(t *testing.T) {
 		begin.Locations[0] = loc
 		src := filepath.Join(env.sessionsPath, "b1", workflowsDirName, testWF)
 		mustAppend(t, env.j, begin, env.intent(t, entry, 1, objRun, baseHome, "sessions/b1/workflows", testWF),
-			Row{E: entry, Op: opMoved, N: 1}, Row{E: entry, Op: opFreeing, N: 1})
+			journalRow{E: entry, Op: opMoved, N: 1}, journalRow{E: entry, Op: opFreeing, N: 1})
 		trash := env.trashPath(baseHome, entry, 1)
 		if err := os.Rename(src, trash); err != nil {
 			t.Fatal(err)
@@ -443,13 +443,13 @@ func TestSettle_PhaseDecidesRecovery(t *testing.T) {
 				entry := testEntry(t, testWF)
 				env.makeRun(t, "b1")
 				env.makeStep(t, "b1", "sess_1")
-				rows := []Row{
+				rows := []journalRow{
 					{E: entry, Op: opBegin, Kind: kindTrim, WorkflowID: testWF, Bucket: "b1"},
 					env.intent(t, entry, 1, objStep, baseHome, "sessions/b1", "sess_1"),
 					{E: entry, Op: opMoved, N: 1},
 				}
 				if final {
-					rows = append(rows, Row{E: entry, Op: opFinal, N: 1})
+					rows = append(rows, journalRow{E: entry, Op: opFinal, N: 1})
 				}
 				mustAppend(t, env.j, rows...)
 				src := filepath.Join(env.sessionsPath, "b1", "sess_1")
@@ -483,8 +483,8 @@ func TestSettle_PhaseDecidesRecovery(t *testing.T) {
 		env := newSettleEnv(t)
 		entry := testEntry(t, testWF)
 		env.makeStep(t, "b1", "sess_1")
-		mustAppend(t, env.j, Row{E: entry, Op: opBegin, Kind: kindTrim, WorkflowID: testWF, Bucket: "b1"},
-			env.intent(t, entry, 1, objStep, baseHome, "sessions/b1", "sess_1"), Row{E: entry, Op: opMoved, N: 1})
+		mustAppend(t, env.j, journalRow{E: entry, Op: opBegin, Kind: kindTrim, WorkflowID: testWF, Bucket: "b1"},
+			env.intent(t, entry, 1, objStep, baseHome, "sessions/b1", "sess_1"), journalRow{E: entry, Op: opMoved, N: 1})
 		src := filepath.Join(env.sessionsPath, "b1", "sess_1")
 		if err := os.Rename(src, env.trashPath(baseHome, entry, 1)); err != nil {
 			t.Fatal(err)
@@ -503,7 +503,7 @@ func TestSettle_PhaseDecidesRecovery(t *testing.T) {
 		env := newSettleEnv(t)
 		entry := testEntry(t, testWF)
 		env.makeStep(t, "b1", "sess_1")
-		mustAppend(t, env.j, Row{E: entry, Op: opBegin, Kind: kindTrim, WorkflowID: testWF, Bucket: "b1"},
+		mustAppend(t, env.j, journalRow{E: entry, Op: opBegin, Kind: kindTrim, WorkflowID: testWF, Bucket: "b1"},
 			env.intent(t, entry, 1, objStep, baseHome, "sessions/b1", "sess_1"))
 		src := filepath.Join(env.sessionsPath, "b1", "sess_1")
 		if err := os.Rename(src, env.trashPath(baseHome, entry, 1)); err != nil {
@@ -520,8 +520,8 @@ func TestSettle_UnrecordedNamesAreLeft(t *testing.T) {
 	env := newSettleEnv(t)
 	entry := testEntry(t, testWF)
 	env.makeStep(t, "b1", "sess_1")
-	rows := append([]Row{beginRun(entry, "b1")}, freedRun(entry)...)
-	rows = append(rows, env.intent(t, entry, 2, objStep, baseHome, "sessions/b1", "sess_1"), Row{E: entry, Op: opMoved, N: 2})
+	rows := append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...)
+	rows = append(rows, env.intent(t, entry, 2, objStep, baseHome, "sessions/b1", "sess_1"), journalRow{E: entry, Op: opMoved, N: 2})
 	mustAppend(t, env.j, rows...)
 	if err := os.Rename(filepath.Join(env.sessionsPath, "b1", "sess_1"), env.trashPath(baseHome, entry, 2)); err != nil {
 		t.Fatal(err)
@@ -563,7 +563,7 @@ func TestSettle_TwoWorkersNeverSettleOneEntry(t *testing.T) {
 				n = 1
 			}
 			rows, base, dir, name := k.make(t, env, entry)
-			rows = append(rows, env.intent(t, entry, n, k.obj, base, dir, name), Row{E: entry, Op: opMoved, N: n})
+			rows = append(rows, env.intent(t, entry, n, k.obj, base, dir, name), journalRow{E: entry, Op: opMoved, N: n})
 			mustAppend(t, env.j, rows...)
 			trash := env.trashPath(base, entry, n)
 			if err := os.Rename(filepath.Join(env.basePath(base), dir, name), trash); err != nil {
@@ -590,7 +590,7 @@ func TestSettle_TwoWorkersNeverSettleOneEntry(t *testing.T) {
 			if err != nil {
 				t.Fatalf("second Settle: %v", err)
 			}
-			if second.Skipped != 1 || second.Failures != 0 {
+			if second.Closed != 0 || second.Failures != 0 {
 				t.Errorf("second = %+v, want the entry skipped and no failure", second)
 			}
 			close(release)
@@ -610,7 +610,7 @@ func TestSettle_TwoWorkersNeverSettleOneEntry(t *testing.T) {
 		env := newSettleEnv(t)
 		entry := testEntry(t, testWF)
 		env.makeStep(t, "b1", "sess_1")
-		rows := append([]Row{beginRun(entry, "b1")}, freedRun(entry)...)
+		rows := append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...)
 		mustAppend(t, env.j, append(rows, env.intent(t, entry, 2, objStep, baseHome, "sessions/b1", "sess_1"))...)
 		trash := env.trashPath(baseHome, entry, 2)
 		if err := os.Rename(filepath.Join(env.sessionsPath, "b1", "sess_1"), trash); err != nil {
@@ -654,8 +654,8 @@ func TestTrashfs_AMoveWithAFailedSyncStaysOwed(t *testing.T) {
 			from, to := openTestDir(t, root, "from"), openTestDir(t, root, "to")
 			failSyncOf(t, map[string]string{"source": from.path, "destination": to.path}[side])
 			err := moveNoReplace(from, "x", to, "y")
-			if !errors.Is(err, ErrMovedUnsynced) || errors.Is(err, ErrNotMoved) {
-				t.Errorf("err = %v, want ErrMovedUnsynced alone", err)
+			if !errors.Is(err, errMovedUnsynced) || errors.Is(err, errNotMoved) {
+				t.Errorf("err = %v, want errMovedUnsynced alone", err)
 			}
 			if !present(filepath.Join(base, "to", "y")) {
 				t.Error("the rename did not land")
@@ -668,15 +668,15 @@ func TestTrashfs_AMoveWithAFailedSyncStaysOwed(t *testing.T) {
 		mustWrite(t, filepath.Join(base, "b"), "b")
 		root := openTestRoot(t, base, kindHome)
 		err := moveNoReplace(root, "a", root, "b")
-		if !errors.Is(err, ErrNotMoved) || !errors.Is(err, ErrExists) || errors.Is(err, ErrMovedUnsynced) {
-			t.Errorf("err = %v, want ErrNotMoved wrapping ErrExists", err)
+		if !errors.Is(err, errNotMoved) || !errors.Is(err, errExists) || errors.Is(err, errMovedUnsynced) {
+			t.Errorf("err = %v, want errNotMoved wrapping errExists", err)
 		}
 	})
 	t.Run("recovery syncs both parents before it trusts a landed move", func(t *testing.T) {
 		env := newSettleEnv(t)
 		entry := testEntry(t, testWF)
 		env.makeStep(t, "b1", "sess_1")
-		rows := append([]Row{beginRun(entry, "b1")}, freedRun(entry)...)
+		rows := append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...)
 		mustAppend(t, env.j, append(rows, env.intent(t, entry, 2, objStep, baseHome, "sessions/b1", "sess_1"))...)
 		if err := os.Rename(filepath.Join(env.sessionsPath, "b1", "sess_1"), env.trashPath(baseHome, entry, 2)); err != nil {
 			t.Fatal(err)
@@ -701,50 +701,50 @@ func TestTrashfs_AMoveWithAFailedSyncStaysOwed(t *testing.T) {
 func TestSettle_AnIntentIsRetriedUnderItsChecks(t *testing.T) {
 	// An intent whose move never landed is moved by recovery only when the live removal's check still passes.
 	cases := []struct {
-		setup    func(t *testing.T, env *settleEnv, entry string) (rows []Row, src string)
+		setup    func(t *testing.T, env *settleEnv, entry string) (rows []journalRow, src string)
 		name     string
 		want     string
 		n        int
 		movesTo  bool
 		folderID string
 	}{
-		{name: "a step naming another run", want: opBack, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]Row, string) {
+		{name: "a step naming another run", want: opBack, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
 			mustWrite(t, filepath.Join(env.sessionsPath, "b1", "sess_1", sessionRecordName), stepRecordIn(env.ws, "wf_other"))
-			return append([]Row{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
+			return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
 		}},
-		{name: "a step of another workspace", want: opBack, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]Row, string) {
+		{name: "a step of another workspace", want: opBack, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
 			mustWrite(t, filepath.Join(env.sessionsPath, "b1", "sess_1", sessionRecordName), stepRecordIn("/other", testWF))
-			return append([]Row{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
+			return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
 		}},
-		{name: "a referenced step", want: opBack, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]Row, string) {
+		{name: "a referenced step", want: opBack, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
 			env.makeStep(t, "b1", "sess_1")
 			env.r.refs = func(id string) (bool, error) { return id == "sess_1", nil }
-			return append([]Row{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
+			return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
 		}},
-		{name: "a step a copy names", want: opIntent, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]Row, string) {
+		{name: "a step a copy names", want: opIntent, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
 			env.makeStep(t, "b1", "sess_1")
 			mustWrite(t, filepath.Join(env.sessionsPath, "b2", workflowsDirName, testWF, runStateFileName),
 				`{"status":"completed","root":{"children":[{"sessionId":"sess_1"}]}}`)
-			return append([]Row{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
+			return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
 		}},
-		{name: "a step whose location was not removed", want: opIntent, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]Row, string) {
+		{name: "a step whose location was not removed", want: opIntent, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
 			env.makeStep(t, "b1", "sess_1")
-			return []Row{beginRun(entry, "b1")}, filepath.Join(env.sessionsPath, "b1", "sess_1")
+			return []journalRow{beginRun(entry, "b1")}, filepath.Join(env.sessionsPath, "b1", "sess_1")
 		}},
-		{name: "a step that passes", want: opFreed, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]Row, string) {
+		{name: "a step that passes", want: opFreed, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
 			env.makeStep(t, "b1", "sess_1")
-			return append([]Row{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
+			return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.sessionsPath, "b1", "sess_1")
 		}},
-		{name: "a folder naming another session", want: opBack, n: 1, folderID: "sess_f", setup: func(t *testing.T, env *settleEnv, entry string) ([]Row, string) {
+		{name: "a folder naming another session", want: opBack, n: 1, folderID: "sess_f", setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
 			mustWrite(t, filepath.Join(env.sessionsPath, "b1", "sess_f", sessionRecordName), `{"id":"sess_g","workspacePaths":["`+env.ws+`"]}`)
-			return []Row{{E: entry, Op: opBegin, Kind: kindFolder, SessionID: "sess_f"}}, filepath.Join(env.sessionsPath, "b1", "sess_f")
+			return []journalRow{{E: entry, Op: opBegin, Kind: kindFolder, SessionID: "sess_f"}}, filepath.Join(env.sessionsPath, "b1", "sess_f")
 		}},
-		{name: "a log while a copy exists", want: opIntent, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]Row, string) {
+		{name: "a log while a copy exists", want: opIntent, n: 2, setup: func(t *testing.T, env *settleEnv, entry string) ([]journalRow, string) {
 			mustWrite(t, filepath.Join(env.cfg, "runs", testWF), "log\n")
 			mustWrite(t, filepath.Join(env.ws, ".kiro", workflowsDirName, testWF), "not a directory")
 			work := openTestRoot(t, env.ws, kindWork)
-			env.r.roots.Work = map[string]*Dir{env.ws: work}
-			return append([]Row{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.cfg, "runs", testWF)
+			env.r.roots.Work = map[string]*dirHandle{env.ws: work}
+			return append([]journalRow{beginRun(entry, "b1")}, freedRun(entry)...), filepath.Join(env.cfg, "runs", testWF)
 		}},
 	}
 	for _, c := range cases {
@@ -780,7 +780,7 @@ func TestSettle_AnIntentIsRetriedUnderItsChecks(t *testing.T) {
 		entry := testEntry(t, testWF)
 		side := filepath.Join(env.sessionsPath, cliDirName, "sess_1.history")
 		mustWrite(t, side, "h")
-		rows := slices.Concat([]Row{beginRun(entry, "b1")}, freedRun(entry), freedStep(entry))
+		rows := slices.Concat([]journalRow{beginRun(entry, "b1")}, freedRun(entry), freedStep(entry))
 		mustAppend(t, env.j, append(rows, env.intent(t, entry, 2, objSidecar, baseHome, "sessions/cli", "sess_1.history"))...)
 		if err := os.WriteFile(side, []byte("longer"), 0o600); err != nil {
 			t.Fatal(err)

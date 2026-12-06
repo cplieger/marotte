@@ -2,7 +2,6 @@ package kirosession
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -17,19 +16,13 @@ import (
 )
 
 const (
-	retentionLockName = "marotte-retention.lock"
-	installIDBytes    = 16
-	recordLimit       = 4096
-	lockPoll          = 10 * time.Millisecond
+	installIDBytes = 16
+	recordLimit    = 4096
 )
 
 // ErrNotExclusive is every destructive entry point's refusal while the authority does not hold; a
 // *NotExclusiveError carries its reason.
 var ErrNotExclusive = errors.New("this marotte does not hold its config folder and kiro-cli home alone")
-
-// ErrRetentionLock is a settings or membership write's refusal when the cross-process retention lock cannot be
-// taken; the write acknowledges nothing.
-var ErrRetentionLock = errors.New("another marotte is using this config folder")
 
 // NotExclusiveError is the authority's refusal. RetryIn, when positive, is how soon on CLOCK_BOOTTIME the
 // refusal can end without anything changing on disk (a foreign beat's watch completing).
@@ -55,7 +48,7 @@ func (e *NotExclusiveError) Error() string {
 }
 
 // Is makes every refusal match ErrNotExclusive.
-func (e *NotExclusiveError) Is(target error) bool { return target == ErrNotExclusive }
+func (*NotExclusiveError) Is(target error) bool { return target == ErrNotExclusive }
 
 func (e *NotExclusiveError) Unwrap() error { return e.Err }
 
@@ -82,8 +75,8 @@ type AuthorityConfig struct {
 
 // Authority answers whether this marotte may remove or recover anything (design section 3, "Storage authority").
 type Authority struct {
-	cfg     *Dir
-	home    *Dir
+	cfg     *dirHandle
+	home    *dirHandle
 	beats   *Beats
 	warned  map[string]bool
 	install string
@@ -132,7 +125,7 @@ func (a *Authority) Beats() *Beats { return a.beats }
 
 // check answers nil only when every condition of the storage authority holds for both roots and the given work
 // dirs; otherwise a *NotExclusiveError, logged once per process with its reason.
-func (a *Authority) check(work ...*Dir) error {
+func (a *Authority) check(work ...*dirHandle) error {
 	err := a.decide(work)
 	if err == nil {
 		return nil
@@ -144,7 +137,7 @@ func (a *Authority) check(work ...*Dir) error {
 	return err
 }
 
-func (a *Authority) decide(work []*Dir) error {
+func (a *Authority) decide(work []*dirHandle) error {
 	if !a.claimed {
 		return &NotExclusiveError{Reason: reasonUnclaimed}
 	}
@@ -159,12 +152,12 @@ func (a *Authority) decide(work []*Dir) error {
 
 // local proves every root local and refuses a tmpfs config root, whose journal a reboot would drop, beside a
 // root that outlives one.
-func (a *Authority) local(work []*Dir) error {
+func (a *Authority) local(work []*dirHandle) error {
 	cfgType, err := localType(a.cfg)
 	if err != nil {
 		return &NotExclusiveError{Reason: reasonUnproven, Root: a.cfg.String(), Err: err}
 	}
-	for _, d := range append([]*Dir{a.home}, work...) {
+	for _, d := range append([]*dirHandle{a.home}, work...) {
 		typ, err := localType(d)
 		if err != nil {
 			return &NotExclusiveError{Reason: reasonUnproven, Root: d.String(), Err: err}
@@ -243,7 +236,7 @@ func validInstall(id string) bool {
 }
 
 // installID answers the config root's install record, making it once when absent.
-func installID(cfg *Dir) (string, error) {
+func installID(cfg *dirHandle) (string, error) {
 	var raw [installIDBytes]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
@@ -255,20 +248,20 @@ func installID(cfg *Dir) (string, error) {
 	if id := string(got); validInstall(id) {
 		return id, nil
 	}
-	return "", fmt.Errorf("%w: %s/%s does not hold an install id", ErrNotPrivate, cfg.String(), installName)
+	return "", fmt.Errorf("%w: %s/%s does not hold an install id", errNotPrivate, cfg.String(), installName)
 }
 
 // publishOnce answers dir/name's bytes, first publishing body there when the name is absent. The record is
 // staged at name.next and linked, so it appears whole or not at all and is never replaced; a racing publisher's
 // record wins as well as ours, which is why the answer is always read back.
-func publishOnce(dir *Dir, name string, body []byte) ([]byte, error) {
+func publishOnce(dir *dirHandle, name string, body []byte) ([]byte, error) {
 	got, err := readSmall(dir, name, recordLimit)
 	if !errors.Is(err, unix.ENOENT) {
 		return got, err
 	}
 	next := name + nextSuffix
 	err = writeStaged(dir, next, body)
-	if errors.Is(err, ErrExists) {
+	if errors.Is(err, errExists) {
 		// A crash between the stage and its unlink leaves it; it was never published.
 		if err = unlinkPrivate(dir, next); err == nil {
 			err = writeStaged(dir, next, body)
@@ -287,57 +280,4 @@ func publishOnce(dir *Dir, name string, body []byte) ([]byte, error) {
 		return nil, linkErr
 	}
 	return got, err
-}
-
-// RetentionLock is <config>/marotte-retention.lock, flock(2)ed across processes: a remover holds it shared
-// through every rename it decided, and a settings or membership write holds it exclusively through its
-// acknowledgement. Each acquisition opens its own descriptor, since flock belongs to the open file description.
-type RetentionLock struct {
-	cfg *Dir
-}
-
-// OpenRetentionLock makes the lock file once and answers the lock; an unproven config root answers
-// ErrRetentionLock, so no write is acknowledged on a filesystem whose flock proves nothing.
-func OpenRetentionLock(cfg *Dir) (*RetentionLock, error) {
-	if err := lockScope(cfg); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrRetentionLock, err)
-	}
-	if err := writeStaged(cfg, retentionLockName, nil); err != nil && !errors.Is(err, ErrExists) {
-		return nil, fmt.Errorf("%w: %w", ErrRetentionLock, err)
-	}
-	return &RetentionLock{cfg: cfg}, nil
-}
-
-// Shared takes the lock shared, waiting until ctx ends; the answer releases it.
-func (l *RetentionLock) Shared(ctx context.Context) (func(), error) { return l.take(ctx, unix.LOCK_SH) }
-
-// Exclusive takes the lock exclusively, waiting until ctx ends; the answer releases it.
-func (l *RetentionLock) Exclusive(ctx context.Context) (func(), error) {
-	return l.take(ctx, unix.LOCK_EX)
-}
-
-// take polls with LOCK_NB, since a blocking flock cannot be cancelled with ctx.
-func (l *RetentionLock) take(ctx context.Context, how int) (func(), error) {
-	f, err := openFlock(l.cfg, retentionLockName)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrRetentionLock, err)
-	}
-	tick := time.NewTicker(lockPoll)
-	defer tick.Stop()
-	for {
-		taken, err := f.try(how)
-		if taken {
-			return f.close, nil
-		}
-		if err != nil {
-			f.close()
-			return nil, fmt.Errorf("%w: flock: %w", ErrRetentionLock, err)
-		}
-		select {
-		case <-ctx.Done():
-			f.close()
-			return nil, fmt.Errorf("%w: %w", ErrRetentionLock, ctx.Err())
-		case <-tick.C:
-		}
-	}
 }

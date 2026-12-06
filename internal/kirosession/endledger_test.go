@@ -17,7 +17,7 @@ const day = 24 * time.Hour
 type ledgerHost struct {
 	c    *fakeClock
 	t    *testing.T
-	cfg  *Dir
+	cfg  *dirHandle
 	path string
 	now  time.Time
 	skew time.Duration
@@ -58,16 +58,16 @@ func (h *ledgerHost) reboot(down, skew time.Duration) {
 	h.sync()
 }
 
-func (h *ledgerHost) open() *EndLedger {
+func (h *ledgerHost) open() *endLedger {
 	h.t.Helper()
-	l, err := OpenEndLedger(h.cfg)
+	l, err := openEndLedger(h.cfg, func() time.Duration { return bootNow() })
 	if err != nil {
-		h.t.Fatalf("OpenEndLedger: %v", err)
+		h.t.Fatalf("openEndLedger: %v", err)
 	}
 	return l
 }
 
-func (h *ledgerHost) pass(l *EndLedger, reads ...LocationRead) (PassClock, map[string]End) {
+func (h *ledgerHost) pass(l *endLedger, reads ...locationRead) (PassClock, map[string]runEnd) {
 	h.t.Helper()
 	pc, ends, err := l.Pass(reads)
 	if err != nil {
@@ -89,19 +89,19 @@ func state(status string, started, ended time.Time, extra string) string {
 	return `{"status":"` + status + `","workspacePath":"/w","root":{` + root + extra + `}}`
 }
 
-func (h *ledgerHost) read(key, body string) LocationRead {
+func (h *ledgerHost) read(key, body string) locationRead {
 	h.t.Helper()
 	s, ok := decodeRunState([]byte(body))
 	if !ok {
 		h.t.Fatalf("state does not decode: %s", body)
 	}
-	return LocationRead{Key: key, State: &s, Mtime: time.Unix(0, s.Exec.MaxLatest)}
+	return locationRead{Key: key, State: &s, Mtime: time.Unix(0, s.Exec.MaxLatest)}
 }
 
-func doubtful(key string) LocationRead { return LocationRead{Key: key} }
+func doubtful(key string) locationRead { return locationRead{Key: key} }
 
 // age is a finished location's age on R at a pass, and whether it has one.
-func age(t *testing.T, pc PassClock, ends map[string]End, key string) time.Duration {
+func age(t *testing.T, pc PassClock, ends map[string]runEnd, key string) time.Duration {
 	t.Helper()
 	e, ok := ends[key]
 	if !ok || e.Pending {
@@ -113,7 +113,7 @@ func age(t *testing.T, pc PassClock, ends map[string]End, key string) time.Durat
 func near(got, want time.Duration) bool { return got-want < time.Second && want-got < time.Second }
 
 // fresh opens a first ledger on a boot older than a day and runs its pass, so later reads are ordinary.
-func freshLedger(t *testing.T) (*ledgerHost, *EndLedger) {
+func freshLedger(t *testing.T) (*ledgerHost, *endLedger) {
 	t.Helper()
 	h := newLedgerHost(t, 3*day)
 	l := h.open()
@@ -321,7 +321,7 @@ func TestEndLedger_TheFirstLedgerSeedsTheBacklogFromKAS(t *testing.T) {
 // A first ledger at boottime 1 h with the wall 10 d ahead, corrected at boot+2 h: both backlog runs stay pending
 // until the first trusted pass at boot+26 h, where each is recorded at its true age.
 func TestEndLedger_TheFirstLedgerOnAYoungBootWaitsForTheClock(t *testing.T) {
-	setup := func(t *testing.T, skew time.Duration) (*ledgerHost, *EndLedger, string, string) {
+	setup := func(t *testing.T, skew time.Duration) (*ledgerHost, *endLedger, string, string) {
 		h := newLedgerHost(t, time.Hour)
 		h.step(skew)
 		l := h.open()
@@ -331,7 +331,7 @@ func TestEndLedger_TheFirstLedgerOnAYoungBootWaitsForTheClock(t *testing.T) {
 	}
 	t.Run("the wall 10 d ahead", func(t *testing.T) {
 		h, l, five, thirty := setup(t, 10*day)
-		reads := func() []LocationRead { return []LocationRead{h.read("wf_5", five), h.read("wf_30", thirty)} }
+		reads := func() []locationRead { return []locationRead{h.read("wf_5", five), h.read("wf_30", thirty)} }
 		pc, ends := h.pass(l, reads()...)
 		if !ends["wf_5"].Pending || !ends["wf_30"].Pending || pc.Trusted {
 			t.Fatalf("young first ledger: ends %+v trusted %v, want both pending", ends, pc.Trusted)
@@ -477,8 +477,8 @@ func TestPendingAge_TakesTheMinimum(t *testing.T) {
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := PendingAge(c.first, c.rNow, c.wall, c.seed); got != c.want {
-				t.Errorf("PendingAge = %s, want %s", got, c.want)
+			if got := pendingAge(c.first, c.rNow, c.wall, c.seed); got != c.want {
+				t.Errorf("pendingAge = %s, want %s", got, c.want)
 			}
 		})
 	}

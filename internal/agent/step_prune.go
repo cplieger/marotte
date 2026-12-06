@@ -105,16 +105,16 @@ func (rt *Runtime) RunStepLogPrune(ctx context.Context, enabled func(context.Con
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			rt.PruneStepLogs(ctx, enabled(ctx))
+			rt.pruneStepLogs(ctx, enabled(ctx))
 		}
 	}
 }
 
-// PruneStepLogs is one evaluation of the step-log prune: when a bucket's median kiro-cli index-write time over the
+// pruneStepLogs is one evaluation of the step-log prune: when a bucket's median kiro-cli index-write time over the
 // window of its own log stamps is over pruneTarget, the oldest finished runs whose step folders sit in it lose those
 // folders, a bounded batch per pruneCooldown, and keep their run state. Off, it does nothing; Days kept does not gate
 // it.
-func (rt *Runtime) PruneStepLogs(ctx context.Context, enabled bool) {
+func (rt *Runtime) pruneStepLogs(ctx context.Context, enabled bool) {
 	if !enabled || rt.runs.store == nil {
 		obs.RetentionSignalMissing(false)
 		return
@@ -409,7 +409,7 @@ type pruneWalk struct {
 	budget, finished        int
 	removed, runs, failures int
 	passedBound, passedKept bool
-	passedRecent, changing  bool
+	changing                bool
 }
 
 func (w *pruneWalk) run(
@@ -431,7 +431,6 @@ func (w *pruneWalk) run(
 			return
 		case r.State.EndedAt >= recentCut:
 			// Oldest end first, so every later run ended within the window too.
-			w.passedRecent = true
 			return
 		case w.removed+s > w.budget || w.finished-w.removed-s < pruneFloor:
 			w.passedBound = true

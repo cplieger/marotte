@@ -287,7 +287,7 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 }
 
 func decodeRetentionDays(dst *int, raw json.RawMessage) error {
-	days, ok := RetentionDays(raw)
+	days, ok := retentionDays(raw)
 	if !ok {
 		return errRetentionDays
 	}

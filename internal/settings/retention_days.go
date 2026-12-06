@@ -12,10 +12,10 @@ const retentionDaysMax = 36500
 
 var errRetentionDays = fmt.Errorf("%s must be a whole number of days from -1 to %d", KeyChatRetentionDays, retentionDaysMax)
 
-// RetentionDays decodes a stored chat_retention_days. ok is false for anything but a whole
+// retentionDays decodes a stored chat_retention_days. ok is false for anything but a whole
 // number from -1 to retentionDaysMax (null, a fraction, a string, under -1, over the cap); every
 // reader fails safe in its own direction on false.
-func RetentionDays(raw json.RawMessage) (days int, ok bool) {
+func retentionDays(raw json.RawMessage) (days int, ok bool) {
 	var n int
 	if decodeInto(&n, raw) != nil || n < -1 || n > retentionDaysMax {
 		return 0, false
@@ -24,7 +24,7 @@ func RetentionDays(raw json.RawMessage) (days int, ok bool) {
 }
 
 // ReadRetentionDays answers the stored Days kept, DefaultChatRetentionDays when the key is
-// absent. refused is the stored text when RetentionDays refuses it (days is then 0), and err a
+// absent. refused is the stored text when retentionDays refuses it (days is then 0), and err a
 // config.json that cannot be read.
 func ReadRetentionDays(ctx context.Context, configDir string) (days int, refused string, err error) {
 	d, _, err := Read(ctx, configDir)
@@ -40,7 +40,7 @@ func retentionDaysOf(d Document) (days int, refused string) {
 	if !found {
 		return DefaultChatRetentionDays, ""
 	}
-	if days, ok := RetentionDays(raw); ok {
+	if days, ok := retentionDays(raw); ok {
 		return days, ""
 	}
 	return 0, string(raw)
@@ -51,7 +51,7 @@ func validateRetentionDaysPatch(patch map[string]json.RawMessage) error {
 	if !ok {
 		return nil
 	}
-	if _, valid := RetentionDays(raw); !valid {
+	if _, valid := retentionDays(raw); !valid {
 		return errRetentionDays
 	}
 	return nil

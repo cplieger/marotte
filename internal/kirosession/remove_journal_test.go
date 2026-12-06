@@ -13,18 +13,18 @@ import (
 )
 
 // journalOps reads the journal on disk as its ops in file order.
-func journalOps(t *testing.T, sessions string) []Row {
+func journalOps(t *testing.T, sessions string) []journalRow {
 	t.Helper()
 	f, err := os.Open(filepath.Join(filepath.Dir(sessions), ".test-config", journalName))
 	if err != nil {
 		t.Fatalf("open journal: %v", err)
 	}
 	defer f.Close()
-	var out []Row
+	var out []journalRow
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 1<<20)
 	for sc.Scan() {
-		var row Row
+		var row journalRow
 		if err := json.Unmarshal(sc.Bytes(), &row); err != nil {
 			t.Fatalf("journal line %q: %v", sc.Text(), err)
 		}
@@ -39,7 +39,7 @@ func TestRemoveFinishedRun_RecordsEveryMoveBeforeItLands(t *testing.T) {
 		id: "wf_a", bucket: "b1", status: "failed", ended: longAgo, steps: []string{"sess_s1"},
 	})
 	r := testReaper(t, sessions, testWorkspace)
-	var atMove []Row
+	var atMove []journalRow
 	var stillThere bool
 	r.hook = func(st removalStage) {
 		if st == stageBeforeMove {
@@ -126,7 +126,7 @@ func TestRemoveFinishedRun_AFirstMoveThatNeverLandsIsAbandoned(t *testing.T) {
 	if !exists(t, filepath.Join(runDir, runStateFileName)) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
 		t.Error("recovery of an undecided removal touched the run or its step")
 	}
-	if r.Resolve("wf_a") != PresenceReal {
+	if r.Resolve("wf_a") != presenceReal {
 		t.Errorf("Resolve() = %v, want the kept run real", r.Resolve("wf_a"))
 	}
 }
@@ -145,8 +145,8 @@ func TestResolve_ANewExecutionAtARemovedRunsNameIsReal(t *testing.T) {
 		want RunPresence
 	}{
 		{name: "the same execution written back", run: f, want: PresenceRemoved},
-		{name: "a retry that finished later", run: fixtureRun{id: "wf_a", bucket: "b1", status: "completed", ended: time.Now()}, want: PresenceReal},
-		{name: "a retry still running", run: fixtureRun{id: "wf_a", bucket: "b1", status: "running", ended: longAgo}, want: PresenceReal},
+		{name: "a retry that finished later", run: fixtureRun{id: "wf_a", bucket: "b1", status: "completed", ended: time.Now()}, want: presenceReal},
+		{name: "a retry still running", run: fixtureRun{id: "wf_a", bucket: "b1", status: "running", ended: longAgo}, want: presenceReal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeFile(t, filepath.Join(runDir, runStateFileName), stateBody(tc.run))
@@ -254,8 +254,8 @@ func TestTrimRunSteps_AnIncompleteScanMovesNothing(t *testing.T) {
 
 	_, err := r.TrimRunSteps("wf_a", rAt(cutoff), RemoveOptions{Bucket: "steps"})
 
-	if !errors.Is(err, ErrHoldsUnread) {
-		t.Fatalf("TrimRunSteps() = %v, want ErrHoldsUnread", err)
+	if !errors.Is(err, errHoldsUnread) {
+		t.Fatalf("TrimRunSteps() = %v, want errHoldsUnread", err)
 	}
 	if !exists(t, runDir) || !exists(t, filepath.Join(sessions, "steps", "sess_s1")) {
 		t.Error("a refused trim moved the run or its step")

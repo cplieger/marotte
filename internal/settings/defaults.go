@@ -18,7 +18,7 @@ const (
 	KeyChatRetentionDays = "chat_retention_days"
 
 	// KeyPruneStepLogs lets the step-log prune remove the oldest finished runs' step sessions while kiro-cli's
-	// index writes are slow (agent.Runtime.PruneStepLogs owns when). Days kept does not gate it.
+	// index writes are slow (agent's step-log prune owns when). Days kept does not gate it.
 	KeyPruneStepLogs = "prune_step_logs"
 
 	// KeyHistoryWindowHours is how many hours a closed chat stays in the sidebar's History, one of

@@ -25,7 +25,7 @@ const (
 var startNanos = time.Now().UnixNano()
 
 type ownBeat struct {
-	dir *Dir
+	dir *dirHandle
 	s   *Staged
 }
 
@@ -61,7 +61,7 @@ func beatName(install string) string {
 }
 
 // startBeats creates this process's beat in each root's marotte-beats folder, keeping each descriptor to renew.
-func startBeats(install string, roots ...*Dir) (*Beats, error) {
+func startBeats(install string, roots ...*dirHandle) (*Beats, error) {
 	b := &Beats{name: beatName(install), watch: map[string]beatSeen{}}
 	for _, root := range roots {
 		if err := mkdirDurable(root, beatsDirName); err != nil {
@@ -130,7 +130,7 @@ func (b *Beats) renew() error {
 // renewOne touches the beat, re-creating it when its name no longer holds the kept file.
 func (b *Beats) renewOne(o *ownBeat) error {
 	err := o.s.renew(o.dir, b.name)
-	if !errors.Is(err, ErrLost) {
+	if !errors.Is(err, errLost) {
 		return err
 	}
 	if uerr := unlinkPrivate(o.dir, b.name); uerr != nil && !errors.Is(uerr, unix.ENOENT) {
@@ -180,7 +180,7 @@ func (b *Beats) foreign(a *Authority) error {
 }
 
 // watchDir watches every foreign beat in dir, keeping in live the one that stays live the shortest.
-func (b *Beats) watchDir(a *Authority, dir *Dir, now time.Duration, seen map[string]beatSeen, live **NotExclusiveError) error {
+func (b *Beats) watchDir(a *Authority, dir *dirHandle, now time.Duration, seen map[string]beatSeen, live **NotExclusiveError) error {
 	names, err := listNames(dir)
 	if err != nil {
 		return &NotExclusiveError{Reason: reasonLiveBeat, Root: dir.String(), Err: err}
@@ -202,7 +202,7 @@ func (b *Beats) watchDir(a *Authority, dir *Dir, now time.Duration, seen map[str
 
 // watchOne records dir/name's sighting in seen and answers how long the beat stays live, zero once dead. A
 // claimed process unlinks a dead beat whose mtime is beatStaleAfter behind the wall.
-func (b *Beats) watchOne(a *Authority, dir *Dir, name string, now time.Duration, seen map[string]beatSeen) (time.Duration, error) {
+func (b *Beats) watchOne(a *Authority, dir *dirHandle, name string, now time.Duration, seen map[string]beatSeen) (time.Duration, error) {
 	key := dir.join(name)
 	st, err := statAt(dir, name)
 	if errors.Is(err, unix.ENOENT) {

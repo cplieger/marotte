@@ -83,50 +83,59 @@ var errBadRow = errors.New("invalid removal record line")
 // R is an instant on the recorded clock (section 2 of the design), in nanoseconds.
 type R int64
 
-// FileID is a file's identity.
-type FileID struct {
+// fileID is a file's identity.
+type fileID struct {
 	Dev uint64 `json:"dev"`
 	Ino uint64 `json:"ino"`
 }
 
-// Claim is a location's run.claim as the decision saw it: marotte's published stage (own) or a stale marker.
-type Claim struct {
+// logIdentity is the run log a removal decided on, stamped as a sidecar is: ext4 hands a freed inode number to the
+// next file created, so a log restored after the decision can carry the recorded device and inode.
+type logIdentity struct {
+	fileID
+	Size    int64 `json:"size"`
+	MtimeNs int64 `json:"mtime_ns"`
+	BtimeNs int64 `json:"btime_ns,omitempty"`
+}
+
+// claimRecord is a location's run.claim as the decision saw it: marotte's published stage (own) or a stale marker.
+type claimRecord struct {
 	Kind    string `json:"kind"`
 	Dev     uint64 `json:"dev"`
 	Ino     uint64 `json:"ino"`
 	MtimeNs int64  `json:"mtime_ns,omitempty"`
 }
 
-// Location is one wf_X directory of a run: in a bucket's workflows, or in a configured work dir's .kiro/workflows.
-type Location struct {
-	Loc    string `json:"loc"`
-	Bucket string `json:"bucket,omitempty"`
-	Work   string `json:"work,omitempty"`
-	Exec   Exec   `json:"exec"`
-	Claim  Claim  `json:"claim"`
-	Dir    FileID `json:"dir"`
-	Run    FileID `json:"run"`
-	End    R      `json:"end"`
+// runLocation is one wf_X directory of a run: in a bucket's workflows, or in a configured work dir's .kiro/workflows.
+type runLocation struct {
+	Loc    string      `json:"loc"`
+	Bucket string      `json:"bucket,omitempty"`
+	Work   string      `json:"work,omitempty"`
+	Exec   Exec        `json:"exec"`
+	Claim  claimRecord `json:"claim"`
+	Dir    fileID      `json:"dir"`
+	Run    fileID      `json:"run"`
+	End    R           `json:"end"`
 }
 
-// StepRef is one step session of a run entry and the indexes of the locations that name it.
-type StepRef struct {
+// stepRef is one step session of a run entry and the indexes of the locations that name it.
+type stepRef struct {
 	ID   string `json:"id"`
 	Locs []int  `json:"locs"`
 }
 
-// Src is where an object was: a directory named from its base root, that directory's identity and the name.
+// srcRecord is where an object was: a directory named from its base root, that directory's identity and the name.
 // Base is "home" (KIRO_HOME), "config" or a configured work dir's absolute path.
-type Src struct {
+type srcRecord struct {
 	Base string `json:"base"`
 	Dir  string `json:"dir"`
 	Name string `json:"name"`
-	ID   FileID `json:"id"`
+	ID   fileID `json:"id"`
 }
 
-// Row is one journal line. Which fields an op carries is checked by validRow.
-type Row struct {
-	Src            *Src            `json:"src,omitempty"`
+// journalRow is one journal line. Which fields an op carries is checked by validRow.
+type journalRow struct {
+	Src            *srcRecord      `json:"src,omitempty"`
 	Loc            *int            `json:"loc,omitempty"`
 	LeaseStartedAt *time.Time      `json:"lease_started_at,omitempty"`
 	Bucket         string          `json:"bucket,omitempty"`
@@ -142,11 +151,11 @@ type Row struct {
 	Name           string          `json:"name,omitempty"`
 	SHA256         string          `json:"sha256,omitempty"`
 	Obj            string          `json:"obj,omitempty"`
-	Log            *FileID         `json:"log,omitempty"`
-	Steps          []StepRef       `json:"steps,omitempty"`
-	Sidecars       []Sidecar       `json:"sidecars,omitempty"`
+	Log            *logIdentity    `json:"log,omitempty"`
+	Steps          []stepRef       `json:"steps,omitempty"`
+	Sidecars       []sidecarRecord `json:"sidecars,omitempty"`
 	IDs            []string        `json:"ids,omitempty"`
-	Locations      []Location      `json:"locations,omitempty"`
+	Locations      []runLocation   `json:"locations,omitempty"`
 	R              json.RawMessage `json:"r,omitempty"`
 	N              int             `json:"n,omitempty"`
 	Dev            uint64          `json:"dev,omitempty"`
@@ -157,9 +166,9 @@ type Row struct {
 	V              int             `json:"v"`
 }
 
-// Sidecar is one sessions/cli file of a step, recorded in the step's intent before the folder moves: recovery
+// sidecarRecord is one sessions/cli file of a step, recorded in the step's intent before the folder moves: recovery
 // replays exactly this set, so a file that appears or is replaced later never enters the removal.
-type Sidecar struct {
+type sidecarRecord struct {
 	Name    string `json:"name"`
 	Dev     uint64 `json:"dev"`
 	Ino     uint64 `json:"ino"`
@@ -168,31 +177,27 @@ type Sidecar struct {
 	BtimeNs int64  `json:"btime_ns"`
 }
 
-func (c *Sidecar) stamp() FileStamp {
-	return FileStamp{Dev: c.Dev, Ino: c.Ino, Size: c.Size, MtimeNs: c.MtimeNs, BtimeNs: c.BtimeNs}
-}
-
-// Object is one recorded object of an entry: its intent and the op of the last row naming it. Decided is set
+// journalObject is one recorded object of an entry: its intent and the op of the last row naming it. Decided is set
 // once a row commits the object's removal (moved, final or freeing; a trim folder's moved commits nothing).
-type Object struct {
+type journalObject struct {
 	Phase   string
 	Why     string
-	Intent  Row
+	Intent  journalRow
 	Decided bool
 }
 
-// Entry is one removal as the journal records it.
-type Entry struct {
+// journalEntry is one removal as the journal records it.
+type journalEntry struct {
 	Teardown map[string]bool
-	Stages   map[int]Row
-	Objects  map[int]*Object
+	Stages   map[int]journalRow
+	Objects  map[int]*journalObject
 	Name     string
 	// Closed is "done" or "abandon" once written.
 	Closed string
 	Order  []int
 	Owed   []string
 	lines  [][]byte
-	Begin  Row
+	Begin  journalRow
 	r      R
 	// Stamped is set once the entry's stamp row is durable.
 	Stamped bool
@@ -203,7 +208,7 @@ type Entry struct {
 
 // NextN answers an object index no row of the entry has used, so every n names one object for the entry's
 // lifetime (compaction keeps an open entry whole).
-func (e *Entry) NextN() int {
+func (e *journalEntry) NextN() int {
 	n := 0
 	for k := range e.Objects {
 		n = max(n, k)
@@ -216,38 +221,36 @@ func (e *Entry) NextN() int {
 
 // aged reports whether a closed entry is at least ttl old: R_now − r, with r its latest non-null r. An entry
 // with no dated r, or with no computable R_now, never ages, and a negative difference is age 0.
-func (e *Entry) aged(now R, nowOK bool, ttl time.Duration) bool {
+func (e *journalEntry) aged(now R, nowOK bool, ttl time.Duration) bool {
 	if e.Closed == "" || !e.dated || !nowOK {
 		return false
 	}
 	return time.Duration(now-e.r) >= ttl
 }
 
-// RemovedFact is the record that one location of a run was removed: the location and its execution.
-type RemovedFact struct {
-	WorkflowID string
-	Entry      string
-	Loc        Location
+// removedFact is the record that one location of a run was removed: the location and its execution.
+type removedFact struct {
+	Loc runLocation
 }
 
 // facts answers the removed facts of a run entry: each run object decided at its trash name.
-func (e *Entry) facts() []RemovedFact {
+func (e *journalEntry) facts() []removedFact {
 	if e.Bad || e.Begin.Kind != kindRun {
 		return nil
 	}
-	var out []RemovedFact
+	var out []removedFact
 	for _, n := range e.Order {
 		o := e.Objects[n]
 		if o.Intent.Obj != objRun || !decided(o.Phase) {
 			continue
 		}
-		out = append(out, RemovedFact{WorkflowID: e.Begin.WorkflowID, Entry: e.Name, Loc: e.Begin.Locations[*o.Intent.Loc]})
+		out = append(out, removedFact{Loc: e.Begin.Locations[*o.Intent.Loc]})
 	}
 	return out
 }
 
 // trimFolder reports whether o is a trim's step folder, which only a final row commits.
-func (e *Entry) trimFolder(o *Object) bool {
+func (e *journalEntry) trimFolder(o *journalObject) bool {
 	return e.Begin.Kind == kindTrim && o.Intent.Obj == objStep
 }
 
@@ -260,12 +263,12 @@ type journalLine struct {
 	raw   []byte
 }
 
-// Journal is the open removal record. Every method runs under the caller's Reaper.removeMu.
-type Journal struct {
+// removalJournal is the open removal record. Every method runs under the caller's Reaper.removeMu.
+type removalJournal struct {
 	broken  error
-	dir     *Dir
-	app     Appender
-	entries map[string]*Entry
+	dir     *dirHandle
+	app     appender
+	entries map[string]*journalEntry
 	work    []string
 	lines   []journalLine
 	order   []string
@@ -275,15 +278,15 @@ type Journal struct {
 // reopenAppend is the compaction's reopen, a seam so a test can fail it or hand back another file.
 var reopenAppend = openAppendPrivate
 
-// OpenJournal opens and reads the journal in the opened config root, creating it when absent. work lists the
+// openRemovalJournal opens and reads the journal in the opened config root, creating it when absent. work lists the
 // configured legacy work dirs a row may name. A torn last line (a crash mid-append) is cut before the journal
 // answers, so no fragment ever becomes an interior line.
-func OpenJournal(config *Dir, work []string) (*Journal, error) {
+func openRemovalJournal(config *dirHandle, work []string) (*removalJournal, error) {
 	app, err := openAppendPrivate(config, journalName, true)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrJournalUnread, err)
 	}
-	j := &Journal{dir: config, app: app, work: slices.Clone(work)}
+	j := &removalJournal{dir: config, app: app, work: slices.Clone(work)}
 	b, err := readSmall(config, journalName, journalReadLimit)
 	if err != nil {
 		app.close()
@@ -309,8 +312,8 @@ func cutTorn(b []byte) ([]byte, bool) {
 	return b[:i+1], i+1 < len(b)
 }
 
-func (j *Journal) load(b []byte) error {
-	j.entries = map[string]*Entry{}
+func (j *removalJournal) load(b []byte) error {
+	j.entries = map[string]*journalEntry{}
 	j.order = nil
 	j.lines = nil
 	j.size = len(b)
@@ -351,31 +354,31 @@ func (j *Journal) load(b []byte) error {
 	return nil
 }
 
-func (j *Journal) entry(name string) *Entry {
+func (j *removalJournal) entry(name string) *journalEntry {
 	e, ok := j.entries[name]
 	if !ok {
-		e = &Entry{Name: name, Stages: map[int]Row{}, Objects: map[int]*Object{}, Teardown: map[string]bool{}}
+		e = &journalEntry{Name: name, Stages: map[int]journalRow{}, Objects: map[int]*journalObject{}, Teardown: map[string]bool{}}
 		j.entries[name] = e
 		j.order = append(j.order, name)
 	}
 	return e
 }
 
-func decodeRow(line []byte) (Row, error) {
-	var row Row
+func decodeRow(line []byte) (journalRow, error) {
+	var row journalRow
 	dec := json.NewDecoder(bytes.NewReader(line))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&row); err != nil {
-		return Row{}, fmt.Errorf("%w: %w", errBadRow, err)
+		return journalRow{}, fmt.Errorf("%w: %w", errBadRow, err)
 	}
 	if dec.More() {
-		return Row{}, fmt.Errorf("%w: trailing data", errBadRow)
+		return journalRow{}, fmt.Errorf("%w: trailing data", errBadRow)
 	}
 	return row, nil
 }
 
 // apply checks row against e's recorded state and, when it is valid, records it.
-func (j *Journal) apply(e *Entry, row *Row) error {
+func (j *removalJournal) apply(e *journalEntry, row *journalRow) error {
 	if err := j.validRow(e, row); err != nil {
 		return err
 	}
@@ -385,7 +388,7 @@ func (j *Journal) apply(e *Entry, row *Row) error {
 	case opStage:
 		e.Stages[row.N] = *row
 	case opIntent:
-		e.Objects[row.N] = &Object{Intent: *row, Phase: opIntent}
+		e.Objects[row.N] = &journalObject{Intent: *row, Phase: opIntent}
 		e.Order = append(e.Order, row.N)
 	case opMoved, opBack, opFinal, opFreeing, opFreed, opResolved:
 		o := e.Objects[row.N]
@@ -408,7 +411,7 @@ func (j *Journal) apply(e *Entry, row *Row) error {
 	return nil
 }
 
-func (e *Entry) date(raw json.RawMessage) {
+func (e *journalEntry) date(raw json.RawMessage) {
 	if r, ok := rValue(raw); ok {
 		e.r, e.dated = r, true
 	}
@@ -425,7 +428,7 @@ func bad(format string, args ...any) error {
 }
 
 // validRow is the one check of a row, read from disk or about to be appended.
-func (j *Journal) validRow(e *Entry, row *Row) error {
+func (j *removalJournal) validRow(e *journalEntry, row *journalRow) error {
 	if err := validHead(e, row); err != nil {
 		return err
 	}
@@ -456,7 +459,7 @@ func (j *Journal) validRow(e *Entry, row *Row) error {
 	return bad("op %q", row.Op)
 }
 
-func validHead(e *Entry, row *Row) error {
+func validHead(e *journalEntry, row *journalRow) error {
 	switch {
 	case row.V != journalVersion:
 		return bad("version %d", row.V)
@@ -470,7 +473,7 @@ func validHead(e *Entry, row *Row) error {
 	return nil
 }
 
-func validPhase(e *Entry, row *Row) error {
+func validPhase(e *journalEntry, row *journalRow) error {
 	if e.Objects[row.N] == nil {
 		return bad("%s of unrecorded object %d", row.Op, row.N)
 	}
@@ -491,7 +494,7 @@ func validOwed(steps []string) error {
 
 // validClose refuses a close while an object is held: compaction drops closed entries, and a held object's
 // identity and names must outlive it until a resolved row.
-func validClose(e *Entry, row *Row) error {
+func validClose(e *journalEntry, row *journalRow) error {
 	for _, o := range e.Objects {
 		if o.Phase == opHeld {
 			return bad("%s while object %d is held", row.Op, o.Intent.N)
@@ -510,7 +513,7 @@ func validR(raw json.RawMessage, nullOK bool) error {
 	return nil
 }
 
-func (j *Journal) validBegin(e *Entry, row *Row) error {
+func (j *removalJournal) validBegin(e *journalEntry, row *journalRow) error {
 	if e.Begin.Op != "" {
 		return bad("second begin")
 	}
@@ -529,7 +532,7 @@ func (j *Journal) validBegin(e *Entry, row *Row) error {
 }
 
 // validSubject checks that the entry name's id is the row's workflow or session id, by kind.
-func validSubject(row *Row) error {
+func validSubject(row *journalRow) error {
 	id, _ := entryID(row.E)
 	switch row.Kind {
 	case kindRun, kindLog:
@@ -550,7 +553,7 @@ func validSubject(row *Row) error {
 	return nil
 }
 
-func validSteps(steps []StepRef, locations int) error {
+func validSteps(steps []stepRef, locations int) error {
 	for _, s := range steps {
 		if !validSessionID(s.ID) {
 			return bad("step %q", s.ID)
@@ -564,7 +567,7 @@ func validSteps(steps []StepRef, locations int) error {
 	return nil
 }
 
-func (j *Journal) validLocation(l *Location) error {
+func (j *removalJournal) validLocation(l *runLocation) error {
 	switch {
 	case l.Loc == locBucket && validName(l.Bucket) == nil && l.Work == "":
 	case l.Loc == locWork && l.Bucket == "" && slices.Contains(j.work, l.Work):
@@ -577,7 +580,7 @@ func (j *Journal) validLocation(l *Location) error {
 	return nil
 }
 
-func (j *Journal) validStage(e *Entry, row *Row) error {
+func (j *removalJournal) validStage(e *journalEntry, row *journalRow) error {
 	if err := freshN(e, row.N); err != nil {
 		return err
 	}
@@ -595,7 +598,7 @@ func validHash(s string) bool {
 	return err == nil && len(b) == 32
 }
 
-func freshN(e *Entry, n int) error {
+func freshN(e *journalEntry, n int) error {
 	if n < 1 {
 		return bad("n %d", n)
 	}
@@ -605,7 +608,7 @@ func freshN(e *Entry, n int) error {
 	return nil
 }
 
-func (j *Journal) validIntent(e *Entry, row *Row) error {
+func (j *removalJournal) validIntent(e *journalEntry, row *journalRow) error {
 	if err := freshN(e, row.N); err != nil {
 		return err
 	}
@@ -622,7 +625,7 @@ func (j *Journal) validIntent(e *Entry, row *Row) error {
 }
 
 // validObject checks the fields an intent carries for its object kind.
-func validObject(e *Entry, row *Row) error {
+func validObject(e *journalEntry, row *journalRow) error {
 	switch row.Obj {
 	case objRun:
 		if e.Begin.Kind != kindRun || row.Loc == nil || *row.Loc < 0 || *row.Loc >= len(e.Begin.Locations) {
@@ -649,7 +652,7 @@ func validObject(e *Entry, row *Row) error {
 
 // validSidecarIntent checks a sidecar's owner: a folder entry's files are its own session's, a v2 stem included; a
 // run's are a step's.
-func validSidecarIntent(e *Entry, row *Row) error {
+func validSidecarIntent(e *journalEntry, row *journalRow) error {
 	owner := validSessionID(row.ID)
 	if e.Begin.Kind == kindFolder {
 		owner = row.ID == e.Begin.SessionID
@@ -661,7 +664,7 @@ func validSidecarIntent(e *Entry, row *Row) error {
 }
 
 // validSidecars checks that every sidecar a step or folder intent records is one of session id's files.
-func validSidecars(row *Row, id string) error {
+func validSidecars(row *journalRow, id string) error {
 	for _, c := range row.Sidecars {
 		if !sidecarOf(id, c.Name) {
 			return bad("%s intent %d sidecar %q", row.Obj, row.N, c.Name)
@@ -678,7 +681,7 @@ func sidecarOf(step, name string) bool {
 
 // validSrcDir reports whether src names a directory the object's kind is moved from: a bucket's workflows or a
 // work dir's .kiro/workflows (run), a bucket (step, folder), sessions/cli (sidecar), the config root's runs (log).
-func (j *Journal) validSrcDir(obj string, src *Src) bool {
+func (j *removalJournal) validSrcDir(obj string, src *srcRecord) bool {
 	parts := strings.Split(src.Dir, "/")
 	if slices.ContainsFunc(parts, func(p string) bool { return validName(p) != nil }) {
 		return false
@@ -726,23 +729,23 @@ func isLowerHex(s string) bool {
 	return strings.Trim(s, "0123456789abcdef") == ""
 }
 
-// NewEntryName answers a fresh entry name for a workflow or session id.
-func NewEntryName(id string) (string, error) {
+// newEntryName answers a fresh entry name for a workflow or session id.
+func newEntryName(id string) (string, error) {
 	b := make([]byte, entryRandBytes)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
 	name := id + "-" + strconv.FormatInt(time.Now().UnixNano(), 10) + "-" + hex.EncodeToString(b)
 	if _, ok := entryID(name); !ok {
-		return "", fmt.Errorf("%w: %q", ErrBadName, id)
+		return "", fmt.Errorf("%w: %q", errBadName, id)
 	}
 	return name, nil
 }
 
 // Append makes row durable, then records it. A row the validator refuses writes nothing. A failed write or
 // sync leaves the row's durability unknown, so the journal closes and every later call answers ErrJournalUnread
-// until the next OpenJournal re-reads the disk: nothing the row was to allow may run.
-func (j *Journal) Append(row *Row) error {
+// until the next openRemovalJournal re-reads the disk: nothing the row was to allow may run.
+func (j *removalJournal) Append(row *journalRow) error {
 	if j.broken != nil {
 		return j.broken
 	}
@@ -752,7 +755,7 @@ func (j *Journal) Append(row *Row) error {
 		if _, ok := entryID(row.E); !ok || row.Op != opBegin && row.Op != opStage {
 			return bad("%s of unknown entry %q", row.Op, row.E)
 		}
-		e = &Entry{Name: row.E, Stages: map[int]Row{}, Objects: map[int]*Object{}, Teardown: map[string]bool{}}
+		e = &journalEntry{Name: row.E, Stages: map[int]journalRow{}, Objects: map[int]*journalObject{}, Teardown: map[string]bool{}}
 	}
 	if e.Bad {
 		return bad("entry %q is unreadable", row.E)
@@ -779,16 +782,16 @@ func (j *Journal) Append(row *Row) error {
 	return j.apply(e, row)
 }
 
-func (j *Journal) fail(err error) {
+func (j *removalJournal) fail(err error) {
 	j.broken = fmt.Errorf("%w: %w", ErrJournalUnread, err)
 	j.app.close()
 }
 
 // Err answers ErrJournalUnread once the journal has closed, nil while it can be used.
-func (j *Journal) Err() error { return j.broken }
+func (j *removalJournal) Err() error { return j.broken }
 
 // Close releases the append descriptor.
-func (j *Journal) Close() {
+func (j *removalJournal) Close() {
 	if j.broken == nil {
 		j.app.close()
 		j.broken = fmt.Errorf("%w: closed", ErrJournalUnread)
@@ -796,8 +799,8 @@ func (j *Journal) Close() {
 }
 
 // Entries answers every entry in file order.
-func (j *Journal) Entries() []*Entry {
-	out := make([]*Entry, 0, len(j.order))
+func (j *removalJournal) Entries() []*journalEntry {
+	out := make([]*journalEntry, 0, len(j.order))
 	for _, name := range j.order {
 		out = append(out, j.entries[name])
 	}
@@ -805,14 +808,14 @@ func (j *Journal) Entries() []*Entry {
 }
 
 // Entry answers one entry by name.
-func (j *Journal) Entry(name string) (*Entry, bool) {
+func (j *removalJournal) Entry(name string) (*journalEntry, bool) {
 	e, ok := j.entries[name]
 	return e, ok
 }
 
 // Removed answers the removed facts the journal keeps for a workflow id, one per removed location.
-func (j *Journal) Removed(workflowID string) []RemovedFact {
-	var out []RemovedFact
+func (j *removalJournal) Removed(workflowID string) []removedFact {
+	var out []removedFact
 	for _, name := range j.order {
 		if e := j.entries[name]; e.Begin.WorkflowID == workflowID {
 			out = append(out, e.facts()...)
@@ -822,8 +825,8 @@ func (j *Journal) Removed(workflowID string) []RemovedFact {
 }
 
 // RemovedFacts answers every removed fact the journal keeps.
-func (j *Journal) RemovedFacts() []RemovedFact {
-	var out []RemovedFact
+func (j *removalJournal) RemovedFacts() []removedFact {
+	var out []removedFact
 	for _, name := range j.order {
 		out = append(out, j.entries[name].facts()...)
 	}
@@ -832,13 +835,13 @@ func (j *Journal) RemovedFacts() []RemovedFact {
 
 // Stamp dates every closed entry whose close carried a null r and that has no stamp yet, so its TTL starts at
 // the first pass end with a computable R.
-func (j *Journal) Stamp(now R) error {
+func (j *removalJournal) Stamp(now R) error {
 	r := json.RawMessage(strconv.FormatInt(int64(now), 10))
 	for _, e := range j.Entries() {
 		if e.Bad || e.Closed == "" || e.dated || e.Stamped {
 			continue
 		}
-		if err := j.Append(&Row{E: e.Name, Op: opStamp, R: r}); err != nil {
+		if err := j.Append(&journalRow{E: e.Name, Op: opStamp, R: r}); err != nil {
 			return err
 		}
 	}
@@ -850,7 +853,7 @@ func (j *Journal) Stamp(now R) error {
 // entry whole and every run entry with a removed fact that is younger than runRemovedTTL or that keep(id) still
 // needs (a directory of the id is on disk that is not proven a new execution). keep is called with removeMu held.
 // A failure before the rename lands leaves the old journal in use; one after it closes the journal.
-func (j *Journal) Compact(now R, nowOK bool, keep func(workflowID string) bool) (bool, error) {
+func (j *removalJournal) Compact(now R, nowOK bool, keep func(workflowID string) bool) (bool, error) {
 	if j.broken != nil {
 		return false, j.broken
 	}
@@ -875,7 +878,7 @@ func (j *Journal) Compact(now R, nowOK bool, keep func(workflowID string) bool) 
 	return true, nil
 }
 
-func (j *Journal) allAged(now R, nowOK bool) bool {
+func (j *removalJournal) allAged(now R, nowOK bool) bool {
 	for _, e := range j.entries {
 		if e.Bad || !e.aged(now, nowOK, runRemovedTTL) {
 			return false
@@ -884,7 +887,7 @@ func (j *Journal) allAged(now R, nowOK bool) bool {
 	return true
 }
 
-func (j *Journal) kept(e *Entry, now R, nowOK bool, keep func(string) bool) bool {
+func (*removalJournal) kept(e *journalEntry, now R, nowOK bool, keep func(string) bool) bool {
 	if e.Bad || e.Closed == "" {
 		return true
 	}
@@ -896,10 +899,10 @@ func (j *Journal) kept(e *Entry, now R, nowOK bool, keep func(string) bool) bool
 
 // rewrite replaces the journal with b, then reopens the append descriptor and proves it is the new file:
 // appends through the old descriptor would land on the replaced, unlinked inode and be lost at the next start.
-func (j *Journal) rewrite(b []byte) error {
+func (j *removalJournal) rewrite(b []byte) error {
 	repl, err := replaceJournal(j.dir, b)
 	if err != nil {
-		if errors.Is(err, ErrMovedUnsynced) {
+		if errors.Is(err, errMovedUnsynced) {
 			j.fail(err)
 			return j.broken
 		}

@@ -11,7 +11,7 @@ import (
 // steps records and moves each step folder of a decided run that no row names yet: every bucket's folder of each
 // id the begin row or an owed row lists. A step that must wait records nothing, so its sidecar set is read when it
 // moves.
-func (s *settler) steps(visit func(n int, o *Object) error) error {
+func (s *settler) steps(visit func(n int, o *journalObject) error) error {
 	for _, id := range s.stepIDs() {
 		buckets, err := s.buckets()
 		if err != nil {
@@ -79,7 +79,7 @@ func (s *settler) stepFolders(id string) ([]string, error) {
 	return out, nil
 }
 
-func (s *settler) step(bucket, id string, visit func(n int, o *Object) error) error {
+func (s *settler) step(bucket, id string, visit func(n int, o *journalObject) error) error {
 	dir := storeDirName + "/" + bucket
 	if s.hasStep(dir, id) {
 		return nil
@@ -109,11 +109,11 @@ func (s *settler) step(bucket, id string, visit func(n int, o *Object) error) er
 		return nil
 	}
 	//nolint:unconvert // Stat_t.Dev's width differs between architectures.
-	row := Row{
+	row := journalRow{
 		Op: opIntent, N: s.e.NextN(), Obj: objStep, ID: id, Root: baseHome, Dev: uint64(st.Dev), Ino: st.Ino,
-		Src: &Src{Base: baseHome, Dir: dir, Name: id, ID: dirIdent},
+		Src: &srcRecord{Base: baseHome, Dir: dir, Name: id, ID: dirIdent},
 	}
-	switch s.check(row.N, &Object{Intent: row, Phase: opIntent}, d, id) {
+	switch s.check(row.N, &journalObject{Intent: row, Phase: opIntent}, d, id) {
 	case verdictWait:
 		s.pending = true
 		return nil
@@ -121,7 +121,7 @@ func (s *settler) step(bucket, id string, visit func(n int, o *Object) error) er
 		if aerr := s.append(&row); aerr != nil {
 			return aerr
 		}
-		return s.append(&Row{Op: opBack, N: row.N})
+		return s.append(&journalRow{Op: opBack, N: row.N})
 	}
 	if row.Sidecars, err = s.sidecarSet(id); err != nil {
 		s.fault(0, "run retention: a step's sidecars cannot be listed; leaving it owed", err)
@@ -147,7 +147,7 @@ func (s *settler) hasStep(dir, id string) bool {
 // holds a file or more per session, so the settler lists it once and searches the sorted names: a listing per step
 // costs a removal its steps times the store's sessions. A sidecar created after the listing stays, as one created
 // after the intent would.
-func (s *settler) sidecarSet(id string) ([]Sidecar, error) {
+func (s *settler) sidecarSet(id string) ([]sidecarRecord, error) {
 	cli, err := s.walk(baseHome, storeDirName+"/"+cliDirName)
 	if cli == nil || err != nil {
 		return nil, err
@@ -184,24 +184,24 @@ func (s *settler) sidecarIntents() error {
 
 // stepSidecars records each of step or folder object n's recorded sidecars that no row names yet; a sessions/cli
 // that is gone has nothing left to move.
-func (s *settler) stepSidecars(n int, o *Object) error {
-	var cliID FileID
+func (s *settler) stepSidecars(n int, o *journalObject) error {
+	var cliID fileID
 	id := s.sessionOf(o)
 	for i := range o.Intent.Sidecars {
 		c := &o.Intent.Sidecars[i]
 		if s.hasSidecar(id, c) {
 			continue
 		}
-		if cliID == (FileID{}) {
+		if cliID == (fileID{}) {
 			id, ok := s.cliID(n)
 			if !ok {
 				return nil
 			}
 			cliID = id
 		}
-		row := Row{
+		row := journalRow{
 			Op: opIntent, N: s.e.NextN(), Obj: objSidecar, ID: id, Root: baseHome,
-			Src: &Src{Base: baseHome, Dir: storeDirName + "/" + cliDirName, Name: c.Name, ID: cliID},
+			Src: &srcRecord{Base: baseHome, Dir: storeDirName + "/" + cliDirName, Name: c.Name, ID: cliID},
 			Dev: c.Dev, Ino: c.Ino, Size: c.Size, MtimeNs: c.MtimeNs, BtimeNs: c.BtimeNs,
 		}
 		if err := s.append(&row); err != nil {
@@ -212,33 +212,33 @@ func (s *settler) stepSidecars(n int, o *Object) error {
 }
 
 // cliID answers sessions/cli's identity; false when it is gone or a fault was counted.
-func (s *settler) cliID(n int) (FileID, bool) {
+func (s *settler) cliID(n int) (fileID, bool) {
 	cli, err := s.walk(baseHome, storeDirName+"/"+cliDirName)
 	if cli == nil && err == nil {
-		return FileID{}, false
+		return fileID{}, false
 	}
-	var id FileID
+	var id fileID
 	if err == nil {
 		id, err = dirID(cli)
 	}
 	if err != nil {
 		s.fault(n, "run retention: the sidecar folder cannot be read; it will be retried", err)
-		return FileID{}, false
+		return fileID{}, false
 	}
 	return id, true
 }
 
 // sessionOf answers the session a step or folder object is: a folder intent names it only in its entry's begin.
-func (s *settler) sessionOf(o *Object) string {
+func (s *settler) sessionOf(o *journalObject) string {
 	if o.Intent.Obj == objFolder {
 		return s.e.Begin.SessionID
 	}
 	return o.Intent.ID
 }
 
-func (s *settler) hasSidecar(step string, c *Sidecar) bool {
+func (s *settler) hasSidecar(step string, c *sidecarRecord) bool {
 	for _, o := range s.e.Objects {
-		if o.Intent.Obj == objSidecar && o.Intent.ID == step && o.Intent.Src.Name == c.Name && objectID(&o.Intent) == (FileID{Dev: c.Dev, Ino: c.Ino}) {
+		if o.Intent.Obj == objSidecar && o.Intent.ID == step && o.Intent.Src.Name == c.Name && rowStamp(&o.Intent) == (fileStamp{Dev: c.Dev, Ino: c.Ino, Size: c.Size, MtimeNs: c.MtimeNs, BtimeNs: c.BtimeNs}) {
 			return true
 		}
 	}
@@ -256,14 +256,14 @@ func (s *settler) teardown() error {
 		if err != nil || !done {
 			return err
 		}
-		if err := s.append(&Row{Op: opTeardown, Part: partLog}); err != nil {
+		if err := s.append(&journalRow{Op: opTeardown, Part: partLog}); err != nil {
 			return err
 		}
 	}
 	if s.e.Teardown[partLease] || !s.tearLease() {
 		return nil
 	}
-	return s.append(&Row{Op: opTeardown, Part: partLease})
+	return s.append(&journalRow{Op: opTeardown, Part: partLease})
 }
 
 // stepsSettled reports whether every step folder and sidecar of the entry was decided or left.
@@ -288,7 +288,7 @@ func (s *settler) tearLog() (bool, error) {
 		if runs == nil && err == nil {
 			return true, nil
 		}
-		var id FileID
+		var id fileID
 		if err == nil {
 			id, err = dirID(runs)
 		}
@@ -296,9 +296,10 @@ func (s *settler) tearLog() (bool, error) {
 			s.fault(0, "run retention: the run logs folder cannot be read; it will be retried", err)
 			return false, nil
 		}
-		row := Row{
+		row := journalRow{
 			Op: opIntent, N: s.e.NextN(), Obj: objLog, Root: baseConfig, Dev: s.e.Begin.Log.Dev, Ino: s.e.Begin.Log.Ino,
-			Src: &Src{Base: baseConfig, Dir: runsDirName, Name: s.e.Begin.WorkflowID, ID: id},
+			Size: s.e.Begin.Log.Size, MtimeNs: s.e.Begin.Log.MtimeNs, BtimeNs: s.e.Begin.Log.BtimeNs,
+			Src: &srcRecord{Base: baseConfig, Dir: runsDirName, Name: s.e.Begin.WorkflowID, ID: id},
 		}
 		if err := s.append(&row); err != nil {
 			return false, err
@@ -313,7 +314,7 @@ func (s *settler) tearLog() (bool, error) {
 	return o.Decided || settled(o.Phase) || o.Phase == opHeld, nil
 }
 
-func (s *settler) logObject() *Object {
+func (s *settler) logObject() *journalObject {
 	for _, o := range s.e.Objects {
 		if o.Intent.Obj == objLog {
 			return o
@@ -328,7 +329,7 @@ func (s *settler) tearLease() bool {
 	if at == nil {
 		return true
 	}
-	if s.copiesVerdict(RunCopies.Any) != verdictPass {
+	if s.copiesVerdict(runCopies.present) != verdictPass {
 		return false
 	}
 	if s.r.releaseLease == nil {

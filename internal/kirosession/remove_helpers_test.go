@@ -17,7 +17,7 @@ func testReaper(t *testing.T, sessions, ws string) *Reaper {
 	r := New(sessions, ws)
 	key := t.Name() + "\x00" + sessions + "\x00" + ws
 	if rc, ok := testRecoveries.Load(key); ok {
-		r.attachRecovery(rc.(*Recovery))
+		r.attachRecovery(rc.(*recovery))
 		return r
 	}
 	home := filepath.Dir(sessions)
@@ -37,21 +37,21 @@ func testReaper(t *testing.T, sessions, ws string) *Reaper {
 		t.Cleanup(func() { bootNow = prev })
 	}
 	a := openTestAuthority(t, authRoots{cfg: cfg, home: home}, true)
-	l, err := OpenEndLedger(a.cfg)
+	l, err := openEndLedger(a.cfg, func() time.Duration { return bootNow() })
 	if err != nil {
-		t.Fatalf("OpenEndLedger: %v", err)
+		t.Fatalf("openEndLedger: %v", err)
 	}
-	j, err := OpenJournal(a.cfg, work)
+	j, err := openRemovalJournal(a.cfg, work)
 	if err != nil {
-		t.Fatalf("OpenJournal: %v", err)
+		t.Fatalf("openRemovalJournal: %v", err)
 	}
 	t.Cleanup(j.Close)
-	dirs := map[string]*Dir{}
+	dirs := map[string]*dirHandle{}
 	for _, w := range work {
 		d := openTestRoot(t, w, kindWork)
 		dirs[w] = d
 	}
-	rc := &Recovery{
+	rc := &recovery{
 		Authority: a, Journal: j, Ledger: l, Work: dirs, Refs: func(string) (bool, error) { return false, nil },
 		Clock: func() (R, bool) { return 100, true },
 	}

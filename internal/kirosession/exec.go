@@ -49,12 +49,12 @@ func latestIn(v any) int64 {
 	return out
 }
 
-// NewExecution reports whether a read proves a new execution against prev: a non-terminal read, a later latest
+// newExecution reports whether a read proves a new execution against prev: a non-terminal read, a later latest
 // timestamp, or a root startedAt present in both and changed. A claimless write-back only adds a missing
 // startedAt, so it never proves one.
-func NewExecution(prev Exec, read *RunState) bool {
+func newExecution(prev Exec, read *RunState) bool {
 	switch {
-	case !FinishedStatus(read.Status), read.Exec.MaxLatest > prev.MaxLatest:
+	case !finishedStatus(read.Status), read.Exec.MaxLatest > prev.MaxLatest:
 		return true
 	}
 	return prev.StartedAt != "" && read.Exec.StartedAt != "" && read.Exec.StartedAt != prev.StartedAt

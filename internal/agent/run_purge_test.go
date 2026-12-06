@@ -67,14 +67,8 @@ func newEngineRigAt(
 	return newRigAt(t, workDir, rig, scan, st, opts...)
 }
 
-// newRigOver is a runtime over rig's engine, a real chat store scanned through scan, and the tab store st.
-func newRigOver(t *testing.T, rig *deleteRig, scan func(context.Context, chat.OwnerScan) chat.OwnerScan, st *tabs.Store) *Runtime {
-	t.Helper()
-	h, _ := newRigAt(t, testReaperWorkDir, rig, scan, st)
-	return h
-}
-
-// newRigAt is newRigOver with workDir as the workspace, with opts.
+// newRigAt is a runtime over rig's engine with workDir as the workspace, a real chat store scanned through scan, the
+// tab store st and opts.
 func newRigAt(
 	t *testing.T, workDir string, rig *deleteRig, scan func(context.Context, chat.OwnerScan) chat.OwnerScan,
 	st *tabs.Store, opts ...Option,

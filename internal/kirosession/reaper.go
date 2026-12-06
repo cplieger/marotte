@@ -82,8 +82,8 @@ type Reaper struct {
 	auth *Authority
 	// journal, ledger, roots, refs, holds, clock, releaseLease and leaseStart are recovery's inputs (attachRecovery);
 	// settling, guarded by inflightMu, holds the journal entries a caller is working, which no second caller works.
-	journal      *Journal
-	ledger       *EndLedger
+	journal      *removalJournal
+	ledger       *endLedger
 	refs         func(sessionID string) (bool, error)
 	holds        func() ([]string, error)
 	clock        func() (R, bool)
@@ -92,7 +92,7 @@ type Reaper struct {
 	settling     map[string]struct{}
 	// settleHook, when set by a test, runs at each settle point; an error it answers ends the call there.
 	settleHook func(point string, n int) error
-	roots      Roots
+	roots      rootSet
 	// hook, when set by a test, runs at each removalStage.
 	hook        func(removalStage)
 	sessionsDir string
@@ -122,7 +122,7 @@ func New(sessionsDir, workspaceRoot string) *Reaper {
 
 // authority answers nil only while this process holds its storage alone (design section 3, "Storage
 // authority"); every destructive entry point calls it before any write.
-func (r *Reaper) authority(work ...*Dir) error {
+func (r *Reaper) authority(work ...*dirHandle) error {
 	if r.auth == nil {
 		return &NotExclusiveError{Reason: "no storage authority opened"}
 	}
@@ -460,7 +460,7 @@ func locationNames(dir string, into map[string]struct{}) bool {
 		return false
 	}
 	s, ok := decodeRunState(data)
-	if !ok || !FinishedStatus(s.Status) {
+	if !ok || !finishedStatus(s.Status) {
 		return false
 	}
 	listed, err := readSessionsList(dir)
@@ -566,7 +566,7 @@ type RunState struct {
 	// StopInitiator is who stopped an aborted run ("user" for marotte's cancel).
 	StopInitiator string
 	workspacePath string
-	// Exec is the execution the state shows (ExecOf's rule in NewExecution).
+	// Exec is the execution the state shows (ExecOf's rule in newExecution).
 	Exec Exec
 	// EndedAt is the location's end on the recorded clock, from the end ledger; zero where no read recorded one
 	// (RunsOnDisk, a live run). EndPending is a young first ledger's backlog, whose end is unknown until a trusted
@@ -586,9 +586,9 @@ const (
 	memberOther
 )
 
-// FinishedStatus reports whether status is in KAS's terminal set (isTerminalWorkflowStatus): completed, failed or
+// finishedStatus reports whether status is in KAS's terminal set (isTerminalWorkflowStatus): completed, failed or
 // aborted. cancelled is not, since KAS keeps such a run registered and resumable.
-func FinishedStatus(status string) bool {
+func finishedStatus(status string) bool {
 	switch status {
 	case "completed", "failed", "aborted":
 		return true
@@ -686,7 +686,7 @@ type cachedState struct {
 	ok    bool
 }
 
-// RunCandidates reads every run location on disk, records each in the end ledger (EndLedger.Pass), and answers the
+// RunCandidates reads every run location on disk, records each in the end ledger (endLedger.Pass), and answers the
 // finished locations whose end is more than window before the pass's R_now. A location that cannot be read or
 // decoded is recorded as doubtful, which keeps its entry. A listing failure but a missing directory is an error,
 // and so is a ledger that cannot be written: that pass has no clock. A nil reaper answers none.
@@ -696,11 +696,11 @@ func (r *Reaper) RunCandidates(window time.Duration) (RunCandidates, error) {
 		return out, nil
 	}
 	if r.ledger == nil {
-		return RunCandidates{}, ErrClockUnknown
+		return RunCandidates{}, errClockUnknown
 	}
-	var reads []LocationRead
+	var reads []locationRead
 	err := r.eachRunState(func(workflowID, dir string) error {
-		rd := LocationRead{Key: dir}
+		rd := locationRead{Key: dir}
 		s, mod, why := r.decodedState(filepath.Join(dir, runStateFileName))
 		switch why {
 		case stateUnreadable:

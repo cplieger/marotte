@@ -18,9 +18,6 @@ import (
 )
 
 const (
-	trashDirName     = "marotte-trash"
-	removingPrefix   = ".removing-"
-	stepsDirName     = "steps"
 	sessionsListName = "sessions.json"
 	stateRootKey     = "root"
 	stepSessionKey   = "sessionId"
@@ -89,7 +86,7 @@ type KeptError struct {
 func (e *KeptError) Error() string { return ErrRunKept.Error() + ": " + e.Why }
 
 // Is makes errors.Is(err, ErrRunKept) true.
-func (e *KeptError) Is(target error) bool { return target == ErrRunKept }
+func (*KeptError) Is(target error) bool { return target == ErrRunKept }
 
 // RemoveOptions are a removal's caller-owned checks.
 type RemoveOptions struct {
@@ -106,17 +103,15 @@ type RemoveOptions struct {
 	// SettleBound: an unsettled checkpoint cleanup stops keeping a run whose end is before it. Zero never lets it go.
 	SettleBound R
 	// ScanComplete says Held came from a read of every chat. Without it a whole removal moves no step: the steps are
-	// journaled owed until a Settle reads every chat's holds; a trim answers ErrHoldsUnread.
+	// journaled owed until a Settle reads every chat's holds; a trim answers errHoldsUnread.
 	ScanComplete bool
 }
 
-// ErrHoldsUnread refuses a trim whose Held did not come from a read of every chat.
-var ErrHoldsUnread = errors.New("kirosession: not every chat's holds were read")
+// errHoldsUnread refuses a trim whose Held did not come from a read of every chat.
+var errHoldsUnread = errors.New("kirosession: not every chat's holds were read")
 
 // RunRemoval is what one removal did.
 type RunRemoval struct {
-	// Entry names the removal's journal entry; settle owns whatever of it is still open.
-	Entry string
 	// State is the fresh state the removal judged.
 	State RunState
 	// Steps counts the step folders moved out of the buckets, StepFailures those it could not move.
@@ -180,7 +175,7 @@ func (r *Reaper) remove(workflowID string, endedBefore R, opts RemoveOptions, wh
 			return counts, terr
 		}
 	}
-	name, err := NewEntryName(workflowID)
+	name, err := newEntryName(workflowID)
 	if err != nil {
 		return counts, err
 	}
@@ -203,10 +198,10 @@ func (r *Reaper) remove(workflowID string, endedBefore R, opts RemoveOptions, wh
 // trimRefusal refuses a trim with no valid bucket, or whose Held did not come from a read of every chat.
 func trimRefusal(opts RemoveOptions) error {
 	if validName(opts.Bucket) != nil {
-		return fmt.Errorf("%w: a trim names its bucket, not %q", ErrBadName, opts.Bucket)
+		return fmt.Errorf("%w: a trim names its bucket, not %q", errBadName, opts.Bucket)
 	}
 	if !opts.ScanComplete {
-		return ErrHoldsUnread
+		return errHoldsUnread
 	}
 	return nil
 }
@@ -243,7 +238,7 @@ func (r *Reaper) decide(d *decision, owned []ownedLoc, endedBefore R, opts Remov
 }
 
 // foldersIn counts the steps with a session folder in bucket.
-func (r *Reaper) foldersIn(bucket string, steps []StepRef) int {
+func (r *Reaper) foldersIn(bucket string, steps []stepRef) int {
 	n := 0
 	for _, ref := range steps {
 		if info, err := os.Lstat(filepath.Join(r.sessionsDir, bucket, ref.ID)); err == nil && info.IsDir() {
@@ -279,7 +274,7 @@ func (r *Reaper) locateRun(workflowID string) ([]runLoc, error) {
 	switch r.Resolve(workflowID) {
 	case PresenceRemoved:
 		return nil, ErrRunRemoved
-	case PresenceUnknown:
+	case presenceUnknown:
 		return nil, &PathError{Err: ErrRunUnproved, Path: workflowID, Why: "a file that is not a run folder holds its name"}
 	}
 	return nil, ErrRunAbsent
@@ -323,7 +318,7 @@ func (r *Reaper) claimAll(entry string, owned []ownedLoc) ([]locHandle, []*heldC
 
 // checkClaimed re-reads every owned location under its claim, refuses when the claim changed or the location no
 // longer proves itself this workspace's, re-judges them, runs the caller's keep set on each fresh state, and answers the step ids to remove.
-func (r *Reaper) checkClaimed(owned []ownedLoc, claims []*heldClaim, endedBefore R, opts RemoveOptions) (RunRemoval, []ownedLoc, []StepRef, error) {
+func (r *Reaper) checkClaimed(owned []ownedLoc, claims []*heldClaim, endedBefore R, opts RemoveOptions) (RunRemoval, []ownedLoc, []stepRef, error) {
 	fresh := make([]ownedLoc, 0, len(owned))
 	for i := range owned {
 		if err := claims[i].holds(); err != nil {
@@ -467,7 +462,7 @@ func (r *Reaper) bucketOf(base string) string {
 func (r *Reaper) judge(owned []ownedLoc, endedBefore, settleBound R, ownClaim bool) (unsettled bool, err error) {
 	now := time.Now()
 	for i := range owned {
-		if !FinishedStatus(owned[i].state.Status) {
+		if !finishedStatus(owned[i].state.Status) {
 			return false, fmt.Errorf("%w: status %q", ErrRunNotFinished, owned[i].state.Status)
 		}
 		if err := r.endOf(&owned[i], endedBefore, settleBound); err != nil {
@@ -486,11 +481,11 @@ func (r *Reaper) judge(owned []ownedLoc, endedBefore, settleBound R, ownClaim bo
 // end, so a person's delete never waits for the clock; any other refuses while the clock or the end is unknown.
 func (r *Reaper) endOf(loc *ownedLoc, endedBefore, settleBound R) error {
 	needEnd := endedBefore != AnyEnd || (settleBound != 0 && settleBound != AnyEnd)
-	end, pc, err := r.ledger.Observe(LocationRead{Key: loc.dir, State: &loc.state, Mtime: loc.mod})
+	end, pc, err := r.ledger.Observe(locationRead{Key: loc.dir, State: &loc.state, Mtime: loc.mod})
 	switch {
 	case err != nil && !needEnd:
 		return nil
-	case errors.Is(err, ErrClockUnknown):
+	case errors.Is(err, errClockUnknown):
 		return &KeptError{Why: "clock"}
 	case err != nil:
 		return err
@@ -549,7 +544,7 @@ func readState(dir string) (s RunState, mod time.Time, data []byte, err error) {
 // removableSteps answers the owned locations' step session ids, each with the indexes of the locations naming it:
 // each one's sessions.json and every sessionId in its state's root tree, minus every location's launching session,
 // held ids, and any id another run directory on disk names as its parent.
-func (r *Reaper) removableSteps(owned []ownedLoc, held map[string]struct{}) ([]StepRef, error) {
+func (r *Reaper) removableSteps(owned []ownedLoc, held map[string]struct{}) ([]stepRef, error) {
 	locs := map[string][]int{}
 	launchers := map[string]struct{}{}
 	moving := map[string]struct{}{}
@@ -586,9 +581,9 @@ func (r *Reaper) removableSteps(owned []ownedLoc, held map[string]struct{}) ([]S
 	for id := range parents {
 		delete(locs, id)
 	}
-	out := make([]StepRef, 0, len(locs))
+	out := make([]stepRef, 0, len(locs))
 	for _, id := range slices.Sorted(maps.Keys(locs)) {
-		out = append(out, StepRef{ID: id, Locs: locs[id]})
+		out = append(out, stepRef{ID: id, Locs: locs[id]})
 	}
 	return out, nil
 }
@@ -798,10 +793,10 @@ func stringValue(b []byte) (string, bool) {
 }
 
 // anyResident reports whether a step session holds a live lease (KAS's session-leases/<id>.lease).
-func (r *Reaper) anyResident(steps []StepRef) bool {
+func (r *Reaper) anyResident(steps []stepRef) bool {
 	leases := filepath.Join(filepath.Dir(r.sessionsDir), leasesDirName)
 	now := time.Now()
-	return slices.ContainsFunc(steps, func(s StepRef) bool {
+	return slices.ContainsFunc(steps, func(s stepRef) bool {
 		return ownerLive(filepath.Join(leases, s.ID+leaseFileSuffix), now)
 	})
 }

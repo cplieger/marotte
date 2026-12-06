@@ -268,7 +268,7 @@ func TestRemoveFinishedRun_ListsSessionsCLIOnce(t *testing.T) {
 	cli := filepath.Join(sessions, "cli")
 	listings := 0
 	prev := listNames
-	listNames = func(d *Dir) ([]string, error) {
+	listNames = func(d *dirHandle) ([]string, error) {
 		if d.path == cli {
 			listings++
 		}
@@ -582,8 +582,8 @@ func TestRemoveFinishedRun_ANonDirectoryAtTheNameIsUnproved(t *testing.T) {
 	writeFile(t, filepath.Join(sessions, "b1", workflowsDirName, "wf_a"), "something else")
 	r := testReaper(t, sessions, testWorkspace)
 
-	if got := r.Resolve("wf_a"); got != PresenceUnknown {
-		t.Errorf("Resolve() = %v, want PresenceUnknown", got)
+	if got := r.Resolve("wf_a"); got != presenceUnknown {
+		t.Errorf("Resolve() = %v, want presenceUnknown", got)
 	}
 	if _, err := r.RemoveFinishedRun("wf_a", rAt(time.Now()), RemoveOptions{ScanComplete: true}); !errors.Is(err, ErrRunUnproved) {
 		t.Errorf("RemoveFinishedRun() error = %v, want ErrRunUnproved", err)
@@ -820,8 +820,8 @@ func TestRunCandidates(t *testing.T) {
 		t.Errorf("Runs = %+v, want wf_done at its recorded end %d", next.Runs, got.Runs[0].EndedAt)
 	}
 
-	if _, err := New(sessions, testWorkspace).RunCandidates(time.Hour); !errors.Is(err, ErrClockUnknown) {
-		t.Errorf("RunCandidates() with no ledger error = %v, want ErrClockUnknown", err)
+	if _, err := New(sessions, testWorkspace).RunCandidates(time.Hour); !errors.Is(err, errClockUnknown) {
+		t.Errorf("RunCandidates() with no ledger error = %v, want errClockUnknown", err)
 	}
 }
 
@@ -898,8 +898,8 @@ func TestFinishedStatus(t *testing.T) {
 		"completed": true, "failed": true, "aborted": true,
 		"running": false, "paused": false, "cancelled": false, "": false, "pending": false,
 	} {
-		if got := FinishedStatus(status); got != want {
-			t.Errorf("FinishedStatus(%q) = %v, want %v", status, got, want)
+		if got := finishedStatus(status); got != want {
+			t.Errorf("finishedStatus(%q) = %v, want %v", status, got, want)
 		}
 	}
 }

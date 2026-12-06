@@ -13,12 +13,12 @@ var invalidDays = []string{`null`, `106752`, `36501`, `-2`, `3.5`, `1e2`, `"7"`,
 
 func TestRetentionDays_DecodesOnlyAWholeDayCount(t *testing.T) {
 	for raw, want := range map[string]int{`-1`: -1, `0`: 0, `7`: 7, `36500`: 36500} {
-		if got, ok := RetentionDays(json.RawMessage(raw)); !ok || got != want {
+		if got, ok := retentionDays(json.RawMessage(raw)); !ok || got != want {
 			t.Errorf("RetentionDays(%s) = %d, %v, want %d, true", raw, got, ok, want)
 		}
 	}
 	for _, raw := range invalidDays {
-		if got, ok := RetentionDays(json.RawMessage(raw)); ok {
+		if got, ok := retentionDays(json.RawMessage(raw)); ok {
 			t.Errorf("RetentionDays(%s) = %d, true, want refused", raw, got)
 		}
 	}

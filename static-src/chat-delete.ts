@@ -12,7 +12,7 @@ import type { WorkflowRun } from "./types.js";
 import type { CloseImpact, SessionListResponse } from "./wire/types.gen.js";
 
 /** How many of `runs` each chat launched, by chat id; deleting a chat deletes them too. */
-export function runsLaunched(runs: readonly WorkflowRun[]): Map<string, number> {
+function runsLaunched(runs: readonly WorkflowRun[]): Map<string, number> {
   const launched = new Map<string, number>();
   for (const r of runs) {
     const parent = r.parent_chat_id ?? "";

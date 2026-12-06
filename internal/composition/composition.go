@@ -571,7 +571,7 @@ func cancelUnless(built *bool, cancel context.CancelFunc) {
 
 // chatRetention resolves the purge window on every pass: 0 = off, -1 = forever, N > 0 = purge after
 // N days. A config.json that cannot be read answers 0 rather than the default, which a malformed
-// file could otherwise use to override a stored -1, and so does a value settings.RetentionDays
+// file could otherwise use to override a stored -1, and so does a value settings.ReadRetentionDays
 // refuses (runRetention warns about it); an absent key, or a file the config watch settled as
 // absent, keeps the default.
 func chatRetention(ctx context.Context, configDir string) time.Duration {
@@ -593,7 +593,7 @@ func chatRetention(ctx context.Context, configDir string) time.Duration {
 // runRetention resolves how the run purge and the run-log sweep treat finished runs: disabled for
 // keep-forever and for a config.json that cannot be read; otherwise every finished run, whatever its chat, ages out
 // N days after its end (agent.PurgeFinishedRuns owns the settle a zero window still waits). An absent key takes the
-// default, as chatRetention does. A value settings.RetentionDays refuses removes nothing by age.
+// default, as chatRetention does. A value settings.ReadRetentionDays refuses removes nothing by age.
 func runRetention(ctx context.Context, configDir string) agent.RunRetention {
 	days, refused, err := settings.ReadRetentionDays(ctx, configDir)
 	if err != nil {

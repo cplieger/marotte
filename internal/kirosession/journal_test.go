@@ -24,39 +24,39 @@ var rNull = json.RawMessage("null")
 
 func testEntry(t *testing.T, id string) string {
 	t.Helper()
-	e, err := NewEntryName(id)
+	e, err := newEntryName(id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return e
 }
 
-func beginRun(e string, buckets ...string) Row {
-	var locs []Location
+func beginRun(e string, buckets ...string) journalRow {
+	var locs []runLocation
 	for _, b := range buckets {
-		locs = append(locs, Location{Loc: locBucket, Bucket: b, Exec: Exec{NodeID: "exec-" + b}, Claim: Claim{Kind: claimOwn}})
+		locs = append(locs, runLocation{Loc: locBucket, Bucket: b, Exec: Exec{NodeID: "exec-" + b}, Claim: claimRecord{Kind: claimOwn}})
 	}
-	return Row{
+	return journalRow{
 		E: e, Op: opBegin, Kind: kindRun, WorkflowID: testWF, Locations: locs,
-		Steps: []StepRef{{ID: "sess_1", Locs: []int{0}}},
+		Steps: []stepRef{{ID: "sess_1", Locs: []int{0}}},
 	}
 }
 
-func runIntent(e string, n, loc int, bucket string) Row {
-	return Row{
+func runIntent(e string, n, loc int, bucket string) journalRow {
+	return journalRow{
 		E: e, Op: opIntent, N: n, Obj: objRun, Loc: &loc, Root: baseHome,
-		Src: &Src{Base: baseHome, Dir: "sessions/" + bucket + "/workflows", Name: testWF},
+		Src: &srcRecord{Base: baseHome, Dir: "sessions/" + bucket + "/workflows", Name: testWF},
 	}
 }
 
-func stepIntent(e string, n int, id string) Row {
-	return Row{
+func stepIntent(e string, n int, id string) journalRow {
+	return journalRow{
 		E: e, Op: opIntent, N: n, Obj: objStep, ID: id, Root: baseHome,
-		Src: &Src{Base: baseHome, Dir: "sessions/b1", Name: id},
+		Src: &srcRecord{Base: baseHome, Dir: "sessions/b1", Name: id},
 	}
 }
 
-func line(t *testing.T, row Row) string {
+func line(t *testing.T, row journalRow) string {
 	t.Helper()
 	if row.V == 0 {
 		row.V = journalVersion
@@ -68,23 +68,23 @@ func line(t *testing.T, row Row) string {
 	return string(b) + "\n"
 }
 
-func configRoot(t *testing.T) (*Dir, string) {
+func configRoot(t *testing.T) (*dirHandle, string) {
 	t.Helper()
 	dir := t.TempDir()
 	return openTestRoot(t, dir, kindConfig), dir
 }
 
-func openJournal(t *testing.T, config *Dir) *Journal {
+func openJournal(t *testing.T, config *dirHandle) *removalJournal {
 	t.Helper()
-	j, err := OpenJournal(config, nil)
+	j, err := openRemovalJournal(config, nil)
 	if err != nil {
-		t.Fatalf("OpenJournal: %v", err)
+		t.Fatalf("openRemovalJournal: %v", err)
 	}
 	t.Cleanup(j.Close)
 	return j
 }
 
-func mustAppend(t *testing.T, j *Journal, rows ...Row) {
+func mustAppend(t *testing.T, j *removalJournal, rows ...journalRow) {
 	t.Helper()
 	for _, row := range rows {
 		if err := j.Append(&row); err != nil {
@@ -103,9 +103,9 @@ func journalBytes(t *testing.T, dir string) string {
 }
 
 // closedRun is a run entry whose one location was removed and whose removal closed at r.
-func closedRun(t *testing.T, e string, r json.RawMessage) []Row {
+func closedRun(t *testing.T, e string, r json.RawMessage) []journalRow {
 	t.Helper()
-	return []Row{
+	return []journalRow{
 		beginRun(e, "b1"), runIntent(e, 1, 0, "b1"),
 		{E: e, Op: opMoved, N: 1},
 		{E: e, Op: opFreeing, N: 1},
@@ -114,8 +114,8 @@ func closedRun(t *testing.T, e string, r json.RawMessage) []Row {
 	}
 }
 
-func abandoned(e string, r json.RawMessage) []Row {
-	return []Row{beginRun(e, "b1"), {E: e, Op: opAbandon, R: r}}
+func abandoned(e string, r json.RawMessage) []journalRow {
+	return []journalRow{beginRun(e, "b1"), {E: e, Op: opAbandon, R: r}}
 }
 
 func TestJournal_RefusesAnInvalidLine(t *testing.T) {
@@ -128,7 +128,7 @@ func TestJournal_RefusesAnInvalidLine(t *testing.T) {
 			return []string{line(t, row)}
 		},
 		"unknown op": func(e string) []string {
-			return []string{line(t, beginRun(e, "b1")), line(t, Row{E: e, Op: "vanish", N: 1})}
+			return []string{line(t, beginRun(e, "b1")), line(t, journalRow{E: e, Op: "vanish", N: 1})}
 		},
 		"id not the entry's prefix": func(e string) []string {
 			row := beginRun(e, "b1")
@@ -157,37 +157,37 @@ func TestJournal_RefusesAnInvalidLine(t *testing.T) {
 		"held with no reason": func(e string) []string {
 			return []string{
 				line(t, beginRun(e, "b1")), line(t, runIntent(e, 1, 0, "b1")),
-				line(t, Row{E: e, Op: opHeld, N: 1}),
+				line(t, journalRow{E: e, Op: opHeld, N: 1}),
 			}
 		},
 		"log identity on a trim": func(e string) []string {
-			return []string{line(t, Row{E: e, Op: opBegin, Kind: kindTrim, WorkflowID: testWF, Bucket: "b1", Log: &FileID{Dev: 1, Ino: 2}})}
+			return []string{line(t, journalRow{E: e, Op: opBegin, Kind: kindTrim, WorkflowID: testWF, Bucket: "b1", Log: &logIdentity{Dev: 1, Ino: 2}})}
 		},
 		"a step's sidecar named for another session": func(e string) []string {
 			in := stepIntent(e, 1, "sess_1")
-			in.Sidecars = []Sidecar{{Name: "sess_2.history"}}
+			in.Sidecars = []sidecarRecord{{Name: "sess_2.history"}}
 			return []string{line(t, beginRun(e, "b1")), line(t, in)}
 		},
 		"a sidecar set on a run intent": func(e string) []string {
 			in := runIntent(e, 1, 0, "b1")
-			in.Sidecars = []Sidecar{{Name: "sess_1.history"}}
+			in.Sidecars = []sidecarRecord{{Name: "sess_1.history"}}
 			return []string{line(t, beginRun(e, "b1")), line(t, in)}
 		},
 		"a sidecar intent named for another session": func(e string) []string {
-			return []string{line(t, beginRun(e, "b1")), line(t, Row{
+			return []string{line(t, beginRun(e, "b1")), line(t, journalRow{
 				E: e, Op: opIntent, N: 1, Obj: objSidecar, ID: "sess_1", Root: baseHome,
-				Src: &Src{Base: baseHome, Dir: "sessions/cli", Name: "sess_2.history"},
+				Src: &srcRecord{Base: baseHome, Dir: "sessions/cli", Name: "sess_2.history"},
 			})}
 		},
 		"row before begin": func(e string) []string {
-			return []string{line(t, Row{E: e, Op: opMoved, N: 1})}
+			return []string{line(t, journalRow{E: e, Op: opMoved, N: 1})}
 		},
 		"stamp with no close": func(e string) []string {
-			return []string{line(t, beginRun(e, "b1")), line(t, Row{E: e, Op: opStamp, R: rOf(5)})}
+			return []string{line(t, beginRun(e, "b1")), line(t, journalRow{E: e, Op: opStamp, R: rOf(5)})}
 		},
 		"null stamp": func(e string) []string {
-			return append([]string{}, line(t, beginRun(e, "b1")), line(t, Row{E: e, Op: opAbandon, R: rNull}),
-				line(t, Row{E: e, Op: opStamp, R: rNull}))
+			return append([]string{}, line(t, beginRun(e, "b1")), line(t, journalRow{E: e, Op: opAbandon, R: rNull}),
+				line(t, journalRow{E: e, Op: opStamp, R: rNull}))
 		},
 	}
 	var body strings.Builder
@@ -211,7 +211,7 @@ func TestJournal_RefusesAnInvalidLine(t *testing.T) {
 			if !ok || !got.Bad {
 				t.Errorf("entry %s: present %v, bad %v; want a present, unreadable entry", e, ok, ok && got.Bad)
 			}
-			if err := j.Append(&Row{E: e, Op: opAbandon, R: rNull}); !errors.Is(err, errBadRow) {
+			if err := j.Append(&journalRow{E: e, Op: opAbandon, R: rNull}); !errors.Is(err, errBadRow) {
 				t.Errorf("Append to the unreadable entry: err = %v, want errBadRow", err)
 			}
 		})
@@ -248,15 +248,15 @@ func TestJournal_UnreadableRemovesNothing(t *testing.T) {
 	t.Run("a line naming no removal", func(t *testing.T) {
 		config, dir := configRoot(t)
 		mustWrite(t, filepath.Join(dir, journalName), `{"v":1,"e":"../x","op":"begin"}`+"\n")
-		if _, err := OpenJournal(config, nil); !errors.Is(err, ErrJournalUnread) {
-			t.Errorf("OpenJournal: err = %v, want ErrJournalUnread", err)
+		if _, err := openRemovalJournal(config, nil); !errors.Is(err, ErrJournalUnread) {
+			t.Errorf("openRemovalJournal: err = %v, want ErrJournalUnread", err)
 		}
 	})
 	t.Run("a line that is not json", func(t *testing.T) {
 		config, dir := configRoot(t)
 		mustWrite(t, filepath.Join(dir, journalName), "garbage\n")
-		if _, err := OpenJournal(config, nil); !errors.Is(err, ErrJournalUnread) {
-			t.Errorf("OpenJournal: err = %v, want ErrJournalUnread", err)
+		if _, err := openRemovalJournal(config, nil); !errors.Is(err, ErrJournalUnread) {
+			t.Errorf("openRemovalJournal: err = %v, want ErrJournalUnread", err)
 		}
 	})
 	t.Run("a symlinked journal", func(t *testing.T) {
@@ -265,8 +265,8 @@ func TestJournal_UnreadableRemovesNothing(t *testing.T) {
 		if err := os.Symlink("elsewhere", filepath.Join(dir, journalName)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := OpenJournal(config, nil); !errors.Is(err, ErrJournalUnread) {
-			t.Errorf("OpenJournal: err = %v, want ErrJournalUnread", err)
+		if _, err := openRemovalJournal(config, nil); !errors.Is(err, ErrJournalUnread) {
+			t.Errorf("openRemovalJournal: err = %v, want ErrJournalUnread", err)
 		}
 	})
 	t.Run("a journal others can read", func(t *testing.T) {
@@ -275,14 +275,14 @@ func TestJournal_UnreadableRemovesNothing(t *testing.T) {
 		if err := os.Chmod(filepath.Join(dir, journalName), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := OpenJournal(config, nil); !errors.Is(err, ErrJournalUnread) {
-			t.Errorf("OpenJournal: err = %v, want ErrJournalUnread", err)
+		if _, err := openRemovalJournal(config, nil); !errors.Is(err, ErrJournalUnread) {
+			t.Errorf("openRemovalJournal: err = %v, want ErrJournalUnread", err)
 		}
 	})
 	t.Run("never renamed aside", func(t *testing.T) {
 		config, dir := configRoot(t)
 		mustWrite(t, filepath.Join(dir, journalName), "garbage\n")
-		_, _ = OpenJournal(config, nil)
+		_, _ = openRemovalJournal(config, nil)
 		if got := journalBytes(t, dir); got != "garbage\n" {
 			t.Errorf("the unreadable journal changed: %q", got)
 		}
@@ -307,7 +307,7 @@ func TestJournal_AFailedAppendCommitsNothing(t *testing.T) {
 		if got, _ := j.Entry(e); len(got.Objects) != 0 {
 			t.Errorf("the unsynced intent is recorded: %v", got.Objects)
 		}
-		if err := j.Append(&Row{E: e, Op: opAbandon, R: rNull}); !errors.Is(err, ErrJournalUnread) {
+		if err := j.Append(&journalRow{E: e, Op: opAbandon, R: rNull}); !errors.Is(err, ErrJournalUnread) {
 			t.Errorf("Append after the failure: err = %v, want ErrJournalUnread", err)
 		}
 	})
@@ -317,7 +317,7 @@ func TestJournal_AFailedAppendCommitsNothing(t *testing.T) {
 		e := testEntry(t, testWF)
 		mustAppend(t, j, beginRun(e, "b1"))
 		before := journalBytes(t, dir)
-		for name, row := range map[string]Row{
+		for name, row := range map[string]journalRow{
 			"moved of no intent":  {E: e, Op: opMoved, N: 4},
 			"intent of no source": {E: e, Op: opIntent, N: 1, Obj: objRun},
 			"unknown entry":       {E: testEntry(t, testWF), Op: opMoved, N: 1},
@@ -339,14 +339,14 @@ func TestJournal_ATornTailIsCutBeforeTheNextAppend(t *testing.T) {
 	config, dir := configRoot(t)
 	e := testEntry(t, testWF)
 	full := line(t, beginRun(e, "b1")) + line(t, runIntent(e, 1, 0, "b1"))
-	torn := line(t, Row{E: e, Op: opMoved, N: 1})
+	torn := line(t, journalRow{E: e, Op: opMoved, N: 1})
 	mustWrite(t, filepath.Join(dir, journalName), full+torn[:len(torn)/2])
 
-	j, err := OpenJournal(config, nil)
+	j, err := openRemovalJournal(config, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustAppend(t, j, Row{E: e, Op: opMoved, N: 1})
+	mustAppend(t, j, journalRow{E: e, Op: opMoved, N: 1})
 	j.Close()
 	if got := journalBytes(t, dir); got != full+torn {
 		t.Errorf("journal after the cut and one append:\n%q\nwant\n%q", got, full+torn)
@@ -481,7 +481,7 @@ func TestJournal_CompactsOnlyClosedEntries(t *testing.T) {
 
 func TestJournal_AppendAfterCompactionIsRead(t *testing.T) {
 	config, _ := configRoot(t)
-	j, err := OpenJournal(config, nil)
+	j, err := openRemovalJournal(config, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +490,7 @@ func TestJournal_AppendAfterCompactionIsRead(t *testing.T) {
 		t.Fatalf("Compact = %v, %v", did, err)
 	}
 	e := testEntry(t, testWF)
-	mustAppend(t, j, beginRun(e, "b1"), runIntent(e, 1, 0, "b1"), Row{E: e, Op: opMoved, N: 1})
+	mustAppend(t, j, beginRun(e, "b1"), runIntent(e, 1, 0, "b1"), journalRow{E: e, Op: opMoved, N: 1})
 	j.Close()
 
 	fresh := openJournal(t, config)
@@ -526,7 +526,7 @@ func TestJournal_ALeftoverNextDoesNotBlockCompaction(t *testing.T) {
 
 func TestJournal_AFailedReopenRemovesNothing(t *testing.T) {
 	config, _ := configRoot(t)
-	j, err := OpenJournal(config, nil)
+	j, err := openRemovalJournal(config, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -535,13 +535,13 @@ func TestJournal_AFailedReopenRemovesNothing(t *testing.T) {
 	mustAppend(t, j, beginRun(open, "b1"))
 	j.size += journalCompactSize
 	prev := reopenAppend
-	reopenAppend = func(*Dir, string, bool) (Appender, error) { return Appender{}, unix.EIO }
+	reopenAppend = func(*dirHandle, string, bool) (appender, error) { return appender{}, unix.EIO }
 	_, err = j.Compact(R(time.Hour), true, func(string) bool { return false })
 	reopenAppend = prev
 	if !errors.Is(err, ErrJournalUnread) {
 		t.Fatalf("Compact with a failed reopen: err = %v, want ErrJournalUnread", err)
 	}
-	if err := j.Append(&Row{E: open, Op: opAbandon, R: rNull}); !errors.Is(err, ErrJournalUnread) {
+	if err := j.Append(&journalRow{E: open, Op: opAbandon, R: rNull}); !errors.Is(err, ErrJournalUnread) {
 		t.Errorf("Append after the failed reopen: err = %v, want ErrJournalUnread", err)
 	}
 	fresh := openJournal(t, config)
@@ -552,23 +552,23 @@ func TestJournal_AFailedReopenRemovesNothing(t *testing.T) {
 
 func TestJournal_ReopenRefusesAnotherInode(t *testing.T) {
 	config, _ := configRoot(t)
-	j, err := OpenJournal(config, nil)
+	j, err := openRemovalJournal(config, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(j.Close)
 	mustAppend(t, j, abandoned(testEntry(t, testWF), rOf(0))...)
 	prev := reopenAppend
-	reopenAppend = func(dir *Dir, name string, create bool) (Appender, error) {
+	reopenAppend = func(dir *dirHandle, name string, create bool) (appender, error) {
 		if err := replacePrivate(dir, journalName, nil); err != nil {
-			return Appender{}, err
+			return appender{}, err
 		}
 		return openAppendPrivate(dir, name, create)
 	}
 	_, err = j.Compact(R(48*time.Hour), true, func(string) bool { return false })
 	reopenAppend = prev
-	if !errors.Is(err, ErrJournalUnread) || !errors.Is(err, ErrLost) {
-		t.Errorf("Compact onto a replaced name: err = %v, want ErrJournalUnread and ErrLost", err)
+	if !errors.Is(err, ErrJournalUnread) || !errors.Is(err, errLost) {
+		t.Errorf("Compact onto a replaced name: err = %v, want ErrJournalUnread and errLost", err)
 	}
 	if err := j.Append(new(beginRun(testEntry(t, testWF), "b1"))); !errors.Is(err, ErrJournalUnread) {
 		t.Errorf("Append after the refused reopen: err = %v, want ErrJournalUnread", err)
@@ -577,14 +577,14 @@ func TestJournal_ReopenRefusesAnotherInode(t *testing.T) {
 
 func TestJournal_AHeldObjectSurvivesCompaction(t *testing.T) {
 	config, dir := configRoot(t)
-	j, err := OpenJournal(config, nil)
+	j, err := openRemovalJournal(config, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e := testEntry(t, testWF)
-	mustAppend(t, j, beginRun(e, "b1"), runIntent(e, 1, 0, "b1"), Row{E: e, Op: opHeld, N: 1, Why: "source taken"})
+	mustAppend(t, j, beginRun(e, "b1"), runIntent(e, 1, 0, "b1"), journalRow{E: e, Op: opHeld, N: 1, Why: "source taken"})
 	mustAppend(t, j, abandoned(testEntry(t, testWF), rOf(0))...)
-	if err := j.Append(&Row{E: e, Op: opDone, R: rOf(1)}); !errors.Is(err, errBadRow) {
+	if err := j.Append(&journalRow{E: e, Op: opDone, R: rOf(1)}); !errors.Is(err, errBadRow) {
 		t.Errorf("done while an object is held: err = %v, want errBadRow", err)
 	}
 	keepNone := func(string) bool { return false }
@@ -605,7 +605,7 @@ func TestJournal_AHeldObjectSurvivesCompaction(t *testing.T) {
 	if !bytes.Contains([]byte(journalBytes(t, dir)), []byte(`"src":{"base":"home","dir":"sessions/b1/workflows"`)) {
 		t.Errorf("the held object's source identity is gone from the journal")
 	}
-	mustAppend(t, j, Row{E: e, Op: opResolved, N: 1}, Row{E: e, Op: opDone, R: rOf(1)})
+	mustAppend(t, j, journalRow{E: e, Op: opResolved, N: 1}, journalRow{E: e, Op: opDone, R: rOf(1)})
 }
 
 func TestJournal_RemovedNamesEachDecidedLocation(t *testing.T) {
@@ -613,9 +613,9 @@ func TestJournal_RemovedNamesEachDecidedLocation(t *testing.T) {
 	j := openJournal(t, config)
 	e := testEntry(t, testWF)
 	mustAppend(t, j, beginRun(e, "b1", "b2"), runIntent(e, 1, 0, "b1"), runIntent(e, 2, 1, "b2"),
-		Row{E: e, Op: opMoved, N: 1}, Row{E: e, Op: opBack, N: 2})
+		journalRow{E: e, Op: opMoved, N: 1}, journalRow{E: e, Op: opBack, N: 2})
 	facts := j.Removed(testWF)
-	if len(facts) != 1 || facts[0].Loc.Bucket != "b1" || facts[0].Loc.Exec.NodeID != "exec-b1" || facts[0].Entry != e {
+	if len(facts) != 1 || facts[0].Loc.Bucket != "b1" || facts[0].Loc.Exec.NodeID != "exec-b1" {
 		t.Errorf("Removed = %+v; want only the moved b1 location", facts)
 	}
 	if got := j.Removed("wf_other"); len(got) != 0 {
@@ -654,7 +654,7 @@ func TestJournal_EntryNames(t *testing.T) {
 		j := openJournal(t, config)
 		e := testEntry(t, testWF)
 		mustAppend(t, j, beginRun(e, "b1"), runIntent(e, 1, 0, "b1"),
-			Row{E: e, Op: opStage, N: 3, Root: baseHome, Name: e + ".claim-3", SHA256: strings.Repeat("0", 64)})
+			journalRow{E: e, Op: opStage, N: 3, Root: baseHome, Name: e + ".claim-3", SHA256: strings.Repeat("0", 64)})
 		got, _ := j.Entry(e)
 		if n := got.NextN(); n != 4 {
 			t.Errorf("NextN = %d, want 4", n)

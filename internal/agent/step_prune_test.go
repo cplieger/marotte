@@ -71,7 +71,7 @@ func (p *pruneRig) samples(t *testing.T, bucket string, n, ms int, end time.Time
 
 func (p *pruneRig) evaluate(t *testing.T) {
 	t.Helper()
-	p.h.PruneStepLogs(t.Context(), true)
+	p.h.pruneStepLogs(t.Context(), true)
 }
 
 // advance moves the fake clock by d.
@@ -520,7 +520,7 @@ func TestPruneStepLogs_SwitchOffPrunesNothing(t *testing.T) {
 	_, ft := p.faked(finishedRuns("a", 200, 100, tenDaysAgo()))
 	p.samples(t, stepBucket, 25, 1000, p.now)
 
-	p.h.PruneStepLogs(t.Context(), false)
+	p.h.pruneStepLogs(t.Context(), false)
 
 	if n := len(ft.ids()); n != 0 {
 		t.Errorf("trimmed %d runs with the switch off, want none", n)
@@ -688,7 +688,7 @@ func TestPruneStepLogs_SignalMissingGauge(t *testing.T) {
 		t.Errorf("%s = %v with a sample stamped 5 minutes ago, want 0", signalSeries, got)
 	}
 
-	p.h.PruneStepLogs(t.Context(), false)
+	p.h.pruneStepLogs(t.Context(), false)
 	if got := testsupport.MetricValue(t, signalSeries); got != 0 {
 		t.Errorf("%s = %v with the switch off, want 0", signalSeries, got)
 	}

@@ -33,7 +33,7 @@ const (
 	trashfsFile = "trashfs.go"
 )
 
-var trashfsFiles = set(trashfsFile, "trashfs_linux.go", "trashfs_other.go")
+var trashfsFiles = set(trashfsFile, "trashfs_linux.go")
 
 var agentGuarded = set("run_host.go", runLogFile, "run_log_sweep.go")
 

@@ -18,7 +18,7 @@ type RunSteps struct {
 	State    RunState
 }
 
-// FinishedRunSteps answers every finished run (FinishedStatus) whose step folders are still on disk and whose end
+// FinishedRunSteps answers every finished run (finishedStatus) whose step folders are still on disk and whose end
 // the ledger records, with their count per bucket. A state file that cannot be read or decoded is left out, as is a
 // run with no step folder left. It answers ErrMembershipChanging while a BeginMembership is open; a change while
 // the states are read stales the inventory's guards instead. A listing failure but a missing directory is an error.
@@ -54,7 +54,7 @@ func (r *Reaper) runSteps(workflowID, dir string, where map[string][]string) (Ru
 		return RunSteps{}, false
 	}
 	s, ok := decodeRunState(data)
-	if !ok || !FinishedStatus(s.Status) {
+	if !ok || !finishedStatus(s.Status) {
 		return RunSteps{}, false
 	}
 	s.WorkflowID = workflowID

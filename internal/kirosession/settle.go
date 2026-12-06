@@ -29,31 +29,29 @@ const (
 	pointFree      = "free"
 )
 
-// Roots are the authorized roots recovery resolves a row's names from.
-type Roots struct {
-	Config *Dir
-	Home   *Dir
+// rootSet are the authorized roots recovery resolves a row's names from.
+type rootSet struct {
+	Config *dirHandle
+	Home   *dirHandle
 	// Work maps each configured legacy work dir's path to its handle.
-	Work map[string]*Dir
+	Work map[string]*dirHandle
 }
 
 // SettleReport counts one Settle call's outcomes. Failures counts objects an I/O fault left owed (the removal
-// failure counter); Held counts objects left at their trash name for a person.
+// failure counter).
 type SettleReport struct {
 	Closed   int
-	Held     int
 	Failures int
-	Skipped  int
 }
 
-// Recovery is what Settle and the removals read besides the disk.
-type Recovery struct {
+// recovery is what Settle and the removals read besides the disk.
+type recovery struct {
 	Authority *Authority
-	Journal   *Journal
+	Journal   *removalJournal
 	// Ledger is the end ledger; nil judges no claim marker stale.
-	Ledger *EndLedger
+	Ledger *endLedger
 	// Work maps each configured legacy work dir's path to its handle.
-	Work map[string]*Dir
+	Work map[string]*dirHandle
 	// Refs answers whether a chat or a run references a session; an error leaves the step owed.
 	Refs func(sessionID string) (bool, error)
 	// Holds answers every session id a chat's chain names, an error unless every chat was read; an owed step moves
@@ -67,18 +65,18 @@ type Recovery struct {
 	LeaseStart func(workflowID string) (startedAt time.Time, ok bool)
 }
 
-func (r *Reaper) attachRecovery(rc *Recovery) {
+func (r *Reaper) attachRecovery(rc *recovery) {
 	r.auth, r.journal, r.ledger, r.refs, r.holds, r.clock = rc.Authority, rc.Journal, rc.Ledger, rc.Refs, rc.Holds, rc.Clock
 	r.releaseLease, r.leaseStart = rc.ReleaseLease, rc.LeaseStart
 	if r.clock == nil && rc.Ledger != nil {
 		r.clock = rc.Ledger.Clock
 	}
-	r.roots = Roots{Config: rc.Authority.cfg, Home: rc.Authority.home, Work: rc.Work}
+	r.roots = rootSet{Config: rc.Authority.cfg, Home: rc.Authority.home, Work: rc.Work}
 	r.settling = map[string]struct{}{}
 }
 
-func (r *Reaper) workDirs() []*Dir {
-	out := make([]*Dir, 0, len(r.roots.Work))
+func (r *Reaper) workDirs() []*dirHandle {
+	out := make([]*dirHandle, 0, len(r.roots.Work))
 	for _, d := range r.roots.Work {
 		out = append(out, d)
 	}
@@ -103,7 +101,6 @@ func (r *Reaper) Settle() (SettleReport, error) {
 		}
 		if !r.beginSettle(name) {
 			slog.Debug("run retention: another caller is working this removal; skipping it", "entry", name)
-			rep.Skipped++
 			continue
 		}
 		err := r.settleEntry(name, &rep)
@@ -157,9 +154,9 @@ func (r *Reaper) hookAt(point string, n int) error {
 // settler works one entry. Its handles are opened once per call and closed at its end.
 type settler struct {
 	r       *Reaper
-	e       *Entry
+	e       *journalEntry
 	rep     *SettleReport
-	dirs    map[string]*Dir
+	dirs    map[string]*dirHandle
 	parked  map[int]bool
 	visited map[int]bool
 	// bumped counts the floor generation bumps this settler made per bucket.
@@ -171,7 +168,7 @@ type settler struct {
 	holdsErr  error
 	// cliNames is sessions/cli's listing, sorted, read by the settler's first sidecarSet.
 	cliNames  []string
-	held      []Row
+	held      []journalRow
 	holdsRead bool
 	// pending is set while a step of the run is still owed: a copy retains it, its references cannot be read, or a
 	// fault stopped its move.
@@ -190,9 +187,9 @@ func (r *Reaper) settleEntry(name string, rep *SettleReport) error {
 	return s.run()
 }
 
-func (r *Reaper) newSettler(e *Entry, rep *SettleReport) *settler {
+func (r *Reaper) newSettler(e *journalEntry, rep *SettleReport) *settler {
 	return &settler{
-		r: r, e: e, rep: rep, dirs: map[string]*Dir{}, parked: map[int]bool{}, visited: map[int]bool{},
+		r: r, e: e, rep: rep, dirs: map[string]*dirHandle{}, parked: map[int]bool{}, visited: map[int]bool{},
 		bumped: map[string]uint64{}, synced: map[int]bool{},
 	}
 }
@@ -223,7 +220,7 @@ const (
 	stranger
 )
 
-func presenceAt(d *Dir, name string, id FileID) (presence, error) {
+func presenceAt(d *dirHandle, name string, row *journalRow) (presence, error) {
 	if d == nil {
 		return absent, nil
 	}
@@ -234,14 +231,14 @@ func presenceAt(d *Dir, name string, id FileID) (presence, error) {
 	if err != nil {
 		return absent, &fs.PathError{Op: opFstatat, Path: d.join(name), Err: err}
 	}
-	if uint64(st.Dev) == id.Dev && st.Ino == id.Ino { //nolint:unconvert // Stat_t.Dev's width differs between architectures.
+	if statID(&st) == objectID(row) {
 		return recorded, nil
 	}
 	return stranger, nil
 }
 
 // base answers the authorized root a row's base names.
-func (s *settler) base(base string) *Dir {
+func (s *settler) base(base string) *dirHandle {
 	switch base {
 	case baseHome:
 		return s.r.roots.Home
@@ -252,7 +249,7 @@ func (s *settler) base(base string) *Dir {
 }
 
 // src answers the object's source directory, nil when it is gone or is no longer the recorded directory.
-func (s *settler) src(src *Src) (*Dir, error) {
+func (s *settler) src(src *srcRecord) (*dirHandle, error) {
 	d, err := s.walk(src.Base, src.Dir)
 	if d == nil || err != nil {
 		return nil, err
@@ -265,7 +262,7 @@ func (s *settler) src(src *Src) (*Dir, error) {
 }
 
 // walk answers base/dir, opened once per call; nil when a component is gone.
-func (s *settler) walk(base, dir string) (*Dir, error) {
+func (s *settler) walk(base, dir string) (*dirHandle, error) {
 	key := "src:" + base + "/" + dir
 	if d, ok := s.dirs[key]; ok {
 		return d, nil
@@ -283,7 +280,7 @@ func (s *settler) walk(base, dir string) (*Dir, error) {
 }
 
 // walkDirs opens root/parts one component at a time; a missing, symlinked or other-mount component answers nil.
-func walkDirs(root *Dir, parts []string) (*Dir, error) {
+func walkDirs(root *dirHandle, parts []string) (*dirHandle, error) {
 	cur := root
 	for _, p := range parts {
 		next, err := openDirAt(cur, p)
@@ -299,17 +296,17 @@ func walkDirs(root *Dir, parts []string) (*Dir, error) {
 		cur = next
 	}
 	if cur == root {
-		return nil, fmt.Errorf("%w: empty source path", ErrBadName)
+		return nil, fmt.Errorf("%w: empty source path", errBadName)
 	}
 	return cur, nil
 }
 
 func gone(err error) bool {
-	return errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, ErrSymlink) || errors.Is(err, ErrCrossMount)
+	return errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, errSymlink) || errors.Is(err, ErrCrossMount)
 }
 
 // trash answers the trash root on base's mount.
-func (s *settler) trash(base string) (*Dir, error) {
+func (s *settler) trash(base string) (*dirHandle, error) {
 	key := "trash:" + base
 	if d, ok := s.dirs[key]; ok {
 		return d, nil
@@ -327,7 +324,7 @@ func (s *settler) trash(base string) (*Dir, error) {
 }
 
 // trashOf opens the trash root of an authorized root: the root's own, or a work dir's under its .kiro.
-func trashOf(root *Dir) (*Dir, error) {
+func trashOf(root *dirHandle) (*dirHandle, error) {
 	parent := root
 	if root.work() {
 		kiro, err := openDirAt(root, ".kiro")
@@ -342,9 +339,13 @@ func trashOf(root *Dir) (*Dir, error) {
 
 func trashName(entry string, n int) string { return fmt.Sprintf("%s.%d", entry, n) }
 
-func objectID(row *Row) FileID { return FileID{Dev: row.Dev, Ino: row.Ino} }
+func objectID(row *journalRow) fileID { return fileID{Dev: row.Dev, Ino: row.Ino} }
 
-func (s *settler) append(row *Row) error {
+func rowStamp(row *journalRow) fileStamp {
+	return fileStamp{Dev: row.Dev, Ino: row.Ino, Size: row.Size, MtimeNs: row.MtimeNs, BtimeNs: row.BtimeNs}
+}
+
+func (s *settler) append(row *journalRow) error {
 	row.E = s.e.Name
 	return s.r.journal.Append(row)
 }
@@ -360,7 +361,7 @@ func (s *settler) fault(n int, msg string, err error) {
 // is decided, its steps and their recorded sidecars; then the teardown.
 func (s *settler) phases() error {
 	var unlanded []int
-	visit := func(n int, o *Object) error {
+	visit := func(n int, o *journalObject) error {
 		if s.visited[n] {
 			return nil
 		}
@@ -400,7 +401,7 @@ func (s *settler) phases() error {
 }
 
 // each calls fn for every object in journal order whose kind is a run dir (runs true) or not.
-func (s *settler) each(runs bool, fn func(n int, o *Object) error) error {
+func (s *settler) each(runs bool, fn func(n int, o *journalObject) error) error {
 	for _, n := range s.e.Order {
 		if o := s.e.Objects[n]; (o.Intent.Obj == objRun) == runs {
 			if err := fn(n, o); err != nil {
@@ -420,7 +421,7 @@ func (s *settler) unlanded(ns []int) error {
 			s.parked[n] = true
 			continue
 		}
-		if err := s.append(&Row{Op: opBack, N: n}); err != nil {
+		if err := s.append(&journalRow{Op: opBack, N: n}); err != nil {
 			return err
 		}
 	}
@@ -437,15 +438,15 @@ func (s *settler) entryDecided() bool {
 	return false
 }
 
-func (s *settler) hold(n int, why string, src *Dir, name string) {
+func (s *settler) hold(n int, why string, src *dirHandle, name string) {
 	slog.Warn("run retention: a removal record does not match the disk; leaving that object",
 		"entry", s.e.Name, "object", n, "path", src.String()+"/"+name, "why", why)
-	s.held = append(s.held, Row{Op: opHeld, N: n, Why: why})
+	s.held = append(s.held, journalRow{Op: opHeld, N: n, Why: why})
 }
 
 // object advances one object by its phase; parked reports a run location whose move never landed, which phases
 // answers once every landed location is known.
-func (s *settler) object(n int, o *Object) (parked bool, err error) {
+func (s *settler) object(n int, o *journalObject) (parked bool, err error) {
 	switch o.Phase {
 	case opFreed, opBack, opResolved, opFinal, opFreeing:
 		return false, nil
@@ -468,11 +469,11 @@ func (s *settler) object(n int, o *Object) (parked bool, err error) {
 		s.fault(n, "run retention: the trash folder cannot be used; it will be retried", err)
 		return false, nil
 	}
-	name, tname, id := o.Intent.Src.Name, trashName(s.e.Name, n), objectID(&o.Intent)
-	at, err := presenceAt(src, name, id)
+	name, tname := o.Intent.Src.Name, trashName(s.e.Name, n)
+	at, err := presenceAt(src, name, &o.Intent)
 	if err == nil {
 		var tat presence
-		tat, err = presenceAt(trash, tname, id)
+		tat, err = presenceAt(trash, tname, &o.Intent)
 		if err == nil {
 			return s.byPresence(n, o, src, trash, at, tat)
 		}
@@ -481,7 +482,7 @@ func (s *settler) object(n int, o *Object) (parked bool, err error) {
 	return false, nil
 }
 
-func (s *settler) byPresence(n int, o *Object, src, trash *Dir, at, tat presence) (bool, error) {
+func (s *settler) byPresence(n int, o *journalObject, src, trash *dirHandle, at, tat presence) (bool, error) {
 	name, tname := o.Intent.Src.Name, trashName(s.e.Name, n)
 	switch {
 	case tat == stranger:
@@ -496,19 +497,19 @@ func (s *settler) byPresence(n int, o *Object, src, trash *Dir, at, tat presence
 	case at == recorded && o.Intent.Obj == objRun:
 		return true, nil
 	case at == recorded && s.e.trimFolder(o):
-		return false, s.append(&Row{Op: opBack, N: n})
+		return false, s.append(&journalRow{Op: opBack, N: n})
 	case at == recorded:
 		return false, s.retry(n, o, src, trash)
 	default:
 		slog.Warn("run retention: a recorded object is gone", "entry", s.e.Name, "object", n, "path", trash.join(tname))
-		return false, s.append(&Row{Op: opFreed, N: n})
+		return false, s.append(&journalRow{Op: opFreed, N: n})
 	}
 	return false, nil
 }
 
 // landed finishes an intent whose move reached the trash name: both parents are synced before the check is
 // trusted, since the remover may have stopped on a failed sync, unless this settler saw the move land synced.
-func (s *settler) landed(n int, o *Object, src, trash *Dir) error {
+func (s *settler) landed(n int, o *journalObject, src, trash *dirHandle) error {
 	if !s.synced[n] {
 		if err := syncDirs(src, trash); err != nil {
 			s.fault(n, "run retention: the disk did not confirm a change; stopping this removal", err)
@@ -518,7 +519,7 @@ func (s *settler) landed(n int, o *Object, src, trash *Dir) error {
 	v := s.check(n, o, trash, trashName(s.e.Name, n))
 	switch v {
 	case verdictPass:
-		return s.append(&Row{Op: opMoved, N: n})
+		return s.append(&journalRow{Op: opMoved, N: n})
 	case verdictWait:
 		return nil
 	}
@@ -526,17 +527,17 @@ func (s *settler) landed(n int, o *Object, src, trash *Dir) error {
 }
 
 // retry moves an object whose move never landed, under the same checks as the live removal.
-func (s *settler) retry(n int, o *Object, src, trash *Dir) error {
+func (s *settler) retry(n int, o *journalObject, src, trash *dirHandle) error {
 	name, tname := o.Intent.Src.Name, trashName(s.e.Name, n)
 	switch s.check(n, o, src, name) {
 	case verdictWait:
 		return nil
 	case verdictFail:
-		return s.append(&Row{Op: opBack, N: n})
+		return s.append(&journalRow{Op: opBack, N: n})
 	}
 	s.bump(n)
 	err := moveNoReplace(src, name, trash, tname)
-	if errors.Is(err, ErrMovedUnsynced) || errors.Is(err, ErrNotMoved) {
+	if errors.Is(err, errMovedUnsynced) || errors.Is(err, errNotMoved) {
 		s.fault(n, "run retention: a recorded object could not be moved; it will be retried", err)
 		return nil
 	}
@@ -548,7 +549,7 @@ func (s *settler) retry(n int, o *Object, src, trash *Dir) error {
 }
 
 // putBack returns a moved object to its source name. A taken source name holds the object at its trash name.
-func (s *settler) putBack(n int, src, trash *Dir, name, tname string) error {
+func (s *settler) putBack(n int, src, trash *dirHandle, name, tname string) error {
 	if src == nil {
 		s.hold(n, "the source folder is gone", trash, tname)
 		return nil
@@ -557,8 +558,8 @@ func (s *settler) putBack(n int, src, trash *Dir, name, tname string) error {
 	err := moveNoReplace(trash, tname, src, name)
 	switch {
 	case err == nil:
-		return s.append(&Row{Op: opBack, N: n})
-	case errors.Is(err, ErrExists):
+		return s.append(&journalRow{Op: opBack, N: n})
+	case errors.Is(err, errExists):
 		s.hold(n, "the source name is taken", src, name)
 		return s.r.hookAt(pointCollision, n)
 	default:
@@ -569,13 +570,13 @@ func (s *settler) putBack(n int, src, trash *Dir, name, tname string) error {
 
 // recheckHeld resolves a held object once its trash name is empty (a person freed it or moved it back); a stranger
 // there is the fault that held it, so the hold stays.
-func (s *settler) recheckHeld(n int, o *Object) error {
+func (s *settler) recheckHeld(n int, o *journalObject) error {
 	trash, err := s.trash(o.Intent.Root)
 	if err != nil {
 		s.fault(n, "run retention: the trash folder cannot be used; it will be retried", err)
 		return nil
 	}
-	at, err := presenceAt(trash, trashName(s.e.Name, n), objectID(&o.Intent))
+	at, err := presenceAt(trash, trashName(s.e.Name, n), &o.Intent)
 	if err != nil {
 		s.fault(n, "run retention: a removal's object cannot be read; it will be retried", err)
 		return nil
@@ -583,14 +584,14 @@ func (s *settler) recheckHeld(n int, o *Object) error {
 	if at != absent {
 		return nil
 	}
-	return s.append(&Row{Op: opResolved, N: n})
+	return s.append(&journalRow{Op: opResolved, N: n})
 }
 
 // frees frees every decided object, each step, sidecar, folder and log before any run dir: the run dir is the
 // evidence the steps are checked against.
 func (s *settler) frees() error {
 	pending := false
-	visit := func(n int, o *Object) error {
+	visit := func(n int, o *journalObject) error {
 		if freeable(o) {
 			if err := s.free(n, o); err != nil {
 				return err
@@ -609,15 +610,15 @@ func settled(phase string) bool {
 	return phase == opFreed || phase == opBack || phase == opResolved
 }
 
-func freeable(o *Object) bool {
+func freeable(o *journalObject) bool {
 	return o.Decided && (o.Phase == opMoved || o.Phase == opFinal || o.Phase == opFreeing)
 }
 
 // free is freeing, freeTree, freed. removeMu is released around freeTree, which may take long; the entry's
 // registration keeps every other caller off it meanwhile.
-func (s *settler) free(n int, o *Object) error {
+func (s *settler) free(n int, o *journalObject) error {
 	if o.Phase != opFreeing {
-		if err := s.append(&Row{Op: opFreeing, N: n}); err != nil {
+		if err := s.append(&journalRow{Op: opFreeing, N: n}); err != nil {
 			return err
 		}
 	}
@@ -627,7 +628,7 @@ func (s *settler) free(n int, o *Object) error {
 		return nil
 	}
 	tname := trashName(s.e.Name, n)
-	at, err := presenceAt(trash, tname, objectID(&o.Intent))
+	at, err := presenceAt(trash, tname, &o.Intent)
 	switch {
 	case err != nil:
 		s.fault(n, "run retention: a removal's object cannot be read; it will be retried", err)
@@ -636,7 +637,7 @@ func (s *settler) free(n int, o *Object) error {
 		s.hold(n, "another file is at the trash name", trash, tname)
 		return s.flushHeld()
 	case at == absent:
-		return s.append(&Row{Op: opFreed, N: n})
+		return s.append(&journalRow{Op: opFreed, N: n})
 	}
 	s.r.removeMu.Unlock()
 	err = s.r.hookAt(pointFree, n)
@@ -648,7 +649,7 @@ func (s *settler) free(n int, o *Object) error {
 		return jerr
 	}
 	switch {
-	case errors.Is(err, ErrMountInside):
+	case errors.Is(err, errMountInside):
 		s.fault(n, "run retention: a folder being freed has another filesystem mounted inside it; leaving it", err)
 		return nil
 	case errors.Is(err, errSettleStop):
@@ -657,7 +658,7 @@ func (s *settler) free(n int, o *Object) error {
 		s.fault(n, "run retention: a moved object could not be freed; it will be retried", err)
 		return nil
 	}
-	return s.append(&Row{Op: opFreed, N: n})
+	return s.append(&journalRow{Op: opFreed, N: n})
 }
 
 // errSettleStop is a settleHook's way to end a call where a crash would.
@@ -678,9 +679,6 @@ func (s *settler) flushHeld() error {
 func (s *settler) finish() error {
 	open := s.pending
 	for n, o := range s.e.Objects {
-		if o.Phase == opHeld {
-			s.rep.Held++
-		}
 		open = open || !settled(o.Phase) && !s.parked[n]
 	}
 	if open {
@@ -698,7 +696,7 @@ func (s *settler) finish() error {
 	if decided {
 		op = opDone
 	}
-	if err := s.append(&Row{Op: op, R: s.now()}); err != nil {
+	if err := s.append(&journalRow{Op: op, R: s.now()}); err != nil {
 		return err
 	}
 	s.rep.Closed++
@@ -744,7 +742,7 @@ const (
 )
 
 // check runs the object's identity check on dir/name: the live removal's checks, read through handles.
-func (s *settler) check(n int, o *Object, dir *Dir, name string) verdict {
+func (s *settler) check(n int, o *journalObject, dir *dirHandle, name string) verdict {
 	switch o.Intent.Obj {
 	case objRun:
 		return s.checkRun(o, dir, name)
@@ -755,20 +753,30 @@ func (s *settler) check(n int, o *Object, dir *Dir, name string) verdict {
 	case objSidecar:
 		return s.checkSidecar(n, o, dir, name)
 	case objLog:
-		return s.copiesVerdict(RunCopies.Any)
+		return s.checkLog(n, o, dir, name)
 	}
 	return verdictFail
 }
 
+// checkLog: the file is the recorded log, which a log restored on its freed inode is not, and no copy of the run
+// keeps it.
+func (s *settler) checkLog(n int, o *journalObject, dir *dirHandle, name string) verdict {
+	if o.Intent.MtimeNs != 0 {
+		if st, err := stampAt(dir, name); err != nil || st != rowStamp(&o.Intent) {
+			slog.Debug("run retention: a run log changed since its record; leaving it", "entry", s.e.Name, "object", n, "path", dir.join(name))
+			return verdictFail
+		}
+	}
+	return s.copiesVerdict(runCopies.present)
+}
+
 // checkSidecar: its session's folder was decided (a folder entry with no folder object has none), the file is the
 // recorded one, no folder of that session is in any bucket (one would own the file), and nothing references it.
-func (s *settler) checkSidecar(n int, o *Object, dir *Dir, name string) verdict {
+func (s *settler) checkSidecar(n int, o *journalObject, dir *dirHandle, name string) verdict {
 	if v := s.ownerVerdict(o.Intent.ID); v != verdictPass {
 		return v
 	}
-	st, err := stampAt(dir, name)
-	want := FileStamp{Dev: o.Intent.Dev, Ino: o.Intent.Ino, Size: o.Intent.Size, MtimeNs: o.Intent.MtimeNs, BtimeNs: o.Intent.BtimeNs}
-	if err != nil || st != want {
+	if st, err := stampAt(dir, name); err != nil || st != rowStamp(&o.Intent) {
 		slog.Debug("run retention: a sidecar changed since its record; leaving it", "entry", s.e.Name, "object", n, "path", dir.join(name))
 		return verdictFail
 	}
@@ -809,7 +817,7 @@ func (s *settler) ownerVerdict(id string) verdict {
 
 // checkRun is the post-move claim check: the moved dir's run.claim is the location's claim, the stage's inode
 // for own and the marker's exact inode and mtime for stale, so a KAS takeover or renewal fails it.
-func (s *settler) checkRun(o *Object, dir *Dir, name string) verdict {
+func (s *settler) checkRun(o *journalObject, dir *dirHandle, name string) verdict {
 	loc := s.e.Begin.Locations[*o.Intent.Loc]
 	d, err := openDirAt(dir, name)
 	if err != nil {
@@ -828,7 +836,7 @@ func (s *settler) checkRun(o *Object, dir *Dir, name string) verdict {
 
 // checkStep: the folder's session.json names this run and this workspace, nothing references it, every location
 // that names it was removed, and no copy of the run retains it.
-func (s *settler) checkStep(o *Object, dir *Dir, name string) verdict {
+func (s *settler) checkStep(o *journalObject, dir *dirHandle, name string) verdict {
 	rec, ok := s.record(dir, name)
 	if !ok || rec.WorkflowID != s.e.Begin.WorkflowID || !namesRoot(rec.WorkspacePaths, s.r.workspaceRoot) {
 		return verdictFail
@@ -851,10 +859,10 @@ func (s *settler) checkStep(o *Object, dir *Dir, name string) verdict {
 			}
 		}
 	}
-	return s.copiesVerdict(func(c RunCopies) bool { return c.Retains(o.Intent.ID) })
+	return s.copiesVerdict(func(c runCopies) bool { return c.retains(o.Intent.ID) })
 }
 
-func (s *settler) checkFolder(dir *Dir, name string) verdict {
+func (s *settler) checkFolder(dir *dirHandle, name string) verdict {
 	rec, ok := s.record(dir, name)
 	if !ok || rec.ID != s.e.Begin.SessionID || !namesRoot(rec.WorkspacePaths, s.r.workspaceRoot) {
 		return verdictFail
@@ -872,7 +880,7 @@ func (s *settler) locationRemoved(loc int) bool {
 }
 
 // copiesVerdict waits while keeps answers true for the run's copies, or while they cannot be read.
-func (s *settler) copiesVerdict(keeps func(RunCopies) bool) verdict {
+func (s *settler) copiesVerdict(keeps func(runCopies) bool) verdict {
 	c, err := s.r.copies(s.e.Begin.WorkflowID)
 	if err != nil {
 		slog.Warn("run retention: the run's other copies cannot be read; leaving its removal owed", "entry", s.e.Name, "error", err)
@@ -929,7 +937,7 @@ func (s *settler) refVerdict(id string) verdict {
 }
 
 // record reads dir/name/session.json through handles.
-func (s *settler) record(dir *Dir, name string) (sessionRecord, bool) {
+func (*settler) record(dir *dirHandle, name string) (sessionRecord, bool) {
 	d, err := openDirAt(dir, name)
 	if err != nil {
 		return sessionRecord{}, false
@@ -942,31 +950,20 @@ func (s *settler) record(dir *Dir, name string) (sessionRecord, bool) {
 	return decodeSessionRecord(b)
 }
 
-// CopyKind is what a run location holds: a real directory, or a file of any other type.
-type CopyKind int
-
-// Copy kinds; an absent location is not a copy.
-const (
-	CopyReal CopyKind = iota + 1
-	CopyUnknown
-)
-
-// RunCopy is one location that holds the run's id. Steps is nil unless the copy is Real and its state decodes.
-type RunCopy struct {
+// runCopy is one location that holds the run's id. Steps is nil unless the copy is a directory whose state decodes.
+type runCopy struct {
 	Steps map[string]struct{}
-	Where string
-	Kind  CopyKind
 }
 
-// RunCopies are every present location of a run.
-type RunCopies []RunCopy
+// runCopies are every present location of a run.
+type runCopies []runCopy
 
-// Any reports whether a copy is present: it keeps the run's log and lease.
-func (c RunCopies) Any() bool { return len(c) > 0 }
+// present reports whether a copy is present: it keeps the run's log and lease.
+func (c runCopies) present() bool { return len(c) > 0 }
 
-// Retains reports whether a copy keeps step: it names it, or it cannot say (Unknown, or a state that does not
-// decode).
-func (c RunCopies) Retains(step string) bool {
+// retains reports whether a copy keeps step: it names it, or it cannot say (not a directory, or a state that does
+// not decode).
+func (c runCopies) retains(step string) bool {
 	for _, cp := range c {
 		if cp.Steps == nil {
 			return true
@@ -980,13 +977,13 @@ func (c RunCopies) Retains(step string) bool {
 
 // Copies answers every location eachRunState lists that holds workflowID now, read through handles; recovery
 // calls it before every step, log and lease. A listing it cannot read is an error, which callers treat as a copy.
-func (r *Reaper) Copies(workflowID string) (RunCopies, error) {
+func (r *Reaper) Copies(workflowID string) (runCopies, error) {
 	r.removeMu.Lock()
 	defer r.removeMu.Unlock()
 	return r.copies(workflowID)
 }
 
-func (r *Reaper) copies(workflowID string) (RunCopies, error) {
+func (r *Reaper) copies(workflowID string) (runCopies, error) {
 	if r.roots.Home == nil {
 		return nil, fmt.Errorf("%w: no storage authority opened", ErrNotExclusive)
 	}
@@ -995,14 +992,14 @@ func (r *Reaper) copies(workflowID string) (RunCopies, error) {
 		return nil, err
 	}
 	for _, w := range r.roots.Work {
-		if out, err = r.copyIn(out, w, []string{".kiro", workflowsDirName}, workflowID); err != nil {
+		if out, err = copyIn(out, w, []string{".kiro", workflowsDirName}, workflowID); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-func (r *Reaper) bucketCopies(workflowID string) (RunCopies, error) {
+func (r *Reaper) bucketCopies(workflowID string) (runCopies, error) {
 	sessions, err := openDirAt(r.roots.Home, storeDirName)
 	if gone(err) {
 		return nil, nil
@@ -1015,19 +1012,19 @@ func (r *Reaper) bucketCopies(workflowID string) (RunCopies, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out RunCopies
+	var out runCopies
 	for _, b := range buckets {
 		if b == cliDirName {
 			continue
 		}
-		if out, err = r.copyIn(out, sessions, []string{b, workflowsDirName}, workflowID); err != nil {
+		if out, err = copyIn(out, sessions, []string{b, workflowsDirName}, workflowID); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-func (r *Reaper) copyIn(out RunCopies, root *Dir, parts []string, workflowID string) (RunCopies, error) {
+func copyIn(out runCopies, root *dirHandle, parts []string, workflowID string) (runCopies, error) {
 	wf, err := walkDirs(root, parts)
 	if wf == nil || err != nil {
 		return out, err
@@ -1040,13 +1037,13 @@ func (r *Reaper) copyIn(out RunCopies, root *Dir, parts []string, workflowID str
 	case err != nil:
 		return nil, &fs.PathError{Op: opFstatat, Path: wf.join(workflowID), Err: err}
 	case st.Mode&unix.S_IFMT != unix.S_IFDIR:
-		return append(out, RunCopy{Where: wf.join(workflowID), Kind: CopyUnknown}), nil
+		return append(out, runCopy{}), nil
 	}
-	return append(out, RunCopy{Where: wf.join(workflowID), Kind: CopyReal, Steps: copySteps(wf, workflowID)}), nil
+	return append(out, runCopy{Steps: copySteps(wf, workflowID)}), nil
 }
 
 // copySteps answers the step ids a real copy names, nil when its state cannot be read or decoded.
-func copySteps(wf *Dir, workflowID string) map[string]struct{} {
+func copySteps(wf *dirHandle, workflowID string) map[string]struct{} {
 	d, err := openDirAt(wf, workflowID)
 	if err != nil {
 		return nil
@@ -1084,8 +1081,8 @@ func copySteps(wf *Dir, workflowID string) map[string]struct{} {
 	return steps
 }
 
-// FileStamp is a sidecar's identity: a replacement or a rewrite changes one of its fields.
-type FileStamp struct {
+// fileStamp is a sidecar's or a log's identity: a replacement or a rewrite changes one of its fields.
+type fileStamp struct {
 	Dev     uint64
 	Ino     uint64
 	Size    int64
@@ -1093,16 +1090,20 @@ type FileStamp struct {
 	BtimeNs int64
 }
 
-// stampAt answers dir/name's FileStamp, following no symlink.
-func stampAt(dir *Dir, name string) (FileStamp, error) {
+func (s fileStamp) logIdentity() *logIdentity {
+	return &logIdentity{Dev: s.Dev, Ino: s.Ino, Size: s.Size, MtimeNs: s.MtimeNs, BtimeNs: s.BtimeNs}
+}
+
+// stampAt answers dir/name's fileStamp, following no symlink.
+func stampAt(dir *dirHandle, name string) (fileStamp, error) {
 	st, err := statAt(dir, name)
 	if err != nil {
-		return FileStamp{}, &fs.PathError{Op: opFstatat, Path: dir.join(name), Err: err}
+		return fileStamp{}, &fs.PathError{Op: opFstatat, Path: dir.join(name), Err: err}
 	}
 	btime, err := birthTime(dir, name)
 	if err != nil {
-		return FileStamp{}, &fs.PathError{Op: opStatx, Path: dir.join(name), Err: err}
+		return fileStamp{}, &fs.PathError{Op: opStatx, Path: dir.join(name), Err: err}
 	}
 	//nolint:unconvert // Stat_t.Dev's width differs between architectures.
-	return FileStamp{Dev: uint64(st.Dev), Ino: st.Ino, Size: st.Size, MtimeNs: st.Mtim.Nano(), BtimeNs: btime}, nil
+	return fileStamp{Dev: uint64(st.Dev), Ino: st.Ino, Size: st.Size, MtimeNs: st.Mtim.Nano(), BtimeNs: btime}, nil
 }

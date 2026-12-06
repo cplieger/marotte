@@ -30,20 +30,14 @@ var localTypes = map[string]int64{
 	"f2fs":    unix.F2FS_SUPER_MAGIC,
 }
 
-// lockScope answers nil only when d's statfs magic and its mount's mountinfo type are both allow-listed and
-// agree. A 9P export can pass the underlying ext4 magic through (diod.conf(5) statfs_passthru), so the magic
-// alone proves nothing; mountinfo (proc_pid_mountinfo(5)) names the mount's own type.
-func lockScope(d *Dir) error {
-	_, err := localType(d)
-	return err
-}
-
-// localType answers the mountinfo type of d's mount once lockScope's two facts prove it local.
-func localType(d *Dir) (string, error) {
+// localType answers d's filesystem type when its statfs magic and its mount's mountinfo type are both
+// allow-listed and agree. A 9P export can pass the underlying ext4 magic through (diod.conf(5) statfs_passthru), so
+// the magic alone proves nothing; mountinfo (proc_pid_mountinfo(5)) names the mount's own type.
+func localType(d *dirHandle) (string, error) {
 	fd := d.fd
 	var sf unix.Statfs_t
 	if err := fstatfs(fd, &sf); err != nil {
-		return "", fmt.Errorf("%w: fstatfs: %w", ErrUnproven, err)
+		return "", fmt.Errorf("%w: fstatfs: %w", errUnproven, err)
 	}
 	mnt, err := mountID(fd)
 	if err != nil {
@@ -55,10 +49,10 @@ func localType(d *Dir) (string, error) {
 	}
 	magic, ok := localTypes[typ]
 	if !ok {
-		return "", fmt.Errorf("%w: filesystem type %q", ErrUnproven, typ)
+		return "", fmt.Errorf("%w: filesystem type %q", errUnproven, typ)
 	}
 	if int64(sf.Type) != magic { //nolint:unconvert // Statfs_t.Type's width differs between architectures.
-		return "", fmt.Errorf("%w: mount type %q with statfs magic %#x", ErrUnproven, typ, sf.Type)
+		return "", fmt.Errorf("%w: mount type %q with statfs magic %#x", errUnproven, typ, sf.Type)
 	}
 	return typ, nil
 }
@@ -67,7 +61,7 @@ func localType(d *Dir) (string, error) {
 func mountType(mnt uint64) (string, error) {
 	f, err := os.Open(mountinfoPath)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrUnproven, err)
+		return "", fmt.Errorf("%w: %w", errUnproven, err)
 	}
 	defer func() { _ = f.Close() }()
 	want := strconv.FormatUint(mnt, 10)
@@ -83,12 +77,12 @@ func mountType(mnt uint64) (string, error) {
 				return fields[i+1], nil
 			}
 		}
-		return "", fmt.Errorf("%w: malformed mountinfo line for mount %d", ErrUnproven, mnt)
+		return "", fmt.Errorf("%w: malformed mountinfo line for mount %d", errUnproven, mnt)
 	}
 	if err := sc.Err(); err != nil {
-		return "", fmt.Errorf("%w: %w", ErrUnproven, err)
+		return "", fmt.Errorf("%w: %w", errUnproven, err)
 	}
-	return "", fmt.Errorf("%w: mount %d is not in mountinfo", ErrUnproven, mnt)
+	return "", fmt.Errorf("%w: mount %d is not in mountinfo", errUnproven, mnt)
 }
 
 // openDirFd opens parentFd/name as a directory crossing no symlink or mount where openat2(2) exists (Linux 5.6+),
@@ -106,14 +100,14 @@ func openDirFd(parentFd int, name string) (int, error) {
 
 // mountID is statx(2)'s mount id, which tells a same-device bind mount from its source where st_dev cannot.
 // A kernel that does not fill it leaves the mask bit clear and the id zero, which would make every descriptor
-// look like one mount, so a clear bit is ErrUnproven.
+// look like one mount, so a clear bit is errUnproven.
 func mountID(fd int) (uint64, error) {
 	var st unix.Statx_t
 	if err := statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &st); err != nil {
-		return 0, fmt.Errorf("%w: statx: %w", ErrUnproven, err)
+		return 0, fmt.Errorf("%w: statx: %w", errUnproven, err)
 	}
 	if st.Mask&unix.STATX_MNT_ID == 0 {
-		return 0, fmt.Errorf("%w: statx did not report a mount id", ErrUnproven)
+		return 0, fmt.Errorf("%w: statx did not report a mount id", errUnproven)
 	}
 	return st.Mnt_id, nil
 }
@@ -132,7 +126,7 @@ func bootTime() time.Duration {
 }
 
 // birthTime is statx(2)'s btime in nanoseconds, 0 where the filesystem does not report one.
-func birthTime(dir *Dir, name string) (int64, error) {
+func birthTime(dir *dirHandle, name string) (int64, error) {
 	var st unix.Statx_t
 	if err := statx(dir.fd, name, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BTIME, &st); err != nil {
 		return 0, err
@@ -151,7 +145,7 @@ func bootIdentity() (string, error) {
 	}
 	id := strings.TrimSpace(string(b))
 	if id == "" {
-		return "", fmt.Errorf("%w: an empty boot id", ErrUnproven)
+		return "", fmt.Errorf("%w: an empty boot id", errUnproven)
 	}
 	return id, nil
 }

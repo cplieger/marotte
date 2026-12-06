@@ -190,9 +190,9 @@ func Unreadable(s *State) []string {
 	return out
 }
 
-// UpdatedAt is the run's last activity as `_kiro/workflow/list` derives its row's updatedAt from this same state: the
+// updatedAt is the run's last activity as `_kiro/workflow/list` derives its row's updatedAt from this same state: the
 // root's end, else its start, else the state's creation; "" when none is recorded.
-func (s *State) UpdatedAt() string {
+func (s *State) updatedAt() string {
 	if s.Root != nil && s.Root.EndedAt != "" {
 		return s.Root.EndedAt
 	}

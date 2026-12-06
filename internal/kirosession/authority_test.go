@@ -3,7 +3,6 @@
 package kirosession
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -154,12 +153,12 @@ func TestLockScope_ClassifiesEveryFilesystem(t *testing.T) {
 			dir := t.TempDir()
 			fakeMounts(t, map[uint64]string{mountOfPath(t, dir): c.typ}, map[string]int64{c.typ: c.magic})
 			d := openTestRoot(t, dir, kindHome)
-			err := lockScope(d)
+			_, err := localType(d)
 			if c.local && err != nil {
-				t.Errorf("lockScope = %v, want local", err)
+				t.Errorf("localType = %v, want local", err)
 			}
-			if !c.local && !errors.Is(err, ErrUnproven) {
-				t.Errorf("lockScope = %v, want ErrUnproven", err)
+			if !c.local && !errors.Is(err, errUnproven) {
+				t.Errorf("localType = %v, want errUnproven", err)
 			}
 		})
 	}
@@ -484,59 +483,4 @@ func TestAuthority_BeatsRenewUnderTheirNameAndGoAtClose(t *testing.T) {
 			t.Errorf("beat in %s after Close: %v, want it unlinked", root, err)
 		}
 	}
-}
-
-func TestAuthority_TheRetentionLockExcludesAcrossDescriptors(t *testing.T) {
-	r := newAuthRoots(t)
-	asLocal(t, r.cfg)
-	cfg := openTestRoot(t, r.cfg, kindConfig)
-	l, err := OpenRetentionLock(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := OpenRetentionLock(cfg); err != nil {
-		t.Errorf("a second open = %v, want the existing file reused", err)
-	}
-	ctx := t.Context()
-	releaseA, err := l.Shared(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	releaseB, err := l.Shared(ctx)
-	if err != nil {
-		t.Fatalf("a second shared holder: %v", err)
-	}
-	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-	defer cancel()
-	if _, err := l.Exclusive(short); !errors.Is(err, ErrRetentionLock) {
-		t.Errorf("exclusive while shared is held = %v, want ErrRetentionLock at the deadline", err)
-	}
-	releaseA()
-	got := make(chan error, 1)
-	go func() {
-		release, err := l.Exclusive(ctx)
-		if err == nil {
-			release()
-		}
-		got <- err
-	}()
-	time.Sleep(30 * time.Millisecond)
-	select {
-	case err := <-got:
-		t.Fatalf("exclusive answered %v while a shared holder remained", err)
-	default:
-	}
-	releaseB()
-	if err := <-got; err != nil {
-		t.Errorf("exclusive after every shared holder left = %v", err)
-	}
-
-	t.Run("an unproven config root acknowledges nothing", func(t *testing.T) {
-		dir := t.TempDir()
-		fakeMounts(t, map[uint64]string{mountOfPath(t, dir): "nfs"}, map[string]int64{"nfs": unix.NFS_SUPER_MAGIC})
-		d := openTestRoot(t, dir, kindConfig)
-		if _, err := OpenRetentionLock(d); !errors.Is(err, ErrRetentionLock) {
-			t.Errorf("OpenRetentionLock on nfs = %v, want ErrRetentionLock", err)
-		}
-	})
 }

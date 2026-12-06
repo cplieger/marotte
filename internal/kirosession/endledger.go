@@ -30,9 +30,9 @@ const (
 	seedReseed = "reseed"
 )
 
-// ErrClockUnknown means the recorded clock cannot be read: no pass has set this boot's base, or the boot id is
+// errClockUnknown means the recorded clock cannot be read: no pass has set this boot's base, or the boot id is
 // unreadable. A decision that reads an end keeps the run.
-var ErrClockUnknown = errors.New("kirosession: the recorded retention clock is unknown")
+var errClockUnknown = errors.New("kirosession: the recorded retention clock is unknown")
 
 // bootIDNow is a seam so a test can reboot the host.
 var bootIDNow = bootIdentity
@@ -43,9 +43,9 @@ type Anchor struct {
 	Wall int64 `json:"wall"`
 }
 
-// Boot is the recorded clock's base for one boot: R_now = R0 + (boottime − BT0). Offset is wall − boottime at the
+// bootRecord is the recorded clock's base for one boot: R_now = R0 + (boottime − BT0). Offset is wall − boottime at the
 // last pass; WindowUntil and JumpUntil are on boottime.
-type Boot struct {
+type bootRecord struct {
 	ID          string        `json:"id"`
 	R0          R             `json:"r0"`
 	BT0         time.Duration `json:"bt0"`
@@ -54,9 +54,9 @@ type Boot struct {
 	JumpUntil   time.Duration `json:"jump_until"`
 }
 
-// LedgerEntry is one location's execution and its end on the recorded clock. End is nil for a live location and for
+// ledgerEntry is one location's execution and its end on the recorded clock. End is nil for a live location and for
 // a pending one, whose age waits for a trusted pass.
-type LedgerEntry struct {
+type ledgerEntry struct {
 	End          *R                `json:"end"`
 	Content      map[string]string `json:"content"`
 	ObservedBoot string            `json:"observed_boot"`
@@ -65,31 +65,31 @@ type LedgerEntry struct {
 }
 
 type ledgerClock struct {
-	First *Anchor `json:"first"`
-	Boot  Boot    `json:"boot"`
-	RLast R       `json:"r_last"`
+	First *Anchor    `json:"first"`
+	Boot  bootRecord `json:"boot"`
+	RLast R          `json:"r_last"`
 }
 
 // ledgerFile is run-ends.json. Seed names the one-time pass a new ledger still owes: seedFirst converts the
 // backlog at a proven first initialization, seedReseed records every location at R_now.
 type ledgerFile struct {
-	Runs    map[string]*LedgerEntry `json:"runs"`
+	Runs    map[string]*ledgerEntry `json:"runs"`
 	Seed    string                  `json:"seed,omitempty"`
 	Clock   ledgerClock             `json:"clock"`
 	Version int                     `json:"version"`
 }
 
-// LocationRead is one run location as a pass read it. State is nil when the read is doubtful (a folder with no
+// locationRead is one run location as a pass read it. State is nil when the read is doubtful (a folder with no
 // state file, a state that does not decode, a read error other than ENOENT); Mtime is the state file's.
-type LocationRead struct {
+type locationRead struct {
 	Mtime time.Time
 	State *RunState
 	Key   string
 }
 
-// End is a finished location's end on the recorded clock; Pending is a young first ledger's backlog, whose age is
+// runEnd is a finished location's end on the recorded clock; Pending is a young first ledger's backlog, whose age is
 // unknown until a trusted pass, and R is then zero.
-type End struct {
+type runEnd struct {
 	R       R
 	Pending bool
 }
@@ -97,30 +97,25 @@ type End struct {
 // PassClock is one pass's reading of the recorded clock. TrustedAt is when the open quarantines close, on R, while
 // Trusted is false.
 type PassClock struct {
-	Seeded    string
 	RNow      R
 	TrustedAt R
 	Trusted   bool
 }
 
-// EndLedger records each run location's end on the recorded clock (run-ends.json in the config root). One writer,
+// endLedger records each run location's end on the recorded clock (run-ends.json in the config root). One writer,
 // under mu, a leaf.
-type EndLedger struct {
+type endLedger struct {
 	boot func() time.Duration
-	dir  *Dir
+	dir  *dirHandle
 	file ledgerFile
 	mu   sync.Mutex
 }
 
-// OpenEndLedger reads the end ledger in cfg, writing the first ledger when nothing proves one existed (no ledger,
+// openEndLedger reads the end ledger in cfg, writing the first ledger when nothing proves one existed (no ledger,
 // set-aside or journal) and reseeding one that is missing or unreadable otherwise. It must run before the journal is
 // first created, so a later start that finds the journal and no ledger knows a ledger existed.
-func OpenEndLedger(cfg *Dir) (*EndLedger, error) {
-	return openEndLedger(cfg, func() time.Duration { return bootNow() })
-}
-
-func openEndLedger(cfg *Dir, boot func() time.Duration) (*EndLedger, error) {
-	l := &EndLedger{dir: cfg, boot: boot}
+func openEndLedger(cfg *dirHandle, boot func() time.Duration) (*endLedger, error) {
+	l := &endLedger{dir: cfg, boot: boot}
 	names, err := listNames(cfg)
 	if err != nil {
 		return nil, err
@@ -177,7 +172,7 @@ func decodeLedger(b []byte) (ledgerFile, bool) {
 		return ledgerFile{}, false
 	}
 	if f.Runs == nil {
-		f.Runs = map[string]*LedgerEntry{}
+		f.Runs = map[string]*ledgerEntry{}
 	}
 	for k, e := range f.Runs {
 		if k == "" || e == nil || (e.Pending && (e.End != nil || f.Clock.First == nil)) {
@@ -187,14 +182,14 @@ func decodeLedger(b []byte) (ledgerFile, bool) {
 	return f, true
 }
 
-func (l *EndLedger) writeFirst() error {
+func (l *endLedger) writeFirst() error {
 	id, err := bootIDNow()
 	if err != nil {
 		return err
 	}
 	bt, wall := l.boot(), wallNow().UnixNano()
-	f := ledgerFile{Version: ledgerVersion, Seed: seedFirst, Runs: map[string]*LedgerEntry{}}
-	f.Clock.Boot = Boot{ID: id, R0: R(wall), BT0: bt, Offset: wall - int64(bt)}
+	f := ledgerFile{Version: ledgerVersion, Seed: seedFirst, Runs: map[string]*ledgerEntry{}}
+	f.Clock.Boot = bootRecord{ID: id, R0: R(wall), BT0: bt, Offset: wall - int64(bt)}
 	f.Clock.RLast = R(wall)
 	if bt < runClockQuarantine {
 		f.Clock.Boot.WindowUntil = runClockQuarantine
@@ -209,14 +204,14 @@ func (l *EndLedger) writeFirst() error {
 
 // reseed stages a fresh ledger, sets the unreadable one aside when there is one, and renames the stage over the
 // vacant name, so no instant has neither a ledger nor a set-aside. R continues from the newest set-aside's r_last.
-func (l *EndLedger) reseed(names []string, aside bool) error {
+func (l *endLedger) reseed(names []string, aside bool) error {
 	slog.Warn("run retention: the run end record could not be read; ages restart from now")
 	id, err := bootIDNow()
 	if err != nil {
 		return err
 	}
 	bt, wall := l.boot(), wallNow().UnixNano()
-	f := ledgerFile{Version: ledgerVersion, Seed: seedReseed, Runs: map[string]*LedgerEntry{}}
+	f := ledgerFile{Version: ledgerVersion, Seed: seedReseed, Runs: map[string]*ledgerEntry{}}
 	src := l.readAside(newestAside(names))
 	if aside {
 		src = l.readAside(ledgerName)
@@ -225,7 +220,7 @@ func (l *EndLedger) reseed(names []string, aside bool) error {
 	if last, ok := rLastIn(src); ok {
 		r0 = last
 	}
-	f.Clock.Boot = Boot{ID: id, R0: r0, BT0: bt, Offset: wall - int64(bt), WindowUntil: runClockQuarantine}
+	f.Clock.Boot = bootRecord{ID: id, R0: r0, BT0: bt, Offset: wall - int64(bt), WindowUntil: runClockQuarantine}
 	f.Clock.RLast = r0
 	if err := writeStaged(l.dir, ledgerName+reseedSuffix, encodeLedger(&f)); err != nil {
 		return err
@@ -244,7 +239,7 @@ func (l *EndLedger) reseed(names []string, aside bool) error {
 
 // finishReseed completes a reseed a crash interrupted: the unreadable ledger still at its name is set aside, then
 // the stage takes the vacant name.
-func (l *EndLedger) finishReseed(names []string) error {
+func (l *endLedger) finishReseed(names []string) error {
 	if slices.Contains(names, ledgerName) {
 		if _, err := setAside(l.dir, ledgerName); err != nil {
 			return err
@@ -269,7 +264,7 @@ func newestAside(names []string) string {
 	return newest
 }
 
-func (l *EndLedger) readAside(name string) []byte {
+func (l *endLedger) readAside(name string) []byte {
 	if name == "" {
 		return nil
 	}
@@ -308,7 +303,7 @@ func encodeLedger(f *ledgerFile) []byte {
 }
 
 // Clock answers R_now, false until this boot's first pass has set its base.
-func (l *EndLedger) Clock() (R, bool) {
+func (l *endLedger) Clock() (R, bool) {
 	if l == nil {
 		return 0, false
 	}
@@ -327,7 +322,7 @@ func (l *EndLedger) Clock() (R, bool) {
 
 // JumpOpen reports whether a same-boot wall jump's quarantine is open; while it is, no claim marker is stale. A
 // nil ledger or an unreadable boot id answers true, the keep direction.
-func (l *EndLedger) JumpOpen() bool {
+func (l *endLedger) JumpOpen() bool {
 	if l == nil {
 		return true
 	}
@@ -344,7 +339,7 @@ func (l *EndLedger) JumpOpen() bool {
 // Pass advances the recorded clock, records every read's end and drops the entries of locations not in reads, then
 // writes the ledger. reads must list every location on disk, doubtful ones included, whose entries are kept as
 // they were. On an error nothing is recorded and the pass has no clock.
-func (l *EndLedger) Pass(reads []LocationRead) (PassClock, map[string]End, error) {
+func (l *endLedger) Pass(reads []locationRead) (PassClock, map[string]runEnd, error) {
 	id, err := bootIDNow()
 	if err != nil {
 		return PassClock{}, nil, err
@@ -356,7 +351,7 @@ func (l *EndLedger) Pass(reads []LocationRead) (PassClock, map[string]End, error
 	bt, wall := l.boot(), wallNow()
 	rNow := f.advance(id, bt, wall.UnixNano())
 	pc := f.clockAt(bt, rNow)
-	ends := map[string]End{}
+	ends := map[string]runEnd{}
 	seen := map[string]bool{}
 	for i := range reads {
 		rd := &reads[i]
@@ -369,7 +364,7 @@ func (l *EndLedger) Pass(reads []LocationRead) (PassClock, map[string]End, error
 			e = f.convert(e, rd, rNow, wall)
 		}
 		f.Runs[rd.Key] = e
-		if FinishedStatus(rd.State.Status) {
+		if finishedStatus(rd.State.Status) {
 			ends[rd.Key] = endOf(e)
 		}
 	}
@@ -392,7 +387,7 @@ func (l *EndLedger) Pass(reads []LocationRead) (PassClock, map[string]End, error
 
 // clockAt is the pass clock at boottime bt: trusted once both quarantines have closed.
 func (f *ledgerFile) clockAt(bt time.Duration, rNow R) PassClock {
-	pc := PassClock{RNow: rNow, Seeded: f.Seed}
+	pc := PassClock{RNow: rNow}
 	quiet := max(f.Clock.Boot.WindowUntil, f.Clock.Boot.JumpUntil)
 	pc.Trusted = bt >= quiet
 	if !pc.Trusted {
@@ -402,28 +397,28 @@ func (f *ledgerFile) clockAt(bt time.Duration, rNow R) PassClock {
 }
 
 // Observe records one location read between passes, by Pass's rule for one read, and answers its end with the
-// clock. It drops no other entry, converts no pending one and compares no wall, so it answers ErrClockUnknown until
+// clock. It drops no other entry, converts no pending one and compares no wall, so it answers errClockUnknown until
 // this boot's first pass. A read that is not finished answers a zero End.
-func (l *EndLedger) Observe(rd LocationRead) (End, PassClock, error) {
+func (l *endLedger) Observe(rd locationRead) (runEnd, PassClock, error) {
 	if l == nil || rd.State == nil {
-		return End{}, PassClock{}, ErrClockUnknown
+		return runEnd{}, PassClock{}, errClockUnknown
 	}
 	id, err := bootIDNow()
 	if err != nil {
-		return End{}, PassClock{}, fmt.Errorf("%w: %w", ErrClockUnknown, err)
+		return runEnd{}, PassClock{}, fmt.Errorf("%w: %w", errClockUnknown, err)
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	b := l.file.Clock.Boot
 	if b.ID != id {
-		return End{}, PassClock{}, ErrClockUnknown
+		return runEnd{}, PassClock{}, errClockUnknown
 	}
 	bt := l.boot()
 	pc := l.file.clockAt(bt, b.R0+R(bt-b.BT0))
 	prev := l.file.Runs[rd.Key]
 	e := l.file.observe(prev, &rd, pc.RNow, wallNow(), id)
-	if !FinishedStatus(rd.State.Status) {
-		return End{}, pc, nil
+	if !finishedStatus(rd.State.Status) {
+		return runEnd{}, pc, nil
 	}
 	if prev != nil && sameEntry(prev, e) {
 		return endOf(prev), pc, nil
@@ -432,32 +427,32 @@ func (l *EndLedger) Observe(rd LocationRead) (End, PassClock, error) {
 	f.Runs = maps.Clone(l.file.Runs)
 	f.Runs[rd.Key] = e
 	if err := replacePrivate(l.dir, ledgerName, encodeLedger(&f)); err != nil {
-		return End{}, PassClock{}, err
+		return runEnd{}, PassClock{}, err
 	}
 	l.file = f
 	return endOf(e), pc, nil
 }
 
 // Lookup answers a location's recorded end, false when the ledger holds none for it. It writes nothing.
-func (l *EndLedger) Lookup(key string) (End, bool) {
+func (l *endLedger) Lookup(key string) (runEnd, bool) {
 	if l == nil {
-		return End{}, false
+		return runEnd{}, false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	e, ok := l.file.Runs[key]
 	if !ok || (e.End == nil && !e.Pending) {
-		return End{}, false
+		return runEnd{}, false
 	}
 	return endOf(e), true
 }
 
-func sameEntry(a, b *LedgerEntry) bool {
+func sameEntry(a, b *ledgerEntry) bool {
 	return a.Pending == b.Pending && (a.End == nil) == (b.End == nil) && (a.End == nil || *a.End == *b.End) &&
 		a.Exec == b.Exec && maps.Equal(a.Content, b.Content)
 }
 
-func anyPending(runs map[string]*LedgerEntry) bool {
+func anyPending(runs map[string]*ledgerEntry) bool {
 	for _, e := range runs {
 		if e.Pending {
 			return true
@@ -466,11 +461,11 @@ func anyPending(runs map[string]*LedgerEntry) bool {
 	return false
 }
 
-func endOf(e *LedgerEntry) End {
+func endOf(e *ledgerEntry) runEnd {
 	if e.Pending || e.End == nil {
-		return End{Pending: true}
+		return runEnd{Pending: true}
 	}
-	return End{R: *e.End}
+	return runEnd{R: *e.End}
 }
 
 // advance sets this pass's clock: a new boot continues R from r_last and compares nothing, a same-boot pass opens
@@ -480,7 +475,7 @@ func (f *ledgerFile) advance(id string, bt time.Duration, wall int64) R {
 	b := &f.Clock.Boot
 	offset := wall - int64(bt)
 	if b.ID != id {
-		*b = Boot{ID: id, R0: f.Clock.RLast, BT0: bt, Offset: offset, WindowUntil: bt + runClockQuarantine}
+		*b = bootRecord{ID: id, R0: f.Clock.RLast, BT0: bt, Offset: offset, WindowUntil: bt + runClockQuarantine}
 		return b.R0
 	}
 	if skew := time.Duration(offset - b.Offset); f.Seed == "" && (skew > runClockTolerance || skew < -runClockTolerance) {
@@ -494,11 +489,11 @@ func (f *ledgerFile) advance(id string, bt time.Duration, wall int64) R {
 // observe applies one read to its entry: a new execution or an ambiguous terminal change records R_now as its end
 // at its first terminal read, and any other read keeps the entry, so alternating serializations never postpone it.
 // A first ledger's pass imports the backlog instead (pending on a young boot); a reseed records R_now.
-func (f *ledgerFile) observe(prev *LedgerEntry, rd *LocationRead, rNow R, wall time.Time, boot string) *LedgerEntry {
+func (f *ledgerFile) observe(prev *ledgerEntry, rd *locationRead, rNow R, wall time.Time, boot string) *ledgerEntry {
 	s := rd.State
 	content := contentOf(s)
-	fresh := &LedgerEntry{Exec: s.Exec, Content: content, ObservedBoot: boot}
-	if !FinishedStatus(s.Status) {
+	fresh := &ledgerEntry{Exec: s.Exec, Content: content, ObservedBoot: boot}
+	if !finishedStatus(s.Status) {
 		return fresh
 	}
 	if prev == nil {
@@ -513,7 +508,7 @@ func (f *ledgerFile) observe(prev *LedgerEntry, rd *LocationRead, rNow R, wall t
 		}
 		return fresh
 	}
-	if NewExecution(prev.Exec, s) || (prev.End == nil && !prev.Pending) || ambiguous(prev.Content, content) {
+	if newExecution(prev.Exec, s) || (prev.End == nil && !prev.Pending) || ambiguous(prev.Content, content) {
 		fresh.End = &rNow
 		return fresh
 	}
@@ -526,25 +521,25 @@ func (f *ledgerFile) observe(prev *LedgerEntry, rd *LocationRead, rNow R, wall t
 	return &kept
 }
 
-// convert records a pending entry's end at a trusted pass from its backlog seed (PendingAge).
-func (f *ledgerFile) convert(e *LedgerEntry, rd *LocationRead, rNow R, wall time.Time) *LedgerEntry {
+// convert records a pending entry's end at a trusted pass from its backlog seed (pendingAge).
+func (f *ledgerFile) convert(e *ledgerEntry, rd *locationRead, rNow R, wall time.Time) *ledgerEntry {
 	out := *e
-	end := rNow - R(PendingAge(*f.Clock.First, rNow, wall, backlogSeed(rd)))
+	end := rNow - R(pendingAge(*f.Clock.First, rNow, wall, backlogSeed(rd)))
 	out.End, out.Pending = &end, false
 	return &out
 }
 
-// PendingAge is a young first ledger's backlog age at a trusted pass: the smaller of the seed's age on the wall the
+// pendingAge is a young first ledger's backlog age at a trusted pass: the smaller of the seed's age on the wall the
 // first ledger read, carried forward on R, and its age on the wall now. The first is right for a stamp written
 // during the young boot, the second for one written before it, and the minimum errs only toward keeping.
-func PendingAge(first Anchor, rNow R, wallNow, seed time.Time) time.Duration {
+func pendingAge(first Anchor, rNow R, wallNow, seed time.Time) time.Duration {
 	carried := time.Unix(0, first.Wall+int64(rNow-first.R))
 	return min(max(0, carried.Sub(seed)), max(0, wallNow.Sub(seed)))
 }
 
 // backlogSeed is when KAS last wrote a terminal state: root.endedAt when present (stamped only on completion),
 // else the later of the latest stamp in the state and the file's mtime.
-func backlogSeed(rd *LocationRead) time.Time {
+func backlogSeed(rd *locationRead) time.Time {
 	if !rd.State.rootEnded.IsZero() {
 		return rd.State.rootEnded
 	}
@@ -593,7 +588,7 @@ func nodeContent(path string, v any, out map[string]string) {
 	}
 }
 
-// Clock answers the reaper's R_now (EndLedger.Clock), false with no ledger attached.
+// Clock answers the reaper's R_now (endLedger.Clock), false with no ledger attached.
 func (r *Reaper) Clock() (R, bool) {
 	if r == nil {
 		return 0, false

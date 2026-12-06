@@ -15,10 +15,10 @@ type RunPresence int
 const (
 	// PresenceAbsent is no location holding the id and no removal of it in the journal.
 	PresenceAbsent RunPresence = iota
-	// PresenceReal is a location holding a run that is no removed execution.
-	PresenceReal
-	// PresenceUnknown is a location holding something that cannot be read as a run, with no removal explaining it.
-	PresenceUnknown
+	// presenceReal is a location holding a run that is no removed execution.
+	presenceReal
+	// presenceUnknown is a location holding something that cannot be read as a run, with no removal explaining it.
+	presenceUnknown
 	// PresenceRemoved is marotte's removal of the run, with whatever a location holds being that execution written back.
 	PresenceRemoved
 )
@@ -34,7 +34,7 @@ func (r *Reaper) Resolve(workflowID string) RunPresence {
 	facts := r.removedFacts(workflowID)
 	bases, err := r.runStateBases()
 	if err != nil {
-		return PresenceUnknown
+		return presenceUnknown
 	}
 	unknown := false
 	for _, base := range bases {
@@ -52,28 +52,28 @@ func (r *Reaper) Resolve(workflowID string) RunPresence {
 		case sErr != nil:
 			unknown = unknown || len(facts) == 0
 		case len(facts) == 0 || newAgainstAll(facts, &s):
-			return PresenceReal
+			return presenceReal
 		}
 	}
 	switch {
 	case unknown:
-		return PresenceUnknown
+		return presenceUnknown
 	case len(facts) > 0:
 		return PresenceRemoved
 	}
 	return PresenceAbsent
 }
 
-func newAgainstAll(facts []RemovedFact, s *RunState) bool {
+func newAgainstAll(facts []removedFact, s *RunState) bool {
 	for i := range facts {
-		if !NewExecution(facts[i].Loc.Exec, s) {
+		if !newExecution(facts[i].Loc.Exec, s) {
 			return false
 		}
 	}
 	return true
 }
 
-func (r *Reaper) removedFacts(workflowID string) []RemovedFact {
+func (r *Reaper) removedFacts(workflowID string) []removedFact {
 	if r.journal == nil {
 		return nil
 	}
