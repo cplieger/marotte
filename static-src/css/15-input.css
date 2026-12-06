@@ -2266,7 +2266,7 @@
   display: none;
 }
 
-[aria-busy="true"]:has(> .spinner-on-busy) > svg {
+[aria-busy="true"].spins-on-busy > svg {
   display: none;
 }
 

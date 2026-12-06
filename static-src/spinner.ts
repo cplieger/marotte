@@ -11,7 +11,8 @@ export function spinnerEl(modifier?: string): HTMLSpanElement {
 
 /**
  * `bindLoadingState` with the ring: the button keeps one dormant ring, which 15-input.css shows in its glyph's place
- * (before its label on a text button) only while the binding holds `aria-busy`.
+ * (before its label on a text button) only while the binding holds `aria-busy`. The `spins-on-busy` mark keys that
+ * swap: an ancestor `:has(> .spinner-on-busy)` would re-run on every text write in the document.
  */
 export function bindLoadingSpinner(
   actionName: string,
@@ -21,5 +22,6 @@ export function bindLoadingSpinner(
   if (btn.querySelector(":scope > .spinner-on-busy") === null) {
     btn.prepend(spinnerEl("spinner-on-busy"));
   }
+  btn.classList.add("spins-on-busy");
   return bindLoadingState(actionName, btn, opts);
 }
