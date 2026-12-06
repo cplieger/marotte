@@ -461,9 +461,11 @@ func TestScanViaJumpCaptures(t *testing.T) {
 			}
 			calls := fake.callsOf(binSSH)
 			want := []string{
-				"-F", dir + "/config", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
+				"-F", dir + "/config", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "UpdateHostKeys=no",
+				"-o", "CheckHostIP=no", "-o", "IdentityAgent=none", "-o", "AddKeysToAgent=no",
+				"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
 				"-o", "UserKnownHostsFile=" + captureDir + "/kh", "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HashKnownHosts=no",
-				"-o", "UpdateHostKeys=no", "-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no",
+				"-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no",
 				"-o", "KbdInteractiveAuthentication=no", "-o", "GSSAPIAuthentication=no", "-o", "HostbasedAuthentication=no",
 				"--", "web1", "true",
 			}
@@ -532,6 +534,7 @@ func TestScanSSHUnavailable(t *testing.T) {
 
 func TestCheckClassifies(t *testing.T) {
 	t.Parallel()
+	pin := newHostKey(t, "ed25519")
 	const changed = "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n" +
 		"@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\n" +
 		"@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n" +
@@ -563,6 +566,7 @@ func TestCheckClassifies(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s, dir, fake := newScanService(t)
+			writeFile(t, knownHostsPath(dir), "192.168.1.77 "+pin.line+"\n", 0o600)
 			scriptSSH(fake, resolvedAs("192.168.1.77", "22"), func([]string) (Output, error) { return tc.out, tc.err })
 			got, err := s.check(t.Context(), "borgcube")
 			if err != nil {
@@ -574,13 +578,9 @@ func TestCheckClassifies(t *testing.T) {
 			if tc.detail != "" && got.Detail != tc.detail {
 				t.Errorf("detail = %q, want %q", got.Detail, tc.detail)
 			}
-			want := []string{
-				"-F", dir + "/config", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes",
-				"-o", "UserKnownHostsFile=" + dir + "/known_hosts", "--", "borgcube", "true",
-			}
-			calls := slices.DeleteFunc(fake.callsOf(binSSH), func(c []string) bool { return slices.Contains(c, "-G") })
-			if len(calls) != 1 || !slices.Equal(calls[0], want) {
-				t.Errorf("check argv = %q, want %q", calls, want)
+			calls := loginCalls(fake)
+			if len(calls) != 1 || !slices.Equal(calls[0][:2], []string{"-F", dir + "/config"}) || !slices.Equal(calls[0][len(calls[0])-3:], []string{"--", "borgcube", "true"}) {
+				t.Errorf("check argv = %q, want one login to borgcube through %s/config", calls, dir)
 			}
 		})
 	}

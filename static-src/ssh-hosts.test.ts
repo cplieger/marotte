@@ -1032,6 +1032,23 @@ describe("test connection", () => {
     );
   });
 
+  it("says to test again when the check finds no confirmed key", async () => {
+    await load({ keys: [key()], hosts: [host()] });
+    on("POST", "/api/ssh/hosts/web1/scan", () => ({
+      status: 200,
+      body: { ...NEW, state: "pinned" },
+    }));
+    on("POST", "/api/ssh/hosts/web1/check", () => ({
+      status: 409,
+      body: { error: "x", code: "not_pinned" },
+    }));
+    button(row("web1"), "Test connection")!.click();
+    await settle();
+    expect(line("web1").textContent).toBe(
+      "~/.ssh/known_hosts holds no confirmed key for this host, so marotte did not connect; test again to confirm its key.",
+    );
+  });
+
   it("refuses a changed key with no way to trust it", async () => {
     await load({ keys: [key()], hosts: [host({ port: 2222 })] });
     on("POST", "/api/ssh/hosts/web1/scan", () => ({

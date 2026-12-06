@@ -173,6 +173,7 @@ var refusals = []struct {
 	{errKeyMoved, ReasonKeyMoved, http.StatusConflict},
 	{errKeyUnusable, ReasonKeyUnusable, http.StatusConflict},
 	{errStateMoved, ReasonStateMoved, http.StatusConflict},
+	{errNotPinned, ReasonNotPinned, http.StatusConflict},
 	{errSSHDirMoved, ReasonSSHDirMoved, http.StatusConflict},
 	{errChangedDuringCheck, ReasonConfigChangedDuringCheck, http.StatusConflict},
 	{errLookupIncomplete, ReasonLookupIncomplete, http.StatusConflict},

@@ -29,7 +29,17 @@ var (
 	errKeyMoved = errors.New("the host presents other keys than the ones confirmed")
 	// errStateMoved is a trust of a host whose keys are no longer new; stateMovedError carries the fresh scan.
 	errStateMoved = errors.New("the host's keys are no longer new")
+	// errNotPinned is a Check of a host ~/.ssh/known_hosts holds no non-revoked pin for.
+	errNotPinned = errors.New("no confirmed host key for this host in ~/.ssh/known_hosts")
 )
+
+// freshClient are the options every marotte ssh connection passes ahead of the config's own: a new connection
+// that neither joins nor leaves a control master, no agent, and no host-key or IP writes to known_hosts. On the
+// command line they win over any Host block, since ssh keeps a setting's first value.
+var freshClient = []string{
+	"-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "UpdateHostKeys=no", "-o", "CheckHostIP=no",
+	"-o", "IdentityAgent=none", "-o", "AddKeysToAgent=no",
+}
 
 // stateMovedError is a trust refused because a fresh scan is not ScanNew; Scan is that scan.
 type stateMovedError struct {
@@ -276,13 +286,13 @@ func (s *Service) capture(ctx context.Context, alias string, r *resolved) ([]pre
 	kh := filepath.Join(tmp, "kh")
 	cctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	out, err := s.runner.Run(cctx, &Cmd{Bin: binSSH, Args: []string{
-		"-F", s.configPath(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
+	out, err := s.runner.Run(cctx, &Cmd{Bin: binSSH, Args: slices.Concat([]string{"-F", s.configPath()}, freshClient, []string{
+		"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
 		"-o", "UserKnownHostsFile=" + kh, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HashKnownHosts=no",
-		"-o", "UpdateHostKeys=no", "-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no",
+		"-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no",
 		"-o", "KbdInteractiveAuthentication=no", "-o", "GSSAPIAuthentication=no", "-o", "HostbasedAuthentication=no",
 		"--", alias, "true",
-	}})
+	})})
 	detail := lastLine(out.Stderr)
 	if err != nil {
 		if timedOut, ferr := runFailure(ctx, err); !timedOut {
@@ -692,9 +702,10 @@ func classify(stderr string) CheckCode {
 	return CheckFailed
 }
 
-// check runs "true" on alias in batch mode against the pinned known_hosts only. A refused or failed login is a
-// CheckResult with a nil error. It answers errUnknownAlias, errConfigUnreadable, errSSHUnavailable or a
-// *lookupIncompleteError.
+// check runs "true" on alias in batch mode with ~/.ssh/known_hosts the only source of positive trust: the global
+// list's place holds only the revocations every database ssh reads gives for the host. A refused or failed login
+// is a CheckResult with a nil error. It answers errUnknownAlias, errConfigUnreadable, errSSHUnavailable,
+// errNotPinned when the personal file holds no non-revoked pin, or a *lookupIncompleteError.
 func (s *Service) check(ctx context.Context, alias string) (CheckResult, error) {
 	if err := s.requireAlias(ctx, alias); err != nil {
 		return CheckResult{}, err
@@ -706,16 +717,25 @@ func (s *Service) check(ctx context.Context, alias string) (CheckResult, error) 
 	if err != nil {
 		return CheckResult{}, err
 	}
-	// ssh would skip a database it cannot read, so the login's answer would not be the one the sources give.
-	if _, err = s.lookupSources(ctx, &r); err != nil {
+	hl, err := s.lookupSources(ctx, &r)
+	if err != nil {
 		return CheckResult{}, err
 	}
+	if !personallyPinned(hl) {
+		return CheckResult{}, errNotPinned
+	}
+	fd, err := memfdCopy("marotte-revoked", revokedLines(hl.revoked))
+	if err != nil {
+		return CheckResult{}, err
+	}
+	defer func() { _ = unix.Close(fd) }()
 	cctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	out, err := s.runner.Run(cctx, &Cmd{Bin: binSSH, Args: []string{
-		"-F", s.configPath(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes",
-		"-o", "UserKnownHostsFile=" + s.dir + "/" + knownHostsName, "--", alias, "true",
-	}})
+	out, err := s.runner.Run(cctx, &Cmd{Bin: binSSH, Args: slices.Concat([]string{"-F", s.configPath()}, freshClient, []string{
+		"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes",
+		"-o", "UserKnownHostsFile=" + s.dir + "/" + knownHostsName, "-o", "GlobalKnownHostsFile=" + procFdPath(fd),
+		"--", alias, "true",
+	})})
 	if err != nil {
 		if timedOut, ferr := runFailure(ctx, err); !timedOut {
 			return CheckResult{}, ferr
@@ -726,4 +746,20 @@ func (s *Service) check(ctx context.Context, alias string) (CheckResult, error) 
 		return CheckResult{Code: CheckOK}, nil
 	}
 	return CheckResult{Code: classify(string(out.Stderr)), Detail: lastLine(out.Stderr)}, nil
+}
+
+// personallyPinned reports whether a personal pin for the host is one no database revokes.
+func personallyPinned(hl hostLines) bool {
+	return slices.ContainsFunc(hl.personal, func(p presentedKey) bool {
+		return !slices.ContainsFunc(hl.revoked, func(r presentedKey) bool { return bytes.Equal(r.blob, p.blob) })
+	})
+}
+
+// revokedLines are keys as "@revoked * type base64" known_hosts lines, each matching every host.
+func revokedLines(keys []presentedKey) []byte {
+	var b strings.Builder
+	for _, k := range keys {
+		fmt.Fprintf(&b, "@revoked * %s %s\n", k.typ, base64.StdEncoding.EncodeToString(k.blob))
+	}
+	return []byte(b.String())
 }

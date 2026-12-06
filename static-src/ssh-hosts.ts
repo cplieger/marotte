@@ -148,6 +148,8 @@ function refusalText(r: SSHRefusal): string {
       return "The host presented other keys than the ones shown; test again.";
     case "state_moved":
       return "The host's keys changed since the test; test again.";
+    case "not_pinned":
+      return "~/.ssh/known_hosts holds no confirmed key for this host, so marotte did not connect; test again to confirm its key.";
     case "ssh_dir_moved":
       return "~/.ssh now points somewhere else; reload Settings.";
     case "config_changed_during_check":
