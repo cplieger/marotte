@@ -183,6 +183,11 @@
       "status": "in_progress"
     },
     {
+      "site": "internal/translate/hook_status.go:90",
+      "form": "compare",
+      "status": "completed"
+    },
+    {
       "site": "internal/translate/hook_status.go:91",
       "form": "status_assign",
       "status": "failed"
