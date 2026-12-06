@@ -317,7 +317,10 @@ func TestList_SortsByUpdatedAtDesc(t *testing.T) {
 		_, _ = s.Mutate(t.Context(), "b", func(c *marotte.Chat, _ bool) bool { c.Name = "B"; return true })
 		synctest.Sleep(2 * time.Millisecond)
 		_, _ = s.Mutate(t.Context(), "a", func(c *marotte.Chat, _ bool) bool { return true })
-		headers := s.List(t.Context())
+		headers, err := s.List(t.Context())
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
 		if len(headers) != 2 {
 			t.Fatalf("len = %d, want 2", len(headers))
 		}
@@ -341,7 +344,10 @@ func TestList_IgnoresNonChatFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(s.dir, "bad.id.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	headers := s.List(t.Context())
+	headers, err := s.List(t.Context())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
 	if len(headers) != 1 || headers[0].ID != "a" {
 		t.Errorf("headers = %+v", headers)
 	}
@@ -354,7 +360,10 @@ func TestList_SkipsMalformedChatFile(t *testing.T) {
 	if err := os.WriteFile(badPath, []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	headers := s.List(t.Context())
+	headers, err := s.List(t.Context())
+	if err != nil {
+		t.Fatalf("List() error = %v, want nil: a file beside the chat directories is not a chat", err)
+	}
 	if len(headers) != 1 || headers[0].ID != "good" {
 		t.Errorf("List() = %+v, want only the good chat", headers)
 	}

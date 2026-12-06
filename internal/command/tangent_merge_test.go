@@ -41,6 +41,8 @@ type mergeHost struct {
 	loading  chan struct{}
 	// receiptErr is every parent receipt read's error.
 	receiptErr error
+	// parentLookupErr is every parent header read's error.
+	parentLookupErr error
 	// writeErr fails every write to the tangent's record once armed, which the summary turn's
 	// await does when failWrites is set.
 	writeErr   error
@@ -117,6 +119,13 @@ func (h *mergeHost) Mutate(ctx context.Context, id marotte.ChatID, fn func(c *ma
 		return "", err
 	}
 	return h.resendHost.Mutate(ctx, id, fn)
+}
+
+func (h *mergeHost) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
+	if id == "c-parent" && h.parentLookupErr != nil {
+		return nil, false, h.parentLookupErr
+	}
+	return h.resendHost.Lookup(ctx, id)
 }
 
 func (h *mergeHost) readsSoFar() []string {
@@ -813,6 +822,26 @@ func TestMergeStatus_LeavesAnOrphanRunningWhileTheParentCannotBeReconciled(t *te
 	}
 
 	f.host.loadErr, f.host.reads = nil, nil
+	mergeStatusNow(t, f.merges, t.Context(), tangentOp1)
+	checkResumed(t, f, orphanCase{wantState: marotte.TangentMergeSucceeded})
+}
+
+// A delivery still queued in the parent's header has no log receipt yet, so a header that could not be read says
+// nothing about it: settling then would fail a merge the parent accepted.
+func TestMergeStatus_LeavesAnOrphanRunningWhileTheParentHeaderCannotBeRead(t *testing.T) {
+	f := orphanedMerge(t, orphanCases()["queuedRow"])
+	f.host.parentLookupErr = errors.New("read chat.json: input/output error")
+
+	mergeStatusNow(t, f.merges, t.Context(), tangentOp1)
+	f.host.waitInflight(t)
+	if rec, _ := readMerge(t, f.merges, t.Context(), tangentOp1); rec.State != marotte.TangentMergeRunning {
+		t.Errorf("record after an unread parent header = %+v, want running", rec)
+	}
+	if frames := f.host.mergeFrames(); len(frames) != 0 {
+		t.Errorf("merge frames after an unread parent header = %+v, want none", frames)
+	}
+
+	f.host.parentLookupErr, f.host.reads = nil, nil
 	mergeStatusNow(t, f.merges, t.Context(), tangentOp1)
 	checkResumed(t, f, orphanCase{wantState: marotte.TangentMergeSucceeded})
 }

@@ -218,15 +218,16 @@ func captureSummary(text string) string {
 }
 
 // handleStepCapture serves GET /api/runs/{id}/steps/{path}/capture: the whole captured output of the
-// node at {path}, a percent-encoded workflow.PathKey, absent when it captured nothing. A path the run
-// does not name is a 404; an engine that does not answer, a 502.
+// node at {path}, a percent-encoded workflow.PathKey, absent when it captured nothing. A path the run's
+// own tree does not name is a 404; an engine that does not answer, a 502; a reply with no tree or
+// naming another run, a 500.
 func (rr *runRoutes) handleStepCapture(w http.ResponseWriter, r *http.Request) {
 	id, nodePath := r.PathValue("id"), r.PathValue("path")
 	if id == "" || nodePath == "" {
 		httpreply.BadRequest(w, "missing workflow id or step path")
 		return
 	}
-	capture, found, err := workflow.CaptureAt(rr.runs.heldRaw(id), nodePath)
+	capture, found, err := workflow.CaptureAt(id, rr.runs.heldRaw(id), nodePath)
 	if err != nil || capture == nil {
 		// The held read may predate the capture, or the step's start.
 		var raw json.RawMessage
@@ -235,7 +236,7 @@ func (rr *runRoutes) handleStepCapture(w http.ResponseWriter, r *http.Request) {
 			writeInspectErr(w, id, err)
 			return
 		}
-		capture, found, err = workflow.CaptureAt(raw, nodePath)
+		capture, found, err = workflow.CaptureAt(id, raw, nodePath)
 	}
 	if err != nil {
 		slog.Warn("step capture: run state undecodable", "workflow_id", logsafe.Field(id),

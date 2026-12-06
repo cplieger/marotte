@@ -203,7 +203,15 @@ func (m *tangentMerges) reconcile(ctx context.Context, parent marotte.ChatID, de
 		}
 		return "", false
 	}
-	if c, found, err := m.roles.chats.Lookup(ctx, parent); err == nil && found && slices.ContainsFunc(marotte.RunRows(c.Run), func(q *marotte.QueuedPrompt) bool { return q.ID == deliveryID }) {
+	c, found, err := m.roles.chats.Lookup(ctx, parent)
+	switch {
+	case err != nil:
+		// A row still queued in the header has no log receipt yet, so an unread header cannot settle anything.
+		if ctx.Err() == nil {
+			slog.Warn("tangent merge: the parent's record could not be read to settle an interrupted merge", "parent", parent, keyError, err)
+		}
+		return "", false
+	case found && slices.ContainsFunc(marotte.RunRows(c.Run), func(q *marotte.QueuedPrompt) bool { return q.ID == deliveryID }):
 		return "", true
 	}
 	receipt, err := m.roles.chats.PromptReceipt(ctx, parent, deliveryID)

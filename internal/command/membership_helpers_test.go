@@ -194,7 +194,7 @@ func (k *keepingStore) Release(ctx context.Context, id marotte.ChatID, key strin
 }
 
 type headerLister interface {
-	List(ctx context.Context) []marotte.ChatHeader
+	List(ctx context.Context) ([]marotte.ChatHeader, error)
 }
 
 // claimsOf answers the owner scan from a test store's headers when it lists them, else nil.
@@ -210,7 +210,11 @@ type headerClaims struct{ chats headerLister }
 
 func (h headerClaims) SessionOwners(ctx context.Context) chat.OwnerScan {
 	owners := chat.SessionOwners{}
-	for _, hd := range h.chats.List(ctx) {
+	headers, err := h.chats.List(ctx)
+	if err != nil {
+		return chat.OwnerScan{Owners: owners}
+	}
+	for _, hd := range headers {
 		for _, sess := range hd.SessionChain() {
 			owners[sess] = append(owners[sess], marotte.ChatID(hd.ID))
 		}

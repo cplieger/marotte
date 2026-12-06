@@ -148,7 +148,14 @@ func (s *Server) handleKiroDocs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) collectKiroDocs(ctx context.Context) KiroDocsResponse {
-	roots := s.kiroRoots()
+	roots, rootsErr := s.kiroRoots()
+	if rootsErr != nil {
+		// A tree left unread is a cut list, never cached: the next read retries it.
+		slog.Warn("kiro docs: roots unread", "error", logsafe.Field(rootsErr.Error()))
+		res := scanKiroRoots(ctx, roots, s.sensitive)
+		res.Truncated = true
+		return res
+	}
 	sig := dirSignature(roots)
 
 	if s.kiroDocs == nil {
@@ -181,15 +188,15 @@ type kiroRoot struct {
 }
 
 // kiroRoots enumerates the `.kiro` trees in scope: the workspace root's plus one per non-dot
-// subdirectory.
-func (s *Server) kiroRoots() []kiroRoot {
+// subdirectory. Its error names a tree it could not inspect, beside the trees it did.
+func (s *Server) kiroRoots() ([]kiroRoot, error) {
 	workBase := strings.TrimPrefix(s.workDir, "/")
-	specRoots := spec.Roots(s.workDir)
+	specRoots, err := spec.Roots(s.workDir)
 	roots := make([]kiroRoot, 0, len(specRoots))
 	for _, r := range specRoots {
 		roots = append(roots, kiroRoot{fsPath: r.Dir, prefix: workBase + "/" + r.Rel, rel: r.Rel})
 	}
-	return roots
+	return roots, err
 }
 
 // sigDepth is how many directory levels below each category the signature reads: the levels a

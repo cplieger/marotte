@@ -31,8 +31,14 @@ func (s *Server) handleSpec(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.RequireMethod(w, r, http.MethodGet) {
 		return
 	}
-	root, name, ok := spec.Address(spec.Roots(s.workDir), r.PathValue("dir"))
+	roots, rootsErr := spec.Roots(s.workDir)
+	root, name, ok := spec.Address(roots, r.PathValue("dir"))
 	if !ok {
+		if rootsErr != nil {
+			slog.Warn("spec: roots unread", "error", logsafe.Field(rootsErr.Error()))
+			httpreply.Unavailable(w, "the spec could not be read", nil)
+			return
+		}
 		httpreply.NotFound(w, "spec not found")
 		return
 	}
@@ -43,7 +49,7 @@ func (s *Server) handleSpec(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		slog.Warn("spec: load failed", "dir", logsafe.Field(root.Rel+"/specs/"+name), "error", logsafe.Field(err.Error()))
-		httpreply.InternalError(w, nil)
+		httpreply.Unavailable(w, "the spec could not be read", nil)
 		return
 	}
 	// Stale is DERIVED per read against this load's hashes, never stored, so a doc rewritten

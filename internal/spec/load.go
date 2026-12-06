@@ -55,10 +55,11 @@ func roleOf(file string) marotte.SpecDocRole {
 // Load reads the spec named name under root through the root, so a symlink
 // out of it is refused by the kernel and a FIFO is refused rather than
 // blocked on. Regular *.md files are the documents; one over maxBytes is
-// listed with TooLarge and no content; any other entry that cannot be read as
-// a regular file inside the root is not a document. A missing directory
-// wraps fs.ErrNotExist, and so does an invalid name; a directory with no
-// document is ErrNoDocs.
+// listed with TooLarge and no content; an entry that is missing, not a regular
+// file, or resolves outside the root is not a document, and any other read
+// failure fails the load, so a spec is never served without a document it holds.
+// A missing directory wraps fs.ErrNotExist, and so does an invalid name; a
+// directory with no document is ErrNoDocs.
 func Load(ctx context.Context, root Root, name string, maxBytes int64) (marotte.SpecDir, error) {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
 		return marotte.SpecDir{}, fmt.Errorf("spec: invalid name %q: %w", name, fs.ErrNotExist)
@@ -93,10 +94,10 @@ func loadDocs(ctx context.Context, r *os.Root, dir string, entries []fs.DirEntry
 		}
 		doc, mtime, err := loadDoc(ctx, r, dir+"/"+e.Name(), maxBytes)
 		if err != nil {
-			if ctx.Err() != nil {
-				return err
+			if ctx.Err() == nil && notADocument(err) {
+				continue
 			}
-			continue
+			return err
 		}
 		spec.Docs = append(spec.Docs, doc)
 		if mtime.After(spec.UpdatedAt) {
@@ -104,6 +105,18 @@ func loadDocs(ctx context.Context, r *os.Root, dir string, entries []fs.DirEntry
 		}
 	}
 	return nil
+}
+
+// notADocument reports a read failure that proves the entry is no document: it
+// vanished after the listing, is not a regular file, or is a symlink out of the
+// root. os.Root's escape error is unexported (errPathEscapes, go/src/os/file.go),
+// so it is matched by its text.
+func notADocument(err error) bool {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, filesafe.ErrNotRegular) {
+		return true
+	}
+	var pe *fs.PathError
+	return errors.As(err, &pe) && pe.Err.Error() == "path escapes from parent"
 }
 
 func loadDoc(ctx context.Context, r *os.Root, p string, maxBytes int64) (marotte.SpecDoc, time.Time, error) {

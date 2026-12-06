@@ -362,7 +362,7 @@ func TestFinishTermination_AParentlessRunLeavesNoNote(t *testing.T) {
 	if got := h.runs.endReason(id); got != runEndStalled {
 		t.Errorf("endReason = %q, want %q", got, runEndStalled)
 	}
-	if len(cs.List(t.Context())) != 0 {
-		t.Errorf("a parentless run's note created a chat: %+v", cs.List(t.Context()))
+	if chats, err := cs.List(t.Context()); err != nil || len(chats) != 0 {
+		t.Errorf("a parentless run's note created a chat: %+v (err %v)", chats, err)
 	}
 }

@@ -48,7 +48,7 @@ Pressing a header folds its section or opens it again, and each browser remember
 
 **History in the sidebar**, under **Chat retention** on the **General** tab in **Settings**, sets that window from 1 hour to 1 week, never past **Days kept**. A change shows on every device at once. A longer window brings back chats closed up to a week ago, unless they were reopened, deleted or pushed out by the 10 newest.
 
-Click a row, or press Enter on it, to reopen the chat. **Reopen** in the row's menu does the same. A pinned chat reopens pinned, and a reopened chat leaves the list. The trash button at the end of a row, or **Delete** in its menu, deletes the chat for good after asking, as **Delete** on the History page does, and the chat leaves both lists.
+Click a row, or press Enter on it, to reopen the chat. **Reopen** in the row's menu does the same. A pinned chat reopens pinned, and a reopened chat leaves the list. The trash button at the end of a row, or **Delete** in its menu, deletes the chat for good after asking, as **Delete** on the History page does, and the chat leaves both lists. The question names how many workflow runs the chat started, which are deleted with it, or says the count is unknown when marotte could not read the run list.
 
 A closed chat stays closed. A message another service sends to it through the [notify route](configuration.md#waking-a-chat-from-another-service-marotte_notify_token), or a command it sends through `/api/command` that would start a reply there (a message, sending or resuming its queue, or merging a tangent into it or from it), is refused with `410` and does not reopen it.
 

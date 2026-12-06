@@ -244,7 +244,7 @@ curl -X POST http://marotte:9847/api/sessions/$SESSION/notify \
 | `404` | No chat holds this session, or the chat was deleted, including one closed while **Days kept** is 0 (a started Bot is kept, and answers `410`). |
 | `410 {"error":"this chat was closed by the user","code":"session_closed"}` | You closed this chat's tab. Nothing is queued, the chat stays closed, and the `dedupe_key` is not recorded. Stop sending to this session; a message after you reopen the chat is taken. |
 | `413` | The body is over 512 KiB. |
-| `503` with `Retry-After` | The agent engine is starting, stopping or cannot take a message now, or the chat is closing. Or a request with the same key is still being accepted, or a message over 16 KiB would have to wait behind a running reply. Retry with the same `dedupe_key`. |
+| `503` with `Retry-After` | The agent engine is starting, stopping or cannot take a message now, or the chat is closing. Or marotte could not read its chats, so it cannot tell which chat holds the session. Or a request with the same key is still being accepted, or a message over 16 KiB would have to wait behind a running reply. Retry with the same `dedupe_key`. |
 
 The token opens this route and nothing else: a request that carries it to any other address is answered `403`. This one route also skips the `ALLOWED_HOSTS` check, so a service in the same compose network can call `http://marotte:9847` without adding `marotte` to the list. Every other route keeps the check.
 

@@ -1616,7 +1616,11 @@ func fillTabs(t *testing.T, mem *Membership, n int) {
 func storedChatIDs(t *testing.T, store *testsupport.InMemoryChatStore) []marotte.ChatID {
 	t.Helper()
 	var out []marotte.ChatID
-	for _, h := range store.List(t.Context()) {
+	headers, err := store.List(t.Context())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	for _, h := range headers {
 		out = append(out, marotte.ChatID(h.ID))
 	}
 	slices.Sort(out)

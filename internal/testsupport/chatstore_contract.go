@@ -13,7 +13,7 @@ import (
 // is here for its version contract only.
 type ChatStoreContract interface {
 	Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error)
-	List(ctx context.Context) []marotte.ChatHeader
+	List(ctx context.Context) ([]marotte.ChatHeader, error)
 	Mutate(ctx context.Context, id marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error)
 	Delete(ctx context.Context, id marotte.ChatID) (sessionChain []string, err error)
 	SetDraft(ctx context.Context, id marotte.ChatID, text string) (*marotte.ComposerState, error)
@@ -164,7 +164,10 @@ func testListReturnsCreatedChats(t *testing.T, s ChatStoreContract) {
 		c.Name = "beta"
 		return true
 	})
-	headers := s.List(context.Background())
+	headers, err := s.List(context.Background())
+	if err != nil {
+		t.Fatalf("List error = %v, want nil", err)
+	}
 	if len(headers) != 2 {
 		t.Fatalf("List len = %d, want 2", len(headers))
 	}

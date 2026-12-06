@@ -50,41 +50,48 @@ type kasSessionRow struct {
 }
 
 // handleSessionList serves GET /api/sessions, newest first. A failure still answers 200 with an empty list,
-// but says which list failed.
+// but says which list failed. An unread chat list fails both: every row's owner comes from it.
 func (rt *Runtime) handleSessionList(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		httpreply.MethodNotAllowed(w, http.MethodGet)
 		return
 	}
+	out := marotte.SessionListResponse{
+		Sessions: []marotte.ResumableSession{}, SessionsState: marotte.ReadUnavailable,
+		Runs: []marotte.WorkflowRun{}, RunsState: marotte.ReadUnavailable,
+	}
+	headers, err := rt.chatStore.List(r.Context())
+	if err != nil {
+		slog.Warn("session list: chat list unread", "error", err)
+		httpserver.WriteJSON(w, out)
+		return
+	}
 	// Chats and runs are separate verbs, so each list gets its own verdict.
-	claimed := rt.claimedSessions(r.Context())
-	out := marotte.SessionListResponse{SessionsState: marotte.ReadReady, RunsState: marotte.ReadReady}
-	rows, err := rt.resumableSessions(r.Context(), claimed)
+	claimed := claimedSessions(headers)
+	rows, err := rt.resumableSessions(r.Context(), claimed, headers)
 	if err != nil {
 		slog.Warn("session list failed", "error", err)
 		rows = []marotte.ResumableSession{}
-		out.SessionsState = marotte.ReadUnavailable
+	} else {
+		out.SessionsState = marotte.ReadReady
 	}
-	runs, rErr := rt.runs.list(r.Context(), claimed)
-	if rErr != nil {
-		slog.Warn("workflow run list failed", "error", rErr)
-		runs = []marotte.WorkflowRun{}
-		out.RunsState = marotte.ReadUnavailable
-	}
-	headers := rt.chatStore.List(r.Context())
-	withParentNames(runs, headers)
 	out.Sessions = withSessionlessBots(rows, headers)
-	out.Runs = runs
+	if runs, err := rt.runs.list(r.Context(), claimed); err != nil {
+		slog.Warn("workflow run list failed", "error", err)
+	} else {
+		withParentNames(runs, headers)
+		out.Runs, out.RunsState = runs, marotte.ReadReady
+	}
 	httpserver.WriteJSON(w, out)
 }
 
-func (rt *Runtime) resumableSessions(ctx context.Context, claimed map[string]marotte.ChatID) ([]marotte.ResumableSession, error) {
+func (rt *Runtime) resumableSessions(ctx context.Context, claimed map[string]marotte.ChatID, headers []marotte.ChatHeader) ([]marotte.ResumableSession, error) {
 	rows, err := rt.workspaceSessionRows(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := toResumable(claimed, rows)
-	withChatFacts(out, rt.chatStore.List(ctx))
+	withChatFacts(out, headers)
 	return out, nil
 }
 
@@ -181,10 +188,9 @@ func (rt *Runtime) workspaceSessionRows(ctx context.Context) ([]kasSessionRow, e
 }
 
 // claimedSessions maps every KAS session a chat owns to that chat, keyed on the whole session chain so retired sessions stay owned.
-func (rt *Runtime) claimedSessions(ctx context.Context) map[string]marotte.ChatID {
+func claimedSessions(headers []marotte.ChatHeader) map[string]marotte.ChatID {
 	claimed := map[string]marotte.ChatID{}
 	// Indexed: marotte.ChatHeader is 304 bytes (gocritic rangeValCopy).
-	headers := rt.chatStore.List(ctx)
 	for i := range headers {
 		for _, sid := range headers[i].SessionChain() {
 			claimed[sid] = marotte.ChatID(headers[i].ID)

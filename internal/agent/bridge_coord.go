@@ -589,14 +589,14 @@ func (bc *bridgeCoordinator) openGeneration(
 ) {
 	rec, refused := bc.generationRecord(ctx, chatID)
 	if refused != nil {
-		bc.failGeneration(chatID, sb, refused)
+		bc.failGeneration(ctx, chatID, sb, refused)
 		return
 	}
 	// A pick parked with no bridge lands here: this is the last header read before the session takes its model.
 	if rec.PendingModel != "" {
 		bc.foldParkedPick(ctx, chatID)
 		if rec, refused = bc.generationRecord(ctx, chatID); refused != nil {
-			bc.failGeneration(chatID, sb, refused)
+			bc.failGeneration(ctx, chatID, sb, refused)
 			return
 		}
 	}
@@ -624,7 +624,7 @@ func (bc *bridgeCoordinator) openGeneration(
 			return
 		case err != nil:
 			bc.restoreUnservedModel(ctx, chatID, held)
-			bc.failGeneration(chatID, sb, err)
+			bc.failGeneration(ctx, chatID, sb, err)
 			return
 		}
 		bc.replaceFailedLoad(ctx, rec, &ask)
@@ -642,20 +642,20 @@ func (bc *bridgeCoordinator) openGeneration(
 	})
 	if err = closeCut(ctx, err); err != nil {
 		bc.restoreUnservedModel(ctx, chatID, held)
-		bc.failGeneration(chatID, sb, err)
+		bc.failGeneration(ctx, chatID, sb, err)
 		return
 	}
 	if err := bc.holdBotDoor(ctx, rec, sb, session, false); err != nil {
 		sessionID := string(session.SessionID())
 		bc.restoreUnservedModel(ctx, chatID, held)
-		bc.failGeneration(chatID, sb, err)
+		bc.failGeneration(ctx, chatID, sb, err)
 		bc.reapSession(sessionID)
 		return
 	}
 	if err := bc.persistNewSessionMetadata(ctx, chatID, session, ask.first); err != nil {
 		sessionID := string(session.SessionID())
 		bc.restoreUnservedModel(ctx, chatID, held)
-		bc.failGeneration(chatID, sb, closeCut(ctx, err))
+		bc.failGeneration(ctx, chatID, sb, closeCut(ctx, err))
 		// A session no record holds is in no delete's chain, so this generation reaps it itself.
 		bc.reapSession(sessionID)
 		return
@@ -728,9 +728,10 @@ func (bc *bridgeCoordinator) settleResumed(ctx context.Context, lc *chatLifecycl
 	}
 }
 
-// failGeneration publishes a session open's failure, as ErrChatGone when the record is absent.
-func (bc *bridgeCoordinator) failGeneration(chatID marotte.ChatID, sb *sharedBridge, err error) {
-	if bc.chatStore.Presence(chatID) == chat.PresenceAbsent {
+// failGeneration publishes a session open's failure, as ErrChatGone when the record is proven
+// absent. ctx's cancel is dropped: an open cut by a delete must still read the delete's verdict.
+func (bc *bridgeCoordinator) failGeneration(ctx context.Context, chatID marotte.ChatID, sb *sharedBridge, err error) {
+	if gone, gerr := bc.chatStore.ChatGone(context.WithoutCancel(ctx), chatID); gerr == nil && gone {
 		err = fmt.Errorf("%w: %s", command.ErrChatGone, chatID)
 	}
 	bc.retireGeneration(chatID, sb, err)

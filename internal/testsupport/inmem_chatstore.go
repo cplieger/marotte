@@ -39,14 +39,14 @@ func (s *InMemoryChatStore) Lookup(_ context.Context, id marotte.ChatID) (*marot
 }
 
 // List returns headers for all stored chats.
-func (s *InMemoryChatStore) List(_ context.Context) []marotte.ChatHeader {
+func (s *InMemoryChatStore) List(_ context.Context) ([]marotte.ChatHeader, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	hs := make([]marotte.ChatHeader, 0, len(s.chats))
 	for _, c := range s.chats {
 		hs = append(hs, c.Header())
 	}
-	return hs
+	return hs, nil
 }
 
 // Mutate applies the mutate function to the chat with the given id, creating it if needed.

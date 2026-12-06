@@ -224,6 +224,9 @@ type Membership struct {
 	purgingSessions map[string]int
 	// failedCloses counts, per deleted chat, the retries already scheduled for a tab close that failed. Guarded by mu.
 	failedCloses map[marotte.ChatID]int
+	// pendingCloses marks a chat whose close retry is scheduled and not yet run: a second delete of the chat joins
+	// it, since a second timer would restart the count failedCloses bounds. Guarded by mu.
+	pendingCloses map[marotte.ChatID]bool
 	// afterFunc is time.AfterFunc, a field so a test can hold a scheduled close retry.
 	afterFunc func(time.Duration, func())
 	// life is the runtime lifetime a close retry runs on, so Shutdown cancels a running one and none starts after
@@ -291,6 +294,7 @@ func newMembership(deps *membershipDeps) *Membership {
 		purgingRuns:       map[string]struct{}{},
 		purgingSessions:   map[string]int{},
 		failedCloses:      map[marotte.ChatID]int{},
+		pendingCloses:     map[marotte.ChatID]bool{},
 		closeRetries:      failedCloseRetries,
 		afterFunc:         func(d time.Duration, f func()) { time.AfterFunc(d, f) },
 		recentWake:        make(chan struct{}, 1),
@@ -1866,6 +1870,9 @@ func (m *Membership) closeRemovedTab(ctx context.Context, chatID marotte.ChatID,
 // scheduleCloseRetry closes chatID's tabs again after the next delay in closeRetries, with its own bound, the way
 // RetentionClose does. Caller holds mu.
 func (m *Membership) scheduleCloseRetry(chatID marotte.ChatID) {
+	if m.pendingCloses[chatID] {
+		return
+	}
 	n := m.failedCloses[chatID]
 	if n >= len(m.closeRetries) {
 		delete(m.failedCloses, chatID)
@@ -1873,6 +1880,7 @@ func (m *Membership) scheduleCloseRetry(chatID marotte.ChatID) {
 		return
 	}
 	m.failedCloses[chatID] = n + 1
+	m.pendingCloses[chatID] = true
 	m.afterFunc(m.closeRetries[n], func() {
 		if m.life == nil {
 			m.retryClose(context.Background(), chatID)
@@ -1883,16 +1891,21 @@ func (m *Membership) scheduleCloseRetry(chatID marotte.ChatID) {
 			defer release()
 			m.retryClose(base, chatID)
 		}) {
+			m.mu.Lock()
+			delete(m.pendingCloses, chatID)
+			m.mu.Unlock()
 			slog.Info("tab close retry skipped: shutdown began; the next boot's prune drops the tab", "chat_id", chatID)
 		}
 	})
 }
 
-// retryClose is one scheduled retry of chatID's tab close, on a budget counted under base.
+// retryClose is one scheduled retry of chatID's tab close, on a budget counted under base. A descendant it closes
+// owes retention the wake an immediate close gives.
 func (m *Membership) retryClose(base context.Context, chatID marotte.ChatID) {
 	ctx, done := context.WithTimeout(base, closeTeardownBudget)
 	defer done()
 	m.mu.Lock()
+	delete(m.pendingCloses, chatID)
 	jobs := m.closeTabsFor(ctx, chatID, "", m.holdDescendants(chatID))
 	if open, _ := m.tabs.List(); len(tabsForChat(open, chatID)) == 0 {
 		delete(m.failedCloses, chatID)
@@ -1900,6 +1913,9 @@ func (m *Membership) retryClose(base context.Context, chatID marotte.ChatID) {
 	after := m.enqueueAll(jobs)
 	m.mu.Unlock()
 	runAll(after)
+	if len(jobs) > 0 {
+		m.wakeRetention()
+	}
 }
 
 // noticeClosed tells the notice ledger each closed subject no open tab still shows. Caller holds mu.

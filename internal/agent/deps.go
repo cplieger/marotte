@@ -32,9 +32,9 @@ type RouteRegistrar interface {
 type bridgeChatRecords interface {
 	// Lookup answers found=false with a nil error only for a missing record; an error is an unread one.
 	Lookup(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, found bool, err error)
-	// Presence is the chat-gone read (the digest's, and a failed generation's), under no per-chat
-	// mutex: Mutate holds it across an fsync.
-	Presence(id marotte.ChatID) chat.Presence
+	// ChatGone is the chat-gone read (the digest's, and a failed generation's): true only for a
+	// proven absence, an error for an unknown one.
+	ChatGone(ctx context.Context, id marotte.ChatID) (bool, error)
 	// PublishIfPresent publishes a ready generation under the chat's lock once its record loads, so
 	// no delete lands between the verdict and the publication.
 	PublishIfPresent(ctx context.Context, id marotte.ChatID, publish func()) chat.Presence
@@ -56,7 +56,7 @@ type chatRecords interface {
 	bridgeChatRecords
 	turnRecords
 
-	List(ctx context.Context) []marotte.ChatHeader
+	List(ctx context.Context) ([]marotte.ChatHeader, error)
 	// SessionOwners is the membership coordinator's fresh chain read, passed on
 	// as command.sessionClaims.
 	SessionOwners(ctx context.Context) chat.OwnerScan
@@ -95,7 +95,7 @@ type chatRecords interface {
 	ReadBound(ctx context.Context, chatID marotte.ChatID) (uint64, error)
 	TurnPage(ctx context.Context, chatID marotte.ChatID, turn string, from uint64) (*chat.TurnPage, error)
 	// TurnSeq is a turn's newest sealed seq: the digest's live_turn version.
-	TurnSeq(ctx context.Context, chatID marotte.ChatID, turn string) (uint64, bool)
+	TurnSeq(ctx context.Context, chatID marotte.ChatID, turn string) (uint64, bool, error)
 	// NewestRevert is the provenance a resume's projection snapshots at open.
 	NewestRevert(ctx context.Context, chatID marotte.ChatID) (string, bool)
 	// Reconcile is the resume merge's locked swap over the chat's log and header.

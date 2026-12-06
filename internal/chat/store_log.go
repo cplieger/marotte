@@ -634,17 +634,16 @@ func (s *Store) NewestRevert(ctx context.Context, chatID marotte.ChatID) (string
 	return id, held
 }
 
-// TurnSeq answers a turn's newest sealed seq, false for a turn the log does not
-// hold: the live_turn stamp's version half.
-func (s *Store) TurnSeq(ctx context.Context, chatID marotte.ChatID, turn string) (uint64, bool) {
-	var seq uint64
-	var held bool
-	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
+// TurnSeq answers a turn's newest sealed seq, false with a nil error for a turn the log does not
+// hold: the live_turn stamp's version half. An error is an unread log, never the turn's absence;
+// ErrChatNotFound and ErrTombstoned prove the chat's.
+func (s *Store) TurnSeq(ctx context.Context, chatID marotte.ChatID, turn string) (seq uint64, held bool, err error) {
+	err = s.readLog(ctx, chatID, func(l *EntryLog) error {
 		seq, held = l.newestSeq(turn)
 		return nil
 	})
 	if err != nil {
-		return 0, false
+		return 0, false, err
 	}
-	return seq, held
+	return seq, held, nil
 }

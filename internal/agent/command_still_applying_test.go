@@ -108,7 +108,8 @@ func TestForkChat_AStalledEngineAnswersStillApplyingAndTheTangentBindsTheFork(t 
 	assertCommandStillApplying(t, res)
 	release()
 	waitFor(t, func() bool {
-		return slices.ContainsFunc(h.chatStore.List(t.Context()), func(c marotte.ChatHeader) bool {
+		headers, err := h.chatStore.List(t.Context())
+		return err == nil && slices.ContainsFunc(headers, func(c marotte.ChatHeader) bool {
 			return c.ID != "c1" && chatOf(t, h, marotte.ChatID(c.ID)).ACPSessionID == "sess_forked"
 		})
 	})

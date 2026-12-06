@@ -70,7 +70,10 @@ func TestWireHeader_EveryProducerCarriesTheOpenLogsPosition(t *testing.T) {
 		if err := s.Warm(t.Context(), readPosChat); err != nil {
 			t.Fatalf("Setup: Warm: %v", err)
 		}
-		hs := s.List(t.Context())
+		hs, err := s.List(t.Context())
+		if err != nil {
+			t.Fatalf("List() error = %v", err)
+		}
 		if len(hs) != 1 || hs[0].ReadPosition != 2 {
 			t.Errorf("List() = %+v, want one header with read_position 2", hs)
 		}
@@ -111,8 +114,8 @@ func TestWireHeader_EveryProducerCarriesTheOpenLogsPosition(t *testing.T) {
 func TestLogFor_FirstOpenAnnouncesThePosition(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, b := reopenedStore(t, seededDir(t, 3))
-		if _, held := s.TurnSeq(t.Context(), readPosChat, "no-such-turn"); held {
-			t.Fatalf("Setup: TurnSeq of an absent turn answered held")
+		if _, held, err := s.TurnSeq(t.Context(), readPosChat, "no-such-turn"); held || err != nil {
+			t.Fatalf("Setup: TurnSeq of an absent turn = held %v, %v; want not held, nil", held, err)
 		}
 		synctest.Sleep(headerPublishWindow)
 		hs := updatedHeaders(b)
@@ -120,7 +123,7 @@ func TestLogFor_FirstOpenAnnouncesThePosition(t *testing.T) {
 			t.Fatalf("first open broadcast %+v, want one chat_updated with read_position 3", hs)
 		}
 
-		s.TurnSeq(t.Context(), readPosChat, "no-such-turn")
+		turnSeq(t, s)
 		synctest.Sleep(headerPublishWindow)
 		if n := len(updatedHeaders(b)); n != 1 {
 			t.Errorf("a second read broadcast %d headers in all, want the first open's 1", n)
@@ -153,7 +156,7 @@ func testFirstOpenAnnouncesTheSettledQueueOnce(t *testing.T, turns int) {
 	}
 
 	s, b := reopenedStore(t, dir)
-	s.TurnSeq(t.Context(), readPosChat, "no-such-turn")
+	turnSeq(t, s)
 	synctest.Sleep(headerPublishWindow)
 
 	hs := updatedHeaders(b)
@@ -171,7 +174,7 @@ func testFirstOpenAnnouncesTheSettledQueueOnce(t *testing.T, turns int) {
 func TestLogFor_FirstOpenAtPositionZeroIsSilent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, b := reopenedStore(t, seededDir(t, 0))
-		s.TurnSeq(t.Context(), readPosChat, "no-such-turn")
+		turnSeq(t, s)
 		synctest.Sleep(headerPublishWindow)
 		if hs := updatedHeaders(b); len(hs) != 0 {
 			t.Errorf("first open of a log at position 0 broadcast %+v, want nothing", hs)
@@ -247,5 +250,13 @@ func TestReadBound_ExcludesARunningTurn(t *testing.T) {
 	got, err := s.ReadBound(t.Context(), readPosChat)
 	if err != nil || got != 2 {
 		t.Errorf("ReadBound() with a turn running = (%d, %v), want 2: no ack may name a turn still running", got, err)
+	}
+}
+
+// turnSeq opens readPosChat's log through a TurnSeq read of a turn it does not hold.
+func turnSeq(t *testing.T, s *Store) {
+	t.Helper()
+	if _, _, err := s.TurnSeq(t.Context(), readPosChat, "no-such-turn"); err != nil {
+		t.Fatalf("TurnSeq: %v", err)
 	}
 }

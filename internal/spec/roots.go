@@ -1,10 +1,14 @@
 package spec
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -22,15 +26,23 @@ var specDirRe = regexp.MustCompile(`^(?:([^/.][^/]*)/)?\.kiro/specs/([^/]+)(?:/|
 
 // Roots enumerates the .kiro trees under workDir: the workspace's own first,
 // then one per non-dot first-level subdirectory that holds a .kiro directory,
-// in directory order.
-func Roots(workDir string) []Root {
+// in directory order. A tree it could not inspect is an error beside the roots
+// it did read: the caller cannot tell that tree from a missing one, so a spec
+// it does not find is unknown, never absent. A missing workDir holds no roots.
+func Roots(workDir string) ([]Root, error) {
 	var roots []Root
-	if isDir(filepath.Join(workDir, ".kiro")) {
+	var errs []error
+	if ok, err := isDir(filepath.Join(workDir, ".kiro")); err != nil {
+		errs = append(errs, err)
+	} else if ok {
 		roots = append(roots, Root{Dir: filepath.Join(workDir, ".kiro"), Rel: ".kiro"})
 	}
 	entries, err := os.ReadDir(workDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return roots, errors.Join(errs...)
+	}
 	if err != nil {
-		return roots
+		return roots, errors.Join(append(errs, fmt.Errorf("spec: list %s: %w", workDir, err))...)
 	}
 	for _, e := range entries {
 		// A name that is not valid UTF-8 reaches the client as the U+FFFD spelling a valid
@@ -39,16 +51,26 @@ func Roots(workDir string) []Root {
 			continue
 		}
 		dir := filepath.Join(workDir, e.Name(), ".kiro")
-		if isDir(dir) {
+		if ok, err := isDir(dir); err != nil {
+			errs = append(errs, err)
+		} else if ok {
 			roots = append(roots, Root{Dir: dir, Rel: e.Name() + "/.kiro"})
 		}
 	}
-	return roots
+	return roots, errors.Join(errs...)
 }
 
-func isDir(p string) bool {
+// isDir answers false with no error only when p is proven not a directory: it
+// is missing, a component of its path is not a directory, or it is another kind.
+func isDir(p string) (bool, error) {
 	info, err := os.Stat(p)
-	return err == nil && info.IsDir()
+	switch {
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("spec: stat %s: %w", p, err)
+	}
+	return info.IsDir(), nil
 }
 
 // Address resolves a workspace-relative spec directory against roots: dir must equal

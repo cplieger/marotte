@@ -30,7 +30,11 @@ func (rt *router) handleList(w http.ResponseWriter, r *http.Request) {
 		httpreply.MethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	headers, stamp := rt.store.listStamped(r.Context())
+	headers, stamp, err := rt.store.listStamped(r.Context())
+	if err != nil {
+		httpreply.Unavailable(w, "chat list unavailable", err)
+		return
+	}
 	httpserver.WriteJSON(w, map[string]any{"chats": headers, keySubject: stamp})
 }
 
@@ -144,7 +148,7 @@ func (rt *router) handleTurnRange(w http.ResponseWriter, r *http.Request, chatID
 	}
 	page, err := rt.store.TurnPage(r.Context(), chatID, turn, from)
 	if err != nil {
-		if errors.Is(err, ErrChatNotFound) {
+		if isAbsence(err) {
 			httpreply.NotFound(w, errMsgChatNotFound)
 			return
 		}
@@ -192,7 +196,7 @@ func (rt *router) handleTurns(w http.ResponseWriter, r *http.Request, chatID mar
 	}
 	rows, err := rt.store.railRows(r.Context(), chatID)
 	if err != nil {
-		if errors.Is(err, ErrChatNotFound) {
+		if isAbsence(err) {
 			httpreply.NotFound(w, errMsgChatNotFound)
 			return
 		}
@@ -218,7 +222,7 @@ func (rt *router) handleSearch(w http.ResponseWriter, r *http.Request, chatID ma
 	}
 	entries, drawn, err := rt.store.searchable(r.Context(), chatID)
 	if err != nil {
-		if errors.Is(err, ErrChatNotFound) {
+		if isAbsence(err) {
 			httpreply.NotFound(w, errMsgChatNotFound)
 			return
 		}
@@ -327,7 +331,7 @@ func (rt *router) loadForExport(ctx context.Context, chatID marotte.ChatID) (*ma
 	}
 	entries, err := rt.store.All(ctx, chatID)
 	if err != nil {
-		if errors.Is(err, ErrChatNotFound) {
+		if isAbsence(err) {
 			return nil, nil, false, nil
 		}
 		return nil, nil, false, err
