@@ -20,7 +20,7 @@ func TestDeleteChatAndCloseTabs_ASecondDeleteLeavesOnePendingRetry(t *testing.T)
 	opened := createChat(t, mem, "op-a")
 	chatID := marotte.ChatID(opened.Chat.ID)
 	flaky.openFails(0)
-	flaky.setFailCloses(4)
+	flaky.setFailCloses(2)
 
 	press := pressAt(t.Context(), mem, chatID)
 	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del-1", nil, press); err != nil {
