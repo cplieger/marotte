@@ -235,34 +235,11 @@ func openMounts(roots []Root) ([]mount, []error) {
 	seen := make(map[string]bool)
 	mounts := make([]mount, 0, len(roots))
 	for _, r := range roots {
-		clean := filepath.Clean(r.Dir)
-		if !filepath.IsAbs(clean) || clean == "/" {
-			errs = append(errs, fmt.Errorf("%s: must be an absolute path other than /", r.Label))
-			continue
-		}
-		if underKernelTree(clean) {
-			errs = append(errs, fmt.Errorf("%s: %s", r.Label, errKernelTree))
-			continue
-		}
-		// Paths reach the client as JSON strings, which carry only valid UTF-8.
-		if !utf8.ValidString(clean) {
-			errs = append(errs, fmt.Errorf("%s: must be valid UTF-8", r.Label))
-			continue
-		}
-		// A grant is the folder its path names, a link's target included: requests resolve their
-		// paths before matching a mount, and the deny list is checked on resolved paths, so a mount
-		// kept under a link's spelling would be reachable only through the "/" search, with the
-		// deny list missing its target.
-		resolved, err := filepath.EvalSymlinks(clean)
+		clean, err := resolveGrant(r)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", r.Label, pathless.Cause(err)))
+			errs = append(errs, err)
 			continue
 		}
-		if resolved == "/" || !utf8.ValidString(resolved) {
-			errs = append(errs, fmt.Errorf("%s: resolves to / or to a path that is not valid UTF-8, which cannot be a root", r.Label))
-			continue
-		}
-		clean = resolved
 		if seen[clean] {
 			continue
 		}
@@ -281,6 +258,34 @@ func openMounts(roots []Root) ([]mount, []error) {
 	}
 	sortMounts(mounts)
 	return mounts, errs
+}
+
+// resolveGrant is r's directory cleaned and resolved, or the reason it cannot be a root, named by
+// r's Label.
+func resolveGrant(r Root) (string, error) {
+	clean := filepath.Clean(r.Dir)
+	if !filepath.IsAbs(clean) || clean == "/" {
+		return "", fmt.Errorf("%s: must be an absolute path other than /", r.Label)
+	}
+	if underKernelTree(clean) {
+		return "", fmt.Errorf("%s: %s", r.Label, errKernelTree)
+	}
+	// Paths reach the client as JSON strings, which carry only valid UTF-8.
+	if !utf8.ValidString(clean) {
+		return "", fmt.Errorf("%s: must be valid UTF-8", r.Label)
+	}
+	// A grant is the folder its path names, a link's target included: requests resolve their
+	// paths before matching a mount, and the deny list is checked on resolved paths, so a mount
+	// kept under a link's spelling would be reachable only through the "/" search, with the
+	// deny list missing its target.
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", r.Label, pathless.Cause(err))
+	}
+	if resolved == "/" || !utf8.ValidString(resolved) {
+		return "", fmt.Errorf("%s: resolves to / or to a path that is not valid UTF-8, which cannot be a root", r.Label)
+	}
+	return resolved, nil
 }
 
 // mountResolved runs between a grant's resolution and its open. A var for tests, which swap a
