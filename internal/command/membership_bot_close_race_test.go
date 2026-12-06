@@ -120,7 +120,7 @@ type headerGoneAfterSample struct {
 }
 
 func (s *headerGoneAfterSample) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
-	c, ok, _ := s.Store.Lookup(ctx, id)
+	c, ok, _ := s.Lookup(ctx, id)
 	if !s.done && id == s.id && ok && c.Bot != nil && c.Bot.StartedAt == 0 {
 		s.done = true
 		if err := os.Remove(filepath.Join(s.Dir(), string(id), "chat.json")); err != nil {

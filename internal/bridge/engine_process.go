@@ -413,8 +413,8 @@ func (e *Engine) startProcess() error {
 		return err
 	}
 	if spawnCheck != nil {
-		if err := spawnCheck(env); err != nil {
-			return fmt.Errorf("refused kiro-cli env: %w", err)
+		if refused := spawnCheck(env); refused != nil {
+			return fmt.Errorf("refused kiro-cli env: %w", refused)
 		}
 	}
 	e.cmd.Env = env
