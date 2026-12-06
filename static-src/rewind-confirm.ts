@@ -40,7 +40,7 @@ export function confirmRewind(
       el(
         "p",
         { className: "uip-ask-msg", id: "rewind-confirm-msg" },
-        "Removes this prompt and everything after it, and undoes the file edits Kiro made in those turns.",
+        "Removes every message after this turn and undoes the edits Kiro's file tool made in them.",
       ),
       el("div", { className: "uip-ask-actions" }, ok),
     );

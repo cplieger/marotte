@@ -72,7 +72,7 @@ describe("confirmRewind", () => {
     expect(dialog.hasAttribute("aria-label")).toBe(false);
     expect(text("aria-labelledby")).toBe("Rewind to this turn?");
     expect(text("aria-describedby")).toBe(
-      "Removes this prompt and everything after it, and undoes the file edits Kiro made in those turns.",
+      "Removes every message after this turn and undoes the edits Kiro's file tool made in them.",
     );
     expect(dialog.querySelector(".uip-ask-title")?.textContent).toBe("Rewind to this turn?");
   });
