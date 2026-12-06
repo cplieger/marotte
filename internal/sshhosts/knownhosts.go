@@ -583,8 +583,8 @@ func (s *Service) scanResolved(ctx context.Context, alias string, r *resolved) (
 }
 
 // scan reads the host keys alias presents and compares them with known_hosts. A host that answers with no key is
-// ScanUnreachable with a nil error. It answers a gate refusal (requireAlias, resolveGated), errResolveFailed or
-// errSSHUnavailable.
+// ScanUnreachable with a nil error. A pinned answer, on which the client connects, first syncs known_hosts. It
+// answers a gate refusal (requireAlias, resolveGated), errResolveFailed, errSSHUnavailable or a sync error.
 func (s *Service) scan(ctx context.Context, alias string) (Scan, error) {
 	if err := s.requireAlias(ctx, alias); err != nil {
 		return Scan{}, err
@@ -594,7 +594,15 @@ func (s *Service) scan(ctx context.Context, alias string) (Scan, error) {
 		return Scan{}, err
 	}
 	scan, _, err := s.scanResolved(ctx, alias, &r)
-	return scan, err
+	if err != nil || scan.State != ScanPinned {
+		return scan, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.syncKnownHosts(); err != nil {
+		return Scan{}, err
+	}
+	return scan, nil
 }
 
 func fingerprintFields(fps []string) []httpreply.FieldError {
@@ -662,7 +670,7 @@ func (s *Service) trust(ctx context.Context, alias, pattern string, fps []string
 }
 
 // stateMoved is the refusal for scan; a pinned one first syncs known_hosts, since the pin may be the visible but
-// unsynced append of an earlier Trust whose fsync failed, and the client goes on to Check on it.
+// unsynced append of a Trust that stopped before its sync.
 func (s *Service) stateMoved(scan Scan) error {
 	if scan.State == ScanPinned {
 		if err := s.syncKnownHosts(); err != nil {
@@ -672,7 +680,8 @@ func (s *Service) stateMoved(scan Scan) error {
 	return &stateMovedError{Scan: scan}
 }
 
-// syncKnownHosts makes known_hosts and its name durable; the caller holds s.mu.
+// syncKnownHosts makes known_hosts and its name durable; the caller holds s.mu. It cannot confirm the append of a
+// Trust whose own fsync failed: Linux reports a write-back error once and marks the pages clean.
 func (s *Service) syncKnownHosts() error {
 	dirfd := int(s.d.f.Fd())
 	fd, err := s.fs.Openat(dirfd, knownHostsName, unix.O_RDONLY|unix.O_NONBLOCK, 0)

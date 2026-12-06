@@ -1055,7 +1055,9 @@ describe("test connection", () => {
     }));
     button(line("web1"), "Trust and connect")!.click();
     await settle();
-    expect(line("web1").textContent).toBe("The host's keys changed since the test; test again.");
+    expect(line("web1").textContent).toBe(
+      "These keys were pinned in the meantime; test again to connect.",
+    );
     expect(callsTo("POST", "/api/ssh/hosts/web1/check")).toEqual([]);
   });
 

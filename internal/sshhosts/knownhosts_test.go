@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"golang.org/x/sys/unix"
 )
 
 const handConfig = "Host borgcube\n  HostName 192.168.1.77\n  User root\n"
@@ -625,36 +623,61 @@ func TestTrustAppendSurvivesPowerLoss(t *testing.T) {
 	}
 }
 
-// failSyncFS is a crashFS whose first fsync fails with EIO, a delayed write-back error.
-type failSyncFS struct {
+// stopBeforeSyncFS is a crashFS on which marotte stops at its first fsync before syncing anything: the append stays
+// in the page cache, as after a process death, and every later call (the restarted process's) goes through.
+type stopBeforeSyncFS struct {
 	*crashFS
-	failed bool
+	stopped bool
 }
 
-func (f *failSyncFS) Fsync(fd int) error {
-	if !f.failed {
-		f.failed = true
-		return unix.EIO
+func (f *stopBeforeSyncFS) Fsync(fd int) error {
+	if !f.stopped {
+		f.stopped = true
+		return errCrash
 	}
 	return f.crashFS.Fsync(fd)
 }
 
-// TestTrustRetrySyncsVisiblePin trusts a host whose append is written but not synced, then retries: the retry finds
-// the key pinned and must make that pin durable before answering, so a power loss keeps it.
-func TestTrustRetrySyncsVisiblePin(t *testing.T) {
-	t.Parallel()
+// trustStoppedBeforeSync trusts a host on a Service that stops before its known_hosts sync, so the pin is visible but
+// unsynced, and returns the crashFS that records it.
+func trustStoppedBeforeSync(t *testing.T) (*Service, *crashFS, hostKeyFixture) {
+	t.Helper()
 	s, dir, fake := newScanService(t)
 	k := newHostKey(t, "ed25519")
 	scriptSSH(fake, resolvedAs("192.168.1.77", "2222"), nil)
 	scriptKeyscan(fake, "[192.168.1.77]:2222", k)
 	c := newCrashFS(t, dir)
-	s.fs = &failSyncFS{crashFS: c}
+	s.fs = &stopBeforeSyncFS{crashFS: c}
 	if _, err := s.trust(t.Context(), "borgcube", "[192.168.1.77]:2222", []string{k.fp}); err == nil {
-		t.Fatal("trust with a failing fsync answered success")
+		t.Fatal("trust stopped before its sync answered success")
 	}
+	return s, c, k
+}
+
+// TestTrustRetrySyncsVisiblePin retries a Trust that stopped before its sync: the retry finds the key pinned and must
+// make that pin durable before answering, so a power loss keeps it.
+func TestTrustRetrySyncsVisiblePin(t *testing.T) {
+	t.Parallel()
+	s, c, k := trustStoppedBeforeSync(t)
 	_, err := s.trust(t.Context(), "borgcube", "[192.168.1.77]:2222", []string{k.fp})
 	if sm, ok := errors.AsType[*stateMovedError](err); !ok || sm.Scan.State != ScanPinned {
 		t.Fatalf("retry = %v, want state_moved pinned", err)
+	}
+	tree := c.PowerLoss(func(int) bool { return false })
+	got, rerr := os.ReadFile(filepath.Join(tree, "known_hosts"))
+	if want := "[192.168.1.77]:2222 " + k.line + "\n"; rerr != nil || string(got) != want {
+		t.Errorf("known_hosts after a power loss = %q (%v), want %q", got, rerr, want)
+	}
+}
+
+// TestScanSyncsVisiblePin tests the connection again after a Trust that stopped before its sync, the client's retry:
+// Scan answers pinned, on which the client connects, so the pin must be durable first.
+func TestScanSyncsVisiblePin(t *testing.T) {
+	t.Parallel()
+	s, c, k := trustStoppedBeforeSync(t)
+	scan, err := s.scan(t.Context(), "borgcube")
+	if err != nil || scan.State != ScanPinned {
+		t.Fatalf("scan = %v, %v, want pinned", scan.State, err)
 	}
 	tree := c.PowerLoss(func(int) bool { return false })
 	got, rerr := os.ReadFile(filepath.Join(tree, "known_hosts"))

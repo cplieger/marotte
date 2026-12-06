@@ -301,11 +301,13 @@ type Refusal struct {
 	Ref string `json:"ref,omitempty"`
 	// Status is key_unusable's key status.
 	Status KeyStatus `json:"status,omitempty"`
-	// File is config_too_large's, remove_unverified's and config_unsupported's file.
+	// File is config_too_large's, remove_unverified's, config_unsupported's, config_unreadable's and
+	// config_changed_during_check's file.
 	File string `json:"file,omitempty"`
 	// Revision is host_moved's stored revision, empty when the alias is gone.
 	Revision string `json:"revision,omitempty"`
-	// Step is the last step an Include write refusal completed.
+	// Step is the last step an Include write refusal completed, or "published" when config_changed_during_check
+	// stopped a change already published.
 	Step string `json:"step,omitempty"`
 	// ConflictFile is the version of config an Include write refusal asks the person to compare.
 	ConflictFile string `json:"conflict_file,omitempty"`
@@ -315,22 +317,24 @@ type Refusal struct {
 	Mapping MappingState `json:"mapping,omitempty"`
 	// MappingDetail explains Mapping after race_stopped, as on SSHHost.
 	MappingDetail string `json:"mapping_detail,omitempty"`
-	Alias         string `json:"alias,omitempty"`
+	// Alias is config_unsupported's alias when one host's resolution, not the config tree, is the cause.
+	Alias string `json:"alias,omitempty"`
 	// Directive is config_unsupported's directive.
 	Directive string `json:"directive,omitempty"`
 	// Criterion is config_unsupported's Match criterion.
 	Criterion string `json:"criterion,omitempty"`
-	// Detail is config_unsupported's too_large or unresolved when the closure, not one directive, is the cause, and
-	// lookup_incomplete's reason.
+	// Detail is config_unsupported's reason (too_large, unresolved, depth, relative_path or personal_shared) and
+	// lookup_incomplete's.
 	Detail string `json:"detail,omitempty"`
 	// Source is lookup_incomplete's source.
-	Source      string `json:"source,omitempty"`
+	Source string `json:"source,omitempty"`
+	// HostPattern is target_moved's pattern, the host the alias names now.
 	HostPattern string `json:"host_pattern,omitempty"`
 	// UsedBy names the aliases blocking a host removal (jump_in_use).
 	UsedBy []string `json:"used_by,omitempty"`
 	// Surviving is every place a version of config an Include write refusal touched now lies.
 	Surviving []string `json:"surviving,omitempty"`
-	// Fields are overridden's fields.
+	// Fields are overridden's and config_mismatch's fields.
 	Fields []FieldError `json:"fields,omitempty"`
 	// Line is config_unsupported's line.
 	Line int `json:"line,omitempty"`

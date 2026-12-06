@@ -660,7 +660,10 @@ function scanLine(scan: SSHScan): TestState {
     case "new":
       return { kind: "new", scan };
     case "pinned":
-      return { kind: "said", line: "The host's keys changed since the test; test again." };
+      return {
+        kind: "said",
+        line: "These keys were pinned in the meantime; test again to connect.",
+      };
     case "changed":
       return { kind: "said", line: changedLine(scan.host_pattern) };
     case "revoked":

@@ -4734,11 +4734,17 @@ export interface SSHRefusal {
   ref?: string;
   /** Status is key_unusable's key status. */
   status?: SSHKeyStatus;
-  /** File is config_too_large's, remove_unverified's and config_unsupported's file. */
+  /**
+   * File is config_too_large's, remove_unverified's, config_unsupported's, config_unreadable's and
+   * config_changed_during_check's file.
+   */
   file?: string;
   /** Revision is host_moved's stored revision, empty when the alias is gone. */
   revision?: string;
-  /** Step is the last step an Include write refusal completed. */
+  /**
+   * Step is the last step an Include write refusal completed, or "published" when config_changed_during_check
+   * stopped a change already published.
+   */
   step?: string;
   /** ConflictFile is the version of config an Include write refusal asks the person to compare. */
   conflict_file?: string;
@@ -4748,24 +4754,26 @@ export interface SSHRefusal {
   mapping?: SSHMappingState;
   /** MappingDetail explains Mapping after race_stopped, as on SSHHost. */
   mapping_detail?: string;
+  /** Alias is config_unsupported's alias when one host's resolution, not the config tree, is the cause. */
   alias?: string;
   /** Directive is config_unsupported's directive. */
   directive?: string;
   /** Criterion is config_unsupported's Match criterion. */
   criterion?: string;
   /**
-   * Detail is config_unsupported's too_large or unresolved when the closure, not one directive, is the cause, and
-   * lookup_incomplete's reason.
+   * Detail is config_unsupported's reason (too_large, unresolved, depth, relative_path or personal_shared) and
+   * lookup_incomplete's.
    */
   detail?: string;
   /** Source is lookup_incomplete's source. */
   source?: string;
+  /** HostPattern is target_moved's pattern, the host the alias names now. */
   host_pattern?: string;
   /** UsedBy names the aliases blocking a host removal (jump_in_use). */
   used_by?: string[];
   /** Surviving is every place a version of config an Include write refusal touched now lies. */
   surviving?: string[];
-  /** Fields are overridden's fields. */
+  /** Fields are overridden's and config_mismatch's fields. */
   fields?: SSHFieldError[];
   /** Line is config_unsupported's line. */
   line?: number;
