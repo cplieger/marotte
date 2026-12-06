@@ -104,7 +104,7 @@ func TestConnectProjections_ReadConcurrentlyWithTheirOwnMutation(t *testing.T) {
 					return
 				default:
 				}
-				for _, id := range rt.coord.turns.busyChatIDs() {
+				for _, id := range busyIDs(rt.coord.turns) {
 					if !knownChat[id] {
 						select {
 						case badChat <- id:
@@ -141,7 +141,7 @@ func TestConnectProjections_ReadConcurrentlyWithTheirOwnMutation(t *testing.T) {
 
 	select {
 	case id := <-badChat:
-		t.Errorf("busyChatIDs reported chat %q, which no fixture minted", id)
+		t.Errorf("busyState listed chat %q, which no fixture minted", id)
 	default:
 	}
 	select {

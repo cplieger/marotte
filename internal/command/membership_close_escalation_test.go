@@ -372,7 +372,7 @@ type failingDeleteStore struct {
 
 var errDeleteRefused = errors.New("simulated chat file removal failure")
 
-func (*failingDeleteStore) Delete(context.Context, marotte.ChatID) ([]string, error) {
+func (*failingDeleteStore) Delete(context.Context, marotte.ChatID, marotte.RecordID) ([]string, error) {
 	return nil, errDeleteRefused
 }
 
@@ -418,11 +418,11 @@ type ctxCheckingStore struct {
 	*testsupport.InMemoryChatStore
 }
 
-func (s *ctxCheckingStore) Delete(ctx context.Context, id marotte.ChatID) ([]string, error) {
+func (s *ctxCheckingStore) Delete(ctx context.Context, id marotte.ChatID, record marotte.RecordID) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return s.InMemoryChatStore.Delete(ctx, id)
+	return s.InMemoryChatStore.Delete(ctx, id, record)
 }
 
 // cancelOnCommitTabs cancels the request context at the exact moment the tab
@@ -494,7 +494,7 @@ func TestCloseTab_RecordlessChatSkipped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if _, err := store.Delete(t.Context(), "c-ghost"); err != nil {
+	if _, err := testsupport.DeleteCurrent(t.Context(), store, "c-ghost"); err != nil {
 		t.Fatalf("remove the record: %v", err)
 	}
 	deletesBefore := 0

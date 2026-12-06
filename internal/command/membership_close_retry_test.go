@@ -1,6 +1,7 @@
 package command
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
@@ -8,10 +9,10 @@ import (
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// A second delete of the same chat before the first retry fires reaches closeTabsFor again (deleting a missing
-// record succeeds). It must join the pending retry: a second timer would clear the count the first one keeps and
-// start a fresh schedule, so a tab whose writes keep failing would be retried past the bound.
-func TestDeleteChatAndCloseTabs_ASecondDeleteJoinsThePendingRetry(t *testing.T) {
+// A second press of the same delete before the first retry fires names a record that is gone, so it is refused
+// with chat_not_found and schedules nothing: a second timer would clear the count the first one keeps and start a
+// fresh schedule, so a tab whose writes keep failing would be retried past the bound.
+func TestDeleteChatAndCloseTabs_ASecondDeleteLeavesOnePendingRetry(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	mem, flaky, _ := newFlakyMembership(t, store)
 	retries := make(chan func(), 4)
@@ -19,12 +20,14 @@ func TestDeleteChatAndCloseTabs_ASecondDeleteJoinsThePendingRetry(t *testing.T) 
 	opened := createChat(t, mem, "op-a")
 	chatID := marotte.ChatID(opened.Chat.ID)
 	flaky.openFails(0)
-	flaky.setFailCloses(4)
+	flaky.setFailCloses(2)
 
-	for _, op := range []string{"op-del-1", "op-del-2"} {
-		if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, op, nil); err != nil {
-			t.Fatalf("DeleteChatAndCloseTabs(%s) = %v", op, err)
-		}
+	press := pressAt(t.Context(), mem, chatID)
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del-1", nil, press); err != nil {
+		t.Fatalf("DeleteChatAndCloseTabs(op-del-1) = %v", err)
+	}
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del-2", nil, press); statusOf(err) != http.StatusConflict || reasonOf(err) != reasonChatGone {
+		t.Fatalf("DeleteChatAndCloseTabs(op-del-2) = %d %q (%v), want 409 %s", statusOf(err), reasonOf(err), err, reasonChatGone)
 	}
 
 	if n := len(retries); n != 1 {
@@ -54,7 +57,7 @@ func TestDeleteChatAndCloseTabs_ARetryThatClosesADescendantWakesRetention(t *tes
 	flaky.openFails(0)
 	flaky.setFailCloses(2)
 
-	if err := mem.DeleteChatAndCloseTabs(t.Context(), parentID, "op-del", nil); err != nil {
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), parentID, "op-del", nil, pressAt(t.Context(), mem, parentID)); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v", err)
 	}
 	if wakes != 0 {

@@ -232,7 +232,7 @@ func TestPurge_APassWithErrorsIsOneWarn(t *testing.T) {
 // over-retention chat.
 func TestPurgeScheduler_InitialEvaluationPurges(t *testing.T) {
 	purged := make(chan marotte.ChatID, 8)
-	svc, store := newPurgeTestService(t, func(id marotte.ChatID, _ []string) { purged <- id })
+	svc, store := newPurgeTestService(t, func(id marotte.ChatID, _ marotte.RecordID, _ []string) { purged <- id })
 	store.aged(t, "sched1", 48*time.Hour)
 
 	sched := NewPurgeScheduler(svc, func() time.Duration { return 24 * time.Hour })
@@ -247,7 +247,7 @@ func TestPurgeScheduler_InitialEvaluationPurges(t *testing.T) {
 // TestPurgeScheduler_ReArmsAndProcessesSecondTrigger verifies the loop keeps processing triggers after the first pass.
 func TestPurgeScheduler_ReArmsAndProcessesSecondTrigger(t *testing.T) {
 	purged := make(chan marotte.ChatID, 8)
-	svc, store := newPurgeTestService(t, func(id marotte.ChatID, _ []string) { purged <- id })
+	svc, store := newPurgeTestService(t, func(id marotte.ChatID, _ marotte.RecordID, _ []string) { purged <- id })
 	store.aged(t, "first", 48*time.Hour)
 
 	sched := NewPurgeScheduler(svc, func() time.Duration { return 24 * time.Hour })
@@ -268,7 +268,7 @@ func TestPurgeScheduler_ReArmsAndProcessesSecondTrigger(t *testing.T) {
 // TestPurgeScheduler_ZeroRetentionSkipsPurge verifies a retention of 0 ("keep forever") disables purging entirely.
 func TestPurgeScheduler_ZeroRetentionSkipsPurge(t *testing.T) {
 	purged := make(chan marotte.ChatID, 8)
-	svc, store := newPurgeTestService(t, func(id marotte.ChatID, _ []string) { purged <- id })
+	svc, store := newPurgeTestService(t, func(id marotte.ChatID, _ marotte.RecordID, _ []string) { purged <- id })
 	chatPath := store.aged(t, "keepforever", 9000*time.Hour)
 
 	sched := NewPurgeScheduler(svc, func() time.Duration { return 0 })
@@ -500,7 +500,7 @@ func TestPurgeScheduler_CapsTheArmedWait(t *testing.T) {
 // hour), so the end of the last keep reason must Trigger a pass or the chat outlives its window by up to that hour.
 func TestPurgeScheduler_ATriggerEndsTheIdleBackOff(t *testing.T) {
 	purged := make(chan marotte.ChatID, 8)
-	svc, store := newPurgeTestService(t, func(id marotte.ChatID, _ []string) { purged <- id })
+	svc, store := newPurgeTestService(t, func(id marotte.ChatID, _ marotte.RecordID, _ []string) { purged <- id })
 	old := time.Now().Add(-500 * time.Hour)
 	pinned := store.set(t, "pinned", fakeChat{lastUse: old, keptBy: KeptByTab})
 
@@ -596,7 +596,7 @@ func TestMergePurgeResults_SumsCountsAndKeepsTheEarlierDeadline(t *testing.T) {
 func TestPurgeScheduler_ExportsItsDeadlineAndLastSuccess(t *testing.T) {
 	const deadline = "marotte_retention_deadline_timestamp_seconds"
 	const success = "marotte_retention_last_success_timestamp_seconds"
-	svc, _ := newPurgeTestService(t, func(marotte.ChatID, []string) {})
+	svc, _ := newPurgeTestService(t, nil)
 	errs := 0
 	sched := NewPurgeScheduler(svc, func() time.Duration { return 0 },
 		func(context.Context) PurgeResult { return PurgeResult{Errors: errs} })

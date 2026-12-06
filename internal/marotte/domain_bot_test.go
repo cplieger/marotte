@@ -104,11 +104,15 @@ func TestChatHeader_StatesTheBotsState(t *testing.T) {
 	}
 }
 
-// TestChatHeader_CarriesNoBotText pins that the goal and the steering stay off the header: every boot reads the
-// whole list, and the Bot's page reads its text on its own route.
+// TestChatHeader_CarriesNoBotText pins that the goal's later lines and the steering stay off the header: every boot
+// reads the whole list, and the Bot's page reads its text on its own route. The goal's first line is GoalLine's.
 func TestChatHeader_CarriesNoBotText(t *testing.T) {
-	bot := Bot{Goal: "goal-text-marker", Steering: "steering-text-marker", StartedAt: 1}
-	raw, err := json.Marshal((&Chat{ID: "c1", Bot: &bot}).Header())
+	bot := Bot{Goal: "Watch releases.\ngoal-text-marker", Steering: "steering-text-marker", StartedAt: 1}
+	h := (&Chat{ID: "c1", Bot: &bot}).Header()
+	if got, want := h.Bot.Goal, GoalLine(bot.Goal); got != want {
+		t.Errorf("Header().Bot.Goal = %q, want GoalLine(goal) %q", got, want)
+	}
+	raw, err := json.Marshal(h)
 	if err != nil {
 		t.Fatalf("marshal header: %v", err)
 	}

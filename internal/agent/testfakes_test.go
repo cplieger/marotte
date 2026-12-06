@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -1153,7 +1154,7 @@ func (r storeRelay) Broadcast(ctx context.Context, e marotte.ServerEvent) {
 // wire hands the store the runtime seams the composition root wires after New.
 func (s *testChatStore) wire(h *Runtime) {
 	s.runtime.Store(h)
-	chat.WithLiveTurn(h.TurnLive)(s.Store)
+	chat.WithLiveTurn(h.TurnLiveAt)(s.Store)
 	chat.WithOpenTurns(h.OpenTurns)(s.Store)
 }
 
@@ -1179,11 +1180,18 @@ func (s *testChatStore) Mutate(ctx context.Context, id marotte.ChatID, mutate fu
 	return version, err
 }
 
-func (s *testChatStore) DeleteIf(ctx context.Context, id marotte.ChatID, doomed func(*marotte.Chat) bool) ([]string, bool, error) {
+func (s *testChatStore) DeleteIf(ctx context.Context, id marotte.ChatID, record marotte.RecordID, doomed func(*marotte.Chat) bool) ([]string, bool, error) {
 	if hook := s.beforeDeleteIf.Load(); hook != nil {
 		(*hook)(id)
 	}
-	return s.Store.DeleteIf(ctx, id, doomed)
+	return s.Store.DeleteIf(ctx, id, record, doomed)
+}
+
+func (s *testChatStore) DeleteDoomed(ctx context.Context, sample chat.DoomedSample, doomed func(*marotte.Chat) bool) (chat.DoomedOutcome, []string, error) {
+	if hook := s.beforeDeleteIf.Load(); hook != nil {
+		(*hook)(sample.Chat)
+	}
+	return s.Store.DeleteDoomed(ctx, sample, doomed)
 }
 
 // seed writes a header for id through Mutate, staging a chat before the runtime touches it.
@@ -1213,4 +1221,30 @@ func waitFor(t *testing.T, cond func() bool) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// deleteCmd is the delete_chat a page sends for whatever record holds id now (pressAt).
+func deleteCmd(t *testing.T, h *Runtime, id marotte.ChatID) marotte.ClientCommand {
+	t.Helper()
+	c := pressAt(t.Context(), h.chatStore.(*testChatStore), id)
+	if c.Record == "" {
+		t.Fatalf("Setup: no record holds %s to delete", id)
+	}
+	body, err := json.Marshal(map[string]any{"record": c.Record, "bot": c.Bot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return marotte.ClientCommand{Type: marotte.CmdDeleteChat, ChatID: id, Payload: body}
+}
+
+// pressAt is the check a delete press makes of whatever record holds id now: its identity and its kind.
+func pressAt(ctx context.Context, chats interface {
+	Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error)
+}, id marotte.ChatID,
+) command.DeleteCheck {
+	c, found, err := chats.Lookup(ctx, id)
+	if err != nil || !found {
+		return command.DeleteCheck{}
+	}
+	return command.DeleteCheck{Record: c.Record, Bot: c.Bot != nil}
 }

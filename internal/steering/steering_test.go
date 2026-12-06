@@ -18,6 +18,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func TestWriteTools(t *testing.T) {
@@ -251,7 +252,7 @@ func TestWriteForges_PerProviderFields(t *testing.T) {
 // snapshots, the workDir scan, and the write of ~/.kiro/steering/environment.md.
 func TestGenerate_WritesCompleteSteeringFile(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	workDir := t.TempDir()
 	configDir := t.TempDir()
 
@@ -372,7 +373,7 @@ func TestChatDocs_CarriesTheChatSections(t *testing.T) {
 // split exists to exclude.
 func TestChatDocs_WritesNothing(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()}).ChatDocs(t.Context())
 	entries, err := os.ReadDir(filepath.Join(home, ".kiro", "steering"))
 	if err == nil && len(entries) > 0 {
@@ -385,7 +386,7 @@ func TestChatDocs_WritesNothing(t *testing.T) {
 // absent (the generator has no reason to emit an empty section).
 func TestGenerate_NoMCPSnapshotOmitsSection(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	workDir := t.TempDir()
 	configDir := t.TempDir()
 
@@ -404,7 +405,7 @@ func TestGenerate_NoMCPSnapshotOmitsSection(t *testing.T) {
 // header with nothing under it is noise.
 func TestGenerate_EmptyMCPSnapshotOmitsSection(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	workDir := t.TempDir()
 	configDir := t.TempDir()
 
@@ -475,7 +476,7 @@ func TestChatDocs_GitPanelFollowsTheForgeSnapshot(t *testing.T) {
 // far-past mtime is stamped first so coarse mtime granularity cannot hide a rewrite.
 func TestGenerate_IdempotentSkipsRewrite(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	workDir := t.TempDir()
 	configDir := t.TempDir()
 
@@ -526,7 +527,7 @@ func TestGenerate_LogsWroteOnSuccess(t *testing.T) {
 // it fails if the locking is weakened, and the file must be one coherent document.
 func TestGenerate_ConcurrentCallsSerialise(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	workDir := t.TempDir()
 	configDir := t.TempDir()
 
@@ -565,7 +566,7 @@ func TestGenerate_ConcurrentCallsSerialise(t *testing.T) {
 
 func TestGenerate_AnOlderGenerationNeverOverwritesANewerOne(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	g := New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir()})
 	entered, release := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
@@ -609,7 +610,7 @@ func TestGenerate_AnOlderGenerationNeverOverwritesANewerOne(t *testing.T) {
 
 func TestGenerate_ACancelledContextRunsNoSnapshot(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	g := New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir()})
 	var calls atomic.Int32
 	g.SetMCPSnapshot(func() MCPSnapshot { calls.Add(1); return MCPSnapshot{} })
@@ -658,7 +659,7 @@ func (c *cancelAfterChecks) Done() <-chan struct{} { return c.done }
 // An unchanged file skips the write, so only the check after the render returns the ctx's error.
 func TestGenerate_CancelledDuringItsRenderReturnsTheCtxError(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	g := New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir()})
 	if err := g.Generate(t.Context()); err != nil {
 		t.Fatal(err)
@@ -682,7 +683,7 @@ func TestGenerate_CancelledDuringItsRenderReturnsTheCtxError(t *testing.T) {
 
 func TestGenerate_ReturnsAFailedWriteWhileItsCtxIsLive(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	var buf bytes.Buffer
 	capture.SwapDefault(t, slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	mustWriteFile(t, filepath.Join(home, ".kiro"), "not a folder")
@@ -719,7 +720,7 @@ func (c *cancelAfterTheWritesCheck) Err() error {
 
 func TestGenerate_ReturnsAFailedWriteThatRacesACancel(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	mustWriteFile(t, filepath.Join(home, ".kiro"), "not a folder")
 	g := New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir()})
 	ctx := &cancelAfterTheWritesCheck{Context: t.Context()}
@@ -736,7 +737,7 @@ func TestGenerate_ReturnsAFailedWriteThatRacesACancel(t *testing.T) {
 
 func TestCustomPath_UsesHome(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	g := New(Config{WorkDir: "/some/work", ConfigDir: "/some/config", ToolsDir: "/some/config/tools"})
 	got := g.CustomPath()
 	want := filepath.Join(home, ".kiro", "steering", "custom.md")
@@ -746,8 +747,8 @@ func TestCustomPath_UsesHome(t *testing.T) {
 }
 
 func TestCustomPath_HomeUnsetFallback(t *testing.T) {
-	t.Setenv("HOME", "")
-	t.Setenv("KIRO_HOME", "")
+	testhome.SetVar(t, "HOME", "")
+	testhome.SetVar(t, "KIRO_HOME", "")
 	os.Unsetenv("HOME")
 	os.Unsetenv("KIRO_HOME")
 	g := New(Config{WorkDir: "/some/work", ConfigDir: "/some/config", ToolsDir: "/some/config/tools"})

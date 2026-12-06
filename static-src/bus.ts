@@ -47,6 +47,7 @@ import type {
   EntrySealedPayload,
   EntryAppendedPayload,
   TurnClosedPayload,
+  TurnIdlePayload,
   ToolProgressPayload,
   CodeReferencesPayload,
   PolicyErrorPayload,
@@ -84,6 +85,7 @@ export interface SSEPayloads {
   readonly entry_sealed: EntrySealedPayload;
   readonly entry_appended: EntryAppendedPayload;
   readonly turn_closed: TurnClosedPayload;
+  readonly turn_idle: TurnIdlePayload;
   readonly tool_progress: ToolProgressPayload;
   readonly code_references: CodeReferencesPayload;
   // One event: the steer reached KAS's buffer. Read or dropped is the `steer` entry's `state`.
@@ -261,6 +263,10 @@ export const BUS_RECONCILE = "transport:reconcile" as const;
  * are undermined, so it nudges the active view.
  */
 export const BUS_PAGE_RESUMED = "transport:resumed" as const;
+
+/** A gap in this tab's own frame delivery (`sse-adapter.ts` `onLifecycle`): a statement about a chat's own turn
+ *  stamped before `at` can be stale (`turn-liveness.ts`). */
+export const BUS_FRAME_GAP = "transport:gap" as const;
 export const BUS_KEYS_ESCAPE = "keys:escape" as const;
 /**
  * A workflow run appeared or ended, so run lists are stale. On the bus so the run handler
@@ -317,6 +323,7 @@ export const BUS_FILES_REVEAL = "files:reveal" as const;
 /** Payload shape per bus event. Events with no payload use `undefined`. */
 interface BusPayloads {
   readonly [BUS_RECONCILE]: { readonly cause: string; readonly signal: AbortSignal };
+  readonly [BUS_FRAME_GAP]: { readonly at: number };
   readonly [BUS_PAGE_RESUMED]: undefined;
   readonly [BUS_KEYS_ESCAPE]: undefined;
   readonly [BUS_RUNS_CHANGED]: undefined;

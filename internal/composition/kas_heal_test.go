@@ -11,12 +11,13 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/mcp"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func TestKASHealLoop_HealsADriftedFileOnItsTick(t *testing.T) {
 	captureClaimLogs(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	kasFile := filepath.Join(home, ".kiro", "settings", "mcp.json")
 	configDir := t.TempDir()
 

@@ -14,6 +14,20 @@ type FileChange struct {
 	IsNewFile    bool `json:"is_new_file,omitempty"`
 }
 
+// LiveRev orders the server's liveness decisions about one chat: N rises at every decision, and only revisions of
+// one Epoch (one process) compare.
+type LiveRev struct {
+	Epoch string `json:"epoch"`
+	N     uint64 `json:"n"`
+}
+
+// BusyChat is one chat the handshake states, with the revision of its last liveness decision.
+type BusyChat struct {
+	Chat    ChatID  `json:"chat"`
+	LiveRev LiveRev `json:"live_rev"`
+	Live    bool    `json:"live"`
+}
+
 // ConnectedPayload is the payload for type="connected", the SSE handshake. Floor is the
 // oldest event ID still in the replay ring, Head the newest; a client whose last-seen id
 // is below Floor missed events and must refetch authoritative state.
@@ -34,11 +48,13 @@ type ConnectedPayload struct {
 	// to detect a gap, and a v3 client gets the same facts from the library's hello.
 	Floor *uint64 `json:"floor,omitempty"`
 	Head  *uint64 `json:"head,omitempty"`
-	// BusyChats is every chat with a turn of its OWN in flight at connect (an open non-step turn,
-	// or an admitted prompt not minted yet), and a NEGATIVE statement about every chat it omits:
-	// nothing else tells a client a turn died with the previous process. Capped at maxBusyChats,
-	// with overflow reported through BusyStated, never truncated.
-	BusyChats []ChatID `json:"busy_chats,omitempty"`
+	// Busy lists, each at its revision, every chat with a turn of its OWN in flight at connect (an open non-step
+	// turn, or an admitted prompt not minted yet) and every chat whose liveness changed after BusyRev was read. A
+	// chat it omits is idle at BusyRev: nothing else tells a client a turn died with the previous process. Capped at
+	// maxBusyChats, with overflow reported through BusyStated, never truncated.
+	Busy []BusyChat `json:"busy,omitempty"`
+	// BusyRev is the revision counter the handshake read before its walk, stated even when Busy is withheld.
+	BusyRev LiveRev `json:"busy_rev"`
 	// LiveRuns is every run marotte's lease registry says is in flight, the same
 	// projection GET /api/runs/live serves. Here because every connect wants it and the
 	// client's own fetch was three serialized round trips behind whoami; costs no KAS
@@ -47,7 +63,7 @@ type ConnectedPayload struct {
 	// Emitted for a topic-filtered connect too: the inventory is workspace-global, so
 	// there is nothing to scope. CAPPED at maxConnectLiveRuns — see LiveRunsStated.
 	LiveRuns []LiveRun `json:"live_runs,omitempty"`
-	// BusyStated says whether BusyChats is the COMPLETE set, and it is the ONE flag two
+	// BusyStated says whether Busy is the COMPLETE set, and it is the ONE flag two
 	// conditions clear: a topic-filtered connect (the list is scoped) and an over-cap
 	// workspace (the list is withheld). No omitempty, so wiregen emits a REQUIRED field
 	// and an absent marker can never read as "stated": a withheld list is withheld
@@ -675,6 +691,12 @@ type TerminalCreatedPayload struct {
 // ModeChangedPayload is the payload for type="mode_changed".
 type ModeChangedPayload struct {
 	ModeID string `json:"mode_id"`
+}
+
+// TurnIdlePayload is the payload for type="turn_idle"; the envelope's chat id names the chat. LiveRev is the
+// revision of the transition that left the chat idle.
+type TurnIdlePayload struct {
+	LiveRev LiveRev `json:"live_rev"`
 }
 
 // ChatDeletedPayload is the payload for type="chat_deleted".

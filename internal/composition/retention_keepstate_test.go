@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // seamCell is one scenario over one or more boots of the composed stores. Each cell names the chats it builds;
@@ -91,7 +92,7 @@ func TestRetention_KeepState(t *testing.T) {
 			b1.create(t, "c-2", sess("c-2"))
 			b1.closeTab(t, "c-1")
 			b1.closeTab(t, "c-2")
-			if code, body := b1.cmd(t, marotte.CmdDeleteChat, "c-1", nil); code != http.StatusOK {
+			if code, body := b1.cmd(t, marotte.CmdDeleteChat, "c-1", b1.press(t, "c-1")); code != http.StatusOK {
 				t.Fatalf("delete_chat c-1 = %d %v", code, body)
 			}
 			if got := b1.tabs.Recent(); len(got) != 1 || got[0].Ref != "c-2" {
@@ -111,7 +112,7 @@ func TestRetention_KeepState(t *testing.T) {
 			b1.create(t, "c-1", sess("c-1"))
 			b1.closeTab(t, "c-1")
 			// A record gone with its entry left is what a Forget whose write failed leaves.
-			if _, err := b1.chats.Delete(t.Context(), "c-1"); err != nil {
+			if _, err := testsupport.DeleteCurrent(t.Context(), b1.chats, "c-1"); err != nil {
 				t.Fatalf("Setup: remove c-1's record: %v", err)
 			}
 			if got := b1.tabs.Recent(); len(got) != 1 || got[0].Ref != "c-1" {
@@ -339,7 +340,7 @@ func TestRetention_KeepState(t *testing.T) {
 					_, _ = b.h.Membership().OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: id}, "")
 				})
 				wg.Go(func() {
-					_, _ = b.chats.PurgeIdle(t.Context(), marotte.ChatID(id), time.Now().Add(-seamRetentionDays*24*time.Hour))
+					_, _ = b.chats.PurgeIdle(t.Context(), marotte.ChatID(id), testsupport.RecordAt(t.Context(), b.chats, marotte.ChatID(id)), time.Now().Add(-seamRetentionDays*24*time.Hour))
 				})
 				wg.Wait()
 				b.chats.EndTeardown(marotte.ChatID(id), nil)
@@ -469,7 +470,7 @@ func TestRetention_KeepState(t *testing.T) {
 			if code, body := b.openTab(t, marotte.TabKindRun, "wf_r", parent); code != http.StatusOK {
 				t.Fatalf("Setup: nest the run tab = %d %v", code, body)
 			}
-			if code, body := b.cmd(t, marotte.CmdDeleteChat, "c-p", nil); code != http.StatusOK {
+			if code, body := b.cmd(t, marotte.CmdDeleteChat, "c-p", b.press(t, "c-p")); code != http.StatusOK {
 				t.Fatalf("delete_chat c-p = %d %v", code, body)
 			}
 			b.waitKey(t, "c-f", marotte.KeyTab, false)

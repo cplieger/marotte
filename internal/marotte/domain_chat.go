@@ -511,10 +511,14 @@ type OutputStyle struct {
 // Chat is the persisted chat header, <dir>/<id>/chat.json; the transcript is the
 // entry log beside it.
 type Chat struct {
-	Name          string `json:"name"`
-	Model         string `json:"model,omitempty"`
-	ACPSessionID  string `json:"acp_session_id,omitempty"`
-	CurrentModeID string `json:"current_mode_id,omitempty"`
+	// Record is this record's identity, minted at creation and kept by every write (chat.Store.Mutate): a record made
+	// later at a deleted id has another, so a destructive operation names the record it acts on. The store gives a
+	// header written before it existed one on its first read (chat.Store.load), so no served row carries "".
+	Record        RecordID `json:"record,omitempty"`
+	Name          string   `json:"name"`
+	Model         string   `json:"model,omitempty"`
+	ACPSessionID  string   `json:"acp_session_id,omitempty"`
+	CurrentModeID string   `json:"current_mode_id,omitempty"`
 	// Effort is the chat's uncapped effort preference for Model: a pick, its first session's seed,
 	// or a level a session reported; a model switch carries it when the new model offers it. Every
 	// session door sends it, capped while thinking is off, so turning thinking on restores it. A
@@ -797,6 +801,7 @@ func (c *Chat) Header() ChatHeader {
 		Usage:               c.Usage,
 		CreatedAt:           c.CreatedAt,
 		UpdatedAt:           c.UpdatedAt,
+		Record:              c.Record,
 		TurnCount:           c.TurnCount,
 		PendingModel:        c.PendingModel,
 		PendingEffort:       c.PendingEffort,
@@ -907,10 +912,12 @@ func CapEffortForThinkingOff(level string, levels []SessionEffortLevel) string {
 
 // ChatHeader is the metadata-only view of a Chat; field order is fieldalignment's.
 type ChatHeader struct {
-	Name          string `json:"name"`
-	Model         string `json:"model,omitempty"`
-	ACPSessionID  string `json:"acp_session_id,omitempty"`
-	CurrentModeID string `json:"current_mode_id,omitempty"`
+	// Record mirrors Chat's, so History names a record from the list alone.
+	Record        RecordID `json:"record,omitempty"`
+	Name          string   `json:"name"`
+	Model         string   `json:"model,omitempty"`
+	ACPSessionID  string   `json:"acp_session_id,omitempty"`
+	CurrentModeID string   `json:"current_mode_id,omitempty"`
 	// Effort mirrors Chat's: the header is the only projection reaching every chat,
 	// and the effort control reads the ACTIVE chat's.
 	Effort string `json:"effort,omitempty"`
@@ -961,9 +968,11 @@ func (h *ChatHeader) SessionChain() []string {
 // ResumableSession is one stored KAS session the previous-session picker offers (GET
 // /api/sessions). Field order is fieldalignment's.
 type ResumableSession struct {
-	SessionID string `json:"session_id"`
-	Title     string `json:"title"`
-	AgentMode string `json:"agent_mode,omitempty"`
+	// Record is the row's Chat.Record, which a delete from History names.
+	Record    RecordID `json:"record,omitempty"`
+	SessionID string   `json:"session_id"`
+	Title     string   `json:"title"`
+	AgentMode string   `json:"agent_mode,omitempty"`
 	// Status is KAS's own session status: idle | failed | waiting_on_user.
 	Status string `json:"status,omitempty"`
 	// Description is the agent's self-declared focus, present on a minority of rows.

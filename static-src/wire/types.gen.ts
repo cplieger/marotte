@@ -427,7 +427,7 @@ export interface BotEngine {
   ceiling_until?: number;
 }
 
-/** BotMemoryStat is the memory file's size and last write, both 0 before the file exists. */
+/** BotMemoryStat is the memory file's size and last write. */
 export interface BotMemoryStat {
   bytes: number;
   /** UpdatedAt is the file's modification time in unix ms. */
@@ -452,11 +452,19 @@ export interface BotSaveAnswer {
   version: number;
 }
 
-/** BotSetup is GET /api/bots/{id}: what the Bot's setup shows, read from its record. Field order is fieldalignment's. */
+/** BotSetup is GET /api/bots/{id}/setup: what the Bot's setup shows, read from its record. Field order is fieldalignment's. */
 export interface BotSetup {
   bot: Bot | null;
-  /** Memory describes the memory file; nil while memory is off. */
-  memory?: BotMemoryStat;
+  /**
+   * Record is Chat.Record, which a delete names so it removes only the record its confirm read
+   * (CloseTabCommand.Record).
+   */
+  record: string;
+  /**
+   * MemoryFile is the memory file's size and last write whenever the file exists, an empty one included, whatever
+   * Bot.Memory (the switch) says; absent when there is no file.
+   */
+  memory_file?: BotMemoryStat;
   name: string;
   /** Model and Effort are Chat.NextModel and Chat.NextEffort, the pick a bot_save sending them back leaves as it is. */
   model: string;
@@ -473,6 +481,8 @@ export interface BotSetup {
  */
 export interface BotSummary {
   state: BotState;
+  /** Goal is GoalLine of the Bot's goal; absent when that is empty. */
+  goal?: string;
   /** NextRule names the rule of NextAt, NextTimedRule of NextTimedAt, IdleRule of IdleMinutes. */
   next_rule?: string;
   next_timed_rule?: string;
@@ -490,6 +500,13 @@ export interface BotSummary {
   /** Rules counts the enabled rules. */
   rules: number;
   rules_version: number;
+}
+
+/** BusyChat is one chat the handshake states, with the revision of its last liveness decision. */
+export interface BusyChat {
+  chat: string;
+  live_rev: LiveRev;
+  live: boolean;
 }
 
 /** ByLeaf is true when the evaluated event came from one of Triggers. It only leads a branch of the flow. */
@@ -584,6 +601,8 @@ export interface ChatDeletedPayload {
 
 /** ChatHeader is the metadata-only view of a Chat; field order is fieldalignment's. */
 export interface ChatHeader {
+  /** Record mirrors Chat's, so History names a record from the list alone. */
+  record?: string;
   name: string;
   model?: string;
   acp_session_id?: string;
@@ -880,12 +899,14 @@ export interface ConnectedPayload {
   floor?: number;
   head?: number;
   /**
-   * BusyChats is every chat with a turn of its OWN in flight at connect (an open non-step turn,
-   * or an admitted prompt not minted yet), and a NEGATIVE statement about every chat it omits:
-   * nothing else tells a client a turn died with the previous process. Capped at maxBusyChats,
-   * with overflow reported through BusyStated, never truncated.
+   * Busy lists, each at its revision, every chat with a turn of its OWN in flight at connect (an open non-step
+   * turn, or an admitted prompt not minted yet) and every chat whose liveness changed after BusyRev was read. A
+   * chat it omits is idle at BusyRev: nothing else tells a client a turn died with the previous process. Capped at
+   * maxBusyChats, with overflow reported through BusyStated, never truncated.
    */
-  busy_chats?: string[];
+  busy?: BusyChat[];
+  /** BusyRev is the revision counter the handshake read before its walk, stated even when Busy is withheld. */
+  busy_rev: LiveRev;
   /**
    * LiveRuns is every run marotte's lease registry says is in flight, the same
    * projection GET /api/runs/live serves. Here because every connect wants it and the
@@ -897,7 +918,7 @@ export interface ConnectedPayload {
    */
   live_runs?: LiveRun[];
   /**
-   * BusyStated says whether BusyChats is the COMPLETE set, and it is the ONE flag two
+   * BusyStated says whether Busy is the COMPLETE set, and it is the ONE flag two
    * conditions clear: a topic-filtered connect (the list is scoped) and an over-cap
    * workspace (the list is withheld). No omitempty, so wiregen emits a REQUIRED field
    * and an absent marker can never read as "stated": a withheld list is withheld
@@ -2661,6 +2682,15 @@ export interface LastRanLeaf {
 }
 
 /**
+ * LiveRev orders the server's liveness decisions about one chat: N rises at every decision, and only revisions of
+ * one Epoch (one process) compare.
+ */
+export interface LiveRev {
+  epoch: string;
+  n: number;
+}
+
+/**
  * LiveRun is one row of GET /api/runs/live: a run marotte's own lease registry says
  * is in flight, named with the chat whose agent launched it. ChatID is empty exactly
  * for a parentless run. Executing is a FIELD rather than a filter applied here because
@@ -3558,6 +3588,8 @@ export interface RecentClose {
    * holds no header for a chat it just closed, so the row draws this.
    */
   name: string;
+  /** Record is the closed chat's Chat.Record at the close, which a Delete from the row names. */
+  record: string;
   closed_at: number;
   /** Pinned is the closed tab's flag; a top-level reopen restores it. */
   pinned?: boolean;
@@ -3802,6 +3834,8 @@ export interface RepoSuccessor {
  * /api/sessions). Field order is fieldalignment's.
  */
 export interface ResumableSession {
+  /** Record is the row's Chat.Record, which a delete from History names. */
+  record?: string;
   session_id: string;
   title: string;
   agent_mode?: string;
@@ -5852,10 +5886,20 @@ export interface TurnFirstOutput {
 }
 
 /**
+ * TurnIdlePayload is the payload for type="turn_idle"; the envelope's chat id names the chat. LiveRev is the
+ * revision of the transition that left the chat idle.
+ */
+export interface TurnIdlePayload {
+  live_rev: LiveRev;
+}
+
+/**
  * TurnOpenedPayload is the payload for type="turn_opened": the turn_open entry as
  * appended, the first frame of every turn.
  */
 export interface TurnOpenedPayload {
+  /** LiveRev is the revision the registry's open minted; nil on a carrier only the log opened (a rewind's). */
+  live_rev?: LiveRev;
   workflow_id?: string;
   entry: Entry;
 }

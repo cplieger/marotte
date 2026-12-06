@@ -87,7 +87,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.RunEntryView](),
 	wiregen.TypeRef[marotte.RunView](),
 	wiregen.TypeRef[marotte.BotSummary](),
-	// GET /api/bots/{id} and /memory. No `Payload` suffix, so the SSE-binding test exempts them.
+	// GET /api/bots/{id}/setup and /memory. No `Payload` suffix, so the SSE-binding test exempts them.
 	wiregen.TypeRef[marotte.Bot](),
 	wiregen.TypeRef[marotte.BotSaveAnswer](),
 	wiregen.TypeRef[marotte.BotMemoryStat](),
@@ -140,6 +140,8 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.BackgroundJob](),
 	wiregen.TypeRef[marotte.BackgroundJobEnd](),
 	wiregen.TypeRef[marotte.EntryJobEnded](),
+	wiregen.TypeRef[marotte.LiveRev](),
+	wiregen.TypeRef[marotte.BusyChat](),
 	wiregen.TypeRef[marotte.ConnectedPayload](),
 	wiregen.TypeRef[marotte.SubjectStamp](),
 	wiregen.TypeRef[marotte.PendingSnapshotPayload](),
@@ -152,6 +154,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.EntryAppendedPayload](),
 	wiregen.TypeRef[marotte.ToolProgressPayload](),
 	wiregen.TypeRef[marotte.TurnClosedPayload](),
+	wiregen.TypeRef[marotte.TurnIdlePayload](),
 	wiregen.TypeRef[marotte.SteerQueuedPayload](),
 	wiregen.TypeRef[marotte.TangentMergedPayload](),
 	wiregen.TypeRef[marotte.SettingsUpdatedPayload](),
@@ -639,6 +642,7 @@ var wireEvents = []wiregen.Event{
 	{Name: "entry_appended", Data: wiregen.TypeRef[marotte.EntryAppendedPayload]()},
 	{Name: "tool_progress", Data: wiregen.TypeRef[marotte.ToolProgressPayload]()},
 	{Name: "turn_closed", Data: wiregen.TypeRef[marotte.TurnClosedPayload]()},
+	{Name: "turn_idle", Data: wiregen.TypeRef[marotte.TurnIdlePayload]()},
 	{Name: "tabs_changed", Data: wiregen.TypeRef[marotte.TabsChangedPayload]()},
 	{Name: "spec_changed", Data: wiregen.TypeRef[marotte.SpecChangedPayload]()},
 	{Name: "files_changed", Data: wiregen.TypeRef[marotte.FilesChangedPayload]()},

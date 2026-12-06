@@ -21,11 +21,6 @@ import (
 // crashEnv names the op a crash test's child process dies after; TestMain hands it to crashAt.
 const crashEnv = "MAROTTE_TEST_CRASH_AT"
 
-func TestMain(m *testing.M) {
-	crashAt = os.Getenv(crashEnv)
-	os.Exit(m.Run())
-}
-
 func openTestRoot(t *testing.T, path string, kind dirKind) *dirHandle {
 	t.Helper()
 	d, err := openRoot(path, kind)

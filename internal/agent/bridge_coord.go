@@ -1348,10 +1348,15 @@ func (bc *bridgeCoordinator) bridgeFor(chatID marotte.ChatID) *sharedBridge {
 	return bc.bridge.mgr.get(chatID)
 }
 
-// TurnLive reports whether the reader must treat the chat as running: its own turn, an
-// admitted prompt awaiting its bracket, or a held slot (chat.WithLiveTurn).
-func (rt *Runtime) TurnLive(chatID marotte.ChatID) bool {
+// turnLive reports whether the reader must treat the chat as running: its own turn, an admitted prompt awaiting its
+// bracket, or a held slot.
+func (rt *Runtime) turnLive(chatID marotte.ChatID) bool {
 	return rt.coord.turns.live(chatID)
+}
+
+// TurnLiveAt is turnLive with the liveness revision it answers at, for the transcript GET (chat.WithLiveTurn).
+func (rt *Runtime) TurnLiveAt(chatID marotte.ChatID) (bool, marotte.LiveRev) {
+	return rt.coord.turns.liveAt(chatID)
 }
 
 // OpenTurns returns the chat's open turns with their coalescing lane entries, for the GET (chat.WithOpenTurns).

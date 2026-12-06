@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/securityprofile"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func reopenFixture(t *testing.T, opts ...Option) (h *Runtime, configDir string) {
@@ -546,7 +547,7 @@ func presetPolicy(br *fakeBridge) {
 
 func TestCustomize_CopiesTheProfileAHandEditPicked(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	h, configDir := reopenFixtureWith(t, presetPolicy)
 	fakeSourceOf(t, h).setObserver(func() engineSession {
 		b := newFakeBridge()

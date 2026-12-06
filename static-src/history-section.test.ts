@@ -9,7 +9,8 @@ import { settingsPayload } from "./__test-helpers__/settings.js";
 import { makeSession } from "./__test-helpers__/model.js";
 import type { Signal } from "@cplieger/reactive";
 import type { Session } from "./types.js";
-import type { ChatHeader, RecentClose } from "./wire/types.gen.js";
+import type { BotSetup, ChatHeader, RecentClose } from "./wire/types.gen.js";
+import { BOT_RECORD, botSetup } from "./__test-helpers__/bot-setup.js";
 import type * as Router from "./router.js";
 import type * as History from "./history.js";
 import type * as Store from "./store.js";
@@ -111,7 +112,7 @@ vi.mock("./api-client.js", async (importOriginal) => {
 import { adoptRetention } from "./retention.js";
 import { formatClock, formatShortDate, formatWeekdayStamp, setClock } from "./locale-time.js";
 import { iconEl } from "./icon-el.js";
-import { ICON_TAB_CHAT, ICON_TRASH } from "./icons.js";
+import { ICON_MODEL_UI, ICON_TAB_CHAT, ICON_TRASH } from "./icons.js";
 import { TOUCH_SLOP_PX } from "./context-hold.js";
 import { LS_UI_STATE_KEY } from "./ls-keys.js";
 import {
@@ -207,6 +208,10 @@ afterEach(async () => {
     document.querySelector<HTMLElement>(".tab-context-item")?.focus();
     await userEvent.keyboard("{Escape}");
   }
+  // A confirm a failed case left open would take the next case's keys.
+  if (ask() !== null) {
+    await answer("Cancel");
+  }
   // A hold a case left pressed: its lift listener goes with the pointer.
   window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 7, pointerType: "touch" }));
   document.querySelector("#sidebar")?.classList.remove("open");
@@ -252,6 +257,7 @@ const T0 = new Date(2026, 10, 10, 13, 5).getTime();
 const entry = (ref: string, name: string, minutesAgo = 0): RecentClose => ({
   ref,
   name,
+  record: `r-${ref}`,
   closed_at: T0 - minutesAgo * 60_000,
 });
 
@@ -925,7 +931,7 @@ describe("a closed row to a screen reader and the keyboard", () => {
 
   it("names a close from an earlier day by its date, and the instant to a reader", async () => {
     const yesterday = new Date(2026, 10, 9, 22, 55).getTime();
-    await listed({ ref: "c-a", name: "Alpha", closed_at: yesterday });
+    await listed({ ref: "c-a", record: "r-c-a", name: "Alpha", closed_at: yesterday });
     unfold();
     const row = rowFor("Alpha");
     const said = `Closed ${formatWeekdayStamp(yesterday)}`;
@@ -938,7 +944,7 @@ describe("a closed row to a screen reader and the keyboard", () => {
   it("carries the year on a close from the year before", async () => {
     vi.setSystemTime(new Date(2027, 0, 2, 9, 0));
     const lastYear = new Date(2026, 11, 30, 18, 0).getTime();
-    await listed({ ref: "c-a", name: "Alpha", closed_at: lastYear });
+    await listed({ ref: "c-a", record: "r-c-a", name: "Alpha", closed_at: lastYear });
     unfold();
     expect(rowFor("Alpha").querySelector("time")?.textContent).toBe(
       formatShortDate(lastYear, { year: true }),
@@ -952,7 +958,7 @@ describe("a closed row to a screen reader and the keyboard", () => {
       now: new Date(2026, 10, 12, 23, 58),
     });
     const closed = new Date(2026, 10, 12, 23, 50).getTime();
-    await listed({ ref: "c-a", name: "Alpha", closed_at: closed });
+    await listed({ ref: "c-a", record: "r-c-a", name: "Alpha", closed_at: closed });
     unfold();
     const row = rowFor("Alpha");
     expect(row.querySelector("time")?.textContent).toBe(formatClock(closed));
@@ -1324,21 +1330,70 @@ describe("the touch hold on a closed row", () => {
   });
 });
 
-/** `/api/sessions` as a busy engine serves it, at the network seam: it never answers. Answers
- *  how many reads it was asked for. */
+/** The Bot ids `GET /api/bots/{id}/setup` was asked for since the last `stubSessions`. */
+const botReads: string[] = [];
+/** How many `/api/sessions` reads were asked for since the last `stubSessions`; the closed row's delete makes none. */
+let sessionReads = 0;
+/** Whether `/api/sessions` never answers, as a busy engine serves it. */
+let sessionsStall = false;
+
+/** `/api/sessions` as a busy engine serves it: it never answers. Answers how many reads it was asked for. */
 function stallSessions(): () => number {
-  let reads = 0;
+  stubSessions([]);
+  sessionsStall = true;
+  return () => sessionReads;
+}
+
+/** What `/api/sessions` answers, at the network seam: the runs each chat launched; null answers 503. `bots` is
+ *  what `GET /api/bots/{id}/setup` answers per Bot, 500 for any other, each after its `holds` promise settles. */
+function stubSessions(
+  runs: { chat: string; id: string }[] | null,
+  bots: Readonly<Record<string, BotSetup>> = {},
+  holds: Readonly<Record<string, Promise<void>>> = {},
+): void {
+  botReads.length = 0;
+  sessionReads = 0;
+  sessionsStall = false;
   configureApi({
-    fetchFn: (input: RequestInfo | URL) => {
+    fetchFn: async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const bot = /\/api\/bots\/([^/?]+)\/setup$/.exec(new URL(url, location.href).pathname);
+      if (bot !== null) {
+        const id = decodeURIComponent(bot[1] ?? "");
+        botReads.push(id);
+        await holds[id];
+        return Object.hasOwn(bots, id)
+          ? new Response(JSON.stringify(bots[id]), {
+              headers: { "content-type": "application/json" },
+            })
+          : new Response("{}", { status: 500 });
+      }
       if (!url.includes("/api/sessions")) {
         return Promise.resolve(new Response("{}", { status: 503 }));
       }
-      reads++;
-      return new Promise<Response>(() => undefined);
+      sessionReads++;
+      if (sessionsStall) {
+        return new Promise<Response>(() => undefined);
+      }
+      if (runs === null) {
+        return Promise.resolve(new Response("{}", { status: 503 }));
+      }
+      const body = {
+        sessions_state: "ready",
+        runs_state: "ready",
+        sessions: [],
+        runs: runs.map((r) => ({
+          workflow_id: r.id,
+          name: r.id,
+          parent_chat_id: r.chat,
+          updated_at: 1,
+        })),
+      };
+      return Promise.resolve(
+        new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } }),
+      );
     },
   });
-  return () => reads;
 }
 
 const ask = (): HTMLDialogElement | null =>
@@ -1413,11 +1468,13 @@ describe("deleting a closed chat from the History section", () => {
     expect(d?.getAttribute("role")).toBe("alertdialog");
     expect(d?.querySelector(".uip-ask-title")?.textContent).toBe("Delete this conversation?");
     expect(d?.querySelector(".uip-ask-msg")?.textContent).toBe(
-      '"Alpha" and its stored history are removed for good. It also deletes any workflow runs it started.',
+      '"Alpha" and its stored history are removed for good. It also deletes every workflow run it started.',
     );
     expect(opens(), "the press reopens nothing").toHaveLength(0);
     await answer("Delete");
-    expect(deletes().map((c) => c.payload)).toEqual([{ impact: { chats: [] } }]);
+    expect(deletes().map((c) => c.payload)).toEqual([
+      { impact: { chats: [] }, record: "r-c-a", bot: false },
+    ]);
     expect(rowNames()).toEqual(["Beta"]);
     expect(section().hidden).toBe(false);
     expect(reads(), "no /api/sessions read").toBe(0);
@@ -1451,8 +1508,42 @@ describe("deleting a closed chat from the History section", () => {
     item?.click();
     expect(ask(), "the confirm is open in the click's own task").not.toBeNull();
     await answer("Delete");
-    expect(deletes().map((c) => c.payload)).toEqual([{ impact: { chats: [] } }]);
+    expect(deletes().map((c) => c.payload)).toEqual([
+      { impact: { chats: [] }, record: "r-c-a", bot: false },
+    ]);
     expect(reads(), "no /api/sessions read").toBe(0);
+  });
+
+  it("sends the record the row was closed with, not one the run list reads later", async () => {
+    stubSessions([]);
+    tabServer.trackRecent({ "c-a": "Alpha" });
+    tabServer.setRecord("c-a", "r-pressed");
+    await tabServer.seed({ kind: "chat", ref: "c-a" });
+    tabServer.closeRemotely(tabServer.idFor("chat", "c-a"));
+    await settle();
+    unfold();
+    deleteFor("Alpha").click();
+    await answer("Delete");
+    expect(deletes().map((c) => c.payload)).toEqual([
+      { impact: { chats: [] }, record: "r-pressed", bot: false },
+    ]);
+  });
+
+  it.each([
+    ["chat_replaced", "Another chat now holds this conversation's place, so nothing was deleted."],
+    ["chat_not_found", "This conversation was deleted elsewhere, so nothing was deleted."],
+  ])("retires the delete on %s, keeping the row and offering no Retry", async (reason, copy) => {
+    stubSessions([]);
+    tabServer.trackRecent({ "c-a": "Alpha" });
+    await tabServer.seed({ kind: "chat", ref: "c-a" });
+    tabServer.closeRemotely(tabServer.idFor("chat", "c-a"));
+    await settle();
+    unfold();
+    tabServer.failNext("delete_chat", 409, reason, reason);
+    deleteFor("Alpha").click();
+    await answer("Delete");
+    expect(deletes()).toHaveLength(1);
+    expect(vi.mocked(toastError).mock.calls.map((c) => [c[0], c[1]])).toEqual([[copy, undefined]]);
   });
 
   it("hides the section once its last row is deleted", async () => {
@@ -1557,6 +1648,309 @@ describe("deleting a closed chat from the History section", () => {
     await settle();
     expect(menus()).toHaveLength(0);
     expect(opens()).toHaveLength(0);
+  });
+});
+
+// A closed Bot is listed like any closed chat; its row says it is a Bot by its glyph, and in words.
+describe("a closed Bot's row", () => {
+  const botEntry = (ref: string, name: string, minutesAgo = 0): RecentClose => ({
+    ...entry(ref, name, minutesAgo),
+    bot: true,
+  });
+  const words = (): string => description(toggle());
+  const count = (): string | null | undefined =>
+    toggle().querySelector(".side-section-count")?.textContent;
+
+  it("leads with the Bot glyph from its entry alone, then its name and the time, with no tag", async () => {
+    await listed(botEntry("c-bot", "Inbox", 5), entry("c-a", "Alpha", 10));
+    unfold();
+    expect(h.headers.peek().has("c-bot"), "no header is held for it").toBe(false);
+    const bot = rowFor("Inbox");
+    const lead = bot.firstElementChild;
+    expect(lead?.tagName.toLowerCase()).toBe("svg");
+    expect(lead?.innerHTML, "the model pill's bot icon").toBe(iconEl(ICON_MODEL_UI).innerHTML);
+    expect(lead?.getAttribute("aria-hidden")).toBe("true");
+    expect(bot.querySelectorAll(".tab-status-dot"), "no ring beside the glyph").toHaveLength(0);
+    expect(
+      bot.querySelector(".bot-tag"),
+      "the glyph says Bot, so the name keeps the room",
+    ).toBeNull();
+    expect(bot.querySelector("bdi")?.nextElementSibling, "the time after the name").toBe(
+      bot.querySelector("time"),
+    );
+    expect(bot.querySelector("time")?.textContent).toBe(formatClock(T0 - 5 * 60_000));
+
+    const chat = rowFor("Alpha");
+    expect(chat.querySelector(".bot-tag"), "a chat row has no tag").toBeNull();
+    expect(chat.firstElementChild?.matches('.tab-status-dot[data-status="closed"]')).toBe(true);
+  });
+
+  it("is named Reopen <name> and described as a Bot closed at its time", async () => {
+    await listed(botEntry("c-bot", "Inbox", 5));
+    unfold();
+    const row = browser.getByRole("button", { name: "Reopen Inbox", exact: true }).element();
+    expect(row).toBe(rowFor("Inbox"));
+    const said = `Bot, closed at ${formatClock(T0 - 5 * 60_000)}`;
+    expect(description(row as HTMLElement)).toBe(said);
+    expect((row as HTMLElement).dataset["tooltip"]).toBe(`Reopen Inbox\n${said}`);
+  });
+
+  it("describes a Bot closed on an earlier day by its date", async () => {
+    const yesterday = new Date(2026, 10, 9, 22, 55).getTime();
+    await listed({
+      ref: "c-bot",
+      record: "r-c-bot",
+      name: "Inbox",
+      closed_at: yesterday,
+      bot: true,
+    });
+    unfold();
+    const row = rowFor("Inbox");
+    const said = `Bot, closed ${formatWeekdayStamp(yesterday)}`;
+    expect(description(row)).toBe(said);
+    expect(row.dataset["tooltip"]).toBe(`Reopen Inbox\n${said}`);
+  });
+
+  it("reopens the Bot into the Bots section", async () => {
+    tabServer.markBots("c-bot");
+    await closedElsewhere({ "c-bot": "Inbox" });
+    unfold();
+    const row = rowFor("Inbox");
+    expect(row.firstElementChild?.innerHTML, "the close listed it as a Bot").toBe(
+      iconEl(ICON_MODEL_UI).innerHTML,
+    );
+    row.click();
+    await settle();
+    await settleTabs();
+    expect(opens().map((o) => o.payload["ref"])).toEqual(["c-bot"]);
+    const tab = tabRow("c-bot");
+    expect(tab, "the reopened tab is drawn").not.toBeNull();
+    expect(el("bot-list").contains(tab), "in the Bots section").toBe(true);
+    expect(el("tab-list").contains(tab), "not in Open").toBe(false);
+    expect(getActiveTabId()).toBe(tabIdFor("chat", "c-bot"));
+  });
+
+  it("gives a closed Bot's name the room a closed chat's name gets on the 260px sidebar", async () => {
+    await listed(
+      botEntry("c-bot", "Keep every Go module current", 5),
+      entry("c-a", "Keep every npm package current", 5),
+    );
+    unfold();
+    expect(el("sidebar").getBoundingClientRect().width, "the desktop sidebar").toBeCloseTo(260, 0);
+    const width = (name: string): number =>
+      rowFor(name).querySelector("bdi")!.getBoundingClientRect().width;
+    const bot = width("Keep every Go module current");
+    expect(bot, "the name is cut, so its width is the room it gets").toBeLessThan(
+      rowFor("Keep every Go module current").querySelector("bdi")!.scrollWidth,
+    );
+    expect(bot).toBeGreaterThanOrEqual(width("Keep every npm package current") - 0.5);
+  });
+
+  it("counts chats and Bots apart in its header's words, the count all drawn rows", async () => {
+    await listed(
+      entry("c-a", "A"),
+      entry("c-b", "B"),
+      botEntry("c-x", "X"),
+      entry("c-c", "C"),
+      entry("c-d", "D"),
+    );
+    expect(count()).toBe("5");
+    expect(words()).toBe("4 chats and 1 Bot");
+    await listed(entry("c-a", "A"), botEntry("c-x", "X"), botEntry("c-y", "Y"));
+    expect(count()).toBe("3");
+    expect(words()).toBe("1 chat and 2 Bots");
+    await listed(botEntry("c-x", "X"));
+    expect(words()).toBe("1 Bot");
+    await listed(botEntry("c-x", "X"), botEntry("c-y", "Y"));
+    expect(words()).toBe("2 Bots");
+    await listed(entry("c-a", "A"), entry("c-b", "B"));
+    expect(words(), "chats alone keep their words").toBe("2 chats");
+  });
+
+  it("stays hidden at Days kept 0 with a closed Bot held, Bots included", async () => {
+    adoptRetention(settingsPayload({ chat_retention_days: 0 }));
+    await listed(entry("c-a", "Alpha"), botEntry("c-bot", "Inbox"));
+    expect(tabsModule.recentClosed(), "both entries are held").toHaveLength(2);
+    expect(section().hidden).toBe(true);
+    expect(rows()).toEqual([]);
+  });
+});
+
+describe("deleting a closed Bot from the History section", () => {
+  /** A Bot open then closed by another device, so the server's delete takes its entry out. */
+  async function closedBot(ref: string, name: string): Promise<void> {
+    tabServer.markBots(ref);
+    tabServer.setRecord(ref, BOT_RECORD);
+    tabServer.trackRecent({ [ref]: name, "c-a": "Alpha" });
+    await tabServer.seed({ kind: "chat", ref }, { kind: "chat", ref: "c-a" });
+    tabServer.closeRemotely(tabServer.idFor("chat", "c-a"));
+    tabServer.closeRemotely(tabServer.idFor("chat", ref));
+    await settle();
+    unfold();
+  }
+  const body = (): string | null | undefined => ask()?.querySelector(".uip-ask-msg")?.textContent;
+
+  it("asks naming its rules and its memory file, then deletes it for good", async () => {
+    stubSessions([{ chat: "c-bot", id: "w-1" }], { "c-bot": botSetup(3, 12_800) });
+    await closedBot("c-bot", "Inbox");
+    deleteFor("Inbox").click();
+    const d = await askShown();
+    expect(d.querySelector(".uip-ask-title")?.textContent).toBe("Delete this Bot?");
+    expect(body()).toBe(
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 3 rules and anything in its memory folder, including a memory file of 12.5 KB when last read. It also deletes every workflow run it started.',
+    );
+    expect(opens(), "the press reopens nothing").toHaveLength(0);
+    await answer("Delete");
+    expect(deletes().map((c) => c.payload)).toEqual([
+      { impact: { chats: [] }, record: BOT_RECORD, bot: true, spec_version: 1 },
+    ]);
+    expect(rowNames()).toEqual(["Alpha"]);
+  });
+
+  it("asks again when another device changed the Bot before this delete landed", async () => {
+    const bots: Record<string, BotSetup> = { "c-bot": botSetup(1, null) };
+    stubSessions([], bots);
+    await closedBot("c-bot", "Inbox");
+    deleteFor("Inbox").click();
+    await askShown();
+    expect(body()).toBe(
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started.',
+    );
+    const changed = botSetup(2, null);
+    bots["c-bot"] = {
+      ...changed,
+      bot: { ...changed.bot!, spec_version: 2 },
+    };
+    tabServer.failNext("delete_chat", 409, "this Bot was changed elsewhere", "bot_changed");
+    await answer("Delete");
+    await askShown();
+    expect(body()).toBe(
+      "This Bot changed since you were asked. Deleting removes this Bot's 2 rules and anything in its memory folder.",
+    );
+    expect(rowNames(), "nothing deleted yet").toEqual(["Inbox", "Alpha"]);
+    await answer("Delete");
+    expect(deletes().map((c) => c.payload)).toEqual([
+      { impact: { chats: [] }, record: BOT_RECORD, bot: true, spec_version: 1 },
+      { impact: { chats: [] }, record: BOT_RECORD, bot: true, spec_version: 2 },
+    ]);
+    expect(rowNames()).toEqual(["Alpha"]);
+  });
+
+  it.each([
+    [
+      1,
+      null,
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started.',
+    ],
+    [
+      0,
+      2048,
+      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder, including a memory file of 2.0 KB when last read. It also deletes every workflow run it started.',
+    ],
+    [
+      2,
+      0,
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a memory file of 0 B when last read. It also deletes every workflow run it started.',
+    ],
+    [
+      0,
+      null,
+      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder. It also deletes every workflow run it started.',
+    ],
+  ])("with %i rules and memory %s, asks %j", async (rules, memory, want) => {
+    stubSessions([], { "c-bot": botSetup(rules, memory) });
+    await listed({ ...entry("c-bot", "Inbox"), bot: true, record: BOT_RECORD });
+    unfold();
+    deleteFor("Inbox").click();
+    await askShown();
+    expect(body()).toBe(want);
+    await answer("Cancel");
+    expect(deletes()).toHaveLength(0);
+    expect(rowNames()).toEqual(["Inbox"]);
+  });
+
+  it("names a memory file left from before memory was turned off", async () => {
+    stubSessions([], { "c-bot": botSetup(1, 4096, false) });
+    await listed({ ...entry("c-bot", "Inbox"), bot: true, record: BOT_RECORD });
+    unfold();
+    deleteFor("Inbox").click();
+    await askShown();
+    expect(body()).toBe(
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder, including a memory file of 4.0 KB when last read. It also deletes every workflow run it started.',
+    );
+    await answer("Cancel");
+    expect(deletes()).toHaveLength(0);
+  });
+
+  it("asks only for the last Delete pressed when an earlier Bot's read answers after it", async () => {
+    let releaseInbox = (): void => undefined;
+    let releaseDigest = (): void => undefined;
+    const holds = {
+      "c-bot": new Promise<void>((r) => (releaseInbox = r)),
+      "c-dig": new Promise<void>((r) => (releaseDigest = r)),
+    };
+    stubSessions([], { "c-bot": botSetup(1, null), "c-dig": botSetup(2, null) }, holds);
+    tabServer.markBots("c-bot", "c-dig");
+    tabServer.setRecord("c-bot", BOT_RECORD);
+    tabServer.setRecord("c-dig", BOT_RECORD);
+    tabServer.trackRecent({ "c-bot": "Inbox", "c-dig": "Digest" });
+    await tabServer.seed({ kind: "chat", ref: "c-bot" }, { kind: "chat", ref: "c-dig" });
+    tabServer.closeRemotely(tabServer.idFor("chat", "c-bot"));
+    tabServer.closeRemotely(tabServer.idFor("chat", "c-dig"));
+    await settle();
+    unfold();
+    deleteFor("Inbox").click();
+    deleteFor("Digest").click();
+    await until(() => botReads.includes("c-dig"), "Digest's read to start");
+    releaseDigest();
+    await askShown();
+    expect(body()).toBe(
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder. It also deletes every workflow run it started.',
+    );
+    releaseInbox();
+    await settle();
+    await settle();
+    expect(body(), "Inbox's late read leaves Digest's question").toBe(
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder. It also deletes every workflow run it started.',
+    );
+    await answer("Delete");
+    await settle();
+    expect(ask(), "no second question").toBeNull();
+    expect(deletes()).toHaveLength(1);
+    expect(rowNames()).toEqual(["Inbox"]);
+  });
+
+  it("still asks when the Bot cannot be read, naming what goes without numbers, then deletes it", async () => {
+    stubSessions([]);
+    await closedBot("c-bot", "Inbox");
+    deleteFor("Inbox").click();
+    await askShown();
+    expect(botReads).toEqual(["c-bot"]);
+    expect(
+      vi.mocked(toastError).mock.calls.map((c) => c[0].startsWith("Could not read this Bot")),
+      "the failed read says so once",
+    ).toEqual([true]);
+    expect(body()).toBe(
+      '"Inbox" and its stored history are removed for good. Deleting also removes this Bot\'s rules and anything in its memory folder. It also deletes every workflow run it started.',
+    );
+    await answer("Delete");
+    expect(
+      deletes().map((c) => c.payload),
+      "the record the row was closed with, with no version it did not read",
+    ).toEqual([{ impact: { chats: [] }, record: BOT_RECORD, bot: true }]);
+    expect(rowNames()).toEqual(["Alpha"]);
+  });
+
+  it("deletes nothing when the Bot's setup names another record than the row's", async () => {
+    // The row names the record the person saw; the id now holds another.
+    stubSessions([], { "c-bot": { ...botSetup(1, null), record: "r-ffffffffffffffffffffffff" } });
+    await closedBot("c-bot", "Inbox");
+    deleteFor("Inbox").click();
+    for (let i = 0; i < 10; i++) {
+      await settle();
+    }
+    expect(ask(), "no confirm for a record the person did not press").toBeNull();
+    expect(deletes()).toHaveLength(0);
   });
 });
 

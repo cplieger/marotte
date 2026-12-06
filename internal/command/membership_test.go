@@ -215,7 +215,7 @@ func TestCreateChatAndOpen_RefusesWhenTheRequiredChatIsGone(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	seedRecord(t, store, "c-required")
 	mem, st, bus := newTabbedMembership(t, store)
-	if _, err := store.Delete(t.Context(), "c-required"); err != nil {
+	if _, err := testsupport.DeleteCurrent(t.Context(), store, "c-required"); err != nil {
 		t.Fatalf("Delete(%q) = %v, want nil", "c-required", err)
 	}
 
@@ -736,7 +736,7 @@ func TestDeleteChatAndCloseTabs_TheRecordLeads(t *testing.T) {
 		})
 	})
 
-	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); err != nil {
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, pressAt(t.Context(), mem, chatID)); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v", err)
 	}
 	openDone.Wait()
@@ -771,7 +771,7 @@ func TestDeleteChatAndCloseTabs_RemovesTheRecordBeforeTheTeardown(t *testing.T) 
 	recordAtTeardown := true
 	td.onByChain = func() { _, recordAtTeardown, _ = store.Lookup(context.Background(), chatID) }
 
-	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); err != nil {
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, pressAt(t.Context(), mem, chatID)); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v", err)
 	}
 
@@ -801,7 +801,7 @@ func TestDeleteChatAndCloseTabs_AFailedDeleteTearsNothingDown(t *testing.T) {
 	opened := createChat(t, mem, "op-a")
 	chatID := marotte.ChatID(opened.Chat.ID)
 
-	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); statusOf(err) != http.StatusInternalServerError {
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, pressAt(t.Context(), mem, chatID)); statusOf(err) != http.StatusInternalServerError {
 		t.Fatalf("DeleteChatAndCloseTabs with a refused delete = status %d (%s), want 500", statusOf(err), errText(err))
 	}
 
@@ -838,7 +838,7 @@ func TestDeleteChatAndCloseTabs_AnUndecodableRecordIsKept(t *testing.T) {
 		t.Fatalf("Setup: corrupt the header: %v", err)
 	}
 
-	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); statusOf(err) != http.StatusInternalServerError {
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, pressAt(t.Context(), mem, chatID)); statusOf(err) != http.StatusInternalServerError {
 		t.Fatalf("DeleteChatAndCloseTabs(%q) with an undecodable header = status %d (%s), want 500", chatID, statusOf(err), errText(err))
 	}
 
@@ -865,7 +865,7 @@ func TestDeleteChatAndCloseTabs_RetriesAFailedCloseWithoutARestart(t *testing.T)
 	chatID := marotte.ChatID(opened.Chat.ID)
 	flaky.failCloseOnce()
 
-	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); err != nil {
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, pressAt(t.Context(), mem, chatID)); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v", err)
 	}
 
@@ -891,7 +891,7 @@ func TestDeleteChatAndCloseTabs_AFailedCloseAnnouncesNoUncommittedVersion(t *tes
 	flaky.openFails(0)
 	flaky.setFailCloses(2)
 
-	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); err != nil {
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, pressAt(t.Context(), mem, chatID)); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v", err)
 	}
 
@@ -951,7 +951,7 @@ func TestDeleteChatAndCloseTabs_ACloseThatKeepsFailingStopsRetryingAtTheBound(t 
 	flaky.openFails(0)
 	flaky.setFailCloses(1 << 20)
 
-	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); err != nil {
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, pressAt(t.Context(), mem, chatID)); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v", err)
 	}
 	for ran := 0; ; ran++ {
@@ -1005,7 +1005,7 @@ func TestDeleteChatAndCloseTabs_ARetryDueAfterShutdownBeganRunsNothing(t *testin
 	flaky.openFails(0)
 	flaky.setFailCloses(2)
 
-	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); err != nil {
+	if err := mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, pressAt(t.Context(), mem, chatID)); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v", err)
 	}
 	var retry func()
@@ -1033,11 +1033,12 @@ func TestRetentionClose_ClosesWhatThePredicateRaced(t *testing.T) {
 	mem, st, bus, _ := newTornDownMembership(t, store)
 	opened := createChat(t, mem, "op-a")
 	chatID := marotte.ChatID(opened.Chat.ID)
-	if _, err := store.Delete(t.Context(), chatID); err != nil {
+	record, _, err := purgeAt(t.Context(), mem, chatID)
+	if err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 
-	mem.RetentionClose(t.Context(), chatID, nil)
+	mem.RetentionClose(t.Context(), chatID, record, nil)
 
 	if got := tabIDsFor(st, chatID); len(got) != 0 {
 		t.Errorf("tabs for the purged chat = %v, want none", got)
@@ -1059,12 +1060,13 @@ func TestRetentionClose_RunsTheDeleteGradeTeardown(t *testing.T) {
 	mem, _, _, td := newTornDownMembership(t, store)
 	opened := createChat(t, mem, "op-a")
 	chatID := marotte.ChatID(opened.Chat.ID)
-	if _, err := store.Delete(t.Context(), chatID); err != nil {
+	record, _, err := purgeAt(t.Context(), mem, chatID)
+	if err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	chain := []string{"sess-old", "sess-current"}
 
-	mem.RetentionClose(t.Context(), chatID, chain)
+	mem.RetentionClose(t.Context(), chatID, record, chain)
 
 	td.mu.Lock()
 	gotChain, ran := td.deletedByChain[chatID]
@@ -1093,13 +1095,14 @@ func TestRetentionClose_TearsDownBeforeClosingTabs(t *testing.T) {
 	mem, st, _, td := newTornDownMembership(t, store)
 	opened := createChat(t, mem, "op-a")
 	chatID := marotte.ChatID(opened.Chat.ID)
-	if _, err := store.Delete(t.Context(), chatID); err != nil {
+	record, _, err := purgeAt(t.Context(), mem, chatID)
+	if err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	var openAtTeardown []string
 	td.onByChain = func() { openAtTeardown = tabIDsFor(st, chatID) }
 
-	mem.RetentionClose(t.Context(), chatID, []string{"sess-current"})
+	mem.RetentionClose(t.Context(), chatID, record, []string{"sess-current"})
 
 	if !slices.Contains(openAtTeardown, opened.Subject.ID) {
 		t.Errorf("tabs open at teardown = %v, want the doomed tab %q: the teardown must precede the close",
@@ -1594,7 +1597,9 @@ func TestDeleteChatAndCloseTabs_AnswersBeforeTheTeardownEnds(t *testing.T) {
 	td.onByChain = func() { <-gate }
 
 	answered := make(chan error, 1)
-	go func() { answered <- mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil) }()
+	go func() {
+		answered <- mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, pressAt(t.Context(), mem, chatID))
+	}()
 	select {
 	case err := <-answered:
 		if err != nil {

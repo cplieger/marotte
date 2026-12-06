@@ -37,6 +37,10 @@ var stdinEOFGrace = 6 * time.Second
 // in about 0.6 s, and nothing of KAS runs after that. A var for tests.
 var bridgeTeardownGrace = 2 * time.Second
 
+// spawnCheck vets the kiro-cli process's final env before it starts; nil outside tests. A var for tests: a live capture
+// checks the home the child resolves from the env os/exec hands it.
+var spawnCheck func(env []string) error
+
 // StopCeiling is the longest Stop waits on the kiro-cli process before it sends SIGKILL.
 func StopCeiling() time.Duration { return stdinEOFGrace + bridgeTeardownGrace }
 
@@ -407,6 +411,11 @@ func (e *Engine) startProcess() error {
 	env, err := e.processEnv()
 	if err != nil {
 		return err
+	}
+	if spawnCheck != nil {
+		if refused := spawnCheck(env); refused != nil {
+			return fmt.Errorf("refused kiro-cli env: %w", refused)
+		}
 	}
 	e.cmd.Env = env
 	// Backstop when lifecycleCtx ends before Stop: the same staged stop Stop runs, recorded as one marotte asked for.

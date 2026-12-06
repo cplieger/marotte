@@ -795,7 +795,6 @@ describe("the map's record gates the activation fetch", () => {
       ...residentTurns([]),
       turn_count: turnCount,
       has_more: false,
-      thinking: false,
       working_label: "Thinking",
     };
   }
@@ -953,7 +952,6 @@ describe("the newest turn needs no fetch", () => {
         ...live,
         turn_count: 3,
         has_more: false,
-        thinking: false,
         working_label: "Thinking",
       },
     ]);
@@ -1042,7 +1040,6 @@ describe("which card a row jumps to", () => {
       ...residentTurns(ids),
       turn_count: ids.length,
       has_more: hasMore,
-      thinking: false,
       working_label: "Thinking",
     };
   }
@@ -1854,7 +1851,6 @@ describe("the mark is sticky", () => {
         turn_order: ["a5tail", "m6"],
         turn_count: 6,
         has_more: true,
-        thinking: false,
         working_label: "Thinking",
       },
     ]);
@@ -2104,7 +2100,6 @@ describe("moving through the map", () => {
         ...residentTurns(["m3"]),
         turn_count: 3,
         has_more: true,
-        thinking: false,
         working_label: "Thinking",
       },
     ]);

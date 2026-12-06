@@ -7,8 +7,9 @@
 import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import type * as ModBlocks from "./messages-blocks.js";
 import type { Turn } from "./turns.js";
-import type { ChatHeader, EntryToolCall, ToolStatus } from "./wire/types.gen.js";
+import type { ChatHeader, EntryToolCall, LiveRev, ToolStatus } from "./wire/types.gen.js";
 import { IDLE_RUN } from "./run-order.js";
+import { newerPage } from "./__test-helpers__/liveness.js";
 
 for (const id of [
   "messages",
@@ -36,7 +37,7 @@ let resetBlockRenders: () => void;
 // restating five members a change there would leave stale.
 let initBlockRenderer: typeof ModBlocks.initBlockRenderer;
 let upsertHeader: (h: ChatHeader) => void;
-let setTurnOpen: (id: string, open: boolean) => void;
+let setTurnOpen: (id: string, open: boolean, rev: LiveRev, gap: number) => void;
 let setActive: (id: string) => void;
 
 beforeAll(async () => {
@@ -113,7 +114,7 @@ function seedChat(turnLive: boolean): void {
     created_at: 0,
     updated_at: 0,
   });
-  setTurnOpen(CHAT_ID, turnLive);
+  setTurnOpen(CHAT_ID, turnLive, ...newerPage());
 }
 
 function mount(status: ToolStatus): HTMLElement {
@@ -187,7 +188,7 @@ describe("a delegate whose chat holds no live turn", () => {
     seen.observe(icon, { childList: true });
     // What a `busy_chats` frame that omits this chat does to the store: the server's own
     // statement that the chat holds no turn of its own.
-    setTurnOpen(CHAT_ID, false);
+    setTurnOpen(CHAT_ID, false, ...newerPage());
     seen.takeRecords().forEach(() => {
       paints += 1;
     });

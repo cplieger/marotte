@@ -73,6 +73,30 @@ function reconnectForAttach(ev: LifecycleEvent, stream: HostStream): void {
   }
 }
 
+/** The host's records that leave every tab's own-turn statements void (`sse-adapter.ts` draws the gap): a repaired
+ *  port missed frames, and a frame whose id did not read was dropped. Neither names a port, so the host, which owns
+ *  the stream, reconnects it once, and that connection's `connected` handshake restates every chat in every tab. */
+function restateAfterGap(ev: LifecycleEvent, stream: HostStream): void {
+  if (ev.kind === "port_repaired") {
+    stream.reconnect();
+  } else if (ev.kind === "bad_cursor") {
+    stream.resetCursor();
+    stream.reconnect();
+  }
+}
+
+/** The host's lifecycle handling. */
+function onHostLifecycle(ev: LifecycleEvent, stream: HostStream): void {
+  reconnectForAttach(ev, stream);
+  restateAfterGap(ev, stream);
+}
+
+/** Feed `host` one lifecycle record as its stream would. */
+// deadset:ignore DS1102 -- test seam: drives the host's lifecycle handling without a port to expire
+export function _hostLifecycleForTest(host: WorkerHost, ev: LifecycleEvent): void {
+  onHostLifecycle(ev, host.stream());
+}
+
 /** Whether a tab scoped to `scope` draws `frame`: a run's log only when the scope holds its run,
  *  everything else (every broadcast, and a frame no run can be read off) always. */
 function deliverToTab(frame: Frame, scope: ReadonlySet<string>): boolean {
@@ -100,7 +124,7 @@ export function createSSEHost(): WorkerHost {
     versions,
     revalidate: (ctx, tabs) => profileRevalidate(ctx, tabs, versions, digest, created.stream()),
     onLifecycle(ev) {
-      reconnectForAttach(ev, created.stream());
+      onHostLifecycle(ev, created.stream());
     },
   });
   return created;

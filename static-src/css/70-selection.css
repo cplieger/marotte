@@ -343,6 +343,15 @@
   color: var(--c-selected-blue-fg);
 }
 
+/* A selected Bot row's meta (12-tabs.css): its resting inks fall under 4.5:1 on the selected fill. */
+.tab.active .tab-meta {
+  color: var(--c-selected-muted-fg);
+}
+
+.tab.active .tab-meta.is-warn {
+  color: var(--c-selected-warning-fg);
+}
+
 /* A workspace agent shadowing a same-named global one: the marker that tells the
    reader which definition a run will use, so it must survive selection. */
 .pill-role-item.active .pill-role-shadow {

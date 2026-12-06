@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func hasTurnFact(t *testing.T, cs *testChatStore, id marotte.ChatID) bool {
@@ -77,7 +78,7 @@ func TestReservation_ADeletedChatIsRefusedAndNothingIsReserved(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h, cs, _ := newTestHub()
 			seedChat(t, cs, "c1")
-			if _, err := cs.Delete(t.Context(), "c1"); err != nil {
+			if _, err := testsupport.DeleteCurrent(t.Context(), cs, "c1"); err != nil {
 				t.Fatal(err)
 			}
 			if !refused(h.coord) {
@@ -143,4 +144,58 @@ func TestTurnRelease_RunsUnderTheLifecycleLockAndAnnouncesAfter(t *testing.T) {
 			}
 		})
 	}
+}
+
+// blockingEndRecords parks every EndTurn until release closes, telling entered when it starts.
+type blockingEndRecords struct {
+	nopTurnRecords
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingEndRecords) EndTurn(context.Context, marotte.ChatID) bool {
+	close(b.entered)
+	<-b.release
+	return false
+}
+
+// A live chat's teardown releases its turn fact outside the registry lock, so another chat's lookup does not wait on
+// the header write; a new life at the torn-down id waits for it, or the release would delete the fact it holds.
+func TestForget_ReleasesTheTurnFactOutsideTheRegistryLock(t *testing.T) {
+	t.Parallel()
+	rec := &blockingEndRecords{entered: make(chan struct{}), release: make(chan struct{})}
+	reg := newTurnRegistry(rec)
+	reg.testLifecycle("c2")
+	openTestTurn(t, reg, "c1")
+	forgot := make(chan struct{})
+	go func() {
+		reg.forget("c1")
+		close(forgot)
+	}()
+	<-rec.entered
+
+	looked := make(chan struct{})
+	go func() {
+		reg.lookup("c2")
+		close(looked)
+	}()
+	select {
+	case <-looked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("another chat's lookup waited on the torn-down chat's turn fact release")
+	}
+
+	created := make(chan struct{})
+	go func() {
+		reg.testLifecycle("c1")
+		close(created)
+	}()
+	select {
+	case <-created:
+		t.Fatal("a new life at the id was created while the old life's turn fact release was in flight")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(rec.release)
+	<-forgot
+	<-created
 }

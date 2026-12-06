@@ -20,6 +20,7 @@ import (
 	"github.com/cplieger/marotte/internal/composition"
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/testsupport/testchild"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/web-terminal-engine/v6/osc52copy"
 )
 
@@ -30,7 +31,7 @@ func TestMain(m *testing.M) {
 		len(os.Args) > 1 && (os.Args[1] == forges.HelperCommand || os.Args[1] == composition.HealthCommand) {
 		os.Exit(runMain())
 	}
-	os.Exit(m.Run())
+	os.Exit(testhome.Main(m))
 }
 
 // runHelperGet runs the built binary as git runs its credential helper for

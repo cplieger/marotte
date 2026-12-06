@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // A rule due before the store's first complete scan waits for it: an index built from a partial set could miss a
@@ -762,7 +763,7 @@ func TestEngine_ReindexFollowsTheRecord(t *testing.T) {
 	}{
 		{name: "a Bot paused", change: func(h *harness) { h.mutate("b1", func(c *marotte.Chat) { c.Bot.Paused = true }) }},
 		{name: "a Bot deleted", change: func(h *harness) {
-			if _, err := h.store.Delete(h.t.Context(), "b1"); err != nil {
+			if _, err := testsupport.DeleteCurrent(h.t.Context(), h.store, "b1"); err != nil {
 				h.t.Fatalf("Delete: %v", err)
 			}
 		}},

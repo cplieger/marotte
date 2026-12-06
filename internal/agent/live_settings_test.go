@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/push"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 type liveRecorder struct {
@@ -105,7 +106,7 @@ func (r *liveRecorder) Preferences() map[marotte.PushKind]bool {
 func (r *liveRecorder) openWithStore(t *testing.T, configDir string) {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	r.kasPath = filepath.Join(home, ".kiro", "settings", "mcp.json")
 	store, err := mcp.New(t.Context(), configDir, nil,
 		mcp.WithWaitForReady(func(ctx context.Context) (bool, bool) { return settings.MCPWaitForReady(ctx, configDir) }))

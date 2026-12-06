@@ -94,17 +94,25 @@ type purgeOneResult struct {
 	outcome  purgeOutcome
 }
 
-// purgeOne asks the store for one chat's verdict; the decision and the removal are the store's, under its record lock.
-// onPurge runs after that lock is released.
+// purgeOne lists the record at chatID, then asks the store for that record's verdict; the decision and the removal are
+// the store's, under its record lock, so a record made at the id after the listing is not purged. onPurge runs after
+// that lock is released.
 func (s *Service) purgeOne(ctx context.Context, chatID marotte.ChatID, cutoff time.Time) purgeOneResult {
-	v, err := s.store.PurgeIdle(ctx, chatID, cutoff)
+	c, found, err := s.store.Lookup(ctx, chatID)
+	if err == nil && !found {
+		return purgeOneResult{outcome: purgeSkipped}
+	}
+	var v PurgeVerdict
+	if err == nil {
+		v, err = s.store.PurgeIdle(ctx, chatID, c.Record, cutoff)
+	}
 	if err != nil {
 		slog.Warn("chat purge: the chat could not be read; kept", "chat_id", chatID, "error", err)
 		return purgeOneResult{outcome: purgeErr}
 	}
 	switch v.Outcome {
 	case PurgePurged:
-		s.onPurge(chatID, v.SessionChain)
+		s.onPurge(chatID, v.Record, v.SessionChain)
 		return purgeOneResult{outcome: purgePurged}
 	case PurgeKept:
 		return purgeOneResult{outcome: purgeKept, deadline: v.Deadline, keptBy: v.KeptBy}

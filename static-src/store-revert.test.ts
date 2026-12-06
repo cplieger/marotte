@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import * as fc from "fast-check";
 import { makeSession, makeTurn } from "./__test-helpers__/model.js";
+import { nextRev } from "./__test-helpers__/liveness.js";
 import {
   appendEntry,
   derivedHasMore,
@@ -249,6 +250,8 @@ describe("the revert handler", () => {
       })),
       open_entries: [],
       has_more: false,
+      live: false,
+      live_rev: nextRev(),
       subject: [],
       draft: "",
     };

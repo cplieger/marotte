@@ -107,10 +107,10 @@ func TestRoleKeeper_CarriesOutItsRowsEffects(t *testing.T) {
 	}{
 		{"a hosted step", func(lc *chatLifecycle) { lc.steps = map[string]struct{}{"turn_step": {}} }},
 		{"a turn KAS opened", func(lc *chatLifecycle) {
-			lc.own = &activeTurn{Source: marotte.TurnSourceWireTurnStart}
+			lc.setLiveLocked(&activeTurn{Source: marotte.TurnSourceWireTurnStart}, nil, false)
 		}},
 		{"a sent prompt", func(lc *chatLifecycle) {
-			lc.pending = &activeTurn{Source: marotte.TurnSourcePrompt, sent: true}
+			lc.setLiveLocked(nil, &activeTurn{Source: marotte.TurnSourcePrompt, sent: true}, false)
 		}},
 		{"a KAS run", func(lc *chatLifecycle) { lc.kas.state = kasRunning }},
 		{"a close tail", func(lc *chatLifecycle) { lc.tails = map[uint64]struct{}{1: {}} }},
@@ -130,8 +130,8 @@ func TestRoleKeeper_CarriesOutItsRowsEffects(t *testing.T) {
 	}
 	t.Run("off sends beside a prompt not yet sent", func(t *testing.T) {
 		lc, sent := keeperLife(t, roleOff, &sharedBridge{})
-		lc.own = &activeTurn{Source: marotte.TurnSourcePrompt}
 		lc.mu.Lock()
+		lc.setLiveLocked(&activeTurn{Source: marotte.TurnSourcePrompt}, nil, false)
 		lc.feedRoleIdleLocked()
 		lc.mu.Unlock()
 		if got := sent(); len(got) != 1 {

@@ -13,8 +13,9 @@ import (
 type PurgeConfig struct {
 	// Retention answers the current window; zero or less keeps every chat. Required.
 	Retention func() time.Duration
-	// OnPurge receives each removed chat and its session chain, after the record lock is released. Required.
-	OnPurge func(chatID marotte.ChatID, sessionChain []string)
+	// OnPurge receives each removed chat, the record removed and its session chain, after the record lock is released.
+	// Required.
+	OnPurge func(chatID marotte.ChatID, record marotte.RecordID, sessionChain []string)
 	// SidePasses run on every wake whatever Retention answers.
 	SidePasses []func(context.Context) archive.PurgeResult
 }

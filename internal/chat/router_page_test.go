@@ -22,7 +22,7 @@ type chatPage struct {
 func pageStore(t *testing.T, live bool, tails []OpenTurnTail) *Store {
 	t.Helper()
 	s, err := NewStore(t.TempDir(),
-		WithLiveTurn(func(marotte.ChatID) bool { return live }),
+		WithLiveTurn(func(marotte.ChatID) (bool, marotte.LiveRev) { return live, marotte.LiveRev{Epoch: "e", N: 1} }),
 		WithOpenTurns(func(marotte.ChatID) []OpenTurnTail { return tails }))
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
