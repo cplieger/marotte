@@ -91,7 +91,7 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("a prompt's publish", (
   const visibility = createVisibilityManager({ visible: () => true, listen: unlisten });
   const online = createOnlineManager({ online: () => true, listen: unlisten });
 
-  /** Sent as the page sends it (`Sec-Fetch-Site: same-origin`), so a prompt settles the composer. */
+  /** Sent as the page sends it (`Sec-Fetch-Site: same-origin`); a prompt with `composer: true` settles the composer. */
   async function command(type: string, chatID: string, payload: unknown): Promise<unknown> {
     const res = await fetch(`${base()}/api/command`, {
       method: "POST",
@@ -286,7 +286,7 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("a prompt's publish", (
     await pause(QUIET_MS);
     const from = c.frames.length;
 
-    await command("prompt", id, { text: "typed on B", message_id: messageID() });
+    await command("prompt", id, { text: "typed on B", message_id: messageID(), composer: true });
     await until(() => headers(chatFrames(c, id, from)).length > 0, "the open's chat_updated");
     await pause(QUIET_MS);
 
@@ -355,9 +355,9 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("a prompt's publish", (
     const seenBefore = c.frames.length;
     const dropsBefore = dropped(c);
 
-    // The prompt leaves the composer and clears the draft.
+    // The prompt leaves the composer (`composer: true`, so it is recorded as typed) and clears the draft.
     const sent = messageID();
-    await command("prompt", id, { text: "typed on B", message_id: sent });
+    await command("prompt", id, { text: "typed on B", message_id: sent, composer: true });
     await until(() => dropped(c) === dropsBefore + 1, "the armed connection to be cut");
 
     const delivered = c.frames.slice(seenBefore);
