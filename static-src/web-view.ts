@@ -17,7 +17,7 @@ import { LS_WEB_VIEWPORT_KEY } from "./ls-keys.js";
 import { openAtLine } from "./navigate.js";
 import { readPerChat, updatePerChat } from "./per-chat-store.js";
 import { getActiveTabKind } from "./tabs.js";
-import { PHONE_SHAPED_QUERY } from "./screen-shape.js";
+import { PHONE_LAYOUT_QUERY, PHONE_SHAPED_QUERY, phoneLayout } from "./screen-shape.js";
 import {
   PRESET_WIDTH,
   frameGeometry,
@@ -65,6 +65,8 @@ interface RadioSpec {
 const tabs = new Map<string, WebTab>();
 let shownPath: string | null = null;
 let webActive = false;
+/** False between pagehide and pageshow, when visibilityState may still read "visible". */
+let pageShown = true;
 let initialized = false;
 let stopPoll: (() => void) | null = null;
 let layoutFrame = 0;
@@ -112,11 +114,45 @@ export function showWebTab(path: string): void {
   paintPath(tab);
   paintRadios(tab);
   paintOpen(tab);
+  stopPolling();
+  reconcile();
+  scheduleLayout();
+}
+
+/** Whether the reader can see the stage: the page is shown, and neither a full-screen Shell nor the
+ *  open phone drawer covers it. A docked Shell leaves the stage in view. */
+function stageInView(): boolean {
+  if (!pageShown || document.visibilityState !== "visible") {
+    return false;
+  }
+  const shell = $.shellPanel.classList;
+  if (shell.contains("shell-fullscreen") && !shell.contains("shell-fullscreen-leaving")) {
+    return false;
+  }
+  return !(phoneLayout() && $.sidebar.classList.contains("open"));
+}
+
+/** Runs the shown preview while the reader can see it and unloads it otherwise, because a
+ *  backgrounded or covered frame keeps running its scripts. */
+function reconcile(): void {
+  const tab = shownTab();
+  if (!webActive || tab === undefined) {
+    return;
+  }
+  if (!stageInView()) {
+    stopPolling();
+    if (tab.status !== "idle") {
+      unload(tab);
+      paintOpen(tab);
+    }
+    return;
+  }
   if (tab.status === "idle") {
     void load(tab);
   }
-  startPoll(tab);
-  scheduleLayout();
+  if (stopPoll === null) {
+    startPoll(tab);
+  }
 }
 
 /** Drops the tab's frame and every piece of its state. */
@@ -160,9 +196,10 @@ function hideTab(tab: WebTab): void {
   unload(tab);
 }
 
-/** A hidden frame keeps running its scripts and timers in its own process,
- *  so a tab off screen holds no document; showing it again loads a fresh
- *  grant. The loadSeq bump also drops a grant still in flight. */
+/** Removing the iframe ends its document and everything it runs, whichever
+ *  renderer process hosts it, so a tab off screen holds no document; showing
+ *  it again loads a fresh grant. The loadSeq bump also drops a grant still in
+ *  flight. */
 function unload(tab: WebTab): void {
   tab.loadSeq++;
   tab.frame = null;
@@ -182,8 +219,10 @@ function onLeave(): void {
   webActive = false;
   stopPolling();
   const tab = shownTab();
+  shownPath = null;
   if (tab !== undefined) {
-    unload(tab);
+    hideTab(tab);
+    paintOpen(tab);
   }
 }
 
@@ -231,6 +270,19 @@ function ensureInit(): void {
   new ResizeObserver(() => {
     scheduleLayout();
   }).observe($.webStage);
+  document.addEventListener("visibilitychange", reconcile);
+  window.addEventListener("pagehide", () => {
+    pageShown = false;
+    reconcile();
+  });
+  window.addEventListener("pageshow", () => {
+    pageShown = true;
+    reconcile();
+  });
+  window.matchMedia(PHONE_LAYOUT_QUERY).addEventListener("change", reconcile);
+  const covers = new MutationObserver(reconcile);
+  covers.observe($.shellPanel, { attributeFilter: ["class"] });
+  covers.observe($.sidebar, { attributeFilter: ["class"] });
   effect(() => {
     if (getActiveTabKind() !== "web") {
       onLeave();
@@ -263,6 +315,10 @@ function storePick(tab: WebTab, pick: ViewportPick): void {
  *  is the document's current one; then the hint, the radios, the frame and
  *  the layout, in that order. No grant is ever reused. */
 async function load(tab: WebTab): Promise<void> {
+  // A Reload or Retry still on screen during a view swap reaches here after leave.
+  if (!webActive || shownTab() !== tab || !stageInView()) {
+    return;
+  }
   const seq = ++tab.loadSeq;
   tab.status = "loading";
   const slow = setTimeout(() => {
@@ -509,6 +565,7 @@ export function _resetForTest(): void {
   stopPolling();
   shownPath = null;
   webActive = false;
+  pageShown = true;
   radiosSig = null;
   if (layoutFrame !== 0) {
     cancelAnimationFrame(layoutFrame);

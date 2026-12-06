@@ -74,13 +74,16 @@ import { grantPreview } from "./actions/preview.js";
 import { openAtLine } from "./navigate.js";
 import { _resetForTest, releaseWebTab, showWebTab } from "./web-view.js";
 import { LS_WEB_VIEWPORT_KEY, clearDeviceKeys } from "./ls-keys.js";
+import { PHONE_LAYOUT_QUERY } from "./screen-shape.js";
 
 const grantCalls = (): number => vi.mocked(grantPreview.dispatch).mock.calls.length;
 
 function mountView(): void {
   document.body.insertAdjacentHTML(
     "beforeend",
-    `<div id="web-view" data-tab-view>
+    `<nav id="sidebar"></nav>
+    <div id="shell-panel" class="shell-panel"></div>
+    <div id="web-view" data-tab-view>
       <div id="web-stage" class="web-stage" style="width: 720px; height: 500px"></div>
       <div class="editor-toolbar bottom-bar"><div class="view-toolbar-inner">
         <span id="web-path" class="web-path"></span>
@@ -121,8 +124,28 @@ const st = (stamp: string, epoch = "e1"): PreviewStamp => ({
   truncated: false,
 });
 
+let pageHidden = false;
+function setPageHidden(hidden: boolean): void {
+  pageHidden = hidden;
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+const shellClasses = (): DOMTokenList => document.getElementById("shell-panel")!.classList;
+const drawerClasses = (): DOMTokenList => document.getElementById("sidebar")!.classList;
+function stubPhoneLayout(on: boolean): void {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: on && query === PHONE_LAYOUT_QUERY,
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+}
+
 beforeAll(() => {
   mountView();
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => (pageHidden ? "hidden" : "visible"),
+  });
 });
 
 beforeEach(() => {
@@ -137,6 +160,9 @@ beforeEach(() => {
   stamps.next = null;
   stamps.calls = 0;
   kind.value = "web";
+  pageHidden = false;
+  shellClasses().remove("shell-fullscreen", "shell-fullscreen-leaving");
+  drawerClasses().remove("open");
   localStorage.removeItem(LS_WEB_VIEWPORT_KEY);
   vi.mocked(grantPreview.dispatch).mockClear();
 });
@@ -213,6 +239,7 @@ describe("mounting", () => {
     await flush();
     kind.value = "chat";
     await flush();
+    expect(grants.held).toHaveLength(1);
     grants.held.shift()?.();
     await flush();
     expect(frames()).toHaveLength(0);
@@ -233,9 +260,25 @@ describe("mounting", () => {
     await flush();
     kind.value = "chat";
     await flush();
+    expect(grants.held).toHaveLength(1);
     grants.held.shift()?.();
     await flush();
     expect(frames()).toHaveLength(0);
+  });
+
+  it("starts no grant from a Reload clicked after leaving the web view", async () => {
+    showWebTab("/workspace/demo/index.html");
+    await flush();
+    kind.value = "chat";
+    await flush();
+    document.getElementById("web-reload-btn")!.click();
+    await flush();
+    expect(grantCalls()).toBe(1);
+    expect(frames()).toHaveLength(0);
+    expect(wrappers()[0]?.hidden).toBe(true);
+    const open = document.getElementById("web-open-btn")!;
+    expect(open.hasAttribute("href")).toBe(false);
+    expect(open.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("keeps only the shown preview's frame mounted", async () => {
@@ -243,8 +286,10 @@ describe("mounting", () => {
       showWebTab(`/workspace/${name}/index.html`);
       await flush();
     }
+    const fifth = wrappers()[4];
+    expect(fifth).toBeDefined();
     expect(frames()).toHaveLength(1);
-    expect(wrappers()[4]?.querySelector("iframe")).not.toBeNull();
+    expect(fifth!.querySelector("iframe")).toBe(frames()[0]);
   });
 
   it("removes the wrapper and stops polling on release", async () => {
@@ -280,6 +325,103 @@ describe("mounting", () => {
     expect(after).not.toBe(before);
     expect(after.parentElement).toBe(wrapper);
     expect(after.getAttribute("src")).toBe("/preview/tok2/index.html");
+  });
+});
+
+describe("out of the reader's sight", () => {
+  const path = "/workspace/demo/index.html";
+  const src = (): string | null | undefined => frames()[0]?.getAttribute("src");
+
+  it("unloads the preview while the page is hidden and loads it fresh when shown", async () => {
+    showWebTab(path);
+    await flush();
+    setPageHidden(true);
+    await flush();
+    expect(frames()).toHaveLength(0);
+    const calls = stamps.calls;
+    await poll(st("s2"));
+    expect(stamps.calls).toBe(calls);
+    setPageHidden(false);
+    await flush();
+    expect(src()).toBe("/preview/tok2/index.html");
+    expect(document.getElementById("web-open-btn")!.getAttribute("href")).toBe(
+      "/preview/tab/tok2/index.html",
+    );
+  });
+
+  it("mounts nothing from a grant landing after the page is hidden", async () => {
+    grants.hold = true;
+    showWebTab(path);
+    await flush();
+    setPageHidden(true);
+    await flush();
+    expect(grants.held).toHaveLength(1);
+    grants.held.shift()?.();
+    await flush();
+    expect(frames()).toHaveLength(0);
+  });
+
+  it("opens no preview while the page is hidden, and opens it once shown", async () => {
+    setPageHidden(true);
+    showWebTab(path);
+    await flush();
+    expect(grantCalls()).toBe(0);
+    setPageHidden(false);
+    await flush();
+    expect(src()).toBe("/preview/tok1/index.html");
+  });
+
+  it("unloads on pagehide and loads fresh on pageshow", async () => {
+    showWebTab(path);
+    await flush();
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    await flush();
+    expect(frames()).toHaveLength(0);
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    await flush();
+    expect(src()).toBe("/preview/tok2/index.html");
+  });
+
+  it("unloads under a full-screen Shell and loads fresh as it leaves", async () => {
+    showWebTab(path);
+    await flush();
+    shellClasses().add("shell-fullscreen");
+    await flush();
+    expect(frames()).toHaveLength(0);
+    shellClasses().add("shell-fullscreen-leaving");
+    await flush();
+    expect(src()).toBe("/preview/tok2/index.html");
+  });
+
+  it("keeps the preview running beside a docked Shell", async () => {
+    showWebTab(path);
+    await flush();
+    shellClasses().remove("shell-closed");
+    await flush();
+    expect(src()).toBe("/preview/tok1/index.html");
+    expect(grantCalls()).toBe(1);
+  });
+
+  it("unloads under the open phone drawer and loads fresh when it closes", async () => {
+    showWebTab(path);
+    await flush();
+    stubPhoneLayout(true);
+    drawerClasses().add("open");
+    await flush();
+    expect(frames()).toHaveLength(0);
+    drawerClasses().remove("open");
+    await flush();
+    expect(src()).toBe("/preview/tok2/index.html");
+  });
+
+  it("keeps the preview running when the sidebar is open outside the phone layout", async () => {
+    showWebTab(path);
+    await flush();
+    stubPhoneLayout(false);
+    drawerClasses().add("open");
+    await flush();
+    expect(src()).toBe("/preview/tok1/index.html");
+    expect(grantCalls()).toBe(1);
   });
 });
 
@@ -547,6 +689,7 @@ describe("live reload", () => {
     showWebTab("/workspace/demo/index.html");
     await flush();
     expect(grantCalls()).toBe(2);
+    expect(frames()[0]?.getAttribute("src")).toBe("/preview/tok2/index.html");
     await poll(st("s2"));
     await poll(st("s2"));
     expect(grantCalls()).toBe(2);
