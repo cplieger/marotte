@@ -722,7 +722,6 @@ function chatHeader(id: string, name: string): ChatHeader {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     created_at: 0,
     updated_at: 0,

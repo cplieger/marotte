@@ -1,7 +1,8 @@
 // The typed-command table. Small on purpose, and what matters is the BOUNDARY:
 // everything the table does not claim must fall through untouched, or marotte
 // starts silently swallowing text KAS itself parses.
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
+import type * as NoticeSubject from "./notice-subject.js";
 import type * as Persist from "./persist.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
 import { runAt, turnEntry } from "./__test-helpers__/run-order.js";
@@ -20,23 +21,62 @@ function setBusy(chatID: string, busy: boolean): void {
 }
 
 const dispatch = vi.fn();
+/** What edit_context answers, the dispatches it was sent, and the knowledge actions and confirms. */
+const kas = vi.hoisted(() => ({
+  editOutcome: { status: "success", value: { lines: [] } } as unknown,
+  edits: [] as unknown[],
+  add: vi.fn((_args: unknown): unknown => ({ status: "success", value: {} })),
+  reindex: vi.fn((_args: unknown): unknown => ({ status: "success", value: {} })),
+  cancel: vi.fn((_args: unknown): unknown => ({ status: "success", value: {} })),
+  remove: vi.fn(),
+  clear: vi.fn(),
+  confirmRemove: vi.fn((_name: string) => Promise.resolve(true)),
+  confirmClear: vi.fn(() => Promise.resolve(true)),
+}));
 vi.mock("./actions/chat.js", () => ({
   compactChat: {
     dispatch: (args: unknown) => {
       dispatch(args);
     },
   },
+  editContext: {
+    dispatch: (args: unknown) => {
+      kas.edits.push(args);
+      return { outcome: Promise.resolve(kas.editOutcome) };
+    },
+  },
 }));
+vi.mock("./actions/knowledge.js", () => ({
+  addKnowledge: { dispatch: (a: unknown) => ({ outcome: Promise.resolve(kas.add(a)) }) },
+  reindexKnowledge: { dispatch: (a: unknown) => ({ outcome: Promise.resolve(kas.reindex(a)) }) },
+  cancelKnowledgeIndexing: {
+    dispatch: (a: unknown) => ({ outcome: Promise.resolve(kas.cancel(a)) }),
+  },
+  removeKnowledge: { dispatch: kas.remove },
+  clearKnowledge: { dispatch: kas.clear },
+}));
+vi.mock("./knowledge.js", () => ({
+  confirmRemoveKnowledge: kas.confirmRemove,
+  confirmClearKnowledge: kas.confirmClear,
+}));
+
+const toastLevels: string[] = [];
 
 const toasts: string[] = [];
 const toastChats: string[] = [];
-vi.mock("./notice-subject.js", () => ({
-  chatNotice: (chatID: string, msg: string) => {
-    toastChats.push(chatID);
-    toasts.push(msg);
-    return () => undefined;
-  },
-}));
+// `real` hands the notice on to the real chatNotice too, for a case asserting the rendered toast.
+const notices = vi.hoisted(() => ({ real: false }));
+vi.mock("./notice-subject.js", async (importOriginal) => {
+  const real = await importOriginal<typeof NoticeSubject>();
+  return {
+    chatNotice: (chatID: string, msg: string, level: "info" | "error" | "success" = "info") => {
+      toastChats.push(chatID);
+      toasts.push(msg);
+      toastLevels.push(level);
+      return notices.real ? real.chatNotice(chatID, msg, level) : () => undefined;
+    },
+  };
+});
 
 // `shared` routes loadSettings to the real shared read.
 const memoryMode = vi.hoisted(() => ({ value: "off" as string | null, shared: false }));
@@ -85,6 +125,13 @@ beforeEach(() => {
   dispatch.mockReset();
   toasts.length = 0;
   toastChats.length = 0;
+  toastLevels.length = 0;
+  kas.edits.length = 0;
+  for (const fn of [kas.add, kas.reindex, kas.cancel, kas.remove, kas.clear]) {
+    fn.mockClear();
+  }
+  kas.confirmRemove.mockClear();
+  kas.confirmClear.mockClear();
 });
 
 describe("handleTypedCommand", () => {
@@ -101,7 +148,6 @@ describe("handleTypedCommand", () => {
           context_size: 0,
           credits: 0,
           last_turn_ms: 0,
-          has_real_data: false,
         },
         turns: new Map(),
         turn_order: [],
@@ -140,7 +186,7 @@ describe("handleTypedCommand", () => {
       id: "c1",
       name: "test",
       run: runAt(++runVersion, []),
-      usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0, has_real_data: false },
+      usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
       turn_count: 1,
       created_at: 0,
       updated_at: 0,
@@ -313,7 +359,6 @@ describe("handleTypedCommand /drop", () => {
           context_size: 0,
           credits: 0,
           last_turn_ms: 0,
-          has_real_data: false,
         },
         turns: new Map(),
         turn_order: [],
@@ -411,7 +456,6 @@ describe("handleTypedCommand /tangent merge", () => {
           context_size: 0,
           credits: 0,
           last_turn_ms: 0,
-          has_real_data: false,
         },
         turns: new Map(),
         turn_order: [],
@@ -471,7 +515,6 @@ describe("handleTypedCommand /clear", () => {
           context_size: 0,
           credits: 0,
           last_turn_ms: 0,
-          has_real_data: false,
         },
         turns: new Map(),
         turn_order: [],
@@ -512,7 +555,6 @@ describe("handleTypedCommand inspect verbs", () => {
           context_size: 0,
           credits: 0,
           last_turn_ms: 0,
-          has_real_data: false,
         },
         turns: new Map(),
         turn_order: [],
@@ -654,7 +696,7 @@ describe("terminalCommandRefusal", () => {
   it.each([
     ["/effort high", "effort"],
     ["/chat resume", "chat"],
-    ["/Knowledge  add docs", "knowledge"],
+    ["/code init", "code"],
   ])("refuses %s by its first word and keeps the text", (text, name) => {
     const refusal = terminalCommandRefusal(text);
     expect(refusal?.notice).toMatch(new RegExp(`^marotte has no /${name}, so it was not sent`));
@@ -663,7 +705,6 @@ describe("terminalCommandRefusal", () => {
 
   it.each([
     ["/agent swap x", "agent"],
-    ["/context add file", "context"],
     ["/usage --billing", "usage"],
     ["/stats reset", "stats"],
     ["/help me", "help"],
@@ -697,5 +738,275 @@ describe("terminalCommandRefusal", () => {
     for (const { name } of MAROTTE_COMMANDS) {
       expect(terminalCommandRefusal(`/${name}`), name).toBeNull();
     }
+  });
+});
+
+// `/context` forms run KAS's own context verb on the chat's session and show its answer as notices.
+describe("handleTypedCommand /context forms", () => {
+  function answer(value: unknown): void {
+    kas.editOutcome = { status: "success", value };
+  }
+
+  it("runs /context add <path> through editContext and shows KAS's message", async () => {
+    answer({
+      lines: [
+        { path: "/w/docs/spec.md", message: "Added '/w/docs/spec.md' to context", success: true },
+      ],
+    });
+    expect(handleTypedCommand("c1", "/context add docs/spec.md")).toBe(true);
+    expect(kas.edits).toEqual([
+      { chatID: "c1", subcommand: "add", paths: ["docs/spec.md"], force: false },
+    ]);
+    await vi.waitFor(() => {
+      expect(toasts).toEqual(["Added '/w/docs/spec.md' to context"]);
+    });
+    expect(toastLevels).toEqual(["info"]);
+    expect(terminalCommandRefusal("/context add docs/spec.md")).not.toBeNull();
+  });
+
+  it("parses quotes and --force on /context add", () => {
+    answer({ lines: [] });
+    expect(handleTypedCommand("c1", `/context ADD "my file.md" --force 'b c.md' -f`)).toBe(true);
+    expect(kas.edits).toEqual([
+      { chatID: "c1", subcommand: "add", paths: ["my file.md", "b c.md"], force: true },
+    ]);
+  });
+
+  it("sends a quoted flag as a path, and rm as remove", () => {
+    answer({ lines: [] });
+    expect(handleTypedCommand("c1", `/context rm "--force"`)).toBe(true);
+    expect(kas.edits).toEqual([
+      { chatID: "c1", subcommand: "remove", paths: ["--force"], force: false },
+    ]);
+  });
+
+  it("shows a batch as one notice in order, an error when any line was refused", async () => {
+    answer({
+      lines: [
+        { path: "/w/a", message: "Path not found: /w/a", success: false },
+        { path: "/w/b", message: "Added '/w/b' to context", success: true },
+        { path: "/w/*.md", message: "Not sent: name each file.", success: false },
+      ],
+    });
+    expect(handleTypedCommand("c1", "/context add a b *.md")).toBe(true);
+    await vi.waitFor(() => {
+      expect(toasts).toEqual([
+        "/w/a: Path not found: /w/a; /w/b: Added '/w/b' to context; /w/*.md: Not sent: name each file.",
+      ]);
+    });
+    expect(toastLevels).toEqual(["error"]);
+  });
+
+  // A generic failure that mentions a path the batch also names still says which line failed.
+  it("labels each batch line with its own path", async () => {
+    const generic = "Could not change the context; try /context show.";
+    answer({
+      lines: [
+        { path: "/", message: generic, success: false },
+        { path: "/context", message: generic, success: false },
+      ],
+    });
+    notices.real = true;
+    onTestFinished(() => {
+      notices.real = false;
+    });
+    expect(handleTypedCommand("c1", "/context add / /context")).toBe(true);
+    await vi.waitFor(() => {
+      expect(toasts).toEqual([`/: ${generic}; /context: ${generic}`]);
+    });
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain(`/: ${generic}; /context: ${generic}`);
+    });
+  });
+
+  // The toast stack holds 3 visible and 20 queued, so a notice per path would drop most of a 40-path batch.
+  it("keeps every result of a full 40-path batch", async () => {
+    const lines = Array.from({ length: 40 }, (_, i) => ({
+      path: `/w/f${String(i)}`,
+      message: `Added '/w/f${String(i)}' to context`,
+      success: true,
+    }));
+    answer({ lines });
+    expect(
+      handleTypedCommand("c1", `/context add ${lines.map((_, i) => `f${String(i)}`).join(" ")}`),
+    ).toBe(true);
+    await vi.waitFor(() => {
+      expect(toasts).toHaveLength(1);
+    });
+    for (const l of lines) {
+      expect(toasts[0]).toContain(l.message);
+    }
+  });
+
+  it("lists the pinned files on /context show, a missing one marked", async () => {
+    answer({
+      lines: [{ message: "", success: true }],
+      entries: [
+        { path: "docs/a.md", category: "file", matched: true },
+        { path: "later.md", category: "file", matched: false },
+      ],
+    });
+    expect(handleTypedCommand("c1", "/context show")).toBe(true);
+    expect(kas.edits).toEqual([{ chatID: "c1", subcommand: "show", paths: [], force: false }]);
+    await vi.waitFor(() => {
+      expect(toasts).toEqual(["Pinned to this chat's context: docs/a.md, later.md (not found)."]);
+    });
+  });
+
+  it("counts the pinned files past the tenth", async () => {
+    const entries = Array.from({ length: 12 }, (_, i) => ({
+      path: `f${String(i)}`,
+      category: "file",
+      matched: true,
+    }));
+    answer({ lines: [{ message: "", success: true }], entries });
+    expect(handleTypedCommand("c1", "/context show")).toBe(true);
+    await vi.waitFor(() => {
+      expect(toasts).toEqual([
+        "Pinned to this chat's context: f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, and 2 more.",
+      ]);
+    });
+  });
+
+  it("says nothing is pinned on an empty /context show", async () => {
+    answer({ lines: [{ message: "", success: true }] });
+    expect(handleTypedCommand("c1", "/context show")).toBe(true);
+    await vi.waitFor(() => {
+      expect(toasts).toEqual([
+        "No files are pinned to this chat's context. Pin one with /context add <path>.",
+      ]);
+    });
+  });
+
+  it("shows a refused edit in the server's words", async () => {
+    kas.editOutcome = {
+      status: "error",
+      error: { message: "this Bot's context is its memory file", status: 409 },
+    };
+    expect(handleTypedCommand("c1", "/context clear")).toBe(true);
+    await vi.waitFor(() => {
+      expect(toasts).toEqual(["This Bot's context is its memory file"]);
+    });
+    expect(toastLevels).toEqual(["error"]);
+  });
+
+  it.each([
+    "/context frob",
+    "/context add",
+    "/context remove --force",
+    "/context clear now",
+    "/context show -f",
+    `/context add "unclosed`,
+    `/context "add" a.md`,
+  ])("refuses /context words it does not take and keeps the text: %s", (text) => {
+    expect(handleTypedCommand("c1", text)).toBe(false);
+    expect(kas.edits).toEqual([]);
+    expect(terminalCommandRefusal(text)).toEqual({
+      notice:
+        "marotte's /context takes add <path>, remove <path>, clear or show, so this was not sent to the agent. /context alone shows this chat's context use.",
+      keepText: true,
+    });
+  });
+});
+
+// `/knowledge` forms run the Custom instructions panel's own actions and confirms.
+describe("handleTypedCommand /knowledge forms", () => {
+  beforeEach(() => {
+    owners.openSetting.mockClear();
+  });
+
+  it.each(["/knowledge", "/Knowledge show"])("opens the knowledge list on %s", async (text) => {
+    expect(handleTypedCommand("c1", text)).toBe(true);
+    await vi.waitFor(() => {
+      expect(owners.openSetting).toHaveBeenCalledWith("instructions", "knowledge-section");
+    });
+    expect(terminalCommandRefusal("/knowledge")).toBeNull();
+  });
+
+  it("adds a path, its name left to the server, and shows the server's message", async () => {
+    kas.add.mockReturnValueOnce({ status: "success", value: { message: "Indexing 'docs'" } });
+    expect(handleTypedCommand("c1", "/knowledge add docs")).toBe(true);
+    expect(kas.add).toHaveBeenCalledWith({ path: "docs" });
+    await vi.waitFor(() => {
+      expect(toasts).toEqual(["Indexing 'docs'"]);
+    });
+  });
+
+  it("adds a named base, a quoted name one word", () => {
+    expect(handleTypedCommand("c1", `/knowledge add "Project docs" refs/book`)).toBe(true);
+    expect(kas.add).toHaveBeenCalledWith({ name: "Project docs", path: "refs/book" });
+  });
+
+  it("shows a refused add in the server's words", async () => {
+    kas.add.mockReturnValueOnce({
+      status: "error",
+      error: { message: "path does not exist", status: 400 },
+    });
+    expect(handleTypedCommand("c1", "/knowledge add nope")).toBe(true);
+    await vi.waitFor(() => {
+      expect(toasts).toEqual(["Path does not exist"]);
+    });
+    expect(toastLevels).toEqual(["error"]);
+  });
+
+  it("routes update and cancel by name", () => {
+    expect(handleTypedCommand("c1", "/knowledge update docs")).toBe(true);
+    expect(handleTypedCommand("c1", "/knowledge cancel docs")).toBe(true);
+    expect(kas.reindex).toHaveBeenCalledWith({ name: "docs" });
+    expect(kas.cancel).toHaveBeenCalledWith({ name: "docs" });
+  });
+
+  it("routes /knowledge forms to the panel's actions and confirms", async () => {
+    let answerClear: (ok: boolean) => void = () => undefined;
+    kas.confirmClear.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answerClear = resolve;
+        }),
+    );
+    expect(handleTypedCommand("c1", "/knowledge clear")).toBe(true);
+    await vi.waitFor(() => {
+      expect(kas.confirmClear).toHaveBeenCalledTimes(1);
+    });
+    expect(toasts).toEqual([]);
+    answerClear(true);
+    await vi.waitFor(() => {
+      expect(toasts).toEqual(["Removed every knowledge base."]);
+    });
+
+    expect(handleTypedCommand("c1", "/knowledge remove docs")).toBe(true);
+    await vi.waitFor(() => {
+      expect(kas.confirmRemove).toHaveBeenCalledWith("docs");
+    });
+    expect(kas.remove).not.toHaveBeenCalled();
+    expect(kas.clear).not.toHaveBeenCalled();
+  });
+
+  it("says nothing when the confirm is declined", async () => {
+    kas.confirmRemove.mockResolvedValueOnce(false);
+    expect(handleTypedCommand("c1", "/knowledge remove docs")).toBe(true);
+    await vi.waitFor(() => {
+      expect(kas.confirmRemove).toHaveBeenCalledTimes(1);
+    });
+    await Promise.resolve();
+    expect(toasts).toEqual([]);
+  });
+
+  it.each([
+    "/knowledge frob",
+    "/knowledge add",
+    "/knowledge add a b c",
+    "/knowledge remove",
+    "/knowledge update a b",
+    "/knowledge clear all",
+    "/knowledge show docs",
+  ])("refuses /knowledge words it does not take and keeps the text: %s", (text) => {
+    expect(handleTypedCommand("c1", text)).toBe(false);
+    expect(kas.add).not.toHaveBeenCalled();
+    expect(terminalCommandRefusal(text)).toEqual({
+      notice:
+        "marotte's /knowledge takes add [<name>] <path>, update <name>, remove <name>, cancel <name>, clear or show, so this was not sent to the agent.",
+      keepText: true,
+    });
   });
 });

@@ -36,7 +36,7 @@ func TestEarlyStderr_TextItCannotOrderStaysUnlogged(t *testing.T) {
 			var emitted []string
 			var h earlyStderr
 			h.hold(pipe, 3)
-			h.attach(stderrLines{emit: func(line string) { emitted = append(emitted, line) }})
+			h.attach(stderrLines{emit: func(line string, _ int) { emitted = append(emitted, line) }})
 			held, after := []byte("held-marker line\n"), []byte("after the answer\n")
 			h.took(held)
 			h.answer()

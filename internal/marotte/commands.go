@@ -67,6 +67,8 @@ const (
 	CmdBotClearMemory CommandType = "bot_clear_memory"
 	// CmdBotRuleRunNow fires one of a Bot's rules now. Payload: BotRuleRunNowCommand.
 	CmdBotRuleRunNow CommandType = "bot_rule_run_now"
+	// CmdEditContext edits the chat session's context files. Payload: EditContextCommand; reply: EditContextResult.
+	CmdEditContext CommandType = "edit_context"
 )
 
 // ClientCommand is the envelope for every command the browser posts. Type
@@ -232,8 +234,8 @@ type ElicitationResponseCommand struct {
 }
 
 // UserInputActionAnswered and UserInputActionDismissed are the accepted actions
-// for type="user_input_response". KAS treats anything non-answered as dismissed
-// and advances the agent to its next phase, so no other values exist.
+// for type="user_input_response". Dismissed is the client's Skip, which the server
+// answers KAS with as UserInputSkipped, never as a dismissed action.
 const (
 	UserInputActionAnswered  = "answered"
 	UserInputActionDismissed = "dismissed"
@@ -349,6 +351,33 @@ type BotRuleRunNowCommand struct {
 // BotSetPausedCommand is the payload for type="bot_set_paused". bot_clear_memory has no payload.
 type BotSetPausedCommand struct {
 	Paused bool `json:"paused"`
+}
+
+// EditContextCommand is the payload for type="edit_context". Subcommand is a SessionContext* value; add and remove
+// take 1 to MaxContextPaths paths, each resolved against the workspace (a leading "~/" against the home directory),
+// and show and clear take none. Force, on add only, pins a path that does not exist yet.
+type EditContextCommand struct {
+	Subcommand string   `json:"subcommand"`
+	Paths      []string `json:"paths,omitempty"`
+	Force      bool     `json:"force,omitempty"`
+}
+
+// MaxContextPaths caps one edit_context's paths; each is one engine call.
+const MaxContextPaths = 40
+
+// EditContextResult is the edit_context reply: one line per path, or one for show and clear, in the order sent.
+type EditContextResult struct {
+	Lines []ContextFileLine `json:"lines"`
+	// Entries are the session's context files, filled by a show that succeeded.
+	Entries []ContextFileEntry `json:"entries,omitempty"`
+}
+
+// ContextFileLine is one edit's outcome: KAS's message, or marotte's reason for a path it did not send.
+type ContextFileLine struct {
+	// Path is the resolved path the line is about; empty for show and clear.
+	Path    string `json:"path,omitempty"`
+	Message string `json:"message"`
+	Success bool   `json:"success"`
 }
 
 // MaxUserChatNameUnits caps a user rename in UTF-16 code units, the unit an HTML

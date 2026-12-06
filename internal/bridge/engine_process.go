@@ -85,6 +85,7 @@ func (e *Engine) reapProcess(pgid int, owns, endedItself, closed bool) {
 		awaitExit(e.cmd.Process.Pid, stdinEOFGrace)
 	}
 	e.signalTree(pgid, owns)
+	awaitStderr(e.stderrDrained)
 	// Wait releases the process entry, so restarts leak no zombies.
 	waitErr := e.cmd.Wait()
 	e.mu.Lock()
@@ -305,6 +306,20 @@ const toolkitTelemetryEnvVar = "KIRO_DISABLE_TOOLKIT_TELEMETRY"
 
 func isToolkitTelemetryEnv(kv string) bool { return strings.HasPrefix(kv, toolkitTelemetryEnvVar+"=") }
 
+// telemetryOffVars are kiro-cli's telemetry opt-out variables, in precedence order. kiro-cli's Rust binary reads them
+// and KAS does not, so they have no kascap row; marotte forwards the opt-out to KAS as telemetryEnabled false.
+var telemetryOffVars = []string{"KIRO_DISABLE_TELEMETRY", "Q_DISABLE_TELEMETRY"}
+
+// TelemetryOffVar answers the first of telemetryOffVars lookup finds set, whatever its value, or "" for none.
+func TelemetryOffVar(lookup func(string) (string, bool)) string {
+	for _, name := range telemetryOffVars {
+		if _, set := lookup(name); set {
+			return name
+		}
+	}
+	return ""
+}
+
 // toolkitTelemetryEnv follows the telemetryEnabled row: off sets the variable, on leaves it unset, kiro-cli's default.
 func toolkitTelemetryEnv(disable bool) []string {
 	if !disable {
@@ -394,7 +409,6 @@ func (e *Engine) startProcess() error {
 		return err
 	}
 	e.cmd.Env = env
-	e.stderrRedactor = newOperandRedactor(e.extraArgs, nodeOptionsOf(env))
 	// Backstop when lifecycleCtx ends before Stop: the same staged stop Stop runs, recorded as one marotte asked for.
 	// fail tears down on its own goroutine, so os/exec's watcher never blocks on it.
 	e.cmd.Cancel = func() error {
@@ -474,11 +488,82 @@ func (e *Engine) processEnv() ([]string, error) {
 	return env, nil
 }
 
-// The stderr lines that name an engine end's cause; the node child writes to the kiro-cli process's stderr pipe.
+// stderrSettle bounds the reap's wait for kiro-cli's stderr to reach EOF, so the exit record reads the pipe's last
+// lines; a process still holding the write end (the node engine, an MCP server) is swept after Wait, and
+// closeStderrAfter ends that drain. A var for tests.
+var stderrSettle = 250 * time.Millisecond
+
+func awaitStderr(drained <-chan struct{}) {
+	t := time.NewTimer(stderrSettle)
+	defer t.Stop()
+	select {
+	case <-drained:
+	case <-t.C:
+	}
+}
+
+// stderrCause is the engine-end cause a kiro-cli stderr line names; "" names none.
+type stderrCause string
+
 const (
-	jsHeapOOMLine         = "JavaScript heap out of memory"
+	stderrNoSpace           stderrCause = "no_space"
+	stderrTaskLimit         stderrCause = "task_limit"
+	stderrJSHeapOOM         stderrCause = "js_heap_oom"
+	stderrRelayWriteTimeout stderrCause = "relay_write_timeout"
+)
+
+// The lowercased stderr markers of each cause; the node child writes to the kiro-cli process's stderr pipe.
+const (
+	noSpaceLine = "no space left on device"
+	// EAGAIN from pthread_create, fork or libuv: the container's pids limit refused a task.
+	taskLimitLine         = "resource temporarily unavailable"
+	jsHeapOOMLine         = "javascript heap out of memory"
 	relayWriteTimeoutLine = "timed out writing to the v3 engine's stdin"
 )
+
+// stderrCausePriority ranks the causes host fault first: a full disk or a refused thread explains a stalled relay or
+// a failed allocation, not the reverse.
+var stderrCausePriority = []stderrCause{stderrNoSpace, stderrTaskLimit, stderrJSHeapOOM, stderrRelayWriteTimeout}
+
+// classifyStderrCause reads the whole kept line, so a marker past the log field's cap still counts.
+func classifyStderrCause(line string) stderrCause {
+	low := strings.ToLower(line)
+	switch {
+	case strings.Contains(low, noSpaceLine):
+		return stderrNoSpace
+	case strings.Contains(low, taskLimitLine):
+		return stderrTaskLimit
+	case strings.Contains(low, jsHeapOOMLine):
+		return stderrJSHeapOOM
+	case strings.Contains(low, relayWriteTimeoutLine):
+		return stderrRelayWriteTimeout
+	}
+	return ""
+}
+
+// stderrWindow is how many of the last stderr lines can name a death: a warning a long-lived engine survived must not
+// name a later, unrelated end.
+const stderrWindow = 20
+
+// stderrTail is the last stderrWindow lines' causes, a ring. It keeps no text: the exit record reaches the browser.
+type stderrTail struct {
+	causes [stderrWindow]stderrCause
+	next   int
+}
+
+func (t *stderrTail) record(line string) {
+	t.causes[t.next] = classifyStderrCause(line)
+	t.next = (t.next + 1) % stderrWindow
+}
+
+func (t *stderrTail) cause() stderrCause {
+	for _, c := range stderrCausePriority {
+		if slices.Contains(t.causes[:], c) {
+			return c
+		}
+	}
+	return ""
+}
 
 // stderrReadSize is one read from kiro-cli's stderr pipe.
 const stderrReadSize = 32 * 1024
@@ -498,14 +583,16 @@ func (e *Engine) closeStderrAfter(grace time.Duration) {
 	}
 }
 
-// forwardStderr drains kiro-cli's stderr line by line into slog at the classified level with a source field, so crash
-// traces keep their level and kiro-cli cannot forge slog-shaped JSON into marotte's stderr. Every raw line is checked
-// for the two lines the engine-exit record names; what kiro-cli wrote before marotte dispatched the initialize reply is
-// counted, never logged (earlyStderr). The goroutine ends at the pipe's end, on a read error, or when closeStderrAfter
-// closes the pipe.
+// forwardStderr drains kiro-cli's stderr line by line and logs one fixed record per line: its classified level, cause
+// and byte count, never its text. A redactor over arbitrary process output loses to the next shape (a value on the
+// line after its key, a URL cut at the cap), so no level gets the raw line. What kiro-cli wrote before marotte
+// dispatched the initialize reply is counted, never logged line by line (earlyStderr). Every line, held ones
+// included, feeds the engine-exit record. It closes stderrDrained on return: at the pipe's end, on a read error, or
+// when closeStderrAfter closes the pipe.
 func (e *Engine) forwardStderr(r io.Reader) {
+	defer close(e.stderrDrained)
 	h := &e.earlyStderr
-	h.attach(stderrLines{redact: e.stderrRedactor, flag: e.flagStderrLine, emit: e.forwardStderrLine})
+	h.attach(stderrLines{flag: e.recordStderrLine, emit: e.forwardStderrLine})
 	defer h.exited()
 	read := h.reader(r)
 	buf := make([]byte, stderrReadSize)
@@ -518,33 +605,32 @@ func (e *Engine) forwardStderr(r io.Reader) {
 	}
 }
 
-func (e *Engine) flagStderrLine(line []byte) {
-	if bytes.Contains(line, []byte(jsHeapOOMLine)) {
-		e.jsHeapOOM.Store(true)
-	}
-	if bytes.Contains(line, []byte(relayWriteTimeoutLine)) {
-		e.relayWriteTimeout.Store(true)
-	}
+func (e *Engine) recordStderrLine(line []byte) {
+	e.mu.Lock()
+	e.stderrTail.record(string(line))
+	e.mu.Unlock()
 }
 
-func (e *Engine) forwardStderrLine(line string) {
+func (e *Engine) forwardStderrLine(line string, n int) {
 	slog.Log(e.lifecycleCtx, classifyStderrLevel(line), "kiro-cli stderr",
-		"source", "kiro_cli_stderr", "generation", e.generation, "line", line)
+		"source", "kiro_cli_stderr",
+		"generation", e.generation,
+		"cause", string(classifyStderrCause(line)),
+		"bytes", n,
+		"truncated", n > len(line))
 }
 
-const stderrTruncationMarker = "... [truncated]"
-
-// stderrLines assembles a byte stream into LF or CRLF terminated lines of at most stderrLineCap bytes; a longer line
-// keeps its head and ends in stderrTruncationMarker. flag sees each raw line; emit gets it redacted and cut, unless the
-// line's first byte was fed hidden. redact runs before the cut, and the cut drops an operand's head.
+// stderrLines assembles a byte stream into LF or CRLF terminated lines, keeping at most stderrLineCap bytes of each and
+// counting its full length; a CRLF ending is neither kept nor counted. flag sees each kept line; emit gets it with its
+// length, unless the line's first byte was fed hidden.
 type stderrLines struct {
-	redact    *operandRedactor
-	flag      func([]byte)
-	emit      func(string)
-	buf       []byte
-	started   bool
-	hidden    bool
-	truncated bool
+	flag    func([]byte)
+	emit    func(line string, n int)
+	buf     []byte
+	n       int
+	started bool
+	hidden  bool
+	lastCR  bool
 }
 
 func (s *stderrLines) feed(b []byte, hidden bool) {
@@ -564,27 +650,29 @@ func (s *stderrLines) feed(b []byte, hidden bool) {
 }
 
 func (s *stderrLines) add(p []byte) {
-	if room := stderrLineCap - len(s.buf); len(p) > room {
-		p = p[:room]
-		s.truncated = true
+	if len(p) == 0 {
+		return
 	}
-	s.buf = append(s.buf, p...)
+	s.n += len(p)
+	s.lastCR = p[len(p)-1] == '\r'
+	room := max(stderrLineCap-len(s.buf), 0)
+	s.buf = append(s.buf, p[:min(len(p), room)]...)
 }
 
 func (s *stderrLines) end() {
-	raw := bytes.TrimSuffix(s.buf, []byte{'\r'})
+	line, n := s.buf, s.n
+	if s.lastCR {
+		// The CR ends a CRLF line: drop it from the count, and from the kept bytes when the cap kept it.
+		n--
+		line = line[:min(len(line), n)]
+	}
 	if s.flag != nil {
-		s.flag(raw)
+		s.flag(line)
 	}
 	if !s.hidden && s.emit != nil {
-		line := s.redact.apply(raw)
-		if s.truncated {
-			head := s.redact.trimCutOperand(line[:min(len(line), stderrLineCap-len(stderrTruncationMarker))])
-			line = append(slices.Clip(head), stderrTruncationMarker...)
-		}
-		s.emit(string(line))
+		s.emit(string(line), n)
 	}
-	s.buf, s.started, s.truncated = s.buf[:0], false, false
+	s.buf, s.n, s.started, s.lastCR = s.buf[:0], 0, false, false
 }
 
 // flush ends an unterminated last line.

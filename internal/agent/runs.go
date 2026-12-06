@@ -33,7 +33,8 @@ type Runs struct {
 	// triggerBudget prices an event rule's save against the trigger poller's hourly budget; nil prices nothing.
 	triggerBudget *trigger.Budget  `wiring:"optional"`
 	confirmer     TriggerConfirmer `wiring:"optional"`
-	// launchLocks serializes, per recipe name, a launch's single-run check through its lease grant (launchAs).
+	// launchLocks serializes, per recipe name, a launch's single-run check through its lease grant (launchAs) and a
+	// retry's through its verb (lockRetryRecipe).
 	launchLocks *keylock.Set[string]
 	// log is the run record: one entry log per run under <configDir>/runs, its open step turns and hosts.
 	log         *runLog `wiring:"optional"`
@@ -97,6 +98,9 @@ type Runs struct {
 	marks runMarks
 	// retries marks each run whose retry KAS has not shown taking effect, the purge's retry in flight (run_purge.go).
 	retries retryMarks
+	// retrySends is the per-run count of retry verbs sent, read under the run owner to tell a retry overtaken since its
+	// gate read (ownForRetry).
+	retrySends retrySends
 	// sweep pauses the running runs while the gate is closed (run_gate.go).
 	sweep gateSweep
 	// hosts serializes, per run, making its launching session resident (ensureResident). hosts, resumes and
@@ -238,6 +242,8 @@ type runBroadcaster interface {
 type runPermClaimer interface {
 	TakePendingPermOn(origin acpResponder, acpID int64, settledBy marotte.SettledBy) (command.AskReply, bool)
 	ClearPendingPermsForRun(ctx context.Context, workflowID string)
+	stepAskRefs(chatID marotte.ChatID, workflowID, nodeID, session string) []askRef
+	SupersedeAsks(ctx context.Context, chatID marotte.ChatID, refs []askRef)
 }
 
 // Runs exposes the run surface to the composition root (orphan sweep, schedule.Launcher).

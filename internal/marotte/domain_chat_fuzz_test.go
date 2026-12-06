@@ -14,6 +14,7 @@ func FuzzChatHeaderConsistency(f *testing.F) {
 	f.Add(`{"id":"c1","name":"test","model":"m","messages":[],"created_at":1,"updated_at":2,"message_count":0}`)
 	f.Add(`{"id":"c2","name":"","acp_session_id":"s1","current_mode_id":"code","messages":[{"id":"m1","role":"user","content":"hi","ts":1}],"supervised_mode":true}`)
 	f.Add(`{"id":"c3","name":"n","summary":"sum","compaction_watermark":"wm","parent_chat_id":"p1","messages":[{},{}]}`)
+	f.Add(`{"id":"c4","usage":{"context_pct":0,"context_size":200000}}`)
 
 	f.Fuzz(func(t *testing.T, data string) {
 		var chat Chat
@@ -59,7 +60,8 @@ func FuzzChatHeaderConsistency(f *testing.F) {
 		}
 
 		// Invariant 3: Usage must be copied by value.
-		if header.Usage.ContextPct != chat.Usage.ContextPct ||
+		hp, cp := header.Usage.ContextPct, chat.Usage.ContextPct
+		if (hp == nil) != (cp == nil) || (hp != nil && *hp != *cp) ||
 			header.Usage.Credits != chat.Usage.Credits ||
 			header.Usage.LastTurnMs != chat.Usage.LastTurnMs {
 			t.Fatalf("Usage mismatch between header and chat")

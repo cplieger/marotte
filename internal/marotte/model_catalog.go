@@ -2,9 +2,10 @@ package marotte
 
 import "slices"
 
-// ColdCatalogPin reports whether a Model select's choices are kiro-cli's cold-catalog pin (2.32.0): while its
-// catalog is still empty KAS sends the session's saved model as the one choice, equal to currentValue. Such a
-// select names the current model only, never the catalog, the served set or the effort tiers.
+// ColdCatalogPin reports whether a Model select's choices are KAS's cold-catalog pin: while its model catalog is still
+// empty, KAS sends the session's saved model as the one choice, equal to currentValue. Every Model select KAS builds
+// before the catalog loads has this shape, on session/new and session/load alike. Such a select names the current
+// model only, never the catalog, the served set or the effort tiers.
 func ColdCatalogPin(current string, choices []string) bool {
 	return current != "" && len(choices) == 1 && choices[0] == current
 }
@@ -22,11 +23,11 @@ func ApplyServedModels(c *Chat, unfiltered []SessionModel) bool {
 		return false
 	}
 	served := make([]string, 0, len(unfiltered))
-	for _, model := range unfiltered {
-		if model.ID == "" {
+	for i := range unfiltered {
+		if unfiltered[i].ID == "" {
 			continue
 		}
-		served = append(served, model.ID)
+		served = append(served, unfiltered[i].ID)
 	}
 	if slices.Equal(c.ServedModelIDs, served) {
 		return false

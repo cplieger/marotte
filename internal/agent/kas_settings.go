@@ -155,8 +155,9 @@ const (
 	kiroTelemetryDefault = true
 )
 
-// telemetryDisabled resolves the engine's telemetryEnabled: kiro-cli's own setting, overridden by an
-// organization's telemetry lock. KAS reads neither, so the engine spawn carries it.
+// telemetryDisabled resolves the engine's telemetryEnabled: kiro-cli's own setting, overridden by the LockTelemetry
+// lock, which the organization or kiro-cli's opt-out variable in marotte's environment sets. KAS reads neither the
+// setting nor the variable, so the engine spawn carries it.
 func (lt *lifetime) telemetryDisabled(locks func() map[string]marotte.GovernanceLock) bool {
 	return !lockedBool(currentLocks(locks), marotte.LockTelemetry, lt.kiroTelemetry.get())
 }

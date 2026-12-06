@@ -32,8 +32,8 @@ var versionSources = []string{
 	"AppendTextDelta", "AppendThinkingDelta", "AppendToolUseBlock",
 	"TrackFileChanges", "RecordToolStart", "ComputeDuration", "MarkInFlightToolsAborted",
 	"mergeStamped", "snapshotStamped", "pendingSnapshotStamped", "pendingSnapshot",
-	"liveRunRowsStamped", "modesModelsStamped", "listStamped", "statusRowsStamped", "identityProviderStamped",
-	"ListStamped",
+	"liveRunRowsStamped", "liveStamped", "liveStampedLocked", "templateStamped", "listStamped", "statusRowsStamped",
+	"identityProviderStamped", "ListStamped",
 }
 
 // mintingBodies are the critical sections themselves, exempted while their callers are checked. The four page
@@ -41,9 +41,9 @@ var versionSources = []string{
 var mintingBodies = []string{
 	"Mutate", "announceCreated", "publishHeader", "setComposer", "Remove",
 	"mergeStamped", "snapshotStamped", "registry", "statusStamp",
-	"pendingSnapshot", "liveRunRowsStamped", "modesModelsStamped", "mintPending", "statusRowsStamped", "commitLocked",
+	"pendingSnapshot", "liveRunRowsStamped", "liveStamped", "mintPending", "statusRowsStamped", "commitLocked",
 	"commitIdentityProviderLocked", "identityProviderStamped",
-	"clearWaiting", "clear", "setModes", "SetModels",
+	"clearWaiting", "clear", "setModes", "SetModels", "setTemplateLocked", "liveStampedLocked", "templateStamped",
 	"page", "TurnPage", "stepTurns", "turnRange",
 }
 

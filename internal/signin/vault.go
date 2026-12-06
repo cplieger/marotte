@@ -40,6 +40,7 @@ const (
 	textSaveFailed    = "marotte could not save the sign-in; the server log has the details."
 	textUnusable      = "The sign-in service returned a sign-in marotte cannot use; the server log has the details."
 	textNoBackend     = "marotte has no sign-in for this backend."
+	textReplaced      = "The agent engine that asked was replaced; its successor asks again."
 )
 
 // record is one immutable credential state. gen names the account: a renewal or a lapse makes a new
@@ -138,6 +139,8 @@ func (s *slot) kindLocked() StatusKind {
 }
 
 func (s *slot) accountPendingLocked() bool { return genOf(s.desired) != genOf(s.effective) }
+
+func (s *slot) signOutPendingLocked() bool { return s.desired == nil && s.basis != nil }
 
 func (s *slot) answerabilityLocked() Answerability {
 	switch {
@@ -303,6 +306,19 @@ func (v *Vault) AccountPending(id BackendID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.accountPendingLocked()
+}
+
+// SignOutPending reports whether the running engine was answered an account that has since been signed out. The
+// engine keeps a token it was answered until its lease ends, whatever the vault answers next, so only a new engine
+// drops it; EngineSpawned clears it, and an engine never answered holds nothing to drop.
+func (v *Vault) SignOutPending(id BackendID) bool {
+	s := v.slots[id]
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.signOutPendingLocked()
 }
 
 // ReadingAccount names the account a reading the running engine takes now describes, ok only when that is the
@@ -582,49 +598,87 @@ func (v *Vault) Answer(ctx context.Context, id BackendID) Reply {
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, v.answerWindow, errAnswerWindow)
 	defer cancel()
+	// The ask belongs to the engine running when it arrived; every retry answers that engine or none.
+	s.mu.Lock()
+	spawns := s.spawns
+	s.mu.Unlock()
 	// A second discard only follows a second sign-in or sign-out during this one ask.
 	for discards := 0; discards < 2; {
 		s.mu.Lock()
-		r, spawns := s.effective, s.spawns
+		r, replaced := s.effective, s.spawns != spawns
 		s.mu.Unlock()
+		if replaced {
+			return replacedReply()
+		}
 		if r == nil || r.lapsed {
 			return refuse(s, RefusedSignedOut)
 		}
-		if s.b.Fresh(r.cred, v.now()) {
-			return v.serve(s, r, spawns)
-		}
-		f, ok := v.awaitRenewal(ctx, s, r)
-		if !ok {
-			return v.windowEnded(ctx, s, r.gen)
-		}
-		if f.out == renewDiscarded {
-			discards++
-			continue
-		}
-		if rep, again := v.afterRenewal(ctx, s, r, f, spawns); !again {
+		switch rep, out := v.attempt(ctx, s, r, spawns); out {
+		case attemptDone:
 			return rep
+		case attemptDiscarded:
+			discards++
+		case attemptAgain:
 		}
 	}
 	return refuse(s, RefusedUnreachable)
 }
 
+// attemptOutcome is what one pass of Answer decided.
+type attemptOutcome int
+
+const (
+	attemptDone attemptOutcome = iota
+	// attemptDiscarded: the account changed under the ask, so the effective record is read again.
+	attemptDiscarded
+	// attemptAgain: a transient renewal failure on a record that cannot be served, renewed again after renewGap.
+	attemptAgain
+)
+
+// attempt answers from r, the effective record, renewing it first when it is not fresh.
+func (v *Vault) attempt(ctx context.Context, s *slot, r *record, spawns uint64) (Reply, attemptOutcome) {
+	if s.b.Fresh(r.cred, v.now()) {
+		if rep, current := v.serve(s, r, spawns); current {
+			return rep, attemptDone
+		}
+		return Reply{}, attemptDiscarded
+	}
+	f, ok := v.awaitRenewal(ctx, s, r)
+	switch {
+	case !ok:
+		return v.windowEnded(ctx, s, r.gen), attemptDone
+	case f.out == renewDiscarded:
+		return Reply{}, attemptDiscarded
+	}
+	rep, again, stale := v.afterRenewal(ctx, s, r, f, spawns)
+	switch {
+	case stale:
+		return Reply{}, attemptDiscarded
+	case again:
+		return Reply{}, attemptAgain
+	}
+	return rep, attemptDone
+}
+
 // afterRenewal answers from f, a finished renewal of r, or reports again once renewGap passed after a transient
-// failure on a record that cannot be served.
-func (v *Vault) afterRenewal(ctx context.Context, s *slot, r *record, f *flight, spawns uint64) (rep Reply, again bool) {
+// failure on a record that cannot be served; stale when the account it would answer from stopped being effective.
+func (v *Vault) afterRenewal(ctx context.Context, s *slot, r *record, f *flight, spawns uint64) (rep Reply, again, stale bool) {
 	switch {
 	case f.out == renewOK:
-		return v.serve(s, f.renewed, spawns), false
+		rep, current := v.serve(s, f.renewed, spawns)
+		return rep, false, !current
 	case f.out == renewRejected:
-		return refuse(s, RefusedRejected), false
+		return refuse(s, RefusedRejected), false, false
 	case s.b.Servable(r.cred, v.now()):
-		return v.serve(s, r, spawns), false
+		rep, current := v.serve(s, r, spawns)
+		return rep, false, !current
 	// A short lease is the provider's answer; asking again only rotates its refresh token.
 	case f.out == renewShort:
-		return refuse(s, RefusedUnreachable), false
+		return refuse(s, RefusedUnreachable), false, false
 	case !sleepCtx(ctx, v.renewGap):
-		return v.windowEnded(ctx, s, r.gen), false
+		return v.windowEnded(ctx, s, r.gen), false, false
 	}
-	return Reply{}, true
+	return Reply{}, true, false
 }
 
 // Reprobe renews a record the vault holds ProviderUnreachable once, joining a renewal already in flight, and reports
@@ -716,20 +770,34 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// serve answers from r, which becomes basis unless an engine spawned since the ask began.
-func (v *Vault) serve(s *slot, r *record, spawns uint64) Reply {
+// replacedReply answers an ask whose engine was replaced while it was answered: no credential reaches it.
+func replacedReply() Reply {
+	return Reply{Err: &marotte.RPCError{Code: -32603, Message: textReplaced}, Replaced: true}
+}
+
+// serve answers from r, which becomes basis, unless an engine spawned since the ask began: then it answers
+// replacedReply. current is false, with no
+// answer, when a sign-out or sign-in replaced r's account while the backend built the answer: the asker reads the
+// effective record again, so a credential never outlives its sign-out.
+func (v *Vault) serve(s *slot, r *record, spawns uint64) (rep Reply, current bool) {
 	res, err := s.b.Result(r.cred, v.now())
 	if err != nil {
 		slog.Error("sign-in: the backend could not build its credential answer", "backend", s.decl.Backend, "error", err)
-		return refuse(s, RefusedSignedOut)
+		return refuse(s, RefusedSignedOut), true
 	}
 	s.mu.Lock()
-	if s.spawns == spawns {
-		s.basis = r
+	if s.spawns != spawns {
+		s.mu.Unlock()
+		return replacedReply(), true
 	}
+	if e := s.effective; e == nil || e.lapsed || e.gen != r.gen {
+		s.mu.Unlock()
+		return Reply{}, false
+	}
+	s.basis = r
 	s.lastRefusal = 0
 	s.mu.Unlock()
-	return Reply{Result: res}
+	return Reply{Result: res}, true
 }
 
 func refuse(s *slot, why Refusal) Reply {

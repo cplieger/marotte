@@ -66,14 +66,18 @@ func (s *Store) marshalRecord() ([]byte, error) {
 	return data, nil
 }
 
-// persist writes marotte's own record and then RENDERS KAS's config file from it. KAS's file is read first, so one
-// it would refuse to rewrite fails the save before the record changes; a later KAS write failure puts the record's
-// previous bytes back, so a failed save is absent at the next boot. The caller rolls its in-memory mutation back on
+// persist writes marotte's own record and then RENDERS KAS's config file from it. Both are rendered and size-checked
+// before the first write, so a save either file would refuse fails before the record changes, and a crash between the
+// writes leaves a record whose rendering the next boot accepts; a later KAS write failure puts the record's previous
+// bytes back, so a failed save is absent at the next boot. The caller rolls its in-memory mutation back on
 // error. MUST be called on the write turn with s.mu held for writing: sync.RWMutex is not reentrant, and every call
 // site already holds both across its mutation and this write.
 func (s *Store) persist(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if s.recordOversized {
+		return errRecordOversized
 	}
 	kasDoc, _, err := s.readKASDoc()
 	if err != nil {
@@ -83,7 +87,15 @@ func (s *Store) persist(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	prev, prevErr := os.ReadFile(s.path)
+	if len(data) > recordMaxBytes {
+		return errRecordTooLarge
+	}
+	policy, _ := s.renderPolicy(ctx)
+	kasData, err := s.renderKASConfig(kasDoc, s.servers, policy)
+	if err != nil {
+		return err
+	}
+	prev, prevErr := filesafe.ReadBounded(context.WithoutCancel(ctx), s.path, recordMaxBytes)
 	if prevErr != nil && !errors.Is(prevErr, os.ErrNotExist) {
 		return fmt.Errorf("%w: read the previous record: %w", errPersistWrite, prevErr)
 	}
@@ -91,8 +103,7 @@ func (s *Store) persist(ctx context.Context) error {
 		filesafe.WithMode(0o600), filesafe.WithMkdirMode(0o700)); err != nil {
 		return fmt.Errorf("%w: %w", errPersistWrite, err)
 	}
-	policy, _ := s.renderPolicy(ctx)
-	kasErr := s.writeKASConfigWith(ctx, kasDoc, s.servers, policy)
+	kasErr := s.writeKASBytes(ctx, kasData, policy)
 	if kasErr == nil {
 		s.unreadableMoved()
 		return nil

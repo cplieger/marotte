@@ -45,8 +45,12 @@ func parseObject(data []byte) (map[string]json.RawMessage, error) {
 	if len(data) > maxBytes {
 		return nil, fmt.Errorf("%w: over the %d-byte cap", errNotObject, maxBytes)
 	}
+	body, err := userjson.Body(data)
+	if err != nil {
+		return nil, err
+	}
 	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(userjson.Body(data), &doc); err != nil {
+	if err := json.Unmarshal(body, &doc); err != nil {
 		return nil, fmt.Errorf("%w: %s", errNotObject, jsonfault.Reason(err))
 	}
 	if doc == nil {

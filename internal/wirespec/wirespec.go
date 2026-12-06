@@ -280,6 +280,10 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.RunExtendRequest](),
 	wiregen.TypeRef[marotte.RunFinishLoopRequest](),
 	wiregen.TypeRef[marotte.RunStepEndRequest](),
+	// The edit_context command's reply.
+	wiregen.TypeRef[marotte.ContextFileEntry](),
+	wiregen.TypeRef[marotte.ContextFileLine](),
+	wiregen.TypeRef[marotte.EditContextResult](),
 	wiregen.TypeRef[marotte.RunStartedPayload](),
 	wiregen.TypeRef[marotte.RunProgressPayload](),
 	wiregen.TypeRef[marotte.RunFinishedPayload](),
@@ -321,6 +325,7 @@ var wireTypes = []wiregen.Type{
 	// GET /api/config/standing.
 	wiregen.TypeRef[marotte.ConfigStanding](),
 	wiregen.TypeRef[marotte.AgentLoadError](),
+	wiregen.TypeRef[marotte.LoadedFiles](),
 	wiregen.TypeRef[marotte.ConfigStandingResponse](),
 	// GET /api/settings. No omitempty, so the client holds no defaults of its own.
 	wiregen.TypeRef[marotte.KiroDefault](),

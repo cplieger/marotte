@@ -7,14 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 )
 
 type fakeCLIRunner struct {
@@ -175,166 +170,6 @@ func TestHandleDiagnostics_MethodNotAllowed(t *testing.T) {
 	}
 }
 
-// TestExecCLIRunner_RunStdoutCapped_SeparatesStderr verifies the production
-// runner captures STDOUT only and does not merge stderr into the result.
-func TestExecCLIRunner_RunStdoutCapped_SeparatesStderr(t *testing.T) {
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("sh not available")
-	}
-	r := &execCLIRunner{cliPath: func() string { return sh }}
-	out, truncated, err := r.RunStdoutCapped(t.Context(), 1024, "-c", "printf OUT; printf ERRLINE 1>&2")
-	if err != nil {
-		t.Fatalf("RunStdoutCapped: %v", err)
-	}
-	if truncated {
-		t.Errorf("truncated = true, want false for tiny output")
-	}
-	if string(out) != "OUT" {
-		t.Errorf("stdout = %q, want %q (stderr must not be merged)", out, "OUT")
-	}
-	if strings.Contains(string(out), "ERRLINE") {
-		t.Errorf("stderr leaked into stdout: %q", out)
-	}
-}
-
-// TestExecCLIRunner_RunStdoutCapped_Truncates verifies the production runner
-// caps stdout and reports truncation.
-func TestExecCLIRunner_RunStdoutCapped_Truncates(t *testing.T) {
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("sh not available")
-	}
-	r := &execCLIRunner{cliPath: func() string { return sh }}
-	out, truncated, err := r.RunStdoutCapped(t.Context(), 10, "-c", "printf ABCDEFGHIJKLMNOPQRST")
-	if err != nil {
-		t.Fatalf("RunStdoutCapped: %v", err)
-	}
-	if !truncated {
-		t.Errorf("truncated = false, want true (20 bytes into a 10-byte cap)")
-	}
-	if string(out) != "ABCDEFGHIJ" {
-		t.Errorf("out = %q, want prefix %q", out, "ABCDEFGHIJ")
-	}
-}
-
-// TestExecCLIRunner_RunStdoutCapped_LogsCapturedStderr pins that captured stderr is logged by
-// its byte count, never its text, and that an empty stderr logs nothing. Not parallel: it swaps
-// the slog default.
-func TestExecCLIRunner_RunStdoutCapped_LogsCapturedStderr(t *testing.T) {
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("sh not available")
-	}
-	r := &execCLIRunner{cliPath: func() string { return sh }}
-
-	t.Run("stderr_is_logged", func(t *testing.T) {
-		logs := captureLogs(t)
-		if _, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", "printf OUT; printf ERR 1>&2; printf LINE 1>&2"); err != nil {
-			t.Fatalf("RunStdoutCapped: %v", err)
-		}
-		got := logs.String()
-		if !strings.Contains(got, "cli stderr captured") || !strings.Contains(got, "stderr_bytes=7") {
-			t.Errorf("captured stderr was not logged by its byte count:\n%s", got)
-		}
-		if strings.Contains(got, "ERRLINE") {
-			t.Errorf("captured stderr text reached the log:\n%s", got)
-		}
-	})
-
-	t.Run("every_stderr_byte_is_counted", func(t *testing.T) {
-		logs := captureLogs(t)
-		if _, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", "head -c 32769 /dev/zero >&2"); err != nil {
-			t.Fatalf("RunStdoutCapped: %v", err)
-		}
-		if got := logs.String(); !strings.Contains(got, "stderr_bytes=32769") {
-			t.Errorf("logs = %q, want stderr_bytes=32769", got)
-		}
-	})
-
-	t.Run("a_silent_run_logs_nothing", func(t *testing.T) {
-		logs := captureLogs(t)
-		if _, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", "printf OUT"); err != nil {
-			t.Fatalf("RunStdoutCapped: %v", err)
-		}
-		if strings.Contains(logs.String(), "cli stderr captured") {
-			t.Errorf("a run with no stderr logged a capture:\n%s", logs.String())
-		}
-	})
-}
-
-// TestExecCLIRunner_DeadlineKillsTheWholeSession: a kiro-cli call can fork, so the fake CLI
-// forks a child that holds the output pipe; the deadline must end the call and the child.
-func TestExecCLIRunner_DeadlineKillsTheWholeSession(t *testing.T) {
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("sh not available")
-	}
-	r := &execCLIRunner{cliPath: func() string { return sh }}
-	const deadline = 200 * time.Millisecond
-	cases := map[string]func(ctx context.Context, script string) error{
-		"Run": func(ctx context.Context, script string) error {
-			_, err := r.Run(ctx, "-c", script)
-			return err
-		},
-		"RunStdoutCapped": func(ctx context.Context, script string) error {
-			_, _, err := r.RunStdoutCapped(ctx, 1024, "-c", script)
-			return err
-		},
-	}
-	for name, call := range cases {
-		t.Run(name, func(t *testing.T) {
-			pidFile := filepath.Join(t.TempDir(), "child.pid")
-			ctx, cancel := context.WithTimeout(t.Context(), deadline)
-			defer cancel()
-			start := time.Now()
-			err := call(ctx, `sleep 30 &
-echo $! > "`+pidFile+`"
-sleep 30`)
-			elapsed := time.Since(start)
-			child := readChildPID(t, pidFile)
-			t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
-			if err == nil {
-				t.Error("a call past its deadline returned nil")
-			}
-			if limit := deadline + cliWaitDelay + time.Second; elapsed > limit {
-				t.Errorf("the call returned after %s, want under %s: the forked child held the pipe", elapsed, limit)
-			}
-			gone := time.Now().Add(2 * time.Second)
-			for processAlive(child) {
-				if !time.Now().Before(gone) {
-					t.Fatalf("the forked child %d outlived the deadline", child)
-				}
-				time.Sleep(20 * time.Millisecond)
-			}
-		})
-	}
-}
-
-func readChildPID(t *testing.T, path string) int {
-	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("the fake CLI never recorded its child: %v", err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatalf("parse child pid %q: %v", raw, err)
-	}
-	return pid
-}
-
-// processAlive treats a zombie as dead: an orphan waits on PID 1 to reap it.
-func processAlive(pid int) bool {
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		return false
-	}
-	s := string(b)
-	i := strings.LastIndexByte(s, ')')
-	return i < 0 || i+2 >= len(s) || s[i+2] != 'Z'
-}
-
 func TestHandleVersion_NamesTheConfigDir(t *testing.T) {
 	s := &Server{configDir: "/data/marotte"}
 	rec := httptest.NewRecorder()
@@ -347,5 +182,199 @@ func TestHandleVersion_NamesTheConfigDir(t *testing.T) {
 	}
 	if body["config_dir"] != "/data/marotte" {
 		t.Errorf("GET /api/version config_dir = %q, want %q", body["config_dir"], "/data/marotte")
+	}
+}
+
+// modelSettingCLI records each kiro-cli write and answers the settings list from list ("" fails it).
+type modelSettingCLI struct {
+	runErr error
+	list   string
+	runOut string
+	runs   [][]string
+}
+
+var _ cliRunner = (*modelSettingCLI)(nil)
+
+func (f *modelSettingCLI) Run(_ context.Context, args ...string) ([]byte, error) {
+	f.runs = append(f.runs, args)
+	return []byte(f.runOut), f.runErr
+}
+
+func (f *modelSettingCLI) RunStdoutCapped(context.Context, int, ...string) ([]byte, bool, error) {
+	if f.list == "" {
+		return nil, false, errors.New("modelSettingCLI: no list")
+	}
+	return []byte(f.list), false, nil
+}
+
+// fakeDefaultModels is the workspace's pin and the served model list.
+type fakeDefaultModels struct {
+	pinModel, pinFile string
+	served            []string
+	known             bool
+}
+
+func (f fakeDefaultModels) DefaultModel() (model, file string) { return f.pinModel, f.pinFile }
+
+func (f fakeDefaultModels) ServedModelIDs(context.Context) ([]string, bool) { return f.served, f.known }
+
+func TestWriteKiroSetting_DefaultModel(t *testing.T) {
+	served := fakeDefaultModels{served: []string{"m-served"}, known: true}
+	cases := map[string]struct {
+		models   fakeDefaultModels
+		list     string
+		value    string
+		wantCode int
+		wantRuns [][]string
+	}{
+		"a served id is written": {
+			models: served, value: "m-served", wantCode: http.StatusOK,
+			wantRuns: [][]string{{"settings", "chat.defaultModel", "m-served"}},
+		},
+		"an id the served list lacks is refused": {
+			models: served, value: "m-gone", wantCode: http.StatusBadRequest,
+		},
+		"an id is written over a known empty list": {
+			models: fakeDefaultModels{known: true}, value: "m-any", wantCode: http.StatusOK,
+			wantRuns: [][]string{{"settings", "chat.defaultModel", "m-any"}},
+		},
+		"an id is written when no list is known": {
+			value: "m-any", wantCode: http.StatusOK,
+			wantRuns: [][]string{{"settings", "chat.defaultModel", "m-any"}},
+		},
+		"a value that is no model id is refused": {
+			models: served, value: "../m", wantCode: http.StatusBadRequest,
+		},
+		"Kiro default deletes a set key": {
+			models: served, list: `{"chat.defaultModel":"m-served"}`, wantCode: http.StatusOK,
+			wantRuns: [][]string{{"settings", "--delete", "chat.defaultModel"}},
+		},
+		"Kiro default over an unset key writes nothing": {
+			models: served, list: `{"telemetry.enabled":true}`, wantCode: http.StatusOK,
+		},
+		"a workspace pin refuses the write": {
+			models:   fakeDefaultModels{pinModel: "m-ws", pinFile: ".kiro/settings/cli.json", served: []string{"m-served"}, known: true},
+			value:    "m-served",
+			wantCode: http.StatusConflict,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cli := &modelSettingCLI{list: tc.list}
+			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), defaultModels: tc.models}
+			body := strings.NewReader(fmt.Sprintf(`{"key":"chat.defaultModel","value":%q}`, tc.value))
+			rec := httptest.NewRecorder()
+			s.handleKiroSettings(rec, httptest.NewRequest(http.MethodPut, "/api/kiro-settings", body))
+
+			if rec.Code != tc.wantCode {
+				t.Fatalf("PUT = %d, want %d; body %s", rec.Code, tc.wantCode, rec.Body)
+			}
+			if fmt.Sprint(cli.runs) != fmt.Sprint(tc.wantRuns) {
+				t.Errorf("kiro-cli writes = %v, want %v", cli.runs, tc.wantRuns)
+			}
+			if tc.wantCode == http.StatusConflict && !strings.Contains(rec.Body.String(), ".kiro/settings/cli.json") {
+				t.Errorf("409 body = %s, want it to name .kiro/settings/cli.json", rec.Body)
+			}
+		})
+	}
+}
+
+// An omitted or null value is no "Kiro default": it is refused, and nothing is deleted.
+func TestWriteKiroSetting_AMissingValueIsRefused(t *testing.T) {
+	for name, body := range map[string]string{
+		"omitted": `{"key":"chat.defaultModel"}`,
+		"null":    `{"key":"chat.defaultModel","value":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			cli := &modelSettingCLI{list: `{"chat.defaultModel":"m-served"}`}
+			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts()}
+			rec := httptest.NewRecorder()
+			s.handleKiroSettings(rec, httptest.NewRequest(http.MethodPut, "/api/kiro-settings", strings.NewReader(body)))
+			if rec.Code != http.StatusBadRequest || len(cli.runs) != 0 {
+				t.Errorf("PUT %s = %d with writes %v, want 400 and none", body, rec.Code, cli.runs)
+			}
+		})
+	}
+}
+
+// A refused write answers a fixed sentence: kiro-cli's output, which can hold anything, reaches neither the page nor
+// the log at any level.
+func TestWriteKiroSetting_ARefusalKeepsKiroCLIsOutput(t *testing.T) {
+	const marker = "SECRET-MARKER-7f3a"
+	for name, body := range map[string]string{
+		"model":  `{"key":"chat.defaultModel","value":"m-any"}`,
+		"switch": `{"key":"telemetry.enabled","value":"false"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			cli := &modelSettingCLI{runOut: marker, runErr: errors.New("exit status 1: " + marker)}
+			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts()}
+			rec := httptest.NewRecorder()
+			s.handleKiroSettings(rec, httptest.NewRequest(http.MethodPut, "/api/kiro-settings", strings.NewReader(body)))
+			if rec.Code != http.StatusBadGateway {
+				t.Fatalf("PUT = %d, want 502; body %s", rec.Code, rec.Body)
+			}
+			if strings.Contains(rec.Body.String(), marker) {
+				t.Errorf("502 body = %s, want no kiro-cli output", rec.Body)
+			}
+			if strings.Contains(logs.String(), marker) {
+				t.Errorf("kiro-cli output reached the log at Debug or above:\n%s", logs)
+			}
+		})
+	}
+}
+
+// A workspace pin is what a new chat opens on, so the read reports its value and the file holding it.
+// A saved default the account's advertised list lacks is reported, so Settings says new chats use Kiro's default.
+func TestReadKiroSettings_AnUnofferedDefaultIsReported(t *testing.T) {
+	for name, tc := range map[string]struct {
+		models fakeDefaultModels
+		want   bool
+	}{
+		"not offered":   {fakeDefaultModels{pinModel: "m-gone", served: []string{"m-served"}, known: true}, true},
+		"offered":       {fakeDefaultModels{pinModel: "m-served", served: []string{"m-served"}, known: true}, false},
+		"no list known": {fakeDefaultModels{pinModel: "m-gone"}, false},
+		// The door allows any model on an empty advertised set (marotte.ModelServed), so Settings says so too.
+		"a known empty list": {fakeDefaultModels{pinModel: "m-any", known: true}, false},
+		"Kiro default":       {fakeDefaultModels{served: []string{"m-served"}, known: true}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &Server{cliRunner: &modelSettingCLI{list: `{}`}, cliTimeouts: defaultCLITimeouts(), defaultModels: tc.models}
+			rec := httptest.NewRecorder()
+			s.handleKiroSettings(rec, httptest.NewRequest(http.MethodGet, "/api/kiro-settings?keys=chat.defaultModel", nil))
+			var body struct {
+				Unavailable []string `json:"unavailable"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("unmarshal %q: %v", rec.Body.String(), err)
+			}
+			if got := slices.Contains(body.Unavailable, "chat.defaultModel"); got != tc.want {
+				t.Errorf("unavailable = %v, want chat.defaultModel listed %v", body.Unavailable, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadKiroSettings_AWorkspacePinIsReported(t *testing.T) {
+	cli := &modelSettingCLI{list: `{"chat.defaultModel":"m-global"}`}
+	s := &Server{
+		cliRunner: cli, cliTimeouts: defaultCLITimeouts(),
+		defaultModels: fakeDefaultModels{pinModel: "m-ws", pinFile: ".kiro/settings/cli.json"},
+	}
+	rec := httptest.NewRecorder()
+	s.handleKiroSettings(rec, httptest.NewRequest(http.MethodGet, "/api/kiro-settings?keys=chat.defaultModel", nil))
+
+	var body struct {
+		Settings map[string]string `json:"settings"`
+		Pinned   map[string]string `json:"pinned"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("unmarshal %q: %v", rec.Body.String(), err)
+	}
+	if got := body.Settings["chat.defaultModel"]; got != "m-ws" {
+		t.Errorf("chat.defaultModel = %q, want the workspace's m-ws", got)
+	}
+	if got := body.Pinned["chat.defaultModel"]; got != ".kiro/settings/cli.json" {
+		t.Errorf("pinned chat.defaultModel = %q, want .kiro/settings/cli.json", got)
 	}
 }

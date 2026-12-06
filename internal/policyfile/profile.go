@@ -90,10 +90,12 @@ var profiles = []Profile{
 		},
 	},
 	{
-		// capability: all. The kiro scope still denies file-tool writes under ~/.kiro/settings
-		// and asks before file-tool writes to .git/**, .kiro/agents/**, .kiro/hooks/** and
-		// .vscode/**, because deny and ask both beat allow. KAS never checks a shell redirect's
-		// target against that scope, so a shell command writes any of them unprompted.
+		// capability: all. The kiro scope still denies file-tool writes to KAS's state (~/.kiro/settings,
+		// .kiro/settings, ~/.kiro/workspace-roots) and asks before ones to .git, .vscode, *.code-workspace
+		// and the agents, hooks, powers and workflows dirs under ~/.kiro and .kiro: deny and ask beat allow.
+		// KAS never checks a shell redirect against it, so a shell command writes them all unprompted,
+		// except the permission files GuardShellCommand guards on marotte's terminal (not KAS's own, under
+		// Background jobs).
 		ID:      ProfileUnrestricted,
 		Presets: []string{PresetAllowAll},
 	},

@@ -93,7 +93,6 @@ vi.mock("./composer-state.js", () => ({
   flushComposerDraft: vi.fn(),
   dropComposerState: vi.fn(),
 }));
-vi.mock("./session-context.js", () => ({ getLastModel: () => "auto" }));
 vi.mock("./dom.js", () => ({
   $: { messages: document.createElement("div"), promptInput: { focus: () => undefined } },
   // `paintPlaceholder` marks its host busy through this module; an absent export fails
@@ -142,7 +141,6 @@ function session(id: string, over: Partial<Session> = {}): Session {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     turns: new Map(),
     turn_order: [],

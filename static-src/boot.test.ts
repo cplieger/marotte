@@ -60,6 +60,7 @@ const m = vi.hoisted(() => {
     loadSettings: vi.fn(),
     resolveIdentity: vi.fn(),
     adoptRetention: vi.fn(),
+    restoreEffortDefaults: vi.fn(),
     listTabs: vi.fn(),
     renderIdentity: vi.fn(),
     restoreAll: vi.fn(),
@@ -181,8 +182,7 @@ vi.mock("./settings.js", () => ({
   restoreAll: m.restoreAll,
 }));
 vi.mock("./session-context.js", () => ({
-  restoreLastEffort: vi.fn(),
-  restoreLastModel: vi.fn(),
+  restoreEffortDefaults: m.restoreEffortDefaults,
 }));
 vi.mock("./identity.js", () => ({ resolveIdentity: m.resolveIdentity }));
 vi.mock("./session-catalog.js", () => ({ fetchCatalog: m.fetchCatalog }));
@@ -360,13 +360,18 @@ describe("the boot issues its reads together", () => {
     expect(m.restoreAll).not.toHaveBeenCalled();
     expect(m.adoptRetention).not.toHaveBeenCalled();
 
-    const payload = settingsPayload({ chat_retention_days: 0 });
+    const payload = settingsPayload({
+      chat_retention_days: 0,
+      effort_defaults: { "model-a-5": "max" },
+    });
     settings.resolve(payload);
     identity.resolve(SIGNED_IN);
     chats.resolve(true);
     await booted;
     // Retention comes from the settings answer, not a read of its own.
     expect(m.adoptRetention).toHaveBeenCalledWith(payload);
+    // So do kiro-cli's per-model effort defaults a new chat's pill reads.
+    expect(m.restoreEffortDefaults).toHaveBeenCalledWith({ "model-a-5": "max" });
   });
 
   it("renders the identity row without waiting for the chat list", async () => {

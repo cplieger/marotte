@@ -13,12 +13,11 @@ import type { ServerEvent } from "./types.js";
 import { applyAgentDirs, initAgentDirsUI } from "./agent-dirs-ui.js";
 import { byId } from "./dom.js";
 import { fill } from "./__test-helpers__/add-forms.js";
-import { __testResetTracking, loadSettings, patchSettings } from "./persist.js";
+import { __testResetTracking, loadSettings, patchSettings, settingsAsShown } from "./persist.js";
 import { additionalDirectories, _resetForTest as resetWorkspace } from "./workspace.js";
 import { areNotificationsEnabled, isKindEnabled } from "./notify.js";
 import { isRetentionEnabled } from "./retention.js";
 import { initNotificationToggles } from "./settings-notifications.js";
-import { getLastModel, setLastModel } from "./session-context.js";
 import { initPermissionsUI } from "./permissions-ui.js";
 import { compactionPolicy } from "./context-indicator.js";
 import { LS_NOTIFY_ASK_KEY } from "./ls-keys.js";
@@ -754,11 +753,15 @@ describe("settings sync ordering", () => {
     expect(isKindEnabled("agent_finished")).toBe(false);
   });
 
-  it("saves a model picked back after another device's settings were read", async () => {
-    let server = settingsPayload({ settings_epoch: 1, settings_revision: 1, last_model: "A" });
+  it("saves a value picked back after another device's settings were read", async () => {
+    let server = settingsPayload({
+      settings_epoch: 1,
+      settings_revision: 1,
+      last_merge_method: "A",
+    });
     await boot(server);
-    expect(getLastModel()).toBe("A");
-    setLastModel("B");
+    expect(settingsAsShown()?.last_merge_method).toBe("A");
+    void patchSettings({ last_merge_method: "B" });
 
     // Another device's write lands while the pick of B is still waiting to be sent.
     server = { ...server, settings_revision: 2, debug_logs: true };
@@ -766,14 +769,14 @@ describe("settings sync ordering", () => {
     await settled();
     gets[1]?.answer(server);
     await settled();
-    setLastModel("A");
+    void patchSettings({ last_merge_method: "A" });
     await debounced();
 
     expect(patches, "one write carries the debounced picks").toHaveLength(1);
     server = commitPatch(server, 0);
     await settled();
-    expect(server.last_model, "the server holds the last pick").toBe("A");
-    expect(getLastModel()).toBe("A");
+    expect(server.last_merge_method, "the server holds the last pick").toBe("A");
+    expect(settingsAsShown()?.last_merge_method).toBe("A");
   });
 
   it("adds an ignore file to the list another device saved", async () => {

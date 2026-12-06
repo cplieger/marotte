@@ -136,7 +136,7 @@ func TestCancel_AnswersEveryOpenAskWithItsKindsCancelBeforeSessionCancel(t *test
 	for acpID, wantResult := range map[int64]any{
 		7: marotte.PermissionOutcomeCancelled(),
 		8: marotte.ElicitationResult{Action: marotte.ElicitationActionCancel},
-		9: marotte.UserInputResult{Action: marotte.UserInputActionDismissed},
+		9: marotte.UserInputUnanswered(),
 	} {
 		got, ok := sess.responseTo(acpID)
 		if !ok || got.err != nil || !reflect.DeepEqual(got.result, wantResult) {
@@ -347,7 +347,7 @@ func TestClearPendingPermsForRun_AnswersEachOpenAskWithItsKindsCancel(t *testing
 	for acpID, wantResult := range map[int64]any{
 		1: marotte.PermissionOutcomeCancelled(),
 		2: marotte.ElicitationResult{Action: marotte.ElicitationActionCancel},
-		3: marotte.UserInputResult{Action: marotte.UserInputActionDismissed},
+		3: marotte.UserInputUnanswered(),
 	} {
 		got, ok := origin.responseTo(acpID)
 		if !ok || got.err != nil || !reflect.DeepEqual(got.result, wantResult) {

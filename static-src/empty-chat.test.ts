@@ -11,8 +11,7 @@ vi.mock("./actions/chat.js", async (importOriginal) => ({
 }));
 vi.mock("./session-context.js", async (importOriginal) => ({
   ...(await importOriginal<typeof SessionContext>()),
-  setLastModel: vi.fn(),
-  getLastEffortFor: () => "",
+  getEffortDefaultFor: () => "",
 }));
 
 import { setSessions, setActive, setPainted, setThinking } from "./store.js";
@@ -42,7 +41,6 @@ function makeSession(overrides: Partial<Session> = {}): Session {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     turns: new Map(),
     turn_order: [],

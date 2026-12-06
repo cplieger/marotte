@@ -47,7 +47,6 @@ function makeSession(prompts: string[]): Session {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     // One turn per prompt, oldest first, each carrying the reader's own text on its `turn_open`.
     // `userPrompts` walks `turn_order` backwards, so this is what puts "newest" at the top of the

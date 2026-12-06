@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/secretstore"
 )
 
 // acme is a complete organization provider as the card saves it.
@@ -307,12 +309,31 @@ func TestImport_IdentityProviderKeysAreClassified(t *testing.T) {
 	}
 }
 
-// recordingReset counts the session resets the store runs.
-type recordingReset struct{ n int }
+// fakeGrant is a GrantChange whose delete and end run the given funcs, nil for nothing.
+type fakeGrant struct {
+	del func() error
+	end func()
+}
 
-func (r *recordingReset) reset(context.Context) error {
+func (f fakeGrant) DeleteSessions(context.Context) error {
+	if f.del == nil {
+		return nil
+	}
+	return f.del()
+}
+
+func (f fakeGrant) End() {
+	if f.end != nil {
+		f.end()
+	}
+}
+
+// recordingReset counts the session resets the store runs and the fences it lowers.
+type recordingReset struct{ n, ended int }
+
+func (r *recordingReset) begin() GrantChange {
 	r.n++
-	return nil
+	return fakeGrant{end: func() { r.ended++ }}
 }
 
 func TestUpdateIdentityProvider_IssuerChangeForgetsSessions(t *testing.T) {
@@ -321,59 +342,258 @@ func TestUpdateIdentityProvider_IssuerChangeForgetsSessions(t *testing.T) {
 		apply func(*Store) error
 		want  int
 	}{
-		{"first_set", func(s *Store) error { _, err := s.putIdentityProvider(context.Background(), acme()); return err }, 0},
+		{"first_set", func(s *Store) error { _, err := s.putIdentityProvider(context.Background(), acme()); return err }, 1},
 		{"name_only", func(s *Store) error {
 			p := acme()
 			p.Name = "Acme Corp"
 			_, err := s.putIdentityProvider(context.Background(), p)
 			return err
-		}, 0},
+		}, 1},
 		{"endpoint_only", func(s *Store) error {
 			p := acme()
 			p.Name, p.TokenEndpoint = "Acme Corp", ""
 			_, err := s.putIdentityProvider(context.Background(), p)
 			return err
-		}, 0},
+		}, 2},
+		{"authorization_endpoint_only", func(s *Store) error {
+			p := acme()
+			p.Name, p.TokenEndpoint, p.AuthorizationEndpoint = "Acme Corp", "", ""
+			_, err := s.putIdentityProvider(context.Background(), p)
+			return err
+		}, 3},
 		{"issuer", func(s *Store) error {
 			_, err := s.putIdentityProvider(context.Background(), &IdentityProvider{Issuer: "https://new.example", ClientID: "kiro-client"})
 			return err
-		}, 1},
+		}, 4},
 		{"client_id", func(s *Store) error {
 			_, err := s.putIdentityProvider(context.Background(), &IdentityProvider{Issuer: "https://new.example", ClientID: "other"})
 			return err
-		}, 2},
-		{"removal", func(s *Store) error { return s.deleteIdentityProvider(context.Background()) }, 3},
-		{"removal_of_none", func(s *Store) error { return s.deleteIdentityProvider(context.Background()) }, 3},
+		}, 5},
+		{"removal", func(s *Store) error { return s.deleteIdentityProvider(context.Background()) }, 6},
+		{"removal_of_none_retries_the_cleanup", func(s *Store) error { return s.deleteIdentityProvider(context.Background()) }, 7},
+		{"first_set_after_a_removal", func(s *Store) error { _, err := s.putIdentityProvider(context.Background(), acme()); return err }, 8},
 	}
 	s := newTestStore(t)
 	r := &recordingReset{}
-	s.SetIdentityProviderSessionReset(r.reset)
+	s.SetIdentityProviderChange(r.begin)
 	for _, step := range steps {
 		if err := step.apply(s); err != nil {
 			t.Fatalf("%s: %v", step.name, err)
 		}
-		if r.n != step.want {
-			t.Errorf("after %s: resets = %d, want %d", step.name, r.n, step.want)
+		if r.n != step.want || r.ended != step.want {
+			t.Errorf("after %s: resets = %d, fences lowered = %d, want %d of each", step.name, r.n, r.ended, step.want)
 		}
 	}
 }
 
-// The reset runs once KAS's file names the new provider, so a renewal under the old one cannot store it again.
-func TestUpdateIdentityProvider_ForgetsSessionsAfterTheKASWrite(t *testing.T) {
+// The reset runs while KAS's file still names the old provider and its fence stays up until the new one is written,
+// so a crash at any point leaves no new recipient beside the old grant; a failed reset changes nothing.
+func TestUpdateIdentityProvider_TheResetPrecedesThePublish(t *testing.T) {
 	s, kas := newIsolatedStore(t)
 	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
 		t.Fatal(err)
 	}
-	var seen string
-	s.SetIdentityProviderSessionReset(func(context.Context) error {
-		seen, _ = kasIDP(t, kas)["issuer"].(string)
-		return errors.New("disk full")
+	var seenAtReset, seenAtEnd string
+	fail := true
+	resets := 0
+	s.SetIdentityProviderChange(func() GrantChange {
+		resets++
+		return fakeGrant{
+			del: func() error {
+				seenAtReset, _ = kasIDP(t, kas)["issuer"].(string)
+				if fail {
+					return errors.New("disk full")
+				}
+				return nil
+			},
+			end: func() { seenAtEnd, _ = kasIDP(t, kas)["issuer"].(string) },
+		}
 	})
-	if _, err := s.putIdentityProvider(t.Context(), &IdentityProvider{Issuer: "https://new.example", ClientID: "c"}); err != nil {
-		t.Fatalf("putIdentityProvider = %v, want the save to stand when the reset fails", err)
+	next := &IdentityProvider{Issuer: "https://new.example", ClientID: "c"}
+	if _, err := s.putIdentityProvider(t.Context(), next); !errors.Is(err, errSessionReset) {
+		t.Fatalf("putIdentityProvider = %v, want errSessionReset", err)
 	}
-	if seen != "https://new.example" {
-		t.Errorf("KAS issuer at the reset = %q, want the new provider already written", seen)
+	if seenAtReset != acme().Issuer {
+		t.Errorf("KAS issuer at the reset = %q, want the previous provider still written", seenAtReset)
+	}
+	if got, _ := s.getIdentityProvider(); got == nil || *got != *acme() {
+		t.Errorf("provider after a failed reset = %+v, want the previous one", got)
+	}
+	if got, _ := kasIDP(t, kas)["issuer"].(string); got != acme().Issuer {
+		t.Errorf("KAS issuer after a failed reset = %q, want %q", got, acme().Issuer)
+	}
+	fail = false
+	if _, err := s.putIdentityProvider(t.Context(), next); err != nil {
+		t.Fatalf("the same save once the reset works = %v", err)
+	}
+	if seenAtEnd != next.Issuer {
+		t.Errorf("KAS issuer when the fence lowered = %q, want the new provider written", seenAtEnd)
+	}
+	if got, _ := s.getIdentityProvider(); got == nil || got.Issuer != next.Issuer || resets != 2 {
+		t.Errorf("provider = %+v after %d resets, want the new one after 2", got, resets)
+	}
+}
+
+// An endpoint-only edit ends the engine's live organization session while KAS's file still names the old endpoint:
+// KAS keeps a signed-in session across an in-place reload. A refused sign-out changes nothing; an unchanged
+// provider and a first one sign nothing out.
+func TestUpdateIdentityProvider_SignsTheEngineOutBeforeThePublish(t *testing.T) {
+	s, kas := newIsolatedStore(t)
+	s.SetIdentityProviderChange(func() GrantChange { return fakeGrant{} })
+	var seenAtSignOut []string
+	var refuse error
+	s.SetIdentityProviderSignOut(func(context.Context) error {
+		endpoint, _ := kasIDP(t, kas)["tokenEndpoint"].(string)
+		seenAtSignOut = append(seenAtSignOut, endpoint)
+		return refuse
+	})
+	first := &IdentityProvider{Issuer: "https://idp.example", ClientID: "c", TokenEndpoint: "https://idp.example/old"}
+	if _, err := s.putIdentityProvider(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	if len(seenAtSignOut) != 0 {
+		t.Errorf("a first and an unchanged provider signed the engine out %d times, want none", len(seenAtSignOut))
+	}
+	moved := *first
+	moved.TokenEndpoint = "https://other.example/token"
+	refuse = errors.New("engine did not answer")
+	if _, err := s.putIdentityProvider(t.Context(), &moved); !errors.Is(err, errSessionReset) {
+		t.Fatalf("putIdentityProvider with a refused sign-out = %v, want errSessionReset", err)
+	}
+	if got, _ := s.getIdentityProvider(); got == nil || *got != *first {
+		t.Errorf("provider after a refused sign-out = %+v, want the previous one", got)
+	}
+	refuse = nil
+	if _, err := s.putIdentityProvider(t.Context(), &moved); err != nil {
+		t.Fatalf("the same save once the sign-out works = %v", err)
+	}
+	if want := []string{first.TokenEndpoint, first.TokenEndpoint}; !slices.Equal(seenAtSignOut, want) {
+		t.Errorf("KAS token endpoint at each sign-out = %q, want %q: the engine signs out before the new endpoint is written",
+			seenAtSignOut, want)
+	}
+	if err := s.deleteIdentityProvider(t.Context()); err != nil || len(seenAtSignOut) != 3 {
+		t.Errorf("removal = %v after %d sign-outs, want nil after 3", err, len(seenAtSignOut))
+	}
+}
+
+// A provider change the engine refuses to sign out of, or one cancelled before it starts, keeps the stored
+// organization sign-in on disk; a sign-out that lands deletes it.
+func TestUpdateIdentityProvider_ARefusedChangeKeepsTheSignIn(t *testing.T) {
+	dir := t.TempDir()
+	secrets, err := secretstore.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const grantKey = "kiro.mcp.idp." + "abababababababababababababababababababababababababababababababab" + ".session"
+	s := newTestStore(t)
+	s.SetIdentityProviderChange(func() GrantChange { return secrets.BeginIdentityProviderChange() })
+	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
+		t.Fatal(err)
+	}
+	if err := secrets.Set(t.Context(), 0, grantKey, "grant"); err != nil {
+		t.Fatal(err)
+	}
+	signOuts := 0
+	refuse := errors.New("refused: M4RK3R")
+	logs := captureSlog(t)
+	s.SetIdentityProviderSignOut(func(context.Context) error { signOuts++; return refuse })
+	moved := acme()
+	moved.TokenEndpoint = "https://other.example/token"
+	stored := func() bool {
+		t.Helper()
+		reopened, err := secretstore.New(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, ok := reopened.Get(0, grantKey)
+		return ok
+	}
+
+	if _, err := s.putIdentityProvider(t.Context(), moved); !errors.Is(err, errSessionReset) || !stored() {
+		t.Errorf("a refused sign-out = %v, grant stored %v; want errSessionReset with the grant kept", err, stored())
+	}
+	if err := s.deleteIdentityProvider(t.Context()); !errors.Is(err, errSessionReset) || !stored() {
+		t.Errorf("a refused removal = %v, grant stored %v; want errSessionReset with the grant kept", err, stored())
+	}
+	if _, ok := secrets.Get(0, grantKey); !ok {
+		t.Error("the live store lost the grant after the refused changes")
+	}
+	if strings.Contains(logs.String(), "M4RK3R") {
+		t.Errorf("the store logged the sign-out's cause, which the engine's sign-out owns: %s", logs.String())
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	refuse = nil
+	if _, err := s.putIdentityProvider(cancelled, moved); err == nil || signOuts != 2 || !stored() {
+		t.Errorf("a cancelled change = %v after %d sign-outs, grant stored %v; want refused before a sign-out", err, signOuts, stored())
+	}
+	if _, err := s.putIdentityProvider(t.Context(), moved); err != nil || stored() {
+		t.Errorf("a change the engine signs out of = %v, grant stored %v; want it deleted", err, stored())
+	}
+}
+
+// A request cancelled while the engine signs out still publishes the change the sign-out was for.
+func TestUpdateIdentityProvider_ACancelAfterTheSignOutStillPublishes(t *testing.T) {
+	s := newTestStore(t)
+	s.SetIdentityProviderChange(func() GrantChange { return fakeGrant{} })
+	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.SetIdentityProviderSignOut(func(context.Context) error { cancel(); return nil })
+	moved := acme()
+	moved.TokenEndpoint = "https://other.example/token"
+	if _, err := s.putIdentityProvider(ctx, moved); err != nil {
+		t.Fatalf("putIdentityProvider = %v, want the change published", err)
+	}
+	if got, _ := s.getIdentityProvider(); got == nil || *got != *moved {
+		t.Errorf("provider = %+v, want the moved one", got)
+	}
+}
+
+// A removal whose reset fails keeps the provider and says so; the retry removes it.
+func TestDeleteIdentityProvider_AFailedResetKeepsTheProvider(t *testing.T) {
+	s := newTestStore(t)
+	fail := false
+	resets := 0
+	s.SetIdentityProviderChange(func() GrantChange {
+		resets++
+		return fakeGrant{del: func() error {
+			if fail {
+				return errors.New("disk full")
+			}
+			return nil
+		}}
+	})
+	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
+		t.Fatal(err)
+	}
+	fail = true
+	if err := s.deleteIdentityProvider(t.Context()); !errors.Is(err, errSessionReset) {
+		t.Fatalf("deleteIdentityProvider = %v, want errSessionReset", err)
+	}
+	if got, _ := s.getIdentityProvider(); got == nil || *got != *acme() {
+		t.Errorf("provider after a failed removal = %+v, want it kept", got)
+	}
+	fail = false
+	if err := s.deleteIdentityProvider(t.Context()); err != nil {
+		t.Fatalf("the retried removal = %v", err)
+	}
+	if got, _ := s.getIdentityProvider(); got != nil || resets != 3 {
+		t.Errorf("provider = %+v after %d resets, want none after 3", got, resets)
+	}
+}
+
+// A paste installing a provider whose reset fails stores nothing, its servers included.
+func TestImport_AFailedResetStoresNothing(t *testing.T) {
+	s := newTestStore(t)
+	s.SetIdentityProviderChange(func() GrantChange { return fakeGrant{del: func() error { return errors.New("disk full") }} })
+	if _, err := s.importServers(t.Context(), &importRequest{identityProvider: acme()}); !errors.Is(err, errSessionReset) {
+		t.Fatalf("importServers = %v, want errSessionReset", err)
+	}
+	if p, _ := s.getIdentityProvider(); p != nil {
+		t.Errorf("provider after a failed reset = %+v, want none", p)
 	}
 }
 

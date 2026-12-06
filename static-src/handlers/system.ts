@@ -12,11 +12,17 @@ import {
   decodeEnvelope,
   dispatch,
 } from "../bus.js";
-import { adoptThemeFromSettings, applyGeneralPanel, syncSettings } from "../settings.js";
+import {
+  adoptThemeFromSettings,
+  applyGeneralPanel,
+  loadDefaultModel,
+  syncSettings,
+} from "../settings.js";
+import { forgetAllTurnSilence } from "../silence.js";
 import { applyAgentDirs } from "../agent-dirs-ui.js";
 import { applyPermissionsPanel } from "../permissions-ui.js";
 import { noteSettingsEvent, settingsAsShown } from "../persist.js";
-import { restoreLastModel, restoreLastEffort } from "../session-context.js";
+import { restoreEffortDefaults } from "../session-context.js";
 import { adoptLinkGuard } from "../link-guard.js";
 import { adoptInterruptDefault } from "../interrupt-default.js";
 import { adoptChatMessaging } from "../chat-messaging.js";
@@ -113,8 +119,8 @@ onSSE("settings_updated", (_chatID, p) => {
       return;
     }
     adoptRetention(s);
-    restoreLastModel(s.last_model);
-    restoreLastEffort(s.last_effort_by_model);
+    restoreEffortDefaults(s.effort_defaults);
+    loadDefaultModel();
     adoptLinkGuard(s);
     adoptInterruptDefault(s);
     adoptChatMessaging(s);
@@ -163,6 +169,15 @@ onBus(BUS_RECONCILE, ({ cause, signal }) => {
   void fetchCatalog({ signal });
   // A gap may have swallowed an engine_status, and the next one comes only on a change.
   void reconcileEngineStatus(signal);
+  // A gap may have swallowed a settings_updated: kiro-cli's saved efforts and default model ride no other frame.
+  void syncSettings().then((s) => {
+    if (s !== null) {
+      restoreEffortDefaults(s.effort_defaults);
+    }
+  });
+  loadDefaultModel();
+  // Output the gap hid would make a held quiet clock overstate the silence; the rebuilt view seeds new ones.
+  forgetAllTurnSilence();
   // The rail's `GET /api/chats/{id}/turns` carries no stamp, so its records are
   // invalidated by hand here; each chat re-reads its index at its next activation.
   invalidateTurnRails();

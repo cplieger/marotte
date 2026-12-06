@@ -42,11 +42,12 @@ func RegisterDefaults(d *Dispatcher, r *Roles) *Membership {
 		HistoryWindow: func(ctx context.Context) time.Duration {
 			return settings.HistoryWindow(ctx, r.Workspace.ConfigDir)
 		},
-		Runs:      r.Runs,
-		Sessions:  r.Sessions,
-		Lifecycle: r.Lifecycle,
-		Impact:    r.Impact,
-		Notices:   r.Notices,
+		DefaultModel: r.DefaultModel,
+		Runs:         r.Runs,
+		Sessions:     r.Sessions,
+		Lifecycle:    r.Lifecycle,
+		Impact:       r.Impact,
+		Notices:      r.Notices,
 	})
 
 	// The handlers take the narrower chatStore; only the coordinator writes keep facts.
@@ -55,6 +56,7 @@ func RegisterDefaults(d *Dispatcher, r *Roles) *Membership {
 	d.register(marotte.CmdCreateChat, bind1(mem, cmdCreateChat))
 	d.register(marotte.CmdResumeSession, bind2(mem, r.Conversations, cmdResumeSession))
 	d.register(marotte.CmdCompact, bind1[compactRequester](r.Compactor, cmdCompact))
+	d.register(marotte.CmdEditContext, bind1[contextEditor](r.ContextEditor, cmdEditContext))
 
 	d.register(marotte.CmdOpenTab, bind1(mem, cmdOpenTab))
 	d.register(marotte.CmdCloseTab, bind1(mem, cmdCloseTab))
@@ -75,7 +77,7 @@ func RegisterDefaults(d *Dispatcher, r *Roles) *Membership {
 	d.registerChange(marotte.CmdRewindChat,
 		bind7(r.Bridges, chats, r.Admission, r.Run, r.RunCutter, r.Bus, r.SummaryStreaks, cmdRewindChat))
 	configLocks := keylock.New(cmp.Compare[marotte.ChatID])
-	d.RegisterBotWriteChange(marotte.CmdSetEffort, bind6(r.Bridges, chats, r.Bus, r.Workspace, r.Effort, configLocks, cmdSetEffort))
+	d.RegisterBotWriteChange(marotte.CmdSetEffort, bind4(r.Bridges, chats, r.Effort, configLocks, cmdSetEffort))
 	d.RegisterBotWriteChange(marotte.CmdSetThinking, bind3(r.Bridges, chats, configLocks, cmdSetThinking))
 	d.registerChange(marotte.CmdSetMode,
 		bind5(r.Bridges, chats, r.Bus, r.Modes, keylock.New(cmp.Compare[marotte.ChatID]), cmdSetMode))
@@ -121,6 +123,7 @@ func RegisterDefaults(d *Dispatcher, r *Roles) *Membership {
 		sendGate:    r.SendGate,
 		signIn:      r.SignIn,
 		door:        mem,
+		newModel:    r.DefaultModel,
 	}
 	d.prompts = prompt
 	d.register(marotte.CmdPrompt, bind1(prompt, cmdPrompt))

@@ -597,9 +597,6 @@ func TestSessionInfoUpdate_StepMeteringCountsCreditsOnly(t *testing.T) {
 			if store.chat.Usage.Credits != c.wantCredits {
 				t.Errorf("credits = %v, want %v", store.chat.Usage.Credits, c.wantCredits)
 			}
-			if store.chat.Usage.HasRealData != (c.wantCredits > 0) {
-				t.Errorf("HasRealData = %v, want it set exactly when spend was billed", store.chat.Usage.HasRealData)
-			}
 			if store.chat.Usage.LastTurnMs != c.wantLastMs {
 				t.Errorf("LastTurnMs = %v, want %v", store.chat.Usage.LastTurnMs, c.wantLastMs)
 			}

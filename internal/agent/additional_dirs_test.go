@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/settings"
@@ -105,6 +107,95 @@ func TestSessionDoors_CarryTheGrantedAdditionalDirectories(t *testing.T) {
 		opts := observer.lastSessionOpts()
 		if opts == nil || !slices.Equal(opts.AdditionalDirectories, []string{f.extra}) {
 			t.Errorf("the observer door was %+v, want additional directories [%s]", opts, f.extra)
+		}
+	})
+}
+
+// TestSessionDoors_StateTheirMemoryChoice pins which doors take kiro-cli's device Memory choice. A run's host door
+// serves only a run no person's chat parents (a chat-parented run runs on its chat's session), so every origin's
+// host door, new or reloaded, sends memory off, as does an observer pass; a regular chat takes the device choice.
+func TestSessionDoors_StateTheirMemoryChoice(t *testing.T) {
+	t.Parallel()
+	launches := []struct {
+		name   string
+		launch func(t *testing.T, h *Runtime) error
+	}{
+		{"a launch from the API", func(t *testing.T, h *Runtime) error {
+			_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil)
+			return err
+		}},
+		{"a scheduled launch", func(t *testing.T, h *Runtime) error {
+			_, _, err := h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "sched-1"}, nil,
+				marotte.RunDefaults{}, time.Time{})
+			return err
+		}},
+		{"an event-triggered launch", func(t *testing.T, h *Runtime) error {
+			h.runs.confirmer = &fakeConfirmer{}
+			_, err := launchTriggered(t, h, nil, marotte.RunDefaults{})
+			return err
+		}},
+	}
+	for _, tc := range launches {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, br := newTestHub()
+			t.Cleanup(func() { shutdownHub(t, h) })
+			declaringRecipe(br)
+			if err := tc.launch(t, h); err != nil {
+				t.Fatalf("launch: %v", err)
+			}
+			opts := br.lastSessionOpts()
+			if opts == nil || opts.Role != marotte.SessionRoleHost {
+				t.Fatalf("the door was %+v, want a host session's", opts)
+			}
+			if opts.MemoryFromDevice {
+				t.Error("the host door takes the device Memory choice, want memory off")
+			}
+		})
+	}
+
+	t.Run("a run's host session reloaded", func(t *testing.T) {
+		h, _, br := newTestHub()
+		t.Cleanup(func() { shutdownHub(t, h) })
+		leaseParentless(t, h, "wf_1")
+		br.setCallResult(methodKiroWorkflowInspect, inspectPaused(t, "wf_1", ""))
+		if err := h.runs.resume(t.Context(), "wf_1", callerPage); err != nil {
+			t.Fatalf("resume: %v", err)
+		}
+		opts := br.lastSessionOpts()
+		if opts == nil || opts.Role != marotte.SessionRoleHost || opts.SessionID != testLaunchSession {
+			t.Fatalf("the door was %+v, want the host session's load", opts)
+		}
+		if opts.MemoryFromDevice {
+			t.Error("the host reload takes the device Memory choice, want memory off like its launch")
+		}
+	})
+
+	t.Run("an observer pass", func(t *testing.T) {
+		observer := newFakeBridge()
+		src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+		src.observer = func() engineSession { return observer }
+		cs := newTestChatStore()
+		h := newRuntimeOn(context.Background(), "/tmp/work", src, cs)
+		cs.wire(h)
+		t.Cleanup(func() { shutdownHub(t, h) })
+		if err := h.observe(t.Context(), func(context.Context, engineSession) error { return nil }); err != nil {
+			t.Fatalf("observer pass: %v", err)
+		}
+		if opts := observer.lastSessionOpts(); opts == nil || opts.MemoryFromDevice {
+			t.Errorf("the observer door was %+v, want memory off", opts)
+		}
+	})
+
+	t.Run("a regular chat", func(t *testing.T) {
+		h, cs, _ := newTestHub()
+		t.Cleanup(func() { shutdownHub(t, h) })
+		cs.seed(t, "c1", func(c *marotte.Chat) { c.Name = "A" })
+		sb, err := h.coord.openReleased(t.Context(), "c1", "")
+		if err != nil {
+			t.Fatalf("OpenBridge: %v", err)
+		}
+		if opts := fakeOf(sb).lastSessionOpts(); opts == nil || !opts.MemoryFromDevice {
+			t.Errorf("the chat door was %+v, want the device Memory choice", opts)
 		}
 	})
 }

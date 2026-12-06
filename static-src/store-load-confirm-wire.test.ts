@@ -75,7 +75,6 @@ function serverBody(id: string): string {
         context_size: 200_000,
         credits: 0.5,
         last_turn_ms: 4200,
-        has_real_data: true,
       },
     },
     messages: [],

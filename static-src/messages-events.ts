@@ -150,6 +150,8 @@ const SWITCH_REASONS: Record<
 > = {
   unavailable: (p) => `Switched from ${p.from} to ${p.to}${SEP}not available for this account`,
   repinned: (p) => `Switched to ${p.to}${SEP}Kiro moved this chat off ${p.from}`,
+  default_unavailable: (p) =>
+    `Your default model ${p.from} is not available, so this chat uses ${p.to}. Change it in Settings.`,
 };
 
 /**

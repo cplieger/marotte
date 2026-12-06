@@ -1,0 +1,126 @@
+package logsafe
+
+import (
+	"strings"
+	"testing"
+)
+
+const sentinel = "S3NT1NEL"
+
+func TestCredentials_RedactsEveryShape(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "json_fragment_array", in: `"headers":{"x-api-key":["S3NT1NEL"]}`, want: `"headers":{"x-api-key":[REDACTED]}`},
+		{name: "json_document_array", in: `{"headers":{"x-api-key":["S3NT1NEL","b"]},"n":1}`, want: `{"headers":{"x-api-key":"[REDACTED]"},"n":1}`},
+		{name: "json_document_object", in: `{"auth":{"password":{"v":"S3NT1NEL"}}}`, want: `{"auth":{"password":"[REDACTED]"}}`},
+		{name: "json_document_array_of_objects", in: `[{"token":"S3NT1NEL"},{"note":"keep"}]`, want: `[{"token":"[REDACTED]"},{"note":"keep"}]`},
+		{name: "json_document_string_leaf", in: `{"msg":"Authorization: Bearer S3NT1NEL"}`, want: `{"msg":"Authorization: Bearer [REDACTED]"}`},
+		{name: "json_document_null_kept", in: `{"token":null,"password":""}`, want: `{"token":null,"password":""}`},
+		{
+			name: "json_line_redacted_once_in_text", in: "Cookie: a=S3NT1NEL\n{\"msg\":\"Authorization: Bearer S3NT1NEL\"}\nnext",
+			want: "Cookie: [REDACTED]\n{\"msg\":\"Authorization: Bearer [REDACTED]\"}\nnext",
+		},
+		{name: "json_line_in_text", in: "starting\n  {\"apiKey\": \"S3NT1NEL\"}\ndone", want: "starting\n  {\"apiKey\": \"[REDACTED]\"}\ndone"},
+		{name: "single_quoted", in: `{'x-api-key': 'S3NT1NEL', 'n': 1}`, want: `{'x-api-key': '[REDACTED]', 'n': 1}`},
+		{name: "camel_case_name", in: `{"apiKey":"S3NT1NEL"`, want: `{"apiKey":"[REDACTED]"`},
+		{name: "whole_word_token", in: `"token":"S3NT1NEL"`, want: `"token":"[REDACTED]"`},
+		{name: "whole_word_password", in: `"password":"S3NT1NEL"`, want: `"password":"[REDACTED]"`},
+		{name: "escaped_json_in_text", in: `body={\"accessToken\":\"S3NT1NEL\"}`, want: `body={\"accessToken\":\"[REDACTED]\"}`},
+		{name: "cookie_to_line_end", in: "Cookie: a=S3NT1NEL&b=S3NT1NEL\nnext", want: "Cookie: [REDACTED]\nnext"},
+		{name: "url_userinfo_token_name", in: "https://token:S3NT1NEL@host/repo", want: "https://host/repo"},
+		{name: "sort_key_readable", in: "sort_key: 42 and more", want: "sort_key: 42 and more"},
+		{name: "token_count_readable", in: `{"token_count":3}`, want: `{"token_count":3}`},
+		{name: "monkey_readable", in: "monkey: banana", want: "monkey: banana"},
+		{name: "auth_scheme_kept", in: "Authorization: Bearer S3NT1NEL", want: "Authorization: Bearer [REDACTED]"},
+		{name: "auth_bare_token_then_text", in: "Authorization: ghp_S3NT1NEL was rejected", want: "Authorization: [REDACTED]"},
+		{name: "auth_scheme_token_then_text", in: "Authorization: Bearer S3NT1NEL was rejected", want: "Authorization: [REDACTED]"},
+		{name: "auth_json_token_then_text", in: `{"authorization":"sk-S3NT1NEL trailing"}`, want: `{"authorization":"[REDACTED]"}`},
+		{name: "json_number_out_of_range", in: `{"n":1e999999,"token":"S3NT1NEL"}`, want: `{"n":1e999999,"token":"[REDACTED]"}`},
+		{name: "json_line_number_out_of_range", in: "x\n{\"n\":1e999999,\"token\":\"S3NT1NEL\"}", want: "x\n{\"n\":1e999999,\"token\":\"[REDACTED]\"}"},
+		{name: "query_quoted_value", in: `?token="S3NT1NEL"&x=1`, want: `?token="[REDACTED]"&x=1`},
+		{name: "query_escaped_quoted_value", in: `?token=\"S3NT1NEL\"&x=1`, want: `?token=\"[REDACTED]\"&x=1`},
+		{name: "query_backslash_value", in: `?token=\S3NT1NEL&x=1`, want: `?token=[REDACTED]&x=1`},
+		{name: "vendor_key", in: "x STRIPE_KEY=S3NT1NEL", want: "x STRIPE_KEY=[REDACTED]"},
+		{name: "json_line_inside_open_secret", in: "secret=[\n{\"v\":\"S3NT1NEL\"}\n]\nnext", want: "secret=[REDACTED]\nnext"},
+		{name: "json_line_after_closed_secret", in: "secret=[1]\n{\"token\":\"S3NT1NEL\"}", want: "secret=[REDACTED]\n{\"token\":\"[REDACTED]\"}"},
+		{name: "json_lines_inside_nested_open_secret", in: "secret=[\n[1,\n{\"v\":\"S3NT1NEL\"}\n]]\n{\"token\":\"S3NT1NEL\"}", want: "secret=[REDACTED]\n{\"token\":\"[REDACTED]\"}"},
+		{name: "secret_opened_after_one_closed_on_its_line", in: "secret=[1,\n2] token={\n{\"v\":\"S3NT1NEL\"}\n}\nnext", want: "secret=[REDACTED] token=[REDACTED]\nnext"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := Credentials(tt.in)
+			if got != tt.want {
+				t.Errorf("Credentials(%q)\n got: %q\nwant: %q", tt.in, got, tt.want)
+			}
+			if twice := Credentials(got); twice != got {
+				t.Errorf("Credentials not idempotent on %q: second call = %q", got, twice)
+			}
+		})
+	}
+}
+
+func TestSecretName(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]bool{
+		"Authorization": true, "Proxy-Authorization": true, "Set-Cookie": true, "x-api-key": true, "X-Gitlab-Token": true,
+		"KIRO_API_KEY": true, "apiKey": true, "APIKey": true, "accessToken": true, "client_secret": true,
+		"passwd": true, "refresh_token": true, "private_key": true, "aws.credentials": true,
+		"STRIPE_KEY": true, "OPENAI_KEY": true, "X-Functions-Key": true,
+		"sort_key": false, "primary_key": false, "token_count": false, "key": false, "monkey": false, "": false,
+	} {
+		if got := secretName(name); got != want {
+			t.Errorf("secretName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// fuzzShapes are the shapes a secret reaches a log in; each holds one %s for the name and one for the value.
+var fuzzShapes = []string{
+	"%s: %s", "%s=%s", "%s = %s", `"%s":"%s"`, `"%s": ["%s"]`, `'%s': '%s'`, `\"%s\":\"%s\"`,
+	`{"%s":{"v":["%s"]}}`, `[{"%s":"%s"}]`, "?%s=%s&x=1", `"%s":["a","%s"]`,
+	"%s: %s trailing", `{"n":1e999999,"%s":"%s"}`, `?%s="%s"&x=1`, `?%s=\"%s\"&x=1`,
+}
+
+var fuzzNames = []string{
+	"Authorization", "Cookie", "x-api-key", "apiKey", "token", "password", "client_secret", "KIRO_API_KEY", "STRIPE_KEY",
+}
+
+// FuzzCredentials_PlantedSecretNeverSurvives plants the sentinel as a secret-named value in every shape, nested in
+// random JSON wrappers between arbitrary text, and asserts it never survives.
+func FuzzCredentials_PlantedSecretNeverSurvives(f *testing.F) {
+	for shape := range fuzzShapes {
+		for name := range fuzzNames {
+			f.Add(uint8(shape), uint8(name), uint8(0), "", "")
+		}
+	}
+	f.Add(uint8(4), uint8(2), uint8(3), "fatal: ", "")
+	f.Add(uint8(0), uint8(1), uint8(1), "line\n", "\nnext")
+	f.Add(uint8(0), uint8(0), uint8(0), "", " was rejected")
+	f.Fuzz(func(t *testing.T, shape, name, nesting uint8, prefix, suffix string) {
+		if strings.Contains(prefix+suffix, sentinel) {
+			return
+		}
+		n := fuzzNames[int(name)%len(fuzzNames)]
+		body := strings.Replace(strings.Replace(fuzzShapes[int(shape)%len(fuzzShapes)], "%s", n, 1), "%s", sentinel, 1)
+		for i := range int(nesting % 5) {
+			if i%2 == 0 {
+				body = `{"wrap":` + body + `}`
+			} else {
+				body = "[" + body + "]"
+			}
+		}
+		in := prefix + " " + body + suffix
+		got := Credentials(in)
+		if strings.Contains(got, sentinel) {
+			t.Errorf("Credentials(%q) = %q: the planted secret survived", in, got)
+		}
+		if twice := Credentials(got); twice != got {
+			t.Errorf("Credentials not idempotent: f(%q) = %q, f(f(x)) = %q", in, got, twice)
+		}
+	})
+}

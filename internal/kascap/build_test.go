@@ -278,12 +278,11 @@ func TestSessionDoor_RequireExistingOnlyOnLoad(t *testing.T) {
 	}
 }
 
-// TestMemoryRow_DeviceDefaultOnChatAndHostOffOnObserver pins the memory row's load-bearing facts: a session that
-// takes the device Memory choice (a chat's or a run host's) sends no memory key on either door, so KAS's
-// chooseSessionMemory reads the device rows; the zero spawn (an observer pass, or a role that never opted in) sends
-// mode disabled; and userMemoryOptIn and memory ride no other door, since KAS would read an initialize memory as
-// explicit and skip the device read.
-func TestMemoryRow_DeviceDefaultOnChatAndHostOffOnObserver(t *testing.T) {
+// TestMemoryRow_WithheldOnlyForADeviceDoor pins the memory row's load-bearing facts: a spawn with MemoryFromDevice
+// sends no memory key on either door, so KAS's chooseSessionMemory reads the device rows; the zero spawn sends mode
+// disabled; and userMemoryOptIn and memory ride no other door, since KAS would read an initialize memory as explicit
+// and skip the device read. Which doors set the flag is internal/agent's.
+func TestMemoryRow_WithheldOnlyForADeviceDoor(t *testing.T) {
 	settings, _ := SessionMeta(&SessionSpawn{})[settingsKey].(map[string]any)
 	want := map[string]any{"mode": "disabled", "reflection": false}
 	if got := settings["memory"]; !reflect.DeepEqual(got, want) {

@@ -148,7 +148,7 @@ func savePolicy(ctx context.Context, path string, f *policyfile.File) error {
 func postRules(t *testing.T, s *Server, body policyRuleBody) *httptest.ResponseRecorder {
 	t.Helper()
 	b, _ := json.Marshal(body)
-	req := httptest.NewRequest(http.MethodPost, "/api/permissions/rules", bytes.NewReader(b))
+	req := fromPage(httptest.NewRequest(http.MethodPost, "/api/permissions/rules", bytes.NewReader(b)))
 	rec := httptest.NewRecorder()
 	s.handlePolicyRules(rec, req)
 	return rec

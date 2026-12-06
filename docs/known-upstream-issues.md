@@ -182,21 +182,21 @@ While the host is busy, a step that polls a command can fail even though the com
 
 Reported as [kirodotdev/Kiro#11985](https://github.com/kirodotdev/Kiro/issues/11985), open. marotte has no workaround. **Retry failed steps** on the run's tab starts the watch again.
 
-### A run paused for a model throttle can read "Workflow paused by user."
+### A run paused for a throttle can read "Workflow paused by user."
 
-kiro-cli accepts a request to pause a workflow run only on behalf of the user, and its run details do not say who paused a run. Any pause sent to a run kiro-cli paused for a model throttle therefore reads "Workflow paused by user.", though you paused nothing.
+kiro-cli accepts a request to pause a workflow run only on behalf of the user, and its run details do not say who paused a run. Any pause sent to a run kiro-cli paused for a throttle therefore reads "Workflow paused by user.", though you paused nothing.
 
-Reported as [kirodotdev/Kiro#12274](https://github.com/kirodotdev/Kiro/issues/12274), open. When marotte stops resuming a run after repeated throttling, it sends no pause and records the stop itself: the run's tab reads "marotte stopped resuming this run after repeated model throttling" beside **Resume**, a **Workflow runs** notification says so, and the agent that started the run reads it on its next turn. While your Kiro sign-in cannot be answered, marotte still pauses running runs, and that pause must name you, since kiro-cli accepts nothing else. The run's tab shows marotte's sign-in reason for it instead of saying you paused it.
+Reported as [kirodotdev/Kiro#12274](https://github.com/kirodotdev/Kiro/issues/12274), open. When marotte stops resuming a run after repeated model throttling, it sends no pause and records the stop itself: the run's tab reads "marotte stopped resuming this run after repeated model throttling" beside **Resume**, a **Workflow runs** notification says so, and the agent that started the run reads it on its next turn. While your Kiro sign-in cannot be answered, marotte still pauses running runs, and that pause must name you, since kiro-cli accepts nothing else. The run's tab shows marotte's sign-in reason for it instead of saying you paused it.
 
-### A model throttle after an answered question pauses the step as a question
+### A throttle after an answered question pauses the step as a question
 
-When a workflow step asks a question, gets its answer while its turn is still running, and then hits a model throttle in that same turn, kiro-cli pauses the run as if the step still waited for an answer. It skips its own retries of the throttle, and nothing in the run says a throttle stopped it.
+When a workflow step asks a question, gets its answer while its turn is still running, and then hits a throttle in that same turn, kiro-cli pauses the run as if the step still waited for an answer. It skips its own retries of the throttle, and nothing in the run says a throttle stopped it.
 
 Reported as [kirodotdev/Kiro#12326](https://github.com/kirodotdev/Kiro/issues/12326), open. When marotte's record of every waiting step shows that the step's question was answered and its turn then failed on a model error a retry can clear, such as a throttle, marotte answers the question itself with kiro-cli's own message for continuing an interrupted turn, and the step carries on. The answer shows in the step as sent by marotte. **Resume** on the run's tab sends the same answer in your name. marotte's own answers count toward its limit of 3 automatic resumes with no progress in between, after which it stops resuming the run as described in the entry above. A step whose turn failed before its question was answered keeps waiting for your answer.
 
 ### A step can end with kiro-cli's placeholder as its answer
 
-When a turn fails on a model throttle before the model replies, kiro-cli puts a placeholder reply in its place in every later request to the model. The placeholder starts "(No assistant response was recorded for the preceding turn." Later in such a session, a model can answer with that exact text and end its turn. In a workflow step, kiro-cli then counts the step as completed with the placeholder as its output, and the run moves on.
+When a turn fails on a throttle before the model replies, kiro-cli puts a placeholder reply in its place in every later request to the model. The placeholder starts "(No assistant response was recorded for the preceding turn." Later in such a session, a model can answer with that exact text and end its turn. In a workflow step, kiro-cli then counts the step as completed with the placeholder as its output, and the run moves on.
 
 Not tracked upstream: the report was withdrawn and its issue closed. kiro-cli 3.8.0 still inserts the placeholder. marotte marks a step failed when kiro-cli completes it with no completion signal and the step's answer after its last tool call is empty or is the placeholder. The run's tab shows the step as failed with the reason "The step ended with an empty model turn and no completion signal, so its work may be unfinished." A **Workflow runs** notification says the step failed, and the agent that started the run is told which step failed and how to run its work again. kiro-cli has already moved the run past the step, so marotte does not re-run it.
 

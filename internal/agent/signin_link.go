@@ -49,6 +49,10 @@ func (l signinLink) accountPending() bool {
 	return !l.apiKey && l.vault != nil && l.vault.AccountPending(l.backend)
 }
 
+func (l signinLink) signOutPending() bool {
+	return !l.apiKey && l.vault != nil && l.vault.SignOutPending(l.backend)
+}
+
 // readingAccount names the account an engine reading taken now describes, ok only when it is the signed-in one. With no
 // vault or with the API key the engine's account changes only with a restart, so every reading is the current one.
 func (l signinLink) readingAccount() (uint64, bool) {
@@ -77,7 +81,9 @@ func (l signinLink) hostCallback(method string) (answer func(context.Context) (j
 	}
 	return func(ctx context.Context) (json.RawMessage, *marotte.RPCError) {
 		rep := l.vault.Answer(ctx, id)
-		l.asks.answered(rep.Refusal)
+		if !rep.Replaced {
+			l.asks.answered(rep.Refusal)
+		}
 		return rep.Result, rep.Err
 	}, true
 }

@@ -1899,11 +1899,10 @@ describe("republishWindowToolCalls", () => {
 describe("defaultUsage", () => {
   it("seeds usage as not-yet-measured, so a ring does not claim a reading", () => {
     expect(defaultUsage()).toEqual({
-      context_pct: 0,
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     });
+    expect(defaultUsage()).not.toHaveProperty("context_pct");
   });
 });

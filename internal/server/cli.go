@@ -3,20 +3,16 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
+	"errors"
 	"maps"
 	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/procgroup"
-	"github.com/cplieger/marotte/internal/procout"
 )
 
 const (
@@ -25,10 +21,6 @@ const (
 
 	// settingsListMaxBytes is the hostile-output bound on the `settings list` document.
 	settingsListMaxBytes = 64 * 1024
-
-	// cliWaitDelay bounds Wait after a deadline kill. Short: the calls carry 2 to 20 s deadlines
-	// and the settings writes hold a mutex across theirs.
-	cliWaitDelay = 2 * time.Second
 )
 
 // cliRunner abstracts subprocess execution for kiro-cli commands.
@@ -41,51 +33,7 @@ type cliRunner interface {
 	RunStdoutCapped(ctx context.Context, limit int, args ...string) (out []byte, truncated bool, err error)
 }
 
-// The path is a FUNCTION: the install manager selects and can switch the active version after
-// construction.
-type execCLIRunner struct {
-	cliPath func() string
-	// env returns assignments that override the inherited environment; nil adds none.
-	env func() []string
-	// dir returns the workspace kiro-cli runs in: `settings list` merges <cwd>/.kiro/settings/cli.json,
-	// so a list run elsewhere misses the workspace's values. nil or a relative path keeps marotte's cwd.
-	dir func() string
-}
-
-func (r *execCLIRunner) command(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, r.cliPath(), args...) //nolint:gosec // G204: binary path from the install manager, never user input
-	procgroup.OwnSession(cmd, cliWaitDelay)
-	if r.dir != nil {
-		if d := r.dir(); filepath.IsAbs(d) {
-			cmd.Dir = d
-		}
-	}
-	env := os.Environ()
-	if r.env != nil {
-		// The overlay lands after the inherited environment: os/exec keeps the last value for a repeated key.
-		env = append(env, r.env()...)
-	}
-	kirorelease.SetCommandEnv(cmd, env)
-	return cmd
-}
-
-func (r *execCLIRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
-	return r.command(ctx, args...).CombinedOutput()
-}
-
-func (r *execCLIRunner) RunStdoutCapped(ctx context.Context, limit int, args ...string) (out []byte, truncated bool, err error) {
-	stdout := procout.NewBuffer(limit)
-	stderr := &procout.Counter{}
-	cmd := r.command(ctx, args...)
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	err = cmd.Run()
-	if stderr.N() > 0 {
-		// The byte count, never the text: kiro-cli quotes a setting or argument it rejects.
-		slog.Debug("cli stderr captured", "args", args, "stderr_bytes", stderr.N())
-	}
-	return stdout.Bytes(), stdout.Truncated(), err
-}
+var _ cliRunner = (*kirorelease.Runner)(nil)
 
 type cliTimeouts struct {
 	Diagnostics time.Duration
@@ -99,18 +47,20 @@ func defaultCLITimeouts() cliTimeouts {
 	}
 }
 
-// settingKind distinguishes boolean-only from numeric-only kiro-cli settings. settingInt has
-// no user yet; it stays as the validation vocabulary for the next numeric setting.
+// settingKind is the value vocabulary of a kiro-cli setting. settingInt has no user yet; it stays as
+// the validation vocabulary for the next numeric setting. A settingModel setting is written by
+// writeKiroModelSetting, where "" deletes the key.
 type settingKind int
 
 const (
 	settingBool settingKind = iota
 	settingInt
+	settingModel
 	_settingKindCount // must remain last — compile-time exhaustiveness guard
 )
 
 // Fails to compile if a settingKind is added without updating safeKiroSettingValueFor.
-var _ = [1]struct{}{}[_settingKindCount-2]
+var _ = [1]struct{}{}[_settingKindCount-3]
 
 const (
 	kiroTrue  = "true"
@@ -134,6 +84,8 @@ var allowedKiroSettings = map[string]settingMeta{
 	"telemetry.enabled":       {Kind: settingBool},
 	// cleanup.periodDays is NOT here: marotte owns chat retention and pins kiro-cli's purge off.
 	"chat.disableInheritingDefaultResources": {Kind: settingBool, Seed: kiroFalse},
+	// No Seed: unset is KAS's own default, which a new chat then opens on.
+	marotte.KiroDefaultModelKey: {Kind: settingModel},
 }
 
 func safeKiroSetting(k string) string {
@@ -151,12 +103,9 @@ func safeKiroSettingValueFor(v string, kind settingKind) string {
 		}
 		return ""
 	case settingInt:
-		for _, c := range v {
-			if c < '0' || c > '9' {
-				return ""
-			}
-		}
-		if v != "" && len(v) <= 4 {
+		return safeKiroIntValue(v)
+	case settingModel:
+		if v != "" && ids.ValidIdent(v) {
 			return v
 		}
 		return ""
@@ -164,8 +113,27 @@ func safeKiroSettingValueFor(v string, kind settingKind) string {
 	return ""
 }
 
+// safeKiroIntValue is v when it is 1 to 4 decimal digits, else "".
+func safeKiroIntValue(v string) string {
+	if v == "" || len(v) > 4 {
+		return ""
+	}
+	for _, c := range v {
+		if c < '0' || c > '9' {
+			return ""
+		}
+	}
+	return v
+}
+
+// kiroSettingsCommand is kiro-cli's subcommand that lists, writes and deletes its settings.
+const kiroSettingsCommand = "settings"
+
 // settingsListArgs reads every kiro-cli setting in ONE invocation (one flat JSON object).
-var settingsListArgs = []string{"settings", "list", "--format", "json"}
+var settingsListArgs = []string{kiroSettingsCommand, "list", "--format", "json"}
+
+// errSettingsListNotObject is a settings list that decoded to JSON null: no document, where `{}` is one with no keys.
+var errSettingsListNotObject = errors.New("settings list is not a JSON object")
 
 // parseKiroSettingsList maps the settings-list document to string values, keeping only
 // allowlisted keys.
@@ -173,6 +141,9 @@ func parseKiroSettingsList(raw []byte) (map[string]string, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, err
+	}
+	if obj == nil {
+		return nil, errSettingsListNotObject
 	}
 	out := make(map[string]string, len(allowedKiroSettings))
 	for k, v := range obj {

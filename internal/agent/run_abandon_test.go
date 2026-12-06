@@ -184,7 +184,7 @@ func TestRetryBehindAbandonedCancelTimesOut(t *testing.T) {
 	ctx, expire := expiringContext(t, t.Context())
 	retried := make(chan error, 1)
 	go func() {
-		_, err := h.runs.retry(ctx, "wf_1", h.runs.affordance("wf_1", launchedHead("failed", testLaunchSession, "publish")))
+		_, err := h.runs.retry(ctx, "wf_1", h.runs.affordance("wf_1", launchedHead("failed", testLaunchSession, "publish")), h.runs.retrySends.at("wf_1"))
 		retried <- err
 	}()
 	waitFor(t, func() bool { return ownerTurnUsers(h, "wf_1") == 2 })

@@ -26,6 +26,7 @@ import type {
 } from "../types.js";
 import {
   decodeChatHeader,
+  decodeEditContextResult,
   decodeSessionListResponse,
   decodeTabSubject,
 } from "../wire/decoders.gen.js";
@@ -49,8 +50,13 @@ import {
   applyRun,
 } from "../store.js";
 import { runOfAnswer } from "../run-order.js";
-import { send as transportSend, type SendResult } from "../transport.js";
-import type { AlwaysReach, CloseImpact, InterruptMode } from "../wire/types.gen.js";
+import { send as transportSend, type ContextSubcommand, type SendResult } from "../transport.js";
+import type {
+  AlwaysReach,
+  CloseImpact,
+  EditContextResult,
+  InterruptMode,
+} from "../wire/types.gen.js";
 import { impactRefusal } from "./close-impact.js";
 import { seg } from "../path-segment.js";
 
@@ -60,24 +66,20 @@ const onChat = ({ chatID }: { readonly chatID: string }): string => chatID;
 // resolves via the server's op_id ledger (command/create_ledger.go). No `dedupe`: two clicks are
 // two chats.
 
-export const createChat = defineAction<
-  { opID: string; name?: string; model?: string },
-  CreatedChat | null
->({
+export const createChat = defineAction<{ opID: string; name?: string }, CreatedChat | null>({
   name: "chat.create",
   effect: "write",
   networkMode: "always",
   idempotencyKey: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
-  run: async ({ opID, name, model }, signal, ctx) => {
+  run: async ({ opID, name }, signal, ctx) => {
     const r = await transportSend(
       {
         type: "create_chat",
         payload: {
           op_id: opID,
           ...(name === undefined || name === "" ? {} : { name }),
-          ...(model === undefined || model === "" ? {} : { model }),
         },
         ...(ctx?.idempotencyKey === undefined
           ? {}
@@ -412,6 +414,38 @@ export const compactChat = defineAction<{ chatID: string }, undefined>({
   },
   success: false,
   error: errorAbout(onChat, stillOr("starting the compaction", "Compact failed", "chat")),
+});
+
+/** Runs one `/context` form on the chat's session, which the server opens when none is resident, and answers each
+ *  path's outcome in KAS's words. No retry: a lost answer can hide an add that landed. `error: false`: the typed
+ *  command shows every outcome as a chat notice. */
+export const editContext = defineAction<
+  { chatID: string; subcommand: ContextSubcommand; paths: readonly string[]; force: boolean },
+  EditContextResult
+>({
+  name: "chat.edit_context",
+  effect: "write",
+  networkMode: "always",
+  scope: ({ chatID }) => `context:${chatID}`,
+  run: async ({ chatID, subcommand, paths, force }, signal) => {
+    const r = await transportSend(
+      {
+        type: "edit_context",
+        chat_id: chatID,
+        payload: {
+          subcommand,
+          ...(paths.length > 0 ? { paths } : {}),
+          ...(force ? { force: true as const } : {}),
+        },
+      },
+      { signal, reportSendState: false },
+    );
+    if (!r.ok) {
+      throw refusalOf(r, `the context edit failed with status ${String(r.status)}`);
+    }
+    return decodeEditContextResult(r.body);
+  },
+  error: false,
 });
 
 /** A refused send as the ActionError a custom runner throws: the envelope's `reason` is its code,

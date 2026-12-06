@@ -158,7 +158,6 @@
   "scroll.test.ts",
   "send-state.test.ts",
   "session-catalog.test.ts",
-  "session-context.test.ts",
   "settings-highlight.test.ts",
   "settings-notifications.test.ts",
   "settings-steering.test.ts",

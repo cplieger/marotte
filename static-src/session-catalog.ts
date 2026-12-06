@@ -55,12 +55,13 @@ export function fetchCatalog(
         observeStamp(d.subject);
         // ONE rule over both: an EMPTY list is the absence of a vocabulary rather than a value,
         // so it never replaces one an earlier answer landed. Per list because each arrives empty
-        // on its own, a merely COLD cache included.
+        // on its own, a merely COLD cache included. `models_all_hidden` marks the one empty model
+        // list that is an answer: the account was advertised models and the picker hides every one.
         if (d.modes.length > 0) {
           setCatalogModes(d.modes);
         }
-        if (d.models.length > 0) {
-          populateModels(d.models.map(toModelInfo));
+        if (d.models.length > 0 || d.models_all_hidden === true) {
+          populateModels(d.models.map(toModelInfo), catalogStamp(d.subject));
         }
         if (d.output_styles.length > 0) {
           setCatalogOutputStyles(d.output_styles);
@@ -90,7 +91,17 @@ export function rereadRefusedCatalog(): void {
   }
 }
 
-function populateModels(models: ModelInfo[]): void {
+/** The catalog stamp a verdict is asked at: the version qualified by the process epoch, because a restarted server
+ *  counts again from its own start and an equal counter from another process is another catalog. "" when none. */
+function catalogStamp(subject: ConfigTemplateResponse["subject"]): string {
+  const version = subject?.version ?? "";
+  if (version === "") {
+    return "";
+  }
+  return `${subject?.epoch ?? ""}/${version}`;
+}
+
+function populateModels(models: ModelInfo[], version: string): void {
   for (const m of models) {
     if (m.description !== undefined && !MODEL_CONTEXT_SIZES.has(m.model_id)) {
       const size = parseContextSize(m.description);
@@ -99,6 +110,6 @@ function populateModels(models: ModelInfo[]): void {
       }
     }
   }
-  setCatalogModels(models);
+  setCatalogModels(models, version);
   emitBus(BUS_CATALOG_MODELS);
 }

@@ -319,6 +319,66 @@ func TestVault_SignOutThenANotLiveSignInStillPends(t *testing.T) {
 	}
 }
 
+// TestVault_SignOutPendsOnlyAnEngineItAnswered: a sign-out pends a restart only for an engine answered the account,
+// until that engine is replaced; a later sign-in turns it into a live switch or an account switch.
+func TestVault_SignOutPendsOnlyAnEngineItAnswered(t *testing.T) {
+	signOut := func(h *harness) {
+		h.t.Helper()
+		if err := h.v.SignOut("cb"); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	t.Run("answered then signed out", func(t *testing.T) {
+		cb, _, _ := contractFakes()
+		h := newHarness(t, cb)
+		h.signIn(cb, approval{cred: credOf(t, h.account("alice"))})
+		h.mustAnswer("cb")
+		signOut(h)
+		if !h.v.SignOutPending("cb") || h.v.AccountPending("cb") {
+			t.Errorf("SignOutPending = %v, AccountPending = %v; want true, false",
+				h.v.SignOutPending("cb"), h.v.AccountPending("cb"))
+		}
+		h.v.EngineSpawned("cb")
+		if h.v.SignOutPending("cb") {
+			t.Error("SignOutPending = true on the engine spawned after the sign-out")
+		}
+	})
+	t.Run("signed out before any answer", func(t *testing.T) {
+		cb, _, _ := contractFakes()
+		h := newHarness(t, cb)
+		h.signIn(cb, approval{cred: credOf(t, h.account("alice"))})
+		signOut(h)
+		if h.v.SignOutPending("cb") {
+			t.Error("SignOutPending = true for an engine never answered the account")
+		}
+	})
+	t.Run("a live sign-in after the sign-out", func(t *testing.T) {
+		cb, _, _ := contractFakes()
+		h := newHarness(t, cb)
+		h.signIn(cb, approval{cred: credOf(t, h.account("alice"))})
+		h.mustAnswer("cb")
+		signOut(h)
+		h.signIn(cb, approval{cred: credOf(t, h.account("bob"))})
+		if h.v.SignOutPending("cb") || h.v.AccountPending("cb") {
+			t.Errorf("SignOutPending = %v, AccountPending = %v after a live sign-in; want false, false",
+				h.v.SignOutPending("cb"), h.v.AccountPending("cb"))
+		}
+	})
+	t.Run("a not-live sign-in after the sign-out", func(t *testing.T) {
+		cb, _, _ := contractFakes()
+		notLive(cb)
+		h := newHarness(t, cb)
+		h.signIn(cb, approval{cred: credOf(t, h.account("alice"))})
+		h.mustAnswer("cb")
+		signOut(h)
+		h.signIn(cb, approval{cred: credOf(t, h.account("bob"))})
+		if h.v.SignOutPending("cb") || !h.v.AccountPending("cb") {
+			t.Errorf("SignOutPending = %v, AccountPending = %v after a not-live sign-in; want false, true",
+				h.v.SignOutPending("cb"), h.v.AccountPending("cb"))
+		}
+	})
+}
+
 // TestVault_BasisIsClearedOnlyByEngineSpawned: after a sign-out, a lapse or a rejected refresh, a
 // not-live sign-in is still compared with what the engine holds and pends; after EngineSpawned it
 // is live.

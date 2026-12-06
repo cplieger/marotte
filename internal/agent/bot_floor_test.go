@@ -355,8 +355,31 @@ func TestBotFloor_ASteerAcceptedAfterItsTurnEndedKeepsTheNextTurnsMark(t *testin
 	}
 }
 
-// The mark is read when the floor answers, so a person who steers in after the ask keeps it.
-func TestBotFloor_AUserSteerAfterTheAskKeepsItForThem(t *testing.T) {
+// steerAnswered waits for the one answer a person's steer gives the ask: the steer's reject and note, never the
+// floor's, settled by the steer once.
+func steerAnswered(t *testing.T, h *Runtime, br *respondingBridge, head uint64) {
+	t.Helper()
+	o := floorAnswer(t, br)
+	if o.Outcome.OptionID != "reject" || rejectionReasonOf(o) != steerRejectionReason {
+		t.Errorf("answer = %q with note %q, want the one-shot reject carrying the steer's note", o.Outcome.OptionID, rejectionReasonOf(o))
+	}
+	// The bridge has the answer before the settle is announced (respondClaimed), so wait for the announcement.
+	var got []marotte.DecisionSettledPayload
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if got = settledEvents(t, bufferedSince(h, head)); len(got) > 0 {
+			break
+		}
+	}
+	if len(got) != 1 || got[0].SettledBy != marotte.SettledBySteer {
+		t.Errorf("decision_settled = %+v, want exactly one, settled by the steer", got)
+	}
+	if ids := pendingAskIDs(t, h); len(ids) != 0 {
+		t.Errorf("asks pending = %v, want none", ids)
+	}
+}
+
+// A person who steers in over the ask declines it for the agent to read the message; the floor then sends nothing.
+func TestBotFloor_AUserSteerOverTheAskDeclinesIt(t *testing.T) {
 	t.Parallel()
 	h, br := floorHub(t, map[string]any{settings.KeyBotAutoApprove: true}, withUnattendedAskBudget(time.Hour))
 	openedWith(t, h, policyfile.ProfileTrusted)
@@ -366,23 +389,21 @@ func TestBotFloor_AUserSteerAfterTheAskKeepsItForThem(t *testing.T) {
 	if !marked {
 		t.Fatal("Setup: the rule's turn is not marked")
 	}
-	if code := postSteer(t, h, "m-steer", "I'm here, wait for me"); code != 200 {
+	head := h.bus.fanout.Position().Head
+	if code := postSteer(t, h, "m-steer", "I'm here, do this instead"); code != 200 {
 		t.Fatalf("Setup: steer = %d, want 200", code)
 	}
-	waitFor(t, func() bool { _, still := h.coord.turns.unattendedTurn("c1"); return !still })
+	steerAnswered(t, h, br, head)
 	h.answerBotTurn("c1", h.originOf("c1"), 7014, turnID, json.RawMessage(floorPolicyAsk))
 	select {
 	case <-br.done:
-		t.Fatal("the floor answered an ask the person who steered in is there to answer")
+		t.Error("the floor answered an ask the person's steer already declined")
 	default:
-	}
-	if ids := pendingAskIDs(t, h); len(ids) != 1 {
-		t.Errorf("asks pending = %v, want the one ask still waiting", ids)
 	}
 }
 
-// A person who steers in while the floor reads its settings keeps the ask: the mark is read right before the claim.
-func TestBotFloor_AUserSteerDuringTheSettingsReadKeepsItForThem(t *testing.T) {
+// A person who steers in while the floor reads its settings wins the ask: the mark is read right before the claim.
+func TestBotFloor_AUserSteerDuringTheSettingsReadDeclinesItForThem(t *testing.T) {
 	h, br := floorHub(t, map[string]any{settings.KeyBotAutoApprove: true}, withUnattendedAskBudget(time.Hour))
 	openedWith(t, h, policyfile.ProfileTrusted)
 	openRuleTurn(t, h, 1)
@@ -391,24 +412,18 @@ func TestBotFloor_AUserSteerDuringTheSettingsReadKeepsItForThem(t *testing.T) {
 	if !marked {
 		t.Fatal("Setup: the rule's turn is not marked")
 	}
+	head := h.bus.fanout.Position().Head
 	read := readBotAutoApprove
 	t.Cleanup(func() { readBotAutoApprove = read })
 	readBotAutoApprove = func(ctx context.Context, configDir string) bool {
-		if code := postSteer(t, h, "m-steer", "I'm here, wait for me"); code != 200 {
+		if code := postSteer(t, h, "m-steer", "I'm here, do this instead"); code != 200 {
 			t.Errorf("Setup: steer = %d, want 200", code)
 		}
 		waitFor(t, func() bool { _, still := h.coord.turns.unattendedTurn("c1"); return !still })
 		return read(ctx, configDir)
 	}
 	h.answerBotTurn("c1", h.originOf("c1"), 7019, turnID, json.RawMessage(floorPolicyAsk))
-	select {
-	case <-br.done:
-		t.Fatal("the floor approved an ask the person who steered in is there to answer")
-	default:
-	}
-	if ids := pendingAskIDs(t, h); len(ids) != 1 {
-		t.Errorf("asks pending = %v, want the one ask still waiting", ids)
-	}
+	steerAnswered(t, h, br, head)
 }
 
 // A program's prompt is not a rule's: the person who reads its chat answers its asks.

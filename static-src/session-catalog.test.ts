@@ -57,7 +57,6 @@ function usage(contextSize: number): Session["usage"] {
     context_size: contextSize,
     credits: 0,
     last_turn_ms: 0,
-    has_real_data: false,
   };
 }
 
@@ -158,6 +157,26 @@ describe("the one catalog reader", () => {
 
     expect(mockSetCatalogModes).not.toHaveBeenCalled();
     expect(mockSetCatalogModels).not.toHaveBeenCalled();
+  });
+
+  it("replaces the model list with an empty one when the server says every model is hidden", async () => {
+    reply = catalog({ models_all_hidden: true });
+
+    await fetchCatalog();
+
+    expect(mockSetCatalogModels).toHaveBeenCalledWith([], "");
+  });
+
+  // A restarted server counts its catalog from its own start, so the stamp carries the epoch beside the version.
+  it("stamps the model list with the epoch and the version", async () => {
+    reply = catalog({
+      models_all_hidden: true,
+      subject: { kind: "catalog", ref: "", version: "7", epoch: "e2" },
+    });
+
+    await fetchCatalog();
+
+    expect(mockSetCatalogModels).toHaveBeenCalledWith([], "e2/7");
   });
 
   it("hands the served output styles to the Settings select, and never an empty list", async () => {

@@ -64,6 +64,11 @@ func (rt *Runtime) SwitchModel(ctx context.Context, chatID marotte.ChatID, p mar
 // then the park. It holds the chat's switch lock, which every writer of the parked pair takes, so
 // no landing falls between its read, its stop and its park.
 func (rt *Runtime) admitSwitchModel(ctx context.Context, chatID marotte.ChatID, p marotte.SwitchModelCommand) error {
+	// A pick before any session or picker read would resolve its tier, and save its default, against no metadata:
+	// the bounded template read fills the lookups first, before the lock so a slow engine holds no other writer.
+	if rt.coord.catalog.cold() {
+		_, _ = rt.ServedModelIDs(ctx)
+	}
 	unlock, err := rt.coord.switchLocks.Lock(ctx, chatID)
 	if err != nil {
 		return err
@@ -76,7 +81,7 @@ func (rt *Runtime) admitSwitchModel(ctx context.Context, chatID marotte.ChatID, 
 	case !found:
 		return command.StatusError(http.StatusNotFound, command.ErrChatNotFound)
 	}
-	in := rt.coord.effortInputFor(ctx, chat, resolveSwitchModel(chat, p), p.Effort)
+	in := rt.coord.effortInputFor(chat, resolveSwitchModel(chat, p), p.Effort)
 	in.admit = true
 	d := resolveEffort(&in)
 	if d.err != nil {
@@ -157,7 +162,7 @@ func (rt *Runtime) applyPendingModel(ctx context.Context, chatID marotte.ChatID)
 		return
 	}
 	// Resolved once: the swap asserts mv.sent, and the record keeps mv.pref.
-	in := rt.coord.effortInputFor(ctx, chat, chat.PendingModel, "")
+	in := rt.coord.effortInputFor(chat, chat.PendingModel, "")
 	mv := resolveEffort(&in)
 	if err := rt.coord.applyModelSwitch(ctx, chatID, &mv); err != nil {
 		if pickOutlivesSession(err) {

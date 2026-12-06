@@ -81,6 +81,36 @@ func TestChatSessionOpts_AStartedBotCarriesItsRoleSteeringAndMode(t *testing.T) 
 	}
 }
 
+// TestChatSessionOpts_AStartedBotSendsMemoryOff pins that a started Bot's door sends KAS memory off whatever its own
+// memory switch says, while a regular chat takes the device Memory choice.
+func TestChatSessionOpts_AStartedBotSendsMemoryOff(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		bot        *marotte.Bot
+		fromDevice bool
+	}{
+		{"a started Bot with memory on", &marotte.Bot{Goal: "Answer the weekly questions.", StartedAt: 1, Memory: true}, false},
+		{"a started Bot with memory off", &marotte.Bot{Goal: "Answer the weekly questions.", StartedAt: 1}, false},
+		{"a regular chat", nil, true},
+	} {
+		for _, door := range doors {
+			t.Run(tc.name+" on "+door.name, func(t *testing.T) {
+				opts, _ := botDoorOpts(t, door.resumed, func(c *marotte.Chat) { c.Bot = tc.bot })
+				if opts.MemoryFromDevice != tc.fromDevice {
+					t.Errorf("MemoryFromDevice = %v, want %v", opts.MemoryFromDevice, tc.fromDevice)
+				}
+			})
+		}
+	}
+	t.Run("a Bot draft", func(t *testing.T) {
+		h, _, _ := draftDoorRuntime(t, func(*marotte.Chat) {})
+		draft := &marotte.Chat{Bot: &marotte.Bot{Goal: "Not started yet."}}
+		if opts := h.chatSessionOpts(t.Context(), draft, &sessionAsk{}, nil); !opts.MemoryFromDevice {
+			t.Error("a draft's door options send memory off, want the device choice")
+		}
+	})
+}
+
 func TestChatSessionOpts_ABotWithNoSteeringSendsOnlyTheChatSteering(t *testing.T) {
 	opts, _ := botDoorOpts(t, false, func(c *marotte.Chat) {
 		c.CurrentModeID = marotte.BotRoleID

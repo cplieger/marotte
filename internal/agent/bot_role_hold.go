@@ -25,7 +25,7 @@ var errBotRoleNotLoaded = errors.New(botRoleNotLoaded) //nolint:staticcheck // S
 // session tells the chat nothing about its role, so no mode_not_applied goes with it.
 var errBotRoleCut = errors.New("this Bot's session closed before this prompt was sent, so it was not sent; send it again")
 
-// botRoleSetTimeout bounds one session/set_mode to the role, and one context-file edit.
+// botRoleSetTimeout bounds one session/set_mode to the role.
 const botRoleSetTimeout = 10 * time.Second
 
 // holdBotDoor runs a started Bot's door steps on its just-opened session sb, the role then the memory file, after
@@ -168,32 +168,27 @@ func (bc *bridgeCoordinator) holdBotMemory(ctx context.Context, rec *marotte.Cha
 	switch {
 	case err == nil:
 	case params.Subcommand == marotte.SessionContextRemove:
-		slog.Warn("a Bot's session kept a memory file marotte asked it to drop", "chat_id", chatID, "error", err)
+		slog.Warn("a Bot's session kept a memory file marotte asked it to drop", rpcFailureAttrs(err, "chat_id", chatID)...)
 	default:
 		bc.warnBotMemory(ctx, chatID, err)
 	}
 }
 
 func (bc *bridgeCoordinator) warnBotMemory(ctx context.Context, chatID marotte.ChatID, err error) {
-	slog.Warn("a Bot's session opened without its memory file", "chat_id", chatID, "error", err)
+	slog.Warn("a Bot's session opened without its memory file", rpcFailureAttrs(err, "chat_id", chatID)...)
 	bc.broadcast(ctx, marotte.NewEvent(marotte.EventError, chatID, marotte.ErrorPayload{
 		Code: marotte.ErrCodeMemoryNotLoaded, Message: botMemoryNotLoaded,
 	}))
 }
 
-// callSessionContext sends one context-file edit; KAS answers a refusal it handled as {success: false}.
-func callSessionContext(ctx context.Context, s acpSessionCaller, params *marotte.SessionContextParams) error {
-	cctx, cancel := context.WithTimeout(ctx, botRoleSetTimeout)
-	defer cancel()
-	resp, err := s.Call(cctx, marotte.MethodSessionContext, params)
+// callSessionContext sends one context-file edit of a Bot's memory file; a refusal KAS handled is errBotMemoryRefused.
+func callSessionContext(ctx context.Context, s acpCaller, params *marotte.SessionContextParams) error {
+	r, err := sessionContext(ctx, s, params)
 	if err != nil {
 		return err
 	}
-	var r struct {
-		Success bool `json:"success"`
-	}
-	if json.Unmarshal(resp.Result, &r) != nil || !r.Success {
-		return fmt.Errorf("%w: %s", errBotMemoryRefused, resp.Result)
+	if !r.Success {
+		return fmt.Errorf("%w (its message is %d bytes)", errBotMemoryRefused, len(r.Message))
 	}
 	return nil
 }

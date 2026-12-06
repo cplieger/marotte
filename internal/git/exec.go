@@ -51,20 +51,15 @@ func defaultTimeouts() gitTimeouts {
 
 // --- Credential scrubbing ---
 
-// urlCredPattern matches `scheme://user:pwd@host` or `scheme://token@host`
-// embedded in error strings. Applies to any RFC 3986 scheme (not
-// just http(s)), so ssh and git:// URLs with credential-helper
-// rewrites are also scrubbed.
+// urlCredPattern matches `scheme://user:pwd@host` or `scheme://token@host` anywhere in a line, a JSON member name
+// included. Any RFC 3986 scheme, so ssh and git:// URLs with credential-helper rewrites are scrubbed too.
 var urlCredPattern = regexp.MustCompile(`(://)[^/]*@`)
 
-// urlQueryTokenPattern matches secret-bearing query parameters (?token=, ?access_token=,
-// ?private_token=, ?api_key=, ?apikey=) that self-hosted Gitea/Forgejo and GitHub's legacy OAuth
-// app flow sometimes emit. The replacement keeps the key name so debug context survives.
+// urlQueryTokenPattern matches the secret-bearing query parameters self-hosted Gitea/Forgejo and GitHub's legacy
+// OAuth flow emit. The value runs to the next `&` or blank, quotes included; the key name is kept for context.
 var urlQueryTokenPattern = regexp.MustCompile(`([?&](?:token|access_token|private_token|api_key|apikey)=)[^&\s]+`)
 
-// authHeaderPattern matches Authorization: Bearer/Token/Basic
-// headers echoed back in error bodies that reflect request
-// headers. Case-insensitive on the header name only.
+// authHeaderPattern matches an echoed Authorization header; `\s` spans a folded continuation line (RFC 9112 obs-fold).
 var authHeaderPattern = regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|token|basic)\s+)\S+`)
 
 // redactCredentials is UNBOUNDED and NOT single-line, so its only callers are the three helpers
@@ -113,10 +108,10 @@ func clientLine(s string) string {
 	return textsafe.SanitizeSingleLineBounded(redactCredentials(s), maxRemoteURLBytes)
 }
 
-// redactCredentials strips credentials from git output, repeating until chained userinfo
-// (`http://a@b@c@host`) stabilises; each match shrinks the string, so the loop is bounded. Every
-// pattern matches within one LINE, so every truncation in this package must land on a line boundary
-// (cappedBuffer). Called only by the three helpers above.
+// redactCredentials strips credentials from git output: the URL, query and Authorization patterns first, repeating
+// until chained userinfo (`http://a@b@c@host`) stabilises (each match shrinks the string), then logsafe.Credentials
+// for the named headers and fields. The patterns run first because they consume what logsafe's spans stop short of:
+// a query value past a quote, an Authorization value across a fold, userinfo inside a JSON member name.
 func redactCredentials(s string) string {
 	if s == "" {
 		return ""
@@ -130,7 +125,7 @@ func redactCredentials(s string) string {
 	}
 	s = urlQueryTokenPattern.ReplaceAllString(s, "${1}[REDACTED]")
 	s = authHeaderPattern.ReplaceAllString(s, "${1}[REDACTED]")
-	return s
+	return logsafe.Credentials(s)
 }
 
 // --- Hardened subprocess execution ---

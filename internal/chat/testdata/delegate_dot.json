@@ -46,9 +46,9 @@
         "internal/chat/entrylog.go:1140",
         "internal/translate/hook_status.go:153",
         "internal/translate/projection_entries.go:1084",
-        "internal/translate/streaming_tools.go:512",
+        "internal/translate/streaming_tools.go:509",
         "internal/translate/wire_enums.go:36",
-        "internal/turnlog/turnlog.go:936"
+        "internal/turnlog/turnlog.go:944"
       ]
     },
     {
@@ -64,7 +64,7 @@
         "internal/translate/projection_entries.go:1086",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34",
-        "internal/turnlog/turnlog.go:940"
+        "internal/turnlog/turnlog.go:948"
       ]
     },
     {
@@ -233,32 +233,32 @@
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:511",
+      "site": "internal/translate/streaming_tools.go:508",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:512",
+      "site": "internal/translate/streaming_tools.go:509",
       "form": "status_assign",
       "status": "aborted"
     },
     {
-      "site": "internal/translate/streaming_tools.go:534",
+      "site": "internal/translate/streaming_tools.go:531",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:548",
+      "site": "internal/translate/streaming_tools.go:545",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:548",
+      "site": "internal/translate/streaming_tools.go:545",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:570",
+      "site": "internal/translate/streaming_tools.go:567",
       "form": "compare",
       "status": "completed"
     },
@@ -303,12 +303,12 @@
       "status": "pending"
     },
     {
-      "site": "internal/turnlog/turnlog.go:936",
+      "site": "internal/turnlog/turnlog.go:944",
       "form": "status_field",
       "status": "aborted"
     },
     {
-      "site": "internal/turnlog/turnlog.go:940",
+      "site": "internal/turnlog/turnlog.go:948",
       "form": "status_assign",
       "status": "completed"
     }

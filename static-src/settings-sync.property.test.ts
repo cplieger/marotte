@@ -4,20 +4,19 @@
 // at rest the server, each control and the state the page acts on hold what the user's clicks leave
 // and the verdicts of the newest payload the server resolved, and no write carries a key more often
 // than the user clicked it. The controls are the notification switch and a kind row (real clicks on
-// the shipped markup, each only while a user could click it), the last-model memory and the
-// directories panel. Only fetch, the debounce timers and the notification permission are faked.
+// the shipped markup, each only while a user could click it), a string key written with no control
+// (last_merge_method) and the directories panel. Only fetch, the debounce timers and the notification permission are faked.
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import fc from "fast-check";
 import indexHtml from "../static/index.html?raw";
 import { settingsPayload } from "./__test-helpers__/settings.js";
 import type { EffectiveSettings } from "./persist.js";
-import { __testResetTracking } from "./persist.js";
+import { __testResetTracking, patchSettings, settingsAsShown } from "./persist.js";
 import { dispatch } from "./bus.js";
 import type { ServerEvent } from "./types.js";
 import { byId } from "./dom.js";
 import { areNotificationsEnabled, isKindEnabled } from "./notify.js";
 import { initNotificationToggles } from "./settings-notifications.js";
-import { getLastModel, setLastModel } from "./session-context.js";
 import { initAgentDirsUI } from "./agent-dirs-ui.js";
 import { fill } from "./__test-helpers__/add-forms.js";
 import { additionalDirectories, _resetForTest as resetWorkspace } from "./workspace.js";
@@ -206,9 +205,9 @@ async function apply(w: World, a: Action): Promise<void> {
       }
       break;
     case "pick":
-      setLastModel(a.model);
+      void patchSettings({ last_merge_method: a.model });
       w.last.model = a.model;
-      count(w.clicked, "last_model");
+      count(w.clicked, "last_merge_method");
       break;
     case "dir": {
       if (byId<HTMLInputElement>("agent-dirs-input").disabled) {
@@ -277,7 +276,7 @@ async function boot(start: Start): Promise<World> {
       notify_agent_finished: start.kind,
       notify_pr_status: false,
       notify_run_outcome: start.sibling,
-      last_model: "A",
+      last_merge_method: "A",
       additional_directories: ["/data"],
     }),
     refusedA: false,
@@ -341,8 +340,8 @@ async function quiesce(w: World): Promise<void> {
   expect(masterBox().checked, "the notification switch shows it").toBe(want.on);
   expect(areNotificationsEnabled(), "the page notifies by it").toBe(want.on);
   const wantModel = w.last.model ?? "A";
-  expect(w.server.last_model, "the server holds the last pick").toBe(wantModel);
-  expect(getLastModel(), "a new chat opens with it").toBe(wantModel);
+  expect(w.server.last_merge_method, "the server holds the last pick").toBe(wantModel);
+  expect(settingsAsShown()?.last_merge_method, "the page shows it").toBe(wantModel);
   const wantDirs = w.last.dirA === true ? ["/data", "/a"] : ["/data"];
   expect(w.server.additional_directories, "the server holds the last directory click").toEqual(
     wantDirs,
@@ -456,7 +455,7 @@ describe("settings controls against a model server", () => {
       [kind, flush, kind, commit],
     ],
     [
-      "saves a model picked back after another device's settings were read",
+      "saves a value picked back after another device's settings were read",
       siblingOn,
       [
         { t: "pick", model: "B" },
@@ -478,7 +477,7 @@ describe("settings controls against a model server", () => {
       [kind, flush, kind],
     ],
     [
-      "leaves the switch on when the last kind on is clicked off and on around a model pick",
+      "leaves the switch on when the last kind on is clicked off and on around a picked value",
       lastKindOn,
       [kind, { t: "pick", model: "B" }, kind],
     ],

@@ -129,7 +129,7 @@ func TestSwitchModel_ALiveIdleChatRecordsTheSwitchAndResetsUsage(t *testing.T) {
 		c.Name = "A"
 		c.Model = "m-old"
 		c.Usage = marotte.Usage{
-			ContextSize: 200000, ContextPct: 80, Credits: 1.23,
+			ContextSize: 200000, ContextPct: new(80.0), Credits: 1.23,
 		}
 		return true
 	})
@@ -160,8 +160,8 @@ func TestSwitchModel_ALiveIdleChatRecordsTheSwitchAndResetsUsage(t *testing.T) {
 	if c.Model != "m-new" || c.PendingModel != "" {
 		t.Errorf("model = %q pending_model = %q, want m-new applied with nothing pending", c.Model, c.PendingModel)
 	}
-	if c.Usage.ContextSize != 200000 || c.Usage.ContextPct != 0 || c.Usage.Credits != 0 {
-		t.Errorf("usage = %+v, want the counters reset and context_size 200000 preserved", c.Usage)
+	if c.Usage.ContextSize != 200000 || c.Usage.ContextPct != nil || c.Usage.Credits != 0 {
+		t.Errorf("usage = %+v, want no context reading, the credits reset and context_size 200000 preserved", c.Usage)
 	}
 	// The session keeps counting from its old total, so the reset must hold against the next one.
 	h.handleSessionUpdate(t.Context(), "c1", sessionUsageFrame(t, sessionID, 1.53, false))
@@ -246,7 +246,7 @@ func TestSwitchModel_TheSameModelAnswersOKAndWritesNothing(t *testing.T) {
 		c.ACPSessionID = "old"
 		c.Model = "m-same"
 		c.Usage = marotte.Usage{
-			ContextSize: 200000, ContextPct: 80, Credits: 1.23,
+			ContextSize: 200000, ContextPct: new(80.0), Credits: 1.23,
 		}
 		return true
 	})

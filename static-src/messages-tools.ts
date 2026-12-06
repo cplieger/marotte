@@ -26,7 +26,7 @@ import {
 import { jobEndFor, jobPaintStatus, peekJobEnd, withJobEnd } from "./job-state.js";
 import { syncMoveAction } from "./job-move.js";
 import type { EntryJobEnded } from "./wire/types.gen.js";
-import { clearToolSilence, forgetToolSilence } from "./tool-silence.js";
+import { clearSilence, forgetToolSilence } from "./silence.js";
 import { toolCardOptsFor } from "./tool-card-opts.js";
 import { stampHookCard } from "./hook-fold.js";
 import { windowOutput, windowSpans } from "./strings.js";
@@ -254,7 +254,7 @@ export function disposeAllToolEffects(): void {
   pendingChunks.clear();
   parkedTermBuffers.clear();
   owedPrefixes.clear();
-  clearToolSilence();
+  clearSilence();
 }
 
 /** Dispose one render's slot for a tool call, by card identity, against that render's lifetime. */

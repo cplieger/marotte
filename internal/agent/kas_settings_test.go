@@ -80,6 +80,7 @@ func TestEngineSpawn_TelemetryReachesTheEngineProcess(t *testing.T) {
 		org     *marotte.GovernanceStatePayload
 		name    string
 		cliJSON string
+		envOff  string
 		wantEnv []string
 		wantOn  bool
 	}{
@@ -87,13 +88,14 @@ func TestEngineSpawn_TelemetryReachesTheEngineProcess(t *testing.T) {
 		{name: "switch on", cliJSON: `{"telemetry.enabled":true}`, wantOn: true},
 		{name: "switch off", cliJSON: `{"telemetry.enabled":false}`, wantEnv: []string{toolkitVar + "=1"}},
 		{name: "organization off with the switch on", cliJSON: `{"telemetry.enabled":true}`, org: new(orgTelemetry(false)), wantEnv: []string{toolkitVar + "=1"}},
+		{name: "environment opt-out with the switch on", cliJSON: `{"telemetry.enabled":true}`, envOff: "Q_DISABLE_TELEMETRY", wantEnv: []string{toolkitVar + "=1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withKiroTelemetry(t, tc.cliJSON)
 			t.Setenv(toolkitVar, "ambient")
 			engine := newEngineProcessFake(t)
 			cs := newTestChatStore()
-			h := New(context.Background(), t.TempDir(), engine, cs, parkedHeals(), WithConfigDir(t.TempDir()))
+			h := New(context.Background(), t.TempDir(), engine, cs, parkedHeals(), WithConfigDir(t.TempDir()), WithTelemetryOffEnv(tc.envOff))
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			if tc.org != nil {

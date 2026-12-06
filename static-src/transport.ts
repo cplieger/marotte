@@ -4,6 +4,9 @@
 
 import type { TabKind } from "./types.js";
 import type { AlwaysReach } from "./wire/types.gen.js";
+
+/** A `/context` form the server's edit_context runs (`marotte.SessionContext*`). */
+export type ContextSubcommand = "add" | "remove" | "clear" | "show";
 import { BUS_COMMAND_FAILED, emitBus } from "./bus.js";
 import { flushFrames } from "./frame-dispatch.js";
 import { sentWrite } from "./pending-writes.js";
@@ -98,6 +101,11 @@ type TypedCommand =
   | { type: "send_queued_now"; chat_id: string; payload: { message_id: string; stop: string } }
   | { type: "resume_queue"; chat_id: string }
   | { type: "compact"; chat_id: string }
+  | {
+      type: "edit_context";
+      chat_id: string;
+      payload: { subcommand: ContextSubcommand; paths?: readonly string[]; force?: true };
+    }
   // Addresses a USER MESSAGE, not a turn ordinal: KAS's revertMultiple takes a
   // messageId and refuses a non-user one.
   | { type: "rewind_chat"; chat_id: string; payload: { message_id: string } }

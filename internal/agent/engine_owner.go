@@ -373,10 +373,12 @@ func (o *engineOwner) storeResolveLocked(spec *engineSpec) {
 // startFailed reaps a generation whose Start failed; the gate stays closed and callers keep waiting.
 func (o *engineOwner) startFailed(h engineHandle, gen uint64, attempt int, err error) {
 	logDir := ""
+	var info bridge.ExitInfo
 	if h != nil {
 		logDir = h.KASLogDir()
 		h.Stop()
 		<-h.Done()
+		info = h.Exit()
 	}
 	if o.hooks.exit != nil {
 		o.hooks.exit(gen)
@@ -384,11 +386,19 @@ func (o *engineOwner) startFailed(h engineHandle, gen uint64, attempt int, err e
 	o.mu.Lock()
 	o.startErr = err
 	o.state = marotte.EngineDown
-	o.lastExit = &marotte.EngineExit{Reason: "initialize_failed", At: o.now()}
+	o.lastExit = engineExit("initialize_failed", &info, o.now())
 	o.mu.Unlock()
 	slog.Error("engine start failed", "generation", gen, "attempt", attempt+1,
-		"kas_log_dir", logsafe.Field(logDir), "error", err)
+		"kas_log_dir", logsafe.Field(logDir), "sidecar_exit", info.SidecarExit,
+		"stderr_cause", string(info.StderrCause), "error", err)
 	o.publish()
+}
+
+// engineExit is the status record of an end named reason.
+func engineExit(reason string, info *bridge.ExitInfo, at time.Time) *marotte.EngineExit {
+	return &marotte.EngineExit{
+		Reason: reason, At: at, Exit: info.SidecarExit, Cause: string(info.StderrCause),
+	}
 }
 
 // exited records a generation's end: the gate closes, one engine exited line logs, and the status moves. It reports
@@ -419,7 +429,7 @@ func (o *engineOwner) exited(h engineHandle, gen uint64) (restarted bool) {
 	if restarted {
 		o.state = marotte.EngineRestarting
 	}
-	o.lastExit = &marotte.EngineExit{Reason: cause, At: o.now()}
+	o.lastExit = engineExit(cause, &info, o.now())
 	if o.restartWait != nil {
 		close(o.restartWait)
 		o.restartWait = nil
@@ -496,8 +506,7 @@ func (*engineOwner) recordExit(
 		"kas_log_dir", logDir,
 		"cause", cause,
 		"sidecar_exit", info.SidecarExit,
-		"js_heap_oom", info.JSHeapOOM,
-		"relay_write_timeout", info.RelayWriteTimeout,
+		"stderr_cause", string(info.StderrCause),
 		"rss_peak_mib", info.RSSPeakMiB,
 		"heap_limit_mib", info.HeapLimitMiB,
 	}
@@ -618,6 +627,22 @@ func (o *engineOwner) tryDoorOrDrain() (release func(), drain *engineDrain) {
 		return nil, &engineDrain{ready: o.ready, retired: o.retired}
 	}
 	return nil, nil
+}
+
+// doorOrDrain is tryDoorOrDrain that also hands back the ready engine.
+func (o *engineOwner) doorOrDrain() (h engineHandle, release func(), drain *engineDrain) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	switch {
+	case o.unavailable || o.engine == nil:
+		return nil, nil, nil
+	case o.state == marotte.EngineReady:
+		o.doors++
+		return o.engine, o.releaseDoor, nil
+	case o.state == marotte.EngineRestarting:
+		return nil, nil, &engineDrain{ready: o.ready, retired: o.retired}
+	}
+	return nil, nil, nil
 }
 
 func (o *engineOwner) releaseDoor() {
@@ -1020,6 +1045,8 @@ func (o *engineOwner) status() marotte.EngineStatus {
 		Since:   o.since,
 		Restart: marotte.EngineRestart{Pending: len(o.reasons) > 0, Reasons: slices.Clone(o.reasons), ConfigUnreadable: held},
 		Busy:    marotte.EngineBusy{Turns: busy.turns, Runs: busy.runs},
+
+		Unavailable: o.unavailable,
 	}
 	if st.Restart.Reasons == nil {
 		st.Restart.Reasons = []marotte.EngineReason{}

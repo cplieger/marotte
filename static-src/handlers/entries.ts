@@ -22,6 +22,7 @@ import { clearCompactionFailure } from "../failure-notice.js";
 import { isRepoMutatingKind } from "../tool-schema.js";
 import { payloadOf } from "../turns.js";
 import { noteJobEnded } from "../job-state.js";
+import { noteTurnActivity, startTurnSilence } from "../silence.js";
 import type { Entry } from "../types.js";
 import type { RefusalInfo } from "../wire/types.gen.js";
 
@@ -31,6 +32,7 @@ onSSE("turn_opened", (chatID, p) => {
   if (forRun(p)) {
     return;
   }
+  startTurnSilence(chatID);
   clearTurnDropped(chatID);
   openTurn(chatID, p.entry);
 });
@@ -39,6 +41,7 @@ onSSE("entry_opened", (chatID, p) => {
   if (forRun(p)) {
     return;
   }
+  noteTurnActivity(chatID);
   markTurnLive(chatID);
   openEntry(chatID, p.open);
 });
@@ -47,6 +50,7 @@ onSSE("entry_delta", (chatID, p) => {
   if (forRun(p)) {
     return;
   }
+  noteTurnActivity(chatID);
   markTurnLive(chatID);
   applyDelta(chatID, p.turn, p.entry_id, p.lane, p.n, p.delta);
 });
@@ -55,6 +59,7 @@ onSSE("entry_sealed", (chatID, p) => {
   if (forRun(p)) {
     return;
   }
+  noteTurnActivity(chatID);
   sealEntry(chatID, p.turn, p.entry_id, p.lane, p.seq, p.ts, p.n);
   // The seal is the live carrier: a refusal-tagged chunk opens no entry, it SEALS
   // the lane's open one, so this is the frame the refusal branch publishes.
@@ -65,11 +70,14 @@ onSSE("entry_appended", (chatID, p) => {
   if (forRun(p)) {
     return;
   }
+  noteTurnActivity(chatID);
   appendEntry(chatID, p.entry);
   afterAppend(chatID, p.entry);
 });
 
+// Never a run step's: the server announces no tool_progress for one.
 onSSE("tool_progress", (chatID, p) => {
+  noteTurnActivity(chatID);
   // `undefined` means the window holds no such call, and a card cannot be built from a delta,
   // so the answer is the turn's range read rather than a synthesized create.
   if (applyToolProgress(chatID, p.turn, p) === undefined) {

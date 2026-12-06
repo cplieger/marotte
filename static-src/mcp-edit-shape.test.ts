@@ -148,6 +148,7 @@ describe("an edit round trip", () => {
       command: "docker",
       args: ["run", "--rm", "-i", "ghcr.io/x/y"],
       disabled_tools: ["dangerous"],
+      unresolved_refs: [{ name: "GITHUB_TOKEN", cause: "withheld" }],
     });
     setEditing({ id: server.id });
     initModal({ mode: editModeFor(server), server });
@@ -160,6 +161,7 @@ describe("an edit round trip", () => {
     expect(Object.keys(parsed)).not.toContain("created_at");
     expect(Object.keys(parsed)).not.toContain("enabled");
     expect(Object.keys(parsed)).not.toContain("disabled_tools");
+    expect(Object.keys(parsed)).not.toContain("unresolved_refs");
   });
 
   it.each([

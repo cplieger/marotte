@@ -77,6 +77,25 @@ func TestGovernanceCache_AdminRulesResolveOnce(t *testing.T) {
 	}
 }
 
+// The environment's opt-out locks telemetry before any profile arrives, so the first engine spawn already sends it off.
+func TestGovernanceCache_EnvironmentLockIsInForceBeforeTheFirstProfile(t *testing.T) {
+	t.Parallel()
+	c := newGovernanceCache()
+	c.setTelemetryOffVar("Q_DISABLE_TELEMETRY")
+	want := marotte.GovernanceLock{
+		Value: false, Source: marotte.LockSourceEnvironment, Reason: "Turned off by Q_DISABLE_TELEMETRY in Marotte's environment",
+	}
+	if got, ok := c.locks()[marotte.LockTelemetry]; !ok || got != want {
+		t.Errorf("locks()[%s] = %+v (present %v), want %+v", marotte.LockTelemetry, got, ok, want)
+	}
+	if got, ok := c.peek().Locks[marotte.LockTelemetry]; !ok || got != want {
+		t.Errorf("peek().Locks[%s] = %+v (present %v), want %+v", marotte.LockTelemetry, got, ok, want)
+	}
+	if _, ok := c.get(); ok {
+		t.Error("get() answers ok with no profile; the governance payload is not warm yet")
+	}
+}
+
 func TestHandleGovernance_ServesWarmCache(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub()

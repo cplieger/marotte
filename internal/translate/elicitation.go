@@ -2,16 +2,12 @@ package translate
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
-
-// errElicitationURLNotWeb is the refusal cause for a URL-mode ask whose link is no web address.
-var errElicitationURLNotWeb = errors.New("elicitation link is not an http or https URL")
 
 // HandleElicitationCreate processes a _kiro/mcp/elicitation request: an MCP server asked for
 // structured input mid-tool-call. The form is surfaced and CmdElicitationResponse answers on
@@ -41,12 +37,11 @@ func (t *Translator) HandleElicitationCreate(ctx context.Context, chatID marotte
 			marotte.ElicitationResult{Action: marotte.ElicitationActionCancel}, err)
 		return
 	}
-	// Decline is KAS's own answer when its URL gate refuses a link; an app-scheme or file link
-	// on a loopback host passes that gate.
+	// KAS's URL gate passes an app-scheme or file link on a loopback host. The card is still shown, with the link
+	// withheld, so the person chooses Decline or Skip (MCP 2025-11-25 cancel covers a link that cannot load).
 	if p.Elicitation.Mode == marotte.ElicitationModeURL && !IsWebURL(p.Elicitation.URL) {
-		refuseAsk(ctx, chatID, origin, marotte.MethodElicitationCreate, reqID,
-			marotte.ElicitationResult{Action: marotte.ElicitationActionDecline}, errElicitationURLNotWeb)
-		return
+		slog.Warn("elicitation link is not an http or https URL; shown without it", "chat_id", chatID)
+		p.Elicitation.URL = ""
 	}
 
 	// KAS sends this request outside its ask record, with no requester or ask id, so the step
@@ -61,6 +56,7 @@ func (t *Translator) HandleElicitationCreate(ctx context.Context, chatID marotte
 		MCPTool:         t.askingTool(chatID, step, p.ToolCallID),
 		RunID:           step.WorkflowID,
 		NodeID:          step.NodeID,
+		SessionID:       p.SessionID,
 		RequestedSchema: displaySchema(p.Elicitation.RequestedSchema),
 	})
 	evt, filed := t.pendingPerms.PendingPermsAdd(ctx, reqID, "", evt, origin)

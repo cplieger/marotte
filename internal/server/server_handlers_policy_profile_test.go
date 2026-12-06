@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/settings"
@@ -124,7 +125,7 @@ func profileFixture(t *testing.T, live []marotte.PolicyRule) (*Server, *fakeRelo
 func postProfile(t *testing.T, s *Server, body profileBody) *httptest.ResponseRecorder {
 	t.Helper()
 	b, _ := json.Marshal(body)
-	req := httptest.NewRequest(http.MethodPost, "/api/permissions/profile", bytes.NewReader(b))
+	req := fromPage(httptest.NewRequest(http.MethodPost, "/api/permissions/profile", bytes.NewReader(b)))
 	rec := httptest.NewRecorder()
 	s.handlePolicyProfile(rec, req)
 	return rec
@@ -384,7 +385,7 @@ func TestPolicyProfile_SeedSurvivesADisconnectAfterTheFirstWrite(t *testing.T) {
 	}
 	b, _ := json.Marshal(profileBody{Profile: policyfile.ProfileCustom, Seed: true})
 	ctx := &cancelOnceCopied{Context: t.Context(), done: make(chan struct{}), path: userPath}
-	req := httptest.NewRequest(http.MethodPost, "/api/permissions/profile", bytes.NewReader(b)).WithContext(ctx)
+	req := fromPage(httptest.NewRequest(http.MethodPost, "/api/permissions/profile", bytes.NewReader(b)).WithContext(ctx))
 	rec := httptest.NewRecorder()
 	s.handlePolicyProfile(rec, req)
 
@@ -536,16 +537,16 @@ func TestPolicyProfile_Refusals(t *testing.T) {
 func TestPolicyProfile_PersistKeepsSiblingSettings(t *testing.T) {
 	s, _, _, _ := profileFixture(t, nil)
 	path := filepath.Join(s.configDir, settings.Filename)
-	if err := os.WriteFile(path, []byte(`{"last_model":"m-keep","supervised_default":true}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"last_merge_method":"squash","supervised_default":true}`), 0o600); err != nil {
 		t.Fatalf("stage settings: %v", err)
 	}
 
 	if rec := postProfile(t, s, profileBody{Profile: policyfile.ProfileReadOnly}); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
-	var model string
-	if !settings.FieldInto(t.Context(), s.configDir, settings.KeyLastModel, &model) || model != "m-keep" {
-		t.Errorf("last_model = %q, want it carried over", model)
+	var method string
+	if !settings.FieldInto(t.Context(), s.configDir, settings.KeyLastMergeMethod, &method) || method != "squash" {
+		t.Errorf("last_merge_method = %q, want it carried over", method)
 	}
 	var profile string
 	settings.FieldInto(t.Context(), s.configDir, settings.KeySecurityProfile, &profile)
@@ -754,6 +755,60 @@ func TestPolicyProfile_RefusesOtherMethods(t *testing.T) {
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("DELETE status = %d, want 405", rec.Code)
 	}
+}
+
+// assertOwnerOnly fails unless rec is the 403 owner_only refusal.
+func assertOwnerOnly(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("status = %d, want 403: %s", rec.Code, rec.Body)
+	}
+	var body ownerOnlyBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %s: %v", rec.Body, err)
+	}
+	if body.Reason != apicaller.ReasonOwnerOnly || body.Error == "" {
+		t.Errorf("body = %+v, want reason %q with an error sentence", body, apicaller.ReasonOwnerOnly)
+	}
+}
+
+func TestPolicyProfileAndRules_ProgramRefused(t *testing.T) {
+	t.Run("profile select", func(t *testing.T) {
+		s, reload, userPath, wsPath := profileFixture(t, nil)
+		b, _ := json.Marshal(profileBody{Profile: policyfile.ProfileUnrestricted})
+		rec := httptest.NewRecorder()
+		s.handlePolicyProfile(rec, httptest.NewRequest(http.MethodPost, "/api/permissions/profile", bytes.NewReader(b)))
+		assertOwnerOnly(t, rec)
+		if _, err := os.Stat(filepath.Join(s.configDir, settings.Filename)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("os.Stat(config.json) = %v, want no file written", err)
+		}
+		if reload.profileChanges != 0 {
+			t.Errorf("profile changes applied = %d, want 0", reload.profileChanges)
+		}
+		for _, path := range []string{userPath, wsPath} {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("os.Stat(%s) = %v, want no file created", path, err)
+			}
+		}
+	})
+	t.Run("rule add", func(t *testing.T) {
+		s, _, userPath, _ := profileFixture(t, nil)
+		b, _ := json.Marshal(policyRuleBody{Op: "add", Scope: "user", Capability: "shell", Effect: "allow"})
+		rec := httptest.NewRecorder()
+		s.handlePolicyRules(rec, httptest.NewRequest(http.MethodPost, "/api/permissions/rules", bytes.NewReader(b)))
+		assertOwnerOnly(t, rec)
+		if _, err := os.Stat(userPath); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("os.Stat(%s) = %v, want no file created", userPath, err)
+		}
+	})
+	t.Run("profile view stays open", func(t *testing.T) {
+		s, _, _, _ := profileFixture(t, nil)
+		rec := httptest.NewRecorder()
+		s.handlePolicyProfile(rec, httptest.NewRequest(http.MethodGet, "/api/permissions/profile", nil))
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET status = %d, want 200: %s", rec.Code, rec.Body)
+		}
+	})
 }
 
 func TestPolicyProfile_AnUnknownProfileIsRefusedWithoutItsName(t *testing.T) {

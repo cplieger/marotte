@@ -17,9 +17,15 @@ import (
 	"github.com/cplieger/marotte/internal/settings"
 )
 
+// fromPage marks r as marotte's page sent it, with the Origin a browser puts on every non-GET fetch.
+func fromPage(r *http.Request) *http.Request {
+	r.Header.Set("Origin", "http://marotte.test")
+	return r
+}
+
 func patchSettings(ctx context.Context, t *testing.T, s *Server, body string) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader([]byte(body))).WithContext(ctx)
+	req := fromPage(httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader([]byte(body))).WithContext(ctx))
 	rec := httptest.NewRecorder()
 	s.handleSettingsWrite(rec, req)
 	if rec.Code != http.StatusOK {
@@ -79,7 +85,7 @@ func TestSettingsWrite_AdditionalDirectories(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader(body)).WithContext(t.Context())
+		req := fromPage(httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader(body)).WithContext(t.Context()))
 		rec := httptest.NewRecorder()
 		s.handleSettingsWrite(rec, req)
 		return rec
@@ -147,7 +153,7 @@ func TestSettingsWrite_AStoredRefusedEntryBlocksNoWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: work}
-		req := httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader(body)).WithContext(t.Context())
+		req := fromPage(httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader(body)).WithContext(t.Context()))
 		rec := httptest.NewRecorder()
 		s.handleSettingsWrite(rec, req)
 		return rec
@@ -307,6 +313,48 @@ func TestSettingsWrite_HistoryWindow(t *testing.T) {
 	}
 }
 
+// programPatch sends body to the settings write with no page headers, as curl does.
+func programPatch(t *testing.T, s *Server, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPatch, "/api/settings", strings.NewReader(body)).WithContext(t.Context())
+	rec := httptest.NewRecorder()
+	s.handleSettingsWrite(rec, req)
+	return rec
+}
+
+func TestSettingsWrite_ProgramOwnerKeyRefused(t *testing.T) {
+	config := t.TempDir()
+	s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: t.TempDir()}
+	patchSettings(t.Context(), t, s, `{"`+settings.KeyTheme+`":"dark"}`)
+	path := filepath.Join(config, settings.Filename)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		settings.KeySecurityProfile, settings.KeyScheduledAutoApprove, settings.KeyBotAutoApprove,
+		settings.KeySupervisedDefault, settings.KeyAdditionalDirectories,
+	} {
+		t.Run(key, func(t *testing.T) {
+			value := `true`
+			switch key {
+			case settings.KeySecurityProfile:
+				value = `"unrestricted"`
+			case settings.KeyAdditionalDirectories:
+				value = `["/"]`
+			}
+			rec := programPatch(t, s, `{"`+key+`":`+value+`,"`+settings.KeyTheme+`":"light"}`)
+			assertOwnerOnly(t, rec)
+			if !strings.Contains(rec.Body.String(), key) {
+				t.Errorf("body %s does not name %s", rec.Body, key)
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+				t.Errorf("config.json = %q (%v), want it byte-identical to %q", after, err, before)
+			}
+		})
+	}
+}
+
 // A PATCH naming a key marotte does not manage answers 400 naming it and writes nothing, the
 // known keys beside it included.
 func TestSettingsWrite_RefusesAnUnknownKey(t *testing.T) {
@@ -334,6 +382,18 @@ func TestSettingsWrite_RefusesAnUnknownKey(t *testing.T) {
 				t.Errorf("config.json after the refused PATCH = %q (%v), want it unchanged %q", after, err, before)
 			}
 		})
+	}
+}
+
+func TestSettingsWrite_ProgramOtherKeyLands(t *testing.T) {
+	config := t.TempDir()
+	s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: t.TempDir()}
+	if rec := programPatch(t, s, `{"`+settings.KeyTheme+`":"dark"}`); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	var theme string
+	if !settings.FieldInto(t.Context(), config, settings.KeyTheme, &theme) || theme != "dark" {
+		t.Errorf("stored theme = %q, want dark", theme)
 	}
 }
 

@@ -184,8 +184,6 @@ type acpSessionFacts interface {
 	Modes() []marotte.SessionMode
 	// Catalog returns every advertised model unfiltered, for ApplyServedModels.
 	Catalog() []marotte.SessionModel
-	// Models returns the swappable models, deprecated/internal entries filtered.
-	Models() []marotte.SessionModel
 	// PolicyErrors returns the rules KAS reported skipping when the session opened.
 	PolicyErrors() []marotte.PolicyErrorItem
 }

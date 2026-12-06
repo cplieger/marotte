@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -214,10 +215,31 @@ var effectRank = map[string]int{
 	policyfile.EffectAllow:    0,
 }
 
+// ownerOnlyBody is the 403 envelope for a program's owner-only request, the shape /api/command's refusals carry.
+type ownerOnlyBody struct {
+	Error  string `json:"error"`
+	Reason string `json:"reason"`
+}
+
+// refuseProgram answers 403 owner_only with msg and reports true when r came from a program rather than marotte's
+// page (apicaller.Is).
+func refuseProgram(w http.ResponseWriter, r *http.Request, msg string) bool {
+	if !apicaller.Is(r) {
+		return false
+	}
+	// The registered pattern, never the request path: the path is the caller's text.
+	slog.Warn("request refused: owner-only route from a program", "method", r.Method, "route", r.Pattern)
+	httpserver.WriteJSONStatus(w, http.StatusForbidden, ownerOnlyBody{Error: msg, Reason: apicaller.ReasonOwnerOnly})
+	return true
+}
+
 // Writes the scope's permissions.yaml; KAS hot-reloads and emits _kiro/policy/changed → the
 // permissions_changed SSE.
 func (s *Server) handlePolicyRules(w http.ResponseWriter, r *http.Request) {
 	if !requirePOST(w, r) {
+		return
+	}
+	if refuseProgram(w, r, "permission rules are changed from marotte's page; a program cannot change them") {
 		return
 	}
 	var body policyRuleBody

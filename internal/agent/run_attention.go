@@ -71,9 +71,9 @@ func attentionSettles(o marotte.TurnOutcome) bool {
 
 // attentionInput is the ask cell's newest read of a run.
 type attentionInput struct {
-	reply      workflow.Inspect
 	workflowID string
 	asks       []workflow.Ask
+	reply      workflow.Inspect
 	// seq orders the snapshots of every cell (runAsks.attnSeq), so an older one handed over late is dropped; zero for a
 	// run with no cell.
 	seq        uint64
@@ -140,10 +140,10 @@ type attnRun struct {
 	// delivered is, per slot, the key of the state entry a settled wake carried.
 	delivered map[string]string
 	steps     attnSteps
-	in        attentionInput
 	chat      marotte.ChatID
 	name      string
 	health    workflow.RunHealth
+	in        attentionInput
 	healTry   int
 	// stopThrottled: marotte stopped resuming the run after model throttles (stopAutoResume).
 	stopThrottled bool

@@ -309,6 +309,57 @@ describe("what it matches", () => {
     render();
   });
 
+  it("reaches a skill kiro-cli did not load and its reason", async () => {
+    forceTab("skills");
+    const { apiGetTyped } = await import("./api-client.js");
+    const old = "2026-11-19T00:00:00Z";
+    vi.mocked(apiGetTyped).mockImplementation(
+      serveDocsPage(
+        {
+          docs: [
+            {
+              category: "skill",
+              name: "My Skill",
+              path: "w/.kiro/skills/my-skill/SKILL.md",
+              modified_at: old,
+              kas_refusal: "skill_name_invalid",
+            },
+            {
+              category: "skill",
+              name: "review",
+              path: "w/.kiro/skills/review/SKILL.md",
+              modified_at: old,
+            },
+          ],
+          truncated: false,
+        },
+        {
+          standing: [],
+          load_errors: {},
+          loaded: {
+            scope: "w/.kiro",
+            keys: ["w/.kiro/skills/review/SKILL.md"],
+            read_at: "2026-11-20T00:00:00Z",
+          },
+        },
+      ) as typeof apiGetTyped,
+    );
+    refresh();
+    await vi.waitFor(() => {
+      expect(panel("skills").querySelector(".docs-badge-warn")).not.toBeNull();
+    });
+    type("not loaded");
+    expect(names("skills")).toEqual(["My Skill"]);
+    type("lowercase letters");
+    expect(names("skills")).toEqual(["My Skill"]);
+    type("");
+    vi.mocked(apiGetTyped).mockImplementation(serveDocsPage() as typeof apiGetTyped);
+    refresh();
+    await vi.waitFor(() => {
+      expect(names("skills")).toEqual([]);
+    });
+  });
+
   it("cannot reach a document's BODY, which is the bound worth stating", () => {
     // Bodies are the file browser's grep; a filter appearing to search them would silently miss.
     setDocs([steering({ name: "alpha", description: "short summary" })]);

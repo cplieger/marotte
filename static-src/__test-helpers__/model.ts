@@ -79,7 +79,6 @@ export function makeSession(over: SessionOverrides = {}): Session {
     context_size: 0,
     credits: 0,
     last_turn_ms: 0,
-    has_real_data: false,
   };
   return {
     id: "c-1",
