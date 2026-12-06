@@ -953,6 +953,17 @@
     0 4px 12px oklch(0% 0 none / 25%);
 }
 
+/* The rewind confirm asks a question rather than listing rows: the anchored dialog's measure and padding
+ * (`.docs-new-popover`, 28-docs.css) over the menu surface. */
+.rewind-confirm {
+  inline-size: min(24rem, 100vw - 2rem);
+  padding: var(--sp-3);
+
+  & > .uip-ask-actions {
+    margin-block-start: var(--sp-3);
+  }
+}
+
 .tab-context-item {
   display: flex;
   align-items: center;

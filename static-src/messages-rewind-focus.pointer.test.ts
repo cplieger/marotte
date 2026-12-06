@@ -157,7 +157,7 @@ function rewindButton(): HTMLButtonElement {
 /** Click the first turn's Rewind (cutting turns 2 and 3) and the confirm's Confirm. */
 async function clickRewindAndConfirm(): Promise<void> {
   await userEvent.click(rewindButton());
-  const ok = document.querySelector<HTMLButtonElement>(".rewind-confirm.is-open > button");
+  const ok = document.querySelector<HTMLButtonElement>(".rewind-confirm.is-open button");
   if (ok === null) {
     throw new Error("the click opened no confirm");
   }
