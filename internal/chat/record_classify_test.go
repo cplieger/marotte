@@ -21,6 +21,7 @@ var storeNonDestructive = map[string]string{
 	"AnnounceHeader":            "broadcasts a header it does not change",
 	"Append":                    "appends to a log",
 	"AppendBetweenTurns":        "appends to a log",
+	"AppendLate":                "appends to a log",
 	"AwaitsRunName":             "reads a keep fact",
 	"Boot":                      "answers the boot id",
 	"BotIDs":                    "reads the Bot set",
