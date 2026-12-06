@@ -48,7 +48,7 @@ func cmdApproveSpecPhase(ctx context.Context, approvals SpecApprovals, ws Worksp
 	roots, rootsErr := spec.Roots(ws.Dir)
 	root, name, ok := spec.Address(roots, p.Dir)
 	if !ok {
-		if rootsErr != nil {
+		if spec.Unread(rootsErr, p.Dir) {
 			slog.Warn("approve_spec_phase: roots unread", keyError, logsafe.Field(rootsErr.Error()))
 			return nil, StatusError(http.StatusServiceUnavailable, errSpecUnreadable)
 		}

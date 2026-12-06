@@ -76,3 +76,36 @@ func TestRoots_AnUnreadableKiroTreeIsAnError(t *testing.T) {
 		}
 	})
 }
+
+func TestUnread_NamesOnlyTheTreesRootsCouldNotInspect(t *testing.T) {
+	t.Run("one repository tree", func(t *testing.T) {
+		work := t.TempDir()
+		mkdirAll(t, filepath.Join(work, ".kiro"))
+		mkdirAll(t, filepath.Join(work, "beta"))
+		selfLoop(t, filepath.Join(work, "beta", ".kiro"))
+		_, err := Roots(work)
+		for dir, want := range map[string]bool{
+			"beta/.kiro/specs/feat":  true,
+			".kiro/specs/feat":       false,
+			"gamma/.kiro/specs/feat": false,
+			"beta/specs/feat":        false,
+		} {
+			if got := Unread(err, dir); got != want {
+				t.Errorf("Unread(%q) = %v, want %v (err %v)", dir, got, want, err)
+			}
+		}
+	})
+	t.Run("the workspace listing", func(t *testing.T) {
+		work := filepath.Join(t.TempDir(), "work")
+		selfLoop(t, work)
+		_, err := Roots(work)
+		for _, dir := range []string{".kiro/specs/feat", "gamma/.kiro/specs/feat"} {
+			if !Unread(err, dir) {
+				t.Errorf("Unread(%q) = false with the workspace unlisted (err %v), want true", dir, err)
+			}
+		}
+	})
+	if Unread(nil, ".kiro/specs/feat") {
+		t.Errorf("Unread(nil) = true, want false")
+	}
+}

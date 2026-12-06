@@ -40,3 +40,26 @@ func TestCmdApproveSpecPhase_AnUnreadableSpecIsUnavailable(t *testing.T) {
 		})
 	}
 }
+
+// One unread repository tree leaves only its own specs unknown: approving a spec in a tree that
+// was read, or under a repository proven to hold no .kiro, is still a 404.
+func TestCmdApproveSpecPhase_AnUnreadRepoTreeLeavesOtherTreesAnswerable(t *testing.T) {
+	ws, _ := seedSpec(t, map[string]string{"tasks.md": "- [ ] 1. Do\n"})
+	if err := os.MkdirAll(filepath.Join(ws.Dir, "beta"), 0o750); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	if err := os.Symlink(".kiro", filepath.Join(ws.Dir, "beta", ".kiro")); err != nil {
+		t.Fatalf("Setup: symlink: %v", err)
+	}
+	hash := strings.Repeat("0", 64)
+	for dir, want := range map[string]int{
+		".kiro/specs/missing":    http.StatusNotFound,
+		"gamma/.kiro/specs/demo": http.StatusNotFound,
+		"beta/.kiro/specs/demo":  http.StatusServiceUnavailable,
+	} {
+		_, err := cmdApproveSpecPhase(t.Context(), &fakeApprovals{}, ws, &capturingBus{}, approveReq(t, dir, "tasks", hash))
+		if statusOf(err) != want {
+			t.Errorf("approve %s: status = %d, want %d (body %s)", dir, statusOf(err), want, errText(err))
+		}
+	}
+}

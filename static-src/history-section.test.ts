@@ -1326,9 +1326,8 @@ describe("the touch hold on a closed row", () => {
 });
 
 /** What `/api/sessions` answers, at the network seam: the runs each chat launched, which its
- *  delete deletes too; null answers 503. */
-/** `"unread"` answers the list with `runs_state: "unavailable"` and no runs, as the server does when
- *  the engine's run list fails. */
+ *  delete deletes too; null answers 503. `"unread"` answers the list with
+ *  `runs_state: "unavailable"` and no runs, as the server does when the engine's run list fails. */
 function stubSessions(runs: { chat: string; id: string }[] | "unread" | null): void {
   configureApi({
     fetchFn: (input: RequestInfo | URL) => {

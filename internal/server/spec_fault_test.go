@@ -69,3 +69,26 @@ func TestCollectKiroDocs_AnUnreadableRepoTreeMarksTheListTruncated(t *testing.T)
 		t.Errorf("collectKiroDocs cached a cut scan")
 	}
 }
+
+// One unread repository tree leaves only its own specs unknown: a spec in a tree that was read,
+// or under a repository proven to hold no .kiro, is still a 404.
+func TestHandleSpec_AnUnreadRepoTreeLeavesOtherTreesAnswerable(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, ".kiro/specs/feat/tasks.md", "- [ ] 1. Do\n")
+	if err := os.MkdirAll(filepath.Join(dir, "beta"), 0o750); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	if err := os.Symlink(".kiro", filepath.Join(dir, "beta", ".kiro")); err != nil {
+		t.Fatalf("Setup: symlink: %v", err)
+	}
+	for target, want := range map[string]int{
+		"/api/specs/.kiro%2Fspecs%2Fmissing":      http.StatusNotFound,
+		"/api/specs/beta%2F.kiro%2Fspecs%2Ffeat":  http.StatusServiceUnavailable,
+		"/api/specs/.kiro%2Fspecs%2Ffeat":         http.StatusOK,
+		"/api/specs/gamma%2F.kiro%2Fspecs%2Ffeat": http.StatusNotFound,
+	} {
+		if rec := getSpec(t, specMux(dir), target, nil); rec.Code != want {
+			t.Errorf("GET %s = %d %s, want %d", target, rec.Code, rec.Body.String(), want)
+		}
+	}
+}

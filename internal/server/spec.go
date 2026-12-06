@@ -34,7 +34,7 @@ func (s *Server) handleSpec(w http.ResponseWriter, r *http.Request) {
 	roots, rootsErr := spec.Roots(s.workDir)
 	root, name, ok := spec.Address(roots, r.PathValue("dir"))
 	if !ok {
-		if rootsErr != nil {
+		if spec.Unread(rootsErr, r.PathValue("dir")) {
 			slog.Warn("spec: roots unread", "error", logsafe.Field(rootsErr.Error()))
 			httpreply.Unavailable(w, "the spec could not be read", nil)
 			return
