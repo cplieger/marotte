@@ -29,6 +29,7 @@ import { decodeSSHView } from "./wire/decoders.gen.js";
 import type {
   SSHBackup,
   SSHCheck,
+  SSHFieldError,
   SSHHost,
   SSHKey,
   SSHKeyStatus,
@@ -122,6 +123,8 @@ function refusalText(r: SSHRefusal): string {
       return `Another ssh config line overrides this host. ${(r.fields ?? [])
         .map((x) => `${FIELD_LABELS.get(x.field) ?? x.field}: ${x.error}`)
         .join("; ")}`;
+    case "config_mismatch":
+      return mismatchText(r.fields ?? []);
     case "config_unsupported":
       return unsupportedText(r);
     case "config_too_large":
@@ -185,6 +188,21 @@ function sourceWords(detail: string | undefined): string {
     default:
       return "cannot be read";
   }
+}
+
+/** Why ssh would reach a host otherwise than marotte lists it, from config_mismatch's fields. */
+function mismatchText(fields: readonly SSHFieldError[]): string {
+  const first = fields[0];
+  if (first?.field === "include") {
+    return `ssh does not read this host: ${first.error}. Add that line at the top of ~/.ssh/config in the shell, then test again.`;
+  }
+  if (first?.field === "userknownhostsfile") {
+    return `${first.error}, so a key marotte confirms would never be used. Fix the ssh config in the shell first.`;
+  }
+  const detail = fields
+    .map((x) => `${FIELD_LABELS.get(x.field) ?? x.field}: ${x.error}`)
+    .join("; ");
+  return `ssh would not connect to this host as saved. ${detail}. Fix the ssh config in the shell first.`;
 }
 
 /** The words for a config line, or a closure, marotte will not evaluate. */

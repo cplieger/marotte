@@ -41,17 +41,26 @@ func (s *Service) walkInput(overlay map[string][]byte) *walkInput {
 
 // evalTree walks the tree with overlay and evaluates alias over its copies.
 func (s *Service) evalTree(ctx context.Context, overlay map[string][]byte, alias string) (*snapshot, gValues, error) {
+	snap, g, _, err := s.evalTreeChain(ctx, overlay, alias)
+	return snap, g, err
+}
+
+// evalTreeChain is evalTree with alias's effective jump chain in the same tree.
+func (s *Service) evalTreeChain(ctx context.Context, overlay map[string][]byte, alias string) (*snapshot, gValues, []string, error) {
 	snap, err := walkSnapshot(ctx, s.walkInput(overlay))
 	if err != nil {
-		return nil, gValues{}, s.relativeFile(err)
+		return nil, gValues{}, nil, s.relativeFile(err)
 	}
 	c, err := snap.copies()
 	if err != nil {
-		return nil, gValues{}, err
+		return nil, gValues{}, nil, err
 	}
 	defer c.Close()
 	g, err := c.evalAlias(ctx, s.runner, alias)
-	return snap, g, err
+	if err != nil {
+		return nil, gValues{}, nil, err
+	}
+	return snap, g, jumpChain(ctx, g.values[kwProxyJump], s.copiesEval(c)), nil
 }
 
 // checkProposed is Save step 2: the tree as it will be, with managed at marotte.conf and t at config when the
@@ -61,7 +70,7 @@ func (s *Service) evalTree(ctx context.Context, overlay map[string][]byte, alias
 // It returns the proposed tree's snapshot, which the re-check before each publication compares against.
 func (s *Service) checkProposed(ctx context.Context, h *Host, overlay map[string][]byte) (*snapshot, error) {
 	managedPath := s.dir + "/" + managedName
-	snap, g, err := s.evalTree(ctx, overlay, h.Alias)
+	snap, g, chain, err := s.evalTreeChain(ctx, overlay, h.Alias)
 	if err != nil {
 		return nil, err
 	}
@@ -69,6 +78,9 @@ func (s *Service) checkProposed(ctx context.Context, h *Host, overlay map[string
 	winner := func(kw string) string { return snap.winnerFile(h.Alias, kw, s.dir) }
 	if fields := mappingMismatches(h, g, home, winner); len(fields) > 0 {
 		return nil, &overriddenError{Fields: fields}
+	}
+	if slices.Contains(chain, h.Alias) {
+		return nil, &invalidError{Fields: []httpreply.FieldError{{Field: "proxy_jump", Error: "jumps back to " + h.Alias}}}
 	}
 	if len(overlay) == 1 {
 		return snap, nil

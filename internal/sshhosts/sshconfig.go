@@ -33,6 +33,8 @@ const (
 	kwUser         = "user"
 	kwPort         = "port"
 	kwIdentityFile = "identityfile"
+	kwProxyJump    = "proxyjump"
+	kwUserKH       = "userknownhostsfile"
 	// sshNone is ssh's "none" value of an option: no file, no agent, no command.
 	sshNone = "none"
 	// revisionLen is how many hex digits of a block's sha256 its revision keeps.
@@ -160,7 +162,7 @@ func (p *handWrittenParser) line(kw string, args []string) {
 		}
 	case kwMatch:
 		p.block = nil
-	case kwHostName, kwUser, kwPort, kwIdentityFile:
+	case kwHostName, kwUser, kwPort, kwIdentityFile, kwProxyJump:
 		if len(args) == 0 || len(p.block) == 0 || p.got[kw] {
 			return
 		}
@@ -185,6 +187,10 @@ func setHandWritten(h *Host, keyword, value string) {
 		}
 	case "identityfile":
 		h.IdentityFile = value
+	case kwProxyJump:
+		if !strings.EqualFold(value, sshNone) {
+			h.ProxyJump = value
+		}
 	}
 }
 

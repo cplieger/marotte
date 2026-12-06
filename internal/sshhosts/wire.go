@@ -274,6 +274,9 @@ const (
 	ReasonTargetMoved Reason = "target_moved"
 	// ReasonNotPinned is a Check of a host ~/.ssh/known_hosts holds no non-revoked pin for.
 	ReasonNotPinned Reason = "not_pinned"
+	// ReasonConfigMismatch is a Scan, Trust or Check of a host ssh would reach otherwise than marotte lists it;
+	// Refusal.Fields names each field: include, userknownhostsfile or a mapped field.
+	ReasonConfigMismatch Reason = "config_mismatch"
 	// ReasonSSHDirMoved is an operation stopped because the pathname ~/.ssh names another directory than marotte's.
 	ReasonSSHDirMoved Reason = "ssh_dir_moved"
 	// ReasonConfigChangedDuringCheck is a walked file that changed before the act; Refusal.File names it, and Step

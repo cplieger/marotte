@@ -509,7 +509,8 @@ func (s *Service) keyUsable(ctx context.Context, ref string) error {
 	return nil
 }
 
-// checkJump refuses a ProxyJump that names no listed alias or whose managed chain leads back to alias.
+// checkJump refuses a ProxyJump that names no listed alias or the alias itself; checkProposed refuses a cycle
+// through the effective jump graph.
 func checkJump(alias, jump string, st *state) error {
 	if jump == "" {
 		return nil
@@ -517,22 +518,13 @@ func checkJump(alias, jump string, st *state) error {
 	if strings.EqualFold(jump, reservedJump) {
 		return errNoneReserved
 	}
+	if jump == alias {
+		return fmt.Errorf("jumps back to %s", alias)
+	}
 	_, managed := findAlias(st.managed, jump)
 	_, hand := findAlias(st.hand, jump)
-	if (!managed && !hand && jump != alias) || !plainTokenRE.MatchString(jump) {
+	if (!managed && !hand) || !plainTokenRE.MatchString(jump) {
 		return errors.New("unknown alias")
-	}
-	seen := map[string]bool{}
-	for cur := jump; cur != "" && !seen[cur]; {
-		if cur == alias {
-			return fmt.Errorf("jumps back to %s", alias)
-		}
-		seen[cur] = true
-		i, ok := findAlias(st.managed, cur)
-		if !ok {
-			break
-		}
-		cur = st.managed[i].ProxyJump
 	}
 	return nil
 }
@@ -651,11 +643,9 @@ func (s *Service) removeHostLocked(ctx context.Context, alias, revision string) 
 	if st.managed[i].Revision != revision {
 		return &hostMovedError{Revision: st.managed[i].Revision}
 	}
-	var usedBy []string
-	for j := range st.managed {
-		if st.managed[j].ProxyJump == alias {
-			usedBy = append(usedBy, st.managed[j].Alias)
-		}
+	usedBy, err := s.jumpUsers(ctx, alias, &st)
+	if err != nil {
+		return err
 	}
 	if len(usedBy) > 0 {
 		return &inUseError{Err: errJumpInUse, UsedBy: usedBy}

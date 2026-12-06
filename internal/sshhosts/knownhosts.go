@@ -63,7 +63,7 @@ func (*targetMovedError) Unwrap() error { return errTargetMoved }
 // resolveTested resolves alias and refuses with a *targetMovedError when it no longer names pattern, the host the
 // confirming scan read, so nothing contacts a host the person did not test.
 func (s *Service) resolveTested(ctx context.Context, alias, pattern string) (resolved, error) {
-	r, err := s.resolve(ctx, alias)
+	r, err := s.resolveGated(ctx, alias)
 	if err != nil {
 		return resolved{}, err
 	}
@@ -113,29 +113,6 @@ type resolved struct {
 type presentedKey struct {
 	typ  string
 	blob []byte
-}
-
-// requireAlias answers errUnknownAlias unless alias is a managed or hand-written host.
-func (s *Service) requireAlias(ctx context.Context, alias string) error {
-	root, err := s.openRoot()
-	if err != nil {
-		return err
-	}
-	if root == nil {
-		return errUnknownAlias
-	}
-	defer root.Close()
-	st := s.load(ctx, root)
-	if _, ok := findAlias(st.managed, alias); ok {
-		return nil
-	}
-	if _, ok := findAlias(st.hand, alias); ok {
-		return nil
-	}
-	if err := st.unreadable(); err != nil {
-		return err
-	}
-	return errUnknownAlias
 }
 
 // managedKeyUsable refuses a Check of a managed alias whose key pair is not usable, before any connection.
@@ -213,7 +190,7 @@ func relativeSource(r *resolved) string {
 		directive string
 		members   []string
 	}{
-		{"userknownhostsfile", r.userKH},
+		{kwUserKH, r.userKH},
 		{"globalknownhostsfile", r.globalKH},
 	}
 	if r.revoked != "" && r.revoked != sshNone {
@@ -252,7 +229,7 @@ func parseResolved(stdout []byte) (resolved, error) {
 	}
 	r := resolved{
 		hostname: hostname, port: port, jump: values["proxyjump"], pattern: hostname,
-		userKH: strings.Fields(values["userknownhostsfile"]), globalKH: strings.Fields(values["globalknownhostsfile"]),
+		userKH: strings.Fields(values[kwUserKH]), globalKH: strings.Fields(values["globalknownhostsfile"]),
 		revoked: values["revokedhostkeys"],
 	}
 	if pc := values["proxycommand"]; r.jump != "" || (pc != "" && pc != sshNone) {
@@ -605,12 +582,13 @@ func (s *Service) scanResolved(ctx context.Context, alias string, r *resolved) (
 }
 
 // scan reads the host keys alias presents and compares them with known_hosts. A host that answers with no key is
-// ScanUnreachable with a nil error. It answers errUnknownAlias, errResolveFailed or errSSHUnavailable.
+// ScanUnreachable with a nil error. It answers a gate refusal (requireAlias, resolveGated), errResolveFailed or
+// errSSHUnavailable.
 func (s *Service) scan(ctx context.Context, alias string) (Scan, error) {
 	if err := s.requireAlias(ctx, alias); err != nil {
 		return Scan{}, err
 	}
-	r, err := s.resolve(ctx, alias)
+	r, err := s.resolveGated(ctx, alias)
 	if err != nil {
 		return Scan{}, err
 	}
@@ -633,7 +611,7 @@ func fingerprintFields(fps []string) []httpreply.FieldError {
 // trust appends the keys alias presents to known_hosts once alias still resolves to pattern, the host the scan read,
 // the host presents exactly fps, the keys the person confirmed, and a fresh scan finds them new. No existing line
 // changes. It answers *invalidError, errUnknownAlias, errResolveFailed, errSSHUnavailable, a *targetMovedError,
-// errKeyMoved or a *stateMovedError.
+// errKeyMoved, a *stateMovedError or a gate refusal (requireAlias, resolveGated).
 func (s *Service) trust(ctx context.Context, alias, pattern string, fps []string) (Scan, error) {
 	if fields := slices.Concat(patternFields(pattern), fingerprintFields(fps)); fields != nil {
 		return Scan{}, &invalidError{Fields: fields}
@@ -748,7 +726,7 @@ func classify(stderr string) CheckCode {
 // list's place holds only the revocations every database ssh reads gives for the host. A refused or failed login
 // is a CheckResult with a nil error. It answers *invalidError, errUnknownAlias, errConfigUnreadable,
 // errSSHUnavailable, a *targetMovedError when alias no longer resolves to pattern, errNotPinned when the personal
-// file holds no non-revoked pin, or a *lookupIncompleteError.
+// file holds no non-revoked pin, a *lookupIncompleteError or a gate refusal (requireAlias, resolveGated).
 func (s *Service) check(ctx context.Context, alias, pattern string) (CheckResult, error) {
 	if fields := patternFields(pattern); fields != nil {
 		return CheckResult{}, &invalidError{Fields: fields}

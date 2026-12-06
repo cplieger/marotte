@@ -155,7 +155,7 @@ func sshReadsDir(ctx context.Context, runner Runner) (string, error) {
 	sc := bufio.NewScanner(bytes.NewReader(out.Stdout))
 	for sc.Scan() {
 		key, value, _ := strings.Cut(sc.Text(), " ")
-		if key != "userknownhostsfile" {
+		if key != kwUserKH {
 			continue
 		}
 		first, _, _ := strings.Cut(value, " ")

@@ -52,8 +52,12 @@ func resolvedAs(hostname, port string, extra ...string) string {
 }
 
 // scriptSSH answers ssh -G with resolved and passes every other ssh call to rest; a nil rest fails the test on
-// any other call.
+// any other call. Real ssh -G always prints userknownhostsfile, so a resolved without one lists the test Dir's
+// known_hosts, the first allowed directory.
 func scriptSSH(fake *fakeRunner, resolved string, rest func(args []string) (Output, error)) {
+	if !strings.Contains("\n"+resolved, "\nuserknownhostsfile ") {
+		resolved += "userknownhostsfile " + knownHostsPath(fake.allowed[0]) + "\n"
+	}
 	fake.script[binSSH] = func(args []string) (Output, error) {
 		if slices.Contains(args, "-G") {
 			return Output{Stdout: []byte(resolved)}, nil
@@ -460,14 +464,14 @@ func TestScanViaJumpCaptures(t *testing.T) {
 			if calls := fake.callsOf(binKeyscan); len(calls) != 0 {
 				t.Errorf("ssh-keyscan ran behind a proxy: %q", calls)
 			}
-			calls := fake.callsOf(binSSH)
+			calls := loginCalls(fake)
 			want := []string{
 				"-F", conf, "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + captureDir + "/kh", "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HashKnownHosts=no",
 				"-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no",
 				"-o", "KbdInteractiveAuthentication=no", "-o", "GSSAPIAuthentication=no", "-o", "HostbasedAuthentication=no",
 				"--", "web1", "true",
 			}
-			if len(calls) != 2 || !slices.Equal(calls[1], want) {
+			if len(calls) != 1 || !slices.Equal(calls[0], want) {
 				t.Errorf("capture argv = %q, want %q", calls, want)
 			}
 			if strings.HasPrefix(captureDir, dir) {

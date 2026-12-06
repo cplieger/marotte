@@ -1119,6 +1119,41 @@ describe("test connection", () => {
     );
   });
 
+  it.each([
+    {
+      name: "the missing Include",
+      fields: [
+        { field: "include", error: "~/.ssh/config does not start with Include config.d/*.conf" },
+      ],
+      want: "ssh does not read this host: ~/.ssh/config does not start with Include config.d/*.conf. Add that line at the top of ~/.ssh/config in the shell, then test again.",
+    },
+    {
+      name: "another known-hosts list",
+      fields: [
+        {
+          field: "userknownhostsfile",
+          error: "ssh reads /var/empty/kh for gw, not ~/.ssh/known_hosts",
+        },
+      ],
+      want: "ssh reads /var/empty/kh for gw, not ~/.ssh/known_hosts, so a key marotte confirms would never be used. Fix the ssh config in the shell first.",
+    },
+    {
+      name: "an overridden field",
+      fields: [{ field: "user", error: "ssh uses backup from config.d/00-a.conf" }],
+      want: "ssh would not connect to this host as saved. User: ssh uses backup from config.d/00-a.conf. Fix the ssh config in the shell first.",
+    },
+  ])("names $name before any connection", async ({ fields, want }) => {
+    await load({ keys: [key()], hosts: [host()] });
+    on("POST", "/api/ssh/hosts/web1/scan", () => ({
+      status: 409,
+      body: { error: "x", code: "config_mismatch", fields },
+    }));
+    button(row("web1"), "Test connection")!.click();
+    await settle();
+    expect(line("web1").textContent).toBe(want);
+    expect(callsTo("POST", "/api/ssh/hosts/web1/check")).toEqual([]);
+  });
+
   it("refuses a changed key with no way to trust it", async () => {
     await load({ keys: [key()], hosts: [host({ port: 2222 })] });
     on("POST", "/api/ssh/hosts/web1/scan", () => ({

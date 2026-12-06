@@ -172,6 +172,7 @@ var refusals = []struct {
 	{errRemoveUnverified, ReasonRemoveUnverified, http.StatusInternalServerError},
 	{errConfigUnreadable, ReasonConfigUnreadable, http.StatusConflict},
 	{errOverridden, ReasonOverridden, http.StatusConflict},
+	{errConfigMismatch, ReasonConfigMismatch, http.StatusConflict},
 	{errConfigUnsupported, ReasonConfigUnsupported, http.StatusConflict},
 	{errConfigTooLarge, ReasonConfigTooLarge, http.StatusConflict},
 	{errConfigChanged, ReasonConfigChanged, http.StatusConflict},
@@ -237,12 +238,21 @@ func refusalBody(sentinel error, code Reason, err error) Refusal {
 		body.Mapping, body.MappingDetail = ie.Mapping, ie.MappingDetail
 	}
 	if ov, ok := errors.AsType[*overriddenError](err); ok {
-		for _, f := range ov.Fields {
-			body.Fields = append(body.Fields, FieldError{Field: f.Field, Error: f.Error})
-		}
+		body.Fields = wireFields(ov.Fields)
+	}
+	if cm, ok := errors.AsType[*configMismatchError](err); ok {
+		body.Fields = wireFields(cm.Fields)
 	}
 	checkRefusalDetail(&body, err)
 	return body
+}
+
+func wireFields(fields []httpreply.FieldError) []FieldError {
+	out := make([]FieldError, 0, len(fields))
+	for _, f := range fields {
+		out = append(out, FieldError{Field: f.Field, Error: f.Error})
+	}
+	return out
 }
 
 // checkRefusalDetail fills body with the detail fields of the config and host-key check errors err carries.
