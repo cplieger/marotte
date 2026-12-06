@@ -52,6 +52,8 @@ type engineHandle interface {
 	StartLive() (ignoreFiles []string, terminalTimeoutMs int)
 	RefreshContentCollection(ctx context.Context) (bool, error)
 	KASLogDir() string
+	// Generation is the engine generation this process was spawned as.
+	Generation() uint64
 	// StallAware and Stalled are bridge.Engine's: a deadline that waits out an engine stall, and whether one is on.
 	StallAware(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc)
 	Stalled() bool

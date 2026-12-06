@@ -3,12 +3,15 @@
 // store every engine start re-runs Dynamic Client Registration.
 //
 // KAS keys a server's state `kiro.mcp.<sha256 of the server config>.<kind>` and the
-// organization sign-in's `kiro.mcp.idp.<sha256 of issuer|client id>.session`. The grants (a
-// server's client, its first-party-document-refused record and tokens, and the organization
-// session) persist; every other key (the PKCE verifier, the discovery state, any kind KAS adds
-// later) is held in memory until ForgetSignInState, so a spent verifier or a stale authorization
-// server never outlives its engine. The grant lives in <configDir>/mcp-secrets.json, mode 0600,
-// written atomically as one keyed map of base64 values (`file`), so a key can never traverse a path.
+// organization sign-in's `kiro.mcp.idp.<sha256 of issuer|client id>.session`. The grants
+// durableKey names (a server's client, refused-document record and tokens, the organization
+// session, a confidential client's secret and its issuer) persist; every other key (the PKCE
+// verifier, the discovery state, any kind KAS adds later) is held in memory until
+// BeginGeneration, the lifetime KAS gives it with no client storage, so a spent verifier or a
+// stale authorization server never outlives its engine. Every request names the engine generation
+// it came from, and one from a generation that was replaced or exited reads and writes nothing.
+// The grant lives in <configDir>/mcp-secrets.json, mode 0600, written atomically as one keyed map
+// of base64 values (`file`), so a key can never traverse a path.
 //
 // A server's saved sign-in (its tokens key) is reported at Info when the engine finds, misses,
 // saves or clears it, once per change and again each engine generation. Lines name the key,
@@ -41,8 +44,8 @@ const (
 	maxValueBytes = 64 << 10
 	// maxKeyBytes caps a key. KAS's own keys are ~80 bytes.
 	maxKeyBytes = 512
-	// maxEntries caps the persisted keys: at most three per server configuration and one per
-	// organization provider.
+	// maxEntries caps the persisted keys: at most three per server configuration, one per
+	// organization provider and two per confidential client.
 	maxEntries = 1024
 	// maxSignInEntries caps the memory half: two per server configuration in one engine.
 	maxSignInEntries = 512
@@ -66,10 +69,14 @@ const (
 // store is full.
 var errTooLarge = errors.New("secretstore: value rejected (over limit)")
 
+// ErrEndedGeneration refuses a write from an engine generation that exited or BeginGeneration has since replaced.
+var ErrEndedGeneration = errors.New("secretstore: the engine generation that asked has ended")
+
 // durableKey matches the keys that persist: a server's client registration, its record that the server refused
 // Kiro's client metadata document (KAS reads it while no client is stored, so losing it costs a sign-in), its token
-// set, and the organization provider's session.
-var durableKey = regexp.MustCompile(`^kiro\.mcp\.(?:[0-9a-f]{64}\.(?:client|first-party-document-refused|tokens)|idp\.[0-9a-f]{64}\.session)$`)
+// set, the organization provider's session, and a confidential client's secret and the issuer it was entered for.
+// The client-secret forms are KAS 3.8.0 ClientSecretStore's secretKey and issuerKey: a fixed prefix and one hex sha256.
+var durableKey = regexp.MustCompile(`^kiro\.mcp\.(?:[0-9a-f]{64}\.(?:client|first-party-document-refused|tokens)|idp\.[0-9a-f]{64}\.session|client-secret(?:-issuer)?\.[0-9a-f]{64})$`)
 
 // file is the on-disk shape: key → base64(value). A named field so an addition needs no
 // format migration.
@@ -92,9 +99,12 @@ type Store struct {
 	path      string
 	// idpEpoch advances at both ends of a provider change that deleted its sessions (IdentityProviderChange).
 	idpEpoch uint64
-	mu       sync.Mutex
+	// gen is the engine generation BeginGeneration last admitted, 0 before it; ended is set once EndGeneration ended it.
+	gen uint64
+	mu  sync.Mutex
 	// idpFenced is true while a provider change is under way: organization keys read as absent and refuse a store.
 	idpFenced bool
+	ended     bool
 }
 
 // New opens (or creates) the store under configDir. A missing file is the first-run state;
@@ -217,11 +227,14 @@ func globEscape(path string) string {
 	return b.String()
 }
 
-// Get returns the value for key and whether it was present. A miss is not an error: KAS
-// treats it as "not registered yet".
-func (s *Store) Get(key string) (string, bool) {
+// Get returns the value for key and whether it was present, a miss for an ended generation. A miss
+// is not an error: KAS treats it as "not registered yet".
+func (s *Store) Get(gen uint64, key string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.admitsLocked(gen) {
+		return "", false
+	}
 	if strings.HasPrefix(key, identityProviderKeyPrefix) {
 		if s.idpFenced {
 			return "", false
@@ -245,8 +258,8 @@ func (s *Store) Get(key string) (string, bool) {
 
 // Set stores value under key. A grant key persists the whole store, and a persist error is
 // RETURNED: KAS rethrows it, where a swallowed one would read back empty on the next spawn.
-// Any other key is held in memory only.
-func (s *Store) Set(ctx context.Context, key, value string) error {
+// Any other key is held in memory only. An ended generation's write is ErrEndedGeneration.
+func (s *Store) Set(ctx context.Context, gen uint64, key, value string) error {
 	if err := validateKey(key); err != nil {
 		return err
 	}
@@ -255,6 +268,9 @@ func (s *Store) Set(ctx context.Context, key, value string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.admitsLocked(gen) {
+		return ErrEndedGeneration
+	}
 	if err := s.identityProviderStoreErrLocked(key); err != nil {
 		return err
 	}
@@ -286,10 +302,14 @@ func (s *Store) Set(ctx context.Context, key, value string) error {
 }
 
 // Delete removes key. Deleting an absent key is a no-op and not an error (the
-// post-state the caller asked for already holds), and it does not write.
-func (s *Store) Delete(ctx context.Context, key string) error {
+// post-state the caller asked for already holds), and it does not write. An ended generation's
+// delete is ErrEndedGeneration.
+func (s *Store) Delete(ctx context.Context, gen uint64, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.admitsLocked(gen) {
+		return ErrEndedGeneration
+	}
 	if !durableKey.MatchString(key) {
 		delete(s.signIn, key)
 		return nil
@@ -307,15 +327,17 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
-// ForgetSignInState drops every key held in memory and keeps the persisted grant; the next
-// engine's first read of each saved sign-in is reported again. The caller runs it once per
-// engine generation, before the engine can ask. Safe on a nil Store.
-func (s *Store) ForgetSignInState() {
+// BeginGeneration admits engine generation gen, ending every earlier one, and drops every key held
+// in memory, keeping the persisted grant; the next engine's first read of each saved sign-in is
+// reported again. The caller runs it once per generation, before that engine can ask. Safe on a
+// nil Store.
+func (s *Store) BeginGeneration(gen uint64) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.gen, s.ended = gen, false
 	clear(s.signIn)
 	clear(s.reported)
 }
@@ -340,6 +362,25 @@ func (s *Store) reportLocked(key string, present bool, msg string) bool {
 func isTokensKey(key string) bool {
 	return strings.HasSuffix(key, ".tokens") && durableKey.MatchString(key)
 }
+
+// EndGeneration ends engine generation gen once its engine exited or failed to start: its later requests read and
+// write nothing, and the keys held in memory go. A generation BeginGeneration already replaced is left alone. Safe
+// on a nil Store.
+func (s *Store) EndGeneration(gen uint64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if gen != s.gen {
+		return
+	}
+	s.ended = true
+	clear(s.signIn)
+}
+
+// admitsLocked reports whether generation gen may read and write. Caller holds s.mu.
+func (s *Store) admitsLocked(gen uint64) bool { return gen == s.gen && !s.ended }
 
 // identityProviderKeyPrefix opens every key KAS derives for the organization provider.
 const identityProviderKeyPrefix = "kiro.mcp.idp."

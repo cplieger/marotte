@@ -10,8 +10,8 @@ package command
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -187,7 +187,7 @@ func (d *Dispatcher) registerChange(t marotte.CommandType, h Handler) {
 
 // botRecords reads a chat's record, for botWrite's Bot check.
 type botRecords interface {
-	Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool)
+	Lookup(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, found bool, err error)
 }
 
 // RegisterBotWriteChange is registerChange for a command that writes a Bot's view, run through botWrite.
@@ -197,12 +197,17 @@ func (d *Dispatcher) RegisterBotWriteChange(t marotte.CommandType, h Handler) {
 
 // botWrite runs h under the chat's botWrites lock when the chat is a Bot, except in-process, where the command that
 // applies it already holds that lock. A chat is a Bot or not from its creation, so the read before the lock holds.
+// An id that is no chat id names no Bot and goes to h, whose own check refuses it.
 func (d *Dispatcher) botWrite(h Handler) Handler {
 	return func(ctx context.Context, cmd *marotte.ClientCommand) (any, error) {
-		if ctx.Value(inProcessKey{}) != nil {
+		if ctx.Value(inProcessKey{}) != nil || !validChatID(cmd.ChatID) {
 			return h(ctx, cmd)
 		}
-		if c, ok := d.records.Get(ctx, cmd.ChatID); !ok || c.Bot == nil {
+		c, found, err := d.records.Lookup(ctx, cmd.ChatID)
+		if err != nil {
+			return nil, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+		}
+		if !found || c.Bot == nil {
 			return h(ctx, cmd)
 		}
 		unlock, err := lockSessionChange(ctx, d.botWrites, cmd.ChatID)
@@ -321,9 +326,8 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httpreply.MethodNotAllowed(w, http.MethodPost)
 		return
 	}
-	httpserver.LimitBody(w, r, maxCommandBody)
 	var cmd marotte.ClientCommand
-	if err := json.NewDecoder(r.Body).Decode(&cmd); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, &cmd, maxCommandBody); err != nil {
 		if maxErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			slog.Warn("command body too large",
 				"limit", maxCommandBody, keyError, maxErr)

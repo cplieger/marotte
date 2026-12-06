@@ -721,11 +721,11 @@ func TestMergeTangent_QueuesTheFindingsBehindAParentsWakeTurn(t *testing.T) {
 		t.Fatalf("merge_tangent = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 	waitFor(t, func() bool {
-		c, _ := cs.Get(t.Context(), "c-tangent")
+		c, _, _ := cs.Lookup(t.Context(), "c-tangent")
 		return len(c.TangentMerges) == 1 && c.TangentMerges[0].State != marotte.TangentMergeRunning
 	})
 
-	if c, _ := cs.Get(t.Context(), "c-tangent"); c.TangentMerges[0].State != marotte.TangentMergeSucceeded {
+	if c, _, _ := cs.Lookup(t.Context(), "c-tangent"); c.TangentMerges[0].State != marotte.TangentMergeSucceeded {
 		t.Errorf("merge state = %q, want succeeded", c.TangentMerges[0].State)
 	}
 	rows := queuedRows(t, cs, "c1")

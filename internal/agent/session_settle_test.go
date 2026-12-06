@@ -319,7 +319,7 @@ func TestLoadSession_ACancelledWaiterReturnsBeforeAHeldOpenCompletes(t *testing.
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if c, _ := cs.Get(t.Context(), "c1"); c.ACPSessionID != "old-acp" {
+	if c, _, _ := cs.Lookup(t.Context(), "c1"); c.ACPSessionID != "old-acp" {
 		t.Errorf("chat session after a cancelled waiter = %q, want old-acp kept", c.ACPSessionID)
 	}
 }
@@ -334,18 +334,11 @@ func TestLoadSession_AMissingChatIsTerminal(t *testing.T) {
 	}
 }
 
-// unreadableOnce answers every Get for chatID as unreadable while failing is set, the record staying on disk.
+// unreadableOnce answers every Lookup for chatID as unreadable while failing is set, the record staying on disk.
 type unreadableOnce struct {
 	*testChatStore
 	chatID  marotte.ChatID
 	failing atomic.Bool
-}
-
-func (s *unreadableOnce) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
-	if id == s.chatID && s.failing.Load() {
-		return nil, false
-	}
-	return s.testChatStore.Get(ctx, id)
 }
 
 func (s *unreadableOnce) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
@@ -408,7 +401,7 @@ func TestLoadSession_AnUnstattableHeaderIsRetryable(t *testing.T) {
 	}
 }
 
-// deletingAfterPresence removes chatID right after a lock-free Presence read answers present,
+// deletingAfterPresence removes chatID right after a lock-free ChatGone read answers not gone,
 // once armed: the window a readiness verdict taken outside the chat's lock leaves open.
 type deletingAfterPresence struct {
 	*testChatStore
@@ -416,14 +409,14 @@ type deletingAfterPresence struct {
 	armed  atomic.Bool
 }
 
-func (s *deletingAfterPresence) Presence(id marotte.ChatID) chat.Presence {
-	p := s.testChatStore.Presence(id)
-	if id == s.chatID && p == chat.PresencePresent && s.armed.CompareAndSwap(true, false) {
+func (s *deletingAfterPresence) ChatGone(ctx context.Context, id marotte.ChatID) (bool, error) {
+	gone, err := s.testChatStore.ChatGone(ctx, id)
+	if id == s.chatID && err == nil && !gone && s.armed.CompareAndSwap(true, false) {
 		if _, err := s.Delete(context.Background(), id); err != nil {
 			panic("deletingAfterPresence: " + err.Error())
 		}
 	}
-	return p
+	return gone, err
 }
 
 // A generation is admitted only while its record is present at the publication itself: a delete
@@ -440,7 +433,7 @@ func TestOpenBridge_AdmitsNoBridgeForARecordDeletedBeforeItsReadinessPublished(t
 
 	sb, err := h.coord.openReleased(t.Context(), "c1", "")
 	switch {
-	case err == nil && cs.Presence("c1") != chat.PresencePresent:
+	case err == nil && chatGone(t, cs, "c1"):
 		t.Errorf("OpenBridge(c1) admitted bridge %p, but the record was deleted before its readiness published", sb)
 	case err != nil && !errors.Is(err, command.ErrChatGone):
 		t.Errorf("OpenBridge(c1) = %v, want a bridge or %v", err, command.ErrChatGone)
@@ -889,7 +882,7 @@ func TestTangentMerge_AParentDeletedWhileItsSessionLoadsFailsTheMergeOnce(t *tes
 			go func() {
 				deleted <- h.membership.DeleteChatAndCloseTabs(context.Background(), "c-parent", "op-del", nil)
 			}()
-			for deadline := time.Now().Add(5 * time.Second); cs.Presence("c-parent") != chat.PresenceAbsent; time.Sleep(5 * time.Millisecond) {
+			for deadline := time.Now().Add(5 * time.Second); !chatGone(t, cs, "c-parent"); time.Sleep(5 * time.Millisecond) {
 				if time.Now().After(deadline) {
 					close(gate)
 					t.Fatal("the parent's record was not removed while its session open was held")
@@ -907,7 +900,7 @@ func TestTangentMerge_AParentDeletedWhileItsSessionLoadsFailsTheMergeOnce(t *tes
 
 			var state marotte.TangentMergeState
 			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-				c, _ := cs.Get(t.Context(), "c-tangent")
+				c, _, _ := cs.Lookup(t.Context(), "c-tangent")
 				if state = c.TangentMerges[0].State; state != marotte.TangentMergeRunning || time.Now().After(deadline) {
 					break
 				}
@@ -936,4 +929,14 @@ func TestTangentMerge_AParentDeletedWhileItsSessionLoadsFailsTheMergeOnce(t *tes
 			}
 		})
 	}
+}
+
+// chatGone is the store's proven-absence verdict on id; an unread verdict fails the test.
+func chatGone(t *testing.T, cs *testChatStore, id marotte.ChatID) bool {
+	t.Helper()
+	gone, err := cs.ChatGone(t.Context(), id)
+	if err != nil {
+		t.Fatalf("ChatGone(%s): %v", id, err)
+	}
+	return gone
 }

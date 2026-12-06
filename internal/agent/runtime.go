@@ -692,6 +692,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.coord.takeEntryFates = sseP.steers.takeEntryFates
 	h.wireSteerRecords()
 	h.hookTriggers = newHookTriggers(lc.shutdownCtx, configP.hooksListRaw, lc.goUnlessDraining)
+	h.replay.hookTriggers, runs.hookTriggers = h.hookTriggers, h.hookTriggers
 	h.translator = translate.New(h.translateRoles())
 	runs.translate = h.translator
 	h.dispatcher = command.New()

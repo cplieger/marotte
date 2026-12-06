@@ -199,9 +199,9 @@ func (v *DeviceMemoryView) Values() (mode, reflection string) {
 	return mode, reflection
 }
 
-// Choice reduces the two rows as kiro-cli's terminal UI reduces them (mode ?? disabled, reflection ?? off), so a view
-// stating neither reads off. A mode outside KAS's three is kept as sent. Lock names the layer locking either row,
-// the mode's first.
+// Choice maps the two rows onto marotte's four Memory values, each row defaulting as KAS defaults it (mode ?? disabled,
+// reflection ?? off), so a view stating neither reads off. A mode outside KAS's three is kept as sent. Lock names the
+// layer locking either row, the mode's first.
 func (v *DeviceMemoryView) Choice() marotte.DeviceMemory {
 	mode, reflection := v.Values()
 	out := marotte.DeviceMemory{}

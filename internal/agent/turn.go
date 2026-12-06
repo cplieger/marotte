@@ -74,6 +74,8 @@ type activeTurn struct {
 	Interrupt marotte.InterruptCause
 	// statusDesc is the description declared during this turn, the agent_finished push body. On the turn: the chat's copy outlives turns.
 	statusDesc string
+	// kasTurn is KAS's id for a wire turn, from its bracket or the content that opened it; "" when none named one.
+	kasTurn string
 	// result is immutable once done is closed.
 	result       marotte.TurnResult
 	resends      []string
@@ -103,8 +105,8 @@ type activeTurn struct {
 	Source marotte.TurnOpenSource
 	// acked is whether a wire turn_start bound to this turn: for an acknowledgeable source, one echoing its id as the tag.
 	acked bool
-	// bracketed is whether a wire turn_start opened this wire turn, so its turn_end is owed; a fold opens one with no
-	// bracket, which may never close, and admission must not refuse a prompt beside it (bracketedWireLocked).
+	// bracketed is whether a wire turn_start opened or adopted this wire turn, so its turn_end is owed; a fold opens
+	// one with no bracket, which may never close, and admission must not refuse a prompt beside it (bracketedWireLocked).
 	bracketed bool
 	// kasIdle is whether KAS's newest activity report since this turn opened said no turn runs.
 	kasIdle bool

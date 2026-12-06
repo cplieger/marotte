@@ -129,7 +129,7 @@ func TestCmdSetEffort_PersistsOnTheChatRecord(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 	}
-	c, ok := store.Get(t.Context(), "c1")
+	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat vanished")
 	}
@@ -157,8 +157,8 @@ func TestCmdSetEffort_TwoChatsHoldDifferentLevels(t *testing.T) {
 	_ = setEffort(t, host, "c1", "low")
 	_ = setEffort(t, host, "c2", "max")
 
-	c1, _ := store.Get(t.Context(), "c1")
-	c2, _ := store.Get(t.Context(), "c2")
+	c1, _, _ := store.Lookup(t.Context(), "c1")
+	c2, _, _ := store.Lookup(t.Context(), "c2")
 	if c1.Effort != "low" || c2.Effort != "max" {
 		t.Errorf("efforts = %q / %q, want low / max", c1.Effort, c2.Effort)
 	}
@@ -182,7 +182,7 @@ func TestCmdSetEffort_NoBridgeIsNotAConflict(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 	}
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.Effort != "medium" {
 		t.Errorf("Effort = %q, want medium", c.Effort)
 	}
@@ -200,7 +200,7 @@ func TestCmdSetEffort_AutoCreatesTheRecordLikeSetMode(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 	}
-	c, ok := store.Get(t.Context(), "c-brand-new")
+	c, ok, _ := store.Lookup(t.Context(), "c-brand-new")
 	if !ok {
 		t.Fatal("no chat record created; the pick would 404 and the control would roll back")
 	}
@@ -226,7 +226,7 @@ func TestCmdSetEffort_ARefusedLiveSwitchIsNotPersisted(t *testing.T) {
 	if statusOf(err) != http.StatusBadGateway {
 		t.Errorf("status = %d, want 502", statusOf(err))
 	}
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.Effort != "" {
 		t.Errorf("Effort = %q, want it unset after a refused switch", c.Effort)
 	}
@@ -268,7 +268,7 @@ func TestCmdSetEffort_AcceptsATierOutsideTheConstants(t *testing.T) {
 	if b.callCount == 0 {
 		t.Error("the level never reached the live session")
 	}
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.Effort != "none" {
 		t.Errorf("Effort = %q, want %q persisted on the chat", c.Effort, "none")
 	}

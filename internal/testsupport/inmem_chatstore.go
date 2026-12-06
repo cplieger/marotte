@@ -9,7 +9,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// InMemoryChatStore is an in-memory chat store with real Mutate/Get semantics and an optional
+// InMemoryChatStore is an in-memory chat store with real Mutate/Lookup semantics and an optional
 // Bus for lifecycle events.
 type InMemoryChatStore struct {
 	// Bus is the fan-out lifecycle events go to; see RecordingChatStore.Bus
@@ -27,32 +27,26 @@ func NewInMemoryChatStore() *InMemoryChatStore {
 	return &InMemoryChatStore{chats: make(map[marotte.ChatID]*marotte.Chat)}
 }
 
-// Get returns a copy of the stored chat for id, or (nil, false) if not found.
-func (s *InMemoryChatStore) Get(_ context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
+// Lookup returns a copy of the stored chat for id; an in-memory record is never unreadable.
+func (s *InMemoryChatStore) Lookup(_ context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.chats[id]
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
-	return cloneChat(c), true
-}
-
-// Lookup is Get with the store's error arm; an in-memory record is never unreadable.
-func (s *InMemoryChatStore) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
-	c, found := s.Get(ctx, id)
-	return c, found, nil
+	return cloneChat(c), true, nil
 }
 
 // List returns headers for all stored chats.
-func (s *InMemoryChatStore) List(_ context.Context) []marotte.ChatHeader {
+func (s *InMemoryChatStore) List(_ context.Context) ([]marotte.ChatHeader, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	hs := make([]marotte.ChatHeader, 0, len(s.chats))
 	for _, c := range s.chats {
 		hs = append(hs, c.Header())
 	}
-	return hs
+	return hs, nil
 }
 
 // Mutate applies the mutate function to the chat with the given id, creating it if needed.

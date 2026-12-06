@@ -217,6 +217,9 @@ func (s *Session) Respond(ctx context.Context, id int64, result any, err error) 
 	return s.engine.Respond(ctx, id, result, err)
 }
 
+// Generation is the engine generation this session lives on.
+func (s *Session) Generation() uint64 { return s.engine.generation }
+
 // SessionLoadSeq returns the lane position of the session/load response, which a consumer must have folded to before
 // treating the replay as complete. Only a load sets it; 0 is also a legal position, so pair it with the load having
 // returned.

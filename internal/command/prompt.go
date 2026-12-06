@@ -603,8 +603,8 @@ func settleSteersAtStart(ctx context.Context, roles *promptRoles, chatID marotte
 // after the compaction watermark), bounding how many more this prompt may inline. An unreadable
 // history answers the cap.
 func historyInlineImages(ctx context.Context, chats chatStore, chatID marotte.ChatID) int {
-	c, ok := chats.Get(ctx, chatID)
-	if !ok {
+	c, found, err := chats.Lookup(ctx, chatID)
+	if err != nil || !found {
 		return maxHistoryInlineImages
 	}
 	paths, err := chats.PromptAttachmentPaths(ctx, chatID, c.CompactionWatermark)
@@ -624,12 +624,16 @@ const logMsgPromptEngineEnded = "prompt ended because the agent engine exited"
 
 // logPromptFailure logs a failed prompt and counts it under class, its graded class (gradeFailedTurn). It logs at
 // Error under msg, except an engine-exit casualty: the engine's one exit line is that failure, so the casualty is a
-// Warn under logMsgPromptEngineEnded.
+// Warn under logMsgPromptEngineEnded; and a hook's block, the user's own configuration working, is an Info.
 func logPromptFailure(msg string, chatID marotte.ChatID, class promptFailureClass, err error, attrs ...any) {
 	obs.PromptFailed(class.String())
 	attrs = append([]any{"chat_id", chatID, "class", class.String(), keyError, err}, attrs...)
-	if class == classPipeDeath {
+	switch class {
+	case classPipeDeath:
 		slog.Warn(logMsgPromptEngineEnded, attrs...)
+		return
+	case classHookBlocked:
+		slog.Info(msg, attrs...)
 		return
 	}
 	slog.Error(msg, attrs...)
@@ -773,6 +777,9 @@ const (
 	// classSignInOutage is a prompt refused before any engine call during a known sign-in outage
 	// (refuseDuringSignInOutage), which the sign-in's own alert reports.
 	classSignInOutage
+	// classHookBlocked is a prompt the workspace's own UserPromptSubmit hook refused: no marotte or
+	// engine fault, and a resend of the same text meets the same hook.
+	classHookBlocked
 )
 
 // validationErrorNames are the backend's names for a request refused as malformed or oversized
@@ -838,10 +845,13 @@ func classifyRPCFailure(re *marotte.RPCError) promptFailureClass {
 	return classFatal
 }
 
-// classifyMapped grades a typed KAS error. Only a throttle and a refused
-// credential get a class of their own; KAS's retry layers already ran for the
+// classifyMapped grades a typed KAS error. Only a hook's block, a throttle and a
+// refused credential get a class of their own; KAS's retry layers already ran for the
 // rest, knowing what the turn emitted, so none is resent.
 func classifyMapped(m rpcerr.Mapped) promptFailureClass {
+	if m.ErrorType == rpcerr.UserPromptBlockedError {
+		return classHookBlocked
+	}
 	if m.RetryErrorType == rpcerr.RetryThrottling {
 		return classThrottled
 	}
@@ -920,8 +930,11 @@ func promptFailureAccount(ctx context.Context, err error, inlinedImage bool) (st
 	if re, ok := errors.AsType[*marotte.RPCError](err); ok {
 		if m, mapped := rpcerr.MappedOf(re); mapped {
 			text, overflow := rpcerr.Account(m, re.Message)
-			if overflow {
+			switch {
+			case overflow:
 				kind = marotte.FailureKindContextLimit
+			case m.ErrorType == rpcerr.UserPromptBlockedError:
+				kind = marotte.FailureKindPromptBlocked
 			}
 			return marotte.StopReasonInterrupted, text, kind
 		}
@@ -978,6 +991,8 @@ func (c promptFailureClass) String() string {
 		return "auth"
 	case classSignInOutage:
 		return "signin_outage"
+	case classHookBlocked:
+		return "hook_blocked"
 	case classFatal:
 		return "fatal"
 	}

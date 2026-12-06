@@ -386,6 +386,9 @@ const (
 	RunStepWaitsOnRun RunStepMessageRefusal = "waits_on_run"
 	// RunStepFull means too many unread messages are waiting for the step.
 	RunStepFull RunStepMessageRefusal = "full"
+	// RunStepHookBlocked means a UserPromptSubmit hook of the workspace refused the words before the step read them;
+	// the step stays as it was, an open ask still answerable.
+	RunStepHookBlocked RunStepMessageRefusal = "hook_blocked"
 )
 
 // RunLaunchRequest is POST /api/runs's body: launch one recipe, parentless or attached to a chat.
@@ -507,8 +510,9 @@ type LiveRunsResponse struct {
 }
 
 // RunsHealthResponse is GET /api/runs/health's reply: how each leased run of one chat, or of every chat, stands, from
-// what marotte holds. ChatID and ChatName name the chat read, empty for all=1. Lines has one line per run that is
-// not healthy, in a wake's words, then the ended runs' lines a wake still owes.
+// what marotte holds. ChatID and ChatName name the chat read, empty for all=1. Lines has one line per run that
+// needs attention (a throttled run marotte still resumes has none), in a wake's words, then the ended runs' lines a
+// wake still owes.
 type RunsHealthResponse struct {
 	// Subject is the `runs` digest stamp with the hub epoch, paired with the set under the lease store's lock.
 	Subject  *SubjectStamp  `json:"subject,omitempty"`

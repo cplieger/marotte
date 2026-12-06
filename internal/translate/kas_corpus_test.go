@@ -15,7 +15,7 @@ import (
 
 // The corpus under testdata/kas is KAS's live answer to marotte's own bridge, written by
 // internal/bridge's TestCaptureKASCorpus. Re-capture it there; never edit a line by hand.
-var kasCorpus = []string{"steer", "compact", "compact_inturn", "delegate", "elicit", "bot_role", "bot_policy", "bot_memory", "bot_memory_write", "bot_tangent", "content_collection", "supervised_refused"}
+var kasCorpus = []string{"steer", "compact", "compact_inturn", "delegate", "elicit", "bot_role", "bot_policy", "bot_memory", "bot_memory_write", "bot_tangent", "content_collection", "supervised_refused", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook"}
 
 type kasCaptureHeader struct {
 	Recorded string `json:"recorded"`
@@ -32,7 +32,7 @@ type kasUpdate struct {
 
 type kasCapture struct {
 	Header kasCaptureHeader
-	// Live and Replay are the inbound session/update frames either side of the outbound session/load.
+	// Replay is the inbound session/update frames tagged as replay after the outbound session/load; Live is every other.
 	Live, Replay []kasUpdate
 	raw          []byte
 }
@@ -62,10 +62,8 @@ func loadKASCapture(t *testing.T, name string) kasCapture {
 		var line struct {
 			Dir   string `json:"dir"`
 			Frame struct {
-				Method string `json:"method"`
-				Params struct {
-					Update json.RawMessage `json:"update"`
-				} `json:"params"`
+				Method string          `json:"method"`
+				Params json.RawMessage `json:"params"`
 			} `json:"frame"`
 		}
 		if err := json.Unmarshal(sc.Bytes(), &line); err != nil {
@@ -78,14 +76,13 @@ func loadKASCapture(t *testing.T, name string) kasCapture {
 		if line.Dir != "in" || line.Frame.Method != marotte.MethodSessionUpdate {
 			continue
 		}
-		var kind struct {
-			SessionUpdate marotte.ACPUpdateKind `json:"sessionUpdate"`
+		env, base, ok := DecodeSessionUpdate(line.Frame.Params)
+		if !ok {
+			t.Fatalf("%s: undecodable session/update %s", path, line.Frame.Params)
 		}
-		if err := json.Unmarshal(line.Frame.Params.Update, &kind); err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
-		u := kasUpdate{Kind: kind.SessionUpdate, Update: line.Frame.Params.Update}
-		if replay {
+		u := kasUpdate{Kind: base.Kind, Update: env.Update}
+		// KAS keeps sending live frames during and after a load; only the replay-tagged ones are history.
+		if replay && base.Meta.Kiro.Replay {
 			c.Replay = append(c.Replay, u)
 		} else {
 			c.Live = append(c.Live, u)

@@ -22,6 +22,42 @@ type Inspect struct {
 // errOtherRun means an inspect reply described a run other than the one asked for.
 var errOtherRun = errors.New("the inspect reply names another run")
 
+// errNoState means an inspect reply carried no state: it proves nothing about the run, present or absent.
+var errNoState = errors.New("decode inspect: the reply has no state")
+
+// NamesRun reports whether raw is a reply about workflowID: it carries a state and names that run (namesRun).
+// It decodes only the ids, so a drift in any other field leaves the reply about the run.
+func NamesRun(workflowID string, raw json.RawMessage) error {
+	var res struct {
+		State *struct {
+			WorkflowID string `json:"workflowId"`
+		} `json:"state"`
+		WorkflowID string `json:"workflowId"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return fmt.Errorf("decode inspect: %w", err)
+	}
+	if res.State == nil {
+		return errNoState
+	}
+	return namesRun(workflowID, res.WorkflowID, res.State.WorkflowID)
+}
+
+// namesRun checks the run ids an inspect reply carries, on the reply and on its state: each one present must be
+// workflowID, and at least one must be. A reply that fails it describes no run we asked about, so nothing in it
+// (a missing step, a missing capture) is evidence of absence.
+func namesRun(workflowID, replyID, stateID string) error {
+	for _, got := range []string{stateID, replyID} {
+		if got != "" && got != workflowID {
+			return fmt.Errorf("%w: asked %q, got %q", errOtherRun, workflowID, got)
+		}
+	}
+	if replyID == "" && stateID == "" {
+		return fmt.Errorf("%w: asked %q, the reply names none", errOtherRun, workflowID)
+	}
+	return nil
+}
+
 // DecodeInspect decodes the reply to an inspect of workflowID; the returned State always names
 // workflowID. A syntax error, a type error in any decoded field, a missing state, or a reply naming
 // another run, none, or two disagreeing ones answers a not-OK Inspect and the reason.
@@ -31,16 +67,10 @@ func DecodeInspect(workflowID string, raw json.RawMessage) (Inspect, error) {
 		return Inspect{}, fmt.Errorf("decode inspect: %w", err)
 	}
 	if res.State == nil {
-		return Inspect{}, errors.New("decode inspect: the reply has no state")
+		return Inspect{}, errNoState
 	}
-	// KAS names the run on the reply and on its state; each it names must be the run asked for.
-	for _, got := range []string{res.State.WorkflowID, res.WorkflowID} {
-		if got != "" && got != workflowID {
-			return Inspect{}, fmt.Errorf("%w: asked %q, got %q", errOtherRun, workflowID, got)
-		}
-	}
-	if res.State.WorkflowID == "" && res.WorkflowID == "" {
-		return Inspect{}, fmt.Errorf("%w: asked %q, the reply names none", errOtherRun, workflowID)
+	if err := namesRun(workflowID, res.WorkflowID, res.State.WorkflowID); err != nil {
+		return Inspect{}, err
 	}
 	// Every ask's identity is built from the state's id.
 	res.State.WorkflowID = workflowID

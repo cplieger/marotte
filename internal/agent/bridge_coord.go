@@ -604,15 +604,14 @@ func (bc *bridgeCoordinator) openGeneration(
 ) {
 	rec, refused := bc.generationRecord(ctx, chatID)
 	if refused != nil {
-		bc.failGeneration(chatID, sb, refused)
+		bc.failGeneration(ctx, chatID, sb, refused)
 		return
 	}
 	// A pick parked with no bridge lands here: this is the last header read before the session takes its model.
 	if rec.PendingModel != "" {
 		bc.foldParkedPick(ctx, chatID)
-		var exists bool
-		if rec, exists = bc.chatStore.Get(ctx, chatID); !exists {
-			bc.failGeneration(chatID, sb, errChatUnreadable)
+		if rec, refused = bc.generationRecord(ctx, chatID); refused != nil {
+			bc.failGeneration(ctx, chatID, sb, refused)
 			return
 		}
 	}
@@ -640,7 +639,7 @@ func (bc *bridgeCoordinator) openGeneration(
 			return
 		case err != nil:
 			bc.restoreUnservedModel(ctx, chatID, held)
-			bc.failGeneration(chatID, sb, err)
+			bc.failGeneration(ctx, chatID, sb, err)
 			return
 		}
 		bc.replaceFailedLoad(rec, &ask)
@@ -658,20 +657,20 @@ func (bc *bridgeCoordinator) openGeneration(
 	})
 	if err = closeCut(ctx, err); err != nil {
 		bc.restoreUnservedModel(ctx, chatID, held)
-		bc.failGeneration(chatID, sb, err)
+		bc.failGeneration(ctx, chatID, sb, err)
 		return
 	}
 	if err := bc.holdBotDoor(ctx, rec, sb, session, false); err != nil {
 		sessionID := string(session.SessionID())
 		bc.restoreUnservedModel(ctx, chatID, held)
-		bc.failGeneration(chatID, sb, err)
+		bc.failGeneration(ctx, chatID, sb, err)
 		bc.reapSession(sessionID)
 		return
 	}
 	if err := bc.persistNewSessionMetadata(ctx, chatID, session, ask.first); err != nil {
 		sessionID := string(session.SessionID())
 		bc.restoreUnservedModel(ctx, chatID, held)
-		bc.failGeneration(chatID, sb, closeCut(ctx, err))
+		bc.failGeneration(ctx, chatID, sb, closeCut(ctx, err))
 		// A session no record holds is in no delete's chain, so this generation reaps it itself.
 		bc.reapSession(sessionID)
 		return
@@ -696,6 +695,24 @@ func (bc *bridgeCoordinator) generationRecord(ctx context.Context, chatID marott
 		return nil, errChatUnreadable
 	}
 	return rec, command.BotDraftRefusal(rec)
+}
+
+// recordLookup is the header read recordOrSkip takes.
+type recordLookup interface {
+	Lookup(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, found bool, err error)
+}
+
+// recordOrSkip reads chatID's header for a best-effort read whose missing arm deletes, closes and answers nothing:
+// an unread record takes that arm too, logged unless ctx ended. A read whose missing arm acts calls Lookup.
+func recordOrSkip(ctx context.Context, chats recordLookup, chatID marotte.ChatID, op string) (*marotte.Chat, bool) {
+	c, found, err := chats.Lookup(ctx, chatID)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn(op+": chat record unreadable, skipped", "chat_id", chatID, "error", err)
+		}
+		return nil, false
+	}
+	return c, found
 }
 
 // errChatUnreadable is a session open that could not read the record it opens; failGeneration decides
@@ -727,9 +744,10 @@ func (bc *bridgeCoordinator) settleResumed(ctx context.Context, lc *chatLifecycl
 	}
 }
 
-// failGeneration publishes a session open's failure, as ErrChatGone when the record is absent.
-func (bc *bridgeCoordinator) failGeneration(chatID marotte.ChatID, sb *sharedBridge, err error) {
-	if bc.chatStore.Presence(chatID) == chat.PresenceAbsent {
+// failGeneration publishes a session open's failure, as ErrChatGone when the record is proven
+// absent. ctx's cancel is dropped: an open cut by a delete must still read the delete's verdict.
+func (bc *bridgeCoordinator) failGeneration(ctx context.Context, chatID marotte.ChatID, sb *sharedBridge, err error) {
+	if gone, gerr := bc.chatStore.ChatGone(context.WithoutCancel(ctx), chatID); gerr == nil && gone {
 		err = fmt.Errorf("%w: %s", command.ErrChatGone, chatID)
 	}
 	bc.retireGeneration(chatID, sb, err)
@@ -1537,7 +1555,7 @@ func (bc *bridgeCoordinator) NoticeTarget(ctx context.Context, chatID marotte.Ch
 }
 
 func (bc *bridgeCoordinator) isBot(ctx context.Context, chatID marotte.ChatID) bool {
-	rec, ok := bc.chatStore.Get(ctx, chatID)
+	rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "notice bot check")
 	return ok && rec.Bot != nil
 }
 
@@ -1545,7 +1563,7 @@ func (bc *bridgeCoordinator) chatName(ctx context.Context, chatID marotte.ChatID
 	if chatID == "" {
 		return ""
 	}
-	if rec, ok := bc.chatStore.Get(ctx, chatID); ok {
+	if rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "notice chat name"); ok {
 		return rec.Name
 	}
 	return ""
@@ -1645,7 +1663,7 @@ func applyModelSwitchOn(ctx context.Context, chatID marotte.ChatID, s engineSess
 // level KAS changed on its own. At the prompt, because a Call from Forward would block the
 // drain it waits on. Best-effort.
 func (bc *bridgeCoordinator) repairEffort(ctx context.Context, chatID marotte.ChatID, sb *sharedBridge) {
-	rec, ok := bc.chatStore.Get(ctx, chatID)
+	rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "effort repair")
 	if !ok {
 		return
 	}
@@ -1718,7 +1736,7 @@ func (bc *bridgeCoordinator) healEffort(next sessionUpdateHandler) sessionUpdate
 		if sb == nil {
 			return
 		}
-		rec, ok := bc.chatStore.Get(ctx, chatID)
+		rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "effort heal")
 		if !ok {
 			return
 		}
@@ -1890,8 +1908,13 @@ type parkedFlush struct {
 func (bc *bridgeCoordinator) parkedBeforeOpenLocked(ctx context.Context, chatID marotte.ChatID) parkedFlush {
 	ctx = durable.Context(ctx)
 	var p parkedFlush
-	c, ok := bc.chatStore.Get(ctx, chatID)
-	if !ok || len(c.ParkedSwitches) == 0 {
+	c, found, err := bc.chatStore.Lookup(ctx, chatID)
+	if err != nil {
+		// The rows stay parked for the next open.
+		slog.Warn("read the chat record before writing the parked model_switched entries", "chat_id", chatID, "error", err)
+		return p
+	}
+	if !found || len(c.ParkedSwitches) == 0 {
 		return p
 	}
 	entries, err := bc.chatStore.All(ctx, chatID)
@@ -1982,7 +2005,7 @@ func (bc *bridgeCoordinator) unparkSwitches(ctx context.Context, chatID marotte.
 // A between-turns append before the first prompt mints an event turn, which makes the empty chat
 // render as a conversation, so a switch made before then is parked for the first turn (parkedBeforeOpenLocked).
 func (bc *bridgeCoordinator) conversationStarted(ctx context.Context, chatID marotte.ChatID) bool {
-	c, ok := bc.chatStore.Get(ctx, chatID)
+	c, ok := recordOrSkip(ctx, bc.chatStore, chatID, "switch entry")
 	return ok && c.TurnCount > 0
 }
 
@@ -2016,7 +2039,7 @@ func (bc *bridgeCoordinator) foldParkedPick(ctx context.Context, chatID marotte.
 		return
 	}
 	defer unlock()
-	if rec, ok := bc.chatStore.Get(ctx, chatID); ok && rec.PendingModel != "" {
+	if rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "parked model pick"); ok && rec.PendingModel != "" {
 		bc.persistModelPick(ctx, chatID, rec)
 	}
 }
@@ -2053,12 +2076,16 @@ func (bc *bridgeCoordinator) abandonInFlightTurn(ctx context.Context, chatID mar
 }
 
 // WireTurnStart handles the engine's turn_start bracket: it binds the sent prompt turn whose id the bracket's tag
-// echoes, closes the own turn the bracket supersedes (bindPending), or opens a wire_turn_start turn.
+// echoes, or the wire turn its content opened under the same KAS turn, closes the own turn the bracket supersedes
+// (bindPending), or opens a wire_turn_start turn.
 func (bc *bridgeCoordinator) WireTurnStart(ctx context.Context, chatID marotte.ChatID, frame translate.TurnStartFrame) {
-	bound, lost := bc.turns.bindPending(ctx, chatID, frame.Tag)
+	bound, adopted, lost := bc.turns.bindPending(ctx, chatID, frame)
 	for lost != nil {
 		bc.finalizeTurn(ctx, chatID, &turnClose{Closer: closerBracketLost, Turn: lost.ID, Claimed: lost})
-		bound, lost = bc.turns.bindPending(ctx, chatID, frame.Tag)
+		bound, adopted, lost = bc.turns.bindPending(ctx, chatID, frame)
+	}
+	if adopted {
+		return
 	}
 	if bound != "" {
 		if bc.steerTurnBound != nil {
@@ -2076,12 +2103,12 @@ func (bc *bridgeCoordinator) WireTurnEnd(ctx context.Context, chatID marotte.Cha
 }
 
 // TurnFoldTarget returns the accumulator the chat's own frames fold into, opening a
-// wire_turn_start turn when none is open; nil when refused. Never for a step frame.
-func (bc *bridgeCoordinator) TurnFoldTarget(ctx context.Context, chatID marotte.ChatID) *turnlog.Turn {
+// wire_turn_start turn under kasTurn when none is open; nil when refused. Never for a step frame.
+func (bc *bridgeCoordinator) TurnFoldTarget(ctx context.Context, chatID marotte.ChatID, kasTurn string) *turnlog.Turn {
 	if log, ok := bc.turns.foldTarget(chatID); ok {
 		return log
 	}
-	t := bc.openWireTurn(ctx, chatID, "", false)
+	t := bc.openWireTurn(ctx, chatID, kasTurn, false)
 	if t == nil {
 		return nil
 	}

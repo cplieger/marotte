@@ -179,13 +179,12 @@ func (s *Server) readKiroSettingsList(ctx context.Context) map[string]string {
 // writeKiroSetting serves PUT /api/kiro-settings: one allowlisted key, one
 // validated value.
 func (s *Server) writeKiroSetting(w http.ResponseWriter, r *http.Request) {
-	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
 	var body struct {
 		// Value is a pointer so an omitted or null value, which would read as "" and delete a model key, is refused.
 		Value *string `json:"value"`
 		Key   string  `json:"key"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Value == nil {
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil || body.Value == nil {
 		httpreply.BadRequest(w, "bad request")
 		return
 	}

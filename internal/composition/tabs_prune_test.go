@@ -197,7 +197,11 @@ func TestPruneTabs_OpensEachKeptChatTabsLog(t *testing.T) {
 	pruneTabs(t.Context(), tabStore, chatStore)
 
 	positions := map[string]uint64{}
-	for _, h := range chatStore.List(t.Context()) {
+	headers, err := chatStore.List(t.Context())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	for _, h := range headers {
 		positions[h.ID] = h.ReadPosition
 	}
 	if positions["c-good"] != 1 {

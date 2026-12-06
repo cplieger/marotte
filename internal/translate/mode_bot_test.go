@@ -35,7 +35,7 @@ func TestHandleModeUpdate_ABotStaysOnItsRole(t *testing.T) {
 
 	tr.HandleModeUpdate(t.Context(), "c1", mustJSON(t, map[string]any{"currentModeId": "kiro_spec"}))
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.CurrentModeID != marotte.BotRoleID {
 		t.Errorf("CurrentModeID = %q, want %q", c.CurrentModeID, marotte.BotRoleID)
 	}
@@ -56,7 +56,7 @@ func TestHandleModeUpdate_ABotHealedBackAnnouncesItsRole(t *testing.T) {
 
 	tr.HandleModeUpdate(t.Context(), "c1", mustJSON(t, map[string]any{"currentModeId": "kiro_spec"}))
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.CurrentModeID != marotte.BotRoleID {
 		t.Errorf("CurrentModeID = %q, want %q", c.CurrentModeID, marotte.BotRoleID)
 	}
@@ -78,7 +78,7 @@ func TestHandleModeUpdate_ARegularChatNeverTakesTheBotRole(t *testing.T) {
 
 	tr.HandleModeUpdate(t.Context(), "c1", mustJSON(t, map[string]any{"currentModeId": marotte.BotRoleID}))
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.CurrentModeID != marotte.DefaultModeID {
 		t.Errorf("CurrentModeID = %q, want %q", c.CurrentModeID, marotte.DefaultModeID)
 	}
@@ -116,7 +116,7 @@ func TestHandleAgentNotFound_ABotPersistsNoFallback(t *testing.T) {
 		Params: mustJSON(t, map[string]any{"requestedAgent": marotte.BotRoleID, "fallbackAgent": marotte.DefaultModeID}),
 	})
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.CurrentModeID != marotte.BotRoleID {
 		t.Errorf("CurrentModeID = %q, want %q", c.CurrentModeID, marotte.BotRoleID)
 	}

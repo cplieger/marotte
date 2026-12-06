@@ -80,8 +80,8 @@ func TestRevert_SkipRuleTakesTheWindowAndSparesTheCarrier(t *testing.T) {
 		if _, err := turnRange(f.log, c, 0); !errors.Is(err, errTurnNotInLog) {
 			t.Errorf("%s: TurnRange(%q) = %v, want errTurnNotInLog", when, c, err)
 		}
-		if _, err := f.log.window(10, c, noByteBound); err == nil {
-			t.Errorf("%s: Window(10, %q) returned no error, want the refusal the route renders as 400", when, c)
+		if _, err := f.log.window(10, c, noByteBound); !errors.Is(err, errTurnNotInLog) {
+			t.Errorf("%s: Window(10, %q) = %v, want errTurnNotInLog, the refusal the route renders as 400", when, c, err)
 		}
 		w, err := f.log.window(10, "", noByteBound)
 		if err != nil {

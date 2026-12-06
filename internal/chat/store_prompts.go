@@ -211,13 +211,13 @@ func (s *Store) EmptyCompactions(ctx context.Context, chatID marotte.ChatID) (in
 	return n, err
 }
 
-// TurnCount is the header's turn_count; false for a chat with no header.
-func (s *Store) TurnCount(ctx context.Context, chatID marotte.ChatID) (uint64, bool) {
-	c, ok := s.Get(ctx, chatID)
-	if !ok {
-		return 0, false
+// TurnCount is the header's turn_count; found and err as Lookup answers them.
+func (s *Store) TurnCount(ctx context.Context, chatID marotte.ChatID) (n uint64, found bool, err error) {
+	c, found, err := s.Lookup(ctx, chatID)
+	if !found || err != nil {
+		return 0, found, err
 	}
-	return uint64(max(c.TurnCount, 0)), true
+	return uint64(max(c.TurnCount, 0)), true, nil
 }
 
 // False for any other entry.

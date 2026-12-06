@@ -490,7 +490,7 @@ func TestUpdateIdentityProvider_ARefusedChangeKeepsTheSignIn(t *testing.T) {
 	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
 		t.Fatal(err)
 	}
-	if err := secrets.Set(t.Context(), grantKey, "grant"); err != nil {
+	if err := secrets.Set(t.Context(), 0, grantKey, "grant"); err != nil {
 		t.Fatal(err)
 	}
 	signOuts := 0
@@ -505,7 +505,7 @@ func TestUpdateIdentityProvider_ARefusedChangeKeepsTheSignIn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, ok := reopened.Get(grantKey)
+		_, ok := reopened.Get(0, grantKey)
 		return ok
 	}
 
@@ -515,7 +515,7 @@ func TestUpdateIdentityProvider_ARefusedChangeKeepsTheSignIn(t *testing.T) {
 	if err := s.deleteIdentityProvider(t.Context()); !errors.Is(err, errSessionReset) || !stored() {
 		t.Errorf("a refused removal = %v, grant stored %v; want errSessionReset with the grant kept", err, stored())
 	}
-	if _, ok := secrets.Get(grantKey); !ok {
+	if _, ok := secrets.Get(0, grantKey); !ok {
 		t.Error("the live store lost the grant after the refused changes")
 	}
 	if strings.Contains(logs.String(), "M4RK3R") {

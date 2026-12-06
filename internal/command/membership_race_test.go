@@ -39,7 +39,7 @@ func TestMembership_ConcurrentCreateAndDeleteOfOneChat(t *testing.T) {
 		}()
 		wg.Wait()
 
-		_, chatExists := store.Get(t.Context(), chatID)
+		_, chatExists, _ := store.Lookup(t.Context(), chatID)
 		hasTab := len(tabIDsFor(st, chatID)) > 0
 		if chatExists != hasTab {
 			t.Fatalf("iteration %d: chat exists = %v but has a tab = %v; the two stores must agree",
@@ -111,7 +111,7 @@ func TestMembership_ADeleteWhoseTabCloseFailsRetriesUnderRace(t *testing.T) {
 		}()
 		wg.Wait()
 
-		if _, ok := store.Get(t.Context(), chatID); ok {
+		if _, ok, _ := store.Lookup(t.Context(), chatID); ok {
 			t.Fatalf("iteration %d: the chat record survived its delete", i)
 		}
 		if got := tabIDsFor(flaky.Store, chatID); len(got) != 0 {
@@ -144,12 +144,12 @@ type hookedChats struct {
 	once sync.Once
 }
 
-func (h *hookedChats) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
-	c, ok := h.InMemoryChatStore.Get(ctx, id)
+func (h *hookedChats) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
+	c, ok, err := h.InMemoryChatStore.Lookup(ctx, id)
 	if id == h.on {
 		h.once.Do(h.hook)
 	}
-	return c, ok
+	return c, ok, err
 }
 
 // TestMembership_ADeleteCannotInterleaveWithACreate fires the hook inside CreateChatAndOpen,
@@ -188,7 +188,7 @@ func TestMembership_ADeleteCannotInterleaveWithACreate(t *testing.T) {
 	}
 	<-deleted
 
-	if _, ok := inner.Get(t.Context(), chatID); ok {
+	if _, ok, _ := inner.Lookup(t.Context(), chatID); ok {
 		t.Fatal("the chat record survived its delete")
 	}
 	if got := tabIDsFor(st, chatID); len(got) != 0 {

@@ -272,6 +272,13 @@ func TestAccount(t *testing.T) {
 			false,
 		},
 		{
+			"a hook's block names where its output is",
+			Mapped{ErrorType: "UserPromptBlockedError", RetryErrorType: "CLIENT_ERROR"},
+			"A UserPromptSubmit hook blocked this prompt. See the hook output for details.",
+			"A UserPromptSubmit hook in this workspace blocked this prompt. Its output is on the Hook fired card; change the prompt or the hook, then send again.",
+			false,
+		},
+		{
 			"a throttle says kiro-cli already retried",
 			Mapped{ErrorType: "ClientThrottleError", RetryErrorType: RetryThrottling},
 			"Too many requests.",
@@ -355,6 +362,15 @@ func TestKnownClassSessionHeldElsewhere(t *testing.T) {
 	t.Parallel()
 	if !KnownClass("SessionHeldElsewhereError") {
 		t.Error(`KnownClass("SessionHeldElsewhereError") = false, want true`)
+	}
+}
+
+// TestKnownClassUserPromptBlocked pins the class KAS 3.8.0 refuses a prompt with when a UserPromptSubmit hook
+// blocks it, so the blocked turn's record names it.
+func TestKnownClassUserPromptBlocked(t *testing.T) {
+	t.Parallel()
+	if !KnownClass("UserPromptBlockedError") {
+		t.Error(`KnownClass("UserPromptBlockedError") = false, want true`)
 	}
 }
 

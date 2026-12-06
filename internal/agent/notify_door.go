@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 
 	"github.com/cplieger/marotte/internal/command"
@@ -13,7 +14,7 @@ import (
 type notifyDoor struct {
 	enter       func() (release func(), ok bool)
 	engineReady func() bool
-	chats       func(ctx context.Context) []marotte.ChatHeader
+	chats       func(ctx context.Context) ([]marotte.ChatHeader, error)
 	deliver     func(ctx context.Context, chatID marotte.ChatID, text string, from *marotte.Caller) (string, error)
 }
 
@@ -43,7 +44,13 @@ func (d notifyDoor) Deliver(ctx context.Context, session, text, source string) (
 	if !d.engineReady() {
 		return "", notify.ErrUnavailable
 	}
-	chatID, ok := chatForSession(d.chats(ctx), session)
+	// An unread chat could own the session, so neither a 404 nor a delivery to another chain holder is proven.
+	headers, err := d.chats(ctx)
+	if err != nil {
+		slog.Warn("notify: chat list unread", "session_id", session, "error", err)
+		return "", notify.ErrUnavailable
+	}
+	chatID, ok := chatForSession(headers, session)
 	if !ok {
 		return "", notify.ErrUnknownSession
 	}

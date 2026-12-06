@@ -336,6 +336,8 @@ func (e *fakeEngine) Notify(ctx context.Context, method string, params any) erro
 	return e.src.lane.Notify(ctx, method, params)
 }
 
+func (e *fakeEngine) Generation() uint64 { return e.gen }
+
 func (e *fakeEngine) Respond(ctx context.Context, id int64, result any, err error) error {
 	return e.src.lane.Respond(ctx, id, result, err)
 }
@@ -361,6 +363,9 @@ func (e *fakeEngine) open(ctx context.Context, o *marotte.SessionOpts, attach fu
 	s := factory()
 	if r, ok := s.(interface{ reopen() }); ok {
 		r.reopen()
+	}
+	if g, ok := s.(interface{ openedBy(gen uint64) }); ok {
+		g.openedBy(e.gen)
 	}
 	if attach != nil {
 		if err := attach(s); err != nil {

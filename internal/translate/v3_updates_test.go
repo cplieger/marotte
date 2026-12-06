@@ -43,7 +43,7 @@ func TestHandleConfigOptionUpdate_PlumbsEffortTiers(t *testing.T) {
 
 	tr.HandleConfigOptionUpdate(t.Context(), "c1", raw, FrameAttribution{})
 
-	c, ok := store.Get(t.Context(), "c1")
+	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat c1 missing after config_option_update")
 	}
@@ -95,7 +95,7 @@ func TestHandleConfigOptionUpdate_PlumbsEffortOption(t *testing.T) {
 	})
 	tr.HandleConfigOptionUpdate(t.Context(), "c1", raw, FrameAttribution{})
 
-	c, ok := store.Get(t.Context(), "c1")
+	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat c1 missing after config_option_update")
 	}
@@ -128,7 +128,7 @@ func TestHandleConfigOptionUpdate_EmptyEffortOptionApplies(t *testing.T) {
 		configEffortUpdate(t, "high", []map[string]any{{"value": "high", "name": "High"}}), FrameAttribution{})
 	tr.HandleConfigOptionUpdate(t.Context(), "c1", configEffortUpdate(t, "", nil), FrameAttribution{})
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if len(c.EffortLevels) != 0 {
 		t.Errorf("EffortLevels = %v, want empty", c.EffortLevels)
 	}
@@ -375,7 +375,7 @@ func TestContextUsage_APublishedOrReplayedFigureIsShown(t *testing.T) {
 		"kind": "context_usage", "replay": true, "contextUsage": map[string]any{"usagePercentage": 30.0},
 	}}}), FrameAttribution{})
 
-	if c, _ := store.Get(t.Context(), "c1"); contextPctOf(c.Usage) != 30 {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); contextPctOf(c.Usage) != 30 {
 		t.Errorf("usage = %+v, want the newest figure shown (30)", c.Usage)
 	}
 }
@@ -391,7 +391,7 @@ func TestContextUsage_ABreakdownTwinsFigureIsShown(t *testing.T) {
 		"breakdown": map[string]any{"tools": map[string]any{"tokens": 7131, "percent": 0.7}},
 	}}}), FrameAttribution{})
 
-	if c, _ := store.Get(t.Context(), "c1"); contextPctOf(c.Usage) != 40 {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); contextPctOf(c.Usage) != 40 {
 		t.Errorf("usage = %+v, want the twin's figure (40) shown", c.Usage)
 	}
 }
@@ -410,15 +410,15 @@ func TestContextUsage_ACompactionShowsKASEstimate(t *testing.T) {
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", summarizationInfo(t, "success", "history summary"), FrameAttribution{})
 
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", publishedUsageInfo(t, 18), FrameAttribution{})
-	if c, _ := store.Get(t.Context(), "c1"); contextPctOf(c.Usage) != 18 {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); contextPctOf(c.Usage) != 18 {
 		t.Errorf("usage after KAS's estimate = %+v, want 18 shown", c.Usage)
 	}
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", contextUsageInfo(t, "contextUsage", 31), FrameAttribution{})
-	if c, _ := store.Get(t.Context(), "c1"); contextPctOf(c.Usage) != 31 {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); contextPctOf(c.Usage) != 31 {
 		t.Errorf("usage after a model reading = %+v, want 31 shown", c.Usage)
 	}
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", publishedUsageInfo(t, 33), FrameAttribution{})
-	if c, _ := store.Get(t.Context(), "c1"); contextPctOf(c.Usage) != 33 {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); contextPctOf(c.Usage) != 33 {
 		t.Errorf("usage after a later published figure = %+v, want 33 shown", c.Usage)
 	}
 }
@@ -430,11 +430,11 @@ func TestPersistUsage_ANegativeShareIsNoReading(t *testing.T) {
 
 	tr.HandleUsageUpdate(t.Context(), "c1", mustJSON(t, map[string]any{"size": 100, "used": -5}))
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", contextUsageInfo(t, "contextUsage", -3), FrameAttribution{})
-	if c, _ := store.Get(t.Context(), "c1"); c.Usage.ContextPct != nil || c.Usage.ContextSize != 0 {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Usage.ContextPct != nil || c.Usage.ContextSize != 0 {
 		t.Errorf("usage after negative shares = %+v, want no reading and no window size", c.Usage)
 	}
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", contextUsageInfo(t, "contextUsage", 40), FrameAttribution{})
-	if c, _ := store.Get(t.Context(), "c1"); contextPctOf(c.Usage) != 40 {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); contextPctOf(c.Usage) != 40 {
 		t.Errorf("usage after a reading of 40 = %+v, want 40", c.Usage)
 	}
 }
@@ -513,7 +513,7 @@ func TestHandleSessionInfoUpdate_ContextPctArrivesOnEitherChannel(t *testing.T) 
 
 			tr.HandleSessionInfoUpdate(t.Context(), "c1", contextUsageInfo(t, key, 42.5), FrameAttribution{})
 
-			c, ok := store.Get(t.Context(), "c1")
+			c, ok, _ := store.Lookup(t.Context(), "c1")
 			if !ok {
 				t.Fatal("chat c1 missing after session_info_update")
 			}
@@ -552,7 +552,7 @@ func chatOnSession(t *testing.T, seed func(*marotte.Chat)) (*Translator, *testsu
 
 func creditsOfChat(t *testing.T, store *testsupport.InMemoryChatStore) marotte.Usage {
 	t.Helper()
-	c, ok := store.Get(t.Context(), "c1")
+	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat c1 missing")
 	}
@@ -653,7 +653,7 @@ func TestPersistTurnSummary_ZeroElapsedKeepsThePreviousDuration(t *testing.T) {
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", turnSummaryInfo(t, 1200, credit), FrameAttribution{})
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", turnSummaryInfo(t, 0, credit), FrameAttribution{})
 
-	c, ok := store.Get(t.Context(), "c1")
+	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat c1 missing after session_info_update")
 	}
@@ -670,7 +670,7 @@ func TestPersistTurnSummary_AZeroCreditTurnLeavesTheFigureAtZero(t *testing.T) {
 	tr.HandleSessionInfoUpdate(t.Context(), "c1",
 		turnSummaryInfo(t, 1200, []map[string]any{{"unit": "credit", "usage": 0.0}}), FrameAttribution{})
 
-	c, ok := store.Get(t.Context(), "c1")
+	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat c1 missing after session_info_update")
 	}
@@ -693,7 +693,7 @@ func TestHandleConfigOptionUpdate_EffortOnlyFrameKeepsTheModelCatalog(t *testing
 		{"value": "high", "name": "High"},
 	}), FrameAttribution{})
 
-	c, ok := store.Get(t.Context(), "c1")
+	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat c1 missing after config_option_update")
 	}
@@ -814,7 +814,7 @@ func TestHandleConfigOptionUpdate_RefreshesTheEntitlementSet(t *testing.T) {
 		{"value": "new-d", "name": "New D"},
 	}), FrameAttribution{})
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if !slices.Equal(c.ServedModelIDs, []string{"new-a", "new-b", "new-c", "new-d"}) {
 		t.Errorf("ServedModelIDs = %v, want refreshed four-model set", c.ServedModelIDs)
 	}
@@ -827,7 +827,7 @@ func TestHandleConfigOptionUpdate_AColdCatalogPinChangesNothing(t *testing.T) {
 	deps, _, store := depsWithStore(t, "c1")
 	tr := New(rolesOf(deps))
 	tr.HandleConfigOptionUpdate(t.Context(), "c1", configModelAndEffortUpdate(t, "model-a", "high"), FrameAttribution{})
-	before, _ := store.Get(t.Context(), "c1")
+	before, _, _ := store.Lookup(t.Context(), "c1")
 
 	tr.HandleConfigOptionUpdate(t.Context(), "c1", mustJSON(t, map[string]any{
 		"configOptions": []map[string]any{
@@ -836,7 +836,7 @@ func TestHandleConfigOptionUpdate_AColdCatalogPinChangesNothing(t *testing.T) {
 		},
 	}), FrameAttribution{})
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if !slices.Equal(c.ServedModelIDs, []string{"model-a", "model-d"}) {
 		t.Errorf("ServedModelIDs = %v, want [model-a model-d] kept", c.ServedModelIDs)
 	}
@@ -858,7 +858,7 @@ func TestHandleConfigOptionUpdate_KeepsEndOfLifeIDsInTheServedSet(t *testing.T) 
 		{"value": "new", "name": "New"},
 	}), FrameAttribution{})
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if !slices.Equal(c.ServedModelIDs, []string{"old", "new"}) {
 		t.Errorf("ServedModelIDs = %v, want [old new]", c.ServedModelIDs)
 	}
@@ -903,7 +903,7 @@ func TestHandleConfigOptionUpdate_AStepsFrameRefreshesTheCatalogAndWritesNoSessi
 	} {
 		tr.HandleConfigOptionUpdate(t.Context(), "c1", configModelAndEffortUpdate(t, "model-d", "high"), attr)
 
-		c, _ := store.Get(t.Context(), "c1")
+		c, _, _ := store.Lookup(t.Context(), "c1")
 		if c.Model != "model-a" {
 			t.Errorf("attr %+v: Model = %q, want model-a (a foreign session's current model stays off the chat)", attr, c.Model)
 		}
@@ -923,7 +923,7 @@ func TestHandleConfigOptionUpdate_AStepsFrameRefreshesTheCatalogAndWritesNoSessi
 
 	tr.HandleConfigOptionUpdate(t.Context(), "c1", configModelAndEffortUpdate(t, "model-d", "high"), FrameAttribution{})
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.Model != "model-d" {
 		t.Errorf("own frame: Model = %q, want model-d", c.Model)
 	}
@@ -970,7 +970,7 @@ func TestHandleConfigOptionUpdate_AnUnsolicitedRepinIsRecorded(t *testing.T) {
 
 	tr.HandleConfigOptionUpdate(t.Context(), "c1", configModelOffering(t, "model-d", "model-d", marotte.ModelAuto), FrameAttribution{})
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.Model != "model-d" {
 		t.Errorf("Model = %q, want model-d", c.Model)
 	}
@@ -1012,7 +1012,7 @@ func TestHandleConfigOptionUpdate_AdoptsTheRunningLevelWhenTheRecordHoldsNone(t 
 
 			tr.HandleConfigOptionUpdate(t.Context(), "c1", raw, FrameAttribution{})
 
-			if c, _ := store.Get(t.Context(), "c1"); c.Effort != test.want {
+			if c, _, _ := store.Lookup(t.Context(), "c1"); c.Effort != test.want {
 				t.Errorf("Effort = %q, want %q", c.Effort, test.want)
 			}
 		})
@@ -1037,7 +1037,7 @@ func TestHandleConfigOptionUpdate_AMoveWhileTheOldModelIsOfferedNamesNoCause(t *
 	if !slices.Equal(got, want) {
 		t.Errorf("model_switched entries = %+v, want %+v", got, want)
 	}
-	if c, _ := store.Get(t.Context(), "c1"); c.Effort != "" {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Effort != "" {
 		t.Errorf("Effort = %q, want empty (the tier was chosen for model-a)", c.Effort)
 	}
 }
@@ -1096,7 +1096,7 @@ func TestHandleConfigOptionUpdate_RecordsNoRepinWhenTheMoveIsNotKASs(t *testing.
 			if got := modelSwitchesOf(t, deps.between["c1"]); len(got) != 0 {
 				t.Errorf("model_switched entries = %+v, want none", got)
 			}
-			c, _ := store.Get(t.Context(), "c1")
+			c, _, _ := store.Lookup(t.Context(), "c1")
 			if c.Effort != "max" {
 				t.Errorf("Effort = %q, want max (no repin, so the tier stands)", c.Effort)
 			}
@@ -1191,7 +1191,7 @@ func TestHandleConfigOptionUpdate_ReportedEffortIsTheNamedModels(t *testing.T) {
 
 			tr.HandleConfigOptionUpdate(t.Context(), "c1", tc.frame(t), FrameAttribution{})
 
-			c, _ := store.Get(t.Context(), "c1")
+			c, _, _ := store.Lookup(t.Context(), "c1")
 			if c.EffortActive != tc.wantActive || len(c.EffortLevels) != tc.wantLevels {
 				t.Errorf("{EffortActive %q, EffortLevels %v}, want {%q, %d tiers}",
 					c.EffortActive, c.EffortLevels, tc.wantActive, tc.wantLevels)

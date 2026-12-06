@@ -742,6 +742,30 @@ describe("the # context menu", () => {
     expect(kiroDocsCalls()).toBe(2);
   });
 
+  it("asks for the docs again at the next menu open after a truncated list", async () => {
+    const go = { category: "steering", name: "Go", path: "workspace/.kiro/steering/go.md" };
+    const ts = { category: "steering", name: "TS", path: "workspace/repo/.kiro/steering/ts.md" };
+    mockApiGetTyped.mockImplementation((path: string) =>
+      Promise.resolve(path === "/api/workspace/kiro-docs" ? { docs: [go], truncated: true } : null),
+    );
+    type("#steering:");
+    await vi.waitFor(() => {
+      expect(rowNames()).toEqual(["Go"]);
+    });
+    press("Escape");
+    expect(menu.hidden).toBe(true);
+    mockApiGetTyped.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/api/workspace/kiro-docs" ? { docs: [go, ts], truncated: false } : null,
+      ),
+    );
+    type("#steering:");
+    await vi.waitFor(() => {
+      expect(rowNames()).toEqual(["Go", "TS"]);
+    });
+    expect(kiroDocsCalls()).toBe(2);
+  });
+
   it("offers a retry when the file search fails", async () => {
     type("#file:a.go");
     await vi.waitFor(() => {

@@ -51,8 +51,8 @@ func TestControlHandler_AnAnswerThatCouldNotBeReadIsNotARefusal(t *testing.T) {
 	}
 }
 
-// An inspect answer that arrived unread says nothing about whether the run exists: 502, never the 404 a client
-// treats as final. Only KAS's own refusal is the engine saying it has no such run.
+// An inspect answer that arrived unread, or any refusal but KAS's complete WorkflowNotFoundError, says nothing about
+// whether the run exists: 502, never the 404 a client treats as final.
 func TestWriteInspectErr_AnAnswerThatCouldNotBeReadIsNotRunNotFound(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -61,10 +61,10 @@ func TestWriteInspectErr_AnAnswerThatCouldNotBeReadIsNotRunNotFound(t *testing.T
 	}{
 		"an undecoded answer":            {undecodedReply(), http.StatusBadGateway},
 		"an oversize answer":             {&marotte.TransportError{Err: marotte.ErrFrameTooLarge}, http.StatusBadGateway},
-		"a parse error KAS itself sends": {&marotte.RPCError{Code: marotte.RPCCodeParseError, Message: "Parse error"}, http.StatusNotFound},
+		"a parse error KAS itself sends": {&marotte.RPCError{Code: marotte.RPCCodeParseError, Message: "Parse error"}, http.StatusBadGateway},
+		"an incomplete search":           {incompleteNotFoundErr(), http.StatusBadGateway},
 		"KAS has no such run": {
-			&marotte.RPCError{Code: -32602, Message: "Workflow not found", Data: json.RawMessage(`{"errorType":"WorkflowNotFoundError"}`)},
-			http.StatusNotFound,
+			workflowNotFoundErr(), http.StatusNotFound,
 		},
 	}
 	for name, c := range cases {

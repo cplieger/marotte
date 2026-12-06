@@ -606,6 +606,28 @@ func TestFailureKind_ASiblingClassCarriesNoKind(t *testing.T) {
 	}
 }
 
+// A prompt the workspace's UserPromptSubmit hook blocked (KAS 3.8.0's UserPromptBlockedError) is the user's own
+// configuration refusing it: graded apart from a fault, never resent, and handed back to the composer by its kind.
+func TestHookBlockedPromptIsItsOwnNonRetryableFailure(t *testing.T) {
+	err := rpcErr(t, kasServerError, "A UserPromptSubmit hook blocked this prompt. See the hook output for details.",
+		rpcerr.Mapped{ErrorType: "UserPromptBlockedError", RetryErrorType: "CLIENT_ERROR"})
+
+	if got := classifyPromptFailure(err); got != classHookBlocked {
+		t.Errorf("classifyPromptFailure(UserPromptBlockedError) = %s, want %s", got, classHookBlocked)
+	}
+	if retriesFor(err) {
+		t.Error("a hook's block is retryable, want it sent once: the same text meets the same hook")
+	}
+	stop, reason, kind := promptFailureAccount(t.Context(), err, false)
+	if stop != marotte.StopReasonInterrupted || kind != marotte.FailureKindPromptBlocked {
+		t.Errorf("promptFailureAccount stop, kind = %q, %q; want %q, %q",
+			stop, kind, marotte.StopReasonInterrupted, marotte.FailureKindPromptBlocked)
+	}
+	if !strings.Contains(reason, "Hook fired card") {
+		t.Errorf("reason = %q, want it to say where the hook's output is", reason)
+	}
+}
+
 // TestPromptFailureReason_SanitizesUpstreamText: a mapped error's reason is composed from upstream
 // text, so it is sanitized.
 func TestPromptFailureReason_SanitizesUpstreamText(t *testing.T) {

@@ -2,7 +2,6 @@ package push
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"net/http"
 
 	"github.com/cplieger/go/httpserver"
@@ -30,9 +29,8 @@ func (s *Service) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.RequireMethod(w, r, http.MethodPost) {
 		return
 	}
-	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
 	var sub marotte.PushSubscription
-	if err := json.NewDecoder(r.Body).Decode(&sub); err != nil || sub.Endpoint == "" {
+	if err := httpserver.DecodeJSONInto(w, r, &sub, httpserver.MaxJSONBody); err != nil || sub.Endpoint == "" {
 		httpreply.BadRequest(w, "invalid subscription")
 		return
 	}
@@ -62,11 +60,10 @@ func (s *Service) handleUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.RequireMethod(w, r, http.MethodPost) {
 		return
 	}
-	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
 	var body struct {
 		Endpoint string `json:"endpoint"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Endpoint == "" {
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil || body.Endpoint == "" {
 		httpreply.BadRequest(w, "invalid endpoint")
 		return
 	}

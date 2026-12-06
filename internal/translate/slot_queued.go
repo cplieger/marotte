@@ -61,7 +61,7 @@ func (t *Translator) handleSlotQueued(ctx context.Context, chatID marotte.ChatID
 	}
 	holder := "another kiro-cli session"
 	if c, ok := t.sessions.ChatForACPSession(active); ok && c != chatID {
-		if h, ok := t.chats.Get(ctx, c); ok && h.Name != "" {
+		if h, ok := t.header(ctx, c, "slot wait holder"); ok && h.Name != "" {
 			holder = `"` + displayText(h.Name) + `"`
 		}
 	}
@@ -72,7 +72,7 @@ func (t *Translator) handleSlotQueued(ctx context.Context, chatID marotte.ChatID
 		Level:   marotte.NoticeInfo,
 		Message: "Waiting for " + holder + " to finish: kiro-cli runs one turn of this kind at a time, so this turn starts when that one ends.",
 	}
-	if c, ok := t.chats.Get(ctx, chatID); ok {
+	if c, ok := t.header(ctx, chatID, "slot wait notice"); ok {
 		n.ChatName = c.Name
 	}
 	t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventSystemNotice, chatID, n))

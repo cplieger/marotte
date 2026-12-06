@@ -378,7 +378,7 @@ func TestCmdPrompt_A409WritesNothing(t *testing.T) {
 			if se.reason != tc.wantReason {
 				t.Errorf("reason = %q, want %q", se.reason, tc.wantReason)
 			}
-			c, ok := store.Get(t.Context(), "c1")
+			c, ok, _ := store.Lookup(t.Context(), "c1")
 			if !ok {
 				t.Fatal("chat vanished")
 			}

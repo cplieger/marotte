@@ -62,7 +62,7 @@ func writeUnterminatedLog(rt *rapid.T, ctx context.Context, root string, h Entry
 		rt.Fatalf("open entry log: %v", err)
 	}
 	defer func() { _ = lg.Close() }()
-	if err := h.write(ctx, &marotte.Chat{ID: "c-abcdef01", Model: "model-a"}); err != nil {
+	if err := h.write(ctx, &marotte.Chat{ID: filepath.Base(root), Model: "model-a"}); err != nil {
 		rt.Fatalf("write header: %v", err)
 	}
 

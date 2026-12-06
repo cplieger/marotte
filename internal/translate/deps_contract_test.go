@@ -18,10 +18,10 @@ func TestStubDeps_Contract(t *testing.T) {
 	ctx := t.Context()
 
 	// Roles holds each interface directly; assert the methods WORK.
-	if _, ok := d.Get(ctx, "no-such-chat"); ok {
+	if _, ok, _ := d.Lookup(ctx, "no-such-chat"); ok {
 		t.Error("Get on the nop store reported found")
 	}
-	if d.TurnFoldTarget(ctx, "c1") == nil {
+	if d.TurnFoldTarget(ctx, "c1", "") == nil {
 		t.Error("TurnFoldTarget returned nil")
 	}
 	if _, ok := d.OwnTurn("no-such-chat"); ok {
@@ -47,7 +47,7 @@ func TestBaseDeps_FullContract(t *testing.T) {
 		if _, err := d.Mutate(ctx, "c1", func(*marotte.Chat, bool) bool { return true }); err != nil {
 			t.Errorf("Mutate on the nop store returned %v, want nil", err)
 		}
-		if _, ok := d.Get(ctx, "c1"); ok {
+		if _, ok, _ := d.Lookup(ctx, "c1"); ok {
 			t.Error("Get on the nop store reported found")
 		}
 		if prompts, err := d.PromptTexts(ctx, "c1"); err != nil || len(prompts) != 0 {
@@ -83,14 +83,14 @@ func TestBaseDeps_FullContract(t *testing.T) {
 	})
 
 	t.Run("turn_and_line_methods_work", func(t *testing.T) {
-		if d.TurnFoldTarget(ctx, "c1") == nil {
+		if d.TurnFoldTarget(ctx, "c1", "") == nil {
 			t.Error("TurnFoldTarget returned nil")
 		}
 		d.RecordFromDiffs("c1", nil, 0, "")
 	})
 
 	t.Run("HookTrigger_misses", func(t *testing.T) {
-		if trigger, ok := d.HookTrigger("h1"); ok {
+		if trigger, ok := d.HookTrigger(HookOperation{SessionID: "s1", HookID: "h1", OperationID: "op-1"}); ok {
 			t.Errorf("HookTrigger = %q, want a miss", trigger)
 		}
 	})

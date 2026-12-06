@@ -275,7 +275,7 @@ func TestTranslateV3_SummarizationSuccessPersistsEvent(t *testing.T) {
 	if c.Summary != summary {
 		t.Errorf("summary = %q, want %q", c.Summary, summary)
 	}
-	chat, _ := cs.Get(t.Context(), "c1")
+	chat, _, _ := cs.Lookup(t.Context(), "c1")
 	if chat.CompactionWatermark != compaction.ID {
 		t.Errorf("watermark = %q, want the compaction entry's id %q", chat.CompactionWatermark, compaction.ID)
 	}
@@ -298,7 +298,7 @@ func TestTranslateV3_UsageUpdatePersistsContextPct(t *testing.T) {
 	}
 	h.translateACPEvent("c1", h.originOf("c1"), msg)
 
-	chat, _ := cs.Get(t.Context(), "c1")
+	chat, _, _ := cs.Lookup(t.Context(), "c1")
 	if p := chat.Usage.ContextPct; p == nil || *p != 25 {
 		t.Errorf("context_pct = %v, want 25", p)
 	}
@@ -322,7 +322,7 @@ func TestTranslateInitErrors_AgentNotFoundPersistsFallback(t *testing.T) {
 	}
 	h.translateACPEvent("c1", h.originOf("c1"), msg)
 
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.CurrentModeID != "vibe" {
 		t.Errorf("current_mode_id = %q, want vibe", c.CurrentModeID)
 	}

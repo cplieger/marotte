@@ -93,7 +93,7 @@ func compactionToasts(t *testing.T, h *Runtime) []string {
 // compactingShown is the chat header's Compacting, which every header a page takes carries.
 func compactingShown(t *testing.T, cs *testChatStore) bool {
 	t.Helper()
-	c, ok := cs.Get(t.Context(), "c1")
+	c, ok, _ := cs.Lookup(t.Context(), "c1")
 	return ok && c.Header().Compacting
 }
 
@@ -443,7 +443,7 @@ func TestCompaction_MarotteStartsNone(t *testing.T) {
 		br.deliver(agentToolCallMsg())
 		br.deliver(modelReadingMsg(96))
 		waitFor(t, func() bool {
-			c, _ := cs.Get(context.Background(), "c1")
+			c, _, _ := cs.Lookup(context.Background(), "c1")
 			return c != nil && c.Usage.ContextPct != nil && *c.Usage.ContextPct == 96
 		})
 		open(0)

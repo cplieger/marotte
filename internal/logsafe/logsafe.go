@@ -10,6 +10,8 @@ package logsafe
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"regexp"
 	"strings"
 
@@ -181,6 +183,10 @@ func redactJSON(doc string) (string, bool) {
 	dec.UseNumber()
 	var edits []jsonEdit
 	if redactJSONValue(dec, doc, &edits) != nil {
+		return "", false
+	}
+	// Data after the value is not one JSON document: the text rule reads it.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return "", false
 	}
 	var b strings.Builder

@@ -41,9 +41,16 @@ type replay struct {
 	underLifecycle func(ctx context.Context, chatID marotte.ChatID, fn func() error) error
 	// broadcast publishes the replacement announcement.
 	broadcast func(context.Context, marotte.ServerEvent)
+	// hookTriggers names a replayed hook card's trigger (Runtime.hookTriggers).
+	hookTriggers hookTriggerNamer
 	// workDir is the root projected diff paths are relative to; a value because projection tests carry no lifetime.
 	workDir string
 	projMu  sync.Mutex
+}
+
+// hookTriggerNamer answers the trigger a live hook operation was named under (hookTriggers.ObservedHookTrigger).
+type hookTriggerNamer interface {
+	ObservedHookTrigger(operationID string) (trigger string, ok bool)
 }
 
 // loadProjection is one in-flight session/load transcript. Guarded by Runtime.projMu.
@@ -84,7 +91,7 @@ func (rp *replay) OpenReplayProjection(ctx context.Context, chatID marotte.ChatI
 		}
 	}
 	rp.projections[chatID] = &loadProjection{
-		proj:      translate.NewEntryProjection(newMessageID, rp.workDir),
+		proj:      translate.NewEntryProjection(newMessageID, rp.workDir).ForChat().WithHookTriggers(rp.hookTriggers),
 		sessionID: sessionID,
 		snapshot:  snapshot,
 		settled:   settled,
@@ -109,11 +116,12 @@ func (rp *replay) DiscardReplayProjection(chatID marotte.ChatID) {
 	}
 }
 
-func (rp *replay) ingestReplayFrame(chatID marotte.ChatID, kind marotte.ACPUpdateKind, raw json.RawMessage) bool {
+// ingestReplayFrame folds a replay frame into chatID's open load when the frame is that load's session's.
+func (rp *replay) ingestReplayFrame(chatID marotte.ChatID, sessionID string, kind marotte.ACPUpdateKind, raw json.RawMessage) bool {
 	rp.projMu.Lock()
 	defer rp.projMu.Unlock()
 	lp := rp.projections[chatID]
-	if lp == nil {
+	if lp == nil || lp.sessionID != sessionID {
 		return false
 	}
 	lp.proj.Ingest(kind, raw)

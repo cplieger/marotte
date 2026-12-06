@@ -4,19 +4,18 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { FRAME_BUDGET_MS } from "./__test-helpers__/frame-budget.js";
 import type { TurnState } from "./types.js";
 import type { Entry } from "./wire/types.gen.js";
-import type * as Confirm from "./confirm.js";
-import { confirmText } from "./__test-helpers__/confirm-text.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import type * as Toast from "./toast.js";
 import type * as StoreLoad from "./store-load.js";
+import type * as RewindConfirm from "./rewind-confirm.js";
 
 const mocks = vi.hoisted(() => ({
-  confirm: vi.fn((_q: Confirm.Confirmation) => Promise.resolve(true)),
+  confirm: vi.fn((_anchor: HTMLElement, _returnTo?: HTMLElement) => Promise.resolve(true)),
 }));
 
-vi.mock("./confirm.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof Confirm>()),
-  confirm: mocks.confirm,
+vi.mock("./rewind-confirm.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof RewindConfirm>()),
+  confirmRewind: mocks.confirm,
 }));
 vi.mock("./toast.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Toast>()),
@@ -301,62 +300,28 @@ describe("a rewind that does not happen prefills nothing", () => {
 });
 
 describe("the rewind confirm", () => {
-  it("says the prompt's text comes back and its attachments do not, and never asks for a retype", async () => {
+  it("opens on the clicked Rewind, focus going back to it", async () => {
     await paintChat(3);
     mocks.confirm.mockResolvedValue(false);
     await rewindFirstTurn();
 
-    const text = confirmText(mocks.confirm.mock.calls[0]?.[0]);
-    expect(text).toMatch(/prompt's text comes back/);
-    expect(text).toMatch(/Attachments are not restored/);
-    expect(text).not.toMatch(/retype/);
-    expect(text).toMatch(/This cannot be undone/);
+    expect(mocks.confirm.mock.calls[0]).toEqual([rewindButtonOf(cards()[0]), undefined]);
   });
 
-  it("asks a destructive question with a Rewind button", async () => {
-    await paintChat(3);
+  it("from `rewindLatestTurn` opens on the newest prompt's Rewind, focus going back to the composer", async () => {
+    const chatID = await paintChat(3);
     mocks.confirm.mockResolvedValue(false);
-    await rewindFirstTurn();
+    expect(await messages.rewindLatestTurn(chatID)).toBe(true);
 
-    const q = mocks.confirm.mock.calls[0]?.[0];
-    expect([q?.title, q?.confirmLabel, q?.variant]).toEqual([
-      "Rewind to this turn?",
-      "Rewind",
-      "destructive",
-    ]);
+    expect(mocks.confirm.mock.calls[0]).toEqual([rewindButtonOf(cards()[1]), composer()]);
   });
 
-  // Rewinding from the first card targets turn 2, so a chat of N turns drops N - 2 later ones.
-  it.each([
-    [2, "Removes this prompt and its reply."],
-    [3, "Removes this prompt, its reply and the turn after it."],
-    [4, "Removes this prompt, its reply and the 2 later turns."],
-  ])("counts the later turns it removes in a chat of %i", async (count, removes) => {
-    await paintChat(count);
+  it("from `rewindLatestTurn` opens on the composer when the newest prompt is the first", async () => {
+    const chatID = await paintChat(1);
     mocks.confirm.mockResolvedValue(false);
-    await rewindFirstTurn();
+    expect(await messages.rewindLatestTurn(chatID)).toBe(true);
 
-    expect(mocks.confirm.mock.calls[0]?.[0].body?.split("\n")).toContain(removes);
-  });
-
-  it.each([
-    ["no tool call", [], undefined],
-    ["one call on one file", [["/w/src/a.ts"]], "Undoes 1 tool call, touching 1 file: a.ts."],
-    [
-      "calls on five files, listing four",
-      [
-        ["/w/a.ts", "/w/b.ts"],
-        ["/w/c.ts", "/w/d.ts", "/w/e.ts"],
-      ],
-      "Undoes 2 tool calls, touching 5 files: a.ts, b.ts, c.ts, d.ts, \u2026",
-    ],
-  ] as const)("states the work it undoes for %s", async (_, calls, undoes) => {
-    await paintChat(2, calls);
-    mocks.confirm.mockResolvedValue(false);
-    await rewindFirstTurn();
-
-    const lines = mocks.confirm.mock.calls[0]?.[0].body?.split("\n") ?? [];
-    expect(lines.find((l) => l.startsWith("Undoes"))).toBe(undoes);
+    expect(mocks.confirm.mock.calls[0]).toEqual([composer(), composer()]);
   });
 });
 
@@ -538,7 +503,7 @@ describe("a rewind in flight", () => {
           decideFirst = resolve;
         }),
     );
-    // The dialog layer settles the outgoing question with its cancel value when a new one opens.
+    // confirmRewind settles the open ask with false when another opens.
     mocks.confirm.mockImplementationOnce(() => {
       decideFirst(false);
       return Promise.resolve(true);

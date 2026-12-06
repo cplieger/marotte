@@ -14,12 +14,12 @@ import (
 const recentExpiryRetry = time.Minute
 
 // recentFacts reads what each chat's Recently closed entry carries from its record, since the tab store cannot read
-// records; a record Get cannot load gives an empty name. Caller holds mu, so no rename lands between read and close.
+// records; a record Lookup cannot load gives an empty name. Caller holds mu, so no rename lands between read and close.
 func (m *Membership) recentFacts(ctx context.Context, chats []marotte.ChatID) map[string]tabs.RecentFacts {
 	facts := make(map[string]tabs.RecentFacts, len(chats))
 	for _, id := range chats {
 		var f tabs.RecentFacts
-		if c, ok := m.chats.Get(ctx, id); ok {
+		if c, ok, err := m.chats.Lookup(ctx, id); err == nil && ok {
 			f.Name, f.Bot = c.Name, c.Bot != nil
 		}
 		facts[string(id)] = f

@@ -164,7 +164,7 @@ func TestTurnModel_SwitchBeforeTheFirstFrameKeepsTheDispatchedModel(t *testing.T
 	}); rec.Code != http.StatusOK {
 		t.Fatalf("switch_model = %d, body %s", rec.Code, rec.Body.String())
 	}
-	if c, _ := cs.Get(t.Context(), "c1"); c.PendingModel != "model-a-4" || c.Model != "model-b-4" {
+	if c, _, _ := cs.Lookup(t.Context(), "c1"); c.PendingModel != "model-a-4" || c.Model != "model-b-4" {
 		t.Fatalf("setup: chat = {Model %q, PendingModel %q}, want the pick parked as pending over the dispatched model",
 			c.Model, c.PendingModel)
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/kascap"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/rpcerr"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -178,6 +179,8 @@ var stepRefusalText = map[marotte.RunStepMessageRefusal]string{
 	marotte.RunStepWaitsOnRun: "Mark step done ends this step now; its lane moves on when the run's other steps finish, " +
 		"or at once if you pause and resume the run, which interrupts them",
 	marotte.RunStepFull: "too many unread messages are waiting for this step",
+	marotte.RunStepHookBlocked: "a UserPromptSubmit hook in this workspace blocked this message; " +
+		"its output is on the step's Hook fired card",
 }
 
 func stepRefusal(r marotte.RunStepMessageRefusal) error {
@@ -418,6 +421,9 @@ func (rs *Runs) sendStepWords(ctx context.Context, host *drivenHost, at stepAddr
 	got := verdictOf(err)
 	if got == kasRefused {
 		place.withdraw(rs)
+		if m, ok := rpcerr.MappedOf(err); ok && m.ErrorType == rpcerr.UserPromptBlockedError {
+			return got, stepRefusal(marotte.RunStepHookBlocked)
+		}
 		return got, err
 	}
 	// A fresh budget, as Resume gives.

@@ -44,7 +44,7 @@ func rowsAfterRestart(t *testing.T, cs *testChatStore) []marotte.RunEntry {
 	if _, err := next.All(t.Context(), "c1"); err != nil {
 		t.Fatalf("the next process's first open: %v", err)
 	}
-	c, ok := next.Get(t.Context(), "c1")
+	c, ok, _ := next.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("the next process finds no chat")
 	}

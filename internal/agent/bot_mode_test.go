@@ -100,7 +100,7 @@ func setModeParams(b *fakeBridge) []any {
 
 func modeOf(t *testing.T, cs *testChatStore, chatID marotte.ChatID) string {
 	t.Helper()
-	c, ok := cs.Get(t.Context(), chatID)
+	c, ok, _ := cs.Lookup(t.Context(), chatID)
 	if !ok {
 		t.Fatalf("chat %s is gone", chatID)
 	}

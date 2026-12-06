@@ -190,8 +190,8 @@ func (d *baseDeps) Broadcast(ctx context.Context, evt marotte.ServerEvent) {
 	}
 }
 
-func (d *baseDeps) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
-	return d.store.Get(ctx, id)
+func (d *baseDeps) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
+	return d.store.Lookup(ctx, id)
 }
 
 func (d *baseDeps) Mutate(ctx context.Context, id marotte.ChatID, fn func(*marotte.Chat, bool) bool) (string, error) {
@@ -284,7 +284,7 @@ func (d *baseDeps) OwnTurn(chatID marotte.ChatID) (*turnlog.Turn, bool) {
 	return t, t != nil && !d.turns.closed(t)
 }
 
-func (d *baseDeps) TurnFoldTarget(_ context.Context, chatID marotte.ChatID) *turnlog.Turn {
+func (d *baseDeps) TurnFoldTarget(_ context.Context, chatID marotte.ChatID, _ string) *turnlog.Turn {
 	d.folds = append(d.folds, foldRecord{chat: chatID})
 	return d.turns.chatTurn(chatID)
 }
@@ -830,7 +830,7 @@ func (d *baseDeps) NoticeTarget(_ context.Context, chatID marotte.ChatID, runID 
 func (d *baseDeps) Notify(_ context.Context, _ marotte.ChatID, n *marotte.NotificationPayload) {
 	d.notices = append(d.notices, *n)
 }
-func (*baseDeps) HookTrigger(string) (string, bool) { return "", false }
+func (*baseDeps) HookTrigger(HookOperation) (string, bool) { return "", false }
 
 // SetModels stands in for the workspace catalog holder, recording what the
 // translator published so a test can assert on the list without an agent

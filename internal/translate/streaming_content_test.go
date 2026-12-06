@@ -71,7 +71,7 @@ func TestHandleModeUpdate_CurrentModeIDPersistsAndBroadcasts(t *testing.T) {
 		"currentModeId": "plan",
 	}))
 
-	got, ok := store.Get(t.Context(), chatID)
+	got, ok, _ := store.Lookup(t.Context(), chatID)
 	if !ok {
 		t.Fatal("chat missing after HandleModeUpdate")
 	}

@@ -495,3 +495,34 @@ func TestRunsHealth_AFailedReadServesNoSteps(t *testing.T) {
 		t.Errorf("the run's next = %q, want the unknown run's %q", r.Next, stateNext[workflow.HealthUnknown])
 	}
 }
+
+// A throttled run marotte still resumes stays listed with its state, but no line names it and the summary counts it
+// as recovering, never as needing attention.
+func TestRunsHealth_AThrottledRun(t *testing.T) {
+	t.Parallel()
+	t.Run("alone", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		out := healthRead(t, g.h, "chat="+string(parkChat))
+		if row, ok := runRowOf(out.Runs, branchRun); !ok || row.Health != string(workflow.HealthThrottled) {
+			t.Fatalf("the read lists %+v, want the run throttled", out.Runs)
+		}
+		if len(out.Lines) != 0 || out.Summary != "no run needs attention; 1 run recovers from a rate limit" {
+			t.Errorf("lines %q, summary %q, want no line and the run counted as recovering", out.Lines, out.Summary)
+		}
+	})
+	t.Run("beside a run that needs attention", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		const id = "wf_00000000000000a2"
+		g.launch(t, id, "perf")
+		g.read(t, id, retarget(t, reparkFixture, id))
+		g.throttledBranch(t)
+		out := healthRead(t, g.h, "chat="+string(parkChat))
+		if len(out.Runs) != 2 || len(out.Lines) != 1 || runLineOf(out.Lines, id) == "" {
+			t.Fatalf("runs %+v, lines %q, want both runs and the re-park's line alone", out.Runs, out.Lines)
+		}
+		if out.Summary != "1 of 2 runs needs attention; 1 run recovers from a rate limit" {
+			t.Errorf("summary %q, want one needing attention and one recovering", out.Summary)
+		}
+	})
+}

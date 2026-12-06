@@ -71,8 +71,11 @@ func cmdRewindChat(
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
 
-	chat, ok := chats.Get(ctx, cmd.ChatID)
-	if !ok {
+	chat, found, err := chats.Lookup(ctx, cmd.ChatID)
+	if err != nil {
+		return nil, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+	}
+	if !found {
 		return nil, StatusError(http.StatusNotFound, ErrChatNotFound)
 	}
 	// Held until the record lands: a prompt admitted meanwhile opens a turn, which ends the restore
@@ -283,7 +286,11 @@ func applyEffortPick(
 ) (thinkingOff bool, err error) {
 	// Picking any tier turns thinking back on, the slider's other half of its Off
 	// stop. Before the effort, because KAS caps a high tier while thinking is off.
-	if rec, ok := chats.Get(ctx, chatID); ok && rec.ThinkingIsOff(recorder.ThinkingDefaultOff(rec.Model)) {
+	rec, found, err := chats.Lookup(ctx, chatID)
+	if err != nil {
+		return false, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+	}
+	if found && rec.ThinkingIsOff(recorder.ThinkingDefaultOff(rec.Model)) {
 		thinkingOff = true
 		if err := setThinking(ctx, bridges, chatID, marotte.ThinkingOn); err != nil {
 			return false, err

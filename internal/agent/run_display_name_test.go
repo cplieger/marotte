@@ -95,7 +95,7 @@ func TestLiveRuns_NamesALeasedRunByItsDisplayName(t *testing.T) {
 func TestToWorkflowRuns_NamesARunByItsLabelAndNeverByThePromptRecipe(t *testing.T) {
 	t.Parallel()
 	h := ownedBy(t, map[string][]string{})
-	got := h.runs.toWire(h.claimedSessions(t.Context()), []kasWorkflowRun{
+	got := h.runs.toWire(claimedSessionsOf(t, h), []kasWorkflowRun{
 		{WorkflowID: "wf_labelled", Name: "Fix the run bar", WorkflowName: promptRecipe},
 		{WorkflowID: "wf_unlabelled", Name: promptRecipe, WorkflowName: promptRecipe},
 		{WorkflowID: "wf_recipe", Name: "release-notes", WorkflowName: "release-notes"},

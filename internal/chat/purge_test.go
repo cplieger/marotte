@@ -357,7 +357,7 @@ func TestPurge_TombstonesChatID(t *testing.T) {
 	if !errors.Is(err, ErrTombstoned) {
 		t.Errorf("Mutate(after purge) = %v, want ErrTombstoned", err)
 	}
-	if _, ok := s.Get(t.Context(), "c-purged"); ok {
+	if _, ok, _ := s.Lookup(t.Context(), "c-purged"); ok {
 		t.Error("purged chat was resurrected during the tombstone window")
 	}
 }

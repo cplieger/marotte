@@ -165,7 +165,7 @@ import { compactChat } from "./actions/chat.js";
 import { showLoginModal } from "./modals.js";
 import { apiKeySignsIn, signInMendsFailure } from "./signin-health.js";
 import { CHROME_ATTR } from "./chrome-attr.js";
-import { confirm as confirmDialog, type Confirmation } from "./confirm.js";
+import { confirmRewind } from "./rewind-confirm.js";
 import { setComposerValue } from "./composer-value.js";
 import { chatNotice } from "./notice-subject.js";
 import { registerCleanup } from "./actions/index.js";
@@ -188,7 +188,6 @@ import {
   initTurnActionsBodyProbe,
 } from "./messages-turn-actions.js";
 import { syncCodeReferences } from "./code-refs.js";
-import { truncate } from "./strings.js";
 import { syncRefusal, setRefusalRewindHandler } from "./refusal.js";
 
 // --- Public re-exports ---
@@ -630,8 +629,8 @@ initBlockRenderer({
   liveAnchorChanged: followTargetChanged,
 });
 // The refusal callout's Rewind reuses this module's rewind flow; injected because refusal.ts cannot import this.
-setRefusalRewindHandler((target) => {
-  void handleRewindClick(target).catch((e: unknown) => {
+setRefusalRewindHandler((target, anchor) => {
+  void handleRewindClick(target, anchor).catch((e: unknown) => {
     console.warn("refusal rewind failed", e);
   });
 });
@@ -1605,61 +1604,14 @@ function refreshToolTurn(session: Session, turnID: string | undefined): boolean 
   return refreshMessageCard(t, session.id, turnIsLive(t));
 }
 
-/**
- * The rewind confirmation, the only guard, so it states the losses: the turn and everything after leave, files
- * roll back to KAS's snapshots, and there is no undo.
- */
-function rewindConfirmation(target: EntryPrompt, discarded: readonly Turn[]): Confirmation {
-  const promptRaw = target.text.trim().replace(/\s+/g, " ");
-  const prompt = truncate(promptRaw, 101);
-
-  // Count across every dropped turn: a revert discards all of them.
-  const calls = discarded.flatMap((t) =>
-    t.body.flatMap((e) => {
-      const call = payloadOf(e, "tool_call");
-      return call === undefined ? [] : [call];
-    }),
-  );
-  const files = [
-    ...new Set(
-      calls.flatMap((c) => (c.locations ?? []).map((l) => l.path.split("/").pop() ?? l.path)),
-    ),
-  ];
-  // `discarded` LEADS with the addressed turn, so the later ones are what remains.
-  const later = Math.max(discarded.length - 1, 0);
-  const removes =
-    later === 0
-      ? "Removes this prompt and its reply."
-      : later === 1
-        ? "Removes this prompt, its reply and the turn after it."
-        : `Removes this prompt, its reply and the ${String(later)} later turns.`;
-  const facts = [prompt === "" ? "" : `Prompt: "${prompt}"`, removes];
-  if (calls.length > 0) {
-    const shown =
-      files.length > 4 ? files.slice(0, 4).join(", ") + ", \u2026" : files.join(", ") + ".";
-    facts.push(
-      `Undoes ${String(calls.length)} tool call${calls.length === 1 ? "" : "s"}` +
-        (files.length > 0
-          ? `, touching ${String(files.length)} file${files.length === 1 ? "" : "s"}: ${shown}`
-          : "."),
-    );
-  }
-  return {
-    title: "Rewind to this turn?",
-    body: [
-      facts.filter((f) => f !== "").join("\n"),
-      "Files on disk go back to their state before this turn. This cannot be undone.",
-      "If the message box is empty, the prompt's text comes back to it to edit and send again. Attachments are not restored.",
-    ].join("\n\n"),
-    confirmLabel: "Rewind",
-    variant: "destructive",
-  };
-}
-
 /** Refused mid-turn: KAS throws on a session with a live abortController. `mountRewind` disables the
  *  button; this is the second gate. A revert that lands while its chat is still active puts the prompt's
  *  text (never its attachments) in the composer, unless the composer already holds text, and focuses it. */
-async function handleRewindClick(target: EntryPrompt): Promise<void> {
+async function handleRewindClick(
+  target: EntryPrompt,
+  anchor: HTMLElement,
+  returnTo?: HTMLElement,
+): Promise<void> {
   const session = getPainted();
   if (session === undefined) {
     return;
@@ -1667,7 +1619,7 @@ async function handleRewindClick(target: EntryPrompt): Promise<void> {
   if (sessionBusy(session)) {
     return;
   }
-  // Through the projection: an undrawn turn is not one the reader can be told they are discarding.
+  // Through the projection: an undrawn turn is not one the reader chose to rewind to.
   const turns = projectTurns(session);
   const at = turns.findIndex((t) => t.trigger?.id === target.id);
   if (at < 0) {
@@ -1677,7 +1629,7 @@ async function handleRewindClick(target: EntryPrompt): Promise<void> {
     return;
   }
   const opened = lastPress();
-  const proceed = await confirmDialog(rewindConfirmation(target, turns.slice(at)));
+  const proceed = await confirmRewind(anchor, returnTo);
   if (!proceed) {
     return;
   }
@@ -1715,8 +1667,8 @@ function refuseSecondRewind(chatID: string): boolean {
 }
 
 /**
- * `/rewind`: the newest drawn prompt turn, through the footer's confirm. False when `chatID` is not active or has
- * no such turn.
+ * `/rewind`: the newest drawn prompt turn, through the confirm of the Rewind that targets it, with focus back on the
+ * composer. False when `chatID` is not active or has no such turn.
  */
 export async function rewindLatestTurn(chatID: string): Promise<boolean> {
   const session = getPainted();
@@ -1727,7 +1679,12 @@ export async function rewindLatestTurn(chatID: string): Promise<boolean> {
   for (let i = turns.length - 1; i >= 0; i--) {
     const trigger = turns[i]?.trigger;
     if (trigger !== undefined) {
-      await handleRewindClick(trigger);
+      // A Rewind sits on the turn before its target, so none targets the first prompt: confirm on the composer.
+      const btn = paintRewinds(chatID, trigger.id);
+      if (btn !== undefined) {
+        jumpTo(btn, { block: "nearest" });
+      }
+      await handleRewindClick(trigger, btn ?? $.promptInput, $.promptInput);
       return true;
     }
   }
@@ -3076,8 +3033,9 @@ function mountRewind(card: HTMLElement, t: Turn): void {
     footerActionsSlot(footer).appendChild(btn);
   }
   // Rebound per paint: the target moves as turns are added or removed.
+  const anchor = btn;
   btn.onclick = (): void => {
-    void handleRewindClick(target).catch((e: unknown) => {
+    void handleRewindClick(target, anchor).catch((e: unknown) => {
       console.warn("[messages] rewind failed", e);
     });
   };

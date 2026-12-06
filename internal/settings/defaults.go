@@ -1,5 +1,5 @@
-// Defaults and the known-keys set for marotte's `<configDir>/config.json`. Unknown keys are
-// warned about, never rejected, because a preference file gains keys per release.
+// Defaults and the known-keys set for marotte's `<configDir>/config.json`. A PATCH refuses a key
+// outside KnownKeys; an editor save keeps it and warns.
 
 package settings
 
@@ -163,8 +163,8 @@ func defaultAdditionalDirectories() []string {
 	return []string{}
 }
 
-// KnownKeys is the set of marotte-managed config.json keys; PATCH warns about others but
-// does not reject them. kiro-cli's own settings (cli.json) are not in it. There is no
+// KnownKeys is the set of marotte-managed config.json keys; PATCH refuses others and an editor
+// save warns about them. kiro-cli's own settings (cli.json) are not in it. There is no
 // model_effort key: effort is per chat (Chat.Effort), seeded by kiro-cli's chat.modelDefaults.
 var KnownKeys = map[string]struct{}{
 	KeyAgentIgnoreFiles:         {},
@@ -240,15 +240,21 @@ var OwnerKeys = map[string]struct{}{
 	KeyAdditionalDirectories: {},
 }
 
-// WarnUnknownKeys logs one warning counting the keys in keys outside KnownKeys, never naming one (a key is the
-// writer's own text), and returns them in input order (nil when all are known). source identifies the call site.
-func WarnUnknownKeys(keys []string, source string) []string {
+// UnknownKeys returns the keys outside KnownKeys in input order, nil when all are known.
+func UnknownKeys(keys []string) []string {
 	var unknown []string
 	for _, k := range keys {
 		if _, ok := KnownKeys[k]; !ok {
 			unknown = append(unknown, k)
 		}
 	}
+	return unknown
+}
+
+// WarnUnknownKeys logs one warning counting UnknownKeys(keys), never naming one (a key is the writer's own text),
+// and returns them. source identifies the call site.
+func WarnUnknownKeys(keys []string, source string) []string {
+	unknown := UnknownKeys(keys)
 	if len(unknown) > 0 {
 		slog.Warn("settings: unknown keys in write",
 			"source", source,

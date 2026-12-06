@@ -577,8 +577,8 @@ func TestSettingsGet_ReportsEffortDefaults(t *testing.T) {
 			bytes.NewReader([]byte(`{"effort_defaults":{"model-a":"max"},"last_effort_by_model":{"model-a":"max"}}`)))
 		rec := httptest.NewRecorder()
 		s.handleSettingsWrite(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("PATCH = %d, want 200 (unknown keys are warned and kept): %s", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("PATCH = %d, want 400 (neither is a marotte setting): %s", rec.Code, rec.Body.String())
 		}
 		got := getEffectiveWith(t, dir, withEffortDefaults{levels: levels}).EffortDefaults
 		if !maps.Equal(got, levels) {

@@ -122,8 +122,9 @@ func (s *Store) searchOneChat(ctx context.Context, ce chatEntry, query string, w
 	}
 	c, entries, drawn, err := s.indexedRead(ctx, ce)
 	if err != nil {
-		// Deleted since the listing is a covered skip; anything else is an unread chat the answer must report.
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrChatNotFound) {
+		// Deleted since the listing is a covered skip; anything else, a log fault after the header read included, is an
+		// unread chat the answer must report.
+		if isAbsence(err) {
 			return chatScan{}
 		}
 		slog.Warn("chat search: skipping unreadable chat", "chat_id", ce.id, "error", err)
@@ -162,6 +163,9 @@ func (s *Store) indexedRead(ctx context.Context, ce chatEntry) (c *marotte.Chat,
 	m.Lock()
 	defer m.Unlock()
 	c, err = s.load(ctx, id)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, nil, s.absentErr(id)
+	}
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -180,21 +184,31 @@ func (s *Store) indexedRead(ctx context.Context, ce chatEntry) (c *marotte.Chat,
 	return c, entries, drawn, nil
 }
 
-// chatEntries lists every chat directory (a valid id with chat.json). A failed listing or a dying context cuts it
-// short and sets `truncated`, so SearchAll never claims "in none of your chats" for a scan that read none.
+// chatEntries lists every chat directory (a valid id with chat.json). A failed listing, an unread header or a dying
+// context cuts it short and sets `truncated`, so SearchAll never claims "in none of your chats" for a scan that read
+// none.
 func (s *Store) chatEntries(ctx context.Context) (entries []chatEntry, truncated bool) {
 	des, err := os.ReadDir(s.dir)
 	if err != nil {
 		slog.Error("chat search: unreadable dir", "dir", s.dir, "error", err)
 		return nil, true
 	}
-	dirs, skipped := chatDirs(des, s.dir)
+	dirs, headerless, skipped := chatDirs(des, s.dir)
 	entries = make([]chatEntry, 0, len(dirs))
 	for _, ce := range dirs {
 		if ctx.Err() != nil {
 			return entries, true
 		}
 		entries = append(entries, ce)
+	}
+	for _, ce := range headerless {
+		_, present, err := s.readHeaderLocked(ctx, ce)
+		switch {
+		case err != nil:
+			return entries, true
+		case present:
+			entries = append(entries, ce)
+		}
 	}
 	return entries, len(skipped) > 0
 }

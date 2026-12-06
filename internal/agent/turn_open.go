@@ -118,7 +118,7 @@ func (bc *bridgeCoordinator) openWireTurn(ctx context.Context, chatID marotte.Ch
 		}
 		t = lc.openTurnLocked(chatID, opened, marotte.TurnSourceWireTurnStart, model, log, bracketed, nil)
 		t.askMark = bc.signin.asks.mark()
-		t.acked = true
+		t.acked, t.kasTurn = true, kasTurn
 		created = true
 		bc.writeParkedLocked(ctx, chatID, t, &parked)
 		return nil
@@ -221,7 +221,7 @@ func (bc *bridgeCoordinator) StopCauseAfter(chatID marotte.ChatID, turnID string
 // turnOpenModel reads the model a turn records at open. From the chat record: a resumed session's accessors answer
 // the zero value for fields session/load omitted, often the model.
 func (bc *bridgeCoordinator) turnOpenModel(ctx context.Context, chatID marotte.ChatID) string {
-	ch, ok := bc.chatStore.Get(ctx, chatID)
+	ch, ok := recordOrSkip(ctx, bc.chatStore, chatID, "turn model")
 	if !ok {
 		return ""
 	}

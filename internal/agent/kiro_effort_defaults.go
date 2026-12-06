@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"maps"
 	"path/filepath"
@@ -159,6 +160,10 @@ func decodeEffortEntry(old json.RawMessage) map[string]any {
 	dec := json.NewDecoder(bytes.NewReader(old))
 	dec.UseNumber()
 	if dec.Decode(&entry) != nil || entry == nil {
+		return map[string]any{}
+	}
+	// A second value after the entry makes it unreadable.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return map[string]any{}
 	}
 	return entry

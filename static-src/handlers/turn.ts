@@ -45,15 +45,16 @@ function anotherTurnOpen(chatID: string, closedTurn: string): boolean {
   return false;
 }
 
-/** A typed prompt the server failed on the sign-in before any engine call (its turn has no `turn_bind`) goes back to
- *  its chat's composer through the failed-send path, which keeps a draft typed since. Live frames only, so a reload
- *  never hands it back twice. */
+/** A typed prompt that never ran (its turn has no `turn_bind`) because the sign-in failed or a UserPromptSubmit hook
+ *  blocked it goes back to its chat's composer through the failed-send path, which keeps a draft typed since. Live
+ *  frames only, so a reload never hands it back twice. */
 function giveBackUnsentPrompt(
   chatID: string,
   turnID: string,
   close: EntryTurnClose | undefined,
 ): void {
-  if (!isSignInFailure(close?.failure_kind)) {
+  const kind = close?.failure_kind;
+  if (!isSignInFailure(kind) && kind !== "prompt_blocked") {
     return;
   }
   const state = get(chatID)?.turns.get(turnID);

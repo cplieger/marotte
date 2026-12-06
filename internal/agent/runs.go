@@ -67,7 +67,9 @@ type Runs struct {
 	lifecycle *lifetime
 	// workDir is the root projected diff paths are relative to, a value so step tests need no lifetime.
 	workDir string
-	steers  *stepSteers
+	// hookTriggers names a replayed step hook card's trigger (Runtime.hookTriggers).
+	hookTriggers hookTriggerNamer
+	steers       *stepSteers
 	// asks is the ask core's per-run cells (run_asks.go).
 	asks runAsks
 	// attention is the run-attention ledger (run_attention.go); notifyChat is the notify door it wakes a chat through.
@@ -135,7 +137,6 @@ type Runs struct {
 // runChatReader is the chat store as the run surface uses it: session chains, the chat owning a run's parent session,
 // and the run keep facts.
 type runChatReader interface {
-	Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool)
 	Lookup(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, found bool, err error)
 	// SessionOwners is one fresh owner scan, the attribution every run keep fact and the purge teardown share.
 	SessionOwners(ctx context.Context) chat.OwnerScan

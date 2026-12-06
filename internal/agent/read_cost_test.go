@@ -24,8 +24,8 @@ var readCosts = map[string]testsupport.Cost{
 	"glance read x10":      {Allocs: 384012, Bytes: 43973557},
 	"ask core refresh x1":  {Allocs: 75743, Bytes: 14592688},
 	"ask core refresh x10": {Allocs: 760977, Bytes: 153028912},
-	"session listing x1":   {Allocs: 3047, Bytes: 720140},
-	"session listing x10":  {Allocs: 28448, Bytes: 6571324},
+	"session listing x1":   {Allocs: 1434, Bytes: 364717},
+	"session listing x10":  {Allocs: 13079, Bytes: 3114025},
 }
 
 func holdReadCost(t *testing.T, op string, got testsupport.Cost) {

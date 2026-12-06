@@ -59,13 +59,15 @@ func (f *listFlight) do(scan func() listResult) listResult {
 	return c.r
 }
 
-// List returns every chat's header sorted by UpdatedAt desc. Unreadable headers
-// are logged and skipped: one bad file must not hide the rest.
-// Never nil, so JSON encoders emit `[]` rather than the `null` the wire decoder
-// rejects.
-func (s *Store) List(ctx context.Context) []marotte.ChatHeader {
-	headers, _ := s.listWithCompleteness(ctx)
-	return headers
+// List returns every chat's header sorted by UpdatedAt desc, or errChatsUnread when a chat that exists could not be
+// read: a list missing a chat would read as that chat's deletion. Never nil on success, so JSON encoders emit `[]`
+// rather than the `null` the wire decoder rejects.
+func (s *Store) List(ctx context.Context) ([]marotte.ChatHeader, error) {
+	headers, complete := s.listWithCompleteness(ctx)
+	if !complete {
+		return nil, errChatsUnread
+	}
+	return headers, nil
 }
 
 // listStamped is List plus the `chats` stamp the REST envelope carries. The scan
@@ -73,10 +75,13 @@ func (s *Store) List(ctx context.Context) []marotte.ChatHeader {
 // puts its header in the list and its bump outside the stamp, and the client then
 // holds a list at least as new as its version, which the next digest reads as one
 // spurious changed and never as a false unchanged.
-func (s *Store) listStamped(ctx context.Context) ([]marotte.ChatHeader, *marotte.SubjectStamp) {
+func (s *Store) listStamped(ctx context.Context) ([]marotte.ChatHeader, *marotte.SubjectStamp, error) {
 	version, _ := s.versions.Current(subject.KindChats, "")
-	headers, _ := s.listWithCompleteness(ctx)
-	return headers, s.restStamp(subject.KindChats, "", version)
+	headers, err := s.List(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return headers, s.restStamp(subject.KindChats, "", version), nil
 }
 
 type listResult struct {
@@ -133,8 +138,6 @@ func (s *Store) listOnce(ctx context.Context) ([]marotte.ChatHeader, bool) {
 		return cmp.Compare(b.UpdatedAt, a.UpdatedAt)
 	})
 	if !complete && scan.listed {
-		// Warned here because List drops the flag: downstream a truncated
-		// sidebar is indistinguishable from having fewer chats.
 		slog.Warn("chat list: incomplete scan; some chats that exist were not read",
 			"dir", s.dir, "skipped", len(scan.skipped), "returned", len(headers))
 	}
@@ -168,18 +171,46 @@ func (s *Store) readHeaders(ctx context.Context) headerScan {
 		slog.Error("chat list", "dir", s.dir, "error", err)
 		return headerScan{}
 	}
-	valid, skipped := chatDirs(entries, s.dir)
-	rows, lost := readHeadersParallel(ctx, valid)
-	return headerScan{rows: rows, skipped: append(skipped, lost...), listed: true}
+	valid, headerless, skipped := chatDirs(entries, s.dir)
+	rows, vanished, lost := readHeadersParallel(ctx, valid)
+	skipped = append(skipped, lost...)
+	for _, ce := range append(headerless, vanished...) {
+		row, present, err := s.readHeaderLocked(ctx, ce)
+		switch {
+		case err != nil:
+			slog.Warn("chat list: header unreadable under its lock; scan marked incomplete", "chat_id", ce.id, "error", err)
+			skipped = append(skipped, marotte.ChatID(ce.id))
+		case present:
+			rows = append(rows, row)
+		}
+	}
+	return headerScan{rows: rows, skipped: skipped, listed: true}
 }
 
-// chatDirs filters a listing of the store's directory down to the chat directories:
-// a directory named by a valid chat id that holds a header. A directory with no
-// header is a chat mid-creation or mid-delete and is not listed.
+// readHeaderLocked rereads a header an unlocked read found missing, under the chat's lock: a create holds that lock
+// from its mkdir to its first header rename, so ENOENT is absence only here. present is false with a nil error only
+// for a proven absence.
+func (s *Store) readHeaderLocked(ctx context.Context, ce chatEntry) (scannedRow, bool, error) {
+	m := s.lock(marotte.ChatID(ce.id))
+	m.Lock()
+	defer m.Unlock()
+	c, err := NewEntryHeader(ce.path).Read(ctx)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return scannedRow{}, false, nil
+	case err != nil:
+		return scannedRow{}, false, err
+	}
+	return scannedRow{id: marotte.ChatID(ce.id), header: c.Header()}, true, nil
+}
+
+// chatDirs filters a listing of the store's directory down to the chat directories: a directory named by a valid chat
+// id. valid holds a header; headerless has none at stat time, which is a create or delete in flight until the chat's
+// lock proves it (readHeaderLocked).
 //
 // skipped names every chat whose header exists but could not be stat'ed: that chat is
 // left out, and a caller feeding a delete must not read the listing as whole.
-func chatDirs(entries []os.DirEntry, dir string) (valid []chatEntry, skipped []marotte.ChatID) {
+func chatDirs(entries []os.DirEntry, dir string) (valid, headerless []chatEntry, skipped []marotte.ChatID) {
 	for _, e := range entries {
 		name := e.Name()
 		if !e.IsDir() {
@@ -191,17 +222,19 @@ func chatDirs(entries []os.DirEntry, dir string) (valid []chatEntry, skipped []m
 			continue
 		}
 		path := filepath.Join(dir, name)
-		if _, err := os.Stat(filepath.Join(path, headerFileName)); err != nil {
-			if !errors.Is(err, fs.ErrNotExist) {
-				slog.Warn("chat list: header could not be stat'ed; scan marked incomplete",
-					"chat_id", name, "error", err)
-				skipped = append(skipped, marotte.ChatID(name))
+		if err := headerStat(filepath.Join(path, headerFileName)); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				headerless = append(headerless, chatEntry{id: name, path: path})
+				continue
 			}
+			slog.Warn("chat list: header could not be stat'ed; scan marked incomplete",
+				"chat_id", name, "error", err)
+			skipped = append(skipped, marotte.ChatID(name))
 			continue
 		}
 		valid = append(valid, chatEntry{id: name, path: path})
 	}
-	return valid, skipped
+	return valid, headerless, skipped
 }
 
 // SessionOwners indexes, by session id, the chats whose session chain holds it. Of is the one ownership test: a run's

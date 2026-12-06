@@ -2,6 +2,7 @@ package translate
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
@@ -15,10 +16,11 @@ type turnAccess interface {
 	// that may fold into a turn but must never start one.
 	OwnTurn(chatID marotte.ChatID) (*turnlog.Turn, bool)
 	// TurnFoldTarget returns the chat's own open turn, opening a wire_turn_start
-	// turn when none is open. Nil when the open was refused (a dead ctx, a write
-	// error), and the caller drops the frame. Never called with a step frame: a
-	// step's content is the run log's.
-	TurnFoldTarget(ctx context.Context, chatID marotte.ChatID) *turnlog.Turn
+	// turn under kasTurn (the frame's KAS turn id, "" when it names none) when none
+	// is open. Nil when the open was refused (a dead ctx, a write error), and the
+	// caller drops the frame. Never called with a step frame: a step's content is
+	// the run log's.
+	TurnFoldTarget(ctx context.Context, chatID marotte.ChatID, kasTurn string) *turnlog.Turn
 	// PromptTurn returns the chat's prompt-class turn awaiting or holding its
 	// bracket, the one a turn_bind joins; false when none is open.
 	PromptTurn(chatID marotte.ChatID) (*turnlog.Turn, bool)
@@ -158,8 +160,8 @@ type steerBuffer interface {
 // lands after the frame that caused it, so chat.ErrTombstoned is an expected
 // outcome here.
 type chatRecords interface {
-	// Get returns the chat header at id, or false if it does not exist or could not be read.
-	Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool)
+	// Lookup answers found=false with a nil error only for a missing header; an error is an unread one.
+	Lookup(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, found bool, err error)
 	// Mutate is the header write primitive (chat.Store.Mutate owns what it announces).
 	Mutate(ctx context.Context, id marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error)
 	// PromptTexts is every prompt the chat's log holds, in turn order: what KAS
@@ -210,7 +212,7 @@ type Roles struct {
 	Sessions sessionResolver
 	// Terminals reads an agent terminal's rendered output.
 	Terminals terminalReader
-	// HookTriggers names a hook's trigger by its KAS hook id.
+	// HookTriggers names a live hook operation's trigger.
 	HookTriggers hookTriggers
 	// Catalog is where a live config_option_update's model list lands.
 	Catalog modelCatalog
@@ -270,10 +272,18 @@ type sessionResolver interface {
 	ChatForACPSession(sessionID string) (marotte.ChatID, bool)
 }
 
-// hookTriggers answers a hook's canonical trigger by its KAS hook id. It never blocks: a
-// hook it cannot name yet is a miss.
+// hookTriggers answers a live hook operation's canonical trigger from its session's hook definitions. It never
+// blocks: a hook it cannot name yet is a miss.
 type hookTriggers interface {
-	HookTrigger(hookID string) (trigger string, ok bool)
+	HookTrigger(op HookOperation) (trigger string, ok bool)
+}
+
+// HookOperation is one live hook execution: the session it ran in, the KAS hook id that defines it, and its
+// operation id.
+type HookOperation struct {
+	SessionID   string
+	HookID      string
+	OperationID string
 }
 
 // modelCatalog is the workspace's model vocabulary, which a live config_option_update updates with every advertised
@@ -454,4 +464,17 @@ type turnMetering interface {
 	// StageConversationTurnSummary accumulates a conversation turn's reported
 	// duration, so several frames for one turn sum.
 	StageConversationTurnSummary(ctx context.Context, chatID marotte.ChatID, elapsedMs float64)
+}
+
+// header reads chatID's header for a read that only labels or annotates: an unread header reads as none, logged
+// unless ctx ended.
+func (t *Translator) header(ctx context.Context, chatID marotte.ChatID, op string) (*marotte.Chat, bool) {
+	c, found, err := t.chats.Lookup(ctx, chatID)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn(op+": chat header unreadable, skipped", "chat_id", chatID, "error", err)
+		}
+		return nil, false
+	}
+	return c, found
 }

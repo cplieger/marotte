@@ -126,7 +126,7 @@ func TestOpenBridge_ANewSessionTakesTheOverrideModel(t *testing.T) {
 		t.Errorf("SessionOpts.Model = %q, want %q (override must beat chat.Model)", opts.Model, "model-override")
 	}
 
-	c, _ := cs.Get(ctx, "c1")
+	c, _, _ := cs.Lookup(ctx, "c1")
 	if c.Model != "fake-model" {
 		t.Errorf("persisted chat.Model = %q, want %q (bridge model must be copied into the chat)", c.Model, "fake-model")
 	}
@@ -534,7 +534,7 @@ func TestPersistModelSwitch_RecordsTheSwitchAndClearsThePendingPick(t *testing.T
 		t.Errorf("the log holds %d turn_close, want the finished turn's 1: the switch opened and closed no turn", len(closes))
 	}
 
-	c, ok := cs.Get(ctx, "c1")
+	c, ok, _ := cs.Lookup(ctx, "c1")
 	if !ok {
 		t.Fatal("the chat vanished")
 	}
@@ -643,7 +643,7 @@ func finishedTurn(t *testing.T, h *Runtime, chatID marotte.ChatID) {
 	id, _ := h.stagePromptTurn(t, chatID)
 	endTurn(t, h, chatID, id)
 	joinInflight(h)
-	if c, ok := h.chatStore.Get(t.Context(), chatID); !ok || c.TurnCount != 1 {
+	if c, ok, _ := h.chatStore.Lookup(t.Context(), chatID); !ok || c.TurnCount != 1 {
 		t.Fatalf("after one finished turn the header reads %+v, want turn_count 1", c)
 	}
 }
@@ -672,7 +672,7 @@ func TestPersistSwitches_RecordNothingBeforeTheFirstPrompt(t *testing.T) {
 			if got := logOf(t, cs, "c1"); len(got) != 0 {
 				t.Errorf("log after a %s switch on an unstarted chat = %+v, want no entry", name, got)
 			}
-			if c, _ := cs.Get(t.Context(), "c1"); c.TurnCount != 0 {
+			if c, _, _ := cs.Lookup(t.Context(), "c1"); c.TurnCount != 0 {
 				t.Errorf("turn_count = %d after a %s switch on an unstarted chat, want 0", c.TurnCount, name)
 			}
 		})
@@ -691,7 +691,7 @@ func TestPersistModelSwitch_UnstartedChatTakesThePickOnTheHeader(t *testing.T) {
 
 	h.coord.persistModelSwitch(t.Context(), "c1", &effortDecision{from: "model-a-5", to: "model-b-5"}, 1234)
 
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model != "model-b-5" || c.PendingModel != "" || c.Usage.ContextSize != 1234 {
 		t.Errorf("header = {Model %q, PendingModel %q, ContextSize %d}, want {model-b-5, \"\", 1234}",
 			c.Model, c.PendingModel, c.Usage.ContextSize)
@@ -931,7 +931,7 @@ func TestPersistNewSessionMetadata_ReportsAModeThatWasNotApplied(t *testing.T) {
 			h.coord.persistNewSessionMetadata(t.Context(), "c1", br, firstLevel{})
 
 			// The record always holds the mode the session is really in.
-			c, _ := cs.Get(t.Context(), "c1")
+			c, _, _ := cs.Lookup(t.Context(), "c1")
 			if c.CurrentModeID != tc.actual {
 				t.Errorf("chat.CurrentModeID = %q, want the actual mode %q", c.CurrentModeID, tc.actual)
 			}
@@ -988,7 +988,7 @@ func TestOpenGeneration_ReportsSupervisedThatWasNotApplied(t *testing.T) {
 			}
 
 			// The chat keeps the request: supervised is the safer intent, so the next session door re-asserts.
-			c, _ := cs.Get(t.Context(), "c1")
+			c, _, _ := cs.Lookup(t.Context(), "c1")
 			if c.SupervisedMode != tc.supervised {
 				t.Errorf("chat.SupervisedMode = %v, want the request %v kept for the next session door",
 					c.SupervisedMode, tc.supervised)
@@ -1139,7 +1139,7 @@ func TestTurnFoldTarget_ReadsTheChatOnlyWhenItOpensATurn(t *testing.T) {
 	if first == nil {
 		t.Fatal("TurnFoldTarget opened no turn, so there is no fold path to measure")
 	}
-	before := cs.Gets.Load()
+	before := cs.Lookups.Load()
 
 	for range 20 {
 		if got := h.coord.foldTargetNow(ctx, chatID); got != first {
@@ -1147,7 +1147,7 @@ func TestTurnFoldTarget_ReadsTheChatOnlyWhenItOpensATurn(t *testing.T) {
 		}
 	}
 
-	if got := cs.Gets.Load(); got != before {
+	if got := cs.Lookups.Load(); got != before {
 		t.Errorf("chat reads = %d after 20 folded frames, want %d: the fold path reads the "+
 			"chat header per frame", got-before, 0)
 	}
@@ -1157,7 +1157,7 @@ func TestTurnFoldTarget_ReadsTheChatOnlyWhenItOpensATurn(t *testing.T) {
 func TestOwnTurn_DoesNotOpenATurn(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
-	before := cs.Gets.Load()
+	before := cs.Lookups.Load()
 
 	if log, ok := h.coord.OwnTurn("c1"); ok || log != nil {
 		t.Errorf("OwnTurn(no open turn) = (%v, %t), want (nil, false)", log, ok)
@@ -1165,7 +1165,7 @@ func TestOwnTurn_DoesNotOpenATurn(t *testing.T) {
 	if h.coord.turns.live("c1") {
 		t.Error("OwnTurn opened a turn")
 	}
-	if got := cs.Gets.Load(); got != before {
+	if got := cs.Lookups.Load(); got != before {
 		t.Errorf("chat reads = %d, want %d", got, before)
 	}
 }
@@ -1254,7 +1254,7 @@ func TestOpenBridge_RecordsAWithheldModelAsAnUnavailableSwitch(t *testing.T) {
 	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, want) {
 		t.Errorf("model_switched entries = %+v, want %+v", got, want)
 	}
-	if c, _ := cs.Get(ctx, "c1"); c.Model != "fake-model" || c.Effort != "" {
+	if c, _, _ := cs.Lookup(ctx, "c1"); c.Model != "fake-model" || c.Effort != "" {
 		t.Errorf("header = {Model %q, Effort %q}, want {fake-model, \"\"}", c.Model, c.Effort)
 	}
 }
@@ -1279,7 +1279,7 @@ func TestOpenBridge_RecordsAModelTheLoadDropped(t *testing.T) {
 	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, want) {
 		t.Errorf("model_switched entries = %+v, want %+v", got, want)
 	}
-	if c, _ := cs.Get(ctx, "c1"); c.Model != "fake-model" {
+	if c, _, _ := cs.Lookup(ctx, "c1"); c.Model != "fake-model" {
 		t.Errorf("header Model = %q, want the running model", c.Model)
 	}
 }
@@ -1307,7 +1307,7 @@ func TestLoadUnservedAutoMovesRecord(t *testing.T) {
 			if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, want) {
 				t.Errorf("model_switched entries = %+v, want %+v", got, want)
 			}
-			if c, _ := cs.Get(ctx, "c1"); c.Model != "fake-model" {
+			if c, _, _ := cs.Lookup(ctx, "c1"); c.Model != "fake-model" {
 				t.Errorf("header Model = %q, want the running model", c.Model)
 			}
 		})
@@ -1344,7 +1344,7 @@ func TestOpenBridge_ServedOrFailedOpenRecordsNoUnavailableSwitch(t *testing.T) {
 		if got := switchesOf(t, logOf(t, cs, "c1")); len(got) != 0 {
 			t.Errorf("model_switched entries = %+v, want none", got)
 		}
-		if c, _ := cs.Get(ctx, "c1"); c.Model != "m-gone" || c.Effort != "max" {
+		if c, _, _ := cs.Lookup(ctx, "c1"); c.Model != "m-gone" || c.Effort != "max" {
 			t.Errorf("header = {Model %q, Effort %q}, want {m-gone, max} back for the next session open to withhold and record",
 				c.Model, c.Effort)
 		}
@@ -1376,7 +1376,7 @@ func TestOpenBridge_AnUnservedModelTheSessionRunsKeepsItsSelection(t *testing.T)
 			if got := switchesOf(t, logOf(t, cs, "c1")); len(got) != 0 {
 				t.Errorf("model_switched entries = %+v, want none", got)
 			}
-			if c, _ := cs.Get(ctx, "c1"); c.Model != "m-gone" || c.Effort != "max" {
+			if c, _, _ := cs.Lookup(ctx, "c1"); c.Model != "m-gone" || c.Effort != "max" {
 				t.Errorf("header = {Model %q, Effort %q}, want {m-gone, max}", c.Model, c.Effort)
 			}
 		})
@@ -1440,7 +1440,7 @@ func TestPersistNewSessionMetadata_RenamesASuccessorOfAUserNamedChat(t *testing.
 		if userNamed && params["title"] != "Mine" {
 			t.Errorf("rename title = %v, want Mine", params["title"])
 		}
-		if c, _ := cs.Get(t.Context(), "c1"); c.Name != "Mine" {
+		if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Name != "Mine" {
 			t.Errorf("user-named=%v: chat name = %q, want Mine", userNamed, c.Name)
 		}
 	}
@@ -1578,7 +1578,7 @@ func TestCommitUnservedModel_AnInterveningPickKeepsTheFallbackRow(t *testing.T) 
 	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, want) {
 		t.Errorf("model_switched entries = %+v, want %+v", got, want)
 	}
-	if c, _ := cs.Get(ctx, "c1"); len(c.ParkedSwitches) != 0 {
+	if c, _, _ := cs.Lookup(ctx, "c1"); len(c.ParkedSwitches) != 0 {
 		t.Errorf("ParkedSwitches after the first turn = %+v, want none", c.ParkedSwitches)
 	}
 }
@@ -1619,7 +1619,7 @@ func TestFlushParkedSwitch_ARowAlreadyWrittenIsNotWrittenAgain(t *testing.T) {
 		t.Fatalf("openTurn: %v", err)
 	}
 	// The crash: the entry is in the log, and the record still holds the row.
-	c, _ := cs.Get(ctx, "c1")
+	c, _, _ := cs.Lookup(ctx, "c1")
 	if len(c.ParkedSwitches) != 0 {
 		t.Fatalf("ParkedSwitches after the flush = %+v, want none", c.ParkedSwitches)
 	}
@@ -1637,7 +1637,7 @@ func TestFlushParkedSwitch_ARowAlreadyWrittenIsNotWrittenAgain(t *testing.T) {
 	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, []marotte.EntryModelSwitched{parked}) {
 		t.Errorf("model_switched entries = %+v, want one %+v", got, parked)
 	}
-	if c, _ := cs.Get(ctx, "c1"); len(c.ParkedSwitches) != 0 {
+	if c, _, _ := cs.Lookup(ctx, "c1"); len(c.ParkedSwitches) != 0 {
 		t.Errorf("ParkedSwitches after the repeat = %+v, want none", c.ParkedSwitches)
 	}
 }
@@ -1677,7 +1677,7 @@ func TestOpenTurn_ARowParkedForAnEarlierFirstTurnStaysOutOfTheNextTurn(t *testin
 	if !slices.Equal(turns, []string{first.ID}) {
 		t.Errorf("model_switched entries in turns %v, want one in the first turn %s (second %s)", turns, first.ID, second)
 	}
-	if c, _ := cs.Get(ctx, "c1"); len(c.ParkedSwitches) != 0 {
+	if c, _, _ := cs.Lookup(ctx, "c1"); len(c.ParkedSwitches) != 0 {
 		t.Errorf("ParkedSwitches after the open = %+v, want none", c.ParkedSwitches)
 	}
 }
@@ -1770,7 +1770,7 @@ func TestOpenBridge_AWithheldModelsThinkingChoiceStaysOffTheReplacement(t *testi
 	if got := rb.startOpts().Thinking; got != "" {
 		t.Errorf("first open SessionOpts.Thinking = %q, want none sent", got)
 	}
-	c, _ := cs.Get(ctx, "c1")
+	c, _, _ := cs.Lookup(ctx, "c1")
 	if c.Model != "fake-model" || c.Thinking != "" {
 		t.Errorf("header = {Model %q, Thinking %q}, want {fake-model, \"\"}", c.Model, c.Thinking)
 	}
@@ -1793,7 +1793,7 @@ func TestCommitUnservedModel_KeepsAThinkingPickMadeDuringTheOpen(t *testing.T) {
 
 	h.coord.commitUnservedModel(ctx, "c1", held, "fake-model")
 
-	if c, _ := cs.Get(ctx, "c1"); c.Model != "fake-model" || c.Thinking != marotte.ThinkingOn {
+	if c, _, _ := cs.Lookup(ctx, "c1"); c.Model != "fake-model" || c.Thinking != marotte.ThinkingOn {
 		t.Errorf("header = {Model %q, Thinking %q}, want {fake-model, on}", c.Model, c.Thinking)
 	}
 }
@@ -1819,28 +1819,28 @@ func TestCommitUnservedModel_TellsAPickEqualToTheHeldChoiceFromNoPick(t *testing
 	pick(marotte.ThinkingOn)
 	pick(marotte.ThinkingOff)
 	h.coord.commitUnservedModel(ctx, "c1", held, "m-b")
-	if c, _ := cs.Get(ctx, "c1"); c.Model != "m-b" || c.Thinking != marotte.ThinkingOff {
+	if c, _, _ := cs.Lookup(ctx, "c1"); c.Model != "m-b" || c.Thinking != marotte.ThinkingOff {
 		t.Errorf("after on, off: header = {Model %q, Thinking %q}, want {m-b, off}", c.Model, c.Thinking)
 	}
 
 	seed()
 	held = h.coord.holdUnservedModel(ctx, "c1", "m-a", marotte.ModelSwitchReasonUnavailable)
 	h.coord.commitUnservedModel(ctx, "c1", held, "m-b")
-	if c, _ := cs.Get(ctx, "c1"); c.Thinking != "" {
+	if c, _, _ := cs.Lookup(ctx, "c1"); c.Thinking != "" {
 		t.Errorf("no pick, another model: Thinking = %q, want cleared", c.Thinking)
 	}
 
 	seed()
 	held = h.coord.holdUnservedModel(ctx, "c1", "m-a", marotte.ModelSwitchReasonUnavailable)
 	h.coord.commitUnservedModel(ctx, "c1", held, "m-a")
-	if c, _ := cs.Get(ctx, "c1"); c.Model != "m-a" || c.Thinking != marotte.ThinkingOff {
+	if c, _, _ := cs.Lookup(ctx, "c1"); c.Model != "m-a" || c.Thinking != marotte.ThinkingOff {
 		t.Errorf("no pick, same model: header = {Model %q, Thinking %q}, want {m-a, off}", c.Model, c.Thinking)
 	}
 
 	seed()
 	held = h.coord.holdUnservedModel(ctx, "c1", "m-a", marotte.ModelSwitchReasonUnavailable)
 	h.coord.restoreUnservedModel(ctx, "c1", held)
-	if c, _ := cs.Get(ctx, "c1"); c.Model != "m-a" || c.Thinking != marotte.ThinkingOff {
+	if c, _, _ := cs.Lookup(ctx, "c1"); c.Model != "m-a" || c.Thinking != marotte.ThinkingOff {
 		t.Errorf("failed open: header = {Model %q, Thinking %q}, want {m-a, off}", c.Model, c.Thinking)
 	}
 }
@@ -1860,7 +1860,7 @@ func TestHoldUnservedModel_KeepsTheThinkingChoiceOnDisk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the next process's store: %v", err)
 	}
-	if c, ok := next.Get(ctx, "c1"); !ok || c.Thinking != marotte.ThinkingOff {
+	if c, ok, _ := next.Lookup(ctx, "c1"); !ok || c.Thinking != marotte.ThinkingOff {
 		t.Errorf("reopened record = %+v (found %v), want Thinking off", c, ok)
 	}
 }
@@ -1876,7 +1876,7 @@ func TestTryLoadSession_KeepsAThinkingPickMadeDuringTheLoad(t *testing.T) {
 		c.Name, c.Model, c.Thinking = "A", "m-a", marotte.ThinkingOff
 		return true
 	})
-	rec, _ := cs.Get(ctx, "c1")
+	rec, _, _ := cs.Lookup(ctx, "c1")
 	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
 		c.PickThinking(marotte.ThinkingOn)
 		c.PickThinking(marotte.ThinkingOff)
@@ -1889,7 +1889,7 @@ func TestTryLoadSession_KeepsAThinkingPickMadeDuringTheLoad(t *testing.T) {
 
 	h.coord.commitUnservedModel(ctx, "c1", dropped, "fake-model")
 
-	c, _ := cs.Get(ctx, "c1")
+	c, _, _ := cs.Lookup(ctx, "c1")
 	if c.Model != "fake-model" || c.Thinking != marotte.ThinkingOff {
 		t.Fatalf("header = {Model %q, Thinking %q}, want {fake-model, off}", c.Model, c.Thinking)
 	}
@@ -1920,7 +1920,7 @@ func TestCommitUnservedModel_NamesAnUnservedDefault(t *testing.T) {
 	if got := switchesOf(t, logOf(t, cs, "c1")); !slices.Equal(got, want) {
 		t.Errorf("model_switched entries = %+v, want %+v", got, want)
 	}
-	if c, _ := cs.Get(ctx, "c1"); c.Model != "fake-model" {
+	if c, _, _ := cs.Lookup(ctx, "c1"); c.Model != "fake-model" {
 		t.Errorf("header Model = %q, want the running model", c.Model)
 	}
 }
