@@ -180,7 +180,7 @@ beforeEach(() => {
   resetActionFramework();
   _resetForTest();
   // A row an earlier case closed may still be playing its exit, still marked selected.
-  for (const id of ["tab-list", "pinned-list"]) {
+  for (const id of ["tab-list", "pinned-list", "bot-list"]) {
     el(id).replaceChildren();
   }
   vi.mocked(pushRoute).mockClear();
@@ -212,7 +212,7 @@ async function settle(): Promise<void> {
   });
 }
 
-const SECTIONS = ["tab-list", "pinned-list", "history-list"] as const;
+const SECTIONS = ["tab-list", "pinned-list", "bot-list", "history-list"] as const;
 
 /** Every row the sidebar's sections draw, by its visible name. */
 function sectionRowNames(): string[] {
@@ -249,7 +249,9 @@ function footRowDeselected(): boolean {
  *  section, and an unfold shows More. */
 async function pressMore(): Promise<void> {
   if (el("history-section").hidden) {
-    tabServer.emitRecent([{ ref: "c-closed", name: "Closed", closed_at: Date.now() }]);
+    tabServer.emitRecent([
+      { ref: "c-closed", record: "r-c-closed", name: "Closed", closed_at: Date.now() },
+    ]);
     await Promise.resolve();
   }
   const toggle = el("history-section").querySelector<HTMLButtonElement>(".side-section-toggle");

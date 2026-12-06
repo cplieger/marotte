@@ -12,14 +12,14 @@ func TestHeldUnlessDraining_ShutdownWaitsForAChainCloseUnderway(t *testing.T) {
 	h := testRuntime(t)
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	onPurge := heldUnlessDraining(h.HoldUnlessDraining, func(marotte.ChatID, []string) {
+	onPurge := heldUnlessDraining(h.HoldUnlessDraining, func(marotte.ChatID, marotte.RecordID, []string) {
 		close(entered)
 		<-release
 	})
 	purged := make(chan struct{})
 	go func() {
 		defer close(purged)
-		onPurge("c1", []string{"s1"})
+		onPurge("c1", "r-1", []string{"s1"})
 	}()
 	select {
 	case <-entered:
@@ -56,7 +56,7 @@ func TestHeldUnlessDraining_ClosesNothingOnceShutdownBegan(t *testing.T) {
 		t.Fatalf("runtime shutdown: %v", err)
 	}
 	closed := false
-	heldUnlessDraining(h.HoldUnlessDraining, func(marotte.ChatID, []string) { closed = true })("c1", []string{"s1"})
+	heldUnlessDraining(h.HoldUnlessDraining, func(marotte.ChatID, marotte.RecordID, []string) { closed = true })("c1", "r-1", []string{"s1"})
 	if closed {
 		t.Error("the chain was closed after Shutdown began, want the close skipped")
 	}

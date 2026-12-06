@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/toolbelt/v3"
 )
 
@@ -21,7 +22,7 @@ import (
 // waiting: stop must still be waiting then, and its cancel must stop the write.
 func TestWireToolsSteering_StopCancelsAndJoinsTheBootRegeneration(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	synctest.Test(t, func(t *testing.T) {
 		down := newToolsSlot(filepath.Join(t.TempDir(), toolsManifestName), func() (*toolbelt.Engine, error) {
 			return nil, errToolsDirUnusable

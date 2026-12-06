@@ -84,9 +84,8 @@ func (*benchDeps) SetDraft(context.Context, marotte.ChatID, string) (*marotte.Co
 func (*benchDeps) SetAttachments(context.Context, marotte.ChatID, []string) (*marotte.ComposerState, error) {
 	return nil, nil
 }
-func (*benchDeps) Delete(context.Context, marotte.ChatID) ([]string, error) { return nil, nil }
-func (*benchDeps) Broadcast(context.Context, marotte.ServerEvent)           {}
-func (*benchDeps) Bridge(marotte.ChatID) Bridge                             { return nil }
+func (*benchDeps) Broadcast(context.Context, marotte.ServerEvent) {}
+func (*benchDeps) Bridge(marotte.ChatID) Bridge                   { return nil }
 func (*benchDeps) OpenBridge(context.Context, marotte.ChatID, string) (Bridge, func(), error) {
 	return nil, func() {}, nil
 }

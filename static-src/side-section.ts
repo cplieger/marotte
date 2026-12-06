@@ -16,11 +16,13 @@ import {
 } from "./section-header.js";
 import { focusHistoryEntry, focusTabRow, getActiveTabId } from "./tabs.js";
 
-/** One row as its owner draws it: `controls[0]` is the row's own control, the rest its others (Delete). */
+/** One row as its owner draws it: `controls[0]` is the row's own control, the rest its others (Delete).
+ *  `noun` names a row of another kind than the section's, which its header counts apart. */
 interface SectionRow {
   readonly ref: string;
   readonly li: HTMLElement;
   readonly controls: readonly HTMLElement[];
+  readonly noun?: SidebarSection["noun"];
 }
 
 /** Where focus was in the section: a row's control by its ref and index, or another control (More,
@@ -84,7 +86,17 @@ export function sideSection(id: string, listId: string, o: SideSectionOptions): 
     if (!slideOwnsRows) {
       foldRows(list.querySelectorAll<HTMLElement>(":scope > li"), folded, (li) => li === kept);
     }
-    paintSectionHeader(s, { count: order.length, dot: folded ? o.foldDot() : null });
+    const others = new Map<SidebarSection["noun"], number>();
+    for (const row of seated.values()) {
+      if (row.noun !== undefined && row.noun !== s.noun) {
+        others.set(row.noun, (others.get(row.noun) ?? 0) + 1);
+      }
+    }
+    paintSectionHeader(s, {
+      count: order.length,
+      dot: folded ? o.foldDot() : null,
+      others: [...others].map(([noun, count]) => ({ noun, count })),
+    });
   };
 
   const noteFocus = (): SectionFocus | null => {

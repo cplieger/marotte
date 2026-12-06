@@ -13,14 +13,19 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// purgeExpired runs one synchronous retention pass over the store, ending each teardown as composition's OnPurge does.
+// endTeardownOnPurge ends each purged chat's teardown at once, as the teardown job does when it returns.
+func endTeardownOnPurge(s *Store) func(marotte.ChatID, marotte.RecordID, []string) {
+	return func(id marotte.ChatID, _ marotte.RecordID, chain []string) { s.EndTeardown(id, chain) }
+}
+
+// purgeExpired runs one synchronous retention pass over the store, ending each teardown as the teardown job does.
 func purgeExpired(ctx context.Context, s *Store, maxAge time.Duration) {
-	archive.New(s, s.EndTeardown).Purge(ctx, maxAge)
+	archive.New(s, endTeardownOnPurge(s)).Purge(ctx, maxAge)
 }
 
 func newScheduler(t *testing.T, s *Store, retention func() time.Duration) *archive.PurgeScheduler {
 	t.Helper()
-	p, err := NewPurgeScheduler(s, PurgeConfig{Retention: retention, OnPurge: s.EndTeardown})
+	p, err := NewPurgeScheduler(s, PurgeConfig{Retention: retention, OnPurge: endTeardownOnPurge(s)})
 	if err != nil {
 		t.Fatalf("NewPurgeScheduler: %v", err)
 	}
@@ -321,7 +326,7 @@ func TestPurge_AgesFromUpdatedAtNotMtime(t *testing.T) {
 func TestNewPurgeScheduler_RefusesAMissingHook(t *testing.T) {
 	s, _ := newTestStore(t)
 	retention := func() time.Duration { return time.Hour }
-	onPurge := func(marotte.ChatID, []string) {}
+	onPurge := func(marotte.ChatID, marotte.RecordID, []string) {}
 	cases := map[string]PurgeConfig{
 		"no_retention": {OnPurge: onPurge},
 		"no_on_purge":  {Retention: retention},

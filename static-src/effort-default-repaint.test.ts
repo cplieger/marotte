@@ -126,7 +126,6 @@ function session(): Session {
     turn_order: [],
     turn_count: 1,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
 }

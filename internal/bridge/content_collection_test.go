@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func contentCollectionOff(context.Context) (bool, bool) { return false, true }
@@ -27,7 +28,7 @@ func startCapturing(t *testing.T, e *Engine, eo *marotte.EngineOpts) string {
 		t.Fatalf("write fake script: %v", err)
 	}
 	e.cliPath = scriptPath
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetVar(t, "HOME", t.TempDir())
 	capturePath := filepath.Join(t.TempDir(), "rpc.jsonl")
 	t.Setenv("RPC_CAPTURE", capturePath)
 	eo.Lifetime = context.Background()

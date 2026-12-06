@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // TestScrubGitCredentials covers the legacy cleartext-store scrub:
@@ -58,7 +60,7 @@ func TestScrubGitCredentials(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
-			t.Setenv("HOME", home)
+			testhome.SetVar(t, "HOME", home)
 			credFile := filepath.Join(home, ".git-credentials")
 			if tc.seed != "" {
 				if err := os.WriteFile(credFile, []byte(tc.seed), 0o600); err != nil {

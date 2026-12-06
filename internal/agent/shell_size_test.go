@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // The Shell panel's shell starts at its first client's first resize, so a
@@ -31,7 +32,7 @@ func TestShellSpawnsAtItsFirstClientsSize(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// bash --login reads ~/.bash_profile at start, before any later resize.
 			home := t.TempDir()
-			t.Setenv("HOME", home)
+			testhome.SetVar(t, "HOME", home)
 			marker := filepath.Join(home, "size")
 			if err := os.WriteFile(filepath.Join(home, ".bash_profile"), []byte(`stty size > "$HOME/size"`+"\n"), 0o600); err != nil {
 				t.Fatalf("write .bash_profile: %v", err)

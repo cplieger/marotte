@@ -132,6 +132,18 @@ export function formatWeekdayStamp(ms: number): string {
   return stamp(ms, { weekday: "short", day: "numeric", month: "short" }, false);
 }
 
+/** The short weekday and the clock, such as `Fri 13:50`, for a time less than a week ahead,
+ *  where the weekday names one day. */
+export function formatWeekdayClock(ms: number): string {
+  const day = format(ms, { weekday: "short" });
+  return day === "" ? "" : `${day} ${formatClock(ms)}`;
+}
+
+/** The short date and the clock, such as `9 Oct, 13:50`. */
+export function formatDateClock(ms: number): string {
+  return stamp(ms, { month: "short", day: "numeric" }, false);
+}
+
 /** Redraw, from its `datetime`, every `<time>` under `root` that names its form: `data-clock` is
  *  `short` or `seconds` (`formatClock`), `data-clock-tip="full"` a `formatFullStamp` tooltip. So a
  *  Clock change reaches the times already on screen. */

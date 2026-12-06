@@ -27,6 +27,7 @@ import (
 	"github.com/cplieger/marotte/internal/kascap"
 	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -162,17 +163,23 @@ func newCapture(t *testing.T, env *captureEnv) *capture {
 		t:       t,
 		env:     env,
 		work:    t.TempDir(),
-		home:    t.TempDir(),
+		home:    filepath.Join(t.TempDir(), ".kiro"),
 		reached: map[int]uint64{},
 		cutoff:  map[int]uint64{},
 		grants:  map[marotte.SessionID][]string{},
 	}
 	c.cond = sync.NewCond(&c.mu)
-	t.Setenv("KIRO_HOME", c.home)
+	testhome.Set(t, filepath.Dir(c.home))
+	if err := os.Mkdir(c.home, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	// Unset, the pinned binary replaces itself with the newest release during a capture, so the next run on the same
 	// path is refused by checkBinaryVersion.
 	gate := exec.CommandContext(t.Context(), env.cli, kirorelease.AutoUpdateGate().Args...)
 	kirorelease.SetCommandEnv(gate, os.Environ())
+	// The child's own home, as its environment hands it over, before it writes a byte.
+	testhome.CheckEnv(t, gate.Env)
+	bridge.SetSpawnCheck(t, c.checkEngineEnv)
 	if out, err := gate.CombinedOutput(); err != nil {
 		t.Fatalf("turn off kiro-cli's self-update: %v: %s", err, out)
 	}
@@ -198,6 +205,30 @@ func (c *capture) startEngineWith(ctx context.Context, o *marotte.EngineOpts) (*
 		return nil, fmt.Errorf("engine start: %w", err)
 	}
 	return e, nil
+}
+
+// checkEngineEnv refuses an engine env that testhome refuses or whose kiro home is not this capture's: the last
+// KIRO_HOME, else HOME's .kiro, as os/exec keeps a key's last value.
+func (c *capture) checkEngineEnv(env []string) error {
+	if err := testhome.EnvRefusal(env); err != nil {
+		return err
+	}
+	var home, kiro string
+	for _, kv := range env {
+		switch key, value, _ := strings.Cut(kv, "="); key {
+		case "HOME":
+			home = value
+		case "KIRO_HOME":
+			kiro = value
+		}
+	}
+	if kiro == "" {
+		kiro = filepath.Join(home, ".kiro")
+	}
+	if kiro != c.home {
+		return fmt.Errorf("the engine resolves the kiro home %q, want the capture's %q", kiro, c.home)
+	}
+	return nil
 }
 
 // drainEngineLane refuses the requests no session lane claimed, so none wedges KAS.

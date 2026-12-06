@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Describes that wait on real frames declare their bound in the harness's unit.
 import { FRAME_BUDGET_MS, testTimeoutFor } from "./__test-helpers__/frame-budget.js";
 import type { Session } from "./types.js";
-import { makeSession } from "./__test-helpers__/model.js";
+import { makeSession, stated, type LivenessSeed } from "./__test-helpers__/model.js";
 import type { Entry, OpenEntry } from "./wire/types.gen.js";
 
 // The graph reads the DOM registry at module scope; the transcript chain gets real, shipped geometry.
@@ -67,8 +67,8 @@ function freshID(prefix: string): string {
 
 // --- Fixtures -------------------------------------------------------------------------
 
-function session(id: string, over: Partial<Session> = {}): Session {
-  return { ...makeSession({ id, name: id }), ...over };
+function session(id: string, over: Partial<Session> & LivenessSeed = {}): Session {
+  return stated({ ...makeSession({ id, name: id }), ...over }, over);
 }
 
 function sealed(
@@ -128,7 +128,7 @@ function open(turnID: string, id: string, text: string): OpenEntry {
 function settled(
   id: string,
   turns: readonly (readonly Entry[])[],
-  over: Partial<Session> = {},
+  over: Partial<Session> & LivenessSeed = {},
 ): Session {
   const s = session(id, over);
   for (const entries of turns) {

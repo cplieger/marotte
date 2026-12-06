@@ -240,7 +240,7 @@ func TestReleaseCheck_ACutCloseBecomesARelease(t *testing.T) {
 		t.Fatal("the release check's session/close never started")
 	}
 
-	if code := postCmd(t, h, marotte.ClientCommand{Type: marotte.CmdDeleteChat, ChatID: "c1"}).Code; code != http.StatusOK {
+	if code := postCmd(t, h, deleteCmd(t, h, "c1")).Code; code != http.StatusOK {
 		t.Fatalf("delete_chat = %d, want 200", code)
 	}
 	awaitTeardown(t, h, "c1")

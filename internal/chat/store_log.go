@@ -378,6 +378,7 @@ type logPage struct {
 	Entries     []marotte.Entry
 	OpenEntries []marotte.OpenEntry
 	Subject     []*marotte.SubjectStamp
+	LiveRev     marotte.LiveRev
 	Chat        marotte.ChatHeader
 	HasMore     bool
 	Live        bool
@@ -401,7 +402,7 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 	if ctx.Err() != nil {
 		return nil, false, ctx.Err()
 	}
-	live := s.isLiveChat(chatID)
+	live, liveRev := s.isLiveChat(chatID)
 	var tails []OpenTurnTail
 	if before == "" && s.openTurns != nil {
 		tails = s.openTurns(chatID)
@@ -436,6 +437,7 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 		OpenEntries: []marotte.OpenEntry{},
 		HasMore:     win.HasMore,
 		Live:        live,
+		LiveRev:     liveRev,
 		Subject:     []*marotte.SubjectStamp{s.restStamp(subject.KindChat, string(chatID), version)},
 	}
 	held := make(map[string]struct{}, 2)

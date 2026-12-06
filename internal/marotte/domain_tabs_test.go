@@ -133,8 +133,8 @@ func TestTabSubject_ZeroValueEncodesEveryField(t *testing.T) {
 }
 
 // TestRecentClose_WireKeys pins the History section row's keys: the server sends the list newest
-// first by closed_at and the client draws that order and the name, and a pinned entry is the one a
-// reopen returns to the Pinned section.
+// first by closed_at and the client draws that order and the name, a pinned entry is the one a
+// reopen returns to the Pinned section, and record is always sent, empty when the close could not read it.
 func TestRecentClose_WireKeys(t *testing.T) {
 	cases := []struct {
 		desc  string
@@ -143,13 +143,13 @@ func TestRecentClose_WireKeys(t *testing.T) {
 	}{
 		{
 			desc:  "a pinned chat with its name",
-			entry: marotte.RecentClose{Ref: "c-1", Name: "Alpha", ClosedAt: 1700000000000, Pinned: true},
-			want:  `{"ref":"c-1","name":"Alpha","closed_at":1700000000000,"pinned":true}`,
+			entry: marotte.RecentClose{Ref: "c-1", Name: "Alpha", ClosedAt: 1700000000000, Pinned: true, Record: "r-1"},
+			want:  `{"ref":"c-1","name":"Alpha","record":"r-1","closed_at":1700000000000,"pinned":true}`,
 		},
 		{
 			desc:  "an unpinned chat whose record could not be read",
 			entry: marotte.RecentClose{Ref: "c-2", ClosedAt: 1},
-			want:  `{"ref":"c-2","name":"","closed_at":1}`,
+			want:  `{"ref":"c-2","name":"","record":"","closed_at":1}`,
 		},
 	}
 	for _, tc := range cases {
@@ -206,10 +206,10 @@ func TestTabsChangedPayload_RecentIsAbsentWhenUnchangedAndAnObjectWhenEmptied(t 
 			desc: "a close that listed a chat",
 			payload: marotte.TabsChangedPayload{
 				RemovedIDs: []string{"t1"},
-				Recent:     &marotte.RecentList{Items: []marotte.RecentClose{{Ref: "c-1", Name: "Alpha", ClosedAt: 5}}},
+				Recent:     &marotte.RecentList{Items: []marotte.RecentClose{{Ref: "c-1", Name: "Alpha", ClosedAt: 5, Record: "r-1"}}},
 				Version:    5,
 			},
-			wantRecent: `{"items":[{"ref":"c-1","name":"Alpha","closed_at":5}]}`,
+			wantRecent: `{"items":[{"ref":"c-1","name":"Alpha","record":"r-1","closed_at":5}]}`,
 		},
 	}
 	for _, tc := range cases {
@@ -235,8 +235,8 @@ func TestTabList_RecentIsNeverOmitted(t *testing.T) {
 	if got, ok := keys["recent"]; !ok || got != "[]" {
 		t.Errorf("recent = %q (present %v), want []", got, ok)
 	}
-	full := wireKeys(t, marotte.TabList{Recent: []marotte.RecentClose{{Ref: "c-1", Name: "Alpha", ClosedAt: 9, Pinned: true}}})
-	if want := `[{"ref":"c-1","name":"Alpha","closed_at":9,"pinned":true}]`; full["recent"] != want {
+	full := wireKeys(t, marotte.TabList{Recent: []marotte.RecentClose{{Ref: "c-1", Name: "Alpha", ClosedAt: 9, Pinned: true, Record: "r-1"}}})
+	if want := `[{"ref":"c-1","name":"Alpha","record":"r-1","closed_at":9,"pinned":true}]`; full["recent"] != want {
 		t.Errorf("recent = %s, want %s", full["recent"], want)
 	}
 }

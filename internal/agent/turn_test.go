@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
 
@@ -194,7 +195,7 @@ func (s failingUsageStore) Mutate(context.Context, marotte.ChatID, func(*marotte
 func TestMutateUsage_TombstonedRefusalIsNotAnError(t *testing.T) {
 	h, cs, _ := newTestHub()
 	cs.seed(t, "c1", nil)
-	if _, err := cs.Delete(t.Context(), "c1"); err != nil {
+	if _, err := testsupport.DeleteCurrent(t.Context(), cs, "c1"); err != nil {
 		t.Fatalf("Delete(c1) = %v", err)
 	}
 	logs := captureLogs(t)
@@ -265,14 +266,14 @@ func TestForget_DoesNotStrandAnInFlightFinalizeOnAnotherLifecycle(t *testing.T) 
 	}
 }
 
-// busyChatIDs covers an own turn, a pending turn owed its bracket and a held admission slot: the set a stale
+// busyState covers an own turn, a pending turn owed its bracket and a held admission slot: the set a stale
 // thinking retraction is withheld from, shared by the handshake and the transcript GET.
-func TestBusyChatIDs_NamesOnlyTheChatsOwnTurns(t *testing.T) {
+func TestBusyState_NamesOnlyTheChatsOwnTurns(t *testing.T) {
 	t.Parallel()
 	busySet := func(t *testing.T, r *turnRegistry) map[marotte.ChatID]bool {
 		t.Helper()
 		out := map[marotte.ChatID]bool{}
-		for _, id := range r.busyChatIDs() {
+		for _, id := range busyIDs(r) {
 			out[id] = true
 		}
 		return out
@@ -324,7 +325,7 @@ func TestBusyChatIDs_NamesARewindHoldingTheSlot(t *testing.T) {
 	}
 	t.Cleanup(func() { h.coord.releaseHeld("c1") })
 
-	if !slices.Contains(h.coord.turns.busyChatIDs(), "c1") {
+	if !slices.Contains(busyIDs(h.coord.turns), "c1") {
 		t.Error("a chat holding a revert reservation is absent from busy_chats")
 	}
 }

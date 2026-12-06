@@ -9,8 +9,8 @@ import { hasPendingDecision } from "./decision-dock.js";
 
 /** Bring one chat's local turn state to rest. `setTabStatus` takes the opaque server-minted
  *  TAB id, so the subject is resolved rather than passed through. */
-export function clearTurnState(chatID: string): void {
-  setThinking(chatID, false);
+export function clearTurnState(chatID: string, at?: number): void {
+  setThinking(chatID, false, at);
   setTabStatus(
     tabIdFor("chat", chatID),
     tabStatusFor(get(chatID), hasPendingDecision(chatID), chatRunsJob(chatID)),

@@ -11,20 +11,22 @@ import (
 )
 
 const (
-	msgNoBot     = "This chat is not a Bot."
-	msgMemoryOff = "This Bot's memory is off."
-	msgNoMemory  = "Couldn't read this Bot's memory"
+	msgNoBot         = "This chat is not a Bot."
+	msgBotUnreadable = "Couldn't read this Bot"
+	msgMemoryOff     = "This Bot's memory is off."
+	msgNoMemory      = "Couldn't read this Bot's memory"
 )
 
 func (rt *Runtime) registerBotRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/bots/rule-catalog", handleRuleCatalog)
-	mux.HandleFunc("GET /api/bots/{id}", rt.handleBotSetup)
+	mux.HandleFunc("GET /api/bots/{id}/setup", rt.handleBotSetup)
 	mux.HandleFunc("GET /api/bots/{id}/memory", rt.handleBotMemory)
 	mux.HandleFunc("POST /api/bots/{id}/rules/test", rt.handleRuleTest)
 }
 
-// handleBotSetup serves GET /api/bots/{id}: the Bot's setup from its record, with its memory file's size and last
-// write while memory is on, and the rule engine's in-memory facts on it.
+// handleBotSetup serves GET /api/bots/{id}/setup: the Bot's setup from its record, with its memory file's size and last
+// write whenever the file exists, memory on or off, since a delete removes it either way, and the rule engine's
+// in-memory facts on it. It stats the file and reads none of it.
 func (rt *Runtime) handleBotSetup(w http.ResponseWriter, r *http.Request) {
 	c, ok := rt.botRecord(w, r)
 	if !ok {
@@ -32,15 +34,15 @@ func (rt *Runtime) handleBotSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	out := marotte.BotSetup{
 		Bot: c.Bot, Name: c.Name, Model: c.NextModel(), Effort: c.NextEffort(), Supervised: c.SupervisedMode,
-		Engine: rt.botEngine(marotte.ChatID(c.ID)),
+		Engine: rt.botEngine(marotte.ChatID(c.ID)), Record: c.Record,
 	}
-	if c.Bot.Memory {
-		read, _, err := bot.ReadMemory(c, botPaths())
-		if err != nil {
-			httpreply.ServerError(w, msgNoMemory, err)
-			return
-		}
-		out.Memory = &marotte.BotMemoryStat{Bytes: read.Bytes, UpdatedAt: unixMilliOrZero(&read)}
+	stat, found, err := bot.StatMemory(c, botPaths())
+	if err != nil {
+		httpreply.ServerError(w, msgNoMemory, err)
+		return
+	}
+	if found {
+		out.MemoryFile = &marotte.BotMemoryStat{Bytes: stat.Bytes, UpdatedAt: stat.UpdatedAt.UnixMilli()}
 	}
 	httpserver.WriteJSON(w, out)
 }
@@ -80,20 +82,20 @@ func (rt *Runtime) handleBotMemory(w http.ResponseWriter, r *http.Request) {
 	httpserver.WriteJSON(w, marotte.BotMemoryText{Text: read.Text, Bytes: read.Bytes, UpdatedAt: unixMilliOrZero(&read)})
 }
 
-// botRecord reads the {id} path value's record, answering 400 for an id that is no chat id and 404 for a chat with
-// no bot block, a 5xx for a record it could not read; false means the reply is written.
+// botRecord reads the {id} path value's record, answering 400 for an id that is no chat id, 500 for a header the
+// store cannot read, and 404 only for no record or a chat with no bot block; false means the reply is written.
 func (rt *Runtime) botRecord(w http.ResponseWriter, r *http.Request) (*marotte.Chat, bool) {
 	id := r.PathValue("id")
 	if !ids.ValidChatID(id) {
 		httpreply.BadRequest(w, ids.ErrMsgInvalidChatID)
 		return nil, false
 	}
-	c, ok, err := rt.chatStore.Lookup(r.Context(), marotte.ChatID(id))
+	c, found, err := rt.chatStore.Lookup(r.Context(), marotte.ChatID(id))
 	if err != nil {
-		httpreply.ServerError(w, "Couldn't read the chat", err)
+		httpreply.ServerError(w, msgBotUnreadable, err)
 		return nil, false
 	}
-	if !ok || c.Bot == nil {
+	if !found || c.Bot == nil {
 		httpreply.NotFound(w, msgNoBot)
 		return nil, false
 	}

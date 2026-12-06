@@ -260,6 +260,9 @@ const (
 	EventEntryAppended EventType = "entry_appended"
 	EventToolProgress  EventType = "tool_progress"
 	EventTurnClosed    EventType = "turn_closed"
+	// EventTurnIdle is published after a chat's turn registry leaves its last open turn or admission, a reservation
+	// released with no turn included, so a client's liveness statement follows what the page GET's live then says.
+	EventTurnIdle EventType = "turn_idle"
 )
 
 const labelRunning = "Running"

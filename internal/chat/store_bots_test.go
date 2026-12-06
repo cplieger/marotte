@@ -101,13 +101,13 @@ func TestBotIDs_FollowsTheStoresWrites(t *testing.T) {
 	}
 	wantBotIDs(t, s, []marotte.ChatID{"b1", "later"}, true)
 
-	if _, err := s.Delete(t.Context(), "b1"); err != nil {
+	if _, err := deleteCurrent(t, s, "b1"); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	wantBotIDs(t, s, []marotte.ChatID{"later"}, true)
 
 	ageChat(t, s, "later", 3*purgeWindow)
-	if v, err := s.PurgeIdle(t.Context(), "later", time.Now().Add(-purgeWindow)); err != nil || v.Outcome != archive.PurgePurged {
+	if v, err := s.PurgeIdle(t.Context(), "later", currentRecord(t, s, "later"), time.Now().Add(-purgeWindow)); err != nil || v.Outcome != archive.PurgePurged {
 		t.Fatalf("Setup: PurgeIdle = %+v, %v; want the draft purged", v, err)
 	}
 	wantBotIDs(t, s, nil, true)
@@ -120,7 +120,7 @@ func TestBotIDs_AWriteBeforeTheScanIsKept(t *testing.T) {
 
 	s := reopenStore(t, first)
 	seedBotChat(t, s, "b2", &marotte.Bot{})
-	if _, err := s.Delete(t.Context(), "b1"); err != nil {
+	if _, err := deleteCurrent(t, s, "b1"); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	wantBotIDs(t, s, []marotte.ChatID{"b2"}, false)

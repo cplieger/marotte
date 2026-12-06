@@ -23,6 +23,7 @@ import type { RunView, SendVerb } from "./wire/types.gen.js";
 import { makeSession } from "./__test-helpers__/model.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import { tap } from "./__test-helpers__/tap.js";
+import { newerPage } from "./__test-helpers__/liveness.js";
 
 const CHAT = "c-1";
 /** The run order the server sends while a turn runs, with what a plain send would do. */
@@ -101,7 +102,7 @@ describe("a tap on a menu row", () => {
     setSessions([makeSession({ id: CHAT, turn_open: true, run: runningRun("steer") })]);
     await userEvent.keyboard("/chat");
     expect(greyedRows()).toEqual(["/chat-extract"]);
-    setTurnOpen(CHAT, false);
+    setTurnOpen(CHAT, false, ...newerPage());
     await vi.waitFor(() => {
       expect(greyedRows()).toEqual([]);
     });

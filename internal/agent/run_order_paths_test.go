@@ -337,7 +337,7 @@ func TestRunOrder_TurnPaths(t *testing.T) {
 			h, cs, _, _ := idleAfterFirstTurn(t, "/tmp/work")
 			h.stagePromptTurn(t, "c1")
 			queueDuring(t, h, "m-q1")
-			if rec := postCmd(t, h, marotte.ClientCommand{Type: marotte.CmdDeleteChat, ChatID: "c1"}); rec.Code != http.StatusOK {
+			if rec := postCmd(t, h, deleteCmd(t, h, "c1")); rec.Code != http.StatusOK {
 				t.Fatalf("delete_chat = %d %s", rec.Code, rec.Body.String())
 			}
 			awaitTeardown(t, h, "c1")

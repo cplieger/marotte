@@ -7,6 +7,7 @@ import { signal, touch } from "@cplieger/reactive";
 import type { Session } from "./types.js";
 import type { Entry, EntryToolCall } from "./wire/types.gen.js";
 import { makeToolCall } from "./__test-helpers__/model.js";
+import { stateLive } from "./__test-helpers__/liveness.js";
 
 // tabs.ts's real graph reads the shared DOM registry at module scope, and
 // `byId` throws on a missing element — so the hosts exist before any import.
@@ -103,7 +104,6 @@ function makeSession(chatID: string): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
 }
@@ -138,6 +138,7 @@ function seedChats(...chats: readonly { readonly chat: string; readonly turn: st
   for (const c of chats) {
     seqOf.delete(c.turn);
     store.openTurn(c.chat, turnOpen(c.turn));
+    stateLive(c.chat, true);
   }
 }
 

@@ -64,7 +64,7 @@ func (rt *Runtime) handleRuleTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := marotte.ChatID(c.ID)
-	d.Now, d.Live, d.Waiting, d.Ready = time.Now(), rt.TurnLive(id), rt.bus.chatStatus.waiting(id), rt.engine.isReady()
+	d.Now, d.Live, d.Waiting, d.Ready = time.Now(), rt.turnLive(id), rt.bus.chatStatus.waiting(id), rt.engine.isReady()
 	answer, err := ruleengine.Test(&d)
 	if err != nil {
 		httpreply.ServerError(w, msgRuleTestFailed, err)

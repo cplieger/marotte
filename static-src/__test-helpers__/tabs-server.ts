@@ -69,6 +69,10 @@ interface State {
   recent: RecentClose[] | null;
   /** The name a closed chat's entry is stamped with, per ref; "" when absent. */
   chatNames: Map<string, string>;
+  /** The chats whose records are Bots (`markBots`). */
+  bots: Set<string>;
+  /** The record identity a closed chat's entry carries, per ref (`setRecord`); `r-<ref>` when absent. */
+  records: Map<string, string>;
 }
 
 const state: State = {
@@ -88,6 +92,8 @@ const state: State = {
   runLaunchers: new Map(),
   recent: null,
   chatNames: new Map(),
+  bots: new Set(),
+  records: new Map(),
 };
 
 export const tabServer = {
@@ -109,6 +115,21 @@ export const tabServer = {
     state.runLaunchers = new Map();
     state.recent = null;
     state.chatNames = new Map();
+    state.bots = new Set();
+    state.records = new Map();
+  },
+
+  /** The record identity `ref`'s chat holds, which its close lists as `RecentClose.record`. */
+  setRecord(ref: string, record: string): void {
+    state.records.set(ref, record);
+  },
+
+  /** Make `refs` Bot chats, as their records say: a tab opened on one carries `bot: true` on its
+   *  subject, and its close lists it with `bot: true` (the server's `RecentClose.Bot`). */
+  markBots(...refs: readonly string[]): void {
+    for (const ref of refs) {
+      state.bots.add(ref);
+    }
   },
 
   /** Keep the server's list of recent closes from here on: a close of a chat's tab lists it under
@@ -353,6 +374,7 @@ function commitOpen(spec: SeedSpec): TabSubject {
     parent: parent !== "" && state.subjects.some((s) => s.id === parent) ? parent : "",
     pinned: spec.pinned ?? false,
     owns: spec.owns ?? true,
+    ...(spec.kind === "chat" && state.bots.has(ref) ? { bot: true } : {}),
   };
   if (subject.parent === "" && listed?.pinned === true) {
     subject.pinned = true;
@@ -388,8 +410,10 @@ function commitClose(removed: readonly string[]): void {
     const entries = closedChats.map((s) => ({
       ref: s.ref,
       name: state.chatNames.get(s.ref) ?? "",
+      record: state.records.get(s.ref) ?? `r-${s.ref}`,
       closed_at: now,
       ...(s.pinned ? { pinned: true } : {}),
+      ...(s.bot === true ? { bot: true } : {}),
     }));
     const refs = new Set(entries.map((e) => e.ref));
     state.recent = [...entries, ...state.recent.filter((e) => !refs.has(e.ref))].slice(0, 10);

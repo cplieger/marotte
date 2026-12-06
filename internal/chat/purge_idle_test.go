@@ -269,7 +269,7 @@ func TestPurgeIdle_DecidesFromTheRecordAlone(t *testing.T) {
 		{
 			name: "absent",
 			setup: func(t *testing.T, s *Store) {
-				if _, err := s.Delete(t.Context(), "c1"); err != nil {
+				if _, err := deleteCurrent(t, s, "c1"); err != nil {
 					t.Fatalf("Delete: %v", err)
 				}
 			},
@@ -285,7 +285,7 @@ func TestPurgeIdle_DecidesFromTheRecordAlone(t *testing.T) {
 				tc.setup(t, s)
 			}
 
-			v, err := s.PurgeIdle(t.Context(), "c1", time.Now().Add(-purgeWindow))
+			v, err := s.PurgeIdle(t.Context(), "c1", currentRecord(t, s, "c1"), time.Now().Add(-purgeWindow))
 
 			if (err != nil) != tc.wantErr {
 				t.Errorf("PurgeIdle error = %v, want error %v", err, tc.wantErr)
@@ -318,13 +318,13 @@ func TestPurgeIdle_FlushesAPendingHoldOntoTheRecord(t *testing.T) {
 	repair()
 
 	cutoff := time.Now().Add(-purgeWindow)
-	if v, err := s.PurgeIdle(t.Context(), "c1", cutoff); err != nil || v.KeptBy != archive.KeptByPending {
+	if v, err := s.PurgeIdle(t.Context(), "c1", currentRecord(t, s, "c1"), cutoff); err != nil || v.KeptBy != archive.KeptByPending {
 		t.Fatalf("first PurgeIdle = %+v, %v; want kept by pending", v, err)
 	}
 	if _, ok := readChat(t, s, "c1").Keep[key]; !ok {
 		t.Errorf("the pending %s was not written onto the record", key)
 	}
-	if v, err := s.PurgeIdle(t.Context(), "c1", cutoff); err != nil || v.KeptBy != archive.KeptByRun {
+	if v, err := s.PurgeIdle(t.Context(), "c1", currentRecord(t, s, "c1"), cutoff); err != nil || v.KeptBy != archive.KeptByRun {
 		t.Errorf("second PurgeIdle = %+v, %v; want kept by the run fact on the record", v, err)
 	}
 }
@@ -347,7 +347,7 @@ func TestPurgeIdle_AReleaseWhileUnreadableDropsThePendingHold(t *testing.T) {
 	}
 	restore()
 
-	v, err := s.PurgeIdle(t.Context(), "c1", time.Now().Add(-purgeWindow))
+	v, err := s.PurgeIdle(t.Context(), "c1", currentRecord(t, s, "c1"), time.Now().Add(-purgeWindow))
 
 	if err != nil || v.Outcome != archive.PurgePurged {
 		t.Errorf("PurgeIdle = %+v, %v; want purged", v, err)
@@ -362,7 +362,7 @@ func TestPurgeIdle_AChatInsideTheWindowAnswersItsDeadline(t *testing.T) {
 	ageChat(t, s, "c1", 20*time.Hour)
 	last := readChat(t, s, "c1").UpdatedAt
 
-	v, err := s.PurgeIdle(t.Context(), "c1", time.Now().Add(-purgeWindow))
+	v, err := s.PurgeIdle(t.Context(), "c1", currentRecord(t, s, "c1"), time.Now().Add(-purgeWindow))
 
 	if err != nil || v.Outcome != archive.PurgeKept {
 		t.Fatalf("PurgeIdle = %+v, %v; want kept", v, err)
@@ -394,7 +394,7 @@ func TestPurgeIdle_ARunMarkAnswersItsDeadline(t *testing.T) {
 	since := time.Now().Add(-2 * time.Hour)
 	holdRunMarkSince(t, s, since)
 
-	v, err := s.PurgeIdle(t.Context(), "c1", time.Now().Add(-purgeWindow))
+	v, err := s.PurgeIdle(t.Context(), "c1", currentRecord(t, s, "c1"), time.Now().Add(-purgeWindow))
 
 	if err != nil || v.Outcome != archive.PurgeKept || v.KeptBy != archive.KeptByRun {
 		t.Fatalf("PurgeIdle = %+v, %v; want kept by the run mark", v, err)
@@ -413,7 +413,7 @@ func TestPurgeIdle_ARemovalTearsDownUntilEndTeardown(t *testing.T) {
 	ageChat(t, s, "c1", 3*purgeWindow)
 	b.reset()
 
-	v, err := s.PurgeIdle(t.Context(), "c1", time.Now().Add(-purgeWindow))
+	v, err := s.PurgeIdle(t.Context(), "c1", currentRecord(t, s, "c1"), time.Now().Add(-purgeWindow))
 
 	if err != nil || v.Outcome != archive.PurgePurged {
 		t.Fatalf("PurgeIdle = %+v, %v; want purged", v, err)

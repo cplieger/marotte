@@ -1,5 +1,7 @@
 // Unit tests for store.ts, the ENTRY-LOG store: the five operations over `session.turns`, the
 // header re-sync, the dock projection, the dot vocabulary and the per-chat repaint causes.
+import { asOf, stamp } from "./turn-liveness.js";
+import { newerPage, stateLive } from "./__test-helpers__/liveness.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fc from "fast-check";
 import {
@@ -91,9 +93,10 @@ import type { Entry, EntryToolCall, EntryToolResult, TurnOutcome } from "./wire/
 import { effect } from "@cplieger/reactive";
 import { IDLE_RUN } from "./run-order.js";
 import { rowEntry, runAt, turnEntry } from "./__test-helpers__/run-order.js";
+import { stated } from "./__test-helpers__/model.js";
 
 function makeSession(chatID: string): Session {
-  return {
+  return stated({
     id: chatID,
     name: "test",
     model: "",
@@ -105,9 +108,8 @@ function makeSession(chatID: string): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
-  };
+  });
 }
 
 function resetStore(chatID: string): void {
@@ -743,54 +745,49 @@ describe("hasMessage answers off turn_open.prompt.id, the one place a prompt id 
   });
 });
 
-describe("turnLive: liveness is the log", () => {
-  it("is true while a resident turn carries no turn_close", () => {
+describe("turnLive: the server's highest-revision statement", () => {
+  it("is true on a stated busy, resident turn or not", () => {
     resetStore("a");
-    openTurnIn("a", "t1");
+    setTurnOpen("a", true, ...newerPage());
     expect(turnLive(get("a") as Session)).toBe(true);
   });
 
-  it("is false once every resident turn is closed and the server says nothing", () => {
+  it("does not read the window: an open resident turn the server stated idle above reads idle", () => {
     resetStore("a");
-    const turn = openTurnIn("a", "t1");
-    appendEntry("a", sealed(turn, 1, "turn_close", { outcome: "completed" }));
+    openTurnIn("a", "t1");
+    stateLive("a", false);
     expect(turnLive(get("a") as Session)).toBe(false);
   });
 
-  it("is true on the server's own statement for a window that is not resident", () => {
-    resetStore("a");
-    setTurnOpen("a", true);
-    expect(turnLive(get("a") as Session)).toBe(true);
-  });
-
-  it("is true for a provisional row, which states neither input", () => {
+  it("is false for a provisional row, which states no liveness", () => {
     resetStore("a");
     const s = get("a") as Session;
     s.provisional = true;
-    expect(turnLive(s)).toBe(true);
+    expect(turnLive(s)).toBe(false);
   });
 
-  it("does NOT read thinking, so a latch can never outrank an open turn", () => {
+  it("does NOT read thinking, so a latch can never outrank the server's statement", () => {
     resetStore("a");
-    const turn = openTurnIn("a", "t1");
-    appendEntry("a", sealed(turn, 1, "turn_close", { outcome: "completed" }));
+    stateLive("a", false);
     setThinking("a", true);
     expect(turnLive(get("a") as Session)).toBe(false);
   });
 
-  it("drops the server's statement when a NEW turn starts", () => {
+  it("lets a latch write stamped before a page's GET lose to the page's clear, however late it is applied", () => {
     resetStore("a");
-    setTurnOpen("a", false);
-    expect(get("a")?.turn_open).toBe(false);
-    setThinking("a", true);
-    expect(get("a")?.turn_open).toBeUndefined();
+    const frameAt = stamp();
+    setThinking("a", false, stamp());
+    asOf(frameAt, () => {
+      setThinking("a", true);
+    });
+    expect(isThinking("a"), "the page's clear is newer").toBe(false);
   });
 
   it("does not churn the session on a repeated statement", () => {
     resetStore("a");
-    setTurnOpen("a", true);
+    setTurnOpen("a", true, ...newerPage());
     const before = get("a");
-    setTurnOpen("a", true);
+    setTurnOpen("a", true, ...newerPage());
     expect(get("a")).toBe(before);
   });
 });
@@ -799,6 +796,7 @@ describe("isBusy: what Send and the mid-turn gates read", () => {
   it("is true for an open turn nothing has streamed into, which thinking alone misses", () => {
     resetStore("a");
     openTurnIn("a", "t1");
+    stateLive("a", true);
     expect(isThinking("a")).toBe(false);
     expect(isBusy("a")).toBe(true);
   });
@@ -812,16 +810,19 @@ describe("isBusy: what Send and the mid-turn gates read", () => {
     expect(isBusy("a"), "a compaction call alone is no turn").toBe(false);
   });
 
-  it("is false once the open turn closes", () => {
+  it("is false once the registry states the chat idle after its close", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
+    stateLive("a", true);
     appendEntry("a", sealed(turn, 1, "turn_close", { outcome: "completed" }));
+    stateLive("a", false);
     expect(isBusy("a")).toBe(false);
   });
 
   it("reads a /drop as idle until a new turn opens", () => {
     resetStore("a");
     openTurnIn("a", "t1");
+    stateLive("a", true);
     dropTurnLocally("a");
     expect(isBusy("a")).toBe(false);
     clearTurnDropped("a");
@@ -831,6 +832,7 @@ describe("isBusy: what Send and the mid-turn gates read", () => {
   it("reads a /drop as idle until the agent streams again", () => {
     resetStore("a");
     openTurnIn("a", "t1");
+    stateLive("a", true);
     dropTurnLocally("a");
     setThinking("a", true);
     setThinking("a", false);
@@ -900,7 +902,6 @@ describe("tabStatusFor", () => {
     if (outcome !== undefined) {
       s.last_turn_outcome = outcome;
     }
-    s.turn_open = false;
     return s;
   }
 
@@ -921,6 +922,7 @@ describe("tabStatusFor", () => {
     const s = get("a") as Session;
     s.last_turn_outcome = "failed";
     openTurnIn("a", "t1");
+    stateLive("a", true);
     expect(tabStatusFor(get("a"))).toBe("working");
   });
 
@@ -946,6 +948,7 @@ describe("tabStatusFor", () => {
   it("keeps a running reply and a question ahead of a background job", () => {
     resetStore("a");
     openTurnIn("a", "t1");
+    stateLive("a", true);
     expect(tabStatusFor(get("a"), false, true)).toBe("working");
     expect(tabStatusFor(idleChat(), true, true)).toBe("input");
   });
@@ -1143,7 +1146,7 @@ describe("upsertHeader seeds a brand-new row", () => {
     setSessions([]);
     upsertHeader(headerFor("a"));
     const s = get("a") as Session;
-    expect(s.thinking).toBe(false);
+    expect(isThinking("a")).toBe(false);
     expect(s.supervised_mode).toBe(false);
     expect(s.turns.size).toBe(0);
     expect(s.turn_order).toEqual([]);

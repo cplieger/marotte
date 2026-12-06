@@ -8,6 +8,7 @@ import { bootCanned, type CannedApp } from "./__test-helpers__/canned-app.js";
 import { framesBudgetMs, testTimeoutFor } from "./__test-helpers__/frame-budget.js";
 import { installLayoutSpy, type LayoutSpy } from "./__test-helpers__/layout-spy.js";
 import type { CannedStream } from "./__test-helpers__/canned.js";
+import { nextRev } from "./__test-helpers__/liveness.js";
 import type * as Actions from "./actions/index.js";
 import type * as Bus from "./bus.js";
 import type * as Frames from "./frame-dispatch.js";
@@ -15,6 +16,7 @@ import type * as Scroll from "./scroll.js";
 import type * as Store from "./store.js";
 import type * as Versions from "./subject-versions.js";
 import type * as Transport from "./transport.js";
+import type { LiveRev } from "./wire/types.gen.js";
 
 const SLOT_MS = 1000 / 60;
 /** The display slots the recorded turn's frames arrive in, at most; the replay case asserts it. */
@@ -217,7 +219,7 @@ async function deliverSlot(slot: readonly Recorded[], from: number): Promise<Slo
   spy.begin();
   for (const f of slot) {
     const from = spy.logged();
-    app.hub.send(f.envelope, f.id);
+    app.hub.send(inHeldEpoch(f.envelope), f.id);
     ranges.push([from, spy.logged()]);
     await task();
   }
@@ -247,9 +249,20 @@ async function deliverSlot(slot: readonly Recorded[], from: number): Promise<Slo
   };
 }
 
+/** `envelope` with its liveness revision, if any, the next one in the held epoch: the canned connect and streams were
+ *  recorded from different server processes, whose epochs differ. */
+function inHeldEpoch(envelope: unknown): Envelope {
+  const out = structuredClone(envelope) as Envelope;
+  const payload = out["payload"] as { live_rev?: LiveRev } | undefined;
+  if (payload?.live_rev !== undefined) {
+    payload.live_rev = nextRev();
+  }
+  return out;
+}
+
 /** `envelope` as the frame of another turn, so a case streams a turn of its own. */
 function retarget(envelope: unknown, turn: string, seq?: number): Envelope {
-  const out = JSON.parse(JSON.stringify(envelope).replaceAll(turnID, turn)) as Envelope;
+  const out = inHeldEpoch(JSON.parse(JSON.stringify(envelope).replaceAll(turnID, turn)));
   const entry = (out["payload"] as { entry?: { seq?: number } } | undefined)?.entry;
   if (seq !== undefined && entry !== undefined) {
     entry.seq = seq;
@@ -265,8 +278,8 @@ function recordedOf(type: string): Recorded {
   return f;
 }
 
-/** Open a turn of its own and apply it, then deliver its close and leave it queued: no animation
- *  frame runs after it. */
+/** Open a turn of its own and apply it, then deliver its close and the idle statement after it and leave them
+ *  queued: no animation frame runs after them. */
 async function queueClosedTurn(turn: string): Promise<void> {
   app.hub.send(retarget(recordedOf("turn_opened").envelope, turn), undefined);
   await task();
@@ -274,6 +287,7 @@ async function queueClosedTurn(turn: string): Promise<void> {
   await task();
   expect(store.isBusy(chatID), `${turn} opened`).toBe(true);
   app.hub.send(retarget(recordedOf("turn_closed").envelope, turn, 1), undefined);
+  app.hub.send(retarget(recordedOf("turn_idle").envelope, turn), undefined);
   await task();
 }
 
