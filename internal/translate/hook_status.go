@@ -47,6 +47,9 @@ func (h *hookUpdateBlock) hookResult() (printed string, exitFailed bool) {
 // hookStatusCompleted is the wire status of a hook execution KAS reports as successful.
 const hookStatusCompleted = "completed"
 
+// hookStatusCanceled is the wire status of a hook execution KAS stopped before it ended.
+const hookStatusCanceled = "canceled"
+
 // hookStatusRunning is the frame kiro-cli 3.8.0 sends as a UserPromptSubmit command hook starts; the same
 // operation's end frame follows, and it alone is the card.
 const hookStatusRunning = "running"
@@ -97,7 +100,7 @@ func (t *Translator) liveHookTrigger(sessionID string, h *hookUpdateBlock) strin
 func hookToolCall(h *hookUpdateBlock, ts int64, workDir, trigger string) marotte.ToolCall {
 	printed, exitFailed := h.hookResult()
 	status := hookToolStatus(h.Status)
-	if exitFailed {
+	if exitFailed && status == marotte.ToolCompleted {
 		status = marotte.ToolFailed
 	}
 	return marotte.ToolCall{
@@ -141,10 +144,14 @@ func hookSourcePath(workDir, hookID string) string {
 // hookToolStatus maps the frame's status onto the card's terminal state. On the in-process
 // hook path KAS hardcodes actionState:"Success" and sends no output, so a failed hook still
 // arrives "completed" (kirodotdev/Kiro#11369); mapping from the wire paints red once a build
-// reports failures.
+// reports failures. A canceled hook was stopped, not failed.
 func hookToolStatus(s string) marotte.ToolStatus {
-	if s == hookStatusCompleted {
+	switch s {
+	case hookStatusCompleted:
 		return marotte.ToolCompleted
+	case hookStatusCanceled:
+		return marotte.ToolAborted
+	default:
+		return marotte.ToolFailed
 	}
-	return marotte.ToolFailed
 }

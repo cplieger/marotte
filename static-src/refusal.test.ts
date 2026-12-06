@@ -90,8 +90,9 @@ describe("syncRefusal", () => {
     const onRewind = vi.fn();
     setRefusalRewindHandler(onRewind);
     syncRefusal(wrap, {}, target);
-    (wrap.querySelector(".refusal-rewind") as HTMLButtonElement).click();
-    expect(onRewind).toHaveBeenCalledWith(target);
+    const btn = wrap.querySelector(".refusal-rewind") as HTMLButtonElement;
+    btn.click();
+    expect(onRewind).toHaveBeenCalledWith(target, btn);
   });
 
   // A turn KAS opened on its own carries no user message, and a revert may only address one — so
@@ -113,9 +114,10 @@ describe("syncRefusal", () => {
     syncRefusal(wrap, {}, prompt("m1"));
     const next = prompt("m2");
     syncRefusal(wrap, {}, next);
-    (wrap.querySelector(".refusal-rewind") as HTMLButtonElement).click();
+    const btn = wrap.querySelector(".refusal-rewind") as HTMLButtonElement;
+    btn.click();
     expect(onRewind).toHaveBeenCalledTimes(1);
-    expect(onRewind).toHaveBeenCalledWith(next);
+    expect(onRewind).toHaveBeenCalledWith(next, btn);
     syncRefusal(wrap, {}, undefined);
     expect(wrap.querySelector(".refusal-rewind")).toBeNull();
     expect(wrap.querySelectorAll(".refusal-callout").length).toBe(1);
