@@ -793,13 +793,13 @@ func TestEngine_AnotherChatsTurnEndReadsNoRecord(t *testing.T) {
 			h.scan()
 			h.start()
 			h.advance(time.Minute)
-			before := h.fs.gets.Load()
+			before := h.fs.lookups.Load()
 			h.endTurn("c1")
-			if got := h.fs.gets.Load(); got != before {
+			if got := h.fs.lookups.Load(); got != before {
 				t.Errorf("%d record reads for a chat's turn end, want none", got-before)
 			}
 			h.endTurn("b1")
-			if got := h.fs.gets.Load(); got == before {
+			if got := h.fs.lookups.Load(); got == before {
 				t.Errorf("no record read for a Bot's turn end")
 			}
 		})
@@ -813,9 +813,9 @@ func TestEngine_AnotherChatsTurnEndReadsNoRecord(t *testing.T) {
 			h.mutate("b1", func(c *marotte.Chat) { c.Bot.Rules = nil })
 			h.eng.Reindex("b1")
 			synctest.Wait()
-			before := h.fs.gets.Load()
+			before := h.fs.lookups.Load()
 			h.endTurn("b1")
-			if got := h.fs.gets.Load(); got != before {
+			if got := h.fs.lookups.Load(); got != before {
 				t.Errorf("%d record reads for a forgotten Bot's turn end, want none", got-before)
 			}
 		})
@@ -825,7 +825,7 @@ func TestEngine_AnotherChatsTurnEndReadsNoRecord(t *testing.T) {
 			h := newHarness(t)
 			h.seedBot("b1")
 			var once atomic.Bool
-			h.fs.afterGet = func(id marotte.ChatID) {
+			h.fs.afterLookup = func(id marotte.ChatID) {
 				if id != "b1" || once.Swap(true) {
 					return
 				}
@@ -839,9 +839,9 @@ func TestEngine_AnotherChatsTurnEndReadsNoRecord(t *testing.T) {
 			h.scan()
 			h.start()
 			h.advance(time.Minute)
-			before := h.fs.gets.Load()
+			before := h.fs.lookups.Load()
 			h.endTurn("b1")
-			if got := h.fs.gets.Load(); got == before {
+			if got := h.fs.lookups.Load(); got == before {
 				t.Errorf("no record read for the Bot's turn end")
 			}
 		})

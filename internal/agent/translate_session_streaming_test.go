@@ -144,7 +144,7 @@ func TestHandleModeUpdate_BroadcastsOnlyOnChange(t *testing.T) {
 		t.Error("expected broadcast for mode change, got none")
 	}
 
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.CurrentModeID != "chat" {
 		t.Errorf("mode = %q, want chat", c.CurrentModeID)
 	}

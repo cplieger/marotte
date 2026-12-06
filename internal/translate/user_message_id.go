@@ -16,7 +16,7 @@ func (t *Translator) handleUserMessageID(ctx context.Context, chatID marotte.Cha
 		return
 	}
 	sessionID := ""
-	if c, ok := t.chats.Get(ctx, chatID); ok {
+	if c, ok := t.header(ctx, chatID, "user message id"); ok {
 		sessionID = c.ACPSessionID
 	}
 	sealed, err := turn.TurnBind(ctx, marotte.EntryTurnBind{KASMessageID: kasID, SessionID: sessionID})

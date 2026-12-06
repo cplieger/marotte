@@ -401,26 +401,26 @@ func TestStore_EmptyCompactions_CountsTheEmptySummariesAlone(t *testing.T) {
 func TestStore_TurnCount_ReadsTheHeader(t *testing.T) {
 	s, _ := newTestStore(t)
 	const id marotte.ChatID = "c1"
-	if n, ok := s.TurnCount(t.Context(), id); ok || n != 0 {
-		t.Errorf("TurnCount(no header) = %d, %v; want 0, false", n, ok)
+	if n, ok, err := s.TurnCount(t.Context(), id); ok || n != 0 || err != nil {
+		t.Errorf("TurnCount(no header) = %d, %v, %v; want 0, false, nil", n, ok, err)
 	}
 	t1 := promptTurn(t, s, id, "u1", "first")
 	closeTurn(t, s, id, t1, marotte.TurnOutcomeCompleted)
 	promptTurn(t, s, id, "u2", "second")
-	if n, ok := s.TurnCount(t.Context(), id); !ok || n != 0 {
+	if n, ok, _ := s.TurnCount(t.Context(), id); !ok || n != 0 {
 		t.Errorf("TurnCount(before WriteCounters) = %d, %v; want 0, true (the header caches the count, the log does not write it)", n, ok)
 	}
 	if err := s.WriteCounters(t.Context(), id); err != nil {
 		t.Fatalf("WriteCounters: %v", err)
 	}
 
-	n, ok := s.TurnCount(t.Context(), id)
+	n, ok, _ := s.TurnCount(t.Context(), id)
 	if !ok || n != 2 {
 		t.Errorf("TurnCount = %d, %v; want 2, true (turn_count is the newest turn_open.n, closed or not)", n, ok)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if n, ok := s.TurnCount(ctx, id); ok || n != 0 {
-		t.Errorf("TurnCount(dead ctx) = %d, %v; want 0, false", n, ok)
+	if n, ok, err := s.TurnCount(ctx, id); ok || n != 0 || err == nil {
+		t.Errorf("TurnCount(dead ctx) = %d, %v, %v; want 0, false and the context's error", n, ok, err)
 	}
 }

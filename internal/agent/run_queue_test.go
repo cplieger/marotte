@@ -28,7 +28,7 @@ func promptIDs(t *testing.T, cs *testChatStore, chatID marotte.ChatID) []string 
 // queuedRows is the rows waiting on the chat's stored run list, in list order: not taken, not running.
 func queuedRows(t *testing.T, cs *testChatStore, chatID marotte.ChatID) []marotte.RunEntry {
 	t.Helper()
-	c, ok := cs.Get(t.Context(), chatID)
+	c, ok, _ := cs.Lookup(t.Context(), chatID)
 	if !ok {
 		t.Fatalf("chat %q has no record", chatID)
 	}

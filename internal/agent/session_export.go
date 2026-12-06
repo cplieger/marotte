@@ -43,7 +43,11 @@ func (rt *Runtime) handleKiroSessionExport(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	chatID := marotte.ChatID(id)
-	c, ok := rt.chatStore.Get(r.Context(), chatID)
+	c, ok, err := rt.chatStore.Lookup(r.Context(), chatID)
+	if err != nil {
+		httpreply.ServerError(w, "Couldn't read the chat", err)
+		return
+	}
 	if !ok {
 		httpreply.NotFound(w, "chat not found")
 		return

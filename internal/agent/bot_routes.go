@@ -81,14 +81,18 @@ func (rt *Runtime) handleBotMemory(w http.ResponseWriter, r *http.Request) {
 }
 
 // botRecord reads the {id} path value's record, answering 400 for an id that is no chat id and 404 for a chat with
-// no bot block; false means the reply is written.
+// no bot block, a 5xx for a record it could not read; false means the reply is written.
 func (rt *Runtime) botRecord(w http.ResponseWriter, r *http.Request) (*marotte.Chat, bool) {
 	id := r.PathValue("id")
 	if !ids.ValidChatID(id) {
 		httpreply.BadRequest(w, ids.ErrMsgInvalidChatID)
 		return nil, false
 	}
-	c, ok := rt.chatStore.Get(r.Context(), marotte.ChatID(id))
+	c, ok, err := rt.chatStore.Lookup(r.Context(), marotte.ChatID(id))
+	if err != nil {
+		httpreply.ServerError(w, "Couldn't read the chat", err)
+		return nil, false
+	}
 	if !ok || c.Bot == nil {
 		httpreply.NotFound(w, msgNoBot)
 		return nil, false

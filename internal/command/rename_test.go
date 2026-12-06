@@ -134,7 +134,7 @@ func TestCmdRenameChat_RefusesEmptyAndOverlongNames(t *testing.T) {
 			if statusOf(err) != tc.want {
 				t.Errorf("CmdRenameChat(%q) status = %d, want %d", tc.in, statusOf(err), tc.want)
 			}
-			c, _ := store.Get(t.Context(), "c1")
+			c, _, _ := store.Lookup(t.Context(), "c1")
 			if tc.want != http.StatusOK && (c.Name != "Agent title" || c.NameSetByUser) {
 				t.Errorf("refused rename changed the record to {%q, %v}", c.Name, c.NameSetByUser)
 			}
@@ -150,7 +150,7 @@ func TestCmdRenameChat_UnknownChatIs404(t *testing.T) {
 	if statusOf(err) != http.StatusNotFound {
 		t.Errorf("status = %d, want 404", statusOf(err))
 	}
-	if _, ok := store.Get(t.Context(), "nope"); ok {
+	if _, ok, _ := store.Lookup(t.Context(), "nope"); ok {
 		t.Error("a rename created a chat record")
 	}
 }
@@ -164,7 +164,7 @@ func TestCmdRenameChat_ARefusedRPCStillRenamesTheRecord(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200: the record is canonical", statusOf(err))
 	}
-	if c, _ := store.Get(t.Context(), "c1"); c.Name != "Kept" || !c.NameSetByUser {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Name != "Kept" || !c.NameSetByUser {
 		t.Errorf("record = {%q, %v}, want {Kept, true}", c.Name, c.NameSetByUser)
 	}
 }
@@ -201,7 +201,7 @@ func TestSettleComposerOnPrompt_LeavesAUserNamedChatAlone(t *testing.T) {
 
 	settleComposerOnPrompt(t.Context(), store, &benchDeps{}, "c1", &marotte.PromptCommand{Text: "fix the bug", MessageID: "m1"})
 
-	if c, _ := store.Get(t.Context(), "c1"); c.Name != marotte.DefaultChatName {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Name != marotte.DefaultChatName {
 		t.Errorf("Name = %q, want the user's %q kept", c.Name, marotte.DefaultChatName)
 	}
 }

@@ -201,7 +201,7 @@ func (bc *bridgeCoordinator) closeSummaryMark(ctx context.Context, chatID marott
 			return
 		}
 	}
-	if c, ok := bc.chatStore.Get(ctx, chatID); ok && c.Compacting {
+	if c, ok := recordOrSkip(ctx, bc.chatStore, chatID, "summary mark"); ok && c.Compacting {
 		bc.ObserveSummaryRunning(ctx, chatID, false)
 	}
 }

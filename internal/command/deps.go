@@ -118,10 +118,8 @@ type listedConversations interface {
 // It excludes List, RegisterRoutes and every append but the turn_open the turn
 // registry writes. Exported because *agent.Runtime names this.
 type chatStore interface {
-	// Get returns the chat header at id, or false if it does not exist or could not be read.
-	Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool)
-	// Lookup is Get keeping missing apart from unreadable: found is false with
-	// a nil error only when no record exists.
+	// Lookup reads the chat header at id: found is false with a nil error only
+	// when no record exists, so an unreadable record is never taken for a gone one.
 	Lookup(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, found bool, err error)
 	// Mutate is the header write primitive (chat.Store.Mutate owns what it announces).
 	Mutate(ctx context.Context, id marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error)
@@ -144,7 +142,7 @@ type chatStore interface {
 	PromptAttachmentPaths(ctx context.Context, chatID marotte.ChatID, watermark string) ([]string, error)
 	// TurnCount is the header's turn_count, the whole-history read the rewind and
 	// the model switch key on.
-	TurnCount(ctx context.Context, chatID marotte.ChatID) (uint64, bool)
+	TurnCount(ctx context.Context, chatID marotte.ChatID) (n uint64, found bool, err error)
 	// ReadBound is the chat's read position now, the clamp for an ack_tab.
 	ReadBound(ctx context.Context, chatID marotte.ChatID) (uint64, error)
 	// SetDraft persists the chat's unsent composer text. Its own method rather than a

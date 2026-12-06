@@ -102,7 +102,7 @@ func (t *Translator) noticeChatName(ctx context.Context, chatID marotte.ChatID) 
 	if !ids.ValidChatID(string(chatID)) {
 		return ""
 	}
-	if c, ok := t.chats.Get(ctx, chatID); ok {
+	if c, ok := t.header(ctx, chatID, "notice chat name"); ok {
 		return c.Name
 	}
 	name, _ := t.chats.DepartedName(chatID)

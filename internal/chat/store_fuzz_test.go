@@ -29,7 +29,7 @@ func FuzzStore_MutateGetRoundTrip(f *testing.F) {
 		}); err != nil {
 			return
 		}
-		chat, ok := s.Get(ctx, chatID)
+		chat, ok, _ := s.Lookup(ctx, chatID)
 		if !ok {
 			t.Fatal("Get returned false after Mutate")
 		}

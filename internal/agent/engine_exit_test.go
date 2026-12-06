@@ -125,7 +125,7 @@ func TestEngineExit_ALoadItEndsLoadsAgainOnTheNextEngine(t *testing.T) {
 	if got := fakeOf(sb).lastSessionOpts(); got == nil || got.SessionID != "sess-old" {
 		t.Errorf("the chat's session door = %+v, want a load of sess-old", got)
 	}
-	if rec, _ := h.chatStore.Get(t.Context(), "c1"); rec.ACPSessionID != "sess-old" {
+	if rec, _, _ := h.chatStore.Lookup(t.Context(), "c1"); rec.ACPSessionID != "sess-old" {
 		t.Errorf("the record's session = %q, want sess-old kept", rec.ACPSessionID)
 	}
 	for _, o := range doorOpts() {
@@ -148,7 +148,7 @@ func TestEngineExit_ALoadEndedTwiceKeepsTheChatsSession(t *testing.T) {
 	if !errors.Is(err, marotte.ErrBridgeExited) {
 		t.Fatalf("OpenBridge(c1) = %v, want the engine's end", err)
 	}
-	if rec, _ := h.chatStore.Get(t.Context(), "c1"); rec.ACPSessionID != "sess-old" {
+	if rec, _, _ := h.chatStore.Lookup(t.Context(), "c1"); rec.ACPSessionID != "sess-old" {
 		t.Errorf("the record's session = %q, want sess-old kept", rec.ACPSessionID)
 	}
 	for _, o := range doorOpts() {

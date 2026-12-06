@@ -165,7 +165,7 @@ func TestChatMessaging_ARefusalIsRetriedAtTheNextClose(t *testing.T) {
 		if got := br.messagingAsks()[before:]; !slices.Equal(got, []bool{false}) {
 			t.Fatalf("the idle flip asked the session %v, want one refused [false]", got)
 		}
-		if rec, ok := h.chatStore.Get(t.Context(), "c1"); !ok || !rec.MessagingOff {
+		if rec, ok, _ := h.chatStore.Lookup(t.Context(), "c1"); !ok || !rec.MessagingOff {
 			t.Fatalf("after kiro-cli refused, the record = %+v, want messaging_off kept", rec)
 		}
 

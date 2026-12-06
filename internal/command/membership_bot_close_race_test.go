@@ -21,14 +21,14 @@ type startAfterSample struct {
 	id    marotte.ChatID
 }
 
-func (s *startAfterSample) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
-	c, ok := s.Store.Get(ctx, id)
+func (s *startAfterSample) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
+	c, ok, err := s.Store.Lookup(ctx, id)
 	if s.start != nil && id == s.id && ok && c.Bot != nil && c.Bot.StartedAt == 0 {
 		start := s.start
 		s.start = nil
 		start()
 	}
-	return c, ok
+	return c, ok, err
 }
 
 func TestCloseTab_AStartLandingAfterTheDraftCloseSampledItKeepsTheStartedBot(t *testing.T) {
@@ -59,7 +59,7 @@ func TestCloseTab_AStartLandingAfterTheDraftCloseSampledItKeepsTheStartedBot(t *
 	if saveErr != nil {
 		t.Fatalf("the start answered %d %v, want 200: the draft existed when it ran", statusOf(saveErr), saveErr)
 	}
-	c, ok := store.Get(t.Context(), draft)
+	c, ok, _ := store.Lookup(t.Context(), draft)
 	if !ok || c.Bot == nil {
 		t.Fatal("the close deleted a Bot whose start answered 200")
 	}
@@ -98,7 +98,7 @@ func TestCloseTab_ADraftClosedBeforeItsStartIsRefusedAndGone(t *testing.T) {
 	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonBotNotFound {
 		t.Errorf("start after the close = %d %q, want 409 bot_not_found", statusOf(err), reasonOf(err))
 	}
-	if _, ok := h.chats.Get(t.Context(), draft); ok {
+	if _, ok, _ := h.chats.Lookup(t.Context(), draft); ok {
 		t.Error("a refused start brought the closed draft back")
 	}
 	if len(f.kickoffs) != 0 {
