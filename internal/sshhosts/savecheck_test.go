@@ -60,7 +60,7 @@ func TestSaveRefusesOverriddenEachField(t *testing.T) {
 	}
 }
 
-// TestSaveWalksProposedTree is P9: a Host * default sorted before marotte.conf wins over the saved user, though the
+// TestSaveWalksProposedTree: a Host * default sorted before marotte.conf wins over the saved user, though the
 // proposed marotte.conf holds nothing that overrides it.
 func TestSaveWalksProposedTree(t *testing.T) {
 	t.Parallel()
@@ -93,7 +93,7 @@ func TestSaveProposedTreeWithIncludeMissing(t *testing.T) {
 	}
 }
 
-// TestFirstSaveIntermediateMapping is astra pass 4 H1: with User backup above a misplaced Include, the tree between
+// TestFirstSaveIntermediateMapping: with User backup above a misplaced Include, the tree between
 // the two publications maps web1 to values neither the row nor the current tree has, so the Save stops before
 // either publication.
 func TestFirstSaveIntermediateMapping(t *testing.T) {

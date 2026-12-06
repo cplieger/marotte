@@ -40,7 +40,7 @@ func indexOf(log []string, entry string) int {
 	return -1
 }
 
-// TestRecoveryMoveSyncsData pins astra design pass 5 item 1 for recovery's Move: the displaced file's own data is
+// TestRecoveryMoveSyncsData: in recovery's Move, the displaced file's own data is
 // synced before its slot name is published, and a file whose sync fails stays in its transaction, reported.
 func TestRecoveryMoveSyncsData(t *testing.T) {
 	for _, name := range []string{txConfigOut, txConfigNew} {

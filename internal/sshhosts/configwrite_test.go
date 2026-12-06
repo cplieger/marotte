@@ -194,7 +194,7 @@ func TestSizePreflight(t *testing.T) {
 	})
 }
 
-// TestRenderStopsAtTheCap pins P5-19: rendering stops once the output passes the cap instead of building the
+// TestRenderStopsAtTheCap: rendering stops once the output passes the cap instead of building the
 // whole file.
 func TestRenderStopsAtTheCap(t *testing.T) {
 	t.Parallel()

@@ -242,8 +242,9 @@ func TestSnapshotRefusesBadMode(t *testing.T) {
 	})
 }
 
-// TestSnapshotPrivateGroup is Debian's group-writable exception (P63): a 0664 file passes when its group's only
-// member is the owner, by primary gid or member list, and is refused when another user shares it.
+// TestSnapshotPrivateGroup is Debian's group-writable exception (misc.c secure_permissions): a 0664 file passes
+// when its group's only member is the owner, by primary gid or member list, and is refused when another user shares
+// it.
 func TestSnapshotPrivateGroup(t *testing.T) {
 	t.Parallel()
 	uid := strconv.Itoa(os.Getuid())

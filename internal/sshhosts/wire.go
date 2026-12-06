@@ -288,38 +288,50 @@ const (
 	ReasonLookupIncomplete Reason = "lookup_incomplete"
 )
 
-// Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a host removal
-// (jump_in_use); Scan is the fresh scan behind a state_moved trust; Ref and Status name key_unusable's key;
-// Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither";
-// File is config_too_large's and remove_unverified's file, relative to ~/.ssh; Revision is host_moved's stored
-// revision, empty when the alias is gone. Fields are overridden's fields; File, Line, Directive, Criterion and
-// Detail name config_unsupported's line, Detail being too_large or unresolved when the closure, not one directive,
-// is the cause. Source and Detail name lookup_incomplete's source and why. An Include write refusal carries Step, the last step it
-// completed, Surviving, every place a version of config it touched now lies, ConflictFile, the one to compare, and
-// Observed, what config held when marotte stopped; paths are relative to ~/.ssh. After race_stopped, Mapping and
-// MappingDetail are the alias's mapping in the tree the editor left, as on SSHHost.
+// Refusal is the body of a coded /api/ssh refusal; each field is set only for the codes its own comment names, and
+// every path is relative to ~/.ssh.
 type Refusal struct {
-	Scan          *Scan        `json:"scan,omitempty"`
-	Error         string       `json:"error"`
-	Code          Reason       `json:"code"`
-	Visible       string       `json:"visible,omitempty"`
-	Ref           string       `json:"ref,omitempty"`
-	Status        KeyStatus    `json:"status,omitempty"`
-	File          string       `json:"file,omitempty"`
-	Revision      string       `json:"revision,omitempty"`
-	Step          string       `json:"step,omitempty"`
-	ConflictFile  string       `json:"conflict_file,omitempty"`
-	Observed      string       `json:"observed,omitempty"`
-	Mapping       MappingState `json:"mapping,omitempty"`
-	MappingDetail string       `json:"mapping_detail,omitempty"`
-	Alias         string       `json:"alias,omitempty"`
-	Directive     string       `json:"directive,omitempty"`
-	Criterion     string       `json:"criterion,omitempty"`
-	Detail        string       `json:"detail,omitempty"`
-	Source        string       `json:"source,omitempty"`
-	HostPattern   string       `json:"host_pattern,omitempty"`
-	UsedBy        []string     `json:"used_by,omitempty"`
-	Surviving     []string     `json:"surviving,omitempty"`
-	Fields        []FieldError `json:"fields,omitempty"`
-	Line          int          `json:"line,omitempty"`
+	// Scan is the fresh scan behind a state_moved trust.
+	Scan  *Scan  `json:"scan,omitempty"`
+	Error string `json:"error"`
+	Code  Reason `json:"code"`
+	// Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither".
+	Visible string `json:"visible,omitempty"`
+	// Ref names key_unusable's key.
+	Ref string `json:"ref,omitempty"`
+	// Status is key_unusable's key status.
+	Status KeyStatus `json:"status,omitempty"`
+	// File is config_too_large's, remove_unverified's and config_unsupported's file.
+	File string `json:"file,omitempty"`
+	// Revision is host_moved's stored revision, empty when the alias is gone.
+	Revision string `json:"revision,omitempty"`
+	// Step is the last step an Include write refusal completed.
+	Step string `json:"step,omitempty"`
+	// ConflictFile is the version of config an Include write refusal asks the person to compare.
+	ConflictFile string `json:"conflict_file,omitempty"`
+	// Observed is what config held when an Include write stopped.
+	Observed string `json:"observed,omitempty"`
+	// Mapping is the alias's mapping after race_stopped, in the tree the editor left, as on SSHHost.
+	Mapping MappingState `json:"mapping,omitempty"`
+	// MappingDetail explains Mapping after race_stopped, as on SSHHost.
+	MappingDetail string `json:"mapping_detail,omitempty"`
+	Alias         string `json:"alias,omitempty"`
+	// Directive is config_unsupported's directive.
+	Directive string `json:"directive,omitempty"`
+	// Criterion is config_unsupported's Match criterion.
+	Criterion string `json:"criterion,omitempty"`
+	// Detail is config_unsupported's too_large or unresolved when the closure, not one directive, is the cause, and
+	// lookup_incomplete's reason.
+	Detail string `json:"detail,omitempty"`
+	// Source is lookup_incomplete's source.
+	Source      string `json:"source,omitempty"`
+	HostPattern string `json:"host_pattern,omitempty"`
+	// UsedBy names the aliases blocking a host removal (jump_in_use).
+	UsedBy []string `json:"used_by,omitempty"`
+	// Surviving is every place a version of config an Include write refusal touched now lies.
+	Surviving []string `json:"surviving,omitempty"`
+	// Fields are overridden's fields.
+	Fields []FieldError `json:"fields,omitempty"`
+	// Line is config_unsupported's line.
+	Line int `json:"line,omitempty"`
 }

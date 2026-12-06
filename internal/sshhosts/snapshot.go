@@ -444,7 +444,7 @@ func (w *walker) include(idx, line int, arg string, depth int) error {
 	return nil
 }
 
-// expandInclude resolves an Include argument as ssh does (P15, P37): ~/ and %d are the home, ${HOME} the home,
+// expandInclude resolves an Include argument as ssh does: ~/ and %d are the home, ${HOME} the home,
 // %% a percent; a relative path is under ~/.ssh in user context and under /etc/ssh in system context. Any other
 // token, ~user, or ~ in system context is not resolved.
 func (w *walker) expandInclude(arg string, cx configContext) (string, bool) {

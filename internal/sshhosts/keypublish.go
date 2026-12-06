@@ -280,7 +280,7 @@ func (t *keyTx) publish(keys *os.File, name string) error {
 	_ = t.k.Close()
 	t.k = nil
 	if serr := t.fs.Fsync(int(keys.Fd())); serr != nil {
-		// The entry may not survive a power loss, and the person cannot be told it is saved (P5-18).
+		// The entry may not survive a power loss, and the person cannot be told it is saved.
 		t.keep()
 		return &keyPublishError{Code: ReasonKeyWriteUncertain, Visible: visiblePublished, Err: fmt.Errorf("sync %s: %w", keysDirName, serr)}
 	}

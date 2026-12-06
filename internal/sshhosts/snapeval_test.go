@@ -173,7 +173,7 @@ func TestMappingRule(t *testing.T) {
 	}
 }
 
-// TestMappingNamesWinningFile is P9: a Host * default sorted before marotte.conf wins the user field, and the
+// TestMappingNamesWinningFile: a Host * default sorted before marotte.conf wins the user field, and the
 // error names the file ssh read it from.
 func TestMappingNamesWinningFile(t *testing.T) {
 	t.Parallel()

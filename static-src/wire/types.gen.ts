@@ -4720,40 +4720,54 @@ export interface SSHProblem {
 }
 
 /**
- * Refusal is the body of a coded /api/ssh refusal. UsedBy names the aliases blocking a host removal
- * (jump_in_use); Scan is the fresh scan behind a state_moved trust; Ref and Status name key_unusable's key;
- * Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither";
- * File is config_too_large's and remove_unverified's file, relative to ~/.ssh; Revision is host_moved's stored
- * revision, empty when the alias is gone. Fields are overridden's fields; File, Line, Directive, Criterion and
- * Detail name config_unsupported's line, Detail being too_large or unresolved when the closure, not one directive,
- * is the cause. Source and Detail name lookup_incomplete's source and why. An Include write refusal carries Step, the last step it
- * completed, Surviving, every place a version of config it touched now lies, ConflictFile, the one to compare, and
- * Observed, what config held when marotte stopped; paths are relative to ~/.ssh. After race_stopped, Mapping and
- * MappingDetail are the alias's mapping in the tree the editor left, as on SSHHost.
+ * Refusal is the body of a coded /api/ssh refusal; each field is set only for the codes its own comment names, and
+ * every path is relative to ~/.ssh.
  */
 export interface SSHRefusal {
+  /** Scan is the fresh scan behind a state_moved trust. */
   scan?: SSHScan;
   error: string;
   code: SSHRefusalCode;
+  /** Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither". */
   visible?: string;
+  /** Ref names key_unusable's key. */
   ref?: string;
+  /** Status is key_unusable's key status. */
   status?: SSHKeyStatus;
+  /** File is config_too_large's, remove_unverified's and config_unsupported's file. */
   file?: string;
+  /** Revision is host_moved's stored revision, empty when the alias is gone. */
   revision?: string;
+  /** Step is the last step an Include write refusal completed. */
   step?: string;
+  /** ConflictFile is the version of config an Include write refusal asks the person to compare. */
   conflict_file?: string;
+  /** Observed is what config held when an Include write stopped. */
   observed?: string;
+  /** Mapping is the alias's mapping after race_stopped, in the tree the editor left, as on SSHHost. */
   mapping?: SSHMappingState;
+  /** MappingDetail explains Mapping after race_stopped, as on SSHHost. */
   mapping_detail?: string;
   alias?: string;
+  /** Directive is config_unsupported's directive. */
   directive?: string;
+  /** Criterion is config_unsupported's Match criterion. */
   criterion?: string;
+  /**
+   * Detail is config_unsupported's too_large or unresolved when the closure, not one directive, is the cause, and
+   * lookup_incomplete's reason.
+   */
   detail?: string;
+  /** Source is lookup_incomplete's source. */
   source?: string;
   host_pattern?: string;
+  /** UsedBy names the aliases blocking a host removal (jump_in_use). */
   used_by?: string[];
+  /** Surviving is every place a version of config an Include write refusal touched now lies. */
   surviving?: string[];
+  /** Fields are overridden's fields. */
   fields?: SSHFieldError[];
+  /** Line is config_unsupported's line. */
   line?: number;
 }
 

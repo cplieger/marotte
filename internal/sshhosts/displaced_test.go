@@ -272,7 +272,7 @@ func openRO(t *testing.T, path string) *os.File {
 	return f
 }
 
-// TestRecordRetriesAfterENOSPC pins astra design pass 5 item 6: a Record failing at any step leaves the old
+// TestRecordRetriesAfterENOSPC: a Record failing at any step leaves the old
 // manifest and no temp of its own, so the next Record in the same process succeeds with no restart.
 func TestRecordRetriesAfterENOSPC(t *testing.T) {
 	old := []slotRow{rowFor(txID, 1, "B1\n", originInclude)}
@@ -426,7 +426,7 @@ func TestReconcile(t *testing.T) {
 	})
 }
 
-// TestCorruptManifestSuspendsBackupMutation pins astra design pass 5 item 3: unreadable metadata keeps the
+// TestCorruptManifestSuspendsBackupMutation: unreadable metadata keeps the
 // manifest, every slot, every temp and the pending transaction, and is reported.
 func TestCorruptManifestSuspendsBackupMutation(t *testing.T) {
 	dir, d, p := recoveryFixture(t, PrivSeams{})
