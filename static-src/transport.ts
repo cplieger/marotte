@@ -50,6 +50,7 @@ type TypedCommand =
         message_id?: string;
         model?: string;
         display_text?: string | undefined;
+        composer?: true | undefined;
       };
     }
   // `lead` is the send-now arrow's row, ordered first by the turn-end resend.

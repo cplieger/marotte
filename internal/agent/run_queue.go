@@ -64,14 +64,21 @@ func (lc *chatLifecycle) flushRunLocked() {
 		return
 	}
 	host := lc.reg.runHost
+	written := true
 	if fx.changed || lc.run.dirty {
-		lc.writeRunLocked()
+		written = lc.writeRunLocked()
 	}
 	for _, e := range fx.launch {
 		host.startEntry(lc, e)
 	}
+	// A steer reaches kiro-cli only once the list holding its row is stored: the stored list is what a restart reads
+	// to keep the row's words (chat.Store's boot settle). One the write did not store goes back, as a refused one does.
 	for _, e := range fx.steer {
-		host.steerEntry(lc, e)
+		if written {
+			host.steerEntry(lc, e)
+		} else {
+			lc.run.steerFates([]entryFate{{id: e.id, offer: e.offer, fate: fateBack}})
+		}
 	}
 	if len(fx.closed) > 0 {
 		chatID, closes := lc.chatID, fx.closed
@@ -105,11 +112,11 @@ func (lc *chatLifecycle) armGateLocked(at time.Time) {
 
 // writeRunLocked stores the list's projection by the version rule: the stored version and the list's, plus one. A
 // run chat has no record, and a missing record declines; a failed write marks the list dirty, so the next write
-// carries it. Caller holds mu.
-func (lc *chatLifecycle) writeRunLocked() {
+// carries it, and answers false. Caller holds mu.
+func (lc *chatLifecycle) writeRunLocked() bool {
 	if marotte.IsRunHostChat(lc.chatID) {
 		lc.run.dirty = false
-		return
+		return true
 	}
 	proj := lc.run.project()
 	var version uint64
@@ -131,7 +138,9 @@ func (lc *chatLifecycle) writeRunLocked() {
 	default:
 		slog.Warn("run list write failed; the next change carries it", "chat_id", lc.chatID, "error", err)
 		lc.run.dirty = true
+		return false
 	}
+	return true
 }
 
 // orderFactsLocked gathers the lifecycle's facts the list's operations read. Caller holds mu.
@@ -349,13 +358,18 @@ func (bc *bridgeCoordinator) startEntry(lc *chatLifecycle, e *runEntry) {
 var errLaunchUnwired = errors.New("agent: no launcher for the chat's run list")
 
 // carryUnread makes l the one prompt of an Unread lead and the rows it joined: their words in order, under a new message
-// id, naming their dock keys.
+// id, naming their dock keys. Each row stays a part with its own id, words and typed record, and the prompt is typed
+// only when every row is.
 func carryUnread(l *command.EntryLaunch, lead *runEntry) {
-	texts := append(make([]string, 0, 1+len(lead.joined)), l.Row.Text)
-	l.Resends = append(make([]string, 0, 1+len(lead.joined)), marotte.SteerIDFor(lead.id))
-	for _, j := range lead.joined {
-		texts = append(texts, j.row.Text)
-		l.Resends = append(l.Resends, marotte.SteerIDFor(j.id))
+	members := append([]*runEntry{lead}, lead.joined...)
+	texts := make([]string, 0, len(members))
+	l.Resends = make([]string, 0, len(members))
+	l.Row.Parts = make([]marotte.PromptPart, 0, len(members))
+	for _, m := range members {
+		texts = append(texts, m.row.Text)
+		l.Resends = append(l.Resends, marotte.SteerIDFor(m.id))
+		l.Row.Parts = append(l.Row.Parts, marotte.PromptPart{ID: m.row.ID, Text: m.row.Text, Typed: m.row.Typed})
+		l.Row.Typed = l.Row.Typed && m.row.Typed
 	}
 	l.Row.ID, l.Row.Text = "m-"+newMessageID(), joinSteers(texts)
 }
@@ -368,7 +382,7 @@ func (bc *bridgeCoordinator) steerEntry(lc *chatLifecycle, e *runEntry) {
 	if lc.own != nil {
 		offeredTo = lc.own.ID
 	}
-	s := &command.EntrySteer{Entry: e.id, Text: e.row.Text, Caller: e.row.Caller, Offer: e.offer, Resent: e.resent}
+	s := &command.EntrySteer{Entry: e.id, Text: e.row.Text, Caller: e.row.Caller, Offer: e.offer, Resent: e.resent, Typed: e.row.Typed}
 	bc.spawnRun(func() {
 		refuse, accepted := command.SteerRefuseNoTurn, false
 		if bc.sendEntrySteer != nil {
@@ -515,6 +529,12 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 		lc.mu.Unlock()
 		return command.SubmitAnswer{}, marotte.ErrChatClosedDuringCall
 	}
+	// Under mu, so two sends of one id cannot both pass the claim before either is placed.
+	if claimErr := bc.claimLocked(ctx, lc, chatID, s); claimErr != nil {
+		out := command.SubmitAnswer{Run: lc.runViewLocked()}
+		lc.mu.Unlock()
+		return out, claimErr
+	}
 	out, e, err := lc.submitLocked(stamp, s, mode)
 	lc.wakeLocked()
 	out.Run = lc.runViewLocked()
@@ -529,6 +549,30 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 	}
 	testHookSubmitPlaced(chatID)
 	return lc.awaitLaunch(ctx, e, w, bc.lifecycle.admissionWait)
+}
+
+// claimLocked admits a Claim's id (command.Submission.Claim): ErrSubmitIDInUse when the run list or the chat's log
+// holds it as another submission, or the list holds it as an entry of its own with no row (a wire turn, a revert),
+// which no submission is. A retry of the same submission goes on to submitLocked, which answers one the list holds.
+// Caller holds lc.mu.
+func (bc *bridgeCoordinator) claimLocked(ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, s *command.Submission) error {
+	if !s.Claim {
+		return nil
+	}
+	if _, have := lc.run.find(s.Row.ID); have != nil {
+		if have.row == nil || !have.row.SameSubmission(&s.Row) {
+			return command.ErrSubmitIDInUse
+		}
+		return nil
+	}
+	held, err := bc.chatStore.HeldSubmission(ctx, chatID, &s.Row)
+	switch {
+	case err != nil:
+		return err
+	case held == chat.HeldOther:
+		return command.ErrSubmitIDInUse
+	}
+	return nil
 }
 
 // testHookSubmitPlaced runs once Submit has placed its entry and released the chat's lock, before it waits: the

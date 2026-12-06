@@ -113,6 +113,18 @@ describe("sendPrompt — the ack is the whole POST", () => {
     expect(payload(0)["prompt_only"]).toBe(true);
     expect(payload(1)["prompt_only"]).toBeUndefined();
   });
+
+  // The server records a prompt as typed only from this field, never from the request's headers.
+  it("says composer on the payload only for a send from the message box", async () => {
+    mockSend.mockResolvedValue({ ok: true, status: 200 });
+    await sendPrompt.dispatch({ ...args, messageID: "m4", composer: true });
+    await sendPrompt.dispatch({ ...args, messageID: "m5" });
+
+    const payload = (i: number): Record<string, unknown> =>
+      (mockSend.mock.calls[i]?.[0] as { payload: Record<string, unknown> }).payload;
+    expect(payload(0)["composer"]).toBe(true);
+    expect(payload(1)["composer"]).toBeUndefined();
+  });
 });
 
 // The server's prompt refusal reasons, mirroring the Go constants reasonPromptOnly, reasonFull, reasonStarting,

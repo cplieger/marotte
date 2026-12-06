@@ -199,8 +199,8 @@
       "reason": "boundary",
       "label": "Not read · the turn ended first",
       "sites": [
-        "internal/agent/command_chat_ops.go:158",
-        "internal/agent/steer_buffer.go:525",
+        "internal/agent/command_chat_ops.go:159",
+        "internal/agent/steer_buffer.go:531",
         "internal/translate/steering.go:198"
       ]
     },
@@ -211,7 +211,8 @@
       "label": "Not read · the session restarted",
       "sites": [
         "internal/agent/entry_merge.go:962",
-        "internal/agent/runtime.go:891"
+        "internal/agent/runtime.go:891",
+        "internal/chat/store_log.go:140"
       ]
     },
     {
@@ -246,7 +247,7 @@
       "reason": "restart"
     },
     {
-      "site": "internal/agent/command_chat_ops.go:158",
+      "site": "internal/agent/command_chat_ops.go:159",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
@@ -309,11 +310,18 @@
       "reason": "restart"
     },
     {
-      "site": "internal/agent/steer_buffer.go:525",
+      "site": "internal/agent/steer_buffer.go:531",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "boundary"
+    },
+    {
+      "site": "internal/chat/store_log.go:140",
+      "form": "literal",
+      "origin": "user",
+      "state": "dropped",
+      "reason": "restart"
     },
     {
       "site": "internal/translate/projection_entries.go:341",

@@ -498,9 +498,9 @@ export interface ByLeaf {
 }
 
 /**
- * Caller marks a message a program sent through marotte's API, a Bot's rule sent, or marotte sent on its own, rather
- * than one the user typed in its page; a message with no Caller is the user's own. Label is the name the sender gave
- * itself, "" when it gave none.
+ * Caller marks a message a program sent through marotte's API, a Bot's rule sent, or marotte sent on its own. No Caller
+ * means none of these senders was recorded; whether the user typed the message is QueuedPrompt.Typed's record. Label
+ * is the name the sender gave itself, "" when it gave none.
  */
 export interface Caller {
   kind?: string;
@@ -1561,11 +1561,18 @@ export interface EntryPrompt {
   label?: string;
   attachments?: Attachment[];
   resends?: string[];
+  /** Parts carries the prompt row's QueuedPrompt.Parts. */
+  parts?: PromptPart[];
   /**
    * Instruction is set on the prompt of a replayed step session's first turn: the
    * workflow's own instruction to the step, which nobody sent as a message.
    */
   instruction?: boolean;
+  /**
+   * Typed carries the prompt row's QueuedPrompt.Typed, which owns the rule; a prompt without it, a replay's or one
+   * recorded before the field, is not the reader's.
+   */
+  typed?: boolean;
 }
 
 /**
@@ -1643,6 +1650,8 @@ export interface EntrySteer {
   step_path?: string;
   chat?: string;
   resends?: string[];
+  /** Parts are the rows a steer read as one batch carried, in order, which recall offers one by one instead of Text. */
+  parts?: PromptPart[];
   produced_ts?: number;
   read_ts?: number;
   /**
@@ -1650,6 +1659,8 @@ export interface EntrySteer {
    * or dropped; State stays absent, since which is not known.
    */
   cleared?: boolean;
+  /** Typed is set on a user-origin steer whose every row carried QueuedPrompt.Typed, which owns the rule. */
+  typed?: boolean;
 }
 
 /**
@@ -3409,6 +3420,13 @@ export interface ProbeResult {
   forge?: ConfiguredForge;
 }
 
+/** PromptPart is one steer a carrier prompt or a batch steer joined: its row's message id, words and QueuedPrompt.Typed. */
+export interface PromptPart {
+  id: string;
+  text: string;
+  typed?: boolean;
+}
+
 /**
  * QueuedPrompt is the message a row or retry entry of Chat.Run sends. A row with Resends is CARRIED: an
  * earlier version's shutdown wrote it from unread steers, and it stays held. Label is the row's
@@ -3423,6 +3441,16 @@ export interface QueuedPrompt {
   model?: string;
   attachments?: Attachment[];
   resends?: string[];
+  /**
+   * Parts are the steers a prompt carrying unread steers joined, in order: each one's id, words and typed record,
+   * which recall offers one by one instead of the joined text.
+   */
+  parts?: PromptPart[];
+  /**
+   * Typed is the reader-origin record: the command door sets it from the composer field with no caller and no label
+   * (typedAt); a carrier is typed only when every part is. Recorded origin, not authentication.
+   */
+  typed?: boolean;
 }
 
 /**
@@ -4981,7 +5009,7 @@ export interface StatusSnapshotPayload {
  * reconnect.
  */
 export interface SteerQueuedPayload {
-  /** Caller is set on a row an API caller sent (on a batch, only when no row is the user's: SharedCaller). */
+  /** Caller is set on a row an API caller sent (on a batch, only when every row has a recorded caller: SharedCaller). */
   caller?: Caller;
   steer_id: string;
   text: string;
@@ -5010,6 +5038,8 @@ export interface SteerQueuedPayload {
    * prompt that has opened carries it into its turn, or KAS may re-inject it after a load.
    */
   awaits_prompt?: boolean;
+  /** Typed is set when every row the frame carries was recorded as typed (QueuedPrompt.Typed). */
+  typed?: boolean;
 }
 
 /** SteeringIssue is one configuration problem KAS found in a steering document. */

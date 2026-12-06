@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -541,5 +542,35 @@ func TestUnattendedFloors_AnswerOneAskAlike(t *testing.T) {
 				t.Errorf("run floor optionId = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A steer whose run-list write failed is not offered to kiro-cli: the stored list is the record a restart reads, so a
+// steer sent past a failed write could reach the agent with nothing on disk to keep its words. It waits on the list.
+func TestRunList_AFailedListWriteOffersNoSteer(t *testing.T) {
+	t.Parallel()
+	h, _ := floorHub(t, map[string]any{})
+	openedWith(t, h, policyfile.ProfileTrusted)
+	openRuleTurn(t, h, 1)
+	var offered atomic.Int32
+	h.coord.sendEntrySteer = func(context.Context, marotte.ChatID, *command.EntrySteer) (string, bool) {
+		offered.Add(1)
+		return "", true
+	}
+	cs := h.chatStore.(*testChatStore)
+	fault := errors.New("disk full")
+	cs.mutateFault.Store(&fault)
+	_ = postSteer(t, h, "m-steer", "look at the tests too")
+	waitFor(t, func() bool {
+		for _, e := range listOf(h, "c1") {
+			if e.Row != nil && e.Row.ID == "m-steer" && e.State == marotte.RunPending {
+				return true
+			}
+		}
+		return false
+	})
+	cs.mutateFault.Store(nil)
+	if n := offered.Load(); n != 0 {
+		t.Errorf("offered %d steers past a failed run-list write, want none", n)
 	}
 }

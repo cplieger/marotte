@@ -10,7 +10,7 @@
 import { $, byId, maybeEl, queryEl } from "./dom.js";
 import { activeSession, getActive, getActiveId } from "./store.js";
 import { afterWords } from "./run-order.js";
-import { payloadOf, turnOpenOf } from "./turns.js";
+import { payloadOf, promptTypedByReader, steerTypedByReader, turnOpenOf } from "./turns.js";
 import { fixIOSViewport } from "./platform.js";
 import {
   ICON_SEND,
@@ -179,9 +179,22 @@ let initialized = false;
  *  keyCode 229, so no other leg covers it. */
 const IME_TAIL_MS = 50;
 
+/** One recallable input: the reader's prompt or steer text, keyed by its turn and entry so a walk keeps its place
+ *  however the list moves. */
+interface Recalled {
+  key: string;
+  text: string;
+}
+
 class PromptInputController {
-  private idx = -1;
+  /** The key of the entry the walk shows, undefined when not walking. */
+  private at: string | undefined;
   private draft = "";
+  /** Counts the box's edits, so an older-page walk the reader typed over since it started stops. */
+  private edits = 0;
+  /** Advanced by Escape and every walk reset (exitCycling, a chat switch included), so an older-page fetch pending
+   *  across one fills nothing. */
+  private paging = 0;
   private lastActiveID = "";
 
   // IME composition state; `imeTimer` holds `composing` true for the tail.
@@ -283,8 +296,9 @@ class PromptInputController {
   }
 
   private exitCycling(): void {
-    this.idx = -1;
+    this.at = undefined;
     this.draft = "";
+    this.paging++;
   }
 
   /** ONE method for both keys that end cycling (Escape, ArrowDown off the newest prompt), because
@@ -311,15 +325,14 @@ class PromptInputController {
   }
 
   /** What the reader typed into THIS composer, newest first: each turn's prompt plus their own
-   *  steers into it, so a steer whose `origin` is `agent` is a workflow's report rather than
-   *  typed text. A turn's steers come after its prompt, so walking backwards keeps the list in
-   *  position order. */
-  private userPrompts(): string[] {
+   *  steers into it, never a workflow's, an API caller's or marotte's words. A turn's steers come
+   *  after its prompt, so walking backwards keeps the list in position order. */
+  private userPrompts(): Recalled[] {
     const s = getActive();
     if (s === undefined) {
       return [];
     }
-    const out: string[] = [];
+    const out: Recalled[] = [];
     for (let i = s.turn_order.length - 1; i >= 0; i--) {
       const turnID = s.turn_order[i];
       const t = turnID === undefined ? undefined : s.turns.get(turnID);
@@ -329,16 +342,102 @@ class PromptInputController {
       for (let j = t.entries.length - 1; j >= 0; j--) {
         const e = t.entries[j];
         const steer = e === undefined ? undefined : payloadOf(e, "steer");
-        if (steer?.origin === "user" && steer.text !== "") {
-          out.push(steer.text);
+        const steerParts = steer?.origin === "user" ? (steer.parts ?? []) : [];
+        if (e !== undefined && steerParts.length > 0) {
+          // A batch read: each steer the reader typed, never the joined text.
+          for (let k = steerParts.length - 1; k >= 0; k--) {
+            const part = steerParts[k];
+            if (part?.typed === true && part.text !== "") {
+              out.push({
+                key: `${turnID ?? ""}/${e.id}#${String(e.seq)}/part-${String(k)}`,
+                text: part.text,
+              });
+            }
+          }
+        } else if (e !== undefined && steerTypedByReader(steer) && steer.text !== "") {
+          // By row, not id: a legacy log can hold one steer id twice in a turn.
+          out.push({ key: `${turnID ?? ""}/${e.id}#${String(e.seq)}`, text: steer.text });
         }
       }
-      const text = turnOpenOf(t)?.prompt?.text ?? "";
-      if (text !== "") {
-        out.push(text);
+      const prompt = turnOpenOf(t)?.prompt;
+      const parts = prompt?.parts ?? [];
+      if (parts.length > 0) {
+        // A prompt carrying unread steers: each steer the reader typed, never the joined text.
+        for (let j = parts.length - 1; j >= 0; j--) {
+          const part = parts[j];
+          if (part?.typed === true && part.text !== "") {
+            out.push({ key: `${turnID ?? ""}/part-${String(j)}`, text: part.text });
+          }
+        }
+      } else if (promptTypedByReader(prompt) && prompt.text !== "") {
+        out.push({ key: `${turnID ?? ""}/`, text: prompt.text });
       }
     }
     return out;
+  }
+
+  /** Steps history one entry older; false at the oldest loaded entry. `shown` is the box's value, kept as the
+   *  draft when the walk starts. */
+  private recallOlder(shown: string): boolean {
+    const prompts = this.userPrompts();
+    const next = this.at === undefined ? 0 : prompts.findIndex((p) => p.key === this.at) + 1;
+    const to = next > 0 || this.at === undefined ? prompts[next] : undefined;
+    if (to === undefined) {
+      return false;
+    }
+    if (this.at === undefined) {
+      this.draft = shown;
+    }
+    this.at = to.key;
+    recallComposerValue(to.text);
+    return true;
+  }
+
+  /** Steps history one entry newer, or back to the draft from the newest; nothing when not walking. */
+  private recallNewer(): void {
+    if (this.at === undefined) {
+      return;
+    }
+    const prompts = this.userPrompts();
+    const to = prompts[prompts.findIndex((p) => p.key === this.at) - 1];
+    if (to === undefined) {
+      this.restoreDraft();
+      return;
+    }
+    this.at = to.key;
+    recallComposerValue(to.text);
+  }
+
+  /** Loads older pages until one holds an older entry of the reader's, then steps to it. Stops at the end of
+   *  history, a page that moved nothing (a failed read says so), or once the chat changed, the reader edited the
+   *  box, or Escape or a walk reset (`paging`) came under the fetch. */
+  private async pageForOlder(shown: string): Promise<void> {
+    const chatID = getActiveId();
+    const edits = this.edits;
+    const paging = this.paging;
+    // Lazy: store-load reaches the action framework, which the composer's own graph does not load.
+    const { loadOlderTurns } = await import("./store-load.js");
+    for (;;) {
+      const moved = await loadOlderTurns(chatID);
+      if (
+        getActiveId() !== chatID ||
+        this.edits !== edits ||
+        this.paging !== paging ||
+        $.promptInput.value !== shown
+      ) {
+        return;
+      }
+      if (!moved) {
+        if (getActive()?.has_more === true) {
+          const { chatNotice } = await import("./notice-subject.js");
+          chatNotice(chatID, "Older messages could not be loaded", "error");
+        }
+        return;
+      }
+      if (this.recallOlder(shown) || getActive()?.has_more !== true) {
+        return;
+      }
+    }
   }
 
   private cursorOnFirstLine(el: HTMLTextAreaElement): boolean {
@@ -723,6 +822,16 @@ class PromptInputController {
       touch(activeSession);
       this.applyHeld();
     });
+    // A switch of the active chat abandons any older page Up is waiting on, though no key reached the composer: a
+    // switch away and back leaves the chat id as it was, so only this count tells pageForOlder the walk is over.
+    let walkedChat = getActiveId();
+    effect(() => {
+      const id = activeSession.value?.id ?? "";
+      if (id !== walkedChat) {
+        walkedChat = id;
+        this.paging++;
+      }
+    });
     effect(() => {
       touch(composerText);
       touch(staged);
@@ -768,10 +877,11 @@ class PromptInputController {
 
       // Read before Escape's reset: a key the IME owns writes nothing, so no history, list or Send.
       const composing = this.isComposing(e);
-      // Ahead of the cycling branch, which is guarded on `idx !== -1`. The reset claims nothing, so
+      // Ahead of the cycling branch, which is guarded on `at !== undefined`. The reset claims nothing, so
       // an Escape the arms below leave alone still reaches an open card.
       if (e.key === "Escape") {
         this.resetIME();
+        this.paging++;
       }
       if (composing) {
         return;
@@ -821,37 +931,22 @@ class PromptInputController {
       const bare = !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
 
       if (e.key === "ArrowUp" && bare && this.cursorOnFirstLine(input)) {
-        const prompts = this.userPrompts();
-        if (prompts.length === 0) {
-          return;
+        if (this.recallOlder(input.value)) {
+          e.preventDefault();
+        } else if (getActive()?.has_more === true) {
+          e.preventDefault();
+          void this.pageForOlder(input.value);
         }
-        if (this.idx === -1) {
-          this.draft = input.value;
-        }
-        const next = Math.min(this.idx + 1, prompts.length - 1);
-        if (next === this.idx) {
-          return;
-        }
-        this.idx = next;
-        e.preventDefault();
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-        recallComposerValue(prompts[this.idx]!);
         return;
       }
 
-      if (e.key === "ArrowDown" && bare && this.cursorOnLastLine(input) && this.idx !== -1) {
+      if (e.key === "ArrowDown" && bare && this.cursorOnLastLine(input) && this.at !== undefined) {
         e.preventDefault();
-        if (this.idx === 0) {
-          this.restoreDraft();
-          return;
-        }
-        this.idx -= 1;
-        const prompts = this.userPrompts();
-        recallComposerValue(prompts[this.idx] ?? "");
+        this.recallNewer();
         return;
       }
 
-      if (e.key === "Escape" && this.idx !== -1) {
+      if (e.key === "Escape" && this.at !== undefined) {
         e.preventDefault();
         e.stopPropagation();
         this.restoreDraft();
@@ -876,8 +971,9 @@ class PromptInputController {
     });
 
     input.addEventListener("input", () => {
+      this.edits++;
       syncComposerText();
-      if (this.idx !== -1) {
+      if (this.at !== undefined) {
         this.exitCycling();
       }
     });

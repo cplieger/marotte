@@ -43,7 +43,7 @@
       "page_word": "stopped",
       "terminal": true,
       "sites": [
-        "internal/chat/entrylog.go:1136",
+        "internal/chat/entrylog.go:1140",
         "internal/translate/hook_status.go:153",
         "internal/translate/projection_entries.go:1084",
         "internal/translate/streaming_tools.go:512",
@@ -138,7 +138,7 @@
       "status": "aborted"
     },
     {
-      "site": "internal/chat/entrylog.go:1136",
+      "site": "internal/chat/entrylog.go:1140",
       "form": "status_field",
       "status": "aborted"
     },

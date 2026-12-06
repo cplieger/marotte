@@ -654,6 +654,8 @@ type EntrySteer struct {
 	Text   string
 	Offer  uint64
 	Resent bool
+	// Typed is the entry's row's QueuedPrompt.Typed.
+	Typed bool
 }
 
 // SteerHolder is what admission says about a chat when a steer is routed.

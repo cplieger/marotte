@@ -19,6 +19,8 @@ interface SendPromptOpts {
   promptOnly?: boolean;
   /** What the prompt does beside a running turn; absent leaves it to the instance's setting. */
   interruptMode?: InterruptMode;
+  /** Sent from the message box, so the server records it as typed; submit.ts sets it on a typed send only. */
+  composer?: boolean;
 }
 
 /** Every answer `sendPromptTo` gives; a caller's branch over it should be total. */
@@ -44,6 +46,7 @@ export async function sendPromptTo(
     ...(opts.displayText !== undefined ? { displayText: opts.displayText } : {}),
     ...(opts.promptOnly === true ? { promptOnly: true } : {}),
     ...(opts.interruptMode !== undefined ? { interruptMode: opts.interruptMode } : {}),
+    ...(opts.composer === true ? { composer: true } : {}),
   });
   return result ?? "failed";
 }

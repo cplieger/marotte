@@ -73,7 +73,11 @@ function promptTurn(n: number): Entry[] {
   const at = (seq: number, kind: Entry["kind"], payload: unknown): Entry =>
     ({ id: `${id}-e${String(seq)}`, turn: id, kind, seq, ts: 1000, payload }) as Entry;
   return [
-    at(0, "turn_open", { prompt: { id: `${id}-p`, text: `prompt ${id}` }, source: "prompt", n }),
+    at(0, "turn_open", {
+      prompt: { id: `${id}-p`, text: `prompt ${id}`, typed: true },
+      source: "prompt",
+      n,
+    }),
     at(1, "text", { text: `reply ${id}` }),
     at(2, "turn_close", { outcome: "completed" }),
   ];

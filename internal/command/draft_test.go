@@ -152,6 +152,7 @@ func TestSettleComposerOnPrompt_ClearsTheDraft(t *testing.T) {
 	settleComposerOnPrompt(t.Context(), store, &capturingBus{}, "c1", &marotte.PromptCommand{
 		Text:      "the message about to be sent",
 		MessageID: "m-1",
+		Typed:     true,
 	})
 
 	c, ok, _ := store.Lookup(t.Context(), "c1")
@@ -177,6 +178,7 @@ func TestSettleComposerOnPrompt_AnnouncesTheClearedComposer(t *testing.T) {
 	settleComposerOnPrompt(t.Context(), store, bus, "c1", &marotte.PromptCommand{
 		Text:      "the message about to be sent",
 		MessageID: "m-1",
+		Typed:     true,
 	})
 
 	frames := bus.draftFrames(t)
@@ -204,6 +206,7 @@ func TestSettleComposerOnPrompt_AnnouncesClearedAttachmentsWithNoDraft(t *testin
 	settleComposerOnPrompt(t.Context(), store, bus, "c1", &marotte.PromptCommand{
 		Text:        "have a look",
 		MessageID:   "m-1",
+		Typed:       true,
 		Attachments: []marotte.Attachment{{Path: "docs/spec.pdf", Name: "spec.pdf"}},
 	})
 
@@ -223,6 +226,7 @@ func TestSettleComposerOnPrompt_SaysNothingWhenTheComposerWasEmpty(t *testing.T)
 	settleComposerOnPrompt(t.Context(), store, bus, "c1", &marotte.PromptCommand{
 		Text:      "typed and sent without pausing",
 		MessageID: "m-1",
+		Typed:     true,
 	})
 
 	if frames := bus.draftFrames(t); len(frames) != 0 {

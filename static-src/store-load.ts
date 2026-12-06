@@ -699,16 +699,18 @@ const olderInFlight = new Map<string, Promise<boolean>>();
 
 /**
  * Page the chat's window one step older, with the cursor read from the window NOW rather than from whoever asked.
- * Resolves true when the window's oldest turn changed, false when the chat has no more, the fetch failed or it
- * moved nothing.
+ * An empty window with older turns (a tab that held only turns another tab cut) has no oldest id to page before, so it
+ * reads the newest surviving page instead. Resolves true when the window's oldest turn changed, false when the chat
+ * has no more, the fetch failed or it moved nothing.
  */
 export function loadOlderTurns(chatID: string): Promise<boolean> {
   const held = olderInFlight.get(chatID);
   if (held !== undefined) {
     return held;
   }
-  const oldest = get(chatID)?.turn_order[0];
-  if (oldest === undefined) {
+  const s = get(chatID);
+  const oldest = s?.turn_order[0];
+  if (oldest === undefined && s?.has_more !== true) {
     return Promise.resolve(false);
   }
   const page = loadMessages(chatID, oldest)
@@ -894,7 +896,10 @@ function snapshotWindow(session: Session): string {
 
 /** The repair reads in flight, one per `(chat, turn)`: a burst of holes on one turn asks once,
  *  because the answer covers every gap that arrived while it was out. */
-const turnRepairs = new Map<string, { chatID: string; controller: AbortController }>();
+const turnRepairs = new Map<
+  string,
+  { chatID: string; turnID: string; afterSeq: number | undefined; controller: AbortController }
+>();
 
 registerCleanup(() => {
   for (const r of turnRepairs.values()) {
@@ -910,10 +915,11 @@ export function requestTurnRange(chatID: string, turnID: string, afterSeq?: numb
   void runTurnRange(chatID, turnID, afterSeq);
 }
 
-/** Abort every read a revert could be answered with. The range reads for the turns it just
- *  dropped, because `applyTurnRange` would seat one again, and the chat's PAGE load whatever
- *  turns it took: a page read before the record carries the reverted turns, possibly ones this
- *  client never held, and its header carries the pre-revert count. */
+/** Abort every read a revert could be answered with. Every range read of the chat, because
+ *  `applyTurnRange` would seat a turn the cut took again, including one this client never held,
+ *  which no id names; a survivor's read is asked again. And the chat's PAGE load whatever turns it
+ *  took: a page read before the record carries the reverted turns, possibly ones this client never
+ *  held, and its header carries the pre-revert count. `turnIDs` are the held turns the cut dropped. */
 export function abortReadsForRevert(chatID: string, turnIDs: readonly string[]): void {
   const load = msgControllers.get(chatID);
   if (load !== undefined) {
@@ -923,14 +929,19 @@ export function abortReadsForRevert(chatID: string, turnIDs: readonly string[]):
       reissuedLoads.set(load.controller, loadMessages(chatID));
     }
   }
-  for (const turnID of turnIDs) {
-    const key = join(chatID, turnID);
-    const r = turnRepairs.get(key);
-    if (r === undefined) {
+  const survivors: { turnID: string; afterSeq: number | undefined }[] = [];
+  for (const [key, r] of turnRepairs) {
+    if (r.chatID !== chatID) {
       continue;
     }
     r.controller.abort();
     turnRepairs.delete(key);
+    if (!turnIDs.includes(r.turnID) && get(chatID)?.turns.has(r.turnID) === true) {
+      survivors.push({ turnID: r.turnID, afterSeq: r.afterSeq });
+    }
+  }
+  for (const r of survivors) {
+    requestTurnRange(chatID, r.turnID, r.afterSeq);
   }
 }
 
@@ -940,7 +951,7 @@ async function runTurnRange(chatID: string, turnID: string, afterSeq?: number): 
     return;
   }
   const controller = new AbortController();
-  turnRepairs.set(key, { chatID, controller });
+  turnRepairs.set(key, { chatID, turnID, afterSeq, controller });
   const params = afterSeq === undefined ? "" : `?after=${String(afterSeq)}`;
   const path = `/api/chats/${seg(chatID)}/turns/${seg(turnID)}${params}`;
   let d: TurnRangeResponse | null;
@@ -950,7 +961,10 @@ async function runTurnRange(chatID: string, turnID: string, afterSeq?: number): 
   try {
     d = await apiGetTyped(path, decodeTurnRangeResponseLocal, controller.signal);
   } finally {
-    turnRepairs.delete(key);
+    // Only its own: a revert that aborted this read may have asked the same turn again under the key.
+    if (turnRepairs.get(key)?.controller === controller) {
+      turnRepairs.delete(key);
+    }
   }
   if (controller.signal.aborted) {
     return;

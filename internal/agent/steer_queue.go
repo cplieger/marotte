@@ -155,7 +155,7 @@ func (rec *steerRecord) routeEntryLocked(
 	if w == nil {
 		return nil, refuse
 	}
-	w.entry, w.offer, w.sent = s.Entry, s.Offer, s.Resent
+	w.entry, w.offer, w.sent, w.typed = s.Entry, s.Offer, s.Resent, s.Typed
 	return rec.routeLocked(w, fx), ""
 }
 

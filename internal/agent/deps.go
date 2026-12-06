@@ -30,6 +30,8 @@ type RouteRegistrar interface {
 
 // Delete is absent: only cmdDeleteChat may remove a chat.
 type bridgeChatRecords interface {
+	// HeldSubmission is what the chat's log holds of row's id (chat.Held), read under the chat's lifecycle lock.
+	HeldSubmission(ctx context.Context, chatID marotte.ChatID, row *marotte.QueuedPrompt) (chat.Held, error)
 	// Lookup answers found=false with a nil error only for a missing record; an error is an unread one.
 	Lookup(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, found bool, err error)
 	// ChatGone is the chat-gone read (the digest's, and a failed generation's): true only for a

@@ -14,6 +14,7 @@ import type {
   EntryKind,
   EntryPayload,
   EntryPrompt,
+  EntrySteer,
   EntryToolCall,
   EntryToolResult,
   EntryTurnClose,
@@ -74,6 +75,19 @@ export function entryUnion(e: Entry): AnyEntry {
 export function turnOpenOf(t: TurnState): EntryTurnOpen | undefined {
   const first = t.entries[0];
   return first === undefined ? undefined : payloadOf(first, "turn_open");
+}
+
+/** Whether the reader typed this prompt: the server's `typed` bit, which the command door sets on a prompt the
+ *  message box sent (its `composer` field) with no caller and no display label (QueuedPrompt.Typed). Recall and the
+ *  rewind prefill read only this bit. */
+export function promptTypedByReader(p: EntryPrompt | undefined): p is EntryPrompt {
+  return p?.typed === true;
+}
+
+/** Whether the reader typed this steer: the server's `typed` bit, set on a user-origin steer every row of which
+ *  the message box sent with no caller (QueuedPrompt.Typed). */
+export function steerTypedByReader(s: EntrySteer | undefined): s is EntrySteer {
+  return s?.origin === "user" && s.typed === true;
 }
 
 /** A turn's close, from the cached index when the store recorded one and a backward
