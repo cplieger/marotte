@@ -2726,8 +2726,13 @@ func TestEntryProjection_AResultAfterTheCloseIsSealedForItsJob(t *testing.T) {
 					kinds, after = kindsOf(turns[1]), marotte.EntryKindTurnOpen
 				}
 				at := slices.Index(kinds, after)
-				if ends, _ := jobEndsOf(turns); len(ends) != 1 || at < 0 || at+1 >= len(kinds) || kinds[at+1] != marotte.EntryKindJobEnded {
+				ends, _ := jobEndsOf(turns)
+				if len(ends) != 1 || at < 0 || at+1 >= len(kinds) || kinds[at+1] != marotte.EntryKindJobEnded {
 					t.Fatalf("entries = %v, want the job's one end right after its %s:\n%s", kinds, after, dumpTurns(turns))
+				}
+				if end := decodePayload[marotte.EntryJobEnded](t, &ends[0]); end.Output != "cancelled" || end.ToolCallID != "call-1" ||
+					end.End.EndedAt != c.endedAt {
+					t.Errorf("job_ended = %+v, want j1's end with the result's output", end)
 				}
 			})
 		}
