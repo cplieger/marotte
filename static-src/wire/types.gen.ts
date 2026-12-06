@@ -1145,8 +1145,8 @@ export interface EffectiveSettings {
   /** RejectedKeys are the stored keys whose value did not fit, each served as its default; never stored. */
   rejected_keys: string[];
   /**
-   * RejectedValues maps each of RejectedKeys to its stored JSON text, cut to 40 runes; display
-   * text only, never stored.
+   * RejectedValues maps each of RejectedKeys to why its stored value was refused, never the
+   * value itself; never stored.
    */
   rejected_values: { [key: string]: string };
   /** ModelFallbacks is kiro-cli's fallback for each model it serves, empty until the engine reported a view. */

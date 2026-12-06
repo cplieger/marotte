@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -38,8 +39,11 @@ func TestRetentionDays_AnInvalidValueKeepsAClosedChat(t *testing.T) {
 	}
 }
 
-func TestEffectiveFrom_AnInvalidRetentionDaysIsRejectedWithItsText(t *testing.T) {
-	for _, raw := range invalidDays {
+// A refused stored value is reported by key and a fixed reason, never by its text: a value typed
+// into the wrong setting can be a secret.
+func TestEffectiveFrom_AnInvalidRetentionDaysIsRejectedByKeyAndReason(t *testing.T) {
+	long := `"` + strings.Repeat("é", 60) + `"`
+	for _, raw := range append(slices.Clone(invalidDays), long, `"sk-secret-token"`) {
 		got, rejected := EffectiveFrom(map[string]json.RawMessage{KeyChatRetentionDays: json.RawMessage(raw)})
 		if len(rejected) != 1 || rejected[0] != KeyChatRetentionDays {
 			t.Errorf("EffectiveFrom(%s) rejected %q, want [%s]", raw, rejected, KeyChatRetentionDays)
@@ -47,8 +51,11 @@ func TestEffectiveFrom_AnInvalidRetentionDaysIsRejectedWithItsText(t *testing.T)
 		if got.ChatRetentionDays != DefaultChatRetentionDays {
 			t.Errorf("EffectiveFrom(%s).ChatRetentionDays = %d, want the preset %d", raw, got.ChatRetentionDays, DefaultChatRetentionDays)
 		}
-		if got.RejectedValues[KeyChatRetentionDays] != raw {
-			t.Errorf("EffectiveFrom(%s).RejectedValues = %q, want the stored text", raw, got.RejectedValues)
+		if v := got.RejectedValues[KeyChatRetentionDays]; v != "not a valid days count" {
+			t.Errorf("EffectiveFrom(%s).RejectedValues = %q, want the reason %q", raw, got.RejectedValues, "not a valid days count")
+		}
+		if served, _ := json.Marshal(got.RejectedValues); strings.Contains(string(served), strings.Trim(raw, `"`)) {
+			t.Errorf("EffectiveFrom(%s) serves the stored text: %s", raw, served)
 		}
 	}
 	got, rejected := EffectiveFrom(map[string]json.RawMessage{KeyChatRetentionDays: json.RawMessage(`0`)})
@@ -60,12 +67,11 @@ func TestEffectiveFrom_AnInvalidRetentionDaysIsRejectedWithItsText(t *testing.T)
 	}
 }
 
-func TestEffectiveFrom_ALongRejectedValueIsCut(t *testing.T) {
-	long := `"` + strings.Repeat("é", 60) + `"`
-	got, _ := EffectiveFrom(map[string]json.RawMessage{KeyChatRetentionDays: json.RawMessage(long)})
-	want := string([]rune(long)[:40]) + "…"
-	if v := got.RejectedValues[KeyChatRetentionDays]; v != want {
-		t.Errorf("RejectedValues = %q, want %q", v, want)
+// Any other refused key gets the type-mismatch reason, not its text.
+func TestEffectiveFrom_AnotherRejectedKeyGetsTheMismatchReason(t *testing.T) {
+	got, _ := EffectiveFrom(map[string]json.RawMessage{KeyAutoCompactPct: json.RawMessage(`"sk-secret-token"`)})
+	if v := got.RejectedValues[KeyAutoCompactPct]; v != errStoredMismatch {
+		t.Errorf("RejectedValues[%s] = %q, want %q", KeyAutoCompactPct, v, errStoredMismatch)
 	}
 }
 

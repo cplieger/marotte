@@ -169,7 +169,7 @@ func DebugLogs(ctx context.Context, configDir string) bool {
 
 // EffectiveFrom resolves the stored document into the client's view: EffectiveDefaults with
 // every stored value that FITS ITS TYPE overlaid, plus the keys that did not fit, sorted and also
-// served as RejectedKeys with their stored text in RejectedValues. Value validity is the client's
+// served as RejectedKeys with each one's reason in RejectedValues. Value validity is the client's
 // (theme "purple" passes). A nil or empty map yields the defaults.
 func EffectiveFrom(stored map[string]json.RawMessage) (effective marotte.EffectiveSettings, rejected []string) {
 	out := EffectiveDefaults()
@@ -180,7 +180,7 @@ func EffectiveFrom(stored map[string]json.RawMessage) (effective marotte.Effecti
 		}
 		if err := set(raw); err != nil {
 			rejected = append(rejected, key)
-			out.RejectedValues[key] = rejectedValueText(raw)
+			out.RejectedValues[key] = rejectedReason(key)
 		}
 	}
 	slices.Sort(rejected)

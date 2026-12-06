@@ -57,13 +57,11 @@ func validateRetentionDaysPatch(patch map[string]json.RawMessage) error {
 	return nil
 }
 
-// rejectedValueRunes bounds the stored text Settings quotes for a rejected key, so a corrupt
-// file cannot flood the page.
-const rejectedValueRunes = 40
-
-func rejectedValueText(raw json.RawMessage) string {
-	if r := []rune(string(raw)); len(r) > rejectedValueRunes {
-		return string(r[:rejectedValueRunes]) + "…"
+// rejectedReason is why EffectiveFrom refused key's stored value, never the value itself: a value
+// typed into the wrong setting can be a secret.
+func rejectedReason(key string) string {
+	if key == KeyChatRetentionDays {
+		return "not a valid days count"
 	}
-	return string(raw)
+	return errStoredMismatch
 }
