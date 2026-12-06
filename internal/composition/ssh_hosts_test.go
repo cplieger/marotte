@@ -11,12 +11,13 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/sshhosts"
 	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
 // The real ssh-keygen runs here, writing only inside the test's temp directories; no ssh or ssh-keyscan runs.
 func TestSSHHostsChangeBroadcastsAndRewritesSteering(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Set(t, t.TempDir())
 	dir := filepath.Join(t.TempDir(), ".ssh")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
