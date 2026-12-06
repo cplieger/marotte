@@ -50,8 +50,9 @@ type TestState =
   | { readonly kind: "said"; readonly line: Line };
 
 let view: SSHView | null = null;
-/** Only the newest-issued read paints, so a read issued before a change cannot paint over one issued after it. */
-let issued = 0;
+/** The read in flight, and the invalidation count it must reach: a read that ends behind `wanted` reads again. */
+let reading: Promise<boolean> | null = null;
+let wanted = 0;
 let unsubscribe: (() => void)[] = [];
 const tests = new Map<string, TestState>();
 /** Each alias's test in flight and the host fields it started on; a step of another run paints nothing. */
@@ -367,30 +368,36 @@ function paintReadError(failed: boolean): void {
   );
 }
 
-/** Read the view and paint it. False when the read failed; the rows shown stay. The first call subscribes the
- *  section to ssh_hosts_changed and page resumes. */
-export async function refreshSSH(): Promise<boolean> {
+/** Read the view and paint it; a call during a read joins it and gets the read after it. False when the last read
+ *  failed; the rows shown stay. The first call subscribes the section to ssh_hosts_changed and page resumes. */
+export function refreshSSH(): Promise<boolean> {
   if (maybeEl("integrations-ssh-section") === null) {
-    return true;
+    return Promise.resolve(true);
   }
   subscribe();
-  const mine = ++issued;
-  const next = await apiGetTyped("/api/ssh", decodeSSHView);
-  if (mine !== issued) {
-    return next !== null;
-  }
-  paintReadError(next === null);
-  if (next !== null) {
-    apply(next);
-  }
-  return next !== null;
+  wanted++;
+  reading ??= readUntilCurrent();
+  return reading;
 }
 
-function apply(next: SSHView): void {
-  issued++;
-  view = next;
-  paintReadError(false);
-  render();
+async function readUntilCurrent(): Promise<boolean> {
+  try {
+    for (;;) {
+      const at = wanted;
+      const next = await apiGetTyped("/api/ssh", decodeSSHView);
+      paintReadError(next === null);
+      if (next !== null) {
+        view = next;
+        render();
+      }
+      if (wanted === at) {
+        return next !== null;
+      }
+    }
+  } finally {
+    // In the same step as the last answer, so a call after it starts a fresh read instead of joining this one.
+    reading = null;
+  }
 }
 
 // --- Rendering ---
@@ -817,6 +824,7 @@ function fillOptions(sel: HTMLSelectElement, options: readonly [string, string][
 function paintHostFormOptions(v: SSHView): void {
   const key = select("ssh-host-key");
   const jump = select("ssh-host-jump");
+  const untouched = hostTyped() === hostOpened;
   if (key !== null) {
     fillOptions(
       key,
@@ -827,9 +835,14 @@ function paintHostFormOptions(v: SSHView): void {
     fillOptions(jump, [
       ["", "None"],
       ...v.hosts
-        .filter((h) => h.alias !== editing)
+        // ssh reads `ProxyJump none`, in any case, as no jump at all.
+        .filter((h) => h.alias !== editing && h.alias.toLowerCase() !== "none")
         .map((h): [string, string] => [h.alias, h.alias]),
     ]);
+  }
+  // Filling the selects moves their values; an untouched form stays untouched.
+  if (untouched) {
+    hostOpened = hostTyped();
   }
   const error = maybeEl("ssh-host-error");
   if (v.keys.length === 0) {
@@ -869,17 +882,19 @@ function setHostMode(alias: string | null): void {
   }
 }
 
-const HOST_TEXT_FIELDS = [
+const HOST_FIELDS = [
   "ssh-host-alias",
   "ssh-host-hostname",
   "ssh-host-user",
   "ssh-host-port",
+  "ssh-host-key",
+  "ssh-host-jump",
   "ssh-host-note",
 ] as const;
 
-/** The host form's typed fields, joined, to compare with what it was opened with. */
+/** The host form's fields, joined, to compare with what it was opened with or what it sent. */
 function hostTyped(): string {
-  return join(...HOST_TEXT_FIELDS.map((id) => input(id)?.value ?? ""));
+  return join(...HOST_FIELDS.map((id) => (input(id) ?? select(id))?.value ?? ""));
 }
 
 function resetHostForm(): void {
@@ -942,10 +957,12 @@ function verificationLine(v: SSHVerification): string | null {
 
 async function submitHost(form: HTMLFormElement): Promise<void> {
   const value = (id: string): string => (input(id) ?? select(id))?.value ?? "";
+  const sent = hostTyped();
+  const alias = value("ssh-host-alias");
   const o = await saveHost.dispatch({
-    alias: value("ssh-host-alias").trim(),
-    hostname: value("ssh-host-hostname").trim(),
-    user: value("ssh-host-user").trim(),
+    alias,
+    hostname: value("ssh-host-hostname"),
+    user: value("ssh-host-user"),
     port: Number(value("ssh-host-port")),
     key: value("ssh-host-key"),
     proxy_jump: value("ssh-host-jump"),
@@ -953,13 +970,17 @@ async function submitHost(form: HTMLFormElement): Promise<void> {
     replace: editing !== null,
     ...(editing === null ? {} : { revision: editingRevision }),
   }).outcome;
+  // A form edited or reopened meanwhile holds another draft: the answer neither clears nor marks it.
+  const draft = hostTyped() === sent;
   if (o.status === "success") {
-    resetHostForm();
-    apply(o.value.view);
     const line = verificationLine(o.value.verification);
-    if (line !== null) {
-      hostForm?.setError(line);
+    if (draft) {
+      resetHostForm();
+      if (line !== null) {
+        hostForm?.setError(line);
+      }
     }
+    await refreshSSH();
   } else if (o.status === "error") {
     const failure = sshFailureOf(o.error);
     const f = failureLine(failure, o.error, "Could not save the host.");
@@ -969,9 +990,10 @@ async function submitHost(form: HTMLFormElement): Promise<void> {
     const copy = smallButton("Copy line", () => {
       void copyClipboard.dispatch(INCLUDE_LINE);
     });
+    const text = draft ? f.text : `${alias}: ${f.text}`;
     hostForm?.setError(
-      failure.refusal?.code === "include_missing" ? [f.text, " ", copy] : f.text,
-      fieldFor(form, f.field),
+      failure.refusal?.code === "include_missing" ? [text, " ", copy] : text,
+      draft ? fieldFor(form, f.field) : undefined,
     );
   }
 }
@@ -982,13 +1004,18 @@ async function submitKey(
   name: HTMLInputElement,
   privateKey: HTMLTextAreaElement | null,
 ): Promise<void> {
+  const sentName = name.value;
+  const sentKey = privateKey?.value;
   const o = await createKey.dispatch({
-    name: name.value.trim(),
-    ...(privateKey === null ? {} : { privateKey: privateKey.value }),
+    name: sentName,
+    ...(sentKey === undefined ? {} : { privateKey: sentKey }),
   }).outcome;
   if (o.status === "success") {
-    name.value = "";
-    if (privateKey !== null) {
+    // Only what was sent is cleared: text typed or pasted while the request was pending stays.
+    if (name.value === sentName) {
+      name.value = "";
+    }
+    if (privateKey !== null && privateKey.value === sentKey) {
       privateKey.value = "";
     }
     control?.setError(null);
@@ -997,7 +1024,11 @@ async function submitKey(
     const fallback =
       privateKey === null ? "Could not generate the key." : "Could not import the key.";
     const f = failureLine(sshFailureOf(o.error), o.error, fallback);
-    control?.setError(f.text, fieldFor(form, f.field));
+    const draft = name.value === sentName && privateKey?.value === sentKey;
+    control?.setError(
+      draft ? f.text : `${sentName}: ${f.text}`,
+      draft ? fieldFor(form, f.field) : undefined,
+    );
   }
 }
 
@@ -1052,7 +1083,8 @@ export function _resetForTest(): void {
   }
   unsubscribe = [];
   view = null;
-  issued = 0;
+  reading = null;
+  wanted = 0;
   tests.clear();
   testRuns.clear();
   nextRun = 0;

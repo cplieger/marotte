@@ -69,7 +69,11 @@ const BORGCUBE = host({
   hand_written: true,
 });
 
-type Route = (body: unknown) => { status: number; body?: unknown };
+interface Reply {
+  readonly status: number;
+  readonly body?: unknown;
+}
+type Route = (body: unknown) => Reply | Promise<Reply>;
 let routes: Map<string, Route>;
 let calls: { method: string; url: string; body: unknown }[];
 
@@ -82,6 +86,19 @@ function view(v: Partial<SSHView>): void {
     status: 200,
     body: { keys: [], hosts: [], problems: [], backups: [], ...v },
   }));
+}
+
+/** A reply the test releases: the request stays in flight until `release` is called. */
+function held(): { readonly reply: Promise<Reply>; readonly release: (r: Reply) => void } {
+  let release: (r: Reply) => void = () => undefined;
+  const reply = new Promise<Reply>((r) => {
+    release = r;
+  });
+  return { reply, release };
+}
+
+function viewBody(v: Partial<SSHView>): SSHView {
+  return { keys: [], hosts: [], problems: [], backups: [], ...v };
 }
 
 function callsTo(method: string, url: string): unknown[] {
@@ -138,12 +155,14 @@ beforeEach(() => {
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
       calls.push({ method, url: path, body });
       const route = routes.get(`${method} ${path}`);
-      const out = route === undefined ? { status: 404, body: { error: "no route" } } : route(body);
-      return Promise.resolve(
-        new Response(out.body === undefined ? null : JSON.stringify(out.body), {
-          status: out.status,
-          headers: { "Content-Type": "application/json" },
-        }),
+      const reply =
+        route === undefined ? { status: 404, body: { error: "no route" } } : route(body);
+      return Promise.resolve(reply).then(
+        (out) =>
+          new Response(out.body === undefined ? null : JSON.stringify(out.body), {
+            status: out.status,
+            headers: { "Content-Type": "application/json" },
+          }),
       );
     }),
   );
@@ -298,6 +317,7 @@ describe("a save ssh may not use", () => {
       status: 200,
       body: { view: { keys: [key()], hosts: [host()], problems: [], backups: [] }, verification },
     }));
+    view({ keys: [key()], hosts: [host()] });
     fill($("#ssh-host-alias") as HTMLInputElement, "web1");
     fill($("#ssh-host-hostname") as HTMLInputElement, "10.0.0.5");
     fill($("#ssh-host-user") as HTMLInputElement, "deploy");
@@ -740,6 +760,7 @@ describe("the host form", () => {
         verification: { state: "verified" },
       },
     }));
+    view({ keys: [key()], hosts: [host(), BORGCUBE] });
     fill($("#ssh-host-alias") as HTMLInputElement, "web1");
     fill($("#ssh-host-hostname") as HTMLInputElement, "10.0.0.5");
     fill($("#ssh-host-user") as HTMLInputElement, "deploy");
@@ -1242,5 +1263,228 @@ describe("reading the view", () => {
     expect(p.hidden).toBe(false);
     expect(p.textContent).toContain("~/.ssh/config could not be read");
     expect(p.textContent).toContain("web9");
+  });
+});
+
+describe("answers that arrive late", () => {
+  it("keep a newer read's data when a save answers after it, then read again", async () => {
+    await load({ keys: [key()], hosts: [] });
+    const save = held();
+    on("POST", "/api/ssh/hosts", () => save.reply);
+    fill($("#ssh-host-alias") as HTMLInputElement, "web1");
+    fill($("#ssh-host-hostname") as HTMLInputElement, "10.0.0.5");
+    fill($("#ssh-host-user") as HTMLInputElement, "deploy");
+    ($("#ssh-host-form") as HTMLFormElement).requestSubmit();
+    await settle();
+    view({ keys: [key()], hosts: [host({ user: "ops" })] });
+    dispatch({ type: "ssh_hosts_changed" });
+    await settle();
+    expect(row("web1").textContent).toContain("ops@10.0.0.5");
+    const reads = callsTo("GET", "/api/ssh").length;
+
+    save.release({
+      status: 200,
+      body: {
+        view: viewBody({ keys: [key()], hosts: [host()] }),
+        verification: { state: "verified" },
+      },
+    });
+    await settle();
+    expect(row("web1").textContent).toContain("ops@10.0.0.5");
+    expect(callsTo("GET", "/api/ssh")).toHaveLength(reads + 1);
+  });
+
+  it("follow a read started before the save with another read", async () => {
+    await load({ keys: [key()], hosts: [] });
+    const read = held();
+    on("GET", "/api/ssh", () => read.reply);
+    dispatch({ type: "ssh_hosts_changed" });
+    await settle();
+    on("POST", "/api/ssh/hosts", () => ({
+      status: 200,
+      body: {
+        view: viewBody({ keys: [key()], hosts: [host()] }),
+        verification: { state: "verified" },
+      },
+    }));
+    fill($("#ssh-host-alias") as HTMLInputElement, "web1");
+    fill($("#ssh-host-hostname") as HTMLInputElement, "10.0.0.5");
+    fill($("#ssh-host-user") as HTMLInputElement, "deploy");
+    ($("#ssh-host-form") as HTMLFormElement).requestSubmit();
+    await settle();
+    view({ keys: [key()], hosts: [host({ note: "after the save" })] });
+    read.release({ status: 200, body: viewBody({ keys: [key()] }) });
+    await settle();
+    expect(row("web1").textContent).toContain("after the save");
+    expect(callsTo("GET", "/api/ssh")).toHaveLength(3);
+  });
+});
+
+describe("drafts typed while a request is pending", () => {
+  it("keep another host opened for editing when a save answers", async () => {
+    const web2 = host({ alias: "web2", hostname: "10.0.0.6", revision: "1111111111111111" });
+    await load({ keys: [key()], hosts: [host(), web2] });
+    const save = held();
+    on("POST", "/api/ssh/hosts", () => save.reply);
+    fill($("#ssh-host-alias") as HTMLInputElement, "web3");
+    fill($("#ssh-host-hostname") as HTMLInputElement, "10.0.0.7");
+    fill($("#ssh-host-user") as HTMLInputElement, "deploy");
+    ($("#ssh-host-form") as HTMLFormElement).requestSubmit();
+    await settle();
+    button(row("web2"), "Edit")!.click();
+    const user = $("#ssh-host-user") as HTMLInputElement;
+    expect(user.disabled).toBe(false);
+    fill(user, "ops");
+
+    view({ keys: [key()], hosts: [host(), web2, host({ alias: "web3", hostname: "10.0.0.7" })] });
+    save.release({
+      status: 200,
+      body: { view: viewBody({ keys: [key()], hosts: [] }), verification: { state: "verified" } },
+    });
+    await settle();
+    expect(($("#ssh-host-alias") as HTMLInputElement).value).toBe("web2");
+    expect(user.value).toBe("ops");
+    expect(
+      ($("#ssh-host-form button[type='submit']") as HTMLButtonElement).textContent.trim(),
+    ).toBe("Save host");
+    expect(unsavedOwners()).toEqual(["a host being added or edited"]);
+  });
+
+  it("keep a key pasted and a name typed while an import was pending", async () => {
+    await load({});
+    const imp = held();
+    on("POST", "/api/ssh/keys", () => imp.reply);
+    view({ keys: [key({ name: "old" })] });
+    const name = $("#ssh-import-name") as HTMLInputElement;
+    const ta = $("#ssh-import-key") as HTMLTextAreaElement;
+    fill(name, "old");
+    ta.value = PRIVATE;
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    ($("#ssh-import-form") as HTMLFormElement).requestSubmit();
+    await settle();
+    const other = PRIVATE.replace("b3BlbnNzaC1rZXktdjEAAAAABG5vbmU", "b3RoZXI");
+    ta.value = other;
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    fill(name, "spare");
+
+    imp.release({ status: 201, body: key({ name: "old" }) });
+    await settle();
+    expect(ta.value).toBe(other);
+    expect(name.value).toBe("spare");
+  });
+});
+
+describe("a refusal that answers after the draft moved on", () => {
+  it("names the host it refused and marks none of the other host's fields", async () => {
+    const web2 = host({ alias: "web2", hostname: "10.0.0.6", revision: "1111111111111111" });
+    await load({ keys: [key()], hosts: [host(), web2] });
+    const save = held();
+    on("POST", "/api/ssh/hosts", () => save.reply);
+    fill($("#ssh-host-alias") as HTMLInputElement, "web3");
+    fill($("#ssh-host-hostname") as HTMLInputElement, "10.0.0.7");
+    fill($("#ssh-host-user") as HTMLInputElement, "deploy");
+    ($("#ssh-host-form") as HTMLFormElement).requestSubmit();
+    await settle();
+    button(row("web2"), "Edit")!.click();
+
+    save.release({ status: 409, body: { error: "taken", code: "alias_taken" } });
+    await settle();
+    expect($("#ssh-host-error").textContent).toBe("web3: Another host already uses this alias.");
+    expect($("#ssh-host-alias").getAttribute("aria-invalid")).toBeNull();
+    expect(($("#ssh-host-alias") as HTMLInputElement).value).toBe("web2");
+  });
+
+  it("names the key it refused when another name was typed meanwhile", async () => {
+    await load({});
+    const gen = held();
+    on("POST", "/api/ssh/keys", () => gen.reply);
+    const name = $("#ssh-generate-name") as HTMLInputElement;
+    fill(name, "web1");
+    ($("#ssh-generate-form") as HTMLFormElement).requestSubmit();
+    await settle();
+    fill(name, "spare");
+
+    gen.release({ status: 409, body: { error: "exists", code: "key_exists" } });
+    await settle();
+    expect($("#ssh-generate-error").textContent).toBe("web1: A key with this name exists.");
+    expect(name.getAttribute("aria-invalid")).toBeNull();
+    expect(name.value).toBe("spare");
+  });
+});
+
+describe("the host form's selects", () => {
+  const keys = [key(), key({ name: "ops", ref: "ops", location: "legacy" })];
+
+  it("hold an edit whose only change is the Key", async () => {
+    await load({ keys, hosts: [host(), BORGCUBE] });
+    button(row("web1"), "Edit")!.click();
+    recheckUnsaved();
+    expect(unsavedOwners()).toEqual([]);
+    fill($("#ssh-host-key") as HTMLSelectElement, "ops");
+    expect(unsavedOwners()).toEqual(["a host being added or edited"]);
+  });
+
+  it("hold an edit whose only change is the Jump host", async () => {
+    await load({ keys, hosts: [host(), BORGCUBE] });
+    button(row("web1"), "Edit")!.click();
+    recheckUnsaved();
+    expect(unsavedOwners()).toEqual([]);
+    fill($("#ssh-host-jump") as HTMLSelectElement, "borgcube");
+    expect(unsavedOwners()).toEqual(["a host being added or edited"]);
+  });
+
+  it("hold nothing on a fresh add form once their options are filled, and hold a changed Key", async () => {
+    await load({ keys, hosts: [host()] });
+    recheckUnsaved();
+    expect(unsavedOwners()).toEqual([]);
+    fill($("#ssh-host-key") as HTMLSelectElement, "ops");
+    expect(unsavedOwners()).toEqual(["a host being added or edited"]);
+  });
+
+  it("never offer none as the jump host", async () => {
+    const none = host({ alias: "None", key: "", identity_file: "~/.ssh/id", hand_written: true });
+    await load({ keys: [key()], hosts: [host(), none] });
+    const jumps = [...($("#ssh-host-jump") as HTMLSelectElement).options].map((o) => o.value);
+    expect(jumps).toEqual(["", "web1"]);
+  });
+});
+
+describe("values as typed", () => {
+  it("send a padded alias as typed and show the server's refusal on it", async () => {
+    await load({ keys: [key()] });
+    on("POST", "/api/ssh/hosts", () => ({
+      status: 400,
+      body: {
+        error: "invalid host",
+        fields: [{ field: "alias", error: "lowercase letters, digits, '.', '_' and '-' only" }],
+      },
+    }));
+    const alias = $("#ssh-host-alias") as HTMLInputElement;
+    fill(alias, " web1 ");
+    fill($("#ssh-host-hostname") as HTMLInputElement, " 10.0.0.5");
+    fill($("#ssh-host-user") as HTMLInputElement, "deploy ");
+    ($("#ssh-host-form") as HTMLFormElement).requestSubmit();
+    await settle();
+    expect(callsTo("POST", "/api/ssh/hosts")).toEqual([
+      expect.objectContaining({ alias: " web1 ", hostname: " 10.0.0.5", user: "deploy " }),
+    ]);
+    expect(alias.getAttribute("aria-invalid")).toBe("true");
+    expect($("#ssh-host-error").textContent).toBe(
+      "Alias: lowercase letters, digits, '.', '_' and '-' only",
+    );
+  });
+
+  it("send a padded key name as typed", async () => {
+    await load({});
+    on("POST", "/api/ssh/keys", () => ({
+      status: 400,
+      body: { error: "invalid key", fields: [{ field: "name", error: "not a key name" }] },
+    }));
+    const name = $("#ssh-generate-name") as HTMLInputElement;
+    fill(name, " spare ");
+    ($("#ssh-generate-form") as HTMLFormElement).requestSubmit();
+    await settle();
+    expect(callsTo("POST", "/api/ssh/keys")).toEqual([{ name: " spare " }]);
+    expect(name.getAttribute("aria-invalid")).toBe("true");
   });
 });
