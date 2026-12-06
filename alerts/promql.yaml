@@ -341,8 +341,9 @@ groups:
           summary: "A marotte event rule cannot read its repository"
           description: >
             An event rule's reads of its repository failed 3 or more polls in
-            a row, so it sees no new events. Check the forge account on the
-            Sources tab. The trigger poll failing log line names the error.
+            a row, so it sees no new events. Check the forge account under
+            Forge accounts on the Integrations tab in Settings. The trigger
+            poll failing log line names the error.
 
       # The series counts the gaps saved in the rule's state, so a gap found
       # before the first scrape after a restart still fires, until dismissed.
