@@ -1,6 +1,7 @@
 package sshhosts
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -48,10 +49,11 @@ func (h *HTTPHandler) handleView(w http.ResponseWriter, r *http.Request) {
 	httpserver.WriteJSON(w, v)
 }
 
-// keyRequest is POST /api/ssh/keys: a present private_key, even empty, asks for an import.
+// keyRequest is POST /api/ssh/keys: an absent private_key generates, a string (even empty) imports. RawMessage
+// keeps null apart from absent, which a *string would merge into a generate.
 type keyRequest struct {
-	PrivateKey *string `json:"private_key"`
-	Name       string  `json:"name"`
+	Name       string          `json:"name"`
+	PrivateKey json.RawMessage `json:"private_key"`
 }
 
 func (h *HTTPHandler) handleKeys(w http.ResponseWriter, r *http.Request) {
@@ -70,7 +72,13 @@ func (h *HTTPHandler) handleKeys(w http.ResponseWriter, r *http.Request) {
 	if req.PrivateKey == nil {
 		k, err = h.svc.GenerateKey(r.Context(), req.Name)
 	} else {
-		k, err = h.svc.importKey(r.Context(), req.Name, []byte(*req.PrivateKey))
+		var pem string
+		if req.PrivateKey[0] != '"' || json.Unmarshal(req.PrivateKey, &pem) != nil {
+			httpreply.BadRequestFields(w, "invalid request",
+				[]httpreply.FieldError{{Field: fieldPrivateKey, Error: errPrivateKeyNotString}})
+			return
+		}
+		k, err = h.svc.importKey(r.Context(), req.Name, []byte(pem))
 	}
 	if err != nil {
 		h.writeError(w, r, err)

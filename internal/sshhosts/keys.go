@@ -23,11 +23,12 @@ var (
 )
 
 const (
-	maxPublicKeyBytes  = 16 << 10
-	maxPrivateKeyBytes = 16 << 10
-	keygenTimeout      = 10 * time.Second
-	errPrivateKeyShape = "not an unencrypted OpenSSH or PEM private key; remove its passphrase first"
-	fieldPrivateKey    = "private_key"
+	maxPublicKeyBytes      = 16 << 10
+	maxPrivateKeyBytes     = 16 << 10
+	keygenTimeout          = 10 * time.Second
+	errPrivateKeyShape     = "not an unencrypted OpenSSH or PEM private key; remove its passphrase first"
+	errPrivateKeyNotString = "must be a string"
+	fieldPrivateKey        = "private_key"
 )
 
 // fingerprint is ssh-keygen -l's SHA256 form of a public key blob.
