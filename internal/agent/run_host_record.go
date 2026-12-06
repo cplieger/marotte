@@ -96,9 +96,20 @@ func (r *runLog) hostSession(ctx context.Context, workflowID string) (string, er
 }
 
 // recordHost records session as the host marotte opened for workflowID's parentless launch (parentlessHost), with the
-// security it opened with (retryHostSecurity).
+// security it opened with (retryHostSecurity). It writes under the run's delete hold and only while the run is on
+// disk and not removed, so a call that lands after a removal was decided creates no run log directory.
 func (rs *Runs) recordHost(ctx context.Context, workflowID, session string, host *runlease.HostSecurity) {
 	if rs.log == nil || !ids.ValidSessionID(session) || host == nil {
+		return
+	}
+	lease, err := rs.life.admit(workflowID)
+	if err != nil {
+		slog.Debug("a parentless run's host session was not recorded: the run is being deleted", "workflow_id", workflowID)
+		return
+	}
+	defer lease.end()
+	if rs.goneOnDisk(workflowID) {
+		slog.Debug("a parentless run's host session was not recorded: the run is gone from disk", "workflow_id", workflowID)
 		return
 	}
 	if err := rs.log.recordHost(ctx, workflowID, session, host); err != nil {

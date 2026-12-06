@@ -59,11 +59,13 @@ type Recovery struct {
 	Clock func() (R, bool)
 	// ReleaseLease forgets a run's lease row only while it is the start the removal recorded.
 	ReleaseLease func(workflowID string, startedAt time.Time) error
+	// LeaseStart answers the start of a run's lease row, false with none.
+	LeaseStart func(workflowID string) (startedAt time.Time, ok bool)
 }
 
 func (r *Reaper) attachRecovery(rc *Recovery) {
 	r.auth, r.journal, r.ledger, r.refs, r.clock = rc.Authority, rc.Journal, rc.Ledger, rc.Refs, rc.Clock
-	r.releaseLease = rc.ReleaseLease
+	r.releaseLease, r.leaseStart = rc.ReleaseLease, rc.LeaseStart
 	if r.clock == nil && rc.Ledger != nil {
 		r.clock = rc.Ledger.Clock
 	}

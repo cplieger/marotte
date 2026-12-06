@@ -16,6 +16,9 @@ type AttachOptions struct {
 	Clock func() (R, bool)
 	// ReleaseLease forgets a run's lease row only while it is the start the removal recorded.
 	ReleaseLease func(workflowID string, startedAt time.Time) error
+	// LeaseStart answers the start of a run's lease row, false with none; a removal records it so recovery
+	// releases that row and no later one. Nil records none.
+	LeaseStart func(workflowID string) (startedAt time.Time, ok bool)
 	// Boottime is the end ledger's CLOCK_BOOTTIME; nil reads the kernel's. A test sets it to stand on an old boot.
 	Boottime func() time.Duration
 }
@@ -56,6 +59,7 @@ func (r *Reaper) Attach(a *Authority, o AttachOptions) error {
 	}
 	r.attachRecovery(&Recovery{
 		Authority: a, Journal: j, Ledger: l, Work: work, Refs: o.Refs, Clock: o.Clock, ReleaseLease: o.ReleaseLease,
+		LeaseStart: o.LeaseStart,
 	})
 	return nil
 }

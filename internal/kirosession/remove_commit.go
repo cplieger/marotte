@@ -132,7 +132,7 @@ func closeHandles(hs []locHandle) {
 }
 
 // beginRow records each location's identities and claim, the steps with the locations naming them, a trim's
-// bucket, and the run log's identity when one exists.
+// bucket, and for a whole run the run log's identity and the lease row's start when each exists.
 func (r *Reaper) beginRow(d *decision, hs []locHandle) (*Row, error) {
 	row := &Row{Op: opBegin, Kind: kindRun, WorkflowID: d.workflowID, Steps: d.steps}
 	if !d.whole {
@@ -151,6 +151,11 @@ func (r *Reaper) beginRow(d *decision, hs []locHandle) (*Row, error) {
 			return nil, err
 		}
 		row.Log = log
+		if r.leaseStart != nil {
+			if at, ok := r.leaseStart(d.workflowID); ok {
+				row.LeaseStartedAt = &at
+			}
+		}
 	}
 	return row, nil
 }

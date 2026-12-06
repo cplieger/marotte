@@ -11,9 +11,9 @@ import (
 )
 
 // attachRemovals opens the storage authority on the config dir and KIRO_HOME and attaches it, with the removal
-// journal, to the reaper. It holds only when this process claimed both roots in full; any failure leaves the reaper
-// unattached, which removes nothing and says so. stop ends the beats and closes what was opened; a second call does
-// nothing.
+// journal, to the reaper, then settles every removal a previous process left open, before the first retention pass.
+// It holds only when this process claimed both roots in full; any failure leaves the reaper unattached, which
+// removes nothing and says so. stop ends the beats and closes what was opened; a second call does nothing.
 func attachRemovals(ctx context.Context, roots *heldRoots, configDir, kiroHome string, r *kirosession.Reaper,
 	leases *runlease.Store,
 ) (stop func()) {
@@ -31,12 +31,17 @@ func attachRemovals(ctx context.Context, roots *heldRoots, configDir, kiroHome s
 		opts.ReleaseLease = func(workflowID string, startedAt time.Time) error {
 			return leases.ReleaseIf(context.WithoutCancel(ctx), workflowID, startedAt)
 		}
+		opts.LeaseStart = func(workflowID string) (time.Time, bool) {
+			l, ok := leases.Get(workflowID)
+			return l.StartedAt, ok
+		}
 	}
 	if err := r.Attach(a, opts); err != nil {
 		slog.Warn("run retention: the removal record could not be opened; removing nothing", "error", err)
 		a.Close()
 		return func() {}
 	}
+	settleAtBoot(r)
 	stopBeats := runBackground(ctx, "retention beats", func(bctx context.Context) {
 		if err := a.Beats().Run(bctx); err != nil && bctx.Err() == nil {
 			slog.Warn("run retention: this process's beats stopped; removing nothing until a restart", "error", err)
@@ -47,4 +52,16 @@ func attachRemovals(ctx context.Context, roots *heldRoots, configDir, kiroHome s
 		r.Detach()
 		a.Close()
 	})
+}
+
+// settleAtBoot works the removals a previous process left open; what it cannot finish stays open for the next pass.
+func settleAtBoot(r *kirosession.Reaper) {
+	rep, err := r.Settle()
+	if err != nil {
+		slog.Warn("run retention: the open removals could not be settled at boot; the next pass retries", "error", err)
+		return
+	}
+	if rep.Closed > 0 || rep.Failures > 0 {
+		slog.Info("run retention: open removals settled at boot", "closed", rep.Closed, "failures", rep.Failures)
+	}
 }

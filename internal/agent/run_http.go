@@ -533,6 +533,15 @@ func (rs *Runs) absentOnDisk(workflowID string) bool {
 	return rs.store != nil && rs.store.Resolve(workflowID) == kirosession.PresenceAbsent
 }
 
+// goneOnDisk reports a run absent from disk or recorded as removed by marotte.
+func (rs *Runs) goneOnDisk(workflowID string) bool {
+	if rs.store == nil {
+		return false
+	}
+	p := rs.store.Resolve(workflowID)
+	return p == kirosession.PresenceAbsent || p == kirosession.PresenceRemoved
+}
+
 // handleRecipes: GET /api/recipes → the launchable recipe list, bundled + workspace.
 func (rr *runRoutes) handleRecipes(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
