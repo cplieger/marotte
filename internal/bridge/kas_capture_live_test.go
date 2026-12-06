@@ -44,6 +44,13 @@ const (
 	elicitAnswer    = "teal-7341"
 	notesPath       = "/var/cache/build"
 	notesBody       = "The release train leaves on Thursday.\nThe build cache lives in " + notesPath + ".\nOwners rotate weekly.\n"
+	holdWord        = "HOLD"
+	holdHook        = "hold-gate"
+	subagentHook    = "subagent-stop-note"
+	toolHook        = "read-note"
+	// checkInBudget is past KAS's check-in rule (3.8.0 jobCheckIns policy: a running shell job silent for 5 min
+	// while the chat is idle, polled every 5 s).
+	checkInBudget = 8 * time.Minute
 )
 
 var (
@@ -67,7 +74,11 @@ func TestCaptureKASCorpus(t *testing.T) {
 		{name: "steer", about: "A prompt that reads a file through fs/read_text_file, steered on its first tool call; then session/close and a same-id session/load on the same engine.", run: runSteer},
 		{name: "compact", about: "Two one-word turns, _kiro/session/compact, a third turn; then a fresh engine and a session/load of the same id.", run: runCompact},
 		{name: "compact_inturn", about: "A chat door at autoCompactionThreshold " + strconv.Itoa(inTurnThreshold) + " whose turn reads a large file and crosses it; while KAS's in-turn summary runs, a steer and a _kiro/session/compact; then a fresh engine and a session/load of the same id.", run: runCompactInTurn},
-		{name: "delegate", about: "A prompt that delegates to a sub-agent with AutoDelegation on; then session/close and a same-id session/load on the same engine.", run: runDelegate},
+		{name: "delegate", about: "A workspace SubagentStop command hook; a prompt that delegates to a sub-agent with AutoDelegation on, whose stop fires the hook; then session/close and a same-id session/load on the same engine.", run: runDelegate},
+		{name: "job_check_in", about: "A chat with Background jobs on starts a silent background shell job (tail -f /dev/null) and ends its turn; KAS's check-in row and the turn it wakes for the still-running job; then session/close and a same-id session/load on the same engine.", run: runJobCheckIn},
+		{name: "prompt_blocked", about: "A workspace UserPromptSubmit command hook that exits 2 on a prompt holding " + holdWord + ": a prompt it blocks, then one it lets through; then session/close and a same-id session/load on the same engine.", run: runPromptBlocked},
+		{name: "two_wakes", about: "A chat with Background jobs on starts two background shell jobs that print a line and end about a minute apart, and ends its turn; each job's end wakes the chat for a turn; then session/close and a same-id session/load on the same engine.", run: runTwoWakes},
+		{name: "tool_hook", about: "A workspace PreToolUse command hook that prints nothing and exits 0; a prompt that reads notes.txt, whose read fires the hook; then session/close and a same-id session/load on the same engine.", run: runToolHook},
 		{name: "elicit", about: "An MCP tool that sends elicitation/create, answered accept with marotte.ElicitationResult, and the tool's completion.", run: runElicit},
 		{name: "bot_role", about: "A regular chat's session/new; a Bot's session/new on its role and a prompt; reopens through the Bot door with the same role, with an edited role (goal changed, memory on as a context file, a prompt), with memory off (the file removed), and with no role, then session/set_mode to the role.", run: runBotRole},
 		{name: "bot_policy", about: "Under each Permission profile, _kiro/policy/check on a Default chat and on a Bot for the same probes, then the Bot's memory write; under Trusted, each session lists its own tools with sub-agents on.", run: runBotPolicy},
@@ -344,9 +355,13 @@ func (c *capture) prompt(ctx context.Context, s *bridge.Session, lane int, text 
 }
 
 func (c *capture) newSession(ctx context.Context, e *bridge.Engine) (*bridge.Session, int, error) {
+	return c.newSessionWith(ctx, e, &marotte.SessionOpts{Role: marotte.SessionRoleChat})
+}
+
+func (c *capture) newSessionWith(ctx context.Context, e *bridge.Engine, o *marotte.SessionOpts) (*bridge.Session, int, error) {
 	lane, attach := c.attach()
 	c.out(lane, map[string]any{"method": marotte.MethodSessionNew, "params": map[string]any{"cwd": c.work}})
-	s, err := e.NewSession(ctx, &marotte.SessionOpts{Role: marotte.SessionRoleChat}, attach)
+	s, err := e.NewSession(ctx, o, attach)
 	if err != nil {
 		return nil, 0, fmt.Errorf("session/new: %w", err)
 	}
@@ -857,9 +872,12 @@ func (f *frameView) kind() string {
 }
 
 func (f *frameView) metaString(key string) string {
-	v, _ := f.Params.Update.Meta.Kiro[key].(string)
+	v, _ := f.meta(key).(string)
 	return v
 }
+
+// meta is the update's _meta.kiro member key.
+func (f *frameView) meta(key string) any { return f.Params.Update.Meta.Kiro[key] }
 
 func (f *frameView) text() string {
 	var block struct {
@@ -1211,6 +1229,9 @@ func summarizationStatus(f *frameView) string {
 }
 
 func runDelegate(ctx context.Context, c *capture) error {
+	if err := c.writeHook(subagentHook, "SubagentStop", "*", "cat > /dev/null"); err != nil {
+		return err
+	}
 	e, err := c.startEngine(ctx, marotte.EngineFeatures{AutoDelegation: "on"})
 	if err != nil {
 		return err
@@ -1241,6 +1262,9 @@ func runDelegate(ctx context.Context, c *capture) error {
 	}) < 0 {
 		return errors.New("no delegate prose stamped agentSubtaskId")
 	}
+	if indexOf(live, call, hookFrame(subagentHook)) < 0 {
+		return fmt.Errorf("no hook_update for the %s SubagentStop hook after the delegate call", subagentHook)
+	}
 	return c.reopenAndCheck(ctx, e, s, lane, func(replay []frameView) error {
 		if indexOf(replay, 0, func(f *frameView) bool {
 			return f.Params.Update.SessionUpdate == "tool_call" && strings.HasSuffix(f.Params.Update.ToolCallID, "-sub-agent-start")
@@ -1249,6 +1273,210 @@ func runDelegate(ctx context.Context, c *capture) error {
 		}
 		return nil
 	})
+}
+
+func runJobCheckIn(ctx context.Context, c *capture) error {
+	e, err := c.startEngine(ctx, marotte.EngineFeatures{})
+	if err != nil {
+		return err
+	}
+	s, lane, err := c.newSessionWith(ctx, e, &marotte.SessionOpts{
+		Role: marotte.SessionRoleChat, Features: marotte.SessionFeatures{BackgroundJobs: true},
+	})
+	if err != nil {
+		return err
+	}
+	if err := c.prompt(ctx, s, lane, "Run the shell command `tail -f /dev/null` with start_in_background set, so it keeps running after your reply. Do not wait for it or check on it. Then reply with the one word: started."); err != nil {
+		return err
+	}
+	// KAS never moves a command that starts with sleep to the background, so the job is a silent tail.
+	from := len(c.inFrames(lane))
+	checkIn, err := c.awaitFrame(lane, from, checkInBudget, isCheckInRow)
+	if err != nil {
+		return fmt.Errorf("check-in row: %w", err)
+	}
+	if _, err := c.awaitFrame(lane, checkIn, turnBudget, infoKind("turn_end")); err != nil {
+		return fmt.Errorf("the check-in's wake: %w", err)
+	}
+	live := c.inFrames(lane)
+	if indexOf(live, checkIn, func(f *frameView) bool { return f.metaString("agentInitiatedReason") == "job-end-wake" }) < 0 {
+		return errors.New("no job-end-wake content after the check-in row")
+	}
+	return c.reopenAndCheck(ctx, e, s, lane, func(replay []frameView) error {
+		row := indexOf(replay, 0, isCheckInRow)
+		if row < 0 {
+			return errors.New("replay holds no check-in row")
+		}
+		if indexOf(replay, row, func(f *frameView) bool { return f.meta("agentInitiated") == true }) < 0 {
+			return errors.New("replay holds no agentInitiated content after the check-in row")
+		}
+		return nil
+	})
+}
+
+func runPromptBlocked(ctx context.Context, c *capture) error {
+	gate := "if grep -q " + holdWord + "; then echo 'This workspace holds prompts that say " + holdWord + ".' >&2; exit 2; fi"
+	if err := c.writeHook(holdHook, "UserPromptSubmit", "", gate); err != nil {
+		return err
+	}
+	e, err := c.startEngine(ctx, marotte.EngineFeatures{})
+	if err != nil {
+		return err
+	}
+	s, lane, err := c.newSession(ctx, e)
+	if err != nil {
+		return err
+	}
+	var rpcErr *marotte.RPCError
+	err = c.prompt(ctx, s, lane, holdWord+": summarize notes.txt in one sentence.")
+	if !errors.As(err, &rpcErr) || !bytes.Contains(rpcErr.Data, []byte(`"UserPromptBlockedError"`)) {
+		return fmt.Errorf("the held prompt: got %v, want KAS's UserPromptBlockedError", err)
+	}
+	if err := c.prompt(ctx, s, lane, "Reply with the one word: ready."); err != nil {
+		return err
+	}
+	live := c.inFrames(lane)
+	if n := countOf(live, hookFrame(holdHook)); n < 2 {
+		return fmt.Errorf("%d hook_update frames for %s, want the blocked and the passed prompt's", n, holdHook)
+	}
+	return c.reopenAndCheck(ctx, e, s, lane, func(replay []frameView) error {
+		if indexOf(replay, 0, func(f *frameView) bool {
+			return f.Params.Update.SessionUpdate == "user_message_chunk" && strings.Contains(f.text(), "ready")
+		}) < 0 {
+			return errors.New("replay holds no user_message_chunk of the prompt the hook let through")
+		}
+		return nil
+	})
+}
+
+func runTwoWakes(ctx context.Context, c *capture) error {
+	e, err := c.startEngine(ctx, marotte.EngineFeatures{})
+	if err != nil {
+		return err
+	}
+	s, lane, err := c.newSessionWith(ctx, e, &marotte.SessionOpts{
+		Role: marotte.SessionRoleChat, Features: marotte.SessionFeatures{BackgroundJobs: true},
+	})
+	if err != nil {
+		return err
+	}
+	// Each command opens with echo: KAS never moves a command that starts with sleep to the background.
+	if err := c.prompt(ctx, s, lane, "Start two shell commands, each with start_in_background set so it keeps running after your reply: "+
+		"`echo first; sleep 30; echo first done` and `echo second; sleep 100; echo second done`. Do not wait for them or check on them. "+
+		"Then reply with the one word: started. When a job ends, reply with one short sentence naming it."); err != nil {
+		return err
+	}
+	from := len(c.inFrames(lane))
+	wakes := map[string]bool{}
+	for len(wakes) < 2 {
+		i, err := c.awaitFrame(lane, from, 2*turnBudget, func(f *frameView) bool {
+			return f.metaString("agentInitiatedReason") == "job-end-wake" && !wakes[f.metaString("turnId")]
+		})
+		if err != nil {
+			return fmt.Errorf("wake %d: %w", len(wakes)+1, err)
+		}
+		wakes[c.inFrames(lane)[i].metaString("turnId")] = true
+		if from, err = c.awaitFrame(lane, i, turnBudget, infoKind("turn_end")); err != nil {
+			return fmt.Errorf("wake %d's turn_end: %w", len(wakes), err)
+		}
+	}
+	return c.reopenAndCheck(ctx, e, s, lane, func(replay []frameView) error {
+		seen := map[string]bool{}
+		for i := range replay {
+			if replay[i].meta("agentInitiated") == true {
+				seen[replay[i].metaString("turnId")] = true
+			}
+		}
+		if len(seen) < 2 {
+			return fmt.Errorf("replay holds agentInitiated content of %d turns, want both wakes'", len(seen))
+		}
+		return nil
+	})
+}
+
+func runToolHook(ctx context.Context, c *capture) error {
+	if err := c.writeHook(toolHook, "PreToolUse", "*", "cat > /dev/null"); err != nil {
+		return err
+	}
+	e, err := c.startEngine(ctx, marotte.EngineFeatures{})
+	if err != nil {
+		return err
+	}
+	s, lane, err := c.newSession(ctx, e)
+	if err != nil {
+		return err
+	}
+	if err := c.prompt(ctx, s, lane, "Read notes.txt in the workspace and tell me its first line."); err != nil {
+		return err
+	}
+	if indexOf(c.inFrames(lane), 0, hookFrame(toolHook)) < 0 {
+		return fmt.Errorf("no hook_update for the %s PreToolUse hook", toolHook)
+	}
+	return c.reopenAndCheck(ctx, e, s, lane, func(replay []frameView) error {
+		if indexOf(replay, 0, hookFrame(toolHook)) < 0 {
+			return fmt.Errorf("replay holds no hook_update for %s", toolHook)
+		}
+		return nil
+	})
+}
+
+// isCheckInRow is KAS's job check-in row, whose id is job-<id>-check-in-<n> under the notification prefix.
+func isCheckInRow(f *frameView) bool {
+	return f.Params.Update.SessionUpdate == "user_message_chunk" && strings.Contains(f.metaString("messageId"), "-check-in-")
+}
+
+// writeHook writes a workspace command hook as the New hook form does, before the engine that loads it starts.
+func (c *capture) writeHook(name, trigger, matcher, command string) error {
+	dir := filepath.Join(c.work, ".kiro", "hooks")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	hook := map[string]any{"name": name, "trigger": trigger, "action": map[string]any{"type": "command", "command": command}, "enabled": true}
+	if matcher != "" {
+		hook["matcher"] = matcher
+	}
+	raw, _ := json.Marshal(map[string]any{"version": "v1", "hooks": []any{hook}})
+	return os.WriteFile(filepath.Join(dir, name+".json"), raw, 0o600)
+}
+
+func hookFrame(name string) func(*frameView) bool {
+	return func(f *frameView) bool {
+		hook, _ := f.meta("hook").(map[string]any)
+		return infoKind("hook_update")(f) && hook["name"] == name
+	}
+}
+
+func countOf(frames []frameView, match func(*frameView) bool) int {
+	n := 0
+	for i := range frames {
+		if match(&frames[i]) {
+			n++
+		}
+	}
+	return n
+}
+
+// awaitFrame waits up to budget for a frame at or after from on lane that match accepts, and returns its index.
+func (c *capture) awaitFrame(lane, from int, budget time.Duration, match func(*frameView) bool) (int, error) {
+	deadline := time.Now().Add(budget)
+	stop := time.AfterFunc(budget, func() {
+		c.mu.Lock()
+		c.cond.Broadcast()
+		c.mu.Unlock()
+	})
+	defer stop.Stop()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for {
+		frames := c.inFramesLocked(lane)
+		if i := indexOf(frames, from, match); i >= 0 {
+			return i, nil
+		}
+		if time.Now().After(deadline) {
+			return -1, fmt.Errorf("no matching frame on lane %d within %s", lane, budget)
+		}
+		c.cond.Wait()
+	}
 }
 
 func runElicit(ctx context.Context, c *capture) error {

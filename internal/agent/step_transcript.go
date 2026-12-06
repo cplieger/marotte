@@ -124,7 +124,7 @@ func stepSessionAt(raw json.RawMessage, nodePath string) (string, error) {
 // its replay frames reach the engine lane's replay reader, its live frames stay with the run's owner. The load is
 // strict and carries none of the session door's settings, so KAS refuses a step it holds no record of.
 func (rs *Runs) replayStepSession(ctx context.Context, sessionID string) ([]translate.ProjectedTurn, marotte.RunStepTranscriptState) {
-	if !rs.stepReplays.open(sessionID, translate.NewEntryProjection(newMessageID, rs.workDir)) {
+	if !rs.stepReplays.open(sessionID, translate.NewEntryProjection(newMessageID, rs.workDir).WithHookTriggers(rs.hookTriggers)) {
 		// Refused rather than joined; a retry meets a settled registry.
 		slog.Debug("step transcript: a read of this session is already in flight", "session_id", sessionID)
 		return nil, marotte.RunStepTranscriptUnavailable

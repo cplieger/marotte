@@ -31,7 +31,7 @@ func RequestedStop(cause string) bool { return slices.Contains(requestedStopCaus
 
 // promptFailureClasses are the names internal/command gives a failed prompt's class.
 var promptFailureClasses = []string{
-	"fatal", "pipe_death", "busy", "transient", "throttled", "rejected", "auth", "signin_outage",
+	"fatal", "pipe_death", "busy", "transient", "throttled", "rejected", "auth", "signin_outage", "hook_blocked",
 }
 
 // signInStates are the names marotte.SignInState gives the Kiro sign-in's state.

@@ -427,14 +427,11 @@ func TestStepEnd_AStepKASCompletedWithNoSignalAfterAnEmptyAnswerReadsFailed(t *t
 	for _, tc := range []struct {
 		desc, before, after, signal string
 		// card is a marotte card filed after the answer: kiro-cli fires a Stop hook after the model's last word.
-		card marotte.ToolKind
-		// settled files the card running, then its result, as a runCommand hook's two frames do.
-		settled bool
-		failed  bool
+		card   marotte.ToolKind
+		failed bool
 	}{
 		{desc: "KAS's stand-in after the tool result", before: "Reading the diff.", after: stand, failed: true},
 		{desc: "an answer, then a Stop hook's card", after: "Two findings, written to the review file.", card: marotte.ToolKindHook},
-		{desc: "an answer, then a Stop hook's card and its result", after: "Two findings, written to the review file.", card: marotte.ToolKindHook, settled: true},
 		{desc: "an answer, then a steering box", after: "Two findings, written to the review file.", card: marotte.ToolKindSteering},
 		{desc: "nothing after the tool result but a Stop hook's card", before: "Reading the diff.", card: marotte.ToolKindHook, failed: true},
 		{desc: "nothing after the tool result", before: "Reading the diff.", failed: true},
@@ -474,12 +471,6 @@ func TestStepEnd_AStepKASCompletedWithNoSignalAfterAnEmptyAnswerReadsFailed(t *t
 			if tc.card != "" {
 				if _, err := turn.ToolCall(t.Context(), "", &marotte.EntryToolCall{ID: "card-1", Title: "Hook fired: news", Kind: tc.card}); err != nil {
 					t.Fatalf("Setup: card: %v", err)
-				}
-				if tc.settled {
-					res := &marotte.EntryToolResult{Title: "Hook fired: news", Kind: tc.card, Status: marotte.ToolCompleted}
-					if _, err := turn.ToolResult(t.Context(), "", "card-1", res); err != nil {
-						t.Fatalf("Setup: card result: %v", err)
-					}
 				}
 			}
 			if !h.runs.RunStopReason(id, nodePath, marotte.StopReasonEndTurn) {

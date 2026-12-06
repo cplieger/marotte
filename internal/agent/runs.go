@@ -66,7 +66,9 @@ type Runs struct {
 	lifecycle *lifetime
 	// workDir is the root projected diff paths are relative to, a value so step tests need no lifetime.
 	workDir string
-	steers  *stepSteers
+	// hookTriggers names a replayed step hook card's trigger (Runtime.hookTriggers).
+	hookTriggers hookTriggerNamer
+	steers       *stepSteers
 	// asks is the ask core's per-run cells (run_asks.go).
 	asks runAsks
 	// attention is the run-attention ledger (run_attention.go); notifyChat is the notify door it wakes a chat through.

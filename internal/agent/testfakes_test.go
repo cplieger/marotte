@@ -20,6 +20,8 @@ import (
 
 type fakeBridge struct {
 	notifCh chan marotte.Notification
+	// gen is the engine generation that opened the session (fakeEngine.open).
+	gen uint64
 	// deliveredSeq drives the sequence a parked settle waits for.
 	deliveredSeq uint64
 	// loadSeq is the position `session/load` answered at, recorded after the replay frames, as on the wire.
@@ -892,6 +894,18 @@ func (b *fakeBridge) lastCall() string {
 		return ""
 	}
 	return b.calls[len(b.calls)-1]
+}
+
+func (b *fakeBridge) Generation() uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.gen
+}
+
+func (b *fakeBridge) openedBy(gen uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.gen = gen
 }
 
 func (b *fakeBridge) SessionID() marotte.SessionID {

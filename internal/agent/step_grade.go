@@ -56,14 +56,14 @@ type answerFold struct {
 }
 
 func (a *answerFold) see(e *marotte.Entry) {
-	// marotte's own cards are no model call: kiro-cli fires a Stop hook after the model's answer.
-	if marotteCard(e) {
-		return
-	}
 	switch e.Kind {
 	case marotte.EntryKindToolCall:
 		var c marotte.EntryToolCall
 		ok := json.Unmarshal(e.Payload, &c) == nil
+		// marotte's own cards are no model call: kiro-cli fires a Stop hook after the model's answer.
+		if ok && (c.Kind == marotte.ToolKindHook || c.Kind == marotte.ToolKindSteering) {
+			return
+		}
 		a.text.Reset()
 		a.signalled = ok && (c.ToolName == "send_message" || c.ToolName == "update_workflow")
 	case marotte.EntryKindToolResult:

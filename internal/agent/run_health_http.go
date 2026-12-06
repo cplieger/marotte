@@ -132,35 +132,43 @@ func (rr *runRoutes) handleRunsHealth(w http.ResponseWriter, r *http.Request) {
 		runIDs[i] = held[i].WorkflowID
 	}
 	rs.attention.refresh(runIDs)
-	attention := 0
+	attention, recovering := 0, 0
 	for i := range held {
 		row, line := rs.healthRowOf(&held[i])
 		out.Runs = append(out.Runs, row)
-		if line != "" {
+		switch {
+		case row.Health == string(workflow.HealthThrottled):
+			recovering++
+		case line != "":
 			out.Lines = append(out.Lines, line)
 			attention++
 		}
 	}
 	frozen := rs.attention.frozenLines(chat)
 	out.Lines = append(out.Lines, frozen...)
-	out.Summary = healthSummary(attention, len(out.Runs), len(frozen))
+	out.Summary = healthSummary(attention, recovering, len(out.Runs), len(frozen))
 	httpserver.WriteJSON(w, out)
 }
 
-// healthSummary counts the leased runs needing attention among runs, then the ended runs' unfinished steps (frozen),
-// which no leased run holds.
-func healthSummary(attention, runs, frozen int) string {
+// healthSummary counts the leased runs needing attention among runs, then the throttled ones marotte still resumes
+// (recovering), then the ended runs' unfinished steps (frozen), which no leased run holds.
+func healthSummary(attention, recovering, runs, frozen int) string {
 	var s string
 	switch {
 	case runs == 0 && frozen > 0:
 		s = "no live workflow runs"
 	case runs == 0:
 		s = "no workflow runs"
-	case attention == 0:
+	case attention == 0 && recovering == 0:
 		s = strconv.Itoa(runs) + " " + plural(runs, "run is", "runs are") + " healthy"
+	case attention == 0:
+		s = "no run needs attention"
 	default:
 		s = strconv.Itoa(attention) + " of " + strconv.Itoa(runs) + " " + plural(runs, "run", "runs") + " " +
 			plural(attention, "needs", "need") + " attention"
+	}
+	if recovering > 0 {
+		s += "; " + strconv.Itoa(recovering) + " " + plural(recovering, "run recovers", "runs recover") + " from a rate limit"
 	}
 	if frozen > 0 {
 		s += "; " + strconv.Itoa(frozen) + " " + plural(frozen, "step of an ended run needs", "steps of ended runs need") +
@@ -169,7 +177,7 @@ func healthSummary(attention, runs, frozen int) string {
 	return s
 }
 
-// healthRowOf is a leased run's row and its line, "" for a healthy run.
+// healthRowOf is a leased run's row and its line, "" for a healthy run; a throttled run's line is the caller's to drop.
 func (rs *Runs) healthRowOf(l *runlease.Lease) (row marotte.RunHealthRow, line string) {
 	name := rs.leasedRunName(l)
 	f := rs.attention.facts(l.WorkflowID, name)

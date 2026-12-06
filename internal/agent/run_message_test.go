@@ -209,6 +209,39 @@ func TestMessageStep_AnswersAnOpenAskThroughTheAnswerPath(t *testing.T) {
 	}
 }
 
+// KAS 3.8.0 runs UserPromptSubmit hooks on a step's answer too: a blocked answer is refused with its own reason, the
+// words it placed are withdrawn, and the ask stays open, so the next answer is delivered.
+func TestMessageStep_AHookBlockedAnswerIsRefusedAndTheAskStaysAnswerable(t *testing.T) {
+	t.Parallel()
+	h, br := askHub(t)
+	path := workflow.PathKey([]string{"root", "review"})
+	br.setCallRPCErr(marotte.MethodPrompt, &marotte.RPCError{
+		Code:    -32000,
+		Message: "A UserPromptSubmit hook blocked this prompt. See the hook output for details.",
+		Data:    json.RawMessage(`{"errorType":"UserPromptBlockedError","retryErrorType":"CLIENT_ERROR"}`),
+	})
+
+	_, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", path, "drop the tables", "m-hb1", "", nil)
+
+	rec := httptest.NewRecorder()
+	h.runRoutes.writeStepErr(rec, "message", "wf_1", path, err)
+	if rec.Code != http.StatusConflict || reasonOf(t, rec.Body.Bytes()) != string(marotte.RunStepHookBlocked) {
+		t.Errorf("reply = %d %s, want 409 with reason %s", rec.Code, rec.Body.String(), marotte.RunStepHookBlocked)
+	}
+	if got := stepSteersIn(t, h); len(got) != 0 {
+		t.Errorf("run log steers = %+v, want the refused answer withdrawn", got)
+	}
+
+	br.clearCallRPCErr(marotte.MethodPrompt)
+	out, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", path, "the main branch", "m-hb2", "", nil)
+	if err != nil || out.Verb != marotte.RunStepMessageAnswer {
+		t.Fatalf("MessageStep after the block = %q, %v; want answer, nil", out.Verb, err)
+	}
+	if got := stepSteersIn(t, h); len(got) != 1 || got[0].Text != "the main branch" {
+		t.Errorf("run log steers = %+v, want only the delivered answer", got)
+	}
+}
+
 // An answer typed against an older ask at the step is refused rather than landing on a newer question.
 func TestMessageStep_AnAnswerToAnOlderAskIsStale(t *testing.T) {
 	t.Parallel()

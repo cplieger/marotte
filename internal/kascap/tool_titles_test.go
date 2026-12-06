@@ -1,10 +1,10 @@
 package kascap
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -88,52 +88,142 @@ func declaredToolMap(t *testing.T, name string) map[string]string {
 	return out
 }
 
-// toolIDRoutedNameRe finds KAS's keep-names call for the membership function over the set of action types it
-// stamps `_meta.kiro.toolId` for; the call names the minified function, whose body names the set.
-var toolIDRoutedNameRe = regexp.MustCompile(`[\w$]+\(([\w$]+),"isToolIdRoutedActionType"\)`)
+// toolIDKeepName is the keep-names literal of KAS's membership function over the set of action types it stamps
+// `_meta.kiro.toolId` for.
+const toolIDKeepName = "isToolIdRoutedActionType"
 
-// toolIDMetaSet answers the members of that set, discovered through the keep-names literal and its
-// membership function, each discovery unique; ok is false when any step finds none or several.
-func toolIDMetaSet(src string) (members []string, ok bool) {
-	// The two class-led patterns run through findAround on their literal; the function step opens on one.
-	only := func(re *regexp.Regexp, lit string) []string {
-		var m [][]int
-		if lit == "" {
-			m = re.FindAllStringSubmatchIndex(src, -1)
-		} else {
-			m = findAround(re, lit, src)
+// toolIDMetaSet answers that set's members, read from tokens: the one call `k(f,"isToolIdRoutedActionType")`, the
+// declaration of f visible there, whose body is `return s.has(p)`, then s's one assignment in f's scope,
+// `new Set([...])` of strings or of names each bound to one string, ending the expression, and no use of s but `.has(`,
+// that assignment and a declaration. Any other shape is an error.
+func toolIDMetaSet(src string) ([]string, error) {
+	s, err := lexScope(src)
+	if err != nil {
+		return nil, fmt.Errorf("the source does not lex as JavaScript (%w)", err)
+	}
+	call, err := s.keepNamesCall(toolIDKeepName)
+	if err != nil {
+		return nil, err
+	}
+	fn := s.toks[call+2].text
+	params, err := s.visibleFunction(fn, call)
+	if err != nil {
+		return nil, err
+	}
+	set, ref, ok := s.membershipTest(params)
+	if !ok {
+		return nil, fmt.Errorf("function %s: body is not `return <set>.has(<param>)`", fn)
+	}
+	init, err := s.onlyAssignment(set, ref)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.onlyMembershipReads(set, ref); err != nil {
+		return nil, err
+	}
+	return s.setMembers(set, init)
+}
+
+// onlyMembershipReads fails on a use of the set a reference at ref reads other than `.has(`, an assignment or a
+// declaration with no initializer: a `.add(`, a computed member, an alias, an argument or a return can change it.
+func (s *jsScope) onlyMembershipReads(set string, ref int) error {
+	for _, i := range s.bindingUses(set, ref) {
+		rest := s.toks[i+1:]
+		switch {
+		case len(rest) >= 3 && rest[0].is(".") && rest[1].text == "has" && rest[2].is("("):
+		case s.assignedOrDeclared(i):
+		default:
+			return fmt.Errorf("%s: a use other than .has( may change the set or let it escape", set)
 		}
-		if len(m) != 1 {
-			return nil
+	}
+	return nil
+}
+
+// declaredBare reports whether the name at i is a declarator of a let, const or var list, read back over the
+// earlier declarators at its own bracket depth.
+func (s *jsScope) declaredBare(i int) bool {
+	if i+1 < len(s.toks) && !s.toks[i+1].is(",") && !s.toks[i+1].is(";") {
+		return false
+	}
+	for j := i - 1; j >= 0 && s.parent[j] == s.parent[i]; j-- {
+		tok := s.toks[j]
+		switch {
+		case tok.kind == jsName && !s.isMember(j) && (tok.text == "var" || tok.text == "let" || tok.text == "const"):
+			return true
+		case j == i-1 && !tok.is(","), tok.is(";"):
+			return false
+		case s.match[j] >= 0 && s.match[j] < j:
+			j = s.match[j]
 		}
-		return submatches(src, m)
 	}
-	fn := only(toolIDRoutedNameRe, `,"isToolIdRoutedActionType")`)
-	if fn == nil {
-		return nil, false
+	return false
+}
+
+// keepNamesCall returns the callee index of the one call `k(f,"<name>")`.
+func (s *jsScope) keepNamesCall(name string) (int, error) {
+	var at []int
+	for i := 0; i+5 < len(s.toks); i++ {
+		if s.toks[i].kind == jsName && s.toks[i+1].is("(") && s.toks[i+2].kind == jsName && s.toks[i+3].is(",") &&
+			s.toks[i+5].is(")") {
+			if v, ok := jsStaticString(s.toks[i+4]); ok && v == name {
+				at = append(at, i)
+			}
+		}
 	}
-	set := only(regexp.MustCompile(`function `+regexp.QuoteMeta(fn[1])+`\(t\)\{return ([\w$]+)\.has\(t\)\}`), "")
-	if set == nil {
-		return nil, false
+	if len(at) != 1 {
+		return 0, fmt.Errorf("found %d keep-names calls for %q, want exactly 1", len(at), name)
 	}
-	list := only(regexp.MustCompile(`[,;\s]`+regexp.QuoteMeta(set[1])+`=new Set\(\[((?:(?:"[a-z_]+"|[\w$]+),?)+)\]\)`),
-		set[1]+`=new Set([`)
-	if list == nil {
-		return nil, false
+	return at[0], nil
+}
+
+// membershipTest reads `(p){return set.has(p)}` from the parameter list opening at open.
+func (s *jsScope) membershipTest(open int) (set string, ref int, ok bool) {
+	shape := []string{"(", "", ")", "{", "return", "", ".", "has", "(", "", ")", "}"}
+	if open+len(shape) > len(s.toks) {
+		return "", 0, false
 	}
-	use := strings.Index(src, set[1]+`=new Set([`)
-	for member := range strings.SplitSeq(list[1], ",") {
-		if name, quoted := strings.CutPrefix(member, `"`); quoted {
-			members = append(members, strings.TrimSuffix(name, `"`))
+	for k, want := range shape {
+		tok := s.toks[open+k]
+		if want == "" && tok.kind != jsName || want != "" && tok.text != want {
+			return "", 0, false
+		}
+	}
+	if s.toks[open+1].text != s.toks[open+9].text {
+		return "", 0, false
+	}
+	return s.toks[open+5].text, open + 5, true
+}
+
+// setMembers reads `new Set([...])` at init, each member a string or a name bound to one string where the set is.
+// The constructor's `)` must end the assignment: a `,`, `;` or `}` follows it, or nothing does.
+func (s *jsScope) setMembers(set string, init int) ([]string, error) {
+	if init+4 > len(s.toks) || s.toks[init].text != "new" || s.toks[init+1].text != "Set" ||
+		!s.toks[init+2].is("(") || !s.toks[init+3].is("[") || s.match[init+3]+1 != s.match[init+2] {
+		return nil, fmt.Errorf("%s: initializer is not new Set([...])", set)
+	}
+	if after := s.match[init+2] + 1; after < len(s.toks) && !s.toks[after].is(",") && !s.toks[after].is(";") &&
+		!s.toks[after].is("}") {
+		return nil, fmt.Errorf("%s: %q continues the expression after new Set([...])", set, s.toks[after].text)
+	}
+	var members []string
+	for j, end := init+4, s.match[init+3]; j < end; j += 2 {
+		if j+1 < end && !s.toks[j+1].is(",") {
+			return nil, fmt.Errorf("%s: member %q is neither a string nor a name", set, s.toks[j].text)
+		}
+		if v, ok := jsStaticString(s.toks[j]); ok {
+			members = append(members, v)
 			continue
 		}
-		name, err := stringBinding(src, member, use)
-		if err != nil {
-			return nil, false
+		if s.toks[j].kind != jsName {
+			return nil, fmt.Errorf("%s: member %q is neither a string nor a name", set, s.toks[j].text)
 		}
-		members = append(members, name)
+		v, err := s.stringAssignment(s.toks[j].text, init)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", set, err)
+		}
+		members = append(members, v)
 	}
-	return members, true
+	return members, nil
 }
 
 // The pinned agent server titles a built-in from its tool class (`static id="x";static title="Y"`)
@@ -172,9 +262,9 @@ func TestRemoteWrapperIdentityMatchesTheBundle(t *testing.T) {
 // so few tools. When the set grows, key on it and shrink builtinToolByTitle.
 func TestToolIDMetaIsStampedOnTheKnownTools(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
-		got, ok := toolIDMetaSet(b.src)
-		if !ok {
-			t.Fatalf("%s: no unique toolId action-type set behind isToolIdRoutedActionType; re-anchor this test", b.name)
+		got, err := toolIDMetaSet(b.src)
+		if err != nil {
+			t.Fatalf("%s: no toolId action-type set behind isToolIdRoutedActionType (%v); re-anchor this test", b.name, err)
 		}
 		// run_subagent_session is stamped only for a client declaring subagentSessions, which marotte withholds.
 		want := []string{"disclose_context", "create_diagram", "run_subagent_session"}
@@ -191,16 +281,47 @@ func TestToolIDMetaSetExtractor(t *testing.T) {
 		`var wGt,bel,A6=_(()=>{wGt="...",bel=new Set(["disclose_context","create_diagram"]);a(Dq,"isToolIdRoutedActionType");})`
 	bound := `var U1,zIe,N5=E(()=>{U1="invoke_sub_agent",zIe="run_subagent_session"});` +
 		`var Ain="...",zGl=new Set(["disclose_context","create_diagram",zIe]);function zW(t){return zGl.has(t)}a(zW,"isToolIdRoutedActionType");`
-	if got, ok := toolIDMetaSet(bound); !ok || !slices.Equal(got, []string{"disclose_context", "create_diagram", "run_subagent_session"}) {
-		t.Errorf("a member bound to a name: toolIDMetaSet = %v, %v; want it resolved to its string", got, ok)
+	if got, err := toolIDMetaSet(bound); err != nil || !slices.Equal(got, []string{"disclose_context", "create_diagram", "run_subagent_session"}) {
+		t.Errorf("a member bound to a name: toolIDMetaSet = %v, %v; want it resolved to its string", got, err)
+	}
+	// A set whose name ends with the real set's name, and a local of the member's name in a scope closed before the
+	// real set, both precede it: the member resolves at the real set's position.
+	suffixed := `var azGl=new Set(["other"]);function q(){let zIe="decoy"}` + bound
+	if got, err := toolIDMetaSet(suffixed); err != nil || !slices.Equal(got, []string{"disclose_context", "create_diagram", "run_subagent_session"}) {
+		t.Errorf("a suffix-colliding set first: toolIDMetaSet = %v, %v; want the real set's members", got, err)
 	}
 	want := []string{"disclose_context", "create_diagram"}
 	for name, src := range map[string]string{"set beside its function": adjacent, "set hoisted into a lazy module": hoisted} {
-		if got, ok := toolIDMetaSet(src); !ok || !slices.Equal(got, want) {
-			t.Errorf("%s: toolIDMetaSet = %v, %v; want %v", name, got, ok, want)
+		if got, err := toolIDMetaSet(src); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: toolIDMetaSet = %v, %v; want %v", name, got, err, want)
 		}
 	}
-	if got, ok := toolIDMetaSet(adjacent + hoisted); ok {
+	if got, err := toolIDMetaSet(adjacent + hoisted); err == nil {
 		t.Errorf("two keep-names calls: toolIDMetaSet = %v, want no unique discovery", got)
+	}
+	// Code only: a commented-out set, a call inside a string, and a same-named function or set in another scope.
+	code := `/* s=new Set(["old"]) */var d='keep(f,"isToolIdRoutedActionType")';function g(){function f(t){return o.has(t)}` +
+		`let s=new Set(["inner"])}var s=new Set(['new',` + "`t`" + `]);function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`
+	if got, err := toolIDMetaSet(code); err != nil || !slices.Equal(got, []string{"new", "t"}) {
+		t.Errorf("decoys outside the code in scope: toolIDMetaSet = %v, %v; want [new t]", got, err)
+	}
+	for name, src := range map[string]string{
+		"a spread member":                  `var s=new Set([...x]);function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"a computed initializer":           `var s=mk(["a"]);function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"a member bound to a call":         `var m=id("a"),s=new Set([m]);function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"a function body it does not read": `var s=new Set(["a"]);function f(t){return!s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"a call on the new set":            `var s=new Set(["a"]).add("b");function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"a call on the grouped assignment": `var s;(s=new Set(["a"])).add("b");function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"an operator after the set":        `var s=new Set(["a"])||x;function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"a later add":                      `var s=new Set(["a"]);s.add("b");function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"a later computed add":             `var s=new Set(["a"]),m="add";s[m]("b");function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"an alias that adds":               `var s=new Set(["a"]);const alias=s;alias.add("b");function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"the set handed to a call":         `var s=new Set(["a"]);grow(s);function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"the set returned":                 `var s=new Set(["a"]);function g(){return s}function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+		"the set in an object":             `var s=new Set(["a"]),o={s};function f(t){return s.has(t)}keep(f,"isToolIdRoutedActionType")`,
+	} {
+		if got, err := toolIDMetaSet(src); err == nil {
+			t.Errorf("%s: toolIDMetaSet = %v, want an error", name, got)
+		}
 	}
 }

@@ -9,7 +9,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/sanitize"
-	"github.com/cplieger/marotte/internal/turnlog"
 )
 
 // hookUpdateBlock is the kind=="hook_update" sub-block of a session_info_update, one
@@ -45,59 +44,74 @@ func (h *hookUpdateBlock) hookResult() (printed string, exitFailed bool) {
 	return printed, out.Result.ExitCode != nil && *out.Result.ExitCode != 0
 }
 
-// The wire statuses of a hook execution (KAS mapActionStateToHookStatus) with an outcome.
-const (
-	hookStatusCompleted = "completed"
-	hookStatusFailed    = "failed"
-	hookStatusCanceled  = "canceled"
-)
+// hookStatusCompleted is the wire status of a hook execution KAS reports as successful.
+const hookStatusCompleted = "completed"
 
-// handleHookUpdate files a hook execution's frames as one `Hook fired` card in the turn a
-// content frame with attr folds into (the chat's, or a step's run turn), in the lane of the
-// sub-agent that ran it (subtask, "" for the session's own agent): the first frame appends
-// the tool_call, and an outcome frame for a call still open settles it with a tool_result.
-// Every hook is recorded: hooks.showStatus is applied where the transcript draws.
+// hookStatusCanceled is the wire status of a hook execution KAS stopped before it ended.
+const hookStatusCanceled = "canceled"
+
+// hookStatusRunning is the frame kiro-cli 3.8.0 sends as a UserPromptSubmit command hook starts; the same
+// operation's end frame follows, and it alone is the card.
+const hookStatusRunning = "running"
+
+// handleHookUpdate appends a `Hook fired` tool_call card to the turn a content frame with
+// attr folds into (the chat's, or a step's run turn), in the lane of the sub-agent that ran
+// it (subtask, "" for the session's own agent). Every hook is recorded: hooks.showStatus is
+// applied where the transcript draws.
 func (t *Translator) handleHookUpdate(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, h *hookUpdateBlock, subtask string) {
-	turn, sc, ok := t.foldTarget(ctx, chatID, attr)
-	if !ok {
+	if h.Status == hookStatusRunning {
 		return
 	}
-	call := hookToolCall(h, time.Now().UnixMilli(), t.workDir)
-	if trigger, ok := t.hookTriggers.HookTrigger(h.HookID); ok {
-		call.HookTrigger = trigger
-	}
-	var sealed []turnlog.Sealed
-	var err error
-	if _, open := turn.OpenCallFor(call.ID); open {
-		if !call.Status.Terminal() {
-			return
+	call := hookToolCall(h, time.Now().UnixMilli(), t.workDir, t.liveHookTrigger(attr.SessionID, h))
+	entry := marotte.EntryToolCallOf(&call)
+	turn, sc, ok := t.foldTarget(ctx, chatID, attr, "")
+	if !ok {
+		if attr.Step {
+			t.lateStepHook(ctx, attr, subtask, &entry)
 		}
-		res := marotte.EntryToolResultOf(&call)
-		sealed, err = turn.ToolResult(ctx, subtask, call.ID, &res)
-	} else {
-		entry := marotte.EntryToolCallOf(&call)
-		sealed, err = turn.ToolCall(ctx, subtask, &entry)
+		return
 	}
+	sealed, err := turn.ToolCall(ctx, subtask, &entry)
 	t.publishSealed(ctx, sc, sealed)
 	if err != nil {
 		appendFailed(sc, "hook tool_call", err)
 	}
 }
 
-func hookToolCall(h *hookUpdateBlock, ts int64, workDir string) marotte.ToolCall {
+// lateStepHook files a step's hook card after the path's closed turn: KAS runs UserPromptSubmit hooks on the words
+// that resume a paused step before its next turn opens, and a hook that blocks them opens none.
+func (t *Translator) lateStepHook(ctx context.Context, attr FrameAttribution, subtask string, call *marotte.EntryToolCall) {
+	e := marotte.Entry{Kind: marotte.EntryKindToolCall, ID: call.ID, Lane: subtask}
+	setPayload(&e, call)
+	if err := t.runs.RunAppendAfterClosed(ctx, attr.RunID, attr.NodePath, &e); err != nil {
+		appendFailed(runScope(attr.RunID), "late hook tool_call", err)
+	}
+}
+
+func (t *Translator) liveHookTrigger(sessionID string, h *hookUpdateBlock) string {
+	if t.hookTriggers == nil {
+		return ""
+	}
+	trigger, _ := t.hookTriggers.HookTrigger(HookOperation{SessionID: sessionID, HookID: h.HookID, OperationID: h.OperationID})
+	return trigger
+}
+
+// hookToolCall is a hook frame's Hook fired card; an empty trigger is an unknown one.
+func hookToolCall(h *hookUpdateBlock, ts int64, workDir, trigger string) marotte.ToolCall {
 	printed, exitFailed := h.hookResult()
 	status := hookToolStatus(h.Status)
 	if exitFailed && status == marotte.ToolCompleted {
 		status = marotte.ToolFailed
 	}
 	return marotte.ToolCall{
-		ID:         "hook-" + h.OperationID,
-		Title:      "Hook fired: " + displayText(h.Name),
-		Kind:       marotte.ToolKindHook,
-		Status:     status,
-		Output:     printed,
-		SourcePath: hookSourcePath(workDir, h.HookID),
-		Ts:         ts,
+		ID:          "hook-" + h.OperationID,
+		Title:       "Hook fired: " + displayText(h.Name),
+		Kind:        marotte.ToolKindHook,
+		Status:      status,
+		Output:      printed,
+		SourcePath:  hookSourcePath(workDir, h.HookID),
+		HookTrigger: trigger,
+		Ts:          ts,
 	}
 }
 
@@ -127,19 +141,17 @@ func hookSourcePath(workDir, hookID string) string {
 	return rel
 }
 
-// hookToolStatus maps the frame's status onto the card's. On the in-process hook path KAS
-// hardcodes actionState:"Success" and sends no output, so a failed hook still arrives
-// "completed" (kirodotdev/Kiro#11369). A status with no outcome is in progress, which the
-// turn's close settles as aborted.
+// hookToolStatus maps the frame's status onto the card's terminal state. On the in-process
+// hook path KAS hardcodes actionState:"Success" and sends no output, so a failed hook still
+// arrives "completed" (kirodotdev/Kiro#11369); mapping from the wire paints red once a build
+// reports failures. A canceled hook was stopped, not failed.
 func hookToolStatus(s string) marotte.ToolStatus {
 	switch s {
 	case hookStatusCompleted:
 		return marotte.ToolCompleted
-	case hookStatusFailed:
-		return marotte.ToolFailed
 	case hookStatusCanceled:
 		return marotte.ToolAborted
 	default:
-		return marotte.ToolInProgress
+		return marotte.ToolFailed
 	}
 }

@@ -678,6 +678,33 @@ allow into a session/request_permission carrying _meta.kiro.autoApproval {decisi
 marotte's approval card does not read autoApproval, so declaring it would ask the user
 about every call the classifier already approved on the Approve for me profile.
 Sending it needs a card that shows an auto-approval as Kiro's decision with a veto first.`,
+	"object.mcpApps": `WITHHELD. kiro-cli 3.8.0 reads _meta.kiro.mcpApps through rendersMcpApps: an object whose
+mimeTypes array holds "text/html;profile=mcp-app". A declaring client gets _meta.kiro.mcpApp
+{serverName, toolName, resourceUri, result} on the tool_call_update of an MCP tool with a ui://
+resource, live and on replay (withoutMcpApp strips it for any other client), and fetches the app's
+HTML with _kiro/mcp/getResource. marotte has no MCP app host (a sandboxed frame and its bridge), so
+the field would arrive on a card that drops it. Sending it needs that host first.`,
+	"capability.subagentSessions": `WITHHELD. kiro-cli 3.8.0 reads _meta.kiro.subagentSessions === true and, for a
+declaring client with background jobs on, opens each top-level invoke_sub_agent run (no spec task,
+not spec generation) as its own session: role subagent, its own lease and frames, listed by
+session/list filter.subagentOf and promptable to redirect it. marotte reads a subagent's frames
+on the parent's session by agentSubtaskId and has no view for a child session, so declaring it
+would move every subagent's work off the chat. Sending it needs a subagent transcript first.`,
+	"setting.codeReview": `WITHHELD, so KAS's own settings layers decide, and its registry default is off
+(codeReview in its settings table, read at initialize and recorded per session as
+codeReviewEnabled). On, KAS adds the code_review tool, which sends the session's redacted change
+set to the hosted review service behind an approval, plus _kiro/codeReview/list and get and the
+_kiro/codeReview/changed notification; a finished review wakes the session. marotte shows no
+review list or findings, so the result would reach only the model. Sending it needs a Settings row
+and a review view first.`,
+	"capability.sharedModelPicker": `SENT true. kiro-cli 3.8.0 reads _meta.kiro.sharedModelPicker === true in one place,
+pickerForModelOption: with its model_picker experiment on, an undeclaring client's Model select
+leaves out every model the account hid in another Kiro client (keeping the default, Auto and the
+session's current model), while a declaring client gets every model in the account's order and
+is left to apply the hidden list, which marotte's Model menu does not. marotte reads the select's choices as the models the account can run
+(ServedModelIDs, read by ModelServed): a filtered list would refuse an explicit switch to a hidden
+model and clear a chat's saved pick of one on resume. With the experiment off the select is
+unfiltered either way, so the declaration changes nothing until AWS ramps it.`,
 	"capability.terminalInput": `WITHHELD. kiro-cli reads _meta.kiro.terminalInput === true to forward a
 background process's stdin writes to the client as _kiro/terminal/write. Nothing in
 kiro-cli 3.8.0 calls the background manager's writeInput, and terminal/create carries
@@ -777,9 +804,8 @@ picked a different one explicitly.`,
 	"env.KIRO_FEATURE_MODEL_PICKER_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The model_picker experiment (default off). On, KAS applies the account's model picker
-choices (hidden models and their order) to the Model select it serves in configOptions;
-marotte withholds the sharedModelPicker capability, so KAS would also hide those models.
-marotte's Model select reads whatever list KAS serves.`,
+choices to the Model select it serves in configOptions: marotte declares sharedModelPicker,
+so the select keeps every model and follows the account's order.`,
 	"env.KIRO_FEATURE_SANDBOX_ORG_SETTINGS_ENABLED": `Withheld because no marotte setting owns KAS's sandbox. KAS reads this arm from the
 environment alone at startup (sandbox_org_settings, default on from kiro-cli 3.8.0). On, client
 sandbox writes an org layer locks are refused, and on a governed account (IAM Identity Center)

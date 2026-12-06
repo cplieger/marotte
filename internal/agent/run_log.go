@@ -58,6 +58,8 @@ type runTurn struct {
 	callStarts map[string]time.Time
 	// pausedAt is the step's newest node_paused, zero once a turn_start follows it.
 	pausedAt time.Time
+	// throttledAt is the turn's first node_paused after a throttle; never reset, so a retry does not move it.
+	throttledAt time.Time
 	// lastError is the newest model error KAS displayed in the step's current KAS turn, zero when none.
 	lastError marotte.EngineError
 	// rawStop is the last turn_end's stop reason, carried by the close.
@@ -127,9 +129,9 @@ func (s runSink) Append(ctx context.Context, e *marotte.Entry) error {
 	return nil
 }
 
-// marotteCard reports marotte's own hook or steering card or its result, which is no model or tool activity.
+// marotteCard reports marotte's own hook or steering card, which is no model or tool activity.
 func marotteCard(e *marotte.Entry) bool {
-	if e.Kind != marotte.EntryKindToolCall && e.Kind != marotte.EntryKindToolResult {
+	if e.Kind != marotte.EntryKindToolCall {
 		return false
 	}
 	var c struct {
@@ -199,9 +201,11 @@ func (t *runTurn) oldestCall() *workflow.OpenCall {
 
 // runRecord is one run: its log, open turns by node path, newest closed turn per path, and the bridge whose death closes them.
 type runRecord struct {
-	log    *chat.EntryLog
-	open   map[string]*runTurn
-	closed map[string]string
+	// progressAt is the run's newest step model output (progressed); a turn's close keeps it.
+	progressAt time.Time
+	log        *chat.EntryLog
+	open       map[string]*runTurn
+	closed     map[string]string
 	// opened counts each path's turns this process opened: the newest turn's ordinal, open or closed (attnTurn).
 	opened map[string]int
 	// staged holds, per path, the user's words a paused step resumes on, until KAS reopens the path's
@@ -886,8 +890,9 @@ func (r *runLog) transientFailure(workflowID, nodePath string) (code string, ok 
 // attnSteps is a run's step turns as the run-attention ledger reads them: the open ones' facts by path, and each
 // path's newest turn, open or closed.
 type attnSteps struct {
-	live   map[string]workflow.StepFacts
-	newest map[string]attnTurn
+	progressAt time.Time
+	live       map[string]workflow.StepFacts
+	newest     map[string]attnTurn
 }
 
 // attnTurn is a path's newest step turn: its id and its ordinal among the path's turns this process opened, which
@@ -905,7 +910,7 @@ func (r *runLog) attentionSteps(workflowID string) attnSteps {
 	if !ok {
 		return attnSteps{}
 	}
-	out := attnSteps{}
+	out := attnSteps{progressAt: rec.progressAt}
 	for path := range rec.opened {
 		if t := newestLocked(rec, path); t.id != "" {
 			if out.newest == nil {
@@ -920,8 +925,8 @@ func (r *runLog) attentionSteps(workflowID string) attnSteps {
 	for path, t := range rec.open {
 		code, _ := t.transientFailure()
 		out.live[path] = workflow.StepFacts{
-			PausedAt: t.pausedAt, LastAt: t.lastActivity(), OpenCall: t.oldestCall(),
-			TransientFailure: code, CountsTowardSilence: t.countsTowardSilence(),
+			PausedAt: t.pausedAt, ThrottledAt: t.throttledAt, LastAt: t.lastActivity(), OpenCall: t.oldestCall(),
+			TransientFailure: code, Throttle: t.throttled(), CountsTowardSilence: t.countsTowardSilence(),
 		}
 	}
 	return out
@@ -950,7 +955,11 @@ func newestLocked(rec *runRecord, path string) attnTurn {
 func (r *runLog) throttledStop(workflowID, nodePath string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	t := r.openLocked(workflowID, nodePath)
+	return r.openLocked(workflowID, nodePath).throttled()
+}
+
+// throttled reports a turn whose current KAS turn ended `error` on a model throttle; false for nil.
+func (t *runTurn) throttled() bool {
 	return t != nil && t.errStop && rpcerr.Mapped{ErrorType: t.lastError.ErrorType, RetryErrorType: t.lastError.RetryErrorType}.Throttle()
 }
 
@@ -994,6 +1003,18 @@ func (t *runTurn) transientFailure() (code string, ok bool) {
 	return t.lastError.ErrorType, true
 }
 
+// progressed records a step's model output frame on its run's record, a no-op for a run the log does not hold.
+func (r *runLog) progressed(workflowID string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if rec, ok := r.runs[workflowID]; ok {
+		rec.progressAt = r.now()
+	}
+}
+
 // turnStarted records a step's turn_start on its open turn; false with no open turn.
 func (r *runLog) turnStarted(workflowID, nodePath string) bool {
 	r.mu.Lock()
@@ -1021,6 +1042,9 @@ func (r *runLog) paused(workflowID, nodePath string) {
 	if t := r.openLocked(workflowID, nodePath); t != nil {
 		t.ownEnd, t.parked, t.parkedTurn = false, true, false
 		t.pausedAt = r.now()
+		if t.throttledAt.IsZero() && t.throttled() {
+			t.throttledAt = t.pausedAt
+		}
 	}
 }
 

@@ -110,7 +110,7 @@ func (bc *bridgeCoordinator) openWireTurn(ctx context.Context, chatID marotte.Ch
 		}
 		t = lc.openTurnLocked(chatID, opened, marotte.TurnSourceWireTurnStart, model, log, bracketed, nil)
 		t.askMark = bc.signin.asks.mark()
-		t.acked = true
+		t.acked, t.kasTurn = true, kasTurn
 		created = true
 		return nil
 	})

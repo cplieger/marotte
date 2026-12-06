@@ -519,11 +519,21 @@ func TestRunAttention_ARepark(t *testing.T) {
 	}
 }
 
-// A branch kiro-cli paused inside a running parallel reaches marotte only as a node_paused frame and the read it
-// kicks, whose ask list does not change; the launching chat is still woken, with the cause the run log holds.
-func TestRunAttention_AnEnginePausedBranch(t *testing.T) {
-	t.Parallel()
-	g := newAttnRig(t, nil)
+// stepOutput is a model output frame from step nodeID of run id, the run's progress.
+func (g *attnRig) stepOutput(t *testing.T, id, nodeID string) {
+	t.Helper()
+	g.h.handleSessionUpdate(t.Context(), parkChat, stepUpdate(t, "sess-"+nodeID, map[string]any{
+		"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "working"},
+		"_meta": map[string]any{"kiro": map[string]any{"workflow": map[string]any{
+			"workflowId": id, "nodeId": nodeID, "nodePath": []string{id, nodeID},
+		}}},
+	}))
+}
+
+// pausedBranch launches branchRun and pauses its media-build branch inside the running parallel, which reaches
+// marotte only as a node_paused frame and the read it kicks, whose ask list does not change.
+func (g *attnRig) pausedBranch(t *testing.T) workflow.StepHealth {
+	t.Helper()
 	g.launch(t, branchRun, "lanes")
 	g.serve(branchRun, recordedReply(t, "branch-engine-paused"))
 	frame := g.h.runs.asksOnFrame(func(context.Context, marotte.ChatID, *marotte.RPCResponse) {})
@@ -536,26 +546,228 @@ func TestRunAttention_AnEnginePausedBranch(t *testing.T) {
 	if !ok || step.State != workflow.HealthEnginePaused {
 		t.Fatalf("step media-build = %+v, want engine_paused", step)
 	}
+	return step
+}
 
+// throttledBranch is pausedBranch with the branch's turn failed on a model throttle first, as the run log records it.
+func (g *attnRig) throttledBranch(t *testing.T) workflow.StepHealth {
+	t.Helper()
+	step := g.pausedBranch(t)
 	g.h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: branchRun, NodePath: step.PathKey, SessionID: "sess-media"}, parkChat)
 	if !g.h.runs.RunStepError(branchRun, step.PathKey, clientThrottle) || !g.h.runs.RunStopReason(branchRun, step.PathKey, marotte.StopReasonError) {
 		t.Fatal("Setup: the step's throttled turn found no open turn")
 	}
 	g.h.runs.RunNodePaused(t.Context(), branchRun, step.Path)
 	readNow(t, g.h, branchRun)
+	if got := g.health(t, branchRun).State; got != workflow.HealthThrottled {
+		t.Fatalf("the run reads %q, want throttled", got)
+	}
 	// The step's throttled turn holds every marotte-started turn for the gate's quiet.
 	g.clk.advance(modelGateQuiet)
-	g.deliver()
+	return step
+}
 
+func TestRunAttention_AnEnginePausedBranch(t *testing.T) {
+	t.Parallel()
+	g := newAttnRig(t, nil)
+	g.pausedBranch(t)
+	g.deliver()
 	wakes := g.awaitWakes(t, 1)
 	if len(wakes) != 1 {
 		t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
 	}
-	wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthEnginePaused), "media-build", throttleCode)
+	wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthEnginePaused), "media-build", "recorded no reason")
+}
+
+// A throttle pause marotte still resumes recovers on its own and wakes nobody; it wakes the chat once marotte stops
+// resuming the run, or once the run shows no progress for workflow.ThrottledStuckAfter, and then only once.
+func TestRunAttention_AThrottledBranch(t *testing.T) {
+	t.Parallel()
+	t.Run("marotte resumes it", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		g.deliver()
+		g.noWake(t, 0, "a throttled branch marotte resumes")
+		g.after(workflow.ThrottledStuckAfter / 2)
+		g.deliver()
+		g.noWake(t, 0, "a throttled branch short of the ceiling")
+	})
+	t.Run("past the ceiling", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		g.deliver()
+		g.noWake(t, 0, "a throttled branch marotte resumes")
+		g.after(workflow.ThrottledStuckAfter)
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 {
+			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthEnginePaused), "media-build", throttleCode, "no progress")
+		wantStalledNext(t, g, "")
+		g.after(time.Hour)
+		g.deliver()
+		g.noWake(t, 1, "the same stuck throttle an hour later")
+	})
+	t.Run("marotte stopped resuming it", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		g.deliver()
+		g.noWake(t, 0, "a throttled branch marotte resumes")
+		if err := g.h.runs.leaseStore().SetAutoResumeStoppedAt(t.Context(), branchRun, g.clk.now()); err != nil {
+			t.Fatalf("Setup: record the stop: %v", err)
+		}
+		// As notifyAutoResumeStop has the ledger read the run again.
+		g.h.runs.attention.recompute(branchRun)
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 {
+			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthEnginePaused), "media-build", "stopped resuming")
+		wantStalledNext(t, g, "stopped resuming")
+	})
+	t.Run("stalls again after progress", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		g.after(workflow.ThrottledStuckAfter)
+		g.deliver()
+		g.awaitWakes(t, 1)
+		g.openStep(t, branchRun, "docs-build")
+		g.stepOutput(t, branchRun, "docs-build")
+		readNow(t, g.h, branchRun)
+		if got := g.health(t, branchRun).State; got != workflow.HealthThrottled {
+			t.Fatalf("after a sibling's output the run reads %q, want throttled", got)
+		}
+		g.after(workflow.ThrottledStuckAfter)
+		g.deliver()
+		wakes := g.awaitWakes(t, 2)
+		if len(wakes) != 2 {
+			t.Fatalf("c1 got %d wakes, want a second for the second stall: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[1], branchRun, stateWords(workflow.HealthEnginePaused), "no progress")
+	})
+	t.Run("stopped after the ceiling", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		g.after(workflow.ThrottledStuckAfter)
+		g.deliver()
+		g.awaitWakes(t, 1)
+		if err := g.h.runs.leaseStore().SetAutoResumeStoppedAt(t.Context(), branchRun, g.clk.now()); err != nil {
+			t.Fatalf("Setup: record the stop: %v", err)
+		}
+		g.h.runs.attention.recompute(branchRun)
+		g.deliver()
+		wakes := g.awaitWakes(t, 2)
+		if len(wakes) != 2 {
+			t.Fatalf("c1 got %d wakes, want a second for the stop: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[1], branchRun, stateWords(workflow.HealthEnginePaused), "stopped resuming")
+	})
+	t.Run("a sibling's output before it closes", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		path := g.openStep(t, branchRun, "docs-build")
+		g.after(workflow.ThrottledStuckAfter - 10*time.Minute)
+		g.stepOutput(t, branchRun, "docs-build")
+		if !g.h.runs.RunStopReason(branchRun, path, marotte.StopReasonEndTurn) {
+			t.Fatal("Setup: RunStopReason refused on the sibling's open turn")
+		}
+		g.h.runs.RunNodeComplete(t.Context(), branchRun, []string{branchRun, "docs-build"}, "completed", "")
+		joinInflight(g.h)
+		g.after(20 * time.Minute)
+		g.deliver()
+		g.noWake(t, 0, "a throttled branch 20 minutes after a closed sibling's output")
+	})
+	t.Run("an output-free retry", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		step := g.throttledBranch(t)
+		path := step.PathKey
+		g.after(workflow.ThrottledStuckAfter / 2)
+		if !g.h.runs.RunTurnStart(branchRun, path) || !g.h.runs.RunStepError(branchRun, path, clientThrottle) ||
+			!g.h.runs.RunStopReason(branchRun, path, marotte.StopReasonError) {
+			t.Fatal("Setup: the retry found no open turn")
+		}
+		g.h.runs.RunNodePaused(t.Context(), branchRun, step.Path)
+		g.after(workflow.ThrottledStuckAfter / 2)
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 {
+			t.Fatalf("c1 got %d wakes, want one: a retry with no output is no progress: %q", len(wakes), wakes)
+		}
+		if !g.h.runs.RunTurnStart(branchRun, path) || !g.h.runs.RunStepError(branchRun, path, clientThrottle) ||
+			!g.h.runs.RunStopReason(branchRun, path, marotte.StopReasonError) {
+			t.Fatal("Setup: the second retry found no open turn")
+		}
+		g.h.runs.RunNodePaused(t.Context(), branchRun, step.Path)
+		g.after(modelGateQuiet)
+		g.deliver()
+		g.noWake(t, 1, "another output-free retry of the same stall")
+	})
+	t.Run("an incoming steer", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		step := g.throttledBranch(t)
+		g.after(workflow.ThrottledStuckAfter / 2)
+		g.h.runs.RunSteer(t.Context(), branchRun, step.PathKey, "wfm-note", &marotte.EntrySteer{
+			Text: "Carry on.", Origin: marotte.SteerOriginParent, Severity: "info",
+		})
+		g.after(workflow.ThrottledStuckAfter / 2)
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 {
+			t.Fatalf("c1 got %d wakes, want one: a steer is no progress: %q", len(wakes), wakes)
+		}
+	})
+	t.Run("then another state", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.throttledBranch(t)
+		g.deliver()
+		g.noWake(t, 0, "a throttled branch marotte resumes")
+		g.read(t, branchRun, retarget(t, reparkFixture, branchRun))
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 {
+			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[0], branchRun, stateWords(workflow.HealthParkedSilently))
+		g.deliver()
+		g.noWake(t, 1, "the same re-park read again")
+	})
+	t.Run("beside a run that wakes", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		const id = "wf_00000000000000a2"
+		g.launch(t, id, "perf")
+		g.read(t, id, retarget(t, reparkFixture, id))
+		g.throttledBranch(t)
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 || len(runLines(wakes[0])) != 1 || strings.Contains(wakes[0], branchRun) {
+			t.Fatalf("c1 got %q, want one wake naming the re-park alone", wakes)
+		}
+		if !strings.HasPrefix(wakes[0], wakeOpening+"1 of your workflow runs needs attention.") {
+			t.Errorf("wake %q does not count one run", wakes[0])
+		}
+	})
+}
+
+// wantStalledNext checks a stalled throttled branch's next move in its running run: no sibling is progressing, so it
+// names cause, then a pause before a resume and that the pause interrupts the siblings, and never waits for them.
+func wantStalledNext(t *testing.T, g *attnRig, cause string) {
+	t.Helper()
+	s, ok := stepRowOf(healthRow(t, g.h, branchRun), "media-build")
+	if !ok {
+		t.Fatal("the health read lists no media-build step")
+	}
+	pause, resume := strings.Index(s.Next, "update_status paused"), strings.Index(s.Next, "then running")
+	if !strings.Contains(s.Next, cause) || pause < 0 || resume < pause || !strings.Contains(s.Next, "interrupts every sibling") ||
+		strings.Contains(s.Next, "Wait for its siblings") {
+		t.Errorf("the stalled branch's next = %q, want %q, a pause then a resume that interrupts the siblings, and no wait", s.Next, cause)
+	}
 }
 
 // A run-level pause the heal does not take wakes the chat: a continuation budget spent, and the heal's own budget
-// spent (marotte stopped its automatic resumes), which no longer steers a notice the idle chat never reads.
+// spent (marotte stopped its automatic resumes), which no longer steers a notice the idle chat never reads. A
+// throttle pause wakes it only once the run shows no progress for ThrottledStuckAfter.
 func TestRunAttention_RunLevelPauses(t *testing.T) {
 	t.Parallel()
 	t.Run("continuation exhausted", func(t *testing.T) {
@@ -579,6 +791,72 @@ func TestRunAttention_RunLevelPauses(t *testing.T) {
 			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
 		}
 		wantWakeNames(t, wakes[0], capRun, stateWords(workflow.HealthEnginePaused), "continuing")
+	})
+	t.Run("a throttle marotte resumes", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.launch(t, capRun, "publish")
+		raw := edited(t, retarget(t, "parallel-settled-paused", capRun), func(doc map[string]any) {
+			st := doc["state"].(map[string]any)
+			st["pauseDetail"].(map[string]any)["occurredAt"] = g.clk.now().UTC().Format(time.RFC3339Nano)
+		})
+		g.read(t, capRun, raw)
+		if got := g.health(t, capRun).State; got != workflow.HealthThrottled {
+			t.Fatalf("Setup: the run reads %q, want throttled", got)
+		}
+		g.deliver()
+		g.noWake(t, 0, "a run-level throttle marotte resumes")
+		g.after(workflow.ThrottledStuckAfter)
+		g.deliver()
+		wakes := g.awaitWakes(t, 1)
+		if len(wakes) != 1 {
+			t.Fatalf("c1 got %d wakes, want one: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[0], capRun, stateWords(workflow.HealthEnginePaused), "ModelThrottleError", "no progress")
+		if next := healthRow(t, g.h, capRun).Next; !strings.Contains(next, runResume) || strings.Contains(next, "update_status paused") {
+			t.Errorf("the paused run's next = %q, want a resume alone", next)
+		}
+	})
+	t.Run("a throttle stopped after the ceiling", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.launch(t, capRun, "publish")
+		raw := edited(t, retarget(t, "parallel-settled-paused", capRun), func(doc map[string]any) {
+			st := doc["state"].(map[string]any)
+			st["pauseDetail"].(map[string]any)["occurredAt"] = g.clk.now().UTC().Format(time.RFC3339Nano)
+		})
+		g.read(t, capRun, raw)
+		g.after(workflow.ThrottledStuckAfter)
+		g.deliver()
+		g.awaitWakes(t, 1)
+		if err := g.h.runs.leaseStore().SetAutoResumeStoppedAt(t.Context(), capRun, g.clk.now()); err != nil {
+			t.Fatalf("Setup: record the stop: %v", err)
+		}
+		g.h.runs.attention.recompute(capRun)
+		g.deliver()
+		wakes := g.awaitWakes(t, 2)
+		if len(wakes) != 2 {
+			t.Fatalf("c1 got %d wakes, want a second for the stop on the same pause record: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[1], capRun, stateWords(workflow.HealthEnginePaused), "stopped resuming")
+	})
+	t.Run("a transient pause stopped after its wake", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.launch(t, capRun, "publish")
+		raw := edited(t, retarget(t, "parallel-settled-paused", capRun), func(doc map[string]any) {
+			d := doc["state"].(map[string]any)["pauseDetail"].(map[string]any)
+			d["code"], d["occurredAt"] = "StreamIdleTimeoutError", g.clk.now().UTC().Format(time.RFC3339Nano)
+		})
+		g.read(t, capRun, raw)
+		g.deliver()
+		g.awaitWakes(t, 1)
+		if err := g.h.runs.leaseStore().SetAutoResumeStoppedAt(t.Context(), capRun, g.clk.now()); err != nil {
+			t.Fatalf("Setup: record the stop: %v", err)
+		}
+		g.h.runs.attention.recompute(capRun)
+		g.deliver()
+		wakes := g.awaitWakes(t, 2)
+		if len(wakes) != 2 {
+			t.Fatalf("c1 got %d wakes, want a second for the stop on the same pause record: %q", len(wakes), wakes)
+		}
 	})
 	t.Run("automatic resumes stopped", func(t *testing.T) {
 		g := newThrottleRig(t, nil)

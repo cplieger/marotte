@@ -83,6 +83,9 @@ type engineHooks struct {
 	// and was reaped.
 	ready func(gen uint64)
 	ended func(gen uint64)
+	// exit ends generation gen's authority as its engine ends: on the read loop before any of its requests fails,
+	// and after a failed Start. It may run twice for one generation.
+	exit func(gen uint64)
 	// configReadable reads config.json through the configDoc owner and reports whether it reads; configHeld is that
 	// owner's last verdict, true while it cannot be read, with no I/O. Nil means readable and not held.
 	configReadable func(ctx context.Context) bool
@@ -375,6 +378,9 @@ func (o *engineOwner) startFailed(h engineHandle, gen uint64, attempt int, err e
 		h.Stop()
 		<-h.Done()
 	}
+	if o.hooks.exit != nil {
+		o.hooks.exit(gen)
+	}
 	o.mu.Lock()
 	o.startErr = err
 	o.state = marotte.EngineDown
@@ -508,6 +514,9 @@ func (*engineOwner) recordExit(
 // onExit is the engine's exit hook: it runs on the read loop before any pending request fails or lane closes, so
 // the snapshot sees nothing the end changed. A restart's own snapshot is kept and grown.
 func (o *engineOwner) onExit(gen uint64) {
+	if o.hooks.exit != nil {
+		o.hooks.exit(gen)
+	}
 	if o.hooks.interrupt == nil {
 		return
 	}

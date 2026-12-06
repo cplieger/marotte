@@ -1,5 +1,7 @@
 package marotte
 
+import "cmp"
+
 // BackgroundJobState is a kiro-cli background job's state: running, then one outcome. marotte maps a value
 // outside the set to outcome_unknown, so the set stays closed for the client's validators.
 type BackgroundJobState string
@@ -66,6 +68,22 @@ type EntryJobEnded struct {
 	Description string           `json:"description,omitempty"`
 	Output      string           `json:"output,omitempty"`
 	End         BackgroundJobEnd `json:"end"`
+}
+
+// FillFrom fills each fact e lacks from another source's account of the same job's end: the notice knows the
+// description, the card's result the output and card, and either may carry the end's facts. An outcome_unknown status
+// counts as lacking.
+func (e *EntryJobEnded) FillFrom(o *EntryJobEnded) {
+	e.ToolCallID = cmp.Or(e.ToolCallID, o.ToolCallID)
+	e.Description = cmp.Or(e.Description, o.Description)
+	e.Output = cmp.Or(e.Output, o.Output)
+	if e.End.Status == "" || e.End.Status == BackgroundJobOutcomeUnknown {
+		e.End.Status = cmp.Or(o.End.Status, e.End.Status)
+	}
+	e.End.StopReason = cmp.Or(e.End.StopReason, o.End.StopReason)
+	e.End.StartedAt = cmp.Or(e.End.StartedAt, o.End.StartedAt)
+	e.End.EndedAt = cmp.Or(e.End.EndedAt, o.End.EndedAt)
+	e.End.DurationMs = cmp.Or(e.End.DurationMs, o.End.DurationMs)
 }
 
 // JobEndedID is the id of a job's job_ended entry.
