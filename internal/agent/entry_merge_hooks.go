@@ -29,7 +29,7 @@ type hookPlan struct {
 	runs        map[int][]string
 }
 
-// hookWindow is planReplayedHooks' input: the pairing and each unpaired projected turn's anchor (mergeEntries).
+// hookWindow is planReplayedHooks' input: the pairing and each unpaired projected turn's anchor (mergeScoped).
 type hookWindow struct {
 	recPartner, projPartner map[int]int
 	recorded                map[string]int

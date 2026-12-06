@@ -333,8 +333,8 @@ func ownerEngine(t *testing.T, h *Runtime) engineHandle {
 	return eng
 }
 
-// guardedChatSession opens chatID and returns its shared bridge and the guarded session it leases.
-func guardedChatSession(t *testing.T, h *Runtime, chatID marotte.ChatID) (*sharedBridge, guardedSession) {
+// guardedChatSession opens chatID and returns the guarded session its shared bridge leases.
+func guardedChatSession(t *testing.T, h *Runtime, chatID marotte.ChatID) guardedSession {
 	t.Helper()
 	openChat(t, h, chatID)
 	sb := h.bridge.mgr.get(chatID)
@@ -345,7 +345,7 @@ func guardedChatSession(t *testing.T, h *Runtime, chatID marotte.ChatID) (*share
 	if !ok {
 		t.Fatalf("chat %s's session is %T, want guardedSession", chatID, sb.session())
 	}
-	return sb, g
+	return g
 }
 
 // chatSecretRequest sends one `_kiro/secret/*` request from origin on chat g's lane and returns its answer.
@@ -430,7 +430,7 @@ func TestSecretRequestFromAnEndedGenerationTouchesNothing(t *testing.T) {
 		clientSecretKey = "kiro.mcp.client-secret.2a0a3d1d4672ffaff77fcbe95f21be210e2e444f1b152fb537773dd72a3ddf3a"
 	)
 	ended := ownerEngine(t, h)
-	_, endedChat := guardedChatSession(t, h, "c1")
+	endedChat := guardedChatSession(t, h, "c1")
 	rec := httptest.NewRecorder()
 	h.handleEngineRestart(rec, httptest.NewRequest(http.MethodPost, "/api/engine/restart", nil))
 	if rec.Code != http.StatusAccepted {
@@ -439,7 +439,7 @@ func TestSecretRequestFromAnEndedGenerationTouchesNothing(t *testing.T) {
 	waitGenerations(t, src, 2)
 	waitReady(t, h.engine, 2)
 	next := ownerEngine(t, h)
-	nextBridge, nextChat := guardedChatSession(t, h, "c2")
+	nextChat := guardedChatSession(t, h, "c2")
 
 	before := len(src.lane.answeredIDs())
 	h.engineFrame(next, secretRequest(t, 1, methodKiroSecretStore, map[string]string{"key": verifierKey, "value": "pkce-next"}))
@@ -474,12 +474,9 @@ func TestSecretRequestFromAnEndedGenerationTouchesNothing(t *testing.T) {
 			t.Errorf("the ended chat session's write %d answered {}, want an error", id)
 		}
 	}
-	for i, origin := range []acpResponder{nextChat, nextBridge} {
-		id := int64(30 + i)
-		r := chatSecretRequest(t, h, "c2", nextChat, origin, id, methodKiroSecretGet, map[string]string{"key": clientSecretKey})
-		if body, _ := r.result.(secretGetBody); r.err != nil || body.Value == nil || *body.Value != "rotated" {
-			t.Errorf("origin %T: the next generation's chat read %v (%v), want %q", origin, body.Value, r.err, "rotated")
-		}
+	r := chatSecretRequest(t, h, "c2", nextChat, nextChat, 30, methodKiroSecretGet, map[string]string{"key": clientSecretKey})
+	if body, _ := r.result.(secretGetBody); r.err != nil || body.Value == nil || *body.Value != "rotated" {
+		t.Errorf("the next generation's chat read %v (%v), want %q", body.Value, r.err, "rotated")
 	}
 
 	before = len(src.lane.answeredIDs())
@@ -598,12 +595,9 @@ func TestSecretRequestThroughTheOwnersHandlesAnswersItsGeneration(t *testing.T) 
 	}
 
 	const chatID marotte.ChatID = "c1"
-	sb, g := guardedChatSession(t, h, chatID)
-	for i, origin := range []acpResponder{g, sb} {
-		id := int64(10 + i)
-		r := chatSecretRequest(t, h, chatID, g, origin, id, methodKiroSecretGet, map[string]string{"key": probeKey})
-		if body, _ := r.result.(secretGetBody); body.Value == nil || *body.Value != "grant" {
-			t.Errorf("origin %T: the chat lane read %v, want %q", origin, body.Value, "grant")
-		}
+	g := guardedChatSession(t, h, chatID)
+	r := chatSecretRequest(t, h, chatID, g, g, 10, methodKiroSecretGet, map[string]string{"key": probeKey})
+	if body, _ := r.result.(secretGetBody); body.Value == nil || *body.Value != "grant" {
+		t.Errorf("the chat lane read %v, want %q", body.Value, "grant")
 	}
 }

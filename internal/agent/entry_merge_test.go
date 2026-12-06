@@ -11,6 +11,11 @@ import (
 	"github.com/cplieger/marotte/internal/translate"
 )
 
+// mergeEntries is mergeScoped over every projected turn, the merge a chat with evidence of loss runs.
+func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid string) (merged []mergedTurn, changed bool) {
+	return mergeScoped(record, projected, sid, nil)
+}
+
 // A projected entry passes seq 0.
 func entryOf(t *testing.T, turn string, seq uint64, kind marotte.EntryKind, id, lane string, payload any) marotte.Entry {
 	t.Helper()

@@ -83,16 +83,12 @@ func turnOpenOf(entries []marotte.Entry) (marotte.EntryTurnOpen, bool) {
 	return marotte.EntryTurnOpen{}, false
 }
 
-// mergeEntries folds a replay's turns into the record's and reports whether anything moved.
-// Pure. sid scopes pairing rule one: a turn_bind naming another session falls to rule two.
-func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid string) (merged []mergedTurn, changed bool) {
-	return mergeScoped(record, projected, sid, nil)
-}
-
-// mergeScoped is mergeEntries over every projected turn when facts is nil. A non-nil facts is a record with no
-// evidence of loss of its own, so only the wake facts and job end fills are written: a corrected turn merges its
-// turn_wake alone (no hook cards), an inserted one is placed as any unpaired turn, and every other replayed row (a
-// surviving turn's say a reverted turn holds, a turn whose ids were all minted) is the record's to keep out.
+// mergeScoped folds a replay's turns into the record's and reports whether anything moved. Pure. sid scopes pairing
+// rule one: a turn_bind naming another session falls to rule two. A nil facts merges every projected turn. A non-nil
+// facts is a record with no evidence of loss of its own, so only the wake facts and job end fills are written: a
+// corrected turn merges its turn_wake alone (no hook cards), an inserted one is placed as any unpaired turn, and every
+// other replayed row (a surviving turn's say a reverted turn holds, a turn whose ids were all minted) is the record's
+// to keep out.
 func mergeScoped(record []recordTurn, projected []translate.ProjectedTurn, sid string, facts *wakeFacts) (merged []mergedTurn, changed bool) {
 	recPartner, projPartner := pairTurns(record, projected, sid)
 	dropped := ownedElsewhere(record, projected, projPartner, sid)

@@ -245,9 +245,9 @@ func awaitHoldSettled(t *testing.T, h *Runtime, session marotte.SessionID) {
 
 // peerChatReattached settles a peer hold for c1 on the first engine, crashes it, and reopens c1 on the same session
 // on the next engine. It returns the first engine and the second engine's session of c1.
-func peerChatReattached(t *testing.T) (h *Runtime, cs *testChatStore, first *fakeEngine, again *fakeBridge) {
+func peerChatReattached(t *testing.T) (h *Runtime, first *fakeEngine, again *fakeBridge) {
 	t.Helper()
-	h, cs, _ = newTestHub()
+	h, cs, _ := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.RecordSession(peerTarget)
@@ -270,14 +270,14 @@ func peerChatReattached(t *testing.T) (h *Runtime, cs *testChatStore, first *fak
 	if got := sb.SessionID(); got != peerTarget {
 		t.Fatalf("Setup: the chat reopened on %s, want %s", got, peerTarget)
 	}
-	return h, cs, first, fakeOf(sb)
+	return h, first, fakeOf(sb)
 }
 
 // A turn_end the first engine queued for a session its settled peer hold covers never closes the turn the chat's
 // next attachment, on the next engine, opened on that session.
 func TestEngineLane_ASettledPeerHoldDropsTheFirstEnginesEndAfterTheChatReattaches(t *testing.T) {
 	t.Parallel()
-	h, _, first, again := peerChatReattached(t)
+	h, first, again := peerChatReattached(t)
 	again.deliver(withSessionID(t, newTurnStartMsg(), peerTarget))
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -301,7 +301,7 @@ func TestEngineLane_ASettledPeerHoldDropsTheFirstEnginesEndAfterTheChatReattache
 // the chat is attached on that engine, never dropped as the first engine's.
 func TestEngineLane_ASettledPeerHoldDeliversTheNextEnginesFrameToTheChat(t *testing.T) {
 	t.Parallel()
-	h, _, _, _ := peerChatReattached(t)
+	h, _, _ := peerChatReattached(t)
 
 	h.engineFrame(fakeSourceOf(t, h).current(), withSessionID(t, newTurnStartMsg(), peerTarget))
 
