@@ -121,6 +121,8 @@ type dockRow struct {
 	acked, refused bool
 	// drained: the row's turn died with a bridge that drained, so kiro-cli's buffer for it is gone (DeathDrained).
 	drained bool
+	// typed is the row's QueuedPrompt.Typed: a steer read from it is recorded as typed.
+	typed bool
 }
 
 type steerFx struct {
@@ -480,21 +482,25 @@ func rowFrame(w *dockRow) marotte.SteerQueuedPayload {
 		state = marotte.SteerRowUnsent
 	case rowParked, rowQueued, rowOutstanding, rowWaiting, rowCleared, rowRead, nRowStates:
 	}
-	return marotte.SteerQueuedPayload{SteerID: w.key, Text: w.text, Origin: marotte.SteerOriginUser, State: state, Caller: w.caller}
+	return marotte.SteerQueuedPayload{
+		SteerID: w.key, Text: w.text, Origin: marotte.SteerOriginUser, State: state, Caller: w.caller, Typed: w.typed,
+	}
 }
 
 func batchFrame(id string, members []*dockRow) marotte.SteerQueuedPayload {
 	keys := make([]string, 0, len(members))
 	texts := make([]string, 0, len(members))
 	callers := make([]*marotte.Caller, 0, len(members))
+	typed := true
 	for _, w := range members {
 		keys = append(keys, w.key)
 		texts = append(texts, w.text)
 		callers = append(callers, w.caller)
+		typed = typed && w.typed
 	}
 	return marotte.SteerQueuedPayload{
 		SteerID: id, Text: joinSteers(texts), Origin: marotte.SteerOriginUser,
-		Replaces: keys, State: marotte.SteerRowQueued, Caller: marotte.SharedCaller(callers),
+		Replaces: keys, State: marotte.SteerRowQueued, Caller: marotte.SharedCaller(callers), Typed: typed,
 	}
 }
 
@@ -524,7 +530,7 @@ func retire(w *dockRow, steer *marotte.EntrySteer, fx *steerFx) {
 func boundarySteer(w *dockRow) *marotte.EntrySteer {
 	return &marotte.EntrySteer{
 		Text: w.text, Origin: marotte.SteerOriginUser, State: marotte.SteerStateDropped, Reason: marotte.SteerReasonBoundary,
-		Caller: w.caller,
+		Caller: w.caller, Typed: w.typed,
 	}
 }
 
@@ -628,9 +634,17 @@ func (rec *steerRecord) readLocked(id string, byAck bool, fx *steerFx) (marotte.
 	if rec.channel == chanProbing && id == rec.probe {
 		rec.probeReadLocked(ev, fx)
 	}
-	out := marotte.SteerQueuedPayload{SteerID: id, Text: read.Text, Origin: marotte.SteerOriginUser, Caller: read.Caller}
+	out := marotte.SteerQueuedPayload{SteerID: id, Text: read.Text, Origin: marotte.SteerOriginUser, Caller: read.Caller, Typed: read.Typed}
 	if len(members) > 1 || members[0].key != id {
 		out.Replaces = read.Replaces
+	}
+	if len(members) > 1 {
+		out.Parts = make([]marotte.PromptPart, 0, len(members))
+		for _, w := range members {
+			out.Parts = append(out.Parts, marotte.PromptPart{
+				ID: strings.TrimPrefix(w.key, marotte.SteerIDPrefix), Text: w.text, Typed: w.typed,
+			})
+		}
 	}
 	return out, true
 }
@@ -972,7 +986,9 @@ func (r *steerRecords) beginTeardown(chatID marotte.ChatID, exit <-chan struct{}
 	var unread []marotte.SteerQueuedPayload
 	rec.live(func(w *dockRow) {
 		if !w.noted && w.entry == "" && rowRuleFor(w.state, evTeardown) == rDrop {
-			unread = append(unread, marotte.SteerQueuedPayload{SteerID: w.key, Text: w.text, Origin: marotte.SteerOriginUser, Caller: w.caller})
+			unread = append(unread, marotte.SteerQueuedPayload{
+				SteerID: w.key, Text: w.text, Origin: marotte.SteerOriginUser, Caller: w.caller, Typed: w.typed,
+			})
 		}
 	})
 	rec.rows, rec.ends, rec.endHeld, rec.settling = nil, nil, nil, false
@@ -1009,6 +1025,7 @@ type shutdownRow struct {
 	Text    string
 	KASHeld bool
 	Agent   bool
+	Typed   bool
 }
 
 // shutdownTake marks the record gone and takes every live row in one section, lead first, then the agent rows;
@@ -1030,7 +1047,7 @@ func (r *steerRecords) shutdownTake(chatID marotte.ChatID) []shutdownRow {
 	out := make([]shutdownRow, 0, len(live)+len(rec.others))
 	for _, w := range live {
 		held := w.state.inKAS() || (w.state == rowUnsent && rec.reinject && w.sent)
-		out = append(out, shutdownRow{Key: w.key, Text: w.text, KASHeld: held, Caller: w.caller})
+		out = append(out, shutdownRow{Key: w.key, Text: w.text, KASHeld: held, Caller: w.caller, Typed: w.typed})
 	}
 	for i := range rec.others {
 		out = append(out, shutdownRow{Key: rec.others[i].SteerID, Agent: true})

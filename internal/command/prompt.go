@@ -236,6 +236,7 @@ func supervisedDefaultSetting(ctx context.Context, configDir string) bool {
 func promptEntry(p *marotte.PromptCommand, resends []string) *marotte.EntryPrompt {
 	return &marotte.EntryPrompt{
 		ID: p.MessageID, Text: p.Text, Label: p.DisplayText, Attachments: p.Attachments, Resends: resends, Caller: p.Caller,
+		Typed: p.Typed, Parts: p.Parts,
 	}
 }
 
@@ -258,8 +259,8 @@ func openPromptTurn(ctx context.Context, roles *promptRoles, chatID marotte.Chat
 
 // settleComposerOnPrompt is the header write a sent prompt owes: the draft is cleared (so a lost
 // set_draft POST cannot restore the sent text on reload) and a still-default name takes the
-// prompt's first 80 runes. An API caller's words were never the composer's, so its prompt leaves
-// the user's draft and staged files on every device.
+// prompt's first 80 runes. Only a prompt recorded as typed (typedAt) was the composer's; any other leaves the
+// user's draft and staged files on every device.
 func settleComposerOnPrompt(ctx context.Context, chats chatStore, bus broadcaster, chatID marotte.ChatID, p *marotte.PromptCommand) {
 	var (
 		hadComposer bool
@@ -270,7 +271,7 @@ func settleComposerOnPrompt(ctx context.Context, chats chatStore, bus broadcaste
 			return false
 		}
 		changed := false
-		hadComposer = p.Caller == nil && (c.Draft != "" || len(c.Attachments) > 0)
+		hadComposer = p.Typed && (c.Draft != "" || len(c.Attachments) > 0)
 		if hadComposer {
 			c.Draft = ""
 			c.Attachments = nil
@@ -321,6 +322,11 @@ const reasonSessionClosed = "session_closed"
 // errSessionClosed is reasonSessionClosed's message.
 var errSessionClosed = errors.New("this chat was closed by the user")
 
+// reasonIDInUse is the 422 refusal class for a message id the chat's log already holds under other words or from
+// another sender: one id names one submission, and the same words from the same sender under it are a retry (draft-ietf-httpapi-idempotency-key-header, "Error
+// Handling").
+const reasonIDInUse = "id_in_use"
+
 // reasonPromptOnly is the 409 refusal class for prompt-only text that would be steered. The client keeps the text
 // in the composer.
 const reasonPromptOnly = "prompt_only"
@@ -331,6 +337,13 @@ type promptAck struct {
 	As        SubmitAs        `json:"as"`
 	Run       marotte.RunView `json:"run"`
 	Accepted  bool            `json:"accepted"`
+}
+
+// typedAt is the reader-origin record (QueuedPrompt.Typed) for a command's row: the payload's composer field, with no
+// caller and no display label. The request's headers never set it, so a program the classifier reads as the page is
+// not recorded as typed. Any caller can send the field, so this is recorded origin, not authentication.
+func typedAt(cmd *marotte.ClientCommand, composer bool, label string) bool {
+	return composer && cmd.From == nil && label == ""
 }
 
 // cmdPrompt handles the prompt command: validate, then place it on the chat's run order, which steers it into the
@@ -348,6 +361,7 @@ func cmdPrompt(ctx context.Context, roles *promptRoles, cmd *marotte.ClientComma
 		return nil, err
 	}
 	p.Caller = cmd.From
+	p.Typed = typedAt(cmd, p.Composer, p.DisplayText)
 	// Before the submit: the prompt's intent begins at the stamp, so a close that commits after it ends the prompt
 	// wherever it waits.
 	stamp, err := roles.door.BeginMessage(ctx, cmd.ChatID, cmd.From, roles.admission.LifeStamp)
@@ -357,12 +371,12 @@ func cmdPrompt(ctx context.Context, roles *promptRoles, cmd *marotte.ClientComma
 	s := Submission{
 		Row: marotte.QueuedPrompt{
 			ID: p.MessageID, Text: p.Text, Label: p.DisplayText, Attachments: p.Attachments, Caller: p.Caller,
-			Model: p.Model,
+			Model: p.Model, Typed: p.Typed,
 		},
 		Origin: marotte.RunFromPrompt, Kind: sendKindOf(&p), Mode: p.InterruptMode, PromptOnly: p.PromptOnly,
 		// KAS files such text under a notify- id no row carries.
 		NoSteer: notificationPrefix.MatchString(p.Text),
-		Wait:    true, Composer: true, Retry: !kasClaimsPromptText(p.Text),
+		Wait:    true, Composer: true, Claim: true, Retry: !kasClaimsPromptText(p.Text),
 	}
 	ans, err := roles.runq.Submit(ctx, cmd.ChatID, stamp, &s)
 	if err != nil {
@@ -397,6 +411,8 @@ func submitRefusal(err error) error {
 		return StatusError(http.StatusRequestEntityTooLarge, err)
 	case errors.Is(err, ErrSubmitPromptOnly):
 		return StatusErrorReason(http.StatusConflict, reasonPromptOnly, err)
+	case errors.Is(err, ErrSubmitIDInUse):
+		return StatusErrorReason(http.StatusUnprocessableEntity, reasonIDInUse, err)
 	case errors.Is(err, errSubmitFull), errors.Is(err, ErrSteerFull):
 		return StatusErrorReason(http.StatusConflict, reasonFull, err)
 	case errors.Is(err, ErrSubmitStarting):

@@ -7,9 +7,24 @@ import { signal } from "@cplieger/reactive";
 import { createPopup } from "./legacy-ui/popup.js";
 import { initPromptInput, sendComposer, setSendState } from "./prompt-input.js";
 import { refreshContextUI } from "./context-ui.js";
-import { setSessions, setActive, upsertHeader } from "./store.js";
+import { setSessions, setActive, upsertHeader, openTurn, appendEntry } from "./store.js";
 import type { ChatHeader, RunView, Session } from "./types.js";
+import type { Caller, Entry, SteerOrigin } from "./wire/types.gen.js";
 import { runAt, turnEntry } from "./__test-helpers__/run-order.js";
+import { getActive } from "./store.js";
+import type * as StoreLoad from "./store-load.js";
+
+/** The older page a test's `loadOlderTurns` brings in: true when it moved the window's edge. */
+const older = vi.hoisted(() => ({ page: undefined as (() => boolean) | undefined }));
+const { noticeMock } = vi.hoisted(() => ({ noticeMock: vi.fn() }));
+vi.mock("./notice-subject.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  chatNotice: noticeMock,
+}));
+vi.mock("./store-load.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof StoreLoad>()),
+  loadOlderTurns: vi.fn(() => Promise.resolve(older.page?.() ?? false)),
+}));
 
 const CHAT = "c1";
 
@@ -49,7 +64,7 @@ function makeSession(prompts: string[]): Session {
               payload: {
                 source: "prompt" as const,
                 n: i + 1,
-                prompt: { id: `p${String(i)}`, text },
+                prompt: { id: `p${String(i)}`, text, typed: true },
               },
               seq: 0,
               ts: i,
@@ -213,6 +228,456 @@ describe("prompt history cycling", () => {
     press("ArrowUp");
     press("ArrowDown");
     expect(input().value).toBe("second draft");
+  });
+});
+
+// Machine words reach the chat as prompts and steers too; the server marks each with a `caller`, a
+// non-user steer `origin`, the step `instruction` flag or a labelled send's `label`, and history keeps
+// only the reader's own.
+describe("prompt history holds only what the reader typed", () => {
+  const GRELOT: Caller = { label: "grelot" };
+  const MAROTTE: Caller = { kind: "marotte", label: "marotte" };
+  const NUDGE = "[grelot:183] grelot (automated, not the user): 1 new; run grelot inbox";
+  const REMINDER =
+    "[marotte] marotte (automated, not the user): 1 of your workflow runs needs attention.";
+
+  function opened(
+    n: number,
+    text: string,
+    extra: { caller?: Caller; instruction?: boolean; label?: string; typed?: boolean } = {},
+  ): Entry {
+    // The server records `typed` only on a prompt sent from the composer, never beside a sender mark.
+    const typed =
+      extra.typed ??
+      (extra.caller === undefined && extra.instruction !== true && extra.label === undefined);
+    return {
+      id: `m${String(n)}-open`,
+      turn: `m${String(n)}`,
+      lane: "",
+      kind: "turn_open",
+      payload: {
+        source: "prompt",
+        n,
+        prompt: { id: `mp${String(n)}`, text, ...extra, ...(typed ? { typed } : {}) },
+      },
+      seq: 0,
+      ts: n,
+    } as Entry;
+  }
+
+  function steered(
+    n: number,
+    seq: number,
+    text: string,
+    origin: SteerOrigin,
+    caller?: Caller,
+    typed = origin === "user" && caller === undefined,
+  ): Entry {
+    return {
+      id: `m${String(n)}-s${String(seq)}`,
+      turn: `m${String(n)}`,
+      lane: "",
+      kind: "steer",
+      payload: {
+        text,
+        origin,
+        state: "read",
+        ...(caller !== undefined && { caller }),
+        ...(typed && { typed }),
+      },
+      seq,
+      ts: n,
+    } as Entry;
+  }
+
+  /** Oldest first: what a chat log holds when the reader's words sit among machine ones. */
+  const LOG: readonly Entry[][] = [
+    [opened(1, "step instruction", { instruction: true })],
+    [
+      opened(2, "typed first"),
+      steered(2, 1, "typed steer", "user"),
+      steered(2, 2, "step report", "step"),
+    ],
+    [opened(3, NUDGE, { caller: GRELOT }), steered(3, 1, NUDGE, "user", GRELOT)],
+    [opened(4, REMINDER, { caller: MAROTTE }), steered(4, 1, REMINDER, "user", MAROTTE)],
+    [opened(5, "Run task 2.1 of the spec", { label: "Spec task 2.1" })],
+    [opened(6, "kickoff", { label: "Started review-bot" })],
+    [
+      opened(7, "typed last"),
+      steered(7, 1, "agent words", "agent"),
+      steered(7, 2, "parent words", "parent"),
+    ],
+  ];
+  const TYPED = ["typed last", "typed steer", "typed first"];
+
+  /** Every value ArrowUp walks through from an empty box, newest first: a step it takes is one it claims, so two
+   *  equal adjacent entries are two steps. */
+  function walk(): string[] {
+    const seen: string[] = [];
+    // Bounded: a walk that sticks on one entry would never end.
+    while (seen.length < 50) {
+      if (!press("ArrowUp").defaultPrevented) {
+        return seen;
+      }
+      seen.push(input().value);
+    }
+    return seen;
+  }
+
+  it("skips machine prompts and steers rebuilt from the chat log", () => {
+    const session = makeSession([]);
+    for (const entries of LOG) {
+      const turn = entries[0]?.turn ?? "";
+      session.turns.set(turn, { entries, openEntries: new Map() });
+      session.turn_order.push(turn);
+    }
+    setSessions([session]);
+    setActive(CHAT);
+
+    expect(walk()).toEqual(TYPED);
+  });
+
+  // A prompt that carried unread steers recalls each steer the reader typed, newest first, never the joined text; a
+  // carrier with a machine part is untyped, and only its typed parts come back.
+  it("recalls a carrier prompt's typed parts one by one", () => {
+    const session = makeSession([]);
+    const carried = (n: number, parts: { id: string; text: string; typed?: boolean }[]): Entry => {
+      const e = opened(n, parts.map((p) => p.text).join("\n\n"), {
+        typed: parts.every((p) => p.typed === true),
+      });
+      (e.payload as { prompt: Record<string, unknown> }).prompt["parts"] = parts;
+      return e;
+    };
+    const log = [
+      [
+        carried(1, [
+          { id: "a", text: "alpha", typed: true },
+          { id: "b", text: "beta", typed: true },
+        ]),
+      ],
+      [
+        carried(2, [
+          { id: "c", text: "gamma", typed: true },
+          { id: "d", text: NUDGE },
+        ]),
+      ],
+    ];
+    for (const entries of log) {
+      const turn = entries[0]?.turn ?? "";
+      session.turns.set(turn, { entries, openEntries: new Map() });
+      session.turn_order.push(turn);
+    }
+    setSessions([session]);
+    setActive(CHAT);
+
+    expect(walk()).toEqual(["gamma", "beta", "alpha"]);
+  });
+
+  // A steer read as one batch recalls each steer the reader typed, newest first, never the joined text.
+  it("recalls a batch steer's typed parts one by one", () => {
+    const session = makeSession([]);
+    const batch = steered(1, 1, "alpha\n\nbeta", "user");
+    (batch.payload as Record<string, unknown>)["parts"] = [
+      { id: "a", text: "alpha", typed: true },
+      { id: "b", text: "beta", typed: true },
+    ];
+    const entries = [opened(1, "typed first"), batch];
+    session.turns.set("m1", { entries, openEntries: new Map() });
+    session.turn_order.push("m1");
+    setSessions([session]);
+    setActive(CHAT);
+
+    expect(walk()).toEqual(["beta", "alpha", "typed first"]);
+  });
+
+  // Only the composer's record makes a row the reader's: a legacy row, or a machine row recorded with no sender
+  // (a grelot nudge before senders were stamped), carries no mark and is never recalled.
+  it("skips rows the server recorded no reader origin for", () => {
+    const session = makeSession([]);
+    const unmarked = [
+      [opened(1, "typed before")],
+      [
+        opened(2, "legacy prompt", { typed: false }),
+        steered(2, 1, NUDGE, "user", undefined, false),
+      ],
+      [opened(3, "typed after")],
+    ];
+    for (const entries of unmarked) {
+      const turn = entries[0]?.turn ?? "";
+      session.turns.set(turn, { entries, openEntries: new Map() });
+      session.turn_order.push(turn);
+    }
+    setSessions([session]);
+    setActive(CHAT);
+
+    expect(walk()).toEqual(["typed after", "typed before"]);
+  });
+
+  // The newest page can hold only machine turns while the reader's words sit on an older one.
+  it("pages back past a window of machine turns to the reader's own words", async () => {
+    const session = makeSession([]);
+    for (const entries of LOG.slice(2, 6)) {
+      const turn = entries[0]?.turn ?? "";
+      session.turns.set(turn, { entries, openEntries: new Map() });
+      session.turn_order.push(turn);
+    }
+    session.has_more = true;
+    setSessions([session]);
+    setActive(CHAT);
+    older.page = () => {
+      const s = getActive();
+      if (s === undefined) {
+        return false;
+      }
+      for (const entries of LOG.slice(0, 2).reverse()) {
+        const turn = entries[0]?.turn ?? "";
+        s.turns.set(turn, { entries, openEntries: new Map() });
+        s.turn_order.unshift(turn);
+      }
+      s.has_more = false;
+      return true;
+    };
+    try {
+      press("ArrowUp");
+      await vi.waitFor(() => {
+        expect(input().value).toBe("typed steer");
+      });
+      expect(walk()).toEqual(["typed first"]);
+    } finally {
+      older.page = undefined;
+    }
+  });
+
+  it("steps through two equal adjacent prompts one at a time", () => {
+    const session = makeSession([]);
+    for (const entries of [[opened(1, "same")], [opened(2, "same")], [opened(3, "last")]]) {
+      const turn = entries[0]?.turn ?? "";
+      session.turns.set(turn, { entries, openEntries: new Map() });
+      session.turn_order.push(turn);
+    }
+    setSessions([session]);
+    setActive(CHAT);
+
+    expect(walk()).toEqual(["last", "same", "same"]);
+  });
+
+  // The cursor names the entry it recalled, so a prompt arriving while an older page loads moves nothing.
+  it("keeps its place when a new prompt arrives during an older-page fetch", async () => {
+    const session = makeSession([]);
+    session.turns.set("m2", { entries: [opened(2, "B")], openEntries: new Map() });
+    session.turn_order.push("m2");
+    session.has_more = true;
+    setSessions([session]);
+    setActive(CHAT);
+    older.page = () => {
+      const s = getActive();
+      if (s === undefined) {
+        return false;
+      }
+      openTurn(CHAT, opened(3, "C"));
+      s.turns.set("m1", { entries: [opened(1, "A")], openEntries: new Map() });
+      s.turn_order.unshift("m1");
+      s.has_more = false;
+      return true;
+    };
+    try {
+      press("ArrowUp");
+      expect(input().value).toBe("B");
+      press("ArrowUp");
+      await vi.waitFor(() => {
+        expect(input().value).toBe("A");
+      });
+      press("ArrowDown");
+      expect(input().value).toBe("B");
+    } finally {
+      older.page = undefined;
+    }
+  });
+
+  // A legacy log can hold one steer id twice in a turn; each row is its own step, so ArrowUp never sticks.
+  it("steps past two legacy steers sharing one id", () => {
+    const session = makeSession([]);
+    const dup = (seq: number, text: string): Entry =>
+      ({ ...steered(1, seq, text, "user"), id: "steer-dup" }) as Entry;
+    session.turns.set("m1", {
+      entries: [opened(1, "first"), dup(1, "one"), dup(2, "two")],
+      openEntries: new Map(),
+    });
+    session.turn_order.push("m1");
+    setSessions([session]);
+    setActive(CHAT);
+
+    expect(walk()).toEqual(["two", "one", "first"]);
+  });
+
+  // An edit during an older-page fetch ends that walk, even one that brings the box back to the text it started at.
+  it("drops an older-page walk the reader edited away from, even back to the same text", async () => {
+    const session = makeSession([]);
+    session.turns.set("m2", {
+      entries: [opened(2, NUDGE, { caller: GRELOT })],
+      openEntries: new Map(),
+    });
+    session.turn_order.push("m2");
+    session.has_more = true;
+    setSessions([session]);
+    setActive(CHAT);
+    older.page = () => {
+      input().value = "x";
+      input().dispatchEvent(new Event("input"));
+      input().value = "";
+      input().dispatchEvent(new Event("input"));
+      const s = getActive();
+      s?.turns.set("m1", { entries: [opened(1, "A")], openEntries: new Map() });
+      s?.turn_order.unshift("m1");
+      if (s !== undefined) {
+        s.has_more = false;
+      }
+      return true;
+    };
+    try {
+      press("ArrowUp");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(input().value).toBe("");
+    } finally {
+      older.page = undefined;
+    }
+  });
+
+  // Escape, or a reset of the walk, while an older page is still loading cancels it: the page's row never fills the box.
+  it("leaves the box empty when Escape is pressed while an older page loads", async () => {
+    const session = makeSession([]);
+    session.turns.set("m2", {
+      entries: [opened(2, NUDGE, { caller: GRELOT })],
+      openEntries: new Map(),
+    });
+    session.turn_order.push("m2");
+    session.has_more = true;
+    setSessions([session]);
+    setActive(CHAT);
+    older.page = () => {
+      press("Escape");
+      const s = getActive();
+      s?.turns.set("m1", { entries: [opened(1, "A")], openEntries: new Map() });
+      s?.turn_order.unshift("m1");
+      if (s !== undefined) {
+        s.has_more = false;
+      }
+      return true;
+    };
+    try {
+      press("ArrowUp");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(input().value).toBe("");
+    } finally {
+      older.page = undefined;
+    }
+  });
+
+  // Clicking another chat and back while an older page loads abandons the walk, with no key pressed in between.
+  it("leaves the box empty when the reader switches away and back while an older page loads", async () => {
+    const session = makeSession([]);
+    session.turns.set("m2", {
+      entries: [opened(2, NUDGE, { caller: GRELOT })],
+      openEntries: new Map(),
+    });
+    session.turn_order.push("m2");
+    session.has_more = true;
+    setSessions([session, { ...makeSession([]), id: "c-away" }]);
+    setActive(CHAT);
+    older.page = () => {
+      setActive("c-away");
+      setActive(CHAT);
+      const s = getActive();
+      s?.turns.set("m1", { entries: [opened(1, "A")], openEntries: new Map() });
+      s?.turn_order.unshift("m1");
+      if (s !== undefined) {
+        s.has_more = false;
+      }
+      return true;
+    };
+    try {
+      press("ArrowUp");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(input().value).toBe("");
+    } finally {
+      older.page = undefined;
+    }
+  });
+
+  // A failed older-page read is said, never left looking like the start of history.
+  it("says so when an older page cannot be read", async () => {
+    const session = makeSession([]);
+    session.turns.set("m2", {
+      entries: [opened(2, NUDGE, { caller: GRELOT })],
+      openEntries: new Map(),
+    });
+    session.turn_order.push("m2");
+    session.has_more = true;
+    setSessions([session]);
+    setActive(CHAT);
+    older.page = () => false;
+    try {
+      press("ArrowUp");
+      await vi.waitFor(() => {
+        expect(noticeMock).toHaveBeenCalledWith(
+          CHAT,
+          "Older messages could not be loaded",
+          "error",
+        );
+      });
+    } finally {
+      older.page = undefined;
+    }
+  });
+
+  it("pages past any number of machine pages to the reader's words", async () => {
+    const session = makeSession([]);
+    session.turns.set("m0", {
+      entries: [opened(0, NUDGE, { caller: GRELOT })],
+      openEntries: new Map(),
+    });
+    session.turn_order.push("m0");
+    session.has_more = true;
+    setSessions([session]);
+    setActive(CHAT);
+    let pages = 0;
+    older.page = () => {
+      const s = getActive();
+      if (s === undefined) {
+        return false;
+      }
+      pages += 1;
+      const n = -pages;
+      const entry =
+        pages < 205 ? opened(n, NUDGE, { caller: GRELOT }) : opened(n, "typed long ago");
+      s.turns.set(entry.turn, { entries: [entry], openEntries: new Map() });
+      s.turn_order.unshift(entry.turn);
+      s.has_more = pages < 205;
+      return true;
+    };
+    try {
+      press("ArrowUp");
+      await vi.waitFor(() => {
+        expect(input().value).toBe("typed long ago");
+      });
+    } finally {
+      older.page = undefined;
+    }
+  });
+
+  it("skips machine prompts and steers that arrive live", () => {
+    setSessions([makeSession([])]);
+    setActive(CHAT);
+    for (const [open, ...rest] of LOG) {
+      if (open !== undefined) {
+        openTurn(CHAT, open);
+      }
+      for (const e of rest) {
+        appendEntry(CHAT, e);
+      }
+    }
+
+    expect(walk()).toEqual(TYPED);
   });
 });
 

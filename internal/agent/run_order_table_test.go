@@ -332,12 +332,18 @@ func TestRunOrder_Table(t *testing.T) {
 		}
 		queueDuring(t, h, "m-q1")
 		waitFor(t, func() bool { return slices.Contains(runStates(t, cs, "c1"), "m-a running") })
-		if got := ackAs(t, postCmd(t, h, promptCmd("m-q1", "again"))); got != "queued" {
-			t.Errorf("a prompt repeating a queued row's id answered %s, want queued", got)
+		if got := ackAs(t, postCmd(t, h, promptCmd("m-q1", "queued behind the turn"))); got != "queued" {
+			t.Errorf("a prompt repeating a queued row's id and words answered %s, want queued", got)
 		}
-		queueTextDuring(t, h, "m-q1", "again")
-		if got := ackAs(t, postCmd(t, h, promptCmd("m-a", "again"))); got != "started" {
-			t.Errorf("a prompt repeating the running turn's id answered %s, want started", got)
+		if code := postCmd(t, h, promptCmd("m-q1", "again")).Code; code != http.StatusUnprocessableEntity {
+			t.Errorf("a prompt repeating a queued row's id under other words = %d, want 422", code)
+		}
+		queueTextDuring(t, h, "m-q1", "queued behind the turn")
+		if got := ackAs(t, postCmd(t, h, promptCmd("m-a", "a"))); got != "started" {
+			t.Errorf("a prompt repeating the running turn's id and words answered %s, want started", got)
+		}
+		if code := postCmd(t, h, promptCmd("m-a", "again")).Code; code != http.StatusUnprocessableEntity {
+			t.Errorf("a prompt repeating the running turn's id under other words = %d, want 422", code)
 		}
 		if got := runStates(t, cs, "c1"); !slices.Equal(got, []string{"m-a running", "m-q1 pending"}) {
 			t.Errorf("list = %v, want [m-a running, m-q1 pending]", got)
@@ -355,7 +361,7 @@ func TestRunOrder_Table(t *testing.T) {
 			t.Fatal(err)
 		}
 		setDraftOf(t, h, "sent words")
-		if got := ackAs(t, postPageCmd(t.Context(), h, promptCmd("m-p", "sent words"))); got != "queued" {
+		if got := ackAs(t, postPageCmd(t.Context(), h, composerPromptCmd("m-p", "sent words"))); got != "queued" {
 			t.Errorf("prompt answered %s, want queued", got)
 		}
 		c, _, _ := cs.Lookup(t.Context(), "c1")
@@ -383,7 +389,9 @@ func TestRunOrder_Table(t *testing.T) {
 		}
 		setDraftOf(t, h, "sent words")
 		answered := make(chan *httptest.ResponseRecorder, 1)
-		go func() { answered <- postPageCmd(context.WithoutCancel(t.Context()), h, promptCmd("m-p", "sent words")) }()
+		go func() {
+			answered <- postPageCmd(context.WithoutCancel(t.Context()), h, composerPromptCmd("m-p", "sent words"))
+		}()
 		<-entered
 		rec := <-answered
 		if got := ackAs(t, rec); got != "queued" {
@@ -414,7 +422,7 @@ func TestRunOrder_Table(t *testing.T) {
 		setDraftOf(t, h, "sent words")
 		ctx, cancel := context.WithCancel(t.Context())
 		answered := make(chan *httptest.ResponseRecorder, 1)
-		go func() { answered <- postPageCmd(ctx, h, promptCmd("m-p", "sent words")) }()
+		go func() { answered <- postPageCmd(ctx, h, composerPromptCmd("m-p", "sent words")) }()
 		<-entered
 		cancel()
 		<-answered

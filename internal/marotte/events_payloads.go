@@ -818,7 +818,7 @@ type TangentMergedPayload struct {
 // reconstructible from the events alone — for every other device and for the sender after a
 // reconnect.
 type SteerQueuedPayload struct {
-	// Caller is set on a row an API caller sent (on a batch, only when no row is the user's: SharedCaller).
+	// Caller is set on a row an API caller sent (on a batch, only when every row has a recorded caller: SharedCaller).
 	Caller  *Caller `json:"caller,omitempty"`
 	SteerID string  `json:"steer_id"`
 	Text    string  `json:"text"`
@@ -836,9 +836,14 @@ type SteerQueuedPayload struct {
 	// re-sent row) under, and these are the rows' keys. A batch frame adds no row, so
 	// a resubmit repaints nothing; a ROW frame (SteerID is the row's key) leaves it empty.
 	Replaces []string `json:"replaces,omitempty"`
+	// Parts are a batch read's rows, each one's message id, words and typed record, for its read entry
+	// (EntrySteer.Parts). Server-only.
+	Parts []PromptPart `json:"-"`
 	// AwaitsPrompt is set on an unsent row that no clean turn close sends as a prompt of its own: a
 	// prompt that has opened carries it into its turn, or KAS may re-inject it after a load.
 	AwaitsPrompt bool `json:"awaits_prompt,omitempty"`
+	// Typed is set when every row the frame carries was recorded as typed (QueuedPrompt.Typed).
+	Typed bool `json:"typed,omitempty"`
 }
 
 // SteerRowState is a dock row's state as the dock draws it. Every row that is or may

@@ -346,6 +346,15 @@ describe("one POST per press, whatever runs on the chat", () => {
       attachments: [{ path: "a.ts", name: "a.ts" }],
     });
   });
+
+  // The composer's field is what the server records a typed message from.
+  it("marks the send as the message box's", async () => {
+    resetStore("c1");
+    mockSendPromptTo.mockResolvedValue("sent");
+
+    await submitPrompt("c1", "my words");
+    expect(mockSendPromptTo.mock.calls[0]?.[2]).toMatchObject({ composer: true });
+  });
 });
 
 describe("prompt-only text", () => {
@@ -548,6 +557,16 @@ describe("retrying in the same thread", () => {
     expect(sentMessageID(1)).toBe(first);
   });
 
+  // The server reads one id as one submission (words and attachments), so a retry with other files is a new send.
+  it("mints a new id when the retry carries other attachments", async () => {
+    resetStore("c1");
+    mockSendPromptTo.mockResolvedValue("failed");
+    await submitPrompt("c1", "same text", { attachments: [{ path: "a.ts", name: "a.ts" }] });
+    mockSendPromptTo.mockResolvedValue("sent");
+    await submitPrompt("c1", "same text", { attachments: [{ path: "b.ts", name: "b.ts" }] });
+    expect(sentMessageID(1)).not.toBe(sentMessageID(0));
+  });
+
   it("keeps the id stable across repeated retries of the same text", async () => {
     resetStore("c1");
     mockSendPromptTo.mockResolvedValue("failed");
@@ -715,6 +734,7 @@ describe("submitLabelled", () => {
     const opts = mockSendPromptTo.mock.calls[0]?.[2] as { displayText?: string } | undefined;
     expect(mockSendPromptTo.mock.calls[0]?.[1]).toBe("the whole instruction");
     expect(opts?.displayText).toBe("Run task 2");
+    expect(mockSendPromptTo.mock.calls[0]?.[2]).not.toHaveProperty("composer");
     expect(mockTakeAttachments).not.toHaveBeenCalled();
     expect(mockTypedCommand).not.toHaveBeenCalled();
   });

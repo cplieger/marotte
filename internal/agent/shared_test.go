@@ -532,6 +532,12 @@ func promptCmd(id, text string) marotte.ClientCommand {
 	return marotte.ClientCommand{Type: marotte.CmdPrompt, ChatID: "c1", Payload: payload}
 }
 
+// composerPromptCmd is promptCmd as the page's message box sends it, with the composer field.
+func composerPromptCmd(id, text string) marotte.ClientCommand {
+	payload, _ := json.Marshal(marotte.PromptCommand{Text: text, MessageID: id, Composer: true})
+	return marotte.ClientCommand{Type: marotte.CmdPrompt, ChatID: "c1", Payload: payload}
+}
+
 // postAsync posts cmd from the page (postCmd) on its own goroutine; the channel carries the answer.
 func postAsync(h *Runtime, cmd marotte.ClientCommand) <-chan *httptest.ResponseRecorder {
 	done := make(chan *httptest.ResponseRecorder, 1)

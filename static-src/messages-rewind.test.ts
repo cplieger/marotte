@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { FRAME_BUDGET_MS } from "./__test-helpers__/frame-budget.js";
 import type { TurnState } from "./types.js";
-import type { Entry } from "./wire/types.gen.js";
+import type { Caller, Entry } from "./wire/types.gen.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import type * as Toast from "./toast.js";
 import type * as StoreLoad from "./store-load.js";
@@ -63,8 +63,19 @@ const mockSend = vi.mocked(transport.send);
 
 messages.mountChatView();
 
+/** A prompt's marks that the reader did not type it: an API caller's or marotte's `caller`, a labelled send's
+ *  `label`. A prompt with none carries the server's `typed` record, as one sent from the composer does. */
+interface Machine {
+  readonly caller?: Caller;
+  readonly label?: string;
+}
+
 /** Prompt turn `n`; each `calls` element is one edit tool call and the paths it touched. */
-function promptTurn(n: number, calls: readonly (readonly string[])[] = []): Entry[] {
+function promptTurn(
+  n: number,
+  calls: readonly (readonly string[])[] = [],
+  machine: Machine = {},
+): Entry[] {
   const id = `t${String(n)}`;
   const at = (seq: number, kind: Entry["kind"], payload: unknown): Entry =>
     ({ id: `${id}-e${String(seq)}`, turn: id, kind, seq, ts: 1000, payload }) as Entry;
@@ -79,7 +90,16 @@ function promptTurn(n: number, calls: readonly (readonly string[])[] = []): Entr
     }),
   );
   return [
-    at(0, "turn_open", { prompt: { id: `${id}-p`, text: `prompt ${id}` }, source: "prompt", n }),
+    at(0, "turn_open", {
+      prompt: {
+        id: `${id}-p`,
+        text: `prompt ${id}`,
+        ...machine,
+        ...(machine.caller === undefined && machine.label === undefined ? { typed: true } : {}),
+      },
+      source: "prompt",
+      n,
+    }),
     at(1, "text", { text: `reply ${id}` }),
     ...tools,
     at(2 + tools.length, "turn_close", { outcome: "completed" }),
@@ -103,17 +123,19 @@ function cards(): HTMLElement[] {
   return root === null ? [] : [...root.querySelectorAll<HTMLElement>(":scope > .turn")];
 }
 
-/** A settled chat of `count` prompt turns, active and painted, turn 2 making `calls`; returns its id. */
+/** A settled chat of `count` prompt turns, active and painted, turn 2 making `calls` and turn `n` marked
+ *  `machine[n]`; returns its id. */
 async function paintChat(
   count: number,
   calls: readonly (readonly string[])[] = [],
+  machine: Readonly<Record<number, Machine>> = {},
 ): Promise<string> {
   seq += 1;
   const id = `rw${String(seq)}`;
   const turns = new Map<string, TurnState>();
   const order: string[] = [];
   for (let n = 1; n <= count; n++) {
-    const entries = promptTurn(n, n === 2 ? calls : []);
+    const entries = promptTurn(n, n === 2 ? calls : [], machine[n]);
     turns.set(`t${String(n)}`, { entries, openEntries: new Map(), closeAt: entries.length - 1 });
     order.push(`t${String(n)}`);
   }
@@ -237,6 +259,36 @@ describe("a confirmed rewind", () => {
   });
 });
 
+describe("a prompt the reader did not type", () => {
+  it("is rewound by `rewindLatestTurn` as the newest prompt turn, and gives nothing back", async () => {
+    const chatID = await paintChat(3, [], { 3: { caller: { label: "grelot" } } });
+    expect(await messages.rewindLatestTurn(chatID)).toBe(true);
+    await until(() => mockSend.mock.calls.length === 1, "the rewind command");
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(JSON.stringify(mockSend.mock.calls[0])).toContain("t3-p");
+    expect(composer().value).toBe("");
+  });
+
+  it("leaves the composer empty when a rewind takes it back", async () => {
+    await paintChat(3, [], { 2: { caller: { label: "grelot" } } });
+    await rewindFirstTurn();
+    await until(() => mockSend.mock.calls.length === 1, "the rewind command");
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(composer().value).toBe("");
+  });
+
+  it("leaves the composer empty when a rewind takes back a labelled send", async () => {
+    await paintChat(3, [], { 2: { label: "Spec task 2.1" } });
+    await rewindFirstTurn();
+    await until(() => mockSend.mock.calls.length === 1, "the rewind command");
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(composer().value).toBe("");
+  });
+});
+
 describe("a landed rewind", () => {
   it("drops the cut turns from the turn_revert record alone, with no page refetch", async () => {
     const storeLoad = await import("./store-load.js");
@@ -250,7 +302,13 @@ describe("a landed rewind", () => {
       kind: "turn_revert",
       seq: 3,
       ts: 1000,
-      payload: { from: "t2", from_n: 2, through: "t3", kas_message_id: "t2-p", cause: "rewind" },
+      payload: {
+        from: "t2",
+        from_n: 2,
+        through: "t3",
+        kas_message_id: "t2-p",
+        cause: "rewind",
+      },
     } as Entry);
     await until(() => cards().length === 1, "the cut turns gone");
 
@@ -293,6 +351,61 @@ describe("a rewind that does not happen prefills nothing", () => {
     await paintChat(1);
     reply({ ok: true, status: 200 });
     await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(composer().value).toBe("");
+  });
+});
+
+describe("a rewind prefill", () => {
+  it("writes nothing when the composer moved to another chat before the cut painted", async () => {
+    const chatID = await paintChat(3);
+    let reply: (r: { ok: boolean; status: number }) => void = () => undefined;
+    mockSend.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          reply = resolve;
+        }),
+    );
+    await rewindFirstTurn();
+    await until(() => mockSend.mock.calls.length === 1, "the rewind command");
+    // The composer moves to another chat while the transcript still paints this one.
+    store.setActive("another-chat");
+    reply({ ok: true, status: 200 });
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(composer().value).toBe("");
+    store.setActive(chatID);
+  });
+
+  it("keeps a whitespace draft: only an empty box takes the prompt back", async () => {
+    await paintChat(3);
+    composer().value = "  ";
+    await rewindFirstTurn();
+    await until(() => mockSend.mock.calls.length === 1, "the rewind command");
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(composer().value).toBe("  ");
+  });
+
+  it("prefills nothing when the prompt was found not to be the reader's while the confirm was open", async () => {
+    const chatID = await paintChat(3);
+    let decide: (v: boolean) => void = () => undefined;
+    mocks.confirm.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          decide = resolve;
+        }),
+    );
+    rewindButtonOf(cards()[0]).click();
+    await until(() => mocks.confirm.mock.calls.length > 0, "the confirm");
+    const open = store.get(chatID)?.turns.get("t2")?.entries[0] as {
+      payload: { prompt: Record<string, unknown> };
+    };
+    open.payload.prompt = { ...open.payload.prompt, caller: { label: "grelot" }, typed: false };
+    decide(true);
+    await until(() => mockSend.mock.calls.length === 1, "the rewind command");
     await new Promise((r) => setTimeout(r, 0));
 
     expect(composer().value).toBe("");

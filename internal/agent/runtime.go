@@ -914,7 +914,7 @@ func (rt *Runtime) recordRestart(ctx context.Context, chatID marotte.ChatID, row
 		}
 		steer := &marotte.EntrySteer{
 			Origin: marotte.SteerOriginUser, State: marotte.SteerStateDropped, Reason: marotte.SteerReasonRestart,
-			Caller: r.Caller,
+			Caller: r.Caller, Typed: r.Typed,
 		}
 		switch {
 		case r.Agent:

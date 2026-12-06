@@ -195,6 +195,8 @@ type EntryLog struct {
 	boundSessions map[string]struct{}
 	// newestRevert is the id of the last turn_revert met in file order: the provenance the merge's discard gate reads.
 	newestRevert string
+	// words is what each message id went out as (heldWords).
+	words heldWords
 	// unappliedReverts are windows met but not resolved, drained once their order is complete: after the scan, and after
 	// an append to a built index.
 	unappliedReverts []revertWindow
@@ -219,7 +221,7 @@ func withEntryFileCap(n int64) EntryLogOption {
 // tail, and closing every turn left open before serving anything. A missing log is a fresh chat: empty index, no
 // descriptor until the first append. h is positional; a run root passes NoHeader().
 func OpenEntryLog(ctx context.Context, root string, h LogHeader, opts ...EntryLogOption) (*EntryLog, error) {
-	l := &EntryLog{root: root, header: h, turns: make(map[string]*turnState)}
+	l := &EntryLog{root: root, header: h, turns: make(map[string]*turnState), words: heldWords{}}
 	for _, opt := range opts {
 		opt(l)
 	}
@@ -614,6 +616,7 @@ func (l *EntryLog) descriptorLocked() (*os.File, error) {
 // observeLocked folds one entry into the offset index for both the open scan and appends, so they build the same
 // index.
 func (l *EntryLog) observeLocked(e *marotte.Entry, start, end int64) error {
+	l.words.note(e)
 	if e.Kind == marotte.EntryKindTurnOpen {
 		st, err := newTurnState(e, start, end)
 		if err != nil {
@@ -994,6 +997,7 @@ func (l *EntryLog) rescanLocked() error {
 	l.reconciledTurns = make(map[string]struct{})
 	l.reconciledSessions = make(map[string]struct{})
 	l.boundSessions = make(map[string]struct{})
+	l.words = heldWords{}
 	l.order = nil
 	l.newestRevert = ""
 	l.unappliedReverts = nil

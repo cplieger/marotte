@@ -896,6 +896,8 @@ interface SendPromptArgs {
   promptOnly?: boolean;
   /** What the prompt does beside a running turn; absent leaves it to the instance's setting. */
   interruptMode?: InterruptMode;
+  /** Sent from the message box: the only thing the server records a typed message from (PromptCommand.Composer). */
+  composer?: boolean;
 }
 
 /** A 409 a Bot's state answers, in the server's sentence: not created yet, or closed. */
@@ -927,8 +929,17 @@ export const sendPrompt = defineAction<SendPromptArgs, SendPromptAnswer>({
   scope: ({ chatID }) => `chat:${chatID}`,
   idempotencyKey: true,
   run: async (args, signal, ctx) => {
-    const { chatID, text, messageID, model, attachments, displayText, promptOnly, interruptMode } =
-      args;
+    const {
+      chatID,
+      text,
+      messageID,
+      model,
+      attachments,
+      displayText,
+      promptOnly,
+      interruptMode,
+      composer,
+    } = args;
     const r = await transportSend(
       {
         type: "prompt",
@@ -945,6 +956,7 @@ export const sendPrompt = defineAction<SendPromptArgs, SendPromptAnswer>({
           display_text: displayText,
           prompt_only: promptOnly === true ? true : undefined,
           interrupt_mode: interruptMode,
+          composer: composer === true ? true : undefined,
           attachments:
             attachments !== undefined && attachments.length > 0 ? attachments : undefined,
         },

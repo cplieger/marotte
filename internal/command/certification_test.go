@@ -48,7 +48,7 @@ func TestSettleComposerOnPrompt_OnlyDraftChangedCarriesTheChatStamp(t *testing.T
 	bus.events = nil
 
 	settleComposerOnPrompt(t.Context(), store, bus, "c1", &marotte.PromptCommand{
-		Text: "the message about to be sent", MessageID: "m-1",
+		Text: "the message about to be sent", MessageID: "m-1", Typed: true,
 	})
 
 	got := typesOf(bus.events)

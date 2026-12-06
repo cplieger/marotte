@@ -45,7 +45,7 @@ func (bc *bridgeCoordinator) cutSteers(chatID marotte.ChatID) []shutdownRow {
 			continue
 		}
 		out = append(out, shutdownRow{
-			Key: marotte.SteerIDFor(e.id), Text: e.row.Text, KASHeld: e.inFlight(), Caller: e.row.Caller,
+			Key: marotte.SteerIDFor(e.id), Text: e.row.Text, KASHeld: e.inFlight(), Caller: e.row.Caller, Typed: e.row.Typed,
 		})
 	}
 	return out

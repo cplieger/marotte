@@ -115,8 +115,8 @@ func cmdSteer(ctx context.Context, roles *promptRoles, cmd *marotte.ClientComman
 		return nil, err
 	}
 	s := Submission{
-		Row:    marotte.QueuedPrompt{ID: p.MessageID, Text: text, Caller: cmd.From},
-		Origin: marotte.RunFromPrompt, Kind: marotte.SendPlain, SteerOnly: true, Wait: true,
+		Row:    marotte.QueuedPrompt{ID: p.MessageID, Text: text, Caller: cmd.From, Typed: typedAt(cmd, p.Composer, "")},
+		Origin: marotte.RunFromPrompt, Kind: marotte.SendPlain, SteerOnly: true, Wait: true, Claim: true,
 		Retry: !kasClaimsPromptText(text),
 	}
 	if _, err := roles.runq.Submit(ctx, cmd.ChatID, stamp, &s); err != nil {
