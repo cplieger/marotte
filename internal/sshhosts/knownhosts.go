@@ -38,9 +38,11 @@ var (
 
 // forcedClient opens every config a marotte login reads. ssh keeps a setting's first value and a ProxyJump child
 // receives only -F, so these bind every hop: strict checking on the real pins, a new connection, no agent and no
-// known_hosts writes. A command-line -o reaches only the destination.
-const forcedClient = "StrictHostKeyChecking yes\nUpdateHostKeys no\nCheckHostIP no\nControlMaster no\nControlPath none\n" +
-	"ControlPersist no\nIdentityAgent none\nAddKeysToAgent no\nForwardAgent no\nBatchMode yes\nConnectTimeout 5\n"
+// known_hosts writes, and no trust from a KnownHostsCommand or an SSHFP record. A command-line -o reaches only the
+// destination.
+const forcedClient = "StrictHostKeyChecking yes\nUpdateHostKeys no\nCheckHostIP no\nKnownHostsCommand none\n" +
+	"VerifyHostKeyDNS no\nControlMaster no\nControlPath none\nControlPersist no\nIdentityAgent none\n" +
+	"AddKeysToAgent no\nForwardAgent no\nBatchMode yes\nConnectTimeout 5\n"
 
 // stateMovedError is a trust refused because a fresh scan is not ScanNew; Scan is that scan.
 type stateMovedError struct {

@@ -164,3 +164,23 @@ func TestFreshClientOptionsWinBoundary(t *testing.T) {
 		t.Errorf("ssh -G controlpath = %q, want none", cp)
 	}
 }
+
+// TestLoginConfigRefusesOtherTrustSourcesBoundary runs the real ssh -G over a user config naming a
+// KnownHostsCommand and VerifyHostKeyDNS yes: either would vouch for a host key known_hosts does not hold.
+func TestLoginConfigRefusesOtherTrustSourcesBoundary(t *testing.T) {
+	t.Parallel()
+	s, dir, _ := newKeyService(t, Config{})
+	writeFile(t, filepath.Join(dir, "config"), "Host *\n  KnownHostsCommand /bin/echo %H\n  VerifyHostKeyDNS yes\n", 0o600)
+	conf, err := s.loginConfig()
+	if err != nil {
+		t.Fatalf("loginConfig: %v", err)
+	}
+	defer func() { _ = unix.Close(conf) }()
+	got := dumpOf(t, dir, procFdPath(conf), "borgcube")
+	if kc, ok := got["knownhostscommand"]; ok {
+		t.Errorf("ssh -G knownhostscommand = %q, want none", kc)
+	}
+	if got["verifyhostkeydns"] != "false" {
+		t.Errorf("ssh -G verifyhostkeydns = %q, want false", got["verifyhostkeydns"])
+	}
+}

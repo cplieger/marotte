@@ -14,6 +14,7 @@ import (
 var jumpForced = map[string]string{
 	"stricthostkeychecking": "true", "updatehostkeys": "false", "checkhostip": "no", "controlmaster": "false",
 	"controlpersist": "no", "identityagent": "none", "addkeystoagent": "false", "forwardagent": "no", "batchmode": "yes",
+	"verifyhostkeydns": "false",
 }
 
 // hostileGateway is a hand-written gateway asking for first-contact trust, key updates, multiplexing and an
