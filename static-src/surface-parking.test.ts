@@ -65,10 +65,10 @@ describe("the page while the chat is shown", () => {
     expect(pageFieldIds()).toContain("prompt-input");
   });
 
-  it("keeps the chat and web views in the page while hidden", () => {
+  it("keeps the chat view in the page while hidden, and parks the web view", () => {
     show("settings-view");
     expect(inPage("chat-view")).toBe(true);
-    expect(inPage("web-view")).toBe(true);
+    expect(inPage("web-view")).toBe(false);
     show("chat-view");
   });
 

@@ -17,7 +17,7 @@ import { LS_WEB_VIEWPORT_KEY } from "./ls-keys.js";
 import { openAtLine } from "./navigate.js";
 import { readPerChat, updatePerChat } from "./per-chat-store.js";
 import { getActiveTabKind } from "./tabs.js";
-import { PHONE_SHAPED_QUERY } from "./screen-shape.js";
+import { PHONE_LAYOUT_QUERY, PHONE_SHAPED_QUERY, phoneLayout } from "./screen-shape.js";
 import {
   PRESET_WIDTH,
   frameGeometry,
@@ -34,8 +34,6 @@ import type { PreviewHint, PreviewStamp } from "./wire/types.gen.js";
 /** Never `allow-same-origin`: the frame's opaque origin is what keeps a
  *  previewed page out of marotte's cookies, storage and API. */
 const SANDBOX = "allow-scripts allow-forms allow-modals";
-const IDLE_UNLOAD_MS = 5 * 60_000;
-const MAX_MOUNTED = 4;
 const LOADING_DELAY_MS = 150;
 const POLL_MS = 1000;
 
@@ -56,8 +54,6 @@ interface WebTab {
    *  changed one awaiting a second identical reading before it reloads. */
   baseline: string;
   pending: string | undefined;
-  idleTimer: ReturnType<typeof setTimeout> | undefined;
-  shownAt: number;
 }
 
 interface RadioSpec {
@@ -69,11 +65,12 @@ interface RadioSpec {
 const tabs = new Map<string, WebTab>();
 let shownPath: string | null = null;
 let webActive = false;
+/** False between pagehide and pageshow, when visibilityState may still read "visible". */
+let pageShown = true;
 let initialized = false;
 let stopPoll: (() => void) | null = null;
 let layoutFrame = 0;
 let radiosSig: string | null = null;
-let showCounter = 0;
 
 // Read on every use rather than cached: the sign-out reset and other windows change the key,
 // and a cached copy would keep the old picks active.
@@ -98,9 +95,14 @@ function basename(path: string): string {
 }
 
 /** Shows the preview for `path`, mounting it when it has no document. Runs on
- *  every activation, so it never reloads a document already on screen. */
+ *  every activation, so it never reloads a document already on screen. A call
+ *  that lands after the user left the web view mounts nothing: no onLeave
+ *  would follow to unload it. */
 export function showWebTab(path: string): void {
   ensureInit();
+  if (getActiveTabKind() !== "web") {
+    return;
+  }
   const tab = tabs.get(path) ?? createTab(path);
   const prev = shownTab();
   if (prev !== undefined && prev !== tab) {
@@ -108,17 +110,49 @@ export function showWebTab(path: string): void {
   }
   shownPath = path;
   webActive = true;
-  clearIdle(tab);
   tab.wrapper.hidden = false;
-  tab.shownAt = ++showCounter;
   paintPath(tab);
   paintRadios(tab);
   paintOpen(tab);
+  stopPolling();
+  reconcile();
+  scheduleLayout();
+}
+
+/** Whether the reader can see the stage: the page is shown, and neither a full-screen Shell nor the
+ *  open phone drawer covers it. A docked Shell leaves the stage in view. */
+function stageInView(): boolean {
+  if (!pageShown || document.visibilityState !== "visible") {
+    return false;
+  }
+  const shell = $.shellPanel.classList;
+  if (shell.contains("shell-fullscreen") && !shell.contains("shell-fullscreen-leaving")) {
+    return false;
+  }
+  return !(phoneLayout() && $.sidebar.classList.contains("open"));
+}
+
+/** Runs the shown preview while the reader can see it and unloads it otherwise, because a
+ *  backgrounded or covered frame keeps running its scripts. */
+function reconcile(): void {
+  const tab = shownTab();
+  if (!webActive || tab === undefined) {
+    return;
+  }
+  if (!stageInView()) {
+    stopPolling();
+    if (tab.status !== "idle") {
+      unload(tab);
+      paintOpen(tab);
+    }
+    return;
+  }
   if (tab.status === "idle") {
     void load(tab);
   }
-  startPoll(tab);
-  scheduleLayout();
+  if (stopPoll === null) {
+    startPoll(tab);
+  }
 }
 
 /** Drops the tab's frame and every piece of its state. */
@@ -127,7 +161,6 @@ export function releaseWebTab(path: string): void {
   if (tab === undefined) {
     return;
   }
-  clearIdle(tab);
   tab.loadSeq++;
   tab.wrapper.remove();
   tabs.delete(path);
@@ -153,8 +186,6 @@ function createTab(path: string): WebTab {
     loadSeq: 0,
     baseline: "",
     pending: undefined,
-    idleTimer: undefined,
-    shownAt: 0,
   };
   tabs.set(path, tab);
   return tab;
@@ -162,26 +193,13 @@ function createTab(path: string): WebTab {
 
 function hideTab(tab: WebTab): void {
   tab.wrapper.hidden = true;
-  armIdle(tab);
+  unload(tab);
 }
 
-function armIdle(tab: WebTab): void {
-  if (tab.idleTimer !== undefined || tab.frame === null) {
-    return;
-  }
-  tab.idleTimer = setTimeout(() => {
-    tab.idleTimer = undefined;
-    unload(tab);
-  }, IDLE_UNLOAD_MS);
-}
-
-function clearIdle(tab: WebTab): void {
-  if (tab.idleTimer !== undefined) {
-    clearTimeout(tab.idleTimer);
-    tab.idleTimer = undefined;
-  }
-}
-
+/** Removing the iframe ends its document and everything it runs, whichever
+ *  renderer process hosts it, so a tab off screen holds no document; showing
+ *  it again loads a fresh grant. The loadSeq bump also drops a grant still in
+ *  flight. */
 function unload(tab: WebTab): void {
   tab.loadSeq++;
   tab.frame = null;
@@ -192,10 +210,8 @@ function unload(tab: WebTab): void {
   tab.wrapper.replaceChildren();
 }
 
-/** Leaving the web view entirely: the poll stops and a mounted shown tab
- *  starts its idle clock. A tab whose grant is still in flight has no frame
- *  yet, so load arms its clock when the grant lands. Web-to-web switches go
- *  through showWebTab instead. */
+/** Leaving the web view entirely; web-to-web switches go through showWebTab
+ *  instead. */
 function onLeave(): void {
   if (!webActive) {
     return;
@@ -203,8 +219,10 @@ function onLeave(): void {
   webActive = false;
   stopPolling();
   const tab = shownTab();
+  shownPath = null;
   if (tab !== undefined) {
-    armIdle(tab);
+    hideTab(tab);
+    paintOpen(tab);
   }
 }
 
@@ -252,6 +270,19 @@ function ensureInit(): void {
   new ResizeObserver(() => {
     scheduleLayout();
   }).observe($.webStage);
+  document.addEventListener("visibilitychange", reconcile);
+  window.addEventListener("pagehide", () => {
+    pageShown = false;
+    reconcile();
+  });
+  window.addEventListener("pageshow", () => {
+    pageShown = true;
+    reconcile();
+  });
+  window.matchMedia(PHONE_LAYOUT_QUERY).addEventListener("change", reconcile);
+  const covers = new MutationObserver(reconcile);
+  covers.observe($.shellPanel, { attributeFilter: ["class"] });
+  covers.observe($.sidebar, { attributeFilter: ["class"] });
   effect(() => {
     if (getActiveTabKind() !== "web") {
       onLeave();
@@ -284,6 +315,10 @@ function storePick(tab: WebTab, pick: ViewportPick): void {
  *  is the document's current one; then the hint, the radios, the frame and
  *  the layout, in that order. No grant is ever reused. */
 async function load(tab: WebTab): Promise<void> {
+  // A Reload or Retry still on screen during a view swap reaches here after leave.
+  if (!webActive || shownTab() !== tab || !stageInView()) {
+    return;
+  }
   const seq = ++tab.loadSeq;
   tab.status = "loading";
   const slow = setTimeout(() => {
@@ -293,7 +328,9 @@ async function load(tab: WebTab): Promise<void> {
   }, LOADING_DELAY_MS);
   const outcome = await grantPreview.dispatch(tab.path);
   clearTimeout(slow);
-  if (tab.loadSeq !== seq || tabs.get(tab.path) !== tab) {
+  // Hiding, leaving and releasing the tab all bump loadSeq, so an outcome that
+  // gets past this belongs to the tab on screen.
+  if (tab.loadSeq !== seq) {
     return;
   }
   if (outcome === null) {
@@ -305,34 +342,19 @@ async function load(tab: WebTab): Promise<void> {
     return;
   }
   const { grant } = outcome;
-  // shownPath survives leaving the web view, so it alone cannot mean on screen;
-  // a grant landing while the view is hidden takes the hidden branch and its
-  // idle clock, because onLeave found no frame to arm.
-  const shown = webActive && shownPath === tab.path;
   tab.hint = grant.hint;
   tab.epoch = grant.epoch;
-  if (shown) {
-    paintRadios(tab);
-  }
+  paintRadios(tab);
   mountFrame(tab, grant.url);
   tab.tabURL = grant.tab_url;
-  if (shown) {
-    paintOpen(tab);
-  }
+  paintOpen(tab);
   tab.status = "loaded";
   tab.baseline = grant.stamp;
   tab.pending = undefined;
-  if (shown) {
-    layout();
-  } else {
-    armIdle(tab);
-  }
+  layout();
 }
 
 function mountFrame(tab: WebTab, url: string): void {
-  if (tab.frame === null) {
-    enforceMountCap(tab);
-  }
   const frame = document.createElement("iframe");
   frame.title = `Preview of ${basename(tab.path)}`;
   frame.setAttribute("sandbox", SANDBOX);
@@ -347,26 +369,11 @@ function mountFrame(tab: WebTab, url: string): void {
   tab.frame = frame;
 }
 
-function enforceMountCap(incoming: WebTab): void {
-  const mounted = [...tabs.values()].filter((t) => t.frame !== null && t !== incoming);
-  if (mounted.length < MAX_MOUNTED) {
-    return;
-  }
-  const hidden = mounted.filter((t) => t.path !== shownPath).sort((a, b) => a.shownAt - b.shownAt);
-  const oldest = hidden[0];
-  if (oldest !== undefined) {
-    clearIdle(oldest);
-    unload(oldest);
-  }
-}
-
 function showError(tab: WebTab, message: string): void {
   tab.frame = null;
   tab.status = "error";
   tab.tabURL = "";
-  if (shownPath === tab.path) {
-    paintOpen(tab);
-  }
+  paintOpen(tab);
   const retry = el("button", { type: "button", className: "btn btn-small" }, "Retry");
   retry.addEventListener("click", () => {
     void load(tab);
@@ -558,6 +565,7 @@ export function _resetForTest(): void {
   stopPolling();
   shownPath = null;
   webActive = false;
+  pageShown = true;
   radiosSig = null;
   if (layoutFrame !== 0) {
     cancelAnimationFrame(layoutFrame);

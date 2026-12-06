@@ -66,10 +66,8 @@ export function _resetForTest(): void {
 
 const VIEWS_SELECTOR = "[data-tab-view]";
 
-/** Views that stay in the page while hidden: the chat view, whose transcript the residency window bounds, and the
- *  web view, whose iframes would lose their page on leaving the document (HTML: removing an iframe destroys its
- *  navigable). */
-const KEPT_IN_PAGE: ReadonlySet<string> = new Set(["chat-view", "web-view"]);
+/** Views that stay in the page while hidden: the chat view, whose transcript the residency window bounds. */
+const KEPT_IN_PAGE: ReadonlySet<string> = new Set(["chat-view"]);
 
 /** A same-value `classList.add` still writes the attribute and queues a mutation record. */
 function hide(v: HTMLElement): void {
