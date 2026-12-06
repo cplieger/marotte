@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // refusedImpact is the impact a close_impact_changed refusal carries, failing the test for any other outcome.
@@ -363,7 +364,7 @@ func TestDeleteChatAndCloseTabs_AnUncoveredDescendantDeletesNothing(t *testing.T
 	h.impact.work[d] = CloseWork{Turns: []CloseTurn{{ID: "t-d"}}}
 	framesBefore := len(h.bus.frames(t))
 
-	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page)
+	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page, pressAt(t.Context(), h.mem, c))
 
 	impact := refusedImpact(t, err)
 	if w, ok := chatWork(impact, d); !ok || !slices.Equal(w.Turns, []string{"t-d"}) {
@@ -394,7 +395,7 @@ func TestDeleteChatAndCloseTabs_ACoveredDescendantDeletes(t *testing.T) {
 	h.impact.work[d] = CloseWork{Turns: []CloseTurn{{ID: "t-d"}}}
 	page := &marotte.CloseImpact{Chats: []marotte.ChatWork{{Ref: string(d), Turns: []string{"t-d"}}}}
 
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page); err != nil {
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page, pressAt(t.Context(), h.mem, c)); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v, want the covered delete to proceed", err)
 	}
 	if _, ok, _ := h.store.Lookup(t.Context(), c); ok {
@@ -414,7 +415,7 @@ func TestDeleteChatAndCloseTabs_TheDeletedChatsOwnWorkIsNotCompared(t *testing.T
 	h.impact.work[c] = CloseWork{Turns: []CloseTurn{{ID: "t-c"}}, Runs: []string{"wf-c"}}
 	page := &marotte.CloseImpact{Chats: []marotte.ChatWork{{Ref: string(d)}, {Ref: string(c)}}}
 
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page); err != nil {
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", page, pressAt(t.Context(), h.mem, c)); err != nil {
 		t.Fatalf("DeleteChatAndCloseTabs = %v, want the delete to ignore the deleted chat's own reply", err)
 	}
 	if _, ok, _ := h.store.Lookup(t.Context(), c); ok {
@@ -448,15 +449,212 @@ func TestCmdDeleteChat_RefusesAnInvalidImpact(t *testing.T) {
 	}
 }
 
-// A payload that does not decode is ignored, as it always was: the delete runs unchecked.
-func TestCmdDeleteChat_IgnoresAnUnreadablePayload(t *testing.T) {
-	h, c, d := newDeleteHost(t)
-	h.impact.work[d] = CloseWork{Turns: []CloseTurn{{ID: "t-d"}}}
+// A payload that does not decode is refused: a delete never runs on a request it could not read.
+func TestCmdDeleteChat_RefusesAnUnreadablePayload(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
 
-	if _, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"impact":"not an impact"}`)); err != nil {
-		t.Fatalf("cmdDeleteChat with an unreadable payload = %v, want the delete unchecked", err)
+	_, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"impact":"not an impact"}`))
+
+	if statusOf(err) != http.StatusBadRequest {
+		t.Fatalf("status = %d (%v), want 400", statusOf(err), err)
+	}
+	if _, ok, _ := h.store.Lookup(t.Context(), c); !ok {
+		t.Error("an unreadable payload deleted the record")
+	}
+}
+
+// botRecord is the record identity botAt gives a Bot's record; botCreatedAt its creation time.
+const (
+	botRecord    = "r-0123456789abcdef01234567"
+	botCreatedAt = 1_700_000_000_000
+)
+
+// botAt makes c a Bot at spec version v with identity botRecord, as a Bot view write leaves it.
+func botAt(t *testing.T, h *closeHost, c marotte.ChatID, v int) {
+	t.Helper()
+	recordAt(t, h, c, v, botRecord)
+}
+
+// recordAt makes c the Bot record identified by record, at spec version v, made at botCreatedAt.
+func recordAt(t *testing.T, h *closeHost, c marotte.ChatID, v int, record marotte.RecordID) {
+	t.Helper()
+	if _, err := h.store.Mutate(t.Context(), c, func(rec *marotte.Chat, _ bool) bool {
+		rec.Bot = &marotte.Bot{Goal: "Keep CI green.", SpecVersion: v}
+		rec.CreatedAt, rec.Record = botCreatedAt, record
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// versionAt is the check of record identity at spec version v.
+func versionAt(v int) DeleteCheck {
+	return DeleteCheck{Record: botRecord, Bot: true, Version: &v}
+}
+
+// refusedDelete fails t unless err is a 409 with reason and the Bot c survived with no frame, hold or job.
+func refusedDelete(t *testing.T, h *closeHost, c marotte.ChatID, framesBefore int, err error, reason string) {
+	t.Helper()
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != reason {
+		t.Fatalf("delete = %d %q (%v), want 409 %s", statusOf(err), reasonOf(err), err, reason)
+	}
+	if _, ok, _ := h.store.Lookup(t.Context(), c); !ok {
+		t.Error("the Bot was deleted under a confirm that named another record or version")
+	}
+	if got := len(h.bus.frames(t)); got != framesBefore {
+		t.Errorf("a refused delete emitted %d tabs_changed frames, want none", got-framesBefore)
+	}
+	if got := h.holds.chatsWith("commit"); len(got) != 0 {
+		t.Errorf("a refused delete committed holds %v, want none", got)
+	}
+	if jobs := h.queue.snapshot(); len(jobs) != 0 {
+		t.Errorf("a refused delete enqueued %d jobs, want none", len(jobs))
+	}
+}
+
+func TestDeleteChatAndCloseTabs_ABotChangedSinceTheConfirmDeletesNothing(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
+	botAt(t, h, c, 4)
+	frames := len(h.bus.frames(t))
+
+	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, versionAt(3))
+
+	refusedDelete(t, h, c, frames, err, reasonBotChanged)
+}
+
+// A version the Bot never reached names no confirm the page could have shown, so it deletes nothing either.
+func TestDeleteChatAndCloseTabs_AVersionAheadOfTheBotDeletesNothing(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
+	botAt(t, h, c, 4)
+	frames := len(h.bus.frames(t))
+
+	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, versionAt(5))
+
+	refusedDelete(t, h, c, frames, err, reasonBotChanged)
+}
+
+// A record made later at the same id, in the same millisecond and at the same spec version, is not the Bot the
+// confirm read: the identity is the record's own, not a time.
+func TestDeleteChatAndCloseTabs_AnotherRecordAtTheSameIDAndVersionDeletesNothing(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
+	recordAt(t, h, c, 4, "r-ffffffffffffffffffffffff")
+	frames := len(h.bus.frames(t))
+
+	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, versionAt(4))
+
+	refusedDelete(t, h, c, frames, err, reasonChatReplaced)
+}
+
+// A confirm whose setup read failed names the record from the History inventory alone: another record at the id
+// still deletes nothing, and the named one goes at whatever spec version it holds.
+func TestDeleteChatAndCloseTabs_ARecordWithNoVersionGuardsTheIdentityAlone(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
+	recordAt(t, h, c, 4, "r-ffffffffffffffffffffffff")
+	frames := len(h.bus.frames(t))
+	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, DeleteCheck{Record: botRecord, Bot: true})
+	refusedDelete(t, h, c, frames, err, reasonChatReplaced)
+
+	recordAt(t, h, c, 7, botRecord)
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, DeleteCheck{Record: botRecord, Bot: true}); err != nil {
+		t.Fatalf("delete naming the record alone = %v, want it deleted", err)
+	}
+}
+
+func TestDeleteChatAndCloseTabs_ABotAtTheNamedRecordAndVersionDeletes(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
+	botAt(t, h, c, 4)
+
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, versionAt(4)); err != nil {
+		t.Fatalf("delete at the current record and version = %v, want it deleted", err)
 	}
 	if _, ok, _ := h.store.Lookup(t.Context(), c); ok {
-		t.Error("the record survived")
+		t.Error("the Bot survived a delete naming its own record and version")
+	}
+}
+
+// The page sends the record and version it read; cmdDeleteChat carries both to the check.
+func TestCmdDeleteChat_CarriesTheNamedRecordAndVersion(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
+	botAt(t, h, c, 2)
+
+	_, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"spec_version":1,"record":"`+botRecord+`","bot":true}`))
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonBotChanged {
+		t.Errorf("cmdDeleteChat at a stale version = %d %q, want 409 %s", statusOf(err), reasonOf(err), reasonBotChanged)
+	}
+	_, err = cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"spec_version":2,"record":"r-other","bot":true}`))
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonChatReplaced {
+		t.Errorf("cmdDeleteChat naming another record = %d %q, want 409 %s", statusOf(err), reasonOf(err), reasonChatReplaced)
+	}
+	if _, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, `{"spec_version":2,"record":"`+botRecord+`","bot":true}`)); err != nil {
+		t.Fatalf("cmdDeleteChat at the current record and version = %v", err)
+	}
+	if _, ok, _ := h.store.Lookup(t.Context(), c); ok {
+		t.Error("the Bot survived")
+	}
+}
+
+// A payload that names a Bot precondition is never dropped: one that does not decode, or names only half the
+// check, is refused before anything is held, and the Bot and its tab stay.
+func TestCmdDeleteChat_RefusesAPreconditionItCannotRead(t *testing.T) {
+	for name, payload := range map[string]string{
+		"a bad impact beside it":      `{"spec_version":3,"record":"r-a","impact":"invalid"}`,
+		"a mistyped version":          `{"spec_version":"3","record":"r-a"}`,
+		"a version with no record":    `{"spec_version":4}`,
+		"a mistyped record beside it": `{"spec_version":4,"record":7}`,
+		"a null version":              `{"spec_version":null}`,
+		"a null record":               `{"record":null}`,
+		"both null":                   `{"spec_version":null,"record":null}`,
+		"another case, mistyped":      `{"Spec_Version":"nope"}`,
+		"another case, null":          `{"RECORD":null,"spec_version":4}`,
+		"another case, both null":     `{"Spec_Version":null,"Record":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, c, _ := newDeleteHost(t)
+			botAt(t, h, c, 4)
+			frames := len(h.bus.frames(t))
+
+			_, err := cmdDeleteChat(t.Context(), h.mem, deleteChatCmd(t, c, payload))
+
+			if statusOf(err) != http.StatusBadRequest {
+				t.Fatalf("status = %d (%v), want 400", statusOf(err), err)
+			}
+			if _, ok, _ := h.store.Lookup(t.Context(), c); !ok {
+				t.Error("the Bot was deleted")
+			}
+			if got := len(h.bus.frames(t)); got != frames {
+				t.Errorf("a refused delete emitted %d tabs_changed frames, want none", got-frames)
+			}
+			if got := h.holds.chatsWith("commit"); len(got) != 0 {
+				t.Errorf("a refused delete committed holds %v, want none", got)
+			}
+		})
+	}
+}
+
+// A guarded delete names the record its confirm read; once no record is at the id (deleted elsewhere, a Retry after
+// it), nothing of the id is torn down: no session chain, Bot folder or tab is touched under a confirm for a record
+// that is gone.
+func TestDeleteChatAndCloseTabs_AGuardedDeleteOfAnAbsentRecordTearsNothingDown(t *testing.T) {
+	h, c, _ := newDeleteHost(t)
+	botAt(t, h, c, 4)
+	if _, err := testsupport.DeleteCurrent(t.Context(), h.store, c); err != nil {
+		t.Fatal(err)
+	}
+	frames := len(h.bus.frames(t))
+
+	err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, versionAt(4))
+
+	// Gone, not replaced: the page tells the two apart.
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonChatGone {
+		t.Fatalf("delete = %d %q (%v), want 409 %s", statusOf(err), reasonOf(err), err, reasonChatGone)
+	}
+	if got := len(h.bus.frames(t)); got != frames {
+		t.Errorf("emitted %d tabs_changed frames, want none", got-frames)
+	}
+	if got := h.holds.chatsWith("commit"); len(got) != 0 {
+		t.Errorf("committed holds %v, want none", got)
+	}
+	if jobs := h.queue.snapshot(); len(jobs) != 0 {
+		t.Errorf("enqueued %d teardown jobs, want none", len(jobs))
 	}
 }

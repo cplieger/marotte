@@ -41,7 +41,7 @@ func TestChatGone_TellsAFaultFromAnAbsence(t *testing.T) {
 	if _, err := s.Mutate(t.Context(), "c2", func(c *marotte.Chat, _ bool) bool { c.Name = "B"; return true }); err != nil {
 		t.Fatalf("Setup: seed c2: %v", err)
 	}
-	if _, err := s.Delete(t.Context(), "c2"); err != nil {
+	if _, err := deleteCurrent(t, s, "c2"); err != nil {
 		t.Fatalf("Setup: delete c2: %v", err)
 	}
 
@@ -155,7 +155,7 @@ func TestPublishIfPresent_PublishesOnlyAPresentRecordAndUnderItsLock(t *testing.
 		t.Error("PublishIfPresent(c1) published without the chat's lock, so a delete could land between its verdict and the publication")
 	}
 
-	if _, err := s.Delete(t.Context(), "c1"); err != nil {
+	if _, err := deleteCurrent(t, s, "c1"); err != nil {
 		t.Fatalf("Setup: delete c1: %v", err)
 	}
 	published = false

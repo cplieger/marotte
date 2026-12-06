@@ -590,6 +590,9 @@ func (s *Store) EndTeardown(chatID marotte.ChatID, chain []string) {
 	}
 }
 
+// InTeardown reports whether a deletion of chatID still has its teardown to finish, so the id is not reused yet.
+func (s *Store) InTeardown(chatID marotte.ChatID) bool { return s.inTeardown(chatID) }
+
 func (s *Store) inTeardown(chatID marotte.ChatID) bool {
 	s.keep.mu.Lock()
 	defer s.keep.mu.Unlock()
@@ -712,16 +715,16 @@ func (s *Store) ReconcileKeep(ctx context.Context, chatID marotte.ChatID, fn fun
 
 // PurgeIdle removes chatID when its record, read under the record lock, holds no keep fact but run marks and no
 // pending hold, no unsent words, a last use and freshest run mark (runMarkUntil) before cutoff, the reconcile has
-// passed over it this boot, and no run is unattributed. A record that cannot be read is never removed: the error is
-// returned and the record stays. A removal marks the chat and its chain in teardown until the caller's EndTeardown,
-// and broadcasts chat_deleted.
-func (s *Store) PurgeIdle(ctx context.Context, chatID marotte.ChatID, cutoff time.Time) (archive.PurgeVerdict, error) {
+// passed over it this boot, and no run is unattributed. Only record, the one the scan listed, is judged: another at the
+// id answers PurgeAbsent. A record that cannot be read is never removed: the error is returned and the record stays.
+// A removal marks the chat and its chain in teardown until the teardown job's EndTeardown, and broadcasts chat_deleted.
+func (s *Store) PurgeIdle(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID, cutoff time.Time) (archive.PurgeVerdict, error) {
 	if err := ctx.Err(); err != nil {
 		return archive.PurgeVerdict{}, err
 	}
 	m := s.lock(chatID)
 	m.Lock()
-	v, chatsVersion, err := s.purgeIdleLocked(ctx, chatID, cutoff)
+	v, chatsVersion, err := s.purgeIdleLocked(ctx, chatID, record, cutoff)
 	m.Unlock()
 	if err != nil || v.Outcome != archive.PurgePurged {
 		return v, err
@@ -730,7 +733,7 @@ func (s *Store) PurgeIdle(ctx context.Context, chatID marotte.ChatID, cutoff tim
 	return v, nil
 }
 
-func (s *Store) purgeIdleLocked(ctx context.Context, chatID marotte.ChatID, cutoff time.Time) (archive.PurgeVerdict, string, error) {
+func (s *Store) purgeIdleLocked(ctx context.Context, chatID marotte.ChatID, record marotte.RecordID, cutoff time.Time) (archive.PurgeVerdict, string, error) {
 	kept := archive.PurgeVerdict{Outcome: archive.PurgeKept}
 	c, err := s.load(ctx, chatID)
 	if errors.Is(err, os.ErrNotExist) {
@@ -741,6 +744,9 @@ func (s *Store) purgeIdleLocked(ctx context.Context, chatID marotte.ChatID, cuto
 	}
 	if c.ID != string(chatID) {
 		return kept, "", errChatIDMismatch(chatID, c.ID)
+	}
+	if record == "" || c.Record != record {
+		return archive.PurgeVerdict{Outcome: archive.PurgeAbsent}, "", nil
 	}
 	use := lastUse(c)
 	if by := s.keptBy(ctx, chatID, c); by != "" {
@@ -767,7 +773,7 @@ func (s *Store) purgeIdleLocked(ctx context.Context, chatID marotte.ChatID, cuto
 		s.EndTeardown(chatID, chain)
 		return kept, "", err
 	}
-	return archive.PurgeVerdict{Outcome: archive.PurgePurged, SessionChain: chain}, chatsVersion, nil
+	return archive.PurgeVerdict{Outcome: archive.PurgePurged, SessionChain: chain, Record: record}, chatsVersion, nil
 }
 
 // keptBy answers the first reason c must stay whatever its age, "" when there is none. Pending holds are flushed onto

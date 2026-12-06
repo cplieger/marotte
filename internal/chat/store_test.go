@@ -374,7 +374,7 @@ func TestDelete_RemovesFileAndBroadcasts(t *testing.T) {
 	_, _ = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	b.reset()
 
-	if _, err := s.Delete(t.Context(), "c1"); err != nil {
+	if _, err := deleteCurrent(t, s, "c1"); err != nil {
 		t.Fatalf("Delete error = %v", err)
 	}
 	if _, ok, _ := s.Lookup(t.Context(), "c1"); ok {
@@ -385,12 +385,12 @@ func TestDelete_RemovesFileAndBroadcasts(t *testing.T) {
 	}
 }
 
-func TestDelete_MissingChatIsNoOp(t *testing.T) {
+func TestDelete_MissingChatRemovesNothingAndAnswersAbsent(t *testing.T) {
 	s, b := newTestStore(t)
-	if _, err := s.Delete(t.Context(), "nonexistent"); err != nil {
-		t.Errorf("error on missing chat: %v", err)
+	if _, err := deleteCurrent(t, s, "nonexistent"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Delete of a missing chat = %v, want os.ErrNotExist", err)
 	}
-	if len(b.events) != 1 {
+	if len(b.events) != 0 {
 		t.Errorf("events: %+v", b.events)
 	}
 }
@@ -398,7 +398,7 @@ func TestDelete_MissingChatIsNoOp(t *testing.T) {
 func TestDelete_TombstonesChatID(t *testing.T) {
 	s, _ := newTestStore(t)
 	_, _ = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	_, _ = s.Delete(t.Context(), "c1")
+	_, _ = deleteCurrent(t, s, "c1")
 	if !s.isTombstoned("c1") {
 		t.Error("tombstone not set after Delete")
 	}
@@ -407,7 +407,7 @@ func TestDelete_TombstonesChatID(t *testing.T) {
 func TestMutate_RefusesToCreateTombstonedChat(t *testing.T) {
 	s, b := newTestStore(t)
 	_, _ = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	_, _ = s.Delete(t.Context(), "c1")
+	_, _ = deleteCurrent(t, s, "c1")
 	b.reset()
 
 	_, err := s.Mutate(t.Context(), "c1", func(c *marotte.Chat, exists bool) bool {
@@ -439,7 +439,7 @@ func TestMutate_PinsAppliedNoOpAndRefusedApart(t *testing.T) {
 		t.Errorf("Mutate(no-op) = %v, want nil", err)
 	}
 	_, _ = s.Mutate(t.Context(), "c2", func(c *marotte.Chat, _ bool) bool { c.Name = "B"; return true })
-	if _, err := s.Delete(t.Context(), "c2"); err != nil {
+	if _, err := deleteCurrent(t, s, "c2"); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	_, err := s.Mutate(t.Context(), "c2", func(c *marotte.Chat, _ bool) bool { c.Name = "ghost"; return true })
@@ -451,7 +451,7 @@ func TestMutate_PinsAppliedNoOpAndRefusedApart(t *testing.T) {
 func TestMutate_UpdatingExistingChatIsNotBlockedByTombstone(t *testing.T) {
 	s, _ := newTestStore(t)
 	_, _ = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	_, _ = s.Delete(t.Context(), "c1")
+	_, _ = deleteCurrent(t, s, "c1")
 	_, err := s.Mutate(t.Context(), "c2", func(c *marotte.Chat, _ bool) bool { c.Name = "B"; return true })
 	if err != nil {
 		t.Fatalf("unrelated chat blocked by unrelated tombstone: %v", err)
@@ -464,7 +464,7 @@ func TestMutate_UpdatingExistingChatIsNotBlockedByTombstone(t *testing.T) {
 func TestAppend_OnTombstonedChatIsRefused(t *testing.T) {
 	s, b := newTestStore(t)
 	_, _ = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	_, _ = s.Delete(t.Context(), "c1")
+	_, _ = deleteCurrent(t, s, "c1")
 	b.reset()
 
 	err := s.Append(t.Context(), "c1", entryOf("t-ghost", "", "a1", marotte.EntryKindText, marotte.EntryText{Text: "ghost"}))
@@ -767,7 +767,7 @@ func TestIsTombstoned_ExpiredEntryIsPrunedAndReturnsFalse(t *testing.T) {
 func TestMutate_ExpiredTombstoneDoesNotBlockRecreation(t *testing.T) {
 	s, _ := newTestStore(t)
 	_, _ = s.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-	_, _ = s.Delete(t.Context(), "c1")
+	_, _ = deleteCurrent(t, s, "c1")
 
 	s.tombMu.Lock()
 	s.tombstone["c1"] = tombstone{at: time.Now().Add(-2 * tombstoneTTL)}
@@ -824,7 +824,7 @@ func TestDepartedName_IsTheNameTheChatHadWhenDeleted(t *testing.T) {
 	if name, ok := s.DepartedName("c1"); ok {
 		t.Fatalf("DepartedName(c1) before delete = %q, true; want false", name)
 	}
-	if _, err := s.Delete(t.Context(), "c1"); err != nil {
+	if _, err := deleteCurrent(t, s, "c1"); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if name, ok := s.DepartedName("c1"); !ok || name != "Release notes" {
@@ -839,7 +839,7 @@ func TestDelete_MissingChatDoesNotTombstone(t *testing.T) {
 	// A stale DELETE for an id the server never knew still broadcasts, but must not tombstone the
 	// id and block a legitimate create for 10 minutes.
 	s, _ := newTestStore(t)
-	_, _ = s.Delete(t.Context(), "never-existed")
+	_, _ = deleteCurrent(t, s, "never-existed")
 	if s.isTombstoned("never-existed") {
 		t.Error("phantom delete tombstoned a chat that never existed")
 	}
@@ -944,7 +944,7 @@ func TestDelete_RejectsBadChatID(t *testing.T) {
 	// nothing.
 	s, b := newTestStore(t)
 	assertRejectsBadChatIDs(t, func(id marotte.ChatID) error {
-		_, err := s.Delete(t.Context(), id)
+		_, err := deleteCurrent(t, s, id)
 		return err
 	})
 	if evs := b.snapshot(); len(evs) != 0 {
@@ -961,7 +961,7 @@ func TestDelete_SurfacesNonENOENTChatRemoveError(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(s.dir, 0o700) })
 
-	_, err := s.Delete(t.Context(), "c1")
+	_, err := deleteCurrent(t, s, "c1")
 	if err == nil {
 		t.Fatal("Delete on readonly parent dir = nil error, want EACCES")
 	}

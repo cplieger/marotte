@@ -3,6 +3,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { FRAME_BUDGET_MS } from "./__test-helpers__/frame-budget.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
+import { stated } from "./__test-helpers__/model.js";
 import type { TurnState } from "./types.js";
 import type { Entry, TurnOutcome } from "./wire/types.gen.js";
 
@@ -115,8 +116,9 @@ async function paint(
   }
   // A held `chat` version marks the window fresh, or the activation refetches into the mocked loader.
   observeStamp({ kind: "chat", ref: id, version: "1" });
+  // The server states the chat busy while a turn is open with no close, as its page would.
   store.setSessions([
-    {
+    stated({
       id,
       name: id,
       model: "",
@@ -128,7 +130,6 @@ async function paint(
       has_more: false,
       residency: "loaded",
       ...(compactionWatermark === undefined ? {} : { compaction_watermark: compactionWatermark }),
-      thinking: false,
       working_label: "",
       usage: {
         context_pct: 0,
@@ -136,7 +137,7 @@ async function paint(
         credits: 0,
         last_turn_ms: 0,
       },
-    },
+    }),
   ]);
   store.setActive(id);
   store.setPainted(id);

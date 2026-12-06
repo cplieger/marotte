@@ -24,10 +24,10 @@ func newPageFixture(t *testing.T) *pageFixture {
 	t.Helper()
 	f := &pageFixture{chatID: marotte.ChatID("c-page-lock")}
 	s, err := NewStore(t.TempDir(),
-		WithLiveTurn(func(marotte.ChatID) bool {
+		WithLiveTurn(func(marotte.ChatID) (bool, marotte.LiveRev) {
 			f.registry.Lock()
 			defer f.registry.Unlock()
-			return true
+			return true, marotte.LiveRev{Epoch: "e", N: 1}
 		}),
 		WithOpenTurns(func(marotte.ChatID) []OpenTurnTail {
 			f.registry.Lock()

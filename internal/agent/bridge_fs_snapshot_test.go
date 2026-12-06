@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -26,7 +27,7 @@ type snapshotFixture struct {
 func newSnapshotFixture(t *testing.T) *snapshotFixture {
 	t.Helper()
 	tmp := canonDir(t, t.TempDir())
-	t.Setenv("HOME", tmp)
+	testhome.SetVar(t, "HOME", tmp)
 	work := canonDir(t, t.TempDir())
 	f := &snapshotFixture{home: filepath.Join(tmp, ".kiro"), work: work, outside: filepath.Join(tmp, "outside.txt")}
 	workflows := filepath.Join(f.home, "sessions", workspace.SessionsBucket(work), "workflows")
@@ -101,7 +102,7 @@ func TestRespondFSRead_AStepReadsItsRunsEditSnapshot(t *testing.T) {
 		if err := os.Symlink(filepath.Dir(f.home), linked); err != nil {
 			t.Fatal(err)
 		}
-		t.Setenv("HOME", linked)
+		testhome.SetVar(t, "HOME", linked)
 		rel, err := filepath.Rel(f.home, f.runA)
 		if err != nil {
 			t.Fatal(err)

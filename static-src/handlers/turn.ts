@@ -2,7 +2,7 @@
 // `decision-dock.ts`'s per-chat queue, so a background chat's permission still reaches the dock.
 
 import { onSSE } from "../bus.js";
-import { appendEntry, setWorkingLabel, get, getActiveId, setTurnOpen } from "../store.js";
+import { appendEntry, setWorkingLabel, get, getActiveId, stateTurnIdle } from "../store.js";
 import { payloadOf, turnOpenOf } from "../turns.js";
 import { restoreFailedSend } from "../composer-state.js";
 import { isSignInFailure } from "../signin-health.js";
@@ -82,6 +82,7 @@ onSSE("turn_closed", (chatID, p) => {
   appendEntry(chatID, p.entry);
   const close = payloadOf(p.entry, "turn_close");
   giveBackUnsentPrompt(chatID, p.entry.turn, close);
+  // A close states nothing of the chat's own turn: the registry's finish follows it, and `turn_idle` says idle.
   const settles = !anotherTurnOpen(chatID, p.entry.turn);
   // Read off the close itself: its turn_open may not be resident, and the repair read is async.
   const agentRan = close?.carrier !== true;
@@ -90,10 +91,6 @@ onSSE("turn_closed", (chatID, p) => {
   // so on a close leaving another turn open it would strand a live JSON-RPC request.
   if (settles) {
     dropTurnDecisions(chatID);
-    // Written at the CALL SITE rather than inside `clearTurnState`, deliberately — that
-    // function also runs on `BUS_RECONCILE`, where dropping the server's last liveness
-    // statement while `thinking` is also cleared is the gap-path flash `turnLive` removes.
-    setTurnOpen(chatID, false);
     clearTurnState(chatID);
     forgetTurnSilence(chatID);
   } else {
@@ -106,6 +103,13 @@ onSSE("turn_closed", (chatID, p) => {
     clearAgentDown();
   }
   refreshGitBadge();
+});
+
+// The server's turn registry left its last open turn or admission, a reservation released with no turn included.
+onSSE("turn_idle", (chatID, p) => {
+  if (chatID !== "") {
+    stateTurnIdle(chatID, p.live_rev);
+  }
 });
 
 // Each ask's notification is the server's `notification` frame (handlers/notification.ts).

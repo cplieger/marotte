@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // fakeKASRuns stands in for KAS's run surface (list, inspect, the run log root, a run's owner) behind keepRuns.
@@ -95,7 +96,7 @@ func newKeepRig(t *testing.T, root string) *keepRig {
 	if err != nil {
 		t.Fatalf("Setup: chat store: %v", err)
 	}
-	tabStore := openTabStore(t.Context(), root)
+	tabStore := openTabStore(t.Context(), root, chats)
 	leases := openRunLeaseStore(root)
 	h := agent.New(t.Context(), t.TempDir(), nil, chats, agent.WithTabs(tabStore), agent.WithRunLeases(leases))
 	runs := &fakeKASRuns{
@@ -493,7 +494,7 @@ type deletingReconcile struct {
 
 func (f *deletingReconcile) ReconcileTabs(ctx context.Context, id marotte.ChatID, fn func(*chat.KeepRecord, []marotte.TabSubject)) error {
 	if id == f.gone {
-		if _, err := f.chats.Delete(ctx, id); err != nil {
+		if _, err := testsupport.DeleteCurrent(ctx, f.chats, id); err != nil {
 			return err
 		}
 	}

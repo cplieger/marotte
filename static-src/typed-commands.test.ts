@@ -6,6 +6,8 @@ import type * as NoticeSubject from "./notice-subject.js";
 import type * as Persist from "./persist.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
 import { runAt, turnEntry } from "./__test-helpers__/run-order.js";
+import { stateLive } from "./__test-helpers__/liveness.js";
+import { _resetForTest as resetLiveness } from "./turn-liveness.js";
 
 let runVersion = 0;
 
@@ -122,6 +124,7 @@ const store = await import("./store.js");
 const persist = await import("./persist.js");
 
 beforeEach(() => {
+  resetLiveness();
   dispatch.mockReset();
   toasts.length = 0;
   toastChats.length = 0;
@@ -153,7 +156,6 @@ describe("handleTypedCommand", () => {
         turn_order: [],
         turn_count: 1,
         has_more: false,
-        thinking: false,
         working_label: "Thinking",
       },
     ]);
@@ -390,8 +392,8 @@ describe("handleTypedCommand /drop", () => {
     expect(store.isBusy("c1")).toBe(false);
   });
 
-  // A turn the client holds open with no close (one the agent started, or one whose close never
-  // arrived) is what `isBusy` reads besides the run order, so `/drop` has to waive it too.
+  // A turn the server states in flight (one the agent started, or one whose close never arrived) is what `isBusy`
+  // reads besides the run order, so `/drop` has to waive it too.
   it("returns the composer to prompt mode beside an open turn that never streamed", () => {
     seedThinking("c1");
     setBusy("c1", false);
@@ -403,6 +405,7 @@ describe("handleTypedCommand /drop", () => {
       ts: 1,
       payload: { source: "wire_turn_start", n: 1 },
     });
+    stateLive("c1", true);
     expect(store.isBusy("c1")).toBe(true);
     expect(handleTypedCommand("c1", "/drop")).toBe(true);
     expect(store.isBusy("c1")).toBe(false);
@@ -461,7 +464,6 @@ describe("handleTypedCommand /tangent merge", () => {
         turn_order: [],
         turn_count: 1,
         has_more: false,
-        thinking: false,
         working_label: "Thinking",
         tangent,
       },
@@ -520,7 +522,6 @@ describe("handleTypedCommand /clear", () => {
         turn_order: [],
         turn_count: 1,
         has_more: false,
-        thinking: false,
         working_label: "Thinking",
       },
     ]);
@@ -560,7 +561,6 @@ describe("handleTypedCommand inspect verbs", () => {
         turn_order: [],
         turn_count: 1,
         has_more: false,
-        thinking: false,
         working_label: "Thinking",
       },
     ]);

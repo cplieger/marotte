@@ -80,10 +80,8 @@ vi.mock("./store.js", async () => {
     getSessions: vi.fn(() => []),
     // The per-row strip effect's tracked read; inert until a case aims it.
     watchSession: vi.fn(() => undefined),
-    // Present for real-ESM linking (`chat-settled.js` imports it), with the real derivation as
-    // in `__test-helpers__/store-mock.ts`.
-    turnLive: (s: { thinking: boolean; turn_open?: boolean; provisional?: boolean }) =>
-      s.thinking || s.turn_open === true || s.provisional === true,
+    // Present for real-ESM linking (`chat-settled.js` imports it); a stand-in, not the real derivation.
+    turnLive: (s: { thinking: boolean; turn_open?: boolean }) => s.thinking || s.turn_open === true,
     setActive: vi.fn((id: string) => {
       activeId = id;
     }),

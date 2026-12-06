@@ -10,6 +10,7 @@ import type { TabDotStatus, TabViewSpec } from "./tab-view.js";
 // `import type` rather than an inline `import()` annotation, which the lint forbids.
 import type * as StoreModule from "./store.js";
 import { TAB_ICONS } from "./tab-view.js";
+import { stateLive } from "./__test-helpers__/liveness.js";
 import {
   materializeTab,
   registerTabOpeners,
@@ -444,9 +445,11 @@ describe("the chat dot", () => {
 // slot for a frame (`subagent-dots.ts` is a frame late).
 describe("the subagent dot", () => {
   /** A chat row holding one delegate invocation, a `tool_call` ENTRY in the issuer's lane;
-   *  `findSubagentInvocation` matches id AND title. */
+   *  `findSubagentInvocation` matches id AND title. The server states its turn in flight. */
   function withDelegate(status: string): void {
+    stateLive("c-1", true);
     vi.mocked(get).mockReturnValue({
+      id: "c-1",
       turn_order: ["t-1"],
       turns: new Map([
         [

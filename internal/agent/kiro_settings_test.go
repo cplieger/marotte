@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // A size mismatch is a miss even when the mtime matches.
@@ -119,9 +120,9 @@ func TestKiroDefaultModel(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home, work := t.TempDir(), t.TempDir()
 			if tc.noHome {
-				t.Setenv("HOME", "")
+				testhome.SetVar(t, "HOME", "")
 			} else {
-				t.Setenv("HOME", home)
+				testhome.SetVar(t, "HOME", home)
 			}
 			write := func(path, body string) {
 				t.Helper()

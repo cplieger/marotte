@@ -37,6 +37,7 @@ import { setSessions, setActive } from "./store.js";
 import { adoptInterruptDefault } from "./interrupt-default.js";
 import type { Session } from "./types.js";
 import type { SlashCommand } from "./wire/types.gen.js";
+import { stated, type LivenessSeed } from "./__test-helpers__/model.js";
 
 const CHAT = "c1";
 
@@ -108,23 +109,25 @@ function drive(fn: () => void): void {
   }
 }
 
-function session(over: Partial<Session> = {}): Session {
-  return {
-    id: CHAT,
-    name: "test",
-    model: "",
-    acp_session_id: "",
-    current_mode_id: "",
-    supervised_mode: false,
-    usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
-    turns: new Map(),
-    turn_order: [],
-    turn_count: 0,
-    has_more: false,
-    thinking: false,
-    working_label: "Thinking",
-    ...over,
-  };
+function session(over: Partial<Session> & LivenessSeed = {}): Session {
+  return stated(
+    {
+      id: CHAT,
+      name: "test",
+      model: "",
+      acp_session_id: "",
+      current_mode_id: "",
+      supervised_mode: false,
+      usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
+      turns: new Map(),
+      turn_order: [],
+      turn_count: 0,
+      has_more: false,
+      working_label: "Thinking",
+      ...over,
+    },
+    over,
+  );
 }
 
 beforeAll(() => {

@@ -129,6 +129,10 @@ func (lc *chatLifecycle) endLifeLocked(epochs func() uint64) {
 	if lc.ended {
 		return
 	}
+	if lc.liveLockedState() {
+		end := lc.mintLocked()
+		lc.endIdle = &end
+	}
 	lc.ended = true
 	lc.endRunLocked()
 	lc.epoch = epochs()

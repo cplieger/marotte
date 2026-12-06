@@ -1157,6 +1157,42 @@ describe("on a short screen", () => {
     expect(Math.abs(got.runs - 138), `Runs ${String(got.runs)}px`).toBeLessThanOrEqual(1);
   });
 
+  /** Make the tabs `crowd` opens under `tag` Bots, as their records say. */
+  function botsFor(tag: string, count: number): void {
+    tabServer.markBots(...Array.from({ length: count }, (_, i) => `c-${tag}-${String(i)}`));
+  }
+
+  // Bots alone: Open is its list's inset and the scroller's end padding, 8, and Bots adds its gap 4, header 32,
+  // inset 4 and its rows, as Pinned does.
+  for (const [count, tabs, runs] of [
+    [1, 90, 138],
+    [2, 134, 94],
+    [3, 141, 87],
+  ] as const) {
+    it(`counts ${String(count)} Bot(s), and not the Open header they leave hidden`, async () => {
+      botsFor(`bots-${String(count)}`, count);
+      await crowd(844, 390, "fine", `bots-${String(count)}`, count);
+      expect(el("bot-list").querySelectorAll(":scope > .tab")).toHaveLength(count);
+
+      const got = heights();
+      expect(Math.abs(got.tabs - tabs), `tab sections ${String(got.tabs)}px`).toBeLessThanOrEqual(
+        1,
+      );
+      expect(Math.abs(got.runs - runs), `Runs ${String(got.runs)}px`).toBeLessThanOrEqual(1);
+    });
+  }
+
+  it("counts only the row a folded Bots section shows", async () => {
+    setSectionFolded("bots", true);
+    botsFor("folded-bots", 2);
+    await crowd(844, 390, "fine", "folded-bots", 2);
+    expect(el("bot-list").hasAttribute("data-folded")).toBe(true);
+
+    const got = heights();
+    expect(Math.abs(got.tabs - 90), `tab sections ${String(got.tabs)}px`).toBeLessThanOrEqual(1);
+    expect(Math.abs(got.runs - 138), `Runs ${String(got.runs)}px`).toBeLessThanOrEqual(1);
+  });
+
   // Two tabs, one pinned: the folded section holds none of the active tab, so it is its header alone. Open's
   // header 32, inset 4 and one row 42 or none, Pinned's gap 4, header 32, inset 4 and one row or none, the end 4.
   for (const [folded, pinned] of [
@@ -1198,6 +1234,7 @@ describe("on a short screen", () => {
     tabServer.emitRecent(
       Array.from({ length: count }, (_, i) => ({
         ref: `c-gone-${String(i)}`,
+        record: `r-c-gone-${String(i)}`,
         name: `Gone chat ${String(i)}`,
         closed_at: Date.now() - 60_000 * (i + 1),
       })),

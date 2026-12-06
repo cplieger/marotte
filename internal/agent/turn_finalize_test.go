@@ -562,3 +562,22 @@ func TestFinalizeTurn_DoesNotDetachThePositionWait(t *testing.T) {
 		}
 	})
 }
+
+// TestFinish_PublishesTurnIdleAfterTheRegistryLeftTheTurn pins that the idle frame follows the close and is published
+// only once the page GET's live reads false, so a client GET started after the frame cannot read the turn live.
+func TestFinish_PublishesTurnIdleAfterTheRegistryLeftTheTurn(t *testing.T) {
+	t.Parallel()
+	h, _, _ := newTestHub()
+	streamingPromptTurn(t, h, "c1", "partial")
+
+	h.coord.closeTurnOnBridgeDeath(t.Context(), "c1", marotte.TurnOutcomeInterrupted)
+
+	types := extractTypes(t, bufferedSince(h, 0))
+	closed, idle := slices.Index(types, string(marotte.EventTurnClosed)), slices.Index(types, string(marotte.EventTurnIdle))
+	if closed < 0 || idle < closed {
+		t.Fatalf("events = %v, want turn_idle after turn_closed", types)
+	}
+	if h.coord.turns.live("c1") {
+		t.Error("turn_idle was published while the registry still held the turn")
+	}
+}

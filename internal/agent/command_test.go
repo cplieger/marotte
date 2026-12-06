@@ -134,9 +134,7 @@ func TestDeleteChat_IsUserOnly(t *testing.T) {
 	h, cs, _ := newTestHub()
 	_, _ = cs.Mutate(t.Context(), "c-del", func(c *marotte.Chat, _ bool) bool { c.Name = "to-delete"; return true })
 
-	rec := postCmd(t, h, marotte.ClientCommand{
-		Type: "delete_chat", ChatID: "c-del",
-	})
+	rec := postCmd(t, h, deleteCmd(t, h, "c-del"))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("code = %d", rec.Code)
 	}

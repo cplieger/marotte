@@ -23,37 +23,40 @@ vi.mock("../api-client.js", () => ({
 }));
 import { send as transportSend } from "../transport.js";
 import * as toast from "../toast.js";
-import { setSessions, get, setActive, setThinking } from "../store.js";
+import { setSessions, get, setActive, setThinking, isThinking } from "../store.js";
 import { resetActionFramework } from "./__test-helpers__/action-test-setup.js";
 import type { Session } from "../types.js";
 import { IDLE_RUN } from "../run-order.js";
+import { stated, type LivenessSeed } from "../__test-helpers__/model.js";
 
 const mockSend = vi.mocked(transportSend);
 const mockFetch = vi.fn();
 
-function makeSession(id: string, extra?: Partial<Session>): Session {
-  return {
-    id,
-    name: "test",
-    model: "model-x-4",
-    acp_session_id: "",
-    current_mode_id: "",
-    supervised_mode: false,
-    usage: {
-      context_pct: 0,
-      context_size: 0,
-      credits: 0,
-      last_turn_ms: 0,
+function makeSession(id: string, extra?: Partial<Session> & LivenessSeed): Session {
+  return stated(
+    {
+      id,
+      name: "test",
+      model: "model-x-4",
+      acp_session_id: "",
+      current_mode_id: "",
+      supervised_mode: false,
+      usage: {
+        context_pct: 0,
+        context_size: 0,
+        credits: 0,
+        last_turn_ms: 0,
+      },
+      turns: new Map(),
+      turn_order: [],
+      turn_count: 0,
+      run: IDLE_RUN,
+      has_more: false,
+      working_label: "Thinking",
+      ...extra,
     },
-    turns: new Map(),
-    turn_order: [],
-    turn_count: 0,
-    run: IDLE_RUN,
-    has_more: false,
-    thinking: false,
-    working_label: "Thinking",
-    ...extra,
-  };
+    extra ?? {},
+  );
 }
 
 beforeEach(() => {
@@ -334,7 +337,7 @@ describe("chat.cancel_turn", () => {
     const outcome = await cancelTurn.dispatch({ chatID: "c1", lead: "steer-m2" }).outcome;
 
     expect(outcome).toMatchObject({ status: "success", value: true });
-    expect(get("c1")!.thinking).toBe(true);
+    expect(isThinking("c1")).toBe(true);
   });
 
   // A page that had not drawn the turn's close pressed Cancel; the close lands while the request is in flight and a
@@ -349,7 +352,7 @@ describe("chat.cancel_turn", () => {
 
     await cancelTurn.dispatch({ chatID: "c1" }).outcome;
 
-    expect(get("c1")!.thinking).toBe(false);
+    expect(isThinking("c1")).toBe(false);
   });
 
   it("answers false when the stop was sent, and holds the answer's run order", async () => {

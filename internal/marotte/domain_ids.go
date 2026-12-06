@@ -53,6 +53,10 @@ type ChatID string
 // String implements fmt.Stringer for logging convenience.
 func (c ChatID) String() string { return string(c) }
 
+// RecordID is one chat record's identity (Chat.Record): a record made later at a deleted ChatID has another, so a
+// destructive operation names the record it was sampled or pressed on and acts only on that one.
+type RecordID string
+
 const stepSteerPrefix = "step:"
 
 // StepSteerKey keys a run step session's steering buffer in the steer record, which keys a chat's own

@@ -58,6 +58,7 @@ vi.mock("./dom.js", async (importOriginal) => ({
         const ids: Record<string, string> = {
           tabList: "tab-list",
           pinnedList: "pinned-list",
+          botList: "bot-list",
           tabSections: "tab-sections",
         };
         if (Object.hasOwn(ids, prop)) {
@@ -272,6 +273,15 @@ async function rowRefs(): Promise<string[]> {
   );
 }
 
+/** The Bots section's rows as refs, departing rows excluded. */
+async function botRefs(): Promise<string[]> {
+  await paint();
+  const byID = new Map(tabServer.subjects().map((s) => [s.id, s.ref]));
+  return [...document.querySelectorAll<HTMLElement>("#bot-list > [data-tab-id]:not(.exiting)")].map(
+    (n) => byID.get(n.dataset["tabId"] ?? "") ?? "",
+  );
+}
+
 beforeEach(() => {
   tabServer.reset();
   _resetTabsSyncForTest();
@@ -407,6 +417,19 @@ describe("response-first: the response beats the frame (response-adopted opens)"
     tabServer.flushFrames();
     await settleTabs();
     expect(tabsVersion()).toBe(tabServer.version());
+  });
+
+  it("keeps a Bot's pending open in Bots through a re-list from before the commit", async () => {
+    expect.assertions(2);
+    tabServer.markBots("x");
+    tabServer.setMode("manual");
+    await openTab({ kind: "chat", ref: "x" });
+    tabServer.queueList({ tabs: [], recent: [], version: 0 });
+    await listTabs();
+    expect(await botRefs()).toEqual(["x"]);
+    tabServer.flushFrames();
+    await settleTabs();
+    expect(await botRefs(), "the late frame neither duplicates nor moves it").toEqual(["x"]);
   });
 });
 
@@ -587,6 +610,25 @@ describe("a tabs_changed whose order omits a tab we hold", () => {
     expect(hasTab("chat", "b")).toBe(false);
     expect(hasTab("chat", "a")).toBe(true);
     expect(await rowRefs()).toEqual(["c", "a"]);
+  });
+
+  it("applies removed_ids and an order to the Bots section as to any other", async () => {
+    expect.assertions(3);
+    tabServer.markBots("x", "y", "z");
+    tabServer.setMode("event-first");
+    for (const ref of ["a", "x", "y", "z"]) {
+      await openTab({ kind: "chat", ref });
+    }
+    tabServer.emitRaw({
+      removed_ids: [tabIdFor("chat", "y")],
+      order: [tabIdFor("chat", "z"), tabIdFor("chat", "a"), tabIdFor("chat", "x")],
+      version: tabsVersion() + 1,
+    });
+    await settleTabs();
+
+    expect(hasTab("chat", "y")).toBe(false);
+    expect(await botRefs()).toEqual(["z", "x"]);
+    expect(await rowRefs(), "Open first, then Bots").toEqual(["a", "z", "x"]);
   });
 });
 

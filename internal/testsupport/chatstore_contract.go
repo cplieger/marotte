@@ -15,7 +15,7 @@ type ChatStoreContract interface {
 	Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error)
 	List(ctx context.Context) ([]marotte.ChatHeader, error)
 	Mutate(ctx context.Context, id marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error)
-	Delete(ctx context.Context, id marotte.ChatID) (sessionChain []string, err error)
+	Delete(ctx context.Context, id marotte.ChatID, record marotte.RecordID) (sessionChain []string, err error)
 	SetDraft(ctx context.Context, id marotte.ChatID, text string) (*marotte.ComposerState, error)
 }
 
@@ -141,7 +141,8 @@ func testDeleteRemovesChat(t *testing.T, s ChatStoreContract) {
 		c.RecordSession("s2")
 		return true
 	})
-	chain, err := s.Delete(context.Background(), "c1")
+	c, _, _ := s.Lookup(context.Background(), "c1")
+	chain, err := s.Delete(context.Background(), "c1", c.Record)
 	if err != nil {
 		t.Fatalf("Delete: %v", err)
 	}

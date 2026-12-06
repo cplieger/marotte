@@ -33,11 +33,12 @@ import { openRunView } from "./run-view.js";
 import { runChatID } from "./run-store.js";
 import { runPendingAsks } from "./decision-dock.js";
 import { deleteRun } from "./actions/runs.js";
+import { beginHistoryDelete } from "./history-delete.js";
 import { confirm } from "./confirm.js";
 import { labelForMode } from "./roles.js";
 import { applyOutcome } from "./tool-card.js";
 import type { ToolRenderInfo } from "./tool-schema.js";
-import { ICON_TAB_RUN, ICON_TRASH } from "./icons.js";
+import { ICON_MODEL_UI, ICON_TAB_RUN, ICON_TRASH } from "./icons.js";
 import { iconEl } from "./icon-el.js";
 import { historyLoadError, paneNote } from "./history-note.js";
 import { senderWords } from "./sent-by.js";
@@ -77,13 +78,17 @@ interface HistoryRow {
 /**
  * The row's second line when the agent declared no description: the owning chat's facts as `/api/sessions` states
  * them. Never the client's open chats, which hold only the chats with a tab and so lose a chat the moment it closes.
+ * A Bot's role is fixed, so "Bot" stands first in place of a mode label.
  */
 function chatFacts(s: ResumableSession): string[] {
   const facts: string[] = [];
+  if (s.bot === true) {
+    facts.push("Bot");
+  }
   if ((s.model ?? "") !== "") {
     facts.push(s.model ?? "");
   }
-  if ((s.current_mode_id ?? "") !== "") {
+  if (s.bot !== true && (s.current_mode_id ?? "") !== "") {
     facts.push(labelForMode(s.current_mode_id ?? ""));
   }
   const turns = s.turn_count ?? 0;
@@ -275,7 +280,12 @@ function toRows(d: SessionListResponse): HistoryRow[] {
       kind: "chat",
       title: s.title === "" ? "Untitled session" : s.title,
       updatedAt: s.updated_at,
-      sub: description !== "" ? description : chatFacts(s).join(" · "),
+      sub:
+        description === ""
+          ? chatFacts(s).join(" · ")
+          : s.bot === true
+            ? `Bot · ${description}`
+            : description,
       outcome: null,
       mark: "",
       runCount: runCountIn(launched, s.chat_id ?? ""),
@@ -689,12 +699,25 @@ function openRow(row: HistoryRow, onGone: () => void): void {
 }
 
 /** A run runs `_kiro/workflow/delete` (cancels if moving, then the run directory, lease, timer, end
- *  reason); a chat goes through `confirmDeleteChat`. Neither is recoverable. True when gone. */
-async function deleteRow(row: HistoryRow): Promise<boolean> {
+ *  reason); a chat goes through `confirmDeleteChat`. Neither is recoverable. True when gone; `refresh`
+ *  also runs when a later Retry deletes the chat. Every press begins a History delete, so a late read
+ *  of an earlier press never takes this one's confirm. */
+async function deleteRow(row: HistoryRow, refresh: () => void): Promise<boolean> {
   if (row.kind === "chat") {
     const chatID = row.session?.chat_id ?? "";
-    return chatID !== "" && confirmDeleteChat(chatID, row.title, row.runCount);
+    return (
+      chatID !== "" &&
+      confirmDeleteChat(
+        chatID,
+        row.title,
+        row.runCount,
+        row.session?.bot === true,
+        row.session?.record ?? "",
+        refresh,
+      )
+    );
   }
+  const intent = beginHistoryDelete();
   if (row.run === undefined) {
     return false;
   }
@@ -704,7 +727,7 @@ async function deleteRow(row: HistoryRow): Promise<boolean> {
     confirmLabel: "Delete",
     variant: "destructive",
   });
-  return ok && (await deleteRun.dispatch(row.run.workflow_id)) !== null;
+  return ok && intent.current() && (await deleteRun.dispatch(row.run.workflow_id)) !== null;
 }
 
 function buildRow(row: HistoryRow, refresh: () => void): HTMLElement {
@@ -713,6 +736,7 @@ function buildRow(row: HistoryRow, refresh: () => void): HTMLElement {
     key: row.key,
     title: row.title,
     lead: buildLead(row),
+    mark: row.session?.bot === true ? botTag() : undefined,
     time: row.updatedAt > 0 ? { ms: row.updatedAt } : undefined,
     sub: row.sub !== "" ? { kind: "line", text: row.sub } : undefined,
     actions: del === null ? undefined : [del],
@@ -723,6 +747,9 @@ function buildRow(row: HistoryRow, refresh: () => void): HTMLElement {
       },
     },
   });
+  if (row.session?.bot === true) {
+    describeBotOpen(node);
+  }
   if (row.outcome !== null) {
     // One writer for the vocabulary (tool-card.ts), so a run row and a tool card cannot spell a verdict differently.
     const openBtn = node.querySelector<HTMLElement>("button.entry-open") ?? node;
@@ -731,13 +758,38 @@ function buildRow(row: HistoryRow, refresh: () => void): HTMLElement {
   return node;
 }
 
+/** Each Bot row's facts line gets its own id. */
+let botSubIDs = 0;
+
+/** Point a Bot row's Open button at its facts line, which starts with "Bot": the button's name is the title alone
+ *  and its glyph and tag are hidden, so the facts are how a reader hears that the row is a Bot. */
+function describeBotOpen(node: HTMLElement): void {
+  const sub = node.querySelector<HTMLElement>(".entry-sub");
+  const open = node.querySelector<HTMLElement>("button.entry-open");
+  if (sub === null || open === null) {
+    return;
+  }
+  sub.id = `history-bot-sub-${String(++botSubIDs)}`;
+  open.setAttribute("aria-describedby", sub.id);
+}
+
+/** The name's "Bot" tag; hidden from a reader, whose row says Bot in its facts. */
+function botTag(): HTMLElement {
+  return el("span", { className: "bot-tag", "aria-hidden": "true" }, "Bot");
+}
+
 /**
- * An empty slot for a run with nothing to state, so every Runs title starts at one offset; chats have no slot.
- * `.tool-icon` is the shared outcome vocabulary's DOM contract.
+ * An empty slot for a run with nothing to state, so every Runs title starts at one offset; a Bot leads with its
+ * glyph and other chats have no slot. `.tool-icon` is the shared outcome vocabulary's DOM contract.
  */
 function buildLead(row: HistoryRow): HTMLElement | undefined {
   if (row.kind !== "run") {
-    return undefined;
+    if (row.session?.bot !== true) {
+      return undefined;
+    }
+    const glyph = iconEl(ICON_MODEL_UI);
+    glyph.setAttribute("aria-hidden", "true");
+    return el("span", { className: "entry-lead" }, glyph);
   }
   if (row.mark !== "") {
     return el(
@@ -773,8 +825,9 @@ function buildDeleteButton(row: HistoryRow, refresh: () => void): HTMLElement | 
       "aria-label": `Delete ${row.title}`,
       "data-tooltip": "Delete",
       onclick: () => {
-        void deleteRow(row).then((gone) => {
-          if (gone) {
+        // A chat's delete refreshes through its onGone, a later Retry's included.
+        void deleteRow(row, refresh).then((gone) => {
+          if (gone && row.kind === "run") {
             refresh();
           }
         });

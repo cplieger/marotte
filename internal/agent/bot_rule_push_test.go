@@ -163,7 +163,7 @@ func closeWakeTurn(t *testing.T, h *Runtime) {
 	t.Helper()
 	sayInOwnTurn(t, h)
 	h.translateACPEvent("c1", h.originOf("c1"), newTurnEndMsg("end_turn"))
-	waitFor(t, func() bool { return !h.TurnLive("c1") })
+	waitFor(t, func() bool { return !h.turnLive("c1") })
 }
 
 func wantTurnPush(t *testing.T, got runPushSent, kind marotte.PushKind, body string) {

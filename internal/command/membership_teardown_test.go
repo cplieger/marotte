@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // loggingTabs logs each Close into the event log, and can make Close of named tabs answer nothing.
@@ -79,7 +80,7 @@ func TestDeleteChatAndCloseTabs_AnswersBeforeItsTeardown(t *testing.T) {
 	chatID, _ := h.chatUnder(t, "op-a", "")
 	h.gates.park(chatID)
 
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil); err != nil {
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), chatID, "op-del", nil, pressAt(t.Context(), h.mem, chatID)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -98,7 +99,7 @@ func TestCloseTab_HoldsEveryClosedChatFromTheCheckUntilItsJobReturns(t *testing.
 	parent, parentTab := h.chatUnder(t, "op-p", "")
 	doomedChild, _ := h.chatUnder(t, "op-c1", parentTab)
 	keptChild, _ := h.chatUnder(t, "op-c2", parentTab)
-	if _, err := h.store.Delete(t.Context(), keptChild); err != nil {
+	if _, err := testsupport.DeleteCurrent(t.Context(), h.store, keptChild); err != nil {
 		t.Fatal(err) // a chat with no record is not doomed: it gets the close grade
 	}
 	var underLock []string
@@ -156,7 +157,7 @@ func TestDeleteChatAndCloseTabs_TearsDownADescendantChat(t *testing.T) {
 	var frameAfterCommit bool
 	h.bus.onBroadcast = func() { frameAfterCommit = h.log.count("commit "+string(d)) == 1 }
 
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil); err != nil {
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, pressAt(t.Context(), h.mem, c)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -173,13 +174,13 @@ func TestRetentionClose_TearsDownADescendantChat(t *testing.T) {
 	h := newRunnerHost(t, runnerOpts{})
 	c, cTab := h.chatUnder(t, "op-c", "")
 	d, _ := h.chatUnder(t, "op-d", cTab)
-	chain, err := h.store.Delete(t.Context(), c)
+	record, chain, err := purgeAt(t.Context(), h.mem, c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.gates.park(d)
 
-	h.mem.RetentionClose(t.Context(), c, chain)
+	h.mem.RetentionClose(t.Context(), c, record, chain)
 
 	if !h.log.before("end retention "+string(c), "hold "+string(d)) {
 		t.Errorf("D was held before C's retention job finished, want it in the second section: %v", h.log.snapshot())
@@ -202,7 +203,7 @@ func TestCloseTabsFor_AFailedCloseReleasesTheDescendantHoldsUncommitted(t *testi
 	d, _ := h.chatUnder(t, "op-d", cTab)
 	lt.failCloses = 2
 
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil); err != nil {
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, pressAt(t.Context(), h.mem, c)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -223,7 +224,7 @@ func TestCloseTabsFor_AHoldWithNoClosedTabIsReleased(t *testing.T) {
 	d, _ := h.chatUnder(t, "op-d", cTab)
 	lt.gone[cTab] = true
 
-	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil); err != nil {
+	if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, pressAt(t.Context(), h.mem, c)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -254,15 +255,15 @@ func TestCloseTab_EnqueuesBeforeItUnlocks(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "DeleteChatAndCloseTabs":
-				if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil); err != nil {
+				if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, pressAt(t.Context(), h.mem, c)); err != nil {
 					t.Fatal(err)
 				}
 			case "RetentionClose":
-				chain, err := h.store.Delete(t.Context(), c)
+				record, chain, err := purgeAt(t.Context(), h.mem, c)
 				if err != nil {
 					t.Fatal(err)
 				}
-				h.mem.RetentionClose(t.Context(), c, chain)
+				h.mem.RetentionClose(t.Context(), c, record, chain)
 			}
 
 			if n := len(h.queue.snapshot()); n != 2 {
@@ -283,12 +284,12 @@ func TestRetentionClose_WaitsForABackgroundCloseOfTheSameChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.log.awaitEvent(t, "start close "+string(c))
-	chain, err := h.store.Delete(t.Context(), c)
+	record, chain, err := purgeAt(t.Context(), h.mem, c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	returned := make(chan struct{})
-	go func() { h.mem.RetentionClose(context.Background(), c, chain); close(returned) }()
+	go func() { h.mem.RetentionClose(context.Background(), c, record, chain); close(returned) }()
 	select {
 	case <-returned:
 		t.Fatal("RetentionClose returned while the close it queued behind still ran")
@@ -305,13 +306,13 @@ func TestRetentionClose_WaitsForABackgroundCloseOfTheSameChat(t *testing.T) {
 func TestRetentionClose_ACloseCommittedAfterItRunsAfterIt(t *testing.T) {
 	h := newRunnerHost(t, runnerOpts{})
 	c, _ := h.chatUnder(t, "op-c", "")
-	chain, err := h.store.Delete(t.Context(), c)
+	record, chain, err := purgeAt(t.Context(), h.mem, c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.gates.park(c)
 	returned := make(chan struct{})
-	go func() { h.mem.RetentionClose(context.Background(), c, chain); close(returned) }()
+	go func() { h.mem.RetentionClose(context.Background(), c, record, chain); close(returned) }()
 	h.log.awaitEvent(t, "start retention "+string(c))
 	// A tab for the chat opened after the purge read HasOpenTab: its close commits while the retention job runs.
 	reopened, _, _, err := h.tabs.Open(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: string(c)})
@@ -339,14 +340,14 @@ func TestRetentionClose_AStuckTeardownCostsThePassOneBound(t *testing.T) {
 		h := newRunnerHost(t, runnerOpts{})
 		c, cTab := h.chatUnder(t, "op-c", "")
 		d, _ := h.chatUnder(t, "op-d", cTab)
-		chain, err := h.store.Delete(t.Context(), c)
+		record, chain, err := purgeAt(t.Context(), h.mem, c)
 		if err != nil {
 			t.Fatal(err)
 		}
 		h.gates.park(c)
 
 		start := time.Now()
-		h.mem.RetentionClose(t.Context(), c, chain)
+		h.mem.RetentionClose(t.Context(), c, record, chain)
 
 		if elapsed := time.Since(start); elapsed > 2*time.Second {
 			t.Errorf("RetentionClose took %v with its job stuck, want about the bound", elapsed)
@@ -382,7 +383,7 @@ func TestTeardownJobs_CarryTheirStopCause(t *testing.T) {
 	t.Run("a History delete", func(t *testing.T) {
 		h := newRunnerHost(t, runnerOpts{})
 		c, _ := h.chatUnder(t, "op-c", "")
-		if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil); err != nil {
+		if err := h.mem.DeleteChatAndCloseTabs(t.Context(), c, "op-del", nil, pressAt(t.Context(), h.mem, c)); err != nil {
 			t.Fatal(err)
 		}
 		h.log.awaitEvent(t, "end delete "+string(c))
@@ -404,11 +405,11 @@ func TestTeardownJobs_CarryTheirStopCause(t *testing.T) {
 	t.Run("the retention purge", func(t *testing.T) {
 		h := newRunnerHost(t, runnerOpts{})
 		c, _ := h.chatUnder(t, "op-c", "")
-		chain, err := h.store.Delete(t.Context(), c)
+		record, chain, err := purgeAt(t.Context(), h.mem, c)
 		if err != nil {
 			t.Fatal(err)
 		}
-		h.mem.RetentionClose(t.Context(), c, chain)
+		h.mem.RetentionClose(t.Context(), c, record, chain)
 		if got := causeOf(h, c); got != RunStopRetention {
 			t.Errorf("cause = %v, want RunStopRetention", got)
 		}

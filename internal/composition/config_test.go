@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
 )
@@ -640,7 +641,7 @@ func TestConfigFromEnv_KASLookupReadsKiroCLIsVariables(t *testing.T) {
 	t.Setenv("KIRO_KAS_NODE_PATH", "/opt/node")
 	t.Setenv("KIRO_RUNTIME_DIR", "/config/home/.cache/kiro-cli-runtime")
 	t.Setenv("XDG_DATA_HOME", "/data")
-	t.Setenv("HOME", "/home/u")
+	testhome.SetVar(t, "HOME", "/home/u")
 	want := workspace.KASLookup{
 		NodeOverride: "/opt/node",
 		RuntimeDir:   "/config/home/.cache/kiro-cli-runtime",

@@ -36,7 +36,15 @@ func newFakeStore(dir string) *fakeStore {
 
 func (f *fakeStore) Dir() string { return f.dir }
 
-func (f *fakeStore) PurgeIdle(_ context.Context, chatID marotte.ChatID, cutoff time.Time) (PurgeVerdict, error) {
+// Lookup answers a record for every chat directory, named after its id.
+func (f *fakeStore) Lookup(_ context.Context, chatID marotte.ChatID) (*marotte.Chat, bool, error) {
+	if _, err := os.Stat(filepath.Join(f.dir, string(chatID))); err != nil {
+		return nil, false, nil
+	}
+	return &marotte.Chat{ID: string(chatID), Record: marotte.RecordID("r-" + chatID)}, true, nil
+}
+
+func (f *fakeStore) PurgeIdle(_ context.Context, chatID marotte.ChatID, _ marotte.RecordID, cutoff time.Time) (PurgeVerdict, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -95,7 +103,7 @@ type purgeRecorder struct {
 	chains map[marotte.ChatID][]string
 }
 
-func (r *purgeRecorder) recordPurge(id marotte.ChatID, sessionChain []string) {
+func (r *purgeRecorder) recordPurge(id marotte.ChatID, _ marotte.RecordID, sessionChain []string) {
 	r.mu.Lock()
 	r.ids = append(r.ids, id)
 	if r.chains == nil {
@@ -122,10 +130,10 @@ func (r *purgeRecorder) sorted() []string {
 	return out
 }
 
-func newPurgeTestService(t *testing.T, onPurge func(marotte.ChatID, []string)) (*Service, *fakeStore) {
+func newPurgeTestService(t *testing.T, onPurge func(marotte.ChatID, marotte.RecordID, []string)) (*Service, *fakeStore) {
 	t.Helper()
 	if onPurge == nil {
-		onPurge = func(marotte.ChatID, []string) {}
+		onPurge = func(marotte.ChatID, marotte.RecordID, []string) {}
 	}
 	store := newFakeStore(t.TempDir())
 	return New(store, onPurge), store

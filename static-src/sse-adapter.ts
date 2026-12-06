@@ -19,7 +19,8 @@ import {
 } from "@cplieger/sse";
 
 import { registerCleanup } from "./actions/index.js";
-import { BUS_PAGE_RESUMED, BUS_RECONCILE, decodeEnvelope, emitBus } from "./bus.js";
+import { BUS_FRAME_GAP, BUS_PAGE_RESUMED, BUS_RECONCILE, decodeEnvelope, emitBus } from "./bus.js";
+import { asOf, stamp } from "./turn-liveness.js";
 import { _resetFramesForTest, flushFrames, queueFrame } from "./frame-dispatch.js";
 import { inventoryHeld } from "./git-prs-state.js";
 import { mcpState } from "./mcp-state.js";
@@ -84,7 +85,7 @@ let spawnOverride: (() => SharedWorkerLike) | null = null;
 /** Whether the chat store has been populated, so a frame can find the chat it names. */
 let hydrated = false;
 /** Frames that arrived before hydration, in arrival order. */
-let pending: ServerEvent[] = [];
+let pending: { readonly evt: ServerEvent; readonly at: number }[] = [];
 /** Watchdog that opens the gate if hydration never reports in. */
 let hydrateTimer: ReturnType<typeof setTimeout> | null = null;
 /** Refusals whose repair, a fresh hello, was asked for, keyed by subject and chat (`refusalKey`).
@@ -108,6 +109,36 @@ function statusOf(kind: string): ConnectionStatus {
 
 function onLifecycle(ev: LifecycleEvent): void {
   switch (ev.kind) {
+    // Each frame-delivery gap draws the own-turn void line at its receipt. A
+    // non-resumed hello reaches the tab before that connection's frames and runs (`sse-gap-order.test.ts`), and a
+    // seat-change record before the new seat delivers.
+    case "hello":
+      if (!ev.resumed) {
+        emitBus(BUS_FRAME_GAP, { at: stamp() });
+      }
+      console.debug("[sse]", JSON.stringify(ev));
+      return;
+    case "worker_spawned":
+    case "worker_recovered":
+    case "worker_unavailable":
+      emitBus(BUS_FRAME_GAP, { at: stamp() });
+      console.debug("[sse]", JSON.stringify(ev));
+      return;
+    case "port_repaired":
+      // The record reaches every port and names none, so every tab voids; the host reconnects its stream once
+      // (`sse-worker-host.ts`), and that connection's handshake restates every chat.
+      emitBus(BUS_FRAME_GAP, { at: stamp() });
+      console.debug("[sse]", JSON.stringify(ev));
+      return;
+    case "bad_cursor":
+      // The stream dropped a frame; its owner reconnects with no cursor so a fresh hello restates every chat: the
+      // host for its own, this tab for the per-tab stream it holds.
+      emitBus(BUS_FRAME_GAP, { at: stamp() });
+      if (attachment?.mode() === "fallback") {
+        attachment.reconnect({ resetCursor: true });
+      }
+      console.debug("[sse]", JSON.stringify(ev));
+      return;
     case "state":
       onStatus(statusOf(ev.to));
       if (ev.to === "open") {
@@ -115,6 +146,7 @@ function onLifecycle(ev: LifecycleEvent): void {
       }
       return;
     case "frame_rejected": {
+      // No gap: the stream re-reads what the frame would have moved (`applyFrame`), a page newer than what it missed.
       const msg = ev.error instanceof Error ? ev.error.message : String(ev.error);
       console.error(`sse: decoder rejected ${ev.type}:`, msg);
       return;
@@ -166,9 +198,11 @@ export function markHydrated(): void {
   hydrated = true;
   const held = pending;
   pending = [];
-  for (const evt of held) {
+  for (const { evt, at } of held) {
     queueFrame(() => {
-      deliver(evt);
+      asOf(at, () => {
+        deliver(evt);
+      });
     });
   }
 }
@@ -184,8 +218,12 @@ function applyFrame(frame: Frame): void {
     salvageUndecodable(frame.data, e);
     throw e;
   }
+  // Stamped when the adapter receives it, so a frame applied later still predates a page GET that started
+  // meanwhile. A frame the stream held for a run is newer than that run's reads, which is safe because every
+  // later change reaches the client as a later frame.
+  const at = stamp();
   if (!hydrated) {
-    pending.push(evt);
+    pending.push({ evt, at });
     if (pending.length >= MAX_PENDING_FRAMES) {
       // A queue this long means hydration is not coming. Late is better than dropped, and the
       // store's own missing-session guards are the floor.
@@ -195,7 +233,9 @@ function applyFrame(frame: Frame): void {
     return;
   }
   queueFrame(() => {
-    deliver(evt);
+    asOf(at, () => {
+      deliver(evt);
+    });
   });
 }
 
@@ -735,6 +775,10 @@ export function _spawnWorkerForTest(spawn: (() => SharedWorkerLike) | null): voi
  *  worker. */
 // deadset:ignore DS1102 -- test seam: reconciles the subject-version map and the projections its digest repairs
 export { revalidate as _revalidateForTest, tabRevalidate as _tabRevalidateForTest };
+
+/** The lifecycle feed, reachable for its tests without a live stream or a live worker. */
+// deadset:ignore DS1102 -- test seam: feeds the lifecycle records that draw the own-turn void line
+export { onLifecycle as _lifecycleForTest };
 
 registerCleanup(() => {
   attachment?.detach();

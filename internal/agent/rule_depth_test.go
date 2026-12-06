@@ -38,7 +38,7 @@ func closeDepthTurn(t *testing.T, h *Runtime, id string) {
 	t.Helper()
 	h.translateACPEvent("c1", h.originOf("c1"), newTurnEndMsg("end_turn"))
 	h.coord.releaseTurn("c1", id)
-	waitFor(t, func() bool { return !h.TurnLive("c1") })
+	waitFor(t, func() bool { return !h.turnLive("c1") })
 }
 
 func startDepthRun(t *testing.T, h *Runtime, workflowID string) {
@@ -124,7 +124,7 @@ func TestWakeDepth_TheWakeTurnAfterAnAutomaticRunIsOneDeeper(t *testing.T) {
 		"workflowId": "wf_auto", "status": "completed",
 	}))
 	h.translateACPEvent("c1", h.originOf("c1"), newTurnStartMsg())
-	waitFor(t, func() bool { return h.TurnLive("c1") })
+	waitFor(t, func() bool { return h.turnLive("c1") })
 	if got := eng.LaunchDepth("c1"); got != 2 {
 		t.Errorf("wake turn depth = %d, want 2", got)
 	}
@@ -141,7 +141,7 @@ func TestWakeDepth_TheWakeTurnAfterAUsersRunIsDepthZero(t *testing.T) {
 		"workflowId": "wf_user", "status": "completed",
 	}))
 	h.translateACPEvent("c1", h.originOf("c1"), newTurnStartMsg())
-	waitFor(t, func() bool { return h.TurnLive("c1") })
+	waitFor(t, func() bool { return h.turnLive("c1") })
 	if got := eng.LaunchDepth("c1"); got != 0 {
 		t.Errorf("wake turn depth = %d, want 0", got)
 	}
@@ -170,7 +170,7 @@ func TestWakeDepth_ARunEndingAfterItsParentsSessionEndedDeepensNoLaterWake(t *te
 		"workflowId": "wf_user", "status": "completed",
 	}))
 	h.translateACPEvent("c1", h.originOf("c1"), newTurnStartMsg())
-	waitFor(t, func() bool { return h.TurnLive("c1") })
+	waitFor(t, func() bool { return h.turnLive("c1") })
 	if got := eng.LaunchDepth("c1"); got != 0 {
 		t.Errorf("wake turn depth = %d, want 0", got)
 	}
@@ -221,7 +221,7 @@ func TestWakeDepth_ASessionEndingAsTheRunEndsDeepensNoLaterWake(t *testing.T) {
 		"workflowId": "wf_user", "status": "completed",
 	}))
 	h.translateACPEvent("c1", h.originOf("c1"), newTurnStartMsg())
-	waitFor(t, func() bool { return h.TurnLive("c1") })
+	waitFor(t, func() bool { return h.turnLive("c1") })
 	if got := eng.LaunchDepth("c1"); got != 0 {
 		t.Errorf("wake turn depth = %d, want 0", got)
 	}
@@ -259,7 +259,7 @@ func TestLeaseDepth_APersonsRetryIsDepthZero(t *testing.T) {
 				"workflowId": "wf_auto", "status": "completed",
 			}))
 			h.translateACPEvent("c1", h.originOf("c1"), newTurnStartMsg())
-			waitFor(t, func() bool { return h.TurnLive("c1") })
+			waitFor(t, func() bool { return h.turnLive("c1") })
 			if got := eng.LaunchDepth("c1"); got != 0 {
 				t.Errorf("wake turn depth = %d, want 0", got)
 			}

@@ -155,10 +155,6 @@ type chatStore interface {
 	// the list. The draft's twin, with the same no-UpdatedAt and no-op-on-
 	// missing-record contracts.
 	SetAttachments(ctx context.Context, id marotte.ChatID, paths []string) (*marotte.ComposerState, error)
-	// Delete removes the chat file and broadcasts chat_deleted, answering the session chain the
-	// removed record held, read atomically with the removal; a record it cannot read is kept and
-	// the error answered. Bridge exits, model switches and restarts never delete.
-	Delete(ctx context.Context, id marotte.ChatID) (sessionChain []string, err error)
 }
 
 // broadcaster publishes a domain event to every connected client.

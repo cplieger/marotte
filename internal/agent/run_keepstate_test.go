@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // newMarkRig is a runtime over a real chat store whose c-launcher holds sess_launcher.
@@ -80,7 +81,7 @@ func TestStartRunMarks_AnUnlistableChatsDirectoryMarksTheRunUntilReattributed(t 
 	if l, _ := h.runs.lease("wf_1"); !l.Unattributed {
 		t.Fatal("a run whose launcher could not be named carries no unattributed mark")
 	}
-	if v, _ := cs.PurgeIdle(t.Context(), "c-launcher", time.Now().Add(time.Hour)); v.Outcome != archive.PurgeKept {
+	if v, _ := cs.PurgeIdle(t.Context(), "c-launcher", testsupport.RecordAt(t.Context(), cs, "c-launcher"), time.Now().Add(time.Hour)); v.Outcome != archive.PurgeKept {
 		t.Errorf("PurgeIdle with an unattributed run = %v, want kept", v.Outcome)
 	}
 	unlisted = false
@@ -163,7 +164,7 @@ func TestReattributeRuns_AttributesARunWhoseLeaseEndedUnattributed(t *testing.T)
 	if !holdsKey(t, cs, "c-launcher", runKey) {
 		t.Error("the ended run's launcher holds no mark after the reattribution")
 	}
-	if v, err := cs.PurgeIdle(t.Context(), "c-idle", time.Now().Add(time.Hour)); err != nil || v.Outcome != archive.PurgePurged {
+	if v, err := cs.PurgeIdle(t.Context(), "c-idle", testsupport.RecordAt(t.Context(), cs, "c-idle"), time.Now().Add(time.Hour)); err != nil || v.Outcome != archive.PurgePurged {
 		t.Errorf("PurgeIdle(c-idle) = %+v, %v; want purged: no unattributed run is left", v, err)
 	}
 }

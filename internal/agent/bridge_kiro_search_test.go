@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func stageRipgrep(t *testing.T, body string) {
@@ -285,7 +286,7 @@ func TestKiroSearch_SessionEndRightAfterDispatchEndsTheSearch(t *testing.T) {
 // directory is not searched.
 func TestKiroSearch_PathsFollowTheSessionsOwnRoots(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	work, notes := t.TempDir(), filepath.Join(t.TempDir(), "notes")
 	if err := os.Mkdir(notes, 0o755); err != nil {
 		t.Fatal(err)
