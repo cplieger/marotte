@@ -816,6 +816,48 @@ func TestRunAttention_RunLevelPauses(t *testing.T) {
 			t.Errorf("the paused run's next = %q, want a resume alone", next)
 		}
 	})
+	t.Run("a throttle stopped after the ceiling", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.launch(t, capRun, "publish")
+		raw := edited(t, retarget(t, "parallel-settled-paused", capRun), func(doc map[string]any) {
+			st := doc["state"].(map[string]any)
+			st["pauseDetail"].(map[string]any)["occurredAt"] = g.clk.now().UTC().Format(time.RFC3339Nano)
+		})
+		g.read(t, capRun, raw)
+		g.after(workflow.ThrottledStuckAfter)
+		g.deliver()
+		g.awaitWakes(t, 1)
+		if err := g.h.runs.leaseStore().SetAutoResumeStoppedAt(t.Context(), capRun, g.clk.now()); err != nil {
+			t.Fatalf("Setup: record the stop: %v", err)
+		}
+		g.h.runs.attention.recompute(capRun)
+		g.deliver()
+		wakes := g.awaitWakes(t, 2)
+		if len(wakes) != 2 {
+			t.Fatalf("c1 got %d wakes, want a second for the stop on the same pause record: %q", len(wakes), wakes)
+		}
+		wantWakeNames(t, wakes[1], capRun, stateWords(workflow.HealthEnginePaused), "stopped resuming")
+	})
+	t.Run("a transient pause stopped after its wake", func(t *testing.T) {
+		g := newAttnRig(t, nil)
+		g.launch(t, capRun, "publish")
+		raw := edited(t, retarget(t, "parallel-settled-paused", capRun), func(doc map[string]any) {
+			d := doc["state"].(map[string]any)["pauseDetail"].(map[string]any)
+			d["code"], d["occurredAt"] = "StreamIdleTimeoutError", g.clk.now().UTC().Format(time.RFC3339Nano)
+		})
+		g.read(t, capRun, raw)
+		g.deliver()
+		g.awaitWakes(t, 1)
+		if err := g.h.runs.leaseStore().SetAutoResumeStoppedAt(t.Context(), capRun, g.clk.now()); err != nil {
+			t.Fatalf("Setup: record the stop: %v", err)
+		}
+		g.h.runs.attention.recompute(capRun)
+		g.deliver()
+		wakes := g.awaitWakes(t, 2)
+		if len(wakes) != 2 {
+			t.Fatalf("c1 got %d wakes, want a second for the stop on the same pause record: %q", len(wakes), wakes)
+		}
+	})
 	t.Run("automatic resumes stopped", func(t *testing.T) {
 		g := newThrottleRig(t, nil)
 		clk := &attnClock{t: time.Now()}

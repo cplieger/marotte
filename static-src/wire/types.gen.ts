@@ -4438,8 +4438,9 @@ export interface RunWait {
 
 /**
  * RunsHealthResponse is GET /api/runs/health's reply: how each leased run of one chat, or of every chat, stands, from
- * what marotte holds. ChatID and ChatName name the chat read, empty for all=1. Lines has one line per run that is
- * not healthy, in a wake's words, then the ended runs' lines a wake still owes.
+ * what marotte holds. ChatID and ChatName name the chat read, empty for all=1. Lines has one line per run that
+ * needs attention (a throttled run marotte still resumes has none), in a wake's words, then the ended runs' lines a
+ * wake still owes.
  */
 export interface RunsHealthResponse {
   /** Subject is the `runs` digest stamp with the hub epoch, paired with the set under the lease store's lock. */

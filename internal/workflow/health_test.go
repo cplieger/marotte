@@ -236,7 +236,8 @@ func TestHealth_EnginePausedBranch(t *testing.T) {
 }
 
 // A throttle pause marotte still resumes recovers on its own: it reads throttled until marotte stops resuming the
-// run or the run shows no progress for ThrottledStuckAfter, measured from the pause or a step's newer activity.
+// run or the run shows no progress for ThrottledStuckAfter, measured from the throttle pause or the run's newer model
+// output (ProgressAt).
 func TestHealth_ThrottledBranch(t *testing.T) {
 	t.Parallel()
 	const paused = "media-build"
@@ -246,6 +247,7 @@ func TestHealth_ThrottledBranch(t *testing.T) {
 		code        string
 		pausedAt    time.Time
 		progressAt  time.Time
+		lateCause   bool
 		stopped     bool
 		want        HealthState
 		wantRunWhy  string
@@ -271,6 +273,10 @@ func TestHealth_ThrottledBranch(t *testing.T) {
 			stopped: true, want: HealthEnginePaused, wantStepWhy: "stopped resuming",
 		},
 		{
+			name: "a throttle learned after its pause", code: "ClientThrottleError", pausedAt: ago(10 * time.Minute),
+			lateCause: true, want: HealthThrottled,
+		},
+		{
 			name: "a throttle with no recorded time", code: "ClientThrottleError",
 			want: HealthEnginePaused, wantStepWhy: "whose time was not recorded",
 		},
@@ -286,10 +292,14 @@ func TestHealth_ThrottledBranch(t *testing.T) {
 			f := HealthFacts{Reachable: true, Launched: true, Steps: map[string]StepFacts{}}
 			for _, st := range Steps(in.State) {
 				if st.NodeID == paused && st.Status == statusPaused {
-					f.Steps[PathKey(st.Path)] = StepFacts{
+					sf := StepFacts{
 						TransientFailure: c.code, Throttle: strings.Contains(c.code, "Throttle"), PausedAt: c.pausedAt, ThrottledAt: c.pausedAt,
 						LastAt: c.pausedAt,
 					}
+					if c.lateCause {
+						sf.ThrottledAt = time.Time{}
+					}
+					f.Steps[PathKey(st.Path)] = sf
 				}
 			}
 			f.ProgressAt = c.progressAt

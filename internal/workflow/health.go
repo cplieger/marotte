@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 	"time"
@@ -125,9 +126,10 @@ type HealthFacts struct {
 const DefaultHungAfter = 35 * time.Minute
 
 // ThrottledStuckAfter is how long a throttled run may show no progress before it reads engine_paused. In 32,905
-// measured throttle episodes (one pass; 733 more saw no later output on their step) the run-wide silence had p99 13
-// minutes; on a node id no other run shared it never passed 45.1 minutes but in one run its parent paused, which
-// reads paused. Shared-id episodes, counted for each run, bound it at 876.4 minutes. 50 minutes flags no unshared one.
+// measured throttle episodes (one pass; 733 more saw no later output on their step) run-wide silence had p99 13.4
+// minutes. On node ids no other run shared it never passed 45.1 minutes, except in one run its parent paused, which
+// reads paused; shared-id episodes, counted for each run, bound it at 876.4 minutes. 50 minutes flags no other
+// unshared episode.
 const ThrottledStuckAfter = 50 * time.Minute
 
 // stalled reports whether the run has shown no progress for ThrottledStuckAfter since a throttle pause at pausedAt
@@ -437,14 +439,16 @@ func (c *stepClassifier) throttledStep(st *StepHealth, facts *StepFacts) {
 	if !facts.Throttle {
 		return
 	}
-	// Keyed by the episode, not PausedAt, which each retry's re-pause moves.
-	switch why, key, stuck := stalled(c.f, facts.ThrottledAt, c.now); {
+	// The turn's first throttle, not PausedAt: a retry's re-pause moves PausedAt, and the stall stamp tells episodes
+	// apart. PausedAt stands in when the throttle was learned after the pause.
+	at := cmp.Or(facts.ThrottledAt, facts.PausedAt)
+	switch why, key, stuck := stalled(c.f, at, c.now); {
 	case !c.f.AutoResumeStoppedAt.IsZero():
 		st.Why += "; marotte stopped resuming it: it kept pausing with no progress between resumes"
-		st.Key = stamp(facts.ThrottledAt) + stopKey(c.f)
+		st.Key = stamp(at) + stopKey(c.f)
 	case stuck:
 		st.Why += "; " + why
-		st.Key = stamp(facts.ThrottledAt) + key
+		st.Key = stamp(at) + key
 	default:
 		st.State = HealthThrottled
 		return

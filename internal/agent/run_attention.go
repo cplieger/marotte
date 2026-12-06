@@ -1361,8 +1361,8 @@ func gradeNext(r *attnRun, path string) string {
 	return stepEmptyAnswerNoteText(r.in.workflowID, r.name, path, g.sessionID, false)
 }
 
-// stalledBranchNext is a stalled throttled step's next move while its run runs: only a pause and a resume move it.
-const stalledBranchNext = "No sibling is progressing: pause then resume the run (" + runPauseResume + "), which retries " +
+// stalledBranchNext is a stalled throttled step's next move while its run runs.
+const stalledBranchNext = "Pause then resume the run (" + runPauseResume + "), which retries " +
 	"the step; the pause interrupts every sibling's in-flight turn, which goes on when the run resumes. Or end the step " +
 	"now with " + stepEndHeld + "."
 
@@ -1374,7 +1374,7 @@ func enginePausedNext(r *attnRun, status string) string {
 			return "marotte stopped resuming the run on its own: it kept pausing with no progress between resumes. " +
 				stalledBranchNext
 		}
-		return stalledBranchNext
+		return "No sibling is progressing: " + stalledBranchNext
 	}
 	if !r.stoppedAt.IsZero() {
 		s := r.in.reply.State
