@@ -132,6 +132,14 @@ until docker logs "$NAME-sshroot" 2>&1 | grep -qF 'msg="ssh hosts disabled" reas
   fi
   sleep 1
 done
+# The gate runs before the listener binds, so /api/ssh is asked only once the server listens.
+until docker logs "$NAME-sshroot" 2>&1 | grep -qF 'msg="Kiro Web UI listening"'; do
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    docker logs "$NAME-sshroot" 2>&1 | tail -25 >&2 || true
+    fail "root with HOME=/data/home: the server did not listen within 60 s"
+  fi
+  sleep 1
+done
 got=$(docker exec "$NAME-sshroot" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9847/api/ssh </dev/null || true)
 [ "$got" = 404 ] || fail "root with HOME=/data/home: /api/ssh answered $got, want 404"
 printf 'ok   root with a moved HOME keeps SSH hosts off (root_home_mismatch, /api/ssh 404)\n'
