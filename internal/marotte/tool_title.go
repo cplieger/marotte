@@ -244,7 +244,7 @@ func unitLen(s string) int {
 }
 
 // SettledToolCall is a call as its card draws it: the call's stored fields with its result's
-// title, kind, input and disclosed over them, the fields ToolCard reads. A nil call is a
+// title, kind, input, disclosed and hook refusal over them. A nil call is a
 // result whose call is not at hand.
 func SettledToolCall(call *EntryToolCall, res *EntryToolResult) ToolCall {
 	var tc ToolCall
@@ -266,6 +266,7 @@ func SettledToolCall(call *EntryToolCall, res *EntryToolResult) ToolCall {
 	if res.Disclosed != nil {
 		tc.Disclosed = res.Disclosed
 	}
+	tc.HookRefusal = res.HookRefusal
 	return tc
 }
 

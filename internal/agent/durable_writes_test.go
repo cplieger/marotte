@@ -19,7 +19,7 @@ var storeWritePackages = []string{"internal/agent", "internal/translate", "inter
 
 // What the census counts as a write: the entry store's verbs and the run log's appenders.
 var storeWriteNames = []string{
-	"Mutate", "Append", "AppendBetweenTurns", "OpenTurn", "Revert", "Rewrite",
+	"Mutate", "Append", "AppendBetweenTurns", "AppendLate", "OpenTurn", "Revert", "Rewrite",
 	"Reconcile", "SetDraft", "SetAttachments", "WriteCounters",
 	"closeRunTurns", "swapMerged", "dropUnreadSteers", "appendLaneless", "appendBetweenTurns",
 }
@@ -37,6 +37,16 @@ type durableSite struct {
 
 // Sites carrying a conversational record. finalizeTurn is absent: its closers sit below one seam, tested below.
 var durableWriteSites = []durableSite{{
+	file:    "internal/agent/bridge_coord.go",
+	fn:      "unparkSwitches",
+	calls:   []string{"Mutate"},
+	because: "the take-off of a parked switch already written into the turn, whose loss writes it again into the next turn",
+}, {
+	file:    "internal/agent/bridge_coord.go",
+	fn:      "parkedBeforeOpenLocked",
+	calls:   []string{"AppendBetweenTurns"},
+	because: "a parked model_switched entry an exited process left for its first turn, which is on no KAS wire",
+}, {
 	file:    "internal/agent/bridge_coord.go",
 	fn:      "persistModelSwitch",
 	calls:   []string{"Mutate"},
@@ -240,6 +250,11 @@ var inheritedWriteSites = []durableSite{{
 	calls:   []string{"AppendBetweenTurns"},
 	because: "the detach of its three callers: a model switch, an effort change and an unserved model",
 }, {
+	file:    "internal/agent/bridge_coord.go",
+	fn:      "parkSwitch",
+	calls:   []string{"Mutate"},
+	because: "appendModelSwitched's, so the detach of its three callers",
+}, {
 	file:    "internal/agent/turn_finalize.go",
 	fn:      "closeTurn",
 	calls:   []string{"WriteCounters"},
@@ -254,6 +269,16 @@ var inheritedWriteSites = []durableSite{{
 	fn:      "AppendBetweenTurns",
 	calls:   []string{"AppendBetweenTurns"},
 	because: "a forwarder for the command path; the command decides",
+}, {
+	file:    "internal/agent/bridge_coord.go",
+	fn:      "AppendLate",
+	calls:   []string{"AppendLate"},
+	because: "a forwarder for the translator's late tool_result; the frame decides",
+}, {
+	file:    "internal/translate/streaming_tools.go",
+	fn:      "fileLate",
+	calls:   []string{"AppendLate"},
+	because: "a late tool_result is the frame's own seal, as the turnlog seal path is; a replay re-derives it",
 }, {
 	file:    "internal/agent/bridge_coord.go",
 	fn:      "persistModelPick",
@@ -288,6 +313,11 @@ var inheritedWriteSites = []durableSite{{
 	file:    "internal/agent/run_log.go",
 	fn:      "appendAfterClosed",
 	calls:   []string{"Append"},
+	because: "the run appender's frame context",
+}, {
+	file:    "internal/agent/run_log.go",
+	fn:      "appendLate",
+	calls:   []string{"AppendLate"},
 	because: "the run appender's frame context",
 }, {
 	file:    "internal/agent/run_log.go",

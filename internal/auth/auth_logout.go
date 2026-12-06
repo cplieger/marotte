@@ -17,8 +17,8 @@ const textSignOutNotSaved = "marotte could not remove the saved sign-in, so you 
 // textSignOutInDoubt is the logout answer when the removal was not confirmed in time.
 const textSignOutInDoubt = "marotte could not confirm the sign-out yet. Check the account menu again in a moment."
 
-// handleLogout signs the backend out of the vault. The engine keeps a token it already holds until shortly before it
-// expires, so chats stop using the account within about four minutes; an engine restart stops it at once.
+// handleLogout signs the backend out of the vault. The engine keeps a token it was answered until its lease ends, so
+// the sign-out queues an engine restart, which runs once nothing is running.
 func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		httpreply.MethodNotAllowed(w, http.MethodPost)

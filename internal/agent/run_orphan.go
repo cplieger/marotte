@@ -205,15 +205,20 @@ func (rs *Runs) reconcileLeasePresence(ctx context.Context, status map[string]ma
 		}
 
 		if inspectAbsent {
-			if ending, gone := rs.inspectGone(ctx, l.WorkflowID); gone {
+			if _, ending, over, err := rs.readEnding(ctx, l.WorkflowID); err == nil && over {
 				slog.Info(goneLeaseMessage(ending), "workflow_id", l.WorkflowID, "recipe", l.Recipe)
-				rs.recordSlotEnding(ctx, ruleRun(l), ending)
-				rs.forgetBounds(ctx, l.WorkflowID)
+				rs.settleOver(ctx, l, ending)
 				continue
 			}
 		}
 		rs.observeAbsentLease(ctx, l, now)
 	}
+}
+
+// settleOver releases the lease of a run an inspect proved over (readEnding), recording its slot's ending.
+func (rs *Runs) settleOver(ctx context.Context, l *runlease.Lease, ending launchrule.Outcome) {
+	rs.recordSlotEnding(ctx, ruleRun(l), ending)
+	rs.forgetBounds(ctx, l.WorkflowID)
 }
 
 // goneLeaseMessage words the boot line for releasing an absent run's lease: a terminal reply confirmed the run is
@@ -225,21 +230,27 @@ func goneLeaseMessage(ending launchrule.Outcome) string {
 	return "boot: releasing the lease of a run inspect confirmed is over"
 }
 
-// inspectGone asks KAS about one absent run and reports whether it is over, with its slot's ending: a terminal
-// reply's, or unknown when KAS no longer knows the run. Any other failure leaves the lease.
-func (rs *Runs) inspectGone(ctx context.Context, workflowID string) (launchrule.Outcome, bool) {
+// readEnding asks KAS about one run. A run that is over reports its slot's ending: a terminal reply's, or unknown
+// when KAS no longer knows the run. Any other run reports its status; err is a read that failed or answered about
+// another run.
+func (rs *Runs) readEnding(
+	ctx context.Context, workflowID string,
+) (status marotte.RunStatus, ending launchrule.Outcome, over bool, err error) {
 	raw, err := rs.rawInspect(ctx, workflowID)
 	if err != nil {
 		if workflowNotFound(err) {
-			return launchrule.Outcome{Status: launchrule.StatusUnknown, Reason: reasonRunNotFound}, true
+			return "", launchrule.Outcome{Status: launchrule.StatusUnknown, Reason: reasonRunNotFound}, true, nil
 		}
-		return launchrule.Outcome{}, false
+		return "", launchrule.Outcome{}, false, err
 	}
 	var res inspectRunState
-	if json.Unmarshal(raw, &res) != nil || res.WorkflowID != workflowID || !res.State.Status.Terminal() {
-		return launchrule.Outcome{}, false
+	if json.Unmarshal(raw, &res) != nil || res.WorkflowID != workflowID {
+		return "", launchrule.Outcome{}, false, errInspectUndecoded
 	}
-	return runEnding(res.State.Status, res.State.StopReason), true
+	if !res.State.Status.Terminal() {
+		return res.State.Status, launchrule.Outcome{}, false, nil
+	}
+	return res.State.Status, runEnding(res.State.Status, res.State.StopReason), true, nil
 }
 
 // workflowNotFound reports KAS's WorkflowNotFoundError from a search that covered every session (kiro-cli 2.37.0

@@ -3,6 +3,8 @@ package chat
 import (
 	"encoding/json"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -72,6 +74,57 @@ func TestStoreBound_OversizeOutputIsCutWithItsOriginalSizeRecorded(t *testing.T)
 	}
 	if got.HasFull {
 		t.Error("has_full = true on the persisted record; it is the transcript read path's field")
+	}
+}
+
+// A hook refusal the extractor read off a whole intercept envelope is recorded on the result before the output bound
+// cuts its text, so the record and the served page name the hook the whole text named, whatever the cut dropped.
+func TestStoreBound_AnOversizeRefusalKeepsItsHook(t *testing.T) {
+	const marker = "MIDDLE-OF-THE-REFUSAL"
+	// Past the preview's line window and byte cap, within what the store keeps, so only the preview cuts the middle.
+	pad := strings.Repeat(strings.Repeat("x", 99)+"\n", previewBudget.outputLines+10)
+	full := "Tool \"execute_bash\" was intercepted by PreToolUse hooks before execution.\n\n" +
+		"destructive-guard: blocked [git-commit] no marker\n" + pad + marker + "\n" + pad +
+		"\n\nThe tool was NOT executed. Address each hook instruction, then decide whether to proceed with the original " +
+		"tool call, modify your approach, or take a different action. If the instructions show an ExitCode that is not " +
+		"0, it means that the hook failed and you should not process with the origin tool call."
+	refusal, _ := marotte.HookRefusalOf(full)
+	if refusal == nil || refusal.Hook != "destructive-guard [git-commit]" {
+		t.Fatalf("Setup: HookRefusalOf = %+v; want the fixture to be a whole envelope naming its guard", refusal)
+	}
+	s := storeWith(t, marotte.EntryToolCall{ID: "tc1", Title: "Run Command", Kind: marotte.ToolKindExecute, Status: marotte.ToolInProgress},
+		&marotte.EntryToolResult{Status: marotte.ToolFailed, Output: full, HookRefusal: refusal})
+	page := getPage(t, s, "c1", "")
+	var served *marotte.EntryToolResult
+	for i := range page.Entries {
+		if page.Entries[i].Kind == marotte.EntryKindToolResult {
+			var r marotte.EntryToolResult
+			if err := json.Unmarshal(page.Entries[i].Payload, &r); err != nil {
+				t.Fatal(err)
+			}
+			served = &r
+		}
+	}
+	if served == nil {
+		t.Fatal("the served page holds no tool_result")
+	}
+	if strings.Contains(served.Output, marker) || !served.HasFull {
+		t.Errorf("served preview keeps the middle (%v) or marks no full copy (has_full %v)", strings.Contains(served.Output, marker), served.HasFull)
+	}
+	if served.HookRefusal == nil || *served.HookRefusal != *refusal {
+		t.Errorf("served hook_refusal = %+v, want %+v", served.HookRefusal, refusal)
+	}
+	rec := httptest.NewRecorder()
+	newRouter(s).handleOne(rec, httptest.NewRequest(http.MethodGet, toolsPath(t, s, "tc1"), nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bulk code = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var bulk marotte.ToolCallBulk
+	if err := json.Unmarshal(rec.Body.Bytes(), &bulk); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(bulk.Output, marker) {
+		t.Error("the disclosure's bulk output lost the refusal's middle")
 	}
 }
 

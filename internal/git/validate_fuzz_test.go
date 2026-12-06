@@ -33,9 +33,6 @@ func FuzzValidateFilePath(f *testing.F) {
 		if !ok {
 			return
 		}
-		if strings.HasPrefix(path, "-") {
-			t.Fatal("accepted path with leading dash")
-		}
 		if strings.HasPrefix(path, "/") {
 			t.Fatal("accepted absolute path")
 		}

@@ -24,7 +24,7 @@ const (
 var ErrCancelNotDelivered = errors.New("an open card could not be answered")
 
 // cancelSession answers every pending ask in scope (a permission cancelled, an elicitation cancel, a question
-// dismissed), then writes session/cancel on the same pipe, the order kiro-cli's own TUI uses: ACP requires a
+// answered as unanswered), then writes session/cancel on the same pipe, the order kiro-cli's own TUI uses: ACP requires a
 // cancelling client to answer its open permission requests, and JSON-RPC 2.0 a response to every request.
 // It is detached from the caller, so a client that leaves cannot strand a taken ask or skip the cancel. An engine
 // end during the answers (marotte.ErrBridgeExited) and ErrCancelNotDelivered both write no session/cancel. A

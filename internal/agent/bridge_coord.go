@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -20,7 +21,6 @@ import (
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
@@ -32,6 +32,11 @@ type bridgeCoordinator struct {
 	chatStore bridgeChatRecords
 	// catalog is the workspace mode and model vocabulary.
 	catalog *catalog
+	// servedModelIDs is every model id the workspace advertises, hidden ones included (Runtime.ServedModelIDs), that a
+	// record no session has served yet is judged against.
+	servedModelIDs func(context.Context) ([]string, bool)
+	// defaultModel is kiro-cli's saved default model (Settings.defaultModel).
+	defaultModel func() string
 	// turns is the per-chat turn lifecycle (turn.go).
 	turns *turnRegistry
 	// switchLocks is held per chat by every writer of pending_model (the switch's admission, the idle or turn-close
@@ -131,6 +136,10 @@ type bridgeCoordinator struct {
 	chatHasTab func(marotte.ChatID) bool
 	// chatHasAsk reports a pending ask of the chat's own session; a launched run's asks are not the chat's.
 	chatHasAsk func(marotte.ChatID) bool
+	// ownAskRefs lists the pending asks of the chat's own session, the set a Stop answers; supersedeAsks answers the
+	// ones a person's accepted steer typed over (bus.SupersedeAsks). Nil in tests.
+	ownAskRefs    func(marotte.ChatID) []askRef                   `wiring:"optional"`
+	supersedeAsks func(context.Context, marotte.ChatID, []askRef) `wiring:"optional"`
 	// finishes holds per chat the newest close's notice, parked while the chat has an open turn or a pending ask
 	// (releaseFinish). In memory only: a restart forgets a parked finish.
 	finishes map[marotte.ChatID]marotte.NotificationPayload
@@ -163,6 +172,8 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 		bridge:         h.bridge,
 		chatStore:      h.chatStore,
 		catalog:        h.catalog,
+		servedModelIDs: h.ServedModelIDs,
+		defaultModel:   h.config.defaultModel,
 		turns:          turns,
 		switchLocks:    keylock.New(cmp.Compare[marotte.ChatID]),
 		messagingLocks: keylock.New(cmp.Compare[marotte.ChatID]),
@@ -201,6 +212,10 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 		chatHasAsk: func(chatID marotte.ChatID) bool {
 			return len(h.bus.pendingPerms.askRefs(chatID, command.ScopeChatSession)) > 0
 		},
+		ownAskRefs: func(chatID marotte.ChatID) []askRef {
+			return h.bus.pendingPerms.askRefs(chatID, command.ScopeChatSession)
+		},
+		supersedeAsks:       h.bus.SupersedeAsks,
 		runLabel:            h.runs.runName,
 		onSessionRehydrated: h.runs.resumeInterruptedRuns,
 		reapSession:         func(sessionID string) { h.reapSessions([]string{sessionID}) },
@@ -589,15 +604,14 @@ func (bc *bridgeCoordinator) openGeneration(
 ) {
 	rec, refused := bc.generationRecord(ctx, chatID)
 	if refused != nil {
-		bc.failGeneration(chatID, sb, refused)
+		bc.failGeneration(ctx, chatID, sb, refused)
 		return
 	}
 	// A pick parked with no bridge lands here: this is the last header read before the session takes its model.
 	if rec.PendingModel != "" {
 		bc.foldParkedPick(ctx, chatID)
-		var exists bool
-		if rec, exists = bc.chatStore.Get(ctx, chatID); !exists {
-			bc.failGeneration(chatID, sb, errChatUnreadable)
+		if rec, refused = bc.generationRecord(ctx, chatID); refused != nil {
+			bc.failGeneration(ctx, chatID, sb, refused)
 			return
 		}
 	}
@@ -611,7 +625,7 @@ func (bc *bridgeCoordinator) openGeneration(
 	}
 
 	ask := bc.sessionChoices(ctx, chatID, rec, modelOverride)
-	held := bc.holdUnservedModel(ctx, chatID, ask.withheld)
+	held := bc.holdUnservedModel(ctx, chatID, ask.withheld, ask.withheldReason)
 	steering := bc.renderChatSteering(ctx)
 
 	if rec.ACPSessionID != "" {
@@ -625,10 +639,10 @@ func (bc *bridgeCoordinator) openGeneration(
 			return
 		case err != nil:
 			bc.restoreUnservedModel(ctx, chatID, held)
-			bc.failGeneration(chatID, sb, err)
+			bc.failGeneration(ctx, chatID, sb, err)
 			return
 		}
-		bc.replaceFailedLoad(ctx, rec, &ask)
+		bc.replaceFailedLoad(rec, &ask)
 	}
 
 	// The forward attaches before the door writes: KAS's requests during session/new must be answered for it to
@@ -643,20 +657,20 @@ func (bc *bridgeCoordinator) openGeneration(
 	})
 	if err = closeCut(ctx, err); err != nil {
 		bc.restoreUnservedModel(ctx, chatID, held)
-		bc.failGeneration(chatID, sb, err)
+		bc.failGeneration(ctx, chatID, sb, err)
 		return
 	}
 	if err := bc.holdBotDoor(ctx, rec, sb, session, false); err != nil {
 		sessionID := string(session.SessionID())
 		bc.restoreUnservedModel(ctx, chatID, held)
-		bc.failGeneration(chatID, sb, err)
+		bc.failGeneration(ctx, chatID, sb, err)
 		bc.reapSession(sessionID)
 		return
 	}
 	if err := bc.persistNewSessionMetadata(ctx, chatID, session, ask.first); err != nil {
 		sessionID := string(session.SessionID())
 		bc.restoreUnservedModel(ctx, chatID, held)
-		bc.failGeneration(chatID, sb, closeCut(ctx, err))
+		bc.failGeneration(ctx, chatID, sb, closeCut(ctx, err))
 		// A session no record holds is in no delete's chain, so this generation reaps it itself.
 		bc.reapSession(sessionID)
 		return
@@ -675,11 +689,30 @@ func (bc *bridgeCoordinator) generationRecord(ctx context.Context, chatID marott
 	rec, found, err := bc.chatStore.Lookup(ctx, chatID)
 	switch {
 	case err != nil:
-		return nil, command.StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnreadable, err))
+		slog.Warn("session door: the chat record could not be read", "chat", chatID, "error", err)
+		return nil, command.StatusError(http.StatusServiceUnavailable, errChatUnreadable)
 	case !found:
 		return nil, errChatUnreadable
 	}
 	return rec, command.BotDraftRefusal(rec)
+}
+
+// recordLookup is the header read recordOrSkip takes.
+type recordLookup interface {
+	Lookup(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, found bool, err error)
+}
+
+// recordOrSkip reads chatID's header for a best-effort read whose missing arm deletes, closes and answers nothing:
+// an unread record takes that arm too, logged unless ctx ended. A read whose missing arm acts calls Lookup.
+func recordOrSkip(ctx context.Context, chats recordLookup, chatID marotte.ChatID, op string) (*marotte.Chat, bool) {
+	c, found, err := chats.Lookup(ctx, chatID)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn(op+": chat record unreadable, skipped", "chat_id", chatID, "error", err)
+		}
+		return nil, false
+	}
+	return c, found
 }
 
 // errChatUnreadable is a session open that could not read the record it opens; failGeneration decides
@@ -711,9 +744,10 @@ func (bc *bridgeCoordinator) settleResumed(ctx context.Context, lc *chatLifecycl
 	}
 }
 
-// failGeneration publishes a session open's failure, as ErrChatGone when the record is absent.
-func (bc *bridgeCoordinator) failGeneration(chatID marotte.ChatID, sb *sharedBridge, err error) {
-	if bc.chatStore.Presence(chatID) == chat.PresenceAbsent {
+// failGeneration publishes a session open's failure, as ErrChatGone when the record is proven
+// absent. ctx's cancel is dropped: an open cut by a delete must still read the delete's verdict.
+func (bc *bridgeCoordinator) failGeneration(ctx context.Context, chatID marotte.ChatID, sb *sharedBridge, err error) {
+	if gone, gerr := bc.chatStore.ChatGone(context.WithoutCancel(ctx), chatID); gerr == nil && gone {
 		err = fmt.Errorf("%w: %s", command.ErrChatGone, chatID)
 	}
 	bc.retireGeneration(chatID, sb, err)
@@ -733,6 +767,7 @@ func (bc *bridgeCoordinator) retireGeneration(chatID marotte.ChatID, sb *sharedB
 // loadKeepsLevel marks a load sending none, whose replacement replaceFailedLoad resolves.
 type sessionAsk struct {
 	model, effort, thinking, withheld string
+	withheldReason                    marotte.ModelSwitchReason
 	first                             firstLevel
 	loadKeepsLevel                    bool
 }
@@ -767,11 +802,22 @@ func (bc *bridgeCoordinator) sessionChoices(
 		ask.model = modelOverride
 	}
 	// Withhold a model the account cannot run: it is inherited, not a fresh pick (refused in
-	// cmdSwitchModel). An empty advertised set allows.
-	if !marotte.ModelServed(ask.model, rec.ServedModelIDs) {
-		slog.Warn("withholding a model this account does not serve; using the backend default",
-			"chat_id", chatID, "model", ask.model)
+	// cmdSwitchModel). A record no session has served is judged against the workspace's list; an
+	// empty advertised set allows.
+	served := rec.ServedModelIDs
+	fresh := rec.ACPSessionID == "" && len(served) == 0
+	if fresh && ask.model != "" {
+		served = bc.workspaceModelIDs(ctx)
+	}
+	if !marotte.ModelServed(ask.model, served) {
+		slog.Warn("withholding a model this account does not serve; using the backend default", "chat_id", chatID)
 		ask.withheld, ask.model = ask.model, ""
+		ask.withheldReason = marotte.ModelSwitchReasonUnavailable
+		if fresh && ask.withheld == bc.defaultModel() {
+			ask.withheldReason = marotte.ModelSwitchReasonDefaultUnavailable
+		}
+		// The level and thinking were the withheld model's: KAS picks the replacement's, which the record adopts.
+		return ask
 	}
 
 	target := cmp.Or(ask.model, rec.Model)
@@ -781,7 +827,7 @@ func (bc *bridgeCoordinator) sessionChoices(
 	switch {
 	case ask.model != "" && ask.model != rec.Model:
 		// A differing override is switch-by-restart: the target model's first session.
-		in := bc.effortInputFor(ctx, rec, ask.model, "")
+		in := bc.effortInputFor(rec, ask.model, "")
 		d := resolveEffort(&in)
 		ask.first = firstLevel{model: ask.model, level: d.pref}
 		ask.effort = d.sent
@@ -789,7 +835,7 @@ func (bc *bridgeCoordinator) sessionChoices(
 		ask.effort = bc.capForThinking(rec, target, rec.Effort)
 	case rec.ACPSessionID == "":
 		var pref string
-		pref, ask.effort = bc.levelRanOrFirst(ctx, rec)
+		pref, ask.effort = bc.levelRanOrFirst(rec)
 		ask.first = firstLevel{model: rec.Model, level: pref}
 	default:
 		// The load sends none so KAS restores the session's own level.
@@ -798,15 +844,25 @@ func (bc *bridgeCoordinator) sessionChoices(
 	return ask
 }
 
+// doorCatalogWait bounds a read of the workspace's model list (Runtime.ServedModelIDs); past it the door fails
+// open, as an empty advertised set does, rather than hold the chat's first session.
+const doorCatalogWait = 5 * time.Second
+
+// workspaceModelIDs is the workspace's model ids, nil when no list could be read in doorCatalogWait.
+func (bc *bridgeCoordinator) workspaceModelIDs(ctx context.Context) []string {
+	ids, _ := bc.servedModelIDs(ctx)
+	return ids
+}
+
 // replaceFailedLoad turns ask, a failed load of rec's session, into the session/new replacing it:
 // a load that sent no level opens at levelRanOrFirst's level, resolved only now so a load that
 // succeeds never reads the seed.
-func (bc *bridgeCoordinator) replaceFailedLoad(ctx context.Context, rec *marotte.Chat, ask *sessionAsk) {
+func (bc *bridgeCoordinator) replaceFailedLoad(rec *marotte.Chat, ask *sessionAsk) {
 	if !ask.loadKeepsLevel {
 		return
 	}
 	var pref string
-	pref, ask.effort = bc.levelRanOrFirst(ctx, rec)
+	pref, ask.effort = bc.levelRanOrFirst(rec)
 	ask.loadKeepsLevel = false
 	ask.first = firstLevel{model: rec.Model, level: pref}
 }
@@ -814,27 +870,34 @@ func (bc *bridgeCoordinator) replaceFailedLoad(ctx context.Context, rec *marotte
 // levelRanOrFirst is the level rec, holding none, takes for a new session on its model: the one
 // its last session reported running, else resolveEffort's first level for the model. It returns
 // the uncapped preference and the level sent, capped for thinking off.
-func (bc *bridgeCoordinator) levelRanOrFirst(ctx context.Context, rec *marotte.Chat) (pref, sent string) {
+func (bc *bridgeCoordinator) levelRanOrFirst(rec *marotte.Chat) (pref, sent string) {
 	if marotte.EffortLevel(rec.EffortActive).Valid() {
 		return rec.EffortActive, bc.capForThinking(rec, rec.Model, rec.EffortActive)
 	}
-	in := bc.effortInputFor(ctx, rec, rec.Model, "")
+	in := bc.effortInputFor(rec, rec.Model, "")
 	d := resolveEffort(&in)
 	return d.pref, d.sent
 }
 
-// unservedSelection is a model the session opens without, with the record's effort for it.
-// onRecord is false for a withheld override the record never held; only a held one is written back.
+// unservedSelection is a model the session opens without, with the record's effort for it and the
+// reason its switch row names. thinkingPicks is the record's ThinkingPicks before the open. onRecord is
+// false for a withheld override the record never held; only a held one is written back.
 type unservedSelection struct {
 	model, effort string
+	reason        marotte.ModelSwitchReason
+	thinkingPicks uint64
 	onRecord      bool
 }
 
 // holdUnservedModel takes the model off the record before the session opens so a racing
 // config_option_update reads a first pin, not KAS's repin, leaving commitUnservedModel the
-// switch's one writer. The effort stays for a rollback or a same-model commit.
-func (bc *bridgeCoordinator) holdUnservedModel(ctx context.Context, chatID marotte.ChatID, model string) unservedSelection {
-	held := unservedSelection{model: model}
+// switch's one writer. The effort stays for a rollback or a same-model commit. The thinking choice
+// stays on the record, so a restart before the commit keeps it; the commit clears it unless a pick
+// landed during the open.
+func (bc *bridgeCoordinator) holdUnservedModel(
+	ctx context.Context, chatID marotte.ChatID, model string, reason marotte.ModelSwitchReason,
+) unservedSelection {
+	held := unservedSelection{model: model, reason: reason}
 	if model == "" {
 		return held
 	}
@@ -842,11 +905,11 @@ func (bc *bridgeCoordinator) holdUnservedModel(ctx context.Context, chatID marot
 		if !ex || c.Model != model {
 			return false
 		}
-		held.effort, held.onRecord = c.Effort, true
+		held.effort, held.thinkingPicks, held.onRecord = c.Effort, c.ThinkingPicks, true
 		c.Model = ""
 		return true
 	}); err != nil {
-		slog.Error("unserved model: take it off the record", "chat_id", chatID, "model", model, "error", err)
+		slog.Error("unserved model: take it off the record", "chat_id", chatID, "error", err)
 	}
 	return held
 }
@@ -858,19 +921,23 @@ func (bc *bridgeCoordinator) restoreUnservedModel(ctx context.Context, chatID ma
 		return
 	}
 	if _, err := bc.chatStore.Mutate(durable.Context(ctx), chatID, func(c *marotte.Chat, ex bool) bool {
-		if !ex || c.Model != "" {
+		if !ex {
+			return false
+		}
+		if c.Model != "" {
 			return false
 		}
 		c.Model, c.Effort = held.model, held.effort
 		return true
 	}); err != nil {
-		slog.Error("unserved model: restore the record", "chat_id", chatID, "model", held.model, "error", err)
+		slog.Error("unserved model: restore the record", "chat_id", chatID, "error", err)
 	}
 }
 
 // commitUnservedModel settles a held or load-dropped selection against the running model. The
-// effort survives only when the session runs the same model. An unknown running model writes no
-// entry: a model_switched with an empty To names no model.
+// effort and thinking choice survive only when the session runs the same model, and a thinking
+// pick made during the open (ThinkingPicks moved past held's) is kept. An unknown running model writes no entry: a model_switched
+// with an empty To names no model.
 func (bc *bridgeCoordinator) commitUnservedModel(ctx context.Context, chatID marotte.ChatID, held unservedSelection, running marotte.ModelID) {
 	to := string(running)
 	if held.model == "" {
@@ -879,7 +946,7 @@ func (bc *bridgeCoordinator) commitUnservedModel(ctx context.Context, chatID mar
 	ctx = durable.Context(ctx)
 	if to != "" && to != held.model {
 		bc.appendModelSwitched(ctx, chatID, "unserved model",
-			&marotte.EntryModelSwitched{From: held.model, To: to, Reason: marotte.ModelSwitchReasonUnavailable})
+			&marotte.EntryModelSwitched{From: held.model, To: to, Reason: held.reason})
 	}
 	if !held.onRecord {
 		return
@@ -889,12 +956,18 @@ func (bc *bridgeCoordinator) commitUnservedModel(ctx context.Context, chatID mar
 		effort = held.effort
 	}
 	if _, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
-		// Another value is a pick that landed during the session open.
-		if !ex || (c.Model != "" && c.Model != held.model && c.Model != to) {
+		if !ex {
+			return false
+		}
+		// Another value is a model pick that landed during the session open, which keeps the thinking choice.
+		if c.Model != "" && c.Model != held.model && c.Model != to {
 			return false
 		}
 		c.MoveToModel(to)
 		c.Effort = effort
+		if to != held.model && c.ThinkingPicks == held.thinkingPicks {
+			c.Thinking = ""
+		}
 		return true
 	}); err != nil {
 		slog.Error("unserved model: persist the running model", "chat_id", chatID, "error", err)
@@ -950,7 +1023,7 @@ func (bc *bridgeCoordinator) tryLoadSession(
 	}
 	title := session.SessionTitle()
 	bc.catalog.setModes(session.Modes())
-	bc.catalog.SetModels(session.Models())
+	bc.catalog.SetModels(session.Catalog())
 	var renameTo string
 	var dropped unservedSelection
 	if _, mErr := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
@@ -963,7 +1036,9 @@ func (bc *bridgeCoordinator) tryLoadSession(
 		slog.Error("refresh session metadata", "chat_id", chatID, "error", mErr)
 	}
 	if held.model == "" {
+		// The drop is found after the load, so picks made during it are counted against the record read before it.
 		held = dropped
+		held.thinkingPicks = rec.ThinkingPicks
 	}
 	bc.commitUnservedModel(ctx, chatID, held, session.ModelID())
 	reassertUserName(ctx, chatID, session, renameTo)
@@ -1139,11 +1214,11 @@ func dropUnservedModel(c *marotte.Chat) unservedSelection {
 	if marotte.ModelServed(c.Model, c.ServedModelIDs) {
 		return unservedSelection{}
 	}
-	slog.Info("clearing a saved model the served catalogue no longer offers",
-		"chat_id", c.ID, "model", c.Model)
-	dropped := unservedSelection{model: c.Model, effort: c.Effort, onRecord: true}
-	c.Model = ""
-	c.Effort = ""
+	slog.Info("clearing a saved model the served catalogue no longer offers", "chat_id", c.ID)
+	dropped := unservedSelection{
+		model: c.Model, effort: c.Effort, reason: marotte.ModelSwitchReasonUnavailable, onRecord: true,
+	}
+	c.Model, c.Effort = "", ""
 	return dropped
 }
 
@@ -1199,7 +1274,7 @@ func (bc *bridgeCoordinator) persistNewSessionMetadata(ctx context.Context, chat
 	var renameTo string
 	// A workspace fact, set outside the Mutate so the chat lock is not ordered against the catalog's.
 	bc.catalog.setModes(bridge.Modes())
-	bc.catalog.SetModels(bridge.Models())
+	bc.catalog.SetModels(catalog)
 	// Read before the next line overwrites it with what landed.
 	var requestedMode string
 	var bot bool
@@ -1480,7 +1555,7 @@ func (bc *bridgeCoordinator) NoticeTarget(ctx context.Context, chatID marotte.Ch
 }
 
 func (bc *bridgeCoordinator) isBot(ctx context.Context, chatID marotte.ChatID) bool {
-	rec, ok := bc.chatStore.Get(ctx, chatID)
+	rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "notice bot check")
 	return ok && rec.Bot != nil
 }
 
@@ -1488,7 +1563,7 @@ func (bc *bridgeCoordinator) chatName(ctx context.Context, chatID marotte.ChatID
 	if chatID == "" {
 		return ""
 	}
-	if rec, ok := bc.chatStore.Get(ctx, chatID); ok {
+	if rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "notice chat name"); ok {
 		return rec.Name
 	}
 	return ""
@@ -1561,14 +1636,14 @@ func (bc *bridgeCoordinator) applyModelSwitch(ctx context.Context, chatID marott
 func applyModelSwitchOn(ctx context.Context, chatID marotte.ChatID, s engineSession, mv *effortDecision) error {
 	if err := s.SetModel(ctx, mv.to); err != nil {
 		slog.Info("model switch: the session refused the swap",
-			"chat_id", chatID, "model", mv.to, "error", err)
+			"chat_id", chatID, "error", marotte.RefusalCause(err))
 		return err
 	}
 	// Thinking before the level: KAS caps a high tier while thinking is off. Best-effort.
 	if mv.thinkingOn {
 		if err := s.EnsureThinking(ctx, marotte.ThinkingOn); err != nil {
 			slog.Warn("model switch: thinking not turned back on after the swap",
-				"chat_id", chatID, "model", mv.to, "error", err)
+				"chat_id", chatID, "error", marotte.RefusalCause(err))
 		}
 	}
 	// Re-assert the level: KAS reconciles against the new model's tiers (2.19.1: a swap to
@@ -1576,7 +1651,7 @@ func applyModelSwitchOn(ctx context.Context, chatID marotte.ChatID, s engineSess
 	if mv.sent != "" {
 		if err := s.EnsureEffort(ctx, mv.sent); err != nil {
 			slog.Warn("model switch: reasoning effort not re-applied after the swap",
-				"chat_id", chatID, "model", mv.to, "effort", mv.sent, "error", err)
+				"chat_id", chatID, "error", marotte.RefusalCause(err))
 		}
 	}
 	slog.Info("model switch: fast path succeeded (session/set_config_option)",
@@ -1588,7 +1663,7 @@ func applyModelSwitchOn(ctx context.Context, chatID marotte.ChatID, s engineSess
 // level KAS changed on its own. At the prompt, because a Call from Forward would block the
 // drain it waits on. Best-effort.
 func (bc *bridgeCoordinator) repairEffort(ctx context.Context, chatID marotte.ChatID, sb *sharedBridge) {
-	rec, ok := bc.chatStore.Get(ctx, chatID)
+	rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "effort repair")
 	if !ok {
 		return
 	}
@@ -1601,7 +1676,7 @@ func (bc *bridgeCoordinator) repairEffort(ctx context.Context, chatID marotte.Ch
 		if thinking != "" {
 			if err := s.EnsureThinking(ctx, thinking); err != nil {
 				slog.Warn("thinking choice not re-applied on the open session",
-					"chat_id", chatID, "thinking", thinking, "error", err)
+					"chat_id", chatID, "thinking", thinking, "error", marotte.RefusalCause(err))
 			}
 		}
 		if level == "" {
@@ -1609,7 +1684,7 @@ func (bc *bridgeCoordinator) repairEffort(ctx context.Context, chatID marotte.Ch
 		}
 		if err := s.EnsureEffort(ctx, level); err != nil {
 			slog.Warn("reasoning effort not re-applied on the open session",
-				"chat_id", chatID, "effort", level, "error", err)
+				"chat_id", chatID, "error", marotte.RefusalCause(err))
 		}
 		return nil
 	})
@@ -1661,7 +1736,7 @@ func (bc *bridgeCoordinator) healEffort(next sessionUpdateHandler) sessionUpdate
 		if sb == nil {
 			return
 		}
-		rec, ok := bc.chatStore.Get(ctx, chatID)
+		rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "effort heal")
 		if !ok {
 			return
 		}
@@ -1736,23 +1811,6 @@ func (bc *bridgeCoordinator) thinkingOffFor(rec *marotte.Chat, model string) (bo
 	return true, bc.catalog.thinkingOffCap(model)
 }
 
-// Per model, so one pick never retracts another model's level. Validated because config.json
-// is user-editable.
-func (bc *bridgeCoordinator) effortSeedFor(ctx context.Context, model string) string {
-	if model == "" {
-		return ""
-	}
-	var byModel map[string]string
-	if !settings.FieldInto(ctx, bc.lifecycle.configDir, settings.KeyLastEffortByModel, &byModel) {
-		return ""
-	}
-	level := byModel[model]
-	if !marotte.EffortLevel(level).Valid() {
-		return ""
-	}
-	return level
-}
-
 // persistModelSwitch records a landed switch: the model_switched entry into the open turn
 // (lanes sealed first) or after the newest close, none on an unstarted chat, then the header
 // lands the move (landOn) and resets usage. Detached context.
@@ -1773,19 +1831,12 @@ func (bc *bridgeCoordinator) persistModelSwitch(ctx context.Context, chatID maro
 		slog.Error("switch_model: persist model", "chat_id", chatID, "error", err)
 		return
 	}
-	bc.rememberPick(ctx, mv)
+	bc.rememberPick(ctx, chatID, mv)
 }
 
 // ThinkingDefaultOff reports the catalog's default-thinking fact for model.
 func (bc *bridgeCoordinator) ThinkingDefaultOff(model string) bool {
 	return bc.catalog.thinkingDefaultOff(model)
-}
-
-// EffortSeedable answers from the catalog's tiers for model; an unknown model keeps any tier,
-// as resolveEffort does.
-func (bc *bridgeCoordinator) EffortSeedable(model string, level marotte.EffortLevel) bool {
-	tiers := bc.catalog.tiersOf(model)
-	return tiers.known != tiersListed || slices.Contains(tiers.levels, string(level))
 }
 
 // PersistEffortChange records a reader-asked tier change as a model_switched entry with
@@ -1810,7 +1861,7 @@ func (bc *bridgeCoordinator) appendModelSwitched(ctx context.Context, chatID mar
 		}
 		return
 	}
-	if !bc.conversationStarted(ctx, chatID) {
+	if bc.parkSwitch(ctx, chatID, op, sw) {
 		return
 	}
 	if err := translate.AppendBetweenTurns(ctx, broadcastFunc(bc.broadcast), bc.chatStore, chatID,
@@ -1819,10 +1870,142 @@ func (bc *bridgeCoordinator) appendModelSwitched(ctx context.Context, chatID mar
 	}
 }
 
+// parkSwitch keeps sw on the record of a chat whose first turn has not opened (Chat.ParkSwitch) and reports
+// whether it did. A failed write is logged and reported parked: a between-turns row would start the conversation.
+func (bc *bridgeCoordinator) parkSwitch(ctx context.Context, chatID marotte.ChatID, op string, sw *marotte.EntryModelSwitched) bool {
+	if bc.conversationStarted(ctx, chatID) {
+		return false
+	}
+	parked := true
+	if _, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
+		if !ex || c.TurnCount > 0 {
+			parked = ex && c.TurnCount == 0
+			return false
+		}
+		c.ParkSwitch(sw)
+		return true
+	}); err != nil {
+		slog.Error(op+": park the model_switched entry for the first turn", "chat_id", chatID, "error", err)
+	}
+	return parked
+}
+
+// parkedFlush is what one turn open does with the switches parked before the chat's first turn (Chat.ParkedSwitches).
+// Every open reads and writes them under the lifecycle mutex both opens take, so two overlapping opens never both read
+// a row as unwritten. rows are written into the opening turn; between are entries already filed, to announce before
+// the turn_opened frame, and sealed what the opening turn's writes sealed, to announce after it.
+type parkedFlush struct {
+	rows    []marotte.ParkedSwitch
+	written []string
+	between []*marotte.Entry
+	sealed  []turnlog.Sealed
+}
+
+// parkedBeforeOpenLocked reads the parked rows before a turn opens. A row whose entry is in the log was written by a
+// flush whose take-off was lost, and is only taken off. A log already holding a turn means the rows' first turn opened
+// in a process that exited before writing them: they are filed between turns, into that turn after its close, never
+// into a later turn. Caller holds the lifecycle's mu.
+func (bc *bridgeCoordinator) parkedBeforeOpenLocked(ctx context.Context, chatID marotte.ChatID) parkedFlush {
+	ctx = durable.Context(ctx)
+	var p parkedFlush
+	c, found, err := bc.chatStore.Lookup(ctx, chatID)
+	if err != nil {
+		// The rows stay parked for the next open.
+		slog.Warn("read the chat record before writing the parked model_switched entries", "chat_id", chatID, "error", err)
+		return p
+	}
+	if !found || len(c.ParkedSwitches) == 0 {
+		return p
+	}
+	entries, err := bc.chatStore.All(ctx, chatID)
+	if err != nil {
+		slog.Error("read the log before writing the parked model_switched entries", "chat_id", chatID, "error", err)
+		return p
+	}
+	logged := make(map[string]bool, len(entries))
+	hadTurn := false
+	for i := range entries {
+		logged[entries[i].ID] = true
+		hadTurn = hadTurn || entries[i].Kind == marotte.EntryKindTurnOpen
+	}
+	for i := range c.ParkedSwitches {
+		sw := c.ParkedSwitches[i]
+		id := marotte.ParkedSwitchEntryID(sw.ID)
+		switch {
+		case logged[id]:
+			p.written = append(p.written, sw.ID)
+		case hadTurn:
+			raw, mErr := json.Marshal(sw.EntryModelSwitched)
+			if mErr != nil {
+				slog.Error("encode a parked model_switched entry", "chat_id", chatID, "error", mErr)
+				continue
+			}
+			e := &marotte.Entry{Kind: marotte.EntryKindModelSwitched, ID: id, Payload: raw}
+			minted, aErr := bc.chatStore.AppendBetweenTurns(ctx, chatID, e)
+			p.between = append(p.between, minted...)
+			if aErr != nil {
+				slog.Error("record a parked model_switched entry after the turn it was parked for", "chat_id", chatID, "error", aErr)
+				continue
+			}
+			p.between = append(p.between, e)
+			p.written = append(p.written, sw.ID)
+		default:
+			p.rows = append(p.rows, sw)
+		}
+	}
+	return p
+}
+
+// writeParkedLocked writes p's rows into t, which just opened as the chat's first turn, under each row's parked id,
+// and takes every written row off the record; a row that failed stays for the next open. Caller holds the lifecycle's
+// mu.
+func (bc *bridgeCoordinator) writeParkedLocked(ctx context.Context, chatID marotte.ChatID, t *activeTurn, p *parkedFlush) {
+	ctx = durable.Context(ctx)
+	if t != nil && t.Log != nil {
+		for i := range p.rows {
+			sw := p.rows[i]
+			sealed, err := t.Log.ModelSwitchedAs(ctx, marotte.ParkedSwitchEntryID(sw.ID), &sw.EntryModelSwitched)
+			p.sealed = append(p.sealed, sealed...)
+			if err != nil {
+				slog.Error("record the model_switched entry parked before the first turn", "chat_id", chatID, "error", err)
+				break
+			}
+			p.written = append(p.written, sw.ID)
+		}
+	}
+	bc.unparkSwitches(ctx, chatID, p.written)
+}
+
+// publishParkedBetween announces the entries parkedBeforeOpenLocked filed, before the opening turn's frame.
+func (bc *bridgeCoordinator) publishParkedBetween(ctx context.Context, chatID marotte.ChatID, p *parkedFlush) {
+	for _, e := range p.between {
+		translate.PublishAppended(ctx, broadcastFunc(bc.broadcast), chatID, "", e)
+	}
+}
+
+// unparkSwitches takes the parked rows whose ids are written off chatID's record.
+func (bc *bridgeCoordinator) unparkSwitches(ctx context.Context, chatID marotte.ChatID, written []string) {
+	if len(written) == 0 {
+		return
+	}
+	if _, err := bc.chatStore.Mutate(durable.Context(ctx), chatID, func(c *marotte.Chat, ex bool) bool {
+		if !ex {
+			return false
+		}
+		n := len(c.ParkedSwitches)
+		c.ParkedSwitches = slices.DeleteFunc(c.ParkedSwitches, func(p marotte.ParkedSwitch) bool {
+			return slices.Contains(written, p.ID)
+		})
+		return len(c.ParkedSwitches) != n
+	}); err != nil {
+		slog.Error("take the written model_switched entries off the record", "chat_id", chatID, "error", err)
+	}
+}
+
 // A between-turns append before the first prompt mints an event turn, which makes the empty chat
-// render as a conversation; the header alone carries a switch made before then.
+// render as a conversation, so a switch made before then is parked for the first turn (parkedBeforeOpenLocked).
 func (bc *bridgeCoordinator) conversationStarted(ctx context.Context, chatID marotte.ChatID) bool {
-	c, ok := bc.chatStore.Get(ctx, chatID)
+	c, ok := recordOrSkip(ctx, bc.chatStore, chatID, "switch entry")
 	return ok && c.TurnCount > 0
 }
 
@@ -1856,7 +2039,7 @@ func (bc *bridgeCoordinator) foldParkedPick(ctx context.Context, chatID marotte.
 		return
 	}
 	defer unlock()
-	if rec, ok := bc.chatStore.Get(ctx, chatID); ok && rec.PendingModel != "" {
+	if rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "parked model pick"); ok && rec.PendingModel != "" {
 		bc.persistModelPick(ctx, chatID, rec)
 	}
 }
@@ -1865,7 +2048,7 @@ func (bc *bridgeCoordinator) foldParkedPick(ctx context.Context, chatID marotte.
 // header, with no entry and no usage reset. The caller holds the chat's switch lock and read rec
 // under it, so the pair it resolves is the one parked.
 func (bc *bridgeCoordinator) persistModelPick(ctx context.Context, chatID marotte.ChatID, rec *marotte.Chat) {
-	in := bc.effortInputFor(ctx, rec, rec.PendingModel, "")
+	in := bc.effortInputFor(rec, rec.PendingModel, "")
 	mv := resolveEffort(&in)
 	if _, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
 		if !ex {
@@ -1877,7 +2060,7 @@ func (bc *bridgeCoordinator) persistModelPick(ctx context.Context, chatID marott
 		slog.Error("switch_model: persist pick", "chat_id", chatID, "error", err)
 		return
 	}
-	bc.rememberPick(ctx, &mv)
+	bc.rememberPick(ctx, chatID, &mv)
 }
 
 // abandonInFlightTurn closes a turn its prompt call could not finish. It waits for no
@@ -1893,12 +2076,16 @@ func (bc *bridgeCoordinator) abandonInFlightTurn(ctx context.Context, chatID mar
 }
 
 // WireTurnStart handles the engine's turn_start bracket: it binds the sent prompt turn whose id the bracket's tag
-// echoes, closes the own turn the bracket supersedes (bindPending), or opens a wire_turn_start turn.
+// echoes, or the wire turn its content opened under the same KAS turn, closes the own turn the bracket supersedes
+// (bindPending), or opens a wire_turn_start turn.
 func (bc *bridgeCoordinator) WireTurnStart(ctx context.Context, chatID marotte.ChatID, frame translate.TurnStartFrame) {
-	bound, lost := bc.turns.bindPending(ctx, chatID, frame.Tag)
+	bound, adopted, lost := bc.turns.bindPending(ctx, chatID, frame)
 	for lost != nil {
 		bc.finalizeTurn(ctx, chatID, &turnClose{Closer: closerBracketLost, Turn: lost.ID, Claimed: lost})
-		bound, lost = bc.turns.bindPending(ctx, chatID, frame.Tag)
+		bound, adopted, lost = bc.turns.bindPending(ctx, chatID, frame)
+	}
+	if adopted {
+		return
 	}
 	if bound != "" {
 		if bc.steerTurnBound != nil {
@@ -1916,12 +2103,12 @@ func (bc *bridgeCoordinator) WireTurnEnd(ctx context.Context, chatID marotte.Cha
 }
 
 // TurnFoldTarget returns the accumulator the chat's own frames fold into, opening a
-// wire_turn_start turn when none is open; nil when refused. Never for a step frame.
-func (bc *bridgeCoordinator) TurnFoldTarget(ctx context.Context, chatID marotte.ChatID) *turnlog.Turn {
+// wire_turn_start turn under kasTurn when none is open; nil when refused. Never for a step frame.
+func (bc *bridgeCoordinator) TurnFoldTarget(ctx context.Context, chatID marotte.ChatID, kasTurn string) *turnlog.Turn {
 	if log, ok := bc.turns.foldTarget(chatID); ok {
 		return log
 	}
-	t := bc.openWireTurn(ctx, chatID, "", false)
+	t := bc.openWireTurn(ctx, chatID, kasTurn, false)
 	if t == nil {
 		return nil
 	}
@@ -1941,6 +2128,11 @@ func (bc *bridgeCoordinator) PromptTurn(chatID marotte.ChatID) (*turnlog.Turn, b
 // AppendBetweenTurns files a lane-less entry after the newest turn's close.
 func (bc *bridgeCoordinator) AppendBetweenTurns(ctx context.Context, chatID marotte.ChatID, e *marotte.Entry) ([]*marotte.Entry, error) {
 	return bc.chatStore.AppendBetweenTurns(ctx, chatID, e)
+}
+
+// AppendLate files a chat's late tool_result in the turn holding its call (chat.Store.AppendLate).
+func (bc *bridgeCoordinator) AppendLate(ctx context.Context, chatID marotte.ChatID, late *chat.LateResult) ([]*marotte.Entry, error) {
+	return bc.chatStore.AppendLate(ctx, chatID, late)
 }
 
 // closeTurnOnBridgeDeath closes everything the session hosted: the chat's own and pending
@@ -2017,17 +2209,21 @@ func (bc *bridgeCoordinator) recordSteer(ctx context.Context, chatID marotte.Cha
 	}
 }
 
+// promptResult is what marotte reads of a session/prompt result.
+type promptResult struct {
+	StopReason marotte.StopReason `json:"stopReason"`
+}
+
 func extractStopReason(resp *marotte.RPCResponse) marotte.StopReason {
 	if resp == nil || resp.Result == nil {
 		return ""
 	}
-	var result struct {
-		StopReason marotte.StopReason `json:"stopReason"`
-	}
+	var result promptResult
 	if err := json.Unmarshal(resp.Result, &result); err != nil {
 		slog.Debug("prompt response: parse stopReason", "error", err)
 		return ""
 	}
+	translate.CensusPromptResult(resp.Result, reflect.TypeFor[promptResult]())
 	return result.StopReason
 }
 

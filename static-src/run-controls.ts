@@ -53,16 +53,9 @@ function verbRank(name: string): number {
   return i < 0 ? order.length : i;
 }
 
-/** The sentence a completed retry is reported with, and the channel it belongs in. */
-export function retryOutcomeNotice(count: number): { level: "success" | "error"; text: string } {
-  if (count <= 0) {
-    return {
-      level: "error",
-      text: "Nothing to retry: the workflow engine reset no step of this run.",
-    };
-  }
-  return {
-    level: "success",
-    text: `Retrying ${String(count)} ${count === 1 ? "step" : "steps"}`,
-  };
+/** The sentence a completed retry is reported with. The server offers Retry only on a run with a
+ *  failed or stopped step, and the engine refuses a retry that would reset none, so `count` is at
+ *  least one. */
+export function retryOutcomeText(count: number): string {
+  return `Retrying ${String(count)} ${count === 1 ? "step" : "steps"}`;
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/workflow"
 )
 
 // allRunStatuses is KAS's WorkflowStatusSchema, exhaustively.
@@ -43,9 +44,12 @@ func TestAffordance_VerbsByStatus(t *testing.T) {
 func TestAffordance_ARetryableRunOffersRetryWhoeverLaunchedIt(t *testing.T) {
 	t.Parallel()
 	for _, status := range []string{"failed", "aborted"} {
-		t.Run(status, func(t *testing.T) {
-			{
-				got := affordanceOf(&runFacts{status: status})
+		// Unknown is a tree marotte could not read, where KAS's own refusal still reaches the reader.
+		for name, retry := range map[string]workflow.Retryable{
+			"a failed or stopped step": workflow.RetryableSome, "an unread tree": workflow.RetryableUnknown,
+		} {
+			t.Run(status+", "+name, func(t *testing.T) {
+				got := affordanceOf(&runFacts{status: status, retry: retry})
 				if !got.permits(verbRetry) {
 					t.Errorf("a %s run does not offer retry (%v); nothing else recovers this run, "+
 						"so withholding it leaves the run unreachable", status, got.Verbs)
@@ -53,6 +57,62 @@ func TestAffordance_ARetryableRunOffersRetryWhoeverLaunchedIt(t *testing.T) {
 				if sentence := got.refusal(verbRetry); sentence != "" {
 					t.Errorf("retry carries a refusal %q while also being offered", sentence)
 				}
+			})
+		}
+	}
+}
+
+// TestAffordance_RetryIsRefusedWhenNoStepFailed pins that a run KAS's whole-run retry would reset nothing in offers no
+// Retry and says why: KAS throws "has no failed or aborted nodes to retry" for it.
+func TestAffordance_RetryIsRefusedWhenNoStepFailed(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"failed", "aborted"} {
+		t.Run(status, func(t *testing.T) {
+			got := affordanceOf(&runFacts{status: status, retry: workflow.RetryableNone})
+			if len(got.Verbs) != 0 {
+				t.Errorf("verbs = %v, want none: KAS refuses every retry of this run", got.Verbs)
+			}
+			if got.Refused[verbRetry] != noRetryableStepRefusal {
+				t.Errorf("refused = %v, want retry refused with %q", got.Refused, noRetryableStepRefusal)
+			}
+		})
+	}
+}
+
+// TestHeadOf_ReadsRetryFromTheTree pins that the head carries the tree's retry fact, and that a tree of another shape
+// leaves it unknown without failing the head.
+func TestHeadOf_ReadsRetryFromTheTree(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		root string
+		want workflow.Retryable
+	}{
+		"a run that failed outside its steps": {
+			`{"nodeId":"wf_1","status":"running","children":[{"nodeId":"a","status":"running"},{"nodeId":"b","status":"pending"}]}`,
+			workflow.RetryableNone,
+		},
+		"a failed leaf": {
+			`{"nodeId":"wf_1","status":"running","children":[{"nodeId":"a","status":"failed"}]}`,
+			workflow.RetryableSome,
+		},
+		"no tree":                 {``, workflow.RetryableUnknown},
+		"a tree of another shape": {`{"status":7}`, workflow.RetryableUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			state := `"status":"failed","workflowName":"publish"`
+			if tc.root != "" {
+				state += `,"root":` + tc.root
+			}
+			head, err := headOf(json.RawMessage(`{"workflowId":"wf_1","state":{` + state + `}}`))
+			if err != nil {
+				t.Fatalf("headOf = %v, want the head read whatever the tree's shape", err)
+			}
+			if head.Retry != tc.want {
+				t.Errorf("head.Retry = %d, want %d", head.Retry, tc.want)
+			}
+			if head.Status != "failed" || head.WorkflowName != "publish" {
+				t.Errorf("head = %+v, want status failed and recipe publish", head)
 			}
 		})
 	}
@@ -138,9 +198,11 @@ func TestAffordance_EveryOfferedVerbHasARoute(t *testing.T) {
 func refusableVerb(verb string) bool {
 	for _, status := range allRunStatuses {
 		for _, pending := range []bool{true, false} {
-			aff := affordanceOf(&runFacts{status: status, pausePending: pending})
-			if aff.refusal(verb) != "" {
-				return true
+			for _, retry := range []workflow.Retryable{workflow.RetryableUnknown, workflow.RetryableNone, workflow.RetryableSome} {
+				aff := affordanceOf(&runFacts{status: status, pausePending: pending, retry: retry})
+				if aff.refusal(verb) != "" {
+					return true
+				}
 			}
 		}
 	}

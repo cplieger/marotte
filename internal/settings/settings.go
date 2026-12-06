@@ -21,6 +21,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/ownedfile"
 	"github.com/cplieger/marotte/internal/userjson"
 	"golang.org/x/sync/singleflight"
@@ -44,9 +45,13 @@ func parseObject(data []byte) (map[string]json.RawMessage, error) {
 	if len(data) > maxBytes {
 		return nil, fmt.Errorf("%w: over the %d-byte cap", errNotObject, maxBytes)
 	}
-	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(userjson.Body(data), &doc); err != nil {
+	body, err := userjson.Body(data)
+	if err != nil {
 		return nil, err
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("%w: %s", errNotObject, jsonfault.Reason(err))
 	}
 	if doc == nil {
 		return nil, fmt.Errorf("%w: a top-level null", errNotObject)

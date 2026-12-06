@@ -66,6 +66,15 @@ func startedBotRefusal(c *marotte.Chat, exists bool) error {
 	return BotDraftRefusal(c)
 }
 
+// readStartedBot is startedBotRefusal over chatID's record, 503 when it cannot be read.
+func readStartedBot(ctx context.Context, chats chatStore, chatID marotte.ChatID) (*marotte.Chat, error) {
+	c, found, err := chats.Lookup(ctx, chatID)
+	if err != nil {
+		return nil, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+	}
+	return c, startedBotRefusal(c, found)
+}
+
 // refuseBotDraft is BotDraftRefusal over chatID's record, 503 when it cannot be read; a missing one is left to the
 // caller's own path.
 func refuseBotDraft(ctx context.Context, chats chatStore, chatID marotte.ChatID) error {
@@ -159,8 +168,11 @@ func lockedBotSave(ctx context.Context, roles *botRoles, chatID marotte.ChatID, 
 		return botWrite{}, lockErr
 	}
 	defer unlock()
-	cur, ok := roles.chats.Get(ctx, chatID)
-	if !ok || cur.Bot == nil {
+	cur, found, readErr := roles.chats.Lookup(ctx, chatID)
+	if readErr != nil {
+		return botWrite{}, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, readErr))
+	}
+	if !found || cur.Bot == nil {
 		return botWrite{}, StatusErrorReason(http.StatusConflict, reasonBotNotFound, errBotNotFound)
 	}
 	if a := savedAnswer(cur.Bot, s); a != nil {
@@ -463,8 +475,8 @@ func cmdBotClearMemory(ctx context.Context, roles *botRoles, cmd *marotte.Client
 	if err := requireChatID(cmd); err != nil {
 		return nil, err
 	}
-	c, ok := roles.chats.Get(ctx, cmd.ChatID)
-	if err := startedBotRefusal(c, ok); err != nil {
+	c, err := readStartedBot(ctx, roles.chats, cmd.ChatID)
+	if err != nil {
 		return nil, err
 	}
 	if !c.Bot.Memory {

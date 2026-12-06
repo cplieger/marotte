@@ -78,7 +78,7 @@ beforeEach(() => {
 const cases: { what: string; run: () => Promise<unknown>; still: string; failed: string }[] = [
   {
     what: "a hook toggle",
-    run: () => setHookEnabled.dispatch({ id: "lint", enabled: true }),
+    run: () => setHookEnabled.dispatch({ id: "lint", entry: "e0", enabled: true }),
     still: "Still updating the hook; the list updates when it lands",
     failed: "Could not update hook: kiro-cli refused",
   },

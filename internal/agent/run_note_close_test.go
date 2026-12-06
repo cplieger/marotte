@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/workflow"
@@ -61,8 +60,8 @@ func TestRunNote_AfterAReopenLandsInTheReopenedChat(t *testing.T) {
 
 		h.runs.noteGradedStepEnd(t.Context(), &lease, workflow.PathKey(path), &refused)
 
-		if p := cs.Presence("c1"); p != chat.PresenceAbsent {
-			t.Errorf("the deleted chat's presence after the note = %v, want no record", p)
+		if !chatGone(t, cs, "c1") {
+			t.Errorf("the deleted chat has a record after the note, want none")
 		}
 		if entries, _ := cs.All(t.Context(), "c1"); len(entries) != 0 {
 			t.Errorf("the deleted chat holds %+v after the note, want nothing", entries)

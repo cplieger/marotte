@@ -8,7 +8,7 @@ import { apiAction, defineAction } from "./actions/index.js";
 import { signal, subscribe } from "@cplieger/reactive";
 import { absPath, onWorkspaceRoot, workspaceRoot } from "./workspace.js";
 import type { GitRepoStatus } from "./git-types.js";
-import { statusLetter } from "./git-types.js";
+import { pathsQuery, statusLetter } from "./git-types.js";
 
 interface StatusAllResponse {
   repos?: GitRepoStatus[] | null;
@@ -26,7 +26,7 @@ function scopeQuery(paths: readonly string[] | undefined): string {
   if (wanted.length === 0) {
     return "";
   }
-  return `?paths=${encodeURIComponent(wanted.join(","))}`;
+  return pathsQuery(wanted);
 }
 
 interface ScopeArgs {

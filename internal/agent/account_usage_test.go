@@ -40,6 +40,18 @@ func TestParseAccountUsage(t *testing.T) {
 		}
 	})
 
+	t.Run("KASUnknownIsEmpty", func(t *testing.T) {
+		u, err := parseAccountUsage(json.RawMessage(`{"success":true,"message":"Plan: Unknown",` +
+			`"data":{"planName":"Unknown","billingCycleReset":"Unknown","usageBreakdowns":[]}}`))
+		if err != nil {
+			t.Fatalf("parseAccountUsage: %v", err)
+		}
+		if u.PlanName != "" || u.BillingCycleReset != "" {
+			t.Errorf("PlanName = %q, BillingCycleReset = %q, want both empty so the popup omits them",
+				u.PlanName, u.BillingCycleReset)
+		}
+	})
+
 	t.Run("ManagedByAdmin", func(t *testing.T) {
 		u, err := parseAccountUsage(json.RawMessage(`{"success":true,"message":"Your plan is managed by admin"}`))
 		if err != nil {

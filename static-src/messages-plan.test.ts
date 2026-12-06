@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { buildPlanRow } from "./messages-plan.js";
+import { buildPlanRow, planElement, updatePlanElement } from "./messages-plan.js";
 import type { PlanEntry } from "./types.js";
 
 function entry(over: Partial<PlanEntry>): PlanEntry {
@@ -28,5 +28,39 @@ describe("buildPlanRow / updatePlanRow markup", () => {
     const row = buildPlanRow(entry({ content: "Y", status: "pending", priority: "low" }));
     expect(row.textContent).toBe("\u2b1c Y");
     expect(row.querySelector(".plan-hi")).toBeNull();
+  });
+});
+
+describe("plan card entries", () => {
+  const rows = (card: HTMLElement): string[] =>
+    [...card.querySelectorAll<HTMLElement>(".plan-entry")].map(
+      (r) => `${r.dataset["status"] ?? ""}:${r.textContent}`,
+    );
+
+  it("renders two entries that read the same as two rows, each with its own status", () => {
+    const card = planElement([
+      entry({ content: "Run the tests", status: "completed" }),
+      entry({ content: "Run the tests", status: "pending" }),
+    ]);
+    expect(rows(card)).toEqual(["completed:\u2705 Run the tests", "pending:\u2b1c Run the tests"]);
+  });
+
+  it("leaves no stale row when a plan with a repeated entry is replaced", () => {
+    const card = planElement([
+      entry({ content: "Run the tests", status: "completed" }),
+      entry({ content: "Run the tests", status: "pending" }),
+    ]);
+    updatePlanElement(card, [
+      entry({ content: "Run the tests", status: "completed" }),
+      entry({ content: "Run the tests", status: "completed" }),
+      entry({ content: "Ship it", status: "pending" }),
+    ]);
+    expect(rows(card)).toEqual([
+      "completed:\u2705 Run the tests",
+      "completed:\u2705 Run the tests",
+      "pending:\u2b1c Ship it",
+    ]);
+    updatePlanElement(card, [entry({ content: "Ship it", status: "in_progress" })]);
+    expect(rows(card)).toEqual(["in_progress:\ud83d\udd04 Ship it"]);
   });
 });

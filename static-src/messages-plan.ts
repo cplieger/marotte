@@ -2,6 +2,7 @@ import type { PlanEntry } from "./types.js";
 import { reconcile, type ReconcileSpec } from "./reconcile.js";
 import { el } from "@cplieger/reactive";
 import { CHROME_ATTR } from "./chrome-attr.js";
+import { occurrenceKeys } from "./turn-info-panel.js";
 
 /** Build the plan card shell and reconcile entries into it. */
 export function planElement(entries: readonly PlanEntry[]): HTMLDivElement {
@@ -26,16 +27,28 @@ export function updatePlanElement(el: HTMLDivElement, entries: readonly PlanEntr
   }
 }
 
-const planEntrySpec: ReconcileSpec<PlanEntry> = {
-  key: (e) => e.content,
-  mount: (e) => buildPlanRow(e),
-  update: (el, e) => {
-    updatePlanRow(el as HTMLDivElement, e);
+interface KeyedPlanEntry {
+  readonly entry: PlanEntry;
+  readonly key: string;
+}
+
+/** Row keys for a plan: an entry's content plus its occurrence, since a plan can list one step
+ *  twice. A status change keeps the key, so the row is updated in place. */
+export function keyedPlanEntries(entries: readonly PlanEntry[]): KeyedPlanEntry[] {
+  const keys = occurrenceKeys(entries.map((e) => e.content));
+  return entries.map((entry, i) => ({ entry, key: keys[i] ?? entry.content }));
+}
+
+const planEntrySpec: ReconcileSpec<KeyedPlanEntry> = {
+  key: (k) => k.key,
+  mount: (k) => buildPlanRow(k.entry),
+  update: (el, k) => {
+    updatePlanRow(el as HTMLDivElement, k.entry);
   },
 };
 
 function reconcilePlanEntries(list: HTMLDivElement, entries: readonly PlanEntry[]): void {
-  reconcile(list, entries, planEntrySpec);
+  reconcile(list, keyedPlanEntries(entries), planEntrySpec);
 }
 
 export function buildPlanRow(e: PlanEntry): HTMLDivElement {

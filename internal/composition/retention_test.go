@@ -196,3 +196,20 @@ func TestRunRetention_AnInvalidValueWarnsOncePerValue(t *testing.T) {
 		t.Errorf("logged %q %d times, want 3 (null, null again after a valid 7, then 106752); messages: %v", msg, n, rec.Messages())
 	}
 }
+
+// A hand-edited day count whose nanosecond duration overflows int64 must not wrap into a past purge deadline: both
+// purges stand down.
+func TestRetention_AnUnrepresentableDayCountPurgesNothing(t *testing.T) {
+	for _, days := range []string{"106752", "9223372036854775807"} {
+		t.Run(days, func(t *testing.T) {
+			dir := t.TempDir()
+			writeConfig(t, filepath.Join(dir, settings.Filename), `{"chat_retention_days":`+days+`}`)
+			if got := runRetention(t.Context(), dir); got != (agent.RunRetention{}) {
+				t.Errorf("runRetention(%s days) = %+v, want purging off", days, got)
+			}
+			if got := chatRetention(t.Context(), dir); got != 0 {
+				t.Errorf("chatRetention(%s days) = %v, want 0 (purge nothing)", days, got)
+			}
+		})
+	}
+}

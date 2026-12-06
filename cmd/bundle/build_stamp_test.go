@@ -46,8 +46,8 @@ func bundledStamp(t *testing.T, dir string) string {
 	if err := cleanOutputs(); err != nil {
 		t.Fatalf("cleanOutputs() = %v", err)
 	}
-	if _, err := bundleScripts(); err != nil {
-		t.Fatalf("bundleScripts() = %v", err)
+	if _, err := bundleScripts(themeColors{}); err != nil {
+		t.Fatalf("bundleScripts(themeColors{}) = %v", err)
 	}
 	stamp, err := buildstamp.Read(os.DirFS(filepath.Join(dir, outDir)))
 	if err != nil {

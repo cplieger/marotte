@@ -1,7 +1,6 @@
 package forges
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"slices"
@@ -164,8 +163,7 @@ func (h *HTTPHandler) handlePRCollection(w http.ResponseWriter, r *http.Request,
 		httpserver.WriteJSON(w, page)
 	case http.MethodPost:
 		var params createPRBody
-		httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
-		if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
+		if err := httpserver.DecodeJSONInto(w, r, &params, httpserver.MaxJSONBody); err != nil {
 			httpreply.BadRequest(w, "invalid json")
 			return
 		}
@@ -273,8 +271,7 @@ func (h *HTTPHandler) handleMerge(w http.ResponseWriter, r *http.Request, rh *re
 // spelling and whether the repository needs one named are the library's to check.
 func mergeRequestOf(w http.ResponseWriter, r *http.Request) (forgeapi.MergeRequest, bool) {
 	var body mergeBody
-	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
 		writeMergeRefusal(w, http.StatusBadRequest, codeMergeInvalid,
 			"the body must be {intent, strategy?, head_sha, auto?, delete_branch?}")
 		return forgeapi.MergeRequest{}, false
@@ -379,8 +376,7 @@ func (h *HTTPHandler) handleIssueCollection(w http.ResponseWriter, r *http.Reque
 		httpserver.WriteJSON(w, issueListWire(&page))
 	case http.MethodPost:
 		var params createIssueBody
-		httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
-		if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
+		if err := httpserver.DecodeJSONInto(w, r, &params, httpserver.MaxJSONBody); err != nil {
 			httpreply.BadRequest(w, "invalid json")
 			return
 		}
@@ -478,8 +474,7 @@ type createReleaseBody struct {
 
 func (h *HTTPHandler) createRelease(w http.ResponseWriter, r *http.Request, rh *readHandle, rel forgeapi.Releases, ref forgeapi.RepoRef) {
 	var params createReleaseBody
-	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
-	if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, &params, httpserver.MaxJSONBody); err != nil {
 		httpreply.BadRequest(w, "invalid json")
 		return
 	}

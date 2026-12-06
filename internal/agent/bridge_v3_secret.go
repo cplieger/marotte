@@ -1,18 +1,21 @@
 // `_kiro/secret/{get,store,delete}`, answered from internal/secretstore. KAS keeps MCP OAuth
 // results only in memory and asks the client to hold them, gated on
 // `_meta.kiro.secretStorage`, declared only when a store exists: KAS rethrows a store failure
-// into MCP connect. Values are never logged; log lines carry the key, KAS's digest of the
-// server config, which names no credential. One store serves the engine's every session
-// because KAS's key namespace is global.
+// into MCP connect. The store reports each server's sign-in transitions (internal/secretstore);
+// these handlers report only bad params and failures, both naming the key, KAS's digest of the
+// server config, never a value. One store serves the engine's every session because KAS's key
+// namespace is global.
 
 package agent
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/secretstore"
 )
 
@@ -30,12 +33,13 @@ func openSecretStore(configDir string) *secretstore.Store {
 	return s
 }
 
-// IdentityProviderSessionReset is what deletes every stored organization session, nil without a secret store.
-func (rt *Runtime) IdentityProviderSessionReset() func(context.Context) error {
+// IdentityProviderChange is what fences every stored organization session for a provider change, nil without a secret
+// store.
+func (rt *Runtime) IdentityProviderChange() func() mcp.GrantChange {
 	if rt.inbound.secrets == nil {
 		return nil
 	}
-	return rt.inbound.secrets.ForgetIdentityProviderSessions
+	return func() mcp.GrantChange { return rt.inbound.secrets.BeginIdentityProviderChange() }
 }
 
 // secretKeyParams is the shape of a get/delete request: `{key}`.
@@ -54,18 +58,24 @@ type secretGetBody struct {
 	Value *string `json:"value"`
 }
 
-// Synchronous: KAS can store and immediately get on the connect path.
+// Synchronous: KAS can store and immediately get on the connect path. The store answers for origin's engine
+// generation only, since a request can be handled after the next generation began; an origin naming none (a test's
+// bare responder) asks as generation 0, which the engine owner never starts.
 func (in *inbound) handleKiroSecretRequest(ctx context.Context, chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse) bool {
+	var gen uint64
+	if g, ok := origin.(generationOrigin); ok {
+		gen = g.Generation()
+	}
 	switch msg.Method {
 	case methodKiroSecretGet:
-		in.respondBridge(ctx, chatID, origin, msg, secretGetResult(in.secrets, msg.Params), nil)
+		in.respondBridge(ctx, chatID, origin, msg, secretGetResult(in.secrets, gen, msg.Params), nil)
 		return true
 	case methodKiroSecretStore:
-		result, err := secretStoreResult(ctx, in.secrets, msg.Params)
+		result, err := secretStoreResult(ctx, in.secrets, gen, msg.Params)
 		in.respondBridge(ctx, chatID, origin, msg, result, err)
 		return true
 	case methodKiroSecretDelete:
-		result, err := secretDeleteResult(ctx, in.secrets, msg.Params)
+		result, err := secretDeleteResult(ctx, in.secrets, gen, msg.Params)
 		in.respondBridge(ctx, chatID, origin, msg, result, err)
 		return true
 	default:
@@ -74,12 +84,12 @@ func (in *inbound) handleKiroSecretRequest(ctx context.Context, chatID marotte.C
 }
 
 // A miss and a nil store both answer null, never an error.
-func secretGetResult(store *secretstore.Store, params json.RawMessage) secretGetBody {
+func secretGetResult(store *secretstore.Store, gen uint64, params json.RawMessage) secretGetBody {
 	p := decodeSecretKey(params)
 	if store == nil || p.Key == "" {
 		return secretGetBody{}
 	}
-	v, ok := store.Get(p.Key)
+	v, ok := store.Get(gen, p.Key)
 	if !ok {
 		return secretGetBody{}
 	}
@@ -88,7 +98,7 @@ func secretGetResult(store *secretstore.Store, params json.RawMessage) secretGet
 
 // secretStoreResult answers `_kiro/secret/store` with `{}`, or an error: KAS rethrows it into
 // MCP connect, so a full disk surfaces instead of an empty read-back.
-func secretStoreResult(ctx context.Context, store *secretstore.Store, params json.RawMessage) (map[string]any, error) {
+func secretStoreResult(ctx context.Context, store *secretstore.Store, gen uint64, params json.RawMessage) (map[string]any, error) {
 	var p secretStoreParams
 	if params != nil {
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -104,17 +114,16 @@ func secretStoreResult(ctx context.Context, store *secretstore.Store, params jso
 		slog.Warn("v3 secret store: no store configured, credential not persisted", "key", p.Key)
 		return nil, &marotte.RPCError{Code: -32603, Message: "secret/store: no credential store configured"}
 	}
-	if err := store.Set(ctx, p.Key, p.Value); err != nil {
+	if err := store.Set(ctx, gen, p.Key, p.Value); err != nil {
 		// Key only: the value is a secret.
-		slog.Error("v3 secret store: persist failed", "key", p.Key, "error", err)
+		logSecretWriteFailure("v3 secret store: persist failed", p.Key, err)
 		return nil, &marotte.RPCError{Code: -32603, Message: "secret/store: " + err.Error()}
 	}
-	slog.Debug("v3 secret store: persisted", "key", p.Key)
 	return map[string]any{}, nil
 }
 
 // secretDeleteResult answers `_kiro/secret/delete` with `{}`, or an error KAS rethrows. An absent key succeeds.
-func secretDeleteResult(ctx context.Context, store *secretstore.Store, params json.RawMessage) (map[string]any, error) {
+func secretDeleteResult(ctx context.Context, store *secretstore.Store, gen uint64, params json.RawMessage) (map[string]any, error) {
 	p := decodeSecretKey(params)
 	if p.Key == "" {
 		return nil, &marotte.RPCError{Code: -32602, Message: "secret/delete: key is required"}
@@ -123,11 +132,21 @@ func secretDeleteResult(ctx context.Context, store *secretstore.Store, params js
 		// Nothing was stored, so the key is already absent.
 		return map[string]any{}, nil
 	}
-	if err := store.Delete(ctx, p.Key); err != nil {
-		slog.Error("v3 secret delete: persist failed", "key", p.Key, "error", err)
+	if err := store.Delete(ctx, gen, p.Key); err != nil {
+		logSecretWriteFailure("v3 secret delete: persist failed", p.Key, err)
 		return nil, &marotte.RPCError{Code: -32603, Message: "secret/delete: " + err.Error()}
 	}
 	return map[string]any{}, nil
+}
+
+// logSecretWriteFailure reports a failed write at Error, an ended generation's refused one at Debug: its engine is
+// gone and reads no answer.
+func logSecretWriteFailure(msg, key string, err error) {
+	if errors.Is(err, secretstore.ErrEndedGeneration) {
+		slog.Debug("v3 secret: an ended engine generation's write refused", "key", key)
+		return
+	}
+	slog.Error(msg, "key", key, "error", err)
 }
 
 func decodeSecretKey(params json.RawMessage) secretKeyParams {

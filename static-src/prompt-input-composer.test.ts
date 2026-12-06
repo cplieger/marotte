@@ -50,7 +50,7 @@ function promptTurn(id: string, n: number, text: string): [string, TurnState] {
   const payload: EntryTurnOpen = {
     source: "prompt",
     n,
-    prompt: { id: `m-${turnID}`, text },
+    prompt: { id: `m-${turnID}`, text, typed: true },
   };
   const open: Entry = {
     id: `${turnID}-open`,
@@ -82,7 +82,6 @@ function makeSession(id: string, prompts: string[]): Session {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     turns,
     turn_order: order,

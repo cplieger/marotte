@@ -69,14 +69,16 @@ type runRevision struct {
 	ends   map[string]marotte.RunStepEnd
 	starts map[string]marotte.RunStepStart
 	// kas is KAS's record of the steps in the held read, which an interrupted step end is weighed against.
-	kas    map[string]workflow.StepRecord
-	turns  turnsRead
-	served json.RawMessage
-	head   []workflow.Member
-	ring   []revChange
-	glance glanceCache
-	rev    uint64
-	mu     sync.Mutex
+	kas   map[string]workflow.StepRecord
+	turns turnsRead
+	// factsErr is why the last fresh read could not read the run log's step facts (revSnapshot.factsErr).
+	factsErr error
+	served   json.RawMessage
+	head     []workflow.Member
+	ring     []revChange
+	glance   glanceCache
+	rev      uint64
+	mu       sync.Mutex
 }
 
 // revSnapshot is what a whole read serves of a revision: the read as served, and the extras
@@ -84,9 +86,12 @@ type runRevision struct {
 type revSnapshot struct {
 	ends   map[string]marotte.RunStepEnd
 	starts map[string]marotte.RunStepStart
-	served json.RawMessage
-	rev    uint64
-	ok     bool
+	// factsErr is why the last fresh read could not read the run log's step facts: ends and starts are not
+	// the log's, so no reply may serve them.
+	factsErr error
+	served   json.RawMessage
+	rev      uint64
+	ok       bool
 }
 
 // freshRead is one inspect read as refreshCell made it, with the run log's turn count taken
@@ -144,7 +149,7 @@ func (rs *Runs) revise(ctx context.Context, c *askCell, fresh *freshRead) revSna
 	next := map[revSlot][]byte{}
 	readSlots(next, &ix)
 	kas := kasSteps(fresh.in)
-	ends, starts := rs.revisedExtras(ctx, c.workflowID, kas, rv)
+	ends, starts, factsErr := rs.revisedExtras(ctx, c.workflowID, kas, rv)
 	extraSlots(next, ends, starts)
 	if since := rs.silentSince(c.workflowID); !since.IsZero() {
 		next[revSlot{kind: slotSilence}] = []byte(since.UTC().Format(time.RFC3339Nano))
@@ -152,7 +157,7 @@ func (rs *Runs) revise(ctx context.Context, c *askCell, fresh *freshRead) revSna
 	first := rv.rev == 0
 	changed := changedSlots(rv.values, next, rv.nodes, ix.Nodes)
 	rv.values, rv.nodes, rv.head, rv.ends, rv.starts = next, ix.Nodes, ix.Head, ends, starts
-	rv.served, rv.turns, rv.kas = served, fresh.turns, kas
+	rv.served, rv.turns, rv.kas, rv.factsErr = served, fresh.turns, kas, factsErr
 	if first || len(changed) > 0 {
 		rs.publishRevLocked(ctx, c, changed, first)
 	}
@@ -240,7 +245,7 @@ func (rs *Runs) publishRevLocked(ctx context.Context, c *askCell, changed []revS
 // resetLocked drops every revision: an answer from the held read then reads whole.
 func (rv *runRevision) resetLocked() {
 	rv.values, rv.nodes, rv.ends, rv.starts, rv.served, rv.head, rv.ring = nil, nil, nil, nil, nil, nil, nil
-	rv.turns, rv.rev, rv.glance, rv.kas = turnsRead{}, 0, glanceCache{}, nil
+	rv.turns, rv.rev, rv.glance, rv.kas, rv.factsErr = turnsRead{}, 0, glanceCache{}, nil, nil
 }
 
 func (c *askCell) heldInspect() workflow.Inspect {
@@ -256,27 +261,28 @@ func (c *askCell) isEnded() bool {
 }
 
 // revisedExtras reads the run log's step ends and starts against a fresh read's kas, recording
-// the grades due under it; a failed read keeps the revision's own.
+// the grades due under it; a failed read keeps the revision's own and answers why, so the revision
+// keeps its slots (no client sees a removal) while no whole read serves them (revSnapshot.factsErr).
 func (rs *Runs) revisedExtras(ctx context.Context, workflowID string, kas map[string]workflow.StepRecord, rv *runRevision) (
-	ends map[string]marotte.RunStepEnd, starts map[string]marotte.RunStepStart,
+	ends map[string]marotte.RunStepEnd, starts map[string]marotte.RunStepStart, err error,
 ) {
 	if rs.log == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	ends, starts = rv.ends, rv.starts
-	if e, err := rs.stepEnds(ctx, workflowID, kas); err == nil {
+	e, eErr := rs.stepEnds(ctx, workflowID, kas)
+	if eErr == nil {
 		ends = e
-	} else {
-		slog.Warn("run revision: the run log's step ends could not be read", "workflow_id", logsafe.Field(workflowID),
-			"error", err)
 	}
-	if s, err := rs.log.stepStarts(ctx, workflowID); err == nil {
+	s, sErr := rs.log.stepStarts(ctx, workflowID)
+	if sErr == nil {
 		starts = s
-	} else {
-		slog.Warn("run revision: the run log's step starts could not be read", "workflow_id", logsafe.Field(workflowID),
+	}
+	if err = errors.Join(eErr, sErr); err != nil {
+		slog.Warn("run revision: the run log's step facts could not be read", "workflow_id", logsafe.Field(workflowID),
 			"error", err)
 	}
-	return ends, starts
+	return ends, starts, err
 }
 
 func readSlots(into map[revSlot][]byte, ix *workflow.ReadIndex) {
@@ -340,7 +346,8 @@ func changedSlots(was, now map[revSlot][]byte, wasNodes, nowNodes map[string]wor
 // snapshotLocked copies the step rows, which reviseStep changes in place after the lock is let go.
 func (rv *runRevision) snapshotLocked() revSnapshot {
 	return revSnapshot{
-		ends: maps.Clone(rv.ends), starts: maps.Clone(rv.starts), served: rv.served, rev: rv.rev, ok: rv.rev != 0,
+		ends: maps.Clone(rv.ends), starts: maps.Clone(rv.starts), factsErr: rv.factsErr, served: rv.served, rev: rv.rev,
+		ok: rv.rev != 0,
 	}
 }
 
@@ -543,7 +550,8 @@ func (rs *Runs) heldExtras(c *askCell, rv *runRevision) *runExtras {
 	asks, reachable := c.last.Asks, c.last.Reachable
 	rs.asks.mu.Unlock()
 	pending := -1
-	if in := c.heldInspect(); in.OK {
+	in := c.heldInspect()
+	if in.OK {
 		pending = in.Pending
 	}
 	x := &runExtras{
@@ -554,6 +562,10 @@ func (rs *Runs) heldExtras(c *askCell, rv *runRevision) *runExtras {
 	}
 	x.silentSince = rs.silentSince(id)
 	head, err := headOf(rv.headDocLocked(id))
+	if in.OK {
+		// The head doc leaves the tree out (headBulk), so the held read's tree, judged at decode, decides Retry.
+		head.Retry = in.Retry
+	}
 	if err == nil && head.Status != "" {
 		ctl := rs.controls(id, &head)
 		x.controls = &ctl
@@ -607,7 +619,8 @@ func (rs *Runs) unheldHeader(ctx context.Context, workflowID string) (json.RawMe
 	}
 	rv := runRevision{head: ix.Head, turns: turns}
 	doc := rv.headDocLocked(workflowID)
-	head, err := headOf(doc)
+	// The whole reply, since the head doc leaves out the tree Retry is decided from.
+	head, err := headOf(raw)
 	if err != nil {
 		return nil, err
 	}

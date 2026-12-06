@@ -36,7 +36,7 @@ func notifyingDir(t *testing.T) (h *Handler, log *changeLog, dir, prefix string)
 	t.Helper()
 	dir = t.TempDir()
 	log = &changeLog{}
-	h, err := New(Sensitive{}, []string{dir}, WithChangeNotify(log.notify))
+	h, err := New(Sensitive{}, testRoots(dir), WithChangeNotify(log.notify))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestChange_NotifiesUnderAContextTheRequestCannotCancel(t *testing.T) {
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "a.txt"), "A")
 	var notifyErr error
-	h, err := New(Sensitive{}, []string{dir}, WithChangeNotify(func(ctx context.Context, _ Change) { notifyErr = ctx.Err() }))
+	h, err := New(Sensitive{}, testRoots(dir), WithChangeNotify(func(ctx context.Context, _ Change) { notifyErr = ctx.Err() }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestRename_RefusesADestinationOpenInAnEditorTab(t *testing.T) {
 	log := &changeLog{}
 	var asked []string
 	held := func(p string) bool { asked = append(asked, p); return p == dir+"/b.txt" }
-	h, err := New(Sensitive{}, []string{dir}, WithChangeNotify(log.notify), WithOpenInEditor(held))
+	h, err := New(Sensitive{}, testRoots(dir), WithChangeNotify(log.notify), WithOpenInEditor(held))
 	if err != nil {
 		t.Fatal(err)
 	}

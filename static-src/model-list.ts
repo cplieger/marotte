@@ -38,9 +38,28 @@ export function getCachedModels(): ModelInfo[] {
   return models;
 }
 
-export function setCatalogModels(next: ModelInfo[]): void {
-  models = next;
+/** The `catalog` stamp the list came with, epoch and version, "" when none. It moves when the account's served
+ *  models do, hidden ones included, so a verdict judged on hidden models knows to ask again when the list alone does
+ *  not move. */
+let modelsVersion = "";
+
+/** Adopts `next` with each model id once, at its first entry: a grouped template can list a model
+ *  twice, and every picker keys its rows by model id. */
+export function setCatalogModels(next: ModelInfo[], version = ""): void {
+  const seen = new Set<string>();
+  models = next.filter((m) => {
+    if (seen.has(m.model_id)) {
+      return false;
+    }
+    seen.add(m.model_id);
+    return true;
+  });
+  modelsVersion = version;
   bump();
+}
+
+export function getCatalogModelsVersion(): string {
+  return modelsVersion;
 }
 
 export function setCatalogPhase(next: CatalogPhase): void {

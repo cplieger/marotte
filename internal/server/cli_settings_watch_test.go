@@ -1,11 +1,15 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/marotte"
 )
 
 // settingsFiles are the two cli.json files kiro-cli reads: the global one under KIRO_HOME and
@@ -253,4 +257,49 @@ func TestKiroSettingsWatch_ALiveWatchNeverExpires(t *testing.T) {
 	if f.listCount() != 2 {
 		t.Errorf("settings list ran %d times past the expiry after the watch stopped, want 2", f.listCount())
 	}
+}
+
+// watchEngine counts settings_updated events; the watch publishes from its own goroutine.
+type watchEngine struct {
+	*fakeEngine
+	mu        sync.Mutex
+	announced int
+}
+
+func (e *watchEngine) Broadcast(_ context.Context, evt marotte.ServerEvent) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if evt.Type == marotte.EventSettingsUpdated {
+		e.announced++
+	}
+}
+
+func (e *watchEngine) announcements() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.announced
+}
+
+// An edit made outside marotte (the TUI, an editor) announces the effective settings, so an open Settings page and
+// an unstarted chat reread what it changed, the model and effort defaults included.
+func TestKiroSettingsWatch_AnExternalEditAnnouncesTheSettings(t *testing.T) {
+	f := &kiroSettingsStore{}
+	s, files := watchedSettingsServer(t, f)
+	eng := &watchEngine{fakeEngine: &fakeEngine{}}
+	s.agent, s.configDir = eng, t.TempDir()
+	writeSettingsFile(t, files.global, `{}`)
+	startSettingsWatch(t, s)
+	before := eng.announcements()
+
+	f.put("chat.enableKnowledge", "false")
+	saveAtomically(t, files.global, `{"chat.enableKnowledge":false}`)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for eng.announcements() == before {
+		if time.Now().After(deadline) {
+			t.Fatal("no settings_updated 5 s after cli.json changed")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	readUntil(t, s, "chat.enableKnowledge", "false")
 }

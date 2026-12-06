@@ -172,6 +172,9 @@ type Store struct {
 	end context.CancelFunc
 	// rendered is written on the write turn and read without it, so RenderedWaitForReady never queues behind a render.
 	rendered atomic.Pointer[renderedWait]
+	// kasRefused is the last KAS file state readKASDoc refused, nil after a clean read. Written on the write
+	// turn and read without it, so GET /api/mcp never queues behind a render.
+	kasRefused atomic.Pointer[kasRefusal]
 	// writeTurn is the store's one writer slot, taken before mu: every change to servers and every write of either
 	// file holds it, so a holder reads servers without mu. A channel because a turn awaited under a context must be
 	// abandonable, which sync.Mutex.Lock is not.
@@ -181,26 +184,31 @@ type Store struct {
 	// write rather than captured at construction, because the user changes it
 	// while the store is alive.
 	waitForReady func(context.Context) (waitForReady, readable bool)
-	// held names the KAS mcpServers keys the unreadable record entries may own (renderServersKey).
-	// It and orphanCheck are written by load and on the write turn (holdOrphans), and read only on
-	// it or before New returns, so without mu.
-	held map[string]bool
+	// held maps the KAS mcpServers keys the unreadable record entries may own (renderServersKey) to
+	// the indexes in unreadable of every entry under that key, none for a key held for an entry whose
+	// name does not read (holdOrphans). It, unreadableAt and orphanCheck are written by load and on
+	// the write turn, and read only on it or before New returns, so without mu.
+	held map[string][]int
+	// unreadableAt is each unreadable entry's one-based position in the record as it is on disk:
+	// a landed persist writes them after the servers, so it moves them (persist).
+	unreadableAt []int
 	// orphanCheck is non-nil while an unreadable entry whose name does not read waits for the
 	// first readable KAS file (holdOrphans): the nameKey of every server load read.
 	orphanCheck map[string]bool
 	// identityProvider is the configured organization provider, nil when none. It and heldIdentityProvider change
 	// only on the write turn under mu.
 	identityProvider *IdentityProvider
-	// forgetIdentityProviderSessions deletes every stored organization session; nil leaves them.
-	forgetIdentityProviderSessions func(context.Context) error
+	// beginIdentityProviderChange fences every stored organization session for a provider change; nil leaves them.
+	beginIdentityProviderChange func() GrantChange
+	// signOutIdentityProvider ends the running engine's organization session; nil when there is none to end.
+	signOutIdentityProvider func(context.Context) error
 	// identityProviderStatus answers the organization sign-in's live status; nil serves a zero one.
 	identityProviderStatus IdentityProviderStatusFunc
 	path                   string
 	kasPath                string
-	// kasRefused keys the last KAS file state readKASDoc refused, so a retry over it is not
-	// reported again; written on the write turn.
-	kasRefused string
-	servers    []*Server
+	// envProbe answers how kiro-cli's environment holds a ${NAME} reference; nil reads every one resolved.
+	envProbe EnvProbe
+	servers  []*Server
 	// unreadable are the record's entries load could not decode, which persist writes back. Set
 	// before New returns and never changed, so read without mu.
 	unreadable []json.RawMessage
@@ -210,6 +218,9 @@ type Store struct {
 	callbacks            sync.WaitGroup
 	// mu guards servers and onChange; a writer of servers holds it only alongside the turn.
 	mu sync.RWMutex
+	// recordOversized is set by load when mcp.json is over recordMaxBytes: no write touches it or KAS's file, which
+	// still serves the servers it holds. Set before New returns and never changed, so read without mu.
+	recordOversized bool
 }
 
 // renderedWait is the wait value KAS's config file holds; known is false while no write has landed.
@@ -268,6 +279,12 @@ func WithWaitForReady(fn func(context.Context) (waitForReady, readable bool)) Op
 	return func(s *Store) { s.waitForReady = fn }
 }
 
+// WithEnvProbe supplies the answer for each ${NAME} reference a server's values hold, which the served
+// view reports as unresolved_refs. Unwired, every reference reads resolved.
+func WithEnvProbe(probe EnvProbe) Option {
+	return func(s *Store) { s.envProbe = probe }
+}
+
 // renderPolicy runs on the write turn, or before New returns.
 func (s *Store) renderPolicy(ctx context.Context) (policy kasRenderPolicy, readable bool) {
 	if s.waitForReady == nil {
@@ -314,11 +331,28 @@ func (s *Store) SetOnChange(fn func(context.Context)) {
 	s.mu.Unlock()
 }
 
-// SetIdentityProviderSessionReset installs what deletes every stored organization session, run after a save
-// that changes the provider's issuer or client id or removes it: KAS can never read such a session again.
-func (s *Store) SetIdentityProviderSessionReset(fn func(context.Context) error) {
+// GrantChange is the stored organization sign-in fenced for a provider change: no grant is read or stored until End,
+// and DeleteSessions deletes it (secretstore.IdentityProviderChange).
+type GrantChange interface {
+	DeleteSessions(ctx context.Context) error
+	End()
+}
+
+// SetIdentityProviderChange installs what fences and deletes every stored organization session, run before a save
+// that moves the grant recipient (sameGrantRecipient) or removes the provider, so no grant reaches a recipient it was
+// not issued for.
+func (s *Store) SetIdentityProviderChange(fn func() GrantChange) {
 	s.mu.Lock()
-	s.forgetIdentityProviderSessions = fn
+	s.beginIdentityProviderChange = fn
+	s.mu.Unlock()
+}
+
+// SetIdentityProviderSignOut installs what ends the running engine's organization session, run while the stored one
+// is fenced and before it is deleted and a provider change is written: KAS keeps a live session across an in-place reload, and an
+// endpoint-only edit would hand its token to the new endpoint.
+func (s *Store) SetIdentityProviderSignOut(fn func(context.Context) error) {
+	s.mu.Lock()
+	s.signOutIdentityProvider = fn
 	s.mu.Unlock()
 }
 

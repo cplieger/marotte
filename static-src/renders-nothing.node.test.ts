@@ -17,6 +17,7 @@ const KIND_SET: Record<EntryKind, true> = {
   thinking: true,
   tool_call: true,
   tool_result: true,
+  tool_ran: true,
   steer: true,
   steer_ack: true,
   steer_delivered: true,

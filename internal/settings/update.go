@@ -219,8 +219,8 @@ func validateEngineHeapMiB(raw json.RawMessage, nodeOptions string, limit func()
 		return fmt.Errorf("%s must be 0 (kiro-cli's default) or from %d to %d MiB", KeyEngineHeapMiB, minEngineHeapMiB, upper)
 	}
 	if _, err := nodeopts.WithHeapLimit(nodeOptions, n); err != nil {
-		return fmt.Errorf("marotte's NODE_OPTIONS environment variable is malformed (%w), so the memory limit cannot be applied. "+
-			"Fix the variable, or keep the limit at its default", err)
+		return fmt.Errorf("marotte's NODE_OPTIONS environment variable is malformed (%w), so the memory limit cannot be applied "+
+			"and kiro-cli cannot start. Fix the variable", err)
 	}
 	return nil
 }

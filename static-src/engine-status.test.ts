@@ -61,6 +61,7 @@ function status(over: Partial<EngineStatus> = {}): EngineStatus {
     state: "ready",
     busy: { turns: [], runs: [] },
     restart: { pending: false, reasons: [], config_unreadable: false },
+    unavailable: false,
     ...over,
   };
 }
@@ -155,7 +156,7 @@ describe("engine banner", () => {
   });
 
   for (const state of ["restarting", "down"] as const) {
-    it(`says the engine is restarting, with no button, while ${state}`, () => {
+    it(`says the engine is restarting, with no button, while ${state} with no last exit`, () => {
       adoptEngineStatus(
         status({
           state,
@@ -171,6 +172,92 @@ describe("engine banner", () => {
       expect(mockedClear.mock.calls.flatMap((c) => c[1])).toContain("engine_restart_pending");
     });
   }
+
+  const at = "2026-10-16T00:00:00Z";
+  it.each([
+    [
+      "no_space",
+      "A disk the agent engine writes to is full (no space left on device). Free space, then choose Restart now in Settings.",
+    ],
+    [
+      "task_limit",
+      "The container refused the agent engine a new process or thread, usually a pids limit. Raise or remove the limit, then choose Restart now in Settings.",
+    ],
+    [
+      "js_heap_oom",
+      "The agent engine ran out of JavaScript memory. Raise Agent engine memory limit in Settings.",
+    ],
+  ])("names a down engine's %s cause and its remedy", (cause, want) => {
+    adoptEngineStatus(
+      status({ state: "down", last_exit: { at, reason: "crash", exit: "exit_code=1", cause } }),
+    );
+    const [, code, message] = mockedShow.mock.calls[0]!;
+    expect(code).toBe("engine_down");
+    expect(message).toBe(want);
+  });
+
+  it("words a failed start's exit status and its unworded cause", () => {
+    adoptEngineStatus(
+      status({
+        state: "down",
+        last_exit: {
+          at,
+          reason: "initialize_failed",
+          exit: "exit_code=1",
+          cause: "relay_write_timeout",
+        },
+      }),
+    );
+    expect(mockedShow.mock.calls[0]![2]).toBe(
+      "The agent engine could not start (exit code 1). kiro-cli timed out writing to it.",
+    );
+  });
+
+  it("words a failed start with no cause by its exit status", () => {
+    adoptEngineStatus(
+      status({
+        state: "down",
+        last_exit: { at, reason: "initialize_failed", exit: "exit_code=2" },
+      }),
+    );
+    expect(mockedShow.mock.calls[0]![2]).toBe("The agent engine could not start (exit code 2).");
+  });
+
+  it("words a failed start's exit status before its known cause's remedy", () => {
+    adoptEngineStatus(
+      status({
+        state: "down",
+        last_exit: { at, reason: "initialize_failed", exit: "exit_code=2", cause: "no_space" },
+      }),
+    );
+    expect(mockedShow.mock.calls[0]![2]).toBe(
+      "The agent engine could not start (exit code 2). A disk the agent engine writes to is full (no space left on device). Free space, then choose Restart now in Settings.",
+    );
+  });
+
+  it("words a crash with a cause it does not know as restarting", () => {
+    adoptEngineStatus(
+      status({
+        state: "down",
+        last_exit: {
+          at,
+          reason: "crash",
+          exit: "signal=killed",
+          cause: "relay_write_timeout",
+        },
+      }),
+    );
+    expect(mockedShow.mock.calls[0]![2]).toBe("The agent engine is restarting.");
+  });
+
+  it("says kiro-cli is missing, never restarting, for an unavailable runtime", () => {
+    adoptEngineStatus(status({ state: "down", unavailable: true }));
+    const [, code, message] = mockedShow.mock.calls[0]!;
+    expect(code).toBe("engine_down");
+    expect(message).toBe(
+      "kiro-cli is not installed or could not be found, so the agent engine cannot start. /healthz says why.",
+    );
+  });
 
   it("clears the restarting banner once the engine is ready again", () => {
     adoptEngineStatus(status());
@@ -389,6 +476,7 @@ describe("restart reasons", () => {
     expect(reasonRow("high_throughput_optimizations")?.controlID).toBe("flag-high-throughput");
     expect(reasonRow("account_switch"), "the account has no Settings row").toBeNull();
     expect(reasonRow("kiro_cli_version")).toBeNull();
+    expect(reasonRow("sign_out"), "the sign-out has no Settings row").toBeNull();
     // An inherited name must not read as a row.
     expect(reasonRow("constructor")).toBeNull();
   });
@@ -422,6 +510,13 @@ describe("restart reasons", () => {
   it("render an account switch as the account sentence alone", () => {
     expect(restartPendingText(["account_switch"])).toBe(
       "The new Kiro account applies after the agent engine restarts. It restarts by itself when nothing is running.",
+    );
+  });
+
+  it("render a sign-out as the sign-out sentence alone", () => {
+    expect(restartPendingText(["sign_out"])).toBe(
+      "The sign-out applies after the agent engine restarts: until then a reply that is running can still use the " +
+        "account. It restarts by itself when nothing is running.",
     );
   });
 

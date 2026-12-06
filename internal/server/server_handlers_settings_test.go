@@ -17,9 +17,15 @@ import (
 	"github.com/cplieger/marotte/internal/settings"
 )
 
+// fromPage marks r as marotte's page sent it, with the Origin a browser puts on every non-GET fetch.
+func fromPage(r *http.Request) *http.Request {
+	r.Header.Set("Origin", "http://marotte.test")
+	return r
+}
+
 func patchSettings(ctx context.Context, t *testing.T, s *Server, body string) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader([]byte(body))).WithContext(ctx)
+	req := fromPage(httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader([]byte(body))).WithContext(ctx))
 	rec := httptest.NewRecorder()
 	s.handleSettingsWrite(rec, req)
 	if rec.Code != http.StatusOK {
@@ -79,7 +85,7 @@ func TestSettingsWrite_AdditionalDirectories(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader(body)).WithContext(t.Context())
+		req := fromPage(httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader(body)).WithContext(t.Context()))
 		rec := httptest.NewRecorder()
 		s.handleSettingsWrite(rec, req)
 		return rec
@@ -147,18 +153,18 @@ func TestSettingsWrite_AStoredRefusedEntryBlocksNoWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: work}
-		req := httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader(body)).WithContext(t.Context())
+		req := fromPage(httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader(body)).WithContext(t.Context()))
 		rec := httptest.NewRecorder()
 		s.handleSettingsWrite(rec, req)
 		return rec
 	}
 	grant := func(t *testing.T) ([]string, map[string]string) {
 		t.Helper()
-		g, refused, err := dirs.Granted(t.Context())
+		entries, _, err := settings.FieldStrict[[]string](t.Context(), config, settings.KeyAdditionalDirectories)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return g, refused
+		return dirs.Assess(entries)
 	}
 
 	t.Run("removing a granted entry succeeds and revokes it", func(t *testing.T) {
@@ -304,5 +310,121 @@ func TestSettingsWrite_HistoryWindow(t *testing.T) {
 	}
 	if got := settings.HistoryWindow(t.Context(), config); got != 24*time.Hour {
 		t.Errorf("HistoryWindow of a stored week under Days kept 1 = %v, want 24h", got)
+	}
+}
+
+// programPatch sends body to the settings write with no page headers, as curl does.
+func programPatch(t *testing.T, s *Server, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPatch, "/api/settings", strings.NewReader(body)).WithContext(t.Context())
+	rec := httptest.NewRecorder()
+	s.handleSettingsWrite(rec, req)
+	return rec
+}
+
+func TestSettingsWrite_ProgramOwnerKeyRefused(t *testing.T) {
+	config := t.TempDir()
+	s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: t.TempDir()}
+	patchSettings(t.Context(), t, s, `{"`+settings.KeyTheme+`":"dark"}`)
+	path := filepath.Join(config, settings.Filename)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		settings.KeySecurityProfile, settings.KeyScheduledAutoApprove, settings.KeyBotAutoApprove,
+		settings.KeySupervisedDefault, settings.KeyAdditionalDirectories,
+	} {
+		t.Run(key, func(t *testing.T) {
+			value := `true`
+			switch key {
+			case settings.KeySecurityProfile:
+				value = `"unrestricted"`
+			case settings.KeyAdditionalDirectories:
+				value = `["/"]`
+			}
+			rec := programPatch(t, s, `{"`+key+`":`+value+`,"`+settings.KeyTheme+`":"light"}`)
+			assertOwnerOnly(t, rec)
+			if !strings.Contains(rec.Body.String(), key) {
+				t.Errorf("body %s does not name %s", rec.Body, key)
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+				t.Errorf("config.json = %q (%v), want it byte-identical to %q", after, err, before)
+			}
+		})
+	}
+}
+
+// A PATCH naming a key marotte does not manage answers 400 naming it and writes nothing, the
+// known keys beside it included.
+func TestSettingsWrite_RefusesAnUnknownKey(t *testing.T) {
+	config := t.TempDir()
+	s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: t.TempDir()}
+	patchSettings(t.Context(), t, s, `{"theme":"dark"}`)
+	path := filepath.Join(config, settings.Filename)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	for _, tc := range []struct{ name, body, want string }{
+		{"retired", `{"chat_awareness_mode":"consult"}`, "chat_awareness_mode"},
+		{"beside a known key", `{"theme":"light","typo_key":1}`, "typo_key"},
+		{"two unknown", `{"zzz_key":1,"aaa_key":2}`, "aaa_key, zzz_key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPatch, "/api/settings", strings.NewReader(tc.body)).WithContext(t.Context())
+			rec := httptest.NewRecorder()
+			s.handleSettingsWrite(rec, req)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.want) {
+				t.Errorf("PATCH %s = %d %s, want 400 naming %s", tc.body, rec.Code, rec.Body, tc.want)
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+				t.Errorf("config.json after the refused PATCH = %q (%v), want it unchanged %q", after, err, before)
+			}
+		})
+	}
+}
+
+func TestSettingsWrite_ProgramOtherKeyLands(t *testing.T) {
+	config := t.TempDir()
+	s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: t.TempDir()}
+	if rec := programPatch(t, s, `{"`+settings.KeyTheme+`":"dark"}`); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	var theme string
+	if !settings.FieldInto(t.Context(), config, settings.KeyTheme, &theme) || theme != "dark" {
+		t.Errorf("stored theme = %q, want dark", theme)
+	}
+}
+
+// A body holding a second JSON value after the patch is malformed: nothing of it is written, and
+// the 400 echoes neither value.
+func TestSettingsWrite_RefusesDataAfterThePatch(t *testing.T) {
+	config := t.TempDir()
+	s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: t.TempDir()}
+	patchSettings(t.Context(), t, s, `{"theme":"dark"}`)
+	path := filepath.Join(config, settings.Filename)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	for _, tc := range []struct{ name, body string }{
+		{"a second object", `{"theme":"light"} {"chat_awareness_mode":"consult"}`},
+		{"stray bytes", `{"theme":"light"} consult`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPatch, "/api/settings", strings.NewReader(tc.body)).WithContext(t.Context())
+			rec := httptest.NewRecorder()
+			s.handleSettingsWrite(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("PATCH %s = %d %s, want 400", tc.body, rec.Code, rec.Body)
+			}
+			if body := rec.Body.String(); strings.Contains(body, "light") || strings.Contains(body, "consult") {
+				t.Errorf("PATCH %s answered %s, want an error echoing neither value", tc.body, body)
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+				t.Errorf("config.json after the refused PATCH = %q (%v), want it unchanged %q", after, err, before)
+			}
+		})
 	}
 }

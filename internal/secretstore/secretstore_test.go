@@ -2,7 +2,9 @@ package secretstore
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,7 +51,7 @@ func TestRoundTripAcrossProcesses(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 	blob := `{"client_id":"probe-client-1","client_secret":"s3cret"}`
-	if err := first.Set(ctx, realKey, blob); err != nil {
+	if err := first.Set(ctx, 0, realKey, blob); err != nil {
 		t.Fatalf("Set() error = %v, want nil", err)
 	}
 
@@ -58,7 +60,7 @@ func TestRoundTripAcrossProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() (second) error = %v", err)
 	}
-	got, ok := second.Get(realKey)
+	got, ok := second.Get(0, realKey)
 	if !ok {
 		t.Fatal("Get() ok = false after a Set in a previous process, want true")
 	}
@@ -75,7 +77,7 @@ func TestFileIs0600(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	if err := s.Set(t.Context(), realKey, "v"); err != nil {
+	if err := s.Set(t.Context(), 0, realKey, "v"); err != nil {
 		t.Fatalf("Set() error = %v", err)
 	}
 	info, err := os.Stat(s.path)
@@ -107,7 +109,7 @@ func TestLoadTightensLoosePerms(t *testing.T) {
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Errorf("store perms = %#o after load, want 0600 (load must tighten)", perm)
 	}
-	if v, ok := s.Get(realKey); !ok || v != "v" {
+	if v, ok := s.Get(0, realKey); !ok || v != "v" {
 		t.Errorf("Get() = (%q, %v), want (\"v\", true): tightening must not lose the contents", v, ok)
 	}
 }
@@ -116,7 +118,7 @@ func TestLoadTightensLoosePerms(t *testing.T) {
 // credential is "not registered yet", which is the first-run answer.
 func TestGetMissIsNotAnError(t *testing.T) {
 	s := newStore(t)
-	if v, ok := s.Get("kiro.mcp.deadbeef.tokens"); ok || v != "" {
+	if v, ok := s.Get(0, "kiro.mcp.deadbeef.tokens"); ok || v != "" {
 		t.Errorf("Get(absent) = (%q, %v), want (\"\", false)", v, ok)
 	}
 }
@@ -124,17 +126,17 @@ func TestGetMissIsNotAnError(t *testing.T) {
 func TestDelete(t *testing.T) {
 	s := newStore(t)
 	ctx := t.Context()
-	if err := s.Set(ctx, realKey, "v"); err != nil {
+	if err := s.Set(ctx, 0, realKey, "v"); err != nil {
 		t.Fatalf("Set() error = %v", err)
 	}
-	if err := s.Delete(ctx, realKey); err != nil {
+	if err := s.Delete(ctx, 0, realKey); err != nil {
 		t.Fatalf("Delete() error = %v, want nil", err)
 	}
-	if _, ok := s.Get(realKey); ok {
+	if _, ok := s.Get(0, realKey); ok {
 		t.Error("Get() ok = true after Delete, want false")
 	}
 	// Absent-key delete succeeds: the requested post-state already holds.
-	if err := s.Delete(ctx, realKey); err != nil {
+	if err := s.Delete(ctx, 0, realKey); err != nil {
 		t.Errorf("Delete(absent) error = %v, want nil", err)
 	}
 }
@@ -142,7 +144,7 @@ func TestDelete(t *testing.T) {
 // TestDeleteAbsentDoesNotWrite pins that a no-op delete leaves the file alone.
 func TestDeleteAbsentDoesNotWrite(t *testing.T) {
 	s := newStore(t)
-	if err := s.Delete(t.Context(), realKey); err != nil {
+	if err := s.Delete(t.Context(), 0, realKey); err != nil {
 		t.Fatalf("Delete(absent) error = %v", err)
 	}
 	if _, err := os.Stat(s.path); !errors.Is(err, os.ErrNotExist) {
@@ -155,18 +157,18 @@ func TestBounds(t *testing.T) {
 
 	t.Run("value over limit", func(t *testing.T) {
 		s := newStore(t)
-		err := s.Set(ctx, realKey, strings.Repeat("x", maxValueBytes+1))
+		err := s.Set(ctx, 0, realKey, strings.Repeat("x", maxValueBytes+1))
 		if !errors.Is(err, errTooLarge) {
 			t.Errorf("Set(oversize value) error = %v, want ErrTooLarge", err)
 		}
-		if _, ok := s.Get(realKey); ok {
+		if _, ok := s.Get(0, realKey); ok {
 			t.Error("a rejected Set left the key present")
 		}
 	})
 
 	t.Run("key over limit", func(t *testing.T) {
 		s := newStore(t)
-		if err := s.Set(ctx, strings.Repeat("k", maxKeyBytes+1), "v"); !errors.Is(err, errTooLarge) {
+		if err := s.Set(ctx, 0, strings.Repeat("k", maxKeyBytes+1), "v"); !errors.Is(err, errTooLarge) {
 			t.Errorf("Set(oversize key) error = %v, want ErrTooLarge", err)
 		}
 	})
@@ -175,10 +177,10 @@ func TestBounds(t *testing.T) {
 	t.Run("value exactly at the limit is stored", func(t *testing.T) {
 		s := newStore(t)
 		value := strings.Repeat("x", maxValueBytes)
-		if err := s.Set(ctx, realKey, value); err != nil {
+		if err := s.Set(ctx, 0, realKey, value); err != nil {
 			t.Fatalf("Set(value of exactly %d bytes) error = %v, want nil", maxValueBytes, err)
 		}
-		got, ok := s.Get(realKey)
+		got, ok := s.Get(0, realKey)
 		if !ok {
 			t.Fatalf("Get(%q) missing after a Set at the value limit", realKey)
 		}
@@ -190,17 +192,17 @@ func TestBounds(t *testing.T) {
 	t.Run("key exactly at the limit is stored", func(t *testing.T) {
 		s := newStore(t)
 		key := strings.Repeat("k", maxKeyBytes)
-		if err := s.Set(ctx, key, "v"); err != nil {
+		if err := s.Set(ctx, 0, key, "v"); err != nil {
 			t.Fatalf("Set(key of exactly %d bytes) error = %v, want nil", maxKeyBytes, err)
 		}
-		if got, ok := s.Get(key); !ok || got != "v" {
+		if got, ok := s.Get(0, key); !ok || got != "v" {
 			t.Errorf("Get(key of exactly %d bytes) = %q, %v, want %q, true", maxKeyBytes, got, ok, "v")
 		}
 	})
 
 	t.Run("empty key", func(t *testing.T) {
 		s := newStore(t)
-		if err := s.Set(ctx, "", "v"); err == nil {
+		if err := s.Set(ctx, 0, "", "v"); err == nil {
 			t.Error("Set(\"\") error = nil, want an error")
 		}
 	})
@@ -208,48 +210,50 @@ func TestBounds(t *testing.T) {
 	t.Run("entry count", func(t *testing.T) {
 		s := newStore(t)
 		for i := range maxEntries {
-			if err := s.Set(ctx, grantKey(i), "v"); err != nil {
+			if err := s.Set(ctx, 0, grantKey(i), "v"); err != nil {
 				t.Fatalf("Set(#%d) error = %v", i, err)
 			}
 		}
 		if got := s.count(); got != maxEntries {
 			t.Fatalf("count = %d, want %d", got, maxEntries)
 		}
-		if err := s.Set(ctx, grantKey(maxEntries), "v"); !errors.Is(err, errTooLarge) {
+		if err := s.Set(ctx, 0, grantKey(maxEntries), "v"); !errors.Is(err, errTooLarge) {
 			t.Errorf("Set() past the entry cap error = %v, want ErrTooLarge", err)
 		}
 		// An OVERWRITE at the cap is still allowed: KAS refreshes a token set in place.
 		existing := firstKey(s)
-		if err := s.Set(ctx, existing, "refreshed"); err != nil {
+		if err := s.Set(ctx, 0, existing, "refreshed"); err != nil {
 			t.Errorf("Set(existing key) at the cap error = %v, want nil", err)
 		}
 	})
 }
 
 func (s *Store) count() int {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return len(s.secrets)
 }
 
 // firstKey returns any key the store holds. Only for the cap test.
 func firstKey(s *Store) string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for k := range s.secrets {
 		return k
 	}
 	return ""
 }
 
-// TestCorruptStoreMovedAside covers the recovery posture: these credentials are
-// re-derivable, so an unparseable file must not stop the store from opening.
-func TestCorruptStoreMovedAside(t *testing.T) {
+// TestCorruptStoreRemoved covers the recovery posture: these credentials are re-derivable, so an unparseable file
+// must not stop the store from opening, and no copy of its grants is kept.
+func TestCorruptStoreRemoved(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, fileName)
-	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+	const truncated = `{"secrets":{"kiro.mcp.first.tokens":"c2VudGluZWw=","kiro.mcp.second.client":`
+	if err := os.WriteFile(path, []byte(truncated), 0o600); err != nil {
 		t.Fatalf("seed corrupt store: %v", err)
 	}
+	logs := captureLogs(t)
 	s, err := New(dir)
 	if err != nil {
 		t.Fatalf("New() over a corrupt store error = %v, want nil (credentials are re-derivable)", err)
@@ -258,33 +262,82 @@ func TestCorruptStoreMovedAside(t *testing.T) {
 		t.Errorf("count = %d, want 0", got)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("stat %s = %v, want it renamed aside", path, err)
+		t.Errorf("stat %s = %v, want it removed", path, err)
 	}
-	if got := corruptSiblings(t, dir); len(got) != 1 {
-		t.Errorf("quarantine siblings = %v, want exactly one %s.corrupt.<ts>.<pid>", got, fileName)
+	if got := corruptSiblings(t, dir); len(got) != 0 {
+		t.Errorf("quarantine siblings = %v, want none", got)
 	}
-	if err := s.Set(t.Context(), realKey, "v"); err != nil {
+	if got := logs.String(); !strings.Contains(got, "secretstore: store unparseable, removed") || strings.Contains(got, "c2VudGluZWw") {
+		t.Errorf("logs = %q, want the removal recorded without the stored value", got)
+	}
+	if err := s.Set(t.Context(), 0, realKey, "v"); err != nil {
 		t.Errorf("Set() after corrupt recovery error = %v, want nil", err)
 	}
 }
 
-// TestCorruptStoreReportsTheQuarantineNotAFailure pins the log line of a SUCCESSFUL
-// quarantine: the log is the only record of whether the forensic copy exists.
-func TestCorruptStoreReportsTheQuarantineNotAFailure(t *testing.T) {
+// Copies an earlier build moved aside hold grants no delete reaches, so opening the store removes them.
+func TestOpenRemovesMovedAsideCopies(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		dir := t.TempDir()
+		for _, name := range []string{fileName + ".corrupt", fileName + ".corrupt.20260101-000000.12"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(`{"secrets":{"kiro.mcp.a.tokens":"eA==`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if live {
+			if err := os.WriteFile(filepath.Join(dir, fileName), []byte(`{"secrets":{}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := New(dir); err != nil {
+			t.Fatalf("New(): %v", err)
+		}
+		if got := corruptSiblings(t, dir); len(got) != 0 {
+			t.Errorf("live store %v: siblings = %v after open, want none", live, got)
+		}
+	}
+}
+
+// Operator files beside the store that only resemble a moved-aside copy survive the open.
+func TestOpenKeepsUnrelatedCorruptLookingSiblings(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, fileName), []byte("{not json"), 0o600); err != nil {
-		t.Fatalf("seed corrupt store: %v", err)
+	keep := []string{fileName + ".corruption-notes", fileName + ".corrupt.notes", fileName + ".corrupt-dir"}
+	for _, name := range keep[:2] {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	logs := captureLogs(t)
+	if err := os.Mkdir(filepath.Join(dir, keep[2]), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, fileName+".corrupt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := New(dir); err != nil {
-		t.Fatalf("New() over a corrupt store error = %v, want nil", err)
+		t.Fatalf("New(): %v", err)
 	}
-	got := logs.String()
-	if !strings.Contains(got, "secretstore: store unparseable, moved aside") {
-		t.Errorf("logs = %q, want the moved-aside record naming where the evidence went", got)
+	for _, name := range append(keep, fileName+".corrupt") {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s after open: %v, want it kept", name, err)
+		}
 	}
-	if strings.Contains(got, "secretstore: preserve corrupt store failed") {
-		t.Errorf("logs = %q, must not report a preservation failure for a rename that succeeded", got)
+}
+
+// A grant-holding file the open cannot delete fails the open, so no store serves beside it.
+func TestOpenFailsWhenACorruptFileCannotBeRemoved(t *testing.T) {
+	for name, seed := range map[string]string{"the live store": fileName, "a moved-aside copy": fileName + ".corrupt"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, seed), []byte(`{"secrets":{"kiro.mcp.a.tokens":"eA==`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			orig := removeFile
+			t.Cleanup(func() { removeFile = orig })
+			removeFile = func(string) error { return errors.New("read-only filesystem") }
+			if s, err := New(dir); err == nil || s != nil {
+				t.Errorf("New() = %v, %v; want an error and no store", s, err)
+			}
+		})
 	}
 }
 
@@ -296,8 +349,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return buf
 }
 
-// corruptSiblings returns the quarantine files in dir, by PREFIX (the name carries a
-// timestamp and PID).
+// corruptSiblings returns the moved-aside copies in dir, by prefix.
 func corruptSiblings(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -306,57 +358,11 @@ func corruptSiblings(t *testing.T, dir string) []string {
 	}
 	var found []string
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), fileName+".corrupt.") {
+		if strings.HasPrefix(e.Name(), fileName+".corrupt") {
 			found = append(found, e.Name())
 		}
 	}
 	return found
-}
-
-// TestCorruptStoreKeepsTheFirstForensicCopy pins that the first corrupt store survives a
-// later one. The earlier copy is staged directly: two real corruptions in one second and
-// one PID would race for the same name.
-func TestCorruptStoreKeepsTheFirstForensicCopy(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, fileName)
-
-	const firstCopy = `{"secrets":{"kiro.mcp.first.client":"dHJ1bmNhdGVk`
-	first := path + ".corrupt"
-	if err := os.WriteFile(first, []byte(firstCopy), 0o600); err != nil {
-		t.Fatalf("stage the already-quarantined copy: %v", err)
-	}
-	const secondCorruption = `{"secrets":{"kiro.mcp.second.client":`
-	if err := os.WriteFile(path, []byte(secondCorruption), 0o600); err != nil {
-		t.Fatalf("seed corrupt store: %v", err)
-	}
-
-	if _, err := New(dir); err != nil {
-		t.Fatalf("New() over a corrupt store error = %v, want nil", err)
-	}
-
-	got, err := os.ReadFile(first)
-	if err != nil {
-		t.Fatalf("the first forensic copy is gone: %v", err)
-	}
-	if string(got) != firstCopy {
-		t.Errorf("the first forensic copy was overwritten: content = %q, want %q", got, firstCopy)
-	}
-	// The quarantine still has to happen: the store must be off the live path
-	// and its bytes preserved under a distinct name.
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("stat %s = %v, want it renamed aside", path, err)
-	}
-	siblings := corruptSiblings(t, dir)
-	if len(siblings) != 1 {
-		t.Fatalf("quarantine siblings = %v, want exactly one %s.corrupt.<ts>.<pid>", siblings, fileName)
-	}
-	quarantined, err := os.ReadFile(filepath.Join(dir, siblings[0]))
-	if err != nil {
-		t.Fatalf("read %s: %v", siblings[0], err)
-	}
-	if string(quarantined) != secondCorruption {
-		t.Errorf("quarantined content = %q, want the corrupt store's own bytes %q", quarantined, secondCorruption)
-	}
 }
 
 // TestPersistFailureRollsBack pins that the in-memory map never claims a durability the disk
@@ -369,7 +375,7 @@ func TestPersistFailureRollsBack(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 	ctx := t.Context()
-	if err := s.Set(ctx, realKey, "original"); err != nil {
+	if err := s.Set(ctx, 0, realKey, "original"); err != nil {
 		t.Fatalf("Set() error = %v", err)
 	}
 	// Replace the store file with a directory so the atomic rename cannot land.
@@ -380,17 +386,17 @@ func TestPersistFailureRollsBack(t *testing.T) {
 		t.Fatalf("mkdir in place of the store file: %v", err)
 	}
 
-	if err := s.Set(ctx, realKey, "replacement"); err == nil {
+	if err := s.Set(ctx, 0, realKey, "replacement"); err == nil {
 		t.Fatal("Set() error = nil with a directory at the store path, want an error")
 	}
-	if v, _ := s.Get(realKey); v != "original" {
+	if v, _ := s.Get(0, realKey); v != "original" {
 		t.Errorf("Get() = %q after a failed Set, want %q (the failed write must roll back)", v, "original")
 	}
 
-	if err := s.Delete(ctx, realKey); err == nil {
+	if err := s.Delete(ctx, 0, realKey); err == nil {
 		t.Fatal("Delete() error = nil with a directory at the store path, want an error")
 	}
-	if v, ok := s.Get(realKey); !ok || v != "original" {
+	if v, ok := s.Get(0, realKey); !ok || v != "original" {
 		t.Errorf("Get() = (%q, %v) after a failed Delete, want (%q, true)", v, ok, "original")
 	}
 }
@@ -402,7 +408,7 @@ func TestOnDiskShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	if err := s.Set(t.Context(), realKey, "blob"); err != nil {
+	if err := s.Set(t.Context(), 0, realKey, "blob"); err != nil {
 		t.Fatalf("Set() error = %v", err)
 	}
 	data, err := os.ReadFile(s.path)
@@ -441,10 +447,10 @@ func TestUndecodableEntryDropped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v, want nil", err)
 	}
-	if v, ok := s.Get(keyOf("client")); !ok || v != "keepme" {
+	if v, ok := s.Get(0, keyOf("client")); !ok || v != "keepme" {
 		t.Errorf("Get(good) = (%q, %v), want (\"keepme\", true)", v, ok)
 	}
-	if _, ok := s.Get(keyOf("tokens")); ok {
+	if _, ok := s.Get(0, keyOf("tokens")); ok {
 		t.Error("Get(bad) ok = true, want false: an undecodable entry must be dropped")
 	}
 }
@@ -473,13 +479,13 @@ func FuzzKeysAndValues(f *testing.F) {
 			t.Fatalf("New() error = %v", err)
 		}
 		ctx := t.Context()
-		setErr := s.Set(ctx, key, value)
+		setErr := s.Set(ctx, 0, key, value)
 		if setErr != nil {
-			if _, ok := s.Get(key); ok {
+			if _, ok := s.Get(0, key); ok {
 				t.Errorf("Set(%q) failed but the key is present", key)
 			}
 		} else {
-			got, ok := s.Get(key)
+			got, ok := s.Get(0, key)
 			if !ok {
 				t.Fatalf("Set(%q) succeeded but Get missed", key)
 			}
@@ -492,7 +498,7 @@ func FuzzKeysAndValues(f *testing.F) {
 			if rErr != nil {
 				t.Fatalf("New() (reopen) error = %v", rErr)
 			}
-			v, ok2 := reopened.Get(key)
+			v, ok2 := reopened.Get(0, key)
 			if durableKey.MatchString(key) && (!ok2 || v != value) {
 				t.Errorf("reopen lost the pair: got (%q, %v), want (%q, true)", v, ok2, value)
 			}
@@ -546,7 +552,7 @@ func TestOnlyTheGrantPersists(t *testing.T) {
 		"kiro.mcp.idp." + strings.TrimPrefix(keyOf("tokens"), "kiro.mcp."),
 	}
 	for _, k := range keys {
-		if err := s.Set(ctx, k, "v-"+k); err != nil {
+		if err := s.Set(ctx, 0, k, "v-"+k); err != nil {
 			t.Fatalf("Set(%q) error = %v", k, err)
 		}
 	}
@@ -561,10 +567,76 @@ func TestOnlyTheGrantPersists(t *testing.T) {
 		t.Fatalf("New() (reopen) error = %v", err)
 	}
 	for _, k := range keys {
-		_, ok := reopened.Get(k)
+		_, ok := reopened.Get(0, k)
 		if want := slices.Contains(grant, k); ok != want {
 			t.Errorf("after a reopen Get(%q) ok = %v, want %v", k, ok, want)
 		}
+	}
+}
+
+// sha256Hex is KAS's digest: the hex sha256 of its parts joined with "|".
+func sha256Hex(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
+	return hex.EncodeToString(sum[:])
+}
+
+// TestClientSecretSurvivesAnEngineGeneration pins the confidential-client keys KAS 3.8.0's ClientSecretStore builds:
+// `kiro.mcp.client-secret.<digest(url, client id)>` and `kiro.mcp.client-secret-issuer.<digest(target, digest(secret))>`.
+// They outlive the engine and the process, a Delete removes them from disk, and the sign-in state stays in memory.
+func TestClientSecretSurvivesAnEngineGeneration(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	ctx := t.Context()
+	target := sha256Hex("https://mcp.example.com/mcp", "client-1")
+	secretKey := "kiro.mcp.client-secret." + target
+	issuerKey := "kiro.mcp.client-secret-issuer." + sha256Hex(target, sha256Hex("test-value"))
+	transient := []string{
+		keyOf("verifier"), keyOf("discovery"),
+		"kiro.mcp.client-secret." + target[:63],
+		"kiro.mcp.client-secret-issuer." + strings.ToUpper(target),
+		"kiro.mcp.client-secret." + target + ".tokens",
+	}
+	for _, k := range append([]string{secretKey, issuerKey}, transient...) {
+		if err := s.Set(ctx, 0, k, "v-"+k); err != nil {
+			t.Fatalf("Set(%q) error = %v", k, err)
+		}
+	}
+
+	durable := []string{issuerKey, secretKey}
+	slices.Sort(durable)
+	if got := storedKeys(t, dir); !slices.Equal(got, durable) {
+		t.Errorf("file keys = %v, want only %v", got, durable)
+	}
+	s.BeginGeneration(0)
+	for _, k := range durable {
+		if v, ok := s.Get(0, k); !ok || v != "v-"+k {
+			t.Errorf("Get(%q) after BeginGeneration = (%q, %v), want it kept", k, v, ok)
+		}
+	}
+	for _, k := range transient {
+		if _, ok := s.Get(0, k); ok {
+			t.Errorf("Get(%q) ok = true after BeginGeneration, want it gone", k)
+		}
+	}
+	reopened, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() (reopen) error = %v", err)
+	}
+	for _, k := range durable {
+		if v, ok := reopened.Get(0, k); !ok || v != "v-"+k {
+			t.Errorf("Get(%q) after a reopen = (%q, %v), want it kept", k, v, ok)
+		}
+	}
+	for _, k := range durable {
+		if err := reopened.Delete(ctx, 0, k); err != nil {
+			t.Fatalf("Delete(%q) error = %v", k, err)
+		}
+	}
+	if got := storedKeys(t, dir); len(got) != 0 {
+		t.Errorf("file keys after both Deletes = %v, want none", got)
 	}
 }
 
@@ -574,45 +646,86 @@ func TestSignInStateServesWithinTheStore(t *testing.T) {
 	s := newStore(t)
 	ctx := t.Context()
 	for _, k := range []string{keyOf("verifier"), keyOf("discovery")} {
-		if err := s.Set(ctx, k, "state"); err != nil {
+		if err := s.Set(ctx, 0, k, "state"); err != nil {
 			t.Fatalf("Set(%q) error = %v", k, err)
 		}
-		if v, ok := s.Get(k); !ok || v != "state" {
+		if v, ok := s.Get(0, k); !ok || v != "state" {
 			t.Errorf("Get(%q) = (%q, %v), want (\"state\", true)", k, v, ok)
 		}
 	}
-	if err := s.Delete(ctx, keyOf("verifier")); err != nil {
+	if err := s.Delete(ctx, 0, keyOf("verifier")); err != nil {
 		t.Fatalf("Delete(verifier) error = %v", err)
 	}
-	if _, ok := s.Get(keyOf("verifier")); ok {
+	if _, ok := s.Get(0, keyOf("verifier")); ok {
 		t.Error("Get(verifier) ok = true after its Delete, want false")
 	}
 }
 
-// TestForgetSignInStateKeepsTheGrant pins the per-generation reset: the memory half goes, the grant stays.
-func TestForgetSignInStateKeepsTheGrant(t *testing.T) {
+// TestBeginGenerationKeepsTheGrant pins the per-generation reset: the memory half goes, the grant stays.
+func TestBeginGenerationKeepsTheGrant(t *testing.T) {
 	s := newStore(t)
 	ctx := t.Context()
 	for _, k := range []string{keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens"), keyOf("verifier"), keyOf("discovery")} {
-		if err := s.Set(ctx, k, "v"); err != nil {
+		if err := s.Set(ctx, 0, k, "v"); err != nil {
 			t.Fatalf("Set(%q) error = %v", k, err)
 		}
 	}
 
-	s.ForgetSignInState()
+	s.BeginGeneration(0)
 
 	for _, k := range []string{keyOf("verifier"), keyOf("discovery")} {
-		if _, ok := s.Get(k); ok {
-			t.Errorf("Get(%q) ok = true after ForgetSignInState, want false", k)
+		if _, ok := s.Get(0, k); ok {
+			t.Errorf("Get(%q) ok = true after BeginGeneration, want false", k)
 		}
 	}
 	for _, k := range []string{keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens")} {
-		if _, ok := s.Get(k); !ok {
-			t.Errorf("Get(%q) ok = false after ForgetSignInState, want the grant kept", k)
+		if _, ok := s.Get(0, k); !ok {
+			t.Errorf("Get(%q) ok = false after BeginGeneration, want the grant kept", k)
 		}
 	}
 	var none *Store
-	none.ForgetSignInState()
+	none.BeginGeneration(0)
+}
+
+// TestEndGenerationRefusesTheEndedEnginesLaterRequests pins that an engine that exited reads and writes nothing
+// before the next one begins, that its memory half goes with it, and that a late end leaves a newer generation alone.
+func TestEndGenerationRefusesTheEndedEnginesLaterRequests(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	s.BeginGeneration(1)
+	for _, k := range []string{realKey, keyOf("verifier")} {
+		if err := s.Set(ctx, 1, k, "v"); err != nil {
+			t.Fatalf("Set(%q) error = %v", k, err)
+		}
+	}
+
+	s.EndGeneration(1)
+
+	if _, ok := s.Get(1, realKey); ok {
+		t.Error("Get(grant) from the ended generation ok = true, want a miss")
+	}
+	if err := s.Set(ctx, 1, grantKey(7), "late"); !errors.Is(err, ErrEndedGeneration) {
+		t.Errorf("Set(grant) from the ended generation error = %v, want ErrEndedGeneration", err)
+	}
+	if err := s.Delete(ctx, 1, realKey); !errors.Is(err, ErrEndedGeneration) {
+		t.Errorf("Delete(grant) from the ended generation error = %v, want ErrEndedGeneration", err)
+	}
+	s.BeginGeneration(2)
+	if _, ok := s.Get(2, grantKey(7)); ok {
+		t.Error("the ended generation's late write reached the next generation")
+	}
+	if v, ok := s.Get(2, realKey); !ok || v != "v" {
+		t.Errorf("Get(grant) in the next generation = (%q, %v), want the grant kept", v, ok)
+	}
+	if _, ok := s.Get(2, keyOf("verifier")); ok {
+		t.Error("the ended generation's verifier reached the next generation")
+	}
+	s.EndGeneration(1)
+	if err := s.Set(ctx, 2, keyOf("verifier"), "next"); err != nil {
+		t.Errorf("Set in generation 2 after a late end of 1 error = %v, want nil", err)
+	}
+	var none *Store
+	none.EndGeneration(1)
 }
 
 // TestIdentityProviderSessionSurvivesAnEngineGeneration pins that the organization session outlives its engine as a
@@ -623,21 +736,21 @@ func TestIdentityProviderSessionSurvivesAnEngineGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	if err := s.Set(t.Context(), idpKey, "session"); err != nil {
+	if err := s.Set(t.Context(), 0, idpKey, "session"); err != nil {
 		t.Fatalf("Set(idp session) error = %v", err)
 	}
-	s.ForgetSignInState()
-	if v, ok := s.Get(idpKey); !ok || v != "session" {
-		t.Errorf("Get(idp session) after ForgetSignInState = (%q, %v), want (\"session\", true)", v, ok)
+	s.BeginGeneration(0)
+	if v, ok := s.Get(0, idpKey); !ok || v != "session" {
+		t.Errorf("Get(idp session) after BeginGeneration = (%q, %v), want (\"session\", true)", v, ok)
 	}
 	reopened, err := New(dir)
 	if err != nil {
 		t.Fatalf("New() (reopen) error = %v", err)
 	}
-	if v, ok := reopened.Get(idpKey); !ok || v != "session" {
+	if v, ok := reopened.Get(0, idpKey); !ok || v != "session" {
 		t.Errorf("Get(idp session) after a reopen = (%q, %v), want (\"session\", true)", v, ok)
 	}
-	if err := reopened.Delete(t.Context(), idpKey); err != nil {
+	if err := reopened.Delete(t.Context(), 0, idpKey); err != nil {
 		t.Fatalf("Delete(idp session) error = %v", err)
 	}
 	if got := storedKeys(t, dir); len(got) != 0 {
@@ -659,16 +772,16 @@ func TestLoadDropsNonDurableEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	if v, ok := s.Get(keyOf("client")); !ok || v != "grant" {
+	if v, ok := s.Get(0, keyOf("client")); !ok || v != "grant" {
 		t.Errorf("Get(client) = (%q, %v), want (\"grant\", true)", v, ok)
 	}
 	for _, k := range []string{keyOf("discovery"), keyOf("verifier")} {
-		if v, ok := s.Get(k); ok {
+		if v, ok := s.Get(0, k); ok {
 			t.Errorf("Get(%q) = %q from the file, want a miss", k, v)
 		}
 	}
 
-	if err := s.Set(t.Context(), keyOf("tokens"), "t"); err != nil {
+	if err := s.Set(t.Context(), 0, keyOf("tokens"), "t"); err != nil {
 		t.Fatalf("Set(tokens) error = %v", err)
 	}
 	if got, want := storedKeys(t, dir), []string{keyOf("client"), keyOf("tokens")}; !slices.Equal(got, want) {
@@ -683,28 +796,28 @@ func TestMemoryHalfIsBounded(t *testing.T) {
 	t.Run("entry count", func(t *testing.T) {
 		s := newStore(t)
 		for i := range maxSignInEntries {
-			if err := s.Set(ctx, fmt.Sprintf("kiro.mcp.%064x.verifier", i), "v"); err != nil {
+			if err := s.Set(ctx, 0, fmt.Sprintf("kiro.mcp.%064x.verifier", i), "v"); err != nil {
 				t.Fatalf("Set(#%d) error = %v", i, err)
 			}
 		}
 		over := fmt.Sprintf("kiro.mcp.%064x.verifier", maxSignInEntries)
-		if err := s.Set(ctx, over, "v"); !errors.Is(err, errTooLarge) {
+		if err := s.Set(ctx, 0, over, "v"); !errors.Is(err, errTooLarge) {
 			t.Errorf("Set() past the memory cap error = %v, want errTooLarge", err)
 		}
-		if err := s.Set(ctx, fmt.Sprintf("kiro.mcp.%064x.verifier", 0), "replaced"); err != nil {
+		if err := s.Set(ctx, 0, fmt.Sprintf("kiro.mcp.%064x.verifier", 0), "replaced"); err != nil {
 			t.Errorf("Set(existing key) at the memory cap error = %v, want nil", err)
 		}
-		if err := s.Set(ctx, realKey, "grant"); err != nil {
+		if err := s.Set(ctx, 0, realKey, "grant"); err != nil {
 			t.Errorf("Set(grant) with the memory half full error = %v, want nil: the halves cap apart", err)
 		}
 	})
 
 	t.Run("value over limit", func(t *testing.T) {
 		s := newStore(t)
-		if err := s.Set(ctx, keyOf("discovery"), strings.Repeat("x", maxValueBytes+1)); !errors.Is(err, errTooLarge) {
+		if err := s.Set(ctx, 0, keyOf("discovery"), strings.Repeat("x", maxValueBytes+1)); !errors.Is(err, errTooLarge) {
 			t.Errorf("Set(oversize discovery) error = %v, want errTooLarge", err)
 		}
-		if _, ok := s.Get(keyOf("discovery")); ok {
+		if _, ok := s.Get(0, keyOf("discovery")); ok {
 			t.Error("a rejected Set left the key present")
 		}
 	})
@@ -712,7 +825,7 @@ func TestMemoryHalfIsBounded(t *testing.T) {
 
 // A provider whose issuer or client id changed leaves a session KAS can never read: every organization key goes,
 // on disk and in memory, and every server's grant stays.
-func TestForgetIdentityProviderSessionsDeletesOnlyThem(t *testing.T) {
+func TestBeginIdentityProviderChangeDeletesOnlyThem(t *testing.T) {
 	dir := t.TempDir()
 	s, err := New(dir)
 	if err != nil {
@@ -722,32 +835,276 @@ func TestForgetIdentityProviderSessionsDeletesOnlyThem(t *testing.T) {
 	idpVerifier := strings.TrimSuffix(idpKey, "session") + "verifier"
 	kept := []string{keyOf("client"), keyOf("first-party-document-refused"), keyOf("tokens")}
 	for _, k := range append(slices.Clone(kept), idpKey, otherIDP, idpVerifier, keyOf("verifier")) {
-		if err := s.Set(t.Context(), k, "v-"+k); err != nil {
+		if err := s.Set(t.Context(), 0, k, "v-"+k); err != nil {
 			t.Fatalf("Set(%q) error = %v", k, err)
 		}
 	}
 
-	if err := s.ForgetIdentityProviderSessions(t.Context()); err != nil {
-		t.Fatalf("ForgetIdentityProviderSessions() error = %v", err)
+	change := s.BeginIdentityProviderChange()
+	if err := change.DeleteSessions(t.Context()); err != nil {
+		t.Fatalf("DeleteSessions() error = %v", err)
 	}
+	change.End()
 
 	slices.Sort(kept)
 	if got := storedKeys(t, dir); !slices.Equal(got, kept) {
 		t.Errorf("file keys = %v, want only the server grants %v", got, kept)
 	}
 	for _, k := range []string{idpKey, otherIDP, idpVerifier} {
-		if _, ok := s.Get(k); ok {
+		if _, ok := s.Get(0, k); ok {
 			t.Errorf("Get(%q) found it, want every organization key gone", k)
 		}
 	}
-	if _, ok := s.Get(keyOf("verifier")); !ok {
+	if _, ok := s.Get(0, keyOf("verifier")); !ok {
 		t.Error("a server's in-memory verifier was dropped, want only organization keys deleted")
 	}
 	reopened, err := New(dir)
 	if err != nil {
 		t.Fatalf("New() reopen error = %v", err)
 	}
-	if _, ok := reopened.Get(idpKey); ok {
+	if _, ok := reopened.Get(0, idpKey); ok {
 		t.Error("the organization session came back from disk")
+	}
+}
+
+// A sign-in that read its key under the old provider cannot store under the new one, during the change or after it;
+// one that reads after the change can.
+func TestBeginIdentityProviderChangeFencesALateStore(t *testing.T) {
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if err := s.Set(t.Context(), 0, idpKey, "old-grant"); err != nil {
+		t.Fatalf("Set() before the change error = %v", err)
+	}
+	if _, ok := s.Get(0, idpKey); !ok {
+		t.Fatal("Get() before the change missed the stored grant")
+	}
+	change := s.BeginIdentityProviderChange()
+	if err := change.DeleteSessions(t.Context()); err != nil {
+		t.Fatalf("DeleteSessions() error = %v", err)
+	}
+	if err := s.Set(t.Context(), 0, idpKey, "renewed-under-old"); !errors.Is(err, errIdentityProviderChanged) {
+		t.Errorf("Set() during the change = %v, want errIdentityProviderChanged", err)
+	}
+	if _, ok := s.Get(0, idpKey); ok {
+		t.Error("Get() during the change found a grant, want none")
+	}
+	change.End()
+	if err := s.Set(t.Context(), 0, idpKey, "renewed-under-old"); !errors.Is(err, errIdentityProviderChanged) {
+		t.Errorf("Set() after the change by a sign-in read before it = %v, want errIdentityProviderChanged", err)
+	}
+	if v, ok := s.Get(0, idpKey); ok {
+		t.Errorf("Get() after the change = %q, want the old grant gone", v)
+	}
+	if err := s.Set(t.Context(), 0, idpKey, "new-grant"); err != nil {
+		t.Errorf("Set() by a sign-in read after the change = %v, want it stored", err)
+	}
+	if v, _ := s.Get(0, idpKey); v != "new-grant" {
+		t.Errorf("Get() = %q, want the new grant", v)
+	}
+}
+
+// A change ended without deleting its sessions, as on a refused sign-out, leaves the grant stored and usable: it reads
+// as absent only while fenced, and a sign-in that read it before may store again.
+func TestIdentityProviderChangeAbandonedKeepsTheGrant(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if err := s.Set(t.Context(), 0, idpKey, "grant"); err != nil {
+		t.Fatalf("Set() error = %v", err)
+	}
+	if _, ok := s.Get(0, idpKey); !ok {
+		t.Fatal("Get() missed the stored grant")
+	}
+	change := s.BeginIdentityProviderChange()
+	if _, ok := s.Get(0, idpKey); ok {
+		t.Error("Get() while fenced found the grant, want it hidden")
+	}
+	change.End()
+	if v, ok := s.Get(0, idpKey); !ok || v != "grant" {
+		t.Errorf("Get() after an abandoned change = %q, %v; want the grant", v, ok)
+	}
+	if err := s.Set(t.Context(), 0, idpKey, "renewed"); err != nil {
+		t.Errorf("Set() after an abandoned change = %v, want it stored", err)
+	}
+	reopened, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() reopen error = %v", err)
+	}
+	if v, ok := reopened.Get(0, idpKey); !ok || v != "renewed" {
+		t.Errorf("reopened Get() = %q, %v; want the grant kept on disk", v, ok)
+	}
+}
+
+// signInLines counts the sign-in report lines in logs by message.
+func signInLines(logs *bytes.Buffer) map[string]int {
+	got := map[string]int{}
+	for line := range strings.Lines(logs.String()) {
+		for _, msg := range []string{msgSignInFound, msgSignInMissing, msgSignInSaved, msgSignInCleared} {
+			if strings.Contains(line, `msg="`+msg+`"`) {
+				got[msg]++
+			}
+		}
+	}
+	return got
+}
+
+// TestSignInReportsEachTransitionOnce pins that a server's saved sign-in is reported when it changes between
+// present and absent, never on a repeat: KAS reads on every MCP connect and refreshes tokens in place.
+func TestSignInReportsEachTransitionOnce(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	key := keyOf("tokens")
+	logs := captureLogs(t)
+
+	s.Get(0, key)
+	s.Get(0, key)
+	if err := s.Set(ctx, 0, key, "t1"); err != nil {
+		t.Fatalf("Set() error = %v", err)
+	}
+	s.Get(0, key)
+	if err := s.Set(ctx, 0, key, "t2"); err != nil {
+		t.Fatalf("Set() refresh error = %v", err)
+	}
+	if err := s.Delete(ctx, 0, key); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if err := s.Delete(ctx, 0, key); err != nil {
+		t.Fatalf("Delete(absent) error = %v", err)
+	}
+	s.Get(0, key)
+
+	want := map[string]int{msgSignInMissing: 1, msgSignInSaved: 1, msgSignInCleared: 1}
+	if got := signInLines(logs); !maps.Equal(got, want) {
+		t.Errorf("sign-in lines = %v, want %v\nlogs:\n%s", got, want, logs)
+	}
+	if !strings.Contains(logs.String(), "key="+key) {
+		t.Errorf("logs = %q, want the lines to name %s", logs, key)
+	}
+}
+
+// TestSignInReportIsRearmedPerEngineGeneration pins that each engine generation leaves its own trace: the first read
+// after ForgetSignInState, or in a new process, is reported even though the state did not change.
+func TestSignInReportIsRearmedPerEngineGeneration(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	key := keyOf("tokens")
+	if err := s.Set(t.Context(), 0, key, "t"); err != nil {
+		t.Fatalf("Set() error = %v", err)
+	}
+	logs := captureLogs(t)
+
+	s.BeginGeneration(0)
+	s.Get(0, key)
+	s.Get(0, key)
+	if got := signInLines(logs)[msgSignInFound]; got != 1 {
+		t.Errorf("%q lines after ForgetSignInState = %d, want 1\nlogs:\n%s", msgSignInFound, got, logs)
+	}
+
+	reopened, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() (reopen) error = %v", err)
+	}
+	reopened.Get(0, key)
+	if got := signInLines(logs)[msgSignInFound]; got != 2 {
+		t.Errorf("%q lines after a reopen = %d, want 2\nlogs:\n%s", msgSignInFound, got, logs)
+	}
+}
+
+// TestSignInReportIgnoresOtherKinds pins that only a server's token set is a sign-in: a client registration, the
+// organization session and the memory-only keys write no report line.
+func TestSignInReportIgnoresOtherKinds(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	logs := captureLogs(t)
+	for _, k := range []string{
+		keyOf("client"), keyOf("kiro-path-client"), keyOf("verifier"), keyOf("discovery"), idpKey,
+		"kiro.mcp.deadbeef.tokens",
+	} {
+		s.Get(0, k)
+		if err := s.Set(ctx, 0, k, "v"); err != nil {
+			t.Fatalf("Set(%q) error = %v", k, err)
+		}
+		s.Get(0, k)
+		if err := s.Delete(ctx, 0, k); err != nil {
+			t.Fatalf("Delete(%q) error = %v", k, err)
+		}
+	}
+	if got := signInLines(logs); len(got) != 0 {
+		t.Errorf("sign-in lines = %v, want none\nlogs:\n%s", got, logs)
+	}
+}
+
+// TestSignInReportNeverCarriesTheValue pins that no line the store writes, at any level, holds a credential.
+func TestSignInReportNeverCarriesTheValue(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	logs := captureLogs(t)
+	const first, refreshed, client = "tok-first-secret", "tok-refreshed-secret", "client-secret-blob"
+	for _, step := range []struct {
+		key, value string
+	}{{keyOf("tokens"), first}, {keyOf("tokens"), refreshed}, {keyOf("client"), client}} {
+		if err := s.Set(ctx, 0, step.key, step.value); err != nil {
+			t.Fatalf("Set(%q) error = %v", step.key, err)
+		}
+		s.Get(0, step.key)
+	}
+	if err := s.Delete(ctx, 0, keyOf("tokens")); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if got := signInLines(logs); got[msgSignInSaved] != 1 || got[msgSignInCleared] != 1 {
+		t.Fatalf("sign-in lines = %v, want the save and the clear reported", got)
+	}
+	for _, v := range []string{first, refreshed, client} {
+		if strings.Contains(logs.String(), v) {
+			t.Errorf("logs carry the stored value %q:\n%s", v, logs)
+		}
+	}
+}
+
+// TestSignInReportSkipsAFailedSave pins that a save the store does not hold is never reported as saved: the failure
+// is the caller's to report, and the next read still says no saved sign-in.
+func TestSignInReportSkipsAFailedSave(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	key := keyOf("tokens")
+	logs := captureLogs(t)
+
+	if err := s.Set(ctx, 0, key, strings.Repeat("x", maxValueBytes+1)); !errors.Is(err, errTooLarge) {
+		t.Fatalf("Set(oversize) error = %v, want errTooLarge", err)
+	}
+	// A directory at the store path fails the atomic rename, even for root.
+	if err := os.Mkdir(s.path, 0o700); err != nil {
+		t.Fatalf("mkdir in place of the store file: %v", err)
+	}
+	if err := s.Set(ctx, 0, key, "t"); err == nil {
+		t.Fatal("Set() error = nil with a directory at the store path, want an error")
+	}
+	s.Get(0, key)
+
+	want := map[string]int{msgSignInMissing: 1}
+	if got := signInLines(logs); !maps.Equal(got, want) {
+		t.Errorf("sign-in lines = %v, want %v\nlogs:\n%s", got, want, logs)
+	}
+}
+
+// TestSignInReportIsBounded pins the report state's cap: past maxEntries distinct tokens keys nothing new is tracked.
+func TestSignInReportIsBounded(t *testing.T) {
+	s := newStore(t)
+	captureLogs(t)
+	for i := range maxEntries + 1 {
+		s.Get(0, fmt.Sprintf("kiro.mcp.%064x.tokens", i))
+	}
+	s.mu.Lock()
+	n := len(s.reported)
+	s.mu.Unlock()
+	if n != maxEntries {
+		t.Errorf("len(reported) = %d after %d distinct keys, want the cap %d", n, maxEntries+1, maxEntries)
 	}
 }

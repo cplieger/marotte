@@ -21,6 +21,7 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/schedule"
 	"github.com/cplieger/marotte/internal/trigger"
+	"github.com/cplieger/marotte/internal/workflow"
 )
 
 // A struct because the scheduled fields only make sense together.
@@ -388,13 +389,7 @@ func (rs *Runs) stopAutoResume(ctx context.Context, workflowID string, throttled
 
 // throttledPause reports whether a pause's detail is a model throttle.
 func throttledPause(d *pauseDetail) bool {
-	return d != nil && throttledCode(d.Code)
-}
-
-// throttledCode reports whether a pause's detail code is a model throttle; the run view's autoResumeStopSentence
-// draws the same line.
-func throttledCode(code string) bool {
-	return strings.Contains(strings.ToLower(code), "throttl")
+	return d != nil && workflow.ThrottleCode(d.Code)
 }
 
 // notifyAutoResumeStop pushes the stop under the run, and has the run-attention ledger read the run again, which wakes

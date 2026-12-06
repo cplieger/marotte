@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -33,6 +32,8 @@ type Submission struct {
 	Wait bool
 	// Composer: a page's POST, which owes the composer settle once (settleComposerOnPrompt).
 	Composer bool
+	// Claim: Row.ID is the sender's, naming one submission. Another submission under it is refused ErrSubmitIDInUse.
+	Claim bool
 	// Awaited opens the turn with TurnOpen.Awaited (a tangent delivery's receipt hold).
 	Awaited bool
 	// Retry marks a prompt whose turn, ending clean on the wire with nothing emitted, is re-sent once.
@@ -73,6 +74,8 @@ var (
 	ErrSubmitPromptOnly = errors.New("a steer cannot carry this message; send it once the turn ends, or queue it")
 	// errSubmitFull refuses a row past the queue's row count or encoded size.
 	errSubmitFull = errors.New("this chat already holds the most follow-ups it can queue; wait for one to send, then try again")
+	// ErrSubmitIDInUse refuses a Claim whose id the list or the chat's log holds as another submission.
+	ErrSubmitIDInUse = errors.New("this message id was already sent with other words or by another sender")
 	// ErrSubmitStarting refuses a submission whose life a held close kept from starting within its AdmitWait.
 	ErrSubmitStarting = errors.New("the chat is closing or starting; try again in a moment")
 	// ErrTakeWithdrawn refuses a launch's turn open: a stop withdrew the take before it opened.
@@ -195,7 +198,7 @@ func steerEntry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID, 
 	key := marotte.SteerIDFor(s.Entry)
 	_ = issueSteers(ctx, t, sends, "", func(snd SteerSend, queued bool, err error) {
 		t.Queue.SteerSent(t.Key, snd, queued, err)
-		if queued && err == nil && (snd.ID == key || slices.Contains(snd.Keys, key)) {
+		if queued && err == nil && carries(snd, key) {
 			accepted = true
 			slog.Info("queued message steered", "chat_id", chatID, "message_id", s.Entry)
 		}
@@ -221,7 +224,7 @@ func launchQueuedRow(ctx context.Context, roles *promptRoles, l *EntryLaunch) (s
 	row := &l.Row
 	p := &marotte.PromptCommand{
 		Text: row.Text, MessageID: row.ID, DisplayText: row.Label, Attachments: row.Attachments, Caller: row.Caller,
-		Model: row.Model,
+		Model: row.Model, Typed: row.Typed, Parts: row.Parts,
 	}
 	turnID, err := startPrompt(ctx, roles, l.Res.Chat, p, &launch{
 		res: l.Res, fence: l.Fence, awaited: l.Awaited, claimComposer: l.Claim, resends: l.Resends,
@@ -244,7 +247,7 @@ func launchRetry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID,
 	}
 	p := &marotte.PromptCommand{
 		Text: l.Row.Text, MessageID: l.Row.ID, DisplayText: l.Row.Label, Attachments: l.Row.Attachments,
-		Caller: l.Row.Caller, Model: l.Row.Model,
+		Caller: l.Row.Caller, Model: l.Row.Model, Typed: l.Row.Typed,
 	}
 	params, _ := buildPromptParams(ctx, roles.workspace, sb, p, l.Replaces, historyInlineImages(ctx, roles.chats, chatID))
 	slog.Warn("empty turn detected, recreating session", "chat_id", chatID)

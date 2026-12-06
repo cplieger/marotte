@@ -27,32 +27,36 @@ export const entryTextSigs = new SignalMap<EntrySignalValue>();
  *  version. */
 export const laneSigs = new SignalMap<number>();
 
-/** Per-(chat-id, tool-call-id) signal. The chat is part of the key because a tool call id is
- *  BACKEND-authored and the wire carries no uniqueness guarantee for it, while a `tool_progress`
- *  frame arrives for whatever chat sent it — a background chat's data lands unconditionally and
- *  only the repaint is gated. */
+/** Per-(chat, turn, tool-call-id) signal. A tool call id is unique only within its turn, and a
+ *  `tool_progress` frame arrives for whatever chat sent it — a background chat's data lands
+ *  unconditionally and only the repaint is gated. */
 export const toolCallSigs = new SignalMap<ToolCall>();
 
 /** Key for `toolCallSigs`. Through keyenc rather than a template literal because a chat id is
  *  opaque hex while a tool call id is arbitrary text, so a separator the id may contain must not
  *  be able to shift the boundary. */
-export function toolCallSigKey(chatID: string, toolID: string): string {
-  return join(chatID, toolID);
+export function toolCallSigKey(chatID: string, turnID: string, toolID: string): string {
+  return join(chatID, turnID, toolID);
 }
 
 export function ensureToolCallSig(
   chatID: string,
+  turnID: string,
   toolID: string,
   initial: ToolCall,
 ): Signal<ToolCall> {
-  return toolCallSigs.ensure(toolCallSigKey(chatID, toolID), initial);
+  return toolCallSigs.ensure(toolCallSigKey(chatID, turnID, toolID), initial);
 }
 
 /** The current value of a tool call's signal, untracked, or undefined when no signal exists. For
  *  derivations that run inside someone ELSE's effect (the delegate footer sums its members on
  *  the invocation's ticks) — reading `.value` there would subscribe that effect to every member. */
-export function peekToolCallSig(chatID: string, toolID: string): ToolCall | undefined {
-  return toolCallSigs.get(toolCallSigKey(chatID, toolID))?.peek();
+export function peekToolCallSig(
+  chatID: string,
+  turnID: string,
+  toolID: string,
+): ToolCall | undefined {
+  return toolCallSigs.get(toolCallSigKey(chatID, turnID, toolID))?.peek();
 }
 
 /** Key for the streaming signal. Both components are upstream text (an entry id is KAS's own

@@ -37,7 +37,7 @@ func TestEffectiveSettings_EveryFieldIsSettable(t *testing.T) {
 	resolved := map[string]struct{}{
 		"kiro_defaults": {}, "additional_directories_refused": {}, "hook_status_shown": {},
 		"rejected_keys": {}, "rejected_values": {}, "auto_compact_pct_range": {}, "model_fallbacks": {}, "history_window_choices": {},
-		"memory": {},
+		"memory": {}, "effort_defaults": {},
 	}
 	rt := reflect.TypeFor[marotte.EffectiveSettings]()
 	for f := range rt.Fields() {
@@ -357,6 +357,18 @@ func TestWarnUnknownKeys_LogsOnlyWhenUnknownPresent(t *testing.T) {
 		}
 		if !strings.Contains(buf.String(), msg) {
 			t.Errorf("did not warn for an unknown key; log=%q", buf.String())
+		}
+	})
+
+	// An unknown key is the writer's own text: the warning counts the keys and never names one.
+	t.Run("the_warning_counts_and_names_no_key", func(t *testing.T) {
+		buf := captureSlog(t)
+		WarnUnknownKeys([]string{KeyDebugLogs, "review-marker-a", "review-marker-b"}, "test-src")
+		if strings.Contains(buf.String(), "review") {
+			t.Errorf("the warning names an unknown key; log=%q", buf.String())
+		}
+		if !strings.Contains(buf.String(), "unknown_count=2") {
+			t.Errorf("the warning does not count the unknown keys; log=%q", buf.String())
 		}
 	})
 }

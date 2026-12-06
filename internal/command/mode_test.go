@@ -70,7 +70,7 @@ func TestCmdSetMode_NoOpAndAutoCreate(t *testing.T) {
 			t.Fatalf("CmdSetMode on a fresh chat: %v", err)
 		}
 
-		c, ok := store.Get(t.Context(), "c1")
+		c, ok, _ := store.Lookup(t.Context(), "c1")
 		if !ok {
 			t.Fatal("set_mode on a chat with no record did not create one; the pick cannot reach session/new")
 		}
@@ -107,7 +107,7 @@ func TestSessionConfig_ColdOpenPersistsAndASessionRefusalDoesNot(t *testing.T) {
 				_, err := cmdSetMode(t.Context(), host, host, host, host, keylock.New(cmp.Compare[marotte.ChatID]), setModeReq(t, "c1", "spec"))
 
 				assertConfigOutcome(t, err, test.wantStatus)
-				c, ok := store.Get(t.Context(), "c1")
+				c, ok, _ := store.Lookup(t.Context(), "c1")
 				if got := ok && c.CurrentModeID == "spec"; got != test.wantApplied {
 					t.Errorf("mode persisted = %v, want %v", got, test.wantApplied)
 				}
@@ -122,10 +122,10 @@ func TestSessionConfig_ColdOpenPersistsAndASessionRefusalDoesNot(t *testing.T) {
 				}
 				cmd := &marotte.ClientCommand{Type: marotte.CmdSetEffort, ChatID: "c1", Payload: payload}
 
-				_, err = cmdSetEffort(t.Context(), host, host, host, Workspace{}, host, keylock.New(cmp.Compare[marotte.ChatID]), cmd)
+				_, err = cmdSetEffort(t.Context(), host, host, host, keylock.New(cmp.Compare[marotte.ChatID]), cmd)
 
 				assertConfigOutcome(t, err, test.wantStatus)
-				c, ok := store.Get(t.Context(), "c1")
+				c, ok, _ := store.Lookup(t.Context(), "c1")
 				if got := ok && c.Effort == string(marotte.EffortMax); got != test.wantApplied {
 					t.Errorf("effort persisted = %v, want %v", got, test.wantApplied)
 				}
@@ -139,7 +139,7 @@ func TestSessionConfig_ColdOpenPersistsAndASessionRefusalDoesNot(t *testing.T) {
 				_, err := cmdSetSupervisedMode(t.Context(), host, host, keylock.New(cmp.Compare[marotte.ChatID]), supervisedReq(t, "c1", true))
 
 				assertConfigOutcome(t, err, test.wantStatus)
-				c, ok := store.Get(t.Context(), "c1")
+				c, ok, _ := store.Lookup(t.Context(), "c1")
 				if got := ok && c.SupervisedMode; got != test.wantApplied {
 					t.Errorf("supervised persisted = %v, want %v", got, test.wantApplied)
 				}
@@ -228,7 +228,7 @@ func lateChangeThenAnother(
 		wg.Wait()
 
 		sent = b.sent
-		rec, _ = store.Get(t.Context(), "c1")
+		rec, _, _ = store.Lookup(t.Context(), "c1")
 	})
 	return sent, rec
 }

@@ -34,7 +34,7 @@ func (t *Translator) HandleUserInput(ctx context.Context, chatID marotte.ChatID,
 	p, err := decodeParams[userInputParams](msg)
 	if err != nil {
 		refuseAsk(ctx, chatID, origin, marotte.MethodKiroUserInput, reqID,
-			marotte.UserInputResult{Action: marotte.UserInputActionDismissed}, err)
+			marotte.UserInputUnanswered(), err)
 		return
 	}
 
@@ -49,6 +49,7 @@ func (t *Translator) HandleUserInput(ctx context.Context, chatID marotte.ChatID,
 		ToolCallID: p.ToolCallID,
 		RunID:      step.WorkflowID,
 		NodeID:     step.NodeID,
+		SessionID:  p.Meta.Kiro.Requester.sessionID(),
 	})
 	evt, filed := t.pendingPerms.PendingPermsAdd(ctx, reqID, p.Meta.Kiro.AskID, evt, origin)
 	if !filed {

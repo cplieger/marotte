@@ -567,7 +567,7 @@
 
 /* THE SILENCE MARKER STATES A FACT, so it is hint-ink text rather than a mark: hue
    would make it a verdict, and the client cannot tell slow work from a call that will
-   never answer. `tool-silence.ts` owns the threshold and the wording. */
+   never answer. `silence.ts` owns the threshold and the wording. */
 .tool-silence {
   color: var(--c-text-tertiary);
   font-size: var(--fs-xs);

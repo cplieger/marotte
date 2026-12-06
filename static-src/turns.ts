@@ -5,7 +5,7 @@
 import { callIDOfToolResult } from "./entry-ids.js";
 import { askBucket, type AskBucket } from "./interaction.js";
 import { defaultFailureReason, severityOf } from "./turn-severity.js";
-import { hookCounted, hookStatusShown } from "./hook-fold.js";
+import { hookRenders, hookStatusShown } from "./hook-fold.js";
 import { isWakingRow } from "./waking-rows.js";
 import { turnRevision } from "./turn-revision.js";
 import type {
@@ -14,6 +14,7 @@ import type {
   EntryKind,
   EntryPayload,
   EntryPrompt,
+  EntrySteer,
   EntryToolCall,
   EntryToolResult,
   EntryTurnClose,
@@ -74,6 +75,19 @@ export function entryUnion(e: Entry): AnyEntry {
 export function turnOpenOf(t: TurnState): EntryTurnOpen | undefined {
   const first = t.entries[0];
   return first === undefined ? undefined : payloadOf(first, "turn_open");
+}
+
+/** Whether the reader typed this prompt: the server's `typed` bit, which the command door sets on a prompt the
+ *  message box sent (its `composer` field) with no caller and no display label (QueuedPrompt.Typed). Recall and the
+ *  rewind prefill read only this bit. */
+export function promptTypedByReader(p: EntryPrompt | undefined): p is EntryPrompt {
+  return p?.typed === true;
+}
+
+/** Whether the reader typed this steer: the server's `typed` bit, set on a user-origin steer every row of which
+ *  the message box sent with no caller (QueuedPrompt.Typed). */
+export function steerTypedByReader(s: EntrySteer | undefined): s is EntrySteer {
+  return s?.origin === "user" && s.typed === true;
 }
 
 /** A turn's close, from the cached index when the store recorded one and a backward
@@ -218,6 +232,7 @@ export function turnIsDrawn(t: TurnState): boolean {
       e.kind === "turn_wake" ||
       e.kind === "run_named" ||
       e.kind === "tool_result" ||
+      e.kind === "tool_ran" ||
       e.kind === "turn_close" ||
       e.kind === "step_graded" ||
       e.kind === "reconciled" ||
@@ -480,7 +495,7 @@ export function turnLedger(t: Turn): TurnLedger {
 
 function countCall(led: TurnLedger, call: EntryToolCall): void {
   // A steering box is KAS loading documents, not a tool the agent called; the close's list counts it.
-  if (call.kind === "steering" || (call.kind === "hook" && !hookCounted(call, hookStatusShown()))) {
+  if (call.kind === "steering" || (call.kind === "hook" && !hookRenders(call, hookStatusShown()))) {
     return;
   }
   led.kindCounts[call.kind] = (led.kindCounts[call.kind] ?? 0) + 1;

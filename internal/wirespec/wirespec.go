@@ -29,6 +29,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.LoadedResource](),
 	wiregen.TypeRef[marotte.ToolDenialRule](),
 	wiregen.TypeRef[marotte.ToolDenial](),
+	wiregen.TypeRef[marotte.HookRefusal](),
 	wiregen.TypeRef[marotte.ToolOffload](),
 	wiregen.TypeRef[marotte.ToolInteraction](),
 	wiregen.TypeRef[marotte.TextSpan](),
@@ -40,6 +41,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.CodeReference](),
 	wiregen.TypeRef[marotte.RefusalInfo](),
 	wiregen.TypeRef[marotte.Attachment](),
+	wiregen.TypeRef[marotte.PromptPart](),
 	// The turn entry log: the envelope, the open-entry shape and the payloads. No `Payload` suffix.
 	wiregen.TypeRef[marotte.Entry](),
 	wiregen.TypeRef[marotte.OpenEntry](),
@@ -54,6 +56,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.EntryThinking](),
 	wiregen.TypeRef[marotte.EntryToolCall](),
 	wiregen.TypeRef[marotte.EntryToolResult](),
+	wiregen.TypeRef[marotte.EntryToolRan](),
 	wiregen.TypeRef[marotte.EntrySteer](),
 	wiregen.TypeRef[marotte.EntrySteerAck](),
 	wiregen.TypeRef[marotte.EntrySteerDelivered](),
@@ -279,6 +282,10 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.RunExtendRequest](),
 	wiregen.TypeRef[marotte.RunFinishLoopRequest](),
 	wiregen.TypeRef[marotte.RunStepEndRequest](),
+	// The edit_context command's reply.
+	wiregen.TypeRef[marotte.ContextFileEntry](),
+	wiregen.TypeRef[marotte.ContextFileLine](),
+	wiregen.TypeRef[marotte.EditContextResult](),
 	wiregen.TypeRef[marotte.RunStartedPayload](),
 	wiregen.TypeRef[marotte.RunProgressPayload](),
 	wiregen.TypeRef[marotte.RunFinishedPayload](),
@@ -320,6 +327,7 @@ var wireTypes = []wiregen.Type{
 	// GET /api/config/standing.
 	wiregen.TypeRef[marotte.ConfigStanding](),
 	wiregen.TypeRef[marotte.AgentLoadError](),
+	wiregen.TypeRef[marotte.LoadedFiles](),
 	wiregen.TypeRef[marotte.ConfigStandingResponse](),
 	// GET /api/settings. No omitempty, so the client holds no defaults of its own.
 	wiregen.TypeRef[marotte.KiroDefault](),
@@ -392,6 +400,8 @@ var wireTypes = []wiregen.Type{
 	// GET /api/git/show, the diff view's base side, and its refusal.
 	wiregen.TypeRef[git.ShowResponse](),
 	wiregen.TypeRef[git.ShowRefusal](),
+	// GET /api/git/local-work, what removing a local copy loses, which the remove presents.
+	wiregen.TypeRef[git.LocalWork](),
 	// GET /api/mcp/registry/search and its entry family.
 	wiregen.TypeRef[mcp.RegistryEnvVar](),
 	wiregen.TypeRef[mcp.RegistryHeader](),

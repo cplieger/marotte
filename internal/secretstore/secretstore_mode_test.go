@@ -47,7 +47,7 @@ func TestLoad_ModeIsVerifiedNotRequested(t *testing.T) {
 	if got := fi.Mode().Perm(); got != 0o600 {
 		t.Errorf("store mode = %v, want 0600: load did not enforce the mode it reported", got)
 	}
-	if v, ok := s.Get(realKey); !ok || v != "v" {
+	if v, ok := s.Get(0, realKey); !ok || v != "v" {
 		t.Errorf("Get() = (%q, %v), want (\"v\", true): enforcing the mode must not lose the contents", v, ok)
 	}
 }
@@ -106,7 +106,7 @@ func TestLoad_FirstRunIsStillNotAnError(t *testing.T) {
 	if s == nil {
 		t.Fatal("New() returned no store on the first-run path")
 	}
-	if _, ok := s.Get("anything"); ok {
+	if _, ok := s.Get(0, "anything"); ok {
 		t.Error("a first-run store reported a hit")
 	}
 	if _, statErr := os.Lstat(filepath.Join(dir, fileName)); !errors.Is(statErr, os.ErrNotExist) {

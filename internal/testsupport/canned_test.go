@@ -124,6 +124,7 @@ func TestReadsBackAs(t *testing.T) {
 		{name: "renamed field", body: `{"title":"a"}`, want: "unknown field"},
 		{name: "dropped field", body: `{"count":2}`, want: "is not what"},
 		{name: "no body", body: ``, want: "no body"},
+		{name: "a second value", body: `{"name":"a"} {"name":"b"}`, want: "after the value"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

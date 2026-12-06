@@ -144,6 +144,65 @@ func TestMessageStep_SteersARunningStepOnItsOwnSession(t *testing.T) {
 	}
 }
 
+// A person's steer into a step blocked on its own card answers that card, as a chat's steer does; the run host
+// chat's own ask and another step's stay for the person.
+func TestMessageStep_APersonsSteerDeclinesTheStepsOwnPermission(t *testing.T) {
+	t.Parallel()
+	h, br := messageHub(t, marotte.RunStatusRunning, marotte.RunNodeStatusRunning)
+	host := marotte.RunHostChatID("wf_1")
+	file := func(acpID int64, runID, nodeID, session string) int64 {
+		p := marotte.PermissionNeededPayload{
+			Options:       []marotte.PermissionOption{{OptionID: "once", Kind: "allow_once"}, {OptionID: "reject", Kind: "reject_once"}},
+			RejectionNote: marotte.RejectionNoteReason, RunID: runID, NodeID: nodeID, SessionID: session,
+		}
+		return requestIDOf(t, h.bus.pendingPerms.add(acpID, "", marotte.NewEvent(marotte.EventPermissionNeeded, host, p), br))
+	}
+	own := file(7, "wf_1", "review", "sess_step")
+	other := file(8, "wf_1", "publish", "sess_publish")
+	chats := file(9, "", "", "")
+	// Another execution of the same node, a parallel branch's, and an ask that names no session.
+	sibling := file(10, "wf_1", "review", "sess_branch")
+	unnamed := file(11, "wf_1", "review", "")
+	head := h.bus.fanout.Position().Head
+
+	if _, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath,
+		"use the fixture", "m-abc", "", nil); err != nil {
+		t.Fatalf("MessageStep = %v, want nil", err)
+	}
+
+	want := marotte.PermissionOutcomeWithRejectionReason("reject", steerRejectionReason)
+	if got, ok := br.responseTo(7); !ok || !reflect.DeepEqual(got.result, want) {
+		t.Errorf("answer to the step's request = %+v (sent %v), want the one-shot reject carrying the steer's note", got, ok)
+	}
+	for _, id := range []int64{8, 9, 10, 11} {
+		if _, ok := br.responseTo(id); ok {
+			t.Errorf("request %d was answered, want it left for the person", id)
+		}
+	}
+	var pending []int64
+	for _, evt := range h.bus.pendingPerms.list(host) {
+		pending = append(pending, requestIDOf(t, evt))
+	}
+	if !slices.Equal(pending, []int64{other, chats, sibling, unnamed}) {
+		t.Errorf("asks pending = %v, want another step's, the chat's own, another execution's and an unnamed one [%d %d %d %d]",
+			pending, other, chats, sibling, unnamed)
+	}
+	var settled []marotte.DecisionSettledPayload
+	for _, e := range bufferedSince(h, head) {
+		var envelope struct {
+			Type    marotte.EventType              `json:"type"`
+			Payload marotte.DecisionSettledPayload `json:"payload"`
+		}
+		if json.Unmarshal(e.Event.Data, &envelope) == nil && envelope.Type == marotte.EventDecisionSettled {
+			settled = append(settled, envelope.Payload)
+		}
+	}
+	wantSettled := marotte.DecisionSettledPayload{RequestID: own, Kind: marotte.DecisionKindPermission, SettledBy: marotte.SettledBySteer}
+	if len(settled) != 1 || settled[0] != wantSettled {
+		t.Errorf("decision_settled = %+v, want exactly [%+v]", settled, wantSettled)
+	}
+}
+
 func TestMessageStep_ResumesAPausedStepWithALabelledPromptAndRecordsIt(t *testing.T) {
 	t.Parallel()
 	h, br := messageHub(t, marotte.RunStatusPaused, marotte.RunNodeStatusPaused)
@@ -206,6 +265,39 @@ func TestMessageStep_AnswersAnOpenAskThroughTheAnswerPath(t *testing.T) {
 	}
 	if got := stepSteersIn(t, h); len(got) != 1 || got[0].Text != "the main branch" {
 		t.Errorf("run log steers = %+v, want the answer recorded once", got)
+	}
+}
+
+// KAS 3.8.0 runs UserPromptSubmit hooks on a step's answer too: a blocked answer is refused with its own reason, the
+// words it placed are withdrawn, and the ask stays open, so the next answer is delivered.
+func TestMessageStep_AHookBlockedAnswerIsRefusedAndTheAskStaysAnswerable(t *testing.T) {
+	t.Parallel()
+	h, br := askHub(t)
+	path := workflow.PathKey([]string{"root", "review"})
+	br.setCallRPCErr(marotte.MethodPrompt, &marotte.RPCError{
+		Code:    -32000,
+		Message: "A UserPromptSubmit hook blocked this prompt. See the hook output for details.",
+		Data:    json.RawMessage(`{"errorType":"UserPromptBlockedError","retryErrorType":"CLIENT_ERROR"}`),
+	})
+
+	_, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", path, "drop the tables", "m-hb1", "", nil)
+
+	rec := httptest.NewRecorder()
+	h.runRoutes.writeStepErr(rec, "message", "wf_1", path, err)
+	if rec.Code != http.StatusConflict || reasonOf(t, rec.Body.Bytes()) != string(marotte.RunStepHookBlocked) {
+		t.Errorf("reply = %d %s, want 409 with reason %s", rec.Code, rec.Body.String(), marotte.RunStepHookBlocked)
+	}
+	if got := stepSteersIn(t, h); len(got) != 0 {
+		t.Errorf("run log steers = %+v, want the refused answer withdrawn", got)
+	}
+
+	br.clearCallRPCErr(marotte.MethodPrompt)
+	out, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", path, "the main branch", "m-hb2", "", nil)
+	if err != nil || out.Verb != marotte.RunStepMessageAnswer {
+		t.Fatalf("MessageStep after the block = %q, %v; want answer, nil", out.Verb, err)
+	}
+	if got := stepSteersIn(t, h); len(got) != 1 || got[0].Text != "the main branch" {
+		t.Errorf("run log steers = %+v, want only the delivered answer", got)
 	}
 }
 

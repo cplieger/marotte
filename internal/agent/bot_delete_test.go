@@ -34,7 +34,7 @@ func TestDeleteChatStateByChain_RemovesTheBotsDirectoryAfterItsSessions(t *testi
 	dir := botDirOf(t, "c-bot-del")
 	var mu sync.Mutex
 	var presentAtDelete []bool
-	rig.onCall = func(method string, _ map[string]any) {
+	rig.setOnCall(func(method string, _ map[string]any) {
 		if method != marotte.MethodSessionDelete {
 			return
 		}
@@ -42,7 +42,7 @@ func TestDeleteChatStateByChain_RemovesTheBotsDirectoryAfterItsSessions(t *testi
 		mu.Lock()
 		presentAtDelete = append(presentAtDelete, err == nil)
 		mu.Unlock()
-	}
+	})
 
 	h.DeleteChatStateByChain(t.Context(), "c-bot-del", []string{"sess_old", "sess_cur"}, command.RunStopChatDeleted)
 

@@ -142,7 +142,7 @@ func isHeapToken(text string) (bool, error) {
 		return false, nil
 	}
 	if !hasValue || value == "" || strings.Trim(value, "0123456789") != "" {
-		return false, fmt.Errorf("%w: %q", errHeapFlagValue, text)
+		return false, errHeapFlagValue
 	}
 	return true, nil
 }

@@ -1,7 +1,9 @@
 package settings
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -111,5 +113,21 @@ func TestAgentIgnoreList_DropsAnEntryKASWouldSkip(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("AgentIgnoreList = %v, want %v", got, want)
 		}
+	}
+}
+
+// The panel keys its chips by entry, so a stored repeat would paint one chip for two entries.
+// The refusal names both positions and never the entry itself.
+func TestCheckPatch_RefusesAnIgnoreEntryListedTwice(t *testing.T) {
+	patch := map[string]json.RawMessage{KeyAgentIgnoreFiles: json.RawMessage(`[".gitignore",".dockerignore",".gitignore"]`)}
+	err := CheckPatch(AgentDirs{}, nil, patch)
+	if err == nil || !strings.Contains(err.Error(), KeyAgentIgnoreFiles+" entry 3: it repeats entry 1") {
+		t.Errorf("CheckPatch = %v, want a refusal naming entry 3 as a repeat of entry 1", err)
+	}
+	if !errors.Is(err, errAgentIgnoreEntry) {
+		t.Errorf("CheckPatch = %v, want it to wrap errAgentIgnoreEntry", err)
+	}
+	if err != nil && strings.Contains(err.Error(), ".gitignore") {
+		t.Errorf("CheckPatch = %v, want it never to echo the entry", err)
 	}
 }

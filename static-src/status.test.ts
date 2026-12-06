@@ -177,6 +177,7 @@ const FAMILIES = [
   "glm-5",
   "qwen3-coder-next",
   "agi-nova-beta-1m",
+  "amazon-ergo",
 ] as const;
 
 describe("the model pill's icon", () => {
@@ -213,6 +214,7 @@ describe("the model pill's icon", () => {
     expect(await glyphFor("claude-sonnet-4.6")).toBe(opus);
     expect(await glyphFor("claude-haiku-4.5")).toBe(opus);
     expect(await glyphFor("gpt-5.6-luna")).toBe(await glyphFor("gpt-5.6-terra"));
+    expect(await glyphFor("amazon-next-1")).toBe(await glyphFor("amazon-ergo"));
   });
 
   it("keeps the bot for Auto and for a model with no mark", async () => {
@@ -248,14 +250,14 @@ describe("the model pill's icon", () => {
 // here is that each computed value reaches its own element.
 
 async function paintContext(
-  pct: number,
+  pct: number | undefined,
   contextSize: number,
   at: number | null,
   t: number = at ?? 100,
 ): Promise<void> {
   const { updateContextBar } = await import("./status.js");
   updateContextBar({
-    pct,
+    ...(pct === undefined ? {} : { pct }),
     contextSize,
     compaction: { at, t },
     credits: 0,
@@ -377,5 +379,32 @@ describe("the context pill", () => {
 
     const { $ } = await import("./dom.js");
     expect($.ctxTokens.textContent).toBe("25.0%");
+  });
+
+  it("reads no figure, in the pill's own ink, before the chat is measured", async () => {
+    mountContextBar();
+
+    // A measured paint first, so the unmeasured one must clear what it left.
+    await paintContext(65, 200_000, 80);
+    await paintContext(undefined, 200_000, 80);
+
+    const { $ } = await import("./dom.js");
+    expect($.contextLabel.textContent).toBe("-");
+    expect($.ctxTokens.textContent).toBe("-");
+    expect($.contextLabel.style.getPropertyValue("--ctx-ink")).toBe("");
+    expect($.contextIndicator.getAttribute("data-tooltip")).toContain("No context reading yet.");
+  });
+
+  it("reads a measured 0 as 0%", async () => {
+    mountContextBar();
+
+    await paintContext(0, 200_000, 80);
+
+    const { $ } = await import("./dom.js");
+    expect($.contextLabel.textContent).toBe("0%");
+    expect($.contextLabel.style.getPropertyValue("--ctx-ink")).toBe("var(--ctx-ink-green)");
+    expect($.contextIndicator.getAttribute("data-tooltip")).not.toContain(
+      "No context reading yet.",
+    );
   });
 });

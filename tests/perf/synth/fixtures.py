@@ -300,7 +300,6 @@ def write_chat(cfg, rg, cid, name, sid, turns, per_turn, live_open=False):
         'id': cid,
         'usage': {
             'credits': round(turns * 3.1, 2),
-            'has_real_data': True,
             'context_pct': 41.0,
             'context_size': 200000,
             'last_turn_ms': 120000,

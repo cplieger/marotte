@@ -40,7 +40,7 @@ import { movedPills, type MovablePill } from "./pill-row-fit.js";
 import { modeSelect } from "./role-picker.js";
 import { BUSY_NOTE, profileNote, profileSelect } from "./profile-pill.js";
 import { chatMessagingOn } from "./chat-messaging.js";
-import { submitPrompt } from "./submit.js";
+import { submitLabelled } from "./submit.js";
 import { compactRefusal } from "./typed-commands.js";
 import * as toast from "./toast.js";
 import { chatNotice } from "./notice-subject.js";
@@ -385,20 +385,46 @@ function goalRow(): HTMLElement {
   }).row;
 }
 
+/** Each chat's refused goals, oldest first, by chat id: the card is shared by every chat, so a refusal waits for its
+ *  own chat's next open of the form rather than landing in whichever chat is active, and each open takes one. */
+const refusedGoals = new Map<string, { objective: string; cap: string }[]>();
+
 function openGoalForm(row: HTMLElement): void {
   const existing = row.querySelector(".chat-opt-form");
   if (existing !== null) {
     existing.remove();
     return;
   }
-  row.appendChild(goalForm());
+  const id = activeSession.peek()?.id ?? "";
+  const refused = takeRefused(id);
+  row.appendChild(refused === undefined ? goalForm() : goalForm(refused, id));
+}
+
+/** The oldest refused goal waiting for chat `id`, taken off its queue. */
+function takeRefused(id: string): { objective: string; cap: string } | undefined {
+  const waiting = refusedGoals.get(id) ?? [];
+  const refused = waiting.shift();
+  if (waiting.length === 0) {
+    refusedGoals.delete(id);
+  }
+  return refused;
+}
+
+function keepRefused(id: string, typed: { objective: string; cap: string }): void {
+  const waiting = refusedGoals.get(id) ?? [];
+  waiting.push(typed);
+  refusedGoals.set(id, waiting);
 }
 
 /**
  * The inline form: the objective and an optional loop cap, inline like the Workflows tab's
- * recipe inputs.
+ * recipe inputs. `chatID` binds a form restored after a refusal to the chat it was refused in;
+ * a fresh form takes the chat active at submit.
  */
-function goalForm(): HTMLElement {
+function goalForm(
+  initial: { objective: string; cap: string } = { objective: "", cap: "" },
+  chatID?: string,
+): HTMLElement {
   const description = el("input", {
     type: "text",
     className: "chat-opt-input",
@@ -413,6 +439,8 @@ function goalForm(): HTMLElement {
     inputMode: "numeric",
     "aria-label": "Max iterations",
   }) as HTMLInputElement;
+  description.value = initial.objective;
+  cap.value = initial.cap;
 
   const form = el(
     "form",
@@ -426,7 +454,7 @@ function goalForm(): HTMLElement {
     e.preventDefault();
     // Resolved at SUBMIT time, never captured when the card was built: the card
     // is built once at init and outlives every chat switch.
-    const id = activeSession.peek()?.id ?? "";
+    const id = chatID ?? activeSession.peek()?.id ?? "";
     if (id === "") {
       toast.error("Open a chat first, then set a goal in it");
       return;
@@ -442,9 +470,27 @@ function goalForm(): HTMLElement {
       chatNotice(id, "Wait for this turn to finish, then set the goal", "error");
       return;
     }
+    const row = form.parentElement;
+    const typed = { objective: description.value, cap: cap.value };
     form.remove();
     collapseAll();
-    void submitPrompt(id, goalCommand(objective, cap.value));
+    const command = goalCommand(objective, cap.value);
+    // Labelled: the form wrote it, so composer history and rewind leave it out. A refused send puts the form back
+    // with what the reader typed, since nothing else holds it.
+    void submitLabelled(id, command, command).then((result) => {
+      if (result !== "failed") {
+        return;
+      }
+      // Queued first, so a form shown now is the oldest refusal waiting for this chat, never this newer one.
+      keepRefused(id, typed);
+      if (
+        activeSession.peek()?.id === id &&
+        row?.isConnected === true &&
+        row.querySelector(".chat-opt-form") === null
+      ) {
+        row.appendChild(goalForm(takeRefused(id), id));
+      }
+    });
   });
   form.addEventListener("keydown", (e: KeyboardEvent) => {
     // Escape closes the form, not the card; the card's own Escape fires once the form is gone.

@@ -41,7 +41,7 @@ func TestMergeTangent_FromAnAPICallerIntoAClosedChatIsSessionClosed(t *testing.T
 			if n := f.host.promptCount(); n != 0 {
 				t.Errorf("prompts opened = %d, want none", n)
 			}
-			if _, ok := f.merges.record(t.Context(), tangentOp1); ok {
+			if _, ok := readMerge(t, f.merges, t.Context(), tangentOp1); ok {
 				t.Error("a merge record was written, want none for a refused merge")
 			}
 			if hasChatTab(f.tabs, closed) {
@@ -105,7 +105,7 @@ func TestTangentMerges_OnlyThePagesLandedMergeReopensTheParent(t *testing.T) {
 func TestMergeTangent_RecordsAnAPICallersMerge(t *testing.T) {
 	f, _, _ := callerMergeFixture(t)
 	f.host.summaryEnded = func() {
-		rec, ok := f.merges.record(t.Context(), tangentOp1)
+		rec, ok := readMerge(t, f.merges, t.Context(), tangentOp1)
 		if !ok || rec.From == nil || rec.From.Label != grelotCaller.Label {
 			t.Errorf("running record = %+v (found %v), want it to name grelot", rec, ok)
 		}

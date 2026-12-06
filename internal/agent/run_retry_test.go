@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -116,7 +117,7 @@ func TestRetry_AChatParentedRunWhoseChatIsResidentOpensNoSession(t *testing.T) {
 	aff := gateAnswer(t, h, "wf_1")
 	starts := br.startCount()
 
-	out, err := h.runs.retry(t.Context(), "wf_1", aff)
+	out, err := h.runs.retry(t.Context(), "wf_1", aff, h.runs.retrySends.at("wf_1"))
 	if err != nil {
 		t.Fatalf("Retry on a chat-parented run = %v, want nil", err)
 	}
@@ -142,7 +143,7 @@ func TestRetry_AChatParentedRunKeepsItsChatOnTheLease(t *testing.T) {
 	t.Parallel()
 	h, br := seedChatParentedRun(t, true, "final-verify")
 
-	if _, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1")); err != nil {
+	if _, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1"), h.runs.retrySends.at("wf_1")); err != nil {
 		t.Fatalf("Retry on a chat-parented run = %v, want nil", err)
 	}
 
@@ -171,7 +172,7 @@ func TestRetry_ReachesANonResidentChatRunThroughItsChat(t *testing.T) {
 	// Nothing here holds the run.
 	h, br := seedChatParentedRun(t, false, "phase-c-loop")
 
-	if _, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1")); err != nil {
+	if _, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1"), h.runs.retrySends.at("wf_1")); err != nil {
 		t.Fatalf("Retry on a run nothing hosts = %v, want nil", err)
 	}
 	calls := br.callLog()
@@ -194,7 +195,7 @@ func TestRetry_ARefusedRetryThroughTheLaunchingChatLeavesNothingBehind(t *testin
 	br.setCallRPCErr(methodKiroWorkflowRetry,
 		&marotte.RPCError{Code: -32603, Message: "Workflow wf_1 not found on disk"})
 
-	if _, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1")); err == nil {
+	if _, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1"), h.runs.retrySends.at("wf_1")); err == nil {
 		t.Fatal("Retry = nil for a retry KAS refused")
 	}
 	if sb := h.bridge.mgr.get(marotte.RunHostChatID("wf_1")); sb != nil {
@@ -215,7 +216,7 @@ func TestRetry_AnInBandRefusalIsAFailure(t *testing.T) {
 	br.setCallRPCErr(methodKiroWorkflowRetry,
 		&marotte.RPCError{Code: -32603, Message: "Cannot retry a completed workflow"})
 
-	out, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1"))
+	out, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1"), h.runs.retrySends.at("wf_1"))
 	if err == nil {
 		t.Fatalf("Retry = (%+v, nil) for a refusal KAS answered in band; the run was not "+
 			"re-driven and its previous terminal reason is still the truth about it", out)
@@ -454,7 +455,7 @@ func TestRetry_AnUnreadableOutcomeIsNotReportedAsAFailedRetry(t *testing.T) {
 			h.runs.recordEnd("wf_1", runEndOverran)
 			br.setCallResult(methodKiroWorkflowRetry, reply)
 
-			_, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1"))
+			_, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1"), h.runs.retrySends.at("wf_1"))
 			if !errors.Is(err, errRetryOutcomeUnreadable) {
 				t.Fatalf("Retry = %v, want errRetryOutcomeUnreadable: the verb LANDED, so "+
 					"telling the reader to retry would ask for the work twice", err)
@@ -473,7 +474,7 @@ func TestRetry_AnUnreadableOutcomeIsNotReportedAsAFailedRetry(t *testing.T) {
 			h, br := seedChatParentedRun(t, false)
 			br.setCallResult(methodKiroWorkflowRetry, reply)
 
-			_, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1"))
+			_, err := h.runs.retry(t.Context(), "wf_1", gateAnswer(t, h, "wf_1"), h.runs.retrySends.at("wf_1"))
 			if !errors.Is(err, errRetryOutcomeUnreadable) {
 				t.Fatalf("Retry = %v, want errRetryOutcomeUnreadable", err)
 			}
@@ -530,7 +531,7 @@ func TestRetry_KeepsTheParentItReadBeforeTheVerb(t *testing.T) {
 	br.mu.Unlock()
 
 	starts := br.startCount()
-	if _, err := h.runs.retry(t.Context(), "wf_1", aff); err != nil {
+	if _, err := h.runs.retry(t.Context(), "wf_1", aff, h.runs.retrySends.at("wf_1")); err != nil {
 		t.Fatalf("Retry = %v, want nil: the verb re-asked and got a different answer", err)
 	}
 	if got := br.startCount() - starts; got != 0 {
@@ -580,7 +581,7 @@ func TestRetry_ARunWhoseEndWasMissedStartsWithItsOwnBudgets(t *testing.T) {
 		t.Fatalf("stopAutoResume: %v", err)
 	}
 
-	if _, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", testLaunchSession, "publish"))); err != nil {
+	if _, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", testLaunchSession, "publish")), h.runs.retrySends.at("wf_1")); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 
@@ -757,5 +758,279 @@ func TestRunControls_AnUnansweredStatusReadIsTryAgain(t *testing.T) {
 				t.Errorf("%s = %d %s, want 503 %q", name, rec.Code, rec.Body.String(), errRunUnread)
 			}
 		})
+	}
+}
+
+// withLiveSibling is seedChatParentedRun with wf_2, another run of publish, leased and answering inspect as status.
+func withLiveSibling(t *testing.T, status marotte.RunStatus) (*Runtime, *fakeBridge) {
+	t.Helper()
+	h, br := seedChatParentedRun(t, true, "final-verify")
+	h.runs.grantLease(t.Context(), "wf_2", "publish", manualLaunch(), hostSec())
+	sibling := inspectLaunched(t, "wf_2", status, testLaunchSession, "publish")
+	br.setOnCall(func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method == methodKiroWorkflowInspect && p[keyWorkflowID] == "wf_2" {
+			return sibling, nil, true
+		}
+		return nil, nil, false
+	})
+	return h, br
+}
+
+// One live run per recipe holds on a retry as on a launch: a retry while another run of the recipe is live is
+// refused with launch's overlap refusal, sending nothing, read off the leases with the run inventory unanswered.
+func TestRetry_RefusesWhileAnotherRunOfTheRecipeIsLive(t *testing.T) {
+	t.Parallel()
+	h, br := withLiveSibling(t, marotte.RunStatusRunning)
+	holdCall(t, br, methodKiroWorkflowList)
+
+	rec := answeredWithin(t, func(w http.ResponseWriter) { h.runRoutes.handleRetry(w, retryReq("wf_1")) })
+
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "this recipe already has a live run") {
+		t.Errorf("the retry = %d %s, want 409 naming the recipe's live run", rec.Code, rec.Body.String())
+	}
+	if br.called(methodKiroWorkflowRetry) {
+		t.Error("the retry verb was sent while another run of the recipe is live")
+	}
+	if _, held := h.runs.lease("wf_1"); held {
+		t.Error("the refused retry left a lease on the run")
+	}
+}
+
+// A lease whose run already finished is settled, not obeyed: the retry goes ahead and the stale lease is released.
+func TestRetry_SettlesAFinishedRunsLeaseAndRetries(t *testing.T) {
+	t.Parallel()
+	h, br := withLiveSibling(t, marotte.RunStatusCompleted)
+
+	rec := httptest.NewRecorder()
+	h.runRoutes.handleRetry(rec, retryReq("wf_1"))
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("the retry = %d %s, want 200: the recipe's other run is over", rec.Code, rec.Body.String())
+	}
+	if !br.called(methodKiroWorkflowRetry) {
+		t.Error("the retry verb was not sent")
+	}
+	if _, held := h.runs.lease("wf_2"); held {
+		t.Error("the finished run's lease was kept")
+	}
+}
+
+// The run being retried never counts against its own recipe, even while it still holds a lease: its kept triggered
+// lease stays the run's and the retry goes ahead.
+func TestRetry_TheRetriedRunNeverBlocksItself(t *testing.T) {
+	t.Parallel()
+	h, br := triggeredRetryHub(t, &fakeConfirmer{}, t.TempDir())
+	br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusFailed, testLaunchSession, "publish"))
+
+	if err := retryFailed(t, h); err != nil {
+		t.Fatalf("retry: %v, want nil: the only run of the recipe is the one retried", err)
+	}
+	if l, held := h.runs.lease("wf_1"); !held || l.Origin != runlease.OriginTriggered {
+		t.Errorf("lease = %+v held %v, want the run's triggered lease kept", l, held)
+	}
+}
+
+// A candidate blocker kiro-cli does not answer an inspect for refuses the retry 503, never lets it through blind.
+func TestRetry_AnUnreadBlockerIsTryAgain(t *testing.T) {
+	t.Parallel()
+	h, br := seedChatParentedRun(t, true, "final-verify")
+	h.runs.grantLease(t.Context(), "wf_2", "publish", manualLaunch(), hostSec())
+	br.mu.Lock()
+	br.onCallFails = func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
+		if method == methodKiroWorkflowInspect && p[keyWorkflowID] == "wf_2" {
+			return nil, nil, false, &marotte.TransportError{Err: errors.New("broken pipe")}
+		}
+		return nil, nil, false, nil
+	}
+	br.mu.Unlock()
+
+	rec := httptest.NewRecorder()
+	h.runRoutes.handleRetry(rec, retryReq("wf_1"))
+
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), errRetryBlockerUnread.Error()) {
+		t.Errorf("the retry = %d %s, want 503 %q", rec.Code, rec.Body.String(), errRetryBlockerUnread)
+	}
+	if br.called(methodKiroWorkflowRetry) {
+		t.Error("the retry verb was sent with another run of the recipe unread")
+	}
+	if _, held := h.runs.lease("wf_2"); !held {
+		t.Error("the unread run's lease was released")
+	}
+}
+
+// The retried run reads failed in KAS's list until KAS answers the verb, so the recipe's launch lock is held until
+// then: a launch admitted earlier would find no live row and release the retry's fresh lease.
+func TestRetry_HoldsTheRecipeLockThroughTheVerb(t *testing.T) {
+	t.Parallel()
+	h, br := seedChatParentedRun(t, true, "final-verify")
+	aff := gateAnswer(t, h, "wf_1")
+	release := holdCall(t, br, methodKiroWorkflowRetry)
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.runs.retry(t.Context(), "wf_1", aff, h.runs.retrySends.at("wf_1"))
+		done <- err
+	}()
+	waitFor(t, func() bool { return br.called(methodKiroWorkflowRetry) })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	if unlock, err := h.runs.launchLocks.Lock(ctx, "publish"); err == nil {
+		unlock()
+		t.Error("the recipe's launch lock was free while the retry verb was in flight")
+	}
+	cancel()
+	release()
+	if err := <-done; err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	unlock, err := h.runs.launchLocks.Lock(t.Context(), "publish")
+	if err != nil {
+		t.Fatalf("the recipe's launch lock after the retry returned: %v", err)
+	}
+	unlock()
+}
+
+// A retry another request's retry of the same run overtook during its gate read changes nothing and answers 409: the
+// first retry's deadline, life, lease and hand-back stand, and only one verb is sent.
+func TestRetry_ARetryOvertakenWhileItWaitedChangesNothing(t *testing.T) {
+	t.Parallel()
+	h, br := seedChatParentedRun(t, true, "final-verify")
+	br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusFailed, "sess_owned", "publish"))
+	fc := &fakeConfirmer{}
+	h.runs.mu.Lock()
+	h.runs.confirmer = fc
+	h.runs.mu.Unlock()
+	affA := gateAnswer(t, h, "wf_1")
+	releaseA := holdCall(t, br, methodKiroWorkflowRetry)
+	var retries atomic.Int32
+	br.mu.Lock()
+	br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
+		if method == methodKiroWorkflowRetry && retries.Add(1) > 1 {
+			_, err := refusedCall(&marotte.RPCError{
+				Code:    -32603,
+				Message: "Workflow wf_1 is currently running. Cannot retry while running.",
+			})
+			return nil, nil, false, err
+		}
+		return nil, nil, false, nil
+	}
+	br.mu.Unlock()
+
+	// A is sent while B's gate read is in flight, and B's read still answers failed.
+	var errA error
+	endedA := make(chan struct{})
+	var armed atomic.Bool
+	armed.Store(true)
+	readAnswered := make(chan struct{})
+	br.setOnCall(func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method != methodKiroWorkflowInspect || !armed.CompareAndSwap(true, false) {
+			return nil, nil, false
+		}
+		go func() {
+			_, errA = h.runs.retry(t.Context(), "wf_1", affA, h.runs.retrySends.at("wf_1"))
+			close(endedA)
+		}()
+		for deadline := time.Now().Add(5 * time.Second); !br.called(methodKiroWorkflowRetry) && time.Now().Before(deadline); {
+			select {
+			case <-endedA:
+				deadline = time.Time{}
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		close(readAnswered)
+		return nil, nil, false
+	})
+	answerB := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		h.runRoutes.handleRetry(rec, retryReq("wf_1"))
+		answerB <- rec
+	}()
+	within := func(what string, ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("Setup: %s did not happen within 5s", what)
+		}
+	}
+	within("B's gate read", readAnswered)
+	if !br.called(methodKiroWorkflowRetry) {
+		<-endedA
+		t.Fatalf("Setup: retry A ended (%v) without sending its verb", errA)
+	}
+	releaseA()
+	within("retry A's answer", endedA)
+	if errA != nil {
+		t.Fatalf("Setup: retry A = %v, want nil", errA)
+	}
+	lifeA := h.runs.lifeOf("wf_1")
+	leaseA, _ := h.runs.lease("wf_1")
+	var recB *httptest.ResponseRecorder
+	select {
+	case recB = <-answerB:
+	case <-time.After(10 * time.Second):
+		t.Fatal("retry B did not answer within 10s")
+	}
+
+	if recB.Code != http.StatusConflict || !strings.Contains(recB.Body.String(), errRetryOvertaken.Error()) {
+		t.Errorf("retry B = %d %s, want 409 %q", recB.Code, recB.Body.String(), errRetryOvertaken)
+	}
+	if n := callCount(br, methodKiroWorkflowRetry); n != 1 {
+		t.Errorf("workflow/retry sent %d times, want 1", n)
+	}
+	if !h.runs.bounded("wf_1") {
+		t.Error("the run A re-drove carries no deadline")
+	}
+	if got := h.runs.lifeOf("wf_1"); got != lifeA {
+		t.Errorf("the run's life = %d, want A's %d", got, lifeA)
+	}
+	if l, held := h.runs.lease("wf_1"); !held || l.Depth != leaseA.Depth || !slices.Equal(l.KeepChats, leaseA.KeepChats) {
+		t.Errorf("lease = %+v held %v, want A's depth %d and keep chats %v", l, held, leaseA.Depth, leaseA.KeepChats)
+	}
+	if n := fc.count("Retried"); n != 1 {
+		t.Errorf("the confirmer was told of %d retries, want A's one", n)
+	}
+}
+
+// A triggered run's overtaken retry writes no ending onto the rule's row: its read of the run predates the retry that
+// re-drove it.
+func TestRetry_AnOvertakenRetryLeavesATriggeredRowAlone(t *testing.T) {
+	t.Parallel()
+	fc := &fakeConfirmer{}
+	h, br := triggeredRetryHub(t, fc, t.TempDir())
+	br.setCallResult(methodKiroWorkflowInspect, inspectLaunched(t, "wf_1", marotte.RunStatusFailed, testLaunchSession, "publish"))
+	sentB := h.runs.retrySends.at("wf_1")
+	affB := h.runs.affordance("wf_1", launchedHead("failed", testLaunchSession, "publish"))
+	if err := retryFailed(t, h); err != nil {
+		t.Fatalf("Setup: retry A = %v, want nil", err)
+	}
+	endings := fc.count("RecordEnding")
+
+	_, err := h.runs.retry(t.Context(), "wf_1", affB, sentB)
+
+	if !errors.Is(err, errRetryOvertaken) {
+		t.Errorf("retry B = %v, want errRetryOvertaken", err)
+	}
+	if n := fc.count("RecordEnding") - endings; n != 0 {
+		t.Errorf("retry B recorded %d endings on the rule's row of a run A re-drove: %q", n, fc.recorded())
+	}
+	if n := callCount(br, methodKiroWorkflowRetry); n != 1 {
+		t.Errorf("workflow/retry sent %d times, want 1", n)
+	}
+}
+
+// Retries one after another are never overtaken: each reads the count after the last one's send.
+func TestRetry_AnUncontendedRetryIsNotOvertaken(t *testing.T) {
+	t.Parallel()
+	h, br := seedChatParentedRun(t, true, "final-verify")
+	for i := 1; i <= 2; i++ {
+		rec := httptest.NewRecorder()
+		h.runRoutes.handleRetry(rec, retryReq("wf_1"))
+		if rec.Code != http.StatusOK {
+			t.Errorf("retry %d = %d %s, want 200", i, rec.Code, rec.Body.String())
+		}
+		if n := callCount(br, methodKiroWorkflowRetry); n != i {
+			t.Errorf("after retry %d, workflow/retry sent %d times, want %d", i, n, i)
+		}
 	}
 }

@@ -386,6 +386,9 @@ const (
 	RunStepWaitsOnRun RunStepMessageRefusal = "waits_on_run"
 	// RunStepFull means too many unread messages are waiting for the step.
 	RunStepFull RunStepMessageRefusal = "full"
+	// RunStepHookBlocked means a UserPromptSubmit hook of the workspace refused the words before the step read them;
+	// the step stays as it was, an open ask still answerable.
+	RunStepHookBlocked RunStepMessageRefusal = "hook_blocked"
 )
 
 // RunLaunchRequest is POST /api/runs's body: launch one recipe, parentless or attached to a chat.
@@ -507,8 +510,9 @@ type LiveRunsResponse struct {
 }
 
 // RunsHealthResponse is GET /api/runs/health's reply: how each leased run of one chat, or of every chat, stands, from
-// what marotte holds. ChatID and ChatName name the chat read, empty for all=1. Lines has one line per run that is
-// not healthy, in a wake's words, then the ended runs' lines a wake still owes.
+// what marotte holds. ChatID and ChatName name the chat read, empty for all=1. Lines has one line per run that
+// needs attention (a throttled run marotte still resumes has none), in a wake's words, then the ended runs' lines a
+// wake still owes.
 type RunsHealthResponse struct {
 	// Subject is the `runs` digest stamp with the hub epoch, paired with the set under the lease store's lock.
 	Subject  *SubjectStamp  `json:"subject,omitempty"`
@@ -598,7 +602,13 @@ const (
 // RunStepEndRequest is POST /api/runs/{id}/steps/{path}/end's body: end the paused step at that node path.
 type RunStepEndRequest struct {
 	Status RunStepEndStatus `json:"status"`
+	// Reason is the person's words on a failed end, at most 500 UTF-16 code units (RunStepEndReasonMax); the route
+	// refuses one on a completed end, whose reason KAS would drop.
+	Reason string `json:"reason,omitempty"`
 }
+
+// RunStepEndReasonMax is KAS's own cap on a step's status reason, in UTF-16 code units as the page's maxlength counts.
+const RunStepEndReasonMax = 500
 
 // RunStepEndRefusal is the machine `code` of a 409 from the end route about the step itself.
 type RunStepEndRefusal string

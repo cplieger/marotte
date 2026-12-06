@@ -505,20 +505,20 @@ describe("a delegate's or a run's card with hooks", () => {
     },
   );
 
-  it("keeps a failed delegate's quiet PreToolUse hook as a row, the card's badge listing it", async () => {
+  it("folds a failed delegate's quiet PreToolUse hook into the card's badge", async () => {
     const root = render((t) => [hook(t, 1, "seat guard"), delegate(t, 2, { status: "failed" })]);
     await frame();
-    expect(hookRows(root).map((c) => c.dataset["title"])).toEqual(["Hook fired: seat guard"]);
+    expect(hookRows(root), "no hook rows").toHaveLength(0);
     const badge = only(badges(root), "the card's hooks badge");
     expect(badge.parentElement).toBe(cardOf(root));
     expect(await openList(badge)).toEqual(["seat guard"]);
     await userEvent.keyboard("{Escape}");
   });
 
-  it("keeps a failed delegate's quiet PreToolUse hook as a row with hook status off", () => {
+  it("hides a failed delegate's quiet PreToolUse hook with hook status off", () => {
     setHookStatusShown(false);
     const root = render((t) => [hook(t, 1, "seat guard"), delegate(t, 2, { status: "failed" })]);
-    expect(hookRows(root).map((c) => c.dataset["title"])).toEqual(["Hook fired: seat guard"]);
+    expect(hookRows(root)).toHaveLength(0);
     expect(badges(root)).toHaveLength(0);
   });
 
@@ -576,18 +576,14 @@ describe("a delegate's or a run's card with hooks", () => {
     expect(hooked).toBe(bare);
   });
 
-  it("prices a never-mounted failed delegate's quiet PreToolUse hook as its row", () => {
+  it("prices a never-mounted failed delegate's quiet PreToolUse hook at nothing", () => {
     const quiet = unmeasuredTail((t) => [
       say(t, 1, "go"),
       hook(t, 2, "seat guard"),
       delegate(t, 3, { status: "failed" }),
     ]);
-    const loud = unmeasuredTail((t) => [
-      say(t, 1, "go"),
-      hook(t, 2, "seat guard", { status: "failed" }),
-      delegate(t, 3, { status: "failed" }),
-    ]);
-    expect(quiet).toBe(loud);
+    const bare = unmeasuredTail((t) => [say(t, 1, "go"), delegate(t, 3, { status: "failed" })]);
+    expect(quiet).toBe(bare);
   });
 
   /** The card opened at `n` by a delegate's invocation or a run's launch, whose launching call is `status`. */
@@ -641,7 +637,7 @@ describe("a delegate's or a run's card with hooks", () => {
   );
 
   it.each(["delegate's", "run's"] as const)(
-    "keeps a failed write's guard filed after the write as its row before the %s card with hook status off",
+    "hides a failed write's guard filed after the write before the %s card with hook status off",
     (kind) => {
       setHookStatusShown(false);
       const root = render((t) => [
@@ -649,7 +645,7 @@ describe("a delegate's or a run's card with hooks", () => {
         hook(t, 2, "seat guard"),
         ...cardAt(kind, t, 3, "completed"),
       ]);
-      expect(hookRows(root).map((c) => c.dataset["title"])).toEqual(["Hook fired: seat guard"]);
+      expect(hookRows(root)).toHaveLength(0);
     },
   );
 
@@ -668,14 +664,11 @@ describe("a delegate's or a run's card with hooks", () => {
   );
 
   it.each(["delegate's", "run's"] as const)(
-    "keeps the %s failed launching call's quiet hooks as rows after the agent's text with hook status off",
+    "hides the %s failed launching call's quiet hooks after the agent's text with hook status off",
     (kind) => {
       setHookStatusShown(false);
       const root = render(between(kind, true));
-      expect(hookRows(root).map((c) => c.dataset["title"])).toEqual([
-        "Hook fired: seat guard",
-        "Hook fired: notify",
-      ]);
+      expect(hookRows(root)).toHaveLength(0);
     },
   );
 
@@ -742,29 +735,29 @@ describe("a delegate's or a run's card with hooks", () => {
     expect(repeated).toBe(once);
   });
 
-  it("prices a never-mounted failed write's guard filed after the write before a delegate's card as its row", () => {
-    const priced = (status: "completed" | "failed"): number =>
+  it("prices a never-mounted failed write's guard filed after the write before a delegate's card at nothing", () => {
+    const priced = (guard: boolean): number =>
       unmeasuredTail((t) => [
         say(t, 1, "go"),
         call(t, 2, { title: "Write File", kind: "edit", status: "failed" }),
-        hook(t, 3, "seat guard", { status }),
+        ...(guard ? [hook(t, 3, "seat guard")] : []),
         delegate(t, 4),
       ]);
-    expect(priced("completed")).toBe(priced("failed"));
+    expect(priced(true)).toBe(priced(false));
   });
 
-  it("prices a never-mounted failed delegate's quiet hooks after the agent's text as their rows", () => {
-    const priced = (status: "completed" | "failed"): number =>
+  it("prices a never-mounted failed delegate's quiet hooks after the agent's text at nothing", () => {
+    const priced = (hooks: boolean): number =>
       unmeasuredTail((t) => [
         say(t, 1, "go"),
         call(t, 2, { title: "go vet", kind: "execute" }),
         say(t, 3, "now the delegate"),
-        hook(t, 4, "seat guard", { status }),
+        ...(hooks ? [hook(t, 4, "seat guard")] : []),
         delegate(t, 5, { status: "failed" }),
-        hook(t, 6, "notify", { hook_trigger: "PostToolUse", status }),
+        ...(hooks ? [hook(t, 6, "notify", { hook_trigger: "PostToolUse" })] : []),
         call(t, 7, { title: "Read File", kind: "read" }),
       ]);
-    expect(priced("completed")).toBe(priced("failed"));
+    expect(priced(true)).toBe(priced(false));
   });
 });
 
@@ -863,31 +856,27 @@ describe("the spacer standing for a dropped box", () => {
     expect(hooked).toBe(bare);
   });
 
-  it("prices a never-mounted failed lone box's quiet tool-trigger hook as its row", () => {
+  it("prices a never-mounted failed lone box's quiet tool-trigger hook at nothing", () => {
     const quiet = unmeasuredTail((t) => [
       say(t, 1, "go"),
       call(t, 2, { status: "failed" }),
       hook(t, 3, "seat guard"),
     ]);
-    const loud = unmeasuredTail((t) => [
-      say(t, 1, "go"),
-      call(t, 2, { status: "failed" }),
-      hook(t, 3, "seat guard", { status: "failed" }),
-    ]);
-    expect(quiet).toBe(loud);
+    const bare = unmeasuredTail((t) => [say(t, 1, "go"), call(t, 2, { status: "failed" })]);
+    expect(quiet).toBe(bare);
   });
 
-  /** The tail priced for a lone box `over` and settled by `result`, its tool-trigger hook quiet or failed. */
+  /** The tail priced for a lone box `over` and settled by `result`, with or without a quiet tool-trigger hook. */
   function settledTail(
     result: EntryToolResult,
-    hookStatus: "completed" | "failed",
+    guard: boolean,
     over: Partial<EntryToolCall> = {},
   ): number {
     return unmeasuredTail((t) => [
       say(t, 1, "go"),
       call(t, 2, over),
       { id: toolResultID(`${t}-c2`), turn: t, kind: "tool_result", seq: 3, ts: 4, payload: result },
-      hook(t, 4, "seat guard", { status: hookStatus }),
+      ...(guard ? [hook(t, 4, "seat guard")] : []),
     ]);
   }
 
@@ -914,9 +903,9 @@ describe("the spacer standing for a dropped box", () => {
       },
     ],
   ])(
-    "prices a never-mounted lone box %s with its quiet tool-trigger hook as a row",
+    "prices a never-mounted lone box %s with its quiet tool-trigger hook at nothing",
     (_, result, over) => {
-      expect(settledTail(result, "completed", over)).toBe(settledTail(result, "failed", over));
+      expect(settledTail(result, true, over)).toBe(settledTail(result, false, over));
     },
   );
 

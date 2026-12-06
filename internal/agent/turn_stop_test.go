@@ -341,7 +341,7 @@ func TestCmdCancel_BetweenTheTakeAndTheOpenPutsThePromptBackPaused(t *testing.T)
 		if closed := closedBroadcasts(t, h); len(closed) != 0 {
 			t.Errorf("turn_closed = %+v, want none: the withdrawn take opened no turn", closed)
 		}
-		if c, _ := cs.Get(t.Context(), "c1"); len(c.Run) != 1 || c.Run[0].ID != "m-hi" || c.Run[0].State != marotte.RunPaused {
+		if c, _, _ := cs.Lookup(t.Context(), "c1"); len(c.Run) != 1 || c.Run[0].ID != "m-hi" || c.Run[0].State != marotte.RunPaused {
 			t.Errorf("run = %+v, want the stopped prompt back on the list, paused", c.Run)
 		}
 		assertNextPromptSent(t, h, br)

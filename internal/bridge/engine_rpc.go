@@ -77,15 +77,24 @@ func (e *Engine) readLoop() {
 			continue
 		}
 		tracker.Reset()
+		e.noteInitializeReply(&msg)
 		if !e.dispatch(&msg) {
 			reason = ExitLaneOverflow
 			break
 		}
 	}
+	e.earlyStderr.stdoutEnded()
 	e.recordExit(reason)
 	e.exitPath()
 	// Async: teardown waits on cmd.Wait, which waits on this goroutine's pipe drain.
 	go e.teardown()
+}
+
+// noteInitializeReply ends the stderr hold at a successful initialize reply, before dispatch hands it to Start.
+func (e *Engine) noteInitializeReply(msg *marotte.RPCResponse) {
+	if msg.ID != nil && msg.Method == "" && msg.Error == nil && *msg.ID == e.initializeID.Load() {
+		e.earlyStderr.answer()
+	}
 }
 
 func readErrorReason(err error) exitReason {
@@ -439,6 +448,9 @@ func (e *Engine) request(
 		return nil, 0, false, cErr
 	}
 	id := e.nextID.Add(1)
+	if method == methodInitialize {
+		e.initializeID.Store(id)
+	}
 	data, err := json.Marshal(marotte.RPCRequest{JSONRPC: jsonRPCVersion, ID: id, Method: method, Params: params})
 	if err != nil {
 		return nil, 0, false, err
@@ -509,6 +521,9 @@ func (e *Engine) Notify(ctx context.Context, method string, params any) error {
 // maxRespondErrorBytes bounds a generic error message on the wire: it can interpolate a model-chosen value (an fs
 // path) that KAS feeds back into the model's tool result. A *marotte.RPCError's app-authored message is exempt.
 const maxRespondErrorBytes = 256
+
+// Generation is the engine generation WithGeneration named, 0 without it.
+func (e *Engine) Generation() uint64 { return e.generation }
 
 // Respond writes a JSON-RPC response to a request from kiro-cli. Set exactly one of result or err. Errors use -32603
 // unless err unwraps to a *marotte.RPCError with its own code. Once the read loop has exited it writes nothing and

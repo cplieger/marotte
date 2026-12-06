@@ -23,7 +23,52 @@ var (
 		`\{choice:\{config:[\w$]+\(([\w$]+)\.config\),source:"explicit"\},origin:"request"\};if\(([\w$]+)\.optsOut\)return` +
 		`\{choice:\{config:[\w$]+\(\{\.\.\.([\w$]+)\.config,mode:"disabled"\}\),source:"explicit"\},origin:"optOut"\};` +
 		`let ([\w$]+)=await ([\w$]+)\.read\(\);return\{choice:([\w$]+),`)
+	// recordedMemoryChoiceRe is session/load's memory choice: the record's config and source, replaced by the request's
+	// own memory as an explicit choice when the request states one, both handed to forRecord.
+	recordedMemoryChoiceRe = regexp.MustCompile(`async recordedMemoryChoice\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)\)\{` +
+		`let ([\w$]+)=\{config:[\w$]+\(([\w$]+)\.memoryConfig\),source:([\w$]+)\.memoryConfigSource\?\?"legacy"\},` +
+		`([\w$]+)=([\w$]+)===void 0\?this\.captureMemoryConfig\(([\w$]+)\):void 0,([\w$]+)=([\w$]+)\?\.requestHasPreference===!0\?` +
+		`\{config:([\w$]+)\.config,source:"explicit"\}:([\w$]+);return await this\.memoryChoices\.forRecord\(([\w$]+),([\w$]+),([\w$]+)\)\}`)
+	// forRecordRe is MemoryChoiceSource.forRecord: an explicit record keeps its own config whatever the request says.
+	forRecordRe = regexp.MustCompile(`async forRecord\(([\w$]+),([\w$]+),([\w$]+)\)\{return ([\w$]+)\.source==="explicit"\?` +
+		`\{kind:"known",choice:([\w$]+)\}:await this\.withoutDecision\(([\w$]+),([\w$]+)\)\}`)
+	// stepMemoryRe is a workflow step's session options: its memory is the run state's, fixed when the run was created.
+	stepMemoryRe = regexp.MustCompile(`memoryConfig:[\w$]+\(([\w$]+)\.state\.memoryConfig\),memoryConfigSource:([\w$]+)\.state\.memoryConfigSource`)
 )
+
+// TestRetainedMemoryChoiceMatchesBundle pins the premise of the upgrade note on memory (README "Privacy",
+// docs/hardening.md): a session marotte loads keeps the memory its record holds when that record is explicit, whatever
+// the load sends, and a run's steps take the memory its state was created with. So a run started before the upgrade
+// with memory on keeps it, steps included, until it ends, and no marotte door can turn it off.
+func TestRetainedMemoryChoiceMatchesBundle(t *testing.T) {
+	forEachBundle(t, func(t *testing.T, b bundle) {
+		loaded := false
+		for _, m := range recordedMemoryChoiceRe.FindAllStringSubmatch(b.src, -1) {
+			rec, meta, parent, fallback, record := m[1], m[2], m[3], m[4], m[5]
+			captured, chosen := m[8], m[11]
+			loaded = loaded || (m[6] == rec && m[7] == rec && m[9] == parent && m[10] == meta && m[12] == captured &&
+				m[13] == captured && m[14] == record && m[15] == chosen && m[16] == record && m[17] == fallback)
+		}
+		if !loaded {
+			t.Error("session/load no longer hands forRecord the record's memory choice beside the request's; re-judge " +
+				"the upgrade note that a run started before the upgrade keeps its memory choice")
+		}
+		kept := false
+		for _, m := range forRecordRe.FindAllStringSubmatch(b.src, -1) {
+			request, record, fallback := m[1], m[2], m[3]
+			kept = kept || (m[4] == record && m[5] == record && m[6] == request && m[7] == fallback)
+		}
+		if !kept {
+			t.Error("forRecord no longer keeps an explicit record's memory over the request's; re-judge the upgrade " +
+				"note and whether a host reload's memory off now reaches a retained run")
+		}
+		if steps := stepMemoryRe.FindAllStringSubmatch(b.src, -1); len(steps) == 0 ||
+			!slices.ContainsFunc(steps, func(m []string) bool { return m[1] == m[2] }) {
+			t.Error("a workflow step no longer takes its memory from the run state; re-judge the upgrade note's " +
+				"\"steps included\"")
+		}
+	})
+}
 
 // TestDeviceMemoryDefaultMatchesBundle pins the premises of the Memory setting (internal/agent/memory_mode.go and
 // the withheld memory row): KAS grants a client memoryMode and memoryReflection at user-local only, a session/new

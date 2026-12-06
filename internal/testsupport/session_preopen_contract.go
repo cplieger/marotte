@@ -12,7 +12,7 @@ type ACPPreOpenSession interface {
 	Open() bool
 	CurrentMode() string
 	Modes() []marotte.SessionMode
-	Models() []marotte.SessionModel
+	Catalog() []marotte.SessionModel
 }
 
 // ACPSessionPreOpenContractTest verifies what any ACP session handle must satisfy before its door succeeded, without a
@@ -44,9 +44,9 @@ func ACPSessionPreOpenContractTest(t *testing.T, newSession func() ACPPreOpenSes
 		}
 	})
 
-	t.Run("Models_nil_before_the_door", func(t *testing.T) {
-		if got := newSession().Models(); got != nil {
-			t.Errorf("Models() = %v before the door, want nil", got)
+	t.Run("Catalog_nil_before_the_door", func(t *testing.T) {
+		if got := newSession().Catalog(); got != nil {
+			t.Errorf("Catalog() = %v before the door, want nil", got)
 		}
 	})
 }

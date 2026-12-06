@@ -778,8 +778,16 @@ function initRawPanel(existing: Server | null): void {
   };
 }
 
-/** The store's own fields, the enable switch, and the chip section's tool list; everything else reaches the box. */
-const RAW_EDIT_OMIT = new Set(["id", "created_at", "updated_at", "enabled", "disabled_tools"]);
+/** The store's own and derived fields, the enable switch, and the chip section's tool list; everything else reaches
+ *  the box. */
+const RAW_EDIT_OMIT = new Set([
+  "id",
+  "created_at",
+  "updated_at",
+  "enabled",
+  "disabled_tools",
+  "unresolved_refs",
+]);
 
 function storedRecordJSON(s: Server): string {
   const rec = s as unknown as Record<string, unknown>;

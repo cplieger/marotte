@@ -85,7 +85,7 @@ Load [`alerts/promql.yaml`](../alerts/promql.yaml) into Prometheus, Mimir or vma
 | `MarotteEngineCrashLoop` | The engine ended by itself 3 or more times in 15 minutes | critical |
 | `MarotteEngineStoppedExternally` | A signal from another process stopped the engine in the last 15 minutes | warning |
 | `MarotteEngineMemoryHigh` | The engine's resident memory stayed above 80% of its heap limit for 2 minutes | warning |
-| `MarottePromptFailures` | 5 or more prompts failed in 15 minutes, leaving out those an engine exit ended and those a sign-in outage failed, which `MarotteSignInFailing` reports | warning |
+| `MarottePromptFailures` | 5 or more prompts failed in 15 minutes, leaving out engine exits (`pipe_death`), sign-in outages (`signin_outage`) and rate limits (`throttled`) | warning |
 | `MarotteSignInFailing` | Kiro's sign-in service has not answered marotte's renewals for 2 minutes | warning |
 | `MarotteSignedOut` | Kiro refused marotte's sign-in, its renewal or the `KIRO_API_KEY` | warning |
 | `MarotteSignInStagedCopyLeft` | A sign-in save was refused because an earlier save's file is still on disk | warning |

@@ -145,7 +145,7 @@ func TestCmdForkChat_BindsTheForkedSession(t *testing.T) {
 	if got := br.gotParams["sessionId"]; got != marotte.SessionID("sess_parent") {
 		t.Errorf("forked sessionId = %v, want the PARENT's sess_parent", got)
 	}
-	c, ok := store.Get(t.Context(), "c-tangent")
+	c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 	if !ok {
 		t.Fatal("the tangent chat was not created")
 	}
@@ -233,7 +233,7 @@ func TestCmdForkChat_AtATurnSendsItsKASMessageID(t *testing.T) {
 	if kiro["createdReason"] != marotte.CreatedReasonTangent {
 		t.Errorf("createdReason = %v, want %q", kiro["createdReason"], marotte.CreatedReasonTangent)
 	}
-	c, ok := store.Get(t.Context(), "c-tangent")
+	c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 	if !ok || c.ACPSessionID != "sess_tangent" || !c.Tangent {
 		t.Errorf("branch chat = %+v (found %v), want a tangent bound to sess_tangent", c, ok)
 	}
@@ -267,7 +267,7 @@ func TestCmdForkChat_AtAnUnknownTurnIsRefusedAndCreatesNothing(t *testing.T) {
 	if br.callCount != 0 {
 		t.Errorf("session/fork calls = %d, want 0", br.callCount)
 	}
-	if _, ok := store.Get(t.Context(), "c-tangent"); ok {
+	if _, ok, _ := store.Lookup(t.Context(), "c-tangent"); ok {
 		t.Error("a branch at an unknown turn created a chat")
 	}
 }
@@ -286,7 +286,7 @@ func TestCmdForkChat_AtATurnKASRefusedCreatesNoChat(t *testing.T) {
 	if got := errText(err); !strings.Contains(got, "Message not found") || !strings.Contains(got, errBranchTurnUnknown.Error()) {
 		t.Errorf("refusal = %q, want KAS's text and the account of an unknown turn", got)
 	}
-	if _, ok := store.Get(t.Context(), "c-tangent"); ok {
+	if _, ok, _ := store.Lookup(t.Context(), "c-tangent"); ok {
 		t.Error("a refused branch opened a fresh chat")
 	}
 }
@@ -305,7 +305,7 @@ func TestCmdForkChat_AtATurnRefusesAResumeOnAnotherSession(t *testing.T) {
 	if resumed.callCount != 0 {
 		t.Errorf("session/fork calls on the fresh session = %d, want 0", resumed.callCount)
 	}
-	if _, ok := store.Get(t.Context(), "c-tangent"); ok {
+	if _, ok, _ := store.Lookup(t.Context(), "c-tangent"); ok {
 		t.Error("a branch off a session that was not resumed created a chat")
 	}
 }
@@ -347,7 +347,7 @@ func TestCmdForkChat_AtATurnFailuresCreateNoChat(t *testing.T) {
 			if statusOf(err) != tc.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", statusOf(err), tc.wantStatus, errText(err))
 			}
-			if _, ok := store.Get(t.Context(), "c-tangent"); ok {
+			if _, ok, _ := store.Lookup(t.Context(), "c-tangent"); ok {
 				t.Error("a failed branch created a chat")
 			}
 		})
@@ -403,7 +403,7 @@ func TestCmdForkChat_InheritsTheParentsAgent(t *testing.T) {
 
 	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
 
-	c, _ := store.Get(t.Context(), "c-tangent")
+	c, _, _ := store.Lookup(t.Context(), "c-tangent")
 	if c.Model != "parent-model" {
 		t.Errorf("model = %q, want the parent's", c.Model)
 	}
@@ -435,7 +435,7 @@ func TestForkCreate_CopiesTheMessagingChoice(t *testing.T) {
 
 	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
 
-	if c, ok := store.Get(t.Context(), "c-tangent"); !ok || !c.MessagingOff {
+	if c, ok, _ := store.Lookup(t.Context(), "c-tangent"); !ok || !c.MessagingOff {
 		t.Errorf("tangent of a chat with messaging off = %+v, want messaging_off copied", c)
 	}
 }
@@ -454,7 +454,7 @@ func TestCmdForkChat_InheritsTheLevelTheParentRuns(t *testing.T) {
 
 	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
 
-	if c, _ := store.Get(t.Context(), "c-tangent"); c.Effort != "medium" {
+	if c, _, _ := store.Lookup(t.Context(), "c-tangent"); c.Effort != "medium" {
 		t.Errorf("tangent effort = %q, want medium, the level the parent's session runs", c.Effort)
 	}
 }
@@ -474,7 +474,7 @@ func TestCmdForkChat_InheritsNoTierFromTheParentsOldModel(t *testing.T) {
 
 	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
 
-	if c, _ := store.Get(t.Context(), "c-tangent"); c.Model != marotte.ModelAuto || c.Effort != "" {
+	if c, _, _ := store.Lookup(t.Context(), "c-tangent"); c.Model != marotte.ModelAuto || c.Effort != "" {
 		t.Errorf("tangent = {Model %q, Effort %q}, want {auto, none}", c.Model, c.Effort)
 	}
 }
@@ -509,7 +509,7 @@ func TestCmdForkChat_StartsFreshOnForkRefusal(t *testing.T) {
 			if reply["session_id"] != "" {
 				t.Errorf("session_id = %v, want empty on the fresh path", reply["session_id"])
 			}
-			c, ok := store.Get(t.Context(), "c-tangent")
+			c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 			if !ok {
 				t.Fatal("the tangent chat was not created on the fresh path")
 			}
@@ -552,7 +552,7 @@ func TestCmdForkChat_RefusesWhenTheParentWasDeletedDuringTheFork(t *testing.T) {
 			if statusOf(err) != http.StatusNotFound {
 				t.Errorf("CmdForkChat status = %d, want 404 (body %v, error %v)", statusOf(err), body, err)
 			}
-			if _, ok := store.Get(t.Context(), "c-tangent"); ok {
+			if _, ok, _ := store.Lookup(t.Context(), "c-tangent"); ok {
 				t.Error("CmdForkChat created a tangent after its parent was deleted")
 			}
 			if got := tabIDsFor(st, "c-tangent"); len(got) != 0 {
@@ -647,7 +647,7 @@ func TestCmdForkChat_OpensTheParentBridgeBeforeForking(t *testing.T) {
 			if resumed.gotMethod != marotte.MethodSessionFork {
 				t.Errorf("opened bridge called %q, want %q", resumed.gotMethod, marotte.MethodSessionFork)
 			}
-			c, ok := store.Get(t.Context(), "c-tangent")
+			c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 			if !ok {
 				t.Fatal("the tangent chat was not created")
 			}
@@ -688,7 +688,7 @@ func TestCmdForkChat_LoadsTheForkedHistoryIntoTheNewChat(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 	}
-	c, ok := store.Get(t.Context(), "c-tangent")
+	c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 	if !ok {
 		t.Fatal("the tangent chat was not created")
 	}
@@ -775,7 +775,7 @@ func TestCmdForkChat_AFellThroughResumeReportsFresh(t *testing.T) {
 	if reply["session_id"] != "sess_fresh" {
 		t.Errorf("session_id = %v, want the sess_fresh the record now holds", reply["session_id"])
 	}
-	c, ok := store.Get(t.Context(), "c-tangent")
+	c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 	if !ok {
 		t.Fatal("the tangent chat was not created")
 	}
@@ -874,7 +874,7 @@ func TestCmdForkChat_RefusesToReshapeAnExistingChat(t *testing.T) {
 
 	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
 
-	c, _ := store.Get(t.Context(), "c-tangent")
+	c, _, _ := store.Lookup(t.Context(), "c-tangent")
 	if c.ACPSessionID != "sess_existing" {
 		t.Errorf("acp_session_id = %q, want sess_existing — an existing chat was rebound",
 			c.ACPSessionID)
@@ -915,7 +915,7 @@ func TestCmdForkChat_Rejects(t *testing.T) {
 				t.Errorf("status = %d, want %d (body %s)", statusOf(err), tc.want, errText(err))
 			}
 			if tc.newChat != "c-parent" {
-				if _, ok := store.Get(t.Context(), tc.newChat); ok {
+				if _, ok, _ := store.Lookup(t.Context(), tc.newChat); ok {
 					t.Errorf("a chat was created for a refused fork")
 				}
 			}
@@ -953,7 +953,7 @@ func TestCmdForkChat_TheRecordSurvivesAClose(t *testing.T) {
 	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
 	closeChatTeardown(t.Context(), host, host, host, "c-tangent", &chat.Claim{})
 
-	c, ok := store.Get(t.Context(), "c-tangent")
+	c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 	if !ok {
 		t.Fatal("the tab-close teardown deleted the tangent's record; History would not list it")
 	}
@@ -980,7 +980,7 @@ func TestCmdForkChat_AcceptsATitleAtTheCapAndSendsItSanitized(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CmdForkChat with a 128-unit title = %v, want it accepted", err)
 	}
-	c, ok := store.Get(t.Context(), "c-tangent")
+	c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 	if !ok {
 		t.Fatal("no tangent was created for an accepted title")
 	}
@@ -1008,7 +1008,7 @@ func TestCmdForkChat_LatchesATitleAsTheUsersName(t *testing.T) {
 
 	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", "Reaper detour"))
 
-	c, ok := store.Get(t.Context(), "c-tangent")
+	c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 	if !ok {
 		t.Fatal("the tangent chat was not created")
 	}
@@ -1027,7 +1027,7 @@ func TestCmdForkChat_AnUntitledForkIsNotUserNamed(t *testing.T) {
 
 	_, _ = cmdForkChat(t.Context(), host, host, testWorkspace(t), newTestMembership(t, host), forkReq(t, "c-tangent", "c-parent", ""))
 
-	c, _ := store.Get(t.Context(), "c-tangent")
+	c, _, _ := store.Lookup(t.Context(), "c-tangent")
 	if c.NameSetByUser {
 		t.Errorf("an untitled fork is marked user-named (name %q)", c.Name)
 	}

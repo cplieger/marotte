@@ -10,10 +10,7 @@
 # Regenerate: go test ./internal/kascap/ -run TestCapabilityCensus -update
 capability environmentChanges
 capability helpDocs
-capability mcpApps
-capability sharedModelPicker
 capability specLinks
-capability subagentSessions
 capability telemetry
 session filter
 session firstMessageWaitMs
@@ -36,7 +33,6 @@ setting _requirementAnalyzer
 setting _subagent
 setting _suggestedPrompts
 setting checkpoint
-setting codeReview
 setting evalStrategy
 setting evalTreatments
 setting sessionRecap

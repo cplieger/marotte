@@ -286,7 +286,7 @@ func TestRunNodeComplete_AParentlessRunLeavesNoNote(t *testing.T) {
 	if strings.Contains(logs.String(), "a steer was not recorded") {
 		t.Errorf("a parentless run's refusal tried to write a note: %s", logs.String())
 	}
-	if chats := cs.List(t.Context()); len(chats) != 0 {
+	if chats, err := cs.List(t.Context()); err != nil || len(chats) != 0 {
 		t.Errorf("a parentless run's refusal created a chat: %+v", chats)
 	}
 }

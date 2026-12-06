@@ -2,6 +2,7 @@ package command
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -87,6 +88,15 @@ func TestElicitationContent(t *testing.T) {
 				t.Errorf("forwarded %v, want the answer unchanged %v", got, content)
 			}
 		})
+	}
+}
+
+// A link the card withheld cannot be accepted; Decline and Skip stay open.
+func TestElicitationContent_AWithheldLinkCannotBeAccepted(t *testing.T) {
+	ask := marotte.ElicitationNeededPayload{Mode: marotte.ElicitationModeURL}
+
+	if _, err := elicitationContent(&ask, nil); !errors.Is(err, errElicitationLinkWithheld) {
+		t.Errorf("elicitationContent(withheld link) = %v, want errElicitationLinkWithheld", err)
 	}
 }
 

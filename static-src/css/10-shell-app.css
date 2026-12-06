@@ -1,6 +1,6 @@
 [id="sidebar"] {
   background: var(--c-bg-secondary);
-  border-inline-end: 1px solid var(--c-border);
+  border-right: 1px solid var(--c-border);
   display: flex;
   flex-direction: column;
 
@@ -13,14 +13,14 @@
      meet at the top of the app, whose hairlines line up (01-tokens.css `--titlebar-h`). */
   --sidebar-band-h: var(--titlebar-h);
 
-  /* BOTH INLINE EDGES, and the bare `env()` rather than the `max()` shape the bar
-     above uses: this element declares no inline padding of its own, so there is no
+  /* BOTH INLINE EDGES, each its own side's inset (01-tokens.css `--safe-inline-start`), bare
+     rather than the `max()` shape the bar above uses: this element declares no inline padding of its own, so there is no
      house value to take the larger of. On a phone it becomes a full-width
      off-canvas drawer, so it reaches BOTH screen edges — a notch inset lands on
      the leading edge in one landscape orientation and the trailing edge in the
      other, and neither is knowable from CSS. Inert on every device that reports no
      inset, which is what lets it land without one to measure on. */
-  padding-inline: env(safe-area-inset-left, 0) env(safe-area-inset-right, 0);
+  padding-inline: var(--safe-inline-start) var(--safe-inline-end);
   position: fixed;
   top: 0;
   left: 0;
@@ -34,7 +34,7 @@
 .sidebar-resize {
   position: absolute;
   inset-block: 0;
-  inset-inline-start: 100%;
+  left: 100%;
   inline-size: 0.1875rem;
   cursor: col-resize;
   touch-action: none;
@@ -53,7 +53,7 @@
     content: "";
     position: absolute;
     inset-block: calc(var(--sidebar-band-h) + env(safe-area-inset-top, 0px)) 0;
-    inset-inline-start: 0;
+    left: 0;
     inline-size: var(--sidebar-reach);
   }
 
@@ -251,10 +251,7 @@ body.sidebar-resizing {
   display: grid;
 
   /* Runs' track: its rows up to three, or what the tab sections leave once they keep `--tabs-keep`,
-     a cap never below its floor, so the track's tween never moves unseen under the floor. The cap is
-     a percentage of this grid, never a container unit: in Chrome before 158 a size or inline-size
-     container here drops #chat-area's style recalc on a chat switch
-     (e2e-sse/view-switch-sidebar.test.ts). */
+     a cap never below its floor, so the track's tween never moves unseen under the floor. */
   grid-template-rows:
     minmax(
       min(var(--row-tap-dense) + var(--sp-1) + var(--tab-row-h), 100% - var(--runs-floor)),

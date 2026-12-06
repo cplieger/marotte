@@ -53,8 +53,8 @@ func (rs *Runs) stepTranscript(ctx context.Context, workflowID, nodePath string)
 			"node_path", nodePath, "error", err, "detail", rpcerr.Details(err))
 		return out, nil
 	}
-	// A KAS refusal errors above, and an empty reply fails to decode below.
-	sessionID, err := stepSessionAt(raw, nodePath)
+	// A KAS refusal errors above; an empty reply or one naming another run fails to decode below.
+	sessionID, err := stepSessionAt(workflowID, raw, nodePath)
 	if errors.Is(err, errRunStateUndecodable) {
 		// Not a 404: the path may be real in bytes this build cannot read.
 		slog.Warn("step transcript: run state undecodable", "workflow_id", workflowID,
@@ -105,14 +105,15 @@ func markInstruction(entries []marotte.Entry) {
 	}
 }
 
-// stepSessionAt resolves the step path's ACP session off one inspect reply: errStepUnknown for no such path,
-// "" for a step not yet run (hence workflow.Steps).
-func stepSessionAt(raw json.RawMessage, nodePath string) (string, error) {
-	var res workflow.InspectResult
-	if json.Unmarshal(raw, &res) != nil {
+// stepSessionAt resolves the step path's ACP session off workflowID's inspect reply: errStepUnknown for no
+// such path in that run's tree, "" for a step not yet run (hence workflow.Steps). A reply with no state, or
+// naming another run or none, is errRunStateUndecodable: it proves no step absent.
+func stepSessionAt(workflowID string, raw json.RawMessage, nodePath string) (string, error) {
+	in, err := workflow.DecodeInspect(workflowID, raw)
+	if err != nil {
 		return "", errRunStateUndecodable
 	}
-	for _, st := range workflow.Steps(res.State) {
+	for _, st := range workflow.Steps(in.State) {
 		if workflow.PathKey(st.Path) == nodePath {
 			return st.SessionID, nil
 		}
@@ -124,7 +125,7 @@ func stepSessionAt(raw json.RawMessage, nodePath string) (string, error) {
 // its replay frames reach the engine lane's replay reader, its live frames stay with the run's owner. The load is
 // strict and carries none of the session door's settings, so KAS refuses a step it holds no record of.
 func (rs *Runs) replayStepSession(ctx context.Context, sessionID string) ([]translate.ProjectedTurn, marotte.RunStepTranscriptState) {
-	if !rs.stepReplays.open(sessionID, translate.NewEntryProjection(newMessageID, rs.workDir)) {
+	if !rs.stepReplays.open(sessionID, translate.NewEntryProjection(newMessageID, rs.workDir).WithHookTriggers(rs.hookTriggers)) {
 		// Refused rather than joined; a retry meets a settled registry.
 		slog.Debug("step transcript: a read of this session is already in flight", "session_id", sessionID)
 		return nil, marotte.RunStepTranscriptUnavailable

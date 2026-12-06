@@ -32,9 +32,10 @@ type SettingLock struct {
 	Name  string `json:"name"`
 }
 
-// DeviceMemory is the Memory choice kiro-cli keeps for the signed-in account on this machine (its memoryMode and
-// memoryReflection rows at user-local), reduced as kiro-cli's terminal UI reduces them: Mode is "off", "read_only",
-// "read_write" or "learn", and Lock is set while a layer locks either row.
+// DeviceMemory is marotte's presentation of the Memory rows kiro-cli keeps for the signed-in account on this machine
+// (memoryMode and memoryReflection at user-local): Mode is "off", "read_only", "read_write" (reflection off) or
+// "learn" (read_write with reflection on), and Lock is set while a layer locks either row. kiro-cli's terminal UI
+// offers fewer choices over the same two rows.
 type DeviceMemory struct {
 	Lock *SettingLock `json:"lock"`
 	Mode string       `json:"mode"`
@@ -61,11 +62,10 @@ type PctRange struct {
 // keep a fallback default of its own. Field order is fieldalignment's (strings, then the slice,
 // then non-pointers), not topical.
 type EffectiveSettings struct {
-	// LastEffortByModel maps a model id to the reasoning-effort level last picked
-	// under it, so the seed applies to a chat running THAT model and to no other.
-	// One level for the whole app cannot express that: a pick on any chat retracts
-	// every other model's remembered level (settings.KeyLastEffortByModel).
-	LastEffortByModel map[string]string `json:"last_effort_by_model"`
+	// EffortDefaults is kiro-cli's saved effort level per model id (chat.modelDefaults, workspace
+	// file over global), the level a chat first opening on that model starts at. Read-only here: a
+	// landed effort pick saves it through `kiro-cli settings`, as kiro-cli's own model picker does.
+	EffortDefaults map[string]string `json:"effort_defaults"`
 	// KiroDefaults is what an UNSET three-state setting resolves to in kiro-cli, keyed by the
 	// marotte setting key; a key is absent while that is unknown, and never present for a key the
 	// user has set.
@@ -82,9 +82,6 @@ type EffectiveSettings struct {
 	// client's one-time paint-cache carry-across is reachable only while the
 	// server says nothing.
 	Theme string `json:"theme"`
-	// LastModel and LastEffortByModel are what a NEW chat opens on. Both are pure
-	// memory: the value in force for an existing chat lives on that chat's record.
-	LastModel string `json:"last_model"`
 	// LastMergeMethod is the PR merge method picked last, in the forge's own
 	// spelling, the merge dialog's default where the repository offers it. Empty
 	// means nothing picked yet.
@@ -232,3 +229,6 @@ type EffectiveSettings struct {
 
 // KiroHookStatusKey is kiro-cli's Show hook status setting, the key EffectiveSettings.HookStatusShown mirrors.
 const KiroHookStatusKey = "hooks.showStatus"
+
+// KiroDefaultModelKey is kiro-cli's saved default model, the one a new chat opens on; unset is KAS's own default.
+const KiroDefaultModelKey = "chat.defaultModel"

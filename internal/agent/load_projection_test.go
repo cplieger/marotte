@@ -84,7 +84,7 @@ func feedOneTurn(t *testing.T, rp *replay, chatID marotte.ChatID) {
 		{marotte.ACPUpdateAgentChunk, "reply", ""},
 		{marotte.ACPUpdateSessionInfo, "", "turn_end"},
 	} {
-		if !rp.ingestReplayFrame(chatID, f.kind, replayUpdate(t, f.kind, f.text, f.sub)) {
+		if !rp.ingestReplayFrame(chatID, "old-acp", f.kind, replayUpdate(t, f.kind, f.text, f.sub)) {
 			t.Fatalf("frame %v/%s was not consumed by a projection", f.kind, f.sub)
 		}
 	}
@@ -312,7 +312,7 @@ func TestReplayProjection_DiscardOnFailedLoad(t *testing.T) {
 func TestReplayProjection_FrameWithNoLoadIsRejected(t *testing.T) {
 	t.Parallel()
 	rp, _ := replayWithRecorder()
-	if rp.ingestReplayFrame("nobody", marotte.ACPUpdateAgentChunk,
+	if rp.ingestReplayFrame("nobody", "old-acp", marotte.ACPUpdateAgentChunk,
 		replayUpdate(t, marotte.ACPUpdateAgentChunk, "stray", "")) {
 		t.Error("a replay frame was consumed with no projection open")
 	}
@@ -564,7 +564,7 @@ func TestForwardExit_SettlesALoadWhoseTrailingFramesNeverCame(t *testing.T) {
 
 	awaitReplayedTurn(t, cs, chatID, "reply")
 	// The rebuild is released.
-	if h.replay.ingestReplayFrame(chatID, marotte.ACPUpdateAgentChunk,
+	if h.replay.ingestReplayFrame(chatID, "old-acp", marotte.ACPUpdateAgentChunk,
 		replayUpdate(t, marotte.ACPUpdateAgentChunk, "late", "")) {
 		t.Error("a projection was still open after the bridge exited, so every later " +
 			"replay frame folds into a transcript nothing will settle")
@@ -808,4 +808,55 @@ func revertedEntriesAfterSwap(t *testing.T, cs *testChatStore, chatID marotte.Ch
 		t.Fatalf("read the whole log after the swap: %v", err)
 	}
 	return held, reverted
+}
+
+// A chat's reload names a hook card's trigger from the workspace's hook list, as the live card does: with
+// hooks.showStatus off the transcript keeps a quiet hook only when its trigger gates a tool call.
+func TestReplayProjection_AReplayedHookCardNamesItsTrigger(t *testing.T) {
+	t.Parallel()
+	const chatID marotte.ChatID = "c1"
+	triggers := newInlineHookTriggers(&fakeHookList{hooks: []kasHook{listedHook("h1", "preToolUse")}})
+	// The live card named op-1's trigger before the reload.
+	triggers.refresh()
+	liveTrigger(triggers, "acp-1", "h1", "op-1")
+	rp := &replay{chats: noChats{}, projections: map[marotte.ChatID]*loadProjection{}, hookTriggers: triggers}
+	rp.OpenReplayProjection(t.Context(), chatID, "acp-1", nil)
+	hook, err := json.Marshal(map[string]any{
+		"sessionUpdate": string(marotte.ACPUpdateSessionInfo),
+		"_meta": map[string]any{"kiro": map[string]any{"replay": true, "kind": "hook_update", "hook": map[string]any{
+			"hookId": "h1", "operationId": "op-1", "name": "gate", "status": "completed", "actionType": "runCommand",
+		}}},
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, f := range []struct {
+		kind marotte.ACPUpdateKind
+		raw  json.RawMessage
+	}{
+		{"user_message_chunk", replayUpdate(t, "user_message_chunk", "ONE", "")},
+		{marotte.ACPUpdateSessionInfo, replayUpdate(t, marotte.ACPUpdateSessionInfo, "", "turn_start")},
+		{marotte.ACPUpdateSessionInfo, hook},
+		{marotte.ACPUpdateSessionInfo, replayUpdate(t, marotte.ACPUpdateSessionInfo, "", "turn_end")},
+	} {
+		if !rp.ingestReplayFrame(chatID, "acp-1", f.kind, f.raw) {
+			t.Fatalf("frame %v was not consumed by a projection", f.kind)
+		}
+	}
+	rp.projMu.Lock()
+	turns := rp.projections[chatID].proj.Turns()
+	rp.projMu.Unlock()
+	var cards []marotte.EntryToolCall
+	for _, turn := range turns {
+		for _, e := range turn.Entries {
+			if e.Kind == marotte.EntryKindToolCall {
+				var call marotte.EntryToolCall
+				decodePayload(t, e, &call)
+				cards = append(cards, call)
+			}
+		}
+	}
+	if len(cards) != 1 || cards[0].HookTrigger != "PreToolUse" {
+		t.Errorf("replayed hook cards = %+v, want one card with hook_trigger PreToolUse", cards)
+	}
 }

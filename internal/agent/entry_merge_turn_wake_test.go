@@ -7,8 +7,8 @@ import (
 	"github.com/cplieger/marotte/internal/translate"
 )
 
-// KAS's replay holds no turn_wake (it is marotte's record of what woke the turn), so the merge after a restart
-// keeps the record's, in its place at the head of the wake turn.
+// The record's turn_wake names what this process saw before the wake, which a replay that only says the turn was
+// agent-initiated cannot, so the merge keeps the record's, in its place at the head of the wake turn.
 func TestMergeEntries_AWakeTurnKeepsItsTurnWake(t *testing.T) {
 	t.Parallel()
 	wake := marotte.EntryTurnWake{
@@ -70,5 +70,53 @@ func TestMergeEntries_ARunNamedSurvivesTheReplayMerge(t *testing.T) {
 	decodePayload(t, entryIn(t, merged[0], marotte.EntryKindRunNamed), &got)
 	if got != named {
 		t.Errorf("run_named = %+v, want the record's %+v", got, named)
+	}
+}
+
+// A replayed wake pairs with the live one, so the turn holds one; the replay's check-in names a wake the live path
+// took for a job's end, as it does when the check-in row reached the chat before this process started.
+func TestMergeEntries_AReplayedWakePairsWithTheLiveOne(t *testing.T) {
+	t.Parallel()
+	record := []recordTurn{recTurn(t, "T1",
+		openRow("T1", 1, nil),
+		entryRow{kind: marotte.EntryKindTurnWake, id: "T1:e1", payload: marotte.EntryTurnWake{Reason: marotte.WakeReasonJobEnded}},
+		textRow("S", "", "The build is still running; leaving it."),
+		placeholderClose("T1:e3"),
+	)}
+	projected := []translate.ProjectedTurn{projTurn(t, "P1",
+		openRow("P1", 0, nil),
+		entryRow{kind: marotte.EntryKindTurnWake, id: "P1:e1", payload: marotte.EntryTurnWake{Reason: marotte.WakeReasonJobCheckIn}},
+		textRow("S", "", "The build is still running; leaving it."),
+		closeRow("P1:e2", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+	)}
+
+	merged, _ := mergeEntries(record, projected, "sid-1")
+	if len(merged) != 1 || countKind(merged[0], marotte.EntryKindTurnWake) != 1 {
+		t.Fatalf("merged turns hold no single turn_wake, want one:\n%s", dumpMerged(merged))
+	}
+	var got marotte.EntryTurnWake
+	decodePayload(t, entryIn(t, merged[0], marotte.EntryKindTurnWake), &got)
+	if got.Reason != marotte.WakeReasonJobCheckIn {
+		t.Errorf("turn_wake reason = %q, want job_check_in", got.Reason)
+	}
+}
+
+// With no local record of the wake turn, the replay's wake is the only account of why it ran.
+func TestMergeEntries_AReplayedWakeFillsAnEmptyRecord(t *testing.T) {
+	t.Parallel()
+	projected := []translate.ProjectedTurn{projTurn(t, "P1",
+		openRow("P1", 0, nil),
+		entryRow{kind: marotte.EntryKindTurnWake, id: "P1:e1", payload: marotte.EntryTurnWake{Reason: marotte.WakeReasonJobCheckIn}},
+		textRow("S", "", "The build is still running; leaving it."),
+		closeRow("P1:e2", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+	)}
+
+	merged, _ := mergeEntries(nil, projected, "sid-1")
+	if len(merged) != 1 || countKind(merged[0], marotte.EntryKindTurnWake) != 1 {
+		t.Fatalf("merged turns hold no single turn_wake, want the replay's:\n%s", dumpMerged(merged))
+	}
+	again, changed := mergeEntries(mergedAsRecord(merged), projected, "sid-1")
+	if changed || countKind(again[0], marotte.EntryKindTurnWake) != 1 {
+		t.Errorf("a second merge changed=%v, want an unchanged turn with one turn_wake:\n%s", changed, dumpMerged(again))
 	}
 }

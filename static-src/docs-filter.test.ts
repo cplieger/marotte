@@ -108,7 +108,7 @@ beforeAll(async () => {
         <button type="button" data-docs-tab="hooks"></button>
         <button type="button" data-docs-tab="workflows"></button>
       </nav>
-      <div id="docs-new-slot" class="page-toolbar"></div>
+      <header id="docs-header" class="page-header"></header>
       <div data-docs-panel="steering" class="docs-panel"></div>
       <div data-docs-panel="skills" class="docs-panel hidden"></div>
       <div data-docs-panel="agents" class="docs-panel hidden"></div>
@@ -309,6 +309,57 @@ describe("what it matches", () => {
     render();
   });
 
+  it("reaches a skill kiro-cli did not load and its reason", async () => {
+    forceTab("skills");
+    const { apiGetTyped } = await import("./api-client.js");
+    const old = "2026-11-19T00:00:00Z";
+    vi.mocked(apiGetTyped).mockImplementation(
+      serveDocsPage(
+        {
+          docs: [
+            {
+              category: "skill",
+              name: "My Skill",
+              path: "w/.kiro/skills/my-skill/SKILL.md",
+              modified_at: old,
+              kas_refusal: "skill_name_invalid",
+            },
+            {
+              category: "skill",
+              name: "review",
+              path: "w/.kiro/skills/review/SKILL.md",
+              modified_at: old,
+            },
+          ],
+          truncated: false,
+        },
+        {
+          standing: [],
+          load_errors: {},
+          loaded: {
+            scope: "w/.kiro",
+            keys: ["w/.kiro/skills/review/SKILL.md"],
+            read_at: "2026-11-20T00:00:00Z",
+          },
+        },
+      ) as typeof apiGetTyped,
+    );
+    refresh();
+    await vi.waitFor(() => {
+      expect(panel("skills").querySelector(".docs-badge-warn")).not.toBeNull();
+    });
+    type("not loaded");
+    expect(names("skills")).toEqual(["My Skill"]);
+    type("lowercase letters");
+    expect(names("skills")).toEqual(["My Skill"]);
+    type("");
+    vi.mocked(apiGetTyped).mockImplementation(serveDocsPage() as typeof apiGetTyped);
+    refresh();
+    await vi.waitFor(() => {
+      expect(names("skills")).toEqual([]);
+    });
+  });
+
   it("cannot reach a document's BODY, which is the bound worth stating", () => {
     // Bodies are the file browser's grep; a filter appearing to search them would silently miss.
     setDocs([steering({ name: "alpha", description: "short summary" })]);
@@ -377,6 +428,7 @@ describe("what it says", () => {
       {
         id: "g1",
         name: "quokka",
+        entry: "e0",
         enabled: true,
         scope: "global",
         file_path: "~/.kiro/hooks/quokka.json",
@@ -627,6 +679,8 @@ describe("the census: every string a row renders is matchable", () => {
         category: "hook",
         name: "guard",
         path: "workspace/.kiro/hooks/guard.json",
+        hook_file: ".kiro/hooks/guard.json",
+        hook_entry: "e0",
         group: "guard.json",
         trigger: "PreToolUse",
         action: "python3 scripts/scan.py",
@@ -635,6 +689,8 @@ describe("the census: every string a row renders is matchable", () => {
         category: "hook",
         name: "alias",
         path: "workspace/.kiro/hooks/alias.json",
+        hook_file: ".kiro/hooks/alias.json",
+        hook_entry: "e0",
         group: "alias.json",
         trigger: "SessionStart",
         action: "echo hi",
@@ -644,6 +700,8 @@ describe("the census: every string a row renders is matchable", () => {
         category: "hook",
         name: "sleepy",
         path: "workspace/.kiro/hooks/sleepy.json",
+        hook_file: ".kiro/hooks/sleepy.json",
+        hook_entry: "e0",
         group: "sleepy.json",
         trigger: "SessionStart",
         action: "sleep 1",
@@ -653,9 +711,11 @@ describe("the census: every string a row renders is matchable", () => {
       {
         id: "h-guard",
         name: "guard",
+        entry: "e0",
         enabled: true,
         scope: "workspace",
         file_path: ".kiro/hooks/guard.json",
+        index: 0,
         trigger: "PreToolUse",
         command: "python3 scripts/scan.py",
         matcher: "fsWrite|executeBash",
@@ -664,9 +724,11 @@ describe("the census: every string a row renders is matchable", () => {
       {
         id: "h-sleepy",
         name: "sleepy",
+        entry: "e0",
         enabled: false,
         scope: "workspace",
         file_path: ".kiro/hooks/sleepy.json",
+        index: 0,
         trigger: "SessionStart",
         command: "sleep 1",
         disabled_reason: "no such file",
@@ -674,6 +736,7 @@ describe("the census: every string a row renders is matchable", () => {
       {
         id: "h-global",
         name: "quokka",
+        entry: "e0",
         enabled: true,
         scope: "global",
         file_path: "~/.kiro/hooks/quokka.json",
@@ -707,5 +770,179 @@ describe("the census: every string a row renders is matchable", () => {
     setHooks([]);
     forceTab("steering");
     render();
+  });
+});
+
+// A row's key is its hook's identity, given before the filter narrows the list, so narrowing never moves a
+// surviving row onto another row's key.
+describe("a hook row narrowed by the filter", () => {
+  const hookDoc = (action: string, index: number): DocRecord => ({
+    category: "hook",
+    name: "greet",
+    path: "workspace/.kiro/hooks/greet.json",
+    hook_file: ".kiro/hooks/greet.json",
+    hook_entry: "e0",
+    hook_index: index,
+    group: "greet.json",
+    trigger: "Manual",
+    action,
+  });
+  const hook = (id: string, command: string, index: number): HookRecord => ({
+    id,
+    name: "greet",
+    entry: "e0",
+    enabled: true,
+    scope: "workspace",
+    file_path: ".kiro/hooks/greet.json",
+    index,
+    trigger: "Manual",
+    command,
+  });
+
+  it("keeps the second hook's row and toggle through narrowing and clearing", () => {
+    setDocs([hookDoc("echo one", 0), hookDoc("echo two", 1)]);
+    setHooks([hook("id-one", "echo one", 0), hook("id-two", "echo two", 1)]);
+    forceTab("hooks");
+    render();
+    const rows = (): HTMLElement[] => [...panel("hooks").querySelectorAll<HTMLElement>(".entry")];
+    const second = rows()[1];
+    const toggle = second?.querySelector<HTMLInputElement>(".hook-toggle");
+    expect(toggle).not.toBeNull();
+
+    type("echo two");
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toBe(second);
+    expect(rows()[0]?.querySelector(".hook-toggle")).toBe(toggle);
+
+    type("");
+    expect(rows()).toHaveLength(2);
+    expect(rows()[1]).toBe(second);
+    expect(rows()[1]?.querySelector(".hook-toggle")).toBe(toggle);
+  });
+});
+
+// A hook section is its hook file, so narrowing to one repository's file keeps its section, and two
+// repositories' same-named files are two sections.
+describe("a hook section narrowed by the filter", () => {
+  const doc = (file: string, action: string): DocRecord => ({
+    category: "hook",
+    name: "greet",
+    path: "workspace/" + file,
+    hook_file: file,
+    hook_entry: "e0",
+    hook_index: 0,
+    group: file.slice(file.lastIndexOf("/") + 1),
+    trigger: "Manual",
+    action,
+  });
+  const hook = (id: string, file: string, command: string): HookRecord => ({
+    id,
+    name: "greet",
+    entry: "e0",
+    enabled: true,
+    scope: "workspace",
+    file_path: file,
+    index: 0,
+    trigger: "Manual",
+    command,
+  });
+
+  it("keeps the last file's section and toggle through narrowing and clearing", () => {
+    setDocs([
+      doc("a/.kiro/hooks/greet.json", "echo a"),
+      doc("a/.kiro/hooks/z.json", "echo z"),
+      doc("b/.kiro/hooks/greet.json", "echo b"),
+    ]);
+    setHooks([
+      hook("id-a", "a/.kiro/hooks/greet.json", "echo a"),
+      hook("id-z", "a/.kiro/hooks/z.json", "echo z"),
+      hook("id-b", "b/.kiro/hooks/greet.json", "echo b"),
+    ]);
+    forceTab("hooks");
+    render();
+    const sections = (): HTMLElement[] => [
+      ...panel("hooks").querySelectorAll<HTMLElement>(":scope > .docs-section"),
+    ];
+    expect(sections()).toHaveLength(3);
+    const last = sections()[2];
+    const toggle = last?.querySelector<HTMLInputElement>(".hook-toggle");
+    expect(toggle).not.toBeNull();
+
+    type("echo b");
+    expect(sections()).toHaveLength(1);
+    expect(sections()[0]).toBe(last);
+    expect(sections()[0]?.querySelector(".hook-toggle")).toBe(toggle);
+
+    type("");
+    expect(sections()).toHaveLength(3);
+    expect(sections()[2]).toBe(last);
+    expect(sections()[2]?.querySelector(".hook-toggle")).toBe(toggle);
+  });
+
+  it("gives two repositories' same-named hook files a section each", () => {
+    setDocs([doc("a/.kiro/hooks/greet.json", "echo a"), doc("b/.kiro/hooks/greet.json", "echo b")]);
+    setHooks([]);
+    forceTab("hooks");
+    render();
+    expect(panel("hooks").querySelectorAll(":scope > .docs-section")).toHaveLength(2);
+  });
+});
+
+// Global hooks arrive ordered by scope only, so one file's entries can be split by another's; each
+// file is still one section, its key given once.
+describe("global hooks of two files interleaved", () => {
+  it("gives each file one section holding all its hooks", () => {
+    const g = (id: string, file: string, index: number, name: string): HookRecord => ({
+      id,
+      name,
+      entry: id,
+      enabled: true,
+      scope: "global",
+      file_path: file,
+      index,
+      trigger: "Manual",
+      command: name,
+    });
+    setDocs([]);
+    setHooks([
+      g("a0", "~/.kiro/hooks/a.json", 0, "alpha"),
+      g("b0", "~/.kiro/hooks/b.json", 0, "beta"),
+      g("a1", "~/.kiro/hooks/a.json", 1, "gamma"),
+    ]);
+    forceTab("hooks");
+    render();
+    const sections = [
+      ...panel("hooks").querySelectorAll<HTMLElement>(":scope > .docs-section"),
+    ].map((sec) => [...sec.querySelectorAll(".entry-title")].map((t) => t.textContent));
+    expect(sections).toEqual([["alpha", "gamma"], ["beta"]]);
+  });
+
+  it("keeps a file's later hooks in its section when a filter drops the other file's", () => {
+    const g = (id: string, file: string, index: number, name: string): HookRecord => ({
+      id,
+      name,
+      entry: id,
+      enabled: true,
+      scope: "global",
+      file_path: file,
+      index,
+      trigger: "Manual",
+      command: name,
+    });
+    setDocs([]);
+    setHooks([
+      g("a0", "~/.kiro/hooks/a.json", 0, "alpha x"),
+      g("b0", "~/.kiro/hooks/b.json", 0, "beta x"),
+      g("a1", "~/.kiro/hooks/a.json", 1, "alpha x2"),
+      g("b1", "~/.kiro/hooks/b.json", 1, "bravo"),
+      g("a2", "~/.kiro/hooks/a.json", 2, "alpha x3"),
+    ]);
+    forceTab("hooks");
+    render();
+    type("x");
+    const titles = [...panel("hooks").querySelectorAll<HTMLElement>(":scope > .docs-section")].map(
+      (sec) => [...sec.querySelectorAll(".entry-title")].map((t) => t.textContent),
+    );
+    expect(titles).toEqual([["alpha x", "alpha x2", "alpha x3"], ["beta x"]]);
   });
 });

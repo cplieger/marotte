@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -273,5 +275,50 @@ func TestFold_WithNoOpenTurnOpensAWireTurn(t *testing.T) {
 	entries := logOf(t, cs, chatID)
 	if len(entries) != 1 || entries[0].Kind != marotte.EntryKindTurnOpen || entries[0].ID != id {
 		t.Errorf("entries = %+v, want the turn_open alone on disk while the text coalesces", entries)
+	}
+}
+
+func newTurnChunkMsg(kasTurn, text string) *marotte.RPCResponse {
+	update, _ := json.Marshal(map[string]any{
+		"sessionUpdate": "agent_message_chunk",
+		"content":       map[string]any{"type": "text", "text": text},
+		"_meta":         map[string]any{"kiro": map[string]any{"turnId": kasTurn, "agentInitiated": true, "agentInitiatedReason": "job-end-wake"}},
+	})
+	params, _ := json.Marshal(map[string]any{"update": json.RawMessage(update)})
+	return &marotte.RPCResponse{Method: marotte.MethodSessionUpdate, Params: params}
+}
+
+// KAS can send a wake's first chunk ahead of its turn_start: the bracket naming that chunk's KAS turn is the turn
+// the chunk opened, so the wake keeps one header and one wake row.
+func TestWireTurnStart_ALateBracketJoinsTheTurnItsContentOpened(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newTestHub()
+	const chatID marotte.ChatID = "c1"
+	cs.seed(t, chatID, func(c *marotte.Chat) { c.Name = "A" })
+
+	h.translateACPEvent(chatID, h.originOf(chatID), newTurnChunkMsg("kas-wake", "still "))
+	h.translateACPEvent(chatID, h.originOf(chatID), newSessionInfoMsg(map[string]any{"kind": "turn_start", "turnStart": true, "turnId": "kas-wake"}))
+	h.translateACPEvent(chatID, h.originOf(chatID), newTurnChunkMsg("kas-wake", "running"))
+	h.translateACPEvent(chatID, h.originOf(chatID), newTurnEndMsg("end_turn"))
+
+	entries := logOf(t, cs, chatID)
+	opens := opensOf(t, entries)
+	if len(opens) != 1 || opens[0].KASTurnID != "kas-wake" {
+		t.Fatalf("turn_open entries = %+v, want one under kas-wake", opens)
+	}
+	if got := closesOf(t, entries); len(got) != 1 || got[0].Outcome != marotte.TurnOutcomeCompleted {
+		t.Errorf("turn_close entries = %+v, want one completed", got)
+	}
+	wakes := 0
+	for i := range entries {
+		if entries[i].Kind == marotte.EntryKindTurnWake {
+			wakes++
+		}
+	}
+	if wakes != 1 {
+		t.Errorf("turn_wake entries = %d, want 1", wakes)
+	}
+	if got := strings.Join(textsOf(t, entries), ""); got != "still running" {
+		t.Errorf("texts = %q, want the wake's whole reply in its one turn", got)
 	}
 }

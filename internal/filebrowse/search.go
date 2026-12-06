@@ -19,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -238,7 +239,8 @@ func newSearchVisitor(ctx context.Context, w http.ResponseWriter, b searchBudget
 //
 // "/" is not a real directory in the allow-list model, so it fans out over every granted mount:
 // "search everything" is the honest reading of the root listing, and the caps are shared across
-// the fan-out rather than multiplied by it.
+// the fan-out rather than multiplied by it. A mount inside another is walked from its own root
+// only (searchWalk.rootDirs).
 func (h *Handler) searchRoots(w http.ResponseWriter, reqPath string) (roots []loc, ok bool) {
 	if reqPath == "" || reqPath == "." || filepath.Clean("/"+reqPath) == "/" {
 		roots = make([]loc, 0, len(h.mounts))
@@ -246,15 +248,28 @@ func (h *Handler) searchRoots(w http.ResponseWriter, reqPath string) (roots []lo
 			m := &h.mounts[i]
 			roots = append(roots, loc{m: m, abs: m.dir})
 		}
-		slices.SortFunc(roots, func(a, b loc) int { return strings.Compare(a.abs, b.abs) })
+		// By path segment, not byte: a folder then comes right before everything inside it, which
+		// nestRoot relies on, where bytes would sort w.bak between w and w/pkg.
+		slices.SortFunc(roots, func(a, b loc) int {
+			return slices.Compare(strings.Split(a.abs, "/"), strings.Split(b.abs, "/"))
+		})
 		return roots, true
 	}
 	l, resolved := h.resolveOrForbid(w, reqPath)
 	if !resolved {
 		return nil, false
 	}
+	// Hits are reported under the resolved path, and a folder a link names can have a name JSON
+	// cannot carry, which would report every hit under a valid U+FFFD sibling's path.
+	if !utf8.ValidString(l.abs) {
+		httpreply.BadRequest(w, "this folder's path is not valid UTF-8, so it cannot be searched")
+		return nil, false
+	}
 	return []loc{l}, true
 }
+
+// gitDirName is a repository's metadata directory, which a walk never enters.
+const gitDirName = ".git"
 
 // searchVisitor is what one mode does with the entries the walker admits. The walker calls it in
 // level order, each directory's entries in path order; the only state they share is the walk's
@@ -295,6 +310,8 @@ type walkDir struct {
 	srel string
 	// rrel is the path relative to the enclosing git repository's root.
 	rrel string
+	// views matters only below a root nested in another root of the walk (nestRoot).
+	views directoryViews
 	// depth is 0 at the search root and counts the handles the cursor holds below it.
 	depth int
 	// id is the directory's identity at the cursor's first open, which every reopen must match.
@@ -310,6 +327,33 @@ type walkDir struct {
 	pruneGit bool
 }
 
+// directoryViews are the other paths a directory has as the patterns see them: its path under
+// each enclosing root of the walk whose own walk would have reached it, so granting a folder
+// inside another loses no match the outer folder's paths gave. Each view carries the ignore rules
+// the outer walk would apply there, so a view never admits what that walk hides. ownOut says the
+// directory's path under its own root was excluded at or above it, so only the views still admit
+// what lies below.
+type directoryViews struct {
+	frames []viewFrame
+	ownOut bool
+}
+
+// viewFrame is one enclosing root's view of a directory: its path under that root (srel) and, as
+// walkDir holds them, the repository-relative path and the ignore stack for its children there.
+type viewFrame struct {
+	ign  *ignoreLevel
+	srel string
+	rrel string
+	// included says an include pattern matched this path or an ancestor in this view.
+	included bool
+	inRepo   bool
+	// pruneGit is the enclosing root's walkDir.pruneGit.
+	pruneGit bool
+	// depth is the viewed folder's depth under the enclosing root, which the walk caps at
+	// maxSearchDepth.
+	depth int
+}
+
 func (d *walkDir) child(name string) (abs, srel string) {
 	return filepath.Join(d.abs, name), path.Join(d.srel, name)
 }
@@ -320,6 +364,7 @@ type queuedDir struct {
 	root     *walkDir
 	parent   *walkDir
 	name     string
+	views    directoryViews
 	included bool
 }
 
@@ -333,33 +378,45 @@ func (q queuedDir) dir() *walkDir {
 	abs, srel := p.child(q.name)
 	return &walkDir{
 		parent: p, name: q.name, ign: p.ign, abs: abs, srel: srel, rrel: path.Join(p.rrel, q.name),
-		depth: p.depth + 1, inRepo: p.inRepo, included: q.included, pruneGit: p.pruneGit,
+		depth: p.depth + 1, inRepo: p.inRepo, included: q.included, pruneGit: p.pruneGit, views: q.views,
 	}
 }
 
 // walkEntry is one entry every gate admitted.
 type walkEntry struct {
-	sub  *entrySubject
-	name string
-	abs  string
-	srel string
-	typ  fs.FileMode
-	// inFilter says the entry passes the include half of the Files filter.
+	// sub is the first view of the entry that admits it (directoryViews).
+	// eligible holds the views the Files includes admit, the only ones a name query may match in.
+	sub      *entrySubject
+	eligible []*entrySubject
+	name     string
+	abs      string
+	srel     string
+	views    directoryViews
+	typ      fs.FileMode
+	// inFilter says the entry passes the include half of the Files filter in any of its views;
+	// included, in its own view only, which is what its children inherit there.
 	inFilter bool
 	included bool
 }
 
 // searchWalk carries one search's walk accounting. Every field is owned by the walk goroutine.
 type searchWalk struct {
-	ctx           context.Context
-	v             searchVisitor
-	sensitive     Sensitive
+	ctx context.Context
+	v   searchVisitor
+	// rootDirs holds every root of a multi-root walk, so a root nested in another is walked
+	// once, from its own root, and never as the outer root's subdirectory.
+	rootDirs map[string]bool
+	// setupDirs and setupRules hold what view setup opened and parsed, by absolute path, for the
+	// roots after it; openRoots closes the handles.
+	setupRules    map[string]*folderRules
+	setupDirs     map[string]*os.File
 	filter        filesFilter
-	entries       int
-	dirs          int
-	maxDirs       int
+	sensitive     Sensitive
 	maxEntries    int
+	maxDirs       int
 	hiddenRoots   int
+	dirs          int
+	entries       int
 	caseSensitive bool
 	// ignoreRules applies .gitignore, .git/info/exclude and the node_modules prune.
 	ignoreRules bool
@@ -372,20 +429,232 @@ type searchWalk struct {
 // walkRoots searches every root in one breadth-first walk, so on a "/" fan-out a budget cuts the
 // deepest level across all mounts rather than the last mount whole.
 func (w *searchWalk) walkRoots(roots []loc) {
-	dirs := make([]*walkDir, 0, len(roots))
+	if len(roots) > 1 {
+		w.rootDirs = make(map[string]bool, len(roots))
+		for _, l := range roots {
+			w.rootDirs[l.abs] = true
+		}
+	}
+	dirs, ok := w.openRoots(roots)
+	if !ok {
+		for _, opened := range dirs {
+			_ = opened.f.Close()
+		}
+		return
+	}
+	w.walkDirs(dirs)
+}
+
+// openRoots opens every root to walk, giving each nested one its views (nestRoot). ok is false
+// when the deadline passed or a root file's search stopped the walk; the caller then closes dirs.
+func (w *searchWalk) openRoots(roots []loc) (dirs []*walkDir, ok bool) {
+	defer w.closeSetup()
+	dirs = make([]*walkDir, 0, len(roots))
+	var chain []rootViews
 	for _, l := range roots {
+		if w.ctx.Err() != nil {
+			w.truncated = true
+			return dirs, false
+		}
 		d, more := w.openRoot(l)
 		if d != nil {
+			if len(roots) > 1 {
+				chain = w.nestRoot(d, l, chain)
+			}
 			dirs = append(dirs, d)
 		}
 		if !more {
-			for _, opened := range dirs {
-				_ = opened.f.Close()
-			}
-			return
+			return dirs, false
 		}
 	}
-	w.walkDirs(dirs)
+	return dirs, true
+}
+
+// rootViews is one opened root of the walk as the roots nested in it start from it: its handle,
+// and the views of its folder, its own included, after its rule files.
+type rootViews struct {
+	f      *os.File
+	abs    string
+	frames []viewFrame
+}
+
+// folderRules are one folder's rule files as view setup reads them, once per folder: whether it
+// holds a repository, its repository-rooted stack when it does, and its .gitignore rules.
+type folderRules struct {
+	repo   *ignoreLevel
+	rules  []ignoreRule
+	hasGit bool
+}
+
+// nestRoot gives root d, opened from l, its views under the enclosing roots on chain, and answers
+// chain with l on top. roots come in path order, so chain holds l's enclosing roots outermost
+// first, and each view starts from the nearest one.
+func (w *searchWalk) nestRoot(d *walkDir, l loc, chain []rootViews) []rootViews {
+	for len(chain) > 0 && !strings.HasPrefix(l.abs, chain[len(chain)-1].abs+string(filepath.Separator)) {
+		chain = chain[:len(chain)-1]
+	}
+	if n := len(chain); n > 0 {
+		d.views.frames = w.descend(chain[n-1], d)
+	}
+	frames := append(slices.Clone(d.views.frames),
+		viewFrame{ign: d.ign, rrel: d.rrel, inRepo: d.inRepo, pruneGit: d.pruneGit, depth: d.depth})
+	applyFolderRules(frames, w.rulesOf(d.f, d.abs))
+	return append(chain, rootViews{f: d.f, abs: l.abs, frames: frames})
+}
+
+// descend carries from's views down to the nested root inner, folder by folder, as each enclosing
+// root's walk would go: each folder is opened against its parent's handle with O_NOFOLLOW, as the
+// walk opens it, so a link or an unreadable folder ends every view; a view also ends at a folder
+// that walk would skip or past its depth cap; and each folder passed adds its rule files. The
+// folder the views reach must be the one the grant opened. The views answered are inner's before
+// its own rule files, which the walk adds when it enters inner. None when no view reaches it or
+// the deadline passes.
+func (w *searchWalk) descend(from rootViews, inner *walkDir) []viewFrame {
+	frames := slices.Clone(from.frames)
+	segs := strings.Split(relUnder(from.abs, inner.abs), "/")
+	parent, cur := from.f, from.abs
+	for i, seg := range segs {
+		if w.ctx.Err() != nil {
+			w.truncated = true
+			return nil
+		}
+		cur = filepath.Join(cur, seg)
+		if w.sensitive.Blocks(cur) {
+			return nil
+		}
+		if frames = w.stepViews(frames, seg); len(frames) == 0 {
+			return nil
+		}
+		if i == len(segs)-1 {
+			if !sameFolder(parent, seg, cur, inner.f) {
+				return nil
+			}
+			return frames
+		}
+		dir, err := w.setupDir(parent, seg, cur)
+		if err != nil {
+			return nil
+		}
+		applyFolderRules(frames, w.rulesOf(dir, cur))
+		parent = dir
+	}
+	return frames
+}
+
+// stepViews is each of frames one folder down, at seg, keeping those the walk they view enters.
+func (w *searchWalk) stepViews(frames []viewFrame, seg string) []viewFrame {
+	kept := frames[:0]
+	for _, f := range frames {
+		if next, _, ok := w.stepView(f, seg, true); ok {
+			kept = append(kept, next)
+		}
+	}
+	return kept
+}
+
+// setupDir is the folder seg of parent, at abs, opened once for every view setup passing it.
+func (w *searchWalk) setupDir(parent *os.File, seg, abs string) (*os.File, error) {
+	if f, ok := w.setupDirs[abs]; ok {
+		return f, nil
+	}
+	f, err := openChild(parent, seg, abs, pinnedDirFlags)
+	searchRead(setupDirOpen)
+	if err != nil {
+		return nil, err
+	}
+	setupOpened()
+	if w.setupDirs == nil {
+		w.setupDirs = map[string]*os.File{}
+	}
+	w.setupDirs[abs] = f
+	return f, nil
+}
+
+// setupOpened runs after view setup opens a folder. A var for tests, which cancel the search there.
+var setupOpened = func() {}
+
+// readKind is what a search read: a folder view setup opened, a .gitignore view setup read, or
+// one the walk read again for a folder's views.
+type readKind int
+
+const (
+	setupDirOpen readKind = iota
+	setupRuleRead
+	viewRuleRead
+)
+
+// searchRead runs on every read of a kind. A var for tests, which count that each folder between
+// two roots and each .gitignore is read at most once, whatever the number of views through it.
+var searchRead = func(readKind) {}
+
+// closeSetup closes what view setup opened. The rules it parsed stay for the walk (enterIgnore).
+func (w *searchWalk) closeSetup() {
+	for _, f := range w.setupDirs {
+		_ = f.Close()
+	}
+	w.setupDirs = nil
+}
+
+// sameFolder reports whether seg of parent, opened as the walk would open it, is the folder grant
+// holds open, so a view never reaches a grant through another folder.
+func sameFolder(parent *os.File, seg, abs string, grant *os.File) bool {
+	f, err := openChild(parent, seg, abs, pinnedDirFlags)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	a, aErr := f.Stat()
+	b, bErr := grant.Stat()
+	return aErr == nil && bErr == nil && os.SameFile(a, b)
+}
+
+// rulesOf reads dir's rule files, at abs, once for every view passing it.
+func (w *searchWalk) rulesOf(dir *os.File, abs string) *folderRules {
+	if !w.ignoreRules {
+		// Ignored files are included, so no rule file changes what a view admits.
+		return &folderRules{}
+	}
+	if fr, ok := w.setupRules[abs]; ok {
+		return fr
+	}
+	hasGit, gitIsDir, hasIgnore, err := ruleFilesAt(dir, abs)
+	if err != nil {
+		logSearchReadError(abs, err)
+	}
+	fr := &folderRules{hasGit: hasGit}
+	if hasIgnore {
+		searchRead(setupRuleRead)
+		if lvl := readIgnoreLevel(dir, ".gitignore", filepath.Join(abs, ".gitignore"), "", nil, w.sensitive); lvl != nil {
+			fr.rules = lvl.rules
+		}
+	}
+	if hasGit {
+		if gitIsDir {
+			fr.repo = readInfoExclude(dir, abs, w.sensitive)
+		}
+		if len(fr.rules) > 0 {
+			fr.repo = &ignoreLevel{parent: fr.repo, rules: fr.rules}
+		}
+	}
+	if w.setupRules == nil {
+		w.setupRules = map[string]*folderRules{}
+	}
+	w.setupRules[abs] = fr
+	return fr
+}
+
+// applyFolderRules adds a folder's rule files to each view of it. A repository there answers by
+// its own rules, as git does; a .gitignore joins a view already inside a repository.
+func applyFolderRules(frames []viewFrame, fr *folderRules) {
+	for i := range frames {
+		f := &frames[i]
+		switch {
+		case fr.hasGit:
+			f.ign, f.rrel, f.inRepo = fr.repo, "", true
+		case len(fr.rules) > 0 && f.inRepo:
+			f.ign = &ignoreLevel{parent: f.ign, base: f.rrel, rules: fr.rules}
+		}
+	}
 }
 
 // openRoot answers root l as a directory to walk, or searches it on the spot when it is a file;
@@ -577,10 +846,13 @@ func (w *searchWalk) offer(d *walkDir, e fs.DirEntry, queued int) (sub queuedDir
 	return sub, queue, true
 }
 
-// child is e as a directory to visit, refused past the depth cap or when the directory budget is
-// spent counting the directories already queued: the walk's only directory guard, which also
-// bounds the queue by the budget.
+// child is e as a directory to visit, refused when it is another root of the walk, past the depth
+// cap, or when the directory budget is spent counting the directories already queued: the walk's
+// only directory guard, which also bounds the queue by the budget.
 func (w *searchWalk) child(d *walkDir, e *walkEntry, queued int) (queuedDir, bool) {
+	if w.rootDirs[e.abs] {
+		return queuedDir{}, false
+	}
 	if d.depth+1 > maxSearchDepth {
 		w.truncated = true
 		slog.Debug("filebrowse: search depth cap reached", "path", logsafe.Field(e.abs))
@@ -590,7 +862,7 @@ func (w *searchWalk) child(d *walkDir, e *walkEntry, queued int) (queuedDir, boo
 		w.truncated, w.spent = true, true
 		return queuedDir{}, false
 	}
-	return queuedDir{parent: d, name: e.name, included: e.included}, true
+	return queuedDir{parent: d, name: e.name, views: e.views, included: e.included}, true
 }
 
 // dirCursor holds one open handle per level from a search root down to the directory being
@@ -751,12 +1023,33 @@ func (w *searchWalk) enterIgnore(d *walkDir, entries []fs.DirEntry, whole bool) 
 	if hasIgnore && d.inRepo {
 		d.ign = readIgnoreLevel(d.f, ".gitignore", filepath.Join(d.abs, ".gitignore"), d.rrel, d.ign, w.sensitive)
 	}
+	if len(d.views.frames) > 0 {
+		applyFolderRules(d.views.frames, w.viewRules(d, hasGit, hasIgnore))
+	}
+}
+
+// viewRules is d's rule files for its views, one parse for every view whatever their number. A
+// nested grant's own folder was parsed by view setup already, so that parse is reused.
+func (w *searchWalk) viewRules(d *walkDir, hasGit, hasIgnore bool) *folderRules {
+	fr := &folderRules{hasGit: hasGit, repo: d.ign}
+	if hasGit || !hasIgnore {
+		return fr
+	}
+	if set, ok := w.setupRules[d.abs]; ok {
+		fr.rules = set.rules
+		return fr
+	}
+	searchRead(viewRuleRead)
+	if lvl := readIgnoreLevel(d.f, ".gitignore", filepath.Join(d.abs, ".gitignore"), "", nil, w.sensitive); lvl != nil {
+		fr.rules = lvl.rules
+	}
+	return fr
 }
 
 func ruleFilesListed(entries []fs.DirEntry) (hasGit, gitIsDir, hasIgnore bool) {
 	for _, e := range entries {
 		switch e.Name() {
-		case ".git":
+		case gitDirName:
 			hasGit, gitIsDir = true, e.IsDir()
 		case ".gitignore":
 			hasIgnore = e.Type().IsRegular()
@@ -773,37 +1066,101 @@ func ruleFilesAt(dir *os.File, abs string) (hasGit, gitIsDir, hasIgnore bool, er
 }
 
 // admit records the include half of the Files filter on the entry rather than applying it, since
-// each visitor decides what an entry outside the includes is worth.
+// each visitor decides what an entry outside the includes is worth. A name that is not valid
+// UTF-8 is refused, as a listing refuses it (listEntries).
 func (w *searchWalk) admit(d *walkDir, e fs.DirEntry) (*walkEntry, bool) {
 	name := e.Name()
 	abs, srel := d.child(name)
-	if w.sensitive.Blocks(abs) {
+	if !utf8.ValidString(name) || w.sensitive.Blocks(abs) {
 		return nil, false
 	}
 	isDir := e.IsDir()
 	rrel := path.Join(d.rrel, name)
-	if d.pruneGit && ((isDir && name == ".git") || w.ignoredByRules(d, rrel, name, isDir)) {
+	if d.pruneGit && ((isDir && name == gitDirName) || w.ignoredByRules(d, rrel, name, isDir)) {
 		return nil, false
 	}
-	sub := newEntrySubject(name, srel, isDir, w.caseSensitive)
+	we := &walkEntry{name: name, abs: abs, srel: srel, typ: e.Type()}
+	if !w.viewEntry(d, we, isDir) {
+		return nil, false
+	}
+	return we, true
+}
+
+// viewEntry sets we's subjects: its path under its own root unless an exclude took that path at
+// or above it, then its path under each enclosing root (directoryViews) that root's ignore rules
+// and the excludes leave, and whether an include matched it in any of them. False when no view is
+// left.
+func (w *searchWalk) viewEntry(d *walkDir, we *walkEntry, isDir bool) bool {
+	name := we.name
+	includes := w.filter.hasIncludes()
+	if own := newEntrySubject(name, we.srel, isDir, w.caseSensitive); d.views.ownOut || w.filter.excludes(own) {
+		we.views.ownOut = true
+	} else {
+		we.sub = own
+		we.included = d.included || (includes && w.filter.includes(own))
+		if !includes || we.included {
+			we.eligible = append(we.eligible, own)
+		}
+	}
+	for i := range d.views.frames {
+		w.addView(we, d.views.frames[i], isDir, includes)
+	}
+	we.inFilter = len(we.eligible) > 0
+	return we.sub != nil
+}
+
+// addView adds we's view under the enclosing root f views, unless that root's walk would not
+// admit it there.
+func (w *searchWalk) addView(we *walkEntry, f viewFrame, isDir, includes bool) {
+	next, alt, ok := w.stepView(f, we.name, isDir)
+	if !ok {
+		return
+	}
+	if !includes || next.included {
+		we.eligible = append(we.eligible, alt)
+	}
+	we.views.frames = append(we.views.frames, next)
+	if we.sub == nil {
+		we.sub = alt
+	}
+}
+
+// stepView is view f one entry down, at name, as the walk f views would admit it: never .git or an
+// ignored entry, and never one the excludes take.
+func (w *searchWalk) stepView(f viewFrame, name string, isDir bool) (viewFrame, *entrySubject, bool) {
+	rrel := path.Join(f.rrel, name)
+	if f.pruneGit && ((isDir && name == gitDirName) || w.ignoredIn(f.ign, rrel, name, isDir)) {
+		return viewFrame{}, nil, false
+	}
+	sub := newEntrySubject(name, path.Join(f.srel, name), isDir, w.caseSensitive)
 	if w.filter.excludes(sub) {
-		return nil, false
+		return viewFrame{}, nil, false
 	}
-	included := d.included || (w.filter.hasIncludes() && w.filter.includes(sub))
-	return &walkEntry{
-		sub: sub, name: name, abs: abs, srel: srel, typ: e.Type(),
-		inFilter: !w.filter.hasIncludes() || included, included: included,
-	}, true
+	if isDir {
+		// The walk queues a folder no deeper than maxSearchDepth, and neither does the view.
+		if f.depth+1 > maxSearchDepth {
+			return viewFrame{}, nil, false
+		}
+		f.depth++
+	}
+	f.srel, f.rrel = sub.srel, rrel
+	f.included = f.included || (w.filter.hasIncludes() && w.filter.includes(sub))
+	return f, sub, true
 }
 
 func (w *searchWalk) ignoredByRules(d *walkDir, rrel, name string, isDir bool) bool {
+	return w.ignoredIn(d.ign, rrel, name, isDir)
+}
+
+// ignoredIn is whether the ignore model hides the entry at rrel under the rules ign.
+func (w *searchWalk) ignoredIn(ign *ignoreLevel, rrel, name string, isDir bool) bool {
 	if !w.ignoreRules {
 		return false
 	}
 	if isDir && name == "node_modules" {
 		return true
 	}
-	return d.ign != nil && d.ign.ignored(rrel, name, isDir)
+	return ign != nil && ign.ignored(rrel, name, isDir)
 }
 
 // matchesOrEmpty is ms with a nil slice replaced, because a nil slice serialises as JSON null.

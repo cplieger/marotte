@@ -174,3 +174,66 @@ func TestEntryProjection_ARecoveredTurnEndFilesNoCloser(t *testing.T) {
 		t.Errorf("a recovered turn_end was projected as a closer:\n%s", dumpTurns(turns))
 	}
 }
+
+// A recovered turn_end still ends its turn: the next wake's content, replayed ahead of its bracket, opens that
+// wake's turn, so the turn before it takes neither the wake's thought nor a turn_wake, and the wake files one.
+func TestEntryProjection_AWakeAfterARecoveredEndOpensItsOwnTurn(t *testing.T) {
+	wake := func(kind marotte.ACPUpdateKind, text, id string) [2]any {
+		return pair(replayFrame(t, kind, text, "", map[string]any{
+			"agentInitiated": true, "agentInitiatedReason": "job-end-wake", "messageId": id, "turnId": "turn-2",
+		}))
+	}
+	frames := [][2]any{
+		replayBracket(t, "turn_start", nil),
+		agentChunkFrame(t, "cut off"),
+		replayBracket(t, "turn_end", map[string]any{
+			"turnEnd": map[string]any{"stopReason": "cancelled"}, "stopReason": "cancelled", "boundarySource": "recovered",
+		}),
+		pair(UserChunkKind, jobCheckIn(t)),
+		wake(marotte.ACPUpdateThoughtChunk, "Reading the job.", "wake-think"),
+		replayBracket(t, "turn_start", map[string]any{"executionId": "exec-2", "turnId": "turn-2"}),
+		wake(marotte.ACPUpdateAgentChunk, "Still running.", "wake-say"),
+		replayBracket(t, "turn_end", map[string]any{"executionId": "exec-2", "turnId": "turn-2"}),
+	}
+	p := NewEntryProjection(seqIDs(), "").ForChat()
+	for _, f := range frames {
+		p.Ingest(f[0].(marotte.ACPUpdateKind), f[1].(json.RawMessage))
+	}
+	turns := p.Turns()
+
+	if len(turns) != 2 {
+		t.Fatalf("projected %d turns, want 2:\n%s", len(turns), dumpTurns(turns))
+	}
+	if got := kindsOf(turns[0]); slices.Contains(got, marotte.EntryKindTurnWake) || slices.Contains(got, marotte.EntryKindThinking) ||
+		slices.Contains(got, marotte.EntryKindTurnClose) {
+		t.Errorf("the recovered turn took the wake's rows or a closer:\n%s", dumpTurns(turns))
+	}
+	if w := wakesOf(turns[1]); len(w) != 1 || w[0].Reason != marotte.WakeReasonJobCheckIn {
+		t.Errorf("wake turn_wake entries = %+v, want one job_check_in:\n%s", w, dumpTurns(turns))
+	}
+	if got := kindsOf(turns[1]); !slices.Contains(got, marotte.EntryKindThinking) {
+		t.Errorf("the wake's thought is not in its turn:\n%s", dumpTurns(turns))
+	}
+}
+
+// A hook KAS recorded after a recovered turn_end is between turns, so the next turn takes it.
+func TestEntryProjection_RowsAfterARecoveredEndWaitForTheNextTurn(t *testing.T) {
+	turns := entryProject([][2]any{
+		replayBracket(t, "turn_start", nil),
+		agentChunkFrame(t, "cut off"),
+		replayBracket(t, "turn_end", map[string]any{
+			"turnEnd": map[string]any{"stopReason": "cancelled"}, "stopReason": "cancelled", "boundarySource": "recovered",
+		}),
+		hookReplayFrame(t, "op-2", "failed", nil),
+		replayUserRow{id: "kas-rec-2", ts: "2026-09-15T09:00:00.000Z", text: "next"}.frame(t),
+		replayBracket(t, "turn_start", map[string]any{"executionId": "exec-2", "turnId": "turn-2"}),
+		replayBracket(t, "turn_end", map[string]any{"executionId": "exec-2", "turnId": "turn-2"}),
+	})
+
+	if len(turns) != 2 {
+		t.Fatalf("projected %d turns, want 2:\n%s", len(turns), dumpTurns(turns))
+	}
+	if slices.Contains(kindsOf(turns[0]), marotte.EntryKindToolCall) || !slices.Contains(kindsOf(turns[1]), marotte.EntryKindToolCall) {
+		t.Errorf("the hook recorded after the recovered end is not in the next turn:\n%s", dumpTurns(turns))
+	}
+}

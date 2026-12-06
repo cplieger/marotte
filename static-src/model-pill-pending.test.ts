@@ -36,7 +36,6 @@ function session(id: string, over: Partial<Session> = {}): Session {
         context_size: 200_000,
         credits: 0,
         last_turn_ms: 0,
-        has_real_data: false,
       },
     }),
     ...over,

@@ -101,13 +101,17 @@ ROOT="$WORK/fail"
   TOOLS="$ROOT/tools"
   HOME="$ROOT/home"
   KIRO_HOME="$ROOT/home/.kiro"
-  mkdir() { return 1; }
+  mkdir() {
+    printf "mkdir: cannot create directory '%s': Permission denied\n" "$CONFIG_DIR" >&2
+    return 1
+  }
   sleep() { return 0; }
   . "$BLOCK"
 ) >"$WORK/out.log" 2>&1
 rc=$?
-[ "$rc" -ne 0 ] && grep -Fq "failed to create required directories (is $ROOT/config mounted and writable?)" "$WORK/out.log" \
-  && ok "a mkdir it cannot complete aborts the boot and says the config dir may be unmounted" \
+[ "$rc" -ne 0 ] && grep -Fq "failed to create required directories (is the KIRO_CONFIG_DIR folder mounted and writable?)" "$WORK/out.log" \
+  && ! grep -Fq "$ROOT" "$WORK/out.log" \
+  && ok "a mkdir it cannot complete aborts the boot, says the config dir may be unmounted and names no path" \
   || no "unwritable config dir" "rc=$rc, or the message lost its remediation hint: $(cat "$WORK/out.log")"
 
 report

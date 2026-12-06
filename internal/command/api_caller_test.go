@@ -122,14 +122,16 @@ func newCallerFixture(t *testing.T) *callerFixture {
 // fails t unless it is answered 200.
 func (f *callerFixture) post(t *testing.T, cmdType marotte.CommandType, label string, headers map[string]string) {
 	t.Helper()
-	w := f.send(t, cmdType, label, headers, map[string]string{"text": "Agent Mail: 1 new message", "message_id": "m-1"})
+	w := f.send(t, cmdType, label, headers, map[string]any{"text": "Agent Mail: 1 new message", "message_id": "m-1"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("%s answered %d: %s", cmdType, w.Code, w.Body.String())
 	}
 }
 
 // send posts cmdType for c1 with payload as post does and returns the answer, whatever its status.
-func (f *callerFixture) send(t *testing.T, cmdType marotte.CommandType, label string, headers, payload map[string]string) *httptest.ResponseRecorder {
+func (f *callerFixture) send(
+	t *testing.T, cmdType marotte.CommandType, label string, headers map[string]string, payload map[string]any,
+) *httptest.ResponseRecorder {
 	t.Helper()
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -164,7 +166,7 @@ func TestPrompt_FromAnAPICallerIsAttributedAndLeavesTheComposer(t *testing.T) {
 	if got := prompts[0].Caller; got == nil || got.Label != "Agent Mail" {
 		t.Errorf("turn_open prompt caller = %+v, want Agent Mail", got)
 	}
-	c, _ := f.store.Get(t.Context(), "c1")
+	c, _, _ := f.store.Lookup(t.Context(), "c1")
 	if c.Draft != "half a thought" || !slices.Equal(c.Attachments, []string{"notes.md"}) {
 		t.Errorf("composer after an API prompt = draft %q, files %v; want the user's draft and staged file kept",
 			c.Draft, c.Attachments)
@@ -172,7 +174,7 @@ func TestPrompt_FromAnAPICallerIsAttributedAndLeavesTheComposer(t *testing.T) {
 }
 
 // A page's own prompt is the user's: its label is ignored, so a page cannot word its prompt as another program's,
-// and the composer settles as the sent draft.
+// and a send from the composer settles it as the sent draft.
 func TestPrompt_FromThePageIsTheUsersWhateverLabelItSends(t *testing.T) {
 	for name, headers := range map[string]map[string]string{
 		"https page":      pageHeaders,
@@ -180,7 +182,11 @@ func TestPrompt_FromThePageIsTheUsersWhateverLabelItSends(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCallerFixture(t)
-			f.post(t, marotte.CmdPrompt, "Agent Mail", headers)
+			w := f.send(t, marotte.CmdPrompt, "Agent Mail", headers,
+				map[string]any{"text": "Agent Mail: 1 new message", "message_id": "m-1", "composer": true})
+			if w.Code != http.StatusOK {
+				t.Fatalf("prompt answered %d: %s", w.Code, w.Body.String())
+			}
 
 			prompts := f.opens.prompts()
 			if len(prompts) != 1 || prompts[0] == nil {
@@ -189,11 +195,26 @@ func TestPrompt_FromThePageIsTheUsersWhateverLabelItSends(t *testing.T) {
 			if got := prompts[0].Caller; got != nil {
 				t.Errorf("turn_open prompt caller = %+v, want none on a page's prompt", got)
 			}
-			c, _ := f.store.Get(t.Context(), "c1")
+			c, _, _ := f.store.Lookup(t.Context(), "c1")
 			if c.Draft != "" || len(c.Attachments) != 0 {
 				t.Errorf("composer after the user's prompt = draft %q, files %v; want it cleared", c.Draft, c.Attachments)
 			}
 		})
+	}
+}
+
+// A program the request headers classify as the page, sending no composer field, did not send the message box's
+// words, so the draft and staged files stay.
+func TestPrompt_FromThePageWithoutTheComposerFieldLeavesTheComposer(t *testing.T) {
+	f := newCallerFixture(t)
+	w := f.send(t, marotte.CmdPrompt, "", pageHeaders, map[string]any{"text": "Agent Mail: 1 new message", "message_id": "m-1"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("prompt answered %d: %s", w.Code, w.Body.String())
+	}
+	c, _, _ := f.store.Lookup(t.Context(), "c1")
+	if c.Draft != "half a thought" || !slices.Equal(c.Attachments, []string{"notes.md"}) {
+		t.Errorf("composer after a prompt with no composer field = draft %q, files %v; want the draft and staged file kept",
+			c.Draft, c.Attachments)
 	}
 }
 

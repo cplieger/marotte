@@ -67,7 +67,8 @@ tests:
               description: >
                 No chat or workflow can run. If /healthz reports a kiro-cli
                 install problem, fix that first. Otherwise the engine keeps failing
-                to start, and the engine start failed log lines say why.
+                to start. marotte's warning banner names the cause when kiro-cli's
+                output proves one, and shows a failed start's last output line.
 
   - name: MarotteEngineCrashed counts every cause the engine ended by itself and no requested or outside stop
     interval: 1m
@@ -186,13 +187,13 @@ tests:
                 stops. Raise Agent engine memory limit in Settings if the container
                 has memory to spare.
 
-  - name: MarottePromptFailures fires at 5 failures across classes and leaves pipe deaths and sign-in outages out
+  - name: MarottePromptFailures fires at 5 failures across classes and leaves pipe deaths, sign-in outages and rate limits out
     interval: 1m
     input_series:
       - series: 'marotte_prompt_failures_total{job="marotte",instance="a:9847",class="auth"}'
-        values: "0 1 2 3 3x20"
+        values: "0 1 2 3 3 5x20"
       - series: 'marotte_prompt_failures_total{job="marotte",instance="a:9847",class="throttled"}'
-        values: "0 0 0 0 1 2x20"
+        values: "0 2 4 6 8 10x20"
       - series: 'marotte_prompt_failures_total{job="marotte",instance="b:9847",class="pipe_death"}'
         values: "0 2 4 6 8 10x20"
       - series: 'marotte_prompt_failures_total{job="marotte",instance="b:9847",class="signin_outage"}'
@@ -210,9 +211,10 @@ tests:
             exp_annotations:
               summary: "marotte prompts keep failing"
               description: >
-                5 or more prompts failed in 15 minutes. Common causes are an
-                expired Kiro sign-in, a model the account cannot use and
-                throttling. The prompt failed log lines carry each failure's class.
+                5 or more prompts failed in 15 minutes, rate-limited ones left
+                out. Common causes are an expired Kiro sign-in, a model the
+                account cannot use and a refused request. The prompt failed log
+                lines carry each failure's class.
 
   - name: MarotteSignInStagedCopyLeft fires for a refused save and not for a failed write
     interval: 1m

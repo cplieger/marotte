@@ -2,7 +2,6 @@ package filebrowse
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -53,10 +52,8 @@ func (h *Handler) handleFilesAction(w http.ResponseWriter, r *http.Request) {
 		httpreply.MethodNotAllowed(w, http.MethodPost)
 		return
 	}
-	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
-
 	var body fileAction
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
 		if maxErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			slog.Warn("filebrowse: action body too large",
 				"limit", httpserver.MaxJSONBody, "error", maxErr)

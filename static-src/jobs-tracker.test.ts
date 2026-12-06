@@ -240,6 +240,27 @@ describe("mountJobsTracker", () => {
     expect(requests.filter((r) => r.path.endsWith("/output"))).toEqual([]);
   });
 
+  // A plain-HTTP LAN origin is not a secure context, so navigator.clipboard is absent there.
+  it("says the browser did not allow copying when the page has no clipboard", async () => {
+    answer = () => Response.json({ status: "running", lines: ["one"] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    rows()[0]?.querySelector<HTMLButtonElement>(".jobs-tracker-show")?.click();
+    const dialog = document.querySelector<HTMLDialogElement>(".job-output-dialog");
+    await vi.waitFor(() => {
+      expect(dialog?.querySelector(".job-output-well")?.textContent).toBe("one");
+    });
+    vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+
+    [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Copy")?.click();
+
+    await vi.waitFor(() => {
+      expect(dialog?.querySelector(".job-output-status")?.textContent).toBe(
+        "The browser did not allow copying.",
+      );
+    });
+  });
+
   it("shows a failed read in the modal", async () => {
     answer = () =>
       Response.json({ error: "kiro-cli did not read the job's output." }, { status: 502 });

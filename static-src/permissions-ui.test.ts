@@ -338,3 +338,22 @@ describe("empty states", () => {
     expect(ignoreChips()).toHaveLength(1);
   });
 });
+
+// A config.json edited on disk can list an entry twice; the server refuses such a write.
+describe("an ignore list that repeats an entry", () => {
+  it("shows the entry once, and leaves no stale chip when the list moves on", () => {
+    initWith([".gitignore", ".npmignore", ".gitignore"]);
+    expect(ignoreChips().map(chipLabel)).toEqual([".gitignore", ".npmignore"]);
+
+    applyPermissionsPanel(settingsPayload({ agent_ignore_files: [".npmignore", ".npmignore"] }));
+    expect(ignoreChips().map(chipLabel)).toEqual([".npmignore"]);
+  });
+
+  it("sends a remove without the repeat", async () => {
+    initWith([".gitignore", ".npmignore", ".gitignore"]);
+    const npm = ignoreChips().find((c) => chipLabel(c) === ".npmignore");
+    npm?.querySelector<HTMLButtonElement>(".chip-remove")?.click();
+    await flush();
+    expect(mocks.patchSettings).toHaveBeenCalledWith({ agent_ignore_files: [".gitignore"] });
+  });
+});

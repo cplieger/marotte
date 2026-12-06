@@ -13,6 +13,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/go/sse/v2/ssetest"
+	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -62,7 +63,7 @@ func stampConfig(t *testing.T) *Config {
 		ToolCatalogPath: filepath.Join(root, "absent-catalog.json"),
 		ToolCatalogURL:  "http://127.0.0.1:1/",
 	}
-	cfg.BrowseRoots = []string{cfg.WorkDir}
+	cfg.BrowseRoots = []filebrowse.Root{{Dir: cfg.WorkDir, Label: "KIRO_WORK_DIR"}}
 	return cfg
 }
 

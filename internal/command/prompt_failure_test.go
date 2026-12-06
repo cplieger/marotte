@@ -355,10 +355,13 @@ func TestPromptFailureReason_NamesAThrottle(t *testing.T) {
 	if !strings.Contains(got, kasMsg) {
 		t.Errorf("reason %q dropped KAS's own user-facing message", got)
 	}
-	for _, want := range []string{"already retried", "switch to another model", "req-9"} {
+	for _, want := range []string{"already retried", "req-9"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason %q does not mention %q", got, want)
 		}
+	}
+	if strings.Contains(got, "another model") {
+		t.Errorf("reason %q blames the model for the user's own rate limit", got)
 	}
 
 	other := rpcErr(t, kasServerError, "The request was invalid.", rpcerr.Mapped{
@@ -600,6 +603,28 @@ func TestFailureKind_ASiblingClassCarriesNoKind(t *testing.T) {
 	})
 	if _, _, kind := promptFailureAccount(t.Context(), err, false); kind != "" {
 		t.Errorf("promptFailureAccount(ModelRegistryUnavailableError) kind = %q, want none", kind)
+	}
+}
+
+// A prompt the workspace's UserPromptSubmit hook blocked (KAS 3.8.0's UserPromptBlockedError) is the user's own
+// configuration refusing it: graded apart from a fault, never resent, and handed back to the composer by its kind.
+func TestHookBlockedPromptIsItsOwnNonRetryableFailure(t *testing.T) {
+	err := rpcErr(t, kasServerError, "A UserPromptSubmit hook blocked this prompt. See the hook output for details.",
+		rpcerr.Mapped{ErrorType: "UserPromptBlockedError", RetryErrorType: "CLIENT_ERROR"})
+
+	if got := classifyPromptFailure(err); got != classHookBlocked {
+		t.Errorf("classifyPromptFailure(UserPromptBlockedError) = %s, want %s", got, classHookBlocked)
+	}
+	if retriesFor(err) {
+		t.Error("a hook's block is retryable, want it sent once: the same text meets the same hook")
+	}
+	stop, reason, kind := promptFailureAccount(t.Context(), err, false)
+	if stop != marotte.StopReasonInterrupted || kind != marotte.FailureKindPromptBlocked {
+		t.Errorf("promptFailureAccount stop, kind = %q, %q; want %q, %q",
+			stop, kind, marotte.StopReasonInterrupted, marotte.FailureKindPromptBlocked)
+	}
+	if !strings.Contains(reason, "Hook fired card") {
+		t.Errorf("reason = %q, want it to say where the hook's output is", reason)
 	}
 }
 

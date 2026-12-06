@@ -1,7 +1,6 @@
 package forges
 
 import (
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -96,8 +95,7 @@ func (h *HTTPHandler) handleInventoryWatch(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var body watchBody
-	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Watching == nil ||
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil || body.Watching == nil ||
 		(body.Page != "" && !httpserver.ValidRequestID(body.Page)) {
 		httpserver.WriteJSONStatus(w, http.StatusBadRequest,
 			httpreply.ErrorJSONWithCode("the body must be {watching: true|false, page?: [A-Za-z0-9_-]{1,64}}", codeWatchInvalid))
@@ -243,8 +241,7 @@ func (h *HTTPHandler) handleOwners(w http.ResponseWriter, r *http.Request, id st
 	}
 	deadline := h.manager.deadlines.from(time.Now())
 	var body ownersBody
-	httpserver.LimitBody(w, r, httpserver.MaxJSONBody)
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Owners == nil {
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil || body.Owners == nil {
 		httpserver.WriteJSONStatus(w, http.StatusBadRequest,
 			httpreply.ErrorJSONWithCode("the body must be {owners: [string, ...]}", codeOwnersInvalid))
 		return
@@ -261,7 +258,7 @@ func (h *HTTPHandler) handleOwners(w http.ResponseWriter, r *http.Request, id st
 }
 
 // writeOwnersError answers a refused owners write. An owner the library refuses
-// is its own envelope, with the message naming which owner it was.
+// keeps the library's code, with ownerError's message naming it by position.
 func writeOwnersError(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Context().Err() != nil || writeMutationError(w, err) {
 		return

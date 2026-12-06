@@ -336,6 +336,8 @@ func (e *fakeEngine) Notify(ctx context.Context, method string, params any) erro
 	return e.src.lane.Notify(ctx, method, params)
 }
 
+func (e *fakeEngine) Generation() uint64 { return e.gen }
+
 func (e *fakeEngine) Respond(ctx context.Context, id int64, result any, err error) error {
 	return e.src.lane.Respond(ctx, id, result, err)
 }
@@ -361,6 +363,9 @@ func (e *fakeEngine) open(ctx context.Context, o *marotte.SessionOpts, attach fu
 	s := factory()
 	if r, ok := s.(interface{ reopen() }); ok {
 		r.reopen()
+	}
+	if g, ok := s.(interface{ openedBy(gen uint64) }); ok {
+		g.openedBy(e.gen)
 	}
 	if attach != nil {
 		if err := attach(s); err != nil {
@@ -506,7 +511,7 @@ func (e *fakeEngine) Stalled() bool {
 // newRuntimeOn builds a runtime over src and binds src's exit hook to it; Shutdown it from the test. A first engine
 // that is coming up is waited for with its boot work (awaitBoot), since that work reads the fakes a test then edits.
 func newRuntimeOn(ctx context.Context, workDir string, src *fakeEngineSource, chats chatRecords, opts ...Option) *Runtime {
-	h := New(ctx, workDir, src, chats, append([]Option{parkedHeals()}, opts...)...)
+	h := New(ctx, workDir, src, chats, append(append([]Option{parkedHeals()}, opts...), kiroSettingsInConfigDir())...)
 	src.mu.Lock()
 	src.rt = h
 	src.mu.Unlock()

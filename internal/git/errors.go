@@ -17,10 +17,9 @@ const (
 	jsonKeyOutput = httpreply.JSONKeyOutput
 	// jsonKeyRepos is the envelope key of every per-repository array this package
 	// serves: /api/git/repos, /api/git/status-all and /api/git/pull-all.
-	jsonKeyRepos   = "repos"
-	refHEAD        = "HEAD"
-	remoteOrigin   = "origin"
-	msgNotAGitRepo = "not a git repo"
+	jsonKeyRepos = "repos"
+	refHEAD      = "HEAD"
+	remoteOrigin = "origin"
 )
 
 // --- git error taxonomy ---
@@ -76,6 +75,8 @@ func gitShowCmd(ctx context.Context, dir, ref, path string, maxBytes int64) (blo
 	// call never runs a repo-supplied diff.<driver>.textconv. Per call site: plumbing subcommands
 	// reject the flag.
 	cmd := gitExec(ctx, dir, "show", "--no-textconv", ref+":"+path)
+	// The failure is classified by git's English stderr, which a translation would change.
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()

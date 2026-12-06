@@ -11,6 +11,7 @@ package prewarm
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"os"
@@ -22,9 +23,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/marotte/internal/buffer"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/pathless"
 	"github.com/cplieger/marotte/internal/procgroup"
+	"github.com/cplieger/marotte/internal/procout"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -46,8 +48,6 @@ type ServerLister interface {
 const npxCommand = "npx"
 
 const maxConcurrentInstalls = 3
-
-const tailLogBytes = buffer.DefaultOutputCap
 
 var supportedPackageTransports = map[string]bool{"stdio": true, "": true}
 
@@ -160,7 +160,7 @@ func (p *Runner) Run(ctx context.Context) {
 			p.reservations[pkg] = &reservation{ids: want[pkg]}
 			p.installs.Go(func() { p.queue(ctx, npmBin, pkg) })
 			queued++
-			slog.Debug("mcp: prewarm queued", "package", pkg, "position", queued)
+			slog.Debug("mcp: prewarm queued", "servers", want[pkg], "position", queued)
 		}
 	}
 	p.mu.Unlock()
@@ -258,32 +258,15 @@ func (p *Runner) release(pkg string) {
 	delete(p.reservations, pkg)
 }
 
-// ringBuffer keeps the last Cap bytes of a stream.
-type ringBuffer struct {
-	buf []byte
-	Cap int // exported for test construction
-}
-
-func (r *ringBuffer) Write(p []byte) (int, error) {
-	r.buf = append(r.buf, p...)
-	if len(r.buf) > r.Cap {
-		r.buf = r.buf[len(r.buf)-r.Cap:]
-	}
-	return len(p), nil
-}
-
-// Bytes returns the buffered content, up to Cap bytes (the most recent tail).
-func (r *ringBuffer) Bytes() []byte { return r.buf }
-
 // installOne runs pkg's install between its start and finish frames. ctx must already carry both
 // the pass and the runner lifetime (queue merges them).
 func (p *Runner) installOne(ctx context.Context, npmBin, pkg string) {
-	p.start(pkg)
-	p.finish(pkg, p.install(ctx, npmBin, pkg))
+	ids := p.start(pkg)
+	p.finish(pkg, p.install(ctx, npmBin, pkg, ids))
 }
 
-// start marks pkg's install as running and names its servers.
-func (p *Runner) start(pkg string) {
+// start marks pkg's install as running, names its servers and returns their ids.
+func (p *Runner) start(pkg string) []string {
 	p.emitMu.Lock()
 	defer p.emitMu.Unlock()
 	p.mu.Lock()
@@ -294,6 +277,7 @@ func (p *Runner) start(pkg string) {
 	}
 	p.mu.Unlock()
 	p.emit(status{pkg: pkg, ids: ids, state: marotte.MCPPrewarmInstalling})
+	return ids
 }
 
 // finish drops pkg's reservation and reports state to the servers it held that the store still
@@ -333,25 +317,30 @@ func (p *Runner) finish(pkg string, state marotte.MCPPrewarmState) {
 
 // install runs npm into a per-install THROWAWAY tree with --ignore-scripts and reports Done or
 // Failed: concurrent installs into one node_modules would race, while the shared cache underneath
-// is built for it.
-func (*Runner) install(ctx context.Context, npmBin, pkg string) marotte.MCPPrewarmState {
+// is built for it. Its log lines name the servers by their marotte-made ids, never the package the
+// operator configured, and a failure reports npm's exit code and output size, never its text: npm
+// and the node under it quote the package and the operator's NODE_OPTIONS back.
+func (*Runner) install(ctx context.Context, npmBin, pkg string, servers []string) marotte.MCPPrewarmState {
 	installCtx, installCancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer installCancel()
 
 	start := time.Now()
-	slog.Info("mcp: prewarm install", "package", pkg)
-	fail := func(err error, out []byte) marotte.MCPPrewarmState {
-		slog.Warn("mcp: prewarm failed",
-			"package", pkg,
-			"error", err,
-			"duration_ms", time.Since(start).Milliseconds(),
-			"output", tailOutput(out, 1024))
+	slog.Info("mcp: prewarm install", "servers", servers)
+	out := &procout.Counter{}
+	fail := func(err error) marotte.MCPPrewarmState {
+		attrs := []any{"servers", servers, "duration_ms", time.Since(start).Milliseconds(), "output_bytes", out.N()}
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+			attrs = append(attrs, "exit_code", ee.ExitCode())
+		} else {
+			attrs = append(attrs, "error", pathless.Cause(err))
+		}
+		slog.Warn("mcp: prewarm failed", attrs...)
 		return marotte.MCPPrewarmFailed
 	}
 
 	tree, err := stageTree()
 	if err != nil {
-		return fail(err, nil)
+		return fail(err)
 	}
 	defer removeTree(tree)
 
@@ -363,14 +352,13 @@ func (*Runner) install(ctx context.Context, npmBin, pkg string) marotte.MCPPrewa
 	// resolves nothing from above it: --prefix alone leaves npm free to find an
 	// ancestor manifest and install against somebody else's tree.
 	cmd.Dir = tree
-	ring := &ringBuffer{Cap: tailLogBytes}
-	cmd.Stdout = ring
-	cmd.Stderr = ring
+	cmd.Stdout = out
+	cmd.Stderr = out
 	if err := cmd.Run(); err != nil {
-		return fail(err, ring.Bytes())
+		return fail(err)
 	}
 	slog.Info("mcp: prewarm done",
-		"package", pkg, "duration_ms", time.Since(start).Milliseconds())
+		"servers", servers, "duration_ms", time.Since(start).Milliseconds())
 	return marotte.MCPPrewarmDone
 }
 
@@ -436,16 +424,4 @@ func ExtractNpxPackage(s *ServerInfo) string {
 		return a
 	}
 	return ""
-}
-
-// tailOutput returns the last n bytes of output for a log line.
-func tailOutput(b []byte, n int) string {
-	if len(b) <= n {
-		return string(b)
-	}
-	tail := b[len(b)-n:]
-	for len(tail) > 0 && tail[0]&0xC0 == 0x80 {
-		tail = tail[1:]
-	}
-	return "…" + string(tail)
 }

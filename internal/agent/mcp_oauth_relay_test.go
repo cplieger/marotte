@@ -93,7 +93,7 @@ func stageFlow(t *testing.T, h *Runtime, server, listenerURL, state string) {
 // stageConsent is stageFlow with the consent URL KAS opens given whole.
 func stageConsent(t *testing.T, h *Runtime, server, authURL string) {
 	t.Helper()
-	reportMCP(t, h, marotte.SessionID("sess-"+server), oauthMCP(server, "https://provider.example/passive"))
+	reportMCP(t, h, marotte.SessionID("sess-"+server), oauthMCP(server))
 	if _, err := h.mcpRegistry.claimSignIn(t.Context(), server); err != nil {
 		t.Fatalf("claimSignIn(%s) = %v", server, err)
 	}

@@ -55,7 +55,7 @@ func answeredWithin2s(t *testing.T, answer <-chan *httptest.ResponseRecorder) *h
 func storeReading(t *testing.T, cs *testChatStore, pct float64) {
 	t.Helper()
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, ok bool) bool {
-		c.Usage.ContextPct, c.Usage.HasRealData = pct, true
+		c.Usage.ContextPct = &pct
 		return ok
 	}); err != nil {
 		t.Fatalf("Setup: store the reading: %v", err)
@@ -93,7 +93,7 @@ func compactionToasts(t *testing.T, h *Runtime) []string {
 // compactingShown is the chat header's Compacting, which every header a page takes carries.
 func compactingShown(t *testing.T, cs *testChatStore) bool {
 	t.Helper()
-	c, ok := cs.Get(t.Context(), "c1")
+	c, ok, _ := cs.Lookup(t.Context(), "c1")
 	return ok && c.Header().Compacting
 }
 
@@ -443,8 +443,8 @@ func TestCompaction_MarotteStartsNone(t *testing.T) {
 		br.deliver(agentToolCallMsg())
 		br.deliver(modelReadingMsg(96))
 		waitFor(t, func() bool {
-			c, _ := cs.Get(context.Background(), "c1")
-			return c != nil && c.Usage.ContextPct == 96
+			c, _, _ := cs.Lookup(context.Background(), "c1")
+			return c != nil && c.Usage.ContextPct != nil && *c.Usage.ContextPct == 96
 		})
 		open(0)
 		waitFor(t, func() bool { return !h.coord.turns.live("c1") && !listLive(h, "c1") })

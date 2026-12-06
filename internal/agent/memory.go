@@ -98,9 +98,11 @@ func (st *Settings) memoryCall(ctx context.Context, method string, params map[st
 	return st.engine.memoryRaw(cctx, method, params)
 }
 
-// One page normally covers it.
+// One page normally covers it. A record a later page repeats is listed once, at its first place, so the
+// Memories section never reconciles one id twice.
 func (st *Settings) memoryList(ctx context.Context) ([]memoryRow, error) {
 	out := []memoryRow{}
+	seen := map[string]struct{}{}
 	params := map[string]any{"limit": memoryStoreCap}
 	for range memoryMaxPages {
 		raw, err := st.memoryCall(ctx, methodKiroMemoryList, params)
@@ -115,6 +117,10 @@ func (st *Settings) memoryList(ctx context.Context) ([]memoryRow, error) {
 			return nil, err
 		}
 		for i := range page.Memories {
+			if _, dup := seen[page.Memories[i].ID]; dup {
+				continue
+			}
+			seen[page.Memories[i].ID] = struct{}{}
 			out = append(out, rowFromKAS(&page.Memories[i]))
 		}
 		if page.NextCursor == "" {

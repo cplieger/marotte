@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/cplieger/marotte/internal/pathless"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -23,6 +24,10 @@ const (
 
 const lockFileName = "marotte.lock"
 
+// roleVar is the setting each role's folder comes from, the name a refusal gives the folder: its path is operator
+// input and stays out of the log.
+var roleVar = map[string]string{roleConfigDir: configDirVar, roleKiroHome: "KIRO_HOME", roleToolsDir: toolsDirVar}
+
 // ownedRoot is one folder this process writes into, under the role the logs name it by.
 type ownedRoot struct{ role, dir string }
 
@@ -32,7 +37,7 @@ func ownedRoots(cfg *Config) []ownedRoot {
 	roots := []ownedRoot{{roleConfigDir, cfg.ConfigDir}}
 	if home, err := workspace.KiroHomeDir(); err != nil {
 		slog.Warn("could not lock this folder for this instance, so a second marotte on it would not be refused",
-			"root", roleKiroHome, "path", workspace.KiroHome(), "error", err)
+			"root", roleKiroHome, "error", pathless.Cause(err))
 	} else {
 		roots = append(roots, ownedRoot{roleKiroHome, home})
 	}
@@ -75,7 +80,7 @@ func (h *heldRoots) share(first string, r ownedRoot) {
 
 // rootHeldError is claimRoots' refusal: another process holds the root's lock.
 type rootHeldError struct {
-	Role, Dir, LockFile string
+	Role, Dir string
 	// HolderPID is the pid written in the lock file, 0 when the holder has not written it or the
 	// file is gone.
 	HolderPID int
@@ -83,9 +88,9 @@ type rootHeldError struct {
 
 func (e *rootHeldError) Error() string {
 	if e.HolderPID == 0 {
-		return fmt.Sprintf("another marotte instance holds %s %s", e.Role, e.Dir)
+		return fmt.Sprintf("another marotte instance holds the %s folder", roleVar[e.Role])
 	}
-	return fmt.Sprintf("another marotte instance (pid %d) holds %s %s", e.HolderPID, e.Role, e.Dir)
+	return fmt.Sprintf("another marotte instance (pid %d) holds the %s folder", e.HolderPID, roleVar[e.Role])
 }
 
 // claimRoots claims every root through lockRoot (its folder and marotte.lock) and writes this pid
@@ -115,8 +120,7 @@ func claimRoots(roots []ownedRoot) (*heldRoots, error) {
 		files, full, err := lockRoot(r)
 		if refused, ok := errors.AsType[*rootHeldError](err); ok {
 			slog.Error("another marotte instance holds this folder, so this one is refusing to start",
-				"root", refused.Role, "path", refused.Dir, "holder_pid", refused.HolderPID,
-				"lock_file", refused.LockFile,
+				"root", refused.Role, "holder_pid", refused.HolderPID,
 				"hint", "each marotte needs its own KIRO_CONFIG_DIR, KIRO_HOME and MAROTTE_TOOLS_DIR; stop the other one or point this one at separate folders. holder_pid is the process id inside the holder's own container")
 			held.release()
 			return nil, err
@@ -168,12 +172,12 @@ func lockRoot(r ownedRoot) ([]*os.File, bool, error) {
 	}
 	if err != nil {
 		slog.Warn("locked this folder but not its lock file, so a marotte on another host would not be refused",
-			"root", r.role, "path", r.dir, "lock_file", path, "error", err)
+			"root", r.role, "lock_file", lockFileName, "error", pathless.Cause(err))
 		return []*os.File{dir}, false, nil
 	}
 	if err := writeHolderPID(f); err != nil {
 		slog.Warn("locked this folder but could not record this pid in its lock file",
-			"root", r.role, "path", r.dir, "lock_file", path, "error", err)
+			"root", r.role, "lock_file", lockFileName, "error", pathless.Cause(err))
 	}
 	return []*os.File{dir, f}, true, nil
 }
@@ -185,9 +189,9 @@ func flockNB(f *os.File) error {
 // lockFailure is a *rootHeldError for contention, naming the pid the holder wrote into path.
 func lockFailure(r ownedRoot, path string, err error) error {
 	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return &rootHeldError{Role: r.role, Dir: r.dir, LockFile: path, HolderPID: readHolderPID(path)}
+		return &rootHeldError{Role: r.role, Dir: r.dir, HolderPID: readHolderPID(path)}
 	}
-	return fmt.Errorf("flock %s: %w", r.dir, err)
+	return fmt.Errorf("flock: %w", err)
 }
 
 func writeHolderPID(f *os.File) error {
@@ -218,5 +222,5 @@ func readHolderPID(path string) int {
 
 func warnUnclaimed(r ownedRoot, err error) {
 	slog.Warn("could not lock this folder for this instance, so a second marotte on it would not be refused",
-		"root", r.role, "path", r.dir, "error", err)
+		"root", r.role, "error", pathless.Cause(err))
 }

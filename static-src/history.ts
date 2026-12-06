@@ -20,7 +20,7 @@ import { entryRow, entrySkeleton } from "./entry-row.js";
 import { sigChanged, wireSignature } from "./paint-sig.js";
 import { loadSessions } from "./actions/chat.js";
 import { registerCleanup } from "./actions/index.js";
-import { confirmDeleteChat, runsLaunched } from "./chat-delete.js";
+import { confirmDeleteChat, runCountIn, runsLaunchedIn } from "./chat-delete.js";
 import { openPreviousSession, openChatTab } from "./chat.js";
 import { searchChats } from "./actions/chat-search.js";
 import { openChatFindAt } from "./find-in-chat.js";
@@ -67,9 +67,9 @@ interface HistoryRow {
   outcome: RunVerdict | null;
   /** The workflow mark for a moving run, `""` otherwise. `input` is an ask the dock holds (`runPendingAsks`). */
   mark: TabRunDotStatus | "";
-  /** The listed runs this chat launched, which deleting it deletes too; 0 on a
-   *  run row. */
-  runCount: number;
+  /** The listed runs this chat launched, which deleting it deletes too; null when the run list
+   *  was unread, so the count is unknown; 0 on a run row. */
+  runCount: number | null;
   session?: ResumableSession;
   run?: WorkflowRun;
 }
@@ -258,10 +258,11 @@ function runOpenHere(r: WorkflowRun): boolean {
   return parent !== "" && hasTab("chat", parent);
 }
 
-function toRows(sessions: ResumableSession[], runs: WorkflowRun[]): HistoryRow[] {
+function toRows(d: SessionListResponse): HistoryRow[] {
+  const { sessions, runs } = d;
   const rows: HistoryRow[] = [];
   // Over every run, hidden or not: deleting a chat also deletes a run hidden by its own open tab.
-  const launched = runsLaunched(runs);
+  const launched = runsLaunchedIn(d);
   for (const s of sessions) {
     // Filtered here so the key never reaches reconcile.
     if (isOpenHere(s)) {
@@ -277,7 +278,7 @@ function toRows(sessions: ResumableSession[], runs: WorkflowRun[]): HistoryRow[]
       sub: description !== "" ? description : chatFacts(s).join(" · "),
       outcome: null,
       mark: "",
-      runCount: launched.get(s.chat_id ?? "") ?? 0,
+      runCount: runCountIn(launched, s.chat_id ?? ""),
       session: s,
     });
   }
@@ -436,7 +437,7 @@ class HistoryController {
         return undefined;
       }
       tabSetVersion();
-      this.rows = toRows(d.sessions, d.runs);
+      this.rows = toRows(d);
       this.paintChats(d);
       this.paintRuns();
       return undefined;

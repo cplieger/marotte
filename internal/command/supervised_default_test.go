@@ -65,7 +65,7 @@ func TestCmdCreateChat_SeedsTheSupervisedDefault(t *testing.T) {
 			}
 
 			id := chatIDOfResponse(t, body)
-			c, ok := store.Get(t.Context(), id)
+			c, ok, _ := store.Lookup(t.Context(), id)
 			if !ok {
 				t.Fatalf("the returned chat %q is not in the store", id)
 			}
@@ -89,7 +89,7 @@ func TestCmdResumeSession_SeedsTheSupervisedDefault(t *testing.T) {
 				t.Fatalf("CmdResumeSession = %v", err)
 			}
 
-			c, ok := store.Get(t.Context(), "c1")
+			c, ok, _ := store.Lookup(t.Context(), "c1")
 			if !ok {
 				t.Fatal("the chat was not created")
 			}
@@ -140,7 +140,7 @@ func TestCmdForkChat_InheritsTheParentsSupervisedMode(t *testing.T) {
 				t.Fatalf("CmdForkChat = %v", err)
 			}
 
-			c, ok := store.Get(t.Context(), "c-tangent")
+			c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 			if !ok {
 				t.Fatal("the tangent chat was not created")
 			}
@@ -194,7 +194,7 @@ func TestCmdForkChat_InheritsTheParentsSecurityProfile(t *testing.T) {
 		t.Fatalf("CmdForkChat = %v", err)
 	}
 
-	c, ok := store.Get(t.Context(), "c-tangent")
+	c, ok, _ := store.Lookup(t.Context(), "c-tangent")
 	if !ok {
 		t.Fatal("the tangent chat was not created")
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/kascap"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/rpcerr"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -28,7 +29,9 @@ type stepAddr struct {
 }
 
 type stepNow struct {
-	at       stepAddr
+	at stepAddr
+	// nodeID is KAS's node id, the one a step's asks carry (marotte.DecisionNodeID).
+	nodeID   string
 	position string
 	status   marotte.RunNodeStatus
 	run      marotte.RunStatus
@@ -64,7 +67,7 @@ func (n runNow) stepsAt(nodePath string) []stepNow {
 		at := stepAddr{workflowID: n.workflowID, nodePath: workflow.PathKey(st.Path), session: st.SessionID}
 		if at.nodePath == nodePath {
 			out = append(out, stepNow{
-				at: at, position: workflow.AskPosition(n.workflowID, &n.steps[i]),
+				at: at, nodeID: st.NodeID, position: workflow.AskPosition(n.workflowID, &n.steps[i]),
 				status: marotte.RunNodeStatus(st.Status), run: n.run,
 				siblingsRunning: n.otherRunning(i),
 			})
@@ -176,6 +179,8 @@ var stepRefusalText = map[marotte.RunStepMessageRefusal]string{
 	marotte.RunStepWaitsOnRun: "Mark step done ends this step now; its lane moves on when the run's other steps finish, " +
 		"or at once if you pause and resume the run, which interrupts them",
 	marotte.RunStepFull: "too many unread messages are waiting for this step",
+	marotte.RunStepHookBlocked: "a UserPromptSubmit hook in this workspace blocked this message; " +
+		"its output is on the step's Hook fired card",
 }
 
 func stepRefusal(r marotte.RunStepMessageRefusal) error {
@@ -252,7 +257,7 @@ func (rs *Runs) messageStep(
 		return out, nil
 	}
 	out.SteerID = steerID
-	return out, rs.steerStep(ctx, lease, d.now.at, steerID, text, from)
+	return out, rs.steerStep(ctx, lease, host.chatID, &d.now, steerID, text, from)
 }
 
 // deliverStepMessage decides the verb under the serializer and sends an answer or a prompt; a steer
@@ -351,8 +356,12 @@ func (rs *Runs) replayedVerb(workflowID, steerID string) (marotte.RunStepMessage
 }
 
 // steerStep admits the steer before its row is routed: a send that fails leaves the row where KAS may hold it, so a
-// refusal after routing could not roll it back.
-func (rs *Runs) steerStep(ctx context.Context, lease runLease, at stepAddr, steerID, text string, from *marotte.Caller) error {
+// refusal after routing could not roll it back. A person's steer kiro-cli queued declines the step's own asks open
+// when it was sent, filed under hostChat, as a chat's steer does its own (bus.SupersedeAsks).
+func (rs *Runs) steerStep(
+	ctx context.Context, lease runLease, hostChat marotte.ChatID, now *stepNow, steerID, text string, from *marotte.Caller,
+) error {
+	at := now.at
 	a, err := rs.admitRunWork(refuseClosed, at.workflowID, "")
 	if err != nil {
 		return err
@@ -365,7 +374,11 @@ func (rs *Runs) steerStep(ctx context.Context, lease runLease, at stepAddr, stee
 	}
 	defer unlock()
 	t := rs.steers.steerTarget(lease, a, at.session)
-	refuse, sendErr := command.SteerInto(ctx, t, command.SteerHolder{Held: true, Live: true}, steerID, text, from)
+	open := rs.perms.stepAskRefs(hostChat, at.workflowID, now.nodeID, at.session)
+	refuse, accepted, sendErr := command.SteerInto(ctx, t, command.SteerHolder{Held: true, Live: true}, steerID, text, from)
+	if accepted && from == nil && len(open) > 0 {
+		rs.perms.SupersedeAsks(durable.Context(ctx), hostChat, open)
+	}
 	switch {
 	case refuse == command.SteerRefuseFull:
 		return stepRefusal(marotte.RunStepFull)
@@ -408,6 +421,9 @@ func (rs *Runs) sendStepWords(ctx context.Context, host *drivenHost, at stepAddr
 	got := verdictOf(err)
 	if got == kasRefused {
 		place.withdraw(rs)
+		if m, ok := rpcerr.MappedOf(err); ok && m.ErrorType == rpcerr.UserPromptBlockedError {
+			return got, stepRefusal(marotte.RunStepHookBlocked)
+		}
 		return got, err
 	}
 	// A fresh budget, as Resume gives.

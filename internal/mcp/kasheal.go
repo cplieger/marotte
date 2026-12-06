@@ -35,6 +35,9 @@ func (s *Store) healKASLocked(ctx context.Context, trigger string) (bool, error)
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	if s.recordOversized {
+		return false, nil
+	}
 	doc, _, err := s.readKASDoc()
 	if err != nil {
 		return false, err

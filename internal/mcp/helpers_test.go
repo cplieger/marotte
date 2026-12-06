@@ -16,3 +16,12 @@ func captureSlog(t *testing.T) *bytes.Buffer {
 	capture.SwapDefault(t, slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	return buf
 }
+
+// importOf is a parsed paste of servers, each at its own place in the paste.
+func importOf(servers ...*Server) *importRequest {
+	req := &importRequest{}
+	for i, sv := range servers {
+		req.addServer(sv, i+1)
+	}
+	return req
+}

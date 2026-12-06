@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"testing"
 	"time"
 
@@ -27,8 +26,8 @@ type benchDeps struct {
 	effortRecords []effortRecord
 	// thinkingDefaultOff names the models whose own default is thinking off.
 	thinkingDefaultOff map[string]bool
-	// tiers is the catalog's tier list per listed model; an absent model is unknown.
-	tiers map[string][]string
+	// remembered is every RememberEffort the double saw, in order.
+	remembered []effortRecord
 	// stops is every chat RequestStop recorded, in order, and stopCauses each one's cause.
 	stops      []marotte.ChatID
 	stopCauses []marotte.TurnStopCause
@@ -48,8 +47,6 @@ func newBenchDeps() *benchDeps {
 }
 
 // Roles holds chatStore, so benchDeps answers the store methods directly.
-func (*benchDeps) Get(context.Context, marotte.ChatID) (*marotte.Chat, bool) { return nil, false }
-
 func (*benchDeps) Lookup(context.Context, marotte.ChatID) (*marotte.Chat, bool, error) {
 	return nil, false, nil
 }
@@ -74,7 +71,9 @@ func (*benchDeps) PromptAttachmentPaths(context.Context, marotte.ChatID, string)
 	return nil, nil
 }
 
-func (*benchDeps) TurnCount(context.Context, marotte.ChatID) (uint64, bool) { return 0, false }
+func (*benchDeps) TurnCount(context.Context, marotte.ChatID) (uint64, bool, error) {
+	return 0, false, nil
+}
 
 func (*benchDeps) ReadBound(context.Context, marotte.ChatID) (uint64, error) { return 0, nil }
 
@@ -248,9 +247,8 @@ func (d *benchDeps) PersistEffortChange(_ context.Context, chatID marotte.ChatID
 
 func (d *benchDeps) ThinkingDefaultOff(model string) bool { return d.thinkingDefaultOff[model] }
 
-func (d *benchDeps) EffortSeedable(model string, level marotte.EffortLevel) bool {
-	tiers, listed := d.tiers[model]
-	return !listed || slices.Contains(tiers, string(level))
+func (d *benchDeps) RememberEffort(_ context.Context, _ marotte.ChatID, model string, level marotte.EffortLevel) {
+	d.remembered = append(d.remembered, effortRecord{model: model, level: level})
 }
 
 // The bench host launched no runs, so a rewind's cut never holds one.

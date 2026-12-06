@@ -170,7 +170,7 @@ func connectionFamily(id string) (forgeapi.Family, error) {
 			return family, nil
 		}
 	}
-	return forgeapi.FamilyUnknown, invalid("connection %q is not a forge connection", id)
+	return forgeapi.FamilyUnknown, invalid("connection is not a forge connection")
 }
 
 func checkRepo(family forgeapi.Family, repo string) error {
@@ -185,7 +185,7 @@ func checkRepo(family forgeapi.Family, repo string) error {
 		return invalid("repo: %s", fe.Message)
 	}
 	if err != nil {
-		return invalid("repo: %v", err)
+		return invalid("repo is not a repository selector")
 	}
 	return nil
 }
@@ -243,9 +243,9 @@ func (f *Filter) checkAuthors(kind Kind, family forgeapi.Family) error {
 	if len(f.Authors) > maxAuthors {
 		return invalid("filter.authors holds at most 50 logins")
 	}
-	for _, a := range f.Authors {
+	for i, a := range f.Authors {
 		if strings.Contains(a, "/") || forgeapi.ValidateOwner(family, a) != nil {
-			return invalid("filter.authors: %q is not a login", a)
+			return invalid("filter.authors entry %d is not a login", i+1)
 		}
 	}
 	return nil
@@ -273,25 +273,26 @@ func (f *Filter) normalizeRun(family forgeapi.Family) error {
 	if len(f.Result) == 0 {
 		return invalid("filter.result is required for run_concluded")
 	}
-	if !subset(f.Result, runResults) {
-		return invalid("filter.result must be a subset of success, failure, neutral")
+	if i := outside(f.Result, runResults); i > 0 {
+		return invalid("filter.result entry %d is not one of success, failure, neutral", i)
 	}
 	if len(f.RunTriggers) == 0 {
 		f.RunTriggers = slices.Clone(defaultRunTriggers)
 	}
-	if !subset(f.RunTriggers, runTriggers) {
-		return invalid("filter.run_triggers must be a subset of push, schedule, manual, pull_request, other")
+	if i := outside(f.RunTriggers, runTriggers); i > 0 {
+		return invalid("filter.run_triggers entry %d is not one of push, schedule, manual, pull_request, other", i)
 	}
 	return nil
 }
 
-func subset(got, allowed []string) bool {
-	for _, v := range got {
+// outside answers the one-based position of the first entry of got that allowed lacks, 0 when every entry is allowed.
+func outside(got, allowed []string) int {
+	for i, v := range got {
 		if !slices.Contains(allowed, v) {
-			return false
+			return i + 1
 		}
 	}
-	return true
+	return 0
 }
 
 func (e *EventSpec) clone() *EventSpec {

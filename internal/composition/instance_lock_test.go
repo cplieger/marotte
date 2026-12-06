@@ -59,12 +59,17 @@ func TestClaimRoots_SecondInstanceOnAHeldKiroHomeIsRefused(t *testing.T) {
 		`msg="another marotte instance holds this folder, so this one is refusing to start"`,
 		"level=ERROR",
 		"root=kiro_home",
-		"path=" + kiro,
 		fmt.Sprintf("holder_pid=%d", os.Getpid()),
 	} {
 		if !strings.Contains(line, want) {
 			t.Errorf("refusal log lacks %q:\n%s", want, line)
 		}
+	}
+	if strings.Contains(line, kiro) || strings.Contains(err.Error(), kiro) {
+		t.Errorf("the refusal names the folder's path; log:\n%s\nerror: %v", line, err)
+	}
+	if !strings.Contains(err.Error(), "KIRO_HOME") {
+		t.Errorf("refusal error = %q, want it to name KIRO_HOME", err)
 	}
 	mustClaim(t, ownedRoot{roleConfigDir, configB})
 }
@@ -265,4 +270,16 @@ func TestClaimRoots_RecordsWhichRolesAreFullyHeld(t *testing.T) {
 			t.Error("fullyHeldKiroHome() = true with no kiro_home root, want false")
 		}
 	})
+}
+
+func TestClaimRoots_AnUnlockableRootIsNamedByItsRoleOnly(t *testing.T) {
+	logs := captureClaimLogs(t)
+	file := filepath.Join(t.TempDir(), "s3cr3t-file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustClaim(t, ownedRoot{roleKiroHome, filepath.Join(file, "kiro")})
+	if got := logs.String(); strings.Contains(got, "s3cr3t") || !strings.Contains(got, "root=kiro_home") {
+		t.Errorf("logs = %q, want the role named and no path", got)
+	}
 }

@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -78,12 +80,12 @@ func TestSwitchModel_ATierPickedWithTheSwitchIsWhatTheNewSessionRuns(t *testing.
 	if got := switchEntries(t, d); len(got) != 1 || got[0] != want[0] {
 		t.Errorf("model_switched rows = %+v, want exactly %+v", got, want)
 	}
-	c, _ := d.cs.Get(t.Context(), "c1")
+	c, _, _ := d.cs.Lookup(t.Context(), "c1")
 	if c.Model != "model-a" || c.Effort != "high" || c.PendingModel != "" || c.PendingEffort != "" {
 		t.Errorf("header = {Model %q, Effort %q, PendingModel %q, PendingEffort %q}, want {model-a, high, \"\", \"\"}",
 			c.Model, c.Effort, c.PendingModel, c.PendingEffort)
 	}
-	if got := h.coord.effortSeedFor(t.Context(), "model-a"); got != "high" {
+	if got := h.lifecycle.kiroModelDefaults.effortFor("model-a"); got != "high" {
 		t.Errorf("model-a's new-chat seed = %q, want high: the pick was made for model-a", got)
 	}
 
@@ -110,10 +112,10 @@ func TestSwitchModel_AModelSwitchCarriesTheLevelThePickSet(t *testing.T) {
 	if len(got) != 2 || got[1] != (marotte.EntryModelSwitched{From: "fake-model", To: "model-a", Effort: "high"}) {
 		t.Errorf("model_switched rows = %+v, want the effort row then {fake-model model-a high}", got)
 	}
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "high" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "high" {
 		t.Errorf("record level = %q, want high", c.Effort)
 	}
-	if seed := h.coord.effortSeedFor(t.Context(), "model-a"); seed != "medium" {
+	if seed := h.lifecycle.kiroModelDefaults.effortFor("model-a"); seed != "medium" {
 		t.Errorf("model-a's seed = %q, want medium untouched: a carried level is no pick for model-a", seed)
 	}
 }
@@ -134,10 +136,10 @@ func TestSwitchModel_ATierTheNewModelLacksFallsBackAndTheRowSaysSo(t *testing.T)
 	if got := switchEntries(t, d); len(got) != 1 || got[0] != want {
 		t.Errorf("model_switched rows = %+v, want exactly %+v", got, want)
 	}
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "medium" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "medium" {
 		t.Errorf("record level = %q, want medium: a tier model-e lacks is never stored for it", c.Effort)
 	}
-	if seed := h.coord.effortSeedFor(t.Context(), "model-e"); seed != "" {
+	if seed := h.lifecycle.kiroModelDefaults.effortFor("model-e"); seed != "" {
 		t.Errorf("model-e's seed = %q, want none: max never landed on model-e", seed)
 	}
 }
@@ -159,7 +161,7 @@ func TestSwitchModel_AStaleSeedTheNewModelLacksIsNotItsFallback(t *testing.T) {
 	if got := switchEntries(t, d); len(got) != 1 || got[0] != want {
 		t.Errorf("model_switched rows = %+v, want exactly %+v", got, want)
 	}
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "medium" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "medium" {
 		t.Errorf("record level = %q, want medium", c.Effort)
 	}
 }
@@ -174,7 +176,7 @@ func TestSwitchModel_APickTheCatalogCannotJudgeKeepsItsTier(t *testing.T) {
 
 	postOK(t, h, "switch_model", `{"model":"model-a","effort":"xhigh"}`)
 
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Model != "model-a" || c.Effort != "xhigh" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Model != "model-a" || c.Effort != "xhigh" {
 		t.Errorf("header = {Model %q, Effort %q}, want {model-a, xhigh}: not model-a's seed, medium", c.Model, c.Effort)
 	}
 	if opts := reopenSessionOpts(t, h); opts.Effort != "xhigh" {
@@ -193,7 +195,7 @@ func TestSwitchModel_AModelOnlyRepickKeepsTheParkedTier(t *testing.T) {
 	postOK(t, h, "switch_model", `{"model":"model-a","effort":"high"}`)
 	postOK(t, h, "switch_model", `{"model":"model-a"}`)
 
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.PendingModel != "model-a" || c.PendingEffort != "high" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.PendingModel != "model-a" || c.PendingEffort != "high" {
 		t.Errorf("mid-turn pending = {%q, %q}, want {model-a, high}", c.PendingModel, c.PendingEffort)
 	}
 	endTurn(t, h, "c1", id)
@@ -219,7 +221,7 @@ func TestSwitchModel_ARepickBackToTheChatsTierReplacesTheParkedTier(t *testing.T
 	postOK(t, h, "switch_model", `{"model":"model-a","effort":"high"}`)
 	postOK(t, h, "switch_model", `{"model":"model-a","effort":"medium"}`)
 
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.PendingModel != "model-a" || c.PendingEffort != "medium" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.PendingModel != "model-a" || c.PendingEffort != "medium" {
 		t.Errorf("mid-turn pending = {%q, %q}, want {model-a, medium}", c.PendingModel, c.PendingEffort)
 	}
 	br.mu.Lock()
@@ -242,7 +244,7 @@ func TestSwitchModel_ARepickOfAnotherModelDropsTheParkedTier(t *testing.T) {
 	postOK(t, h, "switch_model", `{"model":"model-a","effort":"high"}`)
 	postOK(t, h, "switch_model", `{"model":"model-e"}`)
 
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.PendingModel != "model-e" || c.PendingEffort != "" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.PendingModel != "model-e" || c.PendingEffort != "" {
 		t.Errorf("mid-turn pending = {%q, %q}, want {model-e, \"\"}", c.PendingModel, c.PendingEffort)
 	}
 }
@@ -274,7 +276,7 @@ func TestSwitchModel_OffOverAParkedTierDropsIt(t *testing.T) {
 			postOK(t, h, "switch_model", `{"model":"model-a","effort":"high"}`)
 			postOK(t, h, "switch_model", `{"model":"model-a","effort":"thinking:off"}`)
 
-			if c, _ := d.cs.Get(t.Context(), "c1"); c.PendingModel != "model-a" || c.PendingEffort != "" || c.Thinking != marotte.ThinkingOff {
+			if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.PendingModel != "model-a" || c.PendingEffort != "" || c.Thinking != marotte.ThinkingOff {
 				t.Errorf("mid-turn header = {pending %q/%q, thinking %q}, want {model-a, \"\", off}",
 					c.PendingModel, c.PendingEffort, c.Thinking)
 			}
@@ -291,10 +293,10 @@ func TestSwitchModel_OffOverAParkedTierDropsIt(t *testing.T) {
 			if got := switchEntries(t, d); len(got) != 1 || got[0] != want {
 				t.Errorf("model_switched rows = %+v, want exactly %+v", got, want)
 			}
-			if c, _ := d.cs.Get(t.Context(), "c1"); c.Thinking != marotte.ThinkingOff || c.Effort != "medium" {
+			if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Thinking != marotte.ThinkingOff || c.Effort != "medium" {
 				t.Errorf("header = {Thinking %q, Effort %q}, want {off, medium}", c.Thinking, c.Effort)
 			}
-			if seed := h.coord.effortSeedFor(t.Context(), "model-a"); seed != "medium" {
+			if seed := h.lifecycle.kiroModelDefaults.effortFor("model-a"); seed != "medium" {
 				t.Errorf("model-a's seed = %q, want medium untouched: the dropped high never landed", seed)
 			}
 		})
@@ -351,7 +353,7 @@ func TestSwitchModel_AStopKeptOnTheRunningModelCancelsAParkedSwitch(t *testing.T
 			postOK(t, h, "switch_model", `{"model":"model-a","effort":"high"}`)
 			postOK(t, h, "switch_model", `{"model":"fake-model","effort":"`+tc.effort+`"}`)
 
-			if c, _ := d.cs.Get(t.Context(), "c1"); c.PendingModel != "" || c.PendingEffort != "" ||
+			if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.PendingModel != "" || c.PendingEffort != "" ||
 				c.Effort != tc.wantEffort || c.Thinking != tc.wantThinking {
 				t.Errorf("mid-turn header = {pending %q/%q, effort %q, thinking %q}, want no pending at {%s, %q}: the stop lands at once and cancels model-a",
 					c.PendingModel, c.PendingEffort, c.Effort, c.Thinking, tc.wantEffort, tc.wantThinking)
@@ -360,7 +362,7 @@ func TestSwitchModel_AStopKeptOnTheRunningModelCancelsAParkedSwitch(t *testing.T
 			awaitTurnOver(t, h, "c1")
 			h.applyPendingModel(t.Context(), "c1")
 
-			c, _ := d.cs.Get(t.Context(), "c1")
+			c, _, _ := d.cs.Lookup(t.Context(), "c1")
 			if c.Model != "fake-model" || c.Effort != tc.wantEffort || c.Thinking != tc.wantThinking {
 				t.Errorf("header = {Model %q, Effort %q, Thinking %q}, want {fake-model, %s, %q}",
 					c.Model, c.Effort, c.Thinking, tc.wantEffort, tc.wantThinking)
@@ -368,7 +370,7 @@ func TestSwitchModel_AStopKeptOnTheRunningModelCancelsAParkedSwitch(t *testing.T
 			if got := switchEntries(t, d); !slices.Equal(got, tc.rows) {
 				t.Errorf("model_switched rows = %+v, want %+v", got, tc.rows)
 			}
-			if seed := h.coord.effortSeedFor(t.Context(), "model-a"); seed != "medium" {
+			if seed := h.lifecycle.kiroModelDefaults.effortFor("model-a"); seed != "medium" {
 				t.Errorf("model-a's seed = %q, want medium untouched: the cancelled high never landed", seed)
 			}
 		})
@@ -400,12 +402,12 @@ type storeHold struct {
 // heldChatStore is the drift's store, running a storeHold's hooks for a context that carries one.
 type heldChatStore struct{ *testChatStore }
 
-func (s heldChatStore) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
-	c, ok := s.testChatStore.Get(ctx, id)
+func (s heldChatStore) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
+	c, ok, err := s.testChatStore.Lookup(ctx, id)
 	if hold, held := ctx.Value(holdKey{}).(*storeHold); held && hold.afterRead != nil {
 		hold.read.Do(hold.afterRead)
 	}
-	return c, ok
+	return c, ok, err
 }
 
 func (s heldChatStore) Mutate(ctx context.Context, id marotte.ChatID, fn func(c *marotte.Chat, exists bool) bool) (string, error) {
@@ -476,7 +478,7 @@ func TestSwitchModel_TheSpawnsFoldWaitsForASwitchBeingAdmitted(t *testing.T) {
 	case <-folded:
 	case <-time.After(100 * time.Millisecond):
 	}
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Model != "fake-model" || c.PendingModel != "model-e" || c.PendingEffort != "low" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Model != "fake-model" || c.PendingModel != "model-e" || c.PendingEffort != "low" {
 		t.Errorf("mid-admission header = {Model %q, PendingModel %q, PendingEffort %q}, want {fake-model, model-e, low}: "+
 			"the fold landed between the admission's read and its park", c.Model, c.PendingModel, c.PendingEffort)
 	}
@@ -485,7 +487,7 @@ func TestSwitchModel_TheSpawnsFoldWaitsForASwitchBeingAdmitted(t *testing.T) {
 	}
 	<-folded
 
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Model != "model-e" || c.Effort != "medium" || c.PendingModel != "" || c.PendingEffort != "" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Model != "model-e" || c.Effort != "medium" || c.PendingModel != "" || c.PendingEffort != "" {
 		t.Errorf("header = {Model %q, Effort %q, PendingModel %q, PendingEffort %q}, want {model-e, medium, \"\", \"\"}",
 			c.Model, c.Effort, c.PendingModel, c.PendingEffort)
 	}
@@ -511,7 +513,7 @@ func TestSwitchModel_AnAdmissionParksWhatItDecidedWhenTheModelMovesMeanwhile(t *
 		t.Fatalf("admission: %v", err)
 	}
 
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.PendingModel != "model-e" || c.PendingEffort != "max" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.PendingModel != "model-e" || c.PendingEffort != "max" {
 		t.Errorf("parked = {%q, %q}, want {model-e, max}", c.PendingModel, c.PendingEffort)
 	}
 }
@@ -536,7 +538,7 @@ func TestSwitchModel_AStopThatLandedKeepsItsParkWhenTheClientWalksAway(t *testin
 		t.Fatalf("admission: %v", err)
 	}
 
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "high" || c.PendingModel != "" || c.PendingEffort != "" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "high" || c.PendingModel != "" || c.PendingEffort != "" {
 		t.Errorf("header = {Effort %q, PendingModel %q, PendingEffort %q}, want {high, \"\", \"\"}",
 			c.Effort, c.PendingModel, c.PendingEffort)
 	}
@@ -553,7 +555,7 @@ func TestSwitchModel_ABusyChatParksTheTierWithThePick(t *testing.T) {
 
 	postOK(t, h, "switch_model", `{"model":"model-a","effort":"high"}`)
 
-	c, _ := d.cs.Get(t.Context(), "c1")
+	c, _, _ := d.cs.Lookup(t.Context(), "c1")
 	if c.Model != "fake-model" || c.Effort != "medium" || c.PendingModel != "model-a" || c.PendingEffort != "high" {
 		t.Errorf("mid-turn header = {Model %q, Effort %q, PendingModel %q, PendingEffort %q}, want {fake-model, medium, model-a, high}",
 			c.Model, c.Effort, c.PendingModel, c.PendingEffort)
@@ -572,7 +574,7 @@ func TestSwitchModel_ABusyChatParksTheTierWithThePick(t *testing.T) {
 	if got := switchEntries(t, d); len(got) != 1 || got[0] != want {
 		t.Errorf("model_switched rows = %+v, want exactly %+v", got, want)
 	}
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "high" || c.PendingEffort != "" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "high" || c.PendingEffort != "" {
 		t.Errorf("header = {Effort %q, PendingEffort %q}, want {high, \"\"}", c.Effort, c.PendingEffort)
 	}
 }
@@ -586,11 +588,125 @@ func TestSwitchModel_ABridgelessPickOpensItsSessionAtTheTier(t *testing.T) {
 
 	postOK(t, h, "switch_model", `{"model":"model-a","effort":"xhigh"}`)
 
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Model != "model-a" || c.Effort != "xhigh" || c.PendingModel != "" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Model != "model-a" || c.Effort != "xhigh" || c.PendingModel != "" {
 		t.Errorf("header = {Model %q, Effort %q, PendingModel %q}, want {model-a, xhigh, \"\"}", c.Model, c.Effort, c.PendingModel)
 	}
 	if opts := reopenSessionOpts(t, h); opts.Effort != "xhigh" {
 		t.Errorf("the next session asked effort %q, want xhigh", opts.Effort)
+	}
+}
+
+// A pick on a bridgeless chat before any session or picker read resolves against the template, not an empty catalog:
+// the chat takes the tier and the model's default is saved under the template's schema path.
+func TestSwitchModel_AColdPickReadsTheTemplateBeforeResolving(t *testing.T) {
+	t.Parallel()
+	configDir := t.TempDir()
+	writeKiroCLISettings(t, fixtureKiroSettings(configDir), `{"chat.modelDefaults":{}}`)
+	h, cs, br := newTestHub(WithConfigDir(configDir))
+	t.Cleanup(func() { shutdownHub(t, h) })
+	br.callResults = map[string]json.RawMessage{methodKiroConfigTemplate: json.RawMessage(`{"configOptions":[
+		{"id":"model","currentValue":"m0","options":[
+			{"value":"m0","name":"M0"},
+			{"value":"m1","name":"M1","_meta":{"kiro":{"hasEffort":true,"defaultEffortLevel":"medium",
+				"effortLevels":["low","medium","high"],"effortSchemaPath":"output_config"}}}]}]}`)}
+	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name, c.Model = "A", "m0"
+		return true
+	}); err != nil {
+		t.Fatalf("seed chat: %v", err)
+	}
+
+	postOK(t, h, "switch_model", `{"model":"m1","effort":"high"}`)
+
+	if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Model != "m1" || c.Effort != "high" {
+		t.Errorf("header = {Model %q, Effort %q}, want {m1, high}", c.Model, c.Effort)
+	}
+	calls := fakeKiroSettingsOf(t, h).recorded()
+	if len(calls) != 1 || !sameJSON(json.RawMessage(calls[0][3]), json.RawMessage(`{"m1":{"output_config":{"effort":"high"}}}`)) {
+		t.Errorf("kiro-cli calls = %q, want one write saving m1's high under output_config", calls)
+	}
+}
+
+// A tier the chat took whose default kiro-cli could not save tells the chat's user that new chats keep theirs; a
+// saved one tells nothing.
+func TestSetEffort_AnUnsavedDefaultTellsTheChat(t *testing.T) {
+	t.Parallel()
+	d, h := switchFixture(t)
+	notSaved := func(since uint64) int {
+		n := 0
+		for _, e := range h.bus.fanout.Snapshot() {
+			var frame struct {
+				Payload marotte.ErrorPayload `json:"payload"`
+				Type    marotte.EventType    `json:"type"`
+				ChatID  marotte.ChatID       `json:"chat_id"`
+			}
+			if e.Offset > since && json.Unmarshal(e.Event.Data, &frame) == nil && frame.Type == marotte.EventError &&
+				frame.Payload.Code == marotte.ErrCodeEffortDefaultNotSaved && frame.ChatID == "c1" {
+				n++
+			}
+		}
+		return n
+	}
+	if err := replaceFile(fixtureKiroSettings(d.dir), []byte(`{"chat.modelDefaults":`)); err != nil {
+		t.Fatal(err)
+	}
+	since := h.bus.fanout.Position().Head
+	postOK(t, h, "set_effort", `{"level":"high"}`)
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "high" || notSaved(since) != 1 {
+		t.Errorf("Effort = %q, effort_default_not_saved frames = %d; want high and 1", c.Effort, notSaved(since))
+	}
+
+	writeEffortSeed(t, d.dir, map[string]string{"fake-model": "medium"})
+	since = h.bus.fanout.Position().Head
+	postOK(t, h, "set_effort", `{"level":"low"}`)
+	if n := notSaved(since); n != 0 {
+		t.Errorf("effort_default_not_saved frames after a saved default = %d, want 0", n)
+	}
+
+	// No kiro-cli installed: the pick lands on the chat and its user is told the default was not saved.
+	writer := h.lifecycle.effortDefaults
+	h.lifecycle.effortDefaults = &effortDefaultsWriter{run: writer.run, path: func() string { return "" }}
+	since = h.bus.fanout.Position().Head
+	postOK(t, h, "set_effort", `{"level":"high"}`)
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "high" || notSaved(since) != 1 {
+		t.Errorf("no kiro-cli: Effort = %q, effort_default_not_saved frames = %d; want high and 1", c.Effort, notSaved(since))
+	}
+}
+
+// refusingKiroSettings is a kiro-cli whose settings write fails after echoing a credential-shaped line.
+type refusingKiroSettings struct{}
+
+func (refusingKiroSettings) Run(context.Context, ...string) ([]byte, error) {
+	return []byte("error: x-api-key: EFFORT-WRITER-MARKER rejected\n"), errors.New("exit status 1")
+}
+
+// A write kiro-cli refuses after a valid merge tells the chat and logs the refusal by exit and byte count, never the
+// output it printed. Not parallel: it swaps the slog default.
+func TestSetEffort_ARefusedDefaultWriteLogsNoOutput(t *testing.T) {
+	d, h := switchFixture(t)
+	logs := captureLogs(t)
+	writer := h.lifecycle.effortDefaults
+	h.lifecycle.effortDefaults = &effortDefaultsWriter{run: refusingKiroSettings{}, path: writer.path}
+	since := h.bus.fanout.Position().Head
+
+	postOK(t, h, "set_effort", `{"level":"high"}`)
+
+	notices := 0
+	for _, e := range h.bus.fanout.Snapshot() {
+		var frame struct {
+			Payload marotte.ErrorPayload `json:"payload"`
+			Type    marotte.EventType    `json:"type"`
+		}
+		if e.Offset > since && json.Unmarshal(e.Event.Data, &frame) == nil && frame.Type == marotte.EventError &&
+			frame.Payload.Code == marotte.ErrCodeEffortDefaultNotSaved {
+			notices++
+		}
+	}
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "high" || notices != 1 {
+		t.Errorf("Effort = %q, effort_default_not_saved frames = %d; want high and 1", c.Effort, notices)
+	}
+	if got := logs.String(); strings.Contains(got, "EFFORT-WRITER-MARKER") || !strings.Contains(got, "effort default not saved") {
+		t.Errorf("logs = %s, want the refusal recorded without kiro-cli's output", got)
 	}
 }
 
@@ -612,7 +728,7 @@ func TestSwitchModel_TheSpawnLandsAParkedPair(t *testing.T) {
 	if opts.Model != "model-a" || opts.Effort != "xhigh" {
 		t.Errorf("the session = {Model %q, Effort %q}, want {model-a, xhigh}", opts.Model, opts.Effort)
 	}
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "xhigh" || c.PendingModel != "" || c.PendingEffort != "" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "xhigh" || c.PendingModel != "" || c.PendingEffort != "" {
 		t.Errorf("header = {Effort %q, PendingModel %q, PendingEffort %q}, want {xhigh, \"\", \"\"}",
 			c.Effort, c.PendingModel, c.PendingEffort)
 	}
@@ -666,7 +782,7 @@ func TestSwitchModel_ATierPickedWithTheSwitchTurnsThinkingOn(t *testing.T) {
 	if thinking != marotte.ThinkingOn || br.lastEffort() != "max" {
 		t.Errorf("the switch asserted {thinking %q, effort %q}, want {on, max}", thinking, br.lastEffort())
 	}
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Thinking != marotte.ThinkingOn || c.Effort != "max" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Thinking != marotte.ThinkingOn || c.Effort != "max" {
 		t.Errorf("header = {Thinking %q, Effort %q}, want {on, max}", c.Thinking, c.Effort)
 	}
 }
@@ -698,7 +814,7 @@ func TestSwitchModel_TheRowNamesTheCappedTierAndTheRecordThePreference(t *testin
 	if got := switchEntries(t, d); len(got) != 1 || got[0] != want {
 		t.Errorf("model_switched rows = %+v, want exactly %+v", got, want)
 	}
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Effort != "max" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Effort != "max" {
 		t.Errorf("record level = %q, want max: the cap is never written over the preference", c.Effort)
 	}
 }
@@ -714,7 +830,7 @@ func TestSwitchModel_ACarriedLevelRidesAPickTheCatalogCannotJudge(t *testing.T) 
 	postOK(t, h, "set_effort", `{"level":"high"}`)
 	postOK(t, h, "switch_model", `{"model":"model-a"}`)
 
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Model != "model-a" || c.Effort != "high" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Model != "model-a" || c.Effort != "high" {
 		t.Errorf("header = {Model %q, Effort %q}, want {model-a, high}: not model-a's seed, medium", c.Model, c.Effort)
 	}
 	if opts := reopenSessionOpts(t, h); opts.Effort != "high" {
@@ -757,7 +873,7 @@ func TestSwitchModel_ATierlessModelRunsNoTierAndTheRowSaysSo(t *testing.T) {
 			if got := switchEntries(t, d); len(got) != 1 || got[0] != want {
 				t.Errorf("model_switched rows = %+v, want exactly %+v", got, want)
 			}
-			if c, _ := d.cs.Get(t.Context(), "c1"); c.Model != "flat" || c.Effort != "" {
+			if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Model != "flat" || c.Effort != "" {
 				t.Errorf("header = {Model %q, Effort %q}, want {flat, \"\"}", c.Model, c.Effort)
 			}
 		})
@@ -819,7 +935,7 @@ func TestSwitchModel_ATierOnTheModelInForceIsSetInPlace(t *testing.T) {
 
 	postOK(t, h, "switch_model", `{"model":"fake-model","effort":"high"}`)
 
-	if c, _ := d.cs.Get(t.Context(), "c1"); c.Model != "fake-model" || c.Effort != "high" || c.PendingModel != "" {
+	if c, _, _ := d.cs.Lookup(t.Context(), "c1"); c.Model != "fake-model" || c.Effort != "high" || c.PendingModel != "" {
 		t.Errorf("header = {Model %q, Effort %q, PendingModel %q}, want {fake-model, high, \"\"}", c.Model, c.Effort, c.PendingModel)
 	}
 	want := []marotte.EntryModelSwitched{{From: "fake-model", To: "fake-model", Effort: "high"}}
@@ -891,7 +1007,7 @@ func TestSwitchModel_ATurnCloseCannotLandBetweenAStopAndItsCancel(t *testing.T) 
 	<-closed
 	h.applyPendingModel(t.Context(), "c1")
 
-	c, _ := d.cs.Get(t.Context(), "c1")
+	c, _, _ := d.cs.Lookup(t.Context(), "c1")
 	if c.Model != "fake-model" || c.Effort != "medium" || c.Thinking != marotte.ThinkingOff || c.PendingModel != "" {
 		t.Errorf("header = {Model %q, Effort %q, Thinking %q, PendingModel %q}, want {fake-model, medium, off, \"\"}",
 			c.Model, c.Effort, c.Thinking, c.PendingModel)

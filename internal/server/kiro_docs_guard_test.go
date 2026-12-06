@@ -199,6 +199,30 @@ func TestKiroDocsGuard_RefusesASymlinkedFileOutOfTheTree(t *testing.T) {
 	}
 }
 
+// A refused agent file keeps its row, but its modification time is the refused target's metadata, so none is sent.
+func TestKiroDocsGuard_ARefusedAgentRowCarriesNoModifiedTime(t *testing.T) {
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, "secret.md"), []byte("---\nname: leaked\n---\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(base, "work")
+	kiro := filepath.Join(work, ".kiro")
+	if err := os.MkdirAll(filepath.Join(kiro, "agents"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOr(t, filepath.Join(base, "secret.md"), filepath.Join(kiro, "agents", "reviewer.md"))
+
+	srv := &Server{workDir: work, kiroDocs: &docsCache{}}
+	for _, d := range srv.collectKiroDocs(t.Context()).Docs {
+		if d.Category == catAgent && d.ModifiedAt != nil {
+			t.Errorf("refused agent row %+v carries a modified time", d)
+		}
+		if d.Name == "leaked" {
+			t.Errorf("refused agent row %+v carries the target's fields", d)
+		}
+	}
+}
+
 // TestKiroDocsGuard_AdmitsALinkThatStaysInsideTheTree pins that an in-tree link is admitted.
 func TestKiroDocsGuard_AdmitsALinkThatStaysInsideTheTree(t *testing.T) {
 	base := t.TempDir()
@@ -449,8 +473,38 @@ func (swappedFS) Stat(name string) (fs.FileInfo, error) {
 
 func TestReadCappedFS_RefusesWhatTheOpenFindsIsNoRegularFile(t *testing.T) {
 	root := swappedFS{fstest.MapFS{"steering/x.md": {Mode: fs.ModeNamedPipe}}}
-	if _, err := readCappedFS(root, "steering/x.md"); !errors.Is(err, filesafe.ErrNotRegular) {
+	if _, _, err := readCappedFS(root, "steering/x.md", ""); !errors.Is(err, filesafe.ErrNotRegular) {
 		t.Errorf("readCappedFS = %v, want ErrNotRegular", err)
+	}
+}
+
+// A link repointed after the guard judged it yields neither the new target's bytes nor its time.
+func TestReadGuardedFS_RefusesALinkRepointedAfterTheVerdict(t *testing.T) {
+	dir := t.TempDir()
+	kiro := filepath.Join(dir, ".kiro")
+	writeFile(t, kiro, "agents/real.md", "---\nname: real\n---\n")
+	outside := filepath.Join(dir, "outside.md")
+	if err := os.WriteFile(outside, []byte("---\nname: s3cr3t\n---\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(kiro, "agents", "x.md")
+	if err := os.Symlink(filepath.Join(kiro, "agents", "real.md"), link); err != nil {
+		t.Fatal(err)
+	}
+	inner := newRootGuard(kiro, catAgent, filebrowse.Sensitive{})
+	guard := pathGuard(func(rel string) docVerdict {
+		v := inner(rel)
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	})
+	data, _, mtime, err := readGuardedFS(kiroDirFS(kiro), "agents/x.md", guard)
+	if !errors.Is(err, errRefused) || strings.Contains(string(data), "s3cr3t") || mtime != nil {
+		t.Errorf("readGuardedFS = %q, %v, %v; want refused with no bytes or time", data, mtime, err)
 	}
 }
 
@@ -473,5 +527,15 @@ func TestKiroDirFS_OpensAFifoWithoutBlocking(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("kiroDirFS blocked opening a fifo")
+	}
+}
+
+func TestKiroDocsGuard_RefusesAStaleWriteTempBesideADeniedFile(t *testing.T) {
+	cfg := t.TempDir()
+	writeFile(t, cfg, "forge-connections.json", "{}")
+	writeFile(t, cfg, ".atomicfile-4242.tmp", "---\ndescription: x\n---\n")
+	guard := newRootGuard(cfg, "test", filebrowse.NewSensitive(cfg))
+	if guard.allows(".atomicfile-4242.tmp") {
+		t.Error("the stale write temp beside forge-connections.json was admitted")
 	}
 }

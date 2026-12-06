@@ -21,7 +21,7 @@ type effortInput struct {
 	// picked is what this gesture names: "" for nothing, a tier, or pickOff (no tier, and a
 	// parked one is dropped rather than kept).
 	picked string
-	// stored is Chat.Effort; seed is to's last_effort_by_model entry, its shape checked.
+	// stored is Chat.Effort; seed is to's kiro-cli saved default (chat.modelDefaults), its shape checked.
 	stored, seed string
 	target       modelTiers
 	// thinkingOff is to running with thinking off for this chat unless a pick turns it on;
@@ -136,9 +136,7 @@ func landMove(in *effortInput, pick string) effortDecision {
 }
 
 // effortInputFor gathers a move of rec onto to, picked being the tier picked with it.
-func (bc *bridgeCoordinator) effortInputFor(
-	ctx context.Context, rec *marotte.Chat, to string, picked marotte.EffortLevel,
-) effortInput {
+func (bc *bridgeCoordinator) effortInputFor(rec *marotte.Chat, to string, picked marotte.EffortLevel) effortInput {
 	off, capLevels := bc.thinkingOffFor(rec, to)
 	return effortInput{
 		capLevels:   capLevels,
@@ -147,7 +145,7 @@ func (bc *bridgeCoordinator) effortInputFor(
 		to:          to,
 		picked:      string(picked),
 		stored:      rec.Effort,
-		seed:        bc.effortSeedFor(ctx, to),
+		seed:        bc.lifecycle.kiroModelDefaults.effortFor(to),
 		target:      bc.catalog.tiersOf(to),
 		thinkingOff: off,
 		// Not gated on the catalog's toggleable fact: Off is only offered for a toggleable model,
@@ -163,13 +161,13 @@ func (d *effortDecision) landOn(c *marotte.Chat) {
 	c.PendingModel, c.PendingEffort = "", ""
 	c.Effort = d.pref
 	if d.thinkingOn {
-		c.Thinking = marotte.ThinkingOn
+		c.PickThinking(marotte.ThinkingOn)
 	}
 }
 
-// rememberPick writes a landed pick as its model's new-chat seed, as set_effort does.
-func (bc *bridgeCoordinator) rememberPick(ctx context.Context, d *effortDecision) {
+// rememberPick saves a landed pick as its model's kiro-cli default, as set_effort does.
+func (bc *bridgeCoordinator) rememberPick(ctx context.Context, chatID marotte.ChatID, d *effortDecision) {
 	if d.seedFor != "" {
-		command.RecordEffortSeed(ctx, broadcastFunc(bc.broadcast), bc.lifecycle.configDir, d.seedFor, marotte.EffortLevel(d.pref))
+		bc.RememberEffort(ctx, chatID, d.seedFor, marotte.EffortLevel(d.pref))
 	}
 }

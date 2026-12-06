@@ -543,7 +543,12 @@ func (bc *bridgeCoordinator) dropFinish(chatID marotte.ChatID) {
 // releaseFinish raises chatID's parked finish once the chat has neither an open turn nor a pending ask, and drops
 // it once the chat is gone. The reads run before finishMu: the chat store and the turn registry take locks of their own.
 func (bc *bridgeCoordinator) releaseFinish(ctx context.Context, chatID marotte.ChatID) {
-	_, exists := bc.chatStore.Get(ctx, chatID)
+	_, exists, err := bc.chatStore.Lookup(ctx, chatID)
+	if err != nil {
+		// An unread record may still exist: the finish stays parked for the next release.
+		slog.Warn("finish notice: chat record unreadable, kept parked", "chat_id", chatID, "error", err)
+		return
+	}
 	waits := exists && (bc.turns.turnOpen(chatID) || bc.chatHasAsk(chatID))
 	if waits {
 		return

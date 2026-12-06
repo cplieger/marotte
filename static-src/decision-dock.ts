@@ -404,6 +404,13 @@ export function hasPendingDecision(chatID: string): boolean {
   return (queues.get(chatID)?.length ?? 0) > 0;
 }
 
+/** Whether the chat's own session holds an unanswered decision: a run it launched may file one under the chat while
+ *  the chat's own turn goes on. Subscribes the calling effect to the queue. */
+export function hasOwnPendingDecision(chatID: string): boolean {
+  touch(queueVersion);
+  return (queues.get(chatID) ?? []).some((d) => d.runID === undefined || d.runID === "");
+}
+
 /** The server ask ids of this chat's unanswered decisions, as a close names them. Subscribes the
  *  calling effect to the queue. */
 export function pendingDecisionIDs(chatID: string): string[] {
@@ -513,9 +520,9 @@ export function collapseSettledDecision(
 }
 
 /**
- * Four causes read differently: another window (a person), the unattended floor (a deadline), `moot` (nobody;
+ * Five causes read differently: another window (a person), the unattended floor (a deadline), `moot` (nobody;
  * the subject moved on, so claiming an answer would be false), `ended` (nobody can: the agent session that asked
- * is gone).
+ * is gone), `steer` (the reader's own message into the running reply declined or dismissed it).
  */
 function settledMessage(kind: Decision["kind"], settledBy: SettledBy): string {
   const subject = settledSubject(kind);
@@ -528,6 +535,10 @@ function settledMessage(kind: Decision["kind"], settledBy: SettledBy): string {
       return `${subject} was closed because the agent session that asked it ended, so nothing is listening for an answer.`;
     case "user":
       return `${subject} was answered in another window.`;
+    case "steer":
+      return kind === "permission"
+        ? `${subject} was declined because you sent a message instead.`
+        : `${subject} was dismissed because you sent a message instead.`;
     default:
       settledBy satisfies never;
       return `${subject} is no longer waiting for an answer.`;
@@ -1009,10 +1020,7 @@ function motionOff(): boolean {
   if (document.hidden) {
     return true;
   }
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 /** The queue behind the head, as a count. Scoped to a DIRECT child: a stale row inside `.dock-outgoing` sits earlier

@@ -52,7 +52,7 @@ func TestReadCost_TranscriptReadsHoldTheirBudgets(t *testing.T) {
 			{"window read", "/api/chats/" + string(id), testsupport.CostRuns(scale, 5, 3)},
 			// The client's repair read for the last five entries of a turn.
 			{"range read", fmt.Sprintf("/api/chats/%s/turns/%s?after=%d", id, lc.newest, newest.Seq-5), 201},
-			{"tool-call read", "/api/chats/" + string(id) + "/tools/" + lc.toolCall, testsupport.CostRuns(scale, 3, 1)},
+			{"tool-call read", "/api/chats/" + string(id) + "/tools/" + lc.toolCall + "?turn=" + lc.newest, testsupport.CostRuns(scale, 3, 1)},
 		}
 		for _, r := range reads {
 			op := fmt.Sprintf("%s x%d", r.op, scale)

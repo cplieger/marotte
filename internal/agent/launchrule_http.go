@@ -243,7 +243,7 @@ func (rr *runRoutes) prepareRule(ctx context.Context, w http.ResponseWriter, rul
 	case writeEngineSlow(w, err):
 		return false
 	case errors.Is(err, errUnknownRecipe) || errors.Is(err, errMissingRecipeSource):
-		httpreply.BadRequest(w, "unknown recipe: "+rule.Source)
+		httpreply.BadRequest(w, "source names no recipe")
 		return false
 	default:
 		slog.Warn("launch rule save: recipe list failed", "error", logsafe.Field(err.Error()), "detail", rpcerr.Details(err))
@@ -252,7 +252,7 @@ func (rr *runRoutes) prepareRule(ctx context.Context, w http.ResponseWriter, rul
 	}
 	for _, name := range slices.Sorted(maps.Keys(rule.Inputs)) {
 		if _, declared := recipe.Inputs[name]; !declared {
-			httpreply.BadRequest(w, "inputs."+name+" is not an input of "+recipe.Name)
+			httpreply.BadRequest(w, "inputs: the rule sets an input "+recipe.Name+" does not declare")
 			return false
 		}
 	}

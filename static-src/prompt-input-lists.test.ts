@@ -19,7 +19,7 @@ function session(prompts: string[]): Session {
     acp_session_id: "",
     current_mode_id: "",
     supervised_mode: false,
-    usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0, has_real_data: false },
+    usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
     turns: new Map(
       prompts.map((text, i) => [
         `t${String(i)}`,
@@ -33,7 +33,7 @@ function session(prompts: string[]): Session {
               payload: {
                 source: "prompt" as const,
                 n: i + 1,
-                prompt: { id: `p${String(i)}`, text },
+                prompt: { id: `p${String(i)}`, text, typed: true },
               },
               seq: 0,
               ts: i,

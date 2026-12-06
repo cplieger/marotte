@@ -21,7 +21,8 @@ import (
 // Shutdown stops before it joins the lanes.
 func (rt *Runtime) attachEngineLane(h engineHandle, gen uint64) {
 	// Before the engine can ask: its sign-in state in memory dies with the previous engine, as KAS's own does.
-	rt.inbound.secrets.ForgetSignInState()
+	rt.inbound.secrets.BeginGeneration(gen)
+	rt.hookTriggers.newGeneration()
 	rt.lifecycle.goLaneUnlessDraining(func() {
 		lane := laneRef{gen: gen}
 		for n := range h.EngineNotifCh() {
@@ -35,15 +36,23 @@ func (rt *Runtime) attachEngineLane(h engineHandle, gen uint64) {
 
 // engineFrame handles one engine-lane frame. Every request is answered exactly once. A row that does I/O or waits
 // runs on a tracked goroutine, so none blocks the consumer, but for a sign-in ask once Shutdown has begun, answered
-// in place after a vault lookup drainAnswerBound bounds.
+// in place after a vault lookup drainAnswerBound bounds. A connection-level request is answered on h before any peer
+// hold: its answer belongs to h's generation, and a chat lane routes neither the host callback nor openExternalUrl.
 func (rt *Runtime) engineFrame(h engineHandle, msg *marotte.RPCResponse) {
-	if msg == nil || rt.peerHeld(msg) {
+	if msg == nil {
+		return
+	}
+	isRequest := msg.ID != nil && msg.Method != ""
+	if isRequest && rt.answerConnectionRequest(h, msg) {
+		return
+	}
+	if rt.peerHeld(h, msg) {
 		return
 	}
 	if msg.Method == methodKiroSessionNotify && rt.hostPeerTarget(h, msg) {
 		return
 	}
-	if msg.ID != nil && msg.Method != "" {
+	if isRequest {
 		rt.engineRequest(h, msg)
 		return
 	}
@@ -59,53 +68,59 @@ type peerHolds struct {
 	mu sync.Mutex
 }
 
-// peerHold is one target session's frames, oldest first. chat and origin are set once the chat is resident, after
-// which a frame still queued on the engine lane goes straight to it.
+// peerHold is one target session's frames, oldest first. chat is set once the chat is resident, after which a frame
+// still queued on the engine lane goes to the chat's attachment of that session current at delivery: a reattachment
+// on a later engine reuses the session id.
 type peerHold struct {
-	origin acpResponder
 	chat   marotte.ChatID
-	frames []*marotte.RPCResponse
+	frames []heldFrame
+}
+
+// heldFrame is a held frame with the engine it arrived on, the only one that can answer it.
+type heldFrame struct {
+	from engineHandle
+	msg  *marotte.RPCResponse
 }
 
 // peerHoldCap bounds one hold; a frame past it takes the engine lane's own answer, as with no hold.
 const peerHoldCap = 1024
 
 // begin opens session's hold with the notify, false when one is already open (the notify then joins it).
-func (p *peerHolds) begin(session marotte.SessionID, msg *marotte.RPCResponse) bool {
+func (p *peerHolds) begin(session marotte.SessionID, f heldFrame) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if h, ok := p.by[session]; ok {
 		if h.chat == "" && len(h.frames) < peerHoldCap {
-			h.frames = append(h.frames, msg)
+			h.frames = append(h.frames, f)
 		}
 		return false
 	}
 	if p.by == nil {
 		p.by = make(map[marotte.SessionID]*peerHold)
 	}
-	p.by[session] = &peerHold{frames: []*marotte.RPCResponse{msg}}
+	p.by[session] = &peerHold{frames: []heldFrame{f}}
 	return true
 }
 
-// take holds msg when session's hold is still waiting, or answers where a settled hold forwards it.
-func (p *peerHolds) take(session marotte.SessionID, msg *marotte.RPCResponse) (h peerHold, held bool) {
+// take holds f when session's hold is still waiting, or answers the chat a settled hold forwards it to.
+func (p *peerHolds) take(session marotte.SessionID, f heldFrame) (chat marotte.ChatID, held bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	cur, ok := p.by[session]
 	switch {
 	case !ok:
-		return peerHold{}, false
+		return "", false
 	case cur.chat != "":
-		return peerHold{chat: cur.chat, origin: cur.origin}, true
+		return cur.chat, true
 	case len(cur.frames) >= peerHoldCap:
-		return peerHold{}, false
+		return "", false
 	}
-	cur.frames = append(cur.frames, msg)
-	return peerHold{}, true
+	cur.frames = append(cur.frames, f)
+	return "", true
 }
 
 // drain hands back the frames held so far; once none are left the hold forwards to chat.
-func (p *peerHolds) drain(session marotte.SessionID, chat marotte.ChatID, origin acpResponder) []*marotte.RPCResponse {
+func (p *peerHolds) drain(session marotte.SessionID, chat marotte.ChatID) []heldFrame {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	h := p.by[session]
@@ -115,13 +130,13 @@ func (p *peerHolds) drain(session marotte.SessionID, chat marotte.ChatID, origin
 	frames := h.frames
 	h.frames = nil
 	if len(frames) == 0 {
-		h.chat, h.origin = chat, origin
+		h.chat = chat
 	}
 	return frames
 }
 
 // drop closes session's hold and hands back what it kept.
-func (p *peerHolds) drop(session marotte.SessionID) []*marotte.RPCResponse {
+func (p *peerHolds) drop(session marotte.SessionID) []heldFrame {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	h := p.by[session]
@@ -140,7 +155,7 @@ func (p *peerHolds) empty() bool {
 
 // peerHeld takes a frame for a session a peer hold covers: kept while its chat is made resident, then handed to the
 // chat's lane until the chat closes that session.
-func (rt *Runtime) peerHeld(msg *marotte.RPCResponse) bool {
+func (rt *Runtime) peerHeld(h engineHandle, msg *marotte.RPCResponse) bool {
 	if rt.peerHolds.empty() {
 		return false
 	}
@@ -148,16 +163,32 @@ func (rt *Runtime) peerHeld(msg *marotte.RPCResponse) bool {
 	if session == "" {
 		return false
 	}
-	fwd, held := rt.peerHolds.take(session, msg)
-	if !held || fwd.chat == "" {
+	f := heldFrame{from: h, msg: msg}
+	chat, held := rt.peerHolds.take(session, f)
+	if !held || chat == "" {
 		return held
 	}
-	if rt.coord.ParentACPSession(fwd.chat) != string(session) {
+	sb := rt.bridge.mgr.get(chat)
+	if sb == nil || sb.SessionID() != session {
 		rt.peerHolds.drop(session)
 		return false
 	}
-	rt.translateACPEvent(fwd.chat, fwd.origin, msg)
+	rt.deliverHeld(chat, sb.responder(), f)
 	return true
+}
+
+// deliverHeld hands f to chatID's attachment origin when origin's engine generation sent it. Another
+// generation's request is answered on its own engine as an unknown session's, since origin's answer would settle a
+// request of origin's numbering; its notification is dropped, since a turn_end would close the turn origin's
+// generation opened, and that generation's session/load replays the history the chat keeps.
+func (rt *Runtime) deliverHeld(chatID marotte.ChatID, origin acpResponder, f heldFrame) {
+	if g, ok := origin.(generationOrigin); !ok || g.Generation() != f.from.Generation() {
+		if f.msg.ID != nil && f.msg.Method != "" {
+			rt.answerUnknownSession(f.from, f.msg)
+		}
+		return
+	}
+	rt.translateACPEvent(chatID, origin, f.msg)
 }
 
 // hostPeerTarget opens a hold for a peer notify whose target no resident chat holds and makes that chat resident on
@@ -173,15 +204,16 @@ func (rt *Runtime) hostPeerTarget(h engineHandle, msg *marotte.RPCResponse) bool
 	if _, resident := rt.coord.ChatForACPSession(string(p.SessionID)); resident {
 		return false
 	}
-	if rt.peerHolds.begin(p.SessionID, msg) {
-		rt.lifecycle.inflight.Go(func() { rt.residePeerTarget(h, p.SessionID) })
+	if rt.peerHolds.begin(p.SessionID, heldFrame{from: h, msg: msg}) {
+		rt.lifecycle.inflight.Go(func() { rt.residePeerTarget(p.SessionID) })
 	}
 	return true
 }
 
 // residePeerTarget opens the chat that records session and replays the held frames on its lane, in order. A chat
-// that cannot be opened on that session drops them: each held request is answered as an unknown session's.
-func (rt *Runtime) residePeerTarget(h engineHandle, session marotte.SessionID) {
+// that cannot be opened on that session drops them: each held request is answered on its engine as an unknown
+// session's.
+func (rt *Runtime) residePeerTarget(session marotte.SessionID) {
 	ctx, cancel := rt.lifecycle.derivedContext()
 	defer cancel()
 	chatID, sb, release, err := rt.peerTargetChat(ctx, session)
@@ -190,16 +222,16 @@ func (rt *Runtime) residePeerTarget(h engineHandle, session marotte.SessionID) {
 		slog.Warn("engine: a chat another chat messaged could not be opened, so the turn the message woke is not shown",
 			"session_id", logsafe.Field(string(session)), "error", err)
 		for _, f := range rt.peerHolds.drop(session) {
-			if f.ID != nil && f.Method != "" {
-				rt.answerUnknownSession(h, f)
+			if f.msg.ID != nil && f.msg.Method != "" {
+				rt.answerUnknownSession(f.from, f.msg)
 			}
 		}
 		return
 	}
 	origin := sb.responder()
-	for frames := rt.peerHolds.drain(session, chatID, origin); len(frames) > 0; frames = rt.peerHolds.drain(session, chatID, origin) {
+	for frames := rt.peerHolds.drain(session, chatID); len(frames) > 0; frames = rt.peerHolds.drain(session, chatID) {
 		for _, f := range frames {
-			rt.translateACPEvent(chatID, origin, f)
+			rt.deliverHeld(chatID, origin, f)
 		}
 	}
 }
@@ -229,12 +261,9 @@ var (
 	errPeerTargetMoved   = errors.New("the chat is no longer on the session the message reached")
 )
 
-// engineRequest answers a request no session lane took: a connection-level one, or one naming a session marotte
-// does not hold.
+// engineRequest answers a request no session lane or peer hold took and engineFrame did not answer as a
+// connection-level one: a resumed run's step request, or one naming a session marotte does not hold.
 func (rt *Runtime) engineRequest(h engineHandle, msg *marotte.RPCResponse) {
-	if rt.answerConnectionRequest(h, msg) {
-		return
-	}
 	if wf, ok := rt.router.StepRun(sessionIDOfParams(msg.Params)); ok {
 		if _, leased := rt.runs.lease(wf); leased {
 			rt.lifecycle.inflight.Go(func() { rt.heldStepRequest(h, wf, msg) })
@@ -329,7 +358,8 @@ func respondHostCallback(ctx context.Context, origin acpResponder, id int64, res
 }
 
 // heldStepRequest makes a resumed run's owner resident, then hands it the request its step sent before the owner
-// was, with the owner as origin; a failed residency answers it as an unknown session's.
+// was (deliverHeld: an owner resident on another engine generation does not answer it); a failed residency answers
+// it as an unknown session's.
 func (rt *Runtime) heldStepRequest(h engineHandle, workflowID string, msg *marotte.RPCResponse) {
 	ctx, cancel := rt.lifecycle.derivedContext()
 	defer cancel()
@@ -341,7 +371,7 @@ func (rt *Runtime) heldStepRequest(h engineHandle, workflowID string, msg *marot
 		rt.answerUnknownSession(h, msg)
 		return
 	}
-	rt.translateACPEvent(host.chatID, host.sb.responder(), msg)
+	rt.deliverHeld(host.chatID, host.sb.responder(), heldFrame{from: h, msg: msg})
 }
 
 // answerUnknownSession is the one answer for a request whose session marotte does not hold. A permission is answered

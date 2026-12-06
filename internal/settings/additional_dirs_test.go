@@ -64,8 +64,8 @@ func TestAgentDirsCheckEntry(t *testing.T) {
 		{name: "an empty entry is refused", entry: "", reason: "cannot be empty"},
 		{name: "a blank entry is refused as relative", entry: " ", reason: "absolute path"},
 		{name: "a relative path is refused", entry: "data", reason: "absolute path"},
-		{name: "an unclean path is refused with its clean spelling", entry: f.extra + "/", reason: "write it as"},
-		{name: "a dot-dot spelling is refused", entry: f.dirs.Workspace + "/../data", reason: "write it as"},
+		{name: "an unclean path is refused", entry: f.extra + "/", reason: "write it without"},
+		{name: "a dot-dot spelling is refused", entry: f.dirs.Workspace + "/../data", reason: "write it without"},
 		{name: "the filesystem root is refused", entry: "/", reason: "filesystem root"},
 		{name: "the config directory is refused", entry: f.dirs.Config, reason: "config directory"},
 		{name: "a path inside the config directory is refused", entry: filepath.Join(f.dirs.Config, "home"), reason: "config directory"},
@@ -75,7 +75,7 @@ func TestAgentDirsCheckEntry(t *testing.T) {
 		{name: "a path inside the workspace is refused", entry: filepath.Join(f.dirs.Workspace, "repo"), reason: "the workspace"},
 		{name: "a missing directory is refused", entry: filepath.Join(base, "missing"), reason: "no such directory"},
 		{name: "a regular file is refused", entry: file, reason: "not a directory"},
-		{name: "a symlink to an allowed directory is refused with its target", entry: linkToExtra, reason: "add \"" + f.extra + "\" instead"},
+		{name: "a symlink to an allowed directory is refused", entry: linkToExtra, reason: "add the folder it points to instead"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -126,12 +126,12 @@ func TestAgentDirsGranted(t *testing.T) {
 
 	t.Run("an absent key grants nothing", func(t *testing.T) {
 		f := newAgentDirsFixture(t)
-		granted, refused, err := f.dirs.Granted(ctx)
-		if len(granted) != 0 || len(refused) != 0 || err != nil {
-			t.Errorf("Granted = %v, %v, %v; want nothing", granted, refused, err)
+		granted, positions, err := f.dirs.Granted(ctx)
+		if len(granted) != 0 || len(positions) != 0 || err != nil {
+			t.Errorf("Granted = %v, %v, %v; want nothing", granted, positions, err)
 		}
-		if refused == nil {
-			t.Error("refused = nil, want an empty map: the settings answer sends it as an object")
+		if _, refused := f.dirs.Assess(nil); refused == nil {
+			t.Error("Assess refused = nil, want an empty map: the settings answer sends it as an object")
 		}
 	})
 
@@ -141,14 +141,19 @@ func TestAgentDirsGranted(t *testing.T) {
 		if err := os.Mkdir(second, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		storeDirs(t, f.dirs.Config, second, f.dirs.Config, f.extra, second, "/")
-		granted, refused, err := f.dirs.Granted(ctx)
+		entries := []string{second, f.dirs.Config, f.extra, second, "/"}
+		storeDirs(t, f.dirs.Config, entries...)
+		granted, positions, err := f.dirs.Granted(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if want := []string{second, f.extra}; !slices.Equal(granted, want) {
 			t.Errorf("granted = %v, want %v", granted, want)
 		}
+		if want := []int{1, 3}; !slices.Equal(positions, want) {
+			t.Errorf("positions = %v, want %v", positions, want)
+		}
+		_, refused := f.dirs.Assess(entries)
 		if len(refused) != 2 {
 			t.Errorf("refused = %v, want the config directory and the filesystem root", refused)
 		}
@@ -166,11 +171,11 @@ func TestAgentDirsGranted(t *testing.T) {
 		if err := os.Remove(f.extra); err != nil {
 			t.Fatal(err)
 		}
-		granted, refused, err := f.dirs.Granted(ctx)
+		granted, _, err := f.dirs.Granted(ctx)
 		if len(granted) != 0 || err != nil {
 			t.Errorf("Granted = %v, %v; want nothing granted", granted, err)
 		}
-		if !strings.Contains(refused[f.extra], "no such directory") {
+		if _, refused := f.dirs.Assess([]string{f.extra}); !strings.Contains(refused[f.extra], "no such directory") {
 			t.Errorf("refused = %v, want %q refused as missing", refused, f.extra)
 		}
 	})
@@ -218,7 +223,7 @@ func TestAgentDirsValidatePatch(t *testing.T) {
 		{name: "a valid list passes", patch: patchOf(t, []string{f.extra})},
 		{name: "a string instead of a list is refused", patch: patchOf(t, f.extra), reason: "must be a list"},
 		{name: "null is refused", patch: map[string]json.RawMessage{KeyAdditionalDirectories: json.RawMessage(`null`)}, reason: "must be a list"},
-		{name: "a duplicate is refused", patch: patchOf(t, []string{f.extra, f.extra}), reason: "listed twice"},
+		{name: "a duplicate is refused", patch: patchOf(t, []string{f.extra, f.extra}), reason: "entry 2: it repeats entry 1"},
 		{name: "a refused entry is refused with its reason", patch: patchOf(t, []string{f.extra, f.dirs.Config}), reason: "config directory"},
 	}
 	for _, tt := range tests {
@@ -264,13 +269,13 @@ func TestAgentDirsValidatePatch_EntriesRefusedBeforeNeverBlockAWrite(t *testing.
 	t.Run("an added invalid entry is still refused with its reason", func(t *testing.T) {
 		missing := filepath.Join(filepath.Dir(f.extra), "missing")
 		err := f.dirs.validatePatch(stored, patchOf(t, []string{f.extra, gone, missing}))
-		if err == nil || !strings.Contains(err.Error(), "no such directory") || !strings.Contains(err.Error(), missing) {
-			t.Errorf("validatePatch = %v, want %q refused as missing", err, missing)
+		if err == nil || !strings.Contains(err.Error(), "entry 3: no such directory") {
+			t.Errorf("validatePatch = %v, want entry 3 refused as missing", err)
 		}
 	})
 	t.Run("an added duplicate of a stored entry is refused", func(t *testing.T) {
 		err := f.dirs.validatePatch(stored, patchOf(t, []string{f.extra, gone, gone}))
-		if err == nil || !strings.Contains(err.Error(), "listed twice") {
+		if err == nil || !strings.Contains(err.Error(), "entry 3: it repeats entry 2") {
 			t.Errorf("validatePatch = %v, want a duplicate refusal", err)
 		}
 	})
@@ -293,11 +298,11 @@ func TestAgentDirsValidatePatch_AnAddedEntryOverlappingAGrantedOneIsRefused(t *t
 		stored, patch []string
 		reason        string
 	}{
-		{name: "an entry inside a granted one", stored: []string{f.extra}, patch: []string{f.extra, inner}, reason: "lies inside \"" + f.extra + "\""},
-		{name: "an entry holding a granted one", stored: []string{inner}, patch: []string{inner, f.extra}, reason: "contains \"" + inner + "\""},
-		{name: "an entry holding a granted one listed before it", stored: []string{inner}, patch: []string{f.extra, inner}, reason: "lies inside \"" + f.extra + "\""},
-		{name: "two added entries, the second inside the first", patch: []string{f.extra, inner}, reason: "lies inside \"" + f.extra + "\""},
-		{name: "two added entries, the second holding the first", patch: []string{inner, f.extra}, reason: "contains \"" + inner + "\""},
+		{name: "an entry inside a granted one", stored: []string{f.extra}, patch: []string{f.extra, inner}, reason: "entry 2: it lies inside entry 1"},
+		{name: "an entry holding a granted one", stored: []string{inner}, patch: []string{inner, f.extra}, reason: "entry 2: it contains entry 1"},
+		{name: "an entry holding a granted one listed before it", stored: []string{inner}, patch: []string{f.extra, inner}, reason: "entry 2: it lies inside entry 1"},
+		{name: "two added entries, the second inside the first", patch: []string{f.extra, inner}, reason: "entry 2: it lies inside entry 1"},
+		{name: "two added entries, the second holding the first", patch: []string{inner, f.extra}, reason: "entry 2: it contains entry 1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -312,8 +317,8 @@ func TestAgentDirsValidatePatch_AnAddedEntryOverlappingAGrantedOneIsRefused(t *t
 		project := filepath.Join(data, "project")
 		mkdirs(t, project)
 		err := f.dirs.validatePatch(patchOf(t, []string{data, project}), patchOf(t, []string{project, f.extra}))
-		if err == nil || !strings.Contains(err.Error(), "contains \""+project+"\"") {
-			t.Errorf("validatePatch = %v, want %q refused for holding %q", err, f.extra, project)
+		if err == nil || !strings.Contains(err.Error(), "entry 2: it contains entry 1") {
+			t.Errorf("validatePatch = %v, want entry 2 refused for holding entry 1", err)
 		}
 	})
 	t.Run("an entry overlapping only a refused one passes", func(t *testing.T) {
@@ -334,16 +339,16 @@ func TestAgentDirsAssess_TheLaterOfAnOverlappingPairIsRefused(t *testing.T) {
 		granted, refused string
 		reason           string
 	}{
-		{name: "the outer one first", entries: []string{f.extra, inner}, granted: f.extra, refused: inner, reason: "lies inside"},
-		{name: "the inner one first", entries: []string{inner, f.extra}, granted: inner, refused: f.extra, reason: "contains"},
+		{name: "the outer one first", entries: []string{f.extra, inner}, granted: f.extra, refused: inner, reason: "it lies inside entry 1"},
+		{name: "the inner one first", entries: []string{inner, f.extra}, granted: inner, refused: f.extra, reason: "it contains entry 1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			granted, refused := f.dirs.Assess(tt.entries)
 			if !slices.Equal(granted, []string{tt.granted}) {
 				t.Errorf("granted = %v, want [%s]", granted, tt.granted)
 			}
-			if !strings.Contains(refused[tt.refused], tt.reason) || !strings.Contains(refused[tt.refused], tt.granted) {
-				t.Errorf("refused[%q] = %q, want it to say it %s %q", tt.refused, refused[tt.refused], tt.reason, tt.granted)
+			if !strings.Contains(refused[tt.refused], tt.reason) {
+				t.Errorf("refused[%q] = %q, want it to say %q", tt.refused, refused[tt.refused], tt.reason)
 			}
 		})
 	}

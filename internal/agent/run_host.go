@@ -301,7 +301,7 @@ func (rs *Runs) hostRun(ctx context.Context, seat *launchSeat, wfID string) erro
 
 // lockIdleRecipe takes the recipe's launch lock and runs the single-run check under it. The caller holds the lock until
 // the run's lease is granted, when KAS already lists the created run as active, so an overlapping launch finds it
-// busy; unlock is idempotent.
+// busy; a retry holds the same lock (lockRetryRecipe). unlock is idempotent.
 func (rs *Runs) lockIdleRecipe(ctx context.Context, recipe string, o *launchOrigin) (unlock func(), err error) {
 	if o.event != nil && rs.confirmer == nil {
 		return nil, errNoTriggerConfirmer
@@ -475,7 +475,8 @@ type runStop struct {
 	byUser bool
 }
 
-// KAS caps a reason at 500 characters and refuses one sent without an initiator.
+// KAS caps reason and statusReason at 500 characters (marotte.RunStepEndReasonMax) and refuses a reason sent without an
+// initiator.
 const (
 	initiatorUser      = "user"
 	stopWhyTabClosed   = "tab closed"
@@ -783,6 +784,7 @@ func (rs *Runs) teardownDeleted(ctx context.Context, workflowID string) {
 	rs.dropMCPSessions(ctx, rs.router.forgetWorkflow(workflowID))
 	rs.translate.ForgetRunSteps(workflowID)
 	rs.retries.clear(workflowID)
+	rs.retrySends.forget(workflowID)
 	rs.deleteRunLog(ctx, workflowID)
 	rs.coord.closeBridge(ctx, marotte.RunHostChatID(workflowID), marotte.TurnOutcomeInterrupted)
 	rs.forgetBounds(ctx, workflowID)
@@ -821,6 +823,19 @@ var errRetryRunDeleting = errors.New("this run is being deleted or checked for d
 var errRetryRunOwned = errors.New("this run is still being cancelled or retried, so nothing was retried. " +
 	"Try again in a moment")
 
+// errRetryOvertaken is a retry another request's retry of the same run overtook while it waited for the run's owner.
+var errRetryOvertaken = errors.New("this run was retried by another request while this one waited, so nothing was " +
+	"retried. Refresh to see where it is")
+
+// errRetryRecipeLocked is a retry that waited out its deadline for the recipe's launch lock (Runs.launchLocks).
+var errRetryRecipeLocked = errors.New("another launch or retry of this recipe is still starting, so nothing was " +
+	"retried. Try again in a moment")
+
+// errRetryBlockerUnread is a retry refused because another leased run of its recipe could not be read: retrying
+// blind could allow a second live run.
+var errRetryBlockerUnread = errors.New("kiro-cli did not answer a read of another live run of this recipe in " +
+	"time, so nothing was retried. Try again in a moment")
+
 // errRetryOutcomeUnknown reports a retry verb sent and not answered within retryTimeout: KAS may be running it, so
 // the lease stays and the REST layer answers 504 still_applying.
 var errRetryOutcomeUnknown = errors.New(
@@ -834,7 +849,6 @@ var errRetryOutcomeUnreadable = errors.New(
 		"is unknown. Refresh the run to see where it is",
 )
 
-// RetriedNodeIDs tells a five-node retry from one that reset nothing.
 type kasRetryOutcome struct {
 	WorkflowID     string   `json:"workflowId"`
 	Status         string   `json:"status"`
@@ -842,9 +856,11 @@ type kasRetryOutcome struct {
 }
 
 // retry resets a failed or aborted run's failed work and reports what it reset, hosted from the origin the gate's read
-// of the run (aff) names. The caller bounds ctx by retryTimeout, the gate's read included (handleRetry).
+// of the run (aff) names, refused while another run of its recipe is live (lockRetryRecipe). sent is
+// rs.retrySends.at(workflowID) read before the gate's read. The caller bounds ctx by retryTimeout, the gate's read
+// included (handleRetry).
 func (rs *Runs) retry(
-	ctx context.Context, workflowID string, aff *runAffordance,
+	ctx context.Context, workflowID string, aff *runAffordance, sent uint64,
 ) (out marotte.RunRetriedResponse, err error) {
 	if workflowID == "" {
 		return out, errors.New("missing workflow id")
@@ -860,7 +876,12 @@ func (rs *Runs) retry(
 		return out, err
 	}
 	recipe := origin.recipe
-	own, event, err := rs.ownForRetry(ctx, workflowID)
+	unlock, err := rs.lockRetryRecipe(ctx, recipe, workflowID)
+	if err != nil {
+		return out, err
+	}
+	defer unlock()
+	own, event, err := rs.ownForRetry(ctx, workflowID, sent)
 	if err != nil {
 		return out, err
 	}
@@ -925,14 +946,36 @@ func (rs *Runs) retryOrigin(
 	return origin, holders, nil
 }
 
+// lockRetryRecipe takes recipe's launch lock for a retry of workflowID and runs its single-run check
+// (recipeIdleLeased) under it. The caller holds the lock until the verb returns, not only through the lease grant as
+// a launch does: the retried run reads failed in KAS's list until KAS answers, so a launch admitted earlier would see
+// no live row and its lease reconcile would release the retry's fresh lease.
+func (rs *Runs) lockRetryRecipe(ctx context.Context, recipe, workflowID string) (unlock func(), err error) {
+	unlock, err = rs.launchLocks.Lock(ctx, recipe)
+	if err != nil {
+		return nil, command.StatusError(http.StatusServiceUnavailable, errRetryRecipeLocked)
+	}
+	if err := rs.recipeIdleLeased(ctx, recipe, workflowID); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
 // ownForRetry makes the retry the run's owner (runOwners), then hands an abandoned run back to the person
-// (handBackAbandoned), answering a live attempt's event. release is nil exactly when err is not.
+// (handBackAbandoned), answering a live attempt's event. A retry sent since sent was read is decided on a stale
+// gate read, so it is refused before any side effect; every retry verb is sent under the owner (retryCall), which
+// makes the count under the hold exact. release is nil exactly when err is not.
 func (rs *Runs) ownForRetry(
-	ctx context.Context, workflowID string,
+	ctx context.Context, workflowID string, sent uint64,
 ) (release func(), event *trigger.RetriedEvent, err error) {
 	release, err = rs.owners.hold(ctx, workflowID)
 	if err != nil {
 		return nil, nil, command.StatusError(http.StatusConflict, errRetryRunOwned)
+	}
+	if rs.retrySends.at(workflowID) != sent {
+		release()
+		return nil, nil, command.StatusError(http.StatusConflict, errRetryOvertaken)
 	}
 	event, err = rs.handBackAbandoned(ctx, workflowID)
 	if err != nil {
@@ -976,6 +1019,7 @@ func (rs *Runs) retryCall(
 	none := marotte.RunRetriedResponse{}
 	r, known := rs.recordedNow()
 	rs.retries.mark(workflowID, time.Now(), r, known)
+	rs.retrySends.bump(workflowID)
 	resp, err := host.call(ctx, rs, workflowID, methodKiroWorkflowRetry, map[string]any{keyWorkflowID: workflowID})
 	if err != nil && ctx.Err() == nil && verdictOf(err) == kasUnconfirmed {
 		return none, fmt.Errorf("%w: %w", errRetryOutcomeUnreadable, err)
@@ -1002,6 +1046,35 @@ func (rs *Runs) retryCall(
 		nodes = []string{}
 	}
 	return marotte.RunRetriedResponse{Status: out.Status, RetriedNodeIDs: nodes}, nil
+}
+
+// retrySends counts, per run, the retry verbs marotte sent. Unlike retryMarks, nothing drops a count while the run
+// exists. The zero value is ready.
+type retrySends struct {
+	n  map[string]uint64
+	mu sync.Mutex
+}
+
+func (s *retrySends) bump(workflowID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.n == nil {
+		s.n = map[string]uint64{}
+	}
+	s.n[workflowID]++
+}
+
+func (s *retrySends) at(workflowID string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.n[workflowID]
+}
+
+// forget drops workflowID's count: the run is gone.
+func (s *retrySends) forget(workflowID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.n, workflowID)
 }
 
 // retryResidencyErr labels a failed load of the run's session: errRunHostSlow for this call's deadline or the load's
@@ -1056,15 +1129,25 @@ const (
 	runStepFailed    = string(marotte.RunStepEndFailed)
 )
 
-// updateNodeStatus writes status on the node nodeID names, a repeat paused at its cap or a paused step, and arms the
-// run's deadline; KAS's decline is errStepStatusRefused with its reason.
-func (rs *Runs) updateNodeStatus(ctx context.Context, host *drivenHost, workflowID, nodeID, status string) error {
-	resp, err := host.call(ctx, rs, workflowID, methodKiroWorkflowUpdate, map[string]any{
+// stepFailedByHandReason is a failed end's statusReason when the person gave none, in place of KAS's default, which
+// names its wire verb to the launching agent and every other client.
+const stepFailedByHandReason = "Marked failed by hand."
+
+// updateNodeStatus writes a person's status on the node nodeID names, a repeat paused at its cap or a paused step, and
+// arms the run's deadline; KAS's decline is errStepStatusRefused with its reason. reason is kept only on a failed end,
+// the one status whose reason KAS keeps on a paused step.
+func (rs *Runs) updateNodeStatus(ctx context.Context, host *drivenHost, workflowID, nodeID, status, reason string) error {
+	params := map[string]any{
 		keyWorkflowID: workflowID,
 		"action":      updateStatusAction,
 		"status":      status,
 		"nodeId":      nodeID,
-	})
+		"initiator":   initiatorUser,
+	}
+	if status == runStepFailed {
+		params["statusReason"] = cmp.Or(reason, stepFailedByHandReason)
+	}
+	resp, err := host.call(ctx, rs, workflowID, methodKiroWorkflowUpdate, params)
 	if err != nil {
 		if marotte.ReplyUnread(err) {
 			// KAS may have ended the step and re-driven the run, so it is bounded as an end that took.
@@ -1402,16 +1485,55 @@ func (rs *Runs) recipeIdle(ctx context.Context, name, ruleID string) error {
 		if runs[i].WorkflowName != name || !runs[i].Status.Active() {
 			continue
 		}
-		if rs.clearBlockingOrphan(ctx, runs[i].WorkflowID, runs[i].Status) {
-			slog.Info("cleared a restart-orphaned run that was holding its recipe",
-				"workflow_id", runs[i].WorkflowID, "recipe", name)
+		if busy := rs.blockingRun(ctx, runs[i].WorkflowID, name, runs[i].Status); busy != nil {
+			return busy
+		}
+	}
+	return nil
+}
+
+// blockingRun is the single-run rule's verdict on one active run of recipe: nil for marotte's own restart orphan,
+// which it clears (clearBlockingOrphan), else the refusal naming the run and its lease's slot.
+func (rs *Runs) blockingRun(
+	ctx context.Context, workflowID, recipe string, status marotte.RunStatus,
+) *schedule.BusyError {
+	if rs.clearBlockingOrphan(ctx, workflowID, status) {
+		slog.Info("cleared a restart-orphaned run that was holding its recipe",
+			"workflow_id", workflowID, "recipe", recipe)
+		return nil
+	}
+	busy := &schedule.BusyError{WorkflowID: workflowID}
+	if l, held := rs.lease(workflowID); held {
+		busy.ScheduleID, busy.SlotAt = l.ScheduleID, l.SlotAt
+	}
+	return busy
+}
+
+// recipeIdleLeased is the single-run rule for a retry of except, whose budget affords no run list: it reads
+// marotte's leases of recipe and confirms each with one inspect, so a live run marotte never leased goes unseen.
+// A lease whose run is over is settled; an unread one refuses, as recipeIdle does on an unread list.
+func (rs *Runs) recipeIdleLeased(ctx context.Context, recipe, except string) error {
+	held := rs.leaseStore().List()
+	for i := range held {
+		l := &held[i]
+		if l.Recipe != recipe || l.WorkflowID == except {
 			continue
 		}
-		busy := &schedule.BusyError{WorkflowID: runs[i].WorkflowID}
-		if l, held := rs.lease(busy.WorkflowID); held {
-			busy.ScheduleID, busy.SlotAt = l.ScheduleID, l.SlotAt
+		status, ending, over, err := rs.readEnding(ctx, l.WorkflowID)
+		if err != nil {
+			slog.Warn("retry refused: another leased run of its recipe could not be read",
+				"workflow_id", except, "other_workflow_id", l.WorkflowID, "recipe", recipe, "error", err)
+			return command.StatusError(http.StatusServiceUnavailable, errRetryBlockerUnread)
 		}
-		return busy
+		if over {
+			slog.Info("releasing the lease of a run inspect confirmed is over",
+				"workflow_id", l.WorkflowID, "recipe", recipe)
+			rs.settleOver(ctx, l, ending)
+			continue
+		}
+		if busy := rs.blockingRun(ctx, l.WorkflowID, recipe, status); busy != nil {
+			return busy
+		}
 	}
 	return nil
 }
@@ -1628,8 +1750,13 @@ type chainSweep struct {
 // resumeChainRuns is one resume sweep of chatID's session chain, standing down before a resume once ended reports
 // the chat's life over.
 func (rs *Runs) resumeChainRuns(ctx context.Context, chatID marotte.ChatID, ended func() bool) (s chainSweep) {
-	rec, ok := rs.chats.Get(ctx, chatID)
-	if !ok {
+	rec, found, err := rs.chats.Lookup(ctx, chatID)
+	if err != nil {
+		slog.Warn("rehydrate: chat record unreadable, retrying the resume sweep", "chat_id", chatID, "error", err)
+		s.failed = true
+		return s
+	}
+	if !found {
 		return s
 	}
 	chain := make(map[string]bool, len(rec.PriorACPSessionIDs)+1)

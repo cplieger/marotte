@@ -480,8 +480,8 @@ func oomStep() func() (uint64, bool) {
 func TestEngineExit_AKilledNodeChildIsNotLabelledOOM(t *testing.T) {
 	line := exitFixture(t, &bridge.ExitInfo{Reason: bridge.ExitEnded, SidecarExit: "exit_code=1"},
 		func() (uint64, bool) { return 3, true })
-	if line["js_heap_oom"] != false || line["container_oom_kills"] != float64(0) {
-		t.Errorf("exit line = %v, want js_heap_oom=false container_oom_kills=0", line)
+	if line["stderr_cause"] != "" || line["container_oom_kills"] != float64(0) {
+		t.Errorf("exit line = %v, want an empty stderr_cause and container_oom_kills=0", line)
 	}
 	for k, v := range line {
 		if s, ok := v.(string); ok && strings.Contains(strings.ToLower(s), "oom") {
@@ -490,10 +490,10 @@ func TestEngineExit_AKilledNodeChildIsNotLabelledOOM(t *testing.T) {
 	}
 }
 
-func TestEngineExit_HeapOOMLineSetsJSHeapOOM(t *testing.T) {
-	line := exitFixture(t, &bridge.ExitInfo{Reason: bridge.ExitEnded, SidecarExit: "exit_code=1", JSHeapOOM: true}, nil)
-	if line["js_heap_oom"] != true {
-		t.Errorf("exit line = %v, want js_heap_oom=true", line)
+func TestEngineExit_HeapOOMLineNamesTheCause(t *testing.T) {
+	line := exitFixture(t, &bridge.ExitInfo{Reason: bridge.ExitEnded, SidecarExit: "exit_code=1", StderrCause: "js_heap_oom"}, nil)
+	if line["stderr_cause"] != "js_heap_oom" {
+		t.Errorf("exit line = %v, want stderr_cause=js_heap_oom", line)
 	}
 }
 
@@ -523,10 +523,63 @@ func TestEngineExit_CarriesTheMemoryPeakAndHeapLimit(t *testing.T) {
 	}
 }
 
-func TestEngineExit_RelayWriteTimeoutLineIsFlagged(t *testing.T) {
-	line := exitFixture(t, &bridge.ExitInfo{Reason: bridge.ExitEnded, RelayWriteTimeout: true}, nil)
-	if line["relay_write_timeout"] != true {
-		t.Errorf("exit line = %v, want relay_write_timeout=true", line)
+func TestEngineExit_RelayWriteTimeoutLineNamesTheCause(t *testing.T) {
+	line := exitFixture(t, &bridge.ExitInfo{Reason: bridge.ExitEnded, StderrCause: "relay_write_timeout"}, nil)
+	if line["stderr_cause"] != "relay_write_timeout" {
+		t.Errorf("exit line = %v, want stderr_cause=relay_write_timeout", line)
+	}
+}
+
+// The engine ends inside Start, as a kiro-cli that exits before initialize does.
+func TestEngineOwner_StartFailedNamesTheExitAndTheCause(t *testing.T) {
+	logs := captureLogs(t)
+	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+	src.startErr = errors.New("initialize: the agent engine exited")
+	src.onStart = func() {
+		src.current().end(bridge.ExitInfo{
+			Reason: bridge.ExitEnded, SidecarExit: "exit_code=1", StderrCause: "no_space",
+		})
+	}
+	o := ownerFixture(t, src, engineHooks{})
+	o.sleep = func(ctx context.Context, _ time.Duration) bool {
+		<-ctx.Done()
+		return false
+	}
+	o.start()
+	waitDown(t, o, src, 1)
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(logs.String(), `"msg":"engine start failed"`) {
+		if time.Now().After(deadline) {
+			t.Fatal("no engine start failed line")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	var line map[string]any
+	for raw := range strings.SplitSeq(logs.String(), "\n") {
+		var rec map[string]any
+		if json.Unmarshal([]byte(raw), &rec) == nil && rec["msg"] == "engine start failed" {
+			line = rec
+		}
+	}
+	if line["sidecar_exit"] != "exit_code=1" || line["stderr_cause"] != "no_space" {
+		t.Errorf("engine start failed line = %v, want sidecar_exit=exit_code=1 stderr_cause=no_space", line)
+	}
+	got := o.status().LastExit
+	want := marotte.EngineExit{Reason: "initialize_failed", Exit: "exit_code=1", Cause: "no_space"}
+	if got == nil || got.Reason != want.Reason || got.Exit != want.Exit || got.Cause != want.Cause {
+		t.Errorf("status().LastExit = %+v, want %+v", got, want)
+	}
+}
+
+func TestEngineOwner_AnUnavailableRuntimeSaysSo(t *testing.T) {
+	o := ownerFixture(t, noEngine{}, engineHooks{})
+	o.start()
+	if st := o.status(); !st.Unavailable || st.State != marotte.EngineDown || st.LastExit != nil {
+		t.Errorf("status() = %+v, want unavailable, down and no last exit", st)
+	}
+	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+	if st := ownerFixture(t, src, engineHooks{}).status(); st.Unavailable {
+		t.Errorf("status() over a kiro-cli path = %+v, want available", st)
 	}
 }
 

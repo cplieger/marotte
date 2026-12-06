@@ -172,6 +172,7 @@ func boundToolCall(tc *marotte.EntryToolCall, b toolBudget) (marotte.EntryToolCa
 		out.Output = text
 		// Dropped with the cut — boundOutput says why.
 		out.OutputSpans = nil
+		out.Printed = tc.Printed || strings.TrimSpace(tc.Output) != ""
 		cut.OutputBytes = len(tc.Output)
 	}
 	if diffs, ok := boundDiffs(tc.Diffs, b); ok {
@@ -192,6 +193,7 @@ func boundToolResult(res *marotte.EntryToolResult, b toolBudget) (marotte.EntryT
 	if text, ok := boundOutput(res.Output, b); ok {
 		out.Output = text
 		out.OutputSpans = nil
+		out.Printed = res.Printed || strings.TrimSpace(res.Output) != ""
 		cut.OutputBytes = len(res.Output)
 	}
 	if diffs, ok := boundDiffs(res.Diffs, b); ok {

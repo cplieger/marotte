@@ -44,10 +44,8 @@ func cmdSetThinking(
 	if _, err := chats.Mutate(ctx, cmd.ChatID, marotte.BotWriter(func(c *marotte.Chat, exists bool) bool {
 		if !exists {
 			c.Name = marotte.DefaultChatName
-		} else if c.Thinking == choice {
-			return false
 		}
-		c.Thinking = choice
+		c.PickThinking(choice)
 		return true
 	})); err != nil {
 		return nil, StatusError(http.StatusInternalServerError, err)

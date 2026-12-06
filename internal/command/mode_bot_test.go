@@ -65,7 +65,7 @@ func TestCmdSetMode_ABotsRoleIsNeverSwitched(t *testing.T) {
 			if br.callCount != 0 {
 				t.Errorf("the session was asked %d time(s) (%s); a refused switch reaches no engine", br.callCount, br.gotMethod)
 			}
-			c, _ := store.Get(t.Context(), "c1")
+			c, _, _ := store.Lookup(t.Context(), "c1")
 			if c.CurrentModeID != tc.wantMode {
 				t.Errorf("CurrentModeID = %q, want %q", c.CurrentModeID, tc.wantMode)
 			}
@@ -89,7 +89,7 @@ func TestCmdSetMode_TheBotRoleIsRefusedOnAChatWithNoRecord(t *testing.T) {
 	if got := reasonOf(err); statusOf(err) != http.StatusConflict || got != "bot_mode" {
 		t.Errorf("status %d reason %q, want 409 bot_mode", statusOf(err), got)
 	}
-	if _, ok := store.Get(t.Context(), "c1"); ok {
+	if _, ok, _ := store.Lookup(t.Context(), "c1"); ok {
 		t.Error("a refused pick created the chat's record")
 	}
 }

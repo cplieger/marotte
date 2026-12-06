@@ -429,9 +429,9 @@ func TestBundleScripts_ReportsTheChunkADynamicPeleImportEmits(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, srcDir, "app.ts"), []byte(app), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := bundleScripts()
+	got, err := bundleScripts(themeColors{})
 	if err != nil {
-		t.Fatalf("bundleScripts() = %v", err)
+		t.Fatalf("bundleScripts(themeColors{}) = %v", err)
 	}
 	if len(got) != 1 {
 		t.Fatalf("on-demand chunks = %v, want exactly the pele chunk", got)
@@ -514,8 +514,8 @@ func TestBundleScripts_InjectsTheHashedWorkerURL(t *testing.T) {
 		if err := cleanOutputs(); err != nil {
 			t.Fatalf("cleanOutputs() = %v", err)
 		}
-		if _, err := bundleScripts(); err != nil {
-			t.Fatalf("bundleScripts() = %v", err)
+		if _, err := bundleScripts(themeColors{}); err != nil {
+			t.Fatalf("bundleScripts(themeColors{}) = %v", err)
 		}
 	}
 	build()
@@ -573,8 +573,8 @@ func TestBundlePrepaint_EmitsAClassicScript(t *testing.T) {
 	}
 	t.Chdir(dir)
 
-	if err := bundlePrepaint(); err != nil {
-		t.Fatalf("bundlePrepaint() = %v", err)
+	if err := bundlePrepaint(themeColors{}); err != nil {
+		t.Fatalf("bundlePrepaint(themeColors{}) = %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, outDir, "chunks", "prepaint.js")); !os.IsNotExist(err) {
 		t.Errorf("static/chunks/prepaint.js exists (err %v), want the fixed top-level name only", err)

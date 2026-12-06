@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -104,7 +105,9 @@ func (h *Handler) listMounts(w http.ResponseWriter) {
 	})
 }
 
-// listEntries filters DirEntries: sensitive paths are hidden.
+// listEntries filters DirEntries: sensitive paths are hidden, and so is a name that is not valid
+// UTF-8, which JSON would carry as the U+FFFD spelling a valid sibling can hold, so an action on
+// its row would reach that sibling.
 func listEntries(ctx context.Context, entries []os.DirEntry, resolved string, sensitive Sensitive) []fileEntry {
 	files := make([]fileEntry, 0, len(entries))
 	for _, e := range entries {
@@ -112,7 +115,7 @@ func listEntries(ctx context.Context, entries []os.DirEntry, resolved string, se
 			break
 		}
 		name := e.Name()
-		if sensitive.Blocks(filepath.Join(resolved, name)) {
+		if !utf8.ValidString(name) || sensitive.Blocks(filepath.Join(resolved, name)) {
 			continue
 		}
 		info, err := e.Info()

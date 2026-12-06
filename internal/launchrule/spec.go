@@ -68,19 +68,18 @@ type Spec struct {
 // clock runner can trust a stored spec.
 func (s Spec) validate() error {
 	if s.Minute < 0 || s.Minute > 59 {
-		return fmt.Errorf("minute %d out of range 0-59", s.Minute)
+		return errors.New("minute out of range 0-59")
 	}
 	switch s.Freq {
 	case FreqMinutely:
 		// The one gate the runner trusts: the store validates every write. The form mirrors it.
 		if s.Interval < minMinuteInterval || s.Interval > maxMinuteInterval {
-			return fmt.Errorf("minute interval %d out of range %d-%d",
-				s.Interval, minMinuteInterval, maxMinuteInterval)
+			return fmt.Errorf("minute interval out of range %d-%d", minMinuteInterval, maxMinuteInterval)
 		}
 		return nil
 	case FreqHourly:
 		if s.Interval < 1 || s.Interval > 24 {
-			return fmt.Errorf("hourly interval %d out of range 1-24", s.Interval)
+			return errors.New("hourly interval out of range 1-24")
 		}
 		return nil
 	case FreqDaily:
@@ -90,7 +89,7 @@ func (s Spec) validate() error {
 	case FreqMonthly:
 		return s.validateMonthly()
 	default:
-		return fmt.Errorf("unknown frequency %q", s.Freq)
+		return fmt.Errorf("frequency must be one of %s, %s, %s, %s or %s", FreqMinutely, FreqHourly, FreqDaily, FreqWeekly, FreqMonthly)
 	}
 }
 
@@ -98,9 +97,9 @@ func (s Spec) validateWeekly() error {
 	if len(s.Weekdays) == 0 {
 		return errors.New("weekly schedule needs at least one weekday")
 	}
-	for _, d := range s.Weekdays {
+	for i, d := range s.Weekdays {
 		if d < 0 || d > 6 {
-			return fmt.Errorf("weekday %d out of range 0-6", d)
+			return fmt.Errorf("weekday entry %d out of range 0-6", i+1)
 		}
 	}
 	return s.validateHour()
@@ -108,14 +107,14 @@ func (s Spec) validateWeekly() error {
 
 func (s Spec) validateMonthly() error {
 	if s.MonthDay != lastDay && (s.MonthDay < 1 || s.MonthDay > 31) {
-		return fmt.Errorf("month day %d out of range 1-31 (or %d for last)", s.MonthDay, lastDay)
+		return fmt.Errorf("month day out of range 1-31 (or %d for last)", lastDay)
 	}
 	return s.validateHour()
 }
 
 func (s Spec) validateHour() error {
 	if s.Hour < 0 || s.Hour > 23 {
-		return fmt.Errorf("hour %d out of range 0-23", s.Hour)
+		return errors.New("hour out of range 0-23")
 	}
 	return nil
 }

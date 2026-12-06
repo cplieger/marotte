@@ -175,22 +175,23 @@ func TestWriteMCP_SortsServersAlphabetically(t *testing.T) {
 }
 
 // TestWriteMCP_SaysTheToolsAreDeferred pins that the agent is told to load an MCP tool by id: telling it the
-// tools are already on its belt makes it report a connected integration as missing. Both loaders are named
-// because the disclosure arm is per session.
+// tools are already on its belt makes it report a connected integration as missing. kiro-cli 3.8.0 gives every
+// session load_resource and neither tool_load nor kiro_powers, so naming those sends the agent after a tool it lacks.
 func TestWriteMCP_SaysTheToolsAreDeferred(t *testing.T) {
 	var b strings.Builder
 	writeMCP(&b, MCPSnapshot{Servers: []marotte.MCPSnapshotServer{{Name: "github"}}})
 	out := b.String()
 	for _, want := range []string{
-		"deferred", "load_resource", "tool::<server>::<tool>", "tool_load", "tool_call",
-		"includeMcpJson", "power::", "kiro_powers",
+		"deferred", "load_resource", "tool::<server>::<tool>", "tool_call", "includeMcpJson", "power::",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("writeMCP() omits %q; output:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "appear in your toolset") {
-		t.Errorf("writeMCP() still says MCP tools are in the toolset; output:\n%s", out)
+	for _, retired := range []string{"appear in your toolset", "tool_load", "kiro_powers"} {
+		if strings.Contains(out, retired) {
+			t.Errorf("writeMCP() names %q; output:\n%s", retired, out)
+		}
 	}
 }
 

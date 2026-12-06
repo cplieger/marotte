@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"unicode/utf16"
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -22,16 +24,37 @@ var (
 		errors.New("another paused execution of this step has the same id, so this one cannot be ended on its own"))
 )
 
-// endStep ends the paused step at nodePath, one workflow.PathKey, with status, a person's end runTransitions decides.
-func (rs *Runs) endStep(ctx context.Context, workflowID, nodePath, status string) error {
+// endStep ends the paused step at nodePath, one workflow.PathKey, with status, a person's end runTransitions decides,
+// and reason, the person's words on a failed end. An end KAS would refuse, or whose reason it would drop or cut, is a 400.
+func (rs *Runs) endStep(ctx context.Context, workflowID, nodePath, status, reason string) error {
+	reason = strings.TrimSpace(reason)
 	switch {
 	case nodePath == "":
-		return errors.New("missing step path")
+		return badStepEnd("missing step path")
 	case status != runStepCompleted && status != runStepFailed:
-		return fmt.Errorf("status must be %q or %q", runStepCompleted, runStepFailed)
+		return badStepEnd("status must be completed or failed")
+	case reason != "" && status != runStepFailed:
+		return badStepEnd("only a failed end records a reason")
+	case utf16Len(reason) > marotte.RunStepEndReasonMax:
+		return badStepEnd(fmt.Sprintf("a reason holds at most %d characters", marotte.RunStepEndReasonMax))
 	}
-	_, err := rs.transition(ctx, workflowID, &runRequest{want: personEnd, verb: verbEndStep, path: nodePath, status: status})
+	_, err := rs.transition(ctx, workflowID, &runRequest{
+		want: personEnd, verb: verbEndStep, path: nodePath, status: status, reason: reason,
+	})
 	return err
+}
+
+func badStepEnd(text string) error {
+	return command.StatusError(http.StatusBadRequest, errors.New(text))
+}
+
+// utf16Len counts s in UTF-16 code units, the unit of KAS's cap and of the page's maxlength.
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
 }
 
 // endStepAsked is transition's end of the step at req.path, decided on r's tree and sent behind marotte's own sends to
@@ -47,7 +70,7 @@ func (rs *Runs) endStepAsked(ctx context.Context, workflowID string, req *runReq
 		return err
 	}
 	return rs.controlSerialized(ctx, workflowID, func(cctx context.Context) error {
-		return rs.updateNodeStatus(cctx, host, workflowID, nodeID, req.status)
+		return rs.updateNodeStatus(cctx, host, workflowID, nodeID, req.status, req.reason)
 	})
 }
 

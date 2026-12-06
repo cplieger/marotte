@@ -143,7 +143,7 @@ type rulePlan struct {
 func planRules(s *rulesSave, stored []rule.Rule) (rulePlan, []fieldError) {
 	var bad []fieldError
 	refuse := func(path string, err rule.FieldError) {
-		bad = append(bad, fieldError{Field: path + err.Field, Error: err.Error})
+		bad = append(bad, fieldError{Field: joinFieldPath(path, err.Field), Error: err.Error})
 	}
 	byID := make(map[string]*rule.Rule, len(stored))
 	for i := range stored {
@@ -154,7 +154,7 @@ func planRules(s *rulesSave, stored []rule.Rule) (rulePlan, []fieldError) {
 	specs := make([]*rule.Spec, len(s.rules))
 	for i := range s.rules {
 		r := &s.rules[i]
-		at := fmt.Sprintf("rules[%d].", i)
+		at := fmt.Sprintf("rules[%d]", i)
 		var ctx rule.ValidateContext
 		switch kept, ok := byID[r.id]; {
 		case r.id == "":
@@ -190,6 +190,17 @@ func planRules(s *rulesSave, stored []rule.Rule) (rulePlan, []fieldError) {
 		return rulePlan{}, bad
 	}
 	return mintRules(s), nil
+}
+
+// joinFieldPath joins a rule's path ("rules[1]") and a field path below it, either of which may be empty.
+func joinFieldPath(path, field string) string {
+	switch {
+	case path == "":
+		return field
+	case field == "":
+		return path
+	}
+	return path + "." + field
 }
 
 func triggerIDSet(spec *rule.Spec) map[string]bool {
@@ -461,8 +472,8 @@ func cmdBotRuleRunNow(ctx context.Context, roles *botRoles, cmd *marotte.ClientC
 	if err := json.Unmarshal(cmd.Payload, &p); err != nil || p.RuleID == "" || p.OpID == "" || !ids.ValidIdent(p.OpID) {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
-	c, ok := roles.chats.Get(ctx, cmd.ChatID)
-	if err := startedBotRefusal(c, ok); err != nil {
+	c, err := readStartedBot(ctx, roles.chats, cmd.ChatID)
+	if err != nil {
 		return nil, err
 	}
 	if c.Bot.ClosedAt != 0 {

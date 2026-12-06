@@ -76,7 +76,7 @@ func TestCmdSetThinking_SendsTheStringValueAndPersistsTheChoice(t *testing.T) {
 	if want := []string{marotte.ConfigOptionThinking + "=off"}; !slices.Equal(b.sent, want) {
 		t.Errorf("config calls = %v, want %v", b.sent, want)
 	}
-	if c, _ := store.Get(t.Context(), "c1"); c.Thinking != marotte.ThinkingOff {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Thinking != marotte.ThinkingOff {
 		t.Errorf("Thinking = %q, want %q", c.Thinking, marotte.ThinkingOff)
 	}
 }
@@ -91,7 +91,7 @@ func TestCmdSetThinking_ARefusedLiveSwitchIsNotPersisted(t *testing.T) {
 	if statusOf(err) != http.StatusBadGateway {
 		t.Errorf("status = %d, want 502", statusOf(err))
 	}
-	if c, _ := store.Get(t.Context(), "c1"); c.Thinking != "" {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Thinking != "" {
 		t.Errorf("Thinking = %q, want it unset after a refused switch", c.Thinking)
 	}
 }
@@ -116,7 +116,7 @@ func TestCmdSetEffort_TurnsThinkingBackOnBeforeTheEffort(t *testing.T) {
 	b := &configLog{recordingBridge: &recordingBridge{result: map[string]any{}, sessionID: "s"}}
 	host := newBridgeHost(store, b)
 
-	err := setEffort(t, host, "", "c1", "max")
+	err := setEffort(t, host, "c1", "max")
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -125,7 +125,7 @@ func TestCmdSetEffort_TurnsThinkingBackOnBeforeTheEffort(t *testing.T) {
 	if !slices.Equal(b.sent, want) {
 		t.Errorf("config calls = %v, want %v", b.sent, want)
 	}
-	if c, _ := store.Get(t.Context(), "c1"); c.Thinking != marotte.ThinkingOn {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Thinking != marotte.ThinkingOn {
 		t.Errorf("Thinking = %q, want %q after a tier pick", c.Thinking, marotte.ThinkingOn)
 	}
 }
@@ -139,7 +139,7 @@ func TestCmdSetEffort_TurnsThinkingOnForADefaultOffModel(t *testing.T) {
 	host := idleHost(store, b, b)
 	host.thinkingDefaultOff = map[string]bool{"model-a-5": true}
 
-	err := setEffort(t, host, "", "c1", "max")
+	err := setEffort(t, host, "c1", "max")
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -175,7 +175,7 @@ func TestCmdSetEffort_ARefusedTierPutsThinkingBackOff(t *testing.T) {
 	b := &refusingEffort{&configLog{recordingBridge: &recordingBridge{result: map[string]any{}, sessionID: "s"}}}
 	host := newBridgeHost(store, b)
 
-	err := setEffort(t, host, "", "c1", "max")
+	err := setEffort(t, host, "c1", "max")
 
 	if statusOf(err) != http.StatusBadGateway {
 		t.Fatalf("status = %d, want 502", statusOf(err))
@@ -188,7 +188,7 @@ func TestCmdSetEffort_ARefusedTierPutsThinkingBackOff(t *testing.T) {
 	if !slices.Equal(b.sent, want) {
 		t.Errorf("config calls = %v, want %v", b.sent, want)
 	}
-	if c, _ := store.Get(t.Context(), "c1"); c.Thinking != marotte.ThinkingOff || c.Effort != "" {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Thinking != marotte.ThinkingOff || c.Effort != "" {
 		t.Errorf("record = (Thinking %q, Effort %q), want (%q, unset)", c.Thinking, c.Effort, marotte.ThinkingOff)
 	}
 }
@@ -243,7 +243,7 @@ func refusedEffortRacing(
 		refused := effortReq(t, "c1", "max")
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			if _, err := cmdSetEffort(t.Context(), host, host, host, Workspace{}, host, locks,
+			if _, err := cmdSetEffort(t.Context(), host, host, host, locks,
 				refused); statusOf(err) != http.StatusBadGateway {
 				t.Errorf("set_effort max: status = %d, want 502", statusOf(err))
 			}
@@ -259,7 +259,7 @@ func refusedEffortRacing(
 		wg.Wait()
 
 		sent = b.sent
-		rec, _ = store.Get(t.Context(), "c1")
+		rec, _, _ = store.Lookup(t.Context(), "c1")
 	})
 	return sent, rec
 }
@@ -267,7 +267,7 @@ func refusedEffortRacing(
 func TestCmdSetEffort_ARefusedTierNeverUndoesAConcurrentAcceptedTier(t *testing.T) {
 	accepted := effortReq(t, "c1", "high")
 	sent, rec := refusedEffortRacing(t, func(ctx context.Context, host hostDouble, locks *keylock.Set[marotte.ChatID]) (any, error) {
-		return cmdSetEffort(ctx, host, host, host, Workspace{}, host, locks, accepted)
+		return cmdSetEffort(ctx, host, host, host, locks, accepted)
 	})
 
 	want := []string{
@@ -311,7 +311,7 @@ func TestCmdSetEffort_LeavesThinkingAloneWhenItIsOn(t *testing.T) {
 	b := &configLog{recordingBridge: &recordingBridge{result: map[string]any{}, sessionID: "s"}}
 	host := newBridgeHost(store, b)
 
-	err := setEffort(t, host, "", "c1", "high")
+	err := setEffort(t, host, "c1", "high")
 
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
@@ -319,7 +319,7 @@ func TestCmdSetEffort_LeavesThinkingAloneWhenItIsOn(t *testing.T) {
 	if want := []string{marotte.ConfigOptionEffort + "=high"}; !slices.Equal(b.sent, want) {
 		t.Errorf("config calls = %v, want %v", b.sent, want)
 	}
-	if c, _ := store.Get(t.Context(), "c1"); c.Thinking != "" {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Thinking != "" {
 		t.Errorf("Thinking = %q, want the untouched empty choice", c.Thinking)
 	}
 }

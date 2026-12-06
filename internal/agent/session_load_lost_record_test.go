@@ -130,7 +130,7 @@ func contextResets(t *testing.T, cs *testChatStore, chatID marotte.ChatID) []mar
 
 func chatRecord(t *testing.T, cs *testChatStore, chatID marotte.ChatID) *marotte.Chat {
 	t.Helper()
-	c, ok := cs.Get(t.Context(), chatID)
+	c, ok, _ := cs.Lookup(t.Context(), chatID)
 	if !ok {
 		t.Fatalf("chat %q is gone", chatID)
 	}

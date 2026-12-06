@@ -59,7 +59,7 @@ func TestCmdSetDraft(t *testing.T) {
 			if statusOf(err) != tc.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", statusOf(err), tc.wantStatus, errText(err))
 			}
-			c, ok := store.Get(t.Context(), "c1")
+			c, ok, _ := store.Lookup(t.Context(), "c1")
 			if !ok {
 				t.Fatal("chat vanished")
 			}
@@ -90,7 +90,7 @@ func TestCmdSetDraft_JSONDecodingSanitizesInvalidUTF8(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 	}
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if !utf8.ValidString(c.Draft) {
 		t.Errorf("stored draft %q is not valid UTF-8; the chat file would not round-trip", c.Draft)
 	}
@@ -135,7 +135,7 @@ func TestCmdSetDraft_DoesNotCreateAChat(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Errorf("status = %d, want 200: a draft on an unsaved chat is a no-op, not an error", statusOf(err))
 	}
-	if _, ok := store.Get(t.Context(), "c-never-prompted"); ok {
+	if _, ok, _ := store.Lookup(t.Context(), "c-never-prompted"); ok {
 		t.Error("a draft created a chat record")
 	}
 }
@@ -152,9 +152,10 @@ func TestSettleComposerOnPrompt_ClearsTheDraft(t *testing.T) {
 	settleComposerOnPrompt(t.Context(), store, &capturingBus{}, "c1", &marotte.PromptCommand{
 		Text:      "the message about to be sent",
 		MessageID: "m-1",
+		Typed:     true,
 	})
 
-	c, ok := store.Get(t.Context(), "c1")
+	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat vanished")
 	}
@@ -177,6 +178,7 @@ func TestSettleComposerOnPrompt_AnnouncesTheClearedComposer(t *testing.T) {
 	settleComposerOnPrompt(t.Context(), store, bus, "c1", &marotte.PromptCommand{
 		Text:      "the message about to be sent",
 		MessageID: "m-1",
+		Typed:     true,
 	})
 
 	frames := bus.draftFrames(t)
@@ -204,6 +206,7 @@ func TestSettleComposerOnPrompt_AnnouncesClearedAttachmentsWithNoDraft(t *testin
 	settleComposerOnPrompt(t.Context(), store, bus, "c1", &marotte.PromptCommand{
 		Text:        "have a look",
 		MessageID:   "m-1",
+		Typed:       true,
 		Attachments: []marotte.Attachment{{Path: "docs/spec.pdf", Name: "spec.pdf"}},
 	})
 
@@ -223,6 +226,7 @@ func TestSettleComposerOnPrompt_SaysNothingWhenTheComposerWasEmpty(t *testing.T)
 	settleComposerOnPrompt(t.Context(), store, bus, "c1", &marotte.PromptCommand{
 		Text:      "typed and sent without pausing",
 		MessageID: "m-1",
+		Typed:     true,
 	})
 
 	if frames := bus.draftFrames(t); len(frames) != 0 {

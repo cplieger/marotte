@@ -83,6 +83,7 @@ const NOT_A_SEGMENT = new Set([
   'actions/tools.ts force === true ? "?force=1" : ""',
   "editor-types.ts q",
   'forge-store.ts read.fresh ? "?refresh=1" : ""',
+  "git-changes-tab.ts pathsQuery(moved)",
   "git-status-store.ts scopeQuery(paths)",
   "run-turn-range.ts params",
   "store-load.ts params",

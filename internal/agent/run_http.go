@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -77,12 +78,18 @@ func (rs *Runs) wholeRead(ctx context.Context, id string) (raw json.RawMessage, 
 	if raw == nil {
 		raw = summarizedOrWhole(id, read.raw)
 	}
+	if read.turnsErr != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errRunLogUnread, read.turnsErr)
+	}
 	position, err := read.position()
 	if err != nil {
 		slog.Warn("workflow inspect: the run's read position could not be computed",
 			"workflow_id", logsafe.Field(id), "error", err)
 	}
-	ends, starts := rs.readStepExtras(ctx, id, &read.runRead)
+	ends, starts, err := rs.readStepExtras(ctx, id, &read.runRead)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errRunLogUnread, err)
+	}
 	pending := -1
 	if read.in.OK {
 		pending = read.in.Pending
@@ -103,28 +110,28 @@ func (rs *Runs) wholeRead(ctx context.Context, id string) (raw json.RawMessage, 
 	return raw, extras, nil
 }
 
+// errRunLogUnread is a run read whose log could not be read: a client replaces its held step facts with a 200's
+// step_ends and step_starts, so the read answers 503 rather than empty maps.
+var errRunLogUnread = errors.New("the run's log could not be read")
+
 // readStepExtras is the run log's step ends and starts for read: its revision's, else read afresh
-// (recording the grades due under read's state).
+// (recording the grades due under read's state). A failed read is an error, never empty maps.
 func (rs *Runs) readStepExtras(ctx context.Context, id string, read *runRead) (
-	ends map[string]marotte.RunStepEnd, starts map[string]marotte.RunStepStart,
+	ends map[string]marotte.RunStepEnd, starts map[string]marotte.RunStepStart, err error,
 ) {
 	if read.rev.ok {
-		return read.rev.ends, read.rev.starts
+		return read.rev.ends, read.rev.starts, read.rev.factsErr
 	}
 	if rs.log == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	ends, err := rs.stepEnds(ctx, id, kasSteps(read.in))
-	if err != nil {
-		slog.Warn("workflow inspect: the run log's step ends could not be read",
-			"workflow_id", logsafe.Field(id), "error", err)
+	if ends, err = rs.stepEnds(ctx, id, kasSteps(read.in)); err != nil {
+		return nil, nil, err
 	}
-	starts, err = rs.log.stepStarts(ctx, id)
-	if err != nil {
-		slog.Warn("workflow inspect: the run log's step starts could not be read",
-			"workflow_id", logsafe.Field(id), "error", err)
+	if starts, err = rs.log.stepStarts(ctx, id); err != nil {
+		return nil, nil, err
 	}
-	return ends, starts
+	return ends, starts, nil
 }
 
 // summarizedOrWhole is raw as the run read serves it (summarizedRead), or raw whole when it cannot be
@@ -139,24 +146,21 @@ func summarizedOrWhole(id string, raw json.RawMessage) json.RawMessage {
 	return served
 }
 
-// writeInspectErr grades a failed `inspect` two ways, since a client treats 404 as final: the engine
-// unreached (502), the engine answering that it has no such run (404).
+// writeInspectErr grades a failed `inspect`, since a client treats 404 as final: 404 only when KAS proves the run
+// absent (workflowNotFound), 503 when the run's log could not be read (errRunLogUnread), else 502, because any
+// other refusal or an unread answer says nothing about the run.
 func writeInspectErr(w http.ResponseWriter, id string, err error) {
-	if errors.Is(err, errRunRemovedOnDisk) {
-		httpreply.NotFound(w, "run not found")
+	if errors.Is(err, errRunLogUnread) {
+		httpreply.Unavailable(w, "the run's log could not be read", err)
 		return
 	}
-	// Only KAS's own *marotte.RPCError is the engine answering; anything else, an unread answer included, says
-	// nothing about whether the run exists, so it is not a 404.
-	if !isRPCRefusal(err) || marotte.ReplyUnread(err) {
-		slog.Warn("workflow inspect did not reach the engine", "workflow_id", logsafe.Field(id),
+	if !workflowNotFound(err) {
+		slog.Warn("workflow inspect did not establish the run", "workflow_id", logsafe.Field(id),
 			"error", err, "detail", rpcerr.Details(err))
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
 			map[string]string{"error": "the workflow run could not be read"})
 		return
 	}
-	slog.Warn("workflow inspect failed", "workflow_id", logsafe.Field(id),
-		"error", err, "detail", rpcerr.Details(err))
 	httpreply.NotFound(w, "run not found")
 }
 
@@ -510,8 +514,9 @@ func (b *bus) announceLiveRun(r runlease.Row, live bool, version string) {
 	b.Broadcast(context.Background(), frame)
 }
 
-// head reads one run's current state head, a zero head (status "") for an unknown run (the caller's 404): control
-// decisions use the state as of now.
+// head reads one run's current state head, a zero head (status "") only for a run KAS proved unknown (the
+// caller's 404): control decisions use the state as of now. A reply with no state, or naming another run or
+// none, is an error, never that zero head.
 func (rr *runRoutes) head(ctx context.Context, workflowID string) (runHead, error) {
 	if rr.runs.absentOnDisk(workflowID) {
 		return runHead{}, nil
@@ -523,7 +528,14 @@ func (rr *runRoutes) head(ctx context.Context, workflowID string) (runHead, erro
 		}
 		return runHead{}, err
 	}
-	return headOf(raw)
+	if nErr := workflow.NamesRun(workflowID, raw); nErr != nil {
+		return runHead{}, nErr
+	}
+	head, err := headOf(raw)
+	if err == nil && head.Status == "" {
+		return runHead{}, errRunStateUndecodable
+	}
+	return head, err
 }
 
 // absentOnDisk reports a run no run location holds and marotte never removed, which the run reads answer as not found
@@ -728,11 +740,13 @@ func (rr *runRoutes) handleRetry(w http.ResponseWriter, r *http.Request) {
 	// The gate's read sits inside the retry's own deadline, so the whole retry answers inside the client's budget.
 	ctx, cancel := context.WithTimeout(r.Context(), retryTimeout)
 	defer cancel()
+	// Read before the gate's read, so a retry sent during that read counts as one that overtook this one.
+	sent := rr.runs.retrySends.at(id)
 	aff, ok := rr.permits(w, r.WithContext(ctx), verbRetry, id)
 	if !ok {
 		return
 	}
-	out, err := rr.runs.retry(ctx, id, aff)
+	out, err := rr.runs.retry(ctx, id, aff, sent)
 	if err != nil {
 		rr.writeControlErr(w, verbRetry, id, err)
 		return
@@ -840,11 +854,7 @@ func (rr *runRoutes) handleStepEnd(w http.ResponseWriter, r *http.Request, id, n
 	if !httpreply.DecodeJSON(w, r, &body) {
 		return
 	}
-	if body.Status != marotte.RunStepEndCompleted && body.Status != marotte.RunStepEndFailed {
-		httpreply.BadRequest(w, "status must be completed or failed")
-		return
-	}
-	if err := rr.runs.endStep(r.Context(), id, nodePath, string(body.Status)); err != nil {
+	if err := rr.runs.endStep(r.Context(), id, nodePath, string(body.Status), body.Reason); err != nil {
 		rr.writeStepErr(w, verbEndStep, id, nodePath, err)
 		return
 	}
@@ -1012,21 +1022,10 @@ func launchRefusalText(verb string, err error) string {
 // writeControlErr answers a verb that reached KAS and failed: a refusal forwards KAS's actionable sentence;
 // InternalError is for faults that are not the reader's.
 func (*runRoutes) writeControlErr(w http.ResponseWriter, verb, id string, err error) {
+	if writeStatusErr(w, err) || writeUnsentControlErr(w, verb, id, err) {
+		return
+	}
 	switch {
-	case writeStatusErr(w, err):
-	case errors.Is(err, errRunHostSlow), errors.Is(err, errRunUnread):
-		slog.Warn("run control timed out waiting for the run, so nothing was sent",
-			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(gaveUpText(err)))
-	case engineHoldsSession(err):
-		slog.Warn("run control refused: kiro-cli has not released the run's launching session",
-			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(marotte.ErrSessionClosing.Error()))
-	case errors.Is(err, errRunHostStart):
-		// Before the arms below: a host load KAS refused wraps an *RPCError under this sentinel.
-		slog.Warn("run control failed",
-			"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))
-		httpreply.InternalError(w, errors.New(verb+" failed"))
 	case errors.Is(err, errRunNotListed):
 		httpreply.NotFound(w, errRunNotListed.Error())
 	case workflowNotFound(err):
@@ -1073,6 +1072,32 @@ func (*runRoutes) writeControlErr(w http.ResponseWriter, verb, id string, err er
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))
 		httpreply.InternalError(w, errors.New(verb+" failed"))
 	}
+}
+
+// writeUnsentControlErr answers a verb that never reached the run (a busy schedule, a run host that timed out or
+// failed to start, a launching session kiro-cli still holds) and reports whether err was one. It runs before
+// writeControlErr's own arms: a host load KAS refused wraps an *RPCError under errRunHostStart.
+func writeUnsentControlErr(w http.ResponseWriter, verb, id string, err error) bool {
+	busy, isBusy := errors.AsType[*schedule.BusyError](err)
+	switch {
+	case isBusy:
+		httpreply.Conflict(w, busy.Error())
+	case errors.Is(err, errRunHostSlow), errors.Is(err, errRunUnread):
+		slog.Warn("run control timed out waiting for the run, so nothing was sent",
+			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
+		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(gaveUpText(err)))
+	case engineHoldsSession(err):
+		slog.Warn("run control refused: kiro-cli has not released the run's launching session",
+			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
+		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(marotte.ErrSessionClosing.Error()))
+	case errors.Is(err, errRunHostStart):
+		slog.Warn("run control failed",
+			"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))
+		httpreply.InternalError(w, errors.New(verb+" failed"))
+	default:
+		return false
+	}
+	return true
 }
 
 // engineHoldsSession reports a session kiro-cli has not let go of, whose remedy is an engine restart; a chat's close

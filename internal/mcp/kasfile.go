@@ -19,6 +19,7 @@ import (
 	"os"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/marotte/internal/userjson"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -166,6 +167,9 @@ func (s *Store) bootReconcile(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if s.recordOversized {
+		return nil
+	}
 	doc, _, err := s.readKASDoc()
 	if err != nil {
 		return err
@@ -207,17 +211,31 @@ func setKASMember(doc *kasDoc, key string, value json.RawMessage) {
 // keeping every top-level key it does not own. MUST be called on the write turn, or before New
 // returns: it records the wait value the file now holds.
 func (s *Store) writeKASConfigWith(ctx context.Context, doc *kasDoc, servers []*Server, policy kasRenderPolicy) error {
-	rendered, err := s.renderServersKey(servers, doc.members[kasServerKey], policy)
+	data, err := s.renderKASConfig(doc, servers, policy)
 	if err != nil {
 		return err
+	}
+	return s.writeKASBytes(ctx, data, policy)
+}
+
+// renderKASConfig is writeKASConfigWith's file bytes, size-checked, with nothing written.
+func (s *Store) renderKASConfig(doc *kasDoc, servers []*Server, policy kasRenderPolicy) ([]byte, error) {
+	rendered, err := s.renderServersKey(servers, doc.members[kasServerKey], policy)
+	if err != nil {
+		return nil, err
 	}
 	idp, err := s.renderKASIdentityProvider(doc.members[kasIdentityProviderKey])
 	if err != nil {
-		return err
+		return nil, err
 	}
 	doc.members[kasServerKey] = rendered
 	setKASMember(doc, kasIdentityProviderKey, idp)
-	if err := s.writeKASDoc(ctx, doc); err != nil {
+	return renderKASDocBytes(doc)
+}
+
+// writeKASBytes writes a renderKASConfig result and records the wait value the file now holds.
+func (s *Store) writeKASBytes(ctx context.Context, data []byte, policy kasRenderPolicy) error {
+	if err := s.writeKASFile(ctx, data); err != nil {
 		return err
 	}
 	s.rendered.Store(&renderedWait{waitForReady: policy.waitAll, known: true})
@@ -257,10 +275,26 @@ func (s *Store) renderServersKey(servers []*Server, file json.RawMessage, policy
 // writeKASDoc writes doc with only marotte's own keys changed. 0600: the file holds header values
 // and OAuth client secrets, and KAS reads it as the same user.
 func (s *Store) writeKASDoc(ctx context.Context, doc *kasDoc) error {
-	data, err := doc.render()
+	data, err := renderKASDocBytes(doc)
 	if err != nil {
 		return err
 	}
+	return s.writeKASFile(ctx, data)
+}
+
+// renderKASDocBytes is doc's file bytes, refused past the size readKASDoc accepts back.
+func renderKASDocBytes(doc *kasDoc) ([]byte, error) {
+	data, err := doc.render()
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > kasFileMaxBytes {
+		return nil, errRecordTooLarge
+	}
+	return data, nil
+}
+
+func (s *Store) writeKASFile(ctx context.Context, data []byte) error {
 	if _, err := filesafe.WriteFile(ctx, s.kasPath, data,
 		filesafe.WithMode(0o600), filesafe.WithMkdirMode(0o700)); err != nil {
 		return fmt.Errorf("%w: %w", errPersistWrite, err)
@@ -383,7 +417,7 @@ func (s *Store) RenderKASConfig(ctx context.Context) error {
 	}
 	defer s.releaseWrite()
 	policy, readable := s.renderPolicy(ctx)
-	if !readable {
+	if !readable || s.recordOversized {
 		return nil
 	}
 	doc, _, err := s.readKASDoc()
@@ -410,15 +444,44 @@ var ErrKASUnreadable = errors.New("kas mcp.json is not a readable JSON object")
 // kasUnreadableHint is ErrKASUnreadable's text for the person whose save it refused.
 const kasUnreadableHint = "marotte could not read ~/.kiro/settings/mcp.json, so it left the file unchanged. The file must be one JSON object under 4 MB; comments and trailing commas are fine. Fix the file or move it aside, then save again."
 
+// kasEncodingHint is ErrKASUnreadable's text when the cause is the file's encoding. kiro-cli reads the
+// file as UTF-8 too, so it loads none of the servers in it.
+func kasEncodingHint(enc *userjson.EncodingError) string {
+	return "marotte could not read ~/.kiro/settings/mcp.json, so it left the file unchanged: " + enc.Error() +
+		", then save again. kiro-cli cannot read it either, so chats start without the servers in it."
+}
+
+// kasRefusalHint is the person's text for an ErrKASUnreadable refusal of cause.
+func kasRefusalHint(cause error) string {
+	if enc, ok := errors.AsType[*userjson.EncodingError](cause); ok {
+		return kasEncodingHint(enc)
+	}
+	return kasUnreadableHint
+}
+
+// kasRefusal is one refused KAS file state: key tells a repeat of the same state, cause picks the hint.
+type kasRefusal struct {
+	cause error
+	key   string
+}
+
+// kasUnreadableNotice is the hint for the last refused read of KAS's file, "" after a clean one.
+func (s *Store) kasUnreadableNotice() string {
+	if r := s.kasRefused.Load(); r != nil {
+		return kasRefusalHint(r.cause)
+	}
+	return ""
+}
+
 // readKASDoc returns the existing document; an absent file is an empty one. fresh is true when
 // the file holds no document (only whitespace or JSON null, after an optional UTF-8 BOM), so the
 // caller puts marotte's own key back. A file that cannot be stat'd, read or parsed, or is over
-// kasFileMaxBytes, returns ErrKASUnreadable. MUST be called on the write turn, or before New
+// kasFileMaxBytes, returns ErrKASUnreadable, wrapping a *userjson.EncodingError for a wide encoding. MUST be called on the write turn, or before New
 // returns: it records the last refusal and takes the holdOrphans snapshot.
 func (s *Store) readKASDoc() (doc *kasDoc, fresh bool, err error) {
 	info, err := os.Stat(s.kasPath)
 	if errors.Is(err, os.ErrNotExist) {
-		s.kasRefused = ""
+		s.kasRefused.Store(nil)
 		if s.orphanCheck != nil {
 			s.holdOrphans(nil)
 		}
@@ -430,7 +493,9 @@ func (s *Store) readKASDoc() (doc *kasDoc, fresh bool, err error) {
 	if info.Size() > kasFileMaxBytes {
 		return nil, false, s.refuseKAS(info, fmt.Errorf("%d bytes is over the %d-byte merge cap", info.Size(), kasFileMaxBytes))
 	}
-	data, err := os.ReadFile(s.kasPath)
+	// The stat above only names the refusal's file state; the bounded read refuses a FIFO without blocking and a
+	// file grown or swapped past the cap since.
+	data, err := filesafe.ReadBounded(context.Background(), s.kasPath, kasFileMaxBytes)
 	if err != nil {
 		return nil, false, s.refuseKAS(info, err)
 	}
@@ -438,7 +503,7 @@ func (s *Store) readKASDoc() (doc *kasDoc, fresh bool, err error) {
 	if err != nil {
 		return nil, false, s.refuseKAS(info, err)
 	}
-	s.kasRefused = ""
+	s.kasRefused.Store(nil)
 	if s.orphanCheck != nil {
 		s.holdOrphans(doc.members[kasServerKey])
 	}
@@ -454,10 +519,10 @@ func (s *Store) refuseKAS(info os.FileInfo, cause error) error {
 		key = fmt.Sprintf("%d:%d:%s", info.Size(), info.ModTime().UnixNano(), key)
 	}
 	msg := "mcp: kas config file is not a readable JSON object; leaving it unchanged and refusing the write"
-	if key == s.kasRefused {
+	if prev := s.kasRefused.Load(); prev != nil && prev.key == key {
 		slog.Debug(msg, "path", s.kasPath, "error", cause)
 	} else {
-		s.kasRefused = key
+		s.kasRefused.Store(&kasRefusal{key: key, cause: cause})
 		slog.Error(msg, "path", s.kasPath, "error", cause)
 	}
 	return fmt.Errorf("%w: %w", ErrKASUnreadable, cause)

@@ -74,7 +74,7 @@ func TestCmdBotSave_RefusesEveryInvalidRuleAtItsPathAndSavesNothing(t *testing.T
 	}
 	got := fieldsOf(err)
 	slices.Sort(got)
-	if want := []string{"rules[1].name", "rules[1].triggers[0].every.minutes", "rules[2].bogus"}; !slices.Equal(got, want) {
+	if want := []string{"rules[1].name", "rules[1].triggers[0].every.minutes", "rules[2]"}; !slices.Equal(got, want) {
 		t.Errorf("fields = %v, want %v: every error of every rule, each at its path", got, want)
 	}
 	c := botOf(t, store, "c-bot")
@@ -122,7 +122,7 @@ func TestCmdBotSave_CountsTheRulesAsSentBesideAnInvalidOne(t *testing.T) {
 
 	got := fieldsOf(err)
 	slices.Sort(got)
-	if want := []string{"rules", "rules[0].bogus"}; statusOf(err) != http.StatusBadRequest || !slices.Equal(got, want) {
+	if want := []string{"rules", "rules[0]"}; statusOf(err) != http.StatusBadRequest || !slices.Equal(got, want) {
 		t.Errorf("bot_save = %d at %v, want 400 at %v", statusOf(err), got, want)
 	}
 }

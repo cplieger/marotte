@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -270,6 +271,33 @@ func TestBotMemoryGrant_ARoutingIdNamingNoChatIsRefusedQuietly(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestBotMemoryGrant_AHeaderNamingAnotherBotReachesNothing pins that a regular chat whose header names Bot c2, with the
+// chat's own session in its chain, reaches neither Bot's directory: the header is corruption, never c2's record.
+func TestBotMemoryGrant_AHeaderNamingAnotherBotReachesNothing(t *testing.T) {
+	f := newBotGrantFixture(t)
+	foreign, err := json.Marshal(marotte.Chat{
+		ID: "c2", Name: "Regular", ACPSessionID: "sess_chat",
+		Bot: &marotte.Bot{Goal: "Watch the build.", StartedAt: 1, Memory: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.h.chatStore.(*testChatStore).Dir(), "c3", "chat.json"), foreign, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(f.home, "bots", "c2", "memory.md")
+
+	if got, err := f.read(t, "c3", "sess_chat", other); err == nil {
+		t.Errorf("read of c2's memory file through c3 = %q, want refused", got)
+	}
+	if err := f.write(t, "c3", "sess_chat", other, "planted"); err == nil {
+		t.Error("write of c2's memory file through c3 = nil, want refused")
+	}
+	if got, err := os.ReadFile(other); err != nil || string(got) != botNotes {
+		t.Errorf("c2's memory file = %q, %v; want its notes untouched", got, err)
 	}
 }
 

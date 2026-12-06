@@ -84,16 +84,16 @@ function mountedCall(chatID: string, entry: EntryToolCall, shown: ToolCall): str
   resetStore(chatID);
   const turn = openTurnIn(chatID, "t1");
   appendEntry(chatID, sealed(turn, 1, "tool_call", entry, entry.id));
-  ensureToolCallSig(chatID, entry.id, shown);
+  ensureToolCallSig(chatID, "t1", entry.id, shown);
   return turn;
 }
 
 /** Identity, because that is what the card's own effect compares and therefore the only thing that
  *  decides whether it repaints. */
 function republished(chatID: string, turn: string, callID: string): boolean {
-  const before = peekToolCallSig(chatID, callID);
+  const before = peekToolCallSig(chatID, "t1", callID);
   republishWindowToolCalls(chatID, [turn]);
-  return peekToolCallSig(chatID, callID) !== before;
+  return peekToolCallSig(chatID, "t1", callID) !== before;
 }
 
 beforeEach(() => {
@@ -134,6 +134,20 @@ describe("republishWindowToolCalls leaves a card the fetch agrees with alone", (
       expect(republished("a", turn, "c1")).toBe(true);
     });
   }
+
+  it("publishes when the only new fact on a failed call is its hook refusal", () => {
+    // The window holds the result, and the card still shows the failed call without the refusal.
+    const out = 'Tool "run_workflow" was intercepted by PreToolUse hooks before execution.';
+    const failed = { status: "failed", output: out } as const;
+    resetStore("a");
+    const turn = openTurnIn("a", "t1");
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), "c1"));
+    const result = toolResult({ ...failed, hook_refusal: { hook: "seat guard" } });
+    appendEntry("a", sealed(turn, 2, "tool_result", result, "c1:result"));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1", failed));
+    expect(republished("a", turn, "c1")).toBe(true);
+    expect(peekToolCallSig("a", "t1", "c1")?.hook_refusal).toEqual({ hook: "seat guard" });
+  });
 
   it("publishes nothing for a field the card cannot paint from", () => {
     // `kind`, `locations`, `checkpoint` and the subtask and workflow ids are not read by the update
@@ -307,6 +321,17 @@ describe("settledToolCall carries every member the result sends", () => {
     });
   });
 
+  it("takes the result's preview marks, so opening a card fetches the output the preview cut", () => {
+    const merged = settledToolCall(
+      toolCall("c1"),
+      toolResult({ output: "head", has_full: true, output_bytes: 12_288 }),
+    );
+    expect({ has_full: merged.has_full, output_bytes: merged.output_bytes }).toEqual({
+      has_full: true,
+      output_bytes: 12_288,
+    });
+  });
+
   it("never writes declined false, because the wire only ever sends true", () => {
     // The field is a ONE-WAY latch: `declined: false` on the result would be absent on the wire, so
     // a spread of it would be the one way a later frame could clear the mark.
@@ -384,6 +409,27 @@ describe("two tool updates in one tick", () => {
     applyToolProgress(chatID, turnID, { turn: turnID, tool_call_id: callID, output_delta: text });
   }
 
+  it("settles each resident turn's card by its own result when a call id repeats", () => {
+    resetStore("a");
+    for (const [turnID, n] of [
+      ["t1", 1],
+      ["t2", 2],
+    ] as const) {
+      openTurn("a", turnOpenEntry(turnID, n));
+      appendEntry("a", sealed(turnID, 1, "tool_call", toolCall("c1"), "c1"));
+      ensureToolCallSig("a", turnID, "c1", toolCall("c1"));
+    }
+    const refused = toolResult({
+      status: "failed",
+      output: "x",
+      hook_refusal: { hook: "seat guard" },
+    });
+    appendEntry("a", sealed("t2", 2, "tool_result", refused, "c1:result"));
+    republishWindowToolCalls("a", ["t1", "t2"]);
+    expect(peekToolCallSig("a", "t1", "c1")?.hook_refusal).toBeUndefined();
+    expect(peekToolCallSig("a", "t2", "c1")?.hook_refusal).toEqual({ hook: "seat guard" });
+  });
+
   function twoTurnsWithCards(chatID: string): void {
     resetStore(chatID);
     for (const [turnID, callID, n] of [
@@ -392,7 +438,7 @@ describe("two tool updates in one tick", () => {
     ] as const) {
       openTurn(chatID, turnOpenEntry(turnID, n));
       appendEntry(chatID, sealed(turnID, 1, "tool_call", toolCall(callID), callID));
-      ensureToolCallSig(chatID, callID, toolCall(callID));
+      ensureToolCallSig(chatID, turnID, callID, toolCall(callID));
     }
   }
 
@@ -436,6 +482,21 @@ describe("paintsTheSame reads every field the card's update reads", () => {
     ).toBe(false);
   });
 
+  it("is false when only the refusing hook differs, since the card names it", () => {
+    expect(
+      paintsTheSame(
+        { ...toolCall("c1"), hook_refusal: { hook: "a" } },
+        { ...toolCall("c1"), hook_refusal: { hook: "b" } },
+      ),
+    ).toBe(false);
+  });
+
+  it("is false when only the preview marks differ, since a reveal reads them", () => {
+    expect(paintsTheSame(toolCall("c1"), toolCall("c1", { has_full: true, output_bytes: 9 }))).toBe(
+      false,
+    );
+  });
+
   it("is false when only the card title differs, since the card draws it", () => {
     expect(
       paintsTheSame(
@@ -471,6 +532,15 @@ describe("paintsTheSame reads every field the card's update reads", () => {
       source: "permissions.yaml",
     };
     expect(paintsTheSame(toolCall("c1"), toolCall("c1", { denial }))).toBe(false);
+  });
+
+  it("is false when only the hook refusal differs", () => {
+    expect(
+      paintsTheSame(toolCall("c1"), {
+        ...toolCall("c1"),
+        hook_refusal: { hook: "destructive-guard [git-commit]" },
+      }),
+    ).toBe(false);
   });
 
   it("is false when only the stop differs, since the card's state word reads it", () => {

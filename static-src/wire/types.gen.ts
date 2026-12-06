@@ -30,11 +30,11 @@ export type DenialBasis = "unparseable" | "cedar-unavailable" | "not-loaded" | "
 
 export type EngineState = "starting" | "ready" | "restarting" | "down";
 
-export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended";
+export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "tool_ran" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended";
 
-export type ErrorCode = "recovery_failed" | "bridge_start_failed" | "prompt_failed" | "agent_not_found" | "agent_config_error" | "rate_limit" | "switch_failed" | "compaction_failed" | "mode_not_applied" | "supervised_not_applied" | "memory_not_loaded" | "model_not_served" | "auth_token_unavailable" | "tangent_merge_failed";
+export type ErrorCode = "recovery_failed" | "bridge_start_failed" | "prompt_failed" | "agent_not_found" | "agent_config_error" | "rate_limit" | "switch_failed" | "compaction_failed" | "mode_not_applied" | "supervised_not_applied" | "memory_not_loaded" | "model_not_served" | "auth_token_unavailable" | "tangent_merge_failed" | "effort_default_not_saved";
 
-export type FailureKind = "context_limit" | "model_call_limit" | "empty_answer" | "sign_in" | "sign_in_unreachable" | "api_key_refused";
+export type FailureKind = "context_limit" | "model_call_limit" | "empty_answer" | "sign_in" | "sign_in_unreachable" | "api_key_refused" | "prompt_blocked";
 
 export type FieldOp = "is" | "one_of" | "contains" | "starts_with" | "matches" | "above" | "below" | "is_set";
 
@@ -64,7 +64,7 @@ export type MCPPrewarmState = "installing" | "done" | "failed";
 
 export type ModeSwitchSource = "user" | "agent";
 
-export type ModelSwitchReason = "unavailable" | "repinned";
+export type ModelSwitchReason = "unavailable" | "repinned" | "default_unavailable";
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -122,7 +122,7 @@ export type RunStepEndRefusal = "step_not_paused" | "step_unnamed";
 
 export type RunStepEndStatus = "completed" | "failed";
 
-export type RunStepMessageRefusal = "not_started" | "finished" | "run_paused" | "busy" | "waits_on_run" | "full";
+export type RunStepMessageRefusal = "not_started" | "finished" | "run_paused" | "busy" | "waits_on_run" | "full" | "hook_blocked";
 
 export type RunStepMessageVerb = "steer" | "answer" | "prompt";
 
@@ -140,7 +140,7 @@ export type SendNowKind = "stop" | "now";
 
 export type SendVerb = "prompt" | "steer" | "queue";
 
-export type SettledBy = "user" | "unattended" | "moot" | "ended";
+export type SettledBy = "user" | "unattended" | "moot" | "ended" | "steer";
 
 export type ShowRefusalCode = "too_large" | "binary" | "not_utf8";
 
@@ -498,9 +498,9 @@ export interface ByLeaf {
 }
 
 /**
- * Caller marks a message a program sent through marotte's API, a Bot's rule sent, or marotte sent on its own, rather
- * than one the user typed in its page; a message with no Caller is the user's own. Label is the name the sender gave
- * itself, "" when it gave none.
+ * Caller marks a message a program sent through marotte's API, a Bot's rule sent, or marotte sent on its own. No Caller
+ * means none of these senders was recorded; whether the user typed the message is QueuedPrompt.Typed's record. Label
+ * is the name the sender gave itself, "" when it gave none.
  */
 export interface Caller {
   kind?: string;
@@ -768,8 +768,8 @@ export interface CommitChecks {
 
 /**
  * ConfigStanding is one non-active item of the workspace's composed configuration. Key is the Docs row's Path for a
- * file-backed item (steering, agent, workflow) and the server name for an MCP server; an item with neither has no
- * row to join. Kind is kiro-cli's reason (`displaced`, `disabled`), kept as it came.
+ * file-backed item (steering, skill, agent, workflow) and the server name for an MCP server; an item with neither
+ * has no row to join. Kind is kiro-cli's reason (`displaced`, `disabled`), kept as it came.
  */
 export interface ConfigStanding {
   type: string;
@@ -783,10 +783,11 @@ export interface ConfigStanding {
 
 /**
  * ConfigStandingResponse is GET /api/config/standing's answer. LoadErrors is keyed by the Docs row's Path, and is
- * shown whether or not the row also has a standing.
+ * shown whether or not the row also has a standing. Loaded is absent until a workspace read has decoded.
  */
 export interface ConfigStandingResponse {
   load_errors: { [key: string]: AgentLoadError };
+  loaded?: LoadedFiles;
   standing: ConfigStanding[];
 }
 
@@ -815,6 +816,11 @@ export interface ConfigTemplateResponse {
   modes: SessionMode[];
   models: SessionModel[];
   output_styles: OutputStyle[];
+  /**
+   * ModelsAllHidden marks an empty Models as the answer: the account was advertised models and the picker hides
+   * every one. Otherwise an empty Models is a catalog not known yet, which never replaces a landed one.
+   */
+  models_all_hidden?: boolean;
 }
 
 /**
@@ -936,6 +942,24 @@ export interface ContextCategory {
 }
 
 /**
+ * ContextFileEntry is one of a session's context files: the path as it was added, whether it is a file or a
+ * directory, and whether it resolves now (an unmatched entry was added by force).
+ */
+export interface ContextFileEntry {
+  path: string;
+  category: string;
+  matched: boolean;
+}
+
+/** ContextFileLine is one edit's outcome: KAS's message, or marotte's reason for a path it did not send. */
+export interface ContextFileLine {
+  /** Path is the resolved path the line is about; empty for show and clear. */
+  path?: string;
+  message: string;
+  success: boolean;
+}
+
+/**
  * ContextItem is one member of a category: a steering document, a tool, an MCP server, an
  * attached file. URI is set only for a file: link; Inclusion is KAS's open vocabulary (always,
  * fileMatch, auto, …).
@@ -994,9 +1018,10 @@ export interface DeviceFlowResponse {
 }
 
 /**
- * DeviceMemory is the Memory choice kiro-cli keeps for the signed-in account on this machine (its memoryMode and
- * memoryReflection rows at user-local), reduced as kiro-cli's terminal UI reduces them: Mode is "off", "read_only",
- * "read_write" or "learn", and Lock is set while a layer locks either row.
+ * DeviceMemory is marotte's presentation of the Memory rows kiro-cli keeps for the signed-in account on this machine
+ * (memoryMode and memoryReflection at user-local): Mode is "off", "read_only", "read_write" (reflection off) or
+ * "learn" (read_write with reflection on), and Lock is set while a layer locks either row. kiro-cli's terminal UI
+ * offers fewer choices over the same two rows.
  */
 export interface DeviceMemory {
   lock: SettingLock | null;
@@ -1015,6 +1040,13 @@ export interface DraftChangedPayload {
   attachments?: string[];
 }
 
+/** EditContextResult is the edit_context reply: one line per path, or one for show and clear, in the order sent. */
+export interface EditContextResult {
+  lines: ContextFileLine[];
+  /** Entries are the session's context files, filled by a show that succeeded. */
+  entries?: ContextFileEntry[];
+}
+
 /**
  * EffectiveSettings is what GET /api/settings answers: every marotte-owned preference the client
  * renders, resolved against config.json rather than echoed from it. The PATCH body is its partial.
@@ -1024,12 +1056,11 @@ export interface DraftChangedPayload {
  */
 export interface EffectiveSettings {
   /**
-   * LastEffortByModel maps a model id to the reasoning-effort level last picked
-   * under it, so the seed applies to a chat running THAT model and to no other.
-   * One level for the whole app cannot express that: a pick on any chat retracts
-   * every other model's remembered level (settings.KeyLastEffortByModel).
+   * EffortDefaults is kiro-cli's saved effort level per model id (chat.modelDefaults, workspace
+   * file over global), the level a chat first opening on that model starts at. Read-only here: a
+   * landed effort pick saves it through `kiro-cli settings`, as kiro-cli's own model picker does.
    */
-  last_effort_by_model: { [key: string]: string };
+  effort_defaults: { [key: string]: string };
   /**
    * KiroDefaults is what an UNSET three-state setting resolves to in kiro-cli, keyed by the
    * marotte setting key; a key is absent while that is unknown, and never present for a key the
@@ -1052,11 +1083,6 @@ export interface EffectiveSettings {
    * server says nothing.
    */
   theme: string;
-  /**
-   * LastModel and LastEffortByModel are what a NEW chat opens on. Both are pure
-   * memory: the value in force for an existing chat lives on that chat's record.
-   */
-  last_model: string;
   /**
    * LastMergeMethod is the PR merge method picked last, in the forge's own
    * spelling, the merge dialog's default where the repository offers it. Empty
@@ -1361,6 +1387,13 @@ export interface EngineBusyTurn {
 export interface EngineExit {
   at: string;
   reason: string;
+  /** Exit is the kiro-cli process's own status, "exit_code=N" or "signal=NAME"; "" when unknown. */
+  exit?: string;
+  /**
+   * Cause is what kiro-cli's last stderr lines prove ended it: no_space, task_limit, js_heap_oom or
+   * relay_write_timeout; "" when they prove none.
+   */
+  cause?: string;
 }
 
 /** EngineRestart is whether a restart is pending and what it would apply. */
@@ -1382,6 +1415,8 @@ export interface EngineStatus {
   busy: EngineBusy;
   restart: EngineRestart;
   version: EngineStatusVersion;
+  /** Unavailable: marotte found no kiro-cli and has no install to wait for, so State stays down and nothing restarts. */
+  unavailable: boolean;
 }
 
 /**
@@ -1570,11 +1605,18 @@ export interface EntryPrompt {
   label?: string;
   attachments?: Attachment[];
   resends?: string[];
+  /** Parts carries the prompt row's QueuedPrompt.Parts. */
+  parts?: PromptPart[];
   /**
    * Instruction is set on the prompt of a replayed step session's first turn: the
    * workflow's own instruction to the step, which nobody sent as a message.
    */
   instruction?: boolean;
+  /**
+   * Typed carries the prompt row's QueuedPrompt.Typed, which owns the rule; a prompt without it, a replay's or one
+   * recorded before the field, is not the reader's.
+   */
+  typed?: boolean;
 }
 
 /**
@@ -1652,6 +1694,8 @@ export interface EntrySteer {
   step_path?: string;
   chat?: string;
   resends?: string[];
+  /** Parts are the rows a steer read as one batch carried, in order, which recall offers one by one instead of Text. */
+  parts?: PromptPart[];
   produced_ts?: number;
   read_ts?: number;
   /**
@@ -1659,6 +1703,8 @@ export interface EntrySteer {
    * or dropped; State stays absent, since which is not known.
    */
   cleared?: boolean;
+  /** Typed is set on a user-origin steer whose every row carried QueuedPrompt.Typed, which owns the rule. */
+  typed?: boolean;
 }
 
 /**
@@ -1735,6 +1781,7 @@ export interface EntryToolCall {
   output?: string;
   card_title?: string;
   tool_name?: string;
+  tool_id?: string;
   agent_subtask_id?: string;
   workflow_id?: string;
   terminal_id?: string;
@@ -1757,8 +1804,17 @@ export interface EntryToolCall {
   output_bytes?: number;
   has_full?: boolean;
   declined?: boolean;
+  printed?: boolean;
   /** ClassifierApproved, ClassifierNote, CardTitle and Loaded are ToolCall's. */
   classifier_approved?: boolean;
+}
+
+/**
+ * EntryToolRan records that a frame showed its call reach TerminalID, so no hook refused the call; it draws nothing
+ * and is filed at most once per (turn, call) (Settlement.Settle).
+ */
+export interface EntryToolRan {
+  terminal_id: string;
 }
 
 /**
@@ -1774,6 +1830,8 @@ export interface EntryToolResult {
   interaction?: ToolInteraction;
   /** Job is ToolCall's. A result whose job has no End sealed the call while the job ran on. */
   job?: BackgroundJob;
+  /** HookRefusal is set on a call a hook refused, recorded when the result is filed. */
+  hook_refusal?: HookRefusal;
   /**
    * Truncated is what the STORE dropped to bound this result on disk, nil when it
    * fit; OutputBytes and HasFull mark the served PREVIEW, as on EntryToolCall.
@@ -1805,8 +1863,15 @@ export interface EntryToolResult {
   output_bytes?: number;
   has_full?: boolean;
   declined?: boolean;
+  /** Printed is ToolCall's. */
+  printed?: boolean;
   /** ClassifierApproved and ClassifierNote are ToolCall's. */
   classifier_approved?: boolean;
+  /**
+   * Provisional marks a close's aborted result for a call still in flight (ClosedResult), which the engine's own
+   * result for the call replaces (Settlement).
+   */
+  provisional?: boolean;
 }
 
 /**
@@ -2172,13 +2237,13 @@ export interface GovernanceFeatures {
   autonomous_agents: boolean;
 }
 
-/** GovernanceLock is one setting an administrator pins. */
+/** GovernanceLock is one setting someone other than the user pins. */
 export interface GovernanceLock {
-  /** Source is LockSourceOrganization or LockSourceAdministrator. */
+  /** Source is LockSourceOrganization, LockSourceAdministrator or LockSourceEnvironment. */
   source: string;
   /** Reason is the sentence the locked control shows. */
   reason: string;
-  /** Value is the value the administrator requires. */
+  /** Value is the value the lock requires. */
   value: boolean;
 }
 
@@ -2265,6 +2330,16 @@ export interface Hit {
   segments: SegmentKind[];
   /** Turn is the 1-based session-absolute ordinal (turn_open's n), for marking the rail beyond the window. */
   turn: number;
+}
+
+/**
+ * HookRefusal is a tool call a hook refused, read off kiro-cli's intercept text: the wire names no hook
+ * (kirodotdev/Kiro#11369, #12284), so Hook is what the hook's own message says it is. The refusal's full text is
+ * the call's own output, which the card shows as it shows any output.
+ */
+export interface HookRefusal {
+  /** Hook names the refusing hook from its message's first line, empty when the hook gave no reason. */
+  hook?: string;
 }
 
 /**
@@ -2498,6 +2573,27 @@ export interface KiroDoc {
   /** Trigger and Action carry a hook row (hooks are JSON, not markdown). */
   trigger?: string;
   action?: string;
+  /**
+   * HookFile and HookIndex name a hook row's hook as GET /api/hooks does: the hook file's
+   * workspace-relative path and the hook's place in its hooks array, which KAS's hook id
+   * carries as `#hook-<index>`. Absent HookIndex is 0.
+   */
+  hook_file?: string;
+  /**
+   * HookEntry is the hook entry's steering.HookDefinition.ID identity, which GET /api/hooks sends as
+   * entry and a toggle presents.
+   */
+  hook_entry?: string;
+  /**
+   * KASRefusal is a skill or agent row's refusal code (the refusal* constants): the kiro-cli load rule its bytes
+   * break, a hint the client shows only once kiro-cli's own read left the file unloaded.
+   */
+  kas_refusal?: string;
+  /**
+   * ModifiedAt is a skill or agent row's file mtime (a manifest-less skill's directory), absent when unknown. The
+   * client judges a row against a kiro-cli read only when the file predates that read.
+   */
+  modified_at?: string;
   tools?: string[];
   steering_override?: boolean;
   /**
@@ -2510,6 +2606,7 @@ export interface KiroDoc {
    * reached through a symlink, where the delete route would unlink the link's TARGET.
    */
   delete_protected?: boolean;
+  hook_index?: number;
 }
 
 /**
@@ -2607,6 +2704,17 @@ export interface LiveRunsResponse {
   runs: LiveRun[];
 }
 
+/**
+ * LoadedFiles is which skill and agent files kiro-cli loaded at its last workspace read. Keys are Docs row Paths;
+ * Scope is the doc key of the .kiro tree the read asked about, so a row under Scope missing from Keys was not
+ * loaded. ReadAt is when the read was issued: a file written after it is not yet judged.
+ */
+export interface LoadedFiles {
+  read_at: string;
+  scope: string;
+  keys: string[];
+}
+
 /** LoadedResource is one resource a load call loaded. */
 export interface LoadedResource {
   /**
@@ -2619,6 +2727,21 @@ export interface LoadedResource {
   name: string;
   /** Server is an mcp resource's server, else empty. */
   server: string;
+}
+
+/** LocalWork is GET /api/git/local-work's reply. */
+export interface LocalWork {
+  /** Token names this inventory; POST /api/git/remove presents it. */
+  token: string;
+  /** IgnoredNames is up to maxNamedPaths of the ignored paths, for the confirm to name. */
+  ignored_names?: string[];
+  /** Uncommitted counts the changed paths, staged or not. */
+  uncommitted: number;
+  stashes: number;
+  /** Unpushed counts the commits a local ref or HEAD holds that no remote-tracking ref does. */
+  unpushed: number;
+  /** Ignored counts the paths the ignore rules cover, a collapsed folder as one. */
+  ignored: number;
 }
 
 /**
@@ -3391,6 +3514,13 @@ export interface ProbeResult {
   forge?: ConfiguredForge;
 }
 
+/** PromptPart is one steer a carrier prompt or a batch steer joined: its row's message id, words and QueuedPrompt.Typed. */
+export interface PromptPart {
+  id: string;
+  text: string;
+  typed?: boolean;
+}
+
 /**
  * QueuedPrompt is the message a row or retry entry of Chat.Run sends. A row with Resends is CARRIED: an
  * earlier version's shutdown wrote it from unread steers, and it stays held. Label is the row's
@@ -3405,6 +3535,16 @@ export interface QueuedPrompt {
   model?: string;
   attachments?: Attachment[];
   resends?: string[];
+  /**
+   * Parts are the steers a prompt carrying unread steers joined, in order: each one's id, words and typed record,
+   * which recall offers one by one instead of the joined text.
+   */
+  parts?: PromptPart[];
+  /**
+   * Typed is the reader-origin record: the command door sets it from the composer field with no caller and no label
+   * (typedAt); a carrier is typed only when every part is. Recorded origin, not authentication.
+   */
+  typed?: boolean;
 }
 
 /**
@@ -4303,6 +4443,11 @@ export interface RunStepEnd {
 /** RunStepEndRequest is POST /api/runs/{id}/steps/{path}/end's body: end the paused step at that node path. */
 export interface RunStepEndRequest {
   status: RunStepEndStatus;
+  /**
+   * Reason is the person's words on a failed end, at most 500 UTF-16 code units (RunStepEndReasonMax); the route
+   * refuses one on a completed end, whose reason KAS would drop.
+   */
+  reason?: string;
 }
 
 /**
@@ -4421,8 +4566,9 @@ export interface RunWait {
 
 /**
  * RunsHealthResponse is GET /api/runs/health's reply: how each leased run of one chat, or of every chat, stands, from
- * what marotte holds. ChatID and ChatName name the chat read, empty for all=1. Lines has one line per run that is
- * not healthy, in a wake's words, then the ended runs' lines a wake still owes.
+ * what marotte holds. ChatID and ChatName name the chat read, empty for all=1. Lines has one line per run that
+ * needs attention (a throttled run marotte still resumes has none), in a wake's words, then the ended runs' lines a
+ * wake still owes.
  */
 export interface RunsHealthResponse {
   /** Subject is the `runs` digest stamp with the hub epoch, paired with the set under the lease store's lock. */
@@ -4962,7 +5108,7 @@ export interface StatusSnapshotPayload {
  * reconnect.
  */
 export interface SteerQueuedPayload {
-  /** Caller is set on a row an API caller sent (on a batch, only when no row is the user's: SharedCaller). */
+  /** Caller is set on a row an API caller sent (on a batch, only when every row has a recorded caller: SharedCaller). */
   caller?: Caller;
   steer_id: string;
   text: string;
@@ -4991,6 +5137,8 @@ export interface SteerQueuedPayload {
    * prompt that has opened carries it into its turn, or KAS may re-inject it after a load.
    */
   awaits_prompt?: boolean;
+  /** Typed is set when every row the frame carries was recorded as typed (QueuedPrompt.Typed). */
+  typed?: boolean;
 }
 
 /** SteeringIssue is one configuration problem KAS found in a steering document. */
@@ -5278,6 +5426,8 @@ export interface ToolCall {
    * could name one the transcript distinguishes, else empty. Fixed at the create frame.
    */
   tool_name?: string;
+  /** ToolID is the tool id the engine stamped on the create (`_meta.kiro.toolId`), whatever the transcript draws. */
+  tool_id?: string;
   /**
    * AgentSubtaskID is _meta.kiro.agentSubtaskId on a subagent's tool_call; it links
    * the card to its nested deltas, which carry the same id.
@@ -5339,6 +5489,8 @@ export interface ToolCall {
   interaction?: ToolInteraction;
   /** Job is set once kiro-cli moved the call into a background job; one-way. */
   job?: BackgroundJob;
+  /** HookRefusal is the result's: a hook refused this call. */
+  hook_refusal?: HookRefusal;
   /** Truncated is what the STORE dropped to bound this call on disk, nil when it fit. */
   truncated?: ToolTruncation;
   input?: unknown;
@@ -5374,6 +5526,11 @@ export interface ToolCall {
    * The reason is the tool's own Output.
    */
   declined?: boolean;
+  /**
+   * Printed says Output held more than whitespace before a bound cut it, so a hook whose one word the cut dropped
+   * still reads as one that printed. Set only with a cut; one-way.
+   */
+  printed?: boolean;
   /**
    * ClassifierApproved is _meta.kiro.trustClassifierApproved: Kiro's safety check let the call
    * run with no ask. One-way.
@@ -5518,8 +5675,9 @@ export interface ToolInfo {
 /**
  * ToolInteraction is how a tool call's ask was answered, from KAS's interaction_resolved.
  * Type is `tool_approval` or `user_input`; Outcome is `selected`, `answered` or
- * `dismissed`. Choice is the chosen option's KIND for an approval (`allow_once`, …) and
- * the answer text for a question; empty when the outcome carries none.
+ * `dismissed`, which also records a question closed with a not-an-answer text
+ * (IsUserInputNonAnswer). Choice is the chosen option's KIND for an approval (`allow_once`, …)
+ * and the answer text for a question; empty when the outcome carries none.
  */
 export interface ToolInteraction {
   type: string;
@@ -5704,12 +5862,12 @@ export interface TurnOpenedPayload {
 
 /** Usage is a chat's last-known context and billing snapshot. */
 export interface Usage {
+  /** ContextPct is nil until the first reading, and again after a model switch. */
+  context_pct?: number;
   metering_items?: MeteringItem[];
-  context_pct: number;
   context_size: number;
   credits: number;
   last_turn_ms: number;
-  has_real_data: boolean;
 }
 
 /**

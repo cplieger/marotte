@@ -26,15 +26,7 @@ func decideUnattended(chatID marotte.ChatID, params json.RawMessage, approve, de
 			"chat_id", chatID, "tool", name.tool, "subject", name.subject)
 		approve = false
 	}
-	// Cancelled only when no reject is offered. KAS keeps a plan approval's note and hands it to the steps of the
-	// creator's next approved plan as the user's correction, so the floor's machine text goes on no plan.
-	a.outcome = marotte.PermissionOutcomeCancelled()
-	if opt := optionIDByKind(params, optionKindRejectOnce); opt != "" {
-		a.outcome = marotte.PermissionOutcomeWithRejectionReason(opt, note)
-		if planApprovalAsk(params) {
-			a.outcome = marotte.PermissionOutcomeSelected(opt)
-		}
-	}
+	a.outcome = refusalOutcome(optionIDByKind(params, optionKindRejectOnce), planApprovalAsk(params), note)
 	if !approve {
 		return a
 	}
@@ -47,4 +39,25 @@ func decideUnattended(chatID marotte.ChatID, params json.RawMessage, approve, de
 	}
 	a.outcome, a.verb = marotte.PermissionOutcomeSelected(opt), outcomeApproved
 	return a
+}
+
+// refusedAskNext ends both floors' deny notes: what the agent does after an automatic refusal.
+const refusedAskNext = "Do not reach the refused effect by another route. If the task needs it, " +
+	"name the exact step a person would run; then find another allowed way and continue."
+
+// steerRejectionReason is the deny note on a permission a person's steer superseded.
+const steerRejectionReason = "The user sent a message instead of answering this approval. " +
+	"Their message follows as the next user message; read it before you continue."
+
+// refusalOutcome refuses a permission on its advertised one-shot reject, rejectOnceID, with note; cancelled only
+// when no reject is offered. KAS keeps a plan approval's note and hands it to the steps of the creator's next
+// approved plan as the user's correction, so a plan approval is refused with no note.
+func refusalOutcome(rejectOnceID string, plan bool, note string) *marotte.PermissionOutcome {
+	switch {
+	case rejectOnceID == "":
+		return marotte.PermissionOutcomeCancelled()
+	case plan:
+		return marotte.PermissionOutcomeSelected(rejectOnceID)
+	}
+	return marotte.PermissionOutcomeWithRejectionReason(rejectOnceID, note)
 }

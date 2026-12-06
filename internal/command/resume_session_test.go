@@ -23,10 +23,6 @@ type storeDeps struct {
 // through a chatStore() getter: Roles holds the interface directly now, so a
 // double that only overrode the getter left benchDeps' no-op methods winning and
 // silently stored nothing.
-func (d *storeDeps) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
-	return d.store.Get(ctx, id)
-}
-
 func (d *storeDeps) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
 	return d.store.Lookup(ctx, id)
 }
@@ -47,7 +43,7 @@ func (d *storeDeps) PromptAttachmentPaths(ctx context.Context, id marotte.ChatID
 	return d.store.PromptAttachmentPaths(ctx, id, watermark)
 }
 
-func (d *storeDeps) TurnCount(ctx context.Context, id marotte.ChatID) (uint64, bool) {
+func (d *storeDeps) TurnCount(ctx context.Context, id marotte.ChatID) (uint64, bool, error) {
 	return d.store.TurnCount(ctx, id)
 }
 
@@ -59,11 +55,11 @@ func (d *storeDeps) SetAttachments(ctx context.Context, id marotte.ChatID, paths
 	return d.store.SetAttachments(ctx, id, paths)
 }
 
-func (d *storeDeps) List(ctx context.Context) []marotte.ChatHeader {
+func (d *storeDeps) List(ctx context.Context) ([]marotte.ChatHeader, error) {
 	if l, ok := d.store.(headerLister); ok {
 		return l.List(ctx)
 	}
-	return nil
+	return nil, nil
 }
 
 func (d *storeDeps) Delete(ctx context.Context, id marotte.ChatID) ([]string, error) {
@@ -102,7 +98,7 @@ func TestCmdResumeSession_BindsTheSession(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 	}
-	c, ok := store.Get(ctx, "c1")
+	c, ok, _ := store.Lookup(ctx, "c1")
 	if !ok {
 		t.Fatal("chat was not created")
 	}
@@ -139,7 +135,7 @@ func TestCmdResumeSession_RefusesToRebindAnExistingChat(t *testing.T) {
 
 	_, _ = cmdResumeSession(ctx, newTestMembership(t, host), nil, resumeReq(t, "c1", "sess_other", "Hijack"))
 
-	c, _ := store.Get(ctx, "c1")
+	c, _, _ := store.Lookup(ctx, "c1")
 	if c.ACPSessionID != "sess_original" {
 		t.Errorf("acp_session_id = %q, want sess_original — an existing chat was rebound",
 			c.ACPSessionID)
@@ -170,7 +166,7 @@ func TestCmdResumeSession_RejectsPathUnsafeIDs(t *testing.T) {
 			if statusOf(err) != http.StatusBadRequest {
 				t.Errorf("status = %d for session id %q, want 400", statusOf(err), sid)
 			}
-			if _, ok := store.Get(t.Context(), "c1"); ok {
+			if _, ok, _ := store.Lookup(t.Context(), "c1"); ok {
 				t.Errorf("a chat was created for invalid session id %q", sid)
 			}
 		})
@@ -192,7 +188,7 @@ func TestCmdResumeSession_NameLengthCap(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CmdResumeSession with a %d-byte name = %v, want it accepted", len(atCap), err)
 		}
-		c, ok := store.Get(t.Context(), "c1")
+		c, ok, _ := store.Lookup(t.Context(), "c1")
 		if !ok {
 			t.Fatal("no chat was created for an accepted name")
 		}
@@ -210,7 +206,7 @@ func TestCmdResumeSession_NameLengthCap(t *testing.T) {
 		if statusOf(err) != http.StatusBadRequest {
 			t.Errorf("status = %d for a %d-byte name, want 400", statusOf(err), len(overCap))
 		}
-		if _, ok := store.Get(t.Context(), "c1"); ok {
+		if _, ok, _ := store.Lookup(t.Context(), "c1"); ok {
 			t.Error("a chat was created for an over-long name")
 		}
 	})
@@ -250,7 +246,7 @@ func TestCmdResumeSession_ResumesOnlyAListedConversation(t *testing.T) {
 			if statusOf(err) != tc.want {
 				t.Fatalf("status = %d, want %d (%s)", statusOf(err), tc.want, errText(err))
 			}
-			if _, created := store.Get(t.Context(), "c1"); created != (tc.want == http.StatusOK) {
+			if _, created, _ := store.Lookup(t.Context(), "c1"); created != (tc.want == http.StatusOK) {
 				t.Errorf("chat created = %v, want it only for a resumable session", created)
 			}
 		})

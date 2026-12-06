@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -178,9 +177,10 @@ type runRequest struct {
 	verb string
 	// node is a finish's repeat node.
 	node string
-	// path is an end's step, one workflow.PathKey, and status the status the end writes.
+	// path is an end's step, one workflow.PathKey, status the status the end writes, and reason its words.
 	path   string
 	status string
+	reason string
 	// chatID is a heal's launching chat, "" when unknown.
 	chatID marotte.ChatID
 	want   runWant
@@ -343,13 +343,13 @@ func transitionRefusal(workflowID string, req *runRequest, r *pauseRead) error {
 
 // pauseRead is one read of a run, classified, and its tree as workflow.DecodeInspect reads it.
 type pauseRead struct {
-	err  error
-	res  inspectRunState
-	tree workflow.Inspect
+	err error
+	res inspectRunState
 	// transientCode is the first asking step's error class of a seenThrottledAsk read, and throttled the asking
 	// steps' paths; both are kept when seenAutoStopped overrides it.
 	transientCode string
 	throttled     []string
+	tree          workflow.Inspect
 	seen          runSeen
 }
 
@@ -481,7 +481,7 @@ func (rs *Runs) finishAsked(ctx context.Context, workflowID string, req *runRequ
 	if err != nil {
 		return err
 	}
-	return rs.updateNodeStatus(ctx, host, workflowID, req.node, runStepCompleted)
+	return rs.updateNodeStatus(ctx, host, workflowID, req.node, runStepCompleted, "")
 }
 
 // holdPause writes the gate's reasoned pause of a running run, whose reason KAS keeps as the run's stopReason;
@@ -570,7 +570,7 @@ func (rs *Runs) healSpent(
 		slog.Warn("a run keeps pausing for a cause nobody chose; marotte stopped resuming it, so it waits for a resume by hand",
 			"workflow_id", workflowID, "chat_id", req.chatID, "attempts", attempts)
 	}
-	throttled := throttledPause(r.res.State.PauseDetail) || strings.Contains(strings.ToLower(r.transientCode), "throttl")
+	throttled := throttledPause(r.res.State.PauseDetail) || workflow.ThrottleCode(r.transientCode)
 	if err := rs.stopAutoResume(ctx, workflowID, throttled); err != nil {
 		// On a failed write the store keeps the stamp in memory, so only a restart loses it. With no lease, the spent
 		// budget alone stops this process's resumes.

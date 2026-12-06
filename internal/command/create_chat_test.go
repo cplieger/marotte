@@ -47,7 +47,11 @@ func chatIDOfResponse(t *testing.T, body any) marotte.ChatID {
 func storedIDs(t *testing.T, store *testsupport.InMemoryChatStore) []marotte.ChatID {
 	t.Helper()
 	var out []marotte.ChatID
-	for _, h := range store.List(t.Context()) {
+	headers, err := store.List(t.Context())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	for _, h := range headers {
 		out = append(out, marotte.ChatID(h.ID))
 	}
 	return out
@@ -67,7 +71,7 @@ func TestCmdCreateChat_MintsAndReturns(t *testing.T) {
 	if !strings.HasPrefix(string(id), "c-") || !ids.ValidChatID(string(id)) {
 		t.Errorf("returned id %q is not a valid minted chat id", id)
 	}
-	c, ok := store.Get(t.Context(), id)
+	c, ok, _ := store.Lookup(t.Context(), id)
 	if !ok {
 		t.Fatalf("the returned chat %q is not in the store", id)
 	}
@@ -163,7 +167,7 @@ func TestCmdCreateChat_AcceptsAnExplicitID(t *testing.T) {
 	if got := chatIDOfResponse(t, body); got != "c-chosen" {
 		t.Errorf("returned %q, want the id the envelope named", got)
 	}
-	if _, ok := store.Get(t.Context(), "c-chosen"); !ok {
+	if _, ok, _ := store.Lookup(t.Context(), "c-chosen"); !ok {
 		t.Error("the chat was not created under the id the envelope named")
 	}
 }
@@ -277,4 +281,37 @@ func TestCreateLedger_ExpiresAndBounds(t *testing.T) {
 			t.Errorf("ledger recorded %d entries for an empty op, want 0", n)
 		}
 	})
+}
+
+// A create naming no model opens on kiro-cli's saved default; one naming a model keeps it.
+func TestCmdCreateChat_SeedsKiroDefaultModel(t *testing.T) {
+	cases := map[string]struct {
+		named, want string
+	}{
+		"no model names the default": {want: "claude-default"},
+		"a named model is kept":      {named: "model-a-5", want: "model-a-5"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			store := testsupport.NewInMemoryChatStore()
+			host := newTestHost(t, store)
+			mem := newMembership(&membershipDeps{
+				Teardown: &recordingTeardown{}, Chats: withKeep(host), Sessions: claimsOf(host), Runs: &fakeRunOwner{},
+				DefaultModel: func() string { return "claude-default" },
+			})
+
+			body, err := cmdCreateChat(t.Context(), mem,
+				createReq(t, "", marotte.CreateChatCommand{OpID: "op-seed", Model: tc.named}))
+			if statusOf(err) != http.StatusOK {
+				t.Fatalf("status = %d, want 200 (%s)", statusOf(err), errText(err))
+			}
+			c, ok, _ := store.Lookup(t.Context(), chatIDOfResponse(t, body))
+			if !ok {
+				t.Fatal("the created chat is not in the store")
+			}
+			if c.Model != tc.want {
+				t.Errorf("stored model = %q, want %q", c.Model, tc.want)
+			}
+		})
+	}
 }

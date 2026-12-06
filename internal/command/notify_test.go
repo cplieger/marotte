@@ -29,7 +29,7 @@ func notifyWith(t *testing.T, f *callerFixture, opts NotifyOptions) string {
 // composerKept fails t unless c1's draft and staged file are the fixture's.
 func composerKept(t *testing.T, f *callerFixture) {
 	t.Helper()
-	c, _ := f.store.Get(t.Context(), "c1")
+	c, _, _ := f.store.Lookup(t.Context(), "c1")
 	if c.Draft != "half a thought" || !slices.Equal(c.Attachments, []string{"notes.md"}) {
 		t.Errorf("composer = draft %q, files %v; want the user's draft and staged file kept", c.Draft, c.Attachments)
 	}

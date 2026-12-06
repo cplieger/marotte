@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -463,6 +464,16 @@ func (fakeKiroDefaults) ModelFallbacks() []marotte.ModelFallback { return []maro
 
 func (fakeKiroDefaults) DeviceMemory() *marotte.DeviceMemory { return nil }
 
+func (fakeKiroDefaults) EffortDefaults() map[string]string { return map[string]string{} }
+
+// withEffortDefaults is a kiro-cli whose chat.modelDefaults saves these levels.
+type withEffortDefaults struct {
+	fakeKiroDefaults
+	levels map[string]string
+}
+
+func (f withEffortDefaults) EffortDefaults() map[string]string { return f.levels }
+
 // withFallbacks is a kiro-cli that reported a view stating these model fallbacks.
 type withFallbacks struct {
 	fakeKiroDefaults
@@ -542,6 +553,48 @@ func TestSettingsGet_ModelFallbacksAreTheEngines(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"model_fallbacks":[]`) {
 		t.Errorf("GET /api/settings with no reader = %s, want model_fallbacks as an empty list", rec.Body.String())
 	}
+}
+
+func TestSettingsGet_ReportsEffortDefaults(t *testing.T) {
+	levels := map[string]string{"model-a": "high", "model-b": "low"}
+	t.Run("the answer is kiro-cli's", func(t *testing.T) {
+		got := getEffectiveWith(t, seedConfig(t, `{}`), withEffortDefaults{levels: levels}).EffortDefaults
+		if !maps.Equal(got, levels) {
+			t.Errorf("effort_defaults = %v, want kiro-cli's %v", got, levels)
+		}
+	})
+	t.Run("a stored key never reaches it", func(t *testing.T) {
+		stored := `{"effort_defaults":{"model-a":"max"},"last_effort_by_model":{"model-c":"max"}}`
+		got := getEffectiveWith(t, seedConfig(t, stored), withEffortDefaults{levels: levels}).EffortDefaults
+		if !maps.Equal(got, levels) {
+			t.Errorf("effort_defaults = %v, want kiro-cli's %v whatever config.json holds", got, levels)
+		}
+	})
+	t.Run("a PATCHed key never reaches it", func(t *testing.T) {
+		dir := seedConfig(t, `{}`)
+		s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: dir}
+		req := httptest.NewRequest(http.MethodPatch, "/api/settings",
+			bytes.NewReader([]byte(`{"effort_defaults":{"model-a":"max"},"last_effort_by_model":{"model-a":"max"}}`)))
+		rec := httptest.NewRecorder()
+		s.handleSettingsWrite(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("PATCH = %d, want 400 (neither is a marotte setting): %s", rec.Code, rec.Body.String())
+		}
+		got := getEffectiveWith(t, dir, withEffortDefaults{levels: levels}).EffortDefaults
+		if !maps.Equal(got, levels) {
+			t.Errorf("effort_defaults after a PATCH = %v, want kiro-cli's %v", got, levels)
+		}
+	})
+	t.Run("no reader answers an empty object", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		handleSettingsGet(rec, settings.AgentDirs{Config: t.TempDir()}, nil)
+		if !strings.Contains(rec.Body.String(), `"effort_defaults":{}`) {
+			t.Errorf("GET /api/settings = %s, want effort_defaults as an empty object", rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "last_effort_by_model") {
+			t.Errorf("GET /api/settings = %s, still carries last_effort_by_model", rec.Body.String())
+		}
+	})
 }
 
 func TestSettingsGet_AdditionalDirectoriesRefusedCarriesEachRefusalReason(t *testing.T) {

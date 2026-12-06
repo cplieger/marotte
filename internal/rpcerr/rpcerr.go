@@ -112,8 +112,9 @@ const (
 	contextLimitSentence           = "This chat reached the model's context limit. Compact the context, then send the prompt again."
 	requestSizeSentence            = "This chat is larger than the model service accepts in one request, usually because of earlier images. Compact the context, then send the prompt again."
 	modelRegistryUnavailableRemedy = " Sign in to Kiro from the account menu, then send the prompt again."
-	throttledRemedy                = " kiro-cli already retried. Wait a moment and send again, or switch to another model."
+	throttledRemedy                = " kiro-cli already retried. Wait before sending again."
 	mappedFallbackProse            = "the model backend refused the request"
+	promptBlockedSentence          = "A UserPromptSubmit hook in this workspace blocked this prompt. Its output is on the Hook fired card; change the prompt or the hook, then send again."
 )
 
 // The classes of a session-addressed _kiro/mcp/* refusal.
@@ -123,6 +124,10 @@ const (
 	// McpServerNotConnectedError: the session binds the server but holds no connected instance of it.
 	McpServerNotConnectedError = "McpServerNotConnectedError"
 )
+
+// UserPromptBlockedError is KAS's refusal of a prompt a UserPromptSubmit hook blocked, before any model call;
+// the hook's own output arrives on its hook_update frames, not in this error.
+const UserPromptBlockedError = "UserPromptBlockedError"
 
 // knownClasses are KAS error class names worth showing a reader: the classes
 // marotte keys a remedy on, every model-call class (kascap's
@@ -172,6 +177,7 @@ var knownClasses = map[string]struct{}{
 	"UnsupportedMessageTypeError":       {},
 	"UsageLimitReachedError":            {},
 	"SessionHeldElsewhereError":         {},
+	UserPromptBlockedError:              {},
 }
 
 // transientClasses are the model-call classes KAS's step error classifier retries or pauses as transient (a
@@ -283,6 +289,9 @@ func Account(m Mapped, message string) (text string, contextLimit bool) {
 		return withRequestID(contextLimitSentence, id), true
 	case m.ErrorType == genericValidationError && requestSizeRe.MatchString(strings.TrimSpace(message)):
 		return withRequestID(requestSizeSentence, id), true
+	case m.ErrorType == UserPromptBlockedError:
+		// KAS's sentence points at hook output without saying where marotte shows it.
+		return withRequestID(promptBlockedSentence, id), false
 	}
 	msg := strings.TrimSpace(sanitize(kasRequestIDRe.ReplaceAllString(message, ""), mappedProseCap))
 	if msg == "" {

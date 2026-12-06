@@ -96,15 +96,15 @@ Reported as [kirodotdev/Kiro#11240](https://github.com/kirodotdev/Kiro/issues/11
 
 ### A failed hook shows as completed, and what a hook prints never shows
 
-A hook whose command fails, or whose command does not exist, shows as completed on its card. A hook that allows, denies or rewrites a tool call, or answers its permission prompt, also shows as completed, with nothing about what it decided. Anything a hook's command prints, such as instructions a `PostToolUse` hook gives the agent, is missing from the chat, so that hook counts as a passing hook.
+A hook whose command fails, or whose command does not exist, shows as completed on its card. A hook that allows, denies or rewrites a tool call, or answers its permission prompt, also shows as completed, with nothing about what it decided. Anything a hook's command prints, such as instructions a `PostToolUse` hook gives the agent, is missing from the chat, so that hook counts as a passing hook. A `UserPromptSubmit` hook that blocks your prompt is the exception: its card shows as failed, with what the hook printed.
 
-Reported as [kirodotdev/Kiro#11369](https://github.com/kirodotdev/Kiro/issues/11369), open. kiro-cli reports every hook command as completed and sends neither its output nor its exit code. marotte shows what it reports, so it cannot tell a failure or show the output today. It will turn the card red on a failed status or a non-zero exit code, and show the output as its own row, once a kiro-cli release sends them. To check a hook, run its command in the terminal.
+Reported as [kirodotdev/Kiro#11369](https://github.com/kirodotdev/Kiro/issues/11369), open. kiro-cli reports a tool call's hook as completed and sends neither its output nor its exit code. It sends a failed status, the output and the exit code only for a `UserPromptSubmit` hook that blocks a prompt. marotte shows what it reports, so it cannot tell any other failure or show any other output today. It will turn the card red on a failed status or a non-zero exit code, and show the output as its own row, wherever a kiro-cli release sends them. To check a hook, run its command in the terminal.
 
 ### A hook shows on its tool group, not on the call it checked
 
-A hook that checks a tool call, such as a guard that runs before every command, shows as a count on its tool group's header rather than on the command it ran for. Selecting the count opens a list of those hooks, each with how often it ran and when it fires. When a call in the group is refused or fails, every hook in the group stays a row, because marotte cannot tell which hook refused it.
+A hook that checks a tool call, such as a guard that runs before every command, shows as a count on its tool group's header rather than on the command it ran for. Selecting the count opens a list of those hooks, each with how often it ran and when it fires. When a hook refuses a call, the refused call's card says **Blocked by a hook** and names the hook from the first line of the hook's own message, since kiro-cli reports the refusal on the call without naming the hook.
 
-Reported as [kirodotdev/Kiro#12284](https://github.com/kirodotdev/Kiro/issues/12284), open. kiro-cli's report of a hook names neither the tool call it ran for nor whether it blocked that call. marotte will show each hook on its own call once kiro-cli names the call.
+Reported as [kirodotdev/Kiro#12284](https://github.com/kirodotdev/Kiro/issues/12284), open. kiro-cli's report of a hook names neither the tool call it ran for nor whether it blocked that call, and its refusal of a call names no hook. marotte will show each hook on its own call once kiro-cli names the call.
 
 ### A message from another service reads to the agent as yours
 
@@ -166,7 +166,7 @@ Reported as [kirodotdev/Kiro#11863](https://github.com/kirodotdev/Kiro/issues/11
 
 ### A workflow result can be lost when a reply ends
 
-When a step reports or a run finishes while the chat that launched it is replying, the result waits for the agent to read it. When the reply ends with an error, or kiro-cli stops carrying unread messages into it, before the agent reads the result, the agent never gets it and keeps waiting for it.
+When a step reports or a run finishes while the chat that launched it is replying, the result waits for the agent to read it. When the reply ends with an error, or kiro-cli stops carrying unread messages into it, before the agent reads the result, the agent never gets it and keeps waiting for it. An error while kiro-cli is still preparing the reply, before the agent starts working on it, keeps the result for the next reply.
 
 Reported as [kirodotdev/Kiro#11857](https://github.com/kirodotdev/Kiro/issues/11857), open. marotte labels the lost result "Workflow result not delivered" in the chat. While a workflow result waits beside your unread messages, marotte deletes them only all together, and that drops the result too. Ask the agent to check the run when it keeps waiting.
 
@@ -188,21 +188,21 @@ While the host is busy, a step that polls a command can fail even though the com
 
 Reported as [kirodotdev/Kiro#11985](https://github.com/kirodotdev/Kiro/issues/11985), open. marotte has no workaround. **Retry failed steps** on the run's tab starts the watch again.
 
-### A run paused for a model throttle can read "Workflow paused by user."
+### A run paused for a throttle can read "Workflow paused by user."
 
-kiro-cli accepts a request to pause a workflow run only on behalf of the user, and its run details do not say who paused a run. Any pause sent to a run kiro-cli paused for a model throttle therefore reads "Workflow paused by user.", though you paused nothing.
+kiro-cli accepts a request to pause a workflow run only on behalf of the user, and its run details do not say who paused a run. Any pause sent to a run kiro-cli paused for a throttle therefore reads "Workflow paused by user.", though you paused nothing.
 
-Reported as [kirodotdev/Kiro#12274](https://github.com/kirodotdev/Kiro/issues/12274), open. When marotte stops resuming a run after repeated throttling, it sends no pause and records the stop itself: the run's tab reads "marotte stopped resuming this run after repeated model throttling" beside **Resume**, a **Workflow runs** notification says so, and the agent that started the run reads it on its next turn. While your Kiro sign-in cannot be answered, marotte still pauses running runs, and that pause must name you, since kiro-cli accepts nothing else. The run's tab shows marotte's sign-in reason for it instead of saying you paused it.
+Reported as [kirodotdev/Kiro#12274](https://github.com/kirodotdev/Kiro/issues/12274), open. When marotte stops resuming a run after repeated model throttling, it sends no pause and records the stop itself: the run's tab reads "marotte stopped resuming this run after repeated model throttling" beside **Resume**, a **Workflow runs** notification says so, and the agent that started the run reads it on its next turn. While your Kiro sign-in cannot be answered, marotte still pauses running runs, and that pause must name you, since kiro-cli accepts nothing else. The run's tab shows marotte's sign-in reason for it instead of saying you paused it.
 
-### A model throttle after an answered question pauses the step as a question
+### A throttle after an answered question pauses the step as a question
 
-When a workflow step asks a question, gets its answer while its turn is still running, and then hits a model throttle in that same turn, kiro-cli pauses the run as if the step still waited for an answer. It skips its own retries of the throttle, and nothing in the run says a throttle stopped it.
+When a workflow step asks a question, gets its answer while its turn is still running, and then hits a throttle in that same turn, kiro-cli pauses the run as if the step still waited for an answer. It skips its own retries of the throttle, and nothing in the run says a throttle stopped it.
 
 Reported as [kirodotdev/Kiro#12326](https://github.com/kirodotdev/Kiro/issues/12326), open. When marotte's record of every waiting step shows that the step's question was answered and its turn then failed on a model error a retry can clear, such as a throttle, marotte answers the question itself with kiro-cli's own message for continuing an interrupted turn, and the step carries on. The answer shows in the step as sent by marotte. **Resume** on the run's tab sends the same answer in your name. marotte's own answers count toward its limit of 3 automatic resumes with no progress in between, after which it stops resuming the run as described in the entry above. A step whose turn failed before its question was answered keeps waiting for your answer.
 
 ### A step can end with kiro-cli's placeholder as its answer
 
-When a turn fails on a model throttle before the model replies, kiro-cli puts a placeholder reply in its place in every later request to the model. The placeholder starts "(No assistant response was recorded for the preceding turn." Later in such a session, a model can answer with that exact text and end its turn. In a workflow step, kiro-cli then counts the step as completed with the placeholder as its output, and the run moves on.
+When a turn fails on a throttle before the model replies, kiro-cli puts a placeholder reply in its place in every later request to the model. The placeholder starts "(No assistant response was recorded for the preceding turn." Later in such a session, a model can answer with that exact text and end its turn. In a workflow step, kiro-cli then counts the step as completed with the placeholder as its output, and the run moves on.
 
 Not tracked upstream: the report was withdrawn and its issue closed. kiro-cli 3.8.0 still inserts the placeholder. marotte marks a step failed when kiro-cli completes it with no completion signal and the step's answer after its last tool call is empty or is the placeholder. The run's tab shows the step as failed with the reason "The step ended with an empty model turn and no completion signal, so its work may be unfinished." A **Workflow runs** notification says the step failed, and the agent that started the run is told which step failed and how to run its work again. kiro-cli has already moved the run past the step, so marotte does not re-run it.
 

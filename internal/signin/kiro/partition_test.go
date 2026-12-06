@@ -79,7 +79,7 @@ func TestEndpointsFor_RefusesARegionOfAPartitionKiroIsNotOfferedIn(t *testing.T)
 			if !errors.Is(err, signin.ErrInvalidParams) || !errors.Is(err, errPartitionUnserved) {
 				t.Fatalf("endpointsFor = %v, want ErrInvalidParams and errPartitionUnserved", err)
 			}
-			want := `marotte cannot sign in to Kiro in the region "` + tc.region + `": Kiro is not offered in the AWS partition ` + tc.partition + "."
+			want := "marotte cannot sign in to Kiro in this region: Kiro is not offered in the AWS partition " + tc.partition + "."
 			if fe, ok := errors.AsType[*signin.FailureError](err); !ok || fe.Text != want {
 				t.Errorf("error = %v, want the text %q", err, want)
 			}
@@ -98,11 +98,8 @@ func TestEndpointsFor_RefusesAnUnknownRegion(t *testing.T) {
 				t.Fatalf("endpointsFor = %v, want ErrInvalidParams and errUnknownRegion", err)
 			}
 			fe, ok := errors.AsType[*signin.FailureError](err)
-			if !ok || !strings.HasSuffix(fe.Text, ": it is not a known AWS region.") {
-				t.Fatalf("error = %v, want the user text", err)
-			}
-			if strings.ContainsAny(fe.Text, "\r\n") || len(fe.Text) > len(textRegionUnknown)+maxRegionBytes+len("...") {
-				t.Errorf("text = %q, want the region sanitized to one bounded line", fe.Text)
+			if !ok || fe.Text != "marotte cannot sign in to Kiro in this region: it is not a known AWS region." {
+				t.Errorf("error = %v, want the fixed user text", err)
 			}
 		})
 	}
@@ -110,14 +107,14 @@ func TestEndpointsFor_RefusesAnUnknownRegion(t *testing.T) {
 
 func TestBegin_ARefusedRegionSendsNoRequest(t *testing.T) {
 	for _, tc := range []struct{ region, text string }{
-		{region: "xx-east-1", text: `marotte cannot sign in to Kiro in the region "xx-east-1": it is not a known AWS region.`},
-		{region: "cn-north-1", text: `marotte cannot sign in to Kiro in the region "cn-north-1": Kiro is not offered in the AWS partition aws-cn.`},
+		{region: "xx-east-1", text: "marotte cannot sign in to Kiro in this region: it is not a known AWS region."},
+		{region: "cn-north-1", text: "marotte cannot sign in to Kiro in this region: Kiro is not offered in the AWS partition aws-cn."},
 	} {
 		t.Run(tc.region, func(t *testing.T) {
 			aws := newFakeAWS(t, "alice")
 			_, err := backendFor(aws).Begin(t.Context(), signin.FlowParams{Flow: signin.FlowDevice, StartURL: "https://d-1.awsapps.com/start", Region: tc.region})
 			if fe, ok := errors.AsType[*signin.FailureError](err); !ok || fe.Text != tc.text {
-				t.Errorf("Begin = %v, want the refusal naming the region", err)
+				t.Errorf("Begin = %v, want the region refusal", err)
 			}
 			if n := len(aws.served()); n != 0 {
 				t.Errorf("calls = %d, want none for a refused region", n)

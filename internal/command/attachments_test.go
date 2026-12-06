@@ -80,7 +80,7 @@ func TestCmdSetAttachments(t *testing.T) {
 			if statusOf(err) != tc.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", statusOf(err), tc.wantStatus, errText(err))
 			}
-			c, ok := store.Get(t.Context(), "c1")
+			c, ok, _ := store.Lookup(t.Context(), "c1")
 			if !ok {
 				t.Fatal("chat vanished")
 			}
@@ -112,7 +112,7 @@ func TestCmdSetAttachments_JSONDecodingSanitizesInvalidUTF8(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 	}
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if len(c.Attachments) != 1 {
 		t.Fatalf("stored %v, want one path", c.Attachments)
 	}
@@ -162,7 +162,7 @@ func TestCmdSetAttachments_DoesNotCreateAChat(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Errorf("status = %d, want 200: staging a file on an unsaved chat is a no-op, not an error", statusOf(err))
 	}
-	if _, ok := store.Get(t.Context(), "c-never-prompted"); ok {
+	if _, ok, _ := store.Lookup(t.Context(), "c-never-prompted"); ok {
 		t.Error("staging a file created a chat record")
 	}
 	if got := bus.draftFrames(t); len(got) != 0 {
@@ -245,10 +245,11 @@ func TestSettleComposerOnPrompt_ClearsTheStagedAttachments(t *testing.T) {
 	settleComposerOnPrompt(t.Context(), store, &capturingBus{}, "c1", &marotte.PromptCommand{
 		Text:        "have a look",
 		MessageID:   "m-1",
+		Typed:       true,
 		Attachments: []marotte.Attachment{{Path: "docs/spec.pdf", Name: "spec.pdf"}},
 	})
 
-	c, ok := store.Get(t.Context(), "c1")
+	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat vanished")
 	}
@@ -263,4 +264,29 @@ func manyReqPaths(n int) []string {
 		out[i] = "dir" + strings.Repeat("x", i) + "/f.txt"
 	}
 	return out
+}
+
+// A labelled send (the Set a goal form, a spec task, a Bot kickoff) takes nothing from the composer, so it leaves the
+// saved draft and its staged files where they are.
+func TestSettleComposerOnPrompt_ALabelledSendKeepsTheDraft(t *testing.T) {
+	store := testsupport.NewInMemoryChatStore()
+	seedEmptyChat(t, store, "c1")
+	if _, err := store.SetDraft(t.Context(), "c1", "half a thought"); err != nil {
+		t.Fatalf("SetDraft: %v", err)
+	}
+	if _, err := store.SetAttachments(t.Context(), "c1", []string{"docs/spec.pdf"}); err != nil {
+		t.Fatalf("SetAttachments: %v", err)
+	}
+
+	settleComposerOnPrompt(t.Context(), store, &capturingBus{}, "c1", &marotte.PromptCommand{
+		Text: "/goal ship it", MessageID: "m-1", DisplayText: "/goal ship it",
+	})
+
+	c, ok, err := store.Lookup(t.Context(), "c1")
+	if err != nil || !ok {
+		t.Fatal("chat vanished")
+	}
+	if c.Draft != "half a thought" || len(c.Attachments) != 1 {
+		t.Errorf("composer = %q %v, want the saved draft and its file kept", c.Draft, c.Attachments)
+	}
 }

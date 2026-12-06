@@ -63,7 +63,8 @@ var runStatusVerbs = map[marotte.RunStatus][]string{
 	marotte.RunStatusPaused:  {verbResume, verbCancel},
 	// A completed run is a record.
 	marotte.RunStatusCompleted: {},
-	// Retry resets failed and aborted nodes plus ancestors, keeping completed work.
+	// Retry resets failed and aborted nodes plus ancestors, keeping completed work; KAS refuses it when no node of
+	// the tree is failed or aborted (runFacts.refusal).
 	marotte.RunStatusFailed:  {verbRetry},
 	marotte.RunStatusAborted: {verbRetry},
 	// A cancel writes its target verbatim, so `cancelled` can come from another client.
@@ -76,11 +77,11 @@ type runAffordance struct {
 	// PauseNodeID is the repeat a maxIterations pause stopped at, "" otherwise; the
 	// extend and finish_loop verbs address it.
 	PauseNodeID string
+	// Verbs are the offered controls, in the order a row presents them.
+	Verbs []string
 	// head is the gate's read of the run: Retry records its status as the ending of a run whose end marotte missed,
 	// and hosts the run from its origin.
 	head runHead
-	// Verbs are the offered controls, in the order a row presents them.
-	Verbs []string
 }
 
 func (a *runAffordance) permits(verb string) bool {
@@ -102,7 +103,8 @@ type runFacts struct {
 	// pausePending is a pause already asked for, which a second Pause cannot add to.
 	pausePending bool
 	// asks is the ask state of the run's newest read.
-	asks askState
+	asks  askState
+	retry workflow.Retryable
 }
 
 // Pure, so the table tests over the status and the pause.
@@ -136,13 +138,19 @@ func affordanceOf(f *runFacts) runAffordance {
 
 // refusal is the sentence a withheld verb gets, "" when the verb is offered.
 func (f *runFacts) refusal(verb string) string {
-	if verb == verbPause && f.pausePending {
+	switch {
+	case verb == verbPause && f.pausePending:
 		return pausePendingRefusal
+	case verb == verbRetry && f.retry == workflow.RetryableNone:
+		return noRetryableStepRefusal
 	}
 	return ""
 }
 
 const pausePendingRefusal = "A pause is already requested; the run's current turn is being stopped."
+
+const noRetryableStepRefusal = "Nothing to retry: no step of this run failed or was stopped, so it ended outside its " +
+	"steps. Delete still works."
 
 // runHead is the part of an inspect state the verbs are decided from, and the origin a verb hosts the run from. KAS's
 // `workflow/list` row derives the same fields, and costs a read of every run.
@@ -153,11 +161,12 @@ type runHead struct {
 	ParentSessionID string
 	// WorkflowName is the recipe the single-run rule compares.
 	WorkflowName string
+	Retry        workflow.Retryable
 	PausePending bool
 }
 
-// headOf decodes the state's head from a raw inspect reply. Only the status can fail it: a pause field of
-// another shape leaves its fact unset, so a kiro-cli drift there still offers the status's verbs (Cancel).
+// headOf decodes the state's head from a raw inspect reply. Only the status can fail it: a pause field or a tree of
+// another shape leaves its fact unset, so a kiro-cli drift there still offers the status's verbs (Cancel, Retry).
 func headOf(raw json.RawMessage) (runHead, error) {
 	var res struct {
 		State struct {
@@ -166,15 +175,19 @@ func headOf(raw json.RawMessage) (runHead, error) {
 			WorkflowName    string          `json:"workflowName"`
 			PausePending    json.RawMessage `json:"pausePending"`
 			Pause           json.RawMessage `json:"pause"`
+			Root            json.RawMessage `json:"root"`
 		} `json:"state"`
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return runHead{}, err
 	}
 	st := &res.State
-	head := runHead{Status: st.Status, ParentSessionID: st.ParentSessionID, WorkflowName: st.WorkflowName}
+	head := runHead{
+		Status: st.Status, ParentSessionID: st.ParentSessionID, WorkflowName: st.WorkflowName,
+		Retry: workflow.RetryableOfRoot(st.Root),
+	}
 	switch string(st.PausePending) {
-	case "", "null", "false":
+	case "", jsonNull, "false":
 	default:
 		head.PausePending = true
 	}
@@ -193,7 +206,7 @@ func headOf(raw json.RawMessage) (runHead, error) {
 func (rs *Runs) affordance(workflowID string, head *runHead) *runAffordance {
 	f := runFacts{
 		status: head.Status, pausePending: head.PausePending, asks: rs.cellAsks(workflowID),
-		pauseKind: head.PauseKind, pauseNodeID: head.PauseNodeID,
+		pauseKind: head.PauseKind, pauseNodeID: head.PauseNodeID, retry: head.Retry,
 	}
 	aff := affordanceOf(&f)
 	aff.head = *head

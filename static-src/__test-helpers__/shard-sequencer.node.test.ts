@@ -19,6 +19,7 @@ function projectOf(path: string): string {
   if (path.endsWith(".node.test.ts")) return "node";
   if (path.endsWith(".pointer.test.ts")) return "browser-pointer";
   if (path.endsWith(".touch.test.ts")) return "browser-touch";
+  if (path.endsWith(".scrollbars.test.ts")) return "browser-scrollbars";
   return "browser";
 }
 

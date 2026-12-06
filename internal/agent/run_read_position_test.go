@@ -2,6 +2,8 @@ package agent
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -103,12 +105,14 @@ func TestHandleRun_ServesTheReadPosition(t *testing.T) {
 		}
 	})
 
-	t.Run("an unreadable run log serves 0 and still answers", func(t *testing.T) {
+	t.Run("an unreadable run log answers 503, never a position or step facts", func(t *testing.T) {
 		h, br := seedChatParentedRun(t, true)
 		br.setCallResult(methodKiroWorkflowInspect, inspectReply(t, "wf_1", marotte.RunStatusFailed, ""))
 		unreadableRunLog(t, h)
-		if got := servedPosition(t, h); got != 0 {
-			t.Errorf("read_position with an unreadable run log = %d, want 0", got)
+		rec := httptest.NewRecorder()
+		h.runRoutes.handleRun(rec, runReq("wf_1"))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("GET /api/runs/wf_1 with an unreadable run log = %d %s, want 503", rec.Code, rec.Body.String())
 		}
 	})
 }

@@ -118,10 +118,8 @@ type listedConversations interface {
 // It excludes List, RegisterRoutes and every append but the turn_open the turn
 // registry writes. Exported because *agent.Runtime names this.
 type chatStore interface {
-	// Get returns the chat header at id, or false if it does not exist or could not be read.
-	Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool)
-	// Lookup is Get keeping missing apart from unreadable: found is false with
-	// a nil error only when no record exists.
+	// Lookup reads the chat header at id: found is false with a nil error only
+	// when no record exists, so an unreadable record is never taken for a gone one.
 	Lookup(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, found bool, err error)
 	// Mutate is the header write primitive (chat.Store.Mutate owns what it announces).
 	Mutate(ctx context.Context, id marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error)
@@ -144,7 +142,7 @@ type chatStore interface {
 	PromptAttachmentPaths(ctx context.Context, chatID marotte.ChatID, watermark string) ([]string, error)
 	// TurnCount is the header's turn_count, the whole-history read the rewind and
 	// the model switch key on.
-	TurnCount(ctx context.Context, chatID marotte.ChatID) (uint64, bool)
+	TurnCount(ctx context.Context, chatID marotte.ChatID) (n uint64, found bool, err error)
 	// ReadBound is the chat's read position now, the clamp for an ack_tab.
 	ReadBound(ctx context.Context, chatID marotte.ChatID) (uint64, error)
 	// SetDraft persists the chat's unsent composer text. Its own method rather than a
@@ -656,6 +654,8 @@ type EntrySteer struct {
 	Text   string
 	Offer  uint64
 	Resent bool
+	// Typed is the entry's row's QueuedPrompt.Typed.
+	Typed bool
 }
 
 // SteerHolder is what admission says about a chat when a steer is routed.
@@ -788,9 +788,10 @@ type effortRecorder interface {
 	// ThinkingDefaultOff reports whether the model runs with thinking off when the
 	// chat has not chosen, which decides whether a tier pick must turn it back on.
 	ThinkingDefaultOff(model string) bool
-	// EffortSeedable reports whether level may be remembered as model's new-chat
-	// seed: false only when the catalog lists model's tiers and level is not one.
-	EffortSeedable(model string, level marotte.EffortLevel) bool
+	// RememberEffort saves level as model's kiro-cli per-model default when the
+	// catalog offers model that tier; an empty model saves nothing. A save that left the default unchanged tells
+	// chatID's user that only the chat took the level.
+	RememberEffort(ctx context.Context, chatID marotte.ChatID, model string, level marotte.EffortLevel)
 }
 
 // modeRecorder is what set_mode needs to leave a transcript record: one write of the mode_switched
@@ -870,6 +871,8 @@ type Roles struct {
 	Status chatStatus
 	// Compactor takes the reader's compaction requests.
 	Compactor compactRequester
+	// ContextEditor edits a chat session's context files.
+	ContextEditor contextEditor
 	// SummaryStreaks ends a chat's shown summary failure after a rewind.
 	SummaryStreaks summaryStreakEnder
 	// SignIn tells an unreachable identity provider apart from a refused credential. Nil reads every
@@ -895,6 +898,8 @@ type Roles struct {
 	Tangents TangentAccess
 	// Conversations refuses resuming a session KAS does not list as a conversation. Nil checks nothing.
 	Conversations listedConversations
+	// DefaultModel is the model a new chat whose create names none opens on.
+	DefaultModel defaultModel
 	// Workspace, BotPaths and AnswerBudget are last for fieldalignment (trailing
 	// non-pointer words stop the leading-pointer count early).
 	Workspace Workspace
@@ -928,7 +933,19 @@ type promptRoles struct {
 	sendGate    promptSendGate
 	signIn      signInReach
 	door        messageDoor
+	newModel    defaultModel
 	workspace   Workspace // last for fieldalignment, as in Roles
+}
+
+// defaultModel reads kiro-cli's saved default model, "" for KAS's own default. Nil reads "".
+type defaultModel func() string
+
+// or is named, else the saved default: a create naming a model keeps it.
+func (f defaultModel) or(named string) string {
+	if named != "" || f == nil {
+		return named
+	}
+	return f()
 }
 
 // messageDoor is where a message into a chat begins.

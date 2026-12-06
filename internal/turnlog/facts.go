@@ -98,7 +98,8 @@ func (f *Facts) Asked(callID string) bool {
 }
 
 // NoteAnswer records how a tool call's ask was answered: an approval as the option's kind,
-// a question as its label (text answers stay text). A cancelled or rule-decided ask records nothing.
+// a question as its label (text answers stay text), and a question answered with marotte's
+// not-an-answer text as dismissed, live and on replay alike. A cancelled or rule-decided ask records nothing.
 func (f *Facts) NoteAnswer(callID, outcome, selected string) {
 	if callID == "" || outcome == "" || outcome == "cancelled" || outcome == "rule_decided" {
 		return
@@ -118,6 +119,9 @@ func (f *Facts) NoteAnswer(callID, outcome, selected string) {
 			choice = o.Name
 		}
 		break
+	}
+	if a.kind == interactionUserInput && marotte.IsUserInputNonAnswer(choice) {
+		outcome, choice = marotte.UserInputActionDismissed, ""
 	}
 	a.answered = &marotte.ToolInteraction{Type: a.kind, Outcome: outcome, Choice: choice}
 }

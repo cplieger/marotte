@@ -3,16 +3,19 @@
 // store every engine start re-runs Dynamic Client Registration.
 //
 // KAS keys a server's state `kiro.mcp.<sha256 of the server config>.<kind>` and the
-// organization sign-in's `kiro.mcp.idp.<sha256 of issuer|client id>.session`. The grants (a
-// server's client, its first-party-document-refused record and tokens, and the organization
-// session) persist; every other key (the PKCE verifier, the discovery state, any kind KAS adds
-// later) is held in memory until ForgetSignInState, the lifetime KAS gives it with no client
-// storage, so a spent verifier or a stale authorization server never outlives its engine.
+// organization sign-in's `kiro.mcp.idp.<sha256 of issuer|client id>.session`. The grants
+// durableKey names (a server's client, refused-document record and tokens, the organization
+// session, a confidential client's secret and its issuer) persist; every other key (the PKCE
+// verifier, the discovery state, any kind KAS adds later) is held in memory until
+// BeginGeneration, the lifetime KAS gives it with no client storage, so a spent verifier or a
+// stale authorization server never outlives its engine. Every request names the engine generation
+// it came from, and one from a generation that was replaced or exited reads and writes nothing.
+// The grant lives in <configDir>/mcp-secrets.json, mode 0600, written atomically as one keyed map
+// of base64 values (`file`), so a key can never traverse a path.
 //
-// The grant lives in one file, <configDir>/mcp-secrets.json, mode 0600, written atomically:
-// `{"secrets": {"<key>": "<base64 value>"}}`. Base64 round-trips values byte-exactly; it is an
-// encoding, the 0600 is the protection. One keyed map rather than a file per key, so a key
-// can never traverse a path. Values are never logged; log lines carry the key.
+// A server's saved sign-in (its tokens key) is reported at Info when the engine finds, misses,
+// saves or clears it, once per change and again each engine generation. Lines name the key,
+// never a value.
 package secretstore
 
 import (
@@ -28,7 +31,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 
 	"github.com/cplieger/go/filesafe"
@@ -42,8 +44,8 @@ const (
 	maxValueBytes = 64 << 10
 	// maxKeyBytes caps a key. KAS's own keys are ~80 bytes.
 	maxKeyBytes = 512
-	// maxEntries caps the persisted keys: at most three per server configuration and one per
-	// organization provider.
+	// maxEntries caps the persisted keys: at most three per server configuration, one per
+	// organization provider and two per confidential client.
 	maxEntries = 1024
 	// maxSignInEntries caps the memory half: two per server configuration in one engine.
 	maxSignInEntries = 512
@@ -55,14 +57,26 @@ const (
 	fileName = "mcp-secrets.json"
 )
 
+// The sign-in report lines (reportLocked).
+const (
+	msgSignInFound   = "mcp sign-in: saved sign-in found"
+	msgSignInMissing = "mcp sign-in: no saved sign-in; the server will ask to sign in"
+	msgSignInSaved   = "mcp sign-in: sign-in saved"
+	msgSignInCleared = "mcp sign-in: saved sign-in cleared by the engine"
+)
+
 // errTooLarge is returned when a key or value exceeds its bound, or when the
 // store is full.
 var errTooLarge = errors.New("secretstore: value rejected (over limit)")
 
+// ErrEndedGeneration refuses a write from an engine generation that exited or BeginGeneration has since replaced.
+var ErrEndedGeneration = errors.New("secretstore: the engine generation that asked has ended")
+
 // durableKey matches the keys that persist: a server's client registration, its record that the server refused
 // Kiro's client metadata document (KAS reads it while no client is stored, so losing it costs a sign-in), its token
-// set, and the organization provider's session.
-var durableKey = regexp.MustCompile(`^kiro\.mcp\.(?:[0-9a-f]{64}\.(?:client|first-party-document-refused|tokens)|idp\.[0-9a-f]{64}\.session)$`)
+// set, the organization provider's session, and a confidential client's secret and the issuer it was entered for.
+// The client-secret forms are KAS 3.8.0 ClientSecretStore's secretKey and issuerKey: a fixed prefix and one hex sha256.
+var durableKey = regexp.MustCompile(`^kiro\.mcp\.(?:[0-9a-f]{64}\.(?:client|first-party-document-refused|tokens)|idp\.[0-9a-f]{64}\.session|client-secret(?:-issuer)?\.[0-9a-f]{64})$`)
 
 // file is the on-disk shape: key → base64(value). A named field so an addition needs no
 // format migration.
@@ -78,17 +92,30 @@ type Store struct {
 	secrets map[string]string
 	// signIn holds every other key, never written.
 	signIn map[string]string
-	path   string
-	mu     sync.RWMutex
+	// reported is each tokens key's last reported state, true for present.
+	reported map[string]bool
+	// idpReadAt is the idpEpoch each persisted organization key was last read at, at most maxEntries keys.
+	idpReadAt map[string]uint64
+	path      string
+	// idpEpoch advances at both ends of a provider change that deleted its sessions (IdentityProviderChange).
+	idpEpoch uint64
+	// gen is the engine generation BeginGeneration last admitted, 0 before it; ended is set once EndGeneration ended it.
+	gen uint64
+	mu  sync.Mutex
+	// idpFenced is true while a provider change is under way: organization keys read as absent and refuse a store.
+	idpFenced bool
+	ended     bool
 }
 
 // New opens (or creates) the store under configDir. A missing file is the first-run state;
-// an unparseable one is moved aside and treated as empty (the credentials are re-derivable).
+// an unparseable one is deleted and treated as empty (the credentials are re-derivable), and a failed delete fails New.
 func New(configDir string) (*Store, error) {
 	s := &Store{
-		path:    filepath.Join(configDir, fileName),
-		secrets: map[string]string{},
-		signIn:  map[string]string{},
+		path:      filepath.Join(configDir, fileName),
+		secrets:   map[string]string{},
+		signIn:    map[string]string{},
+		reported:  map[string]bool{},
+		idpReadAt: map[string]uint64{},
 	}
 	if err := s.load(); err != nil {
 		return nil, err
@@ -97,6 +124,9 @@ func New(configDir string) (*Store, error) {
 }
 
 func (s *Store) load() error {
+	if err := s.removeCorruptCopies(); err != nil {
+		return err
+	}
 	// The verdict on the NAME comes before any read: reading first would parse a planted
 	// symlink's target and block forever in open(2) on a FIFO, on the boot path.
 	if _, chErr := filemode.EnforceFile(s.path, fileMode); chErr != nil {
@@ -127,8 +157,7 @@ func (s *Store) load() error {
 	}
 	var stored file
 	if uErr := json.Unmarshal(data, &stored); uErr != nil {
-		s.moveCorruptAside(uErr)
-		return nil
+		return s.discardCorrupt(len(data), uErr)
 	}
 	for k, encoded := range stored.Secrets {
 		if !durableKey.MatchString(k) {
@@ -148,29 +177,79 @@ func (s *Store) load() error {
 	return nil
 }
 
-// moveCorruptAside renames an unparseable store aside; best-effort. The name carries a UTC
-// timestamp and the PID so a second corruption cannot destroy the first forensic copy.
-func (s *Store) moveCorruptAside(cause error) {
-	corrupt := fmt.Sprintf("%s.corrupt.%s.%d",
-		s.path,
-		time.Now().UTC().Format("20060102-150405"),
-		os.Getpid())
-	if rErr := os.Rename(s.path, corrupt); rErr != nil {
-		slog.Error("secretstore: preserve corrupt store failed",
-			"path", s.path, "error", rErr, "parse_error", cause)
-		return
+// removeFile is os.Remove; a test makes it fail.
+var removeFile = os.Remove
+
+// discardCorrupt removes an unparseable store: a truncated file still holds the complete grants before its damage,
+// and a copy no delete reaches would keep them. A failed removal fails the open, so no store serves beside grants it
+// cannot delete. The log keeps only the size and the parse error.
+func (s *Store) discardCorrupt(size int, cause error) error {
+	if rErr := removeFile(s.path); rErr != nil && !errors.Is(rErr, os.ErrNotExist) {
+		return fmt.Errorf("remove the unparseable %s: %w", fileName, rErr)
 	}
-	slog.Warn("secretstore: store unparseable, moved aside; MCP credentials will be re-derived",
-		"from", s.path, "to", corrupt, "parse_error", cause)
+	slog.Warn("secretstore: store unparseable, removed; MCP credentials will be re-derived",
+		"path", s.path, "bytes", size, "parse_error", cause)
+	return nil
 }
 
-// Get returns the value for key and whether it was present. A miss is not an error: KAS
-// treats it as "not registered yet".
-func (s *Store) Get(key string) (string, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+// legacyCopy matches the names earlier builds moved an unparseable store aside to: <store>.corrupt and
+// <store>.corrupt.<UTC yyyymmdd-hhmmss>.<pid>.
+var legacyCopy = regexp.MustCompile(`^\.corrupt(?:\.\d{8}-\d{6}\.\d+)?$`)
+
+// removeCorruptCopies deletes the regular-file copies earlier builds moved aside, for the same reason, and fails
+// the open when one cannot be deleted.
+func (s *Store) removeCorruptCopies() error {
+	copies, _ := filepath.Glob(globEscape(s.path) + ".corrupt*")
+	for _, c := range copies {
+		if !legacyCopy.MatchString(strings.TrimPrefix(c, s.path)) {
+			continue
+		}
+		if fi, err := os.Lstat(c); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if err := removeFile(c); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove the moved-aside copy %s: %w", filepath.Base(c), err)
+		}
+		slog.Info("secretstore: moved-aside copy removed", "path", c)
+	}
+	return nil
+}
+
+// globEscape quotes path's glob metacharacters so filepath.Glob matches it literally.
+func globEscape(path string) string {
+	var b strings.Builder
+	for _, r := range path {
+		if strings.ContainsRune(`*?[\`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// Get returns the value for key and whether it was present, a miss for an ended generation. A miss
+// is not an error: KAS treats it as "not registered yet".
+func (s *Store) Get(gen uint64, key string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.admitsLocked(gen) {
+		return "", false
+	}
+	if strings.HasPrefix(key, identityProviderKeyPrefix) {
+		if s.idpFenced {
+			return "", false
+		}
+		if _, seen := s.idpReadAt[key]; durableKey.MatchString(key) && (seen || len(s.idpReadAt) < maxEntries) {
+			s.idpReadAt[key] = s.idpEpoch
+		}
+	}
 	if durableKey.MatchString(key) {
 		v, ok := s.secrets[key]
+		if ok {
+			s.reportLocked(key, true, msgSignInFound)
+		} else {
+			s.reportLocked(key, false, msgSignInMissing)
+		}
 		return v, ok
 	}
 	v, ok := s.signIn[key]
@@ -179,8 +258,8 @@ func (s *Store) Get(key string) (string, bool) {
 
 // Set stores value under key. A grant key persists the whole store, and a persist error is
 // RETURNED: KAS rethrows it, where a swallowed one would read back empty on the next spawn.
-// Any other key is held in memory only.
-func (s *Store) Set(ctx context.Context, key, value string) error {
+// Any other key is held in memory only. An ended generation's write is ErrEndedGeneration.
+func (s *Store) Set(ctx context.Context, gen uint64, key, value string) error {
 	if err := validateKey(key); err != nil {
 		return err
 	}
@@ -189,6 +268,12 @@ func (s *Store) Set(ctx context.Context, key, value string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.admitsLocked(gen) {
+		return ErrEndedGeneration
+	}
+	if err := s.identityProviderStoreErrLocked(key); err != nil {
+		return err
+	}
 	if !durableKey.MatchString(key) {
 		if _, exists := s.signIn[key]; !exists && len(s.signIn) >= maxSignInEntries {
 			return fmt.Errorf("%w: sign-in state holds %d entries, limit %d", errTooLarge, len(s.signIn), maxSignInEntries)
@@ -210,14 +295,21 @@ func (s *Store) Set(ctx context.Context, key, value string) error {
 		}
 		return err
 	}
+	if !s.reportLocked(key, true, msgSignInSaved) {
+		slog.Debug("secretstore: persisted", "key", key)
+	}
 	return nil
 }
 
 // Delete removes key. Deleting an absent key is a no-op and not an error (the
-// post-state the caller asked for already holds), and it does not write.
-func (s *Store) Delete(ctx context.Context, key string) error {
+// post-state the caller asked for already holds), and it does not write. An ended generation's
+// delete is ErrEndedGeneration.
+func (s *Store) Delete(ctx context.Context, gen uint64, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.admitsLocked(gen) {
+		return ErrEndedGeneration
+	}
 	if !durableKey.MatchString(key) {
 		delete(s.signIn, key)
 		return nil
@@ -231,30 +323,106 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 		s.secrets[key] = prev
 		return err
 	}
+	s.reportLocked(key, false, msgSignInCleared)
 	return nil
 }
 
-// ForgetSignInState drops every key held in memory and keeps the persisted grant. The caller
-// runs it once per engine generation, before the engine can ask. Safe on a nil Store.
-func (s *Store) ForgetSignInState() {
+// BeginGeneration admits engine generation gen, ending every earlier one, and drops every key held
+// in memory, keeping the persisted grant; the next engine's first read of each saved sign-in is
+// reported again. The caller runs it once per generation, before that engine can ask. Safe on a
+// nil Store.
+func (s *Store) BeginGeneration(gen uint64) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.gen, s.ended = gen, false
+	clear(s.signIn)
+	clear(s.reported)
+}
+
+// reportLocked logs msg for a tokens key whose present state changed or is first seen this
+// generation, and says whether it did. Past maxEntries keys nothing new is tracked or logged.
+// Caller holds s.mu.
+func (s *Store) reportLocked(key string, present bool, msg string) bool {
+	if !isTokensKey(key) {
+		return false
+	}
+	last, seen := s.reported[key]
+	if seen && last == present || !seen && len(s.reported) >= maxEntries {
+		return false
+	}
+	s.reported[key] = present
+	slog.Info(msg, "key", key)
+	return true
+}
+
+// isTokensKey reports whether key is a server's token set, its saved sign-in.
+func isTokensKey(key string) bool {
+	return strings.HasSuffix(key, ".tokens") && durableKey.MatchString(key)
+}
+
+// EndGeneration ends engine generation gen once its engine exited or failed to start: its later requests read and
+// write nothing, and the keys held in memory go. A generation BeginGeneration already replaced is left alone. Safe
+// on a nil Store.
+func (s *Store) EndGeneration(gen uint64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if gen != s.gen {
+		return
+	}
+	s.ended = true
 	clear(s.signIn)
 }
+
+// admitsLocked reports whether generation gen may read and write. Caller holds s.mu.
+func (s *Store) admitsLocked(gen uint64) bool { return gen == s.gen && !s.ended }
 
 // identityProviderKeyPrefix opens every key KAS derives for the organization provider.
 const identityProviderKeyPrefix = "kiro.mcp.idp."
 
-// ForgetIdentityProviderSessions deletes every organization provider key, persisted or in memory, for a provider
-// whose issuer or client id changed or that was removed: KAS can never read one again. A persist failure keeps the
-// persisted keys and is returned; the in-memory ones are dropped either way.
-func (s *Store) ForgetIdentityProviderSessions(ctx context.Context) error {
+// errIdentityProviderChanged refuses an organization key's store made during or across a provider change.
+var errIdentityProviderChanged = errors.New("secretstore: the organization provider changed; sign in again")
+
+// identityProviderStoreErrLocked refuses an organization key's store while a change is under way, or when the key
+// was last read before one: that sign-in ran against the previous provider. Caller holds s.mu.
+func (s *Store) identityProviderStoreErrLocked(key string) error {
+	if !strings.HasPrefix(key, identityProviderKeyPrefix) {
+		return nil
+	}
+	if at, read := s.idpReadAt[key]; s.idpFenced || (read && at != s.idpEpoch) {
+		return errIdentityProviderChanged
+	}
+	return nil
+}
+
+// IdentityProviderChange is an organization provider change under way (BeginIdentityProviderChange).
+type IdentityProviderChange struct {
+	s       *Store
+	epoch   uint64
+	deleted bool
+}
+
+// BeginIdentityProviderChange fences every organization provider key until End: they read as absent and refuse a
+// store. Nothing is deleted before DeleteSessions, so a change abandoned before it keeps the stored sign-in.
+func (s *Store) BeginIdentityProviderChange() *IdentityProviderChange {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	maps.DeleteFunc(s.signIn, func(k, _ string) bool { return strings.HasPrefix(k, identityProviderKeyPrefix) })
+	c := &IdentityProviderChange{s: s, epoch: s.idpEpoch}
+	s.idpEpoch++
+	s.idpFenced = true
+	return c
+}
+
+// DeleteSessions deletes every organization provider key, persisted or in memory. On error nothing changed.
+func (c *IdentityProviderChange) DeleteSessions(ctx context.Context) error {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	removed := map[string]string{}
 	for k, v := range s.secrets {
 		if strings.HasPrefix(k, identityProviderKeyPrefix) {
@@ -262,14 +430,30 @@ func (s *Store) ForgetIdentityProviderSessions(ctx context.Context) error {
 			delete(s.secrets, k)
 		}
 	}
-	if len(removed) == 0 {
-		return nil
+	if len(removed) > 0 {
+		if err := s.persistLocked(ctx); err != nil {
+			maps.Copy(s.secrets, removed)
+			return err
+		}
 	}
-	if err := s.persistLocked(ctx); err != nil {
-		maps.Copy(s.secrets, removed)
-		return err
-	}
+	maps.DeleteFunc(s.signIn, func(k, _ string) bool { return strings.HasPrefix(k, identityProviderKeyPrefix) })
+	c.deleted = true
 	return nil
+}
+
+// End lifts the fence. After DeleteSessions a key read before the change still refuses a store, since that sign-in
+// ran against the previous provider; without it the change did not happen, and those reads stand again (no read is
+// stamped while fenced).
+func (c *IdentityProviderChange) End() {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.idpFenced = false
+	if c.deleted {
+		s.idpEpoch++
+	} else {
+		s.idpEpoch = c.epoch
+	}
 }
 
 // Caller holds s.mu.

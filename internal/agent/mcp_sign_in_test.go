@@ -21,10 +21,7 @@ func sessionOf(name string) marotte.SessionID { return marotte.SessionID("sess-"
 
 // awaitingSignIn is name waiting for sign-in as its session reports it.
 func awaitingSignIn(name string, src marotte.MCPSource) translate.MCPServerReport {
-	return translate.MCPServerReport{
-		Name: name, Source: src, State: translate.MCPReportNeedsAuth,
-		AuthorizationURL: "https://provider.example/passive",
-	}
+	return translate.MCPServerReport{Name: name, Source: src, State: translate.MCPReportNeedsAuth}
 }
 
 // signInHub is a runtime with a ready engine whose store holds names, each waiting for sign-in.

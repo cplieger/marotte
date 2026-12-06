@@ -21,15 +21,15 @@ import (
 
 // list returns a deep copy of every server with secrets masked. Safe to
 // serve directly over the wire.
-func (s *Store) list(ctx context.Context) []*Server {
+func (s *Store) list(ctx context.Context) []*serverView {
 	if ctx.Err() != nil {
 		return nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]*Server, 0, len(s.servers))
+	out := make([]*serverView, 0, len(s.servers))
 	for _, sv := range s.servers {
-		out = append(out, maskedCopy(sv))
+		out = append(out, s.publicView(sv))
 	}
 	return out
 }
@@ -54,12 +54,12 @@ func (s *Store) enabledRaw(ctx context.Context) []*Server {
 }
 
 // get returns a masked copy of one server, or nil.
-func (s *Store) get(_ context.Context, id serverID) *Server {
+func (s *Store) get(_ context.Context, id serverID) *serverView {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, sv := range s.servers {
 		if sv.ID == id {
-			return maskedCopy(sv)
+			return s.publicView(sv)
 		}
 	}
 	return nil
@@ -68,7 +68,7 @@ func (s *Store) get(_ context.Context, id serverID) *Server {
 // Create inserts a new server, assigning a fresh ID and timestamps.
 // Validates shape before persisting. Returns a masked copy of the
 // stored record.
-func (s *Store) Create(ctx context.Context, in *Server) (*Server, error) {
+func (s *Store) Create(ctx context.Context, in *Server) (*serverView, error) {
 	now := time.Now().UnixMilli()
 	rec := &Server{
 		ID:                     newID(),
@@ -111,7 +111,7 @@ func (s *Store) Create(ctx context.Context, in *Server) (*Server, error) {
 			s.mu.Unlock()
 			return nil, errNameConflict
 		}
-		out := maskedCopy(existing)
+		out := s.publicView(existing)
 		s.mu.Unlock()
 		slog.Info("mcp: server already configured with this spec; keeping the stored one",
 			"id", existing.ID, "name", existing.Name)
@@ -136,7 +136,7 @@ func (s *Store) Create(ctx context.Context, in *Server) (*Server, error) {
 	slog.Info("mcp: server created", "id", rec.ID, "name", rec.Name,
 		"transport", rec.Transport, "enabled", rec.Enabled)
 	s.notifyChange()
-	return maskedCopy(rec), nil
+	return s.publicView(rec), nil
 }
 
 // trimmedScopes copies scopes with each entry trimmed; an empty list is absent.
@@ -191,8 +191,8 @@ func (s *Store) importServers(ctx context.Context, req *importRequest) ([]import
 	before, beforeIDP, beforeHeld := s.servers, s.identityProvider, s.heldIdentityProvider
 	results := make([]importResult, 0, len(req.servers))
 	created := 0
-	for _, sv := range req.servers {
-		res, err := s.importOneLocked(sv, now)
+	for i, sv := range req.servers {
+		res, err := s.importOneLocked(sv, req.positions[i], now)
 		if err != nil {
 			s.servers = before
 			s.mu.Unlock()
@@ -204,6 +204,15 @@ func (s *Store) importServers(ctx context.Context, req *importRequest) ([]import
 		results = append(results, res)
 	}
 	installed := s.importIdentityProviderLocked(req)
+	if installed {
+		end, err := s.resetGrantLocked(ctx, false)
+		if err != nil {
+			s.servers, s.identityProvider, s.heldIdentityProvider = before, beforeIDP, beforeHeld
+			s.mu.Unlock()
+			return nil, err
+		}
+		defer end()
+	}
 	if created == 0 && !installed {
 		s.mu.Unlock()
 		slog.Info("mcp: import matched the stored set; record unchanged", "servers", len(req.servers))
@@ -259,34 +268,37 @@ func validateImport(req *importRequest) error {
 			return fmt.Errorf("%s: %w", kasIdentityProviderKey, err)
 		}
 	}
-	seen := make(map[string]struct{}, len(in))
-	for _, sv := range in {
+	seen := make(map[string]int, len(in))
+	for i, sv := range in {
+		at := req.positions[i]
 		if err := validate(sv); err != nil {
-			return fmt.Errorf("server %q: %w", sv.Name, err)
+			return fmt.Errorf("%s%w", serverAt(at), err)
 		}
 		key := nameKey(sv.Name)
-		if _, dup := seen[key]; dup {
-			return fmt.Errorf("%q %w", sv.Name, errImportDuplicate)
+		if other, dup := seen[key]; dup {
+			return fmt.Errorf("servers %d and %d: the paste %w", min(other, at), max(other, at), errImportDuplicate)
 		}
-		seen[key] = struct{}{}
+		seen[key] = at
 	}
 	return nil
 }
 
 // importOneLocked appends one entry, or reports that the stored record already
-// says the same thing. Caller must hold the write lock.
-func (s *Store) importOneLocked(sv *Server, now int64) (importResult, error) {
+// says the same thing. position is sv's place in the paste, which a refusal
+// names instead of the name (serverAt). Caller must hold the write lock.
+func (s *Store) importOneLocked(sv *Server, position int, now int64) (importResult, error) {
 	if existing := s.findByNameLocked(sv.Name); existing != nil {
 		if !sameSpec(existing, sv) {
 			return importResult{}, fmt.Errorf(
-				"%w. %q is configured with a different command or url. Rename the entry or edit the existing integration",
-				errNameConflict, existing.Name,
+				"%s%w. The integration stored under that name has a different command or url. "+
+					"Rename the entry or edit the existing integration",
+				serverAt(position), errNameConflict,
 			)
 		}
 		return importResult{Name: existing.Name, Outcome: importUnchanged}, nil
 	}
 	if err := s.heldNameErr(sv.Name); err != nil {
-		return importResult{}, err
+		return importResult{}, fmt.Errorf("%s%w", serverAt(position), err)
 	}
 	rec := *sv
 	rec.ID = newID()
@@ -306,7 +318,7 @@ func (s *Store) importOneLocked(sv *Server, now int64) (importResult, error) {
 // secretMask are preserved from the existing record, so a client can
 // edit non-secret fields without re-submitting the secret. Returns a
 // masked copy of the stored record.
-func (s *Store) update(ctx context.Context, id serverID, in *Server) (*Server, error) {
+func (s *Store) update(ctx context.Context, id serverID, in *Server) (*serverView, error) {
 	if err := s.acquireWrite(ctx); err != nil {
 		return nil, err
 	}
@@ -375,12 +387,12 @@ func (s *Store) update(ctx context.Context, id serverID, in *Server) (*Server, e
 	slog.Info("mcp: server updated", "id", rec.ID, "name", rec.Name,
 		"transport", rec.Transport, "enabled", rec.Enabled)
 	s.notifyChange()
-	return maskedCopy(rec), nil
+	return s.publicView(rec), nil
 }
 
 // setEnabled flips the enabled flag for one server. Returns the updated
 // masked copy. An unchanged flag writes no record but heals KAS's file.
-func (s *Store) setEnabled(ctx context.Context, id serverID, enabled bool) (*Server, error) {
+func (s *Store) setEnabled(ctx context.Context, id serverID, enabled bool) (*serverView, error) {
 	if err := s.acquireWrite(ctx); err != nil {
 		return nil, err
 	}
@@ -392,7 +404,7 @@ func (s *Store) setEnabled(ctx context.Context, id serverID, enabled bool) (*Ser
 		return nil, errNotFound
 	}
 	if s.servers[idx].Enabled == enabled {
-		out := maskedCopy(s.servers[idx])
+		out := s.publicView(s.servers[idx])
 		s.mu.Unlock()
 		// The record is unchanged, but the toggle doubles as the UI's repair of a drifted KAS file.
 		if _, err := s.healKASLocked(ctx, "toggle"); err != nil {
@@ -412,7 +424,7 @@ func (s *Store) setEnabled(ctx context.Context, id serverID, enabled bool) (*Ser
 		s.mu.Unlock()
 		return nil, err
 	}
-	out := maskedCopy(s.servers[idx])
+	out := s.publicView(s.servers[idx])
 	s.mu.Unlock()
 	slog.Info("mcp: server enabled toggled", "id", logsafe.Field(string(id)), "enabled", enabled)
 	s.notifyChange()
@@ -496,7 +508,8 @@ func trimmedIdentityProvider(in *IdentityProvider) *IdentityProvider {
 }
 
 // putIdentityProvider stores the organization provider, replacing any configured or held one, and returns it. An
-// unchanged provider writes no record but heals KAS's file.
+// unchanged provider writes no record but heals KAS's file. A save that moves the grant recipient ends the stored
+// organization sign-in first (resetGrantLocked); when that fails nothing changes.
 func (s *Store) putIdentityProvider(ctx context.Context, in *IdentityProvider) (*IdentityProvider, error) {
 	rec := trimmedIdentityProvider(in)
 	if err := validateIdentityProvider(rec); err != nil {
@@ -516,6 +529,16 @@ func (s *Store) putIdentityProvider(ctx context.Context, in *IdentityProvider) (
 		cp := *rec
 		return &cp, nil
 	}
+	ctx, cancel := providerChangeContext(ctx)
+	defer cancel()
+	if prev == nil || prevHeld != nil || !sameGrantRecipient(prev, rec) {
+		end, err := s.resetGrantLocked(ctx, prev != nil || prevHeld != nil)
+		if err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+		defer end()
+	}
 	s.identityProvider, s.heldIdentityProvider = rec, nil
 	if err := s.persist(ctx); err != nil {
 		s.identityProvider, s.heldIdentityProvider = prev, prevHeld
@@ -524,15 +547,21 @@ func (s *Store) putIdentityProvider(ctx context.Context, in *IdentityProvider) (
 	}
 	s.mu.Unlock()
 	slog.Info("mcp: organization identity provider saved", "issuer", logsafe.Field(rec.Issuer))
-	if prevHeld != nil || (prev != nil && (prev.Issuer != rec.Issuer || prev.ClientID != rec.ClientID)) {
-		s.forgetSessions(ctx)
-	}
 	s.notifyChange()
 	cp := *rec
 	return &cp, nil
 }
 
-// deleteIdentityProvider removes the organization provider, configured or held. No-op when there is none.
+// sameGrantRecipient reports whether a grant issued under prev may still be presented under next: the same
+// client at the same issuer, sending it to the same endpoints.
+func sameGrantRecipient(prev, next *IdentityProvider) bool {
+	return prev.Issuer == next.Issuer && prev.ClientID == next.ClientID &&
+		prev.AuthorizationEndpoint == next.AuthorizationEndpoint && prev.TokenEndpoint == next.TokenEndpoint
+}
+
+// deleteIdentityProvider removes the organization provider, configured or held, after ending the stored
+// organization sign-in (resetGrantLocked); when that fails the provider stays. With none set it still deletes any
+// stored organization sign-in.
 func (s *Store) deleteIdentityProvider(ctx context.Context) error {
 	if err := s.acquireWrite(ctx); err != nil {
 		return err
@@ -540,6 +569,14 @@ func (s *Store) deleteIdentityProvider(ctx context.Context) error {
 	defer s.releaseWrite()
 	s.mu.Lock()
 	prev, prevHeld := s.identityProvider, s.heldIdentityProvider
+	ctx, cancel := providerChangeContext(ctx)
+	defer cancel()
+	end, err := s.resetGrantLocked(ctx, prev != nil || prevHeld != nil)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	defer end()
 	if prev == nil && prevHeld == nil {
 		s.mu.Unlock()
 		return nil
@@ -552,22 +589,70 @@ func (s *Store) deleteIdentityProvider(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 	slog.Info("mcp: organization identity provider removed")
-	s.forgetSessions(ctx)
 	s.notifyChange()
 	return nil
 }
 
-// forgetSessions runs the installed session reset once KAS's file no longer names the old provider, so a renewal
-// under the old config has the shortest window to store one again. A failure leaves an orphan KAS never reads.
-func (s *Store) forgetSessions(ctx context.Context) {
-	s.mu.RLock()
-	fn := s.forgetIdentityProviderSessions
-	s.mu.RUnlock()
-	if fn == nil {
-		return
+// providerChangeTimeout bounds a provider change past its request's end: the engine's sign-out (90 seconds at most)
+// and the writes after it.
+const providerChangeTimeout = 2 * time.Minute
+
+// providerChangeContext is the one context a provider change runs on: a request cancelled once the sign-in is reset
+// must still publish the change it reset the sign-in for. A request cancelled before is refused (resetGrantLocked).
+func providerChangeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx.Err() != nil {
+		return ctx, func() {}
 	}
-	if err := fn(context.WithoutCancel(ctx)); err != nil {
-		slog.Warn("mcp: deleting the previous provider's stored organization sign-in failed; it stays in mcp-secrets.json unused",
-			"error", err)
-	}
+	return context.WithTimeout(context.WithoutCancel(ctx), providerChangeTimeout)
 }
+
+// resetGrantLocked ends the stored organization sign-in before a provider change is written, and returns what lifts
+// its fence once the change is on disk: it fences the grant, signs the engine out when a provider was configured or
+// held, then deletes the grant. A refused sign-out or a failed delete answers errSessionReset with the grant kept, so
+// a refused change leaves the user signed in. A held oversized record and a cancelled ctx refuse before anything
+// changes. Caller holds the write turn and s.mu.
+func (s *Store) resetGrantLocked(ctx context.Context, hadProvider bool) (end func(), err error) {
+	if s.recordOversized {
+		return nil, errRecordOversized
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.beginIdentityProviderChange == nil {
+		return func() {}, nil
+	}
+	change := s.beginIdentityProviderChange()
+	if hadProvider {
+		if err := s.signOutEngineLocked(ctx); err != nil {
+			change.End()
+			return nil, err
+		}
+	}
+	if err := change.DeleteSessions(ctx); err != nil {
+		change.End()
+		slog.Warn("mcp: deleting the stored organization sign-in failed; the provider is unchanged", "error", err)
+		return nil, fmt.Errorf("%w: %w", errSessionReset, err)
+	}
+	return change.End, nil
+}
+
+// signOutEngineLocked ends the running engine's organization session before a provider change is written, with s.mu
+// released for the call: the engine's answers on the way can read the store. The write turn keeps the provider still
+// meanwhile. A refused or unanswered sign-out answers errSessionReset; the engine's sign-out logged it. Caller holds
+// the write turn and s.mu, and holds s.mu again on return.
+func (s *Store) signOutEngineLocked(ctx context.Context) error {
+	signOut := s.signOutIdentityProvider
+	if signOut == nil {
+		return nil
+	}
+	s.mu.Unlock()
+	err := signOut(ctx)
+	s.mu.Lock()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errSessionReset, err)
+	}
+	return nil
+}
+
+// errSessionReset is a save refused because the previous provider's organization sign-in could not be ended.
+var errSessionReset = errors.New("the previous organization sign-in could not be deleted")

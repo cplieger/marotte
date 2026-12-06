@@ -159,14 +159,15 @@ func (s *statusSlot) mergeRows(rows []allRepoStatus) {
 		s.snap = &statusSnapshot{at: time.Now()}
 	}
 	merged := slices.Clone(s.snap.repos)
-	for _, row := range rows {
+	for r := range rows {
+		row := &rows[r]
 		if i := slices.IndexFunc(merged, func(have allRepoStatus) bool {
 			return have.Repo == row.Repo
 		}); i >= 0 {
-			merged[i] = row
+			merged[i] = *row
 			continue
 		}
-		merged = append(merged, row)
+		merged = append(merged, *row)
 	}
 	s.snap = &statusSnapshot{at: s.snap.at, repos: merged}
 }

@@ -332,7 +332,7 @@ func TestPurgeFinishedRuns_ARetryDuringTheRemovalIsRefused(t *testing.T) {
 	d.write(t, diskRun{id: "wf_1", status: "failed", parent: "sess_host", ended: daysAgo(8)})
 	var retryErr error
 	d.hook(func(id string, _ *kirosession.RemoveOptions) {
-		_, retryErr = d.h.runs.retry(t.Context(), id, failedAffordance(d.h, id))
+		_, retryErr = d.h.runs.retry(t.Context(), id, failedAffordance(d.h, id), d.h.runs.retrySends.at(id))
 	})
 
 	d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention)

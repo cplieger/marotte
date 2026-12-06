@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
+	"strings"
+
+	"github.com/cplieger/marotte/internal/ids"
 )
 
 // ToolKind identifies the category of a tool invocation, assigned by kiro-cli and
@@ -87,6 +90,8 @@ type ToolCall struct {
 	// ToolName is the built-in tool's id (`update_workflow`, `web_search`) when the translator
 	// could name one the transcript distinguishes, else empty. Fixed at the create frame.
 	ToolName string `json:"tool_name,omitempty"`
+	// ToolID is the tool id the engine stamped on the create (`_meta.kiro.toolId`), whatever the transcript draws.
+	ToolID string `json:"tool_id,omitempty"`
 	// AgentSubtaskID is _meta.kiro.agentSubtaskId on a subagent's tool_call; it links
 	// the card to its nested deltas, which carry the same id.
 	AgentSubtaskID string `json:"agent_subtask_id,omitempty"`
@@ -128,6 +133,8 @@ type ToolCall struct {
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is set once kiro-cli moved the call into a background job; one-way.
 	Job *BackgroundJob `json:"job,omitempty"`
+	// HookRefusal is the result's: a hook refused this call.
+	HookRefusal *HookRefusal `json:"hook_refusal,omitempty"`
 	// Truncated is what the STORE dropped to bound this call on disk, nil when it fit.
 	Truncated *ToolTruncation  `json:"truncated,omitempty"`
 	Input     json.RawMessage  `json:"input,omitempty"`
@@ -153,6 +160,9 @@ type ToolCall struct {
 	// whether a call is over (`isToolDone`, the ToolFailed gates) must read it as over.
 	// The reason is the tool's own Output.
 	Declined bool `json:"declined,omitempty"`
+	// Printed says Output held more than whitespace before a bound cut it, so a hook whose one word the cut dropped
+	// still reads as one that printed. Set only with a cut; one-way.
+	Printed bool `json:"printed,omitempty"`
 	// ClassifierApproved is _meta.kiro.trustClassifierApproved: Kiro's safety check let the call
 	// run with no ask. One-way.
 	ClassifierApproved bool `json:"classifier_approved,omitempty"`
@@ -219,8 +229,9 @@ type ToolOffload struct {
 
 // ToolInteraction is how a tool call's ask was answered, from KAS's interaction_resolved.
 // Type is `tool_approval` or `user_input`; Outcome is `selected`, `answered` or
-// `dismissed`. Choice is the chosen option's KIND for an approval (`allow_once`, …) and
-// the answer text for a question; empty when the outcome carries none.
+// `dismissed`, which also records a question closed with a not-an-answer text
+// (IsUserInputNonAnswer). Choice is the chosen option's KIND for an approval (`allow_once`, …)
+// and the answer text for a question; empty when the outcome carries none.
 type ToolInteraction struct {
 	Type    string `json:"type"`
 	Outcome string `json:"outcome"`
@@ -329,12 +340,12 @@ type PlanEntry struct {
 
 // Usage is a chat's last-known context and billing snapshot.
 type Usage struct {
+	// ContextPct is nil until the first reading, and again after a model switch.
+	ContextPct    *float64       `json:"context_pct,omitempty"`
 	MeteringItems []MeteringItem `json:"metering_items,omitempty"`
-	ContextPct    float64        `json:"context_pct"`
 	ContextSize   int            `json:"context_size"`
 	Credits       float64        `json:"credits"`
 	LastTurnMs    float64        `json:"last_turn_ms"`
-	HasRealData   bool           `json:"has_real_data"`
 }
 
 // MeteringItem is one usage dimension from kiro-cli's meteringUsage array.
@@ -369,6 +380,9 @@ type SessionModel struct {
 	// ThinkingOffEffortCap is the tier KAS runs xhigh and max at on this model while thinking is
 	// off (CapEffortForThinkingOff over its tiers), empty when none is lower. Server-side only.
 	ThinkingOffEffortCap string `json:"-"`
+	// EffortSchemaPath is the entry path, output_config or reasoning, under which kiro-cli saves this model's
+	// effort default (chat.modelDefaults); empty when KAS named none. Server-side only.
+	EffortSchemaPath string `json:"-"`
 	// EffortTiers are the model's tier ids, lowest first; empty when KAS named none. KAS
 	// silently drops a level sent to a tierless model (`auto`), so the effort row hides.
 	EffortTiers    []string `json:"effort_tiers,omitempty"`
@@ -389,6 +403,8 @@ type ModelChoiceMeta struct {
 		DefaultThinkingEnabled *bool `json:"defaultThinkingEnabled"`
 		// DefaultEffortLevel is the tier this MODEL defaults to.
 		DefaultEffortLevel string `json:"defaultEffortLevel"`
+		// EffortSchemaPath is the request path the model's effort rides on, output_config or reasoning.
+		EffortSchemaPath string `json:"effortSchemaPath"`
 		// EffortLevels are the model's tier ids, lowest first.
 		EffortLevels []string `json:"effortLevels"`
 		// RateMultiplier is the model's credit cost relative to the cheapest one.
@@ -409,6 +425,7 @@ func (m *ModelChoiceMeta) SessionModel(id, name, description string) SessionMode
 		ID: id, Name: name, Description: description,
 		DefaultEffortLevel:   m.Kiro.DefaultEffortLevel,
 		ThinkingOffEffortCap: m.thinkingOffEffortCap(),
+		EffortSchemaPath:     m.Kiro.EffortSchemaPath,
 		EffortTiers:          slices.Clone(m.Kiro.EffortLevels),
 		RateMultiplier:       m.Kiro.RateMultiplier,
 		ThinkingToggleable:   m.Kiro.ThinkingToggleable,
@@ -478,6 +495,9 @@ type ConfigTemplateResponse struct {
 	Modes        []SessionMode  `json:"modes"`
 	Models       []SessionModel `json:"models"`
 	OutputStyles []OutputStyle  `json:"output_styles"`
+	// ModelsAllHidden marks an empty Models as the answer: the account was advertised models and the picker hides
+	// every one. Otherwise an empty Models is a catalog not known yet, which never replaces a landed one.
+	ModelsAllHidden bool `json:"models_all_hidden,omitempty"`
 }
 
 // OutputStyle is one choice of the template's outputStyle select; ID is the value
@@ -532,6 +552,10 @@ type Chat struct {
 	PendingModel string `json:"pending_model,omitempty"`
 	// PendingEffort is the tier picked with PendingModel, applied with it; empty carries Effort.
 	PendingEffort string `json:"pending_effort,omitempty"`
+	// ParkedSwitches are the model_switched rows made before the chat's first turn, written into that turn when
+	// it opens: a between-turns row would render the empty chat as a conversation. A row KAS's move made (Reason
+	// set) is kept beside the user's newest pick, which replaces an earlier pick. Persisted, so a restart keeps it.
+	ParkedSwitches []ParkedSwitch `json:"parked_switches,omitempty"`
 	// PriorACPSessionIDs are the KAS sessions this chat USED to run on, oldest first.
 	// Never trimmed: each still holds history on disk, so the reaper spares the whole
 	// chain. Maintained by RecordSession.
@@ -557,6 +581,8 @@ type Chat struct {
 	LastTurnEndedAt int64 `json:"last_turn_ended_at,omitempty"`
 	// RunVersion grows with every write of Run, across lives and restarts, so a page keeps the newest.
 	RunVersion uint64 `json:"run_version,omitempty"`
+	// ThinkingPicks counts the thinking choices written by a pick (PickThinking).
+	ThinkingPicks uint64 `json:"thinking_picks,omitempty"`
 	// SessionCredits is KAS's running credit total for ACPSessionID (session_usage), overwritten;
 	// CreditOffset is the rest of Usage.Credits: retired sessions' totals, step spend and a model
 	// switch's reset. Server-internal, like Keep; only the spend methods below write them.
@@ -625,10 +651,6 @@ const creditResolution = 1e9
 func (c *Chat) recomputeCredits() {
 	credits := max(0, math.Round((c.CreditOffset+c.SessionCredits)*creditResolution)/creditResolution)
 	c.Usage.Credits = credits
-	// A measured 0.00 is not real data: only spend marks the figure as measured.
-	if credits > 0 {
-		c.Usage.HasRealData = true
-	}
 }
 
 // InterruptMode is what a message sent while a turn runs does: a send's own choice, else the interrupt_mode setting.
@@ -668,6 +690,32 @@ type QueuedPrompt struct {
 	Model       string       `json:"model,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	Resends     []string     `json:"resends,omitempty"`
+	// Parts are the steers a prompt carrying unread steers joined, in order: each one's id, words and typed record,
+	// which recall offers one by one instead of the joined text.
+	Parts []PromptPart `json:"parts,omitempty"`
+	// Typed is the reader-origin record: the command door sets it from the composer field with no caller and no label
+	// (typedAt); a carrier is typed only when every part is. Recorded origin, not authentication.
+	Typed bool `json:"typed,omitempty"`
+}
+
+// PromptPart is one steer a carrier prompt or a batch steer joined: its row's message id, words and QueuedPrompt.Typed.
+type PromptPart struct {
+	ID    string `json:"id"`
+	Text  string `json:"text"`
+	Typed bool   `json:"typed,omitempty"`
+}
+
+// SameSubmission reports o as the submission q is: the same trimmed words, label and attachment paths from the same
+// sender (Caller.SameSender; both nil for the user's).
+func (q *QueuedPrompt) SameSubmission(o *QueuedPrompt) bool {
+	if strings.TrimSpace(q.Text) != strings.TrimSpace(o.Text) || q.Label != o.Label ||
+		!slices.EqualFunc(q.Attachments, o.Attachments, func(a, b Attachment) bool { return a.Path == b.Path }) {
+		return false
+	}
+	if q.Caller == nil || o.Caller == nil {
+		return q.Caller == o.Caller
+	}
+	return q.Caller.SameSender(o.Caller)
 }
 
 // FromRule reports whether a Bot's rule sent the row.
@@ -773,6 +821,35 @@ func (c *Chat) MoveToModel(model string) {
 	c.Model = model
 	c.EffortActive, c.ThinkingActive = "", ""
 	c.EffortLevels = nil
+}
+
+// PickThinking writes a picked thinking choice and counts the pick (ThinkingPicks), equal to the current
+// choice or not.
+func (c *Chat) PickThinking(choice string) {
+	c.Thinking = choice
+	c.ThinkingPicks++
+}
+
+// ParkedSwitch is one model_switched row parked for the first turn. ID is minted when it is parked and names the
+// entry it is written as (ParkedSwitchEntryID), so a write the take-off did not follow, a crash between them, is
+// recognised in the log and not written twice.
+type ParkedSwitch struct {
+	ID string `json:"id"`
+	EntryModelSwitched
+}
+
+// ParkedSwitchEntryID is the log entry id a parked row with id is written as.
+func ParkedSwitchEntryID(id string) string {
+	return "parked-switch-" + id
+}
+
+// ParkSwitch keeps sw for the first turn (ParkedSwitches) under a fresh id: a pick replaces the parked pick, and a
+// row KAS's move made is added.
+func (c *Chat) ParkSwitch(sw *EntryModelSwitched) {
+	if sw.Reason == "" {
+		c.ParkedSwitches = slices.DeleteFunc(c.ParkedSwitches, func(p ParkedSwitch) bool { return p.Reason == "" })
+	}
+	c.ParkedSwitches = append(c.ParkedSwitches, ParkedSwitch{ID: ids.New(10, ids.StdLower), EntryModelSwitched: *sw})
 }
 
 // NextModel is the model the chat's next turn runs on: a pick parked behind a turn, else Model.

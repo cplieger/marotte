@@ -18,7 +18,7 @@ func cmdUserInputResponse(ctx context.Context, perms pendingPermAccess, cmd *mar
 	if err := json.Unmarshal(cmd.Payload, &p); err != nil {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
-	// KAS ignores an empty answer and advances anyway, so "answered" without text is rejected.
+	// KAS reads an empty answer as the user moving on, a yes, so "answered" without text is rejected.
 	switch p.Action {
 	case marotte.UserInputActionAnswered:
 		if p.Answer == "" {
@@ -35,9 +35,9 @@ func cmdUserInputResponse(ctx context.Context, perms pendingPermAccess, cmd *mar
 	if !ok {
 		return nil, StatusError(http.StatusConflict, errAlreadyAnswered)
 	}
-	result := marotte.UserInputResult{Action: p.Action}
+	result := marotte.UserInputSkipped()
 	if p.Action == marotte.UserInputActionAnswered {
-		result.Answer = p.Answer
+		result = marotte.UserInputAnswer(p.Answer)
 	}
 	return answerResponse(ctx, "user_input", cmd.ChatID, reply, result)
 }

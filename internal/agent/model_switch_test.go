@@ -32,13 +32,13 @@ func awaitModel(t *testing.T, cs *testChatStore, chatID marotte.ChatID, model st
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		c, ok := cs.Get(t.Context(), chatID)
+		c, ok, _ := cs.Lookup(t.Context(), chatID)
 		if ok && c.Model == model && c.PendingModel == "" {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	c, _ := cs.Get(t.Context(), chatID)
+	c, _, _ := cs.Lookup(t.Context(), chatID)
 	t.Fatalf("model = %q pending_model = %q after 5s, want %q applied and the pick cleared", c.Model, c.PendingModel, model)
 }
 
@@ -81,7 +81,7 @@ func TestSwitchModel_ANoBridgeChatTakesThePickOnTheRecord(t *testing.T) {
 		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model != "m-new" || c.PendingModel != "" {
 		t.Errorf("model = %q pending_model = %q, want m-new applied with nothing pending", c.Model, c.PendingModel)
 	}
@@ -114,7 +114,7 @@ func TestSwitchModel_WithModelOverride(t *testing.T) {
 		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model == "model-a" {
 		t.Errorf("chat.Model = %q, want it to change from model-a", c.Model)
 	}
@@ -129,7 +129,7 @@ func TestSwitchModel_ALiveIdleChatRecordsTheSwitchAndResetsUsage(t *testing.T) {
 		c.Name = "A"
 		c.Model = "m-old"
 		c.Usage = marotte.Usage{
-			ContextSize: 200000, ContextPct: 80, Credits: 1.23,
+			ContextSize: 200000, ContextPct: new(80.0), Credits: 1.23,
 		}
 		return true
 	})
@@ -156,16 +156,16 @@ func TestSwitchModel_ALiveIdleChatRecordsTheSwitchAndResetsUsage(t *testing.T) {
 	if switches := switchesOf(t, logOf(t, cs, "c1")); len(switches) != 1 || switches[0] != (marotte.EntryModelSwitched{From: "m-old", To: "m-new"}) {
 		t.Errorf("model_switched entries = %+v, want exactly {m-old m-new}", switches)
 	}
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model != "m-new" || c.PendingModel != "" {
 		t.Errorf("model = %q pending_model = %q, want m-new applied with nothing pending", c.Model, c.PendingModel)
 	}
-	if c.Usage.ContextSize != 200000 || c.Usage.ContextPct != 0 || c.Usage.Credits != 0 {
-		t.Errorf("usage = %+v, want the counters reset and context_size 200000 preserved", c.Usage)
+	if c.Usage.ContextSize != 200000 || c.Usage.ContextPct != nil || c.Usage.Credits != 0 {
+		t.Errorf("usage = %+v, want no context reading, the credits reset and context_size 200000 preserved", c.Usage)
 	}
 	// The session keeps counting from its old total, so the reset must hold against the next one.
 	h.handleSessionUpdate(t.Context(), "c1", sessionUsageFrame(t, sessionID, 1.53, false))
-	if c, _ := cs.Get(t.Context(), "c1"); c.Usage.Credits < 0.29 || c.Usage.Credits > 0.31 {
+	if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Usage.Credits < 0.29 || c.Usage.Credits > 0.31 {
 		t.Errorf("credits after the next session total = %v, want the 0.3 spent since the switch", c.Usage.Credits)
 	}
 }
@@ -204,7 +204,7 @@ func TestReplayedSessionUsage_ReachesTheHeader(t *testing.T) {
 
 	h.handleSessionUpdate(t.Context(), chatID, sessionUsageFrame(t, "parent-A", 4.5, true))
 
-	if c, _ := cs.Get(t.Context(), chatID); c.Usage.Credits != 4.5 {
+	if c, _, _ := cs.Lookup(t.Context(), chatID); c.Usage.Credits != 4.5 {
 		t.Errorf("credits = %v, want the resumed session's 4.5", c.Usage.Credits)
 	}
 }
@@ -246,7 +246,7 @@ func TestSwitchModel_TheSameModelAnswersOKAndWritesNothing(t *testing.T) {
 		c.ACPSessionID = "old"
 		c.Model = "m-same"
 		c.Usage = marotte.Usage{
-			ContextSize: 200000, ContextPct: 80, Credits: 1.23,
+			ContextSize: 200000, ContextPct: new(80.0), Credits: 1.23,
 		}
 		return true
 	})
@@ -258,7 +258,7 @@ func TestSwitchModel_TheSameModelAnswersOKAndWritesNothing(t *testing.T) {
 		}
 	}
 
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model != "m-same" || c.PendingModel != "" {
 		t.Errorf("model = %q pending_model = %q, want m-same with nothing pending", c.Model, c.PendingModel)
 	}
@@ -291,7 +291,7 @@ func TestSwitchModel_RejectsInvalidModel(t *testing.T) {
 		t.Fatalf("code = %d, want 400", rec.Code)
 	}
 
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model != "m-old" {
 		t.Errorf("chat.Model = %q, want unchanged m-old", c.Model)
 	}
@@ -347,7 +347,7 @@ func TestSwitchModel_FastPath_SetModelSucceeds(t *testing.T) {
 	if !found {
 		t.Errorf("session/set_config_option not called on bridge; calls = %v", calls)
 	}
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model != "new-model" {
 		t.Errorf("chat.Model = %q, want new-model", c.Model)
 	}
@@ -373,7 +373,7 @@ func TestSwitchModel_RefusesAModelTheAccountDoesNotServe(t *testing.T) {
 	}
 
 	// Nothing changed, and no bridge was torn down or opened.
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model != "m-old" {
 		t.Errorf("chat.Model = %q, want the previous model preserved", c.Model)
 	}
@@ -509,7 +509,7 @@ func TestSwitchModel_ARefusedSwapClearsThePickAndReportsIt(t *testing.T) {
 		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model != "m-old" || c.PendingModel != "" {
 		t.Errorf("model = %q pending_model = %q, want m-old kept and the refused pick cleared", c.Model, c.PendingModel)
 	}
@@ -548,7 +548,7 @@ func TestSwitchModel_ABusyChatParksThePickUntilTheClose(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model != "m-old" || c.PendingModel != "m-new" {
 		t.Fatalf("model = %q pending_model = %q mid-turn, want m-old with m-new parked", c.Model, c.PendingModel)
 	}
@@ -583,13 +583,13 @@ func TestSwitchModel_AKASHeldChatParksThePickUntilKASGoesIdle(t *testing.T) {
 			t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
 		}
 		synctest.Wait()
-		if c, _ := cs.Get(t.Context(), "c1"); c.Model != "m-old" || c.PendingModel != "m-new" {
+		if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Model != "m-old" || c.PendingModel != "m-new" {
 			t.Fatalf("model = %q pending_model = %q during the hold, want m-old with m-new parked", c.Model, c.PendingModel)
 		}
 
 		h.coord.WireTurnActivity("c1", false)
 		synctest.Wait()
-		if c, _ := cs.Get(t.Context(), "c1"); c.Model != "m-new" || c.PendingModel != "" {
+		if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Model != "m-new" || c.PendingModel != "" {
 			t.Errorf("model = %q pending_model = %q once KAS went idle, want m-new applied", c.Model, c.PendingModel)
 		}
 	})
@@ -615,7 +615,7 @@ func TestSwitchModel_ACatalogListedAutoIsAPick(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.Model != "m-old" || c.PendingModel != marotte.ModelAuto {
 		t.Fatalf("model = %q pending_model = %q mid-turn, want m-old with auto parked", c.Model, c.PendingModel)
 	}
@@ -643,7 +643,7 @@ func TestSwitchModel_PreSessionPickPersistsWithoutABridge(t *testing.T) {
 		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
-	chat, ok := cs.Get(t.Context(), "c1")
+	chat, ok, _ := cs.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat gone after the pick")
 	}
@@ -685,7 +685,7 @@ func TestOpenBridge_APendingPickLandsBeforeTheSessionOpens(t *testing.T) {
 		t.Errorf("SessionOpts.Model = %q, want m-new: the session must open on the parked pick", opts.Model)
 	}
 	// The record's model is then the session's report, so the landing is read off the cleared pending field.
-	c, _ := cs.Get(t.Context(), "c1")
+	c, _, _ := cs.Lookup(t.Context(), "c1")
 	if c.PendingModel != "" {
 		t.Errorf("pending_model = %q, want cleared by the session open", c.PendingModel)
 	}

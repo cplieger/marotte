@@ -38,4 +38,18 @@ describe("index.html loads /prepaint.js before first paint", () => {
     expect(doc.querySelectorAll("script:not([src])")).toHaveLength(0);
     expect(doc.querySelector("[data-theme-init]")).toBeNull();
   });
+
+  it("after the one theme-color meta, which carries no media query", () => {
+    const doc = parsed();
+    const metas = doc.querySelectorAll('meta[name="theme-color"]');
+    expect(metas).toHaveLength(1);
+    const meta = metas[0];
+    const script = doc.querySelector('script[src="/prepaint.js"]');
+    expect(meta?.parentElement?.tagName).toBe("HEAD");
+    expect(meta?.hasAttribute("media")).toBe(false);
+    if (meta === undefined || script === null) {
+      throw new Error("index.html lacks the theme-color meta or /prepaint.js");
+    }
+    expect(meta.compareDocumentPosition(script) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });

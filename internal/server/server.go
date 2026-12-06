@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"os/signal"
@@ -19,6 +20,7 @@ import (
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/notify"
 	"github.com/cplieger/marotte/internal/preview"
 	"github.com/cplieger/marotte/internal/specapproval"
@@ -46,10 +48,12 @@ type Server struct {
 	governance governanceLocks
 	// kiroDefaults fills GET /api/settings' kiro_defaults; nil leaves it empty.
 	kiroDefaults kiroDefaultsReader
-	agent        chatEngine
-	steering     SteeringGenerator
-	mcpRegistry  routeHandler
-	staticFS     fs.FS
+	// defaultModels checks a chat.defaultModel write; nil checks nothing.
+	defaultModels defaultModelSource
+	agent         chatEngine
+	steering      SteeringGenerator
+	mcpRegistry   routeHandler
+	staticFS      fs.FS
 	// tabs is the open-tab set; nil (no config dir) answers an empty collection at version 0.
 	tabs tabReader
 	// preview serves /preview/ and its grant and stamp endpoints; nil leaves them unmounted.
@@ -176,6 +180,12 @@ func WithKiroDefaults(k kiroDefaultsReader) Option {
 	return func(s *Server) { s.kiroDefaults = k }
 }
 
+// WithDefaultModels sets what a chat.defaultModel write is checked against: the workspace's pin and the served
+// model list.
+func WithDefaultModels(d defaultModelSource) Option {
+	return func(s *Server) { s.defaultModels = d }
+}
+
 // WithPolicyReload wires what a security-profile change needs after it persisted. Optional:
 // unwired, live sessions keep the old presets and no client is told.
 func WithPolicyReload(p policyReloader) Option {
@@ -192,7 +202,7 @@ func WithStaticFS(staticFS fs.FS) Option {
 // kiro-cli runs in the WithWorkDir directory, whichever option comes first.
 func WithKiroCLI(resolvePath func() string, resolveEnv func() []string) Option {
 	return func(s *Server) {
-		s.cliRunner = &execCLIRunner{cliPath: resolvePath, env: resolveEnv, dir: func() string { return s.workDir }}
+		s.cliRunner = &kirorelease.Runner{Path: resolvePath, Env: resolveEnv, Dir: func() string { return s.workDir }}
 	}
 }
 
@@ -393,8 +403,7 @@ func (s *Server) ListenAndServe() error {
 	srv.Addr = s.listenAddr
 
 	// Bound up front so port-in-use surfaces synchronously.
-	lc := listenConfig()
-	ln, err := lc.Listen(context.Background(), "tcp", srv.Addr)
+	ln, err := listen(srv.Addr)
 	if err != nil {
 		return err
 	}
@@ -570,4 +579,18 @@ func confineNotifyToken(gate notify.Gate) httpserver.Middleware {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// listen binds addr. Its refusal names LISTEN_ADDR and the failure class, never the address: net.OpError carries it,
+// and the boot logs this error.
+func listen(addr string) (net.Listener, error) {
+	lc := listenConfig()
+	ln, err := lc.Listen(context.Background(), "tcp", addr)
+	if err == nil {
+		return ln, nil
+	}
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return nil, fmt.Errorf("LISTEN_ADDR: %w", errno)
+	}
+	return nil, errors.New("LISTEN_ADDR: the address could not be bound")
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/pathless"
 )
 
 // ErrIncompleteScan is SweepDirs refusing to remove anything: a record the chat scan could not read may own a
@@ -29,11 +30,11 @@ type Records struct {
 // anything else under bots/ is left alone. With no Bot directory to judge, records is not called.
 func SweepDirs(ctx context.Context, paths Paths, records func(context.Context) Records) ([]string, error) {
 	if !filepath.IsAbs(paths.KiroHome) {
-		return nil, fmt.Errorf("KIRO_HOME %q is not absolute", paths.KiroHome)
+		return nil, errors.New("KIRO_HOME is not absolute")
 	}
 	root, err := os.OpenRoot(paths.KiroHome)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("KIRO_HOME: %w", pathless.Cause(err))
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(botsDir)

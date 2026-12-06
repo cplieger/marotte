@@ -67,22 +67,21 @@ func frameRecentRefs(p *marotte.TabsChangedPayload) ([]string, bool) {
 	return refsOf(p.Recent.Items), true
 }
 
-// unreadableNames answers Get as unreadable for the chats in unread; Lookup, which the tab holds use, still reads
-// them.
+// unreadableNames answers Lookup as unreadable for the chats in unread once stopReading marks them.
 type unreadableNames struct {
 	*testsupport.InMemoryChatStore
 	unread map[marotte.ChatID]bool
 	mu     sync.Mutex
 }
 
-func (u *unreadableNames) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
+func (u *unreadableNames) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
 	u.mu.Lock()
 	unread := u.unread[id]
 	u.mu.Unlock()
 	if unread {
-		return nil, false
+		return nil, false, errors.New("chat.json: unexpected end of JSON input")
 	}
-	return u.InMemoryChatStore.Get(ctx, id)
+	return u.InMemoryChatStore.Lookup(ctx, id)
 }
 
 func (u *unreadableNames) stopReading(id marotte.ChatID) {

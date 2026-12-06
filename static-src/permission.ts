@@ -18,11 +18,12 @@ import { formatMCPToolName } from "./tool-schema.js";
 import { openChange } from "./navigate.js";
 import { openSetting } from "./settings-highlight.js";
 import { get } from "./store.js";
-import { ensureToolCallSig, peekToolCallSig } from "./store-signals.js";
+import { ensureToolCallSig } from "./store-signals.js";
 import { payloadOf } from "./turns.js";
 import { ICON_DIFF } from "./icons.js";
 import { iconEl } from "./icon-el.js";
-import { isSegment, seg } from "./path-segment.js";
+import { isSegment } from "./path-segment.js";
+import { toolCallBulkPath } from "./tool-bulk.js";
 import { holdFields } from "./unsaved.js";
 
 /** One answer to a permission ask. `fileDecisions` rides only a turn approval; `rejectionReason`
@@ -68,13 +69,12 @@ export function refreshPermissionCard(card: HTMLElement): void {
  *  folded call, since KAS sends the full arguments only on an update. Walks back from the newest
  *  turn because the ask is about the turn in flight, and mints the call's signal so a later
  *  update's fold is kept for a card that is not mounted. */
-function lookupToolCall(chatID: string, toolCallID: string): ToolCall | undefined {
+function lookupToolCall(
+  chatID: string,
+  toolCallID: string,
+): { call: ToolCall; turnID: string } | undefined {
   if (toolCallID === "") {
     return undefined;
-  }
-  const folded = peekToolCallSig(chatID, toolCallID);
-  if (folded !== undefined) {
-    return folded;
   }
   const s = get(chatID);
   if (s === undefined) {
@@ -89,8 +89,8 @@ function lookupToolCall(chatID: string, toolCallID: string): ToolCall | undefine
     for (let j = t.entries.length - 1; j >= 0; j--) {
       const e = t.entries[j];
       const call = e === undefined ? undefined : payloadOf(e, "tool_call");
-      if (call?.id === toolCallID) {
-        return ensureToolCallSig(chatID, toolCallID, call).peek();
+      if (call?.id === toolCallID && turnID !== undefined) {
+        return { call: ensureToolCallSig(chatID, turnID, toolCallID, call).peek(), turnID };
       }
     }
   }
@@ -319,7 +319,8 @@ function bindToolInput(
   let fetched = false;
   let shown: { input: unknown; gap: boolean } | null = null;
   const refill = (): void => {
-    const call = lookupToolCall(chatID, toolCallID);
+    const found = lookupToolCall(chatID, toolCallID);
+    const call = found?.call;
     const input = whole === null ? call?.input : whole.input;
     const gap =
       !withCommand &&
@@ -333,19 +334,19 @@ function bindToolInput(
       call?.has_full === true &&
       !withCommand &&
       !fetched &&
+      found !== undefined &&
       isSegment(chatID) &&
       isSegment(toolCallID)
     ) {
       fetched = true;
-      void apiGetTyped(
-        `/api/chats/${seg(chatID)}/tools/${seg(toolCallID)}`,
-        decodeToolCallBulk,
-      ).then((bulk) => {
-        if (bulk !== null) {
-          whole = { input: bulk.input };
-          refill();
-        }
-      });
+      void apiGetTyped(toolCallBulkPath(chatID, found.turnID, toolCallID), decodeToolCallBulk).then(
+        (bulk) => {
+          if (bulk !== null) {
+            whole = { input: bulk.input };
+            refill();
+          }
+        },
+      );
     }
   };
   refill();

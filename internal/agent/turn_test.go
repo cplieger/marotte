@@ -205,7 +205,7 @@ func TestMutateUsage_TombstonedRefusalIsNotAnError(t *testing.T) {
 	if out := logs.String(); strings.Contains(out, `"level":"ERROR"`) {
 		t.Errorf("a tombstoned metering write logged an error: %s", out)
 	}
-	if _, ok := cs.Get(t.Context(), "c1"); ok {
+	if _, ok, _ := cs.Lookup(t.Context(), "c1"); ok {
 		t.Error("a metering write resurrected the deleted chat")
 	}
 }

@@ -9,6 +9,86 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
+// The picker list drops what the picker hides while the served ids keep it, and both follow one install, so a later
+// catalog update moves the entitlement with the picker.
+func TestCatalog_SetModelsMovesThePickerAndTheServedIdsTogether(t *testing.T) {
+	t.Parallel()
+	c := &catalog{}
+	c.SetModels([]marotte.SessionModel{{ID: "a"}, {ID: "b"}, {ID: "old", Description: "[Deprecated] retired"}})
+	c.SetModels([]marotte.SessionModel{{ID: "b"}, {ID: "c"}, {ID: "legacy", Description: "[Legacy] v1"}})
+
+	c.mu.Lock()
+	picker := sessionModelIDs(c.models)
+	c.mu.Unlock()
+	if !slices.Equal(picker, []string{"b", "c"}) {
+		t.Errorf("picker = %v, want [b c]", picker)
+	}
+	if got := c.servedIDs(); !slices.Equal(got, []string{"b", "c", "legacy"}) {
+		t.Errorf("served = %v, want [b c legacy]", got)
+	}
+}
+
+// An advertisement whose every model is hidden still replaces the catalog: the served ids move to it and the picker
+// list empties, so Settings and a fresh chat stop offering models the account lost.
+func TestCatalog_AnAllHiddenAdvertisementIsInstalled(t *testing.T) {
+	t.Parallel()
+	c := &catalog{}
+	c.SetModels([]marotte.SessionModel{{ID: "a"}, {ID: "b"}})
+	if !c.SetModels([]marotte.SessionModel{{ID: "x", Description: "[Legacy] x"}, {ID: "y", Description: "[Legacy] y"}}) {
+		t.Error("SetModels(all hidden) reported no change")
+	}
+	_, models, _, live := c.liveStamped()
+	if !live || len(models) != 0 {
+		t.Errorf("picker = %v, live %v, want an empty live list", models, live)
+	}
+	if got := c.servedIDs(); !slices.Equal(got, []string{"x", "y"}) {
+		t.Errorf("served = %v, want [x y]", got)
+	}
+}
+
+// Before any live list the template is the entitlement: a template response gaining a hidden model moves the
+// version, an equal one does not, and each answer carries the stamp of the list it installed.
+func TestCatalog_ATemplateChangeMovesTheVersionBeforeALiveList(t *testing.T) {
+	t.Parallel()
+	c := &catalog{}
+	_, _, first, _ := c.templateStamped([]marotte.SessionModel{{ID: "a"}})
+	_, _, same, _ := c.templateStamped([]marotte.SessionModel{{ID: "a"}})
+	if same.Version != first.Version {
+		t.Errorf("an equal template moved the version %q to %q", first.Version, same.Version)
+	}
+	_, _, moved, live := c.templateStamped([]marotte.SessionModel{{ID: "a"}, {ID: "h", Description: "[Legacy] h"}})
+	if live || moved.Version == first.Version {
+		t.Errorf("a template gaining a hidden model: version %q, was %q, live %v; want a moved version", moved.Version, first.Version, live)
+	}
+
+	c.SetModels([]marotte.SessionModel{{ID: "a"}})
+	_, _, liveStamp, _ := c.liveStamped()
+	_, _, after, _ := c.templateStamped([]marotte.SessionModel{{ID: "b"}})
+	if after.Version != liveStamp.Version {
+		t.Errorf("a template change under a live list moved the version %q to %q", liveStamp.Version, after.Version)
+	}
+}
+
+// A hidden model joining the advertisement moves the catalog version though the picker list is unchanged: it
+// moves the entitlement Settings judges a saved model by.
+func TestCatalog_AHiddenModelAloneMovesTheVersion(t *testing.T) {
+	t.Parallel()
+	c := &catalog{}
+	c.SetModels([]marotte.SessionModel{{ID: "a"}, {ID: "b"}})
+	_, before, stamp, _ := c.liveStamped()
+	if !c.SetModels([]marotte.SessionModel{{ID: "a"}, {ID: "b"}, {ID: "h", Description: "[Legacy] h"}}) {
+		t.Error("SetModels(+hidden) reported no change")
+	}
+	_, after, moved, _ := c.liveStamped()
+	if !reflect.DeepEqual(before, after) || moved.Version == stamp.Version {
+		t.Errorf("picker %v -> %v, version %s -> %s, want the same picker and a new version", before, after,
+			stamp.Version, moved.Version)
+	}
+	if got := c.servedIDs(); !slices.Contains(got, "h") {
+		t.Errorf("served = %v, want h", got)
+	}
+}
+
 func TestCatalog_AnEmptyListIsNotAnEmptyCatalog(t *testing.T) {
 	t.Parallel()
 	// session/load omits the catalog routinely and modes have no repair channel, so empty must not overwrite.
@@ -29,7 +109,7 @@ func TestCatalog_AnEmptyListIsNotAnEmptyCatalog(t *testing.T) {
 		}
 	}
 
-	modes, models, _ := c.modesModelsStamped()
+	modes, models, _, _ := c.liveStamped()
 	if !slices.Equal(modes, seededModes) {
 		t.Errorf("modes = %v, want the seeded %v", modes, seededModes)
 	}
@@ -61,10 +141,10 @@ func TestCatalog_ReturnsACopy(t *testing.T) {
 	c := &catalog{}
 	c.setModes([]marotte.SessionMode{{ID: "spec", Name: "Spec"}})
 
-	got, _, _ := c.modesModelsStamped()
+	got, _, _, _ := c.liveStamped()
 	got[0].Name = "mutated by the caller"
 
-	if again, _, _ := c.modesModelsStamped(); again[0].Name != "Spec" {
+	if again, _, _, _ := c.liveStamped(); again[0].Name != "Spec" {
 		t.Errorf("modes[0].Name = %q after a caller mutated its copy, want %q",
 			again[0].Name, "Spec")
 	}
@@ -79,7 +159,7 @@ func TestCatalog_SeedingIsNotSharedWithTheCaller(t *testing.T) {
 
 	modes[0].Name = "mutated by the writer"
 
-	if held, _, _ := c.modesModelsStamped(); held[0].Name != "Spec" {
+	if held, _, _, _ := c.liveStamped(); held[0].Name != "Spec" {
 		t.Errorf("modes[0].Name = %q after the writer mutated its own slice, want %q",
 			held[0].Name, "Spec")
 	}
@@ -118,13 +198,13 @@ func TestCatalog_ConcurrentReadersAndWriters(t *testing.T) {
 			c.SetModels([]marotte.SessionModel{{ID: "m", Name: string(rune('a' + i))}})
 		})
 		wg.Go(func() {
-			_, _, _ = c.modesModelsStamped()
+			_, _, _, _ = c.liveStamped()
 			_ = c.tiersOf("m")
 		})
 	}
 	wg.Wait()
 
-	if modes, models, _ := c.modesModelsStamped(); len(modes) != 1 || len(models) != 1 {
+	if modes, models, _, _ := c.liveStamped(); len(modes) != 1 || len(models) != 1 {
 		t.Errorf("modes=%v models=%v, want one entry each", modes, models)
 	}
 }

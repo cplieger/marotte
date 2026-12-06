@@ -94,7 +94,6 @@ function session(id: string): Session {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     turns: new Map(),
     turn_order: [],
@@ -791,6 +790,27 @@ describe("a decision another surface answered", () => {
 
     expect(mockToastInfo).toHaveBeenCalledWith(
       "c1: The agent's question was answered automatically because nobody was watching.",
+    );
+  });
+
+  it("a steer-settled card says the message declined it", () => {
+    // The reader's own message settled it, so the toast must not say another window or nobody answered.
+    pushPerm("c1", 5);
+    collapseSettledDecision("c1", "permission", 5, "steer");
+    pushDecision({
+      kind: "user_input",
+      chatID: "c1",
+      requestID: 6,
+      payload: { request_id: 6, question: "Which region?" },
+      submit: vi.fn(),
+    });
+    collapseSettledDecision("c1", "user_input", 6, "steer");
+
+    expect(mockToastInfo).toHaveBeenCalledWith(
+      "c1: The permission request was declined because you sent a message instead.",
+    );
+    expect(mockToastInfo).toHaveBeenCalledWith(
+      "c1: The agent's question was dismissed because you sent a message instead.",
     );
   });
 

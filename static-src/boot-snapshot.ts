@@ -52,7 +52,9 @@ const SNAPSHOT_MAX_TOOL_INPUT = 256;
 const SNAPSHOT_DEBOUNCE_MS = 1_000;
 
 const DB_NAME = "marotte-boot";
-const DB_VERSION = 1;
+/** 2 dropped the records written before `context_pct` became optional: their unmeasured zero would paint `0%`.
+ *  The upgrade replaces the store, so no older record is ever decoded. */
+const DB_VERSION = 2;
 const STORE_NAME = "snapshot";
 const RECORD_KEY = "current";
 
@@ -104,6 +106,7 @@ export async function readBootSnapshot(): Promise<BootSnapshot | null> {
 export async function clearBootSnapshot(): Promise<void> {
   clearTimeout(pending);
   pending = undefined;
+  captureGen++;
   disposeCapture?.();
   disposeCapture = undefined;
   captureAbort?.abort();
@@ -197,10 +200,27 @@ function schedule(): void {
   pending = setTimeout(flush, SNAPSHOT_DEBOUNCE_MS);
 }
 
+/** Whether a write waits on the database: a later flush rides it, and it captures once the connection opens, so an
+ *  older tab blocking the upgrade holds one projection, not one per flush. */
+let writeWaiting = false;
+/** Moved by a sign-out (clearBootSnapshot), so a write waiting from before it captures nothing. */
+let captureGen = 0;
+
 function flush(): void {
   clearTimeout(pending);
   pending = undefined;
-  void writeRecord(captureBootSnapshot());
+  if (writeWaiting) {
+    return;
+  }
+  writeWaiting = true;
+  const gen = captureGen;
+  void db().then((conn) => {
+    writeWaiting = false;
+    if (conn === null || gen !== captureGen) {
+      return;
+    }
+    return writeRecord(conn, captureBootSnapshot());
+  });
 }
 
 /** Project the live state into a snapshot. Exported for the capture test, which
@@ -382,7 +402,7 @@ function decodeSnapshot(v: unknown): BootSnapshot | null {
       tabs: decodeArray(o["tabs"], decodeTabSubject, "$.boot_snapshot.tabs"),
       chats: decodeArray(o["chats"], decodeSnapshotChat, "$.boot_snapshot.chats"),
       // `null` is the value; ABSENT is a foreign record and rejects, so the next capture rewrites
-      // it. No migration, and `DB_VERSION` stays: the store itself is unchanged.
+      // it. No migration.
       window: win === null ? null : decodeSnapshotWindow(win),
     };
   } catch {
@@ -444,9 +464,23 @@ function decodeSnapshotChat(v: unknown): SnapshotChat {
  *  repeatedly. Resolves `null` for good once an open has failed. */
 let dbHandle: Promise<IDBDatabase | null> | undefined;
 
+/** Resolves `null` once the open is blocked by an older tab holding the previous version, and never otherwise. */
+let dbBlocked: Promise<null> = neverBlocked();
+
+function neverBlocked(): Promise<null> {
+  return new Promise<null>(() => undefined);
+}
+
 function db(): Promise<IDBDatabase | null> {
   dbHandle ??= openDB();
   return dbHandle;
+}
+
+/** The connection for the boot read, which must not wait on another tab: `null` while an older tab blocks the
+ *  upgrade. The open goes on, so a later write or read gets the connection once that tab lets go. */
+function dbForRead(): Promise<IDBDatabase | null> {
+  const conn = db();
+  return Promise.race([conn, dbBlocked]);
 }
 
 function openDB(): Promise<IDBDatabase | null> {
@@ -456,7 +490,11 @@ function openDB(): Promise<IDBDatabase | null> {
   if (factory === undefined) {
     return Promise.resolve(null);
   }
-  return new Promise((resolve) => {
+  let markBlocked: (v: null) => void = () => undefined;
+  dbBlocked = new Promise<null>((resolve) => {
+    markBlocked = resolve;
+  });
+  const held = new Promise<IDBDatabase | null>((resolve) => {
     let req: IDBOpenDBRequest;
     try {
       req = factory.open(DB_NAME, DB_VERSION);
@@ -465,22 +503,36 @@ function openDB(): Promise<IDBDatabase | null> {
       return;
     }
     req.onupgradeneeded = () => {
+      // An older version's record is a hint in a retired format: the store goes with it.
+      if (req.result.objectStoreNames.contains(STORE_NAME)) {
+        req.result.deleteObjectStore(STORE_NAME);
+      }
       req.result.createObjectStore(STORE_NAME);
     };
     req.onsuccess = () => {
-      resolve(req.result);
+      const conn = req.result;
+      dbBlocked = neverBlocked();
+      // A newer tab's upgrade waits on this connection: let it go, and the next use opens again.
+      conn.onversionchange = () => {
+        conn.close();
+        if (dbHandle === held) {
+          dbHandle = undefined;
+        }
+      };
+      resolve(conn);
     };
     req.onerror = () => {
       resolve(null);
     };
     req.onblocked = () => {
-      resolve(null);
+      markBlocked(null);
     };
   });
+  return held;
 }
 
 async function readRecord(): Promise<unknown> {
-  const conn = await db();
+  const conn = await dbForRead();
   if (conn === null) {
     return null;
   }
@@ -523,11 +575,7 @@ async function deleteRecord(): Promise<void> {
   });
 }
 
-async function writeRecord(snap: BootSnapshot): Promise<void> {
-  const conn = await db();
-  if (conn === null) {
-    return;
-  }
+function writeRecord(conn: IDBDatabase, snap: BootSnapshot): Promise<void> {
   return new Promise<void>((resolve) => {
     try {
       const tx = conn.transaction(STORE_NAME, "readwrite");
@@ -556,9 +604,12 @@ async function writeRecord(snap: BootSnapshot): Promise<void> {
 export function _resetForTest(): void {
   clearTimeout(pending);
   pending = undefined;
+  writeWaiting = false;
+  captureGen++;
   disposeCapture?.();
   disposeCapture = undefined;
   captureAbort?.abort();
   captureAbort = undefined;
   dbHandle = undefined;
+  dbBlocked = neverBlocked();
 }

@@ -269,9 +269,9 @@ func (r *turnRender) writeEntry(b *strings.Builder, e *marotte.Entry) {
 		r.writeEvent(b, e)
 	case marotte.EntryKindTurnClose:
 		writeTurnCloseEntry(b, e)
-	case marotte.EntryKindTurnBind, marotte.EntryKindReconciled, marotte.EntryKindSteerDelivered,
+	case marotte.EntryKindTurnBind, marotte.EntryKindReconciled, marotte.EntryKindToolRan, marotte.EntryKindSteerDelivered,
 		marotte.EntryKindSteerCleared, marotte.EntryKindRunNamed, marotte.EntryKindStepGraded:
-		// None renders: turn_bind is bookkeeping, reconciled a fact about the record, steer_delivered a time on its
+		// None renders: turn_bind is bookkeeping, reconciled a fact about the record, tool_ran that a call ran, steer_delivered a time on its
 		// message's row, steer_cleared an epoch's end, run_named a name its wakes show, and step_graded a run-log
 		// step's grade, which the run's step_ends shows.
 	}

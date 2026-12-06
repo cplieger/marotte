@@ -49,14 +49,18 @@ func run() error {
 	if err := cleanOutputs(); err != nil {
 		return err
 	}
-	onDemand, err := bundleScripts()
+	colors, err := readThemeColors(filepath.Join(srcDir, "css", "01-tokens.css"))
+	if err != nil {
+		return err
+	}
+	onDemand, err := bundleScripts(colors)
 	if err != nil {
 		return err
 	}
 	if err := bundleServiceWorker(); err != nil {
 		return err
 	}
-	if err := bundlePrepaint(); err != nil {
+	if err := bundlePrepaint(colors); err != nil {
 		return err
 	}
 	if err := buildCSS(); err != nil {
@@ -203,12 +207,12 @@ func pruneEmptyDirs(dir string) error {
 
 // bundleScripts builds the SSE worker first: its content-hashed URL is injected into the app build.
 // It returns the app's onDemandChunks.
-func bundleScripts() (map[string]bool, error) {
+func bundleScripts(colors themeColors) (map[string]bool, error) {
 	workerURL, err := bundleSSEWorker()
 	if err != nil {
 		return nil, err
 	}
-	return bundleApp(workerURL)
+	return bundleApp(workerURL, colors)
 }
 
 // workerURLDefine is the identifier static-src/globals.d.ts declares for the worker's URL.
@@ -224,8 +228,8 @@ const buildStampPlaceholder = "marotte-build-stamp-pending"
 // emits, then written with that hash defined. The stamp cannot be patched into the output
 // afterwards, because the define can land in a chunk whose hashed name must cover its bytes.
 // The entry keeps its stable /app.js name, so the HTML is never rewritten.
-func bundleApp(workerURL string) (map[string]bool, error) {
-	probe := api.Build(appBuildOptions(workerURL, buildStampPlaceholder, false))
+func bundleApp(workerURL string, colors themeColors) (map[string]bool, error) {
+	probe := api.Build(appBuildOptions(workerURL, buildStampPlaceholder, colors, false))
 	if err := buildErr("app", &probe); err != nil {
 		return nil, err
 	}
@@ -233,7 +237,7 @@ func bundleApp(workerURL string) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	result := api.Build(appBuildOptions(workerURL, stamp, true))
+	result := api.Build(appBuildOptions(workerURL, stamp, colors, true))
 	if err := buildErr("app", &result); err != nil {
 		return nil, err
 	}
@@ -243,19 +247,19 @@ func bundleApp(workerURL string) (map[string]bool, error) {
 	return onDemandChunks(result.Metafile)
 }
 
-func appBuildOptions(workerURL, stamp string, write bool) api.BuildOptions {
+func appBuildOptions(workerURL, stamp string, colors themeColors, write bool) api.BuildOptions {
+	define := colors.defines()
+	define[workerURLDefine] = strconv.Quote(workerURL)
+	define[buildStampDefine] = strconv.Quote(stamp)
 	return api.BuildOptions{
-		EntryPoints: []string{filepath.Join(srcDir, "app.ts")},
-		Outdir:      outDir,
-		Bundle:      true,
-		Format:      api.FormatESModule,
-		Splitting:   true,
-		EntryNames:  fixedEntryName,
-		ChunkNames:  "chunks/[name]-[hash]",
-		Define: map[string]string{
-			workerURLDefine:  strconv.Quote(workerURL),
-			buildStampDefine: strconv.Quote(stamp),
-		},
+		EntryPoints:       []string{filepath.Join(srcDir, "app.ts")},
+		Outdir:            outDir,
+		Bundle:            true,
+		Format:            api.FormatESModule,
+		Splitting:         true,
+		EntryNames:        fixedEntryName,
+		ChunkNames:        "chunks/[name]-[hash]",
+		Define:            define,
 		MinifyWhitespace:  true,
 		MinifyIdentifiers: true,
 		MinifySyntax:      true,
@@ -429,13 +433,14 @@ func bundleServiceWorker() error {
 
 // bundlePrepaint bundles prepaint.ts as one IIFE at the fixed /prepaint.js: index.html
 // loads it as a blocking <script src> in <head>, which a module cannot be.
-func bundlePrepaint() error {
+func bundlePrepaint(colors themeColors) error {
 	result := api.Build(api.BuildOptions{
 		EntryPoints:       []string{filepath.Join(srcDir, "prepaint.ts")},
 		Outdir:            outDir,
 		Bundle:            true,
 		Format:            api.FormatIIFE,
 		EntryNames:        fixedEntryName,
+		Define:            colors.defines(),
 		MinifyWhitespace:  true,
 		MinifyIdentifiers: true,
 		MinifySyntax:      true,

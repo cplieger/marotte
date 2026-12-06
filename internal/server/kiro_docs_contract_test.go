@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/filebrowse"
 )
@@ -49,8 +50,13 @@ func TestKiroDocsWireContract(t *testing.T) {
 	}
 	for rel, body := range files {
 		writeFile(t, dir, rel, body)
+		// Pinned, since a skill or agent row carries its file's mtime.
+		pinned := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		if err := os.Chtimes(filepath.Join(dir, rel), pinned, pinned); err != nil {
+			t.Fatal(err)
+		}
 	}
-	roots := []kiroRoot{{fsPath: filepath.Join(dir, ".kiro"), prefix: "ws/.kiro"}}
+	roots := []kiroRoot{{fsPath: filepath.Join(dir, ".kiro"), prefix: "ws/.kiro", rel: ".kiro"}}
 
 	fx := kiroDocsFixture{Comment: kiroDocsFixtureComment, Result: scanKiroRoots(t.Context(), roots, filebrowse.Sensitive{})}
 	for _, cat := range []string{catSteering, catSkill, catAgent, catSpec, catHook} {

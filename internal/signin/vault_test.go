@@ -132,6 +132,68 @@ func TestSignOutDuringRefreshDiscardsTheRefresh(t *testing.T) {
 	}
 }
 
+// A sign-out that lands while the backend builds the first answer wins: the asker gets no credential, and the
+// account it would have answered from never becomes the engine's basis.
+func TestSignOut_DuringTheFirstAnswerRefusesIt(t *testing.T) {
+	fb := newFake(nil, "cb", "_test/auth/token")
+	h := newHarness(t, fb)
+	h.signIn(fb, approval{cred: credOf(t, h.account("alice"))})
+	var once sync.Once
+	fb.mu.Lock()
+	fb.resultHook = func() {
+		once.Do(func() {
+			if err := h.v.SignOut("cb"); err != nil {
+				t.Errorf("SignOut = %v", err)
+			}
+		})
+	}
+	fb.mu.Unlock()
+
+	rep := h.v.Answer(t.Context(), "cb")
+
+	if rep.Err == nil || rep.Refusal != RefusedSignedOut {
+		t.Errorf("Answer = %+v, want the signed-out refusal", rep)
+	}
+	if h.v.SignOutPending("cb") {
+		t.Error("SignOutPending = true: the refused answer set the basis")
+	}
+}
+
+// An engine replaced while its ask is answered gets no credential, and the replacement's basis is untouched, with
+// the same account or a new one signed in meanwhile.
+func TestAnswer_AnEngineReplacedDuringTheAnswerGetsNoCredential(t *testing.T) {
+	for name, between := range map[string]func(h *harness, fb *fakeBackend){
+		"same account": func(h *harness, _ *fakeBackend) { h.v.EngineSpawned("cb") },
+		"new account": func(h *harness, fb *fakeBackend) {
+			h.signIn(fb, approval{cred: credOf(t, h.account("bob"))})
+			h.v.EngineSpawned("cb")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fb := newFake(nil, "cb", "_test/auth/token")
+			h := newHarness(t, fb)
+			h.signIn(fb, approval{cred: credOf(t, h.account("alice"))})
+			var once sync.Once
+			fb.mu.Lock()
+			fb.resultHook = func() { once.Do(func() { between(h, fb) }) }
+			fb.mu.Unlock()
+
+			rep := h.v.Answer(t.Context(), "cb")
+
+			if rep.Result != nil || rep.Err == nil || !rep.Replaced {
+				t.Errorf("Answer = %+v, want no credential and Replaced", rep)
+			}
+			s := h.v.slots["cb"]
+			s.mu.Lock()
+			basis := s.basis
+			s.mu.Unlock()
+			if basis != nil {
+				t.Error("the replaced engine's answer set the new engine's basis")
+			}
+		})
+	}
+}
+
 func TestStartSignIn_ThePollOutlivesTheRequest(t *testing.T) {
 	fb := newFake(nil, "cb", "_test/auth/token")
 	h := newHarness(t, fb)

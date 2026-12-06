@@ -6,7 +6,7 @@ import { decodeKiroDocsResponse, decodeSteeringIssuesResponse } from "./wire/dec
 import type { KiroDoc as WireKiroDoc, KiroDocsResponse, SteeringIssue } from "./wire/types.gen.js";
 import { defineAction, ActionError, retryNetwork, registerCleanup } from "./actions/index.js";
 import { setHookEnabled } from "./actions/hooks.js";
-import { asObject, decodeArray, optStr, reqBool, reqStr } from "./wire/validators.gen.js";
+import { asObject, decodeArray, optNum, optStr, reqBool, reqStr } from "./wire/validators.gen.js";
 import { onSSE } from "./bus.js";
 import { engineRead } from "./engine-read.js";
 import { $, byId, maybeEl, queryAll, queryEl } from "./dom.js";
@@ -34,7 +34,7 @@ import { paintPlaceholder } from "./skeleton.js";
 import { replaceRoute } from "./router.js";
 import { buildPath, type DocsTab } from "./route-path.js";
 import { renderRecipesPanel, setRecipeCountsListener } from "./recipes.js";
-import { mountNewDocButton } from "./docs-new.js";
+import { countDocsTabs, mountNewDocButton } from "./docs-new.js";
 import { renderMemoriesPanel, setMemoryCountsListener } from "./memories.js";
 import { loadSettings, refreshSettings } from "./persist.js";
 import type { EffectiveSettings } from "./persist.js";
@@ -48,7 +48,9 @@ import { setPageSubtitle } from "./page-title.js";
 import { classify, emptyNote, scanNote } from "./textsearch/copy.js";
 import {
   configStanding,
-  loadErrorText,
+  NOT_LOADED_LABEL,
+  notLoaded,
+  notLoadedText,
   refreshConfigStanding,
   standingBadge,
   standingDetail,
@@ -78,6 +80,11 @@ interface HookState {
   enabled: boolean;
   disabled_reason?: string;
   file_path?: string;
+  /** The hook's place in its file's hooks array; -1 when KAS's id names none. */
+  index?: number;
+  /** The identity of the hook entry as its file holds it now, which a scanned row carries as `hook_entry` and a
+   *  toggle presents (internal/agent/hook_entries.go). Absent when the file could not be read: no toggle then. */
+  entry?: string;
   trigger?: string;
   command?: string;
   prompt?: string;
@@ -108,11 +115,16 @@ const decodeHook: Decoder<HookState> = (v) => {
     "prompt",
     "matcher",
     "matcher_warning",
+    "entry",
   ] as const) {
     const val = optStr(o, key, HP);
     if (val !== undefined) {
       out[key] = val;
     }
+  }
+  const index = optNum(o, "index", HP);
+  if (index !== undefined) {
+    out.index = index;
   }
   return out;
 };
@@ -141,18 +153,19 @@ function rowScope(doc: KiroDoc): HookScope {
   return doc.hook_scope ?? "workspace";
 }
 
-/** Normalize either path shape to its `.kiro/...` tail; "" when there is no `.kiro` segment (no join). */
-function hookPathKey(path: string): string {
-  const idx = path.indexOf(".kiro/");
-  return idx < 0 ? "" : path.slice(idx);
+/**
+ * The join key: (scope, hook file, index), the hook KAS's id names as `<file>#hook-<index>`. The file is
+ * workspace-relative for a workspace hook on both sides (`KiroDoc.hook_file`, `HookState.file_path`), so neither a
+ * name the scan defused nor two repositories' same-named files can join a row to another hook. keyenc, because a
+ * path is arbitrary text.
+ */
+function hookKey(scope: HookScope, file: string, index: number): string {
+  return joinKey(scope, file, String(index));
 }
 
-/**
- * The join key: (scope, path tail, name). keyenc, because a hook name is arbitrary text. Scope leads because
- * `hookPathKey` discards what told the scopes apart.
- */
-function hookKey(scope: HookScope, path: string, name: string): string {
-  return joinKey(scope, hookPathKey(path), name);
+/** A row's join key, which is also its row key: unique per hook, and given before any filter narrows the list. */
+function docHookKey(doc: KiroDoc): string {
+  return hookKey(rowScope(doc), doc.hook_file ?? "", doc.hook_index ?? 0);
 }
 
 /** Tab order is fixed; it must match the `data-docs-tab` order in index.html. */
@@ -220,7 +233,8 @@ const panelScroll = new SharedScroll(
 const memoryOff = signal<boolean | null>(null);
 /** Kept so a tab switch repaints from memory. */
 let docs: KiroDoc[] = [];
-/** Separate from `docs`: different invalidation triggers (`settings_updated` vs `hooks_changed`). */
+/** Separate from `docs`: different invalidation triggers (`settings_updated` vs `hooks_changed`). Keyed by
+ *  `hookStateMap`. */
 let hooks = new Map<string, HookState>();
 /** Own fetch and broadcast (`steering_issues_changed`), so a failure does not blank the list. */
 let steeringIssues = new Map<string, SteeringIssue[]>();
@@ -351,16 +365,17 @@ function loadHookState(): void {
       settle(false);
       return;
     }
-    const next = new Map<string, HookState>();
-    for (const h of d.hooks) {
-      next.set(hookKey(hookScopeOf(h), h.file_path ?? "", h.name), h);
-    }
-    hooks = next;
+    hooks = hookStateMap(d.hooks);
     if (shownTab.peek() === "hooks") {
       renderActive();
     }
     settle(true);
   });
+}
+
+/** Each hook under its `hookKey`. */
+function hookStateMap(list: readonly HookState[]): Map<string, HookState> {
+  return new Map(list.map((h) => [hookKey(hookScopeOf(h), h.file_path ?? "", h.index ?? -1), h]));
 }
 
 function initDocsView(): void {
@@ -398,7 +413,7 @@ function initDocsView(): void {
   });
 
   const syncNewDoc = mountNewDocButton(
-    byId("docs-new-slot"),
+    byId("docs-header"),
     (path) => {
       loadDocs();
       openFile(`/${path}`);
@@ -420,6 +435,7 @@ function initDocsView(): void {
   });
   subscribe(memoryOff, (off) => {
     setSegmentHidden(bar, "data-docs-tab", "memories", off === true);
+    countDocsTabs(byId("docs-header"));
     if (off === true) {
       withdrawMemories();
     } else if (off === false && shownTab.peek() === "memories") {
@@ -475,14 +491,22 @@ function initDocsView(): void {
     if (!target.classList.contains("hook-toggle")) {
       return;
     }
-    const id = target.closest<HTMLElement>("[data-hook-id]")?.getAttribute("data-hook-id") ?? "";
+    const holder = target.closest<HTMLElement>("[data-hook-id]");
+    const id = holder?.getAttribute("data-hook-id") ?? "";
+    const entry = holder?.getAttribute("data-hook-entry") ?? "";
     if (id !== "") {
-      // Server-canonical: refetch after the write so the checkbox reconciles, including on failure.
-      void setHookEnabled
-        .dispatch({ id, enabled: (target as HTMLInputElement).checked })
-        .then(() => {
-          loadHookState();
-        });
+      const input = target as HTMLInputElement;
+      // Server-canonical: the entry the row showed rides along, so the server writes it or refuses. Until the refetch
+      // lands the box shows the state it was painted with, and a refused entry rereads both lists.
+      void setHookEnabled.dispatch({ id, entry, enabled: input.checked }).outcome.then((o) => {
+        if (o.status !== "success") {
+          input.checked = !input.checked;
+        }
+        if (o.status === "error" && o.error.code === "hook_changed") {
+          loadDocs();
+        }
+        loadHookState();
+      });
     }
   });
 }
@@ -714,25 +738,53 @@ function fillSection(node: HTMLElement, s: Section): void {
 }
 
 /**
- * Cut at every label change; the server already orders each category. "." marks the category root. The key carries
- * the section's ordinal among same-labelled sections.
+ * Cut at every section change; the server already orders each category. "." marks the category root. A hook section
+ * is its hook file (`hookSection`), so its key is that file and never moves when a filter drops a section before it;
+ * any other section's key carries its ordinal among same-labelled sections.
  */
 function sectionsFor(rows: KiroDoc[]): Section[] {
   const out: Section[] = [];
   const seen = new Map<string, number>();
+  const hookSections = new Map<string, Section>();
+  let lastID: string | undefined;
   for (const doc of rows) {
     const group = doc.group ?? "";
     const label = group === "." ? "" : group;
+    const hookID = hookSection(doc);
+    if (hookID !== undefined) {
+      // One section per hook file wherever its rows fall, so the key is never given twice: the list endpoint orders
+      // hooks by scope only, and a file's entries can arrive split by another file's. The map, not adjacency, files
+      // a row: after a row rejoins an earlier file's section, the last section is still another file's.
+      lastID = hookID;
+      const open = hookSections.get(hookID);
+      if (open !== undefined) {
+        open.docs.push(doc);
+        continue;
+      }
+      const section = { key: hookID, label, docs: [doc] };
+      hookSections.set(hookID, section);
+      out.push(section);
+      continue;
+    }
+    const id = joinKey("g", label);
     const last = out.at(-1);
-    if (last?.label === label) {
+    if (last !== undefined && id === lastID) {
       last.docs.push(doc);
       continue;
     }
+    lastID = id;
     const n: number = seen.get(label) ?? 0;
     seen.set(label, n + 1);
     out.push({ key: joinKey("g", label, String(n)), label, docs: [doc] });
   }
   return out;
+}
+
+/** A hook row's section key: its scope and hook file, one section per file. Undefined for any other row. */
+function hookSection(doc: KiroDoc): string | undefined {
+  return doc.category === TAB_CATEGORY.hooks
+    ? joinKey("hf", rowScope(doc), doc.hook_file ?? doc.path)
+    : undefined;
 }
 
 /** A spec group's door onto its tab, parentless: the page's Run controls become a
@@ -762,9 +814,12 @@ function specDoor(s: Section): HTMLElement | null {
   return btn;
 }
 
-/** Path and name, because one hook file expands to one row per hook. */
+/** A doc's path, or a hook row's hook (`docHookKey`), because one hook file expands to one row per hook and can
+ *  repeat a name. */
 function rowKey(doc: KiroDoc): string {
-  return joinKey("d", doc.path, doc.name);
+  return doc.category === TAB_CATEGORY.hooks
+    ? joinKey("h", docHookKey(doc))
+    : joinKey("d", doc.path, doc.name);
 }
 
 function buildRow(doc: KiroDoc): HTMLElement {
@@ -792,6 +847,8 @@ function rowSig(doc: KiroDoc): string[] {
     doc.read_only === true ? "1" : "0",
     doc.delete_protected === true ? "1" : "0",
     hook?.id ?? "",
+    hook?.entry ?? "",
+    doc.hook_entry ?? "",
     hook === undefined ? "" : hook.enabled ? "1" : "0",
   ];
 }
@@ -824,6 +881,10 @@ function synthesizedHookDoc(h: HookState): KiroDoc {
     group: path.slice(path.lastIndexOf("/") + 1),
     // Stamped so the row keys back to its own state, not a same-named workspace hook's.
     hook_scope: "global",
+    hook_file: path,
+    hook_index: h.index ?? -1,
+    // Built from the hook itself, so it shows the entry the hook names.
+    ...(h.entry === undefined ? {} : { hook_entry: h.entry }),
   };
   if (h.trigger !== undefined && h.trigger !== "") {
     out.trigger = h.trigger;
@@ -835,13 +896,20 @@ function synthesizedHookDoc(h: HookState): KiroDoc {
   return out;
 }
 
-/** The hook state a row joins to, or undefined for a row the endpoint did not
- *  report (its own fetch failed, or the file changed under the inventory). */
+/** The hook state a row joins to: the hook at the row's file and place whose entry is the one the row shows. Undefined
+ *  for a row the endpoint did not report (its own fetch failed), whose file changed between the two reads, or whose
+ *  entry the server could not read. */
 function hookFor(doc: KiroDoc): HookState | undefined {
   if (doc.category !== TAB_CATEGORY.hooks) {
     return undefined;
   }
-  return hooks.get(hookKey(rowScope(doc), doc.path, doc.name));
+  const hook = hooks.get(docHookKey(doc));
+  // The same file and place can hold another entry once the file changed: the toggle would act on what the row does
+  // not show. The server checks the same identity again when it writes.
+  if (hook?.entry === undefined || hook.entry !== doc.hook_entry) {
+    return undefined;
+  }
+  return hook;
 }
 
 /** One row, from the shared builder, which owns the row's shape and its height;
@@ -881,6 +949,14 @@ function badgesFor(doc: KiroDoc, hook: HookState | undefined, gates: RowGates): 
       issueLabel(issues.length),
     );
     badge.setAttribute("data-tooltip", issueTooltip(issues));
+    out.push(badge);
+  }
+  if (notLoaded(doc)) {
+    const badge = el("span", { className: "docs-badge docs-badge-warn" }, NOT_LOADED_LABEL);
+    badge.setAttribute(
+      "data-tooltip",
+      notLoadedText(doc, configStanding.peek().loadErrors.get(doc.path)),
+    );
     out.push(badge);
   }
   const standing = configStanding.peek().files.get(doc.path);
@@ -970,10 +1046,12 @@ function standingText(doc: KiroDoc): string[] {
   const { files, loadErrors } = configStanding.peek();
   const s = files.get(doc.path);
   const err = loadErrors.get(doc.path);
+  const unloaded = notLoaded(doc);
   return [
     s === undefined ? "" : standingLabel(s),
     s === undefined ? "" : standingDetail(s),
-    err === undefined ? "" : loadErrorText(err),
+    unloaded ? NOT_LOADED_LABEL : "",
+    unloaded || err !== undefined ? notLoadedText(doc, err) : "",
   ];
 }
 
@@ -992,11 +1070,14 @@ function subFor(doc: KiroDoc, hook: HookState | undefined): EntrySub {
       };
     default: {
       const err = configStanding.peek().loadErrors.get(doc.path);
-      return err === undefined
+      return err === undefined && !notLoaded(doc)
         ? { kind: "clamp", text: doc.description ?? "" }
         : {
             kind: "lines",
-            lines: [{ text: doc.description ?? "" }, { text: loadErrorText(err), error: true }],
+            lines: [
+              { text: doc.description ?? "" },
+              { text: notLoadedText(doc, err), error: true },
+            ],
           };
     }
   }
@@ -1027,7 +1108,8 @@ interface RowGates {
 }
 
 function rowGates(doc: KiroDoc, hook: HookState | undefined): RowGates {
-  if (hook !== undefined && isGlobalHook(hook)) {
+  // The row's own scope, so a global row that joined no state (its file unread) is still unreachable.
+  if (doc.hook_scope === "global" || (hook !== undefined && isGlobalHook(hook))) {
     return { openable: false, editable: false, deletable: false, explainDelete: false };
   }
   if (doc.read_only === true) {
@@ -1131,6 +1213,7 @@ function hookToggle(h: HookState): HTMLElement {
   );
   // On the wrapper, since the delegated handler walks up from whatever the event hit.
   label.setAttribute("data-hook-id", h.id);
+  label.setAttribute("data-hook-entry", h.entry ?? "");
   return label;
 }
 
@@ -1218,7 +1301,7 @@ export function _setDocsForTest(list: KiroDoc[]): void {
  *  join keys it. */
 // deadset:ignore DS1102 -- test seam: seeds the hook state map without a fetch
 export function _setHooksForTest(list: HookState[]): void {
-  hooks = new Map(list.map((h) => [hookKey(hookScopeOf(h), h.file_path ?? "", h.name), h]));
+  hooks = hookStateMap(list);
 }
 
 /** @internal Test seam for the Hooks tab's row set — the one tab that is not a

@@ -157,6 +157,30 @@ func TestScreenBridgeEnv_AllowlistedExactNamePassesThrough(t *testing.T) {
 	}
 }
 
+func TestWithholds(t *testing.T) {
+	allow := ParseEnvAllowlist("BUILDKITE_AGENT_TOKEN")
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{name: "GITHUB_TOKEN", want: true},
+		{name: "AWS_SECRET_ACCESS_KEY", want: true},
+		{name: "AWS_ACCESS_KEY_ID", want: true},
+		{name: "CLIENT_SECRET", want: true},
+		{name: "BUILDKITE_AGENT_TOKEN", want: false},
+		{name: "_TOKEN", want: false},
+		{name: "AWS_REGION", want: false},
+		{name: "PATH", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Withholds(tt.name, allow); got != tt.want {
+				t.Errorf("Withholds(%q) = %v, want %v", tt.name, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseEnvAllowlist(t *testing.T) {
 	cases := map[string]struct {
 		raw  string
@@ -212,12 +236,12 @@ func FuzzScreenBridgeEnv(f *testing.F) {
 			if !ok {
 				name = kv
 			}
-			if isCredentialEnv(name, nil) {
+			if Withholds(name, nil) {
 				t.Errorf("credential-shaped name %q survived", name)
 			}
 		}
 		for _, name := range dropped {
-			if !isCredentialEnv(name, nil) {
+			if !Withholds(name, nil) {
 				t.Errorf("dropped %q, which is not credential-shaped", name)
 			}
 		}
@@ -536,11 +560,23 @@ func TestEngineEnv_NodeOptionsComposedByNodeopts(t *testing.T) {
 	}
 }
 
-// A malformed inherited value is left for Node to refuse, never repaired into something else. Not parallel.
-func TestEngineEnv_AMalformedNodeOptionsIsLeftUntouched(t *testing.T) {
-	const inherited = `--title="unterminated`
-	got := withHeapLimit([]string{"PATH=/bin", nodeOptionsVar + "=" + inherited}, 1024, 1)
-	if !slices.Equal(got, []string{"PATH=/bin", nodeOptionsVar + "=" + inherited}) {
-		t.Errorf("withHeapLimit(malformed) = %q, want the environment unchanged", got)
+// A malformed inherited value refuses the limit, never repaired into something else, and the refusal does not quote it.
+func TestEngineEnv_AMalformedNodeOptionsRefusesTheLimit(t *testing.T) {
+	const inherited = `--title="unterminated s3cr3t`
+	got, err := withHeapLimit([]string{"PATH=/bin", nodeOptionsVar + "=" + inherited}, 1024)
+	if err == nil {
+		t.Fatalf("withHeapLimit(malformed) = %q, nil; want a refusal", got)
 	}
+	if !strings.Contains(err.Error(), nodeOptionsVar) || strings.Contains(err.Error(), "s3cr3t") {
+		t.Errorf("withHeapLimit(malformed) error = %q, want it to name %s without its value", err, nodeOptionsVar)
+	}
+}
+
+func mustProcessEnv(t *testing.T, e *Engine) []string {
+	t.Helper()
+	env, err := e.processEnv()
+	if err != nil {
+		t.Fatalf("processEnv: %v", err)
+	}
+	return env
 }

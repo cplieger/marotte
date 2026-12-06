@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func readKAS(t *testing.T, path string) map[string]json.RawMessage {
@@ -185,7 +187,7 @@ func TestWriteKASConfig_RemoteCarriesOAuthMode(t *testing.T) {
 	var edit Server
 	for _, sv := range s.list(t.Context()) {
 		if sv.Name == "plain" {
-			edit = *sv
+			edit = *sv.Server
 		}
 	}
 	edit.OAuthMode = oauthModeAuto
@@ -411,7 +413,7 @@ func TestReadKASConfig_SizeCapIsInclusive(t *testing.T) {
 	seed := func(t *testing.T, size int) string {
 		t.Helper()
 		dir := t.TempDir()
-		kas := filepath.Join(dir, "mcp.json")
+		kas := filepath.Join(dir, "kas-mcp.json")
 		doc := `{"powers":{"mcpServers":{"kept":{"command":"keepme"}}}}`
 		if len(doc) > size {
 			t.Fatalf("seed document is %d bytes, over the %d target", len(doc), size)
@@ -603,6 +605,57 @@ func TestNew_BootOverAnUnreadableKASFileKeepsItAndStarts(t *testing.T) {
 	}
 }
 
+// A FIFO at either config name boots without blocking: the record is moved aside, KAS's file is refused and kept.
+func TestNew_BootsOverAFIFOAtEitherConfigName(t *testing.T) {
+	dir := t.TempDir()
+	kas := filepath.Join(dir, "kas-mcp.json")
+	for _, p := range []string{kas, filepath.Join(dir, "mcp.json")} {
+		if err := syscall.Mkfifo(p, 0o600); err != nil {
+			t.Fatalf("mkfifo %s: %v", p, err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := New(t.Context(), dir, nil, withKASConfigPath(kas))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("New over FIFOs = %v, want the store to start", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("New blocked on a FIFO")
+	}
+	if fi, err := os.Lstat(kas); err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
+		t.Errorf("KAS's FIFO = %v, %v; want it left in place", fi, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "mcp.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("record FIFO stat = %v, want it moved aside", err)
+	}
+}
+
+// A FIFO planted at the record's name after boot fails the next save instead of holding its write turn forever.
+func TestPersist_AFIFOAtTheRecordAfterBootFailsTheSave(t *testing.T) {
+	s, _ := newIsolatedStore(t)
+	if err := syscall.Mkfifo(s.path, 0o600); err != nil {
+		t.Fatalf("mkfifo: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Create(t.Context(), &Server{Transport: TransportStdio, Name: "x", Command: "c", Enabled: true})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errPersistWrite) {
+			t.Errorf("Create over a FIFO record = %v, want errPersistWrite", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Create blocked on a FIFO at the record's name")
+	}
+}
+
 // A refusal of one file state is reported at Error once; a changed file is reported again.
 func TestReadKASDoc_RefusalOfOneFileStateIsLoggedOnce(t *testing.T) {
 	dir := t.TempDir()
@@ -695,5 +748,36 @@ func TestRenderKASServers_CarriesVersionNegotiation(t *testing.T) {
 				t.Errorf("rendered versionNegotiation = %q, want %q", v, "legacy")
 			}
 		})
+	}
+}
+
+// utf16LE encodes ASCII text as UTF-16LE behind its byte order mark, the way a Windows editor saves it.
+func utf16LE(text string) []byte {
+	out := []byte{0xFF, 0xFE}
+	for i := range len(text) {
+		out = append(out, text[i], 0)
+	}
+	return out
+}
+
+func TestSave_UTF16KASFileNamesTheEncoding(t *testing.T) {
+	s, kas := newIsolatedStore(t)
+	mux := http.NewServeMux()
+	s.RegisterRoutes(mux)
+	seed := utf16LE(`{"mcpServers":{}}`)
+	if err := os.WriteFile(kas, seed, 0o600); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	rec := doJSON(t, mux, http.MethodPost, "/api/mcp", &Server{Transport: TransportStdio, Name: "gh", Command: "bash", Enabled: true})
+
+	if rec.Code != http.StatusConflict {
+		t.Errorf("POST over a UTF-16 KAS file = %d, want 409", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "saved as UTF-16; re-save it as UTF-8") {
+		t.Errorf("body = %s, want the encoding named", rec.Body.String())
+	}
+	if got, err := os.ReadFile(kas); err != nil || !bytes.Equal(got, seed) {
+		t.Errorf("KAS file after the refusal = %q, %v; want it byte-identical", got, err)
 	}
 }

@@ -902,7 +902,7 @@ describe("the Run when… popup", () => {
       _args: unknown,
       opts?: { onError?: (e: { message: string; status: number }) => void },
     ) => {
-      opts?.onError?.({ message: "Connect github.com in Sources first", status: 400 });
+      opts?.onError?.({ message: "Connect this rule's forge in Sources first", status: 400 });
       return Promise.resolve(null);
     }) as unknown as typeof saveEventRule.dispatch);
     const btn = await openPopup();
@@ -913,7 +913,7 @@ describe("the Run when… popup", () => {
     popupButton("Save").click();
     await vi.waitFor(() => {
       expect(document.querySelector(".rw-error")?.textContent).toBe(
-        "Connect github.com in Sources first",
+        "Connect this rule's forge in Sources first",
       );
     });
     expect(vi.mocked(saveEventRule.dispatch).mock.calls[0]?.[0]).toMatchObject({

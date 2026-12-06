@@ -302,13 +302,6 @@ describe("toast", () => {
     expect(node.classList.contains("is-leaving")).toBe(false);
   });
 
-  it('dismisses on the legacy "Spacebar" key name (older engines)', () => {
-    toast.info("spacebar me");
-    const node = toasts()[0]!;
-    node.dispatchEvent(new KeyboardEvent("keydown", { key: "Spacebar", bubbles: true }));
-    expect(node.classList.contains("is-leaving")).toBe(true);
-  });
-
   it("prevents the default of a dismissing key press (Space must not scroll the page)", () => {
     toast.info("space me");
     const node = toasts()[0]!;

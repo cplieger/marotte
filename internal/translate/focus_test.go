@@ -68,7 +68,7 @@ func TestHandleSessionInfoUpdate_FocusAdoptsTitleAndStatus(t *testing.T) {
 		"status":      "in_progress",
 	}), FrameAttribution{})
 
-	c, ok := store.Get(t.Context(), "c1")
+	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat c1 missing")
 	}
@@ -92,7 +92,7 @@ func TestHandleSessionInfoUpdate_FocusStatusOnly(t *testing.T) {
 		"status":      "completed",
 	}), FrameAttribution{})
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.Name != "A" {
 		t.Errorf("chat name = %q, want the seeded name untouched", c.Name)
 	}
@@ -150,7 +150,7 @@ func TestHandleSessionInfoUpdate_FocusDropsAStepFrame(t *testing.T) {
 		"title": "Sub focus", "status": "in_progress",
 	}), FrameAttribution{Step: true, SessionID: "sess-step", RunID: "wf_1"})
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.Name != "A" {
 		t.Errorf("chat name = %q, want untouched", c.Name)
 	}
@@ -201,7 +201,7 @@ func TestHandleSessionInfoUpdate_FocusFiltersDerivedTitle(t *testing.T) {
 
 			tr.HandleSessionInfoUpdate(t.Context(), "c1", focusFrame(t, map[string]any{"title": tc.title}), FrameAttribution{})
 
-			c, _ := store.Get(t.Context(), "c1")
+			c, _, _ := store.Lookup(t.Context(), "c1")
 			if tc.adopt && c.Name != tc.title {
 				t.Errorf("chat name = %q, want adopted title %q", c.Name, tc.title)
 			}
@@ -328,7 +328,7 @@ func TestHandleSessionInfoUpdate_FocusRefusesRefusalShapedTitle(t *testing.T) {
 	tr.HandleSessionInfoUpdate(t.Context(), "c1",
 		focusFrame(t, map[string]any{"title": liveRefusalTitle}), FrameAttribution{})
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.Name != "A" {
 		t.Errorf("chat name = %q, want the seeded name: a model's refusal is not a title", c.Name)
 	}
@@ -375,7 +375,7 @@ func TestHandleSessionInfoUpdate_FocusOnAContentFreeConversation(t *testing.T) {
 			tr.HandleSessionInfoUpdate(t.Context(), "c1",
 				focusFrame(t, map[string]any{"title": tc.title}), FrameAttribution{})
 
-			c, _ := store.Get(t.Context(), "c1")
+			c, _, _ := store.Lookup(t.Context(), "c1")
 			if c.Name != tc.wantName {
 				t.Errorf("chat name after focus title %q = %q, want %q", tc.title, c.Name, tc.wantName)
 			}
@@ -392,7 +392,7 @@ func TestHandleSessionInfoUpdate_FocusRefusesKASPlaceholder(t *testing.T) {
 	tr.HandleSessionInfoUpdate(t.Context(), "c1",
 		focusFrame(t, map[string]any{"title": KASDefaultSessionTitle}), FrameAttribution{})
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.Name != "A" {
 		t.Errorf("chat name = %q, want the seeded name: %q is KAS's placeholder",
 			c.Name, KASDefaultSessionTitle)
@@ -460,7 +460,7 @@ func TestHandleSessionInfoUpdate_FocusTitleRuneCapIsInclusive(t *testing.T) {
 				"title": tc.title, "status": "in_progress",
 			}), FrameAttribution{})
 
-			c, _ := store.Get(t.Context(), "c1")
+			c, _, _ := store.Lookup(t.Context(), "c1")
 			if c.Name != tc.wantName {
 				t.Errorf("chat name after a %d-rune focus title = %q, want %q",
 					len([]rune(tc.title)), c.Name, tc.wantName)
@@ -681,7 +681,7 @@ func TestHandleSessionInfoUpdate_FocusSanitizesTitle(t *testing.T) {
 		"title": "\x1b[31mRelease\x1b[0m\ncheck",
 	}), FrameAttribution{})
 
-	c, _ := store.Get(t.Context(), "c1")
+	c, _, _ := store.Lookup(t.Context(), "c1")
 	if c.Name != "Release check" {
 		t.Errorf("chat name = %q, want %q", c.Name, "Release check")
 	}
@@ -705,7 +705,7 @@ func TestHandleSessionInfoUpdate_FocusTitleIgnoredOnUserNamedChat(t *testing.T) 
 			"title": "Refactor auth flow", "status": "in_progress",
 		}), FrameAttribution{})
 
-		c, _ := store.Get(t.Context(), "c1")
+		c, _, _ := store.Lookup(t.Context(), "c1")
 		want := "Refactor auth flow"
 		if userNamed {
 			want = "My name"

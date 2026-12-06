@@ -154,7 +154,7 @@ func (b *itemBuilder) observeRow(i int, e *marotte.Entry, k toolRunKey, t *searc
 			b.flush(k)
 		}
 		return
-	case marotte.EntryKindTurnBind, marotte.EntryKindRunNamed, marotte.EntryKindToolResult,
+	case marotte.EntryKindTurnBind, marotte.EntryKindRunNamed, marotte.EntryKindToolResult, marotte.EntryKindToolRan,
 		marotte.EntryKindReconciled, marotte.EntryKindSteerDelivered, marotte.EntryKindSteerCleared,
 		marotte.EntryKindStepGraded:
 		// Drawn nowhere of their own (a result joins its call's card), so they end nothing.

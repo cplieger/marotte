@@ -13,9 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/marotte/internal/pathless"
 )
 
 // mount is one granted browse root: a cleaned absolute directory plus
@@ -164,54 +167,75 @@ func resolveRealPath(clean string) (string, error) {
 	}
 }
 
-// ParseBrowseRoots normalises a colon-separated root list (the
-// MAROTTE_BROWSE_ROOTS format, PATH-style) into cleaned absolute
-// directories. Relative entries and "/" are rejected with an error
-// listing so the caller can log them; duplicates collapse.
-func ParseBrowseRoots(raw string) (roots, invalid []string) {
+// ParseBrowseRoots normalises a colon-separated MAROTTE_BROWSE_ROOTS list (PATH-style) into
+// cleaned absolute directories, each labelled by its one-based position in raw; a duplicate
+// collapses into its first entry. Each relative entry and "/" is reported in invalid by its
+// position and reason, never its text, so a caller can log it without echoing an operator value.
+func ParseBrowseRoots(raw string) (roots []Root, invalid []string) {
 	seen := make(map[string]bool)
-	for entry := range strings.SplitSeq(raw, ":") {
+	for i, entry := range strings.Split(raw, ":") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
 		}
 		if !filepath.IsAbs(entry) {
-			invalid = append(invalid, entry+" (not absolute)")
+			invalid = append(invalid, fmt.Sprintf("%d (not absolute)", i+1))
 			continue
 		}
 		clean := filepath.Clean(entry)
 		if clean == "/" {
-			invalid = append(invalid, entry+" (root grant defeats the allow-list)")
+			invalid = append(invalid, fmt.Sprintf("%d (root grant defeats the allow-list)", i+1))
 			continue
 		}
 		if seen[clean] {
 			continue
 		}
 		seen[clean] = true
-		roots = append(roots, clean)
+		roots = append(roots, Root{Dir: clean, Label: fmt.Sprintf("MAROTTE_BROWSE_ROOTS entry %d", i+1)})
 	}
 	return roots, invalid
 }
 
-// A directory that cannot be opened is skipped with its error recorded, so a typo'd grant cannot
-// brick the UI; the caller fails if none survive.
-func openMounts(rootDirs []string) ([]mount, []error) {
+// A directory that cannot be opened is skipped with its error recorded, naming it by its Label and
+// never by its path, so a typo'd grant cannot brick the UI or reach the log; the caller fails if
+// none survive.
+func openMounts(roots []Root) ([]mount, []error) {
 	var errs []error
 	seen := make(map[string]bool)
-	mounts := make([]mount, 0, len(rootDirs))
-	for _, dir := range rootDirs {
-		clean := filepath.Clean(dir)
+	mounts := make([]mount, 0, len(roots))
+	for _, r := range roots {
+		clean := filepath.Clean(r.Dir)
 		if !filepath.IsAbs(clean) || clean == "/" {
-			errs = append(errs, fmt.Errorf("browse root %q: must be an absolute path other than /", dir))
+			errs = append(errs, fmt.Errorf("%s: must be an absolute path other than /", r.Label))
 			continue
 		}
+		// Paths reach the client as JSON strings, which carry only valid UTF-8.
+		if !utf8.ValidString(clean) {
+			errs = append(errs, fmt.Errorf("%s: must be valid UTF-8", r.Label))
+			continue
+		}
+		// A grant is the folder its path names, a link's target included: requests resolve their
+		// paths before matching a mount, and the deny list is checked on resolved paths, so a mount
+		// kept under a link's spelling would be reachable only through the "/" search, with the
+		// deny list missing its target.
+		resolved, err := filepath.EvalSymlinks(clean)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", r.Label, pathless.Cause(err)))
+			continue
+		}
+		if resolved == "/" || !utf8.ValidString(resolved) {
+			errs = append(errs, fmt.Errorf("%s: resolves to / or to a path that is not valid UTF-8, which cannot be a root", r.Label))
+			continue
+		}
+		clean = resolved
 		if seen[clean] {
 			continue
 		}
 		seen[clean] = true
-		root, err := os.OpenRoot(clean)
+		mountResolved(clean)
+		root, err := openResolvedRoot(clean)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("browse root %q: %w", dir, err))
+			errs = append(errs, fmt.Errorf("%s: %w", r.Label, pathless.Cause(err)))
 			continue
 		}
 		mounts = append(mounts, mount{
@@ -222,6 +246,31 @@ func openMounts(rootDirs []string) ([]mount, []error) {
 	}
 	sortMounts(mounts)
 	return mounts, errs
+}
+
+// mountResolved runs between a grant's resolution and its open. A var for tests, which swap a
+// component there as another writer could.
+var mountResolved = func(string) {}
+
+// openResolvedRoot opens dir, a path EvalSymlinks answered, without following any link on the
+// way, then roots on exactly that directory: a component replaced by a link since the
+// resolution fails the walk, so the deny list's view of the path is the tree the mount holds.
+func openResolvedRoot(dir string) (*os.Root, error) {
+	cur, err := os.OpenFile("/", pinnedDirFlags, 0)
+	if err != nil {
+		return nil, err
+	}
+	for seg := range strings.SplitSeq(strings.TrimPrefix(dir, "/"), "/") {
+		next, err := openChild(cur, seg, dir, pinnedDirFlags)
+		_ = cur.Close()
+		if err != nil {
+			return nil, err
+		}
+		cur = next
+	}
+	defer func() { _ = cur.Close() }()
+	// The descriptor's own /proc entry names the directory it holds, whatever the path does now.
+	return os.OpenRoot("/proc/self/fd/" + strconv.Itoa(int(cur.Fd())))
 }
 
 // sortMounts puts the longest dir first so nested grants win prefix matching.

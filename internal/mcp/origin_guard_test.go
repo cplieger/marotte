@@ -24,7 +24,7 @@ func newRemoteServer(t *testing.T, s *Store, transport Transport, rawURL string)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	return got
+	return got.Server
 }
 
 func TestUpdate_URLOriginChangeRefusesAPreservedHeader(t *testing.T) {
@@ -44,10 +44,8 @@ func TestUpdate_URLOriginChangeRefusesAPreservedHeader(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected a refusal when the origin changes under a preserved header")
 			}
-			for _, want := range []string{"Authorization", "new.example.com"} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("error %q should name %q", err, want)
-				}
+			if !strings.Contains(err.Error(), "header 1") {
+				t.Errorf("error %q should name the header by position", err)
 			}
 
 			// Nothing may have been written: the old token stays attached to the
@@ -162,11 +160,116 @@ func TestHandleOne_PUT_URLOriginChangeIs400(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400; body %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "Authorization") {
-		t.Errorf("body = %s, want the header named", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), "header 1") {
+		t.Errorf("body = %s, want the header named by position", rec.Body.String())
 	}
 	// The refusal must not leak the secret it declined to send.
 	if strings.Contains(rec.Body.String(), "old-origin-token") {
 		t.Errorf("the error body carries the secret: %s", rec.Body.String())
+	}
+}
+
+// A stdio command or a registry entry that changes is a new recipient too: a masked variable or header is not handed
+// to it.
+func TestUpdate_ARecipientChangeRefusesAPreservedSecret(t *testing.T) {
+	cases := map[string]struct {
+		stored, edit Server
+	}{
+		"stdio command": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "old-tool", Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "new-tool", Env: []keyPair{{Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"stdio args": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"a"}, Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"b"}, Env: []keyPair{{Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"a variable the command references": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "${TOOL_DIR}/tool", Env: []keyPair{{Name: "TOOL_DIR", Value: "/opt/a"}, {Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "${TOOL_DIR}/tool", Env: []keyPair{{Name: "TOOL_DIR", Value: "/tmp/b"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"a variable an argument references": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"${PKG}"}, Env: []keyPair{{Name: "PKG", Value: "good"}, {Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"${PKG}"}, Env: []keyPair{{Name: "PKG", Value: "other"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"PATH for a bare command": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "npx", Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "npx", Env: []keyPair{{Name: "PATH", Value: "/tmp/x"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"registry entry": {
+			stored: Server{Transport: transportRegistry, Name: "a", Headers: []keyPair{{Name: "Authorization", Value: "Bearer s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: transportRegistry, Name: "b", Headers: []keyPair{{Name: "Authorization", Value: secretMask}}, Enabled: true},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			got, err := s.Create(t.Context(), &tc.stored)
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if _, err := s.update(t.Context(), got.ID, &tc.edit); err == nil {
+				t.Fatal("update = nil, want the preserved secret refused for the new recipient")
+			}
+		})
+	}
+}
+
+// A variable neither the command nor its arguments reference leaves the program the same, so a masked secret stays.
+func TestUpdate_AnUnrelatedVariableEditKeepsAPreservedSecret(t *testing.T) {
+	s := newTestStore(t)
+	got, err := s.Create(t.Context(), &Server{
+		Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool",
+		Env: []keyPair{{Name: "LOG", Value: "info"}, {Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := s.update(t.Context(), got.ID, &Server{
+		Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool",
+		Env: []keyPair{{Name: "LOG", Value: "debug"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true,
+	}); err != nil {
+		t.Fatalf("update = %v, want the edit accepted", err)
+	}
+}
+
+// http and sse send the header to the same URL, so a switch between them keeps a preserved secret.
+func TestUpdate_AnHTTPToSSESwitchOnTheSameURLKeepsAPreservedHeader(t *testing.T) {
+	s := newTestStore(t)
+	stored := newRemoteServer(t, s, transportHTTP, "https://mcp.example.com/mcp")
+	_, err := s.update(t.Context(), stored.ID, &Server{
+		Transport: transportSSE,
+		Name:      "hosted",
+		URL:       "https://mcp.example.com/mcp",
+		Headers:   []keyPair{{Name: "Authorization", Value: secretMask}},
+		Enabled:   true,
+	})
+	if err != nil {
+		t.Fatalf("update = %v, want the switch accepted", err)
+	}
+	raw := s.enabledRaw(t.Context())
+	if len(raw) != 1 || raw[0].Transport != transportSSE || len(raw[0].Headers) != 1 ||
+		raw[0].Headers[0].Value != "Bearer old-origin-token" {
+		t.Errorf("stored = %+v, want sse with the preserved header", raw)
+	}
+}
+
+// A malformed URL's private parts reach neither the refusal nor the log, whichever check refuses it first.
+func TestHandleOne_PUT_AMalformedURLIsNotEchoed(t *testing.T) {
+	s, mux := newRoutedStore(t)
+	stored := newRemoteServer(t, s, transportHTTP, "https://old.example.com/mcp")
+	logs := captureSlog(t)
+
+	rec := doJSON(t, mux, http.MethodPut, "/api/mcp/"+stored.ID.String(), &Server{
+		Transport: transportHTTP,
+		Name:      "hosted",
+		URL:       "not a url?token=pr1v4t3",
+		Headers:   []keyPair{{Name: "Authorization", Value: secretMask}},
+		Enabled:   true,
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "pr1v4t3") || strings.Contains(logs.String(), "pr1v4t3") {
+		t.Errorf("the malformed URL was echoed: body %s, log %s", rec.Body.String(), logs.String())
 	}
 }

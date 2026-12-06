@@ -388,6 +388,26 @@ describe("each group owns the bulk action that acts on it", () => {
   });
 });
 
+// Unstaging a rename takes both of its paths out of the index, or the next commit still deletes the origin; a copy's
+// origin was never changed, so only the copy goes.
+describe("unstaging a rename or a copy", () => {
+  it("sends both ends of a staged rename and only a copy's destination", async () => {
+    const mount = await paintRepos([
+      repo([file("b.ts", "R", true, "a.ts"), file("d.ts", "C", true, "c.ts")]),
+    ]);
+    const head = group(mount, "staged")?.querySelector<HTMLElement>(".git-file-group-head");
+
+    await clickBtn(head as HTMLElement, "Unstage all");
+    const rows = [...mount.querySelectorAll<HTMLElement>(".git-file-row")];
+    await clickBtn(rows[0] as HTMLElement, "Unstage");
+
+    expect(dispatches.filter((d) => d.name === "unstage").map((d) => d.args)).toEqual([
+      { repo: "demo", files: ["b.ts", "a.ts", "d.ts"] },
+      { repo: "demo", files: ["b.ts", "a.ts"] },
+    ]);
+  });
+});
+
 describe("Discard all", () => {
   it("discards the unstaged group only, and sends each path once", async () => {
     // Only unstaged entries, so a partially-staged path goes out once.
@@ -398,7 +418,9 @@ describe("Discard all", () => {
 
     await clickBtn(head as HTMLElement, "Discard all");
 
-    expect(dispatches).toEqual([{ name: "discard", args: { repo: "demo", files: ["p.ts"] } }]);
+    expect(dispatches).toEqual([
+      { name: "discard", args: { repo: "demo", files: ["p.ts"], snapshot: "" } },
+    ]);
   });
 
   it("names the unstaged file count in its confirm, not the entry count", async () => {
@@ -433,6 +455,32 @@ describe("Discard all", () => {
     await clickBtn(head as HTMLElement, "Discard all");
 
     expect(confirmText(confirmDialog.mock.calls[0]?.[0])).not.toContain("untouched");
+  });
+
+  it("names a conflict's index effect in Discard all's confirm", async () => {
+    const conflicted = { ...file("c.ts", "U"), conflicted: true };
+    const mount = await paintRepos([repo([conflicted, file("a.ts", "M")])]);
+    const head = group(mount, "unstaged")?.querySelector<HTMLElement>(".git-file-group-head");
+
+    await clickBtn(head as HTMLElement, "Discard all");
+
+    const msg = confirmText(confirmDialog.mock.calls[0]?.[0]);
+    expect(msg).toContain("c.ts");
+    expect(msg).toContain("conflict");
+    expect(msg).toContain("last commit");
+  });
+
+  it("names a conflict's index effect in its row's Discard confirm", async () => {
+    const conflicted = { ...file("c.ts", "U"), conflicted: true };
+    const mount = await paintRepos([repo([conflicted])]);
+    const row = mount.querySelector<HTMLElement>(".git-file-row");
+
+    await clickBtn(row as HTMLElement, "Discard");
+
+    const msg = confirmText(confirmDialog.mock.calls[0]?.[0]);
+    expect(msg).toContain("c.ts");
+    expect(msg).toContain("conflict");
+    expect(msg).toContain("last commit");
   });
 
   it("dispatches nothing when the confirm is declined", async () => {
@@ -917,6 +965,49 @@ describe("Pull all", () => {
     expect(mountEl().querySelector(".git-repo-pull-flag")?.textContent).toContain("mid-merge");
   });
 
+  it("claims the status the lists show while a commit box holds a newer one back", async () => {
+    const btn = await bootToolbar([
+      repo([file("a.ts", "M", true)], { repo: "demo", behind: 1, snapshot: "painted" }),
+    ]);
+    const box = mountEl().querySelector<HTMLTextAreaElement>(".git-commit-input");
+    box?.focus();
+    apiGet.mockResolvedValue({
+      repos: [repo([file("a.ts", "M", true)], { repo: "demo", behind: 1, snapshot: "newer" })],
+    });
+    document.getElementById("git-refresh-all-btn")?.click();
+    await vi.waitFor(() => {
+      expect(apiGet.mock.calls.length).toBeGreaterThan(1);
+    });
+    await pressPullAll(btn, [repo([], { repo: "demo", has_dirty: false })]);
+    expect(dispatches.find((d) => d.name === "pullAll")?.args).toEqual({
+      snapshots: { demo: "painted" },
+    });
+  });
+
+  it("keeps the claim of a repository named __proto__", async () => {
+    const btn = await bootToolbar([
+      repo([], { repo: "__proto__", behind: 1, has_dirty: false, snapshot: "s" }),
+    ]);
+    await pressPullAll(btn, [repo([], { repo: "__proto__", has_dirty: false })]);
+    const args = dispatches.find((d) => d.name === "pullAll")?.args as {
+      snapshots: Record<string, string>;
+    };
+    expect(Object.hasOwn(args.snapshots, "__proto__")).toBe(true);
+    expect(args.snapshots["__proto__"]).toBe("s");
+  });
+
+  it("says a refused pass beside the button and succeeds nothing", async () => {
+    const btn = await bootToolbar([repo([], { repo: "demo", behind: 1, has_dirty: false })]);
+    pullAllResult = [
+      { repo: "demo", verdict: "blocked", reason: "status_changed", detail: "changed" },
+    ];
+    await pressPullAll(btn, [repo([], { repo: "demo", behind: 1, has_dirty: false })]);
+    await vi.waitFor(() => {
+      expect(btn.parentElement?.textContent).toContain("Nothing was pulled");
+    });
+    expect(btn.dataset["asyncStatus"]).not.toBe("success");
+  });
+
   it("marks a repo the server describes with a reason this build does not know", async () => {
     // An unrecognised reason still earns a mark: the repo was not pulled.
     const btn = await bootToolbar([repo([], { repo: "demo", behind: 1, has_dirty: false })]);
@@ -1015,5 +1106,111 @@ describe("the loading placeholder", () => {
     expect(mountEl().querySelector(".git-repo-skeleton")).toBeNull();
     settle?.({ repos: [] });
     await second;
+  });
+});
+
+// The server leaves out a path JSON cannot carry and counts it, so the commit still says what it
+// writes and the repository never reads as clean.
+describe("changed paths the server could not list", () => {
+  it("counts an unlisted staged path in the commit button", async () => {
+    const mount = await paintRepos([
+      repo([file("ok.txt", "M", true)], { unlisted: { paths: 1, staged: 1, tracked: 1 } }),
+    ]);
+    const commit = [...mount.querySelectorAll("button")].find((b) =>
+      b.textContent?.startsWith("Commit"),
+    );
+    expect(commit?.textContent).toBe("Commit 2 files");
+    expect(mount.textContent).toContain("1 changed file is not listed");
+  });
+
+  it("does not call a repository clean when only unlisted paths changed", async () => {
+    const mount = await paintRepos([
+      repo([], { has_dirty: true, unlisted: { paths: 2, staged: 0, tracked: 2 } }),
+    ]);
+    expect(mount.textContent).not.toContain("No uncommitted changes.");
+    expect(mount.textContent).toContain("2 changed files are not listed");
+  });
+});
+
+// A repository whose status could not be read is not called clean and offers nothing to press.
+describe("a repository whose status could not be read", () => {
+  it("says so, and offers no Commit, Pull or Stash", async () => {
+    const mount = await paintRepos([repo([], { unreadable: true, has_dirty: false, behind: 2 })]);
+    expect(mount.textContent).toContain("Could not read this repository's status.");
+    expect(mount.textContent).not.toContain("No uncommitted changes.");
+    expect(
+      [...mount.querySelectorAll("button")]
+        .map((b) => b.textContent)
+        .filter((t) => /Pull|Stash|Commit/.test(t ?? "")),
+    ).toEqual([]);
+  });
+
+  it("offers no branch switch, and shows the error without opening the section", async () => {
+    const mount = await paintRepos([repo([], { unreadable: true, has_dirty: false })]);
+    const header = mount.querySelector<HTMLElement>(".git-repo-section-header");
+    expect(header?.querySelector("[data-branch-trigger]")).toBeNull();
+    expect(header?.textContent).toContain("status unreadable");
+    expect(header?.getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+// Every whole-tree press claims the snapshot of the status it was painted from.
+describe("presses claim the painted snapshot", () => {
+  it("sends the painted snapshot with Pull", async () => {
+    const mount = await paintRepos([repo([], { behind: 1, snapshot: "snap-1" })]);
+    await clickBtn(mount, "Pull ↓1");
+    expect(dispatches.find((d) => d.name === "pull")?.args).toEqual({
+      repo: "demo",
+      snapshot: "snap-1",
+    });
+  });
+
+  it("sends the painted stash with Pop", async () => {
+    const mount = await paintRepos([repo([], { stashes: 1, stash: "oid-1" })]);
+    await clickBtn(mount, "Pop");
+    expect(dispatches.find((d) => d.name === "stashPop")?.args).toEqual({
+      repo: "demo",
+      stash: "oid-1",
+    });
+  });
+});
+
+describe("an unlisted path changed on both sides of the index", () => {
+  it("counts once, keeps Stash, and names it in Discard all's confirm", async () => {
+    const mount = await paintRepos([
+      repo([file("u.ts", "M")], { unlisted: { paths: 1, staged: 1, tracked: 1 } }),
+    ]);
+    expect(mount.textContent).toContain("1 changed file is not listed");
+    expect([...mount.querySelectorAll("button")].some((b) => b.textContent === "Stash")).toBe(true);
+    const head = group(mount, "unstaged")?.querySelector<HTMLElement>(".git-file-group-head");
+    await clickBtn(head as HTMLElement, "Discard all");
+    expect(String(confirmDialog.mock.calls.at(-1)?.[0]?.body ?? "")).toContain(
+      "Your 1 staged file stays untouched.",
+    );
+  });
+
+  it("offers Stash when the only tracked change is unlisted", async () => {
+    const mount = await paintRepos([
+      repo([], { has_dirty: true, unlisted: { paths: 1, staged: 0, tracked: 1 } }),
+    ]);
+    expect([...mount.querySelectorAll("button")].some((b) => b.textContent === "Stash")).toBe(true);
+  });
+});
+
+// Pull all acts on every repository whatever is filtered or folded, so the changes the page cannot
+// list are named beside it, not only inside each repository's section.
+describe("the Pull all toolbar", () => {
+  it("names the repositories holding changes the page cannot list", async () => {
+    document.body.insertAdjacentHTML(
+      "afterbegin",
+      `<div class="page-toolbar"><button id="git-pull-all-btn" type="button"></button></div>`,
+    );
+    await paintRepos([
+      repo([], { repo: "alpha", has_dirty: true, unlisted: { paths: 2, staged: 0, tracked: 2 } }),
+      repo([file("a.ts", "M")], { repo: "beta" }),
+    ]);
+    const note = document.getElementById("git-unlisted-summary");
+    expect(note?.textContent).toBe("alpha has changes this page cannot list.");
+    expect(note?.nextElementSibling?.id).toBe("git-pull-all-btn");
   });
 });

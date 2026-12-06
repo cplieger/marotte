@@ -281,13 +281,7 @@ function revealBufferCursor(found: Extract<FindResult, { engine: "buffer" }>): v
 }
 
 function scrollMarkIntoView(mark: HTMLElement | null): void {
-  // The method is optional on the platform, so the call is guarded rather than
-  // assumed — the same shape find-in-chat.ts uses.
-  const scrollFn = (mark as { scrollIntoView?: (o?: ScrollIntoViewOptions) => void } | null)
-    ?.scrollIntoView;
-  if (typeof scrollFn === "function" && mark !== null) {
-    scrollFn.call(mark, { block: "center", inline: "nearest" });
-  }
+  mark?.scrollIntoView({ block: "center", inline: "nearest" });
 }
 
 function step(dir: 1 | -1): void {

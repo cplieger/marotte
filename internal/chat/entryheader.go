@@ -29,7 +29,13 @@ func NewEntryHeader(root string) EntryHeader { return EntryHeader{root: root} }
 
 func (h EntryHeader) path() string { return filepath.Join(h.root, headerFileName) }
 
-// Read returns the stored header, or os.ErrNotExist when the root has no chat.json.
+func (h EntryHeader) chatID() string { return filepath.Base(h.root) }
+
+// errHeaderNotItsChat is a header whose id is not its directory's name (null and {} included): corruption, never the
+// chat's record or its absence, since a foreign id would lend another chat's Bot block to this chat's checks.
+var errHeaderNotItsChat = errors.New("chat header names another chat")
+
+// Read returns the stored header, os.ErrNotExist when the root has no chat.json, or errHeaderNotItsChat.
 func (h EntryHeader) Read(ctx context.Context) (*marotte.Chat, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -49,6 +55,9 @@ func (h EntryHeader) Read(ctx context.Context) (*marotte.Chat, error) {
 	var c marotte.Chat
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, fmt.Errorf("parse chat header %s: %w", h.path(), err)
+	}
+	if c.ID != h.chatID() {
+		return nil, fmt.Errorf("%w: %s holds id %q", errHeaderNotItsChat, h.path(), c.ID)
 	}
 	return &c, nil
 }
@@ -75,7 +84,7 @@ func (h EntryHeader) Update(ctx context.Context, apply func(c *marotte.Chat) boo
 	c, err := h.Read(ctx)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		c = &marotte.Chat{}
+		c = &marotte.Chat{ID: h.chatID()}
 	case err != nil:
 		return false, err
 	}

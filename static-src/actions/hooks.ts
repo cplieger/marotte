@@ -9,6 +9,8 @@ const HOOKS_API = "/api/hooks";
 
 interface SetEnabledArgs {
   id: string;
+  /** The identity of the entry the page showed; the server refuses a toggle whose entry changed since. */
+  entry: string;
   enabled: boolean;
 }
 
@@ -18,10 +20,10 @@ export const setHookEnabled = apiAction<SetEnabledArgs, void>({
   name: "hooks.set_enabled",
   effect: "write",
   dedupe: (args) => `hooks.set_enabled:${args.id}`,
-  request: ({ id, enabled }) => ({
+  request: ({ id, entry, enabled }) => ({
     method: "POST",
     path: `${HOOKS_API}/${seg(id)}/enabled`,
-    body: { enabled },
+    body: { enabled, entry },
   }),
   error: stillOr("updating the hook", "Could not update hook"),
 });

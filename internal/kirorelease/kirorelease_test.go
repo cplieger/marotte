@@ -1,9 +1,11 @@
 package kirorelease
 
 import (
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -47,5 +49,25 @@ func TestSetCommandEnv_AddsPWDForADirOnly(t *testing.T) {
 		if cmd.Err != nil {
 			t.Errorf("Dir %q: Err = %v", dir, cmd.Err)
 		}
+	}
+}
+
+// An AWS interface VPC endpoint's private DNS zone answers for its whole service namespace under amazonaws.com, so an
+// archive host there can resolve to NXDOMAIN inside such a VPC and the first-start install fails.
+func TestURLTemplate_HostOutsideAmazonAWSNamespace(t *testing.T) {
+	for _, ph := range []string{"{version}", "{arch}"} {
+		if !strings.Contains(URLTemplate, ph) {
+			t.Errorf("URLTemplate %q lacks the %s placeholder", URLTemplate, ph)
+		}
+	}
+	u, err := url.Parse(strings.NewReplacer("{version}", "1.2.3", "{arch}", "x86_64-linux").Replace(URLTemplate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Scheme != "https" {
+		t.Errorf("scheme = %q, want https", u.Scheme)
+	}
+	if host := u.Hostname(); host == "amazonaws.com" || strings.HasSuffix(host, ".amazonaws.com") {
+		t.Errorf("host %q is under amazonaws.com, where an interface VPC endpoint's private DNS zone can shadow it", host)
 	}
 }

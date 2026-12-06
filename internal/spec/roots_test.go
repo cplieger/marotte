@@ -32,7 +32,10 @@ func TestRoots_EnumeratesTheWorkspaceThenEachRepo(t *testing.T) {
 	mkdirAll(t, filepath.Join(work, "notdir"))
 	writeFile(t, filepath.Join(work, "notdir", ".kiro"), "a file named .kiro")
 
-	got := Roots(work)
+	got, err := Roots(work)
+	if err != nil {
+		t.Fatalf("Roots(%s) error: %v", work, err)
+	}
 	want := []Root{
 		{Dir: filepath.Join(work, ".kiro"), Rel: ".kiro"},
 		{Dir: filepath.Join(work, "alpha", ".kiro"), Rel: "alpha/.kiro"},
@@ -46,7 +49,10 @@ func TestRoots_EnumeratesTheWorkspaceThenEachRepo(t *testing.T) {
 func TestRoots_WithoutAWorkspaceKiroStillFindsRepos(t *testing.T) {
 	work := t.TempDir()
 	mkdirAll(t, filepath.Join(work, "repo", ".kiro"))
-	got := Roots(work)
+	got, err := Roots(work)
+	if err != nil {
+		t.Fatalf("Roots(%s) error: %v", work, err)
+	}
 	want := []Root{{Dir: filepath.Join(work, "repo", ".kiro"), Rel: "repo/.kiro"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Roots(%s) = %+v, want %+v", work, got, want)
@@ -54,7 +60,10 @@ func TestRoots_WithoutAWorkspaceKiroStillFindsRepos(t *testing.T) {
 }
 
 func TestRoots_MissingWorkDirIsEmpty(t *testing.T) {
-	got := Roots(filepath.Join(t.TempDir(), "absent"))
+	got, err := Roots(filepath.Join(t.TempDir(), "absent"))
+	if err != nil {
+		t.Errorf("Roots(absent) error = %v, want a missing workspace to hold no roots", err)
+	}
 	if len(got) != 0 {
 		t.Errorf("Roots(absent) = %+v, want none", got)
 	}
@@ -91,5 +100,27 @@ func TestDirOf(t *testing.T) {
 				t.Errorf("DirOf(%q) = %q, %v, want %q, %v", c.rel, got, ok, c.want, c.ok)
 			}
 		})
+	}
+}
+
+// A repository name that is not valid UTF-8 reaches the client as the U+FFFD spelling a valid
+// sibling can hold, so its rows would act on that sibling's files: it is not a root.
+func TestRoots_ARepositoryNameJSONCannotCarryIsLeftOut(t *testing.T) {
+	work := t.TempDir()
+	for _, name := range []string{"r\xff", "r\uFFFD"} {
+		if err := os.MkdirAll(filepath.Join(work, name, ".kiro"), 0o750); err != nil {
+			t.Skipf("filesystem refuses %q: %v", name, err)
+		}
+	}
+	roots, err := Roots(work)
+	if err != nil {
+		t.Fatalf("Roots(%s) error: %v", work, err)
+	}
+	var rels []string
+	for _, r := range roots {
+		rels = append(rels, r.Rel)
+	}
+	if want := []string{"r\uFFFD/.kiro"}; !reflect.DeepEqual(rels, want) {
+		t.Errorf("roots = %q, want %q", rels, want)
 	}
 }

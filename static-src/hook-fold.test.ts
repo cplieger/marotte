@@ -5,7 +5,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { userEvent } from "vitest/browser";
 import type { Turn } from "./turns.js";
-import type { Entry, EntryToolCall } from "./wire/types.gen.js";
+import type { Entry, EntryToolCall, EntryToolResult } from "./wire/types.gen.js";
+import { toolResultID } from "./entry-ids.js";
 
 for (const id of [
   "messages",
@@ -21,10 +22,17 @@ for (const id of [
   }
 }
 
-const { buildAssistantBody, resetBlockRenders, initBlockRenderer, dropHead, mountHeadRange } =
-  await import("./messages-blocks.js");
+const {
+  buildAssistantBody,
+  updateAssistantBody,
+  resetBlockRenders,
+  initBlockRenderer,
+  dropHead,
+  mountHeadRange,
+} = await import("./messages-blocks.js");
 const { rendersNothing } = await import("./block-window.js");
-const { clearAllEntrySigs, ensureToolCallSig, toolCallSigs } = await import("./store-signals.js");
+const { clearAllEntrySigs, ensureToolCallSig, toolCallSigKey, toolCallSigs } =
+  await import("./store-signals.js");
 const { initToolCallbacks } = await import("./messages-tools.js");
 const { refreshGroupHeader, groupBody } = await import("./tool-group.js");
 const { setActive } = await import("./store.js");
@@ -285,38 +293,58 @@ describe("passing turn hooks fold into the group they sit in", () => {
     await expect.poll(() => popoverTriggers()).toEqual(["at turn end (agent stops)"]);
   });
 
-  it("folds a turn hook in a refused group, where the tool-trigger and unresolved-trigger hooks unfold", () => {
+  it("folds every quiet hook beside a refused card, whatever its trigger", () => {
     const r = render((t) => [
       hook(t, 1, "prompt check", { hook_trigger: "UserPromptSubmit" }),
       call(t, 2, { id: "cmd-x", title: "rm -rf /", status: "failed" }),
       hook(t, 3, GUARDS[0].name),
       untriggered(hook(t, 4, "mystery")),
     ]);
-    const shown = shownHookRows(r.body).map((c) => c.dataset["title"]);
-    expect(shown).toEqual([`Hook fired: ${GUARDS[0].name}`, "Hook fired: mystery"]);
-    // A lone card's badge lists its hook rows as well as the folded one.
+    expect(shownHookRows(r.body)).toHaveLength(0);
     expect(hooksButton(r.body).getAttribute("aria-label")).toBe("3 hooks ran");
+  });
+
+  it("folds the quiet guards of a run of commands with failures into one badge", async () => {
+    const r = render((t) => [
+      ...guardedCommands(t, 3),
+      call(t, 10, { id: "cmd-f1", title: "git commit", status: "failed" }),
+      hook(t, 11, GUARDS[1].name, { source_path: GUARDS[1].file }),
+      call(t, 12, { id: "cmd-f2", title: "go test", status: "failed" }),
+      hook(t, 13, GUARDS[1].name, { source_path: GUARDS[1].file }),
+    ]);
+    expect(shownHookRows(r.body)).toHaveLength(0);
+    const badges = [...r.body.querySelectorAll<HTMLElement>(".tool-group-hooks")].filter(
+      (b) => !b.hidden,
+    );
+    expect(badges.map((b) => b.getAttribute("aria-label"))).toEqual(["8 hooks ran"]);
+    await userEvent.click(hooksButton(r.body));
+    await expect
+      .poll(() => popoverEntries())
+      .toEqual([
+        ["3×", GUARDS[0].name],
+        ["5×", GUARDS[1].name],
+      ]);
   });
 });
 
 describe("a hook that does something keeps its row", () => {
-  it("unfolds every hook of a group whose command is refused, live", () => {
+  it("keeps every quiet hook of a group folded once its command is refused, live", () => {
     const r = render((t) => guardedCommands(t, 4));
     expect(shownHookRows(r.body)).toHaveLength(0);
     // The first command, refused by its guard: KAS fails the call with the hook's intercept text, and the store
     // republishes the card's settled value.
     const first = guardedCommands(r.turnID, 1)[0];
     const call = first?.payload as EntryToolCall;
-    ensureToolCallSig(CHAT_ID, call.id, call).value = {
+    ensureToolCallSig(CHAT_ID, "t1", call.id, call).value = {
       ...call,
       status: "failed",
       output: "blocked",
     };
-    expect(shownHookRows(r.body)).toHaveLength(8);
-    expect(badge(r.body)).toBeNull();
+    expect(shownHookRows(r.body)).toHaveLength(0);
+    expect(hooksButton(r.body).getAttribute("aria-label")).toBe("8 hooks ran");
   });
 
-  it("unfolds the hooks of a policy-denied command, which its badge still lists", () => {
+  it("folds the quiet hooks of a policy-denied command into its badge", () => {
     const r = render((t) => [
       call(t, 1, {
         id: "cmd-d",
@@ -327,7 +355,7 @@ describe("a hook that does something keeps its row", () => {
       hook(t, 2, GUARDS[0].name),
       hook(t, 3, GUARDS[1].name),
     ]);
-    expect(shownHookRows(r.body)).toHaveLength(2);
+    expect(shownHookRows(r.body)).toHaveLength(0);
     expect(hooksButton(r.body).getAttribute("aria-label")).toBe("2 hooks ran");
   });
 
@@ -636,7 +664,7 @@ describe("Show hook status gates the badge and its popover", () => {
 });
 
 describe("Show hook status off", () => {
-  it("hides the badge and every quiet hook, and keeps the refused group's hooks, the failed hook and the refused card", () => {
+  it("hides the badge and every quiet hook beside a refused card, keeping the failed hook and the refused card", () => {
     setHookStatusShown(false);
     const r = render((t) => [
       ...guardedCommands(t, 1),
@@ -651,12 +679,7 @@ describe("Show hook status off", () => {
       (g) => !g.hidden,
     );
     expect(groups.map((g) => badge(g))).toEqual([null, null]);
-    expect(shownHookRows(r.body).map((c) => c.dataset["title"])).toEqual([
-      `Hook fired: ${GUARDS[0].name}`,
-      `Hook fired: ${GUARDS[1].name}`,
-      `Hook fired: ${GUARDS[0].name}`,
-      "Hook fired: broken",
-    ]);
+    expect(shownHookRows(r.body).map((c) => c.dataset["title"])).toEqual(["Hook fired: broken"]);
     expect(shownRows(r.body).some((c) => c.dataset["title"] === "rm -rf /")).toBe(true);
   });
 
@@ -675,13 +698,13 @@ describe("Show hook status off", () => {
     expect(r.body.querySelector(".tool-group-hooks")).toBeNull();
   });
 
-  it("hides an unresolved-trigger hook a refused group kept as a row once the switch turns off", () => {
+  it("folds an unresolved-trigger hook beside a refused card, and hides it once the switch turns off", () => {
     const r = render((t) => [
       hook(t, 1, "prompt check", { hook_trigger: "UserPromptSubmit" }),
       call(t, 2, { id: "cmd-x", title: "rm -rf /", status: "failed" }),
       untriggered(hook(t, 3, "mystery")),
     ]);
-    expect(shownHookRows(r.body).map((c) => c.dataset["title"])).toEqual(["Hook fired: mystery"]);
+    expect(shownHookRows(r.body)).toHaveLength(0);
     expect(hooksButton(r.body).getAttribute("aria-label")).toBe("2 hooks ran");
     setHookStatusShown(false);
     expect(shownHookRows(r.body)).toHaveLength(0);
@@ -700,12 +723,15 @@ describe("Show hook status off", () => {
     expect(rendersNothing(turn)).toBe(false);
   });
 
-  it("brings the badge back when the switch turns on again", () => {
+  // A quiet hook draws no card with the switch off (`hookRenders`); the views rebuild every mounted body on a flip.
+  it("brings the badge back on the rebuild that follows the switch turning on again", () => {
     setHookStatusShown(false);
-    const r = render((t) => guardedCommands(t, 2));
-    expect(badge(r.body)).toBeNull();
+    const off = render((t) => guardedCommands(t, 2));
+    expect(badge(off.body)).toBeNull();
+    expect(off.body.querySelectorAll('.tool-call[data-kind="hook"]')).toHaveLength(0);
     setHookStatusShown(true);
-    expect(badge(r.body)?.textContent).toContain("4");
+    const on = render((t) => guardedCommands(t, 2));
+    expect(badge(on.body)?.textContent).toContain("4");
   });
 });
 
@@ -797,5 +823,252 @@ describe("a group the window drops", () => {
     expect(first.querySelector(".tool-call:not([hidden])")?.closest("[inert]")).toBeNull();
     await userEvent.click(hooksButton(first));
     await expect.poll(() => popoverEntries().map(([n]) => n)).toEqual(["1\u00d7", "1\u00d7"]);
+  });
+});
+
+describe("a hook's refusal shows on the call it refused", () => {
+  const INTERCEPT =
+    'Tool "execute_bash" was intercepted by PreToolUse hooks before execution.\n\n' +
+    "Each <HOOK_INSTRUCTION> block below is a separate request that you must address:\n\n" +
+    "destructive-guard: blocked [git-commit] a commit needs a landing marker\n\n" +
+    "The tool was NOT executed. Address each hook instruction, then decide whether to proceed.";
+
+  function settled(t: string, seq: number, of: Entry, result: EntryToolResult): Entry {
+    return entry(t, seq, "tool_result", result, toolResultID(of.id));
+  }
+
+  function refusalLine(card: HTMLElement | undefined): string | null {
+    return card?.querySelector(".tool-summary .tool-hook-refusal")?.textContent ?? null;
+  }
+
+  /** A launch card's danger notices, each as its head and paragraphs. */
+  function launchNotices(card: HTMLElement | undefined): { head: string; paras: string[] }[] {
+    return [...(card?.querySelectorAll<HTMLElement>('.cp-notice[data-tone="danger"]') ?? [])].map(
+      (n) => ({
+        head: n.querySelector("strong")?.textContent ?? "",
+        paras: [...n.querySelectorAll("p")].map((p) => p.textContent ?? ""),
+      }),
+    );
+  }
+
+  const NOTICE = {
+    head: "Blocked by a hook: g [r]",
+    paras: INTERCEPT.split("\n\n"),
+  };
+
+  it("names the refusing hook on the refused card's claim row, its full text in the body", async () => {
+    let refused: Entry | undefined;
+    const r = render((t) => {
+      refused = call(t, 3, { id: "cmd-x", title: "git commit", status: "in_progress" });
+      return [
+        call(t, 1, { id: "cmd-a", title: "git status" }),
+        hook(t, 2, GUARDS[1].name, { source_path: GUARDS[1].file }),
+        refused,
+        settled(t, 4, refused, {
+          status: "failed",
+          output: INTERCEPT,
+          hook_refusal: { hook: "destructive-guard [git-commit]" },
+        }),
+      ];
+    });
+    expect(hooksButton(r.body).getAttribute("aria-label")).toBe("1 hook ran");
+    const cards = shownRows(r.body).filter((c) => c.dataset["title"] === "git commit");
+    expect(cards).toHaveLength(1);
+    const card = cards[0];
+    expect(refusalLine(card)).toBe("Blocked by a hook: destructive-guard [git-commit]");
+    const group = card!.closest<HTMLElement>(".tool-group")!;
+    await userEvent.click(header(group));
+    await userEvent.click(header(group));
+    expect(header(group).getAttribute("aria-expanded")).toBe("true");
+    expect(refusalLine(card)).toBe("Blocked by a hook: destructive-guard [git-commit]");
+    // The details body is built on first open.
+    await userEvent.click(card!.querySelector<HTMLElement>(".tool-summary")!);
+    expect(card?.querySelector(".tool-details")?.textContent).toContain(
+      "destructive-guard: blocked [git-commit] a commit needs a landing marker",
+    );
+    expect(shownHookRows(r.body)).toHaveLength(0);
+  });
+
+  it("opens a refused read's full text, though a read card has no details of its own", async () => {
+    let refused: Entry | undefined;
+    const r = render((t) => {
+      refused = call(t, 1, {
+        id: "read-x",
+        title: "Read a.md",
+        kind: "read",
+        status: "in_progress",
+      });
+      return [
+        refused,
+        settled(t, 2, refused, {
+          status: "failed",
+          output: INTERCEPT,
+          hook_refusal: { hook: "g [r]" },
+        }),
+      ];
+    });
+    const card = shownRows(r.body).find((c) => c.dataset["title"] === "Read a.md");
+    expect(refusalLine(card)).toBe("Blocked by a hook: g [r]");
+    await userEvent.click(card!.querySelector<HTMLElement>(".tool-summary")!);
+    expect(card?.querySelector(".tool-details")?.textContent).toContain(
+      "destructive-guard: blocked [git-commit]",
+    );
+  });
+
+  it("draws a refused delegate invocation as the ordinary card that names the hook", () => {
+    let refused: Entry | undefined;
+    const r = render((t) => {
+      refused = call(t, 1, {
+        id: "inv-x",
+        title: "Sub-agent: helper",
+        kind: "other",
+        status: "in_progress",
+        agent_subtask_id: "sub-x",
+      });
+      return [
+        refused,
+        settled(t, 2, refused, {
+          status: "failed",
+          output: INTERCEPT,
+          hook_refusal: { hook: "g [r]" },
+        }),
+      ];
+    });
+    expect(r.body.querySelector(".subagent-card, [data-subtask]")).toBeNull();
+    const card = shownRows(r.body).find((c) => c.dataset["title"] === "Sub-agent: helper");
+    expect(launchNotices(card)).toEqual([NOTICE]);
+    expect(r.body.querySelectorAll('.cp-notice[data-tone="danger"]')).toHaveLength(1);
+  });
+
+  it("draws a refused run launch carrying a workflow id as the ordinary card", () => {
+    let refused: Entry | undefined;
+    const r = render((t) => {
+      refused = call(t, 1, {
+        id: "wf-x",
+        title: "Run Workflow",
+        kind: "other",
+        status: "in_progress",
+        tool_name: "run_workflow",
+      });
+      return [
+        refused,
+        settled(t, 2, refused, {
+          status: "failed",
+          output: INTERCEPT,
+          workflow_id: "wf_refused",
+          hook_refusal: { hook: "g [r]" },
+        }),
+      ];
+    });
+    const card = shownRows(r.body).find((c) => c.dataset["title"] === "Run Workflow");
+    expect(launchNotices(card)).toEqual([NOTICE]);
+    expect(r.body.querySelectorAll('.cp-notice[data-tone="danger"]')).toHaveLength(1);
+  });
+
+  // Each host mounts first, the refusal lands on a later pass, and two more passes and a group toggle keep the one
+  // ordinary card that names the hook.
+  it.each([
+    {
+      name: "a delegate invocation",
+      over: { title: "Sub-agent: helper", kind: "other" as const, agent_subtask_id: "sub-x" },
+      result: {},
+      host: ".subagent-card, [data-subtask]",
+    },
+    {
+      name: "a run launch",
+      over: {
+        title: "Run Workflow",
+        kind: "other" as const,
+        tool_name: "run_workflow",
+        workflow_id: "wf_refused",
+      },
+      result: { workflow_id: "wf_refused" },
+      host: ".run-card",
+    },
+  ])(
+    "re-mounts $name a later refusal reached as the ordinary card",
+    async ({ over, result, host }) => {
+      const turnID = "t-hf-remount-" + over.title.replaceAll(" ", "-");
+      const launch = call(turnID, 1, { id: "host-x", status: "in_progress", ...over });
+      const body = document.createElement("div");
+      body.className = "turn-body";
+      document.body.appendChild(body);
+      hosts.push(body);
+      const before = [launch, call(turnID, 2, { id: "cmd-a", title: "git status" })];
+      buildAssistantBody(body, turnOf(turnID, before), CHAT_ID, true);
+      expect(body.querySelector(host), "premise: the host card mounted").not.toBeNull();
+      const refused = settled(turnID, 3, launch, {
+        status: "failed",
+        output: INTERCEPT,
+        hook_refusal: { hook: "g [r]" },
+        ...result,
+      });
+      const after = [...before, refused];
+      // The store's republish of the settled call, which reaches a host that armed the call's signal.
+      const sig = toolCallSigs.get(toolCallSigKey(CHAT_ID, turnID, "host-x"));
+      if (sig !== undefined) {
+        sig.value = { ...sig.peek(), ...(refused.payload as EntryToolResult) };
+      }
+      for (let pass = 0; pass < 3; pass++) {
+        updateAssistantBody(body, turnOf(turnID, after), CHAT_ID, false);
+      }
+      expect(body.querySelector(host)).toBeNull();
+      const cards = shownRows(body).filter((c) => c.dataset["title"] === over.title);
+      expect(cards).toHaveLength(1);
+      expect(launchNotices(cards[0])).toEqual([NOTICE]);
+      const group = body.querySelector<HTMLElement>(".tool-group");
+      if (group !== null) {
+        await userEvent.click(header(group));
+        await userEvent.click(header(group));
+      }
+      const again = [...body.querySelectorAll<HTMLElement>(".tool-call")].filter(
+        (c) => c.dataset["title"] === over.title,
+      );
+      expect(again).toHaveLength(1);
+      expect(launchNotices(again[0])).toEqual([NOTICE]);
+      expect(body.querySelectorAll('.cp-notice[data-tone="danger"]')).toHaveLength(1);
+    },
+  );
+
+  it("gives a run's card to a later launch once a hook refused the first mention", () => {
+    const r = render((t) => {
+      const first = call(t, 1, {
+        id: "wf-refused",
+        title: "Run Workflow",
+        kind: "other",
+        tool_name: "run_workflow",
+      });
+      const second = call(t, 3, { id: "wf-launch", title: "Run Workflow", kind: "other" });
+      return [
+        first,
+        settled(t, 2, first, {
+          status: "failed",
+          output: INTERCEPT,
+          workflow_id: "wf_shared",
+          hook_refusal: { hook: "g [r]" },
+        }),
+        second,
+        settled(t, 4, second, { status: "completed", workflow_id: "wf_shared" }),
+      ];
+    });
+    expect(r.body.querySelectorAll(".run-card")).toHaveLength(1);
+    const card = shownRows(r.body).find((c) => c.dataset["title"] === "Run Workflow");
+    expect(launchNotices(card)).toEqual([NOTICE]);
+  });
+
+  it("marks no refusal on a command that exited non-zero", () => {
+    let failed: Entry | undefined;
+    const r = render((t) => {
+      failed = call(t, 1, { id: "cmd-f", title: "go test", status: "in_progress" });
+      return [
+        failed,
+        hook(t, 2, GUARDS[1].name, { source_path: GUARDS[1].file }),
+        settled(t, 3, failed, { status: "failed", output: "Output:\n\n\nExit Code: 1\n" }),
+      ];
+    });
+    const card = shownRows(r.body).find((c) => c.dataset["title"] === "go test");
+    expect(card?.dataset["outcome"]).toBe("fail");
+    expect(refusalLine(card)).toBeNull();
+    expect(shownHookRows(r.body)).toHaveLength(0);
   });
 });

@@ -19,7 +19,7 @@ func TestProcessEnv_TurnsOffKiroCLISelfUpdate(t *testing.T) {
 		testsupport.EmptyEnv(t)
 		e := NewEngine("kiro-cli", t.TempDir())
 		e.lifecycleCtx = t.Context()
-		if v, ok := envValue(e.processEnv(), "KIRO_NO_AUTO_UPDATE"); v != "1" {
+		if v, ok := envValue(mustProcessEnv(t, e), "KIRO_NO_AUTO_UPDATE"); v != "1" {
 			t.Errorf("KIRO_NO_AUTO_UPDATE = %q (set %v), want 1", v, ok)
 		}
 	})
@@ -27,10 +27,36 @@ func TestProcessEnv_TurnsOffKiroCLISelfUpdate(t *testing.T) {
 		t.Setenv("KIRO_NO_AUTO_UPDATE", "0")
 		e := NewEngine("kiro-cli", t.TempDir(), WithEnv([]string{"KIRO_NO_AUTO_UPDATE=0"}))
 		e.lifecycleCtx = t.Context()
-		if v, ok := envValue(e.processEnv(), "KIRO_NO_AUTO_UPDATE"); v != "1" {
+		if v, ok := envValue(mustProcessEnv(t, e), "KIRO_NO_AUTO_UPDATE"); v != "1" {
 			t.Errorf("KIRO_NO_AUTO_UPDATE = %q (set %v), want 1", v, ok)
 		}
 	})
+}
+
+// kiro-cli's opt-out is the variable's presence, so an empty value still turns telemetry off.
+func TestTelemetryOffVar(t *testing.T) {
+	for _, tc := range []struct {
+		env  map[string]string
+		name string
+		want string
+	}{
+		{name: "none set"},
+		{name: "kiro opt-out", env: map[string]string{"KIRO_DISABLE_TELEMETRY": "1"}, want: "KIRO_DISABLE_TELEMETRY"},
+		{name: "an empty q opt-out counts", env: map[string]string{"Q_DISABLE_TELEMETRY": ""}, want: "Q_DISABLE_TELEMETRY"},
+		{
+			name: "both set names the kiro one",
+			env:  map[string]string{"Q_DISABLE_TELEMETRY": "1", "KIRO_DISABLE_TELEMETRY": "1"},
+			want: "KIRO_DISABLE_TELEMETRY",
+		},
+		{name: "an unrelated variable", env: map[string]string{"KIRO_DISABLE_TOOLKIT_TELEMETRY": "1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookup := func(name string) (string, bool) { v, ok := tc.env[name]; return v, ok }
+			if got := TelemetryOffVar(lookup); got != tc.want {
+				t.Errorf("TelemetryOffVar over %v = %q, want %q", tc.env, got, tc.want)
+			}
+		})
+	}
 }
 
 // A hook or stdio MCP server the engine spawns reads the engine's session and group, never the

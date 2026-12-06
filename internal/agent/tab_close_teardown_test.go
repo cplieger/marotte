@@ -471,7 +471,7 @@ func holdPrompt(t *testing.T, b *fakeBridge) (release func()) {
 // recordSessionID is c1's recorded kiro-cli session id.
 func recordSessionID(t *testing.T, cs *testChatStore) string {
 	t.Helper()
-	rec, ok := cs.Get(t.Context(), "c1")
+	rec, ok, _ := cs.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("c1's record is gone")
 	}
@@ -625,7 +625,7 @@ func TestCloseTab_TheTeardownsOwnTurnCloseStartsNoTail(t *testing.T) {
 	if slices.Contains(br.callLog(), marotte.MethodSetConfigOption) {
 		t.Errorf("calls = %v, want no model apply for a closed chat", br.callLog())
 	}
-	if rec, _ := cs.Get(t.Context(), "c1"); rec.PendingModel != "next-model" {
+	if rec, _, _ := cs.Lookup(t.Context(), "c1"); rec.PendingModel != "next-model" {
 		t.Errorf("pending model = %q, want the pick still parked for the next life", rec.PendingModel)
 	}
 }

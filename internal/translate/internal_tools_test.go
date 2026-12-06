@@ -161,20 +161,66 @@ func TestHandleToolCallUpdate_UnknownToolCallOpensNoTurn(t *testing.T) {
 	}
 }
 
+// Another chat's update with an internal call's id is that chat's own call.
+func TestInternalCalls_HoldsAnIDForItsOwnChatOnly(t *testing.T) {
+	var c internalCalls
+	c.add("c1", "cc-1")
+	if c.holds("c2", "cc-1") {
+		t.Error("another chat's update is taken as the internal call")
+	}
+	if !c.holds("c1", "cc-1") {
+		t.Error("the announcing chat's update is not held")
+	}
+}
+
 // A pull that never settles leaves its id behind; the oldest goes once the set is full.
 func TestInternalCalls_EvictsTheOldestPastTheBound(t *testing.T) {
 	var c internalCalls
 	for i := range maxInternalCalls + 1 {
-		c.add(fmt.Sprintf("cc-%d", i), "c1")
+		c.add("c1", fmt.Sprintf("cc-%d", i))
 	}
-	if c.holds("cc-0") {
+	if c.holds("c1", "cc-0") {
 		t.Error("the oldest id is still held past the bound")
 	}
-	if !c.holds(fmt.Sprintf("cc-%d", maxInternalCalls)) {
+	if !c.holds("c1", fmt.Sprintf("cc-%d", maxInternalCalls)) {
 		t.Error("the newest id is not held")
 	}
-	c.take("cc-1")
-	if c.holds("cc-1") {
+	c.take("c1", "cc-1")
+	if c.holds("c1", "cc-1") {
 		t.Error("a taken id is still held")
+	}
+}
+
+// Two chats' sessions announce their pulls with the same id: each settle is its own chat's, so the second chat's
+// notice is published though the first chat's pull is still held.
+func TestHandleToolCallUpdate_TwoChatsShareAnInternalCallID(t *testing.T) {
+	base, events := newEventCaptureDeps()
+	tr := New(rolesOf(base))
+	for _, chatID := range []marotte.ChatID{"c-x", "c-y"} {
+		tr.HandleToolCall(t.Context(), chatID, mustJSON(t, map[string]any{
+			"toolCallId": "cc-1", "title": "Fetching your cloud config", "kind": "other", "status": "in_progress",
+			"_meta": map[string]any{"kiro": map[string]any{"toolId": "fetch_cloud_config"}},
+		}), FrameAttribution{})
+	}
+	tr.HandleToolCallUpdate(t.Context(), "c-y", mustJSON(t, map[string]any{
+		"toolCallId": "cc-1", "status": "completed",
+		"rawOutput": map[string]any{"kind": "synced", "downloaded": 1},
+	}), FrameAttribution{})
+	tr.HandleToolCallUpdate(t.Context(), "c-x", mustJSON(t, map[string]any{
+		"toolCallId": "cc-1", "status": "completed", "rawOutput": map[string]any{"kind": "upToDate"},
+	}), FrameAttribution{})
+	var notices []marotte.ChatID
+	for _, e := range *events {
+		if _, ok := e.Payload.(marotte.SystemNoticePayload); ok {
+			notices = append(notices, e.ChatID)
+		}
+	}
+	if len(notices) != 1 || notices[0] != "c-y" {
+		t.Errorf("notices for chats %v, want one for c-y", notices)
+	}
+	for _, chatID := range []marotte.ChatID{"c-x", "c-y"} {
+		if base.turns.chats[chatID] != nil {
+			t.Errorf("chat %s's settle opened a turn; want none", chatID)
+		}
 	}
 }

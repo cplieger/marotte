@@ -47,7 +47,7 @@ func TestAskHandlers_AnswerAnUndecodableRequest(t *testing.T) {
 			call: func(tr *Translator, chatID marotte.ChatID, origin AskOrigin, msg *marotte.RPCResponse) {
 				tr.HandleUserInput(t.Context(), chatID, origin, msg)
 			},
-			want: marotte.UserInputResult{Action: marotte.UserInputActionDismissed},
+			want: marotte.UserInputUnanswered(),
 		},
 	}
 

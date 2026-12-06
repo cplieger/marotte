@@ -130,6 +130,19 @@ func ServerError(w http.ResponseWriter, clientMsg string, err error) {
 	httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpserver.ErrorResponse{Error: clientMsg})
 }
 
+// Unavailable writes a retryable 503 with Retry-After and logs err at slog.Warn. Use for a read that failed, so the
+// caller keeps what it holds rather than reading the answer as absence.
+func Unavailable(w http.ResponseWriter, clientMsg string, err error) {
+	if err != nil {
+		slog.Warn("httpreply: unavailable", "client_msg", clientMsg, "error", err)
+	}
+	w.Header().Set("Retry-After", retryAfterSeconds)
+	httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpserver.ErrorResponse{Error: clientMsg})
+}
+
+// retryAfterSeconds is short: a read fault is usually a transient storage error.
+const retryAfterSeconds = "1"
+
 // RequireMethod returns true if r.Method matches method; otherwise it
 // writes a 405 response — with Allow set to that single method, which is
 // by construction the resource's whole permitted set — and returns false.

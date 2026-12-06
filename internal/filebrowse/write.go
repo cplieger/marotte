@@ -2,7 +2,6 @@ package filebrowse
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -98,9 +97,8 @@ func runWritten(onWritten func()) {
 
 // decodeWriteBody reads and validates the PUT body before anything on disk is opened.
 func decodeWriteBody(w http.ResponseWriter, r *http.Request, l loc) (writeBody, bool) {
-	httpserver.LimitBody(w, r, writeBodyLimit)
 	var body writeBody
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, &body, writeBodyLimit); err != nil {
 		if maxErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			slog.Warn("filebrowse: write body too large",
 				"path", logsafe.Field(l.abs), "limit", writeBodyLimit, "error", logsafe.Field(maxErr.Error()))

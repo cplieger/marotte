@@ -91,10 +91,10 @@ func (*InMemoryChatStore) PromptAttachmentPaths(context.Context, marotte.ChatID,
 }
 
 // TurnCount is the header's turn_count, as the real store reads it.
-func (s *InMemoryChatStore) TurnCount(ctx context.Context, id marotte.ChatID) (uint64, bool) {
-	c, ok := s.Get(ctx, id)
-	if !ok {
-		return 0, false
+func (s *InMemoryChatStore) TurnCount(ctx context.Context, id marotte.ChatID) (n uint64, found bool, err error) {
+	c, found, err := s.Lookup(ctx, id)
+	if !found || err != nil {
+		return 0, found, err
 	}
-	return uint64(max(c.TurnCount, 0)), true
+	return uint64(max(c.TurnCount, 0)), true, nil
 }

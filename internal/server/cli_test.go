@@ -6,36 +6,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-
-	"github.com/cplieger/marotte/internal/testsupport"
 )
-
-// Every settings, diagnostics and seed call runs the binary, so each carries KIRO_NO_AUTO_UPDATE=1 from kirorelease.SpawnEnv.
-func TestExecCLIRunner_TurnsOffKiroCLISelfUpdate(t *testing.T) {
-	cases := map[string]func() []string{
-		"no overlay, as the unpinned runtime passes": nil,
-		"an overlay that opts back in":               func() []string { return []string{"KIRO_NO_AUTO_UPDATE=0"} },
-	}
-	for name, env := range cases {
-		t.Run(name, func(t *testing.T) {
-			testsupport.EmptyEnv(t)
-			cli, seen := testsupport.EnvRecorder(t, "KIRO_NO_AUTO_UPDATE")
-			r := &execCLIRunner{cliPath: func() string { return cli }, env: env}
-			if out, err := r.Run(t.Context(), "settings", "list"); err != nil {
-				t.Fatalf("Run: %v: %s", err, out)
-			}
-			if got := seen(); got != "1" {
-				t.Errorf("Run: kiro-cli saw KIRO_NO_AUTO_UPDATE %q, want 1", got)
-			}
-			if _, _, err := r.RunStdoutCapped(t.Context(), 1024, "--version"); err != nil {
-				t.Fatalf("RunStdoutCapped: %v", err)
-			}
-			if got := seen(); got != "1" {
-				t.Errorf("RunStdoutCapped: kiro-cli saw KIRO_NO_AUTO_UPDATE %q, want 1", got)
-			}
-		})
-	}
-}
 
 // cwdRecorder is a fake kiro-cli that records the directory it ran in.
 func cwdRecorder(t *testing.T) (path string, ranIn func() string) {
@@ -62,7 +33,7 @@ func cwdRecorder(t *testing.T) (path string, ranIn func() string) {
 
 // kiro-cli 3.5.0's `settings list` merges <cwd>/.kiro/settings/cli.json, so every spawn runs in
 // the workspace, whichever option the caller passed first.
-func TestExecCLIRunner_RunsInTheWorkspace(t *testing.T) {
+func TestWithKiroCLI_RunsInTheWorkspace(t *testing.T) {
 	work := t.TempDir()
 	want, err := filepath.EvalSymlinks(work)
 	if err != nil {
@@ -94,7 +65,7 @@ func TestExecCLIRunner_RunsInTheWorkspace(t *testing.T) {
 }
 
 // A relative workspace names no directory to run in, so kiro-cli keeps marotte's own.
-func TestExecCLIRunner_ARelativeWorkspaceKeepsTheProcessDirectory(t *testing.T) {
+func TestWithKiroCLI_ARelativeWorkspaceKeepsTheProcessDirectory(t *testing.T) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)

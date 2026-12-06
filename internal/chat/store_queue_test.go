@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -25,7 +26,7 @@ func TestQueue_OpenPrunesSentAndHoldsRest(t *testing.T) {
 		t.Fatalf("seed queue: %v", err)
 	}
 	// Opened in this process, so the rows the same process queued stay sendable.
-	if c, _ := first.Get(t.Context(), "c1"); len(c.Run) != 2 || c.Run[1].State == marotte.RunHeld {
+	if c, _, _ := first.Lookup(t.Context(), "c1"); len(c.Run) != 2 || c.Run[1].State == marotte.RunHeld {
 		t.Fatalf("queue in the writing process = %+v, want both rows, none held", c.Run)
 	}
 
@@ -37,7 +38,7 @@ func TestQueue_OpenPrunesSentAndHoldsRest(t *testing.T) {
 		t.Fatalf("All: %v", err)
 	}
 
-	c, _ := second.Get(t.Context(), "c1")
+	c, _, _ := second.Lookup(t.Context(), "c1")
 	if len(c.Run) != 1 || c.Run[0].ID != "m-wait" || c.Run[0].State != marotte.RunHeld {
 		t.Errorf("queue after a restart = %+v, want only m-wait, held", c.Run)
 	}
@@ -59,7 +60,7 @@ func TestQueue_OpenDropsAPreviousProcesssRevertAndCompactCall(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed the revert and the call: %v", err)
 	}
-	if c, _ := first.Get(t.Context(), "c1"); len(c.Run) != 1 || !c.Compacting {
+	if c, _, _ := first.Lookup(t.Context(), "c1"); len(c.Run) != 1 || !c.Compacting {
 		t.Fatal("the writing process lost its own revert or call")
 	}
 
@@ -70,7 +71,7 @@ func TestQueue_OpenDropsAPreviousProcesssRevertAndCompactCall(t *testing.T) {
 	if _, err := second.All(t.Context(), "c1"); err != nil {
 		t.Fatalf("All: %v", err)
 	}
-	c, _ := second.Get(t.Context(), "c1")
+	c, _, _ := second.Lookup(t.Context(), "c1")
 	if len(c.Run) != 0 {
 		t.Errorf("run list after a restart = %+v, want no revert", c.Run)
 	}
@@ -102,7 +103,7 @@ func TestQueue_OpenClearsAPreviousProcesssCompactCallAlone(t *testing.T) {
 	if _, err := second.All(t.Context(), "c1"); err != nil {
 		t.Fatalf("All: %v", err)
 	}
-	if c, _ := second.Get(t.Context(), "c1"); c.Compacting {
+	if c, _, _ := second.Lookup(t.Context(), "c1"); c.Compacting {
 		t.Error("the running mark outlived the process that ran the call")
 	}
 }
@@ -137,7 +138,7 @@ func TestQueue_AFailedSettleIsRetriedAtTheNextOpen(t *testing.T) {
 		t.Fatalf("All after the log is readable again: %v", err)
 	}
 
-	c, _ := second.Get(t.Context(), "c1")
+	c, _, _ := second.Lookup(t.Context(), "c1")
 	if len(c.Run) != 1 || c.Run[0].State != marotte.RunHeld {
 		t.Errorf("queue after a failed then a good open = %+v, want m-wait held", c.Run)
 	}
@@ -150,4 +151,89 @@ func (failingReaderAt) ReadAt([]byte, int64) (int, error) { return 0, errors.New
 // rowEntry is a queued row on a run list.
 func rowEntry(id string, state marotte.RunEntryState) marotte.RunEntry {
 	return marotte.RunEntry{ID: id, Kind: marotte.RunKindRow, State: state, Row: &marotte.QueuedPrompt{ID: id, Text: id}}
+}
+
+// A steer handed to kiro-cli when the process ended abruptly, before the transcript's read entry or the orderly
+// shutdown note, keeps its id, words, sender and typed record: the next process's first open writes its dropped entry
+// before the run list forgets the row, so recall still finds the words the reader typed. A row a batch read entry
+// already names in its Resends was read, so it gets no dropped entry.
+func TestQueue_OpenKeepsAnAbruptlyLostSteersRecord(t *testing.T) {
+	dir := t.TempDir()
+	first, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	turn := openPromptTurn(t, first, "c1", "m-sent")
+	readBatch, err := json.Marshal(marotte.EntrySteer{
+		Text: "batched", Origin: marotte.SteerOriginUser, State: marotte.SteerStateRead,
+		Resends: []string{marotte.SteerIDFor("m-batched")}, Typed: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Append(t.Context(), "c1", &marotte.Entry{
+		ID: "steer-probe-1", Turn: turn, Kind: marotte.EntryKindSteer, Payload: readBatch,
+	}); err != nil {
+		t.Fatalf("append the batch read entry: %v", err)
+	}
+	batched := marotte.RunEntry{
+		ID: "m-batched", Kind: marotte.RunKindRow, State: marotte.RunInKAS, Origin: marotte.RunFromPrompt,
+		Row: &marotte.QueuedPrompt{ID: "m-batched", Text: "batched", Typed: true},
+	}
+	typed := marotte.RunEntry{
+		ID: "m-steer", Kind: marotte.RunKindRow, State: marotte.RunInKAS, Origin: marotte.RunFromPrompt,
+		Row: &marotte.QueuedPrompt{ID: "m-steer", Text: "and this", Typed: true},
+	}
+	offered := marotte.RunEntry{
+		ID: "m-api", Kind: marotte.RunKindRow, State: marotte.RunOffered, Origin: marotte.RunFromPrompt,
+		Row: &marotte.QueuedPrompt{ID: "m-api", Text: "from grelot", Caller: &marotte.Caller{Label: "grelot"}},
+	}
+	if _, err := first.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Run = []marotte.RunEntry{typed, offered, batched}
+		return true
+	}); err != nil {
+		t.Fatalf("seed the run list: %v", err)
+	}
+
+	second, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore (restart): %v", err)
+	}
+	entries, err := second.All(t.Context(), "c1")
+	if err != nil {
+		t.Fatalf("All: %v", err)
+	}
+	got := map[string]marotte.EntrySteer{}
+	for i := range entries {
+		var s marotte.EntrySteer
+		if entries[i].Kind == marotte.EntryKindSteer && json.Unmarshal(entries[i].Payload, &s) == nil {
+			got[entries[i].ID] = s
+		}
+	}
+	if s, ok := got[marotte.SteerIDFor("m-steer")]; !ok || !s.Typed || s.Text != "and this" || s.Origin != marotte.SteerOriginUser {
+		t.Errorf("typed steer after an abrupt restart = %+v (found %v), want the user's typed words", s, ok)
+	}
+	if s, ok := got[marotte.SteerIDFor("m-api")]; !ok || s.Typed || s.Caller == nil || s.Caller.Label != "grelot" {
+		t.Errorf("API steer after an abrupt restart = %+v (found %v), want its caller and no typed record", s, ok)
+	}
+	if s, ok := got[marotte.SteerIDFor("m-batched")]; ok {
+		t.Errorf("a row the batch read entry names got a dropped entry %+v, want none: it was read", s)
+	}
+	c, found, err := second.Lookup(t.Context(), "c1")
+	if err != nil || !found {
+		t.Fatalf("Lookup after the restart = found %v, err %v; want the chat", found, err)
+	}
+	if len(c.Run) != 0 {
+		t.Errorf("run list after the restart = %+v, want the handed steers gone", c.Run)
+	}
+
+	// A later open of the same log writes nothing twice.
+	third, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore (second restart): %v", err)
+	}
+	again, _ := third.All(t.Context(), "c1")
+	if len(again) != len(entries) {
+		t.Errorf("a second restart wrote %d entries, want none", len(again)-len(entries))
+	}
 }

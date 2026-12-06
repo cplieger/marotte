@@ -174,7 +174,7 @@ func fieldsOf(err error) []string {
 
 func botOf(t *testing.T, store chatStore, id marotte.ChatID) *marotte.Chat {
 	t.Helper()
-	c, ok := store.Get(t.Context(), id)
+	c, ok, _ := store.Lookup(t.Context(), id)
 	if !ok || c.Bot == nil {
 		t.Fatalf("Bot %q: record %v, want a Bot record", id, ok)
 	}
@@ -264,14 +264,14 @@ type saveAfterRead struct {
 	other func()
 }
 
-func (s *saveAfterRead) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
-	c, ok := s.chatStore.Get(ctx, id)
+func (s *saveAfterRead) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
+	c, ok, err := s.chatStore.Lookup(ctx, id)
 	if s.other != nil {
 		other := s.other
 		s.other = nil
 		other()
 	}
-	return c, ok
+	return c, ok, err
 }
 
 func TestCmdBotSave_ASecondDevicesSaveWaitsAndIsRefusedOnTheStaleBase(t *testing.T) {
@@ -360,7 +360,7 @@ func TestCmdBotSave_AStartsHeldKickoffKeepsNoBotCommandWaiting(t *testing.T) {
 		roles.writes = d.botWrites
 		host := newTestHost(t, store)
 		rename := d.botWrite(bind3(chatStore(store), SessionRenamer(f), BotReloader(f), cmdRenameChat))
-		effort := d.botWrite(bind6(bridgeAccess(host), chatStore(store), broadcaster(host), Workspace{}, effortRecorder(host),
+		effort := d.botWrite(bind4(bridgeAccess(host), chatStore(store), effortRecorder(host),
 			keylock.New(cmp.Compare[marotte.ChatID]), cmdSetEffort))
 		kicked, release := make(chan struct{}), make(chan struct{})
 		roles.kickoff = func(context.Context, marotte.ChatID, *marotte.PromptCommand) error {
@@ -825,7 +825,7 @@ func TestCmdBotSave_ARegularChatIsNoBot(t *testing.T) {
 	if statusOf(err) != http.StatusConflict || reasonOf(err) != "bot_not_found" {
 		t.Errorf("status %d reason %q, want 409 bot_not_found", statusOf(err), reasonOf(err))
 	}
-	if c, _ := store.Get(t.Context(), "c-chat"); c.Bot != nil || c.Name != "Plain" {
+	if c, _, _ := store.Lookup(t.Context(), "c-chat"); c.Bot != nil || c.Name != "Plain" {
 		t.Errorf("record = %q bot %+v, want it unchanged", c.Name, c.Bot)
 	}
 }

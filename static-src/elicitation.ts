@@ -1,5 +1,6 @@
 // Elicitation card: an MCP server requests structured input mid-tool-call (forwarded by kiro-cli over ACP), rendered
-// in the dock, which owns the queue and settle-once guard.
+// in the dock, which owns the queue and settle-once guard. Each MCP answer has its own control: Submit or Done
+// (accept), Decline (decline) and Skip (cancel, dismissed without a choice).
 
 import { el } from "@cplieger/reactive";
 import type {
@@ -53,6 +54,11 @@ export function buildElicitationCard(
   declineBtn.addEventListener("click", () => {
     onSubmit("decline");
   });
+  // Plain, not btn-danger: Decline is the one refusal, and the two must not read alike.
+  const skipBtn = el("button", { type: "button", className: "btn-small" }, "Skip");
+  skipBtn.addEventListener("click", () => {
+    onSubmit("cancel");
+  });
 
   if (payload.mode === "url") {
     const url = payload.url ?? "";
@@ -64,7 +70,7 @@ export function buildElicitationCard(
           "This request\u2019s link is not a web address, so it cannot be opened.",
         ),
       );
-      actions.append(declineBtn);
+      actions.append(declineBtn, skipBtn);
       return el("div", { className: "dock-card dock-elicitation" }, body, fieldsEl, actions);
     }
     body.appendChild(linkBlock(new URL(url)));
@@ -72,7 +78,7 @@ export function buildElicitationCard(
     doneBtn.addEventListener("click", () => {
       onSubmit("accept");
     });
-    actions.append(doneBtn, declineBtn);
+    actions.append(doneBtn, declineBtn, skipBtn);
     return el("div", { className: "dock-card dock-elicitation" }, body, fieldsEl, actions);
   }
 
@@ -95,7 +101,7 @@ export function buildElicitationCard(
       onSubmit("accept", content);
     }
   });
-  actions.append(submitBtn, declineBtn);
+  actions.append(submitBtn, declineBtn, skipBtn);
   holdFields("an answer to an input request", [
     ...fieldsEl.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea"),
   ]);

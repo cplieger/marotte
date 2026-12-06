@@ -25,7 +25,7 @@ func TestSetAttachments(t *testing.T) {
 		if _, err := s.SetAttachments(t.Context(), "c1", want); err != nil {
 			t.Fatalf("SetAttachments: %v", err)
 		}
-		got, ok := s.Get(t.Context(), "c1")
+		got, ok, _ := s.Lookup(t.Context(), "c1")
 		if !ok {
 			t.Fatal("chat vanished")
 		}
@@ -43,7 +43,7 @@ func TestSetAttachments(t *testing.T) {
 		}
 		newChat(t, s, "c1")
 		aged := time.Now().Add(-72 * time.Hour).UnixMilli()
-		c, ok := s.Get(t.Context(), "c1")
+		c, ok, _ := s.Lookup(t.Context(), "c1")
 		if !ok {
 			t.Fatal("chat vanished")
 		}
@@ -55,7 +55,7 @@ func TestSetAttachments(t *testing.T) {
 		if _, err := s.SetAttachments(t.Context(), "c1", []string{"docs/spec.pdf"}); err != nil {
 			t.Fatalf("SetAttachments: %v", err)
 		}
-		after, ok := s.Get(t.Context(), "c1")
+		after, ok, _ := s.Lookup(t.Context(), "c1")
 		if !ok {
 			t.Fatal("chat vanished")
 		}
@@ -82,7 +82,7 @@ func TestSetAttachments(t *testing.T) {
 		if _, err := s.SetAttachments(t.Context(), "c1", []string{}); err != nil {
 			t.Fatalf("SetAttachments clear: %v", err)
 		}
-		got, _ := s.Get(t.Context(), "c1")
+		got, _, _ := s.Lookup(t.Context(), "c1")
 		if got.Attachments != nil {
 			t.Errorf("Attachments = %#v, want nil", got.Attachments)
 		}
@@ -102,7 +102,7 @@ func TestSetAttachments(t *testing.T) {
 		if _, err := s.SetAttachments(t.Context(), "c1", []string{"b.txt"}); err != nil {
 			t.Fatalf("SetAttachments: %v", err)
 		}
-		got, _ := s.Get(t.Context(), "c1")
+		got, _, _ := s.Lookup(t.Context(), "c1")
 		if strings.Join(got.Attachments, ",") != "b.txt" {
 			t.Errorf("Attachments = %v, want only b.txt", got.Attachments)
 		}
@@ -122,7 +122,7 @@ func TestSetAttachments(t *testing.T) {
 		if state != nil {
 			t.Errorf("state = %+v, want nil so no draft_changed is broadcast", state)
 		}
-		if _, ok := s.Get(t.Context(), "c-nope"); ok {
+		if _, ok, _ := s.Lookup(t.Context(), "c-nope"); ok {
 			t.Error("SetAttachments created a chat record")
 		}
 	})
@@ -156,7 +156,7 @@ func TestSetAttachments(t *testing.T) {
 		if _, err := s.SetAttachments(t.Context(), "c1", []string{long}); err == nil {
 			t.Error("an oversized path was accepted")
 		}
-		got, _ := s.Get(t.Context(), "c1")
+		got, _, _ := s.Lookup(t.Context(), "c1")
 		if got.Attachments != nil {
 			t.Errorf("a refused list still wrote %#v", got.Attachments)
 		}
@@ -307,7 +307,7 @@ func TestSetAttachments_ReturnedStateIsACopy(t *testing.T) {
 	}
 	state.Attachments[0] = "hijacked"
 
-	got, _ := s.Get(t.Context(), "c1")
+	got, _, _ := s.Lookup(t.Context(), "c1")
 	if strings.Join(got.Attachments, ",") != "a.txt" {
 		t.Errorf("Attachments = %v; the returned state aliased the record", got.Attachments)
 	}

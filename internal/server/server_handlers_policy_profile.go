@@ -73,13 +73,16 @@ func (s *Server) savedGrants(ctx context.Context) bool {
 }
 
 func (s *Server) handleProfileSelect(w http.ResponseWriter, r *http.Request) {
+	if refuseProgram(w, r, "the security profile is chosen from marotte's page; a program cannot change it") {
+		return
+	}
 	var body profileBody
 	if !decodeBody(w, r, &body) {
 		return
 	}
 	profile, ok := policyfile.ProfileFor(body.Profile)
 	if !ok {
-		httpreply.BadRequest(w, "unknown security profile: "+body.Profile)
+		httpreply.BadRequest(w, "unknown security profile")
 		return
 	}
 	if body.Seed && profile.ID != policyfile.ProfileCustom {

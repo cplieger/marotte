@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
 
@@ -27,10 +28,12 @@ func (bc *bridgeCoordinator) openTurn(ctx context.Context, chatID marotte.ChatID
 	source := open.Source
 	spec := &chat.TurnSpec{Prompt: open.Prompt, Source: source.Name()}
 	var t *activeTurn
+	var parked parkedFlush
 	err := bc.turns.withLifecycle(ctx, chatID, func(lc *chatLifecycle) error {
 		if err := lc.openRefusalLocked(&open); err != nil {
 			return err
 		}
+		parked = bc.parkedBeforeOpenLocked(ctx, chatID)
 		opened, err := bc.chatStore.OpenTurn(ctx, chatID, spec, open.Init)
 		if err != nil {
 			return err
@@ -43,12 +46,15 @@ func (bc *bridgeCoordinator) openTurn(ctx context.Context, chatID marotte.ChatID
 		t = lc.openLocked(chatID, opened, source, model, log, promptCaller(open.Prompt))
 		t.askMark = bc.signin.asks.mark()
 		t.takeOpenLocked(&open)
+		bc.writeParkedLocked(ctx, chatID, t, &parked)
 		return nil
 	})
+	bc.publishParkedBetween(ctx, chatID, &parked)
 	if err != nil {
 		return "", err
 	}
 	bc.announceTurnOpened(ctx, chatID, t)
+	translate.PublishSealed(ctx, broadcastFunc(bc.broadcast), chatID, "", parked.sealed)
 	if err := bc.chatStore.WriteCounters(ctx, chatID); err != nil {
 		slog.Warn("turn opened but the header's counters did not follow", "chat_id", chatID, "turn", t.ID, "error", err)
 	}
@@ -88,6 +94,7 @@ func (lc *chatLifecycle) openRefusalLocked(open *command.TurnOpen) error {
 // whether a turn_start opens it. It takes no completion handle: nobody would release it.
 func (bc *bridgeCoordinator) openWireTurn(ctx context.Context, chatID marotte.ChatID, kasTurn string, bracketed bool) *activeTurn {
 	var t *activeTurn
+	var parked parkedFlush
 	created := false
 	err := bc.turns.withLifecycle(ctx, chatID, func(lc *chatLifecycle) error {
 		held := lc.ownHeldAgainstWireLocked(bracketed)
@@ -99,6 +106,7 @@ func (bc *bridgeCoordinator) openWireTurn(ctx context.Context, chatID marotte.Ch
 		if held {
 			return errTurnSlotHeld
 		}
+		parked = bc.parkedBeforeOpenLocked(ctx, chatID)
 		opened, err := bc.chatStore.OpenTurn(ctx, chatID, &chat.TurnSpec{Source: marotte.TurnOpenNameWireTurnStart, KASTurnID: kasTurn}, nil)
 		if err != nil {
 			return err
@@ -110,10 +118,12 @@ func (bc *bridgeCoordinator) openWireTurn(ctx context.Context, chatID marotte.Ch
 		}
 		t = lc.openTurnLocked(chatID, opened, marotte.TurnSourceWireTurnStart, model, log, bracketed, nil)
 		t.askMark = bc.signin.asks.mark()
-		t.acked = true
+		t.acked, t.kasTurn = true, kasTurn
 		created = true
+		bc.writeParkedLocked(ctx, chatID, t, &parked)
 		return nil
 	})
+	bc.publishParkedBetween(ctx, chatID, &parked)
 	if err != nil {
 		slog.Warn("a frame with no open turn could not open one", "chat_id", chatID, "error", err)
 		return nil
@@ -125,6 +135,7 @@ func (bc *bridgeCoordinator) openWireTurn(ctx context.Context, chatID marotte.Ch
 		bc.steerTurnBound(chatID, t.ID)
 	}
 	bc.announceTurnOpened(ctx, chatID, t)
+	translate.PublishSealed(ctx, broadcastFunc(bc.broadcast), chatID, "", parked.sealed)
 	if err := bc.chatStore.WriteCounters(ctx, chatID); err != nil {
 		slog.Warn("turn opened but the header's counters did not follow", "chat_id", chatID, "turn", t.ID, "error", err)
 	}
@@ -210,7 +221,7 @@ func (bc *bridgeCoordinator) StopCauseAfter(chatID marotte.ChatID, turnID string
 // turnOpenModel reads the model a turn records at open. From the chat record: a resumed session's accessors answer
 // the zero value for fields session/load omitted, often the model.
 func (bc *bridgeCoordinator) turnOpenModel(ctx context.Context, chatID marotte.ChatID) string {
-	ch, ok := bc.chatStore.Get(ctx, chatID)
+	ch, ok := recordOrSkip(ctx, bc.chatStore, chatID, "turn model")
 	if !ok {
 		return ""
 	}

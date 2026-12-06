@@ -331,6 +331,7 @@ describe("ERROR_ROUTES", () => {
     ["mode_not_applied", { surface: "toast" }],
     // Mapped, not fallthrough: the generic failure surface would claim the turn failed.
     ["supervised_not_applied", { surface: "toast" }],
+    ["effort_default_not_saved", { surface: "toast" }],
   ];
 
   it.each(expectedRoutes)("routes %s to the expected surface and action", (code, expected) => {
@@ -899,6 +900,13 @@ describe("turn_closed for a prompt failed on the sign-in", () => {
       fireClose("give-back", { payload: { ...signInClose, failure_kind: kind } });
       expect(composerDraft("give-back"), kind).toBe("do the thing");
     }
+  });
+
+  it("hands a prompt a UserPromptSubmit hook blocked back to its composer", () => {
+    setSessions([makeSession("give-back")]);
+    openPromptOn("give-back", { text: "rm -rf the tree" });
+    fireClose("give-back", { payload: { outcome: "interrupted", failure_kind: "prompt_blocked" } });
+    expect(composerDraft("give-back")).toBe("rm -rf the tree");
   });
 
   it("keeps a prompt the engine took and an API caller's out of the composer", () => {

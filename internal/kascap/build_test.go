@@ -278,12 +278,11 @@ func TestSessionDoor_RequireExistingOnlyOnLoad(t *testing.T) {
 	}
 }
 
-// TestMemoryRow_DeviceDefaultOnChatAndHostOffOnObserver pins the memory row's load-bearing facts: a session that
-// takes the device Memory choice (a chat's or a run host's) sends no memory key on either door, so KAS's
-// chooseSessionMemory reads the device rows; the zero spawn (an observer pass, or a role that never opted in) sends
-// mode disabled; and userMemoryOptIn and memory ride no other door, since KAS would read an initialize memory as
-// explicit and skip the device read.
-func TestMemoryRow_DeviceDefaultOnChatAndHostOffOnObserver(t *testing.T) {
+// TestMemoryRow_WithheldOnlyForADeviceDoor pins the memory row's load-bearing facts: a spawn with MemoryFromDevice
+// sends no memory key on either door, so KAS's chooseSessionMemory reads the device rows; the zero spawn sends mode
+// disabled; and userMemoryOptIn and memory ride no other door, since KAS would read an initialize memory as explicit
+// and skip the device read. Which doors set the flag is internal/agent's.
+func TestMemoryRow_WithheldOnlyForADeviceDoor(t *testing.T) {
 	settings, _ := SessionMeta(&SessionSpawn{})[settingsKey].(map[string]any)
 	want := map[string]any{"mode": "disabled", "reflection": false}
 	if got := settings["memory"]; !reflect.DeepEqual(got, want) {
@@ -744,6 +743,22 @@ func TestInitialize_ContentCollectionAlwaysSent(t *testing.T) {
 			if _, present := settings["contentCollection"]; present {
 				t.Errorf("%s: SessionMeta carries settings.contentCollection; KAS takes it at initialize", tc.name)
 			}
+		}
+	}
+}
+
+// TestInitialize_DeclaresSharedModelPicker pins the declaration that keeps KAS's Model select the account's full
+// served set: undeclared, its model_picker experiment drops models hidden elsewhere, and ModelServed and
+// dropUnservedModel would refuse or clear a model the account runs.
+func TestInitialize_DeclaresSharedModelPicker(t *testing.T) {
+	for _, tc := range engineMatrix {
+		if got := Capabilities(&tc.spawn)["sharedModelPicker"]; got != true {
+			t.Errorf("%s: Capabilities()[sharedModelPicker] = %#v, want true", tc.name, got)
+		}
+	}
+	for _, tc := range sessionMatrix {
+		if _, present := SessionMeta(&tc.spawn)["sharedModelPicker"]; present {
+			t.Errorf("%s: SessionMeta carries sharedModelPicker; KAS reads it at initialize only", tc.name)
 		}
 	}
 }

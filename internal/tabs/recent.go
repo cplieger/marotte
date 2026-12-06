@@ -84,9 +84,9 @@ func takeRecent(recent []marotte.RecentClose, ref string) (rest []marotte.Recent
 // returns the list newest first, deduped and capped. Shape checks only; a gone chat is Prune's.
 func sanitizeRecent(in []marotte.RecentClose, open []marotte.TabSubject, now int64) []marotte.RecentClose {
 	out := make([]marotte.RecentClose, 0, len(in))
-	for _, e := range in {
+	for i, e := range in {
 		if !ids.ValidChatID(e.Ref) || e.ClosedAt <= 0 || e.ClosedAt > now+RecentHold.Milliseconds() {
-			slog.Warn("tabs: invalid recently closed entry dropped on load", "ref", e.Ref, "closed_at", e.ClosedAt)
+			slog.Warn("tabs: invalid recently closed entry dropped on load", "entry", i+1)
 			continue
 		}
 		// encoding/json already replaced any invalid UTF-8 with U+FFFD, so the length is the only check left.

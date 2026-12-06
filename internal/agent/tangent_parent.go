@@ -18,8 +18,11 @@ var _ command.TangentAccess = (*Runtime)(nil)
 // chat. A successor session (a compaction, a model switch) carries no link, so the whole chain
 // is walked.
 func (rt *Runtime) TangentParent(ctx context.Context, chatID marotte.ChatID) (marotte.ChatID, error) {
-	c, ok := rt.chatStore.Get(ctx, chatID)
-	if !ok {
+	c, found, err := rt.chatStore.Lookup(ctx, chatID)
+	switch {
+	case err != nil:
+		return "", err
+	case !found:
 		return "", command.ErrChatNotFound
 	}
 	chain := c.SessionChain()

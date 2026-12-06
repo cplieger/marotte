@@ -70,7 +70,7 @@ func TestRetry_AFailedParentlessRunRetriesAcrossARestartWhileAChatFileIsUnreadab
 	unreadableChat(t, cs, "c9")
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowRetry: json.RawMessage(`{}`)}
 
-	if _, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", host, "publish"))); err != nil {
+	if _, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", host, "publish")), h.runs.retrySends.at("wf_1")); err != nil {
 		t.Fatalf("Retry of a parentless run with a chat file unreadable = %v, want it retried", err)
 	}
 	if !slices.Contains(br.callLog(), methodKiroWorkflowRetry) {
@@ -86,7 +86,7 @@ func TestRetry_AChatLaunchedRunWhoseLauncherIsUnreadableIsRefused(t *testing.T) 
 	unreadableChat(t, cs, "c9")
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowRetry: json.RawMessage(`{}`)}
 
-	_, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", "sess_c9", "publish")))
+	_, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", "sess_c9", "publish")), h.runs.retrySends.at("wf_1"))
 	if code, _, _ := command.StatusOf(err); code != http.StatusServiceUnavailable || !errors.Is(err, errRetryChatUnread) {
 		t.Fatalf("Retry with the launcher unreadable = %v (status %d), want 503 errRetryChatUnread", err, code)
 	}
@@ -103,7 +103,7 @@ func TestRetry_ARunWhoseLaunchingChatIsInTeardownIsRefused(t *testing.T) {
 	cs.tearDown("sess_c9")
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowRetry: json.RawMessage(`{}`)}
 
-	_, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", "sess_c9", "publish")))
+	_, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", "sess_c9", "publish")), h.runs.retrySends.at("wf_1"))
 	if code, _, _ := command.StatusOf(err); code != http.StatusConflict || !errors.Is(err, errRetryChatPurging) {
 		t.Fatalf("Retry with the launching chat in teardown = %v (status %d), want 409 errRetryChatPurging", err, code)
 	}
@@ -199,7 +199,7 @@ func TestRetry_ARetriedChatLaunchedRunIsStillRefusedWhileAChatFileIsUnreadable(t
 	h, cs, br := newTestHub(WithConfigDir(t.TempDir()))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowRetry: json.RawMessage(`{}`)}
-	if _, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", "sess_c9", "publish"))); err != nil {
+	if _, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", "sess_c9", "publish")), h.runs.retrySends.at("wf_1")); err != nil {
 		t.Fatalf("Setup: Retry with the launcher deleted = %v", err)
 	}
 	h.runs.observeComplete(t.Context(), marotte.RunHostChatID("wf_1"), runCompleteFrame(t, "wf_1", "failed"))
@@ -208,7 +208,7 @@ func TestRetry_ARetriedChatLaunchedRunIsStillRefusedWhileAChatFileIsUnreadable(t
 	}
 	unreadableChat(t, cs, "c9")
 
-	_, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", "sess_c9", "publish")))
+	_, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", "sess_c9", "publish")), h.runs.retrySends.at("wf_1"))
 	if code, _, _ := command.StatusOf(err); code != http.StatusServiceUnavailable || !errors.Is(err, errRetryChatUnread) {
 		t.Fatalf("Second retry with a chat unreadable = %v (status %d), want 503 errRetryChatUnread", err, code)
 	}
@@ -430,7 +430,7 @@ func TestRetry_AParentlessRunKeepsItsLaunchProfileAfterItsLeaseIsReleased(t *tes
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroWorkflowRetry, retryReply(t, "wf_1", "running", "n1"))
 
-	if _, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", host, "publish"))); err != nil {
+	if _, err := h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("failed", host, "publish")), h.runs.retrySends.at("wf_1")); err != nil {
 		t.Fatalf("Retry = %v", err)
 	}
 

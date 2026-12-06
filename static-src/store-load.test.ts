@@ -2,6 +2,7 @@
 // range read.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { forgetAllTurnSilence, startTurnSilence, turnSilenceMsFor } from "./silence.js";
 import type { Session, TurnState } from "./types.js";
 import { _resetForTest as resetVersions, hasSubject, versionMap } from "./subject-versions.js";
 import { _resetForTest as resetHeaderFrames, noteHeaderFrame } from "./header-frames.js";
@@ -102,7 +103,6 @@ function usage(): Usage {
     context_size: 0,
     credits: 0,
     last_turn_ms: 0,
-    has_real_data: false,
   };
 }
 
@@ -1709,6 +1709,74 @@ describe("the range read repairs one turn", () => {
     requestTurnRange("c1", "t1", 0);
     await vi.waitFor(() => expect(seqsOf("c1", "t1")).toEqual([0, 1, 2]));
     expect(mockBumpMessages).toHaveBeenCalledWith("c1", "load");
+  });
+
+  // A same-epoch repair that lands output a gap kept from this client ends the turn's quiet: its clock restarts.
+  it("restarts the running turn's quiet clock when it seats unseen entries", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t1", [turnOpen("t1", 1)]);
+    const opened = Date.now() - 3 * 60_000;
+    startTurnSilence("c1", opened);
+    answerRange({ entries: [textEntry("t1", 1)] });
+
+    requestTurnRange("c1", "t1", 0);
+    await vi.waitFor(() => expect(seqsOf("c1", "t1")).toEqual([0, 1]));
+
+    expect(turnSilenceMsFor("c1")).toBeLessThan(60_000);
+    forgetAllTurnSilence();
+  });
+
+  // An open tail moving with no sealed entry is the running turn speaking too.
+  it("restarts the running turn's quiet clock when only its open tail moved", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t1", [turnOpen("t1", 1)], [openTail("t1", "o1", 1)]);
+    startTurnSilence("c1", Date.now() - 3 * 60_000);
+    answerRange({ entries: [], open: [openTail("t1", "o1", 2, { text: "so far, and more" })] });
+
+    requestTurnRange("c1", "t1", 0);
+    await vi.waitFor(() => expect(turnOf("c1", "t1").openEntries.get("")?.n).toBe(2));
+
+    expect(turnSilenceMsFor("c1")).toBeLessThan(60_000);
+    forgetAllTurnSilence();
+  });
+
+  // A settled turn's repair is history, not the running turn speaking: the running turn's clock keeps counting.
+  it("leaves the running turn's quiet clock when the repair seats a historical turn", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t0", [turnOpen("t0", 1)]);
+    seedTurn(s, "t1", [turnOpen("t1", 2)]);
+    s.turns.get("t0")!.closeAt = 2;
+    startTurnSilence("c1", Date.now() - 3 * 60_000);
+    answerRange({ entries: [textEntry("t0", 1), entry("t0", 2, "turn_close")] });
+
+    requestTurnRange("c1", "t0", 0);
+    await vi.waitFor(() => expect(seqsOf("c1", "t0")).toEqual([0, 1, 2]));
+
+    expect(turnSilenceMsFor("c1")).toBeGreaterThanOrEqual(3 * 60_000);
+    forgetAllTurnSilence();
+  });
+
+  // A running wire turn with a newer starting prompt's turn open beside it: the server's list names the running one,
+  // so a repair of the wire turn's tail restarts the clock though the newer turn did not move.
+  it("restarts the clock for the list's running turn when a newer turn is open beside it", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t-w", [turnOpen("t-w", 1)], [openTail("t-w", "o1", 1)]);
+    seedTurn(s, "t-p", [turnOpen("t-p", 2)]);
+    s.run = {
+      version: 1,
+      entries: [
+        { id: "t-w", kind: "turn", state: "running", turn: "t-w" },
+        { id: "m-p", kind: "row", state: "starting", turn: "t-p" },
+      ],
+    } as unknown as NonNullable<Session["run"]>;
+    startTurnSilence("c1", Date.now() - 3 * 60_000);
+    answerRange({ entries: [], open: [openTail("t-w", "o1", 2, { text: "so far, and more" })] });
+
+    requestTurnRange("c1", "t-w", 0);
+    await vi.waitFor(() => expect(turnOf("c1", "t-w").openEntries.get("")?.n).toBe(2));
+
+    expect(turnSilenceMsFor("c1")).toBeLessThan(60_000);
+    forgetAllTurnSilence();
   });
 
   it("merges the turn's open tails by version: the answer's on a shared lane, a sealed one gone", async () => {

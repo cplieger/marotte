@@ -79,7 +79,7 @@ func TestCmdSetSupervisedMode_PersistsTheChoiceOnTheChat(t *testing.T) {
 		t.Fatalf("CmdSetSupervisedMode: %v", err)
 	}
 
-	c, ok := store.Get(t.Context(), "c1")
+	c, ok, _ := store.Lookup(t.Context(), "c1")
 	if !ok {
 		t.Fatal("chat vanished")
 	}

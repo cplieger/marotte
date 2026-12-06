@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -541,7 +543,7 @@ func loadedOwners(rec *connectionRecord, account string) []string {
 	}
 	kept, refused := ownersKept(rec.Kind, account, rec.OwnerScopes)
 	slog.Warn("forges: a connection's stored owners were normalised", "connection", rec.ID,
-		"refused", refused, "kept", kept)
+		"refused_positions", positionList(refused), "kept_count", len(kept))
 	return kept
 }
 
@@ -601,4 +603,13 @@ func (m *Manager) capabilities(ctx context.Context, h *readHandle, force bool) (
 		caps.Account = h.account
 		return caps, nil
 	})
+}
+
+// positionList spells one-based positions as "2,5", the form a log line carries them in.
+func positionList(positions []int) string {
+	words := make([]string, len(positions))
+	for i, p := range positions {
+		words[i] = strconv.Itoa(p)
+	}
+	return strings.Join(words, ",")
 }

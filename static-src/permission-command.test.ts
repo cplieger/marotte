@@ -64,7 +64,7 @@ afterEach(() => {
   worker.resetHandlers();
   requested = [];
   setSessions([]);
-  toolCallSigs.clear(toolCallSigKey("c-1", "tc-1"));
+  toolCallSigs.clear(toolCallSigKey("c-1", "t-1", "tc-1"));
 });
 
 /** Answer the bulk read of `tc-1` in chat `c-1` with `input`, held until `release` is called. */
@@ -72,7 +72,8 @@ function serveWholeInput(input: unknown): { release: () => void } {
   const gate = Promise.withResolvers<undefined>();
   worker.use(
     http.get("/api/*", async ({ request }) => {
-      requested.push(new URL(request.url).pathname);
+      const url = new URL(request.url);
+      requested.push(url.pathname + url.search);
       await gate.promise;
       return HttpResponse.json({ id: "tc-1", input });
     }),
@@ -255,7 +256,7 @@ describe("a tool input the store bounded", () => {
     expect(card.querySelector(".approval-input")?.textContent).toBe('{\n  "path": "a.md"\n}');
     expect(card.querySelector(".approval-input-gap")?.textContent).toBe(GAP);
     expect(requested).toEqual([]);
-    toolCallSigs.clear(toolCallSigKey("c-1", id));
+    toolCallSigs.clear(toolCallSigKey("c-1", "t-1", id));
   });
 
   it("replaces a preview's cut input with the whole one when it lands", async () => {
@@ -276,7 +277,7 @@ describe("a tool input the store bounded", () => {
     });
     expect(card.querySelector(".approval-input-gap")).toBeNull();
     expect(card.querySelector(".approval-tool-input")).toBe(slot);
-    expect(requested).toEqual(["/api/chats/c-1/tools/tc-1"]);
+    expect(requested).toEqual(["/api/chats/c-1/tools/tc-1?turn=t-1"]);
   });
 });
 

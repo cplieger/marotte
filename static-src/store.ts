@@ -31,7 +31,7 @@ import {
   steerEntrySettles,
   type SteerFrame,
 } from "./steer-rows.js";
-import { callIDOfToolResult } from "./entry-ids.js";
+import { callIDOfToolResult, toolResultID } from "./entry-ids.js";
 import { deltaIsRedelivery, openIsRedelivery, sealIsRedelivery } from "./open-tails.js";
 import { interactionFact } from "./interaction.js";
 import { severityOf } from "./turn-severity.js";
@@ -55,7 +55,7 @@ import {
   toolCallSigKey,
   writeEntryText,
 } from "./store-signals.js";
-import { noteToolActivity } from "./tool-silence.js";
+import { noteToolActivity } from "./silence.js";
 import {
   releaseWorkflowTakeUps,
   settleWorkflowMessages,
@@ -408,7 +408,7 @@ function clearEntrySignals(chatID: string, turns: ReadonlyMap<string, TurnState>
     for (const e of state.entries) {
       const call = payloadOf(e, "tool_call");
       if (call !== undefined) {
-        toolCallSigs.clear(toolCallSigKey(chatID, call.id));
+        toolCallSigs.clear(toolCallSigKey(chatID, turnID, call.id));
       }
     }
   }
@@ -1460,9 +1460,14 @@ export function applyToolProgress(
   if (state === undefined) {
     return undefined;
   }
-  const prev = peekToolCallSig(chatID, p.tool_call_id) ?? heldToolCall(state, p.tool_call_id);
+  const prev =
+    peekToolCallSig(chatID, turnID, p.tool_call_id) ?? heldToolCall(state, p.tool_call_id);
   if (prev === undefined) {
     return undefined;
+  }
+  // A frame delayed past the call's result describes a call the result settled: folding it would repaint a running card.
+  if (holdsResult(state, p.tool_call_id)) {
+    return prev;
   }
   const next = foldToolCallDelta(prev, p);
   republishToolCall(chatID, turnID, next);
@@ -1471,6 +1476,12 @@ export function applyToolProgress(
   // nothing about the fold's ORDER depends on it.
   noteToolActivity(chatID, p.tool_call_id);
   return next;
+}
+
+/** Whether the turn holds the call's `tool_result` entry. */
+function holdsResult(state: TurnState, toolCallID: string): boolean {
+  const id = toolResultID(toolCallID);
+  return state.entries.some((e) => e.kind === "tool_result" && e.id === id);
 }
 
 /** The `tool_call` entry's own payload as a `ToolCall`, for a card whose signal has not been
@@ -1555,7 +1566,7 @@ export function republishWindowToolCalls(chatID: string, turnIDs: readonly strin
         continue;
       }
       const next = settledToolCall(call, settled.get(e.id));
-      const shown = peekToolCallSig(chatID, next.id);
+      const shown = peekToolCallSig(chatID, turnID, next.id);
       if (shown !== undefined && paintsTheSame(shown, next)) {
         continue;
       }
@@ -1598,9 +1609,14 @@ export function settledToolCall(
     ...(result.job !== undefined && { job: result.job }),
     ...(result.interaction !== undefined && { interaction: result.interaction }),
     ...(result.declined === true && { declined: true }),
+    ...(result.printed === true && { printed: true }),
+    ...(result.hook_refusal !== undefined && { hook_refusal: result.hook_refusal }),
     ...(result.classifier_approved === true && { classifier_approved: true }),
     ...(result.classifier_note !== undefined && { classifier_note: result.classifier_note }),
     ...(result.delegate_stop !== undefined && { delegate_stop: result.delegate_stop }),
+    // The served preview marks of the result, whose cut output the card fetches whole on open.
+    ...(result.has_full === true && { has_full: true }),
+    ...(result.output_bytes !== undefined && { output_bytes: result.output_bytes }),
   };
 }
 
@@ -1608,8 +1624,8 @@ export function settledToolCall(
  *  `applyToolCallUpdate` READS, which is a narrower set than a `ToolCall`'s own — the titles and
  *  loaded ids, the output and the spans that style it, the diffs and the input a resting diff is drawn from, the
  *  status with its duration, a delegate's stop, the terminal id `linkTerminal` claims, the offload link, the
- *  refusal marks (declined, and whether a denial is held: the card adopts the first one only), the
- *  answered fact and the safety check's marks. */
+ *  refusal marks (declined, whether a denial is held: the card adopts the first one only, and the hook refusal), the
+ *  answered fact, the safety check's marks, the preview marks a reveal reads and a hook's printed mark. */
 export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
   return (
     shown.title === next.title &&
@@ -1621,11 +1637,16 @@ export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
     shown.input === next.input &&
     shown.delegate_stop === next.delegate_stop &&
     shown.terminal_id === next.terminal_id &&
+    (shown.has_full === true) === (next.has_full === true) &&
+    shown.output_bytes === next.output_bytes &&
     shown.offload?.path === next.offload?.path &&
     shown.job?.id === next.job?.id &&
     (shown.job?.end === undefined) === (next.job?.end === undefined) &&
     (shown.declined === true) === (next.declined === true) &&
+    (shown.printed === true) === (next.printed === true) &&
     (shown.denial === undefined) === (next.denial === undefined) &&
+    shown.hook_refusal?.hook === next.hook_refusal?.hook &&
+    (shown.hook_refusal === undefined) === (next.hook_refusal === undefined) &&
     factOf(shown) === factOf(next) &&
     (shown.classifier_approved === true) === (next.classifier_approved === true) &&
     (shown.classifier_note ?? "") === (next.classifier_note ?? "") &&
@@ -1690,7 +1711,7 @@ function republishToolCall(chatID: string, turnID: string, call: ToolCall): void
   if (state !== undefined) {
     touchTurn(state);
   }
-  const sig = toolCallSigs.get(toolCallSigKey(chatID, call.id));
+  const sig = toolCallSigs.get(toolCallSigKey(chatID, turnID, call.id));
   if (sig !== undefined) {
     sig.value = call;
     // The card's own effect repaints it; the tool paint refreshes the owning turn's keyed state
@@ -1709,10 +1730,8 @@ export function contextSizeFor(modelID: string): number {
 
 export function defaultUsage(): Usage {
   return {
-    context_pct: 0,
     context_size: 0,
     credits: 0,
     last_turn_ms: 0,
-    has_real_data: false,
   };
 }
