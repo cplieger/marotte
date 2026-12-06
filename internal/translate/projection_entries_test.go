@@ -2617,3 +2617,182 @@ func TestEntryProjection_AnIDThatIsOnlyTheInvocationSuffixFilesNothing(t *testin
 		t.Errorf("projected %d tool entries, want none:\n%s", len(got), dumpTurns(turns))
 	}
 }
+
+// jobResultAfter is call-1's terminal result naming job j1 with its end at endedAt and output out, replayed after its
+// turn's turn_end; kiro merges into _meta.kiro.
+func jobResultAfter(t *testing.T, status, endedAt, out string, kiro map[string]any) [2]any {
+	t.Helper()
+	meta := map[string]any{
+		"replay": true, "messageId": "call-1-result", "timestamp": "2026-09-15T12:00:07.000Z",
+		"job": map[string]any{"id": "j1", "kind": "shell", "end": map[string]any{
+			"status": "completed", "startedAt": "2026-09-15T12:00:02.000Z", "endedAt": endedAt,
+		}},
+	}
+	maps.Copy(meta, kiro)
+	return pair(marotte.ACPUpdateToolUpdate, mustJSON(t, map[string]any{
+		"toolCallId": "call-1", "status": status, "rawOutput": out, "_meta": map[string]any{"kiro": meta},
+	}))
+}
+
+// datedTurnEnd is a turn_end at 12:00:10, so a job end is inside or after its turn.
+func datedTurnEnd(t *testing.T) [2]any {
+	t.Helper()
+	return pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_end", map[string]any{
+		"turnEnd": map[string]any{"stopReason": "end_turn"}, "timestamp": "2026-09-15T12:00:10.000Z",
+	}))
+}
+
+// jobEndsOf is every job_ended entry of turns, with the index of the turn holding it.
+func jobEndsOf(turns []ProjectedTurn) (ends []marotte.Entry, in []int) {
+	for i := range turns {
+		for _, e := range turns[i].Entries {
+			if e.Kind == marotte.EntryKindJobEnded {
+				ends, in = append(ends, e), append(in, i)
+			}
+		}
+	}
+	return ends, in
+}
+
+// A call the close sealed into its running job keeps that result when its job's end replays after the turn_end, in
+// the same turn or under the next bracket, and the end files once as the job's row with the result's output.
+func TestEntryProjection_AJobEndReplayedAfterTheCloseFilesItsRow(t *testing.T) {
+	const endedAt = "2026-09-15T12:05:00.000Z"
+	start := func(kas string) [2]any {
+		return pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_start", map[string]any{"turnStart": true, "turnId": kas}))
+	}
+	moved := toolUpdateFrame(t, "call-1", "in_progress", map[string]any{"job": map[string]any{"id": "j1", "kind": "shell"}})
+	for name, tail := range map[string][][2]any{
+		"same turn":    {jobResultAfter(t, "completed", endedAt, "slept", nil)},
+		"next turn":    {start("kas-2"), jobResultAfter(t, "completed", endedAt, "slept", map[string]any{"turnId": "kas-1"})},
+		"after notice": {start("kas-2"), replayedJobNotice(t, endedAt), jobResultAfter(t, "completed", endedAt, "slept", map[string]any{"turnId": "kas-1"})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			frames := append([][2]any{start("kas-1"), toolCallFrame(t, "call-1", nil), moved, datedTurnEnd(t)}, tail...)
+			turns := chatProject(frames)
+			var res marotte.EntryToolResult
+			payloadOf(t, entryOfKind(t, turns[0], marotte.EntryKindToolResult), &res)
+			if res.Status != marotte.ToolCompleted || res.Output != "" || res.Job == nil || res.Job.ID != "j1" || res.Job.End != nil {
+				t.Errorf("result = %+v (job %+v), want the close's completed result with j1 running", res, res.Job)
+			}
+			ends, _ := jobEndsOf(turns)
+			if len(ends) != 1 {
+				t.Fatalf("job_ended entries = %d, want one:\n%s", len(ends), dumpTurns(turns))
+			}
+			end := decodePayload[marotte.EntryJobEnded](t, &ends[0])
+			if strings.TrimSpace(end.Output) != "slept" || end.ToolCallID != "call-1" || end.End.EndedAt != endedAt {
+				t.Errorf("job_ended = %+v, want j1's end with the result's output", end)
+			}
+		})
+	}
+}
+
+// A result replayed after turn_end over the close's provisional abort gets the close's job seal: an end inside the
+// turn keeps the result and files its row right after it, one after the turn leaves the result completed with its job
+// running and files the row after turn_close, or in the next turn once that opened. The result takes its own frame's
+// time.
+func TestEntryProjection_AResultAfterTheCloseIsSealedForItsJob(t *testing.T) {
+	start := func(kas string) [2]any {
+		return pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_start", map[string]any{"turnStart": true, "turnId": kas}))
+	}
+	for _, c := range []struct {
+		name, endedAt, status, output string
+		after                         marotte.EntryKind
+	}{
+		{"ended inside the turn", "2026-09-15T12:00:05.000Z", "failed", "cancelled", marotte.EntryKindToolResult},
+		{"ended after the turn", "2026-09-15T12:05:00.000Z", "completed", "", marotte.EntryKindTurnClose},
+	} {
+		for _, next := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, next bracket %v", c.name, next), func(t *testing.T) {
+				frames := [][2]any{start("kas-1"), toolCallFrame(t, "call-1", nil), datedTurnEnd(t)}
+				if next {
+					frames = append(frames, start("kas-2"))
+				}
+				turns := chatProject(append(frames, jobResultAfter(t, "failed", c.endedAt, "cancelled", map[string]any{"turnId": "kas-1"})))
+				if want := map[bool]int{false: 1, true: 2}[next]; len(turns) != want {
+					t.Fatalf("turns = %d, want %d:\n%s", len(turns), want, dumpTurns(turns))
+				}
+				result := entryOfKind(t, turns[0], marotte.EntryKindToolResult)
+				res := decodePayload[marotte.EntryToolResult](t, &result)
+				if string(res.Status) != c.status || res.Output != c.output || (c.after == marotte.EntryKindTurnClose && (res.Job == nil || res.Job.End != nil)) {
+					t.Errorf("result = %+v (job %+v), want %s %q, a running job's with no end on it", res, res.Job, c.status, c.output)
+				}
+				if result.Ts != replayTS("2026-09-15T12:00:07.000Z") {
+					t.Errorf("result ts = %d, want its frame's", result.Ts)
+				}
+				// An end after its turn is held and files in the newest turn, after its content (fileHeldEnds).
+				kinds, after := kindsOf(turns[0]), c.after
+				if next && after == marotte.EntryKindTurnClose {
+					kinds, after = kindsOf(turns[1]), marotte.EntryKindTurnOpen
+				}
+				at := slices.Index(kinds, after)
+				if ends, _ := jobEndsOf(turns); len(ends) != 1 || at < 0 || at+1 >= len(kinds) || kinds[at+1] != marotte.EntryKindJobEnded {
+					t.Fatalf("entries = %v, want the job's one end right after its %s:\n%s", kinds, after, dumpTurns(turns))
+				}
+			})
+		}
+	}
+}
+
+// A hook-refused create replayed ahead of its turn's turn_start is filed in the turn its KAS id names, as an ordinary
+// call there is, never after the previous turn's close.
+func TestEntryProjection_ARefusalAheadOfItsBracketFilesInItsTurn(t *testing.T) {
+	start := func(kas string) [2]any {
+		return pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_start", map[string]any{"turnStart": true, "turnId": kas}))
+	}
+	kasB := map[string]any{"turnId": "kas-b"}
+	create := pair(marotte.ACPUpdateToolCall, mustJSON(t, map[string]any{
+		"toolCallId": "toolu_wf", "title": "Run Workflow", "kind": "other", "status": "failed",
+		"_meta": map[string]any{"kiro": map[string]any{"replay": true, "turnId": "kas-b"}},
+	}))
+	turns := entryProject([][2]any{
+		start("kas-a"), agentChunkFrame(t, "first"), turnEndFrame(t, "end_turn"),
+		create, refusalUpdate(t, "toolu_wf", "run_workflow", kasB),
+		start("kas-b"), agentChunkFrame(t, "second"), turnEndFrame(t, "end_turn"),
+	})
+	if len(turns) != 2 {
+		t.Fatalf("turns = %d, want 2:\n%s", len(turns), dumpTurns(turns))
+	}
+	if n := len(toolEntriesOf(turns[:1])); n != 0 {
+		t.Errorf("turn kas-a holds %d tool entries, want none:\n%s", n, dumpTurns(turns))
+	}
+	if n := len(toolEntriesOf(turns[1:])); n != 2 {
+		t.Errorf("turn kas-b holds %d tool entries, want the refused call and its result:\n%s", n, dumpTurns(turns))
+	}
+}
+
+// A bracket that named no KAS turn keeps none when a tool frame names one, as a content frame leaves it (ensureFrameTurn).
+func TestEntryProjection_AnUnnamedBracketTakesNoIDFromAToolFrame(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t), toolCallFrame(t, "call-1", nil),
+		toolUpdateFrame(t, "call-1", "completed", map[string]any{"turnId": "kas-x"}), turnEndFrame(t, "end_turn"),
+	})
+	open := decodePayload[marotte.EntryTurnOpen](t, &turns[0].Entries[0])
+	if len(turns) != 1 || open.KASTurnID != "" {
+		t.Errorf("turns = %d, turn_open kas id %q, want one turn with none:\n%s", len(turns), open.KASTurnID, dumpTurns(turns))
+	}
+}
+
+// A prompt KAS bracketed with no turn_start takes the KAS id its first tool frame names, so that id's late turn_start
+// is adopted as its bracket and opens no second turn.
+func TestEntryProjection_AnUnnamedTurnTakesItsToolFramesID(t *testing.T) {
+	for name, frame := range map[string][2]any{
+		"create": toolCallFrame(t, "call-1", map[string]any{"turnId": "kas-x"}),
+		"update": toolUpdateFrame(t, "call-1", "completed", map[string]any{"turnId": "kas-x"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			turns := entryProject([][2]any{
+				replayUserRow{id: "u-1", ts: "2026-09-15T12:00:00.000Z", text: "go"}.frame(t),
+				frame,
+				pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "turn_start", map[string]any{"turnStart": true, "turnId": "kas-x"})),
+				agentChunkFrame(t, "done"), turnEndFrame(t, "end_turn"),
+			})
+			if len(turns) != 1 {
+				t.Fatalf("turns = %d, want 1:\n%s", len(turns), dumpTurns(turns))
+			}
+			if open := decodePayload[marotte.EntryTurnOpen](t, &turns[0].Entries[0]); open.KASTurnID != "kas-x" {
+				t.Errorf("turn_open kas id = %q, want kas-x", open.KASTurnID)
+			}
+		})
+	}
+}

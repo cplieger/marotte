@@ -566,7 +566,7 @@ func (p *EntryProjection) ingestToolCall(raw json.RawMessage) {
 	// update and dropped otherwise. A call that asked was on the live chat with its ask, though KAS
 	// records it only once it settled.
 	if tc.Status.Terminal() && !p.facts.footer.Asked(tc.ToolCallID) {
-		p.ensureTurn(marotte.TurnOpenNameWireTurnStart)
+		p.ensureFrameTurn(tc.Meta.Kiro.TurnID)
 		if parseToolContent(p.relPath, tc.ToolCallID, tc.Content).terminalID != "" {
 			p.ledger.NoteRan(p.curID, tc.ToolCallID)
 		}
@@ -618,7 +618,7 @@ func (p *EntryProjection) enterTurn() {
 // a frame that files nothing: its named turn never held the call, or the call is final there and the frame repeats it.
 func (p *EntryProjection) callTurn(id, kasTurn string) (turn string, ok bool) {
 	turn, named := p.turnNamed(kasTurn)
-	if !named && kasTurn != "" && p.curID != "" && p.curKASTurn == "" {
+	if !named && kasTurn != "" && p.curID != "" && p.curKASTurn == "" && !p.bracketed {
 		// A prompt KAS bracketed with no turn_start opened the current turn under no id, so the frame names it.
 		p.stampKASTurn(kasTurn)
 		turn, named = p.curID, true
@@ -772,6 +772,7 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 	content := updateContent(p.relPath, &tu)
 	turn, ok := p.callTurn(tu.ToolCallID, cmp.Or(tu.Meta.Kiro.TurnID, tu.Meta.Kiro.ExecutionID))
 	if !ok {
+		p.noteLateJobEnd(&tu, content)
 		slog.Debug("entry projection: tool_call_update for no unsettled call of its turn dropped",
 			"turn", turn, "tool_call", tu.ToolCallID, "status", tu.Status)
 		return
@@ -822,10 +823,39 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 		p.sealLane(lane)
 		payload = p.facts.footer.WithInteraction(tu.ToolCallID, &res)
 	}
-	if p.fileTool(turn, marotte.EntryKindToolResult, marotte.ToolResultID(tu.ToolCallID), lane,
-		p.frameTS(tu.Meta.Kiro.Timestamp), *payload) && turn == p.curID {
+	if !p.fileTool(turn, marotte.EntryKindToolResult, marotte.ToolResultID(tu.ToolCallID), lane,
+		p.frameTS(tu.Meta.Kiro.Timestamp), *payload) {
+		return
+	}
+	if turn == p.curID {
 		p.settleCall(tu.ToolCallID)
 	}
+	p.sealLateJobEnd(turn, marotte.ToolResultID(tu.ToolCallID))
+}
+
+// sealLateJobEnd gives a result filed into a turn whose close already ran the close's job seal (sealJobEnd).
+func (p *EntryProjection) sealLateJobEnd(turn, resultID string) {
+	entries := p.entriesOf(turn)
+	n := len(*entries)
+	if n == 0 || (turn == p.curID && !p.closed) {
+		return
+	}
+	closeAt := slices.IndexFunc(*entries, func(e marotte.Entry) bool { return e.Kind == marotte.EntryKindTurnClose })
+	at := slices.IndexFunc(*entries, func(e marotte.Entry) bool { return e.Kind == marotte.EntryKindToolResult && e.ID == resultID })
+	if closeAt < 0 || at < 0 {
+		return
+	}
+	p.sealJobEnd(turn, at, (*entries)[closeAt].Ts)
+}
+
+// noteLateJobEnd holds the end a terminal update carries for a call the close already sealed into its job, as the live
+// late end does (lateJobEnd): the sealed result stays, and the end files as the job's row with the update's output.
+func (p *EntryProjection) noteLateJobEnd(tu *acpToolCallUpdateWire, content toolUpdateContent) {
+	job := jobFrom(tu.Meta.Kiro.Job)
+	if !tu.Status.Terminal() || job == nil || job.End == nil || p.jobCards[job.ID] != tu.ToolCallID {
+		return
+	}
+	p.noteResultJob(tu.ToolCallID, &marotte.EntryToolResult{Output: toolUpdateOutput("", tu.Status, tu, content), Job: job})
 }
 
 // noteResultJob maps a settled call's job to its card and holds the end the result carries for the job's row.
@@ -1219,27 +1249,57 @@ func (p *EntryProjection) closeTurn() {
 // fileHeldEnds files here.
 func (p *EntryProjection) sealJobEnds() {
 	for i := 0; i < len(p.cur); i++ {
-		e := &p.cur[i]
-		if e.Kind != marotte.EntryKindToolResult {
-			continue
+		if p.sealJobEnd(p.curID, i, p.facts.endTs) {
+			i++
 		}
-		var res marotte.EntryToolResult
-		if json.Unmarshal(e.Payload, &res) != nil || res.Job == nil || res.Job.End == nil || p.jobEnds[res.Job.ID] == nil {
-			continue
-		}
-		if p.facts.endTs == 0 || replayTS(res.Job.End.EndedAt) <= p.facts.endTs {
-			// Another result naming the same job may hold its end: the row follows the result that carried it.
-			if held := p.jobEnds[res.Job.ID]; e.ID == marotte.ToolResultID(held.ToolCallID) {
-				p.fileJobEnd(i+1, held, e.Ts)
-				i++
-			}
-			continue
-		}
-		p.rewritePayload(i, marotte.EntryToolResult{
-			Title: res.Title, Kind: res.Kind, Status: marotte.ToolCompleted, Input: res.Input,
-			Interaction: res.Interaction, Job: &marotte.BackgroundJob{ID: res.Job.ID},
-		})
 	}
+}
+
+// sealJobEnd seals the result at index at of turn, which ended at endTs (0 when undated), for the job end it carries:
+// an end by endTs files its row right after the result, a later one rewrites the result to the live close's. It
+// reports whether it filed the row.
+func (p *EntryProjection) sealJobEnd(turn string, at int, endTs int64) bool {
+	entries := p.entriesOf(turn)
+	e := &(*entries)[at]
+	if e.Kind != marotte.EntryKindToolResult {
+		return false
+	}
+	var res marotte.EntryToolResult
+	if json.Unmarshal(e.Payload, &res) != nil || res.Job == nil || res.Job.End == nil || p.jobEnds[res.Job.ID] == nil {
+		return false
+	}
+	if endTs == 0 || replayTS(res.Job.End.EndedAt) <= endTs {
+		// Another result naming the same job may hold its end: the row follows the result that carried it.
+		held := p.jobEnds[res.Job.ID]
+		if e.ID != marotte.ToolResultID(held.ToolCallID) {
+			return false
+		}
+		if turn == p.curID {
+			p.fileJobEnd(at+1, held, e.Ts)
+			return true
+		}
+		raw, err := json.Marshal(*held)
+		if err != nil {
+			slog.Warn("entry projection: could not marshal a job end", "job", held.JobID, "error", err)
+			return false
+		}
+		p.endsFiled[held.JobID] = true
+		delete(p.jobEnds, held.JobID)
+		*entries = slices.Insert(*entries, at+1, marotte.Entry{
+			ID: marotte.JobEndedID(held.JobID), Turn: turn, Kind: marotte.EntryKindJobEnded, Payload: raw, Ts: e.Ts,
+		})
+		return true
+	}
+	sealed, err := json.Marshal(marotte.EntryToolResult{
+		Title: res.Title, Kind: res.Kind, Status: marotte.ToolCompleted, Input: res.Input,
+		Interaction: res.Interaction, Job: &marotte.BackgroundJob{ID: res.Job.ID},
+	})
+	if err != nil {
+		slog.Warn("entry projection: could not marshal a sealed job result", "job", res.Job.ID, "error", err)
+		return false
+	}
+	e.Payload = sealed
+	return false
 }
 
 // fileHeldEnds files, after the newest turn's content, each held end that ended by `by` (every one when by is 0):
@@ -1313,6 +1373,9 @@ func (p *EntryProjection) fileTool(turn string, kind marotte.EntryKind, id, lane
 		for i := range *entries {
 			if (*entries)[i].Kind == kind && (*entries)[i].ID == id {
 				(*entries)[i].Payload = e.Payload
+				if ts != 0 {
+					(*entries)[i].Ts = ts
+				}
 				return true
 			}
 		}
