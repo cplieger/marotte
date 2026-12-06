@@ -110,8 +110,8 @@ func TestCloseTab_ADraftClosedBeforeItsStartIsRefusedAndGone(t *testing.T) {
 	}
 }
 
-// headerGoneAfterSample is the real chat store removing id's header right after a Get answers its draft, leaving the
-// rest of its directory: between the close's sample of the draft and its delete.
+// headerGoneAfterSample is the real chat store removing id's header right after a Lookup answers its draft, leaving
+// the rest of its directory: between the close's sample of the draft and its delete.
 type headerGoneAfterSample struct {
 	*chat.Store
 	t    *testing.T
@@ -119,15 +119,15 @@ type headerGoneAfterSample struct {
 	done bool
 }
 
-func (s *headerGoneAfterSample) Get(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool) {
-	c, ok, _ := s.Lookup(ctx, id)
-	if !s.done && id == s.id && ok && c.Bot != nil && c.Bot.StartedAt == 0 {
+func (s *headerGoneAfterSample) Lookup(ctx context.Context, id marotte.ChatID) (*marotte.Chat, bool, error) {
+	c, ok, err := s.Store.Lookup(ctx, id)
+	if !s.done && err == nil && id == s.id && ok && c.Bot != nil && c.Bot.StartedAt == 0 {
 		s.done = true
 		if err := os.Remove(filepath.Join(s.Dir(), string(id), "chat.json")); err != nil {
 			s.t.Fatalf("Setup: remove the header: %v", err)
 		}
 	}
-	return c, ok
+	return c, ok, err
 }
 
 // A draft whose header went between the close's sample and its delete is already gone, so the close does what a
