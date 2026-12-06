@@ -186,9 +186,11 @@ func TestHealth_EnginePausedBranch(t *testing.T) {
 	}{
 		{name: "no cause recorded", wantWhy: "recorded no reason"},
 		{
-			name: "a throttled turn",
+			name: "a throttled turn past the ceiling",
 			facts: func(path string) map[string]StepFacts {
-				return map[string]StepFacts{path: {TransientFailure: "ClientThrottleError", PausedAt: healthNow.Add(-time.Hour)}}
+				return map[string]StepFacts{path: {
+					TransientFailure: "ClientThrottleError", Throttle: true, PausedAt: healthNow.Add(-time.Hour), ThrottledAt: healthNow.Add(-time.Hour),
+				}}
 			},
 			wantWhy: "ClientThrottleError", since: healthNow.Add(-time.Hour),
 		},
@@ -233,6 +235,104 @@ func TestHealth_EnginePausedBranch(t *testing.T) {
 	}
 }
 
+// A throttle pause marotte still resumes recovers on its own: it reads throttled until marotte stops resuming the
+// run or the run shows no progress for ThrottledStuckAfter, measured from the throttle pause or the run's newer model
+// output (ProgressAt).
+func TestHealth_ThrottledBranch(t *testing.T) {
+	t.Parallel()
+	const paused = "media-build"
+	ago := func(d time.Duration) time.Time { return healthNow.Add(-d) }
+	cases := []struct {
+		name        string
+		code        string
+		pausedAt    time.Time
+		progressAt  time.Time
+		lateCause   bool
+		stopped     bool
+		want        HealthState
+		wantRunWhy  string
+		wantStepWhy string
+	}{
+		{name: "a client throttle marotte resumes", code: "ClientThrottleError", pausedAt: ago(10 * time.Minute), want: HealthThrottled},
+		{name: "a model throttle marotte resumes", code: "ModelThrottleError", pausedAt: ago(10 * time.Minute), want: HealthThrottled},
+		{
+			name: "a throttle just short of the ceiling", code: "ClientThrottleError",
+			pausedAt: ago(ThrottledStuckAfter - time.Minute), want: HealthThrottled,
+		},
+		{
+			name: "a branch held while its sibling works", code: "ClientThrottleError",
+			pausedAt: ago(3 * time.Hour), progressAt: ago(time.Minute), want: HealthThrottled,
+		},
+		{
+			name: "a throttle past the ceiling with no progress", code: "ClientThrottleError",
+			pausedAt: ago(ThrottledStuckAfter), progressAt: ago(2 * time.Hour),
+			want: HealthEnginePaused, wantRunWhy: "no progress for 50 minutes", wantStepWhy: "no progress for 50 minutes",
+		},
+		{
+			name: "a throttle marotte stopped resuming", code: "ClientThrottleError", pausedAt: ago(10 * time.Minute),
+			stopped: true, want: HealthEnginePaused, wantStepWhy: "stopped resuming",
+		},
+		{
+			name: "a throttle learned after its pause", code: "ClientThrottleError", pausedAt: ago(10 * time.Minute),
+			lateCause: true, want: HealthThrottled,
+		},
+		{
+			name: "a throttle with no recorded time", code: "ClientThrottleError",
+			want: HealthEnginePaused, wantStepWhy: "whose time was not recorded",
+		},
+		{
+			name: "a transient failure that is not a throttle", code: "StreamIdleTimeoutError",
+			pausedAt: ago(10 * time.Minute), want: HealthEnginePaused,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			in := overlaid(t, "branch-engine-paused", nil)
+			f := HealthFacts{Reachable: true, Launched: true, Steps: map[string]StepFacts{}}
+			for _, st := range Steps(in.State) {
+				if st.NodeID == paused && st.Status == statusPaused {
+					sf := StepFacts{
+						TransientFailure: c.code, Throttle: strings.Contains(c.code, "Throttle"), PausedAt: c.pausedAt, ThrottledAt: c.pausedAt,
+						LastAt: c.pausedAt,
+					}
+					if c.lateCause {
+						sf.ThrottledAt = time.Time{}
+					}
+					f.Steps[PathKey(st.Path)] = sf
+				}
+			}
+			f.ProgressAt = c.progressAt
+			if c.stopped {
+				f.AutoResumeStoppedAt = ago(time.Minute)
+			}
+			h := healthOf(in, f)
+			if h.State != c.want {
+				t.Fatalf("run state = %q (%s), want %q", h.State, h.Why, c.want)
+			}
+			s, ok := stepState(h, paused)
+			if !ok || s.State != c.want {
+				t.Fatalf("step %s = %+v, want %q", paused, s, c.want)
+			}
+			if !strings.Contains(s.Why, c.code) {
+				t.Errorf("step Why = %q, want it to name %s", s.Why, c.code)
+			}
+			if !s.Since.Equal(c.pausedAt) {
+				t.Errorf("step Since = %v, want the pause %v", s.Since, c.pausedAt)
+			}
+			if c.wantStepWhy != "" && !strings.Contains(s.Why, c.wantStepWhy) {
+				t.Errorf("step Why = %q, want it to contain %q", s.Why, c.wantStepWhy)
+			}
+			if c.wantRunWhy != "" && !strings.Contains(h.Why, c.wantRunWhy) {
+				t.Errorf("run Why = %q, want it to contain %q", h.Why, c.wantRunWhy)
+			}
+			if wantStalled := c.want == HealthEnginePaused && strings.Contains(c.code, "Throttle"); s.Stalled != wantStalled {
+				t.Errorf("step Stalled = %v, want %v", s.Stalled, wantStalled)
+			}
+		})
+	}
+}
+
 // parallel-settled-paused is a kiro-cli 3.5.0 run read once its throttled branch's sibling settled: the parallel
 // and the run read paused, and the run carries the branch's transient pauseDetail.
 func TestHealth_SettledParallelPause(t *testing.T) {
@@ -243,7 +343,12 @@ func TestHealth_SettledParallelPause(t *testing.T) {
 		want  HealthState
 		owner bool
 	}{
-		{name: "the heal declines it", facts: HealthFacts{Reachable: true, Launched: true}, want: HealthEnginePaused},
+		{name: "a throttle marotte resumes", facts: HealthFacts{Reachable: true, Launched: true}, want: HealthThrottled},
+		{
+			name:  "a throttle marotte stopped resuming",
+			facts: HealthFacts{Reachable: true, Launched: true, AutoResumeStoppedAt: healthNow.Add(-time.Minute)},
+			want:  HealthEnginePaused,
+		},
 		{
 			name:  "the heal takes it",
 			facts: HealthFacts{Reachable: true, Launched: true, HealingSince: healthNow.Add(-time.Minute), HealTry: 1},
@@ -278,6 +383,13 @@ func pausedWith(fields map[string]any) func(map[string]any) {
 		s["status"] = "paused"
 		maps.Copy(s, fields)
 	}
+}
+
+// throttlePause overlays a run-level model throttle pause recorded at at.
+func throttlePause(at time.Time) func(map[string]any) {
+	return pausedWith(map[string]any{"pause": nil, "pauseDetail": map[string]any{
+		"class": "transient-error", "code": "ClientThrottleError", "occurredAt": at.Format(time.RFC3339Nano),
+	}})
 }
 
 const parentStopReason = "Pause requested by owning parent/orchestrator; human intent not verified."
@@ -343,6 +455,35 @@ func TestHealth_RunOrder(t *testing.T) {
 				stateOf(doc)["pauseDetail"] = detail("transient-error")
 			},
 			want: HealthEnginePaused,
+		},
+		{
+			name: "a throttle pause marotte resumes is throttled", fixture: "at-cap",
+			edit:  throttlePause(healthNow.Add(-10 * time.Minute)),
+			facts: HealthFacts{Launched: true},
+			want:  HealthThrottled, wantWhy: "ClientThrottleError",
+		},
+		{
+			name: "a throttle pause past the ceiling is engine paused", fixture: "at-cap",
+			edit:  throttlePause(healthNow.Add(-ThrottledStuckAfter)),
+			facts: HealthFacts{Launched: true},
+			want:  HealthEnginePaused, wantWhy: "no progress for 50 minutes",
+		},
+		{
+			name: "a throttle pause with no recorded time is engine paused", fixture: "at-cap",
+			edit:  throttlePause(time.Time{}),
+			facts: HealthFacts{Launched: true},
+			want:  HealthEnginePaused, wantWhy: "whose time was not recorded",
+		},
+		{
+			name: "a throttle pause marotte stopped resuming is engine paused", fixture: "at-cap",
+			edit:  throttlePause(healthNow.Add(-10 * time.Minute)),
+			facts: HealthFacts{Launched: true, AutoResumeStoppedAt: healthNow.Add(-time.Minute)},
+			want:  HealthEnginePaused, wantWhy: "marotte stopped resuming it",
+		},
+		{
+			name: "a step question outranks a throttle pause", fixture: "parked",
+			edit:  throttlePause(healthNow.Add(-10 * time.Minute)),
+			facts: HealthFacts{Launched: true}, want: HealthWaitingOnParent,
 		},
 		{
 			name: "a pause marotte stopped resuming says so", fixture: "at-cap",

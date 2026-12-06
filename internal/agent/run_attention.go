@@ -553,7 +553,8 @@ func (a *runAttention) facts(workflowID, name string) runAttentionFacts {
 	return f
 }
 
-// leadItem is the state a run's line names, its lead step's or its own, and how many other steps call on the chat.
+// leadItem is the state a run's line names, its lead step's or its own, and how many other steps call on the chat;
+// a throttled step calls on nobody.
 func leadItem(h *workflow.RunHealth) (it attnItem, more int) {
 	it = attnItem{state: h.State, since: h.Since}
 	if h.Lead >= 0 {
@@ -562,7 +563,7 @@ func leadItem(h *workflow.RunHealth) (it attnItem, more int) {
 	}
 	if !h.Owner && h.State != workflow.HealthUnknown {
 		for i := range h.Steps {
-			if i != h.Lead && h.Steps[i].State != workflow.HealthHealthy {
+			if s := h.Steps[i].State; i != h.Lead && s != workflow.HealthHealthy && s != workflow.HealthThrottled {
 				more++
 			}
 		}
@@ -610,7 +611,7 @@ func (a *runAttention) reclassifyLocked(r *attnRun, now time.Time) {
 	f := workflow.HealthFacts{
 		AutoResumeStoppedAt: r.stoppedAt, HealingSince: r.healingSince, HealTry: r.healTry,
 		Asks: r.in.asks, Reachable: r.in.reachable, ReadFailed: r.in.readFailed, Gone: r.in.gone, Launched: r.chat != "",
-		Steps: map[string]workflow.StepFacts{},
+		Steps: map[string]workflow.StepFacts{}, ProgressAt: r.steps.progressAt,
 	}
 	if s := r.in.reply.State; s != nil {
 		f.InterruptedPause = resumablePause(s.PauseReason, nil)
@@ -1271,6 +1272,9 @@ func attnTime(t, now time.Time) string {
 // runResume is how the launching agent resumes a run: kiro-cli's update_workflow has no resume action.
 const runResume = "update_workflow update_status running, nodeId omitted"
 
+// runPauseResume is how the launching agent moves a running run's held or stuck step: kiro-cli retries it on resume.
+const runPauseResume = "update_workflow update_status paused, then running, nodeId omitted"
+
 // stepEnd is how the launching agent ends a paused step; kiro-cli refuses update_status on a step that is not paused.
 const stepEnd = "update_workflow update_status completed or failed and its nodeId"
 
@@ -1283,14 +1287,16 @@ var stateNext = map[workflow.HealthState]string{
 	workflow.HealthWaitingOnParent: "Answer it with " + stepAnswer + ", or end the step with " + stepEnd + ".",
 	workflow.HealthWaitingOnPerson: "A person answers it, in the Run tab or on the request's card; tell the user it waits.",
 	workflow.HealthHung: "Read the step's tail; if its open call is stuck, pause then resume the run " +
-		"(update_workflow update_status paused, then running, nodeId omitted), which retries the step; the pause also " +
+		"(" + runPauseResume + "), which retries the step; the pause also " +
 		"cancels every other step's in-flight turn, which goes on when the run resumes, and rolls back no work already " +
 		"done. Or stop the run (update_status aborted).",
 	workflow.HealthUnknown: "Read the run with inspect_workflow; if kiro-cli no longer has it, start it again with run_workflow.",
 	workflow.HealthAtCap: "A repeat reached its iteration cap: grant it more with update_workflow extend_repeat " +
 		"(its nodeId and additionalIterations), or end the loop with update_workflow update_status completed and its nodeId.",
 	workflow.HealthHealing: "marotte is resuming the run; read it again in a minute.",
-	workflow.HealthPaused:  "Whoever paused it resumes it (" + runResume + ").",
+	workflow.HealthThrottled: "The model is rate-limiting the account and the run recovers on its own; nothing to do " +
+		"unless it reads engine_paused.",
+	workflow.HealthPaused: "Whoever paused it resumes it (" + runResume + ").",
 }
 
 // stepEndHeld is what ending a step held in a live parallel does (kirodotdev/Kiro#12281).
@@ -1316,7 +1322,7 @@ func nextOf(r *attnRun, h *workflow.RunHealth) map[string]string {
 		}
 	}
 	if h.Lead < 0 && h.State == workflow.HealthEnginePaused {
-		put("", enginePausedNext(r))
+		put("", enginePausedNext(r, h.Status))
 	} else if h.Lead < 0 {
 		put("", stateNext[h.State])
 	}
@@ -1325,6 +1331,8 @@ func nextOf(r *attnRun, h *workflow.RunHealth) map[string]string {
 		switch {
 		case st.Grade != "":
 			put(st.PathKey, gradeNext(r, st.PathKey))
+		case st.State == workflow.HealthEnginePaused && st.Stalled:
+			put(st.PathKey, enginePausedNext(r, h.Status))
 		case st.State == workflow.HealthEnginePaused:
 			put(st.PathKey, branchPausedNext)
 		case !st.Blocked || st.State == workflow.HealthPaused: // A paused step is resumed, not answered.
@@ -1353,12 +1361,24 @@ func gradeNext(r *attnRun, path string) string {
 	return stepEmptyAnswerNoteText(r.in.workflowID, r.name, path, g.sessionID, false)
 }
 
-// enginePausedNext is a run-level engine pause's next move. stopThrottled is lost on a restart, so a stop is also read
-// as throttled from the pause the cell holds.
-func enginePausedNext(r *attnRun) string {
+// stalledBranchNext is a stalled throttled step's next move while its run runs.
+const stalledBranchNext = "Pause then resume the run (" + runPauseResume + "), which retries " +
+	"the step; the pause interrupts every sibling's in-flight turn, which goes on when the run resumes. Or end the step " +
+	"now with " + stepEndHeld + "."
+
+// enginePausedNext is the next move of an engine pause, the run's own or a stalled throttled step's, by the run's
+// status. stopThrottled is lost on a restart, so a stop is also read as throttled from the pause the cell holds.
+func enginePausedNext(r *attnRun, status string) string {
+	if status == string(marotte.RunStatusRunning) {
+		if !r.stoppedAt.IsZero() {
+			return "marotte stopped resuming the run on its own: it kept pausing with no progress between resumes. " +
+				stalledBranchNext
+		}
+		return "No sibling is progressing: " + stalledBranchNext
+	}
 	if !r.stoppedAt.IsZero() {
 		s := r.in.reply.State
-		throttled := r.stopThrottled || (s != nil && throttledCode(s.Pause.DetailCode))
+		throttled := r.stopThrottled || (s != nil && workflow.ThrottleCode(s.Pause.DetailCode))
 		return autoResumeStopNoteText(r.in.workflowID, r.name, throttled)
 	}
 	return "Resume the run (" + runResume + ") once its cause is cleared, or stop it (update_status aborted)."
