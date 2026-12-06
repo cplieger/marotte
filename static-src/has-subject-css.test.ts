@@ -1,5 +1,5 @@
-// A `:has()` on an ancestor compound is one Chrome cannot scope: every DOM write in the page re-tests it, and
-// re-styles every element its subject compound names, page-wide when that subject is a bare type (`> svg`, `> a`).
+// In the measured Chromium build, a transcript text update triggered broad SVG invalidation through the old spinner
+// rule, an ancestor `:has()` whose subject compound was a bare type (`> svg`).
 // State the condition as an attribute or a class the script sets, or key the subject on its own class.
 // @cplieger/ui's sheets sit outside manifestSheets: several of their rules still key an ancestor :has() on a
 // bare-type subject.
@@ -7,46 +7,57 @@ import { describe, it, expect } from "vitest";
 
 import { manifestSheets, selectorMembers } from "./__test-helpers__/css-rules.js";
 
-/** Every style rule's selector members, nesting resolved against the parent rule's members. */
+/** Every style rule's selector members, parsed by the browser, nesting resolved against the parent rule's members. */
 function selectors(css: string): string[] {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, " ");
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(css);
   const out: string[] = [];
-  const scan = (src: string, parents: readonly string[]): void => {
-    let depth = 0;
-    let preludeStart = 0;
-    let bodyStart = 0;
-    let prelude = "";
-    for (let i = 0; i < src.length; i++) {
-      const ch = src[i];
-      if (ch === "{") {
-        if (depth === 0) {
-          prelude = src.slice(preludeStart, i).trim();
-          bodyStart = i + 1;
-        }
-        depth++;
-      } else if (ch === "}") {
-        depth--;
-        if (depth === 0) {
-          const body = src.slice(bodyStart, i);
-          if (prelude.startsWith("@")) {
-            scan(body, parents);
-          } else {
-            const own = selectorMembers(prelude).flatMap((m) =>
-              parents.length === 0
-                ? [m]
-                : parents.map((p) => (m.includes("&") ? m.replaceAll("&", p) : `${p} ${m}`)),
-            );
-            out.push(...own);
-            scan(body, own);
-          }
-          preludeStart = i + 1;
-        }
-      } else if (ch === ";" && depth === 0) {
-        preludeStart = i + 1;
+  const walk = (list: CSSRuleList, parents: readonly string[]): void => {
+    for (const rule of list) {
+      // A `CSSStyleRule` carries nested `cssRules` but is not a `CSSGroupingRule` (Chromium 152).
+      if (rule instanceof CSSGroupingRule && !(rule instanceof CSSStyleRule)) {
+        walk(rule.cssRules, parents);
+        continue;
       }
+      if (!(rule instanceof CSSStyleRule)) {
+        continue;
+      }
+      const own = selectorMembers(rule.selectorText).flatMap((m) =>
+        parents.length === 0
+          ? [m]
+          : parents.map((p) => (m.includes("&") ? m.replaceAll("&", p) : `${p} ${m}`)),
+      );
+      out.push(...own);
+      walk(rule.cssRules, own);
     }
   };
-  scan(text, []);
+  walk(sheet.cssRules, []);
+  return out;
+}
+
+/** The selector with each attribute selector reduced to `[a]`, so a value's text reads as no selector syntax. */
+function maskAttributes(selector: string): string {
+  let out = "";
+  for (let i = 0; i < selector.length; i++) {
+    if (selector[i] !== "[") {
+      out += selector[i] ?? "";
+      continue;
+    }
+    let quote = "";
+    for (i++; i < selector.length; i++) {
+      const ch = selector[i];
+      if (ch === "\\") {
+        i++;
+      } else if (quote !== "") {
+        quote = ch === quote ? "" : quote;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === "]") {
+        break;
+      }
+    }
+    out += "[a]";
+  }
   return out;
 }
 
@@ -76,13 +87,17 @@ function compounds(member: string): string[] {
   return out;
 }
 
-/** The compound without its `:not()` and `:has()` arguments, which filter the elements it matches but name none. */
-function naming(compound: string): string {
-  let out = "";
+/**
+ * The compound split into what it names itself and the arguments of its `:is()` and `:where()`. `:not()` and `:has()`
+ * arguments are dropped: they filter the elements the compound matches but name none.
+ */
+function naming(compound: string): { own: string; groups: string[] } {
+  let own = "";
+  const groups: string[] = [];
   for (let i = 0; i < compound.length; i++) {
-    const m = /^:(?:not|has)\(/.exec(compound.slice(i));
+    const m = /^:(not|has|is|where)\(/.exec(compound.slice(i));
     if (m === null) {
-      out += compound[i] ?? "";
+      own += compound[i] ?? "";
       continue;
     }
     let depth = 0;
@@ -94,18 +109,32 @@ function naming(compound: string): string {
         break;
       }
     }
+    if (m[1] === "is" || m[1] === "where") {
+      groups.push(compound.slice(i + m[0].length, j));
+    }
     i = j;
   }
-  return out;
+  return { own, groups };
+}
+
+/**
+ * Whether the member keys an ancestor `:has()`, its own or `hasAbove` from an enclosing selector, on a subject that
+ * names no class, id or attribute. Each `:is()` and `:where()` in the subject must hold one alternative that does.
+ */
+function broad(member: string, hasAbove: boolean): boolean {
+  const parts = compounds(member);
+  const has = hasAbove || parts.slice(0, -1).some((c) => c.includes(":has("));
+  const { own, groups } = naming(parts.at(-1) ?? "");
+  if (/[.#[]/.test(own)) {
+    return false;
+  }
+  return groups.length === 0
+    ? has
+    : groups.every((g) => selectorMembers(g).some((alt) => broad(alt, has)));
 }
 
 function broadHasSubjects(css: string): string[] {
-  return selectors(css).filter((member) => {
-    const parts = compounds(member);
-    const subject = parts.at(-1) ?? "";
-    const ancestorHas = parts.slice(0, -1).some((c) => c.includes(":has("));
-    return ancestorHas && !/[.#[]/.test(naming(subject));
-  });
+  return selectors(css).filter((member) => broad(maskAttributes(member), false));
 }
 
 describe("non-subject :has() rules", () => {
@@ -116,6 +145,19 @@ describe("non-subject :has() rules", () => {
       ".c:has(.d) > a::before",
       ".m:has(.n) > :not(.o)",
     ]);
+  });
+
+  it("checks each :is() and :where() alternative's subject", () => {
+    const probe = `.a:has(.f) > :is(svg, .icon), :where(.b:has(.f) > svg), .c:has(.f) > :is(.icon, .badge), :where(.d:has(.f) > svg).e { x: 1 }`;
+    expect(broadHasSubjects(probe)).toEqual([
+      ".a:has(.f) > :is(svg, .icon)",
+      ":where(.b:has(.f) > svg)",
+    ]);
+  });
+
+  it("reads past quoted text and attribute values", () => {
+    const probe = `.p::before { content: "{" } [aria-busy="true"]:has(> .spinner-on-busy) > svg { x: 1 } [data-example=":has(x)"] > svg { x: 1 }`;
+    expect(broadHasSubjects(probe)).toEqual(['[aria-busy="true"]:has(> .spinner-on-busy) > svg']);
   });
 
   it("marotte's sheets key no ancestor :has() on a bare-type subject", () => {
