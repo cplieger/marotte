@@ -17,7 +17,14 @@ func readAll(p string, v any) error {
 	}
 	defer f.Close()
 	var _ fs.File = f
-	return json.NewDecoder(f).Decode(v)
+	dec := json.NewDecoder(f)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if dec.More() {
+		return fs.ErrInvalid
+	}
+	return nil
 }
 
 func openDir(dir int) (int, error) {

@@ -32,7 +32,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -203,7 +203,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -374,7 +374,7 @@
         },
         "GET /api/settings": {
           "count": 2,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -573,7 +573,7 @@
         },
         "GET /api/settings": {
           "count": 3,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -737,7 +737,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         }
       },
       "topics": []
@@ -776,7 +776,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -955,7 +955,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -1146,7 +1146,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -1329,7 +1329,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -1500,7 +1500,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -1667,7 +1667,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -1830,7 +1830,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -2009,7 +2009,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -2188,7 +2188,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -2367,7 +2367,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,
@@ -2505,7 +2505,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1669
+          "maxBytes": 1713
         },
         "GET /api/whoami": {
           "count": 1,

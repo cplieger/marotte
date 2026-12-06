@@ -95,21 +95,22 @@ func TestParseObject_AJSONRefusalQuotesNoCharacter(t *testing.T) {
 	}
 }
 
-// A day count whose nanosecond duration overflows int64 would wrap negative where the purge converts it, so a write
-// refuses it; the largest representable count is accepted.
+// A day count past retentionDaysMax, one whose nanosecond duration overflows int64 included, is refused without
+// echoing it; retentionDaysMax itself is accepted.
 func TestCheckPatch_RetentionBeyondADurationIsRefused(t *testing.T) {
 	dirs := AgentDirs{Workspace: t.TempDir(), Config: t.TempDir()}
-	maxDays := math.MaxInt64 / int64(24*time.Hour)
 	patch := func(days int64) map[string]json.RawMessage {
 		return map[string]json.RawMessage{KeyChatRetentionDays: json.RawMessage(strconv.FormatInt(days, 10))}
 	}
-	if err := CheckPatch(dirs, map[string]json.RawMessage{}, patch(maxDays+1)); err == nil {
-		t.Errorf("CheckPatch(chat_retention_days: %d) = nil, want a refusal", maxDays+1)
-	} else if strings.Contains(err.Error(), strconv.FormatInt(maxDays+1, 10)) || !strings.Contains(err.Error(), KeyChatRetentionDays) {
-		t.Errorf("CheckPatch() error = %q, want the key without the refused value", err)
+	for _, days := range []int64{retentionDaysMax + 1, math.MaxInt64/int64(24*time.Hour) + 1} {
+		if err := CheckPatch(dirs, map[string]json.RawMessage{}, patch(days)); err == nil {
+			t.Errorf("CheckPatch(chat_retention_days: %d) = nil, want a refusal", days)
+		} else if strings.Contains(err.Error(), strconv.FormatInt(days, 10)) || !strings.Contains(err.Error(), KeyChatRetentionDays) {
+			t.Errorf("CheckPatch() error = %q, want the key without the refused value", err)
+		}
 	}
-	if err := CheckPatch(dirs, map[string]json.RawMessage{}, patch(maxDays)); err != nil {
-		t.Errorf("CheckPatch(chat_retention_days: %d) = %v, want nil", maxDays, err)
+	if err := CheckPatch(dirs, map[string]json.RawMessage{}, patch(retentionDaysMax)); err != nil {
+		t.Errorf("CheckPatch(chat_retention_days: %d) = %v, want nil", retentionDaysMax, err)
 	}
 }
 

@@ -89,7 +89,7 @@ var flagged = map[string]struct {
 // by their interface: (runDiskStore).RemoveFinishedRun is this package's removal.
 var reviewedCalls = set(
 	"chat.NoHeader", "ids.ValidSessionID", "(*chat.TurnRead).Entries", "(*go/keylock.Set[K]).Lock", "(*runlease.Store).SetDepth",
-	"(*runlease.Store).Unread", "(*turnlog.Turn).Close", "(*turnlog.Turn).ID", "(*turnlog.Turn).Meter",
+	"(*runlease.Store).List", "(*runlease.Store).Unread", "(*turnlog.Turn).Close", "(*turnlog.Turn).ID", "(*turnlog.Turn).Meter",
 	"(*turnlog.Turn).OpenEntries", "(*turnlog.Turn).SealOpen", "(chat.SessionOwners).Of",
 	"(marotte.RunStatus).Active", "(marotte.RunStatus).Terminal", "(rpcerr.Mapped).Throttle",
 	"(rpcerr.Mapped).Transient", "(runlease.Origin).ChatParented", "(workflow.StepRecord).Completed",
@@ -110,13 +110,13 @@ var reviewedAgentCalls = set(
 	"(*Runs).grantAttached", "(*Runs).grantEventRetryLease", "(*Runs).grantLease", "(*Runs).grantRetryLease",
 	"(*Runs).handBackAbandoned", "(*Runs).healsSpent", "(*Runs).kickCell", "(*Runs).kickChat", "(*Runs).lease",
 	"(*Runs).leaseStore", "(*Runs).list", "(*Runs).manualSlot", "(*Runs).markRunAlive", "(*Runs).onNotify",
-	"(*Runs).openChatSeat", "(*Runs).parentlessHost", "(*Runs).rawInspect", "(*Runs).readAsks",
+	"(*Runs).openChatSeat", "(*Runs).parentlessHost", "(*Runs).rawInspect", "(*Runs).readAsks", "(*Runs).readEnding",
 	"(*Runs).rearmRetried", "(*Runs).reconcileLeasePresence", "(*Runs).recordHost", "(*Runs).recordKeepChats",
 	"(*Runs).recordedNow",
 	"(*Runs).recordParentSession", "(*Runs).recordScheduleOutcome", "(*Runs).refillDeadline",
 	"(*Runs).refuseClosedLauncher", "(*Runs).registerPending", "(*Runs).releaseLease", "(*Runs).repliedPending",
 	"(*Runs).residentRunHost", "(*Runs).residentUntil", "(*Runs).restartLife", "(*Runs).retryHolders",
-	"(*Runs).retryHostSecurity", "(*Runs).sendStepWords", "(*Runs).settleMissedEnd", "(*Runs).stopSerialized",
+	"(*Runs).retryHostSecurity", "(*Runs).sendStepWords", "(*Runs).settleMissedEnd", "(*Runs).settleOver", "(*Runs).stopSerialized",
 	"(*Runs).stopVerb", "(*Runs).transition", "(*Runs).write", "(*Runtime).dispatchWorkspace",
 	"(*Runtime).handleRunStepFrame", "(*Runtime).handleTerminalRequest", "(*answerFold).reset",
 	"(*answerFold).see", "(*answerFold).silent", "(*askCell).acquire", "(*askCell).holdRefusal",
@@ -138,7 +138,7 @@ var reviewedAgentCalls = set(
 	"(*stepClose).end", "(*stepClose).mayBeBroken", "(*stepClose).mayNote", "(*stepClose).recordedGrade",
 	"(*stepClose).withGrade", "(*stepSteers).lock", "(TriggerConfirmer).NameAttempt",
 	"(TriggerConfirmer).PruneAbandoned", "(acpCaller).Call", "(engineHandle).Call", "(launchOrigin).runLabel",
-	"(runAdmission).settle", "(runChatReader).Get", "(runChatReader).SessionOwners",
+	"(runAdmission).settle", "(runChatReader).Get", "(runChatReader).Lookup", "(runChatReader).SessionOwners",
 	"(runDiskStore).RemoveFinishedRun", "(runDiskStore).RunsOnDisk", "(runLease).end",
 	"(runTranslator).ForgetRunSteps", "(stepCalls).titles", "askByID", "attachNewRefusal", "attachedLaunch",
 	"chatHeld", "classLaunch", "classifyRecipeListErr", "containerNode", "dockText", "headOf", "hostSecurityOf",
@@ -158,7 +158,8 @@ func shortName(full string) string {
 // entryLogWriter is run_log.go's one exception: the log is opened only where the run's delete hold admits it.
 var (
 	entryLogOpeners = set("recordHost", "liveDir")
-	entryLogMethods = set("Append", "OpenTurn", "All", "SnapshotTurns", "TurnHighWater", "Remove")
+	entryLogMethods = set("Append", "AppendLate", "NoteRan", "OpenTurn", "All", "SnapshotTurns", "TurnHighWater",
+		"Ran", "PathOwner", "Remove")
 )
 
 func set(names ...string) map[string]bool {
