@@ -14,7 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The reasons OpenDir refuses the SSH directory, logged after "ssh hosts disabled: ".
+// The reasons OpenDir refuses the SSH directory, logged as the reason of "ssh hosts disabled".
 const (
 	ReasonRootHomeMismatch = "root_home_mismatch"
 	ReasonDirRemote        = "ssh_dir_remote"

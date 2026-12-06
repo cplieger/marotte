@@ -125,8 +125,11 @@ printf 'ok   with HOME=/data/home, bash -l and marotte-env map uid 1000 there; a
 
 start_ssh_box "$NAME-sshroot" 0:0 /data/home
 deadline=$(($(date +%s) + 60))
-until docker logs "$NAME-sshroot" 2>&1 | grep -q 'ssh hosts disabled: root_home_mismatch'; do
-  [ "$(date +%s)" -lt "$deadline" ] || fail "root with HOME=/data/home: no root_home_mismatch line within 60 s"
+until docker logs "$NAME-sshroot" 2>&1 | grep -qF 'msg="ssh hosts disabled" reason="root_home_mismatch:'; do
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    docker logs "$NAME-sshroot" 2>&1 | tail -25 >&2 || true
+    fail "root with HOME=/data/home: no root_home_mismatch line within 60 s"
+  fi
   sleep 1
 done
 got=$(docker exec "$NAME-sshroot" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9847/api/ssh </dev/null || true)
