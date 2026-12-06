@@ -341,6 +341,30 @@ func TestSwapMerged_ACleanChatTakesTheWakeFactsOnlyTheReplayProves(t *testing.T)
 			t.Errorf("the reopened log shows wakes %q, want the corrected check-in", got)
 		}
 	})
+	t.Run("a corrected turn's lost hook card stays out", func(t *testing.T) {
+		t.Parallel()
+		f := newSwapFixture(t)
+		turn := f.promptTurn("go")
+		f.append(turn, marotte.EntryKindTurnWake, turn+":wake", marotte.EntryTurnWake{Reason: marotte.WakeReasonJobEnded})
+		f.append(turn, marotte.EntryKindText, "S", marotte.EntryText{Text: "half an answer"})
+		f.closeTurn(turn, marotte.TurnOutcomeCompleted, "end_turn")
+		replayed := projTurn(t, "P0", hookRow("hook-0", marotte.ToolCompleted), openRow("P0", 0, nil), checkIn,
+			textRow("S", "", "half an answer"), done)
+		replayed.HooksBefore = []translate.ReplayedHook{{CardID: "hook-0", HookID: "/w/.kiro/hooks/gate.json#hook-0"}}
+		if !f.swap([]translate.ProjectedTurn{replayed}) {
+			t.Fatalf("the check-in correction was discarded, want the merge to run")
+		}
+		if got := f.wakeReasons(); !slices.Equal(got, []marotte.WakeReason{marotte.WakeReasonJobCheckIn}) {
+			t.Errorf("the reopened log shows wakes %q, want the corrected check-in", got)
+		}
+		entries, err := f.log.All()
+		if err != nil {
+			t.Fatalf("All(): %v", err)
+		}
+		if slices.ContainsFunc(entries, func(e marotte.Entry) bool { return e.ID == "hook-0" }) {
+			t.Errorf("the wake-opened merge wrote the replay's hook card:\n%s", f.bytes())
+		}
+	})
 }
 
 // A clean chat's merge that only a new wake opened takes that wake alone: the replay of a surviving turn copies no

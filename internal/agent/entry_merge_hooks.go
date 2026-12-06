@@ -145,8 +145,9 @@ func (w *hookWindow) agrees(hooks []translate.ReplayedHook, runs, owners []int) 
 	return true
 }
 
-// acceptedRunClean reports, per run, whether its owner can have run it: kiro-cli sends a failed hook status only for a
-// UserPromptSubmit hook that blocked its prompt (kirodotdev/Kiro#11369), so a failed card is never the accepted turn's.
+// acceptedRunClean reports, per run, whether its owner can have run it. The pinned kiro-cli sends a failed hook status
+// only for a UserPromptSubmit hook that blocked its prompt, since its in-process path reports every other hook as
+// succeeded (kirodotdev/Kiro#11369), so a failed card is not the accepted turn's while #11369 stands.
 func acceptedRunClean(p *translate.ProjectedTurn, hooks []translate.ReplayedHook, runs, owners []int, self int) []bool {
 	clean := make([]bool, len(owners))
 	for r := range owners {

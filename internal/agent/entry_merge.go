@@ -89,17 +89,10 @@ func mergeEntries(record []recordTurn, projected []translate.ProjectedTurn, sid 
 	return mergeScoped(record, projected, sid, nil)
 }
 
-// mergeWakeFacts is the merge of a record with no evidence of loss of its own: the replay proves only its wake facts
-// and job end fills, so only those are written. Every other replayed row (a surviving turn's say a reverted turn holds,
-// a turn whose ids were all minted) is the record's to keep out.
-func mergeWakeFacts(record []recordTurn, projected []translate.ProjectedTurn, sid string) (merged []mergedTurn, changed bool) {
-	_, projPartner := pairTurns(record, projected, sid)
-	facts := replayWakeFacts(record, projected, projPartner)
-	return mergeScoped(record, projected, sid, &facts)
-}
-
-// mergeScoped is mergeEntries over every projected turn when facts is nil, else over the wake turns facts proves: a
-// corrected turn merges its turn_wake alone, an inserted one is placed as any unpaired turn.
+// mergeScoped is mergeEntries over every projected turn when facts is nil. A non-nil facts is a record with no
+// evidence of loss of its own, so only the wake facts and job end fills are written: a corrected turn merges its
+// turn_wake alone (no hook cards), an inserted one is placed as any unpaired turn, and every other replayed row (a
+// surviving turn's say a reverted turn holds, a turn whose ids were all minted) is the record's to keep out.
 func mergeScoped(record []recordTurn, projected []translate.ProjectedTurn, sid string, facts *wakeFacts) (merged []mergedTurn, changed bool) {
 	recPartner, projPartner := pairTurns(record, projected, sid)
 	dropped := ownedElsewhere(record, projected, projPartner, sid)
@@ -113,7 +106,7 @@ func mergeScoped(record []recordTurn, projected []translate.ProjectedTurn, sid s
 	buckets, anchors := projectedAnchors(record, projected, projPartner, skipped, recorded)
 	hooks := planReplayedHooks(&hookWindow{
 		record: record, projected: projected, recPartner: recPartner,
-		projPartner: projPartner, anchors: anchors, recorded: recorded, dropped: skipped,
+		projPartner: projPartner, anchors: anchors, recorded: recorded, dropped: facts.unplanned(skipped),
 	})
 	for id := range hooks.moved {
 		carried[id] = struct{}{}
@@ -360,23 +353,23 @@ type swapRequest struct {
 // swapMerged runs the merge's two gates and, on passing both, makes the merged transcript the
 // log. Gate 1 is the log's own reconcile predicate (synthesized closer, empty-text steer,
 // unbound session), a wake fact only the replay holds, or a job end fact the replay holds and the record lacks; opened
-// by the replay's facts alone, it merges only those (mergeWakeFacts). Gate 2 is the newest turn_revert's id, so a
+// by the replay's facts alone, it merges only those (mergeScoped). Gate 2 is the newest turn_revert's id, so a
 // replay predating a rewind cannot hand reverted turns back. A failed gate changes nothing; a revert under it Warns.
 func swapMerged(ctx context.Context, s *swapRequest) (bool, error) {
 	header, err := s.Header.Read(ctx)
 	if err != nil {
 		return false, err
 	}
-	merge := mergeEntries
+	var facts *wakeFacts
 	if !s.Log.NeedsReconcile() {
 		_, projPartner := pairTurns(s.Record, s.Projected, s.SessionID)
-		if !replayWakeFacts(s.Record, s.Projected, projPartner).any() &&
-			!replayFillsJobEnd(s.Record, s.Projected, s.SessionID) {
+		replayed := replayWakeFacts(s.Record, s.Projected, projPartner)
+		if !replayed.any() && !replayFillsJobEnd(s.Record, s.Projected, s.SessionID) {
 			slog.Debug("entry merge: projection discarded, the record holds no evidence of loss",
 				"projected_turns", len(s.Projected))
 			return false, nil
 		}
-		merge = mergeWakeFacts
+		facts = &replayed
 	}
 	if newest, _ := s.Log.NewestRevert(); newest != s.Snapshot {
 		slog.Warn("entry merge: projection discarded, a revert landed while the replay was in flight",
@@ -385,7 +378,7 @@ func swapMerged(ctx context.Context, s *swapRequest) (bool, error) {
 	}
 	// Read off the predicate that decided gate 1, so the records clear exactly what it answered.
 	turns, session := s.Log.ReconcileTargets()
-	merged, changed := merge(s.Record, s.Projected, s.SessionID)
+	merged, changed := mergeScoped(s.Record, s.Projected, s.SessionID, facts)
 	if !changed {
 		// Nothing to add: the clearing records are the whole write, or every resume re-runs the merge.
 		// Nothing is broadcast; no client's transcript moved.
@@ -430,6 +423,18 @@ func (w *wakeFacts) unproven(dropped map[int]bool, projPartner map[int]int, n in
 		if _, paired := projPartner[j]; paired && !w.corrected[j] || !paired && !w.inserted[j] {
 			out[j] = true
 		}
+	}
+	return out
+}
+
+// unplanned is skipped plus, on a non-nil w, each corrected turn, whose hook cards w proves nothing of.
+func (w *wakeFacts) unplanned(skipped map[int]bool) map[int]bool {
+	if w == nil {
+		return skipped
+	}
+	out := maps.Clone(skipped)
+	for j := range w.corrected {
+		out[j] = true
 	}
 	return out
 }
