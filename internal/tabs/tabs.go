@@ -33,6 +33,7 @@ import (
 	"github.com/cplieger/marotte/internal/asidefile"
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/ids"
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -150,7 +151,7 @@ func (s *Store) load() error {
 	}
 	var doc file
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return fmt.Errorf("parse %s: %w", s.path, err)
+		return fmt.Errorf("parse %s: %s", s.path, jsonfault.Reason(err))
 	}
 	s.tabs = sanitize(doc.Tabs)
 	s.owed = sanitizeOwed(doc.Owed)

@@ -140,7 +140,7 @@ func TestWrite_MalformedFileIDIsRefusedBeforeTheDestinationOpens(t *testing.T) {
 // symlink into a protected directory after the policy check cannot redirect the write.
 func TestWrite_PinsTheParentAgainstAnAncestorSwap(t *testing.T) {
 	dir := t.TempDir()
-	h, err := New(NewSensitive(dir), []string{dir})
+	h, err := New(NewSensitive(dir), testRoots(dir))
 	if err != nil {
 		t.Fatal(err)
 	}

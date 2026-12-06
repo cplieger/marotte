@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/workspace"
@@ -158,5 +159,21 @@ func TestWithHeapLimit_NodeAgrees(t *testing.T) {
 				t.Errorf("process.title = %q, want %q", got.Title, "a b")
 			}
 		})
+	}
+}
+
+func TestTokens_ReturnsDecodedAndWrittenForms(t *testing.T) {
+	decoded, written, err := Tokens(`--require="/a b.js"  -r\x --x="q\"t"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"--require=/a b.js", `-r\x`, `--x=q"t`}; !slices.Equal(decoded, want) {
+		t.Errorf("decoded = %q, want %q", decoded, want)
+	}
+	if want := []string{`--require="/a b.js"`, `-r\x`, `--x="q\"t"`}; !slices.Equal(written, want) {
+		t.Errorf("written = %q, want %q", written, want)
+	}
+	if _, _, err := Tokens(`--x="open`); err == nil {
+		t.Error("Tokens over an unterminated string = nil error, want Node's refusal")
 	}
 }

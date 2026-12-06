@@ -13,6 +13,7 @@ import (
 
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/bridge"
+	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
@@ -89,8 +90,11 @@ func TestConfigFromEnv_RelativeDirsBecomeAbsolute(t *testing.T) {
 	if want := filepath.Join(wantConfig, "tools"); cfg.Tools.dir != want {
 		t.Errorf("ConfigFromEnv() Tools.dir = %q, want %q", cfg.Tools.dir, want)
 	}
-	if !slices.Contains(cfg.BrowseRoots, wantConfig) || !slices.Contains(cfg.BrowseRoots, wantWork) {
-		t.Errorf("ConfigFromEnv() BrowseRoots = %q, want both %q and %q", cfg.BrowseRoots, wantConfig, wantWork)
+	wantRoots := []filebrowse.Root{{Dir: wantConfig, Label: "KIRO_CONFIG_DIR"}, {Dir: wantWork, Label: "KIRO_WORK_DIR"}}
+	for _, want := range wantRoots {
+		if !slices.Contains(cfg.BrowseRoots, want) {
+			t.Errorf("ConfigFromEnv() BrowseRoots = %v, want it to hold %v", cfg.BrowseRoots, want)
+		}
 	}
 }
 
@@ -416,13 +420,21 @@ func TestBundledToolsFiles(t *testing.T) {
 	})
 }
 
+func rootDirs(roots []filebrowse.Root) []string {
+	dirs := make([]string, len(roots))
+	for i, r := range roots {
+		dirs[i] = r.Dir
+	}
+	return dirs
+}
+
 // TestBrowseRoots pins the lenient parser: the standard mounts always survive, and only a real
 // malformed entry is reported.
 func TestBrowseRoots(t *testing.T) {
 	t.Run("several valid extras all survive alongside the standard mounts", func(t *testing.T) {
 		logs := captureDefaultLogger(t)
 
-		got := browseRoots("/work", "/config", "/srv/a:/srv/b:/srv/c")
+		got := rootDirs(browseRoots("/work", "/config", "/srv/a:/srv/b:/srv/c"))
 		want := []string{"/work", "/config", marotte.DefaultUploadDir, "/srv/a", "/srv/b", "/srv/c"}
 		if !slices.Equal(got, want) {
 			t.Errorf("browseRoots() = %v, want %v", got, want)
@@ -435,13 +447,13 @@ func TestBrowseRoots(t *testing.T) {
 	t.Run("a malformed entry is dropped, named, and does not take the mounts down", func(t *testing.T) {
 		logs := captureDefaultLogger(t)
 
-		got := browseRoots("/work", "/config", "relative/path:/srv/ok")
+		got := rootDirs(browseRoots("/work", "/config", "relative/path:/srv/ok"))
 		want := []string{"/work", "/config", marotte.DefaultUploadDir, "/srv/ok"}
 		if !slices.Equal(got, want) {
 			t.Errorf("browseRoots() = %v, want %v", got, want)
 		}
 		if !strings.Contains(logs.String(), "MAROTTE_BROWSE_ROOTS") {
-			t.Errorf("logs = %q, want a warning naming the dropped entry", logs.String())
+			t.Errorf("logs = %q, want a warning naming the variable", logs.String())
 		}
 	})
 }
@@ -458,13 +470,13 @@ func TestParseTrustedProxies_ReportsOnlyRealRejections(t *testing.T) {
 		}
 	})
 
-	t.Run("a malformed entry is named and the valid subset survives", func(t *testing.T) {
+	t.Run("a malformed entry is reported and the valid subset survives", func(t *testing.T) {
 		logs := captureDefaultLogger(t)
 		if got := parseTrustedProxies("10.0.0.0/8, not-an-ip"); len(got) != 1 {
 			t.Errorf("parseTrustedProxies() = %v, want the one valid network", got)
 		}
 		if !strings.Contains(logs.String(), "TRUSTED_PROXIES") {
-			t.Errorf("logs = %q, want a warning naming the dropped entry", logs.String())
+			t.Errorf("logs = %q, want a warning naming the variable", logs.String())
 		}
 	})
 }
@@ -513,7 +525,7 @@ func TestParseAllowedHosts_WarnsOnlyWhenBrowserAccessIsAtRisk(t *testing.T) {
 		}
 	})
 
-	t.Run("a dropped entry is named while the valid subset still serves", func(t *testing.T) {
+	t.Run("a dropped entry is reported while the valid subset still serves", func(t *testing.T) {
 		logs := captureDefaultLogger(t)
 		policy := parseAllowedHosts("http://marotte.example.com, localhost")
 		if !policy.Active() || policy.Size() != 1 {
@@ -521,7 +533,7 @@ func TestParseAllowedHosts_WarnsOnlyWhenBrowserAccessIsAtRisk(t *testing.T) {
 		}
 		out := logs.String()
 		if !strings.Contains(out, "ALLOWED_HOSTS") {
-			t.Errorf("logs = %q, want a warning naming the dropped entry", out)
+			t.Errorf("logs = %q, want a warning naming the variable", out)
 		}
 		if strings.Contains(out, failClosed) {
 			t.Errorf("logs = %q, must not claim a fail-closed policy while an entry still matches", out)

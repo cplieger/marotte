@@ -13,6 +13,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 )
@@ -34,7 +35,7 @@ func TestBuild_StartsTheRecentlyClosedExpiry(t *testing.T) {
 		ToolCatalogPath: filepath.Join(root, "absent-catalog.json"),
 		ToolCatalogURL:  "http://127.0.0.1:1/",
 	}
-	cfg.BrowseRoots = []string{cfg.WorkDir}
+	cfg.BrowseRoots = []filebrowse.Root{{Dir: cfg.WorkDir, Label: "KIRO_WORK_DIR"}}
 	chats, err := chat.NewStore(filepath.Join(cfg.ConfigDir, "chats"))
 	if err != nil {
 		t.Fatalf("Setup: chat store: %v", err)

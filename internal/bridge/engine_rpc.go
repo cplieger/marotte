@@ -77,15 +77,24 @@ func (e *Engine) readLoop() {
 			continue
 		}
 		tracker.Reset()
+		e.noteInitializeReply(&msg)
 		if !e.dispatch(&msg) {
 			reason = ExitLaneOverflow
 			break
 		}
 	}
+	e.earlyStderr.stdoutEnded()
 	e.recordExit(reason)
 	e.exitPath()
 	// Async: teardown waits on cmd.Wait, which waits on this goroutine's pipe drain.
 	go e.teardown()
+}
+
+// noteInitializeReply ends the stderr hold at a successful initialize reply, before dispatch hands it to Start.
+func (e *Engine) noteInitializeReply(msg *marotte.RPCResponse) {
+	if msg.ID != nil && msg.Method == "" && msg.Error == nil && *msg.ID == e.initializeID.Load() {
+		e.earlyStderr.answer()
+	}
 }
 
 func readErrorReason(err error) exitReason {
@@ -439,6 +448,9 @@ func (e *Engine) request(
 		return nil, 0, false, cErr
 	}
 	id := e.nextID.Add(1)
+	if method == methodInitialize {
+		e.initializeID.Store(id)
+	}
 	data, err := json.Marshal(marotte.RPCRequest{JSONRPC: jsonRPCVersion, ID: id, Method: method, Params: params})
 	if err != nil {
 		return nil, 0, false, err

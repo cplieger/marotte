@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/marotte/internal/jsonfault"
 )
 
 const (
@@ -90,7 +92,14 @@ type importRequest struct {
 	// identityProvider is the block's organization provider, nil when it names none.
 	identityProvider *IdentityProvider
 	servers          []*Server
-	notes            []importNote
+	// positions is each server's one-based place in the paste, parallel to servers, which are in name order.
+	positions []int
+	notes     []importNote
+}
+
+func (req *importRequest) addServer(sv *Server, position int) {
+	req.servers = append(req.servers, sv)
+	req.positions = append(req.positions, position)
 }
 
 type pasteIdentityProvider struct {
@@ -241,7 +250,7 @@ func parseIdentityProvider(sc noteScope, raw json.RawMessage, req *importRequest
 	}
 	var p pasteIdentityProvider
 	if err := json.Unmarshal(raw, &p); err != nil {
-		return nil, fmt.Errorf("%s%w", where, err)
+		return nil, fmt.Errorf("%s%s", where, jsonfault.Reason(err))
 	}
 	return trimmedIdentityProvider(&IdentityProvider{
 		Issuer: p.Issuer, ClientID: p.ClientID, Name: p.Name,
@@ -261,11 +270,11 @@ func parseSingleServer(doc map[string]json.RawMessage, raw json.RawMessage, root
 	if strings.TrimSpace(named.Name) == "" {
 		return nil, errors.New(`missing "name": paste an "mcpServers" block, or a single server object with a name`)
 	}
-	sv, err := translateServer(named.Name, root.pos("name"), root, doc, raw, req)
+	sv, err := translateServer(named.Name, 1, root.pos("name"), root, doc, raw, req)
 	if err != nil {
 		return nil, err
 	}
-	req.servers = append(req.servers, sv)
+	req.addServer(sv, 1)
 	return req, nil
 }
 
@@ -283,30 +292,31 @@ func parseServerBlock(blockScope noteScope, block json.RawMessage, req *importRe
 		return nil, fmt.Errorf(`"%s" names %d servers (max %d)`, kasServerKey, len(entries), maxImportServers)
 	}
 	for _, key := range slices.Sorted(maps.Keys(entries)) {
+		at := blockScope.pos(key)
+		position := at[len(at)-1] + 1
 		var obj map[string]json.RawMessage
 		if err := json.Unmarshal(entries[key], &obj); err != nil {
-			return nil, fmt.Errorf("server %q: must be a JSON object: %w", key, err)
+			return nil, fmt.Errorf("%smust be a JSON object", serverAt(position))
 		}
-		at := blockScope.pos(key)
-		sv, err := translateServer(key, at, newNoteScope(at, entries[key]), obj, entries[key], req)
+		sv, err := translateServer(key, position, at, newNoteScope(at, entries[key]), obj, entries[key], req)
 		if err != nil {
 			return nil, err
 		}
-		req.servers = append(req.servers, sv)
+		req.addServer(sv, position)
 	}
 	return req, nil
 }
 
-// translateServer builds one record; namePos is where its name sits in the paste and sc is its object. validate is
-// NOT called here: the store calls it on every record it takes, and running it twice would report the same problem
-// in two voices.
-func translateServer(rawName string, namePos []int, sc noteScope, obj map[string]json.RawMessage, raw json.RawMessage, req *importRequest) (*Server, error) {
-	name, nameErr := importName(rawName, namePos, req)
+// translateServer builds one record; position is its place in the paste (serverAt), namePos is where its name sits
+// and sc is its object. validate is NOT called here: the store calls it on every record it takes, and running it
+// twice would report the same problem in two voices.
+func translateServer(rawName string, position int, namePos []int, sc noteScope, obj map[string]json.RawMessage, raw json.RawMessage, req *importRequest) (*Server, error) {
+	where := serverAt(position)
+	name, nameErr := importName(rawName, where, namePos, req)
 	if nameErr != nil {
 		return nil, nameErr
 	}
 	sc.server = name
-	where := fmt.Sprintf("server %q: ", name)
 	if keyErr := classifyKeys(where, sc, obj, pasteServerKeys, pasteServerIgnored, req); keyErr != nil {
 		return nil, keyErr
 	}
@@ -319,7 +329,7 @@ func translateServer(rawName string, namePos []int, sc noteScope, obj map[string
 	}
 	var spec pasteServer
 	if decErr := json.Unmarshal(raw, &spec); decErr != nil {
-		return nil, fmt.Errorf("%s%w", where, decErr)
+		return nil, fmt.Errorf("%s%s", where, jsonfault.Reason(decErr))
 	}
 	transport, err := transportFor(&spec)
 	if err != nil {
@@ -459,12 +469,13 @@ func prewarmFor(spec *pasteServer, command string) bool {
 
 // importName maps a block key (or a single object's "name") onto a name the store will accept. An adjustment is
 // REPORTED rather than made silently: the name becomes the agent's tool prefix, so a user whose README said one thing
-// and whose tool list says another needs to be told. namePos is where the name sits in the paste.
-func importName(raw string, namePos []int, req *importRequest) (string, error) {
+// and whose tool list says another needs to be told. where names the server (serverAt); namePos is where the name
+// sits in the paste.
+func importName(raw, where string, namePos []int, req *importRequest) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	clean := sanitizeName(trimmed)
 	if clean == "" {
-		return "", fmt.Errorf("server %q: name needs at least one letter", trimmed)
+		return "", fmt.Errorf("%sname needs at least one letter", where)
 	}
 	if clean != trimmed {
 		req.notes = append(req.notes, importNote{
@@ -512,7 +523,7 @@ func classifyOAuthKeys(where string, oauthScope noteScope, raw json.RawMessage, 
 	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
-		return fmt.Errorf(`%s"oauth" must be a JSON object: %w`, where, err)
+		return fmt.Errorf(`%s"oauth" must be a JSON object`, where)
 	}
 	if _, ok := obj[pasteOAuthSecretKey]; ok {
 		return fmt.Errorf("%soauth: %q is not supported. %s", where, pasteOAuthSecretKey, confidentialClientRefusal)
@@ -540,8 +551,8 @@ func classifyKeys(where string, sc noteScope, obj map[string]json.RawMessage, co
 	if len(unknown) > 0 {
 		// Sorted so a block with several typos names the same one every time;
 		// a caller fixing them one at a time needs a stable answer.
-		slices.Sort(unknown)
-		return fmt.Errorf("%sunknown key %q%s", where, unknown[0],
+		slices.SortFunc(unknown, func(a, b string) int { return sc.order[a] - sc.order[b] })
+		return fmt.Errorf("%sunknown key at position %d%s", where, sc.order[unknown[0]]+1,
 			suggestKey(unknown[0], consumed, ignored))
 	}
 	return nil
@@ -599,19 +610,19 @@ func decodeOrderedPairs(field string, raw json.RawMessage) ([]keyPair, error) {
 	dec.UseNumber()
 	tok, err := dec.Token()
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", field, err)
+		return nil, fmt.Errorf("%s: %s", field, jsonfault.Reason(err))
 	}
 	if tok != json.Delim('{') {
 		return nil, fmt.Errorf("%s must be a JSON object of name/value pairs", field)
 	}
 	var out []keyPair
-	for dec.More() {
+	for n := 1; dec.More(); n++ {
 		if len(out) >= maxImportBlockKeys {
 			return nil, fmt.Errorf("%s: more than %d entries", field, maxImportBlockKeys)
 		}
 		keyTok, kErr := dec.Token()
 		if kErr != nil {
-			return nil, fmt.Errorf("%s: %w", field, kErr)
+			return nil, fmt.Errorf("%s: %s", field, jsonfault.Reason(kErr))
 		}
 		key, ok := keyTok.(string)
 		if !ok {
@@ -619,11 +630,11 @@ func decodeOrderedPairs(field string, raw json.RawMessage) ([]keyPair, error) {
 		}
 		var val any
 		if vErr := dec.Decode(&val); vErr != nil {
-			return nil, fmt.Errorf("%s[%q]: %w", field, key, vErr)
+			return nil, fmt.Errorf("%s entry %d: %s", field, n, jsonfault.Reason(vErr))
 		}
 		text, ok := scalarString(val)
 		if !ok {
-			return nil, fmt.Errorf("%s[%q]: value must be a string, number or boolean", field, key)
+			return nil, fmt.Errorf("%s entry %d: value must be a string, number or boolean", field, n)
 		}
 		out = append(out, keyPair{Name: key, Value: text})
 	}
@@ -652,4 +663,10 @@ func deref(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+// serverAt names a pasted server by its one-based position among its block's servers, never by its name: a paste is
+// untrusted text, and a name may be a token pasted in the wrong place.
+func serverAt(position int) string {
+	return fmt.Sprintf("server %d: ", position)
 }

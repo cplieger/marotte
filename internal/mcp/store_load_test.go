@@ -84,8 +84,9 @@ func TestLoad_OneUnreadableEntryAmongThreeLoadsTheOtherTwo(t *testing.T) {
 	if unreadable != 1 {
 		t.Errorf("unreadable = %d, want 1", unreadable)
 	}
-	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "position=2 name=bad") {
-		t.Errorf("no WARN naming the second entry, bad:\n%s", logs.String())
+	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "position=2") ||
+		strings.Contains(logs.String(), "name=bad") {
+		t.Errorf("no WARN naming the second entry by position only:\n%s", logs.String())
 	}
 	siblings := corruptSiblings(t, dir)
 	if len(siblings) != 1 {
@@ -245,7 +246,7 @@ func TestNames_AHeldNameIsRefused(t *testing.T) {
 			return err
 		}},
 		{name: "import", do: func(t *testing.T, s *Store) error {
-			_, err := s.importServers(t.Context(), &importRequest{servers: []*Server{stdio("bad", "new")}})
+			_, err := s.importServers(t.Context(), importOf(stdio("bad", "new")))
 			return err
 		}},
 	} {
@@ -282,7 +283,7 @@ func TestNames_AnOrphanKeyIsRefusedBeforeTheFirstReadableKASFile(t *testing.T) {
 			return err
 		}},
 		{name: "import", do: func(t *testing.T, s *Store) error {
-			_, err := s.importServers(t.Context(), &importRequest{servers: []*Server{{Name: "orphan", Transport: TransportStdio, Command: "new", Enabled: true}}})
+			_, err := s.importServers(t.Context(), importOf(&Server{Name: "orphan", Transport: TransportStdio, Command: "new", Enabled: true}))
 			return err
 		}},
 	} {

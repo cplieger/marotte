@@ -1,6 +1,7 @@
 package composition
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,13 +46,32 @@ func TestCheckDirWritable(t *testing.T) {
 	})
 
 	t.Run("file where a dir belongs returns error", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "not-a-dir")
+		path := filepath.Join(t.TempDir(), "not-a-dir-"+marker)
 		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := checkDirWritable(t.Context(), path, "TEST_DIR"); err == nil {
-			t.Error("checkDirWritable(regular file) = nil, want error")
+		err := checkDirWritable(t.Context(), path, "TEST_DIR")
+		if err == nil {
+			t.Fatal("checkDirWritable(regular file) = nil, want error")
 		}
+		assertValueFree(t, "error", err.Error(), "TEST_DIR: not a directory")
+	})
+
+	t.Run("a failed write probe names the variable, not the folder", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "ro-"+marker)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		probeWritable = func(ctx context.Context, d string, _ ...filesafe.WriteOption) (filesafe.ProbeResult, error) {
+			_, err := os.Open(filepath.Join(d, "probe"))
+			return filesafe.ProbeResult{Dir: d, Phase: filesafe.ProbePhaseCreate, Err: err}, nil
+		}
+		t.Cleanup(func() { probeWritable = filesafe.ProbeWritable })
+		err := checkDirWritable(t.Context(), dir, "TEST_DIR")
+		if err == nil {
+			t.Fatal("checkDirWritable() over a failed probe = nil, want error")
+		}
+		assertValueFree(t, "error", err.Error(), "TEST_DIR: not writable", "no such file or directory")
 	})
 }
 
@@ -128,7 +148,7 @@ func TestValidateConfig_RefusesAFolderTheSteeringDocsCannotCarry(t *testing.T) {
 				}
 			}
 			err := validateConfig(t.Context(), &Config{ConfigDir: tc.config, WorkDir: tc.work})
-			if err == nil || !strings.Contains(err.Error(), tc.env+"=") {
+			if err == nil || !strings.Contains(err.Error(), tc.env+":") {
 				t.Errorf("validateConfig = %v, want an error naming %s", err, tc.env)
 			}
 		})

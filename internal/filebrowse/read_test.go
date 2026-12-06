@@ -224,7 +224,7 @@ func TestReadRoutes_RefuseAnAncestorSwappedAfterThePolicyCheck(t *testing.T) {
 	for _, route := range []string{"/api/file", "/api/file/stat", "/api/file/download"} {
 		t.Run(strings.TrimPrefix(route, "/api/"), func(t *testing.T) {
 			dir := t.TempDir()
-			h, err := New(NewSensitive(dir), []string{dir})
+			h, err := New(NewSensitive(dir), testRoots(dir))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/userjson"
 )
 
@@ -95,11 +96,12 @@ func readServers(path string) (map[string]json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	body := userjson.Body(data)
 	var doc struct {
 		MCPServers map[string]map[string]json.RawMessage `json:"mcpServers"`
 	}
-	if err := json.Unmarshal(userjson.Body(data), &doc); err != nil {
-		return nil, fmt.Errorf("mcp.json: %w", err)
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, errors.New("mcp.json: " + jsonfault.Reason(err))
 	}
 	out := make(map[string]json.RawMessage, len(doc.MCPServers))
 	for server, entry := range doc.MCPServers {

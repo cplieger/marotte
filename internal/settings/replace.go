@@ -28,7 +28,7 @@ func (e refusedError) Unwrap() error      { return e.error }
 func CheckPatch(dirs AgentDirs, stored, patch map[string]json.RawMessage) error {
 	for _, check := range []func(map[string]json.RawMessage) error{
 		validateAgentIgnorePatch, validateCompactionPatch, validateAgentPatch, validateTriggerCapsPatch,
-		validateHistoryWindowPatch,
+		validateHistoryWindowPatch, validateRetentionPatch,
 	} {
 		if err := check(patch); err != nil {
 			return err
@@ -46,18 +46,16 @@ func validateAgentIgnorePatch(patch map[string]json.RawMessage) error {
 		return nil
 	}
 	var entries []string
-	if json.Unmarshal(raw, &entries) != nil {
+	if decodeInto(&entries, raw) != nil {
 		return fmt.Errorf("%s must be a list of ignore file names", KeyAgentIgnoreFiles)
 	}
-	seen := make(map[string]struct{}, len(entries))
-	for _, entry := range entries {
+	for i, entry := range entries {
 		if err := validAgentIgnoreEntry(entry); err != nil {
-			return err
+			return entryError(KeyAgentIgnoreFiles, i+1, err)
 		}
-		if _, dup := seen[entry]; dup {
-			return fmt.Errorf("%w %q: it is listed twice", errAgentIgnoreEntry, entry)
+		if first := slices.Index(entries[:i], entry); first >= 0 {
+			return entryError(KeyAgentIgnoreFiles, i+1, ignoreRefusal(fmt.Sprintf("it repeats entry %d", first+1)))
 		}
-		seen[entry] = struct{}{}
 	}
 	return nil
 }

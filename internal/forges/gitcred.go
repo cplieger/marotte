@@ -1,12 +1,12 @@
 package forges
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/forgeapi/v3/gitcred"
+	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/systembin"
 )
 
@@ -38,13 +39,11 @@ const (
 // 0, so git's later helpers and prompting still run. It returns the process
 // exit code.
 func RunCredentialHelper(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) int {
-	fs := flag.NewFlagSet(HelperCommand, flag.ContinueOnError)
-	fs.SetOutput(diag)
-	configDir := fs.String("config-dir", "", "the Marotte config directory holding the forge credential store")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	if *configDir == "" || fs.NArg() != 1 {
+	flags := flag.NewFlagSet(HelperCommand, flag.ContinueOnError)
+	// The flag package's own refusal quotes the unknown flag or the refused value.
+	flags.SetOutput(io.Discard)
+	configDir := flags.String("config-dir", "", "the Marotte config directory holding the forge credential store")
+	if err := flags.Parse(args); err != nil || *configDir == "" || flags.NArg() != 1 {
 		_, _ = fmt.Fprintf(diag, "usage: marotte %s --config-dir <dir> <get|store|erase>\n", HelperCommand)
 		return 2
 	}
@@ -56,22 +55,22 @@ func RunCredentialHelper(ctx context.Context, args []string, in io.Reader, out, 
 	}
 	keys, err := activeKeys(*configDir)
 	if err != nil {
-		_, _ = fmt.Fprintf(diag, "marotte git credential helper: the forge connection records %s cannot be read (%s), so no credential was handed to git\n",
-			filepath.Join(*configDir, connectionsFileName), oneLine(err.Error()))
+		_, _ = fmt.Fprintf(diag, "marotte git credential helper: the forge connection records file %s in the config directory cannot be read (%s), so no credential was handed to git\n",
+			connectionsFileName, recordsFault(err))
 		return 0
 	}
 	// The decline line already reaches diag; a logger on stderr would print it twice.
 	quiet := forgeapi.WithLogger(slog.New(slog.DiscardHandler))
 	store, err := creds.OpenFileStore(dir, quiet)
 	if err != nil {
-		_, _ = fmt.Fprintf(diag, "marotte git credential helper: the forge credential store %s cannot be used (%s), so no credential was handed to git\n",
-			dir, oneLine(err.Error()))
+		_, _ = fmt.Fprintf(diag, "marotte git credential helper: the forge credential store in the config directory cannot be used (%s), so no credential was handed to git\n",
+			storeFault(err))
 		return 0
 	}
 	ctx, cancel := context.WithTimeout(ctx, helperServeBudget)
 	defer cancel()
 	listed := func() ([]string, error) { return keys, nil }
-	if err := gitcred.NewFor(store, listed, quiet).Serve(ctx, fs.Arg(0), in, out, diag); err != nil {
+	if err := gitcred.NewFor(store, listed, quiet).Serve(ctx, flags.Arg(0), in, out, diag); err != nil {
 		_, _ = fmt.Fprintf(diag, "marotte git credential helper: %s\n", oneLine(err.Error()))
 		return 1
 	}
@@ -94,6 +93,37 @@ func activeKeys(configDir string) ([]string, error) {
 		}
 	}
 	return keys, nil
+}
+
+// recordsFault is why the records file could not be read, in marotte's words:
+// the read and decode errors carry the file's path or the stored text.
+func recordsFault(err error) string {
+	if d, ok := errors.AsType[recordsDecodeError](err); ok {
+		return d.reason
+	}
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return "permission denied"
+	case errors.Is(err, filesafe.ErrSymlinkTarget):
+		return "it is a symlink"
+	case errors.Is(err, filesafe.ErrNotRegular):
+		return "it is not a regular file"
+	case errors.Is(err, filesafe.ErrFileTooLarge):
+		return "it is too large"
+	}
+	return "the read failed"
+}
+
+// storeFault is why the credential store could not be opened, in marotte's
+// words: forgeapi's error names the store's path.
+func storeFault(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return "permission denied"
+	case errors.Is(err, fs.ErrNotExist):
+		return "its folder does not exist"
+	}
+	return "its folder must be a directory this process owns, at mode 0700"
 }
 
 func oneLine(s string) string {
@@ -289,13 +319,14 @@ func runGitConfig(ctx context.Context, args ...string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitConfigBudget)
 	defer cancel()
-	var stderr bytes.Buffer
 	//nolint:gosec,nolintlint // G702: argv[0] is an absolute path from a fixed system-directory set that reads no environment and the subcommand is always config --global; the key's origin is a validated scheme and host:port (connectionFields.record, validSpec) and every argv element reaches execve as a separate token with no shell, where git itself refuses a malformed key
 	cmd := exec.CommandContext(ctx, git, append([]string{"config", "--global"}, args...)...)
-	cmd.Stderr = &stderr
+	// git's stderr names the config file's path, which the operator's
+	// GIT_CONFIG_GLOBAL or HOME chose; the exit status alone is reported.
+	cmd.Stderr = io.Discard
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("git config %s: %w: %s", args[0], err, oneLine(strings.TrimSpace(stderr.String())))
+		return nil, fmt.Errorf("git config %s: %w", args[0], err)
 	}
 	return out, nil
 }

@@ -3,6 +3,7 @@ package marotte
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 )
 
 // RPCRequest is an outbound JSON-RPC 2.0 request sent to kiro-cli.
@@ -126,6 +127,15 @@ func ReplyUnread(err error) bool {
 func SessionRecordGone(err error, sessionID string) bool {
 	rpcErr, ok := errors.AsType[*RPCError](err)
 	return ok && rpcErr.Code == -32000 && rpcErr.Message == "Session '"+sessionID+"' not found"
+}
+
+// RefusalCause is err's text for a log line, with an ACP refusal reduced to its code: kiro-cli's message can quote
+// the model, effort or other value it refused.
+func RefusalCause(err error) string {
+	if rpcErr, ok := errors.AsType[*RPCError](err); ok {
+		return "ACP error " + strconv.Itoa(rpcErr.Code)
+	}
+	return err.Error()
 }
 
 // ErrBridgeNotStarted is the sentinel every write on an engine returns when there is no process to

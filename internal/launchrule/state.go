@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/marotte/internal/jsonfault"
 )
 
 // stateDirName holds one state file per rule, <rule id>.json, beside the definitions file.
@@ -214,14 +215,14 @@ func (s *Store) readState(r *Rule) *ruleState {
 func parseState(data []byte) (State, error) {
 	var st State
 	if err := json.Unmarshal(data, &st); err != nil {
-		return State{}, err
+		return State{}, errors.New(jsonfault.Reason(err))
 	}
 	for i, raw := range st.Queue {
 		var entry struct {
 			Key *string `json:"key"`
 		}
 		if json.Unmarshal(raw, &entry) != nil || entry.Key == nil {
-			return State{}, fmt.Errorf("queue entry %d has no string key", i)
+			return State{}, fmt.Errorf("queue entry %d has no string key", i+1)
 		}
 	}
 	return st, nil

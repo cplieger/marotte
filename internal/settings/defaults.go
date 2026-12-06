@@ -229,8 +229,8 @@ var KnownKeys = map[string]struct{}{
 	keyTriggerMaxLaunchesPerHour: {},
 }
 
-// WarnUnknownKeys logs a warning for each key in keys outside KnownKeys and returns them
-// sorted (nil when all are known). source identifies the call site.
+// WarnUnknownKeys logs one warning counting the keys in keys outside KnownKeys, never naming one (a key is the
+// writer's own text), and returns them in input order (nil when all are known). source identifies the call site.
 func WarnUnknownKeys(keys []string, source string) []string {
 	var unknown []string
 	for _, k := range keys {
@@ -241,7 +241,7 @@ func WarnUnknownKeys(keys []string, source string) []string {
 	if len(unknown) > 0 {
 		slog.Warn("settings: unknown keys in write",
 			"source", source,
-			"keys", unknown)
+			"unknown_count", len(unknown))
 	}
 	return unknown
 }

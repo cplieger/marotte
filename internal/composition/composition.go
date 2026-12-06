@@ -309,9 +309,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	configWatch := newConfigWatch(cfg.ConfigDir, h)
 	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome()}
 	fileOpts := append(ownedFileOptions(ownedFileDeps{Config: configWatch, Tools: tools, Dirs: agentDirs}),
-		filebrowse.WithLiveRoots(func(ctx context.Context) []string {
-			granted, _, _ := agentDirs.Granted(ctx)
-			return granted
+		filebrowse.WithLiveRoots(func(ctx context.Context) []filebrowse.Root {
+			return additionalDirRoots(agentDirs.Granted(ctx))
 		}),
 		filebrowse.WithChangeNotify(fileChange.changed),
 		filebrowse.WithOpenInEditor(h.Membership().EditorTabAt))
@@ -569,13 +568,19 @@ func chatRetention(ctx context.Context, configDir string) time.Duration {
 	if days <= 0 {
 		return 0
 	}
-	return time.Duration(days) * 24 * time.Hour
+	window, ok := settings.RetentionWindow(days)
+	if !ok {
+		slog.Error("chat retention: the stored day count is past the largest one; purged nothing this pass",
+			"key", settings.KeyChatRetentionDays, "max_days", settings.MaxChatRetentionDays)
+	}
+	return window
 }
 
 // runRetention resolves how the run purge and the run-log sweep treat finished runs: disabled for
-// keep-forever and for a config.json that cannot be read; a zero window purges an
-// unclaimed run once no tab shows it and leaves a chat's runs to the chat; N days ages out every
-// finished run N days after its last update. An absent key takes the default, as chatRetention does.
+// keep-forever, for a config.json that cannot be read and for a day count past
+// settings.MaxChatRetentionDays; a zero window purges an unclaimed run once no tab shows it and
+// leaves a chat's runs to the chat; N days ages out every finished run N days after its last update.
+// An absent key takes the default, as chatRetention does.
 func runRetention(ctx context.Context, configDir string) agent.RunRetention {
 	days, ok, err := settings.FieldStrict[int](ctx, configDir, settings.KeyChatRetentionDays)
 	if err != nil {
@@ -584,10 +589,11 @@ func runRetention(ctx context.Context, configDir string) agent.RunRetention {
 	if !ok {
 		days = settings.DefaultChatRetentionDays
 	}
-	if days < 0 {
+	window, ok := settings.RetentionWindow(days)
+	if !ok {
 		return agent.RunRetention{}
 	}
-	return agent.RunRetention{Window: time.Duration(days) * 24 * time.Hour, Enabled: true, ChatRuns: days > 0}
+	return agent.RunRetention{Window: window, Enabled: true, ChatRuns: days > 0}
 }
 
 // sweepStaleTemps removes orphan temps left by SIGKILL between CreateTemp and Rename, sparing
@@ -758,6 +764,8 @@ func wireToolsEngine(cfg *Config, h *agent.Runtime,
 	tools := newToolsSlot(filepath.Join(cfg.ConfigDir, toolsManifestName), func() (*toolbelt.Engine, error) {
 		return buildToolsEngine(cfg, h, githubToken)
 	})
+	toolsDir, _ := cfg.Tools.use()
+	tools.labels = folderLabels{{toolsDirVar, toolsDir}, {configDirVar, cfg.ConfigDir}}
 	if err := tools.start(); err != nil {
 		return nil, err
 	}
@@ -916,16 +924,15 @@ func warnIfGitHubRateLimited(j *toolbelt.Job) {
 
 // logRootIntegrityRefusal reports a refusal one line per offending path, then the consequence. It
 // does not touch /healthz: only the tools subsystem is off, and the Tools tab says why.
-func logRootIntegrityRefusal(err error) {
+func logRootIntegrityRefusal(err error, labels folderLabels) {
 	refusal, ok := errors.AsType[*toolbelt.RootIntegrityError](err)
 	if !ok {
-		// Sentinel-classified but not carrying the type: report it all rather than nothing.
-		slog.Error("tools engine disabled: a managed root failed the integrity check", "error", err)
+		slog.Error("tools engine disabled: a managed root failed the integrity check")
 		return
 	}
 	for _, f := range refusal.Findings {
 		slog.Error("tools: managed root is not fit to execute from",
-			"path", f.Path, "reason", f.Reason)
+			"path", labels.of(filepath.Clean(f.Path)), "reason", labels.replaceIn(f.Reason))
 	}
 	slog.Warn("tools engine disabled: marotte is running without the tools subsystem; "+
 		"Settings -> Tools says why",

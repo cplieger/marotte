@@ -337,6 +337,18 @@ func TestWarnUnknownKeys_LogsOnlyWhenUnknownPresent(t *testing.T) {
 			t.Errorf("did not warn for an unknown key; log=%q", buf.String())
 		}
 	})
+
+	// An unknown key is the writer's own text: the warning counts the keys and never names one.
+	t.Run("the_warning_counts_and_names_no_key", func(t *testing.T) {
+		buf := captureSlog(t)
+		WarnUnknownKeys([]string{KeyDebugLogs, "review-marker-a", "review-marker-b"}, "test-src")
+		if strings.Contains(buf.String(), "review") {
+			t.Errorf("the warning names an unknown key; log=%q", buf.String())
+		}
+		if !strings.Contains(buf.String(), "unknown_count=2") {
+			t.Errorf("the warning does not count the unknown keys; log=%q", buf.String())
+		}
+	})
 }
 
 // effectiveKeys is every key EffectiveSettings decodes, sorted.

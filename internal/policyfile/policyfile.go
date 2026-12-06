@@ -243,7 +243,7 @@ func parse(data []byte, name string) (doc *yaml.Node, f *File, err error) {
 	}
 	doc = &yaml.Node{}
 	if err := yaml.Unmarshal(data, doc); err != nil {
-		return nil, nil, fmt.Errorf("parse %s: %w", name, err)
+		return nil, nil, fmt.Errorf("parse %s: %s", name, yamlReason(err))
 	}
 	f = &File{}
 	if doc.Kind == yaml.DocumentNode {
@@ -251,7 +251,7 @@ func parse(data []byte, name string) (doc *yaml.Node, f *File, err error) {
 			return nil, nil, fmt.Errorf("parse %s: %w", name, errNotAMapping)
 		}
 		if err := doc.Decode(f); err != nil {
-			return nil, nil, fmt.Errorf("parse %s: %w", name, err)
+			return nil, nil, fmt.Errorf("parse %s: %s", name, yamlReason(err))
 		}
 	}
 	if f.Rules == nil {
@@ -488,7 +488,7 @@ func aliasesHold(doc *yaml.Node) error {
 	walk = func(n *yaml.Node) error {
 		if n.Kind == yaml.AliasNode {
 			if latest[n.Value] != n.Alias {
-				return fmt.Errorf("the alias *%s would point at another value", n.Value)
+				return fmt.Errorf("the alias on line %d would point at another value", n.Line)
 			}
 			return nil
 		}
@@ -735,4 +735,16 @@ func (f *File) ReplaceEffect(old *Rule, effect string) bool {
 	}
 	f.Rules[idx].Effect = effect
 	return true
+}
+
+// yamlReason is why go-yaml refused a document, by its source location: go-yaml's own text quotes the offending
+// scalar or alias name, and a policy file is the operator's.
+func yamlReason(err error) string {
+	if many, ok := errors.AsType[*yaml.LoadErrors](err); ok && len(many.Errors) > 0 {
+		return fmt.Sprintf("line %d: a value has the wrong type", many.Errors[0].Mark.Line)
+	}
+	if one, ok := errors.AsType[*yaml.LoadError](err); ok {
+		return fmt.Sprintf("line %d, column %d: the YAML does not parse", one.Mark.Line, one.Mark.Column)
+	}
+	return "the YAML does not parse"
 }

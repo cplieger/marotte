@@ -170,6 +170,8 @@ func TestCloseTurn_AnAskServedAfterTheTurnsRefusalLeavesItTheOutage(t *testing.T
 		if rerr := s.ask(t); rerr == nil {
 			t.Fatal("Setup: the turn's ask was answered during the outage")
 		}
+		// A renewal still running against the failing provider would answer the reprobe below; let it finish first.
+		synctest.Wait()
 		s.b.set(false, false, nil)
 		if a := s.vault.Reprobe(t.Context(), gateBackendID); a != signin.Answerable {
 			t.Fatalf("Setup: answerability after the reprobe = %v, want answerable", a)

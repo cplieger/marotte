@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
 	"sync"
 	"sync/atomic"
@@ -140,11 +141,15 @@ type Engine struct {
 	envAllow map[string]struct{}
 	// done closes once the engine has ended: lanes closed, pending failed, process reaped. stopping closes at the
 	// first teardown; exited closes when the exit path finished.
-	done        chan struct{}
-	stopping    chan struct{}
-	exited      chan struct{}
-	onExit      func(ExitInfo)
-	sidecarExit string
+	done     chan struct{}
+	stopping chan struct{}
+	exited   chan struct{}
+	onExit   func(ExitInfo)
+	// stderrPipe is the read end of kiro-cli's stderr, which marotte owns through the final drain. Guarded by mu.
+	stderrPipe *os.File
+	// stderrRedactor is set before forwardStderr starts and read only by it.
+	stderrRedactor *operandRedactor
+	sidecarExit    string
 	// exitReason is the first engine-scoped evidence recorded. Guarded by mu.
 	exitReason exitReason
 	workDir    string
@@ -161,6 +166,7 @@ type Engine struct {
 	// engineGroups are the process groups below kiro-cli's own (noteEngineGroups). Guarded by mu.
 	engineGroups []procgroup.Group
 	spawn        kascap.EngineSpawn
+	earlyStderr  earlyStderr
 	// startTerminalTimeoutMs: see startIgnoreFiles.
 	startTerminalTimeoutMs int
 	nextID                 atomic.Int64
@@ -171,8 +177,10 @@ type Engine struct {
 	rssPeakMiB   int
 	heapLimitMiB int
 	// sidecarSignal is ExitInfo.SidecarSignal. Guarded by mu.
-	sidecarSignal       syscall.Signal
-	generation          uint64
+	sidecarSignal syscall.Signal
+	generation    uint64
+	// initializeID is the id of the initialize request, whose reply ends the stderr hold.
+	initializeID        atomic.Int64
 	stopOnce            sync.Once
 	exitOnce            sync.Once
 	lanesMu             sync.Mutex
@@ -405,6 +413,8 @@ func decodeKASLogging(result json.RawMessage) kasLogging {
 	return envelope.AgentCapabilities.Meta.Kiro.Logging
 }
 
+const initializeRefusedMsg = "kiro-cli refused initialize; its message is not shown, check MAROTTE_KIRO_ACP_ARGS and NODE_OPTIONS"
+
 func (e *Engine) initialize(ctx context.Context) error {
 	initStart := time.Now()
 	// Declared in internal/kascap. This is the connection door; the session door is built from the same table.
@@ -437,6 +447,10 @@ func (e *Engine) initialize(ctx context.Context) error {
 			"name": kascap.ClientName, "title": kascap.ClientTitle, "version": version.Build,
 		},
 	})
+	if rpcErr, ok := errors.AsType[*marotte.RPCError](err); ok && rpcErr != undecodedResp.Error {
+		// kiro-cli's message can quote an operand of MAROTTE_KIRO_ACP_ARGS or NODE_OPTIONS.
+		return fmt.Errorf("initialize: ACP error %d: %w", rpcErr.Code, &marotte.RPCError{Code: rpcErr.Code, Message: initializeRefusedMsg})
+	}
 	if err != nil {
 		return fmt.Errorf("initialize: %w", err)
 	}

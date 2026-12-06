@@ -1,7 +1,6 @@
 package powers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,17 +13,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/procgroup"
+	"github.com/cplieger/marotte/internal/procout"
 )
 
-const (
-	// cliTimeout bounds one `kiro-cli powers` run; a measured install took 4 s.
-	cliTimeout = 3 * time.Minute
-	// maxCLIOutput bounds what is kept of a run's output for its error message.
-	maxCLIOutput = 64 << 10
-)
+// cliTimeout bounds one `kiro-cli powers` run; a measured install took 4 s.
+const cliTimeout = 3 * time.Minute
 
 // ErrUnknownPower is an install of a name the catalogue does not carry.
 var ErrUnknownPower = errors.New("no such power in the catalogue")
@@ -37,13 +32,16 @@ var ErrPolicyUnknown = errors.New("powers: the administrator rules are not known
 // stands when the install takes the Manager's write lock.
 var ErrPowersLocked = errors.New("powers: an administrator lock forbids installing powers")
 
-// CLIError is a `kiro-cli powers` run that exited non-zero. Message is the
-// run's last output line, sanitized for display.
+// CLIError is a `kiro-cli powers` run that exited non-zero. It carries the verb and exit code,
+// never the run's output, which can quote an inherited option kiro-cli refuses.
 type CLIError struct {
-	Message string
+	Verb     string
+	ExitCode int
 }
 
-func (e *CLIError) Error() string { return "kiro-cli powers: " + e.Message }
+func (e *CLIError) Error() string {
+	return fmt.Sprintf("kiro-cli powers %s: exit code %d", e.Verb, e.ExitCode)
+}
 
 // RenderError is an install or removal kiro-cli completed whose legacy block
 // could not be rewritten: the change on disk stands, its MCP servers do not.
@@ -237,40 +235,19 @@ func (m *Manager) run(ctx context.Context, verb, name string) error {
 	kirorelease.SetCommandEnv(cmd, append(os.Environ(), m.env()...))
 	// kiro-cli runs a tree (tar among it), so a cancel kills the whole session.
 	procgroup.OwnSession(cmd, 5*time.Second)
-	var out cappedBuffer
+	var out procout.Counter
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
 		if cctx.Err() != nil {
 			return fmt.Errorf("kiro-cli powers %s: %w", verb, cctx.Err())
 		}
-		if _, ok := errors.AsType[*exec.ExitError](err); ok {
-			return &CLIError{Message: lastLine(out.String())}
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			slog.Warn("powers: kiro-cli run failed", "verb", verb, "power", name,
+				"exit_code", exitErr.ExitCode(), "output_bytes", out.N())
+			return &CLIError{Verb: verb, ExitCode: exitErr.ExitCode()}
 		}
 		return fmt.Errorf("kiro-cli powers %s: %w", verb, err)
 	}
 	slog.Info("powers: kiro-cli run finished", "verb", verb, "power", name)
 	return nil
-}
-
-// cappedBuffer keeps the LAST maxCLIOutput bytes, where a failing run's reason is.
-type cappedBuffer struct{ b bytes.Buffer }
-
-func (c *cappedBuffer) Write(p []byte) (int, error) {
-	n := len(p)
-	c.b.Write(p)
-	if over := c.b.Len() - maxCLIOutput; over > 0 {
-		c.b.Next(over)
-	}
-	return n, nil
-}
-
-func (c *cappedBuffer) String() string { return c.b.String() }
-
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	line := strings.TrimSpace(lines[len(lines)-1])
-	if line == "" {
-		return "the command failed with no output"
-	}
-	return textsafe.SanitizeSingleLineBounded(line, maxFieldBytes)
 }

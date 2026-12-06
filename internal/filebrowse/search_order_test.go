@@ -212,7 +212,7 @@ func TestNameSearch_FanOutKeepsALaterMountsShallowMatches(t *testing.T) {
 	}
 	bigSibling(t, first, 200)
 	secretTree(t, second)
-	h, err := New(Sensitive{}, []string{first, second})
+	h, err := New(Sensitive{}, testRoots(first, second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,7 +467,7 @@ func TestEnterIgnore_AFailedRuleFileLookupIsLogged(t *testing.T) {
 func TestNameSearch_ACutListingKeepsItsOwnIgnoreRules(t *testing.T) {
 	const needles = 50
 	dir := needleRepo(t, needles)
-	h, err := New(Sensitive{}, []string{dir})
+	h, err := New(Sensitive{}, testRoots(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -506,7 +506,7 @@ func (v *leaveHook) leave(d *walkDir) {
 // without a reopen or a log line: a vanished subtree is no hole in the answer.
 func TestNameSearch_ADirectoryThatVanishedSkipsItsQueuedChildrenQuietly(t *testing.T) {
 	dir := t.TempDir()
-	h, err := New(Sensitive{}, []string{dir})
+	h, err := New(Sensitive{}, testRoots(dir))
 	if err != nil {
 		t.Fatal(err)
 	}

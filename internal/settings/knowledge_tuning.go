@@ -46,13 +46,16 @@ func validKnowledgeChunking(c marotte.KnowledgeChunking) bool {
 }
 
 // ValidKnowledgePatterns reports whether every entry is a non-empty glob with no surrounding whitespace.
-func ValidKnowledgePatterns(patterns []string) bool {
-	for _, p := range patterns {
+func ValidKnowledgePatterns(patterns []string) bool { return badKnowledgePattern(patterns) == 0 }
+
+// badKnowledgePattern answers the one-based position of the first empty or padded entry, 0 when there is none.
+func badKnowledgePattern(patterns []string) int {
+	for i, p := range patterns {
 		if p == "" || strings.TrimSpace(p) != p {
-			return false
+			return i + 1
 		}
 	}
-	return true
+	return 0
 }
 
 // decodeKnowledgeChunking is decodeChecked for knowledge_chunking, refusing an object missing either member, so a
@@ -111,8 +114,11 @@ var knowledgePatchChecks = map[string]func(json.RawMessage) error{
 
 func checkKnowledgePatterns(key string, raw json.RawMessage) error {
 	var v []string
-	if decodeChecked(&v, raw, key, ValidKnowledgePatterns) != nil {
-		return fmt.Errorf("%s must be a list of patterns, none empty or with surrounding spaces", key)
+	if decodeInto(&v, raw) != nil {
+		return fmt.Errorf("%s must be a list of patterns", key)
+	}
+	if i := badKnowledgePattern(v); i > 0 {
+		return fmt.Errorf("%s entry %d is empty or has surrounding spaces", key, i)
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package composition
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,11 +104,31 @@ func startKiroCLI(ctx context.Context, cfg *Config) kiroRuntime {
 	mgr, err := pin.New(kiroInstallConfig(cfg, toolsDir))
 	if err != nil {
 		slog.Error("kiro-cli install manager could not be built from the exported pins; no version can be installed, so chats stay unavailable",
-			"error", err,
-			"hint", "this is an image defect: check the KIRO_CLI_VERSION / KIRO_CLI_SHA256 / KIRO_CLI_SHA256_ARM64 literals in entrypoint.sh")
+			"error", pinRefusal(err),
+			"hint", "in the image this is a defect: check the KIRO_CLI_VERSION / KIRO_CLI_SHA256 / KIRO_CLI_SHA256_ARM64 literals in entrypoint.sh")
 		return unavailableKiroRuntime()
 	}
 	return managedKiroRuntime(ctx, mgr)
+}
+
+// pinRefusal names the variable pin.New refused and why, without its value: started outside entrypoint.sh the pins
+// are operator input, and pin's refusals quote the version and the root. A digest refusal's cause is value-free (a
+// length or a character class).
+func pinRefusal(err error) string {
+	msg := err.Error()
+	switch {
+	case strings.HasPrefix(msg, "pin: Version "), strings.HasPrefix(msg, "pin: URLTemplate resolves"):
+		return "KIRO_CLI_VERSION is not a version: use letters, digits and .-+_, with no leading dot or \"..\""
+	case strings.HasPrefix(msg, "pin: amd64 digest: "):
+		return "KIRO_CLI_SHA256: " + strings.TrimPrefix(msg, "pin: amd64 digest: ")
+	case strings.HasPrefix(msg, "pin: arm64 digest: "):
+		return "KIRO_CLI_SHA256_ARM64: " + strings.TrimPrefix(msg, "pin: arm64 digest: ")
+	case strings.HasPrefix(msg, "pin: unsupported architecture"):
+		return "this architecture has no published kiro-cli archive or pinned digest"
+	case strings.HasPrefix(msg, "pin: Root "):
+		return "the tools folder is not an absolute path without \"..\""
+	}
+	return "the kiro-cli install profile is invalid"
 }
 
 func managedKiroRuntime(ctx context.Context, mgr *pin.Manager) kiroRuntime {

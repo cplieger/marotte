@@ -141,7 +141,7 @@ func guardOriginChange(in, existing *Server) error {
 	if !changesOrigin(existing.URL, in.URL) {
 		return nil
 	}
-	for _, kv := range in.Headers {
+	for i, kv := range in.Headers {
 		if kv.Value != secretMask {
 			continue
 		}
@@ -151,8 +151,8 @@ func guardOriginChange(in, existing *Server) error {
 			return p.Name == kv.Name && p.Value != ""
 		}); idx >= 0 {
 			return fmt.Errorf(
-				"url points at a new origin, so the stored %q header was not carried over: re-enter its value for %s",
-				kv.Name, originLabel(in.URL),
+				"url points at a new origin, so the stored value of header %d was not carried over: re-enter it",
+				i+1,
 			)
 		}
 	}

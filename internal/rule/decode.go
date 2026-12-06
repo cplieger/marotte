@@ -4,17 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"reflect"
-	"slices"
 	"strings"
 )
 
 // serverFields are written only by the server, so a client body naming one is refused with its own sentence.
 var serverFields = map[string]bool{"id": true, "status": true, "hook_id": true, "secret": true, "digest": true, "rotated_at": true}
 
-// Decode reads a client's rule spec, refusing every unknown, server-held and mistyped field at its own path, all
-// at once. A spec it answers with no error still needs Validate.
+// Decode reads a client's rule spec, refusing every server-held and mistyped field at its own path and every
+// unknown one at its object's path by position, all at once. A spec it answers with no error still needs Validate.
 func Decode(data []byte) (Spec, []FieldError) {
 	var errs errList
 	if !json.Valid(data) {
@@ -73,13 +71,14 @@ func checkObject(raw json.RawMessage, typ reflect.Type, path string, add addFunc
 			order = append(order, name)
 		}
 	}
-	for _, k := range slices.Sorted(maps.Keys(obj)) {
+	// An unknown member is the client's own text, so it is named by its position in the object, never by its key.
+	for i, k := range memberKeys(raw) {
 		switch {
 		case names[k] != nil:
 		case serverFields[k]:
 			add(joinPath(path, k), "The server writes this field")
 		default:
-			add(joinPath(path, k), "This field is not part of a rule")
+			add(path, fmt.Sprintf("Field %d of this object is not part of a rule", i+1))
 		}
 	}
 	for _, name := range order {
@@ -87,6 +86,28 @@ func checkObject(raw json.RawMessage, typ reflect.Type, path string, add addFunc
 			checkShape(v, names[name], joinPath(path, name), add)
 		}
 	}
+}
+
+// memberKeys lists raw's member keys in source order, one entry per member; raw is a valid JSON object.
+func memberKeys(raw json.RawMessage) []string {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := dec.Token(); err != nil {
+		return nil
+	}
+	var keys []string
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return keys
+		}
+		key, _ := tok.(string)
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return keys
+		}
+		keys = append(keys, key)
+	}
+	return keys
 }
 
 func joinPath(path, key string) string {

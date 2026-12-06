@@ -79,7 +79,7 @@ func (s *Server) handleProfileSelect(w http.ResponseWriter, r *http.Request) {
 	}
 	profile, ok := policyfile.ProfileFor(body.Profile)
 	if !ok {
-		httpreply.BadRequest(w, "unknown security profile: "+body.Profile)
+		httpreply.BadRequest(w, "unknown security profile")
 		return
 	}
 	if body.Seed && profile.ID != policyfile.ProfileCustom {

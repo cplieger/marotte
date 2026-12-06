@@ -82,7 +82,7 @@ func TestProcessEnv_TheSettingNamesTheLauncher(t *testing.T) {
 	t.Run("on", func(t *testing.T) {
 		e := kasNodeEngine(t, cli, true)
 		e.heapMiB = 4096
-		env := e.processEnv()
+		env, _ := e.processEnv()
 		want := []string{kasnode.NodePathVar + "=" + fakeLauncher, kasnode.LaunchVar + "=" + node}
 		if got := launcherEnv(env); !slices.Equal(got, want) {
 			t.Errorf("launcher variables = %q, want %q", got, want)
@@ -108,7 +108,7 @@ func TestProcessEnv_TheSettingNamesTheLauncher(t *testing.T) {
 		t.Setenv(kasnode.LaunchVar, "/inherited/node")
 		e := kasNodeEngine(t, cli, false)
 		e.heapMiB = 4096
-		env := e.processEnv()
+		env, _ := e.processEnv()
 		if got := launcherEnv(env); len(got) != 0 {
 			t.Errorf("launcher variables = %q, want none: off is kiro-cli's stock launch", got)
 		}
@@ -123,7 +123,7 @@ func TestProcessEnv_TheSettingNamesTheLauncher(t *testing.T) {
 	t.Run("on with no heap limit", func(t *testing.T) {
 		t.Setenv(kasnode.HeapLimitVar, "2048")
 		e := kasNodeEngine(t, cli, true)
-		env := e.processEnv()
+		env, _ := e.processEnv()
 		if v, ok := envValue(env, kasnode.HeapLimitVar); ok {
 			t.Errorf("%s = %q, want unset with no limit configured", kasnode.HeapLimitVar, v)
 		}
@@ -143,7 +143,7 @@ func TestProcessEnv_AnInheritedHeapPercentageKeepsTheLimitInNodeOptions(t *testi
 	t.Setenv(nodeOptionsVar, "--max-old-space-size-percentage=50 --trace-warnings")
 	e := kasNodeEngine(t, cli, true)
 	e.heapMiB = 4096
-	env := e.processEnv()
+	env, _ := e.processEnv()
 	if opts, _ := envValue(env, nodeOptionsVar); opts != "--trace-warnings --max-old-space-size=4096" {
 		t.Errorf("NODE_OPTIONS = %q, want the percentage replaced by the limit", opts)
 	}
@@ -189,7 +189,7 @@ func TestProcessEnv_TheLauncherRunsTheRuntimeDirNode(t *testing.T) {
 		logs := capture.Default(t)
 		e := kasNodeEngine(t, cli, true)
 		want := []string{kasnode.NodePathVar + "=" + fakeLauncher, kasnode.LaunchVar + "=" + node}
-		if got := launcherEnv(e.processEnv()); !slices.Equal(got, want) {
+		if got := launcherEnv(mustProcessEnv(t, e)); !slices.Equal(got, want) {
 			t.Errorf("launcher variables = %q, want %q", got, want)
 		}
 		if n := logs.CountLevel(slog.LevelWarn, "high throughput"); n != 0 {
@@ -201,7 +201,7 @@ func TestProcessEnv_TheLauncherRunsTheRuntimeDirNode(t *testing.T) {
 		runtimeDirFixture(t, dataNode, false)
 		logs := capture.Default(t)
 		e := kasNodeEngine(t, cli, true)
-		if got := launcherEnv(e.processEnv()); len(got) != 0 {
+		if got := launcherEnv(mustProcessEnv(t, e)); len(got) != 0 {
 			t.Errorf("launcher variables = %q, want none before the entry is complete", got)
 		}
 		if !logs.AttrContains("starting without the high throughput optimizations", "reason", "has not extracted its node yet") {
@@ -219,7 +219,7 @@ func TestProcessEnv_TheLauncherRunsTheRuntimeDirNode(t *testing.T) {
 		cliNodeHashes.Unlock()
 		logs := capture.Default(t)
 		e := kasNodeEngine(t, cli, true)
-		if got := launcherEnv(e.processEnv()); len(got) != 0 {
+		if got := launcherEnv(mustProcessEnv(t, e)); len(got) != 0 {
 			t.Errorf("launcher variables = %q, want none for a node this kiro-cli does not bundle", got)
 		}
 		if !logs.AttrContains("starting without the high throughput optimizations", "reason", "is not the node this kiro-cli bundles") {
@@ -239,6 +239,7 @@ func TestProcessEnv_AFailedCheckStartsTheStockEngine(t *testing.T) {
 		version string
 		mutate  func(t *testing.T, cli, node string)
 		reason  []string
+		forbid  []string
 	}{
 		{
 			name: "another node version", version: "v24.11.0",
@@ -251,7 +252,8 @@ func TestProcessEnv_AFailedCheckStartsTheStockEngine(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			reason: []string{"is not the node this kiro-cli bundles", "node.sha256 " + strings.Repeat("0", 64)},
+			reason: []string{"is not the node this kiro-cli bundles", "node.sha256"},
+			forbid: []string{strings.Repeat("0", 64), "/node"},
 		},
 		{
 			name: "no node extracted yet", version: kasnode.ValidatedNodeVersion,
@@ -273,8 +275,9 @@ func TestProcessEnv_AFailedCheckStartsTheStockEngine(t *testing.T) {
 		},
 		{
 			name: "an operator's own KIRO_KAS_NODE_PATH", version: kasnode.ValidatedNodeVersion,
-			mutate: func(t *testing.T, _, _ string) { t.Setenv(kasnode.NodePathVar, "/opt/node") },
-			reason: []string{kasnode.NodePathVar, "/opt/node"},
+			mutate: func(t *testing.T, _, _ string) { t.Setenv(kasnode.NodePathVar, "/opt/s3cr3t-node") },
+			reason: []string{kasnode.NodePathVar, "is already set"},
+			forbid: []string{"s3cr3t"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -284,7 +287,7 @@ func TestProcessEnv_AFailedCheckStartsTheStockEngine(t *testing.T) {
 			}
 			logs := capture.Default(t)
 			e := kasNodeEngine(t, cli, true)
-			env := e.processEnv()
+			env, _ := e.processEnv()
 			if v, ok := envValue(env, kasnode.LaunchVar); ok {
 				t.Errorf("%s = %q, want unset: the check failed", kasnode.LaunchVar, v)
 			}
@@ -300,6 +303,12 @@ func TestProcessEnv_AFailedCheckStartsTheStockEngine(t *testing.T) {
 			for _, sub := range tc.reason {
 				if !logs.AttrContains("starting without the high throughput optimizations", "reason", sub) {
 					t.Errorf("the warning's reason does not name %q", sub)
+				}
+			}
+			reason, _ := logs.AttrValue("starting without the high throughput optimizations", "reason")
+			for _, sub := range tc.forbid {
+				if strings.Contains(reason, sub) {
+					t.Errorf("the warning's reason %q quotes %q", reason, sub)
 				}
 			}
 		})
