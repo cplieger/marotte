@@ -28,8 +28,14 @@ import {
   get,
   getSessions,
   bumpMessages,
+  clearEntrySignals,
   upsertHeader,
   republishWindowToolCalls,
+  foldHeldProgress,
+  dropHeldProgress,
+  noteEntryInput,
+  noteTurnInputs,
+  settleToolResult,
   markWindowStale,
   setTurnOpen,
   thinkingOlderThan,
@@ -155,9 +161,9 @@ interface PageTurns {
   turns: Map<string, TurnState>;
   /** The page's turn ids in FILE order, which is the order the transcript renders. */
   order: string[];
-  /** Turn id to the highest `seq` held before the gap, or undefined for a turn with no
-   *  `turn_open`, which asks for the whole turn. */
-  holes: Map<string, number | undefined>;
+  /** Turn id to the highest `seq` the walk refused for it, `Infinity` for an open tail of a turn
+   *  it did not open (no `seq` says what that tail needs). */
+  holes: Map<string, number>;
 }
 
 /** Build the turn map by walking the page's entries in FILE order: a `turn_open` opens a
@@ -167,7 +173,7 @@ interface PageTurns {
 function buildPageTurns(entries: readonly Entry[], open: readonly OpenEntry[]): PageTurns {
   const turns = new Map<string, TurnState>();
   const order: string[] = [];
-  const holes = new Map<string, number | undefined>();
+  const holes = new Map<string, number>();
   for (const e of entries) {
     if (e.kind === "turn_open") {
       if (!turns.has(e.turn)) {
@@ -177,16 +183,8 @@ function buildPageTurns(entries: readonly Entry[], open: readonly OpenEntry[]): 
       continue;
     }
     const state = turns.get(e.turn);
-    if (state === undefined) {
-      holes.set(e.turn, undefined);
-      continue;
-    }
-    if (e.seq !== state.entries.length) {
-      // The FIRST gap's watermark, kept: a later entry of the same turn sits past it, so its index
-      // would ask the repair for less than the turn is actually missing.
-      if (!holes.has(e.turn)) {
-        holes.set(e.turn, state.entries.length - 1);
-      }
+    if (state?.entries.length !== e.seq) {
+      holes.set(e.turn, Math.max(holes.get(e.turn) ?? -1, e.seq));
       continue;
     }
     state.entries.push(e);
@@ -203,13 +201,13 @@ function buildPageTurns(entries: readonly Entry[], open: readonly OpenEntry[]): 
  *  the dropped-`turn_open` hole again. */
 function seatOpenEntries(
   turns: Map<string, TurnState>,
-  holes: Map<string, number | undefined>,
+  holes: Map<string, number>,
   open: readonly OpenEntry[],
 ): void {
   for (const o of open) {
     const state = turns.get(o.turn);
     if (state === undefined) {
-      holes.set(o.turn, undefined);
+      holes.set(o.turn, Infinity);
       continue;
     }
     const lane = o.lane ?? "";
@@ -239,7 +237,8 @@ function mergeTurn(page: TurnState, held: TurnState): TurnState {
  *  window's LEFT EDGE, which decides whose `has_more` is the answer. A newest page keeps the
  *  resident turns older than its own oldest — pages already fetched that the answer says nothing
  *  about — anchored on that turn id rather than on a count, so no overlap replaces. It also keeps
- *  every turn seated during the flight that it does not carry: those opened after the read. */
+ *  every turn seated during the flight that it does not carry: those opened after the read. The
+ *  held turns it drops lose their signals and input records with them. */
 function applyPage(
   session: Session,
   page: PageTurns,
@@ -285,6 +284,8 @@ function applyPage(
       turns.set(id, state);
     }
   }
+  const dropped = new Map([...held].filter(([id]) => !turns.has(id)));
+  clearEntrySignals(session.id, dropped);
   session.turns = turns;
   session.turn_order = [...kept, ...page.order, ...arrived].filter((id) => turns.has(id));
   settleWorkflowMessages(turnsInOrder(session.turn_order, turns));
@@ -827,9 +828,20 @@ async function fetchPage(
       noteTurnActivity(chatID);
     }
     // A card already on screen has one refresh channel, the per-call signal, and the repaint below
-    // writes none — so the page's own tool calls go through that channel. Only the turns the PAGE
-    // landed: a prepended older page mounts its cards fresh.
+    // writes none, so the page's tool calls go through it (`republishWindowToolCalls` owns which).
+    // Only the turns the PAGE landed: a prepended older page mounts its cards fresh.
     republishWindowToolCalls(chatID, page.order);
+  } else {
+    // Before any later frame lands: a prepended turn can seat a call whose frames are held, and
+    // folding them after a newer frame would put that call's output out of order.
+    for (const turnID of page.order) {
+      const state = page.turns.get(turnID);
+      // Only a turn this page seated: a held one keeps what its own reads noted.
+      if (state !== undefined && session.turns.get(turnID) === state) {
+        noteTurnInputs(chatID, state);
+      }
+      foldHeldProgress(chatID, turnID);
+    }
   }
   // Before the read below, so it sees the server's own count. The header is as old as the page, so
   // it never lowers the count below a turn a frame seated during the flight.
@@ -856,13 +868,25 @@ async function fetchPage(
     // The server's liveness statement, newest page ONLY, for the draft's reason.
     setTurnOpen(chatID, d.live, d.live_rev, gap);
   }
-  // Every gap the walk found is MARKED and then asks for the range read for that turn alone, BEFORE
-  // the repaint: the store's own order, so the window is stale in the same pass that renders what
-  // did arrive.
-  if (page.holes.size > 0) {
+  // Every gap the merged window still has is MARKED and then asks for the range read for that turn
+  // alone, from the turn's held end, BEFORE the repaint: the store's own order, so the window is
+  // stale in the same pass that renders what did arrive. A gap live appends filled during the
+  // flight asks nothing.
+  const gaps = [...page.holes].filter(
+    ([turnID, refused]) => (session.turns.get(turnID)?.entries.length ?? 0) <= refused,
+  );
+  if (gaps.length > 0) {
     markWindowStale(chatID);
-    for (const [turnID, afterSeq] of page.holes) {
-      requestTurnRange(chatID, turnID, afterSeq);
+    for (const [turnID, refused] of gaps) {
+      const held = session.turns.get(turnID)?.entries.length ?? 0;
+      // The refused seq rides as `need`, so a repair already out asks again for what its answer
+      // misses; an open tail's turn (Infinity) has no seq to ask for.
+      requestTurnRange(
+        chatID,
+        turnID,
+        held === 0 ? undefined : held - 1,
+        Number.isFinite(refused) ? refused : undefined,
+      );
     }
   }
   // `load`, not `shape`: both branches above REPLACED or EXTENDED the window with the server's own
@@ -962,11 +986,18 @@ function snapshotRunningTurn(session: Session): string {
   return "";
 }
 
-/** The repair reads in flight, one per `(chat, turn)`: a burst of holes on one turn asks once,
- *  because the answer covers every gap that arrived while it was out. */
+/** The repair reads in flight, one per `(chat, turn)`: a burst of holes on one turn asks once.
+ *  `need` is the highest `seq` a hole refused while the read was out, which its answer, sampled
+ *  earlier, may not reach: the seat asks past its end for it before the window returns to `loaded`. */
 const turnRepairs = new Map<
   string,
-  { chatID: string; turnID: string; afterSeq: number | undefined; controller: AbortController }
+  {
+    chatID: string;
+    turnID: string;
+    afterSeq: number | undefined;
+    controller: AbortController;
+    need: number;
+  }
 >();
 
 registerCleanup(() => {
@@ -979,8 +1010,13 @@ registerCleanup(() => {
 /** Read one turn's entries past `afterSeq` plus its open tails, and apply them. The ONE repair
  *  for every gap: a `seq` hole, a delta or seal whose count does not match, a `live_turn` digest
  *  mismatch, or a frame naming an unknown turn. */
-export function requestTurnRange(chatID: string, turnID: string, afterSeq?: number): void {
-  void runTurnRange(chatID, turnID, afterSeq);
+export function requestTurnRange(
+  chatID: string,
+  turnID: string,
+  afterSeq?: number,
+  need?: number,
+): void {
+  void runTurnRange(chatID, turnID, afterSeq, need);
 }
 
 /** Abort every read a revert could be answered with. Every range read of the chat, because
@@ -1013,13 +1049,24 @@ export function abortReadsForRevert(chatID: string, turnIDs: readonly string[]):
   }
 }
 
-async function runTurnRange(chatID: string, turnID: string, afterSeq?: number): Promise<void> {
+async function runTurnRange(
+  chatID: string,
+  turnID: string,
+  afterSeq?: number,
+  need?: number,
+): Promise<void> {
   const key = join(chatID, turnID);
-  if (!isSegment(chatID) || !isSegment(turnID) || turnRepairs.has(key)) {
+  if (!isSegment(chatID) || !isSegment(turnID)) {
+    return;
+  }
+  const out = turnRepairs.get(key);
+  if (out !== undefined) {
+    out.need = Math.max(out.need, need ?? -1);
     return;
   }
   const controller = new AbortController();
-  turnRepairs.set(key, { chatID, turnID, afterSeq, controller });
+  const repair = { chatID, turnID, afterSeq, controller, need: -1 };
+  turnRepairs.set(key, repair);
   const params = afterSeq === undefined ? "" : `?after=${String(afterSeq)}`;
   const path = `/api/chats/${seg(chatID)}/turns/${seg(turnID)}${params}`;
   let d: TurnRangeResponse | null;
@@ -1043,7 +1090,7 @@ async function runTurnRange(chatID: string, turnID: string, afterSeq?: number): 
     console.warn(`turn range: no answer for ${chatID} ${turnID}`);
     return;
   }
-  applyTurnRange(chatID, turnID, d.entries, d.open_entries);
+  applyTurnRange(chatID, turnID, d.entries, d.open_entries, repair.need);
   for (const stamp of d.subject) {
     observeStamp(stamp);
   }
@@ -1052,12 +1099,14 @@ async function runTurnRange(chatID: string, turnID: string, afterSeq?: number): 
 /** Seat a repaired turn's entries at the positions their `seq` claims. A held turn skips the entries it already holds
  *  and takes the rest from its own end, contiguously, stopping at the first `seq` that is not next, which is a second
  *  gap and re-asks the read. A turn the store does not hold is a whole-turn answer, seated by its session-absolute
- *  `turn_open.n`. A range states nothing of the chat's own turn. */
+ *  `turn_open.n`. A range states nothing of the chat's own turn. `need` is a `seq` refused while the read was out,
+ *  asked again when the answer did not seat it. */
 function applyTurnRange(
   chatID: string,
   turnID: string,
   entries: readonly Entry[],
   open: readonly OpenEntry[],
+  need: number,
 ): void {
   const session = get(chatID);
   if (session === undefined) {
@@ -1083,8 +1132,12 @@ function applyTurnRange(
     }
     state.entries.push(e);
     applied++;
+    noteEntryInput(chatID, e);
     if (e.kind === "turn_close") {
       state.closeAt = e.seq;
+    }
+    if (e.kind === "tool_result") {
+      settleToolResult(chatID, state, e);
     }
   }
   if (state.entries.length === 0) {
@@ -1102,6 +1155,10 @@ function applyTurnRange(
     insertTurnByOrdinal(session, turnID, state);
   }
   settleWorkflowMessages(turnsInOrder(session.turn_order, session.turns));
+  foldHeldProgress(chatID, turnID);
+  if (state.closeAt !== undefined) {
+    dropHeldProgress(chatID, turnID);
+  }
   const running = snapshotRunningTurn(session);
   if (running !== "" && running !== runningBefore) {
     // Output the gap kept from this client, sealed or in an open tail, on the running turn: its clock restarts.
@@ -1117,6 +1174,8 @@ function applyTurnRange(
     if (applied > 0) {
       requestTurnRange(chatID, turnID, state.entries.length - 1);
     }
+  } else if (need >= state.entries.length) {
+    requestTurnRange(chatID, turnID, state.entries.length - 1);
   } else if (session.residency === "partial" && !repairsPending(chatID)) {
     // The window is the server's answer again: every repair this chat asked for has landed.
     session.residency = "loaded";

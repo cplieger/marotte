@@ -81,6 +81,8 @@ import {
 import {
   ensureToolCallSig,
   peekToolCallSig,
+  runningToolCall,
+  forgetRunningToolCalls,
   toolCallSigs,
   toolCallSigKey,
   entryTextSig,
@@ -113,6 +115,8 @@ function makeSession(chatID: string): Session {
 }
 
 function resetStore(chatID: string): void {
+  // A fresh window under the same id: the app replaces a window only through its eviction.
+  forgetRunningToolCalls(chatID);
   setSessions([makeSession(chatID)]);
   setActive(chatID);
 }
@@ -1782,6 +1786,21 @@ describe("foldToolCallDelta", () => {
     expect(foldToolCallDelta(toolCall("c1", { input }), delta({ title: "x" })).input).toBe(input);
   });
 
+  it("drops the input cut mark when the frame carries an input, which no read cut", () => {
+    const prev = toolCall("c1", {
+      input: { path: "a" },
+      truncated: { input_bytes: 9, output_bytes: 7 },
+    });
+    const next = foldToolCallDelta(prev, delta({ input: { path: "abc" } }));
+    expect(next.truncated).toEqual({ output_bytes: 7 });
+  });
+
+  it("keeps the input cut mark when the frame carries no input", () => {
+    const truncated = { input_bytes: 9 };
+    const next = foldToolCallDelta(toolCall("c1", { truncated }), delta({ title: "x" }));
+    expect(next.truncated).toBe(truncated);
+  });
+
   it("latches declined one way", () => {
     const next = foldToolCallDelta(toolCall("c1", { declined: true }), delta({ status: "failed" }));
     expect(next.declined).toBe(true);
@@ -1847,15 +1866,86 @@ describe("applyToolProgress", () => {
   });
 });
 
+describe("tool_progress held for a call the window does not hold", () => {
+  it("drops the oldest held frame once the chat holds the cap, and says so once", () => {
+    resetStore("a");
+    const turn = openTurnIn("a", "t1");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    applyToolProgress("a", turn, { turn, tool_call_id: "c1", output_delta: "head" });
+    for (let i = 0; i < 520; i++) {
+      applyToolProgress("a", turn, { turn, tool_call_id: "c1", output_delta: "x" });
+    }
+
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
+
+    expect(runningToolCall("a", turn, "c1")?.output).toBe("x".repeat(512));
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it("drops the oldest call's queue once the chat holds the cap", () => {
+    resetStore("a");
+    const turn = openTurnIn("a", "t1");
+    applyToolProgress("a", turn, { turn, tool_call_id: "c0", output_delta: "head" });
+    for (let i = 0; i < 512; i++) {
+      applyToolProgress("a", turn, { turn, tool_call_id: "c1", output_delta: "x" });
+    }
+
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c0"), { id: "c0" }));
+    appendEntry("a", sealed(turn, 2, "tool_call", toolCall("c1"), { id: "c1" }));
+
+    expect(runningToolCall("a", turn, "c0")).toBeUndefined();
+    expect(runningToolCall("a", turn, "c1")?.output).toBe("x".repeat(512));
+  });
+
+  it("drops the frames with the window, so a refetched call does not fold them twice", () => {
+    resetStore("a");
+    const turn = openTurnIn("a", "t1");
+    applyToolProgress("a", turn, { turn, tool_call_id: "c1", output_delta: "one" });
+    evictChatMessages("a");
+    openTurnIn("a", "t1");
+
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
+
+    expect(runningToolCall("a", turn, "c1")).toBeUndefined();
+  });
+
+  it("drops a reverted turn's frames, so a turn seated again later does not fold them", () => {
+    resetStore("a");
+    openTurnIn("a", "t1", 1);
+    const turn = openTurnIn("a", "t2", 2);
+    applyToolProgress("a", turn, { turn, tool_call_id: "c1", output_delta: "one" });
+    const revert = { from: "t2", from_n: 2, through: "t2", kas_message_id: "m-2", cause: "rewind" };
+    appendEntry("a", sealed("t3", 0, "turn_revert", revert, { id: "t2:revert" }));
+    expect(get("a")?.turns.has(turn)).toBe(false);
+    openTurnIn("a", "t2", 2);
+
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
+
+    expect(runningToolCall("a", turn, "c1")).toBeUndefined();
+  });
+});
+
 describe("republishWindowToolCalls", () => {
-  it("replaces a mounted card's value with the fetched call", () => {
+  it("keeps a running call's card, whose live frames the fetched create lacks", () => {
+    resetStore("a");
+    const turn = openTurnIn("a", "t1");
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1"));
+    applyToolProgress("a", turn, { turn, tool_call_id: "c1", output_delta: "live" });
+    republishWindowToolCalls("a", [turn]);
+    expect(peekToolCallSig("a", "t1", "c1")?.output).toBe("live");
+  });
+
+  it("replaces a mounted card's value with the fetched settled call", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
     appendEntry(
       "a",
       sealed(turn, 1, "tool_call", toolCall("c1", { output: "full" }), { id: "c1" }),
     );
-    ensureToolCallSig("a", "t1", "c1", toolCall("c1", { output: "trunc" }));
+    appendEntry("a", sealed(turn, 2, "tool_result", toolResult(), { id: "c1:result" }));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1", { output: "trunc", status: "completed" }));
     republishWindowToolCalls("a", [turn]);
     expect(peekToolCallSig("a", "t1", "c1")?.output).toBe("full");
   });
@@ -1880,7 +1970,8 @@ describe("republishWindowToolCalls", () => {
       "a",
       sealed(turn, 1, "tool_call", toolCall("c1", { output: "same" }), { id: "c1" }),
     );
-    ensureToolCallSig("a", "t1", "c1", toolCall("c1", { output: "same" }));
+    appendEntry("a", sealed(turn, 2, "tool_result", toolResult(), { id: "c1:result" }));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1", { output: "same", status: "completed" }));
     const shown = peekToolCallSig("a", "t1", "c1");
     republishWindowToolCalls("a", [turn]);
     expect(peekToolCallSig("a", "t1", "c1")).toBe(shown);

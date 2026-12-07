@@ -23,6 +23,7 @@ import {
   syncSilenceMarker,
   syncJobMark,
   setToolIdentity,
+  syncToolInput,
 } from "./tool-card.js";
 import { jobEndFor, jobPaintStatus, peekJobEnd, withJobEnd } from "./job-state.js";
 import { syncMoveAction } from "./job-move.js";
@@ -657,7 +658,9 @@ export function applyToolCallUpdate(
   if (tc.diffs !== undefined && tc.diffs.length > 0) {
     applyDiffUpdate(el, tc.diffs);
   }
-  syncRestingDiff(el, toolCardOptsFor(tc, true, chatID, turnID));
+  const opts = toolCardOptsFor(tc, true, chatID, turnID);
+  syncRestingDiff(el, opts);
+  syncToolInput(el, opts);
   syncOffloadLink(el, tc.offload);
   syncInteractionFact(el, tc.interaction);
   syncClassifierMarks(el, tc.classifier_approved === true, tc.classifier_note ?? "");
