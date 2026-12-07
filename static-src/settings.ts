@@ -24,6 +24,7 @@ import type { ThemeChoice } from "./device-view.js";
 import { applyThemeChoice, initThemeToggle } from "./theme.js";
 import type { ThemeStorage } from "./legacy-ui/theme.js";
 import { initSettingsTabs } from "./settings-tabs.js";
+import { initIntegrationsPanel, loadIntegrationsPanel } from "./settings-integrations.js";
 import type { IdentityVerdict } from "./identity.js";
 import { initPermissionsUI, initNativePolicyUI, loadNativePolicy } from "./permissions-ui.js";
 import { applyAgentDirs, initAgentDirsUI } from "./agent-dirs-ui.js";
@@ -438,8 +439,10 @@ export function initUI(): void {
     tools: loadToolsList,
     permissions: loadNativePolicy,
     instructions: loadInstructionsPanel,
+    integrations: loadIntegrationsPanel,
   });
   initSteeringEditor();
+  initIntegrationsPanel();
   initGeneralPanelControls();
   initLogoutButton();
   initNotificationToggles();

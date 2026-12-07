@@ -9,7 +9,7 @@ import type { ConfiguredForge, ForgeKind } from "../wire/types.gen.js";
 const API_PATH_FORGES = "/api/forges" as const;
 
 /** The /api/forges response. `oauth` reports which kinds support the browser
- *  device flow, so the Sources tab can offer it only where it exists. */
+ *  device flow, so Settings → Integrations can offer it only where it exists. */
 export interface ForgesListResponse {
   forges: ConfiguredForge[];
   kinds: ForgeKind[];

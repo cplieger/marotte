@@ -13,7 +13,7 @@ type Detection struct {
 	Kind Kind `json:"kind"`
 }
 
-// ForgeStatus is a connection's one status: what Sources shows and which
+// ForgeStatus is a connection's one status: what Settings → Integrations shows and which
 // requests marotte sends through it.
 type ForgeStatus string
 
@@ -48,7 +48,7 @@ type ForgeError struct {
 	RetryAt int64 `json:"retry_at,omitempty"`
 }
 
-// ConfiguredForge is one connection as Sources lists it. Error is present
+// ConfiguredForge is one connection as Settings → Integrations lists it. Error is present
 // exactly when Status is not connected.
 type ConfiguredForge struct {
 	Error    *ForgeError `json:"error,omitempty"`

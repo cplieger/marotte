@@ -743,6 +743,19 @@ describe("the path filter", () => {
 });
 
 // A repo with no file changes is not a repo with nothing to do.
+describe("a workspace with no repository", () => {
+  it("says where to clone one", async () => {
+    const mount = await paintRepos([]);
+
+    expect(mount.querySelector(".git-multirepo-empty-title")?.textContent).toBe(
+      "No repositories cloned",
+    );
+    expect(mount.querySelector(".git-multirepo-empty-hint")?.textContent).toBe(
+      "Clone one from Settings → Integrations.",
+    );
+  });
+});
+
 describe("a repo with nothing uncommitted", () => {
   it("scopes its sentence to the working tree", async () => {
     const mount = await paintRepos([

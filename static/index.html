@@ -507,7 +507,7 @@
         </form>
       </div>
 
-      <!-- Settings view (tabbed: General / Tools / Permissions / Instructions / Git) -->
+      <!-- Settings view (tabbed: General / Tools / Permissions / Custom instructions / Integrations) -->
       <div id="settings-view" class="hidden" data-tab-view>
         <div class="page-shell">
           <header class="page-header">
@@ -528,6 +528,10 @@
               <button type="button" class="seg" role="tab" data-settings-tab="instructions" aria-label="Custom instructions">
                 <svg class="seg-icon ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
                 <span class="seg-label">Custom instructions</span>
+              </button>
+              <button type="button" class="seg" role="tab" data-settings-tab="integrations" aria-label="Integrations">
+                <svg class="seg-icon ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
+                <span class="seg-label">Integrations</span>
               </button>
             </nav>
           </header>
@@ -1495,6 +1499,98 @@
 
           </div>
 
+          <!-- Integrations: forge accounts and their repositories, then SSH hosts -->
+          <div class="settings-panel hidden" data-settings-panel="integrations">
+
+            <div class="page-section" id="integrations-forges-section">
+              <h2 class="section-title">Forge accounts</h2>
+              <p class="section-hint">GitHub, GitLab, Codeberg, Gitea and Forgejo accounts. Each signs in git over HTTPS and lists its repositories to clone.</p>
+              <div class="page-toolbar">
+                <button type="button" id="integrations-refresh-forges-btn" class="action-pill" data-tooltip="Refresh accounts and repositories" aria-label="Refresh accounts and repositories"></button>
+              </div>
+              <div id="integrations-forges-mount" class="integrations-forges-mount"></div>
+            </div>
+
+            <!-- SSH hosts: ssh-hosts.ts fills the lists and wires the forms -->
+            <div class="page-section" id="integrations-ssh-section">
+              <h2 class="section-title">SSH hosts</h2>
+              <p class="section-hint">Machines the agent reaches with plain <code>ssh &lt;alias&gt;</code>. An agent can use a host's key to run anything on that host with that user's rights.</p>
+              <ul id="ssh-problems" class="section-hint ssh-problems" hidden></ul>
+              <p id="ssh-read-error" class="section-hint ssh-read-error" role="status" hidden></p>
+              <ul id="ssh-backups" class="section-hint ssh-problems" aria-label="Copies of ~/.ssh/config marotte moved aside" hidden></ul>
+
+              <h3 class="section-subtitle">Keys</h3>
+              <div id="ssh-keys-list" class="ssh-list"></div>
+              <p id="ssh-keys-hint" class="section-hint">To remove a key made here, delete its folder in the shell: <code>rm -r ~/.ssh/marotte-keys/&lt;name&gt;</code>. A key made outside marotte is two files: <code>rm ~/.ssh/&lt;name&gt; ~/.ssh/&lt;name&gt;.pub</code>. Keys made outside marotte are listed from <code>~/.ssh</code> and removed the same way.</p>
+              <form id="ssh-generate-form" class="add-form" aria-label="Generate an SSH key">
+                <div class="add-form-fields">
+                  <label class="rf-field">
+                    <span class="rf-label">Name</span>
+                    <input id="ssh-generate-name" data-field="name" class="rf-input rf-mono" type="text" autocomplete="off" spellcheck="false" placeholder="web1_ed25519" required aria-describedby="ssh-generate-error">
+                  </label>
+                </div>
+                <button class="btn" type="submit" disabled>Generate key</button>
+                <output id="ssh-generate-error" class="rf-error"></output>
+              </form>
+              <details class="ssh-import">
+                <summary class="ssh-import-summary">Import a key</summary>
+                <form id="ssh-import-form" class="add-form" aria-label="Import an SSH key">
+                  <div class="add-form-fields">
+                    <label class="rf-field rf-grow">
+                      <span class="rf-label">Private key</span>
+                      <textarea id="ssh-import-key" data-field="private_key" class="rf-input rf-mono ssh-import-key" rows="6" autocomplete="off" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" required aria-describedby="ssh-import-error"></textarea>
+                    </label>
+                    <label class="rf-field rf-compact">
+                      <span class="rf-label">Name</span>
+                      <input id="ssh-import-name" data-field="name" class="rf-input rf-mono" type="text" autocomplete="off" spellcheck="false" required aria-describedby="ssh-import-error">
+                    </label>
+                  </div>
+                  <button class="btn" type="submit" disabled>Import key</button>
+                  <output id="ssh-import-error" class="rf-error"></output>
+                </form>
+              </details>
+
+              <h3 class="section-subtitle">Hosts</h3>
+              <div id="ssh-hosts-list" class="ssh-list"></div>
+              <form id="ssh-host-form" class="add-form ssh-host-form" aria-label="Add an SSH host">
+                <div class="add-form-fields">
+                  <label class="rf-field rf-compact">
+                    <span class="rf-label">Alias</span>
+                    <input id="ssh-host-alias" data-field="alias" class="rf-input rf-mono" type="text" autocomplete="off" spellcheck="false" placeholder="web1" required aria-describedby="ssh-host-error">
+                  </label>
+                  <label class="rf-field">
+                    <span class="rf-label">Host</span>
+                    <input id="ssh-host-hostname" data-field="hostname" class="rf-input rf-mono" type="text" autocomplete="off" spellcheck="false" placeholder="10.0.0.5" required aria-describedby="ssh-host-error">
+                  </label>
+                  <label class="rf-field rf-compact">
+                    <span class="rf-label">User</span>
+                    <input id="ssh-host-user" data-field="user" class="rf-input rf-mono" type="text" autocomplete="off" spellcheck="false" placeholder="deploy" required aria-describedby="ssh-host-error">
+                  </label>
+                  <label class="rf-field rf-compact">
+                    <span class="rf-label">Port</span>
+                    <input id="ssh-host-port" data-field="port" class="rf-input rf-number" type="number" min="1" max="65535" value="22" autocomplete="off" required aria-describedby="ssh-host-error">
+                  </label>
+                  <label class="rf-field rf-compact">
+                    <span class="rf-label">Key</span>
+                    <select id="ssh-host-key" data-field="key" class="rf-select" required aria-describedby="ssh-host-error"></select>
+                  </label>
+                  <label class="rf-field rf-compact">
+                    <span class="rf-label">Jump host <span class="rf-optional">(optional)</span></span>
+                    <select id="ssh-host-jump" data-field="proxy_jump" class="rf-select"><option value="">None</option></select>
+                  </label>
+                  <label class="rf-field rf-grow">
+                    <span class="rf-label">Note <span class="rf-optional">(optional)</span></span>
+                    <input id="ssh-host-note" data-field="note" class="rf-input" type="text" autocomplete="off" maxlength="200" placeholder="Staging box">
+                  </label>
+                </div>
+                <button class="btn" type="submit" disabled>Add host</button>
+                <output id="ssh-host-error" class="rf-error"></output>
+              </form>
+              <button id="ssh-host-cancel" class="btn-small ssh-host-cancel" type="button" hidden>Cancel</button>
+            </div>
+
+          </div>
+
         </div>
       </div>
 
@@ -1562,7 +1658,7 @@
       <!-- Git view: tabbed multi-repo dashboard.
            Tab 1 (Changes): per-repo collapsible sections of pending file changes.
            Tab 2 (Pull requests): per-repo collapsible PR lists.
-           Tab 3 (Sources): forge accounts + cloneable repos per forge. -->
+           Tab 3 (Sources): a link to Settings -> Integrations, which holds the forge accounts. -->
       <div id="git-view" class="hidden" data-tab-view>
         <div class="page-shell">
           <header class="page-header">
@@ -1599,12 +1695,10 @@
             <div id="git-prs-mount" class="git-multirepo-mount" aria-live="polite"></div>
           </div>
 
-          <!-- Sources tab: forge accounts + per-forge cloneable repos -->
+          <!-- Sources tab: the empty toolbar keeps the panels level across a sub-tab switch -->
           <div data-git-panel="sources" class="git-panel hidden">
-            <div class="page-toolbar">
-              <button type="button" id="git-refresh-sources-btn" class="action-pill" data-tooltip="Refresh accounts and repositories" aria-label="Refresh accounts and repositories"></button>
-            </div>
-            <div id="git-sources-mount" class="git-sources-mount"></div>
+            <div class="page-toolbar"></div>
+            <p class="section-hint">Forge accounts and their repositories moved to <a id="git-sources-link" href="/settings/integrations">Settings → Integrations</a>.</p>
           </div>
         </div>
       </div>

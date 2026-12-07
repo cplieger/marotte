@@ -323,48 +323,91 @@ func TestWriteGitPanel(t *testing.T) {
 		"## Git panel",
 		"**Changes**",
 		"**Pull requests**",
-		"**Sources**",
+		"- **Sources**: one line linking to Settings → Integrations, which holds the forge accounts\n",
 		"git push -u origin <branch>",
 		"--ff-only",
 		"$HOME/.gitconfig",
-		"`/w/<name>`",
 		"against an `https://` remote is authenticated",
-		`"Check"`,
-		`"Reconnect"`,
-		`"Sign out"`,
-		`"No other owners"`,
+		"the account Settings → Integrations holds",
 		"open PRs of the account's own repositories and its other owners'",
 		`"Contributions elsewhere"`,
 		`"Undo"`,
-		`"Load more repositories"`,
-		`"Refresh accounts and repositories"`,
-		`"Sign in with GitLab"`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("writeGitPanel(connected) output missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "GitLab, Gitea and Codeberg by token") {
-		t.Errorf("writeGitPanel(connected) says GitLab connects by token only:\n%s", out)
+	for _, moved := range []string{`"Add an account"`, `"Sign out"`, `"Refresh accounts and repositories"`} {
+		if strings.Contains(out, moved) {
+			t.Errorf("writeGitPanel(connected) still describes %s, which Settings → Integrations holds:\n%s", moved, out)
+		}
 	}
 }
 
-// With no forge connected, the closing paragraph points at Sources instead of
+// With no forge connected, the closing paragraph points at Settings → Integrations instead of
 // describing an account that does not exist.
 func TestWriteGitPanel_NoForge(t *testing.T) {
 	var b strings.Builder
 	writeGitPanel(&b, "/w", false)
 	out := b.String()
-	if !strings.Contains(out, `Sources → "Add an account"`) {
-		t.Errorf("writeGitPanel(none) does not point the user at Sources:\n%s", out)
+	if !strings.Contains(out, `Settings → Integrations → "Add an account"`) {
+		t.Errorf("writeGitPanel(none) does not point the user at Settings → Integrations:\n%s", out)
 	}
-	if strings.Contains(out, "the account the Sources tab holds") {
+	if strings.Contains(out, "the account Settings → Integrations holds") {
 		t.Errorf("writeGitPanel(none) describes a connected account:\n%s", out)
 	}
 }
 
+func TestWriteUIGuide_IntegrationsTab(t *testing.T) {
+	var b strings.Builder
+	writeUIGuide(&b, "/w", "/cfg")
+	out := b.String()
+	forges := lineWithPrefix(out, "- Settings → Integrations: ")
+	for _, want := range []string{
+		`"Forge accounts"`,
+		`"Add an account"`,
+		`"Sign in with GitHub" / "Sign in with GitLab"`,
+		`"OAuth client ID"`,
+		`"Check"`,
+		`"Reconnect"`,
+		`"Sign out"`,
+		`"No other owners"`,
+		`"Owner"`,
+		`"Clone into workspace"`,
+		`"Load more repositories"`,
+		`"Refresh accounts and repositories"`,
+		"`/w/<name>`",
+	} {
+		if !strings.Contains(forges, want) {
+			t.Errorf("the Settings → Integrations bullet lacks %q: %q", want, forges)
+		}
+	}
+	if strings.Contains(forges, "GitLab, Gitea and Codeberg by token") {
+		t.Errorf("the Settings → Integrations bullet says GitLab connects by token only: %q", forges)
+	}
+	ssh := lineWithPrefix(out, `- Settings → Integrations → "SSH hosts": `)
+	for _, want := range []string{
+		`"Generate key"`,
+		`"Import a key"`,
+		`"Import key"`,
+		`"Copy public key"`,
+		`"Add host"`,
+		`"Edit"`,
+		`"Remove"`,
+		`"Test connection"`,
+		`"Trust and connect"`,
+		`"managed in ~/.ssh/config"`,
+		"`$HOME/.ssh/config.d/marotte.conf`",
+		"`$HOME/.ssh/known_hosts`",
+	} {
+		if !strings.Contains(ssh, want) {
+			t.Errorf("the SSH hosts bullet lacks %q: %q", want, ssh)
+		}
+	}
+}
+
 // TestStaticGuide_NamesMarottesHelperNotACLILogin pins how the static sections
-// say git is authenticated: connecting in Sources registers Marotte's own
+// say git is authenticated: connecting in Settings → Integrations registers Marotte's own
 // helper, and no forge CLI login or tool path is offered.
 func TestStaticGuide_NamesMarottesHelperNotACLILogin(t *testing.T) {
 	var b strings.Builder
@@ -450,7 +493,7 @@ func TestWriteUIGuide_NamesEveryTab(t *testing.T) {
 	writeUIGuide(&b, "/w", "/cfg")
 	out := b.String()
 	for _, want := range []string{
-		`"General", "Tools", "Permissions", "Custom instructions"`,
+		`has five tabs: "General", "Tools", "Permissions", "Custom instructions", "Integrations"`,
 		`"Toggle git"`,
 		`"Global instructions"`,
 		"`/docs`",

@@ -89,12 +89,13 @@ describe("settings-tabs TAB_LABELS coverage", () => {
     { tab: "tools", label: "Tools" },
     { tab: "permissions", label: "Permissions" },
     { tab: "instructions", label: "Custom instructions" },
+    { tab: "integrations", label: "Integrations" },
   ] as const)("$tab → $label", ({ tab, label }) => {
     expect(TAB_LABELS[tab]).toBe(label);
   });
 
-  it("TABS has exactly 4 entries", () => {
-    expect(TABS).toHaveLength(4);
+  it("TABS has exactly 5 entries", () => {
+    expect(TABS).toHaveLength(5);
   });
 });
 

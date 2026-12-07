@@ -282,6 +282,12 @@ describe("parseRoute (table-driven)", () => {
       expected: { kind: "settings", tab: "instructions" },
     },
     {
+      name: "/settings/integrations",
+      pathname: "/settings/integrations",
+      hash: "",
+      expected: { kind: "settings", tab: "integrations" },
+    },
+    {
       name: "/settings/git (retired tab) → general",
       pathname: "/settings/git",
       hash: "",
@@ -325,8 +331,14 @@ describe("parseRoute (table-driven)", () => {
 });
 
 describe("parseRoute/buildPath round-trip (property-based)", () => {
-  // No "git": forge accounts live on the git view's Sources tab.
-  const settingsTabs: SettingsTab[] = ["general", "tools", "permissions", "instructions"];
+  // Exhaustive by construction, as DOCS_TABS below.
+  const settingsTabs = Object.keys({
+    general: true,
+    tools: true,
+    permissions: true,
+    instructions: true,
+    integrations: true,
+  } satisfies Record<SettingsTab, true>) as SettingsTab[];
 
   // Exhaustive BY CONSTRUCTION: `satisfies Record<DocsTab, true>` makes a missing tab a compile
   // error, so a seventh sub-tab cannot be added to the type without appearing here — and once it is

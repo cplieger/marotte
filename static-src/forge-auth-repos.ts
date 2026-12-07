@@ -220,7 +220,7 @@ function renderRepoState(cloned: boolean): HTMLElement {
   if (cloned) {
     state.appendChild(
       el("span", {
-        className: "git-sources-cloned-dot",
+        className: "forge-repo-cloned-dot",
         role: "img",
         "aria-label": "Cloned",
         "data-tooltip": "Cloned and tracked",

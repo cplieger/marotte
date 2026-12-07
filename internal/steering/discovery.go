@@ -468,9 +468,11 @@ func capPreview(s string) string {
 	return s
 }
 
-// defuse flattens control characters, strips hidden Unicode and swaps backticks for quotes:
-// every workspace-derived string must pass it before landing in environment.md, which
-// kiro-cli treats as authoritative. A raw newline could forge a line; a backtick close a span.
+// defuse flattens control characters, strips hidden Unicode, swaps backticks for quotes and splits
+// Kiro's `#[[` file-reference opener: every workspace-derived string must pass it before landing in
+// environment.md, which kiro-cli treats as authoritative. A raw newline could forge a line, a
+// backtick close a span, and `#[[file:x]]` inline a file. The split runs last so a stripped rune
+// cannot rejoin an opener.
 func defuse(s string) string {
 	s = strings.Map(func(r rune) rune {
 		switch r {
@@ -481,7 +483,7 @@ func defuse(s string) string {
 		}
 		return r
 	}, s)
-	return sanitize.Unicode(s)
+	return strings.ReplaceAll(sanitize.Unicode(s), "#[[", "#[ [")
 }
 
 // findMdDocsInDir classifies a flat directory's `.md` files by their front matter, reading the

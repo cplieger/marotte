@@ -82,7 +82,7 @@ function eventForm(over: Partial<Parameters<typeof buildEventForm>[0]> = {}): HT
     onSave: () => Promise.resolve(null),
     onClose: () => undefined,
     onOpenPermissions: () => undefined,
-    onOpenSources: () => undefined,
+    onOpenIntegrations: () => undefined,
     ...over,
   });
   document.body.appendChild(form);
@@ -298,12 +298,12 @@ describe("buildEventForm", () => {
 
   it("says to connect a forge when there is no connection", () => {
     const form = eventForm({ forges: [] });
-    expect(form.textContent).toContain("Connect a forge in Sources first");
+    expect(form.textContent).toContain("Connect a forge in Settings → Integrations first");
     expect(form.querySelector(".rw-repo")).toBeNull();
   });
 
-  it("names a connection that needs a new sign-in, with the way to Sources", () => {
-    const onOpenSources = vi.fn();
+  it("names a connection that needs a new sign-in, with the way to Integrations", () => {
+    const onOpenIntegrations = vi.fn();
     const gitlab: ConfiguredForge = {
       id: "gitlab:gitlab.com",
       kind: "gitlab",
@@ -312,22 +312,24 @@ describe("buildEventForm", () => {
       account: "a2",
       status: "reconnect",
     };
-    const form = eventForm({ forges: [github, gitlab], onOpenSources });
+    const form = eventForm({ forges: [github, gitlab], onOpenIntegrations });
     const options = [...form.querySelectorAll<HTMLOptionElement>(".rw-conn option")];
     expect(options.map((o) => [o.value, o.disabled])).toEqual([
       ["github:github.com", false],
       ["gitlab:gitlab.com", true],
     ]);
-    expect(options[1]?.textContent).toBe("gitlab.com · cplieger (sign in again in Sources)");
-    form.querySelector<HTMLButtonElement>(".rw-open-sources")!.click();
-    expect(onOpenSources).toHaveBeenCalledTimes(1);
+    expect(options[1]?.textContent).toBe("gitlab.com · cplieger (sign in again in Integrations)");
+    form.querySelector<HTMLButtonElement>(".rw-open-integrations")!.click();
+    expect(onOpenIntegrations).toHaveBeenCalledTimes(1);
   });
 
   it("says to sign in again when the only connection needs it", () => {
     const form = eventForm({ forges: [{ ...github, status: "reconnect" }] });
     expect(form.textContent).not.toContain("Connect a forge");
-    expect(form.textContent).toContain("github.com · cplieger needs a new sign-in");
-    expect(form.querySelector(".rw-open-sources")).not.toBeNull();
+    expect(form.textContent).toContain(
+      "github.com · cplieger needs a new sign-in. Reconnect it in Settings → Integrations.",
+    );
+    expect(form.querySelector(".rw-open-integrations")).not.toBeNull();
     expect(form.querySelector(".rw-repo")).toBeNull();
   });
 

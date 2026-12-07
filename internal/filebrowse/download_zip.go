@@ -166,6 +166,9 @@ func (z *zipStream) addEntry(dir *os.File, e fs.DirEntry, parentAbs, parentZip s
 			return true
 		}
 		defer child.Close()
+		if z.sensitive.skipsObject(child) {
+			return true
+		}
 		return z.addDir(child, abs, zipName, depth+1)
 	case e.Type().IsRegular():
 		f, err := openChild(dir, name, abs, pinnedFileFlags)

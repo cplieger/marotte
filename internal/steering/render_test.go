@@ -23,6 +23,7 @@ type renderFixture struct {
 	plainRepos    int
 	dirs          int
 	granted       int
+	sshHosts      int
 	memory        bool
 	readmes       bool // plain repos get a README paragraph and a branch to prove neither is rendered
 }
@@ -104,10 +105,14 @@ func (f *renderFixture) build(t *testing.T) rendered {
 		}
 		forges.Providers = append(forges.Providers, p)
 	}
+	var ssh SSHSnapshot
+	for i := range f.sshHosts {
+		ssh.Hosts = append(ssh.Hosts, SSHHost{Alias: fmt.Sprintf("host%03d", i), User: "deploy", HostName: "10.0.0.1", Port: 22})
+	}
 	g := New(Config{
 		WorkDir: workDir, ConfigDir: configDir, ToolsDir: filepath.Join(configDir, "tools"), ServerAddr: "127.0.0.1:9847",
 	})
-	out := string(g.render(t.Context(), mcp, f.mcp > 0, forges, true, f.tools, true, f.memory))
+	out := string(g.render(t.Context(), mcp, f.mcp > 0, forges, true, f.tools, true, f.memory, ssh))
 	return rendered{out: out, workDir: workDir, configDir: configDir}
 }
 
@@ -264,6 +269,7 @@ func largeFixture(scale int) *renderFixture {
 		kiroRepos:     kiro,
 		dirs:          40 * scale,
 		granted:       30 * scale,
+		sshHosts:      40 * scale,
 		memory:        true,
 	}
 }
@@ -418,12 +424,16 @@ func checkLarge(t *testing.T, r rendered) {
 	}
 	forge := sectionOf(out, "## Connected forges")
 	if got := strings.Count(forge, "\n### gitea ("); got != 5 ||
-		!strings.Contains(forge, "\n… and 3 more connected accounts, authenticated the same way (the Sources tab lists them).\n") {
+		!strings.Contains(forge, "\n… and 3 more connected accounts, authenticated the same way (Settings → Integrations lists them).\n") {
 		t.Errorf("forge lists %d accounts, want 5 then `… and 3 more`:\n%s", got, forge)
 	}
 	if got := strings.Count(forge, "\n  - someone/"); got != 100 ||
-		strings.Count(forge, "\n  - … and at least 80 more (the Sources tab lists them)\n") != 5 {
+		strings.Count(forge, "\n  - … and at least 80 more (Settings → Integrations lists them)\n") != 5 {
 		t.Errorf("forge lists %d repos, want 20 then `… and at least 80 more` for each of 5 accounts", got)
+	}
+	ssh := sectionOf(out, "## SSH hosts")
+	if got := strings.Count(ssh, "\n- `host"); got != 30 || !strings.Contains(ssh, "\n- … and 10 more (Settings → Integrations lists them)\n") {
+		t.Errorf("SSH hosts lists %d aliases, want 30 then `… and 10 more`:\n%s", got, ssh)
 	}
 	memory := sectionOf(out, "## Memory")
 	if got := strings.Count(memory, "`: `repo:"); got != 30 ||
@@ -509,7 +519,7 @@ func TestRender_ToolsSnapshotNotOKListsNothingAsPresent(t *testing.T) {
 	workDir, configDir := t.TempDir(), t.TempDir()
 	g := New(Config{WorkDir: workDir, ConfigDir: configDir, ToolsDir: filepath.Join(configDir, "tools")})
 	snap := ToolsSnapshot{Tools: engineRows(2, "tool"), System: []string{"git"}}
-	out := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, snap, false, false))
+	out := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, snap, false, false, SSHSnapshot{}))
 	want := "\nThe image is Debian slim: its base userland (coreutils, util-linux, findutils, grep, sed, awk, diff, gzip, " +
 		"which, perl, dpkg and apt-get) is present and not listed here. The tools engine did not answer, so the " +
 		"commands installed or baked in are not listed: check with `command -v`, and install through the tools " +
@@ -527,7 +537,7 @@ func TestRender_EveryServerLineNamesTheServerAddress(t *testing.T) {
 		WorkDir: workDir, ConfigDir: configDir, ToolsDir: filepath.Join(configDir, "tools"), ServerAddr: "127.0.0.2:9000",
 	})
 	tools := append(engineRows(maxCommands+1, "tool"), InstalledTool{Version: "2.0", Apt: true})
-	out := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{Tools: tools}, true, false))
+	out := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{Tools: tools}, true, false, SSHSnapshot{}))
 	for _, want := range []string{
 		"marotte's own HTTP server answers on `127.0.0.2:9000` inside the container",
 		"`curl -s '127.0.0.2:9000/api/tools/search?q=<name>'`",
@@ -543,4 +553,98 @@ func TestRender_EveryServerLineNamesTheServerAddress(t *testing.T) {
 	if strings.Contains(out, ":9847") {
 		t.Errorf("environment.md still names the default port with ServerAddr 127.0.0.2:9000:\n%s", out)
 	}
+}
+
+const wantSSHIntro = "These aliases resolve through `$HOME/.ssh/config`: run plain `ssh <alias> <command>` (or `scp`, " +
+	"`rsync -e ssh`) with no `-i`, `-p`, `-l` or `-o` options. A host's key lets you run anything on that host with " +
+	"that user's rights. Host keys are pinned in `$HOME/.ssh/known_hosts`: a host key verification failure is a " +
+	"stop-and-ask, never a reason to edit `known_hosts` or pass `StrictHostKeyChecking=no`. The user manages hosts " +
+	"and keys in Settings → Integrations → SSH hosts.\n\n"
+
+func renderSSH(t *testing.T, snap SSHSnapshot) string {
+	t.Helper()
+	workDir, configDir := t.TempDir(), t.TempDir()
+	g := New(Config{WorkDir: workDir, ConfigDir: configDir, ToolsDir: filepath.Join(configDir, "tools")})
+	forges := ForgeSnapshot{Providers: []ForgeProvider{{Kind: "github", Host: "github.com", User: "alice"}}}
+	return string(g.render(t.Context(), MCPSnapshot{}, false, forges, true, ToolsSnapshot{}, false, false, snap))
+}
+
+func TestRender_SSHHosts(t *testing.T) {
+	t.Run("managed and hand-written", func(t *testing.T) {
+		out := renderSSH(t, SSHSnapshot{Hosts: []SSHHost{
+			{Alias: "web1", User: "deploy", HostName: "10.0.0.5", Port: 22, ProxyJump: "borgcube", Note: "Staging box"},
+			{Alias: "borgcube", User: "root", HostName: "192.168.1.77", Port: 22, HandWritten: true},
+		}})
+		want := "\n" + wantSSHIntro +
+			"- `web1`: deploy@10.0.0.5, via `borgcube`. Staging box\n" +
+			"- `borgcube`: root@192.168.1.77 (hand-written in `~/.ssh/config`)\n\n"
+		if got := sectionOf(out, "## SSH hosts"); got != want {
+			t.Errorf("SSH hosts =\n%q\nwant\n%q", got, want)
+		}
+		forges, ssh, work := strings.Index(out, "## Connected forges"), strings.Index(out, "## SSH hosts"), strings.Index(out, "## Workspace")
+		if forges < 0 || ssh < forges || work < ssh {
+			t.Errorf("SSH hosts sits at %d, want after Connected forges (%d) and before Workspace (%d)", ssh, forges, work)
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		host SSHHost
+		want string
+	}{
+		{
+			"port off 22",
+			SSHHost{Alias: "web2", User: "deploy", HostName: "web2.example.org", Port: 2222},
+			"- `web2`: deploy@web2.example.org:2222\n",
+		},
+		{
+			"IPv6 off port 22",
+			SSHHost{Alias: "v6", User: "admin", HostName: "2001:db8::1", Port: 2222},
+			"- `v6`: admin@[2001:db8::1]:2222\n",
+		},
+		{
+			"IPv6 on port 22",
+			SSHHost{Alias: "v6", User: "admin", HostName: "2001:db8::1", Port: 22},
+			"- `v6`: admin@2001:db8::1\n",
+		},
+		{
+			"hand-written with no user",
+			SSHHost{Alias: "nas", HostName: "nas.lan", Port: 22, HandWritten: true},
+			"- `nas`: nas.lan (hand-written in `~/.ssh/config`)\n",
+		},
+		{
+			"note defused",
+			SSHHost{Alias: "db", User: "pg", HostName: "10.0.0.9", Port: 22, Note: "line one\nline `two`"},
+			"- `db`: pg@10.0.0.9. line one line 'two'\n",
+		},
+		{
+			"file reference in every field inert",
+			SSHHost{
+				Alias: "#[[file:a]]", User: "#[[file:u]]", HostName: "#[[file:h]]", Port: 22,
+				ProxyJump: "#[[file:j]]", Note: "read #[[file:README.md]] first",
+			},
+			"- `#[ [file:a]]`: #[ [file:u]]@#[ [file:h]], via `#[ [file:j]]`. read #[ [file:README.md]] first\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sectionOf(renderSSH(t, SSHSnapshot{Hosts: []SSHHost{tc.host}}), "## SSH hosts"); got != "\n"+wantSSHIntro+tc.want+"\n" {
+				t.Errorf("SSH hosts =\n%q\nwant the line %q", got, tc.want)
+			}
+		})
+	}
+	t.Run("no hosts", func(t *testing.T) {
+		if out := renderSSH(t, SSHSnapshot{}); strings.Contains(out, "## SSH hosts") {
+			t.Errorf("an empty snapshot rendered the SSH hosts section:\n%s", sectionOf(out, "## SSH hosts"))
+		}
+	})
+	t.Run("cap", func(t *testing.T) {
+		var snap SSHSnapshot
+		for i := range maxSSHHosts + 1 {
+			snap.Hosts = append(snap.Hosts, SSHHost{Alias: fmt.Sprintf("h%02d", i), User: "u", HostName: "10.0.0.1", Port: 22})
+		}
+		ssh := sectionOf(renderSSH(t, snap), "## SSH hosts")
+		if got := strings.Count(ssh, "\n- `h"); got != 30 || strings.Contains(ssh, "`h30`") ||
+			!strings.HasSuffix(ssh, "\n- … and 1 more (Settings → Integrations lists them)\n\n") {
+			t.Errorf("31 hosts: want the first 30 then `… and 1 more`, got %d:\n%s", got, ssh)
+		}
+	})
 }

@@ -12,7 +12,7 @@ fail() {
   exit 1
 }
 cleanup() {
-  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker rm -f "$NAME" "$NAME-ssh1000" "$NAME-ssh4242" "$NAME-sshmoved" "$NAME-sshroot" >/dev/null 2>&1 || true
 }
 trap 'exit 143' TERM HUP
 trap cleanup EXIT
@@ -68,5 +68,80 @@ printf 'ok   a uid 1000 login shell the server starts on a read-only root gets t
 got=$(docker exec -u 1000:1000 "$NAME" bash -lc 'printf %s "$PATH"' </dev/null) || fail "docker exec bash -l failed"
 [ "$got" = "$image_path" ] || fail "a uid 1000 docker exec login shell has PATH '$got', want the image's '$image_path'"
 printf 'ok   a uid 1000 docker exec login shell gets the image PATH\n'
+
+# ssh and ssh-keygen read getpwuid's home and exit 255 for a uid with no passwd row, so every
+# supported uid must resolve to $HOME (identity.sh, login-path.sh, marotte-env).
+start_ssh_box() { # name user home
+  docker run -d --name "$1" --network none --user "$2" --read-only -e HOME="$3" \
+    --tmpfs /tmp:rw,exec,nosuid,nodev,size=64m,mode=1777 \
+    --tmpfs /config:rw,mode=777 --tmpfs /data:rw,mode=777 \
+    --tmpfs /workspace:rw,mode=777 --tmpfs /uploads:rw,mode=777 \
+    "$IMAGE" >/dev/null || fail "docker run $1 failed"
+  local deadline=$(($(date +%s) + 60))
+  until docker exec "$1" test -e /proc/1/exe 2>/dev/null && [ -n "$(docker logs "$1" 2>&1 | grep -m1 'msg=' || true)" ]; do
+    [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ] || fail "$1 exited during boot"
+    [ "$(date +%s)" -lt "$deadline" ] || fail "$1 logged nothing within 60 s"
+    sleep 1
+  done
+}
+known_hosts_of() { # name user cmd...
+  local name=$1 user=$2
+  shift 2
+  docker exec -u "$user" "$name" "$@" </dev/null 2>&1 | sed -n 's/^userknownhostsfile \([^ ]*\).*/\1/p'
+}
+check_ssh_box() { # name user home
+  local got
+  got=$(known_hosts_of "$1" "$2" bash -lc 'ssh -G -F none x')
+  [ "$got" = "$3/.ssh/known_hosts" ] || fail "uid ${2%%:*}: ssh -G names '$got', want $3/.ssh/known_hosts"
+  docker exec -u "$2" "$1" bash -lc "ssh-keygen -q -t ed25519 -N '' -f /tmp/k && ssh-keygen -y -P '' -f /tmp/k >/dev/null" </dev/null \
+    || fail "uid ${2%%:*}: ssh-keygen generate or read-back failed"
+  # shellcheck disable=SC2016 # expanded inside the container
+  docker exec -u "$2" "$1" bash -lc 'mkdir -p ~/.ssh/.marotte && printf "Include .marotte/marotte.conf\n" >~/.ssh/config \
+    && printf "Host web1\n  User deploy\n" >~/.ssh/.marotte/marotte.conf' </dev/null || fail "uid ${2%%:*}: writing the config fixture failed"
+  got=$(docker exec -u "$2" "$1" bash -lc 'ssh -G web1' </dev/null 2>&1 | sed -n 's/^user //p')
+  [ "$got" = deploy ] || fail "uid ${2%%:*}: ssh -G web1 user is '$got', want the managed block's deploy"
+}
+
+start_ssh_box "$NAME-ssh1000" 1000:1000 /config/home
+check_ssh_box "$NAME-ssh1000" 1000:1000 /config/home
+printf 'ok   uid 1000 runs ssh -G, ssh-keygen and the managed Include against /config/home\n'
+
+start_ssh_box "$NAME-ssh4242" 4242:4242 /config/home
+check_ssh_box "$NAME-ssh4242" 4242:4242 /config/home
+got=$(docker exec -u 4242:4242 "$NAME-ssh4242" bash -lc 'getent passwd 4242' </dev/null | cut -d: -f6)
+[ "$got" = /config/home ] || fail "uid 4242: a login shell's getent home is '$got', want /config/home"
+printf 'ok   uid 4242, absent from /etc/passwd, is mapped to /config/home for ssh and login shells\n'
+
+start_ssh_box "$NAME-sshmoved" 1000:1000 /data/home
+docker exec -u 1000:1000 "$NAME-sshmoved" mkdir -p /data/home </dev/null || fail "mkdir /data/home failed"
+got=$(known_hosts_of "$NAME-sshmoved" 1000:1000 bash -lc 'ssh -G -F none x')
+[ "$got" = /data/home/.ssh/known_hosts ] || fail "moved HOME: a login shell's ssh -G names '$got'"
+got=$(known_hosts_of "$NAME-sshmoved" 1000:1000 marotte-env ssh -G -F none x)
+[ "$got" = /data/home/.ssh/known_hosts ] || fail "moved HOME: marotte-env ssh -G names '$got'"
+# The documented boundary: a bare exec bypasses both the entrypoint and login-path.sh.
+got=$(known_hosts_of "$NAME-sshmoved" 1000:1000 ssh -G -F none x)
+[ "$got" = /config/home/.ssh/known_hosts ] || fail "moved HOME: a bare exec's ssh -G names '$got', want the image row's"
+printf 'ok   with HOME=/data/home, bash -l and marotte-env map uid 1000 there; a bare exec keeps /config/home\n'
+
+start_ssh_box "$NAME-sshroot" 0:0 /data/home
+deadline=$(($(date +%s) + 60))
+until docker logs "$NAME-sshroot" 2>&1 | grep -qF 'msg="ssh hosts disabled" reason="root_home_mismatch:'; do
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    docker logs "$NAME-sshroot" 2>&1 | tail -25 >&2 || true
+    fail "root with HOME=/data/home: no root_home_mismatch line within 60 s"
+  fi
+  sleep 1
+done
+# The gate runs before the listener binds, so /api/ssh is asked only once the server listens.
+until docker logs "$NAME-sshroot" 2>&1 | grep -qF 'msg="Kiro Web UI listening"'; do
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    docker logs "$NAME-sshroot" 2>&1 | tail -25 >&2 || true
+    fail "root with HOME=/data/home: the server did not listen within 60 s"
+  fi
+  sleep 1
+done
+got=$(docker exec "$NAME-sshroot" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9847/api/ssh </dev/null || true)
+[ "$got" = 404 ] || fail "root with HOME=/data/home: /api/ssh answered $got, want 404"
+printf 'ok   root with a moved HOME keeps SSH hosts off (root_home_mismatch, /api/ssh 404)\n'
 
 printf 'marotte image smoke: ok\n'

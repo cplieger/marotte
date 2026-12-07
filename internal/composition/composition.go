@@ -46,6 +46,7 @@ import (
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/specapproval"
+	"github.com/cplieger/marotte/internal/sshhosts"
 	"github.com/cplieger/marotte/internal/steering"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/tabs"
@@ -112,6 +113,10 @@ type App struct {
 	waitSignIn func()
 	// roots is never closed: the claims last until the process exits (heldRoots).
 	roots *heldRoots
+	// sshHosts is the SSH hosts service, nil when the SSH directory was refused.
+	sshHosts *sshhosts.Service
+	// sshDir's lock is the one-writer claim on ~/.ssh; Shutdown releases it last, after sshHosts.
+	sshDir *sshhosts.Dir
 }
 
 // Build constructs all services and wires them together. staticFS is the embedded
@@ -309,7 +314,11 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	gitHandler := git.NewHandler(cfg.WorkDir, git.WithShowMax(filebrowse.WholeFileMax))
 	ensureUploadDir()
-	sensitive := filebrowse.NewSensitive(cfg.ConfigDir)
+	// Before the deny list: the SSH directory it protects is the one the gate opened.
+	home := os.Getenv("HOME")
+	sshDir := openSSHDir(appCtx, home, os.Getuid(), nil, sshhosts.DirSeams{})
+	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
+	sensitive := filebrowse.NewSensitive(cfg.ConfigDir).WithProtectedDirs(sshDirs...).WithProtectedFiles(sshFiles...)
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
 	configWatch := newConfigWatch(cfg.ConfigDir, h)
 	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, standing: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome()}
@@ -355,6 +364,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("preview signer: %w", err)
 	}
+	// After the last failing step, so a refused Build leaves no service to close.
+	sshOpt, sshSvc := wireSSHHosts(appCtx, sshDir, h, steer)
 
 	srv := server.New(
 		server.WithSteering(steer),
@@ -370,6 +381,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithMCPStatus(h.MCPRegistry()),
 		server.WithMCPRegistry(mcpRegistry),
 		server.WithForges(forgesHTTP),
+		sshOpt,
 		server.WithPreview(preview.New(cfg.WorkDir, sensitive, previewSigner, slog.Default())),
 		server.WithMetrics(obs.Handler()),
 		server.WithTools(tools),
@@ -441,6 +453,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopApp:               stopApp,
 		waitSignIn:            vault.Wait,
 		roots:                 roots,
+		sshHosts:              sshSvc,
+		sshDir:                sshDir,
 	}, nil
 }
 
@@ -517,6 +531,14 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopToolsSteering)
 	if a.tools != nil {
 		a.tools.Close()
+	}
+	// After stopToolsSteering: a steering regeneration reads the SSH hosts. Close waits for the running
+	// verification jobs, then the directory's lock goes.
+	if a.sshHosts != nil {
+		_ = a.sshHosts.Close()
+	}
+	if a.sshDir != nil {
+		_ = a.sshDir.Close()
 	}
 	runtime.KeepAlive(a.roots)
 }
@@ -917,7 +939,7 @@ func warnIfGitHubRateLimited(j *toolbelt.Job) {
 	case j.RateLimit.Authenticated:
 		hint = "the connected GitHub account's limit was reached; retry after the reset"
 	default:
-		hint = "connect a GitHub account in Git -> Sources to raise the limit"
+		hint = "connect a GitHub account in Settings -> Integrations to raise the limit"
 	}
 	resets := "unknown"
 	if j.RateLimit.ResetAt > 0 {

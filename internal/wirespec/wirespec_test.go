@@ -39,6 +39,7 @@ var emptySignalPayloads = []string{
 	"PermissionsChangedPayload",
 	"PowersChangedPayload",
 	"RecipesChangedPayload",
+	"SSHHostsChangedPayload",
 	"SlashCommandsChangedPayload",
 	"SteeringIssuesChangedPayload",
 	"SubjectChangedPayload",

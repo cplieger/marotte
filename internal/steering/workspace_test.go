@@ -575,7 +575,7 @@ func TestRender_NamesTheConfiguredFoldersNotTheDefaults(t *testing.T) {
 	repo := seedRepo(t, workDir, "repo")
 	mustWriteFile(t, filepath.Join(repo, ".kiro", "steering", "s.md"), "# S\n")
 	g := New(Config{WorkDir: workDir, ConfigDir: configDir, ToolsDir: filepath.Join(configDir, "tools")})
-	env := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{}, false, true))
+	env := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{}, false, true, SSHSnapshot{}))
 	chat := g.renderChat(ForgeSnapshot{})
 
 	for _, want := range []string{

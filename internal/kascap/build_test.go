@@ -762,3 +762,18 @@ func TestInitialize_DeclaresSharedModelPicker(t *testing.T) {
 		}
 	}
 }
+
+// The engine spawn drops every OwnsEnv name it inherits; the identity mapping ssh needs is no setting's.
+func TestOwnsEnv_LeavesTheIdentityMapping(t *testing.T) {
+	for _, kv := range []string{"LD_PRELOAD=/opt/marotte/libnss_wrapper.so", "NSS_WRAPPER_PASSWD=/h/passwd", "NSS_WRAPPER_GROUP=/h/group"} {
+		if OwnsEnv(kv) {
+			t.Errorf("OwnsEnv(%q) = true, want the inherited mapping kept", kv)
+		}
+	}
+	for _, kv := range ChildEnv(&EngineSpawn{}) {
+		name, _, _ := strings.Cut(kv, "=")
+		if name == "LD_PRELOAD" || strings.HasPrefix(name, "NSS_WRAPPER_") {
+			t.Errorf("ChildEnv sets %q, which would replace the inherited mapping", kv)
+		}
+	}
+}

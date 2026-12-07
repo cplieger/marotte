@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,6 +76,25 @@ func TestTermCreate_CommandSeesItsCwdAsPWD(t *testing.T) {
 					t.Errorf("command saw PWD %q, want its cwd %q", got, dir)
 				}
 			})
+		}
+	}
+}
+
+// An agent terminal's ssh resolves the uid's home through the same nss_wrapper mapping as the server.
+func TestTermEnv_KeepsTheIdentityMapping(t *testing.T) {
+	testsupport.EmptyEnv(t)
+	want := map[string]string{
+		"LD_PRELOAD":         "/opt/marotte/libnss_wrapper.so",
+		"NSS_WRAPPER_PASSWD": "/data/home/.cache/marotte/nss/passwd",
+		"NSS_WRAPPER_GROUP":  "/data/home/.cache/marotte/nss/group",
+	}
+	for k, v := range want {
+		t.Setenv(k, v)
+	}
+	env := termEnv([]termEnvVar{{Name: "KIRO_SESSION_ID", Value: "s"}})
+	for k, v := range want {
+		if !slices.Contains(env, k+"="+v) {
+			t.Errorf("termEnv lacks %s=%s: %q", k, v, env)
 		}
 	}
 }

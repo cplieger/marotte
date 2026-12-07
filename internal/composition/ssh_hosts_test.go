@@ -1,0 +1,75 @@
+package composition
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/sshhosts"
+	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
+	"github.com/cplieger/marotte/internal/workspace"
+)
+
+// The real ssh-keygen runs here, writing only inside the test's temp directories; no ssh or ssh-keyscan runs.
+func TestSSHHostsChangeBroadcastsAndRewritesSteering(t *testing.T) {
+	testhome.Set(t, t.TempDir())
+	dir := filepath.Join(t.TempDir(), ".ssh")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config"), []byte("Host borgcube\n  HostName 192.168.1.77\n  User root\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sshDir, err := sshhosts.OpenDir(t.Context(), &dumpRunner{out: knownHostsDump(dir)}, filepath.Dir(dir), 1000, sshhosts.DirSeams{})
+	if err != nil {
+		t.Fatalf("OpenDir: %v", err)
+	}
+	t.Cleanup(func() { _ = sshDir.Close() })
+	hub := &recordingHub{}
+	steer := steering.New(steering.Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()})
+	svc, err := newSSHHosts(context.WithoutCancel(t.Context()), sshDir, hub, steer)
+	if err != nil {
+		t.Fatalf("newSSHHosts: %v", err)
+	}
+	env := func() string {
+		t.Helper()
+		data, err := os.ReadFile(workspace.KiroSteeringPath("environment.md"))
+		if err != nil {
+			t.Fatalf("read environment.md: %v", err)
+		}
+		return string(data)
+	}
+	const handWritten = "\n- `borgcube`: root@192.168.1.77 (hand-written in `~/.ssh/config`)\n"
+	if got := env(); !strings.Contains(got, handWritten) {
+		t.Errorf("environment.md after wiring lacks the hand-written host:\n%s", got)
+	}
+
+	k, err := svc.GenerateKey(t.Context(), "k")
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	if _, err := svc.SaveHost(t.Context(), &sshhosts.HostInput{
+		Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: k.Ref, ProxyJump: "borgcube", Note: "Staging box",
+	}); err != nil {
+		t.Fatalf("SaveHost: %v", err)
+	}
+	if n := hub.count(); n != 2 || hub.frames[0].Type != marotte.EventSSHHostsChanged || hub.frames[1].Type != marotte.EventSSHHostsChanged {
+		t.Fatalf("frames = %+v, want two ssh_hosts_changed", hub.frames)
+	}
+	got := env()
+	if !strings.Contains(got, "\n- `web1`: deploy@10.0.0.5, via `borgcube`. Staging box\n") || !strings.Contains(got, handWritten) {
+		t.Errorf("environment.md after a save lacks the managed or the hand-written host:\n%s", got)
+	}
+
+	if _, err := svc.GenerateKey(t.Context(), "k"); !errors.Is(err, sshhosts.ErrKeyExists) {
+		t.Fatalf("second GenerateKey err = %v, want ErrKeyExists", err)
+	}
+	if n := hub.count(); n != 2 {
+		t.Errorf("a refused change notified: %d frames, want 2", n)
+	}
+}

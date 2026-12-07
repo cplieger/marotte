@@ -165,6 +165,7 @@ const (
 	// EventRunRev is a run read's new revision (RunRevPayload).
 	EventRunRev          EventType = "run_rev"
 	EventForgesChanged   EventType = "forges_changed"
+	EventSSHHostsChanged EventType = "ssh_hosts_changed"
 	EventGovernanceState EventType = "governance_state"
 	EventHooksChanged    EventType = "hooks_changed"
 	// EventSlashCommandsChanged and EventSteeringIssuesChanged are empty refetch

@@ -62,6 +62,9 @@ func (fc *fileChanges) changed(ctx context.Context, ch filebrowse.Change) {
 	}
 }
 
+// kiroDirName is the agent's config folder name, in the workspace and in HOME.
+const kiroDirName = ".kiro"
+
 // inDocsRoot reports whether p lies in a .kiro the docs page lists (the workspace's or a non-dot first-level
 // folder's, spec.Roots's shape) or is a non-dot first-level entry, which may be a folder holding one. It judges
 // by name so a deleted entry still counts; a first-level file over-matches, costing one docs refetch.
@@ -71,16 +74,16 @@ func (fc *fileChanges) inDocsRoot(p string) bool {
 		return false
 	}
 	seg := strings.Split(filepath.ToSlash(rel), "/")
-	if seg[0] == ".kiro" {
+	if seg[0] == kiroDirName {
 		return true
 	}
-	return !strings.HasPrefix(seg[0], ".") && (len(seg) == 1 || seg[1] == ".kiro")
+	return !strings.HasPrefix(seg[0], ".") && (len(seg) == 1 || seg[1] == kiroDirName)
 }
 
 // touchesSlashMenu reports whether p is at, under or above a folder KAS reads slash commands from: the prompts and
 // skills of the workspace's own .kiro and of the user's kiro home.
 func (fc *fileChanges) touchesSlashMenu(p string) bool {
-	for _, base := range []string{filepath.Join(fc.workDir, ".kiro"), fc.kiroHome} {
+	for _, base := range []string{filepath.Join(fc.workDir, kiroDirName), fc.kiroHome} {
 		if touchesAny(p, base, "prompts", "skills") {
 			return true
 		}
@@ -91,7 +94,7 @@ func (fc *fileChanges) touchesSlashMenu(p string) bool {
 // touchesLoadedSet reports whether p is at, under or above the workspace .kiro's skills or agents, the files the
 // standing's loaded set judges.
 func (fc *fileChanges) touchesLoadedSet(p string) bool {
-	return touchesAny(p, filepath.Join(fc.workDir, ".kiro"), "skills", "agents")
+	return touchesAny(p, filepath.Join(fc.workDir, kiroDirName), "skills", "agents")
 }
 
 // touchesAny reports whether p is at, under or above base/<kind> for any of kinds.

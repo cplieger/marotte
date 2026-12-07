@@ -1010,20 +1010,12 @@
           "maxBytes": 710
         },
         "GET /api/forges": {
-          "count": 2,
-          "maxBytes": 251
-        },
-        "GET /api/git/repos": {
           "count": 1,
-          "maxBytes": 41
+          "maxBytes": 251
         },
         "GET /api/git/status-all?fetch": {
           "count": 1,
           "maxBytes": 5184
-        },
-        "GET /api/forges/{forge}/repos": {
-          "count": 1,
-          "maxBytes": 4058
         }
       },
       "topics": []
@@ -1201,20 +1193,12 @@
           "maxBytes": 710
         },
         "GET /api/forges": {
-          "count": 2,
-          "maxBytes": 251
-        },
-        "GET /api/git/repos": {
           "count": 1,
-          "maxBytes": 41
+          "maxBytes": 251
         },
         "POST /api/forges/inventory/watch": {
           "count": 1,
           "maxBytes": 0
-        },
-        "GET /api/forges/{forge}/repos": {
-          "count": 1,
-          "maxBytes": 4058
         },
         "GET /api/forges/inventory": {
           "count": 1,

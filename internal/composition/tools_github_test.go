@@ -95,7 +95,7 @@ func TestWarnIfGitHubRateLimited_NamesTheResetAndTheFix(t *testing.T) {
 		rl   toolbelt.GitHubRateLimit
 		hint string
 	}{
-		{"without an account", toolbelt.GitHubRateLimit{ResetAt: reset.UnixMilli(), Limit: 60}, "connect a GitHub account in Git -> Sources"},
+		{"without an account", toolbelt.GitHubRateLimit{ResetAt: reset.UnixMilli(), Limit: 60}, "connect a GitHub account in Settings -> Integrations"},
 		{"with an account", toolbelt.GitHubRateLimit{ResetAt: reset.UnixMilli(), Limit: 5000, Authenticated: true}, "retry after the reset"},
 		{"secondary without an account", toolbelt.GitHubRateLimit{ResetAt: reset.UnixMilli(), Secondary: true}, "GitHub's secondary rate limit was reached; retry after the reset"},
 	}
