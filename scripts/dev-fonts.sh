@@ -108,7 +108,7 @@ if ! verified; then
     }
     printf 'dev-fonts: %s\n' "$dest"
     curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
-      --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 -fsSL \
+      --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
       -o "$cache/$dest" "${url//\{version\}/$version}"
   done <<EOF
 $font_rows

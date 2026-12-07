@@ -42,12 +42,14 @@ arg() {
 version=$(arg RIPGREP_VERSION)
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+trap 'rm -rf "$work"' EXIT
+# A trapped signal resumes the script (POSIX trap), and dash skips EXIT on an untrapped one.
+trap 'exit 1' INT TERM HUP
 stage="$work/out"
 mkdir -p "$stage"
 
 fetch() {
-  curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 10 --max-time 120 --retry 3 --retry-delay 5 -o "$1" "$2"
+  curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 10 --max-time 120 --retry 3 --retry-delay 5 --retry-all-errors -o "$1" "$2"
 }
 
 # copy_text SRC DEST_DIR: SRC into DEST_DIR with LF line ends, so the committed tree is the same
