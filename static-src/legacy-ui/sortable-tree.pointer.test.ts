@@ -101,6 +101,8 @@ function release(x: number, y: number): void {
 const dragging = (): Element | null =>
   host.querySelector("[data-sortable-node].uip-sortable-dragging");
 
+const chip = (): HTMLElement | null => document.querySelector<HTMLElement>(".uip-sortable-lifted");
+
 function slot(parentId: string, index: number): HTMLElement {
   const s = document.querySelector<HTMLElement>(
     `[data-sortable-slot][data-slot-parent="${parentId}"][data-slot-index="${String(index)}"]`,
@@ -174,7 +176,7 @@ describe("the drop slots", () => {
     const target = centre(refused);
     moveTo(target.x, target.y);
     expect(refused.hasAttribute("data-refused")).toBe(true);
-    expect(refused.textContent).toContain(TWO_EVENTS_AFTER_LEAD);
+    expect(chip()?.textContent).toContain(`Can't drop here: ${TWO_EVENTS_AFTER_LEAD}`);
     expect(refused.querySelector("svg")).not.toBeNull();
     release(target.x, target.y);
     expect(childIds("or:ev")).toEqual(["ev:ci", "ev:rel"]);
@@ -198,47 +200,63 @@ describe("the layout while dragging", () => {
     expect(top("st:t11")).toBe(last);
   });
 
-  it("a refused slot's reason lies over the list and moves no row", () => {
+  it("a refused slot moves no row and draws no reason over the list", () => {
     const below = top("st:overage");
     const at = press("ev:ci");
     moveTo(at.x, at.y - 20);
-    const refused = slot("and:root", 0);
-    const target = centre(refused);
+    const target = centre(slot("and:root", 0));
     moveTo(target.x, target.y);
-    expect(refused.textContent).toBe(`Can't drop here: ${TWO_EVENTS_AFTER_LEAD}`);
     expect(top("st:overage")).toBe(below);
+    expect(host.querySelector(".uip-sortable-reason")).toBeNull();
   });
 
-  it("a refused slot's reason lies below its line, clear of the row before it and of the chip", () => {
+  it("a refused slot's reason rides on the chip, its glyph in the handles' column", () => {
     const at = press("ev:ci");
     moveTo(at.x, at.y - 20);
     const refused = slot("and:root", 1);
     const target = centre(refused);
     moveTo(target.x, target.y);
-    const line = refused.getBoundingClientRect();
-    const reason = refused.querySelector(".uip-sortable-reason")?.getBoundingClientRect();
-    const before = host
-      .querySelector('[data-sortable-node="ev:pr"] > .uip-sortable-head')
+    expect(host.querySelector(".uip-sortable-reason")).toBeNull();
+    const reason = chip()?.querySelector(".uip-sortable-reason");
+    expect(reason?.textContent).toBe(`Can't drop here: ${TWO_EVENTS_AFTER_LEAD}`);
+    expect(reason?.querySelector("svg")).not.toBeNull();
+    const glyph = refused.querySelector("svg")?.getBoundingClientRect();
+    const content = host
+      .querySelector(
+        '[data-sortable-node="ev:pr"] > .uip-sortable-head > :not(.uip-sortable-handle)',
+      )
       ?.getBoundingClientRect();
-    const chip = document.querySelector(".uip-sortable-lifted")?.getBoundingClientRect();
-    if (reason === undefined || before === undefined || chip === undefined) {
-      throw new Error("no reason, row or chip drawn");
+    if (glyph === undefined || content === undefined) {
+      throw new Error("no glyph or row content drawn");
     }
-    expect(reason.top).toBeGreaterThanOrEqual(line.top);
-    expect(reason.top).toBeGreaterThanOrEqual(before.bottom);
-    expect(chip.bottom <= reason.top || chip.top >= reason.bottom).toBe(true);
+    expect(glyph.right).toBeLessThanOrEqual(content.left);
   });
 
-  it("the root's last slot keeps its reason inside the list", () => {
+  it("the chip and its reason stay inside the viewport at its right edge", () => {
+    host.style.cssText = "position:absolute;top:0;right:0;inline-size:30rem";
     const at = press("ev:ci");
-    moveTo(at.x, at.y + 20);
-    const last = slot("and:root", 6).getBoundingClientRect();
-    moveTo(last.left + 2, last.top - 1);
-    const reason = slot("and:root", 6).querySelector(".uip-sortable-reason");
-    expect(reason).not.toBeNull();
-    expect(reason?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-      host.getBoundingClientRect().bottom,
-    );
+    moveTo(at.x, at.y - 20);
+    const line = slot("and:root", 1).getBoundingClientRect();
+    moveTo(innerWidth - 2, line.top);
+    expect(chip()?.textContent).toContain(TWO_EVENTS_AFTER_LEAD);
+    const box = chip()?.getBoundingClientRect();
+    expect(box?.left).toBeGreaterThanOrEqual(0);
+    expect(box?.right).toBeLessThanOrEqual(innerWidth);
+  });
+
+  it("over a refused centre the row is outlined and the chip carries the reason", () => {
+    const at = press("ev:ci");
+    moveTo(at.x, at.y - 20);
+    const h = host.querySelector('[data-sortable-node="ev:pr"] > .uip-sortable-head');
+    const box = h?.getBoundingClientRect();
+    if (h === null || box === undefined) {
+      throw new Error("no head for ev:pr");
+    }
+    moveTo(at.x, box.top + box.height / 2);
+    expect(h.parentElement?.hasAttribute("data-refused")).toBe(true);
+    expect(host.querySelector(".uip-sortable-reason")).toBeNull();
+    expect(chip()?.textContent).toContain(`Can't drop here: ${TWO_EVENTS_AFTER_LEAD}`);
+    expect(getComputedStyle(h).outlineStyle).toBe("dashed");
   });
 
   it("the dragged row keeps full opacity and draws its label in secondary ink", () => {
@@ -280,9 +298,17 @@ describe("the layout while dragging", () => {
     const at = press("st:z");
     const point = { x: at.x + 40, y: at.y + 20 };
     moveTo(point.x, point.y);
-    const chip = document.querySelector(".uip-sortable-lifted")?.getBoundingClientRect();
-    expect(chip?.left).toBeGreaterThan(point.x);
-    expect(chip?.top).toBeGreaterThan(point.y);
+    const box = chip()?.getBoundingClientRect();
+    expect(box?.left).toBeGreaterThan(point.x);
+    expect(box?.top).toBeGreaterThan(point.y);
+  });
+
+  it("at the viewport's bottom the chip draws above the pointer", () => {
+    const at = press("st:z");
+    moveTo(at.x, innerHeight - 4);
+    const box = chip()?.getBoundingClientRect();
+    expect(box?.bottom).toBeLessThan(innerHeight - 4);
+    expect(box?.top).toBeGreaterThanOrEqual(0);
   });
 });
 

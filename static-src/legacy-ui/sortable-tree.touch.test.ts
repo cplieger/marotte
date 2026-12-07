@@ -154,6 +154,34 @@ describe("a touch on a handle", () => {
     expect(chip?.bottom).toBeLessThan(point.y);
   });
 
+  it("with the finger at the viewport's top corner draws the chip below it, on screen", () => {
+    const at = pressHandle("st:z");
+    vi.advanceTimersByTime(TOUCH_DRAG.holdMs);
+    document.dispatchEvent(ptr("pointermove", at.x, at.y - 30));
+    document.dispatchEvent(ptr("pointermove", 2, 4));
+    const chip = document.querySelector(".uip-sortable-lifted")?.getBoundingClientRect();
+    expect(chip?.top).toBeGreaterThanOrEqual(0);
+    expect(chip?.left).toBeGreaterThanOrEqual(0);
+  });
+
+  it("a press just after a drag that edge-scrolled the list starts a drag", () => {
+    host.style.blockSize = "240px";
+    host.style.overflowY = "auto";
+    const at = pressHandle("st:a");
+    vi.advanceTimersByTime(TOUCH_DRAG.holdMs);
+    document.dispatchEvent(ptr("pointermove", at.x, 230));
+    vi.advanceTimersByTime(48);
+    expect(host.scrollTop).toBeGreaterThan(0);
+    document.dispatchEvent(ptr("pointerup", at.x, 230));
+    // The scroll event the browser fires for those steps, which a faked frame never delivers.
+    host.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(50);
+    const next = pressHandle("st:b");
+    vi.advanceTimersByTime(TOUCH_DRAG.holdMs);
+    document.dispatchEvent(ptr("pointermove", next.x, next.y + 30));
+    expect(dragging()?.getAttribute("data-sortable-node")).toBe("st:b");
+  });
+
   it("is at least 44 px square on a touch screen", () => {
     const h = host.querySelector<HTMLElement>('[data-sortable-handle="st:a"]');
     const box = h?.getBoundingClientRect();

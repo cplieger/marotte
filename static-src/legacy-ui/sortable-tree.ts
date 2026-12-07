@@ -4,7 +4,7 @@
 
 import { el, patch, reconcile } from "@cplieger/reactive";
 
-import { caughtFling, watchForFlings } from "../context-hold.js";
+import { SCROLL_SETTLED_MS, caughtFling, watchForFlings } from "../context-hold.js";
 import { showContextMenu } from "../context-menu.js";
 import { iconEl } from "../icon-el.js";
 import { ICON_CIRCLE_X_UI, ICON_GRIP_UI } from "../icons.js";
@@ -179,11 +179,31 @@ function reason(text: string): HTMLElement {
   );
 }
 
+/** Puts the chip at the point, on the point's other side when it would leave the viewport's top
+ *  or bottom (`data-flip`), and moved in from its sides. */
+function placeChip(chip: HTMLElement, x: number, y: number): void {
+  const vv = window.visualViewport;
+  const top = vv?.offsetTop ?? 0;
+  const left = vv?.offsetLeft ?? 0;
+  chip.removeAttribute("data-flip");
+  chip.style.translate = `${String(x)}px ${String(y)}px`;
+  const drawn = chip.getBoundingClientRect();
+  if (drawn.top < top || drawn.bottom > top + (vv?.height ?? innerHeight)) {
+    chip.setAttribute("data-flip", "");
+  }
+  const box = chip.getBoundingClientRect();
+  const dx = Math.max(left - box.left, Math.min(0, left + (vv?.width ?? innerWidth) - box.right));
+  if (dx !== 0) {
+    chip.style.translate = `${String(x + dx)}px ${String(y)}px`;
+  }
+}
+
 export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions): SortableTree {
   let tree = opts.tree;
   let press: Press | null = null;
   let drag: Drag | null = null;
   let closeMenu: (() => void) | null = null;
+  let edgeStepAt = -Infinity;
 
   const q = (selector: string): HTMLElement | null => host.querySelector<HTMLElement>(selector);
   const nodeEl = (id: string): HTMLElement | null => q(`[data-sortable-node="${CSS.escape(id)}"]`);
@@ -384,20 +404,17 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
       return { el: s, slot };
     });
 
-  const clearTarget = (t: Target | null): void => {
+  const clearTarget = (d: Drag): void => {
+    d.lifted.querySelector(".uip-sortable-reason")?.remove();
+    const t = d.target;
+    d.target = null;
     if (t === null) {
       return;
     }
     t.el.removeAttribute("data-active");
     t.el.removeAttribute("data-refused");
     t.el.removeAttribute("data-drop-centre");
-    t.el
-      .querySelectorAll(
-        ":scope > .uip-sortable-reason, :scope > .uip-sortable-head > .uip-sortable-reason",
-      )
-      .forEach((r) => {
-        r.remove();
-      });
+    t.el.querySelector(":scope > .uip-sortable-refusal")?.remove();
   };
 
   /** The row whose middle half the point is over, other than the moving node and its members. */
@@ -429,7 +446,11 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
   const track = (d: Drag, x: number, y: number): void => {
     d.x = x;
     d.y = y;
-    d.lifted.style.translate = `${String(x)}px ${String(y)}px`;
+    retarget(d, x, y);
+    placeChip(d.lifted, x, y);
+  };
+
+  const retarget = (d: Drag, x: number, y: number): void => {
     const box = host.getBoundingClientRect();
     const own = nodeEl(d.id)?.getBoundingClientRect();
     const overOwn =
@@ -440,9 +461,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     if ((row ?? near?.el ?? null) === (d.target?.el ?? null)) {
       return;
     }
-    clearTarget(d.target);
-    d.target = null;
-    d.lifted.removeAttribute("data-refused");
+    clearTarget(d);
     if (row !== null) {
       const targetId = row.dataset["sortableNode"] ?? "";
       const outcome = makeGroup(tree, d.id, targetId, opts.refuse, opts.makeGroup);
@@ -450,8 +469,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
       row.setAttribute("data-drop-centre", "");
       if (outcome.kind === "refused") {
         row.setAttribute("data-refused", "");
-        d.lifted.setAttribute("data-refused", "");
-        row.querySelector(".uip-sortable-head")?.append(reason(outcome.reason));
+        d.lifted.append(reason(outcome.reason));
       }
       return;
     }
@@ -462,8 +480,8 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     near.el.setAttribute("data-active", "");
     if (near.slot.refused !== null) {
       near.el.setAttribute("data-refused", "");
-      d.lifted.setAttribute("data-refused", "");
-      near.el.append(reason(near.slot.refused));
+      near.el.append(el("span", { className: "uip-sortable-refusal" }, iconEl(ICON_CIRCLE_X_UI)));
+      d.lifted.append(reason(near.slot.refused));
     }
   };
 
@@ -478,7 +496,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     if (drag === null) {
       return;
     }
-    clearTarget(drag.target);
+    clearTarget(drag);
     for (const s of drag.slots) {
       s.el.remove();
     }
@@ -527,6 +545,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
       const step = Math.max(-1, Math.min(1, into / EDGE_PX)) * EDGE_SPEED;
       d.scroller.scrollBy({ top: Math.round(step), behavior: "instant" });
       if (d.scroller.scrollTop !== before) {
+        edgeStepAt = performance.now();
         track(d, d.x, d.y);
       }
     }
@@ -567,8 +586,10 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
       return;
     }
     const rule = pointerDragActivation(e.pointerType);
-    // A touch that stops a fling rests on whichever handle the scroll left under it.
-    if (rule.holdMs > 0 && caughtFling(e)) {
+    // A touch that stops a fling rests on whichever handle the scroll left under it; the list's own
+    // edge scroll is no fling.
+    const ownScroll = performance.now() - edgeStepAt < SCROLL_SETTLED_MS;
+    if (rule.holdMs > 0 && !ownScroll && caughtFling(e)) {
       return;
     }
     const p: Press = {

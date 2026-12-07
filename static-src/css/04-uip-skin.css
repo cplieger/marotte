@@ -492,11 +492,6 @@
    Sortable tree (legacy-ui/sortable-tree.ts)
    ========================================================================== */
 
-/* Room under the last row for one line of the reason a refused slot draws below its line. */
-.uip-sortable {
-  padding-block-end: calc(max(var(--icon-ui), var(--fs-xs) * 1.4) + 3 * var(--sp-1) + 2px);
-}
-
 .uip-sortable-head {
   position: relative;
   display: flex;
@@ -535,8 +530,8 @@
   }
 }
 
-/* Slots take no block size and draw their bar and reason over the list, so starting a drag or
- * crossing a refused slot moves no row under the pointer. */
+/* Slots take no block size and draw their line over the list, so starting a drag or crossing a
+ * slot moves no row under the pointer. */
 .uip-sortable-slot {
   position: relative;
   block-size: 0;
@@ -552,10 +547,26 @@
   content: "";
 }
 
-.uip-sortable-reason {
+.uip-sortable-slot[data-refused]::before {
   position: absolute;
-  z-index: 1;
-  inset: var(--sp-1) 0 auto;
+  inset: -1px 0 auto;
+  border-block-start: 2px dashed var(--c-red);
+  content: "";
+}
+
+/* In the handles' column, clear of the rows' content. */
+.uip-sortable-refusal {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: calc(-1 * var(--hit-floor));
+  display: grid;
+  place-items: center;
+  inline-size: var(--hit-floor);
+  translate: 0 -50%;
+  color: var(--c-red);
+}
+
+.uip-sortable-reason {
   display: flex;
   align-items: center;
   gap: var(--sp-1);
@@ -568,13 +579,13 @@
   line-height: 1.4;
 }
 
-.uip-sortable-head > .uip-sortable-reason {
-  inset: 100% 0 auto var(--hit-floor);
-}
-
-[data-drop-centre]:not([data-refused]) > .uip-sortable-head {
+[data-drop-centre] > .uip-sortable-head {
   border-radius: var(--r);
   outline: 1px dashed var(--c-accent);
+}
+
+[data-drop-centre][data-refused] > .uip-sortable-head {
+  outline-color: var(--c-red);
 }
 
 .uip-sortable-dragging > .uip-sortable-head {
@@ -595,12 +606,16 @@
   border-radius: var(--r);
   background: var(--c-bg-secondary);
   box-shadow: 0 6px 18px oklch(0% 0 none / 35%);
+  max-inline-size: min(24rem, 100vw - 2 * var(--sp-3));
   font-size: var(--fs-sm);
   pointer-events: none;
 }
 
-/* Over a refused target the chip rises above the pointer, clear of the reason below the line. */
-.uip-sortable-lifted[data-refused] {
+.uip-sortable-lifted > .uip-sortable-reason {
+  margin-block-start: var(--sp-1);
+}
+
+.uip-sortable-lifted[data-flip] {
   margin: 0;
   transform: translate(var(--sp-3), calc(-100% - var(--sp-3)));
 }
@@ -608,6 +623,10 @@
 :root[data-pointer="coarse"] .uip-sortable-lifted {
   margin: 0;
   transform: translate(-50%, calc(-100% - var(--hit-floor)));
+}
+
+:root[data-pointer="coarse"] .uip-sortable-lifted[data-flip] {
+  transform: translate(-50%, var(--hit-floor));
 }
 
 .uip-sortable-settling {
