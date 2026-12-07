@@ -12,6 +12,7 @@ import (
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/go/masked"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 )
@@ -387,7 +388,7 @@ func (h *HTTPHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := h.manager.signIn(r.Context(), deadline, &spec,
-		&creds.Record{Kind: forgeapi.CredKindStaticPAT, Token: body.Token, Issued: time.Now()})
+		&creds.Record{Kind: forgeapi.CredKindStaticPAT, Token: masked.NewSecret(body.Token), Issued: time.Now()})
 	if err != nil {
 		writeLoginError(w, r, err)
 		return

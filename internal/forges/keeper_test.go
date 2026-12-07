@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/go/masked"
 )
 
 const rotatedAnswer = `{"access_token":"token-new","token_type":"bearer","scope":"repo","expires_in":28800,` +
@@ -64,8 +65,8 @@ func rotatingCredential(webBase string, expiresIn time.Duration) creds.Record {
 	now := time.Now().Truncate(time.Second)
 	return creds.Record{
 		Family: forgeapi.FamilyGitHub, WebBaseURL: webBase, Kind: forgeapi.CredKindRotatingOAuth,
-		Token: "token-old", Issued: now.Add(-8 * time.Hour), Expiry: now.Add(expiresIn),
-		RefreshToken: "refresh-old", RefreshExpiry: now.Add(30 * 24 * time.Hour), ClientID: "client", Account: "alice",
+		Token: masked.NewSecret("token-old"), Issued: now.Add(-8 * time.Hour), Expiry: now.Add(expiresIn),
+		RefreshToken: masked.NewSecret("refresh-old"), RefreshExpiry: now.Add(30 * 24 * time.Hour), ClientID: "client", Account: "alice",
 	}
 }
 
@@ -93,7 +94,7 @@ func TestKeeper_RefreshesARotatingRecordBeforeExpiry(t *testing.T) {
 	NewKeeper(m).pass(t.Context())
 
 	got, ok, err := store.Load(slotKey(rec.ID, 0))
-	if err != nil || !ok || got.Token != "token-new" || got.RefreshToken != "refresh-new" {
+	if err != nil || !ok || got.Token.Reveal() != "token-new" || got.RefreshToken.Reveal() != "refresh-new" {
 		t.Errorf("stored credential after a keeper pass = token %q, refresh %q (ok %v, err %v); want the rotated pair token-new, refresh-new",
 			got.Token, got.RefreshToken, ok, err)
 	}
@@ -110,7 +111,7 @@ func TestKeeper_LeavesAStaticRecordAlone(t *testing.T) {
 	rec := ts.record()
 	cred := creds.Record{
 		Family: forgeapi.FamilyGitHub, WebBaseURL: ts.srv.URL, Kind: forgeapi.CredKindStaticPAT,
-		Token: "pat", Issued: time.Now().Truncate(time.Second), Account: "alice",
+		Token: masked.NewSecret("pat"), Issued: time.Now().Truncate(time.Second), Account: "alice",
 	}
 	m, store, changes := keeperManager(t, &rec, &cred)
 	k := NewKeeper(m)
@@ -124,7 +125,7 @@ func TestKeeper_LeavesAStaticRecordAlone(t *testing.T) {
 	if n := ts.users.Load(); n != 2 {
 		t.Errorf("two passes sent %d identity reads, want one a pass", n)
 	}
-	if got, _, err := store.Load(slotKey(rec.ID, 0)); err != nil || got.Token != "pat" || got.Usability != creds.UsabilityUnmarked {
+	if got, _, err := store.Load(slotKey(rec.ID, 0)); err != nil || got.Token.Reveal() != "pat" || got.Usability != creds.UsabilityUnmarked {
 		t.Errorf("stored credential after the passes = token %q, usability %v (err %v); want pat, unmarked", got.Token, got.Usability, err)
 	}
 	if row := viewFor(t, m, rec.ID); row.Status != forgeConnected || len(changes.all()) != 0 {

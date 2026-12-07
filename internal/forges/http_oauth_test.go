@@ -130,7 +130,7 @@ func TestDeviceGrant_CompleteSavesTheRecordWithItsAccount(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("store.Load(%s) = %v, %v; want the saved credential", e.id(), ok, err)
 	}
-	if cred.Kind != forgeapi.CredKindRotatingOAuth || cred.Token != "token-new" || cred.RefreshToken != "refresh-new" ||
+	if cred.Kind != forgeapi.CredKindRotatingOAuth || cred.Token.Reveal() != "token-new" || cred.RefreshToken.Reveal() != "refresh-new" ||
 		cred.Account != "alice" || cred.ClientID != applianceClientID || cred.WebBaseURL != e.srv.URL ||
 		cred.Family != forgeapi.FamilyGitHub {
 		t.Errorf("stored credential = %+v, want the rotating grant for alice from the appliance's application", cred)
@@ -174,7 +174,7 @@ func TestDeviceGrant_ApprovalIsSavedWhenTheClientWalksAway(t *testing.T) {
 	if rec.Body.Len() != 0 {
 		t.Errorf("poll answered %q to a client that walked away, want nothing", rec.Body)
 	}
-	if cred, ok, err := openTestStore(t, h.cfgDir).Load(slotKey(e.id(), 0)); err != nil || !ok || cred.Token != "token-new" {
+	if cred, ok, err := openTestStore(t, h.cfgDir).Load(slotKey(e.id(), 0)); err != nil || !ok || cred.Token.Reveal() != "token-new" {
 		t.Errorf("store.Load(%s) = %+v, %v, %v; want the approved credential saved", e.id(), cred, ok, err)
 	}
 }

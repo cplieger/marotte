@@ -11,6 +11,7 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/families"
 	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/masked"
 	"github.com/cplieger/marotte/internal/httpreply"
 )
 
@@ -58,7 +59,7 @@ func (h *HTTPHandler) handleDetect(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), detectBudget)
 	defer cancel()
-	family, err := detect(ctx, h.manager, &rec, body.Token)
+	family, err := detect(ctx, h.manager, &rec, masked.NewSecret(body.Token))
 	if err != nil {
 		writeOpsError(w, r, err)
 		return
@@ -68,12 +69,12 @@ func (h *HTTPHandler) handleDetect(w http.ResponseWriter, r *http.Request) {
 
 // No client is kept: families.Open closes the candidates it rejects and detect closes the one that
 // answered, so its read cache is off.
-func detect(ctx context.Context, m *Manager, spec *connectionSpec, token string) (forgeapi.Family, error) {
+func detect(ctx context.Context, m *Manager, spec *connectionSpec, token masked.Secret) (forgeapi.Family, error) {
 	opts := slices.Concat(connOptions(spec), m.extraOpts, []forgeapi.Option{forgeapi.WithReadCache(0)})
 	// With no source at all the constructors refuse anonymous_refused before
 	// sending; an empty static token would be sent.
-	if token != "" {
-		opts = append(opts, forgeapi.WithCredentialSource(staticSource(token)))
+	if !token.IsZero() {
+		opts = append(opts, forgeapi.WithCredentialSource(staticSource{token}))
 	}
 	core, family, err := families.Open(ctx, connectionFor(spec), opts...)
 	if err != nil {

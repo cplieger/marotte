@@ -11,6 +11,7 @@ import (
 	"github.com/cplieger/forgeapi/v3/gitea"
 	"github.com/cplieger/forgeapi/v3/github"
 	"github.com/cplieger/forgeapi/v3/gitlab"
+	"github.com/cplieger/go/masked"
 )
 
 // connReadCacheBytes bounds each connection's forgeapi read cache at the lower
@@ -28,7 +29,7 @@ func connectionFor(spec *connectionSpec) forgeapi.Connection {
 		APIBaseURL: spec.APIBaseURL,
 		CABytes:    []byte(spec.CAPEM),
 		ClientCert: []byte(spec.ClientCertPEM),
-		ClientKey:  []byte(spec.ClientKeyPEM),
+		ClientKey:  masked.NewSecret(spec.ClientKeyPEM),
 		Proxy:      spec.Proxy,
 	}
 }
@@ -67,9 +68,9 @@ func asCore[T forgeapi.Core](c T, err error) (forgeapi.Core, error) {
 	return c, nil
 }
 
-type staticSource string
+type staticSource struct{ token masked.Secret }
 
-func (s staticSource) Token(context.Context) (string, error) { return string(s), nil }
+func (s staticSource) Token(context.Context) (string, error) { return s.token.Reveal(), nil }
 func (staticSource) Kind() forgeapi.CredKind                 { return forgeapi.CredKindStaticPAT }
 func (staticSource) State() forgeapi.CredState               { return forgeapi.CredValid }
 
@@ -87,7 +88,7 @@ func (t storedToken) Token(context.Context) (string, error) {
 	token, state, err := t.src.StoredToken()
 	switch {
 	case err == nil:
-		return token, nil
+		return token.Reveal(), nil
 	case state == forgeapi.CredReconnectRequired:
 		return "", &forgeapi.Error{Kind: forgeapi.KindUnauthorized, Code: forgeapi.CodeReconnectRequired, Message: reconnectReason}
 	case state == forgeapi.CredUnknown:
@@ -133,9 +134,9 @@ func openConn(store creds.Store, spec *connectionSpec, newCore coreFactory, extr
 
 // verifier is a throwaway client for spec holding token in memory, for the
 // identity read a sign-in makes before anything is stored. The caller closes it.
-func verifier(m *Manager, spec *connectionSpec, token string) (forgeapi.Core, error) {
+func verifier(m *Manager, spec *connectionSpec, token masked.Secret) (forgeapi.Core, error) {
 	return m.newCore(spec, slices.Concat(connOptions(spec), m.extraOpts, []forgeapi.Option{
-		forgeapi.WithCredentialSource(staticSource(token)),
+		forgeapi.WithCredentialSource(staticSource{token}),
 		forgeapi.WithReadCache(0),
 	}))
 }

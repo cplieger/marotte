@@ -203,7 +203,7 @@ func TestPATLogin_SavesAStaticRecordAndRegistersTheHelper(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("store.Load(slot 0) = %v, %v; want the saved credential", ok, err)
 	}
-	if cred.Kind != forgeapi.CredKindStaticPAT || cred.Token != "ghp_secret" || cred.Account != "alice" ||
+	if cred.Kind != forgeapi.CredKindStaticPAT || cred.Token.Reveal() != "ghp_secret" || cred.Account != "alice" ||
 		cred.Family != forgeapi.FamilyGitHub || cred.WebBaseURL != githubOrigin {
 		t.Errorf("stored credential = %+v, want a static PAT for alice on %s", cred, githubOrigin)
 	}
