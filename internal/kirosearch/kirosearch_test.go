@@ -727,6 +727,9 @@ func capRG(t *testing.T) string {
 
 // Text ranks files by match count, so output the cap left unread can change the answer.
 func TestText_OutputCapAnswerSaysItIsPartial(t *testing.T) {
+	// Parsing 11 MiB of match lines under -race on a loaded runner can outlast the 10 s deadline, whose notice
+	// then wins; the cap, not the clock, is under test.
+	shortDeadline(t, time.Minute)
 	got := Searcher{Bin: capRG(t)}.Text(t.Context(), []string{t.TempDir()}, TextQuery{Pattern: "hit"})
 
 	if len(got) < 2 || !isCapNotice(got[0].FilePath) || !got[0].IsContext {
