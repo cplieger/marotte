@@ -1885,7 +1885,6 @@ export interface EntryToolResult {
   disclosed?: ToolDisclosed;
   denial?: ToolDenial;
   offload?: ToolOffload;
-  mcp_app?: ToolMcpApp;
   /** Interaction is how the call's approval or question was answered. */
   interaction?: ToolInteraction;
   /** Job is ToolCall's. A result whose job has no End sealed the call while the job ran on. */
@@ -1910,11 +1909,6 @@ export interface EntryToolResult {
   output?: string;
   terminal_id?: string;
   workflow_id?: string;
-  /**
-   * AgentSubtaskID is set when an update named the delegate after the create: a sub-agent kiro-cli runs as its
-   * own session is named by its job.
-   */
-  agent_subtask_id?: string;
   classifier_note?: string;
   /** DelegateStop is ToolCall's. */
   delegate_stop?: string;
@@ -2051,51 +2045,6 @@ export interface EntryTurnWake {
   loop?: string;
   steers?: WakeSteer[];
   max_iterations?: number;
-}
-
-/** EnvironmentCreateRequest is POST /api/environments; KAS validates every field. */
-export interface EnvironmentCreateRequest {
-  idle_timeout_minutes?: number;
-  extra_volume_size_gib?: number;
-  display_name: string;
-}
-
-/**
- * EnvironmentNetwork is GET /api/environments/{id}/network: the sandbox's egress as KAS reads it. NetworkAccess is
- * open_internet, common_dependencies or integrations_only, empty when the service named none.
- */
-export interface EnvironmentNetwork {
-  network_access?: string;
-  vpc?: string;
-  custom_domains: string[];
-}
-
-/** EnvironmentSandbox is one persistent sandbox. Status is KAS's open set (RUNNING, STOPPED, PENDING, ...). */
-export interface EnvironmentSandbox {
-  id: string;
-  display_name: string;
-  status: string;
-  created_at: string;
-  lifecycle_type?: string;
-  idle_timeout_minutes?: number;
-}
-
-/** EnvironmentUpdateRequest is PATCH /api/environments/{id}; an absent field is unchanged. */
-export interface EnvironmentUpdateRequest {
-  display_name?: string;
-  idle_timeout_minutes?: number;
-}
-
-/**
- * EnvironmentsView is GET /api/environments and the environments_changed payload: the signed-in account's persistent
- * Kiro sandboxes as KAS last pushed them. Unavailable carries KAS's reason (loading, signedOut, turnedOff,
- * notPermitted, unsupportedRegion) and message, and no sandboxes.
- */
-export interface EnvironmentsView {
-  availability: string;
-  reason?: string;
-  message?: string;
-  sandboxes: EnvironmentSandbox[];
 }
 
 /** ErrorPayload is the payload for type="error"; Code lets clients react per-class. */
@@ -5553,26 +5502,6 @@ export interface StepHealthRow {
   ask_id?: string;
 }
 
-/** SubagentLogPayload is the payload for type="subagent_log": the child session whose log moved. */
-export interface SubagentLogPayload {
-  session: string;
-}
-
-/** SubagentPromptRequest is POST /api/chats/{id}/subagents/{session}/prompt's body: the words that redirect the child. */
-export interface SubagentPromptRequest {
-  text: string;
-}
-
-/**
- * SubagentTranscript is GET /api/chats/{id}/subagents/{session}: a sub-agent session's log under its chat, and its
- * open turn's open entries.
- */
-export interface SubagentTranscript {
-  session: string;
-  entries: Entry[];
-  open_entries: OpenEntry[];
-}
-
 /**
  * SubjectStamp names one digest subject at one version. Kind and Ref spell the
  * subject the way internal/subject does; Version is opaque decimal, compared by
@@ -5885,8 +5814,6 @@ export interface ToolCall {
   denial?: ToolDenial;
   /** Offload is set once KAS offloaded the full output to a file; one-way. */
   offload?: ToolOffload;
-  /** McpApp is the MCP App view KAS announced for this call (_meta.kiro.mcpApp); one-way. */
-  mcp_app?: ToolMcpApp;
   /** Interaction is how the call's approval or question was answered; one-way. */
   interaction?: ToolInteraction;
   /** Job is set once kiro-cli moved the call into a background job; one-way. */
@@ -6112,18 +6039,6 @@ export interface ToolLocation {
 }
 
 /**
- * ToolMcpApp is an MCP tool's interactive view (the MCP Apps extension) as KAS announced it:
- * the server and tool, the ui:// resource holding the view's HTML, and the CallToolResult the
- * view is fed.
- */
-export interface ToolMcpApp {
-  server: string;
-  tool: string;
-  resource_uri: string;
-  result?: unknown;
-}
-
-/**
  * ToolOffload is where KAS wrote a tool's full output when it was too large for the
  * model's context (`_meta.kiro.outputTransformation` "offloaded"); Output is then KAS's
  * preview. Path is absolute, under the session's tool-outputs directory.
@@ -6146,7 +6061,6 @@ export interface ToolProgressPayload {
   disclosed?: ToolDisclosed;
   denial?: ToolDenial;
   offload?: ToolOffload;
-  mcp_app?: ToolMcpApp;
   job?: BackgroundJob;
   turn: string;
   tool_call_id: string;

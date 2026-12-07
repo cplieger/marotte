@@ -284,9 +284,6 @@ type Runtime struct {
 	coord        *bridgeCoordinator
 	// peerHolds keeps the frames of a chat another chat's message woke until that chat is resident.
 	peerHolds peerHolds
-	// subagentHolds keeps a child session's frames that beat its job update; subagentLogs is the children's logs.
-	subagentHolds subagentHolds
-	subagentLogs  *subagentLogs
 	// versions is the digest registry: workspace stores and the chat store mint into it, the resolver and REST envelopes read it.
 	versions *subject.Versions
 	// digestSlots bounds concurrent digest resolutions (digestConcurrency).
@@ -301,7 +298,6 @@ type Runtime struct {
 	steeringIssues *steeringIssues
 	mcpRegistry    *mcpRegistry
 	shellMgr       *shellManager
-	environments   environmentList
 	// signInHealth owns the Kiro sign-in's state every surface reports.
 	signInHealth       *signInHealth
 	chatHandlers       map[string]chatHandler
@@ -701,7 +697,6 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.wireSteerRecords()
 	h.hookTriggers = newHookTriggers(lc.shutdownCtx, configP.hooksListRaw, lc.goUnlessDraining)
 	h.replay.hookTriggers, runs.hookTriggers = h.hookTriggers, h.hookTriggers
-	h.subagentLogs = newSubagentLogs(chatStore, sseP)
 	h.translator = translate.New(h.translateRoles())
 	runs.translate = h.translator
 	h.dispatcher = command.New()
@@ -799,9 +794,6 @@ func (rt *Runtime) RegisterRoutes(mux *http.ServeMux) {
 	rt.powers.register(mux)
 	rt.runRoutes.register(mux)
 	rt.registerEngineRoutes(mux)
-	rt.registerSubagentRoutes(mux)
-	rt.registerMcpAppRoutes(mux)
-	rt.registerEnvironmentRoutes(mux)
 	rt.registerBotRoutes(mux)
 	// The pre-session catalog (kiro-cli 2.14 _kiro/config/template).
 	mux.HandleFunc("GET /api/config-template", rt.handleConfigTemplate)

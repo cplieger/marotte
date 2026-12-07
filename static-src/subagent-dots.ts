@@ -30,7 +30,7 @@ function repaint(): void {
     // The second input: the chat's turn liveness tells a stale spinner from work (`delegateStatusFor`).
     setTabStatus(
       id,
-      subagentStatusFor(invocation, chatID, session === undefined || turnLive(session)),
+      subagentStatusFor(invocation?.status, session === undefined || turnLive(session)),
     );
   }
 }

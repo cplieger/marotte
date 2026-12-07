@@ -1,6 +1,7 @@
 package kascap
 
 import (
+	"maps"
 	"slices"
 	"strings"
 )
@@ -106,16 +107,13 @@ func buildDoor(d door, e *EngineSpawn, s *SessionSpawn, p *Prompt) map[string]an
 }
 
 // cloneValue returns a value the caller can hold without aliasing the table: maps and slices are
-// built once at init, so a caller mutating a payload would change the next one. It recurses into a
-// map's members, since mcpApps holds a slice (TestBuildersDoNotAliasTheTable_NestedSlice).
+// built once at init, so a caller mutating a payload would change the next one. One level suffices
+// as the table stands; a nested container would need a deeper clone
+// (TestBuildersDoNotAliasTheTable).
 func cloneValue(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
-		out := make(map[string]any, len(t))
-		for k, member := range t {
-			out[k] = cloneValue(member)
-		}
-		return out
+		return maps.Clone(t)
 	case []string:
 		return slices.Clone(t)
 	default:

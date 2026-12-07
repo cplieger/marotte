@@ -4,7 +4,6 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-condition */
 
 import type { ToolCall, ToolStatus, ToolDiff, TextSpan } from "./types.js";
-import { mcpAppViewFor, syncMcpApp } from "./mcp-app-host.js";
 import { ensureToolCallSig, toolCallSigs, toolCallSigKey } from "./store-signals.js";
 import { effect, el } from "@cplieger/reactive";
 
@@ -661,7 +660,6 @@ export function applyToolCallUpdate(
   }
   syncRestingDiff(el, toolCardOptsFor(tc, true, chatID, turnID));
   syncOffloadLink(el, tc.offload);
-  syncMcpApp(el, mcpAppViewFor(tc.id, tc.status, tc.mcp_app, tc.input, chatID));
   syncInteractionFact(el, tc.interaction);
   syncClassifierMarks(el, tc.classifier_approved === true, tc.classifier_note ?? "");
   if (el.dataset["toolName"] === "code_review") {

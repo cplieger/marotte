@@ -60,9 +60,6 @@ type acpKiroBlock struct {
 	// OutputTransformation rides the terminal tool_call_update, live and replayed, when KAS
 	// offloaded an output of 30,000+ characters to a file.
 	OutputTransformation *acpOutputTransformation `json:"outputTransformation,omitempty"`
-	// McpApp rides the update of an MCP tool whose view is a ui:// resource, live and replayed, for a
-	// client that declared mcpApps.
-	McpApp *acpMcpApp `json:"mcpApp,omitempty"`
 	// TrustClassifier is KAS's safety check handing a pending call to a person (decision "prompt").
 	TrustClassifier *acpTrustClassifier `json:"trustClassifier,omitempty"`
 	// Job marks a tool call KAS moved into a background job, with End once the job ended.
@@ -142,20 +139,8 @@ type acpTrustClassifier struct {
 // acpJobMeta is _meta.kiro.job on a moved tool call's updates (KAS's LiveJobCards). outputFile, an
 // engine-host path, is not read: the output is read through _kiro/job/output.
 type acpJobMeta struct {
-	End  *acpJobEnd `json:"end"`
-	ID   string     `json:"id"`
-	Kind string     `json:"kind"`
-}
-
-// jobKindSubagent is KAS's job kind for a sub-agent it runs as its own session, whose id is the job's.
-const jobKindSubagent = "subagent"
-
-// subagentJobID is the child session a moved card's job names, "" for any other job.
-func subagentJobID(in *acpJobMeta) string {
-	if in == nil || in.Kind != jobKindSubagent {
-		return ""
-	}
-	return in.ID
+	End *acpJobEnd `json:"end"`
+	ID  string     `json:"id"`
 }
 
 // acpJobEnd is a job's end record (KAS's jobEndOf): times are ISO 8601.
@@ -277,15 +262,6 @@ type acpOutputTransformation struct {
 	Kind        string `json:"kind"`
 	AbsFilePath string `json:"absFilePath"`
 	TotalChars  int    `json:"totalChars"`
-}
-
-// acpMcpApp is _meta.kiro.mcpApp: the view's server, tool and resource, and the CallToolResult
-// it is fed.
-type acpMcpApp struct {
-	ServerName  string          `json:"serverName"`
-	ToolName    string          `json:"toolName"`
-	ResourceURI string          `json:"resourceUri"`
-	Result      json.RawMessage `json:"result"`
 }
 
 // acpPolicyDenial is _meta.kiro.policyDenial on a tool call Cedar refused. MatchedRule

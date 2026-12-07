@@ -288,10 +288,3 @@
 .shell-terminal .key-toolbar.wt-toolbar-external {
   right: var(--sp-3);
 }
-
-/* Out-stacks the resize bar's target as .shell-header-btn does. */
-.shell-target {
-  position: relative;
-  z-index: 2;
-  max-inline-size: 14rem;
-}

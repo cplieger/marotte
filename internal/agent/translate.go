@@ -58,7 +58,7 @@ func (rt *Runtime) initDispatch() {
 		// A custom agent's own knowledge bases; the Settings list never shows them.
 		methodKiroKnowledgeIndexingStarted:   rt.translator.HandleKnowledgeIndexing(marotte.KnowledgeIndexingStarted),
 		methodKiroKnowledgeIndexingCompleted: rt.translator.HandleKnowledgeIndexing(marotte.KnowledgeIndexingCompleted),
-		methodKiroJobUpdate:                  rt.subagentJobUpdate,
+		methodKiroJobUpdate:                  rt.translator.HandleJobUpdate,
 		methodKiroToolContentChunk:           rt.translator.HandleToolContentChunk,
 	}
 	for method, kind := range map[string]marotte.RunProgressKind{

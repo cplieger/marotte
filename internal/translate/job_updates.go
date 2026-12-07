@@ -190,7 +190,6 @@ func (t *Translator) DropJob(ctx context.Context, chatID marotte.ChatID, jobID s
 // ForgetChatJobs drops a deleted chat's job state, its check-ins included.
 func (t *Translator) ForgetChatJobs(chatID marotte.ChatID) {
 	t.jobs.forget(chatID)
-	t.children.forgetChat(chatID)
 	t.wakeMem.forgetChat(chatID)
 }
 
@@ -226,7 +225,6 @@ func (t *Translator) HandleJobUpdate(ctx context.Context, chatID marotte.ChatID,
 		Status: JobState(p.Status), StartedAt: displayText(p.StartedAt), EndedAt: displayText(p.EndedAt),
 	}
 	t.jobs.update(chatID, p.SessionID, &job)
-	t.noteSubagentJob(chatID, &p)
 	t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventJobUpdate, chatID, job))
 }
 
@@ -269,7 +267,7 @@ func (t *Translator) jobEndOfCall(ctx context.Context, chatID marotte.ChatID, tc
 // lateJobEnd files a job's end that reached a card its turn already sealed.
 func (t *Translator) lateJobEnd(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, tu *acpToolCallUpdateWire, content toolUpdateContent) {
 	job := jobFrom(tu.Meta.Kiro.Job)
-	if !attr.ChatOwned() || job == nil || job.End == nil {
+	if attr.Step || job == nil || job.End == nil {
 		return
 	}
 	t.fileJobEnd(ctx, chatID, &marotte.EntryJobEnded{
@@ -288,10 +286,6 @@ var jobNoticeDescription = regexp.MustCompile(`<notification [^>]*\bdescription=
 func (t *Translator) HandleSystemNotice(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
 	var c acpChunkWire
 	if attr.Step || json.Unmarshal(raw, &c) != nil {
-		return
-	}
-	if attr.Subagent {
-		t.stageSubagentTask(chatID, attr.SessionID, &c)
 		return
 	}
 	if isJobCheckIn(&c.Meta) {

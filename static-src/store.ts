@@ -50,7 +50,6 @@ import {
   type SteerFrame,
 } from "./steer-rows.js";
 import { callIDOfToolResult, toolResultID } from "./entry-ids.js";
-import { jobEndFor, jobPaintStatus } from "./job-state.js";
 import { deltaIsRedelivery, openIsRedelivery, sealIsRedelivery } from "./open-tails.js";
 import { interactionFact } from "./interaction.js";
 import { severityOf } from "./turn-severity.js";
@@ -751,20 +750,12 @@ export function runStatusFor(
   }
 }
 
-/** The status a delegate's surfaces paint. A sub-agent kiro-cli runs as its own session is a background job of
- *  `chatID`'s session, so it reads from the job (its end on the card or the log's job_ended), whatever the turn
- *  that started it did. Any other delegate folds in its chat's OWN turn liveness: A DELEGATE THAT DIED RENDERS
- *  LIKE ONE THAT WORKS unless something else is read, since an invocation whose `tool_result` never reached this
- *  client reads `in_progress` for the life of the render. */
-export function delegateStatusFor(
-  tc: Pick<ToolCall, "status" | "job">,
-  turnLive: boolean,
-  chatID: string,
-): ToolStatus {
-  if (tc.job !== undefined) {
-    return jobPaintStatus((tc.job.end ?? jobEndFor(chatID, tc.job.id)?.end)?.status);
-  }
-  return tc.status === "in_progress" && !turnLive ? "aborted" : tc.status;
+/** The status a delegate's surfaces paint, folding in its chat's OWN turn liveness. A DELEGATE
+ *  THAT DIED RENDERS LIKE ONE THAT WORKS unless something else is read: a delegate's whole state
+ *  is its invocation call's `ToolStatus`, so an invocation whose `tool_result` never reached
+ *  this client reads `in_progress` for the life of the render. */
+export function delegateStatusFor(status: ToolStatus, turnLive: boolean): ToolStatus {
+  return status === "in_progress" && !turnLive ? "aborted" : status;
 }
 
 /** Does `chatID`'s own turn read live to this client? The TRACKED read of the second input
@@ -779,15 +770,11 @@ export function chatTurnLive(chatID: string): boolean {
  *  union, so the arms below are exhaustive and need no `default`. `turnLive` is the chat's own
  *  liveness, defaulting to the answer that claims nothing: the fold above is what a stale
  *  spinner needs, and a caller with no session to read must not invent one. */
-export function subagentStatusFor(
-  tc: Pick<ToolCall, "status" | "job"> | undefined,
-  chatID: string,
-  turnLive = true,
-): TabDotState {
-  if (tc === undefined) {
+export function subagentStatusFor(status: ToolStatus | undefined, turnLive = true): TabDotState {
+  if (status === undefined) {
     return "";
   }
-  switch (delegateStatusFor(tc, turnLive, chatID)) {
+  switch (delegateStatusFor(status, turnLive)) {
     case "pending":
     case "in_progress":
       return "working";
@@ -1626,7 +1613,6 @@ export function foldToolCallDelta(prev: ToolCall, d: ToolProgressPayload): ToolC
     ...(d.disclosed !== undefined && { disclosed: d.disclosed }),
     ...(d.denial !== undefined && { denial: d.denial }),
     ...(d.offload !== undefined && { offload: d.offload }),
-    ...(d.mcp_app !== undefined && { mcp_app: d.mcp_app }),
     ...(d.job !== undefined && { job: d.job }),
     // ONE-WAY: the wire only ever sends `true`, so an absent field means unchanged rather than
     // false and the mark is never cleared by a later frame.
@@ -1704,7 +1690,6 @@ export function settledToolCall(
     ...(result.disclosed !== undefined && { disclosed: result.disclosed }),
     ...(result.denial !== undefined && { denial: result.denial }),
     ...(result.offload !== undefined && { offload: result.offload }),
-    ...(result.mcp_app !== undefined && { mcp_app: result.mcp_app }),
     ...(result.job !== undefined && { job: result.job }),
     ...(result.interaction !== undefined && { interaction: result.interaction }),
     ...(result.declined === true && { declined: true }),
@@ -1713,7 +1698,6 @@ export function settledToolCall(
     ...(result.classifier_approved === true && { classifier_approved: true }),
     ...(result.classifier_note !== undefined && { classifier_note: result.classifier_note }),
     ...(result.delegate_stop !== undefined && { delegate_stop: result.delegate_stop }),
-    ...(result.agent_subtask_id !== undefined && { agent_subtask_id: result.agent_subtask_id }),
     // The served preview marks of the result, whose cut output the card fetches whole on open.
     ...(result.has_full === true && { has_full: true }),
     ...(result.output_bytes !== undefined && { output_bytes: result.output_bytes }),
@@ -1723,7 +1707,7 @@ export function settledToolCall(
 /** Whether a mounted card built from `shown` would paint `next` identically: the fields
  *  `applyToolCallUpdate` READS, which is a narrower set than a `ToolCall`'s own — the titles and
  *  loaded ids, the output and the spans that style it, the diffs and the input a resting diff is drawn from, the
- *  status with its duration, a delegate's stop, the terminal id `linkTerminal` claims, the offload link, the app view, the
+ *  status with its duration, a delegate's stop, the terminal id `linkTerminal` claims, the offload link, the
  *  refusal marks (declined, whether a denial is held: the card adopts the first one only, and the hook refusal), the
  *  answered fact, the safety check's marks, the preview marks a reveal reads and a hook's printed mark. */
 export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
@@ -1740,7 +1724,6 @@ export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
     (shown.has_full === true) === (next.has_full === true) &&
     shown.output_bytes === next.output_bytes &&
     shown.offload?.path === next.offload?.path &&
-    shown.mcp_app?.resource_uri === next.mcp_app?.resource_uri &&
     shown.job?.id === next.job?.id &&
     (shown.job?.end === undefined) === (next.job?.end === undefined) &&
     (shown.declined === true) === (next.declined === true) &&

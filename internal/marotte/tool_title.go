@@ -266,9 +266,6 @@ func SettledToolCall(call *EntryToolCall, res *EntryToolResult) ToolCall {
 	if res.Disclosed != nil {
 		tc.Disclosed = res.Disclosed
 	}
-	if res.AgentSubtaskID != "" {
-		tc.AgentSubtaskID = res.AgentSubtaskID
-	}
 	tc.HookRefusal = res.HookRefusal
 	return tc
 }

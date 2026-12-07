@@ -231,7 +231,6 @@ type EntryToolResult struct {
 	Disclosed  *ToolDisclosed  `json:"disclosed,omitempty"`
 	Denial     *ToolDenial     `json:"denial,omitempty"`
 	Offload    *ToolOffload    `json:"offload,omitempty"`
-	McpApp     *ToolMcpApp     `json:"mcp_app,omitempty"`
 	// Interaction is how the call's approval or question was answered.
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is ToolCall's. A result whose job has no End sealed the call while the job ran on.
@@ -248,14 +247,11 @@ type EntryToolResult struct {
 	// Status is a closed enum because every value is marotte's own (aborted, or a
 	// normalised terminal status). The client validates it with reqOneOf, so a value
 	// copied verbatim off the wire would fail the whole window.
-	Status     ToolStatus `json:"status"`
-	Output     string     `json:"output,omitempty"`
-	TerminalID string     `json:"terminal_id,omitempty"`
-	WorkflowID string     `json:"workflow_id,omitempty"`
-	// AgentSubtaskID is set when an update named the delegate after the create: a sub-agent kiro-cli runs as its
-	// own session is named by its job.
-	AgentSubtaskID string `json:"agent_subtask_id,omitempty"`
-	ClassifierNote string `json:"classifier_note,omitempty"`
+	Status         ToolStatus `json:"status"`
+	Output         string     `json:"output,omitempty"`
+	TerminalID     string     `json:"terminal_id,omitempty"`
+	WorkflowID     string     `json:"workflow_id,omitempty"`
+	ClassifierNote string     `json:"classifier_note,omitempty"`
 	// DelegateStop is ToolCall's.
 	DelegateStop string           `json:"delegate_stop,omitempty"`
 	OutputSpans  []TextSpan       `json:"output_spans,omitempty"`
@@ -773,7 +769,7 @@ func CompactionEntryID(summary []byte, emptyOrdinal int) string {
 }
 
 // EntryToolCallOf is the tool_call payload for a call as the wire created it: the card's
-// fields minus Offload, McpApp and Interaction, which only a result carries.
+// fields minus Offload and Interaction, which only a result carries.
 func EntryToolCallOf(tc *ToolCall) EntryToolCall {
 	return EntryToolCall{
 		ID:             tc.ID,
@@ -856,7 +852,6 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		Disclosed:   tc.Disclosed,
 		Denial:      tc.Denial,
 		Offload:     tc.Offload,
-		McpApp:      tc.McpApp,
 		Interaction: tc.Interaction,
 		Job:         tc.Job,
 		HookRefusal: tc.HookRefusal,
@@ -869,14 +864,13 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		WorkflowID:  tc.WorkflowID,
 		OutputSpans: tc.OutputSpans,
 
-		AgentSubtaskID: tc.AgentSubtaskID,
-		Diffs:          tc.Diffs,
-		Locations:      tc.Locations,
-		DurationMs:     tc.DurationMs,
-		OutputBytes:    tc.OutputBytes,
-		HasFull:        tc.HasFull,
-		Declined:       tc.Declined,
-		Printed:        tc.Printed,
+		Diffs:       tc.Diffs,
+		Locations:   tc.Locations,
+		DurationMs:  tc.DurationMs,
+		OutputBytes: tc.OutputBytes,
+		HasFull:     tc.HasFull,
+		Declined:    tc.Declined,
+		Printed:     tc.Printed,
 
 		ClassifierApproved: tc.ClassifierApproved,
 		ClassifierNote:     tc.ClassifierNote,

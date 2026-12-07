@@ -195,7 +195,6 @@ var knownClasses = map[string]struct{}{
 	"GatewayKeySwitchedError":           {},
 	"GatewayConfigurationError":         {},
 	"GatewayKeyFileUnreadableError":     {},
-	"SubagentSessionAgentNotFoundError": {},
 }
 
 // transientClasses are the model-call classes KAS's step error classifier retries or pauses as transient (a

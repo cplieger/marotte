@@ -29,24 +29,14 @@ func retireHandler(ctx context.Context, h *terminal.Handler, why string) {
 	}
 }
 
-// localShellTarget is the container's own shell, /api/shell/ws's target when the query names none.
-const localShellTarget = "local"
-
 // shellManager wraps terminal.Handler, which owns the PTY, VT parsing, wire encoding, fan-out and replay.
-// The handler is single-use, so it is replaced on exit (spent) or on restart() for a wedged shell. Each opened
-// sandbox shell is a target of its own in remotes, never replaced: its session credential is single-use.
+// The handler is single-use, so it is replaced on exit (spent) or on restart() for a wedged shell.
 type shellManager struct {
 	handler *terminal.Handler
-	remotes map[string]*remoteShell
 	workDir string
 	mu      sync.Mutex
 	// spent means the child exited, so this handler can never start another.
 	spent bool
-}
-
-type remoteShell struct {
-	handler *terminal.Handler
-	spent   bool
 }
 
 // newShellManager creates a ShellManager running bash --login in workDir. ctx is unused.
@@ -97,10 +87,6 @@ func (sm *shellManager) restart() {
 }
 
 func (sm *shellManager) handleWS(w http.ResponseWriter, r *http.Request) {
-	if target := r.URL.Query().Get("target"); target != "" && target != localShellTarget {
-		sm.serveRemote(w, r, target)
-		return
-	}
 	h, retire := sm.current()
 	if retire != nil {
 		retireHandler(context.Background(), retire, "spent")
@@ -126,16 +112,11 @@ func (sm *shellManager) ReadShell(maxLines int) (command.ShellText, bool) {
 	return command.ShellText{Text: snap.Text, AltScreen: snap.AltScreen, Exited: h.Exited()}, true
 }
 
-// kill ends every PTY session and waits for its teardown, using the engine's blocking form (its one caller is
+// kill ends the PTY session and waits for its teardown, using the engine's blocking form (its one caller is
 // Runtime.Shutdown). Read under the mutex: restart() can swap the handler.
 func (sm *shellManager) kill(ctx context.Context) {
 	sm.mu.Lock()
 	h := sm.handler
-	remotes := sm.remotes
-	sm.remotes = nil
 	sm.mu.Unlock()
 	retireHandler(ctx, h, "shutdown")
-	for _, rs := range remotes {
-		retireHandler(ctx, rs.handler, "shutdown")
-	}
 }

@@ -76,7 +76,7 @@ function source(turns: readonly Entry[][]): TurnSource {
 }
 
 function exec(turns: readonly Entry[][], subtask: string, live = false) {
-  return subagentToExec(subtask, sliceSubagent(source(turns), subtask, live), "c1");
+  return subagentToExec(subtask, sliceSubagent(source(turns), subtask, live));
 }
 
 describe("the single-delegate shape", () => {

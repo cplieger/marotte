@@ -53,7 +53,6 @@ const HELD_BY: Readonly<Record<string, string>> = {
   "#pr-title": "git-prs-tab.ts",
   "#pr-body": "git-prs-tab.ts",
   "#run-composer-input": "run-view.ts",
-  "#subagent-composer-input": "subagent-view.ts",
   "#modal-provider": "modals.ts",
   "#modal-region": "modals.ts",
   "#mcp-raw-input": "mcp-panels.ts",

@@ -49,7 +49,6 @@ func (s *Store) remove(chatID marotte.ChatID) (string, error) {
 			_ = l.Remove()
 		}
 	}
-	s.removeSubagentLogs(chatID)
 	// The index entry and the Bot set's go whatever the remove reports: a chat that was already gone
 	// has no business staying findable.
 	s.index.drop(chatID)

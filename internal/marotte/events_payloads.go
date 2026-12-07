@@ -814,24 +814,6 @@ type PowersChangedPayload struct{}
 // changed (KAS's _kiro/memory/changed, or a marotte write answered), so the Memories list refetches.
 type MemoriesChangedPayload struct{}
 
-// SubagentLogPayload is the payload for type="subagent_log": the child session whose log moved.
-type SubagentLogPayload struct {
-	Session string `json:"session"`
-}
-
-// SubagentTranscript is GET /api/chats/{id}/subagents/{session}: a sub-agent session's log under its chat, and its
-// open turn's open entries.
-type SubagentTranscript struct {
-	Session     string      `json:"session"`
-	Entries     []Entry     `json:"entries"`
-	OpenEntries []OpenEntry `json:"open_entries"`
-}
-
-// SubagentPromptRequest is POST /api/chats/{id}/subagents/{session}/prompt's body: the words that redirect the child.
-type SubagentPromptRequest struct {
-	Text string `json:"text"`
-}
-
 // CodeReviewChangedPayload is the payload for type="code_review_changed": KAS's _kiro/codeReview/changed, its session
 // mapped to the chat holding it (empty when no chat does).
 type CodeReviewChangedPayload struct {

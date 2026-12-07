@@ -20,9 +20,10 @@ export function subagentPath(subtaskID: string): string {
   return subtaskID;
 }
 
-/** A delegate's state as `delegateStatusFor` reads it, so page, dot and card agree. */
-function toolState(invocation: ToolCall | undefined, turnLive: boolean, chatID: string): ExecState {
-  switch (invocation === undefined ? undefined : delegateStatusFor(invocation, turnLive, chatID)) {
+/** A delegate's state from its invocation's `ToolStatus` folded against the chat's turn liveness,
+ *  so page, dot and card agree when the turn died before `tool_result`. */
+function toolState(status: ToolCall["status"] | undefined, turnLive: boolean): ExecState {
+  switch (status === undefined ? undefined : delegateStatusFor(status, turnLive)) {
     // No invocation resident: `unknown`, not `pending` ("not started" is wrong for a delegate whose turn
     // died after it finished). The run adapter folds an unrecognised status the same way.
     case undefined:
@@ -75,15 +76,10 @@ function subtitleOf(invocation: ToolCall | undefined, label: string): string {
   return id;
 }
 
-function toLeaf(
-  subtaskID: string,
-  invocation: ToolCall | undefined,
-  turnLive: boolean,
-  chatID: string,
-): ExecNode {
+function toLeaf(subtaskID: string, invocation: ToolCall | undefined, turnLive: boolean): ExecNode {
   const label = invocation === undefined ? FALLBACK : subagentLabel(invocation);
   // ONE owner for "what does an absent invocation mean": `toolState`'s own `undefined` arm.
-  const state: ExecState = toolState(invocation, turnLive, chatID);
+  const state: ExecState = toolState(invocation?.status, turnLive);
   const out: ExecNode = {
     path: subagentPath(subtaskID),
     label,
@@ -119,18 +115,13 @@ function toLeaf(
 /** Fold a delegate's slice into the exec view's model. `slice` is `sliceSubagent`'s projection,
  *  passed in because the view already holds it. `turnLive` defaults to the answer that claims
  *  nothing. */
-export function subagentToExec(
-  subtaskID: string,
-  slice: SubagentSlice,
-  chatID: string,
-  turnLive = true,
-): ExecRun {
-  const leaf = toLeaf(subtaskID, slice.invocation, turnLive, chatID);
+export function subagentToExec(subtaskID: string, slice: SubagentSlice, turnLive = true): ExecRun {
+  const leaf = toLeaf(subtaskID, slice.invocation, turnLive);
   return {
     label: leaf.label,
     state: leaf.state,
     nodes: [leaf],
-    live: slice.live || inFlight(leaf.state),
+    live: slice.live,
     focus: subagentPath(subtaskID),
   };
 }

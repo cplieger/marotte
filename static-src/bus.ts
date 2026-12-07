@@ -7,8 +7,6 @@ import type {
   BackgroundJobPayload,
   CodeIndexStatusPayload,
   CodeReviewChangedPayload,
-  EnvironmentsView,
-  SubagentLogPayload,
   EngineStatus,
   FilesChangedPayload,
   MCPIdentityProviderPayload,
@@ -137,7 +135,6 @@ export interface SSEPayloads {
   readonly knowledge_indexing: KnowledgeIndexingPayload;
   readonly code_index_status: CodeIndexStatusPayload;
   readonly job_update: BackgroundJobPayload;
-  readonly subagent_log: SubagentLogPayload;
   readonly governance_state: GovernanceStatePayload;
   readonly open_external_url: OpenExternalURLPayload;
   readonly compaction_started: undefined;
@@ -155,7 +152,6 @@ export interface SSEPayloads {
   readonly memories_changed: undefined;
   readonly memory_sync_changed: undefined;
   readonly code_review_changed: CodeReviewChangedPayload;
-  readonly environments_changed: EnvironmentsView;
   readonly knowledge_changed: undefined;
   readonly recipes_changed: undefined;
   readonly powers_changed: undefined;
@@ -327,9 +323,6 @@ export const BUS_ENGINE_READY = "engine:ready" as const;
  */
 export const BUS_FILES_REVEAL = "files:reveal" as const;
 
-/** Show a sandbox's freshly opened shell in the Shell panel (`id` set, with its `label`), or drop a sandbox the list no
- *  longer holds (`label` null). On the bus so Settings does not import the Shell panel. */
-export const BUS_SHELL_TARGET = "shell:target" as const;
 
 /** Payload shape per bus event. Events with no payload use `undefined`. */
 interface BusPayloads {
@@ -350,7 +343,6 @@ interface BusPayloads {
   readonly [BUS_FOLDS_CHANGED]: undefined;
   readonly [BUS_ENGINE_READY]: undefined;
   readonly [BUS_FILES_REVEAL]: { readonly path: string };
-  readonly [BUS_SHELL_TARGET]: { readonly id: string; readonly label: string | null };
 }
 
 // The generic bus is @cplieger/reactive's createBus; the SSE surface stays bespoke

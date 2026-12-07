@@ -51,9 +51,9 @@
       "reason": "restart",
       "label": "Workflow result not delivered · the session restarted",
       "sites": [
-        "internal/agent/bridge_coord.go:2194",
-        "internal/agent/entry_merge.go:962",
-        "internal/agent/runtime.go:924"
+        "internal/agent/bridge_coord.go:2207",
+        "internal/agent/entry_merge.go:963",
+        "internal/agent/runtime.go:926"
       ]
     },
     {
@@ -75,7 +75,7 @@
       "reason": "",
       "label": "Workflow result",
       "sites": [
-        "internal/translate/projection_entries.go:347",
+        "internal/translate/projection_entries.go:365",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -94,7 +94,7 @@
       "reason": "restart",
       "label": "Message from the main agent not delivered · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:962"
+        "internal/agent/entry_merge.go:963"
       ]
     },
     {
@@ -113,7 +113,7 @@
       "reason": "",
       "label": "Message from the main agent",
       "sites": [
-        "internal/translate/projection_entries.go:347",
+        "internal/translate/projection_entries.go:365",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -132,7 +132,7 @@
       "reason": "restart",
       "label": "Message from another chat not delivered · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:962"
+        "internal/agent/entry_merge.go:963"
       ]
     },
     {
@@ -151,7 +151,7 @@
       "reason": "",
       "label": "Message from another chat",
       "sites": [
-        "internal/translate/projection_entries.go:347",
+        "internal/translate/projection_entries.go:365",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -170,7 +170,7 @@
       "reason": "restart",
       "label": "Message to the main agent not delivered · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:962"
+        "internal/agent/entry_merge.go:963"
       ]
     },
     {
@@ -189,7 +189,7 @@
       "reason": "",
       "label": "Message to the main agent",
       "sites": [
-        "internal/translate/projection_entries.go:347",
+        "internal/translate/projection_entries.go:365",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -210,8 +210,8 @@
       "reason": "restart",
       "label": "Not read · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:962",
-        "internal/agent/runtime.go:918",
+        "internal/agent/entry_merge.go:963",
+        "internal/agent/runtime.go:920",
         "internal/chat/store_log.go:140"
       ]
     },
@@ -233,14 +233,14 @@
       "reason": "",
       "label": "Mid-turn message",
       "sites": [
-        "internal/translate/projection_entries.go:347",
+        "internal/translate/projection_entries.go:365",
         "internal/translate/workflow_message.go:41"
       ]
     }
   ],
   "sites": [
     {
-      "site": "internal/agent/bridge_coord.go:2194",
+      "site": "internal/agent/bridge_coord.go:2207",
       "form": "literal",
       "origin": "agent",
       "state": "dropped",
@@ -254,7 +254,7 @@
       "reason": "boundary"
     },
     {
-      "site": "internal/agent/entry_merge.go:962",
+      "site": "internal/agent/entry_merge.go:963",
       "form": "mutation",
       "origin": "",
       "state": "dropped",
@@ -296,14 +296,14 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/runtime.go:918",
+      "site": "internal/agent/runtime.go:920",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/runtime.go:924",
+      "site": "internal/agent/runtime.go:926",
       "form": "mutation",
       "origin": "agent",
       "state": "dropped",
@@ -324,7 +324,7 @@
       "reason": "restart"
     },
     {
-      "site": "internal/translate/projection_entries.go:347",
+      "site": "internal/translate/projection_entries.go:365",
       "form": "literal",
       "origin": "",
       "state": "",

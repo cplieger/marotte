@@ -116,8 +116,6 @@ type EntryProjection struct {
 	// jobCalls are the unsettled calls KAS moved into a background job, which the close seals as
 	// the live closer does (turnlog.closedResult).
 	jobCalls map[string]*marotte.BackgroundJob
-	// delegates are the unsettled calls whose job is a sub-agent session, by call: the child the card opens.
-	delegates map[string]string
 	// jobCards maps every job the replay saw to its tool call, across turns, so a notice names its card.
 	jobCards map[string]string
 	// jobEnds are the ends replayed results carried and no row has filed yet, by job ID, each with the result's
@@ -773,9 +771,6 @@ func (p *EntryProjection) noteJobProgress(tu *acpToolCallUpdateWire) {
 	}
 	if _, known := p.calls[tu.ToolCallID]; known {
 		p.jobCalls[tu.ToolCallID] = job
-		if id := subagentJobID(tu.Meta.Kiro.Job); id != "" {
-			p.delegates[tu.ToolCallID] = id
-		}
 	}
 	p.jobCards[job.ID] = tu.ToolCallID
 }
@@ -828,12 +823,9 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 		Checkpoint: checkpointFrom(tu.Meta.Kiro.Checkpoint),
 		Disclosed:  disclosedFrom(tu.Meta.Kiro.DisclosedContext),
 		Offload:    offloadFrom(tu.Meta.Kiro.OutputTransformation),
-		McpApp:     mcpAppFrom(tu.Meta.Kiro.McpApp),
 		Job:        jobFrom(tu.Meta.Kiro.Job),
 		// The meta read carries the id on a replay; rawOutput is the live path's spelling.
 		WorkflowID: cmp.Or(tu.Meta.Kiro.WorkflowID, rawOutputWorkflowID(tu.RawOutput)),
-
-		AgentSubtaskID: cmp.Or(subagentJobID(tu.Meta.Kiro.Job), p.delegates[tu.ToolCallID]),
 	}
 	res.HookRefusal = refusal
 	res.Denial = cmp.Or(denialFrom(tu.Meta.Kiro.PolicyDenial), engineRefusal(tu.Status, res.TerminalID, res.Output))
@@ -1207,7 +1199,6 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	p.callTools = map[string]callTool{}
 	p.heldCreates = map[string]*acpToolCallWire{}
 	p.jobCalls = map[string]*marotte.BackgroundJob{}
-	p.delegates = map[string]string{}
 	p.lane = ""
 	p.closed, p.ended = false, false
 	p.curKASTurn, p.contentKASTurn, p.bracketed = kasTurn, "", false
@@ -1361,7 +1352,7 @@ func (p *EntryProjection) fileJobEnd(at int, e *marotte.EntryJobEnded, ts int64)
 func (p *EntryProjection) settle() {
 	p.sealLanes()
 	for _, id := range p.ledger.Open(p.curID) {
-		res := marotte.ClosedResult(&marotte.ToolCall{Job: p.jobCalls[id], AgentSubtaskID: p.delegates[id]})
+		res := marotte.ClosedResult(&marotte.ToolCall{Job: p.jobCalls[id]})
 		p.fileTool(p.curID, marotte.EntryKindToolResult, marotte.ToolResultID(id), p.calls[id], 0,
 			*p.facts.footer.WithInteraction(id, &res))
 	}
@@ -1382,7 +1373,6 @@ func (p *EntryProjection) sealCur() {
 
 func (p *EntryProjection) settleCall(id string) {
 	delete(p.jobCalls, id)
-	delete(p.delegates, id)
 }
 
 // fileTool files a tool_call or tool_result entry in turn when the ledger admits it: a result over the close's

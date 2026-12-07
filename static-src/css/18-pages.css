@@ -1140,7 +1140,7 @@ label.toggle-inline:has(> .toggle) {
   flex-direction: row;
   align-items: flex-end;
 
-  & > :is([id="run-composer-input"], [id="subagent-composer-input"]) {
+  & > [id="run-composer-input"] {
     border-radius: calc(var(--stack-r) - 1px) 0 0 calc(var(--stack-r) - 1px);
     max-height: 8rem;
   }

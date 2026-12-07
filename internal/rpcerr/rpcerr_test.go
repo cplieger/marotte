@@ -374,15 +374,6 @@ func TestKnownClassUserPromptBlocked(t *testing.T) {
 	}
 }
 
-// TestKnownClasses_SubagentSessionAgentNotFound pins the class KAS refuses a sub-agent redirect with once the agent's
-// definition is gone, so the refusal names it.
-func TestKnownClasses_SubagentSessionAgentNotFound(t *testing.T) {
-	t.Parallel()
-	if !KnownClass("SubagentSessionAgentNotFoundError") {
-		t.Error(`KnownClass("SubagentSessionAgentNotFoundError") = false, want true`)
-	}
-}
-
 // Only the account's rate limit is a throttle: a stalled stream or a service fault is transient but no throttle.
 func TestMapped_Throttle(t *testing.T) {
 	t.Parallel()

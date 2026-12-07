@@ -102,9 +102,6 @@ type chatRecords interface {
 	TurnPage(ctx context.Context, chatID marotte.ChatID, turn string, from uint64) (*chat.TurnPage, error)
 	// TurnSeq is a turn's newest sealed seq: the digest's live_turn version.
 	TurnSeq(ctx context.Context, chatID marotte.ChatID, turn string) (uint64, bool, error)
-	// SubagentLog and SubagentEntries are a chat's sub-agent session logs.
-	SubagentLog(ctx context.Context, chatID marotte.ChatID, session string) (*chat.EntryLog, error)
-	SubagentEntries(ctx context.Context, chatID marotte.ChatID, session string) ([]marotte.Entry, bool, error)
 	// NewestRevert is the provenance a resume's projection snapshots at open.
 	NewestRevert(ctx context.Context, chatID marotte.ChatID) (string, bool)
 	// Reconcile is the resume merge's locked swap over the chat's log and header.

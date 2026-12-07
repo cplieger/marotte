@@ -4,7 +4,6 @@
 // cross-language statement; this adds both directions and the reconcile (a `busy_chats` clear must
 // settle cards in the SAME pass). Production imports are DYNAMIC: `scroll.ts` builds at import.
 
-import type * as Store from "./store.js";
 import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import type * as ModBlocks from "./messages-blocks.js";
 import type { Turn } from "./turns.js";
@@ -29,8 +28,8 @@ for (const id of [
 const CHAT_ID = "c-stale";
 const SUBTASK = "sa-stale";
 
-let delegateStatusFor: typeof Store.delegateStatusFor;
-let subagentStatusFor: typeof Store.subagentStatusFor;
+let delegateStatusFor: (status: ToolStatus, turnLive: boolean) => ToolStatus;
+let subagentStatusFor: (status: ToolStatus | undefined, turnLive?: boolean) => string;
 let buildAssistantBody: (bodyEl: HTMLElement, turn: Turn, chatID: string, live: boolean) => void;
 let resetBlockRenders: () => void;
 // The callback record is `messages-blocks.ts`'s own `BlockCbs`, which that module does not
@@ -159,8 +158,8 @@ describe("a delegate whose chat holds no live turn", () => {
     const card = mount("in_progress");
     // The fold's own answer, then the two surfaces that read it. `warn` rather than `fail`:
     // the work was not broken, it was never accounted for.
-    expect(delegateStatusFor({ status: "in_progress" }, false, "c1")).toBe("aborted");
-    expect(subagentStatusFor({ status: "in_progress" }, "c1", false)).toBe("done");
+    expect(delegateStatusFor("in_progress", false)).toBe("aborted");
+    expect(subagentStatusFor("in_progress", false)).toBe("done");
     expect(wordOf(card)).toBe("cancelled");
     expect(iconOf(card).classList.contains("is-warn")).toBe(true);
     expect(iconOf(card).classList.contains("spinner-work")).toBe(false);
@@ -171,8 +170,8 @@ describe("a delegate whose chat holds no live turn", () => {
     // report busy, or every working delegate reads as stopped.
     seedChat(true);
     const card = mount("in_progress");
-    expect(delegateStatusFor({ status: "in_progress" }, true, "c1")).toBe("in_progress");
-    expect(subagentStatusFor({ status: "in_progress" }, "c1", true)).toBe("working");
+    expect(delegateStatusFor("in_progress", true)).toBe("in_progress");
+    expect(subagentStatusFor("in_progress", true)).toBe("working");
     expect(wordOf(card)).toBe("running");
     expect(iconOf(card).classList.contains("spinner-work")).toBe(true);
   });

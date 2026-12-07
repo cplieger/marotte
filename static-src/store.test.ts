@@ -44,7 +44,6 @@ import {
   outcomeLatch,
   tabStatusFor,
   subagentStatusFor,
-  delegateStatusFor,
   runStatusFor,
   defaultUsage,
   evictChatMessages,
@@ -93,7 +92,6 @@ import type { ChatHeader, RunView, Session, ToolCall, ToolProgressPayload } from
 import type { Entry, EntryToolCall, EntryToolResult, TurnOutcome } from "./wire/types.gen.js";
 import { effect } from "@cplieger/reactive";
 import { IDLE_RUN } from "./run-order.js";
-import { noteJobEnded } from "./job-state.js";
 import { rowEntry, runAt, turnEntry } from "./__test-helpers__/run-order.js";
 import { stated } from "./__test-helpers__/model.js";
 
@@ -984,26 +982,6 @@ describe("runStatusFor", () => {
   });
 });
 
-describe("delegateStatusFor reads a session-backed delegate from its job", () => {
-  it("keeps a moved delegate running after the parent turn ends", () => {
-    const tc = { status: "completed" as const, job: { id: "child-1" } };
-    expect(delegateStatusFor(tc, false, "c-job")).toBe("in_progress");
-  });
-
-  it("paints the job's end once the log holds it", () => {
-    noteJobEnded("c-job-end", {
-      job_id: "child-2",
-      end: { status: "failed", duration_ms: 60000 },
-    });
-    const tc = { status: "completed" as const, job: { id: "child-2" } };
-    expect(delegateStatusFor(tc, true, "c-job-end")).toBe("failed");
-  });
-
-  it("still folds a jobless delegate's stale spinner against the turn", () => {
-    expect(delegateStatusFor({ status: "in_progress" }, false, "c1")).toBe("aborted");
-  });
-});
-
 describe("subagentStatusFor maps a delegate's invocation status to its dot", () => {
   const cases: [ToolCall["status"], string][] = [
     ["pending", "working"],
@@ -1014,12 +992,12 @@ describe("subagentStatusFor maps a delegate's invocation status to its dot", () 
   ];
   for (const [status, want] of cases) {
     it(`maps ${status} to ${want}`, () => {
-      expect(subagentStatusFor({ status }, "c1")).toBe(want);
+      expect(subagentStatusFor(status)).toBe(want);
     });
   }
 
   it("answers nothing at all when this client holds no invocation", () => {
-    expect(subagentStatusFor(undefined, "c1")).toBe("");
+    expect(subagentStatusFor(undefined)).toBe("");
   });
 });
 

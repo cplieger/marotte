@@ -9,7 +9,6 @@ import type {
   HookRefusal,
   LoadedResource,
   MCPToolIdentity,
-  ToolMcpApp,
 } from "./wire/types.gen.js";
 import { jobPaintStatus } from "./job-state.js";
 
@@ -40,8 +39,6 @@ export interface BuildToolCardOpts {
   /** Where KAS wrote the full output when it was too large for the model;
    *  `output` is then its preview. */
   offload?: ToolOffload | undefined;
-  /** The MCP App view KAS announced for the call. */
-  mcpApp?: ToolMcpApp | undefined;
   /** How the call's approval or question was answered. */
   interaction?: ToolInteraction | undefined;
   /** The background job kiro-cli moved the call into; `status` is then the job's (`jobPaintStatus`). */
@@ -154,9 +151,6 @@ export function toolCardOptsFor(
   }
   if (tc.offload !== undefined) {
     opts.offload = tc.offload;
-  }
-  if (tc.mcp_app !== undefined) {
-    opts.mcpApp = tc.mcp_app;
   }
   if (tc.interaction !== undefined) {
     opts.interaction = tc.interaction;

@@ -129,8 +129,6 @@ type ToolCall struct {
 	Denial *ToolDenial `json:"denial,omitempty"`
 	// Offload is set once KAS offloaded the full output to a file; one-way.
 	Offload *ToolOffload `json:"offload,omitempty"`
-	// McpApp is the MCP App view KAS announced for this call (_meta.kiro.mcpApp); one-way.
-	McpApp *ToolMcpApp `json:"mcp_app,omitempty"`
 	// Interaction is how the call's approval or question was answered; one-way.
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is set once kiro-cli moved the call into a background job; one-way.
@@ -227,16 +225,6 @@ type ToolDisclosed struct {
 type ToolOffload struct {
 	Path       string `json:"path"`
 	TotalChars int    `json:"total_chars"`
-}
-
-// ToolMcpApp is an MCP tool's interactive view (the MCP Apps extension) as KAS announced it:
-// the server and tool, the ui:// resource holding the view's HTML, and the CallToolResult the
-// view is fed.
-type ToolMcpApp struct {
-	Server      string          `json:"server"`
-	Tool        string          `json:"tool"`
-	ResourceURI string          `json:"resource_uri"`
-	Result      json.RawMessage `json:"result,omitempty"`
 }
 
 // ToolInteraction is how a tool call's ask was answered, from KAS's interaction_resolved.

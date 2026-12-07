@@ -1973,24 +1973,3 @@ select.native-rule-effect:focus-visible {
   align-items: center;
   gap: var(--sp-2);
 }
-
-/* Remote environments: the forge rows' layout, plus the inline create and rename forms. */
-.environment-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-  align-items: center;
-  margin-block-start: var(--sp-2);
-}
-
-.environment-network {
-  padding: 0 var(--sp-3) var(--sp-2);
-  font-size: var(--fs-xs);
-  color: var(--c-text-secondary);
-}
-
-/* A rename form sits inside its row, under the row's own inset. */
-.environment-row > .environment-form {
-  margin-block-start: 0;
-  padding: 0 var(--sp-3) var(--sp-2);
-}

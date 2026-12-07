@@ -33,10 +33,6 @@ const infraSafetyEnforce = "enforce"
 // (resolverObject).
 func hooksValue() map[string]any { return map[string]any{"enabled": true, "v2": true} }
 
-// mcpAppMimeType is the MCP Apps extension's HTML view type; KAS's rendersMcpApps attaches
-// _meta.kiro.mcpApp only for a client whose mimeTypes holds it.
-const mcpAppMimeType = "text/html;profile=mcp-app"
-
 // specPlanValue builds settings.specPlan: off sends {"enabled": false}; on adds
 // KAS's workflow and the inverted clarification flag.
 func specPlanValue(s *SessionSpawn) map[string]any {
@@ -579,22 +575,13 @@ var table = []decl{
 		key:      "mcpApps",
 		door:     doorConnection,
 		resolver: resolverObject,
-		value:    map[string]any{"mimeTypes": []string{mcpAppMimeType}},
-		send:     true,
-	},
-	{
-		key:      "environmentChanges",
-		door:     doorConnection,
-		resolver: resolverCapability,
-		value:    true,
-		send:     true,
+		send:     false,
 	},
 	{
 		key:      "subagentSessions",
 		door:     doorConnection,
 		resolver: resolverCapability,
-		value:    true,
-		send:     true,
+		send:     false,
 	},
 	{
 		key:        "codeReview",

@@ -30,18 +30,6 @@ for (const id of [
   d.id = id;
   document.body.appendChild(d);
 }
-{
-  const form = document.createElement("form");
-  form.id = "subagent-composer";
-  form.className = "hidden";
-  const input = document.createElement("textarea");
-  input.id = "subagent-composer-input";
-  const send = document.createElement("button");
-  send.type = "submit";
-  send.className = "send-btn";
-  form.append(input, send);
-  document.body.appendChild(form);
-}
 
 // A spy mock rather than a factory: the graph behind subagent-view imports a
 // wide slice of tabs.ts's surface, and a hand-kept name list here would rot.
@@ -858,108 +846,5 @@ describe("a long delegate's page", () => {
     });
 
     expect(content.scrollTop).toBe(parked);
-  });
-});
-
-// A sub-agent kiro-cli runs as its own session: its card names the child by its job, the page reads the child's own
-// log, and while the job runs a composer redirects it.
-describe("a session-backed delegate", () => {
-  const child = "child-1";
-  const childTurn = "t-child";
-  let posts: { url: string; body: string }[] = [];
-
-  function backed(chat: string, turn: string): void {
-    seedChats({ chat, turn });
-    push(
-      chat,
-      turn,
-      "tool_call",
-      { ...invocation(`tc-${child}`, child, "in_progress"), job: { id: child } },
-      {
-        id: `tc-${child}`,
-      },
-    );
-  }
-
-  beforeEach(() => {
-    posts = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((url: string, init?: RequestInit) => {
-        if (init?.method === "POST") {
-          posts.push({ url, body: String(init.body) });
-          return Promise.resolve(new Response(null, { status: 202 }));
-        }
-        const log = {
-          session: child,
-          entries: [
-            {
-              id: childTurn,
-              turn: childTurn,
-              kind: "turn_open",
-              seq: 0,
-              ts: 1,
-              payload: { n: 1, source: "wire_turn_start" },
-            },
-            {
-              id: `${childTurn}-e1`,
-              turn: childTurn,
-              kind: "text",
-              seq: 1,
-              ts: 2,
-              payload: { text: "the child's own words\n\n" },
-            },
-          ],
-          open_entries: [],
-        };
-        return Promise.resolve(
-          new Response(JSON.stringify(log), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }),
-    );
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("renders the child's own log, not the parent's lane", async () => {
-    backed("c-backed", "t-backed");
-    show("c-backed", child);
-    await vi.waitFor(() => {
-      expect(body().textContent).toContain("the child's own words");
-    });
-  });
-
-  it("shows the redirect composer while the job runs and posts the words to the child", async () => {
-    backed("c-redirect", "t-redirect");
-    show("c-redirect", child);
-    const form = document.getElementById("subagent-composer") as HTMLFormElement;
-    await vi.waitFor(() => {
-      expect(form.classList.contains("hidden")).toBe(false);
-    });
-    const input = document.getElementById("subagent-composer-input") as HTMLTextAreaElement;
-    input.value = "Check the tests too.";
-    form.requestSubmit();
-    await vi.waitFor(() => {
-      expect(posts).toHaveLength(1);
-    });
-    expect(posts[0]?.url).toContain("/api/chats/c-redirect/subagents/child-1/prompt");
-    expect(JSON.parse(posts[0]?.body ?? "{}")).toEqual({ text: "Check the tests too." });
-  });
-
-  it("hides the composer for a delegate inside the chat's session", async () => {
-    const chat = "c-inline";
-    const turn = "t-inline";
-    seedChats({ chat, turn });
-    delegate(chat, turn, "st-inline");
-    show(chat, "st-inline");
-    await vi.waitFor(() => {
-      expect(body().textContent).toContain("delegate work");
-    });
-    expect(document.getElementById("subagent-composer")?.classList.contains("hidden")).toBe(true);
   });
 });

@@ -46,7 +46,7 @@ func (rt *Runtime) engineFrame(h engineHandle, msg *marotte.RPCResponse) {
 	if isRequest && rt.answerConnectionRequest(h, msg) {
 		return
 	}
-	if rt.peerHeld(h, msg) || rt.subagentFrame(h, msg) {
+	if rt.peerHeld(h, msg) {
 		return
 	}
 	if msg.Method == methodKiroSessionNotify && rt.hostPeerTarget(h, msg) {

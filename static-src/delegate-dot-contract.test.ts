@@ -1,12 +1,11 @@
 // Client half of the delegate DOT oracle: testdata/delegate_dot.json is the contract, TestDelegateDotContract the Go
 // reader. Three surfaces render one status differently on purpose (wire `aborted`, card "cancelled").
 
-import type * as ExecSource from "./subagent-exec-source.js";
-import type * as Store from "./store.js";
 import { describe, it, expect, beforeAll } from "vitest";
 import goldenRaw from "../internal/chat/testdata/delegate_dot.json?raw";
 import type { SubagentSlice } from "./subagent-slice.js";
 import type { ExecState } from "./exec-view/status.js";
+import type { ExecRun } from "./exec-view/model.js";
 import type { SubagentCard } from "./fundamentals/subagent-block.js";
 import type { ToolCall, ToolStatus } from "./wire/types.gen.js";
 
@@ -44,10 +43,10 @@ const fixture = JSON.parse(goldenRaw) as DotFixture;
 /** One delegate at different statuses is enough. */
 const SUBTASK = "sa-1";
 
-let subagentStatusFor: typeof Store.subagentStatusFor;
-let delegateStatusFor: typeof Store.delegateStatusFor;
+let subagentStatusFor: (status: ToolStatus | undefined, turnLive?: boolean) => string;
+let delegateStatusFor: (status: ToolStatus, turnLive: boolean) => ToolStatus;
 let buildSubagentCard: (name: string, status: ToolStatus) => SubagentCard;
-let subagentToExec: typeof ExecSource.subagentToExec;
+let subagentToExec: (subtaskID: string, slice: SubagentSlice, turnLive?: boolean) => ExecRun;
 let stateWordOf: Readonly<Record<ExecState, string>>;
 let isToolActive: (s: ToolStatus) => boolean;
 let isToolDone: (s: ToolStatus) => boolean;
@@ -116,7 +115,7 @@ describe("the delegate dot contract", () => {
     const status = row.status as ToolStatus;
 
     it(`${row.status}: the tab dot is ${row.dot}`, () => {
-      expect(subagentStatusFor({ status }, "c1")).toBe(row.dot);
+      expect(subagentStatusFor(status)).toBe(row.dot);
     });
 
     it(`${row.status}: the card announces ${row.card_word}`, () => {
@@ -124,7 +123,7 @@ describe("the delegate dot contract", () => {
     });
 
     it(`${row.status}: the page is ${row.page_state}, announced as ${row.page_word}`, () => {
-      const run = subagentToExec(SUBTASK, sliceAt(status), "c1");
+      const run = subagentToExec(SUBTASK, sliceAt(status));
       expect(run.nodes).toHaveLength(1);
       const leaf = run.nodes[0];
       if (leaf === undefined) {
@@ -136,7 +135,7 @@ describe("the delegate dot contract", () => {
 
     it(`${row.status}: the fold is the identity while the chat's turn is live`, () => {
       // The second input may only narrow: a live chat's answer must be the status itself.
-      expect(delegateStatusFor({ status }, true, "c1")).toBe(row.status);
+      expect(delegateStatusFor(status, true)).toBe(row.status);
     });
 
     it(`${row.status}: settled is ${row.terminal} on both sides`, () => {
@@ -156,14 +155,14 @@ describe("the delegate dot contract", () => {
     const folded = row.folds_to as ToolStatus;
 
     it(`${row.status} with turnLive=${String(row.turn_live)}: folds to ${row.folds_to}`, () => {
-      expect(delegateStatusFor({ status }, row.turn_live, "c1")).toBe(folded);
+      expect(delegateStatusFor(status, row.turn_live)).toBe(folded);
     });
 
     it(`${row.status} with turnLive=${String(row.turn_live)}: the three surfaces say what ${row.folds_to} says`, () => {
-      expect(subagentStatusFor({ status }, "c1", row.turn_live)).toBe(row.dot);
+      expect(subagentStatusFor(status, row.turn_live)).toBe(row.dot);
       expect(cardWordAt(folded)).toBe(row.card_word);
       // Raw status and liveness, as `subagent-view.ts` passes them: the page makes the fold.
-      const run = subagentToExec(SUBTASK, sliceAt(status), "c1", row.turn_live);
+      const run = subagentToExec(SUBTASK, sliceAt(status), row.turn_live);
       const leaf = run.nodes[0];
       if (leaf === undefined) {
         throw new Error("subagentToExec produced no leaf for the folded status");

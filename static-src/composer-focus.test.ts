@@ -112,9 +112,7 @@ describe("the composer's focus treatment", () => {
       "the border must key on the message box's own focus. `:focus-within` is what it was, and it is " +
         "true for every focusable descendant — so every press on a NON-focusable one flickers it, " +
         "which is one bug for the label row, the context card's spans and the pill row's padding alike.",
-    ).toBe(
-      '.prompt-box:has(:is([id="prompt-input"], [id="run-composer-input"], [id="subagent-composer-input"]):focus)',
-    );
+    ).toBe('.prompt-box:has(:is([id="prompt-input"], [id="run-composer-input"]):focus)');
     expect(
       loadCSS("15-input.css").replace(/\/\*[\s\S]*?\*\//g, " "),
       "no rule may reintroduce :focus-within on the prompt box",

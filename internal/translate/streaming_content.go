@@ -24,12 +24,10 @@ func (t *Translator) HandleAssistantChunk(ctx context.Context, chatID marotte.Ch
 	if !ok {
 		return
 	}
-	if chunk.Meta.Kiro.AgentInitiated && attr.ChatOwned() {
+	if chunk.Meta.Kiro.AgentInitiated && !attr.Step {
 		t.recordWake(ctx, chatID, turn, chunk.Meta.Kiro.TurnID, chunk.Meta.Kiro.AgentInitiatedReason)
 	}
-	if !attr.Subagent {
-		t.workflowMessageWoke(ctx, chatID, attr, chunk.Meta.Kiro.AgentInitiatedReason)
-	}
+	t.workflowMessageWoke(ctx, chatID, attr, chunk.Meta.Kiro.AgentInitiatedReason)
 	turn.NoteFirstOutput(firstOutputFrom(chunk.Meta.Kiro.TTFT))
 	lane := chunk.Meta.Kiro.AgentSubtaskID
 	sayID := cmp.Or(chunk.Meta.Kiro.ReplayID, chunk.Meta.Kiro.MessageID)
@@ -127,7 +125,7 @@ func (t *Translator) markRefusal(
 // appendSteerAck records a steer whose ack marker just closed: the read, then the agent's
 // statement, in the chat's own turn. A delegate's chunk keeps its lane; a step's is lane-less.
 func (t *Translator) appendSteerAck(ctx context.Context, chatID marotte.ChatID, lane string, attr FrameAttribution, ack steerAck) {
-	if ack.SteerID == "" || ack.Text == "" || attr.Subagent {
+	if ack.SteerID == "" || ack.Text == "" {
 		return
 	}
 	if attr.Step {
@@ -160,10 +158,6 @@ func (t *Translator) foldTarget(ctx context.Context, chatID marotte.ChatID, attr
 			slog.Debug("run log: content frame for a step path with no open turn, dropped",
 				"workflow_id", attr.RunID, "node_path", attr.NodePath)
 		}
-		return turn, sc, ok
-	}
-	if attr.Subagent {
-		turn, ok := t.subagentLogs.SubagentFoldTarget(ctx, chatID, attr.SessionID)
 		return turn, sc, ok
 	}
 	turn := t.turns.TurnFoldTarget(ctx, chatID, kasTurn)

@@ -688,26 +688,18 @@ allow into a session/request_permission carrying _meta.kiro.autoApproval {decisi
 marotte's approval card does not read autoApproval, so declaring it would ask the user
 about every call the classifier already approved on the Approve for me profile.
 Sending it needs a card that shows an auto-approval as Kiro's decision with a veto first.`,
-	"object.mcpApps": `SENT {"mimeTypes": ["text/html;profile=mcp-app"]}. kiro-cli 3.8.0 reads _meta.kiro.mcpApps
-through rendersMcpApps, true only when mimeTypes holds that type, and then declares the
-io.modelcontextprotocol/ui extension to MCP servers. A declaring client gets _meta.kiro.mcpApp
+	"object.mcpApps": `WITHHELD. kiro-cli 3.8.0 reads _meta.kiro.mcpApps through rendersMcpApps: an object whose
+mimeTypes array holds "text/html;profile=mcp-app". A declaring client gets _meta.kiro.mcpApp
 {serverName, toolName, resourceUri, result} on the tool_call_update of an MCP tool with a ui://
-resource, live and on replay (withoutMcpApp strips it for any other client), and fetches the
-view's HTML with _kiro/mcp/getResource. marotte draws that view in the call's tool card, in a
-sandboxed frame with an opaque origin; KAS routes none of the view's own requests, so the frame's
-bridge refuses its tools/call, resources/read and ui/message.`,
-	"capability.environmentChanges": `SENT true. kiro-cli 3.8.0 sends _kiro/environment/changed only to a
-connection whose initialize declared _meta.kiro.environmentChanges === true, and its first such connection starts
-the watcher that polls the signed-in account's persistent sandboxes. The frame carries the whole list, or
-unavailable with a reason, and marotte's Remote environments section (internal/agent/environments.go) shows it.`,
-	"capability.subagentSessions": `SENT true. kiro-cli 3.8.0 reads _meta.kiro.subagentSessions === true in
-opensSubagentSessions, which also needs the session's background jobs on (universalBackgroundTool,
-from background_jobs), so the declaration changes nothing while that setting is off. With it on,
-each top-level invoke_sub_agent run (no spec task, not spec generation, not a client-provided
-mode) moves to a background job and opens its own session, whose id is the job id: marotte learns
-the child from the parent's _kiro/job/update of kind subagent, files the child's frames in a log
-of its own under the parent chat, sends its asks to the parent chat's decision dock and redirects
-it with session/prompt from the sub-agent page.`,
+resource, live and on replay (withoutMcpApp strips it for any other client), and fetches the app's
+HTML with _kiro/mcp/getResource. marotte has no MCP app host (a sandboxed frame and its bridge), so
+the field would arrive on a card that drops it. Sending it needs that host first.`,
+	"capability.subagentSessions": `WITHHELD. kiro-cli 3.8.0 reads _meta.kiro.subagentSessions === true and, for a
+declaring client with background jobs on, opens each top-level invoke_sub_agent run (no spec task,
+not spec generation) as its own session: role subagent, its own lease and frames, listed by
+session/list filter.subagentOf and promptable to redirect it. marotte reads a subagent's frames
+on the parent's session by agentSubtaskId and has no view for a child session, so declaring it
+would move every subagent's work off the chat. Sending it needs a subagent transcript first.`,
 	"setting.codeReview": `SENT on initialize and on both session doors from "Kiro code review" (code_review_enabled,
 default off, matching KAS's registry row), {"enabled": false} included. The two rows are one gate:
 KAS's codeReviewEnabled lets a connection false win and otherwise takes the session value over the

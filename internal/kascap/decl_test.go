@@ -496,38 +496,6 @@ func TestBuildersDoNotAliasTheTable(t *testing.T) {
 	}
 }
 
-// TestBuildersDoNotAliasTheTable_NestedSlice pins the deep clone: mcpApps's value is a map
-// holding a slice, which a one-level clone would share with the table.
-func TestBuildersDoNotAliasTheTable_NestedSlice(t *testing.T) {
-	first, ok := Capabilities(&EngineSpawn{})["mcpApps"].(map[string]any)
-	if !ok {
-		t.Fatalf("no mcpApps object; got %T", Capabilities(&EngineSpawn{})["mcpApps"])
-	}
-	types, ok := first["mimeTypes"].([]string)
-	if !ok || len(types) == 0 {
-		t.Fatalf("mcpApps.mimeTypes = %#v, want a non-empty []string", first["mimeTypes"])
-	}
-	types[0] = "text/plain"
-	again := Capabilities(&EngineSpawn{})["mcpApps"].(map[string]any)["mimeTypes"].([]string)
-	if again[0] != mcpAppMimeType {
-		t.Errorf("mutating one payload's mimeTypes changed the next one to %q", again[0])
-	}
-}
-
-// TestCapabilitiesDeclareMcpApps pins the object KAS's rendersMcpApps accepts: without the
-// mcp-app mime type, KAS strips mcpApp from every tool update.
-func TestCapabilitiesDeclareMcpApps(t *testing.T) {
-	for _, tc := range engineMatrix {
-		apps, ok := Capabilities(&tc.spawn)["mcpApps"].(map[string]any)
-		if !ok {
-			t.Fatalf("%s: mcpApps = %#v, want an object", tc.name, Capabilities(&tc.spawn)["mcpApps"])
-		}
-		if types, _ := apps["mimeTypes"].([]string); !slices.Contains(types, "text/html;profile=mcp-app") {
-			t.Errorf("%s: mcpApps.mimeTypes = %#v, want text/html;profile=mcp-app", tc.name, apps["mimeTypes"])
-		}
-	}
-}
-
 // settingsOf returns a payload's settings container, failing when it is absent —
 // which would otherwise make every assertion above pass over an empty map.
 func settingsOf(t *testing.T, payload map[string]any) map[string]any {
