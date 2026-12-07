@@ -1,7 +1,7 @@
 github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
-github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
-github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
+github.com/coder/websocket v1.8.16 h1:3u7G2/C4IF5ncN2CgWFzJDxi6r2YcAkrH4iuhW9Ufwo=
+github.com/coder/websocket v1.8.16/go.mod h1:slZlZ2RCpBuY7SoXP2ua+STdhFHqyi8S9HbNrP06H18=
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.13 h1:ZfZprmZNTdDwhJoXHG55v2RK/paJzSu5yTmCB2OxRRg=
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.13/go.mod h1:5iYBwxgRWSCBPYuIdAsahhRIfV98qLUt8X95nv4BFkQ=
 github.com/cplieger/go/envx/v2 v2.0.0-dev.3 h1:Qdex5852+ivrBXr8OB3HHqZwcryMtWjCR87in6H5Lso=
@@ -50,8 +50,8 @@ github.com/cplieger/go/yamlenv v1.1.0 h1:vNaxHJnJMmg7MfRhqTBDaFPhMylEzzEtNefCvqU
 github.com/cplieger/go/yamlenv v1.1.0/go.mod h1:2kEi6iiRSxaaAusNrPoC6l0BUqvVVskkR1Cdpt15nUg=
 github.com/cplieger/toolbelt/v3 v3.16.0-dev.7 h1:FZZJ9yxfCefuphkO20KckPl62wHT1wS75kOCeS5rd40=
 github.com/cplieger/toolbelt/v3 v3.16.0-dev.7/go.mod h1:QDdU2+YOtIxPGMDI7O+EGo6L4YKPbVqJnthbfOdzGFY=
-github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.19 h1:rq4L0A7xJAfWlN8A6dZAGoiGWGVuAugqfbxyDRzuHyM=
-github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.19/go.mod h1:4ZnEXdV+zIU8JkykbIHz1ZohPzhnPMylrhUWNO8UPfE=
+github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.20 h1:EFKU3/PHh/X/3wbP5FuhvPEtT33H/jhGJTREH8HsE5U=
+github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.20/go.mod h1:qvBz6k0wu19eIfOy/sUtXeiJ+eHvlk0TXPXy5LBS/xM=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
 github.com/creack/pty v1.1.24/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
 github.com/evanw/esbuild v0.28.2 h1:A2uETn4jrQTcXaT/shwTDTYBxDjl7fV7nXmUrJxfA2w=
